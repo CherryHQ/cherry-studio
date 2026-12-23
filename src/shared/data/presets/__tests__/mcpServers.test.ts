@@ -9,7 +9,7 @@ const preset = (name: string) => PRESET_MCP_SERVERS.find((server) => server.name
 describe('PRESET_MCP_SERVERS', () => {
   it('freezes approval defaults for every preset', () => {
     for (const server of PRESET_MCP_SERVERS) {
-      if (server.disabledAutoApproveTools) expect(Object.isFrozen(server.disabledAutoApproveTools)).toBe(true)
+      if (server.toolSettings) expect(Object.isFrozen(server.toolSettings)).toBe(true)
     }
   })
 

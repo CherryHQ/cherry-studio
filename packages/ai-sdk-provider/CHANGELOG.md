@@ -6,6 +6,12 @@
 
 - Include a package-local MIT license file.
 
+## 0.1.17
+
+### Patch Changes
+
+- [#29802](https://github.com/CherryHQ/cherry-studio/pull/29802) [`68383b6`](https://github.com/CherryHQ/cherry-studio/commit/68383b660b17d50d585453df53f732c78f218362) Thanks [@DeJeune](https://github.com/DeJeune)! - Align `@ai-sdk/*` provider dependencies to `ai-v6` (`@ai-sdk/provider@3.0.19` and `@ai-sdk/provider-utils@4.0.69`) to support cross-provider streaming `tool_calls` compatibility.
+
 ## 0.1.16
 
 ### Patch Changes

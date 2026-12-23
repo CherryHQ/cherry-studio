@@ -11,7 +11,6 @@ const ROWS_PER_BLOCK = 8
 const EMPTY_TAIL = {}
 
 export function StreamingTableBody({ children, node: _node, ...props }: ComponentProps<'tbody'> & ExtraProps) {
-  void _node
   const { rows } = useBlockTail()
   return (
     <tbody {...props}>

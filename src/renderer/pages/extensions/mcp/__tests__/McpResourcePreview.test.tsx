@@ -23,7 +23,10 @@ let pendingStarted: boolean
 let confirmation: 'subscribed' | 'unsupported' | undefined
 let rateLimited: boolean
 let pendingRead: Promise<unknown> | undefined
-const preview = (text: string) => ({ text, totalChars: text.length, isBinary: false })
+let binaryResource: boolean
+// A binary resource has no text form, so the preview never renders any previously loaded content.
+const preview = (text: string) =>
+  binaryResource ? { text: '', totalChars: 0, isBinary: true } : { text, totalChars: text.length, isBinary: false }
 const emit = (channel: string, event: unknown) => {
   for (const listener of listeners.get(channel) ?? []) listener(event)
 }
@@ -45,6 +48,7 @@ beforeEach(async () => {
   confirmation = 'subscribed'
   rateLimited = false
   pendingRead = undefined
+  binaryResource = false
   ipc.on.mockImplementation((channel, listener) => {
     const entries = listeners.get(channel) ?? new Set()
     entries.add(listener)
@@ -184,6 +188,20 @@ describe('McpResourcePreview restart recovery', () => {
     expect(statuses).toHaveLength(2)
     expect(statuses[0]).toBeEmptyDOMElement()
     expect(statuses[1]).toContainElement(notice)
+  })
+
+  it('does not claim to show the last loaded content when a binary refresh fails', async () => {
+    const user = userEvent.setup()
+    binaryResource = true
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    expect(await screen.findByText(i18n.t('settings.mcp.resources.blobInvisible'))).toBeVisible()
+
+    rateLimited = true
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+
+    const warning = await screen.findByRole('status')
+    expect(warning).not.toHaveTextContent(i18n.t('settings.mcp.resources.refreshFailed'))
+    expect(screen.getByText(i18n.t('settings.mcp.resources.blobInvisible'))).toBeVisible()
   })
 
   it('shows an error when the first read fails', async () => {

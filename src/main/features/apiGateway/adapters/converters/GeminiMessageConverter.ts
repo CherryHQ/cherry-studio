@@ -23,6 +23,7 @@ import type { Provider } from '@shared/data/types/provider'
 
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { mapGeminiThinkingToProviderOptions } from './providerOptionsMapper'
+import { isBlankToolName } from './toolName'
 
 /** Inline binary payload (`inlineData`). */
 interface GeminiBlob {
@@ -88,7 +89,7 @@ interface GeminiThinkingConfig {
   includeThoughts?: boolean
   thinkingBudget?: number
   /** Gemini 3 reasoning level (`low` / `high`), an alternative to `thinkingBudget`. */
-  thinkingLevel?: string
+  thinkingLevel?: string | number
 }
 
 interface GeminiGenerationConfig extends Pick<
@@ -291,13 +292,16 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
         const partKey = `${contentIndex}:${partIndex}`
         const functionCall = part.functionCall
         if (functionCall) {
-          const toolName = functionCall.name ?? 'unknown'
+          const toolName =
+            typeof functionCall.name === 'string' && !isBlankToolName(functionCall.name)
+              ? functionCall.name.trim()
+              : 'unknown'
           const toolCallId = functionCall.id ?? nextSyntheticCallId(toolName)
           assignedCallIds.set(partKey, toolCallId)
           if (functionCall.id !== undefined) {
             enqueueCall(pendingCallsById, functionCall.id, { partKey, toolCallId })
-          } else if (functionCall.name !== undefined) {
-            enqueueCall(pendingIdlessCallsByName, functionCall.name, { partKey, toolCallId })
+          } else if (typeof functionCall.name === 'string' && !isBlankToolName(functionCall.name)) {
+            enqueueCall(pendingIdlessCallsByName, functionCall.name.trim(), { partKey, toolCallId })
           }
         }
         const functionResponse = part.functionResponse
@@ -362,7 +366,10 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
           parts.push(file)
         } else if (part.functionCall) {
           const partKey = `${contentIndex}:${partIndex}`
-          const toolName = part.functionCall.name ?? 'unknown'
+          const toolName =
+            typeof part.functionCall.name === 'string' && !isBlankToolName(part.functionCall.name)
+              ? part.functionCall.name.trim()
+              : 'unknown'
           const toolCallId = assignedCallIds.get(partKey)!
           const output = matchedOutputs.get(partKey)
           const base = {
@@ -405,7 +412,7 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
       const declarations = geminiTool.functionDeclarations
       if (!Array.isArray(declarations)) continue
       for (const declaration of declarations) {
-        if (!declaration.name) continue
+        if (typeof declaration.name !== 'string' || isBlankToolName(declaration.name)) continue
         const rawSchema =
           declaration.parametersJsonSchema !== undefined
             ? (declaration.parametersJsonSchema as JsonSchemaLike)

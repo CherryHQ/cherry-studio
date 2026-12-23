@@ -257,4 +257,24 @@ describe('INTERNAL_FEATURES — decision matrix', () => {
       expect(result.providerOptions.openai.temperature).toBe(0.7)
     })
   })
+
+  it('applies no-think to copied OVMS providers when MCP tools are present', async () => {
+    const scope = makeScope({
+      provider: { id: 'copied-ovms', presetProviderId: 'ovms' },
+      model: { id: 'copied-ovms::qwen3-8b', providerId: 'copied-ovms' },
+      mcpToolIds: ['mcp:server:tool']
+    })
+
+    expect(activeNames(scope)).toContain('no-think')
+
+    const plugin = collectFromFeatures(scope, INTERNAL_FEATURES).modelAdapters.find(
+      (candidate) => (candidate as { name?: string }).name === 'no-think'
+    ) as any
+    const context = { middlewares: [] as any[] }
+    plugin.configureContext(context)
+    const result = await context.middlewares[0].transformParams({
+      params: { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] }
+    })
+    expect(result.prompt[0].content[0].text).toBe('hello /no_think')
+  })
 })

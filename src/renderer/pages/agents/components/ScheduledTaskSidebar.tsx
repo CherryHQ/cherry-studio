@@ -9,10 +9,10 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  Tooltip
+  DropdownMenuTrigger
 } from '@cherrystudio/ui'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
 import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import {
@@ -97,20 +97,20 @@ function TaskRow({
             {task.name}
           </span>
           <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-            <span className="min-w-0 truncate" title={agentName ?? task.agentId}>
-              {agentName ?? task.agentId}
-            </span>
+            <OverflowTitle title={agentName ?? task.agentId}>
+              <span className="min-w-0 truncate">{agentName ?? task.agentId}</span>
+            </OverflowTitle>
             <span aria-hidden="true" className="shrink-0">
               ·
             </span>
-            <span className="min-w-0 truncate" title={getTriggerSummary(task.trigger, t)}>
-              {getTriggerSummary(task.trigger, t)}
-            </span>
+            <OverflowTitle title={getTriggerSummary(task.trigger, t)}>
+              <span className="min-w-0 truncate">{getTriggerSummary(task.trigger, t)}</span>
+            </OverflowTitle>
           </span>
           {task.status === 'missed' && (
-            <span className="truncate text-xs text-muted-foreground" title={t('scheduledTasks.missedTime')}>
-              {t('scheduledTasks.missedTime')}
-            </span>
+            <OverflowTitle title={t('scheduledTasks.missedTime')}>
+              <span className="truncate text-xs text-muted-foreground">{t('scheduledTasks.missedTime')}</span>
+            </OverflowTitle>
           )}
         </span>
       </Button>
@@ -122,16 +122,14 @@ function TaskRow({
           </span>
         )}
         <DropdownMenu>
-          <Tooltip title={t('common.more')}>
-            <DropdownMenuTrigger asChild>
-              <ResourceList.HeaderActionButton
-                className="bg-transparent opacity-0 shadow-none hover:bg-transparent focus-visible:bg-transparent data-[state=open]:bg-transparent data-[state=open]:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 no-hover:opacity-100"
-                disabled={busy}
-                aria-label={`${t('common.more')} ${task.name}`}>
-                <MoreHorizontal className="size-4" />
-              </ResourceList.HeaderActionButton>
-            </DropdownMenuTrigger>
-          </Tooltip>
+          <DropdownMenuTrigger asChild>
+            <ResourceList.HeaderActionButton
+              className="bg-transparent opacity-0 shadow-none hover:bg-transparent focus-visible:bg-transparent data-[state=open]:bg-transparent data-[state=open]:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 no-hover:opacity-100"
+              disabled={busy}
+              aria-label={`${t('common.more')} ${task.name}`}>
+              <MoreHorizontal className="size-4" />
+            </ResourceList.HeaderActionButton>
+          </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {task.status !== 'completed' && (
               <>

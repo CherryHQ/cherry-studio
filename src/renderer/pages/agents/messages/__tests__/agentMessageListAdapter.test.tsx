@@ -341,7 +341,7 @@ describe('useAgentMessageListProviderValue', () => {
     )
   })
 
-  it('keys Agent lists by session topic while keeping tool steps collapsed', () => {
+  it('keys Agent lists by session topic with live tool steps expanded and completed steps collapsed', () => {
     const topic = { id: 'agent-session:first', assistantId: 'agent-1', name: 'First', messages: [] } as unknown as Topic
     const { result, rerender } = renderHook(
       ({ activeTopic }) =>
@@ -948,7 +948,7 @@ describe('useAgentMessageListProviderValue', () => {
     })
   })
 
-  it('keeps intermediate assistant text visible in Agent sessions', () => {
+  it('keeps intermediate text visible while running and folds completed Agent turns by preference', () => {
     const topic = {
       id: 'agent-session:session-1',
       assistantId: 'agent-1',
@@ -973,7 +973,8 @@ describe('useAgentMessageListProviderValue', () => {
 
     render(<Probe />)
 
-    expect(value?.state.renderConfig.keepIntermediateAssistantText).toBe(true)
+    expect(value?.state.renderConfig.keepLiveIntermediateAssistantText).toBe(true)
+    expect(value?.state.renderConfig.keepIntermediateAssistantText).toBe(false)
     expect(value?.state.renderConfig.expandToolSteps).toBe(false)
     expect(value?.state.renderConfig.expandLiveToolSteps).toBe(true)
   })
@@ -1011,7 +1012,8 @@ describe('useAgentMessageListProviderValue', () => {
       rerender({ messages: [] })
       expect(result.current.state.renderConfig).not.toBe(initial)
       expect(result.current.state.renderConfig.fontSize).toBe(18)
-      expect(result.current.state.renderConfig.keepIntermediateAssistantText).toBe(true)
+      expect(result.current.state.renderConfig.keepLiveIntermediateAssistantText).toBe(true)
+      expect(result.current.state.renderConfig.keepIntermediateAssistantText).toBe(false)
       expect(result.current.state.renderConfig.expandToolSteps).toBe(false)
       expect(result.current.state.renderConfig.expandLiveToolSteps).toBe(true)
     } finally {

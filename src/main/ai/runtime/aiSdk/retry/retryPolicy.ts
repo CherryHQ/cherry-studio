@@ -61,15 +61,31 @@ export function readImageMaxRetries(): number {
 
 type ModelRetryPolicyInput =
   | { owner: 'chat'; maxRetries?: number; hasApiKeyFallbacks?: boolean }
-  | { owner: 'caller'; maxRetries?: number; repairRejectedRequest?: boolean; handlesTransportRetry?: boolean }
+  | {
+      owner: 'caller'
+      maxRetries?: number
+      repairRejectedRequest?: boolean
+      handlesTransportRetry?: boolean
+      allowFallbacks?: boolean
+      hasApiKeyFallbacks?: boolean
+    }
 
 export function resolveModelRetryPolicy(configured: RetryPolicy, input: ModelRetryPolicyInput) {
   const { maxRetries } = input
   if (input.owner === 'caller') {
-    const enabled = maxRetries !== undefined && maxRetries > 0
-    const maxAttempts = enabled ? Math.max(1, Math.trunc(maxRetries)) : MAX_REQUEST_REPAIR_RETRIES
+    const allowFallbacks = input.allowFallbacks === true
+    const fallbackModelIds = allowFallbacks ? configured.fallbackModelIds : []
+    const enabled =
+      (maxRetries !== undefined && maxRetries > 0) ||
+      (allowFallbacks && (fallbackModelIds.length > 0 || input.hasApiKeyFallbacks === true))
+    const maxAttempts =
+      maxRetries !== undefined && maxRetries > 0
+        ? Math.max(1, Math.trunc(maxRetries))
+        : allowFallbacks
+          ? 1
+          : MAX_REQUEST_REPAIR_RETRIES
     return {
-      retryPolicy: { ...configured, enabled, maxAttempts, fallbackModelIds: [] },
+      retryPolicy: { ...configured, enabled, maxAttempts, fallbackModelIds },
       requestRepairRetries:
         enabled || input.repairRejectedRequest ? Math.min(maxAttempts, MAX_REQUEST_REPAIR_RETRIES) : 0,
       shouldRetryError: input.handlesTransportRetry

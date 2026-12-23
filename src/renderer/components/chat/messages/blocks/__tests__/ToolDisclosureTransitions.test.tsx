@@ -1,5 +1,5 @@
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import i18n from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -100,7 +100,7 @@ const read = {
   output: 'data'
 } as CherryMessagePart
 
-it('groups annotated reads in projected history and keeps all files accessible', async () => {
+it('renders annotated reads directly in projected history without intent or secondary folding', async () => {
   const parts = [
     read,
     { ...read, toolCallId: 'other', input: { file_path: 'other.ts', intent: 'Compare versions' } }
@@ -109,9 +109,7 @@ it('groups annotated reads in projected history and keeps all files accessible',
   try {
     render(<ProjectionReaderProvider reader={reader}>{tree(parts, { live: false })}</ProjectionReaderProvider>)
     fireEvent.click(screen.getByTestId('completed-process-trigger'))
-    const trigger = screen.getByTestId('explore-tool-fold-trigger')
-    expect(trigger).toHaveAttribute('aria-expanded', 'false')
-    fireEvent.click(trigger)
+    expect(screen.queryByTestId('explore-tool-fold-trigger')).toBeNull()
     expect(await screen.findByText('test.ts', { selector: 'span' })).toBeVisible()
     expect(await screen.findByText('other.ts', { selector: 'span' })).toBeVisible()
     expect(screen.queryByText('Compare versions')).toBeNull()
@@ -143,11 +141,13 @@ it('keeps the terminal reading position and displayed output when a running comm
   const output = Array.from({ length: 60 }, (_, index) => 'download test ' + index).join('\n')
   const parts = [{ ...shell, output } as CherryMessagePart, read]
   const { rerender } = render(tree(parts))
-  const trigger = () => screen.getByText('pnpm test').closest('button')!
+  const row = () => screen.getByText('pnpm test').closest<HTMLElement>('[data-block-id]')!
+  const trigger = () =>
+    within(row()).getByRole('button', { name: (name) => name.includes(i18n.t('message.tools.activity.projectChecks')) })
   await screen.findByText('pnpm test')
   fireEvent.click(trigger())
   expect(trigger()).toHaveAttribute('aria-expanded', 'true')
-  const viewport = () => trigger().closest('[data-block-id]')!.querySelector<HTMLElement>('[data-stream-text] > div')!
+  const viewport = () => row().querySelector<HTMLElement>('[data-stream-text] [data-slot="scroll-area-viewport"]')!
   // Give both terminal mounts the same scroll range in jsdom.
   using height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
   height.mockReturnValue(240)
@@ -230,6 +230,26 @@ it('settles a retried lookup in a projected section before a steer', async () =>
     const header = screen.getByTestId('completed-process-trigger')
     expect(header).toHaveAttribute('aria-expanded', 'false')
     expect(header).toHaveTextContent(i18n.t('message.tools.processed'))
+  } finally {
+    stop()
+  }
+})
+
+it('collapses a pre-steer settled addressed section with an unretried failure while keeping its count', async () => {
+  const failed = {
+    ...read,
+    toolCallId: 'fail-unretried',
+    state: 'output-error',
+    errorText: 'timeout',
+    output: undefined
+  } as CherryMessagePart
+  const parts = [failed]
+  const { reader, stop } = await project(parts)
+  try {
+    render(<ProjectionReaderProvider reader={reader}>{tree(parts, { beforeSteer: true })}</ProjectionReaderProvider>)
+    const header = screen.getByTestId('completed-process-trigger')
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(header).toHaveTextContent(i18n.t('message.tools.digest.failedCount', { count: 1 }))
   } finally {
     stop()
   }

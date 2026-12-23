@@ -347,36 +347,30 @@ function ApiKeyDisplayRow({ entry, saving, onEdit, onRemove, onToggleEnabled }: 
         </button>
       </div>
       <div className={apiKeyListClasses.keyRowActions}>
-        <Tooltip content={t('settings.provider.api_key.copy')}>
-          <button
-            type="button"
-            className={apiKeyListClasses.keyIconButton}
-            aria-label={t('settings.provider.api_key.copy')}
-            disabled={saving}
-            onClick={handleCopy}>
-            {copied ? <Check className="text-success" /> : <Copy />}
-          </button>
-        </Tooltip>
-        <Tooltip content={t('common.edit')}>
-          <button
-            type="button"
-            className={apiKeyListClasses.keyIconButton}
-            aria-label={t('common.edit')}
-            disabled={saving}
-            onClick={onEdit}>
-            <Edit3 />
-          </button>
-        </Tooltip>
-        <Tooltip content={t('common.delete')}>
-          <button
-            type="button"
-            className={apiKeyListClasses.keyDestructiveIconButton}
-            aria-label={t('common.delete')}
-            disabled={saving}
-            onClick={onRemove}>
-            <Trash2 />
-          </button>
-        </Tooltip>
+        <button
+          type="button"
+          className={apiKeyListClasses.keyIconButton}
+          aria-label={t('settings.provider.api_key.copy')}
+          disabled={saving}
+          onClick={handleCopy}>
+          {copied ? <Check className="text-success" /> : <Copy />}
+        </button>
+        <button
+          type="button"
+          className={apiKeyListClasses.keyIconButton}
+          aria-label={t('common.edit')}
+          disabled={saving}
+          onClick={onEdit}>
+          <Edit3 />
+        </button>
+        <button
+          type="button"
+          className={apiKeyListClasses.keyDestructiveIconButton}
+          aria-label={t('common.delete')}
+          disabled={saving}
+          onClick={onRemove}>
+          <Trash2 />
+        </button>
         <Switch size="xs" checked={entry.isEnabled} disabled={saving} onCheckedChange={onToggleEnabled} />
       </div>
     </div>

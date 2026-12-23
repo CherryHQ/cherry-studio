@@ -134,7 +134,7 @@ const AgentSessionMessages = ({
             avatarIcon: activeAgent.localRuntime ? (
               <LocalAgentIcon presetId={activeAgent.localRuntime.presetId} size={30} />
             ) : undefined,
-            avatar: getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc)
+            avatar: getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc, activeAgent.id)
           }
         : undefined,
     [activeAgent]
@@ -191,7 +191,7 @@ const AgentSessionMessages = ({
   const firstMessageId = !hasOlder && messages[0]?.role === 'user' ? messages[0].id : undefined
   const firstTurnActivity = useMemo(
     () =>
-      activity?.status === 'completed' && firstMessageId && activity.messageId === firstMessageId
+      activity?.status === 'completed' && firstMessageId
         ? {
             messageId: firstMessageId,
             content: <WorkspaceProvisioningCard sessionId={sessionId} activity={activity} />
