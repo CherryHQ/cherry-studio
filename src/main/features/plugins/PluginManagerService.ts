@@ -409,6 +409,7 @@ export class PluginManagerService extends BaseService {
   }
 
   protected async onReady(): Promise<void> {
+    this.official?.reopen()
     await cleanupStaleStages()
     await this.recoverPendingUninstalls()
     if (this.official)

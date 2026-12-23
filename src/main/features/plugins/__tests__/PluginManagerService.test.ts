@@ -326,6 +326,23 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(fs.readFileSync(path.join(dir, 'package.tgz'))).toEqual(bytes)
   })
 
+  it('restarts official downloads with the original trust configuration and invalidates old consent', async () => {
+    await manager._doInit()
+    const { id, confirm, releases } = await officialInstall()
+    await manager._doStop()
+    await manager._doInit()
+    try {
+      await expect(confirm()).rejects.toThrow('consent')
+      await expect(manager.refreshOfficialCatalog()).resolves.toEqual(releases)
+      const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+      await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+      expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
+  })
+
   it('reclaims abandoned official staging directories on startup without touching other packages', async () => {
     const root = application.getPath('feature.plugins.packages')
     const old = new Date(Date.now() - 48 * 60 * 60 * 1000)
