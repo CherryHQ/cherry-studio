@@ -136,6 +136,7 @@ export async function loadModelWithContext<TContext extends LlmLoaderContext, TM
     try {
       signal.throwIfAborted()
       creatingContext = true
+      // oxlint-disable-next-line @eslint-react/naming-convention-context-name -- a llama.cpp context, not React
       const llamaContext = await model.createContext({
         contextSize: { max: maxContextSize },
         ...(threads !== undefined && { threads }),
