@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import type { GenericToolCall, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { sourceCode, StreamText } from '@renderer/components/StreamText'
+import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
 import { builtinToolLabelKey, isKnownCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { tryFileUrlToPath } from '@shared/utils/file'
@@ -27,6 +28,10 @@ const LazyToolAudioBlock = lazy(async () => {
   const module = await import('./ToolAudioBlock')
   return { default: module.ToolAudioBlock }
 })
+
+const PI_TOOL_CATEGORIES = new Map<string, GenericToolCall['category']>(
+  PI_BUILTIN_TOOLS.map((tool) => [tool.name, tool.category])
+)
 
 type GenericToolProps = {
   tool: GenericToolCall
@@ -389,11 +394,12 @@ function GenericToolHeader({
     : name && (tool.title === name || tool.title === tool.name)
       ? t(builtinToolLabelKey(name), { defaultValue: labelText })
       : labelText
-  const Icon = genericCategoryIcon(tool.category)
+  const category = (name && PI_TOOL_CATEGORIES.get(name)) || tool.category
+  const Icon = genericCategoryIcon(category)
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate font-medium text-foreground">{title}</span>
+      <span className="truncate font-normal text-muted-foreground">{title}</span>
       {preview && <span className="truncate font-normal text-muted-foreground">{preview}</span>}
     </span>
   )
