@@ -9,14 +9,24 @@ const logger = loggerService.withContext('nativeErrorDialog')
 /** A support failure whose message is already the localized line to show. */
 class SupportActionFailure extends Error {}
 
-/** Loaded lazily: preboot dialogs can open before the account store that names the region is readable. */
-async function editionDownloadUrl(): Promise<string> {
+let downloadPageResolver: (() => string) | undefined
+
+/**
+ * Registered by the business tier (the edition owner) so this foundation module opens the edition's
+ * download page without importing a business service.
+ */
+export function setDownloadPageResolver(resolve: (() => string) | undefined): void {
+  downloadPageResolver = resolve
+}
+
+/** The global page stands in until a resolver is registered or while the edition is not readable yet. */
+function downloadPageUrl(): string {
   try {
-    const { desktopRegionService } = await import('@main/services/DesktopRegionService')
-    return officialDownloadUrl(desktopRegionService.getEdition())
+    if (downloadPageResolver) return downloadPageResolver()
   } catch {
-    return officialDownloadUrl('global')
+    // Fall through to the global page.
   }
+  return officialDownloadUrl('global')
 }
 
 type DialogLanguage = ReturnType<typeof resolveSystemLanguage>
@@ -57,7 +67,7 @@ function supportActions(input: SupportedDialogInput, language: DialogLanguage): 
   const releases: SupportedDialogAction = {
     label: t('dialog.support.releases', undefined, language),
     run: async () => {
-      await shell.openExternal(await editionDownloadUrl())
+      await shell.openExternal(downloadPageUrl())
     }
   }
   return [copyAndFeedback, releases]
