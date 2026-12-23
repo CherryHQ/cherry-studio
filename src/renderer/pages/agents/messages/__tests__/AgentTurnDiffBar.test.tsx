@@ -22,6 +22,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 })
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
+  useOptionalMessageFileActions: () => undefined,
   useOptionalMessageListActions: () => ({
     openDiffReview: openDiffReviewMock
   })

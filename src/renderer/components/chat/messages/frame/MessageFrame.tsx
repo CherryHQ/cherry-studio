@@ -25,6 +25,7 @@ import { ScheduledRunReportCard } from '../blocks/ScheduledRunReportCard'
 import { useScrollRuntimeNavigation } from '../list/ScrollOwnershipContext'
 import SiblingNavigator from '../list/SiblingNavigator'
 import {
+  useMessageItemActions,
   useMessageListActions,
   useMessageListEditingId,
   useMessageListItemActivityState,
@@ -82,7 +83,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   messageFooter
 }) => {
   const { t } = useTranslation()
-  const actions = useMessageListActions()
+  const actions = useMessageItemActions('frame', message)
   const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
   const selection = useMessageListSelection()
   const messageUi = useMessageListUiSelectors()
@@ -439,7 +440,7 @@ const GoalRoundLabel: FC<{ round: number }> = ({ round }) => {
 
 const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
   const { t } = useTranslation()
-  const { resendUnsentMessage, editUnsentMessage } = useMessageListActions()
+  const { resendUnsentMessage, editUnsentMessage } = useMessageListActions('frame')
   if (message.role === 'user' && message.status !== 'paused' && message.waitingForModel)
     return (
       <div role="status" className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -487,7 +488,7 @@ const DeliveredAgentMessage = ({
   fontSize: number
 }) => {
   const { t } = useTranslation()
-  const actions = useMessageListActions()
+  const actions = useMessageListActions('frame')
   const messageParts = useMessageParts(message.id)
   const hoistNonImageFiles = !!(actions.previewInputFile || actions.previewFile || actions.openFile)
   const attachments = getHoistedAttachments(messageParts, message.id, hoistNonImageFiles)
@@ -621,7 +622,7 @@ const UserBubbleMessage = ({
   isEditing: boolean
 }) => {
   const messageParts = useMessageParts(message.id)
-  const { openFile, previewFile, previewInputFile } = useMessageListActions()
+  const { openFile, previewFile, previewInputFile } = useMessageListActions('frame')
   const hoistNonImageFiles = !!(previewInputFile || previewFile || openFile)
   const attachments = getHoistedAttachments(messageParts, message.id, hoistNonImageFiles)
 

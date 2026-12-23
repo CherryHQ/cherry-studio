@@ -114,6 +114,8 @@ overrides:
   stdout-update: "4.0.1"
 
 patchedDependencies:
+  # Cancel thumb RAF on unmount before the debounced scroll end can run.
+  "@radix-ui/react-scroll-area@1.4.0": patches/@radix-ui__react-scroll-area@1.4.0.patch
   # Preserve the parsed diagram background in the single-SVG TeaVM renderer (issue #25658).
   "@plantuml/mcp-js@0.2.4": patches/@plantuml__mcp-js@0.2.4.patch
   "@larksuiteoapi/node-sdk@1.73.0": patches/@larksuiteoapi__node-sdk@1.73.0.patch

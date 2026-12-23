@@ -21,7 +21,7 @@ import { isAgentSessionTopic, extractAgentSessionId } from '@shared/ai/agentSess
 import { useMessageParts } from '../blocks/MessagePartsContext'
 import { useOptionalMessageMountLease } from '../list/MessageMountLeaseContext'
 import {
-  useMessageListActions,
+  useMessageItemActions,
   useMessageListSelection,
   useMessageListUi,
   useMessagePriorCitationParts,
@@ -77,7 +77,7 @@ const MessageMenuBar: FC<Props> = (props) => {
     variant = 'footer'
   } = props
   const { t } = useTranslation()
-  const actions = useMessageListActions()
+  const actions = useMessageItemActions('menu', message)
   const selection = useMessageListSelection()
   const messageUi = useMessageListUi()
   const renderConfig = useMessageRenderConfig()

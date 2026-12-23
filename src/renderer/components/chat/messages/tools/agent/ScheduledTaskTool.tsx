@@ -61,7 +61,7 @@ export function ScheduledTaskToolInline({ result }: { result: ScheduledTaskResul
 function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
   const { t } = useTranslation()
   const format = useScheduledTaskFormat()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const { agent } = useAgent(task.agentId)
   const { channels } = useChannels()
   const { updateTask } = useUpdateTask()

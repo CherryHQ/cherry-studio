@@ -47,7 +47,7 @@ export const AgentSessionDeliveryBadge: FC<{
   delivery: NonNullable<MessageListItem['delivery']>
 }> = ({ delivery }) => {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('frame')
   const senderSessionLabel = delivery.senderSnapshot?.sessionName.trim() || delivery.sender.sessionId
   const senderAgentLabel = delivery.senderSnapshot?.agentName.trim() || delivery.sender.agentId
   const senderLabel = t('agent.session_delivery.from', {
@@ -160,7 +160,7 @@ const MessageHeader: FC<Props> = memo(
     footerSlot
   }) => {
     const { theme } = useTheme()
-    const actions = useMessageListActions()
+    const actions = useMessageListActions('frame')
     const meta = useMessageListMeta()
     const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
     const selection = useMessageListSelection()
