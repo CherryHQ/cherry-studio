@@ -20,7 +20,7 @@ const state = vi.hoisted(() => ({
   stopChat: vi.fn(),
   temporaryTopicOptions: [] as Array<{ enabled?: boolean; assistantId?: string }>,
   useChatIds: [] as string[],
-  onError: undefined as ((error: Error) => void) | undefined,
+  onError: undefined as ((error: Error, cause: unknown) => void) | undefined,
   liveAssistants: [] as CherryUIMessage[],
   isPending: false
 }))
@@ -45,7 +45,7 @@ vi.mock('../ActionResultContent', () => {
 })
 
 vi.mock('@renderer/hooks/useStreamCommands', () => ({
-  useStreamCommands: (id: string, onError?: (error: Error) => void) => {
+  useStreamCommands: (id: string, onError?: (error: Error, cause: unknown) => void) => {
     state.useChatIds.push(id)
     state.onError = onError
     return {
@@ -297,15 +297,33 @@ describe('ActionGeneral', () => {
   it('localizes a known error', () => {
     render(<ActionGeneral sourceEntityId="test-session" action={createBuiltinAction()} />)
 
-    act(() => state.onError?.(new Error("Model with id 'provider/model' not found")))
+    // The hook passes the stored error part as the cause.
+    const message = "Model with id 'provider/model' not found"
+    act(() => state.onError?.(new Error(message), { name: 'Error', message, stack: null }))
 
     expect(screen.getByText('error.diagnosis.model:')).toBeInTheDocument()
+  })
+
+  it('classifies a stream failure by the status in its stored error part', () => {
+    render(<ActionGeneral sourceEntityId="test-session" action={createBuiltinAction()} />)
+
+    act(() =>
+      state.onError?.(new Error('Upstream failed'), {
+        name: 'AI_APICallError',
+        message: 'Upstream failed',
+        stack: null,
+        statusCode: 503
+      })
+    )
+
+    expect(screen.getByText('error.diagnosis.server:')).toBeInTheDocument()
   })
 
   it('keeps an unclassified raw error off the surface', () => {
     render(<ActionGeneral sourceEntityId="test-session" action={createBuiltinAction()} />)
 
-    act(() => state.onError?.(new Error('Provider returned an unexpected response')))
+    const message = 'Provider returned an unexpected response'
+    act(() => state.onError?.(new Error(message), { name: 'Error', message, stack: null }))
 
     expect(screen.getByText('error.diagnosis.unknown:')).toBeInTheDocument()
     expect(screen.queryByText('Provider returned an unexpected response')).not.toBeInTheDocument()
