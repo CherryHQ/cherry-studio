@@ -1731,6 +1731,7 @@
   "code.tool_parameters": "Nastavení parametrů",
   "code.update_manually": "Aktualizujte pomocí původního způsobu instalace.",
   "code.update_to": "Aktualizovat na {{version}}",
+  "code.update_with_command": "Aktualizujte příkazem: {{command}}",
   "code.upgrade_success": "Aktualizace byla úspěšná",
   "code.upgrade_to": "Aktualizovat na {{version}}",
   "code.upgrading_to": "Aktualizace na {{version}}…",

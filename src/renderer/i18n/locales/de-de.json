@@ -1728,6 +1728,7 @@
   "code.tool_parameters": "Parametereinstellungen",
   "code.update_manually": "Verwende zum Aktualisieren die ursprüngliche Installationsmethode.",
   "code.update_to": "Auf {{version}} aktualisieren",
+  "code.update_with_command": "Aktualisieren mit: {{command}}",
   "code.upgrade_success": "Upgrade erfolgreich",
   "code.upgrade_to": "Auf {{version}} aktualisieren",
   "code.upgrading_to": "Wird auf {{version}} aktualisiert…",

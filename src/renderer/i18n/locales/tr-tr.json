@@ -1728,6 +1728,7 @@
   "code.tool_parameters": "Parametre Ayarları",
   "code.update_manually": "İlk kurulum yöntemini kullanarak güncelleyin.",
   "code.update_to": "{{version}} sürümüne güncelle",
+  "code.update_with_command": "Şu komutla güncelleyin: {{command}}",
   "code.upgrade_success": "Yükseltme başarılı",
   "code.upgrade_to": "{{version}} sürümüne yükselt",
   "code.upgrading_to": "{{version}} sürümüne yükseltiliyor…",

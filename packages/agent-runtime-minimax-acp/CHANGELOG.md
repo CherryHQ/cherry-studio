@@ -1,5 +1,13 @@
 # @cherrystudio/agent-runtime-minimax-acp
 
+## 0.1.1
+
+### Patch Changes
+
+- Updated dependencies [[`fef3a47`](https://github.com/CherryHQ/cherry-studio/commit/fef3a47042df4e487993dff2cfe3ba532868333c), [`9d12e2d`](https://github.com/CherryHQ/cherry-studio/commit/9d12e2d5e68bf0bb1645aeec42a5f5fd2f384937)]:
+  - @cherrystudio/agent-runtime@0.1.1
+  - @cherrystudio/agent-runtime-acp@0.1.1
+
 ## 0.1.0
 
 ### Minor Changes

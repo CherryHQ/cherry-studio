@@ -1758,6 +1758,7 @@
   "code.tool_parameters": "Настройки параметров",
   "code.update_manually": "Обновите с помощью исходного способа установки.",
   "code.update_to": "Обновить до {{version}}",
+  "code.update_with_command": "Обновите командой: {{command}}",
   "code.upgrade_success": "Обновление выполнено успешно",
   "code.upgrade_to": "Обновить до {{version}}",
   "code.upgrading_to": "Обновление до {{version}}…",

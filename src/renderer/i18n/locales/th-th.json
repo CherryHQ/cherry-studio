@@ -1728,6 +1728,7 @@
   "code.tool_parameters": "การตั้งค่าพารามิเตอร์",
   "code.update_manually": "อัปเดตโดยใช้วิธีการติดตั้งเดิม",
   "code.update_to": "อัปเดตเป็น {{version}}",
+  "code.update_with_command": "อัปเดตด้วยคำสั่ง: {{command}}",
   "code.upgrade_success": "อัปเกรดสำเร็จ",
   "code.upgrade_to": "อัปเกรดเป็น {{version}}",
   "code.upgrading_to": "กำลังอัปเกรดเป็น {{version}}…",

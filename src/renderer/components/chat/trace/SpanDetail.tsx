@@ -14,8 +14,7 @@ import {
   Tabs,
   TabsContent,
   TabsList,
-  TabsTrigger,
-  Tooltip
+  TabsTrigger
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import CodeViewer from '@renderer/components/CodeViewer'
@@ -195,18 +194,16 @@ const SpanDetail: FC<SpanDetailProps> = ({ node, onShowList }) => {
               ))}
             </TabsList>
           </div>
-          <Tooltip content={t('common.copy')}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className={copied ? 'text-success hover:text-success' : 'text-muted-foreground hover:text-foreground'}
-              aria-label={t('common.copy')}
-              disabled={!fullContent}
-              onClick={() => void handleCopy()}>
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-            </Button>
-          </Tooltip>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className={copied ? 'text-success hover:text-success' : 'text-muted-foreground hover:text-foreground'}
+            aria-label={t('common.copy')}
+            disabled={!fullContent}
+            onClick={() => void handleCopy()}>
+            {copied ? <Check size={14} /> : <Copy size={14} />}
+          </Button>
         </div>
         <TabsContent
           value={safeTab}
