@@ -622,7 +622,11 @@ function AgentComposerContextUsage({ model, sessionId }: { model?: Model; sessio
   const isCompacting = compaction.status === 'compacting' && !compaction.part
   if (isCompacting)
     return (
-      <Badge variant="secondary" role="status" aria-live="polite" className="gap-1.5 font-normal text-muted-foreground">
+      <Badge
+        variant="secondary"
+        role="status"
+        aria-live="polite"
+        className="mx-1 gap-1.5 font-normal text-muted-foreground">
         <LoaderCircle className="size-3 animate-spin" aria-hidden />
         {t('chat.compaction.compacting')}
       </Badge>
@@ -637,7 +641,7 @@ function AgentComposerContextUsage({ model, sessionId }: { model?: Model; sessio
       sideOffset={8}
       showArrow={false}
       classNames={{
-        placeholder: 'inline-grid',
+        placeholder: 'mx-1.25 inline-grid',
         content:
           'w-64 max-w-64 rounded-md border border-border bg-card p-3 text-card-foreground shadow-md dark:bg-card dark:text-card-foreground'
       }}

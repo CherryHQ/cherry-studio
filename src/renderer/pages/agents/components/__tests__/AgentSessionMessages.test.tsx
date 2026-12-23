@@ -7,10 +7,7 @@ import { deriveCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 import AgentSessionMessages from '../AgentSessionMessages'
 
 const useAgentMessageListProviderValueMock = vi.hoisted(() =>
-  vi.fn((params: unknown) => {
-    void params
-    return { state: {}, actions: {}, meta: {} }
-  })
+  vi.fn((_params: unknown) => ({ state: {}, actions: {}, meta: {} }))
 )
 const ipcRequestMock = vi.hoisted(() => vi.fn(() => Promise.resolve(undefined)))
 const ipcListenMock = vi.hoisted(() =>

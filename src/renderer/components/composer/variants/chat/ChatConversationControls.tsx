@@ -199,11 +199,9 @@ export function ChatModelControl({
             <span className={cn(compact ? 'max-w-40' : 'max-w-52', modelLabelClassName)} title={modelLabel}>
               {modelDisplayLabel}
             </span>
-            <ChevronDown
-              size={compact ? 13 : 14}
-              aria-hidden
-              className={cn('text-muted-foreground', iconOnly && model && 'hidden')}
-            />
+            {!compact && !(iconOnly && model) && (
+              <ChevronDown size={14} aria-hidden className="text-muted-foreground" />
+            )}
           </Button>
         }
       />

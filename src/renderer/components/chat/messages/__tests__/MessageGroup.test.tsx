@@ -15,6 +15,7 @@ import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 import type MessageHeaderComponent from '../frame/MessageHeader'
 import type MessageMenuBarComponent from '../frame/MessageMenuBar'
 import type * as ScrollOwnershipContextModule from '../list/ScrollOwnershipContext'
+import { ScheduledRunNavigationContext } from '../ScheduledRunNavigationContext'
 import type { MessageGroupRuntime, MessageListItem } from '../types'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -1511,13 +1512,18 @@ describe('MessageGroup', () => {
       scheduledRunReport: scheduledRun
     } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
 
+    const navigateToRoute = vi.fn()
+    const viewRun = vi.fn()
+    mocks.messageListActions.mockReturnValue({ navigateToRoute, updateMessageUiState: vi.fn() })
     render(
-      <MessageGroup
-        messages={[message]}
-        partsByMessageId={{
-          'report-copy': [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })]
-        }}
-      />
+      <ScheduledRunNavigationContext value={viewRun}>
+        <MessageGroup
+          messages={[message]}
+          partsByMessageId={{
+            'report-copy': [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })]
+          }}
+        />
+      </ScheduledRunNavigationContext>
     )
 
     expect(screen.queryByText(/PR #12 needs your review/)).not.toBeInTheDocument()
@@ -1525,6 +1531,9 @@ describe('MessageGroup', () => {
     expect(marker).toHaveTextContent('agent.session_delivery.scheduled_run.label Digest')
     fireEvent.click(within(marker).getByRole('button', { expanded: false }))
     expect(screen.getByTestId('scheduled-run-report-content')).toHaveTextContent('PR #12 needs your review.')
+    fireEvent.click(within(marker).getByRole('button', { name: 'agent.session_delivery.scheduled_run.open' }))
+    expect(viewRun).toHaveBeenCalledWith('task-1', 'run-1')
+    expect(navigateToRoute).not.toHaveBeenCalled()
   })
 
   it.each([
