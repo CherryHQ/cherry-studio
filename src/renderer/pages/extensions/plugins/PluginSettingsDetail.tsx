@@ -73,7 +73,7 @@ import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import McpPermissionTable from '../mcp/McpPermissionTable'
-import { getPluginDisplayName, getPluginFallbackIcon, usePluginCatalogCacheActions } from './usePluginCatalog'
+import { getPluginDisplayName, getPluginSettingsIcon, usePluginCatalogCacheActions } from './usePluginCatalog'
 
 const detailGroupClassName = cn(settingsFlatGroupClassName, 'first:mt-6')
 
@@ -383,7 +383,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   }, [])
 
   const entry = registry.getSettingsPage(pluginId)
-  const pluginIcon = registry.getPluginIcon(pluginId)
+  const pluginIcon = getPluginSettingsIcon(catalogItem, registry.getPluginIcon(pluginId))
   const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
   const displayName = catalogItem ? getPluginDisplayName(catalogItem, t) : pluginId
   const title = entry
@@ -700,9 +700,8 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             ) : (
               <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border-subtle p-1">
                 <PluginIcon
-                  icon={pluginIcon?.icon}
-                  fallback={getPluginFallbackIcon(catalogItem)}
-                  svgIcon={pluginIcon?.svgIcon}
+                  icon={pluginIcon.icon}
+                  svgIcon={pluginIcon.svgIcon}
                   prefer="svgIcon"
                   size={22}
                   className="size-full object-contain"
@@ -710,7 +709,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
               </span>
             )}
             <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2">
                 <h1 className="wrap-anywhere text-[22px] leading-7 font-semibold tracking-tight text-foreground">
                   {title}
                 </h1>
@@ -739,7 +738,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             </div>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-2">
             {hasContent && (
               <Switch
                 size="sm"

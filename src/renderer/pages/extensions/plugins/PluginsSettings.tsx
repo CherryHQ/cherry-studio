@@ -31,7 +31,7 @@ import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isTruePlugin } from '@shared/utils/pluginClassification'
 
-import { getPluginDisplayName, getPluginFallbackIcon, usePluginCatalog } from './usePluginCatalog'
+import { getPluginDisplayName, getPluginSettingsIcon, usePluginCatalog } from './usePluginCatalog'
 
 interface PluginsSettingsProps {
   readonly registry?: UiPluginRegistry
@@ -41,7 +41,7 @@ interface PreparedPluginItem {
   readonly item: PluginCatalogItem
   readonly title: string
   readonly description?: string
-  readonly pluginIcon?: PluginIconDescriptor
+  readonly pluginIcon: PluginIconDescriptor
   readonly haystack: string
   readonly buttonLabel: string
 }
@@ -60,7 +60,7 @@ interface PluginCatalogRowProps {
   readonly item: PluginCatalogItem
   readonly title: string
   readonly description?: string
-  readonly pluginIcon?: PluginIconDescriptor
+  readonly pluginIcon: PluginIconDescriptor
   readonly buttonLabel: string
   readonly pending: boolean
   readonly builtinBadgeLabel: string
@@ -99,23 +99,22 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
         className="cursor-pointer bg-transparent py-1">
         <SettingRow>
           {/* The basis keeps the badges readable: below it the controls wrap instead of squeezing this column. */}
-          <div className="flex min-w-0 grow basis-40 items-center gap-3">
+          <div className="flex min-w-0 grow basis-40 items-center gap-2.5">
             {logoDataUrl ? (
               <img
                 src={logoDataUrl}
                 alt={title}
                 loading="lazy"
                 decoding="async"
-                className="size-5 shrink-0 rounded object-contain"
+                className="size-4 shrink-0 rounded object-contain"
               />
             ) : (
               <PluginIcon
-                icon={pluginIcon?.icon}
-                fallback={getPluginFallbackIcon(item)}
-                svgIcon={pluginIcon?.svgIcon}
+                icon={pluginIcon.icon}
+                svgIcon={pluginIcon.svgIcon}
                 prefer="svgIcon"
-                size={20}
-                className="size-5 shrink-0 rounded object-contain text-muted-foreground"
+                size={16}
+                className="size-4 shrink-0 rounded object-contain text-muted-foreground"
               />
             )}
             <div className="min-w-0 flex-1">
@@ -269,7 +268,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
         settingsEntry && ((settingsEntry.contribution.schema?.length ?? 0) > 0 || settingsEntry.contribution.component)
       )
       const buttonLabel = hasSettingsPage || item.builtin ? configureLabel : detailsLabel
-      const pluginIcon = registry.getPluginIcon(item.id)
+      const pluginIcon = getPluginSettingsIcon(item, registry.getPluginIcon(item.id))
       const haystack =
         `${title} ${item.display?.displayName ?? ''} ${item.id} ${description ?? ''} ${item.display?.developerName ?? ''}`.toLowerCase()
 

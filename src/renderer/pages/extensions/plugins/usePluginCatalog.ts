@@ -7,6 +7,8 @@ import {
   CodeXml,
   Files,
   FolderOpen,
+  GitBranch,
+  Github,
   Globe,
   Image,
   LayoutTemplate,
@@ -17,6 +19,7 @@ import {
 import { useCallback } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
 
+import type { PluginIconDescriptor } from '@cherrystudio/plugin-sdk/ui'
 import { ipcApi } from '@renderer/ipc'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 
@@ -38,8 +41,14 @@ const builtinPlugins: Readonly<Record<string, { nameKey: string; icon: LucideIco
   'builtin.workspace': { nameKey: 'settings.plugins.names.builtin.workspace', icon: FolderOpen }
 }
 
-export function getPluginFallbackIcon(item: PluginCatalogItem | null) {
-  return item?.builtin ? builtinPlugins[item.id]?.icon : undefined
+export function getPluginSettingsIcon(
+  item: PluginCatalogItem | null,
+  registered?: PluginIconDescriptor
+): PluginIconDescriptor {
+  if (!item?.builtin) return registered ?? {}
+  if (item.id === 'builtin.vcs') return { icon: GitBranch }
+  if (item.id === 'builtin.github') return { icon: Github }
+  return registered ?? { icon: builtinPlugins[item.id]?.icon }
 }
 
 export function getPluginDisplayName(item: PluginCatalogItem, t: TFunction): string {
