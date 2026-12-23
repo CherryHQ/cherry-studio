@@ -13,6 +13,7 @@ import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -96,8 +97,17 @@ describe('expandPiSkillPrompt', () => {
       .run()
     dbh.db
       .insert(agentSessionTable)
-      .values({ id: sessionId, agentId, workspaceId: 'workspace', name: 'Test', orderKey: 'a0' })
+      .values({
+        id: sessionId,
+        agentId,
+        workspaceId: 'workspace',
+        name: 'Test',
+        orderKey: 'a0',
+        purpose: role === 'personal-assistant' ? 'coordinator' : 'ordinary'
+      })
       .run()
+    if (role === 'personal-assistant')
+      dbh.db.insert(personalAssistantTable).values({ scope: 'global', agentId, mainSessionId: sessionId }).run()
   }
 
   async function managedSkill(folderName: string, isEnabled = true, source = 'local') {

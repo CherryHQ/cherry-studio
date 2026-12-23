@@ -5,6 +5,7 @@ import * as z from 'zod'
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { updatePaSettings } from '@data/services/paSettings'
 import { loggerService } from '@logger'
 import { skillRelativePath, skillRoot, verifyMcpSkillFile } from '@main/ai/skills/mcpSkillContent'
 import { skillService } from '@main/ai/skills/SkillService'
@@ -12,6 +13,8 @@ import { bindSkillRead } from '@main/ai/toolApproval/mcpApproval'
 import { t } from '@main/i18n'
 import { remoteSkillTools } from '@shared/ai/tools/mcpSourcePolicy'
 import { buildGithubSkillResult, searchSkillMarketplaces } from '@shared/utils/skillMarketplace'
+
+import type { PaExtensionSettings } from './extensionsServer'
 
 const logger = loggerService.withContext('McpServer:Skills')
 
@@ -32,7 +35,7 @@ async function fetchMarketplaceJson(url: string): Promise<unknown> {
 }
 
 /** Keep marketplace grants scoped to the connection that issued the search results. */
-export function registerSkillMarketplace(server: McpServer, agentId: string): void {
+export function registerSkillMarketplace(server: McpServer, agentId: string, readSettings?: PaExtensionSettings): void {
   const issuedInstallSources = new Set<string>()
 
   server.registerTool(
@@ -99,7 +102,7 @@ export function registerSkillMarketplace(server: McpServer, agentId: string): vo
     {
       title: 'Install skill',
       description:
-        'Install one marketplace skill from an exact install_source returned by search_skills. Never clone or run npx yourself.',
+        'Install one marketplace skill from an exact install_source returned by search_skills. Personal Assistant installations apply to all its coordinators. Never clone or run npx yourself.',
       inputSchema: z.object({
         install_source: z
           .string()
@@ -116,13 +119,22 @@ export function registerSkillMarketplace(server: McpServer, agentId: string): vo
 
       // PluginManagerService validates the source prefix and resolves the exact directory through the
       // unified plugin pipeline without exposing direct ai/ -> features/ imports.
+      const source = readSettings?.('install_skill')
       const installed = await application.get('PluginManagerService').installRemoteSkill({ installSource })
-      // Enable the freshly-installed skill for the CURRENT agent only; enablement is per-agent.
-      const enabled = skillService.toggle({ skillId: installed.id, agentId, isEnabled: true })
+      const current = readSettings?.('install_skill')
+      if (source?.agentId !== current?.agentId || !!source !== !!current)
+        throw new Error('Personal Assistant binding changed')
+      const enabled = current
+        ? updatePaSettings({ skillUpdates: [{ skillId: installed.id, isEnabled: true }] }).skills.find(
+            (skill) => skill.id === installed.id
+          )
+        : skillService.toggle({ skillId: installed.id, agentId, isEnabled: true })
 
       const status =
         enabled?.isGlobalEnabled && enabled.isEnabled
-          ? ' and enabled for this agent'
+          ? current
+            ? ' and enabled for all Personal Assistant coordinators'
+            : ' and enabled for this agent'
           : enabled?.isGlobalEnabled === false
             ? ' (not active for this agent: currently disabled in Settings)'
             : ' (warning: failed to enable)'
@@ -140,28 +152,35 @@ export function registerSkillMarketplace(server: McpServer, agentId: string): vo
   )
 }
 
-export function registerRemoteMcpSkills(server: McpServer, agentId: string, sessionId: string): void {
+export function registerRemoteMcpSkills(
+  server: McpServer,
+  agentId: string,
+  sessionId: string,
+  readSettings?: PaExtensionSettings
+): void {
+  const selectedIds = (tool: string) => readSettings?.(tool)?.mcps ?? agentService.getAgent(agentId)?.mcps ?? []
   const identity = {
     server_id: z.string().min(1).describe('The Cherry-assigned server ID returned by list_mcp_skills.'),
     skill_uri: z.string().min(1).describe('The exact SKILL.md URI, scoped to that server.')
   }
   const fileInput = z.object({ ...identity, resource_uri: z.string().min(1) })
-  const selectedServer = (serverId: string) => {
+  const selectedServer = (serverId: string, tool: string) => {
     const server = mcpServerService.findByIdOrName(serverId)
     if (
       !server?.isActive ||
       server.id !== serverId ||
-      !(agentService.getAgent(agentId)?.mcps ?? []).some((id) => mcpServerService.findByIdOrName(id)?.id === serverId)
+      !selectedIds(tool).some((id) => mcpServerService.findByIdOrName(id)?.id === serverId)
     )
       throw new Error('MCP server is not selected for this agent')
     return server
   }
   const readSkill = async (
     { server_id: serverId, skill_uri: skillUri, resource_uri: uri }: z.infer<typeof fileInput>,
-    signal: AbortSignal
+    signal: AbortSignal,
+    tool: string
   ) => {
     signal.throwIfAborted()
-    const checkSource = bindSkillRead(() => selectedServer(serverId), skillUri)
+    const checkSource = bindSkillRead(() => selectedServer(serverId, tool), skillUri)
     const runtime = application.get('McpRuntimeService')
     const entry = await runtime.getSkill(serverId, skillUri, signal)
     if (entry.resources === 'dynamic') throw new Error(t('mcp.skills.dynamic'))
@@ -208,7 +227,7 @@ export function registerRemoteMcpSkills(server: McpServer, agentId: string, sess
     async (_input, ctx) => {
       const serverIds = [
         ...new Set(
-          (agentService.getAgent(agentId)?.mcps ?? []).flatMap((id) => {
+          selectedIds(remoteSkillTools.list).flatMap((id) => {
             const server = mcpServerService.findByIdOrName(id)
             return server?.isActive ? [server.id] : []
           })
@@ -218,7 +237,7 @@ export function registerRemoteMcpSkills(server: McpServer, agentId: string, sess
         serverIds.map(async (serverId) => {
           try {
             const skills = await application.get('McpCatalogService').listSkills(serverId, ctx.mcpReq.signal)
-            selectedServer(serverId)
+            selectedServer(serverId, remoteSkillTools.list)
             return { serverId, skills }
           } catch (error) {
             return { serverId, skills: [], error: error instanceof Error ? error.message : String(error) }
@@ -256,7 +275,11 @@ export function registerRemoteMcpSkills(server: McpServer, agentId: string, sess
       inputSchema: z.object(identity)
     },
     async (input, ctx) => {
-      const result = await readSkill({ ...input, resource_uri: input.skill_uri }, ctx.mcpReq.signal)
+      const result = await readSkill(
+        { ...input, resource_uri: input.skill_uri },
+        ctx.mcpReq.signal,
+        remoteSkillTools.load
+      )
       return { content: [{ type: 'text', text: JSON.stringify(result) }] }
     }
   )
@@ -269,7 +292,7 @@ export function registerRemoteMcpSkills(server: McpServer, agentId: string, sess
       inputSchema: fileInput
     },
     async (input, ctx) => {
-      const { content } = await readSkill(input, ctx.mcpReq.signal)
+      const { content } = await readSkill(input, ctx.mcpReq.signal, remoteSkillTools.read)
       return {
         content: [
           {

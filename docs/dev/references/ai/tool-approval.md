@@ -430,15 +430,16 @@ tool and arguments; client-side MCP retries (for example header mismatch or
 
 ## Personal Assistant approvals
 
-New global and project coordinators default to `auto`. Existing saved
-settings and worker permission modes stay unchanged. The Pi Durable
+The shared PA permission mode defaults to `auto`. Workers retain their
+own permission mode and approvals. The Pi Durable
 coordinator can assign, resume and transfer work within the current scope.
 A verified `dispatch_work` or `coordinate_project` call needs no separate
 confirmation for routing. Main binds the native
 call to its request, target, revision, policy and selected files. An
 invalid destination or attachment returns a tool error without opening
-an approval card. Creating an isolated Git worktree still requires a
-separate approval in `auto`. Its preview includes the destination,
+an approval card. An unavailable Git worktree provider returns a correction
+before asking for approval. With the VCS extension enabled, creating an isolated
+Git worktree still requires a separate approval in `auto`. Its preview includes the destination,
 instructions and selected files. A batch cannot request a new checkout.
 Main verifies each target when its item is admitted, including after an
 earlier item in the batch has started. An ordinary session ID identifies a

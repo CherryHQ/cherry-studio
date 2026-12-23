@@ -14,7 +14,7 @@
 | 谁决定要交付的内容？ | [总管之间传递当前输入的全文](#pa-coordinator-input)，Worker 收到总管编写的工作指令和已选附件。交接遵循[附件流转规则](#pa-session-attachments)和[工具契约](#pa-worker-instructions)。[附件测试](../../../src/main/ai/messages/__tests__/coordinatorAttachments.test.ts)覆盖同名文件、续接和撤权 |
 | 哪些动作需要用户介入？ | 普通派工不弹确认框。实际操作仍由 Cherry 权限策略判定。Worker 的审批回到原入口，创建 Git 工作树沿用既有策略。见[工具审批参考](../../dev/references/ai/tool-approval.md#personal-assistant-approvals) |
 | 定时计划如何履行？ | 总管可以整理指令和通知条件。Main 验证来源、目标和修订，执行 Agent 判断条件。[定时任务桌面场景](../../../tests/e2e/smoke/personalAssistantSchedules.test.ts)核对通知和恢复 |
-| 总管配置由谁维护？ | [方案 B](#pa-shared-settings)已确定。模型已经共用。外部 MCP、技能选择、禁用工具和默认权限模式仍需按下文接入 |
+| 总管配置由谁维护？ | [方案 B](#pa-shared-settings)沿用 PA 模型偏好。全局与项目总管从同一设置入口管理外部 MCP、技能、禁用工具和默认权限。工作会话保持原有配置 |
 | 如何核对已定契约？ | [工具契约中的三项决定](#pa-id-decisions)已确认。[普通会话接入与 Auto 权限](#pa-session-reuse)按本轮决定实施。第 6 节的候选 SP、工具示例和第 8 节的候选 IPC 说明设计意图。实际字段和行为以同分支的 [Coordinator 工具](../../../src/main/ai/mcp/servers/coordinatorTools.ts)、[IPC schema](../../../src/shared/ipc/schemas/ai.ts)和[运行时参考](../../dev/references/ai/agent-session-runtime.md#personal-assistant-work-requests)为准 |
 
 ### 设计与实施基线
@@ -1493,7 +1493,7 @@ Main 根据当前授权提供可核实的记录。总管优先使用已有上下
 | 用户技能 | 全局 PA 的 `agent_skill` 选择 | 继续应用 Extensions 开关和角色限制。项目本地技能随当前工作目录加载，不跨项目复制路径 |
 | 禁用工具与默认权限模式 | 全局 PA 的 `disabledTools` 和 `configuration.permission_mode` | 使用受支持的 Pi 模式。保留当前项目、计划和交互限制。单次审批、材料授权、可响应入口和 Worker 的执行权限不共享 |
 
-**接入建议，尚未实施。** Main 核验当前主会话绑定后，只解析表中的共享字段，保留执行者的真实身份。设置界面与安装工具必须读写同一配置来源。继续使用已有关系表和运行时更新通知，避免逐项目复制或新增同步服务。当前[安装测试](../../../src/main/ai/mcp/servers/__tests__/mcpManager.integration.test.ts#L50-L133)仍要求 MCP 只绑定当前总管，普通 Agent 更新接口也会拒绝修改总管。调整时保留受管保护，限制 PA 设置入口可写的字段。涉及全 PA 的变更明确说明影响范围，已有项目独有的权限不自动并入共享选择。
+**实现。** [共享设置页](../../../src/renderer/pages/personalAssistant/SharedAssistantSettings.tsx)通过 `/pa/settings` 读取和按字段保存设置。[主进程](../../../src/main/data/services/paSettings.ts)在已核验的全局 PA 身份上更新原有关系与字段，安装入口与设置页共享同一来源。普通 Agent 更新接口继续拒绝修改总管。已有项目的独有权限不会自动并入。
 
 **生效与验收。** 项目可能先于全局入口打开。全局配置从未建立时可使用内置默认值，首次保存时按需初始化。绑定已损坏时沿用原有阻断规则。已有连接按实际执行身份重新核对配置，撤权后下一次执行不能复用旧绑定，待处理审批按原调用重判。工具或技能集合变化沿用 Pi 新回合的连接重建机制，单纯权限变化不改写历史提示。用全局、先开的项目 A、后开的项目 B 和重启后的会话验证共享选择一致。再验证 A 的本地技能和记忆没有进入 B、普通会话和 Worker 设置未变。
 

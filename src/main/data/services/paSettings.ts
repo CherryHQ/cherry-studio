@@ -1,0 +1,135 @@
+import { asc, eq } from 'drizzle-orm'
+
+import { application } from '@application'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
+import type { DbOrTx } from '@data/db/types'
+import { t } from '@main/i18n'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import { PaPermissionModeSchema, type PaSettings, type UpdatePaSettings } from '@shared/data/api/schemas/paSettings'
+import { isBrowserMcpServer } from '@shared/utils/mcp'
+
+import definition from '../../../../resources/builtin-agents/personal-assistant/agent.json'
+import { agentGlobalSkillService } from './AgentGlobalSkillService'
+import { agentService } from './AgentService'
+import { assertProjectWorkAllowedTx } from './assistantProjects'
+import { parseBuiltinAgentDefaults } from './builtinAgentDefaults'
+import { mcpServerService } from './McpServerService'
+import { personalAssistantService as pa } from './PersonalAssistantService'
+import { isCoordinatorAgentTx } from './utils/coordinatorAgent'
+
+type PaSettingsSource = Omit<PaSettings, 'skills'> & { agentId?: string }
+
+function invalidBinding(): never {
+  throw DataApiErrorFactory.conflict(t('agent.builtin.personal_assistant.binding_invalid'), 'Personal Assistant')
+}
+
+function readSourceTx(tx: DbOrTx): PaSettingsSource {
+  const binding = pa.getGlobalBindingTx(tx)
+  if (!binding) {
+    const defaults = parseBuiltinAgentDefaults(BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT, definition)
+    return {
+      mcps: [],
+      disabledTools: [...(defaults.disabledTools ?? [])],
+      permissionMode: PaPermissionModeSchema.parse(defaults.configuration.permission_mode)
+    }
+  }
+  const { agentId } = binding
+  const row = tx
+    .select({ configuration: agentTable.configuration, disabledTools: agentTable.disabledTools })
+    .from(agentTable)
+    .where(eq(agentTable.id, agentId))
+    .get()
+  if (!row) invalidBinding()
+  const mode = PaPermissionModeSchema.safeParse(row.configuration.permission_mode ?? 'default')
+  if (!mode.success) invalidBinding()
+  const mcps = tx
+    .select({ id: agentMcpServerTable.mcpServerId })
+    .from(agentMcpServerTable)
+    .where(eq(agentMcpServerTable.agentId, agentId))
+    .orderBy(asc(agentMcpServerTable.createdAt))
+    .all()
+  return { agentId, mcps: mcps.map(({ id }) => id), disabledTools: row.disabledTools, permissionMode: mode.data }
+}
+
+export function getPaSettingsSource(sessionId: string, agentId: string): PaSettingsSource | undefined {
+  const db = application.get('DbService').getDb()
+  const binding = pa.getCoordinatorBindingTx(db, sessionId)
+  if (!binding && !isCoordinatorAgentTx(db, agentId) && pa.getPurpose(sessionId) !== 'coordinator') return
+  if (!binding || binding.agentId !== agentId) invalidBinding()
+  if (binding.workspaceId) assertProjectWorkAllowedTx(db, binding.workspaceId)
+  return readSourceTx(db)
+}
+
+// The running agent keeps its own identity, memory directory, paths and task permissions.
+export function resolveSessionAgentSettings(sessionId: string, agent: AgentEntity) {
+  if (agent.configuration?.builtin_role !== BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT) return { agent }
+  const settings = getPaSettingsSource(sessionId, agent.id)
+  if (!settings) invalidBinding()
+  return {
+    settings,
+    agent: {
+      ...agent,
+      mcps: settings.mcps,
+      disabledTools: settings.disabledTools,
+      configuration: { ...agent.configuration, permission_mode: settings.permissionMode }
+    }
+  }
+}
+
+export function listPaSkills(agentId?: string) {
+  if (agentId) return agentGlobalSkillService.list({ agentId })
+  return agentGlobalSkillService
+    .list()
+    .filter((skill) => skill.isGlobalEnabled)
+    .map((skill) => ({ ...skill, isEnabled: skill.source === 'builtin' }))
+}
+
+export function readPaSettings(): PaSettings {
+  const { agentId, ...settings } = readSourceTx(application.get('DbService').getDb())
+  return { ...settings, skills: listPaSkills(agentId) }
+}
+
+export function updatePaSettings({ mcps, skillUpdates, disabledTools, permissionMode }: UpdatePaSettings): PaSettings {
+  const configuration = permissionMode === undefined ? undefined : { permission_mode: permissionMode }
+  const { binding, notifyCreated } = application.get('DbService').withWriteTx((tx) => {
+    const result = pa.ensureGlobalTx(tx)
+    const id = result.binding.agentId
+    const current = tx
+      .select({ configuration: agentTable.configuration, updatedAt: agentTable.updatedAt })
+      .from(agentTable)
+      .where(eq(agentTable.id, id))
+      .get()
+    if (!current) invalidBinding()
+    if (mcps) {
+      const selected = readSourceTx(tx).mcps
+      for (const serverId of mcps) {
+        const server = mcpServerService.getByIdTx(tx, serverId)
+        if (isBrowserMcpServer(server) || (!server.isActive && !selected.includes(server.id)))
+          throw DataApiErrorFactory.notFound('McpServer', server.id)
+      }
+      agentService.replaceMcpsTx(tx, id, mcps)
+    }
+    if (skillUpdates) {
+      for (const update of skillUpdates) {
+        if (update.isEnabled && !agentGlobalSkillService.getByIdTx(tx, update.skillId)?.isGlobalEnabled)
+          throw DataApiErrorFactory.notFound('Skill', update.skillId)
+      }
+      agentGlobalSkillService.applyJoinUpdatesByAgentTx(tx, id, skillUpdates)
+    }
+    agentService.updateAgentTx(tx, id, {
+      updatedAt: Math.max(Date.now(), current.updatedAt + 1),
+      ...(disabledTools && { disabledTools }),
+      ...(configuration && { configuration: { ...current.configuration, ...configuration } })
+    })
+    return result
+  })
+  notifyCreated()
+  agentService.notifyAgentUpdated(binding.agentId, { mcps, skillUpdates, disabledTools, configuration })
+  for (const { skillId } of skillUpdates ?? []) agentGlobalSkillService.notifyAgentSkillChange(skillId)
+  notifyDataApiDataChange([{ endpoint: '/pa/settings' }])
+  return readPaSettings()
+}

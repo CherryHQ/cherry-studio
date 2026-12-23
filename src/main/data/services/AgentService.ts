@@ -1097,14 +1097,7 @@ export class AgentService {
             agentSessionService.updateTx(tx, session.id, { model: updates.model })
           }
           // Replace MCP associations if provided
-          if (newMcps !== undefined) {
-            tx.delete(agentMcpServerTable).where(eq(agentMcpServerTable.agentId, id)).run()
-            if (newMcps.length > 0) {
-              tx.insert(agentMcpServerTable)
-                .values(newMcps.map((mcpId) => ({ agentId: id, mcpServerId: mcpId })))
-                .run()
-            }
-          }
+          if (newMcps !== undefined) this.replaceMcpsTx(tx, id, newMcps)
           // Replace knowledge base associations if provided
           if (newKnowledgeBaseIds !== undefined) {
             tx.delete(agentKnowledgeBaseTable).where(eq(agentKnowledgeBaseTable.agentId, id)).run()
@@ -1134,6 +1127,19 @@ export class AgentService {
     if (clearedLocalModelSessionIds.length > 0) {
       agentSessionService.notifyReadModelChange(clearedLocalModelSessionIds, 'projection')
     }
+    return this.notifyAgentUpdated(id, updates, taskScheduleIds)
+  }
+
+  replaceMcpsTx(tx: DbOrTx, id: string, mcps: readonly string[]): void {
+    tx.delete(agentMcpServerTable).where(eq(agentMcpServerTable.agentId, id)).run()
+    if (mcps.length > 0) {
+      tx.insert(agentMcpServerTable)
+        .values(mcps.map((mcpServerId) => ({ agentId: id, mcpServerId })))
+        .run()
+    }
+  }
+
+  notifyAgentUpdated(id: string, updates: UpdateAgentDto, taskScheduleIds: string[] = []): AgentEntity | null {
     const updated = this.getAgent(id)
     if (updated) {
       this.notifyReadModelChange([id], 'projection')

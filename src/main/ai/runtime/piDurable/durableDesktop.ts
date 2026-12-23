@@ -4,6 +4,7 @@ import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { readCoordinatedMaterialDeliveryTx } from '@data/services/assistantMaterials'
+import { getPaSettingsSource } from '@data/services/paSettings'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
@@ -94,7 +95,8 @@ export async function prepareDurableDesktop(
       : undefined
   const cwd = getSessionWorkingDirectory(session)
   if (!restricted) await prepareAgentSessionWorkspaceDirectory(session)
-  let permissionMode = input.permissionModeOverride ?? agent.configuration?.permission_mode ?? 'default'
+  let modeOverride = input.permissionModeOverride
+  let permissionMode = modeOverride ?? agent.configuration?.permission_mode ?? 'default'
   const disabledNames = (owner: typeof agent) => {
     const configured = owner.disabledTools ?? []
     return resolveAgentCapabilities(owner).hostTools?.doctor
@@ -174,11 +176,37 @@ export async function prepareDurableDesktop(
       { name, serverName: coordinatorToolServer(name) }
     ])
   )
+  const catalogDisabled = (name: string) =>
+    isPiToolDisabled(disabled, name, mcp.metadata.get(name) ?? coordinatorMetadata.get(name))
   const toolPolicy: DurableToolPolicy = {
     getInteractionState: () =>
       application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId),
-    getPermissionMode: () => permissionMode,
-    isDisabled: (name) => isPiToolDisabled(disabled, name, mcp.metadata.get(name) ?? coordinatorMetadata.get(name))
+    // A settings update can precede asynchronous catalog reconciliation.
+    getPermissionMode: () =>
+      getCoordinatorRootThreadId
+        ? (modeOverride ?? getPaSettingsSource(session.id, agent.id)?.permissionMode ?? 'default')
+        : permissionMode,
+    isDisabled(name: string) {
+      if (catalogDisabled(name)) return true
+      if (!getCoordinatorRootThreadId) return false
+      // A warm connection can outlive an MCP binding. Never regain a revoked tool on this connection.
+      const source = getPaSettingsSource(session.id, agent.id)
+      const target = mcp.metadata.get(name)
+      const external = target && snapshot.mcpServerSnapshots.get(target.serverName)?.id
+      if (
+        !source ||
+        (external && !source.mcps.includes(external)) ||
+        isPiToolDisabled(
+          new Set(source.disabledTools.map(normalizePiDisabledToolId)),
+          name,
+          target ?? coordinatorMetadata.get(name)
+        )
+      ) {
+        disabled.add(name)
+        return true
+      }
+      return false
+    }
   }
   const durableRoot =
     root?.getNativeRootThreadId && root.readSubmission
@@ -234,7 +262,6 @@ export async function prepareDurableDesktop(
         agentDataPath,
         shellEnv
       })
-    const { isDisabled } = toolPolicy
     const scheduledNoticeScope = projectRoot ? 'project' : getCoordinatorRootThreadId ? 'global' : 'work'
     const managed = input.managedSchedule
     const plan =
@@ -244,7 +271,7 @@ export async function prepareDurableDesktop(
     const canManage = () =>
       !sandbox &&
       !resolveAgentCapabilities(agent).hostTools?.doctor &&
-      !['shell_task_list', 'shell_task_read', 'shell_task_stop'].some(isDisabled)
+      !['shell_task_list', 'shell_task_read', 'shell_task_stop'].some(toolPolicy.isDisabled)
     const approval = {
       canManageShell: canManage,
       sessionId: input.sessionId,
@@ -568,7 +595,7 @@ export async function prepareDurableDesktop(
     ])
     const disabledTools = installed
       .flatMap((extension) => extension.tools ?? [])
-      .filter((tool) => isDisabled(tool.name))
+      .filter((tool) => catalogDisabled(tool.name))
     const environment = new NodeExecutionEnv({
       cwd,
       shellPath: process.platform === 'win32' ? (autoDiscoverGitBash() ?? undefined) : undefined,
@@ -579,7 +606,7 @@ export async function prepareDurableDesktop(
     const agentConfig: AgentChange = {
       extensions: rootExtensions,
       tools: restricted
-        ? rootExtensions.flatMap((extension) => extension.tools ?? []).filter((tool) => !isDisabled(tool.name))
+        ? rootExtensions.flatMap((extension) => extension.tools ?? []).filter((tool) => !catalogDisabled(tool.name))
         : { remove: disabledTools },
       ...(restricted && { compaction: { enabled: false } }),
       cwd,
@@ -614,7 +641,7 @@ export async function prepareDurableDesktop(
       tools: {
         remove: installed
           .flatMap((extension) => extension.tools ?? [])
-          .filter((tool) => isDisabled(tool.name) || isGenUiTool(tool.name))
+          .filter((tool) => catalogDisabled(tool.name) || isGenUiTool(tool.name))
       },
       cwd,
       instructions: null
@@ -645,7 +672,14 @@ export async function prepareDurableDesktop(
         const mode = next.permissionModeOverride ?? current.agent.configuration?.permission_mode ?? 'default'
         // The approval gate reads the mode per tool call, so a change applies mid-turn from the next call.
         const permissionChanged = mode !== permissionMode
+        modeOverride = next.permissionModeOverride
         permissionMode = mode
+        if (getCoordinatorRootThreadId) {
+          for (const [name, target] of mcp.metadata) {
+            const external = snapshot.mcpServerSnapshots.get(target.serverName)?.id
+            if (external && !current.agent.mcps?.includes(external)) names.add(name)
+          }
+        }
         disabled = active ? new Set([...disabled, ...names]) : names
         return { signature: current.signature, permissionChanged }
       },

@@ -16,11 +16,14 @@ import {
 } from '@shared/data/api/schemas/personalAssistant'
 import type { HandlersFor } from '@shared/data/api/types'
 
+import { paSettingsHandlers } from './paSettings'
+
 function scheduleAvailability() {
   return application.getExisting('AgentJobsService') ? { schedulingEnabled: true as const } : {}
 }
 
 export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = {
+  ...paSettingsHandlers,
   '/pa/scopes': {
     GET: async () => {
       const availability = scheduleAvailability()

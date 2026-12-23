@@ -1,4 +1,5 @@
 import { agentService } from '@data/services/AgentService'
+import { resolveSessionAgentSettings } from '@data/services/paSettings'
 import { resolveAgentMcpToolExposure, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { resolveLinkedNotifyChannel } from '@main/ai/runtime/linkedNotifyChannel'
 import { buildPiMcpToolName, isPiToolDisabled } from '@main/ai/runtime/piDurable/piMcpExtension'
@@ -14,8 +15,9 @@ export class AttachmentCapabilityError extends Error {
 
 /** Keep acceptance and the actual claim aligned with the Pi tool catalog. */
 export function assertMaterialReader(sessionId: string, agentId: string) {
-  const agent = agentService.getAgent(agentId)
-  if (agent?.type !== 'pi-durable') throw new AttachmentCapabilityError()
+  const owner = agentService.getAgent(agentId)
+  if (owner?.type !== 'pi-durable') throw new AttachmentCapabilityError()
+  const { agent } = resolveSessionAgentSettings(sessionId, owner)
   const options = { channelLinked: resolveLinkedNotifyChannel(sessionId, agentId) !== null }
   const serverName = CHERRY_MCP_SERVER.FILES
   if (!resolveMountedMcpServers(agent, options).has(serverName)) throw new AttachmentCapabilityError()

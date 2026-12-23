@@ -1438,8 +1438,11 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           return 'rebuild'
         const nextInput = { ...this.input, ...input, permissionModeOverride: input.permissionModeOverride }
         const next = await this.desktop!.reconcile(nextInput, this.active)
-        if (next.permissionChanged) {
-          await this.handle!.durable.permissionModeChanged()
+        if (next.permissionChanged) await this.handle!.durable.permissionModeChanged()
+        if (
+          next.permissionChanged ||
+          (this.desktop!.coordinatorRoot && next.signature !== this.desktop!.snapshot.signature)
+        ) {
           await toolApprovalRegistry.reevaluate(this.input.sessionId, this.context?.id)
         }
         if (

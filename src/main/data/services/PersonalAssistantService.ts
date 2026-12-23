@@ -242,6 +242,11 @@ class PersonalAssistantService {
     return this.ensureCoordinator()
   }
 
+  ensureGlobalTx(tx: DbOrTx) {
+    const result = this.ensureCoordinatorTx(tx)
+    return { binding: result.binding, notifyCreated: () => this.notifyCoordinatorCreated(result) }
+  }
+
   ensureProjectCoordinator(workspaceId: string): PersonalAssistantBinding {
     return this.ensureCoordinator(workspaceId)
   }

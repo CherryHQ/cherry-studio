@@ -23,6 +23,7 @@ import { hasRunningCoordinatedDeliveryTx, isManagedSessionTx } from '@data/servi
 import { resolveSessionModel } from '@data/services/coordinatorModel'
 import { requireManagedScheduleContextTx } from '@data/services/managedScheduleContext'
 import { modelService } from '@data/services/ModelService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { attachErrorPartIfMissing } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { assertScheduledReservationTx } from '@main/ai/agents/paScheduleAdmission'
@@ -100,6 +101,7 @@ import {
   isAgentSessionTopic
 } from '@shared/ai/agentSessionTopic'
 import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY, type AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { getProviderModelId, type ExecutionId } from '@shared/ai/executionIdentity'
 import {
@@ -2028,8 +2030,15 @@ export class AgentSessionRuntimeService extends BaseService {
   private async handleAgentUpdated(agentId: string, updates: UpdateAgentDto, agent: AgentEntity): Promise<void> {
     const modelEdited = Object.prototype.hasOwnProperty.call(updates, 'model')
     const reconciles: Promise<void>[] = []
-    for (const entry of this.entries.values()) {
-      if (entry.agentId !== agentId) continue
+    const shared =
+      agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT &&
+      personalAssistantService.getGlobalBinding()?.agentId === agentId
+    for (const entry of shared ? this.allEntries() : this.entries.values()) {
+      if (entry.agentId !== agentId) {
+        if (shared && personalAssistantService.getCoordinatorBinding(entry.sessionId)?.agentId === entry.agentId)
+          reconciles.push(this.reconcileEntryConnection(entry))
+        continue
+      }
 
       // A cleared model (`PATCH { model: null }`) is unroutable only when no
       // session override remains — a session with its own model stays routable.

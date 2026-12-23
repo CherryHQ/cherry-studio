@@ -49,7 +49,17 @@ to verify a decision. A project can coordinate related work when needed.
 Use `vcc_recall` for missing prior decisions and `list_work` for current facts.
 They also load enabled skills and native project instructions such as `AGENTS.md`.
 Their fixed role uses the native base and skips the workspace `system.md` override.
-An Agent's own skill selections, MCP bindings and conversation history stay with that Agent.
+The global coordinator owns the external MCP selections, enabled library skills,
+disabled tools and default permission mode for both coordinator levels. The
+shared settings view reads and patches these choices through `/pa/settings`.
+Tool installation checks the calling session and targets the same settings.
+Workspace skills, session history, memory and individual approvals stay local.
+A project opened before the global coordinator exists uses the bundled defaults.
+
+A permission mode change applies to the next check on a live connection.
+Revoked tools cannot continue through an old connection. Pi refreshes the tool
+catalog and skill paths when it rebuilds the connection. It keeps prior reminder
+messages unchanged.
 
 A root's role and execution profile determine which coordination and schedule
 tools Pi registers. A new event can add a reminder. It leaves the declared

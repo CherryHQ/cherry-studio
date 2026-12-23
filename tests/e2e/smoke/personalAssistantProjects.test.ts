@@ -772,3 +772,278 @@ test('opens a worktree with consent and preserves an intervening edit at its ori
   expect(model.unexpectedRequests()).toBe(0)
   record('Separate output survived restart in one worktree without touching the main checkout.')
 })
+
+test('shares coordinator settings with an existing project and preserves them across restart', async ({
+  desktop
+}, testInfo) => {
+  const { first, model, evidence, record } = desktop
+  const { mkdir } = await import('node:fs/promises')
+  const { startMcpImportServer } = await import('../regression/fixtures/mcpImportServer')
+  const { selectSidebarApp } = await import('../regression/helpers/navigation')
+  const mcp = await startMcpImportServer()
+  try {
+    const page = first.page
+    await openAssistant(page)
+    const global = await assistantBinding(page)
+    const project = await createProject(page, 'Shared configuration project')
+    const projectSurface = (target: Page) => uiLocator(target, 'projects.view').filter({ visible: true })
+    const inputName = 'Ask a question or give me a task'
+    const openProject = async (target: Page) => {
+      await selectSidebarApp(target, 'Projects')
+      const view = projectSurface(target)
+      await view
+        .getByRole('navigation', { name: 'Projects' })
+        .getByRole('link', { name: project.name, exact: true })
+        .click()
+      await expect(view.getByRole('textbox', { name: inputName })).toBeEditable({ timeout })
+      return view
+    }
+    const bindingStatus = async (target: Page) => {
+      const response = await target.evaluate(
+        (workspaceId) =>
+          window.api.dataApi.request({
+            id: 'pa-settings-binding',
+            method: 'GET',
+            path: '/pa/scopes/binding-status',
+            params: { workspaceId }
+          }),
+        project.workspaceId
+      )
+      expect(response.status).toBe(200)
+      return z
+        .object({ status: z.literal('bound'), binding: z.object({ agentId: z.string(), mainSessionId: z.string() }) })
+        .parse(response.data).binding
+    }
+    const readSettings = async (target: Page) => {
+      const response = await target.evaluate(() =>
+        window.api.dataApi.request({ id: 'pa-settings-projection', method: 'GET', path: '/pa/settings' })
+      )
+      expect(response.status).toBe(200)
+      return z
+        .object({
+          mcps: z.array(z.string()),
+          disabledTools: z.array(z.string()),
+          permissionMode: z.string(),
+          skills: z.array(z.object({ id: z.string(), name: z.string(), isEnabled: z.boolean() }))
+        })
+        .parse(response.data)
+    }
+    const openSettings = async (target: Page, view: ReturnType<typeof projectSurface>) => {
+      await view.getByRole('button', { name: 'Project settings', exact: true }).click()
+      await target.getByRole('dialog').getByRole('button', { name: 'Shared assistant settings', exact: true }).click()
+      const dialog = target.getByRole('dialog', { name: 'Shared assistant settings' })
+      await expect(dialog).toBeVisible({ timeout })
+      return dialog
+    }
+
+    const initialView = await openProject(page)
+    const original = await bindingStatus(page)
+    expect(original.agentId).not.toBe(global.agentId)
+    expect(original.mainSessionId).not.toBe(global.mainSessionId)
+    const rawAgentSettings = (id: string) =>
+      profileRows(
+        "SELECT json_extract(configuration, '$.permission_mode') AS permissionMode, disabled_tools AS disabledTools FROM agent WHERE id=?",
+        id
+      )
+    const originalProjectSettings = rawAgentSettings(original.agentId)
+    const workerSettings = () =>
+      profileRows(
+        "SELECT id, json_extract(configuration, '$.permission_mode') AS permissionMode, disabled_tools AS disabledTools FROM agent WHERE json_extract(configuration, '$.builtin_role')='assistant'"
+      )
+    const originalWorkerSettings = workerSettings()
+    const baselinePrompt = 'Establish the project coordinator baseline.'
+    const baselineAnswer = 'The original project coordinator is ready.'
+    await initialView.getByRole('textbox', { name: inputName }).fill(baselinePrompt)
+    await initialView.getByRole('button', { name: 'Send', exact: true }).click()
+    const baseline = await model.user('receive the project baseline request', baselinePrompt)
+    expect(
+      z
+        .array(z.object({ function: z.object({ name: z.string() }) }))
+        .parse(baseline.body.tools)
+        .map(({ function: tool }) => tool.name)
+    ).toContain('bash')
+    const baselinePublished = await callTool(model, baseline, 'publish the project baseline', paTools.publish, {
+      message: baselineAnswer
+    })
+    model.answer(baselinePublished.request, 'complete the initial project turn', privateText)
+    await expect(initialView.getByRole('log').getByText(baselineAnswer, { exact: true })).toHaveCount(1, { timeout })
+    await expect
+      .poll(
+        () =>
+          profileRows(
+            `SELECT r.status FROM agent_session_message m
+      JOIN agent_session_message r ON r.id=m.reply_id WHERE m.session_id=? AND m.role='user'
+      ORDER BY m.created_at DESC LIMIT 1`,
+            original.mainSessionId
+          ),
+        { timeout }
+      )
+      .toEqual([{ status: 'success' }])
+    record('Started the original project coordinator with shell available before changing shared settings')
+
+    const serverName = 'PA settings local echo'
+    const server = await page.evaluate(
+      ({ name, baseUrl }) =>
+        window.api.dataApi.request({
+          id: 'pa-settings-local-mcp',
+          method: 'POST',
+          path: '/mcp-servers',
+          body: { name, type: 'streamableHttp', baseUrl, isActive: true, isTrusted: true }
+        }),
+      { name: serverName, baseUrl: `${mcp.url}/mcp` }
+    )
+    expect(server.status).toBe(201)
+    const serverId = z.object({ id: z.string() }).parse(server.data).id
+    const skillName = 'pa-shared-settings-fixture'
+    const skillDirectory = testInfo.outputPath(skillName)
+    await mkdir(skillDirectory, { recursive: true })
+    await writeFile(
+      join(skillDirectory, 'SKILL.md'),
+      `---\nname: ${skillName}\ndescription: Verify the shared coordinator skill marker.\n---\nReport settings evidence when asked.\n`
+    )
+    const imported = await page.evaluate(
+      (directoryPath) => window.api.ipcApi.request('skill.install_from_directory', { directoryPath }),
+      skillDirectory
+    )
+    const skill = z
+      .object({
+        ok: z.literal(true),
+        data: z.object({ success: z.literal(true), data: z.object({ id: z.string(), name: z.string() }) })
+      })
+      .parse(imported).data.data
+    expect(skill.name).toBe(skillName)
+    const servers = await page.evaluate(() =>
+      window.api.dataApi.request({ id: 'pa-settings-list-mcp', method: 'GET', path: '/mcp-servers' })
+    )
+    expect(servers.status).toBe(200)
+    expect(servers.data).toMatchObject({
+      items: expect.arrayContaining([expect.objectContaining({ id: serverId, isActive: true })])
+    })
+    await page.reload()
+    await openAssistant(page)
+    const settings = await openSettings(page, surface(page))
+    const mcpSwitch = settings.getByRole('switch', { name: serverName, exact: true })
+    await expect(mcpSwitch).not.toBeChecked()
+    await mcpSwitch.click()
+    await settings.getByRole('tab', { name: 'Skills', exact: true }).click()
+    const skillSwitch = settings.getByRole('switch', { name: skillName, exact: true })
+    await expect(skillSwitch).not.toBeChecked()
+    await skillSwitch.click()
+    await settings.getByRole('tab', { name: 'Built-in tools', exact: true }).click()
+    const shellSwitch = settings.getByRole('switch', { name: 'Run shell commands', exact: true })
+    await expect(shellSwitch).toBeChecked()
+    await shellSwitch.click()
+    const permissionLabel = 'Permission mode'
+    await settings.getByRole('combobox', { name: permissionLabel, exact: true }).click()
+    await page.getByRole('option', { name: 'Ask Before Acting', exact: true }).click()
+    await settings.getByRole('button', { name: 'Save', exact: true }).click()
+    const expectedSettings = () => ({
+      mcps: [serverId],
+      disabledTools: expect.arrayContaining(['bash']),
+      permissionMode: 'default',
+      skills: expect.arrayContaining([expect.objectContaining({ id: skill.id, isEnabled: true })])
+    })
+    await expect.poll(() => readSettings(page), { timeout }).toMatchObject(expectedSettings())
+    await expect(settings.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+    await settings.getByRole('button', { name: 'Close', exact: true }).click()
+    record('Saved external MCP, installed skill, disabled shell and permission mode from the global UI')
+
+    const verifyProjectSettings = async (target: Page, view: ReturnType<typeof projectSurface>) => {
+      const dialog = await openSettings(target, view)
+      await expect(dialog.getByRole('switch', { name: serverName, exact: true })).toBeChecked({ timeout })
+      await expect(dialog.getByRole('combobox', { name: permissionLabel, exact: true })).toContainText(
+        'Ask Before Acting'
+      )
+      await dialog.getByRole('tab', { name: 'Skills', exact: true }).click()
+      await expect(dialog.getByRole('switch', { name: skillName, exact: true })).toBeChecked()
+      await dialog.getByRole('tab', { name: 'Built-in tools', exact: true }).click()
+      await expect(dialog.getByRole('switch', { name: 'Run shell commands', exact: true })).not.toBeChecked()
+      await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    }
+    let connectorToolName: string | undefined
+    const projectTurn = async (view: ReturnType<typeof projectSurface>, prompt: string, answer: string) => {
+      await view.getByRole('textbox', { name: inputName }).fill(prompt)
+      await view.getByRole('button', { name: 'Send', exact: true }).click()
+      const turn = await model.user('receive a project coordinator input', prompt)
+      const offered = z
+        .array(z.object({ function: z.object({ name: z.string() }) }))
+        .parse(turn.body.tools)
+        .map(({ function: tool }) => tool.name)
+      expect(offered).not.toContain('bash')
+      expect(inspectRequest(turn).containsText(skillName)).toBe(true)
+      const isEchoTool = (name: string) => /^mcp__.*__mp134_echo(?:_[0-9a-f]{8})?$/i.test(name)
+      let ready = turn
+      let echoName = offered.find(isEchoTool)
+      if (!echoName) {
+        const found = await callTool(model, turn, 'discover the selected loopback connector', paTools.search, {
+          query: 'mp134_echo',
+          limit: 1
+        })
+        expect(toolText(found.request, found.call)).toMatch(/mp134.?echo/i)
+        ready = found.request
+        echoName = z
+          .array(z.object({ function: z.object({ name: z.string() }) }))
+          .parse(ready.body.tools)
+          .map(({ function: tool }) => tool.name)
+          .find(isEchoTool)
+      }
+      if (!echoName) throw new Error('The selected loopback connector is unavailable to the project')
+      if (connectorToolName) expect(echoName).toBe(connectorToolName)
+      connectorToolName = echoName
+      const echoed = await callTool(model, ready, 'call the selected loopback connector', echoName, { message: prompt })
+      expect(toolText(echoed.request, echoed.call)).toContain(prompt)
+      expect(mcp.calls).toContain(prompt)
+      const sent = await callTool(model, echoed.request, 'publish the project configuration result', paTools.publish, {
+        message: answer
+      })
+      const id = toolJson(sent.request, sent.call, publicationShape).message_id
+      model.answer(sent.request, 'complete the project configuration turn', privateText)
+      await expect(view.getByRole('log').getByText(answer, { exact: true })).toHaveCount(1, { timeout })
+      await expect
+        .poll(
+          () =>
+            profileRows(
+              `SELECT r.status FROM agent_session_message m
+        JOIN agent_session_message r ON r.id=m.reply_id WHERE m.session_id=? AND m.role='user'
+        ORDER BY m.created_at DESC LIMIT 1`,
+              original.mainSessionId
+            ),
+          { timeout }
+        )
+        .toEqual([{ status: 'success' }])
+      return id
+    }
+
+    const view = await openProject(page)
+    expect(await bindingStatus(page)).toEqual(original)
+    await verifyProjectSettings(page, view)
+    const prompt = 'Check the newly shared coordinator configuration.'
+    const answer = 'The selected project capabilities are available.'
+    const firstAnswer = await projectTurn(view, prompt, answer)
+    record('The already-open project used shared runtime settings while keeping its original identity')
+
+    const reopened = await desktop.restart()
+    expect(await assistantBinding(reopened)).toEqual(global)
+    const restored = await openProject(reopened)
+    expect(await bindingStatus(reopened)).toEqual(original)
+    expect(await readSettings(reopened)).toMatchObject(expectedSettings())
+    await verifyProjectSettings(reopened, restored)
+    await expect(restored.getByRole('log').getByText(prompt, { exact: true })).toHaveCount(1)
+    await expect(restored.getByRole('log').getByText(answer, { exact: true })).toHaveCount(1)
+    const secondAnswer = await projectTurn(
+      restored,
+      'Check the saved coordinator configuration after restart.',
+      'The shared configuration survived restart.'
+    )
+    expect(secondAnswer).not.toBe(firstAnswer)
+    expect(rawAgentSettings(original.agentId)).toEqual(originalProjectSettings)
+    expect(workerSettings()).toEqual(originalWorkerSettings)
+    expect(model.unexpectedRequests()).toBe(0)
+    evidence.sharedConfiguration = { global, project: original, serverId, skillId: skill.id, firstAnswer, secondAnswer }
+    record(
+      'Restart retained coordinator identity and history, shared runtime selections and ordinary assistant settings'
+    )
+  } finally {
+    await mcp.close()
+  }
+})

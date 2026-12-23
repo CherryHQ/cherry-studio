@@ -5,6 +5,7 @@ import type { CherryUIMessage, MessageSnapshot } from '@shared/data/types/messag
 import { type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 
 import { AgentWorkspaceNameSchema } from './agentWorkspaces'
+import type { PaSettingsSchemas } from './paSettings'
 
 export const ProjectStateSchema = z.enum(['active', 'paused', 'archived'])
 export type ProjectScope = {
@@ -127,7 +128,7 @@ export type WorkProcessRun = {
 }
 export type WorkProcess = { delivered: boolean; runs: WorkProcessRun[]; olderCursor?: string }
 
-export type PersonalAssistantSchemas = {
+export type PersonalAssistantSchemas = PaSettingsSchemas & {
   '/pa/works/:id/process': {
     GET: { params: { id: string }; query: WorkProcessQuery; response: WorkProcess }
   }

@@ -28,6 +28,7 @@ import type { ProjectScope, UpdateProject } from '@shared/data/api/schemas/perso
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { OutputFor } from '@shared/ipc/types'
 
+import { SharedAssistantSettings } from './SharedAssistantSettings'
 import { useProjectScopes, workspaceLabel } from './useProjectScopes'
 
 const stateKeys = {
@@ -77,7 +78,12 @@ export function ProjectScopePicker({
   )
 }
 
-type SettingsView = { kind: 'list' } | { kind: 'create' } | { kind: 'enable' } | { kind: 'edit'; workspaceId: string }
+type SettingsView =
+  | { kind: 'list' }
+  | { kind: 'create' }
+  | { kind: 'enable' }
+  | { kind: 'edit'; workspaceId: string }
+  | { kind: 'shared' }
 
 type ProjectSettingsProps = {
   workspaceId?: string
@@ -91,13 +97,15 @@ export function ProjectSettings({ workspaceId, onSaved, trigger, open, onOpenCha
   const { t } = useTranslation()
   const { projects, error, isLoading, refresh } = useProjectScopes(open)
   const [view, setView] = useState<SettingsView>({ kind: 'list' })
+  const [dialogContent, setDialogContent] = useState<HTMLDivElement | null>(null)
   const [name, setName] = useState('')
   const [createRejected, setCreateRejected] = useState(false)
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
   const creationKeys = useRef(new Map<string, string>())
   const nameId = useId()
-  const activeView: SettingsView = workspaceId ? { kind: 'edit', workspaceId } : view
+  const activeView: SettingsView = workspaceId && view.kind !== 'shared' ? { kind: 'edit', workspaceId } : view
+  const shared = activeView.kind === 'shared'
   const editing =
     activeView.kind === 'edit' && projects.find((project) => project.workspaceId === activeView.workspaceId)
 
@@ -161,20 +169,25 @@ export function ProjectSettings({ workspaceId, onSaved, trigger, open, onOpenCha
         </Tooltip>
       ) : null}
       <DialogContent
+        ref={setDialogContent}
         size="lg"
         className="flex max-h-[calc(100dvh-2rem)] flex-col"
         guardDismiss={busy}
         showCloseButton={!busy}
         closeLabel={t('common.close')}>
         <DialogHeader>
-          <DialogTitle>{t('personal_assistant.project.settings')}</DialogTitle>
-          <DialogDescription>{t('personal_assistant.project.settings_help')}</DialogDescription>
+          <DialogTitle>
+            {t(shared ? 'personal_assistant.shared_settings.title' : 'personal_assistant.project.settings')}
+          </DialogTitle>
+          <DialogDescription>
+            {t(shared ? 'personal_assistant.shared_settings.scope' : 'personal_assistant.project.settings_help')}
+          </DialogDescription>
         </DialogHeader>
         <ScrollArea
           className="-m-1 min-h-0"
           viewportProps={{ className: 'overscroll-contain' }}
           contentProps={{ className: 'flex flex-col gap-4 p-1' }}>
-          {!workspaceId && activeView.kind !== 'list' ? (
+          {(!workspaceId && activeView.kind !== 'list') || shared ? (
             <Button
               variant="ghost"
               size="sm"
@@ -184,7 +197,7 @@ export function ProjectSettings({ workspaceId, onSaved, trigger, open, onOpenCha
               {t('common.back')}
             </Button>
           ) : null}
-          {error && activeView.kind !== 'create' ? (
+          {error && activeView.kind !== 'create' && !shared ? (
             <Alert
               type="error"
               message={t('personal_assistant.project.load_error')}
@@ -195,11 +208,22 @@ export function ProjectSettings({ workspaceId, onSaved, trigger, open, onOpenCha
               }
             />
           ) : null}
-          {isLoading && activeView.kind !== 'create' ? (
+          {isLoading && activeView.kind !== 'create' && !shared ? (
             <p role="status" className="text-sm text-muted-foreground">
               {t('common.loading')}
             </p>
           ) : null}
+          {activeView.kind === 'list' || activeView.kind === 'edit' ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="self-start"
+              disabled={busy}
+              onClick={() => setView({ kind: 'shared' })}>
+              {t('personal_assistant.shared_settings.title')}
+            </Button>
+          ) : null}
+          {shared && <SharedAssistantSettings busy={busy} run={run} portalContainer={dialogContent} />}
           {activeView.kind === 'list' ? (
             <>
               <div className="flex flex-wrap gap-2">
