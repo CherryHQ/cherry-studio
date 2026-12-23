@@ -367,17 +367,24 @@ export class DoctorService extends BaseService {
     return this.runSelected(input.subject, input.tier, ids)
   }
 
-  /** Runs the contextual quick checks plus only the connectivity checks applicable to the resolved subject. */
-  async runContextualDiagnosis(subjectRef: DoctorConnectivitySubject): Promise<DoctorRunResult> {
+  /**
+   * Runs the contextual quick checks plus only the connectivity checks applicable to the resolved subject.
+   * A `rerun` of a model-less operation also runs its provider's model-free live checks (AC2).
+   */
+  async runContextualDiagnosis(
+    subjectRef: DoctorConnectivitySubject,
+    options: { readonly rerun?: boolean } = {}
+  ): Promise<DoctorRunResult> {
     if (!this.allReady) throw new Error('Doctor is not ready')
     const subject = this.resolveSubject(subjectRef)
     if (subjectRef.kind === 'operation' && !subject?.modelId) {
-      // AC2: a live run adds the provider's model-free checks (DNS, TLS, proxy); model probes stay filtered out.
-      const providerIds = subject?.providerId
-        ? this.implicitCheckIds(subjectRef, 'live', subject).filter(
-            (id) => DOCTOR_CHECK_CATALOG[id].tier === 'live' && DOCTOR_CHECK_CATALOG[id].scope !== 'global'
-          )
-        : []
+      // AC2: the first diagnosis stays on system checks; a rerun adds DNS, TLS and proxy, never model probes.
+      const providerIds =
+        options.rerun && subject?.providerId
+          ? this.implicitCheckIds(subjectRef, 'live', subject).filter(
+              (id) => DOCTOR_CHECK_CATALOG[id].tier === 'live' && DOCTOR_CHECK_CATALOG[id].scope !== 'global'
+            )
+          : []
       const ids = this.selectChecks(
         [...this.implicitCheckIds(subjectRef, 'quick', subject), ...providerIds],
         'live',

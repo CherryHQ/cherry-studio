@@ -66,7 +66,7 @@ export const doctorRequestSchemas = {
     output: z.custom<DoctorRunResult>()
   }),
   'diagnostics.doctor.run_contextual': defineRoute({
-    input: z.object({ subject: contextualSubjectSchema }).strict(),
+    input: z.object({ subject: contextualSubjectSchema, rerun: z.boolean().optional() }).strict(),
     output: z.custom<DoctorRunResult>()
   }),
   'diagnostics.doctor.cancel': defineRoute({
