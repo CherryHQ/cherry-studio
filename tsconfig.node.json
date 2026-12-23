@@ -90,6 +90,7 @@
     "packages/cherry-avatar/src/**/*",
     "src/shared/**/*",
     "tests/__mocks__/**/*",
+    "tests/electronPool/**/*",
     "tests/helpers/**/*",
     "packages/web-search/src/**/*",
     "packages/protocol/src/domain/**/*",

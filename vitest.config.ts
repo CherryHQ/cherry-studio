@@ -3,6 +3,7 @@ import { resolve } from 'path'
 import { defineConfig } from 'vitest/config'
 
 import electronViteConfig from './electron.vite.config'
+import { electronPool } from './tests/electronPool'
 
 // The repository intentionally remains CommonJS while Vite bundles its TypeScript
 // config files. Native config loading cannot parse that combination yet.
@@ -40,12 +41,6 @@ export default defineConfig({
         test: {
           name: 'main',
           environment: 'node',
-          // pool: 'forks' — better-sqlite3 is a NAN/V8 native addon that is not safe under
-          // worker_threads (its finalizers crash at thread teardown — SIGSEGV at process exit).
-          // Forks give each worker a clean V8 isolate. (This mirrors Vitest 3's own default pool,
-          // which is `forks` for native-addon safety; the global config below overrides it back
-          // to the faster `threads` for the non-native projects.)
-          pool: 'forks',
           setupFiles: ['tests/main.setup.ts'],
           include: [
             'src/main/**/*.{test,spec}.{ts,tsx}',
@@ -98,6 +93,8 @@ export default defineConfig({
         test: {
           name: 'scripts',
           environment: 'node',
+          // Development tools run on the system Node, so their tests do too.
+          pool: 'threads',
           include: ['scripts/**/*.{test,spec}.{ts,tsx}', 'scripts/**/__tests__/**/*.{test,spec}.{ts,tsx}'],
           benchmark: {
             include: ['scripts/**/*.bench.{ts,tsx}', 'scripts/**/__tests__/**/*.bench.{ts,tsx}']
@@ -111,6 +108,7 @@ export default defineConfig({
           name: 'aiCore',
           environment: 'node',
           // Extending the package config bypasses root config inheritance.
+          pool: electronPool,
           maxWorkers,
           include: [
             'packages/aiCore/**/*.{test,spec}.{ts,tsx}',
@@ -160,10 +158,6 @@ export default defineConfig({
         test: {
           name: 'preload',
           environment: 'node',
-          // vitest shards per (groupOrder, pool) bucket and rejects buckets smaller
-          // than the shard count; preload's single test file must share main's forks
-          // pool (CI always runs it alongside main) instead of crashing --shard=i/3.
-          pool: 'forks',
           include: ['src/preload/**/*.{test,spec}.ts', 'src/preload/**/__tests__/**/*.{test,spec}.ts']
         }
       },
@@ -337,7 +331,8 @@ export default defineConfig({
       ]
     },
     testTimeout: 20000,
-    pool: 'threads',
+    // Product code ships on Electron's Node and V8, not the system Node that runs Vitest.
+    pool: electronPool,
     maxWorkers
   }
 })
