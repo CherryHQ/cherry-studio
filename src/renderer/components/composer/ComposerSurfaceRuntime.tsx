@@ -2377,7 +2377,7 @@ export default function ComposerSurfaceRuntime({
 
   const unifiedPanelAvailable = useMemo(() => {
     // Recompute when runtime launchers register or unregister.
-    void toolLaunchersVersion
+    toolLaunchersVersion
     if (!quickPanelReady || !quickPanelEnabled) return false
 
     return hasUnifiedQuickPanelRootContent(getToolLaunchers?.() ?? [], {

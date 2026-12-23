@@ -607,8 +607,7 @@ export class ClaudeOwner {
           case 'refused':
             break
           default: {
-            const exhaustive: never = message
-            void exhaustive
+            message satisfies never
           }
         }
         input.projection.publish([], { source: 'live', message })
@@ -768,8 +767,7 @@ export class ClaudeOwner {
         case 'session_writes_lost':
           break
         default: {
-          const exhaustive: never = message
-          void exhaustive
+          message satisfies never
         }
       }
     } else if (message.type === 'result') {
@@ -788,8 +786,7 @@ export class ClaudeOwner {
         case 'prompt_suggestion':
           break
         default: {
-          const exhaustive: never = message
-          void exhaustive
+          message satisfies never
         }
       }
     }

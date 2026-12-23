@@ -11,6 +11,7 @@ import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
 import { SignatureClient, type SignatureHeaders, type SignatureOptions } from '@main/ai/provider/cherryai'
+import { tryGzipJsonBody } from '@main/ai/utils/gzipRequestBody'
 import {
   BaseService,
   DependsOn,
@@ -79,6 +80,12 @@ const PORTAL_SIGN_IN_TTL_MS = 10 * 60_000
 // `catalog=full` asks for every published model; servers keep the legacy entitled-only list for older clients.
 const CLOUD_MODEL_CATALOG_PATH = '/v1/models?limit=1000&catalog=full'
 const CLOUD_GATEWAY_CATALOG_PATH = '/v1/gateway/models'
+// Aligned with cherry-studio-cloud-api PR #359: only these POST routes accept Content-Encoding: gzip.
+const CLOUD_MODEL_INFERENCE_PATHS = new Set(['/v1/messages', '/v1/chat/completions'])
+const CLOUD_SIGNED_GZIP_MAX_UNCOMPRESSED_BYTES = 32 * 1024 * 1024
+const CLOUD_GUEST_GZIP_MAX_UNCOMPRESSED_BYTES = 4 * 1024 * 1024
+const isCloudModelInferencePost = (method: string, pathname: string) =>
+  method === 'POST' && CLOUD_MODEL_INFERENCE_PATHS.has(pathname)
 // The gateway catalog is optional: it waits at most 5 s and settles as null 1 s before the sync deadline,
 // so a stalled read never fails the entitlement sync in-app use needs.
 const CLOUD_GATEWAY_CATALOG_TIMEOUT_MS = 5_000
@@ -287,6 +294,16 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise
     signal.addEventListener('abort', onAbort, { once: true })
     promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
   })
+}
+
+function sessionRequiredResponse(error: CherryCloudSessionRequiredError): Response {
+  return new Response(
+    JSON.stringify({
+      type: 'error',
+      error: { type: 'authentication_error', message: error.message }
+    }),
+    { status: 401, headers: { 'Content-Type': 'application/json' } }
+  )
 }
 
 @Injectable('CherryCloudService')
@@ -1537,22 +1554,25 @@ export class CherryCloudService extends BaseService {
       init?.signal?.throwIfAborted()
       if (error instanceof CherryCloudRefreshError) return error.response.clone()
       if (!(error instanceof CherryCloudSessionRequiredError)) throw error
-      return new Response(
-        JSON.stringify({
-          type: 'error',
-          error: { type: 'authentication_error', message: error.message }
-        }),
-        { status: 401, headers: { 'Content-Type': 'application/json' } }
-      )
+      return sessionRequiredResponse(error)
     }
     const url = this.resolveRequestUrl(path, session.apiOrigin)
     const headers = new Headers(init?.headers)
-    const idempotencyKey =
-      url.pathname === '/v1/messages' || url.pathname === '/v1/chat/completions'
-        ? (headers.get('Idempotency-Key') ?? createIdempotencyKey())
-        : undefined
+    const idempotencyKey = CLOUD_MODEL_INFERENCE_PATHS.has(url.pathname)
+      ? (headers.get('Idempotency-Key') ?? createIdempotencyKey())
+      : undefined
     const generation = this.sessionGeneration
-    let response = await this.signedFetch(url, init, session, { bearer: true, idempotencyKey })
+    let response: Response
+    try {
+      response = await this.signedFetch(url, init, session, {
+        bearer: true,
+        idempotencyKey,
+        expectedSessionGeneration: generation
+      })
+    } catch (error) {
+      if (error instanceof CherryCloudSessionRequiredError) return sessionRequiredResponse(error)
+      throw error
+    }
     if (isAccountDisabled(response)) {
       await this.clearSession(session, 'disabled')
       return response
@@ -1601,7 +1621,16 @@ export class CherryCloudService extends BaseService {
     session = this.cloudState.session
 
     discardResponse(response)
-    response = await this.signedFetch(url, init, session, { bearer: true, idempotencyKey })
+    try {
+      response = await this.signedFetch(url, init, session, {
+        bearer: true,
+        idempotencyKey,
+        expectedSessionGeneration: generation
+      })
+    } catch (error) {
+      if (error instanceof CherryCloudSessionRequiredError) return sessionRequiredResponse(error)
+      throw error
+    }
     if (requiresLogin(response)) await this.clearSession(session, signOutReason(response))
     if (
       idempotencyKey &&
@@ -1894,18 +1923,26 @@ export class CherryCloudService extends BaseService {
     url: URL,
     init: CherryCloudRequestInit | undefined,
     session: ProductSession,
-    options: { bearer: boolean; idempotencyKey?: string }
+    options: { bearer: boolean; idempotencyKey?: string; expectedSessionGeneration?: number }
   ): Promise<Response> {
     init?.signal?.throwIfAborted()
     if (url.origin !== new URL(session.apiOrigin).origin) throw new Error('Cherry Cloud session origin mismatch')
     const device = this.cloudState.device
     if (!device) throw new Error('Cherry Cloud device credentials are unavailable')
+    const ensureSessionActive = () => {
+      if (
+        options.expectedSessionGeneration !== undefined &&
+        (this.sessionGeneration !== options.expectedSessionGeneration || this.cloudState.session !== session)
+      ) {
+        throw new CherryCloudSessionRequiredError()
+      }
+    }
     const machineCode = this.machineCode ?? (await getMachineCode())
     init?.signal?.throwIfAborted()
     if (this.cloudState.device !== device) throw new Error('Cherry Cloud device credentials changed')
+    ensureSessionActive()
     this.machineCode = machineCode
     const method = (init?.method ?? 'GET').toUpperCase()
-    const body = Buffer.from(init?.body ?? '', 'utf8')
     const headers = new Headers(init?.headers)
     for (const name of [
       'Cherry-Device-ID',
@@ -1919,6 +1956,23 @@ export class CherryCloudService extends BaseService {
       headers.delete(name)
     }
     headers.delete('Content-Encoding')
+    const rawBytes = Buffer.from(init?.body ?? '', 'utf8')
+    let body: Uint8Array<ArrayBuffer> = rawBytes
+    if (isCloudModelInferencePost(method, url.pathname) && rawBytes.byteLength > 0) {
+      // Reuse rawBytes to avoid encoding large JSON bodies twice during compression.
+      const compressed = await tryGzipJsonBody(rawBytes, {
+        maxUncompressedBytes: CLOUD_SIGNED_GZIP_MAX_UNCOMPRESSED_BYTES,
+        signal: init?.signal
+      })
+      init?.signal?.throwIfAborted()
+      if (this.cloudState.device !== device) throw new Error('Cherry Cloud device credentials changed')
+      ensureSessionActive()
+      if (compressed !== null) {
+        body = compressed
+        headers.set('Content-Encoding', 'gzip')
+        headers.delete('Content-Length')
+      }
+    }
     headers.set('Cherry-Device-ID', session.deviceId)
     if (options.bearer) headers.set('Authorization', `Bearer ${session.accessToken}`)
     else headers.delete('Authorization')
@@ -1939,7 +1993,7 @@ export class CherryCloudService extends BaseService {
       method,
       redirect: 'error',
       headers,
-      body: body.byteLength > 0 ? Buffer.from(body) : undefined
+      body: body.byteLength > 0 ? body : undefined
     })
   }
 
@@ -2017,17 +2071,37 @@ export class CherryCloudService extends BaseService {
   /** A pre-login request: the client HMAC over method, path, query and exact body, with no session headers. */
   private async guestFetch(path: string, init: CherryCloudRequestInit): Promise<Response> {
     const url = this.resolveRequestUrl(path)
+    const method = (init.method ?? 'GET').toUpperCase()
     const headers = new Headers(init.headers)
     headers.delete('Authorization')
+    headers.delete('Content-Encoding')
     for (const name of [...headers.keys()]) if (name.toLowerCase().startsWith('cherry-')) headers.delete(name)
+    let wireBody: Uint8Array<ArrayBuffer> | null = null
+    if (isCloudModelInferencePost(method, url.pathname) && init.body) {
+      wireBody = await tryGzipJsonBody(init.body, {
+        maxUncompressedBytes: CLOUD_GUEST_GZIP_MAX_UNCOMPRESSED_BYTES,
+        signal: init.signal
+      })
+      init.signal?.throwIfAborted()
+      if (wireBody !== null) {
+        headers.set('Content-Encoding', 'gzip')
+        headers.delete('Content-Length')
+      }
+    }
     const signature = this.clientSignature({
-      method: init.method ?? 'GET',
+      method,
       path: url.pathname,
       query: url.search.slice(1),
-      body: init.body ?? ''
+      body: wireBody ?? init.body ?? ''
     })
     for (const [name, value] of Object.entries(signature)) headers.set(name, value)
-    return net.fetch(url.toString(), { ...init, headers, redirect: 'error' })
+    return net.fetch(url.toString(), {
+      ...init,
+      method,
+      headers,
+      body: wireBody ?? init.body,
+      redirect: 'error'
+    })
   }
 
   /** The pre-login client HMAC; it gates unauthenticated requests but never identifies a user. */

@@ -1,5 +1,17 @@
 # @cherrystudio/provider-registry
 
+## 0.11.5
+
+### Patch Changes
+
+- [#29555](https://github.com/CherryHQ/cherry-studio/pull/29555) [`475e94d`](https://github.com/CherryHQ/cherry-studio/commit/475e94d51cd014a758ef2b5f33a27c6bfaf43df4) Thanks [@1lck](https://github.com/1lck)! - Normalize listing suffixes such as `:free` when matching reasoning-family controls, wire dialects, and toggle policies.
+
+## 0.11.4
+
+### Patch Changes
+
+- [#28827](https://github.com/CherryHQ/cherry-studio/pull/28827) [`5e630b0`](https://github.com/CherryHQ/cherry-studio/commit/5e630b06a55f53dee829fc2315c20bf748cc3431) Thanks [@ousugo](https://github.com/ousugo)! - Add Gemini Helium for the native Gemini API and retain its OpenRouter catalog offer.
+
 ## 0.11.3
 
 ### Patch Changes

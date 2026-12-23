@@ -6,28 +6,17 @@ import type { ToolCallView } from '../tools/model/toolCallView'
 import type { ToolRenderItem } from '../tools/toolResponse'
 import { joinRuns, type Runs } from './livePartRanges'
 import type { PlaceholderStatus } from './PlaceholderBlock'
-import { digestToolItem, explorationKind, mergeToolGroupDigest, type ToolGroupDigest } from './toolGroupDigest'
+import { digestToolItem, mergeToolGroupDigest, type ToolGroupDigest } from './toolGroupDigest'
 
 export interface AddressedEntry {
   key: string
   part: CherryMessagePart
 }
-export type ProcessDisplayUnit =
-  | { kind: 'entry'; key: string; entry: AddressedEntry }
-  | {
-      kind: 'explore-fold'
-      key: string
-      digest: ToolGroupDigest
-      first: ToolRenderItem
-      last: ToolRenderItem
-      items: Range<ToolRenderItem>
-    }
 export interface HistoryRun {
   key: string
   kind: 'process' | 'content' | 'images' | 'video' | 'barrier'
   entries: Range<AddressedEntry>
   end: AddressedEntry
-  displayUnits?: Runs<ProcessDisplayUnit>
 }
 export type HistorySection =
   | {
@@ -56,23 +45,6 @@ export interface PartLayout {
   status?: PlaceholderStatus
 }
 
-function joinDisplayUnits(left: ProcessDisplayUnit, right: ProcessDisplayUnit): ProcessDisplayUnit | undefined {
-  if (
-    left.kind !== 'explore-fold' ||
-    right.kind !== 'explore-fold' ||
-    !!left.digest.webCount !== !!right.digest.webCount
-  )
-    return
-  return {
-    kind: 'explore-fold',
-    key: left.key,
-    digest: mergeToolGroupDigest(left.digest, right.digest),
-    first: left.first,
-    last: right.last,
-    items: concat(left.items, right.items)!
-  }
-}
-
 function mergeOptionalDigest(
   left: ToolGroupDigest | undefined,
   right: ToolGroupDigest | undefined
@@ -94,8 +66,7 @@ function joinHistory(left: HistoryRun, right: HistoryRun): HistoryRun | undefine
   return {
     ...left,
     entries: concat(left.entries, right.entries)!,
-    end: right.end,
-    displayUnits: joinRuns(left.displayUnits, right.displayUnits, joinDisplayUnits)
+    end: right.end
   }
 }
 
@@ -151,16 +122,11 @@ export function layoutPart(
   const entries = single(key, entry)
   const hasUnsettledPart = isUnsettledProcessPart(part, tool)
   const digest = tool ? digestToolItem(tool) : undefined
-  const displayUnit: ProcessDisplayUnit =
-    tool && explorationKind(tool)
-      ? { kind: 'explore-fold', key, digest: digest!, first: tool, last: tool, items: single(key, tool) }
-      : { kind: 'entry', key, entry }
   const run: HistoryRun = {
     key,
     kind,
     entries,
-    end: entry,
-    displayUnits: { first: displayUnit }
+    end: entry
   }
   const process = kind === 'process' || sealAsProcess
   const section: HistorySection = keepInline

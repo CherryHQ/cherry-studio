@@ -22,7 +22,9 @@ import {
   type MessageListProviderValue,
   type MessageListSelectionState,
   type MessageListState,
-  type MessageRenderConfig
+  type MessageRenderConfig,
+  type MessageTurnDiffStore,
+  type MessageTurnDiffSummary
 } from './types'
 
 /**
@@ -108,6 +110,10 @@ const MessageListUiSelectorsContext = createContext<MessageListUiSelectorsValue 
 const MessageListActivityContext = createContext<MessageListActivityValue | null>(null)
 const MessageListEditingContext = createContext<string | null>(null)
 const MessageListCitationRegistryContext = createContext<CitationPartsRegistry | null>(null)
+const MessageListTurnDiffStoreContext = createContext<MessageTurnDiffStore | undefined>(undefined)
+
+const noopTurnDiffSubscribe = () => () => {}
+const emptyTurnDiffSnapshot = () => undefined
 
 /**
  * Cross-turn citation registry. Keyed on the stable id order and the history
@@ -235,9 +241,11 @@ export const MessageListProvider = ({
                           <MessageListUiStaticContext value={uiStatic}>
                             <MessageListUiSelectorsContext value={uiSelectors}>
                               <MessageListActivityContext value={activity}>
-                                <MessageListEditingContext value={state.editingMessageId ?? null}>
-                                  {children}
-                                </MessageListEditingContext>
+                                <MessageListTurnDiffStoreContext value={state.turnDiffStore}>
+                                  <MessageListEditingContext value={state.editingMessageId ?? null}>
+                                    {children}
+                                  </MessageListEditingContext>
+                                </MessageListTurnDiffStoreContext>
                               </MessageListActivityContext>
                             </MessageListUiSelectorsContext>
                           </MessageListUiStaticContext>
@@ -438,6 +446,22 @@ export const useMessageListEditingId = (): string | null => use(MessageListEditi
 export const useMessagePriorCitationParts = (messageId: string): readonly CherryMessagePart[] => {
   const registry = use(MessageListCitationRegistryContext) ?? EMPTY_CITATION_PARTS_REGISTRY
   return useMemo(() => getPriorCitationParts(registry, messageId), [registry, messageId])
+}
+
+export const useOptionalMessageTurnDiffStore = (): MessageTurnDiffStore | undefined =>
+  use(MessageListTurnDiffStoreContext)
+
+export const useMessageTurnDiff = (messageId?: string): MessageTurnDiffSummary | undefined => {
+  const store = use(MessageListTurnDiffStoreContext)
+  const subscribe = useCallback(
+    (listener: () => void) => (store && messageId ? store.subscribe(messageId, listener) : noopTurnDiffSubscribe()),
+    [messageId, store]
+  )
+  const getSnapshot = useCallback(
+    () => (store && messageId ? store.getSnapshot(messageId) : emptyTurnDiffSnapshot()),
+    [messageId, store]
+  )
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
 /**
