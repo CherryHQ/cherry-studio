@@ -605,6 +605,8 @@ describe('NodeProxyBackend fetch dispatcher lifecycle', () => {
       expect(underlyingCloseSpy).toHaveBeenCalled()
       expect(underlyingAgent.closed).toBe(true)
       expect(underlyingAgent.destroyed).toBe(true)
+      // The forwarded continuation's settlement transitions the wrapper to destroyed on a macrotask.
+      await new Promise((resolve) => setTimeout(resolve, 0))
       await expect(
         undiciFetch('http://closed-after-redirect.invalid/', { dispatcher: firstDispatcher })
       ).rejects.toMatchObject({
@@ -664,6 +666,8 @@ describe('NodeProxyBackend fetch dispatcher lifecycle', () => {
       expect(underlyingCloseSpy).toHaveBeenCalled()
       expect(underlyingAgent.closed).toBe(true)
       expect(underlyingAgent.destroyed).toBe(true)
+      // The forwarded continuation's settlement transitions the wrapper to destroyed on a macrotask.
+      await new Promise((resolve) => setTimeout(resolve, 0))
       await expect(
         undiciFetch('http://closed-after-disable.invalid/', { dispatcher: firstDispatcher })
       ).rejects.toMatchObject({
@@ -826,6 +830,65 @@ describe('NodeProxyBackend fetch dispatcher lifecycle', () => {
       origin.release()
       await backend.configure(undefined, null, [], () => env.restore())
       await Promise.all([target.close(), origin.close(), proxy.close()])
+      expect(getGlobalDispatcher()).toBe(initialDispatcher)
+    }
+  })
+
+  it('keeps a retiring wrapper alive across a multi-hop redirect chain held past the settlement timer', async () => {
+    const initialDispatcher = getGlobalDispatcher()
+    const env = captureProxyEnv()
+    const finalTarget = await startTestHttpServer((_request, response) => response.end('chained-redirect-ok'))
+    const middle = await startDelayedRedirectServer(`${finalTarget.url}/final`)
+    const origin = await startDelayedRedirectServer(`${middle.url}/redirect`)
+    const proxy = await startForwardingProxyServer()
+    const backend = new NodeProxyBackend()
+
+    try {
+      await backend.configure(
+        proxy.url,
+        { kind: 'http', url: proxy.url, displayOrigin: proxy.url },
+        ['127.0.0.1'],
+        () => env.setHttpProxy(proxy.url)
+      )
+      const firstDispatcher = getGlobalDispatcher()
+      const firstCloseSpy = vi.spyOn(firstDispatcher, 'close')
+      const underlyingAgent = Reflect.get(firstDispatcher, 'proxyDispatcher') as {
+        closed: boolean
+        destroyed: boolean
+      }
+
+      const fetchPromise = undiciFetch(`${origin.url}/redirect`)
+      await origin.requestArrived
+
+      await backend.configure(undefined, null, [], () => env.restore())
+      await firstCloseSpy.mock.results[0].value
+      expect(underlyingAgent.closed).toBe(true)
+      expect(underlyingAgent.destroyed).toBe(true)
+      expect(proxy.getHits()).toHaveLength(0)
+
+      origin.release()
+      await middle.requestArrived
+      // Hold the second hop past the retirement timer so the forwarded lifetime alone keeps the wrapper open.
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      middle.release()
+
+      const response = await fetchPromise
+      expect(response.status).toBe(200)
+      expect(await response.text()).toBe('chained-redirect-ok')
+      expect(proxy.getHits()).toHaveLength(0)
+
+      // After the forwarded chain settles and yields a macrotask, new dispatches fail as destroyed.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      await expect(
+        undiciFetch('http://closed-after-chained-redirect.invalid/', { dispatcher: firstDispatcher })
+      ).rejects.toMatchObject({
+        cause: expect.objectContaining({ code: 'UND_ERR_DESTROYED' })
+      })
+    } finally {
+      origin.release()
+      middle.release()
+      await backend.configure(undefined, null, [], () => env.restore())
+      await Promise.all([finalTarget.close(), middle.close(), origin.close(), proxy.close()])
       expect(getGlobalDispatcher()).toBe(initialDispatcher)
     }
   })

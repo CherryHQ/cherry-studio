@@ -69,9 +69,12 @@ function wrapDispatchHandler(handler: Dispatcher.DispatchHandler, settle: () => 
   })
 }
 
+type DispatchKind = 'proxy' | 'direct' | 'forwarded'
+
 class SelectiveDispatcher extends Dispatcher {
   private activeProxyDispatches = 0
   private activeDirectDispatches = 0
+  private activeForwardedDispatches = 0
   private retiring = false
   private closed = false
   private closePromise: Promise<void> | null = null
@@ -91,11 +94,11 @@ class SelectiveDispatcher extends Dispatcher {
 
   dispatch(opts: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler) {
     if (!this.closed && this.retiring) {
-      // Forward in-flight continuations (such as 302 redirects) to the active dispatcher without
-      // pinning this obsolete proxy agent open until the replacement response finishes.
+      // Forward in-flight continuations (such as 302 redirects) to the active dispatcher and track
+      // only this wrapper's retirement lifetime, so obsolete proxy cleanup stays independent.
       const candidate = this.getActiveDispatcher?.()
       const fallback = candidate && candidate !== this ? candidate : this.directDispatcher
-      return fallback.dispatch(opts, handler)
+      return this.dispatchTracked(fallback, opts, handler, 'forwarded')
     }
 
     if (this.closed) {
@@ -108,9 +111,9 @@ class SelectiveDispatcher extends Dispatcher {
     }
     if (opts.origin && this.shouldByPass(opts.origin.toString())) {
       // Track direct dispatches separately so delayed redirects still forward while close() does not wait on them.
-      return this.dispatchTracked(this.directDispatcher, opts, handler, false)
+      return this.dispatchTracked(this.directDispatcher, opts, handler, 'direct')
     }
-    return this.dispatchTracked(this.proxyDispatcher, opts, handler, true)
+    return this.dispatchTracked(this.proxyDispatcher, opts, handler, 'proxy')
   }
 
   close(): Promise<void> {
@@ -118,7 +121,7 @@ class SelectiveDispatcher extends Dispatcher {
       return this.closePromise
     }
 
-    if (this.activeProxyDispatches === 0 && this.activeDirectDispatches === 0) {
+    if (this.hasNoActiveDispatches()) {
       this.closed = true
       this.closePromise = this.closeProxyDispatcherOnce()
       return this.closePromise
@@ -153,26 +156,30 @@ class SelectiveDispatcher extends Dispatcher {
     target: Dispatcher,
     opts: Dispatcher.DispatchOptions,
     handler: Dispatcher.DispatchHandler,
-    isProxied: boolean
+    kind: DispatchKind
   ): boolean {
-    if (isProxied) {
+    if (kind === 'proxy') {
       this.activeProxyDispatches++
-    } else {
+    } else if (kind === 'direct') {
       this.activeDirectDispatches++
+    } else {
+      this.activeForwardedDispatches++
     }
     let settled = false
     const settle = () => {
       if (settled) return
       settled = true
-      if (isProxied) {
+      if (kind === 'proxy') {
         this.activeProxyDispatches--
         if (this.retiring && this.activeProxyDispatches === 0) {
           void this.closeProxyDispatcherOnce().finally(() => this.finishClose())
         }
-      } else {
+      } else if (kind === 'direct') {
         this.activeDirectDispatches--
+      } else {
+        this.activeForwardedDispatches--
       }
-      if (this.retiring && this.activeProxyDispatches === 0 && this.activeDirectDispatches === 0) {
+      if (this.retiring && this.hasNoActiveDispatches()) {
         this.scheduleMarkClosed()
       }
     }
@@ -193,6 +200,10 @@ class SelectiveDispatcher extends Dispatcher {
     }
   }
 
+  private hasNoActiveDispatches(): boolean {
+    return this.activeProxyDispatches === 0 && this.activeDirectDispatches === 0 && this.activeForwardedDispatches === 0
+  }
+
   private scheduleMarkClosed(): void {
     if (this.settleTimer !== null || !this.retiring || this.closed) {
       return
@@ -201,7 +212,7 @@ class SelectiveDispatcher extends Dispatcher {
     // before this retired dispatcher transitions to closed.
     this.settleTimer = setTimeout(() => {
       this.settleTimer = null
-      if (this.retiring && !this.closed && this.activeProxyDispatches === 0 && this.activeDirectDispatches === 0) {
+      if (this.retiring && !this.closed && this.hasNoActiveDispatches()) {
         this.retiring = false
         this.closed = true
       }
