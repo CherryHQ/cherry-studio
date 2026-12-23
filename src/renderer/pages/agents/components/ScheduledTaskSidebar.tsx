@@ -211,9 +211,9 @@ export function ScheduledTaskGroup({
     paused: t('agent.tasks.status.paused'),
     completed: t('agent.tasks.status.completed')
   }[status]
-  const [expandedOverride, setExpandedOverride] = useState<boolean>()
-  const expanded = expandedOverride ?? (source.total > 0 || source.isLoading || !!source.error)
+  const [expanded, setExpanded] = useState(true)
   const contentId = useId()
+  if (!source.isLoading && !source.error && source.total === 0) return null
   return (
     <section aria-label={statusLabel} className="mt-1">
       <h2>
@@ -222,7 +222,7 @@ export function ScheduledTaskGroup({
           className="h-8 w-full justify-start gap-2 rounded-lg px-2.5 text-xs font-normal text-muted-foreground hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover"
           aria-expanded={expanded}
           aria-controls={contentId}
-          onClick={() => setExpandedOverride(!expanded)}>
+          onClick={() => setExpanded(!expanded)}>
           {statusLabel}
           <span className="text-foreground-tertiary tabular-nums">{source.total}</span>
           <ChevronDown

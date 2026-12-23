@@ -176,17 +176,6 @@ export function TaskDetailActions({
           {t(paused ? 'scheduledTasks.resume' : 'agent.tasks.pause')}
         </Button>
       )}
-      {task.status !== 'completed' && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-muted-foreground"
-          disabled={busy}
-          onClick={() => setEditOpen(true)}>
-          <PencilLine aria-hidden />
-          {t('common.edit')}
-        </Button>
-      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
@@ -199,6 +188,12 @@ export function TaskDetailActions({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          {task.status !== 'completed' && (
+            <DropdownMenuItem disabled={busy} onSelect={() => setEditOpen(true)}>
+              <PencilLine />
+              {t('common.edit')}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem variant="destructive" disabled={busy} onSelect={() => setDeleteOpen(true)}>
             <Trash2 />
             {t('agent.tasks.delete.label')}

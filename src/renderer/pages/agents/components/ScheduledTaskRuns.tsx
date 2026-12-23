@@ -197,7 +197,7 @@ function TaskRunRow({
     : run.sessionId
       ? { label: t('scheduledTasks.run.viewProcess'), run: () => onViewProcess(run) }
       : null
-  const duration = running ? status.elapsed : run.durationMs !== null ? formatDuration(run.durationMs, t) : null
+  const duration = !running && run.durationMs != null ? formatDuration(run.durationMs, t) : null
   const resultFirst =
     !showTask &&
     !!detail?.trim() &&
@@ -228,7 +228,8 @@ function TaskRunRow({
         <span
           className={cn(
             'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-xs leading-5 text-muted-foreground',
-            showTask && '@lg:grid-cols-[minmax(0,1fr)_5.5rem_minmax(3.5rem,auto)]'
+            showTask && '@lg:grid-cols-[minmax(0,1fr)_5.5rem]',
+            showTask && status.elapsed && '@lg:grid-cols-[minmax(0,1fr)_5.5rem_auto]'
           )}>
           {showTask && (
             <>
@@ -255,14 +256,9 @@ function TaskRunRow({
               {detail}
             </span>
           )}
-          {duration && (
-            <span
-              className={cn(
-                'col-start-2 text-right tabular-nums',
-                resultFirst && 'self-start',
-                showTask && '@lg:col-start-3'
-              )}>
-              {duration}
+          {status.elapsed && (
+            <span className={cn('col-start-2 text-right tabular-nums', showTask && '@lg:col-start-3')}>
+              {status.elapsed}
             </span>
           )}
         </span>
@@ -281,7 +277,7 @@ function TaskRunRow({
     </>
   )
 
-  const showDetail = !!detail && truncated
+  const tooltip = [duration && `${status.label} · ${duration}`, truncated && detail].filter(Boolean).join('\n')
   const rowClass =
     'relative flex items-start gap-2 rounded-lg px-2.5 py-3.5 focus-visible:bg-resource-list-row-hover @lg:gap-4'
   const row = open ? (
@@ -302,11 +298,11 @@ function TaskRunRow({
     <div
       ref={ref}
       className={cn('flex flex-col rounded-lg transition-colors duration-700', focused && flash && 'bg-primary/10')}>
-      {open || showDetail ? (
+      {open || tooltip ? (
         <Tooltip
           asChild
-          content={detail}
-          isDisabled={!showDetail}
+          content={tooltip}
+          isDisabled={!tooltip}
           placement="bottom-start"
           className="max-h-60 max-w-md overflow-y-auto whitespace-pre-wrap break-words">
           <RovingFocusGroup.Item asChild focusable>
@@ -381,7 +377,7 @@ export function TaskRunList({
     )
   }
   const days = groupRunsByDay(runs, t)
-  // One tab stop for the whole list: arrow keys move between the runs that open something.
+  // One tab stop for the whole list: arrow keys reach both actions and run details.
   return (
     <div className="flex flex-col gap-1">
       <RovingFocusGroup.Root orientation="vertical" className="@container -mx-2.5 flex flex-col gap-5 outline-none">
@@ -531,6 +527,7 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
                 </Tooltip>{' '}
                 <span className="font-normal text-sm text-foreground-tertiary tabular-nums">
                   {formatRunWhen(run.startedAt, t)}
+                  {!running && run.durationMs != null && ` · ${formatDuration(run.durationMs, t)}`}
                 </span>
               </>
             )}

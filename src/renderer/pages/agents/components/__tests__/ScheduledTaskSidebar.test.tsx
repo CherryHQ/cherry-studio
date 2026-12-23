@@ -80,7 +80,7 @@ it('selects by keyboard and pauses without invoking a run or cancel command', as
   expect(request.mock.calls.map(([name]) => name)).toEqual(['ai.agent.task.pause'])
 })
 
-it('keeps the other group usable when one fails and exposes group-specific retry', async () => {
+it('hides an empty group while keeping retry available for a failed group', async () => {
   const failed = source({ tasks: [], total: 0, error: new Error('offline') })
   const ready = source({ tasks: [], total: 0, hasNext: false })
   render(
@@ -89,12 +89,7 @@ it('keeps the other group usable when one fails and exposes group-specific retry
       <ScheduledTaskGroup status="paused" source={ready} agents={new Map()} onSelect={vi.fn()} />
     </>
   )
-  const paused = screen.getByRole('region', { name: 'Paused' })
-  const toggle = within(paused).getByRole('button', { name: 'Paused 0' })
-  expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  expect(within(paused).getByText('No tasks in this group.')).not.toBeVisible()
-  await userEvent.click(toggle)
-  expect(within(paused).getByText('No tasks in this group.')).toBeVisible()
+  expect(screen.queryByRole('region', { name: 'Paused' })).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
   expect(failed.refetch).toHaveBeenCalledTimes(1)
   expect(ready.refetch).not.toHaveBeenCalled()
@@ -114,7 +109,7 @@ it('collapses each group independently and restores the selected task with the k
       />
       <ScheduledTaskGroup
         status="paused"
-        source={source({ tasks: [], total: 0, hasNext: false })}
+        source={source({ tasks: [{ ...task, status: 'paused' }], total: 1, hasNext: false })}
         agents={new Map()}
         onSelect={select}
       />
@@ -122,13 +117,12 @@ it('collapses each group independently and restores the selected task with the k
   )
   const active = screen.getByRole('region', { name: 'Active' })
   const paused = screen.getByRole('region', { name: 'Paused' })
-  await user.click(within(paused).getByRole('button', { name: 'Paused 0' }))
   const toggle = within(active).getByRole('button', { name: 'Active 51' })
   await user.click(toggle)
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
   expect(within(active).queryByRole('button', { name: /Daily report/ })).not.toBeInTheDocument()
   expect(within(active).queryByRole('navigation')).not.toBeInTheDocument()
-  expect(within(paused).getByText('No tasks in this group.')).toBeVisible()
+  expect(within(paused).getByRole('button', { name: /^Daily report/ })).toBeVisible()
   await user.keyboard('{Enter}')
   expect(toggle).toHaveAttribute('aria-expanded', 'true')
   expect(within(active).getByRole('button', { name: /Daily report agent/ })).toHaveAttribute('aria-pressed', 'true')

@@ -186,7 +186,7 @@ it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus a
   render(
     <I18nextProvider i18n={i18n}>
       <TaskRunList
-        runs={[run('short', { result: 'Done.', startedAt: '2026-01-02T00:01:00Z' }), item]}
+        runs={[run('short', { result: 'Done.', durationMs: 65000, startedAt: '2026-01-02T00:01:00Z' }), item]}
         showTask={false}
         tasks={new Map()}
         agentLabels={new Map()}
@@ -200,16 +200,21 @@ it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus a
     </I18nextProvider>
   )
 
+  expect(screen.queryByText('1 s')).not.toBeInTheDocument()
   const detail = screen.getByText(summary)
   expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
   await user.tab()
-  expect((await screen.findByRole('tooltip')).textContent).toBe(summary)
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('1 min 5 s')
+  await user.keyboard('{ArrowDown}')
+  expect((await screen.findByRole('tooltip')).textContent).toContain(summary)
+  expect(screen.getByRole('tooltip')).toHaveTextContent('1 s')
   await user.tab()
   expect(screen.getByRole('button', { name: en['scheduledTasks.recent.more'] })).toHaveFocus()
   await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
 
   await user.hover(detail)
-  expect((await screen.findByRole('tooltip')).textContent).toBe(summary)
+  expect((await screen.findByRole('tooltip')).textContent).toContain(summary)
+  expect(screen.getByRole('tooltip')).toHaveTextContent('1 s')
   await user.click(detail)
   if (kind === 'relayed') expect(onViewConversation).toHaveBeenCalledWith(item, 'conv')
   else expect(onViewConversation).not.toHaveBeenCalled()
@@ -226,7 +231,7 @@ it('takes one tab stop and moves between the runs that open something with arrow
       <TaskRunList
         runs={[
           run('delivered', { report: 'relayed', reportSessionId: 'conv' }),
-          run('missed', { status: 'missed', trigger: 'missed', startedAt: '2026-01-01T12:00:00Z' }),
+          run('missed', { status: 'missed', trigger: 'missed', durationMs: null, startedAt: '2026-01-01T12:00:00Z' }),
           run('failed', { status: 'failed', sessionId: 'run-session', startedAt: '2026-01-01T00:00:00Z' })
         ]}
         showTask={false}
@@ -348,6 +353,7 @@ it('reveals the full clipped run process task name on hover and keyboard focus',
   const heading = screen.getByRole('heading')
   expect(heading).toHaveTextContent(en['scheduledTasks.process.title'])
   expect(heading).toHaveTextContent('14:35')
+  expect(heading).toHaveTextContent('1 s')
   const name = screen.getByText(taskName)
   expect(heading).toContainElement(name)
   expect(screen.getByText(en['scheduledTasks.process.retention'])).toBeVisible()
