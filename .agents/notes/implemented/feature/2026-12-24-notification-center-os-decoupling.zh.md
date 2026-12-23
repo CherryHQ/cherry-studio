@@ -14,7 +14,7 @@ Status: implemented
 
 `NotificationService.publish()` 现在独立判断通知中心持久化与系统通知投递。通知中心分类开关（`app.notification.center.*.enabled`）只控制 `notification_record` 的写入和读取；系统弹窗开关（`app.notification.assistant/backup/knowledge/update/mini_app/usage.os.enabled`）只控制 Electron 系统通知。完成提示音和前台应用内 toast 各自独立判断。这条规则写在 `publish()` 旁边：通知中心记录用于用户操作位置看不到、之后可能需要查看的结果（后台任务、应用或账号事件）；助手和 Agent 对话轮次不进入通知中心（前台显示应用内 toast，后台发系统通知）。
 
-对话轮次（`target.kind === 'conversation'`）不再创建通知中心记录，也不增加未读红点。范围包括回复完成（`task-completion` 和 `queue-completion`）以及对话任务结果（`task-result`，成功、失败和中断；取消仍保持静默）。当全功能窗口处于聚焦状态且当前并非该对话时，继续通过扩展后的 `notification.conversation` 事件显示应用内 toast，携带对话目标、消息锚点和 toast 语气；点击后直接通过 `navigation.focus_or_open_conversation` 跳转。应用在后台时，它们仍按现有 Assistant 系统弹窗开关投递系统通知，继续遵守 `app.notification.completion_sound.enabled`，并在对应对话正处于聚焦窗口时抑制投递。对话任务结果保留持久化的 `notification:consumed:` 消费标记，确保跨重启重复事件不重复提醒；重复的完成事件键使用有界内存集合去重。
+对话轮次（`target.kind === 'conversation'`）不再创建通知中心记录，也不增加未读红点。范围包括回复完成（`task-completion` 和 `queue-completion`）以及对话任务结果（`task-result`，成功、失败和中断；取消仍保持静默）。当全功能窗口处于聚焦状态且当前并非该对话时，继续通过扩展后的 `notification.conversation` 事件显示应用内 toast，携带对话目标、消息锚点和 toast 语气；点击后直接通过 `navigation.focus_or_open_conversation` 跳转。应用在后台时，它们仍按现有 Assistant 系统弹窗开关投递系统通知，继续遵守 `app.notification.completion_sound.enabled`，并在对应对话正处于聚焦窗口时抑制投递。对话任务结果保留持久化的 `notification:consumed:` 消费标记，确保跨重启重复事件不重复提醒；重复的完成事件键使用有界内存集合去重。保留前台 toast 是明确的产品决策，优先于 issue 原文中“不弹应用内 toast”的描述。
 
 系统通知不再依赖记录才能激活。`notificationActivation.ts` 暴露 `activateNotificationTarget()`，可以直接根据存储的目标（对话、计划任务、设置、知识库或版本回退）跳转，在没有记录时由系统通知点击使用。已存储记录仍走 `activateNotification()`，因此点击会标记已读并保留版本详情展开行为。DataApi 的通知列表和未读计数继续排除旧对话目标记录，已有聊天历史不会出现在通知中心，并会在 30 天保留期后清理。
 
@@ -32,7 +32,7 @@ Status: implemented
 
 - 默认关闭 `app.notification.center.system.enabled` 被否定，因为它同时会移除通知中心的备份、知识库等系统条目，并关闭这些事件的系统通知。
 - 增加通知中心「聊天」开关（本 PR 之前的草稿）被否定，因为对话轮次不应进入通知中心；那个开关只会暴露旧记录，并暗示新的聊天记录仍会生成。
-- 完全移除前台应用内 toast 曾被考虑（最初按 #26595 文字实现），但 UX 复核后否决：Assistant 系统弹窗默认关闭时，前台用户看着其他对话将完全收不到提醒。因此保留 toast 作为不写通知中心的临时通道。
+- 完全移除前台应用内 toast 曾被考虑（最初按 #26595 文字实现），但产品决策予以否决：Assistant 系统弹窗默认关闭时，前台用户看着其他对话将完全收不到提醒。因此保留 toast 作为不写通知中心的临时通道。
 - 只在渲染层过滤对话记录被否定，因为游标分页会出现不足一页的空洞，而且未读红点仍会统计隐藏记录。
 - 新增持久化通知类别被否定，因为需要数据库迁移，并且仍然无法解耦系统通知与通知中心持久化。
 
