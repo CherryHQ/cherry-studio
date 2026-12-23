@@ -12,8 +12,8 @@ const previewLoad = vi.hoisted(() => Promise.withResolvers<void>())
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 vi.mock('../../MessageListProvider', () => ({
-  useMessageRenderConfig: () => ({ mathEnableSingleDollar: false, codeFancyBlock: true }),
-  useOptionalMessageListActions: () => undefined
+  useOptionalMessageRenderConfig: () => ({ mathEnableSingleDollar: false, codeFancyBlock: true }),
+  useOptionalMarkdownActions: () => undefined
 }))
 
 vi.mock('@renderer/components/Preview/MermaidPreview', () => ({

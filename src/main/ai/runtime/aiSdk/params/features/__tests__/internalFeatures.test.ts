@@ -43,6 +43,7 @@ function makeScope(overrides: {
     provider: { id: 'openai', settings: {}, ...overrides.provider } as Provider,
     capabilities: overrides.capabilities as never,
     webToolRoutes: overrides.webToolRoutes,
+    replayRouteId: 'fixture-route',
     sdkConfig: {
       providerId: 'openai',
       providerOptionsKey: 'openai',
@@ -82,6 +83,21 @@ async function qwenUserText(scope: RequestScope): Promise<string> {
 }
 
 describe('INTERNAL_FEATURES — decision matrix', () => {
+  it('uses a single completed response when the assistant or the local model disables streaming', () => {
+    expect(activeNames(makeScope({ provider: { id: 'local-llm' }, model: { supportsStreaming: false } }))).toContain(
+      'simulate-streaming'
+    )
+    expect(activeNames(makeScope({ provider: { id: 'local-llm' }, model: { supportsStreaming: true } }))).not.toContain(
+      'simulate-streaming'
+    )
+    expect(activeNames(makeScope({ provider: {}, model: {}, capabilities: { streamOutput: false } }))).toContain(
+      'simulate-streaming'
+    )
+    expect(activeNames(makeScope({ provider: {}, model: {}, capabilities: { streamOutput: true } }))).not.toContain(
+      'simulate-streaming'
+    )
+  })
+
   it('gateway-anthropic-cache activates only for the Vercel AI Gateway with caching enabled', () => {
     const gatewayScope = (settings: Provider['settings'] = {}) =>
       makeScope({
@@ -255,5 +271,25 @@ describe('INTERNAL_FEATURES — decision matrix', () => {
       expect(result.providerOptions.openai.enable_thinking).toBe(false)
       expect(result.providerOptions.openai.temperature).toBe(0.7)
     })
+  })
+
+  it('applies no-think to copied OVMS providers when MCP tools are present', async () => {
+    const scope = makeScope({
+      provider: { id: 'copied-ovms', presetProviderId: 'ovms' },
+      model: { id: 'copied-ovms::qwen3-8b', providerId: 'copied-ovms' },
+      mcpToolIds: ['mcp:server:tool']
+    })
+
+    expect(activeNames(scope)).toContain('no-think')
+
+    const plugin = collectFromFeatures(scope, INTERNAL_FEATURES).modelAdapters.find(
+      (candidate) => (candidate as { name?: string }).name === 'no-think'
+    ) as any
+    const context = { middlewares: [] as any[] }
+    plugin.configureContext(context)
+    const result = await context.middlewares[0].transformParams({
+      params: { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] }
+    })
+    expect(result.prompt[0].content[0].text).toBe('hello /no_think')
   })
 })

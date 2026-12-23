@@ -12,6 +12,17 @@ describe('JobScheduleService', () => {
 
   const baseTrigger: Trigger = { kind: 'interval', ms: 60_000 }
 
+  it('returns no schedules when the offset skips all matches without a limit', () => {
+    jobScheduleService.create({
+      type: 'agent.task',
+      trigger: baseTrigger,
+      jobInputTemplate: {},
+      catchUpPolicy: { kind: 'skip-missed' }
+    })
+
+    expect(jobScheduleService.listAll({ type: 'agent.task', offset: 1 })).toEqual([])
+  })
+
   describe('create', () => {
     it('writes singleton sentinel "" when name is undefined', async () => {
       const snap = jobScheduleService.create({

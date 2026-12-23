@@ -115,6 +115,9 @@ export interface UtilityProcessClient<Contract extends UtilityProcessContract> {
     >
   >
 
+  /** Change the idle deadline without starting a process. Undefined keeps it resident. */
+  setIdleTimeoutMs(timeoutMs: number | undefined): void
+
   request<M extends keyof Contract['methods'] & string>(
     method: M,
     input: Contract['methods'][M]['input'],
@@ -132,4 +135,10 @@ export interface UtilityProcessInstance<
   Contract extends UtilityProcessContract
 > extends UtilityProcessClient<Contract> {
   dispose(): Promise<void>
+}
+
+export interface UtilityProcessInstanceOptions<InitData> {
+  createInitData?: () => InitData | Promise<InitData>
+  /** A resource owner must explicitly create a replacement after the first generation ends. */
+  restart?: 'never'
 }

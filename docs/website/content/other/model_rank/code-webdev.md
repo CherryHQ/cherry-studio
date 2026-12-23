@@ -4,7 +4,7 @@
 
 本榜单评测模型在 Web 前端开发（HTML/CSS/JS）任务上的实际表现。
 
-> **数据更新时间**: 2026-11-03 16:00:38 UTC / 2026-11-04 00:00:38 CST (北京时间)
+> **数据更新时间**: 2026-12-21 17:43:35 UTC / 2026-12-22 01:43:35 CST (北京时间)
 
 {% hint style="info" %}
 排行榜反映特定评测和用户投票偏好，不等同于模型在你的任务中一定更好。选择模型时还要考虑价格、速度、上下文、工具调用、隐私和地区可用性。
@@ -12,38 +12,38 @@
 
 ## 前 30 名
 
-|   排名 | 排名区间   | 模型                                                                                                                                          | 分数                          |     票数 | 价格 $/百万Token   | 上下文   |
-|-----:|:-------|:--------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------|-------:|:---------------|:------|
-|    1 | 1-1    | Claude Opus 5.5 (Max) [<sup>1</sup>](https://www.anthropic.com/claude-opus-5-5)                                                             | 1810 (++13/-13)             |  3,473 | $4 / $20       | 1M    |
-|    2 | 2-4    | GPT-6 Astra (Max) [<sup>1</sup>](https://openai.com/index/gpt-6-astra/)                                                                     | 1773 (++10/-10)             |  7,210 | $10 / $50      | 1.1M  |
-|    3 | 2-5    | Claude Sonnet 5.5 (xHigh) [<sup>1</sup>](https://www.anthropic.com/claude-sonnet-5-5)                                                       | 1770 (++11/-11)             |  4,469 | $2 / $10       | 1M    |
-|    4 | 2-6    | Gemini 4 Carbon (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-carbon/) | 1768 (++15/-15) Preliminary |  2,230 | $2 / $10       | N/A   |
-|    5 | 3-7    | GPT-6.1 Sol (Max) [<sup>1</sup>](https://openai.com/index/introducing-gpt-6-1-sol/)                                                         | 1751 (++11/-11)             |  4,092 | $2 / $10       | 1.1M  |
-|    6 | 4-7    | Claude Fable 5.1 (Max) [<sup>1</sup>](https://www.anthropic.com/claude-fable-and-mythos-5-1)                                                | 1746 (++9/-9)               |  8,614 | $10 / $50      | 1M    |
-|    7 | 5-8    | Muse Wonder Full (Max) [<sup>1</sup>](https://dev.meta.ai/models/muse-wonder)                                                               | 1725 (++14/-14)             |  2,248 | N/A            | N/A   |
-|    8 | 7-9    | Claude Sonnet 5.5 (High) [<sup>1</sup>](https://www.anthropic.com/claude-sonnet-5-5)                                                        | 1711 (++9/-9)               |  6,371 | $2 / $10       | 1M    |
-|    9 | 8-15   | Kimi K3.1 Pro (Max) [<sup>1</sup>](https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart)                                            | 1695 (++13/-13) Preliminary |  2,671 | $2 / $10       | 1M    |
-|   10 | 9-13   | Claude Opus 5 (Max) [<sup>1</sup>](https://www.anthropic.com/news/claude-opus-5)                                                            | 1691 (++6/-6)               | 19,641 | $5 / $25       | 1M    |
-|   11 | 9-16   | Gemini 4 Argon (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-argon/)               | 1679 (++11/-11)             |  3,437 | $2 / $10       | 1M    |
-|   12 | 9-16   | GPT-6 Sol (Max) [<sup>1</sup>](https://openai.com/index/introducing-gpt-6-sol-and-luna/)                                                    | 1678 (++9/-9)               |  5,714 | $2 / $10       | 1.1M  |
-|   13 | 10-16  | Qwen3.8-Max (0902) [<sup>1</sup>](https://www.qianwenai.com/models/qwen3.8-max-0902)                                                        | 1676 (++7/-7) Preliminary   | 17,936 | $2 / $6        | N/A   |
-|   14 | 9-20   | GPT-6.1 Terra (Max) [<sup>1</sup>](https://openai.com/index/introducing-gpt-6-1-terra/)                                                     | 1673 (++15/-15)             |  1,821 | $1 / $5        | 1.1M  |
-|   15 | 10-20  | Qwen3.8-Max [<sup>1</sup>](https://www.qwencloud.com/models/qwen3.8-max)                                                                    | 1672 (++12/-12) Preliminary |  3,406 | $2 / $6        | 1M    |
-|   16 | 11-20  | DeepSeek-V4.1-Flash-20261017 (Max) [<sup>1</sup>](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017)                              | 1665 (++8/-8)               |  7,842 | $0.15 / $0.60  | 1M    |
-|   17 | 14-20  | Claude Opus 5 (High) [<sup>1</sup>](https://www.anthropic.com/news/claude-opus-5)                                                           | 1658 (++5/-5)               | 26,887 | $5 / $25       | 1M    |
-|   18 | 14-20  | Kimi K3 (Max) [<sup>1</sup>](https://platform.kimi.ai/docs/guide/kimi-k3-quickstart)                                                        | 1656 (++6/-6)               | 21,281 | $3 / $15       | 1M    |
-|   19 | 14-20  | Muse Spark 1.3 (Max) [<sup>1</sup>](https://developer.meta.com/ai/models/muse-spark/)                                                       | 1656 (++7/-7)               | 10,796 | $1.25 / $4.25  | 1M    |
-|   20 | 14-22  | Muse Wonder (Max) [<sup>1</sup>](https://research.meta.ai/blog/muse-wonder)                                                                 | 1652 (++11/-11)             |  3,724 | $4 / $20       | 1M    |
-|   21 | 20-28  | Grok 4.7 (xHigh) [<sup>1</sup>](https://docs.x.ai/developers/models/grok-4.7)                                                               | 1637 (++9/-9)               |  6,572 | $2 / $6        | 500K  |
-|   22 | 20-28  | MiMo-V2.6-Flash [<sup>1</sup>](https://mimo.xiaomi.com/mimo-v2-6)                                                                           | 1637 (++8/-8)               |  7,068 | $0.14 / $0.28  | 1.1M  |
-|   23 | 21-31  | Hy4 preview [<sup>1</sup>](https://hy.tencent.ai/research/hy4-preview)                                                                      | 1631 (++10/-10) Preliminary |  4,765 | $0.83 / $2.50  | 1M    |
-|   24 | 21-31  | Qwen3.8-Flash-Next [<sup>1</sup>](https://qwen.ai/blog?id=qwen3.8-flash-next)                                                               | 1628 (++8/-8) Preliminary   |  9,703 | $0.16 / $0.47  | 1M    |
-|   25 | 21-31  | MiMo-V2.6-Pro [<sup>1</sup>](https://mimo.xiaomi.com/mimo-v2-6)                                                                             | 1625 (++8/-8)               |  6,820 | $0.43 / $0.87  | 1.1M  |
-|   26 | 21-31  | Claude Fable 5 (High) [<sup>1</sup>](https://www.anthropic.com/news/claude-fable-5-mythos-5)                                                | 1624 (++6/-6)               | 16,951 | $10 / $50      | 1M    |
-|   27 | 21-31  | GLM-5.3 (Max) [<sup>1</sup>](https://z.ai/blog/glm-5.3)                                                                                     | 1623 (++7/-7)               | 11,150 | $1.40 / $4.40  | 1M    |
-|   28 | 23-32  | Muse Spark 1.3 (xHigh) [<sup>1</sup>](https://developer.meta.com/ai/models/muse-spark/)                                                     | 1620 (++7/-7)               | 10,243 | $1.25 / $4.25  | 1M    |
-|   29 | 21-33  | DeepSeek-V4.1-Flash-20260910 (Max) [<sup>1</sup>](https://www.deepseek.com/en/news/deepseek-v4-1-flash/)                                    | 1619 (++11/-11)             |  3,510 | $0.30 / $1.20  | 1M    |
-|   30 | 23-33  | Grok 4.6 (High) [<sup>1</sup>](https://docs.x.ai/developers/models/grok-4.6)                                                                | 1616 (++7/-7)               | 11,966 | $2 / $6        | 500K  |
+|   排名 | 排名区间   | 模型                                                                                                                                               | 分数                     |     票数 | 价格 $/百万Token   | 上下文   |
+|-----:|:-------|:-------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------|-------:|:---------------|:------|
+|    1 | 1-1    | GPT-6.3 Astra (Max)                                                                                                                              | 1940 (±18)             |  2,158 | $8 / $40       | 1M    |
+|    2 | 2-3    | Claude Opus 5.5 (Max) [<sup>1</sup>](https://www.anthropic.com/claude-opus-5-5)                                                                  | 1820 (±9)              |  6,656 | $4 / $20       | 1M    |
+|    3 | 2-3    | Claude Fable 5.2 (xHigh) [<sup>1</sup>](https://www.anthropic.com/claude-fable-and-mythos-5-2)                                                   | 1817 (±12)             |  3,601 | $8 / $40       | 1M    |
+|    4 | 4-9    | GPT-6.2 Astra (Max) [<sup>1</sup>](https://openai.com/index/introducing-gpt-6-2-astra-sol/)                                                      | 1779 (±11)             |  4,444 | $8 / $40       | 1.1M  |
+|    5 | 4-11   | Claude Sonnet 5.5 (xHigh) [<sup>1</sup>](https://www.anthropic.com/claude-sonnet-5-5)                                                            | 1771 (±8)              |  8,789 | $2 / $10       | 1M    |
+|    6 | 4-11   | GPT-6 Astra (Max) [<sup>1</sup>](https://openai.com/index/gpt-6-astra/)                                                                          | 1766 (±7)              | 11,357 | $10 / $50      | 1.1M  |
+|    7 | 4-12   | Gemini 4 Neon (xHigh) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-neon/)         | 1761 (±10)             |  5,031 | $1.5 / $7.5    | 1M    |
+|    8 | 4-13   | Gemini 4 Carbon (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-carbon/)      | 1760 (±10)             |  5,406 | $2 / $10       | N/A   |
+|    9 | 4-15   | Gemini Helium (xHigh) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-helium/)         | 1756 (±14) Preliminary |  3,099 | $1.5 / $7.5    | N/A   |
+|   10 | 5-14   | GPT-6.2 Sol (Max) [<sup>1</sup>](https://openai.com/index/introducing-gpt-6-2-astra-sol/)                                                        | 1756 (±10)             |  4,482 | $2 / $10       | 1.1M  |
+|   11 | 7-15   | GPT-6.1 Sol (Max) [<sup>1</sup>](https://openai.com/index/introducing-gpt-6-1-sol/)                                                              | 1750 (±8)              |  8,396 | $2 / $10       | 1.1M  |
+|   12 | 5-16   | MAI-Code-2.1 [<sup>1</sup>](https://microsoft.ai/models/)                                                                                        | 1746 (±21)             |    948 | $0.5 / $2.5    | N/A   |
+|   13 | 8-16   | Claude Fable 5.1 (Max) [<sup>1</sup>](https://www.anthropic.com/claude-fable-and-mythos-5-1)                                                     | 1744 (±7)              | 12,337 | $10 / $50      | 1M    |
+|   14 | 9-16   | Qwen4-Max (xHigh) [<sup>1</sup>](https://qwen.ai/blog?id=qwen4-max)                                                                              | 1736 (±12)             |  3,105 | $1.5 / $4.5    | N/A   |
+|   15 | 10-16  | MiniMax-M4 [<sup>1</sup>](https://www.minimax.io/)                                                                                               | 1732 (±12)             |  2,948 | $0.8 / $3.1    | 1M    |
+|   16 | 12-19  | Muse Wonder Full (Max) [<sup>1</sup>](https://dev.meta.ai/models/muse-wonder)                                                                    | 1722 (±15)             |  2,023 | N/A            | N/A   |
+|   17 | 16-19  | Claude Sonnet 5.5 (High) [<sup>1</sup>](https://www.anthropic.com/claude-sonnet-5-5)                                                             | 1710 (±7)              | 10,875 | $2 / $10       | 1M    |
+|   18 | 16-22  | DeepSeek-V4.1-Flash-20261214 (Max)                                                                                                               | 1704 (±12)             |  4,142 | $0.15 / $0.6   | 1M    |
+|   19 | 16-24  | Gemini 4 Hydrogen (xHigh) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/) | 1699 (±10)             |  4,600 | $1.5 / $7.5    | N/A   |
+|   20 | 18-24  | GPT-6.1 Terra (Max) [<sup>1</sup>](https://openai.com/index/introducing-gpt-6-1-terra/)                                                          | 1695 (±8)              |  7,506 | $1 / $5        | 1.1M  |
+|   21 | 18-25  | Claude Opus 5 (Max) [<sup>1</sup>](https://www.anthropic.com/news/claude-opus-5)                                                                 | 1692 (±6)              | 19,351 | $5 / $25       | 1M    |
+|   22 | 18-26  | GLM-5.4 (Max) [<sup>1</sup>](https://z.ai/blog/glm-5.4)                                                                                          | 1692 (±10)             |  3,753 | $1.4 / $4.4    | N/A   |
+|   23 | 19-27  | Gemini 4 Argon (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-argon/)                    | 1684 (±8)              |  7,989 | $2 / $10       | 1M    |
+|   24 | 19-27  | Kimi K3.1 Pro (Max) [<sup>1</sup>](https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart)                                                 | 1681 (±8)              |  8,034 | $2 / $10       | 1M    |
+|   25 | 23-29  | GPT-6 Sol (Max) [<sup>1</sup>](https://openai.com/index/introducing-gpt-6-sol-and-luna/)                                                         | 1673 (±7)              | 10,384 | $2 / $10       | 1.1M  |
+|   26 | 21-35  | Seed-2.2-turbo [<sup>1</sup>](https://console.volcengine.com/ark/region:cn-beijing/model/detail?name=doubao-seed-2-2-turbo)                      | 1671 (±15)             |  1,804 | $0.45 / $2.24  | N/A   |
+|   27 | 22-34  | Qwen3.8-Max [<sup>1</sup>](https://www.qwencloud.com/models/qwen3.8-max)                                                                         | 1671 (±12)             |  3,331 | $2 / $6        | 1M    |
+|   28 | 25-32  | Qwen3.8-Max (0902) [<sup>1</sup>](https://www.qianwenai.com/models/qwen3.8-max-0902)                                                             | 1667 (±5)              | 34,530 | $2 / $6        | N/A   |
+|   29 | 26-36  | Kimi K3 (Max) [<sup>1</sup>](https://platform.kimi.ai/docs/guide/kimi-k3-quickstart)                                                             | 1659 (±5)              | 25,192 | $3 / $15       | 1M    |
+|   30 | 27-36  | Claude Opus 5 (High) [<sup>1</sup>](https://www.anthropic.com/news/claude-opus-5)                                                                | 1657 (±5)              | 26,559 | $5 / $25       | 1M    |
 
 ## 怎么看这张表
 
@@ -55,7 +55,7 @@
 
 ## 选模型时再确认三件事
 
-1. 服务商是否实际提供这个模型，以及你的地区和账户是否可用；
+1. Provider 是否实际提供这个模型，以及你的地区和账户是否可用；
 2. API 价格、速率限制和上下文是否适合你的任务；
 3. 用 3～5 个真实任务做小规模测试，不要只看总榜名次。
 

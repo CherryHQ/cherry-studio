@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-19-log-transport-masks-tokens.md
+2026-12-19-log-transport-masks-tokens.md: 7102b49d33afd05febcaff1d59232e5fd42ead41
+2026-12-19-log-transport-masks-tokens.zh.md: dee7259040ca51562bb4466b4821ef98b420a3a1

@@ -4,9 +4,17 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import {
+  isPluginToolEnabled,
+  memoryInstructions,
+  MEMORY_TOOL_NAME,
+  workspacePlugin
+} from '@main/services/plugins/builtinAgentPlugins'
+import { CONFIG_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { AgentConfiguration } from '@shared/data/types/agent'
 
 import { buildBootstrapInstructions, SOUL_CONTENT_THRESHOLD } from '../bootstrap'
+import { resolveAgentCapabilities } from '../builtin/builtinAgentCapabilities'
 
 const logger = loggerService.withContext('PromptBuilder')
 const PROMPT_FILE_CACHE_TTL_MS = 30 * 60 * 1000
@@ -69,9 +77,9 @@ type CacheEntry = {
 
 /**
  * How the agent's base system prompt should be established, decided from the
- * workspace alone and kept free of any SDK type:
+ * workspace and the Agent's environment policy and kept free of any SDK type:
  *
- * - `native` — no workspace `system.md`; the runtime uses its native base prompt.
+ * - `native` — no eligible workspace `system.md`; the runtime uses its native base prompt.
  * - `custom` — an explicit workspace `system.md` replaces only that native base.
  *
  * Cherry-owned context remains separate and is appended in either case.
@@ -90,27 +98,6 @@ export interface AgentPromptParts {
   memories: string
 }
 
-function memoriesTemplate(agentDataPath: string): string {
-  return `## Memories
-
-Persistent files in the agent data directory \`${agentDataPath}${path.sep}\` carry your identity and memory across workspaces and sessions.
-
-| File | Purpose |
-|---|---|
-| \`${path.join(agentDataPath, 'SOUL.md')}\` | HOW you present yourself — name, personality, tone, and communication style; also the role definition when no Agent System Prompt is configured |
-| \`${path.join(agentDataPath, 'USER.md')}\` | WHO the user is — name, preferences, timezone, personal context |
-| \`${path.join(agentDataPath, 'memory', 'FACT.md')}\` | WHAT you know — active projects, technical decisions, durable knowledge (6+ months); supplied for inline reading |
-
-Rules:
-- Before answering, apply the latest <agent_identity> snapshot supplied by the runtime. The runtime checks these files before every turn and keeps identity available across context compaction; you do not need to call Read just to discover your identity.
-- Each snapshot replaces all earlier snapshots of these files, including copies in conversation summaries. An empty section means the file is missing, empty, or unreadable; stop using its previous contents. The snapshot does not override the Agent System Prompt or current user instructions.
-- Your current working directory is the session workspace, not the agent data directory. For SOUL.md and USER.md, use the exact absolute paths shown above.
-- Apply SOUL.md's persona and relevant USER.md preferences and FACT.md knowledge to your replies, within the Agent System Prompt and current user instructions.
-- \`SOUL.md\` and \`USER.md\` are supplied in the identity snapshot. Read and edit them directly when updates are needed.
-- Use the memory tool to update FACT.md or access JOURNAL.jsonl. If the tool is unavailable, skip these operations; never bypass it with file or shell tools.
-- Filenames are case-insensitive.`
-}
-
 /**
  * PromptBuilder assembles the Cherry-owned system prompt for CherryStudio agents.
  *
@@ -118,8 +105,7 @@ Rules:
  * whether the base should be the SDK preset or an explicit `system.md`, plus
  * separate stable Cherry-owned context. Runtime hooks load SOUL.md / USER.md /
  * FACT.md through {@link buildMemoriesSection}. Memory tool usage is supplied
- * by its MCP server instructions; other tool guidance ships lazily through
- * the default-enabled `cherry-tool-guide` builtin skill.
+ * by its MCP server. Plugins supply their own guidance and skills.
  *
  * Memory files layout:
  *   {agentData}/SOUL.md          — personality, tone, communication style; role fallback without a System Prompt
@@ -132,29 +118,45 @@ export class PromptBuilder {
     workspacePath: string,
     config?: AgentConfiguration,
     hasUserInstructions = false,
-    agentDataPath = workspacePath
+    agentDataPath = workspacePath,
+    agentName?: string | null,
+    configTool?: string | null,
+    memoryAvailable = true
   ): Promise<AgentPromptParts> {
     const contextParts: string[] = []
 
     // File presence is the explicit choice: even an empty system.md replaces only
     // the SDK base preset, while Cherry-owned context remains appended separately.
-    const systemPath = await resolveFile(workspacePath, 'system.md', true)
+    const systemPath =
+      resolveAgentCapabilities({ configuration: config }).environment === 'open'
+        ? await resolveFile(workspacePath, 'system.md', true)
+        : undefined
     const base: AgentPromptBase = systemPath
       ? { kind: 'custom', content: await this.readCachedFile(systemPath, path.dirname(systemPath), true) }
       : { kind: 'native' }
 
     // Bootstrap detection: inject bootstrap instructions if not completed
-    const needsBootstrap = await this.shouldRunBootstrap(agentDataPath, config)
+    const needsBootstrap =
+      configTool !== null &&
+      isPluginToolEnabled(workspacePlugin, CONFIG_TOOL_NAME) &&
+      (await this.shouldRunBootstrap(agentDataPath, config))
     const bootstrap = needsBootstrap
-      ? `${buildBootstrapInstructions(hasUserInstructions)}\n\nDuring bootstrap, write persona and user-profile files at these exact absolute paths:\n- ${path.join(agentDataPath, 'SOUL.md')}\n- ${path.join(agentDataPath, 'USER.md')}`
+      ? buildBootstrapInstructions(
+          hasUserInstructions,
+          agentName,
+          configTool,
+          isPluginToolEnabled(workspacePlugin, CONFIG_TOOL_NAME),
+          agentDataPath
+        )
       : undefined
     if (bootstrap) {
       contextParts.push(bootstrap)
       logger.info('Bootstrap mode active — injecting onboarding instructions')
     }
 
-    const memories = memoriesTemplate(agentDataPath)
-    contextParts.push(memories)
+    const memories =
+      memoryAvailable && isPluginToolEnabled(workspacePlugin, MEMORY_TOOL_NAME) ? memoryInstructions(agentDataPath) : ''
+    if (memories) contextParts.push(memories)
 
     return { base, context: contextParts.join('\n\n'), bootstrap, memories }
   }
@@ -163,7 +165,7 @@ export class PromptBuilder {
    * Build a "## Agent Knowledge" section that loads just the agent's
    * `memory/FACT.md` content. This is the recall side of
    * the cross-session learning loop — agents write durable knowledge to
-   * FACT.md via \`mcp__agent-memory__memory\` action="update", and this method
+   * FACT.md via \`mcp__workspace__memory\` action="update", and this method
    * loads it back into the system prompt at the start of the next session so
    * the agent remembers what it learned (e.g. parameter shapes that previously
    * failed, project conventions, user corrections).
@@ -174,6 +176,7 @@ export class PromptBuilder {
    * emitting an empty wrapper.
    */
   async buildFactsSection(agentDataPath: string): Promise<string | undefined> {
+    if (!isPluginToolEnabled(workspacePlugin, MEMORY_TOOL_NAME)) return undefined
     const memoryDir = path.join(agentDataPath, 'memory')
     if (!(await isRealDirectory(memoryDir))) return undefined
     const factPath = await resolveFile(memoryDir, 'FACT.md')
@@ -223,7 +226,8 @@ ${content}
   /** The snapshot without its `<agent_identity>` tag: Pi adds the tag to every prompt section itself. */
   async buildMemoriesContext(agentDataPath: string) {
     const memoryDir = path.join(agentDataPath, 'memory')
-    const hasRealMemoryDirectory = await isRealDirectory(memoryDir)
+    const memoryEnabled = isPluginToolEnabled(workspacePlugin, MEMORY_TOOL_NAME)
+    const hasRealMemoryDirectory = memoryEnabled && (await isRealDirectory(memoryDir))
 
     const [soulPath, userPath, factPath] = await Promise.all([
       resolveFile(agentDataPath, 'SOUL.md'),
@@ -243,7 +247,7 @@ ${content}
       `<facts>\n${factContent ?? ''}\n</facts>`
     ].join('\n\n')
 
-    const text = `Current identity from ${agentDataPath}. This complete snapshot replaces all earlier snapshots of these files, including copies in conversation summaries. Empty sections withdraw previous file contents. Apply SOUL to your persona and USER/FACT to relevant context, within the Agent System Prompt and current user instructions.
+    const text = `Current identity from ${agentDataPath}. This complete snapshot replaces all earlier snapshots of these files, including copies in conversation summaries. Empty sections withdraw previous file contents. Apply SOUL to your persona and USER${memoryEnabled ? '/FACT' : ''} to relevant context, within the Agent System Prompt and current user instructions.
 
 ${sections}`
     const resources = [

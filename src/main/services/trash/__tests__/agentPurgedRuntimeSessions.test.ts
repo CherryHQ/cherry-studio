@@ -4,14 +4,14 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
+import { insertAgentSessionMessages, setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
-import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { registerRuntimeDrivers } from '@main/ai/runtime/registerDrivers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -88,19 +88,22 @@ describe('permanent Agent Session transcript reclaim', () => {
         deletedAt: options.archived ? Date.now() - 1000 : null
       })
       .run()
-    dbh.db
-      .insert(agentSessionMessageTable)
-      .values({
-        parentId: seedSessionRoot(dbh.db, id),
-        id: `msg-${id}`,
-        sessionId: id,
-        role: 'user',
-        data: { parts: [{ type: 'text', text: 'hi' }] },
-        searchableText: 'hi',
-        status: 'success',
-        runtimeResumeToken: token
-      })
-      .run()
+    const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: id,
+      runtimeKind: 'claude-code',
+      nativeThreadId: token,
+      status: 'active'
+    })
+    insertAgentSessionMessages(dbh.db, {
+      parentId: seedSessionRoot(dbh.db, id),
+      id: `msg-${id}`,
+      sessionId: id,
+      contextId: ctx.id,
+      role: 'user',
+      data: { parts: [{ type: 'text', text: 'hi' }] },
+      searchableText: 'hi',
+      status: 'success'
+    })
   }
 
   function seedTranscript(token: string) {
@@ -116,11 +119,18 @@ describe('permanent Agent Session transcript reclaim', () => {
     return { projectDir, transcript, subagent }
   }
 
+  const PURGED_TOKEN = '11111111-1111-4111-8111-111111111111'
+  const ACTIVE_TOKEN = '22222222-2222-4222-8222-222222222222'
+  const ARCHIVE_TOKEN = '33333333-3333-4333-8333-333333333333'
+  const CLAIMED_TOKEN = '44444444-4444-4444-8444-444444444444'
+  const EXPIRED_TOKEN = '55555555-5555-4555-8555-555555555555'
+  const AGENT_TOKEN = '66666666-6666-4666-8666-666666666666'
+
   it('reclaims a freshly archived session immediately after permanent deletion, leaving another session intact', async () => {
-    seedSession('purged', 'purged-token')
-    seedSession('active', 'active-token')
-    const purged = seedTranscript('purged-token')
-    const active = seedTranscript('active-token')
+    seedSession('purged', PURGED_TOKEN)
+    seedSession('active', ACTIVE_TOKEN)
+    const purged = seedTranscript(PURGED_TOKEN)
+    const active = seedTranscript(ACTIVE_TOKEN)
 
     await service.archiveSessions(['purged'])
     const result = await service.purgeSessions(['purged', 'active'])
@@ -141,8 +151,8 @@ describe('permanent Agent Session transcript reclaim', () => {
   })
 
   it('keeps both transcript artifacts when a session is only archived', async () => {
-    seedSession('archived', 'archive-token')
-    const files = seedTranscript('archive-token')
+    seedSession('archived', ARCHIVE_TOKEN)
+    const files = seedTranscript(ARCHIVE_TOKEN)
 
     await service.archiveSessions(['archived'])
 
@@ -151,9 +161,9 @@ describe('permanent Agent Session transcript reclaim', () => {
   })
 
   it('preserves a purged session transcript while its token is claimed by a live runtime', async () => {
-    seedSession('purged', 'claimed-token', { archived: true })
-    const files = seedTranscript('claimed-token')
-    claimedTokens.add('claimed-token')
+    seedSession('purged', CLAIMED_TOKEN, { archived: true })
+    const files = seedTranscript(CLAIMED_TOKEN)
+    claimedTokens.add(CLAIMED_TOKEN)
 
     const result = await service.purgeSessions(['purged'])
 
@@ -163,8 +173,8 @@ describe('permanent Agent Session transcript reclaim', () => {
   })
 
   it('reclaims a freshly archived session during expired trash purge', async () => {
-    seedSession('expired', 'expired-token', { archived: true })
-    const files = seedTranscript('expired-token')
+    seedSession('expired', EXPIRED_TOKEN, { archived: true })
+    const files = seedTranscript(EXPIRED_TOKEN)
 
     const result = await service.purgeExpiredSessions(Number.MAX_SAFE_INTEGER, 10)
 
@@ -175,8 +185,8 @@ describe('permanent Agent Session transcript reclaim', () => {
   })
 
   it('reclaims a fresh transcript when deleting an active session permanently', async () => {
-    seedSession('active', 'active-token')
-    const files = seedTranscript('active-token')
+    seedSession('active', ACTIVE_TOKEN)
+    const files = seedTranscript(ACTIVE_TOKEN)
 
     const result = await service.deleteActiveSessionsPermanently(['active'])
 
@@ -190,8 +200,8 @@ describe('permanent Agent Session transcript reclaim', () => {
       .insert(agentTable)
       .values({ id: 'agent', type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
       .run()
-    seedSession('agent-session', 'agent-token', { agentId: 'agent' })
-    const files = seedTranscript('agent-token')
+    seedSession('agent-session', AGENT_TOKEN, { agentId: 'agent' })
+    const files = seedTranscript(AGENT_TOKEN)
 
     const result = await service.deleteActiveAgentPermanently('agent', true)
 

@@ -3,11 +3,15 @@
 Use this reference for Cherry Studio lag, jank, CPU, memory, leak, startup, and
 DevTools investigations.
 
+Use [Performance investigations](../../verification/references/performance-investigations.md) to choose a capture and confirm the suspected cause.
+
 ## Contents
 
 - Bind safely and choose a profile
 - Quick renderer metrics
 - Interaction trace
+- DataApi request timing
+- React render attribution
 - Memory and allocation
 - Development-runtime overhead
 - Node and main-process checks
@@ -121,6 +125,36 @@ await fs.writeFile("<TRACE_PATH>.json", Buffer.concat(chunks))
 Correlate long tasks with script stacks, layout, paint, GC, and user timing.
 Keep raw traces under `.context`; they may contain private UI content or URLs.
 
+## DataApi request timing
+
+In the verified development renderer, open the bundled **DataApi** DevTools panel. Its request detail shows client, main, and handler durations in milliseconds. A console capture also works when the panel is unavailable. Mark the start once idle, then reproduce one action.
+
+```js
+var dataApiProbe = window.__CHERRY_DATA_API_DEVTOOLS__
+if (!dataApiProbe) throw new Error('DataApi DevTools requires the development renderer')
+var dataApiStartedAt = Date.now()
+```
+
+After the action reaches its observable completion point, inspect the timing summaries. Leave payload capture off for timing work.
+
+```js
+dataApiProbe.snapshotSummary().filter(({ timestamp }) => timestamp >= dataApiStartedAt)
+```
+
+- `clientDuration` covers one renderer request attempt up to success or error recording, before the tool makes its payload preview. Retries get new IDs. Include failed attempts and backoff in the action's wall-clock result.
+- `mainDuration` covers `ApiServer` dispatch in main. `handlerDuration` covers handler execution inside that span and is populated in development. Missing timings stay unknown. The gap outside main includes queueing, IPC, and client scheduling. Use it to choose the next capture.
+- Use request IDs when a log exposes them and use route and aligned timestamps for slow-request or slow-query logs. Count overlapping requests separately from the time the user waits. The renderer keeps its latest 500 attempts, so keep the capture bounded and report if entries rolled out of the buffer.
+
+For suspected main or SQLite time, collect the [built-in diagnostics](#prefer-the-built-in-main-process-diagnostics) during a separate run. Those logs report calls above thresholds and can miss many small calls that are expensive in aggregate.
+
+## React render attribution
+
+Use the **Profiler** tab in the development renderer when the React DevTools extension loaded. Start from the same idle state, record one action, and stop after the relevant content appears. Inspect the commits in that interval, including mount versus update, costly subtrees, and render reasons where the tool exposes them. Export the profile and map the component and changed props, state, or context to source.
+
+If the Profiler tab is unavailable, record the Chromium **Performance** panel and inspect the React Components track when the build emits it. Align that track with main-thread tasks, layout, and paint. For a controlled diagnostic that needs numbers per subtree, temporarily place React's `<Profiler>` around that subtree in a scratch checkout. Store only the commit phase, `actualDuration`, and `commitTime` in a bounded buffer. `actualDuration` measures render work for the profiled update. Use the browser trace or the action's visible end condition to measure work after React renders.
+
+Use the same build and instrumentation on both sides. React development tools and Strict Mode can affect counts and timing. An ordinary production bundle can omit profiling tracks. Use an uninstrumented production-relevant run for the reported user-facing latency.
+
 ## Memory and allocation
 
 For leak suspicion, record heap/nodes/documents/listeners at idle, repeat the
@@ -151,8 +185,11 @@ var fs = await import("node:fs/promises")
 await fs.writeFile("<PROFILE_PATH>.json", JSON.stringify(profile))
 ```
 
-Use a full heap snapshot only when sampling and gauges are insufficient. Warn
-first: it can pause the renderer, be large, and contain private data.
+When sampling and gauges leave retention unresolved, use **Memory → Heap snapshot** on the affected renderer. Warn before recording. A full snapshot can pause the renderer, take significant space, and contain private data.
+
+1. In a disposable profile, take a snapshot at warm idle. Repeat the action a fixed number of times, return to the same idle state, and take a second snapshot.
+2. Use the **Comparison** view to find growing object groups. Inspect **Retainers** on surviving objects to identify what keeps them reachable. Use another identical cycle or the relevant teardown to distinguish growth from a cache that plateaus.
+3. Keep raw snapshots local. Report the object group, growth across cycles, and retaining path to the owning listener, cache, or other source when identifiable.
 
 ## Development-runtime overhead
 

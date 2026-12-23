@@ -1,7 +1,9 @@
 import { useTranslation } from 'react-i18next'
 
-import { EmojiIcon, Tooltip } from '@cherrystudio/ui'
+import { Tooltip } from '@cherrystudio/ui'
 import { useQuery } from '@data/hooks/useDataApi'
+import { AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { DEFAULT_ASSISTANT_EMOJI } from '@shared/data/presets/defaultAssistant'
 import type { NotificationRecord } from '@shared/data/types/notification'
@@ -9,16 +11,20 @@ import type { NotificationRecord } from '@shared/data/types/notification'
 import { notificationPreview } from './notificationPresentation'
 
 function NotificationIdentity({ name, emoji }: { name: string; emoji?: string }) {
+  const [nameRef, nameOverflows] = useTextOverflow<HTMLSpanElement>(name)
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2">
-      <Tooltip content={name} asChild>
-        <span tabIndex={0} className="min-w-0 truncate rounded-sm focus-visible:bg-accent">
+      <Tooltip content={name} isOpen={nameOverflows ? undefined : false} asChild>
+        <span
+          ref={nameRef}
+          tabIndex={nameOverflows ? 0 : undefined}
+          className="min-w-0 truncate rounded-sm focus-visible:bg-accent">
           {name}
         </span>
       </Tooltip>
       {emoji && (
         <span className="flex size-5 shrink-0 items-center justify-center">
-          <EmojiIcon emoji={emoji} size={18} />
+          <AvatarGlyph emoji={emoji} size={18} />
         </span>
       )}
     </span>
@@ -48,7 +54,7 @@ function AgentNotificationLabel({
       name={current?.name?.trim() || snapshot?.name || t('agent.session.display.agent')}
       emoji={
         current
-          ? getAgentAvatarFromConfiguration(current.configuration)
+          ? getAgentAvatarFromConfiguration(current.configuration, undefined, current.id)
           : snapshot?.emoji || getAgentAvatarFromConfiguration()
       }
     />

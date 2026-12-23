@@ -1,8 +1,9 @@
 import { Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
-import { bundleDtype, getModelBundle } from '../../catalog/catalog'
 import { localModelStorageService } from '../../installation/LocalModelStorageService'
+import { getBuiltinBundle } from '../../installation/modelBundles'
+import { runtimeReady } from '../../installation/modelResources'
 import { type EmbeddingInferenceContract, embeddingInferenceProcess } from '../../runtime/inferenceProcess'
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
 
@@ -27,13 +28,13 @@ export class EmbeddingInferenceService extends InferenceServiceBase<EmbeddingInf
   }
 
   private resolveModel(bundleId: LocalModelBundleId): { modelDir: string; dtype: string } {
-    const bundle = getModelBundle(bundleId)
-    if (bundle.capability !== 'embedding') {
+    const bundle = getBuiltinBundle(bundleId)
+    if (bundle.task !== 'embedding') {
       throw new Error(`bundle "${bundleId}" is not an embedding model`)
     }
     const modelDir = localModelStorageService.resolveInstalledDir(bundle)
-    const artifactsReady = bundle.requires.every((id) => localModelStorageService.isArtifactReady(id))
+    const artifactsReady = runtimeReady(bundle)
     if (!modelDir || !artifactsReady) throw new Error('the local embedding model is not fully downloaded')
-    return { modelDir, dtype: bundleDtype(bundle) }
+    return { modelDir, dtype: bundle.runtime.dtype }
   }
 }

@@ -1,8 +1,13 @@
 import { useTranslation } from 'react-i18next'
 
-import { AgentToolsType, isBackgroundAgentOutput, type ToolRendererProps } from '../shared/agentToolTypes'
-import { SkeletonValue, ToolHeader } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
+import {
+  AgentToolsType,
+  isBackgroundAgentOutput,
+  type ResolvedAgentToolPresentation,
+  type ToolRendererProps
+} from '../shared/agentToolTypes'
+import { SkeletonValue } from '../shared/GenericTools'
+import ToolHeader from '../ToolHeader'
 
 function formatDuration(ms: number): string {
   const totalSeconds = Math.round(ms / 1000)
@@ -14,7 +19,7 @@ function formatTokens(tokens: number): string {
   return tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : String(tokens)
 }
 
-export function AgentTool({ input, output }: ToolRendererProps<typeof AgentToolsType.Agent>): ToolDisclosureItem {
+function AgentToolHeader({ input, output }: ToolRendererProps<typeof AgentToolsType.Agent>) {
   const { t } = useTranslation()
 
   // A detached subagent returns its launch receipt immediately, so without this the card reads as a
@@ -29,17 +34,24 @@ export function AgentTool({ input, output }: ToolRendererProps<typeof AgentTools
     stats.push(formatDuration(completed.totalDurationMs))
   }
 
+  return (
+    <ToolHeader
+      toolName={AgentToolsType.Agent}
+      args={input}
+      params={<SkeletonValue value={input?.description} width="150px" />}
+      stats={isBackground ? t('message.tools.agent_background') : stats.length > 0 ? stats.join(' · ') : undefined}
+      variant="collapse-label"
+      showStatus={false}
+    />
+  )
+}
+
+export function AgentTool({
+  input,
+  output
+}: ToolRendererProps<typeof AgentToolsType.Agent>): ResolvedAgentToolPresentation {
   return {
     key: AgentToolsType.Agent,
-    label: (
-      <ToolHeader
-        toolName={AgentToolsType.Agent}
-        args={input}
-        params={<SkeletonValue value={input?.description} width="150px" />}
-        stats={isBackground ? t('message.tools.agent_background') : stats.length > 0 ? stats.join(' · ') : undefined}
-        variant="collapse-label"
-        showStatus={false}
-      />
-    )
+    header: <AgentToolHeader input={input} output={output} />
   }
 }

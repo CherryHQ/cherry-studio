@@ -1,0 +1,298 @@
+diff --git a/dist/index.js b/dist/index.js
+index 06e3bea918e6282e71ea035cffb5312d353f9d9b..4be98608b66869ef1e88c1d179b1575b74e6e9db 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -567,7 +567,8 @@ var GroqChatLanguageModel = class {
+       abortSignal: options.abortSignal,
+       fetch: this.config.fetch
+     });
+-    const toolCalls = [];
++    let toolCallTracker;
++    let hasFinishReason = false;
+     let finishReason = {
+       unified: "other",
+       raw: void 0
+@@ -580,6 +581,9 @@ var GroqChatLanguageModel = class {
+       stream: response.pipeThrough(
+         new TransformStream({
+           start(controller) {
++            toolCallTracker = new import_provider_utils3.StreamingToolCallTracker(controller, {
++              generateId: import_provider_utils3.generateId
++            });
+             controller.enqueue({ type: "stream-start", warnings });
+           },
+           transform(chunk, controller) {
+@@ -616,6 +620,7 @@ var GroqChatLanguageModel = class {
+             }
+             const choice = value.choices[0];
+             if ((choice == null ? void 0 : choice.finish_reason) != null) {
++              hasFinishReason = true;
+               finishReason = {
+                 unified: mapGroqFinishReason(choice.finish_reason),
+                 raw: choice.finish_reason
+@@ -666,90 +671,20 @@ var GroqChatLanguageModel = class {
+                 isActiveReasoning = false;
+               }
+               for (const toolCallDelta of delta.tool_calls) {
+-                const index = toolCallDelta.index;
+-                if (toolCalls[index] == null) {
+-                  if (toolCallDelta.type !== "function") {
+-                    throw new import_provider3.InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'function' type.`
+-                    });
+-                  }
+-                  if (toolCallDelta.id == null) {
+-                    throw new import_provider3.InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'id' to be a string.`
+-                    });
+-                  }
+-                  if (((_b = toolCallDelta.function) == null ? void 0 : _b.name) == null) {
+-                    throw new import_provider3.InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'function.name' to be a string.`
+-                    });
+-                  }
+-                  controller.enqueue({
+-                    type: "tool-input-start",
+-                    id: toolCallDelta.id,
+-                    toolName: toolCallDelta.function.name
+-                  });
+-                  toolCalls[index] = {
+-                    id: toolCallDelta.id,
+-                    type: "function",
+-                    function: {
+-                      name: toolCallDelta.function.name,
+-                      arguments: (_c = toolCallDelta.function.arguments) != null ? _c : ""
+-                    },
+-                    hasFinished: false
+-                  };
+-                  const toolCall2 = toolCalls[index];
+-                  if (((_d = toolCall2.function) == null ? void 0 : _d.name) != null && ((_e = toolCall2.function) == null ? void 0 : _e.arguments) != null) {
+-                    if (toolCall2.function.arguments.length > 0) {
+-                      controller.enqueue({
+-                        type: "tool-input-delta",
+-                        id: toolCall2.id,
+-                        delta: toolCall2.function.arguments
+-                      });
+-                    }
+-                  }
+-                  continue;
+-                }
+-                const toolCall = toolCalls[index];
+-                if (toolCall.hasFinished) {
+-                  continue;
+-                }
+-                if (((_f = toolCallDelta.function) == null ? void 0 : _f.arguments) != null) {
+-                  toolCall.function.arguments += (_h = (_g = toolCallDelta.function) == null ? void 0 : _g.arguments) != null ? _h : "";
+-                }
+-                controller.enqueue({
+-                  type: "tool-input-delta",
+-                  id: toolCall.id,
+-                  delta: (_i = toolCallDelta.function.arguments) != null ? _i : ""
+-                });
++                toolCallTracker.processDelta(toolCallDelta);
+               }
+             }
+           },
+           flush(controller) {
+-            var _a;
+             if (isActiveReasoning) {
+               controller.enqueue({ type: "reasoning-end", id: "reasoning-0" });
+             }
+             if (isActiveText) {
+               controller.enqueue({ type: "text-end", id: "txt-0" });
+             }
+-            for (const toolCall of toolCalls) {
+-              if (!toolCall.hasFinished) {
+-                controller.enqueue({
+-                  type: "tool-input-end",
+-                  id: toolCall.id
+-                });
+-                controller.enqueue({
+-                  type: "tool-call",
+-                  toolCallId: (_a = toolCall.id) != null ? _a : (0, import_provider_utils3.generateId)(),
+-                  toolName: toolCall.function.name,
+-                  input: toolCall.function.arguments
+-                });
+-                toolCall.hasFinished = true;
+-              }
+-            }
++            toolCallTracker.flush({
++              finishReason: hasFinishReason ? finishReason.unified : void 0
++            });
+             controller.enqueue({
+               type: "finish",
+               finishReason,
+@@ -817,13 +752,13 @@ var groqChatChunkSchema = (0, import_provider_utils3.lazySchema)(
+               reasoning: import_v43.z.string().nullish(),
+               tool_calls: import_v43.z.array(
+                 import_v43.z.object({
+-                  index: import_v43.z.number(),
++                  index: import_v43.z.number().nullish(),
+                   id: import_v43.z.string().nullish(),
+-                  type: import_v43.z.literal("function").optional(),
++                  type: import_v43.z.string().nullish(),
+                   function: import_v43.z.object({
+                     name: import_v43.z.string().nullish(),
+                     arguments: import_v43.z.string().nullish()
+-                  })
++                  }).nullish()
+                 })
+               ).nullish()
+             }).nullish(),
+diff --git a/dist/index.mjs b/dist/index.mjs
+index e162953e5b6c64998900b313b6a1441d6571bb36..34f71e2195c4202795f33e8bfeb6740874f94c54 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -20,7 +20,8 @@ import {
+   createJsonResponseHandler,
+   generateId,
+   parseProviderOptions,
+-  postJsonToApi
++  postJsonToApi,
++  StreamingToolCallTracker
+ } from "@ai-sdk/provider-utils";
+ import { z as z3 } from "zod/v4";
+ 
+@@ -563,7 +564,8 @@ var GroqChatLanguageModel = class {
+       abortSignal: options.abortSignal,
+       fetch: this.config.fetch
+     });
+-    const toolCalls = [];
++    let toolCallTracker;
++    let hasFinishReason = false;
+     let finishReason = {
+       unified: "other",
+       raw: void 0
+@@ -576,6 +578,9 @@ var GroqChatLanguageModel = class {
+       stream: response.pipeThrough(
+         new TransformStream({
+           start(controller) {
++            toolCallTracker = new StreamingToolCallTracker(controller, {
++              generateId
++            });
+             controller.enqueue({ type: "stream-start", warnings });
+           },
+           transform(chunk, controller) {
+@@ -612,6 +617,7 @@ var GroqChatLanguageModel = class {
+             }
+             const choice = value.choices[0];
+             if ((choice == null ? void 0 : choice.finish_reason) != null) {
++              hasFinishReason = true;
+               finishReason = {
+                 unified: mapGroqFinishReason(choice.finish_reason),
+                 raw: choice.finish_reason
+@@ -662,90 +668,20 @@ var GroqChatLanguageModel = class {
+                 isActiveReasoning = false;
+               }
+               for (const toolCallDelta of delta.tool_calls) {
+-                const index = toolCallDelta.index;
+-                if (toolCalls[index] == null) {
+-                  if (toolCallDelta.type !== "function") {
+-                    throw new InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'function' type.`
+-                    });
+-                  }
+-                  if (toolCallDelta.id == null) {
+-                    throw new InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'id' to be a string.`
+-                    });
+-                  }
+-                  if (((_b = toolCallDelta.function) == null ? void 0 : _b.name) == null) {
+-                    throw new InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'function.name' to be a string.`
+-                    });
+-                  }
+-                  controller.enqueue({
+-                    type: "tool-input-start",
+-                    id: toolCallDelta.id,
+-                    toolName: toolCallDelta.function.name
+-                  });
+-                  toolCalls[index] = {
+-                    id: toolCallDelta.id,
+-                    type: "function",
+-                    function: {
+-                      name: toolCallDelta.function.name,
+-                      arguments: (_c = toolCallDelta.function.arguments) != null ? _c : ""
+-                    },
+-                    hasFinished: false
+-                  };
+-                  const toolCall2 = toolCalls[index];
+-                  if (((_d = toolCall2.function) == null ? void 0 : _d.name) != null && ((_e = toolCall2.function) == null ? void 0 : _e.arguments) != null) {
+-                    if (toolCall2.function.arguments.length > 0) {
+-                      controller.enqueue({
+-                        type: "tool-input-delta",
+-                        id: toolCall2.id,
+-                        delta: toolCall2.function.arguments
+-                      });
+-                    }
+-                  }
+-                  continue;
+-                }
+-                const toolCall = toolCalls[index];
+-                if (toolCall.hasFinished) {
+-                  continue;
+-                }
+-                if (((_f = toolCallDelta.function) == null ? void 0 : _f.arguments) != null) {
+-                  toolCall.function.arguments += (_h = (_g = toolCallDelta.function) == null ? void 0 : _g.arguments) != null ? _h : "";
+-                }
+-                controller.enqueue({
+-                  type: "tool-input-delta",
+-                  id: toolCall.id,
+-                  delta: (_i = toolCallDelta.function.arguments) != null ? _i : ""
+-                });
++                toolCallTracker.processDelta(toolCallDelta);
+               }
+             }
+           },
+           flush(controller) {
+-            var _a;
+             if (isActiveReasoning) {
+               controller.enqueue({ type: "reasoning-end", id: "reasoning-0" });
+             }
+             if (isActiveText) {
+               controller.enqueue({ type: "text-end", id: "txt-0" });
+             }
+-            for (const toolCall of toolCalls) {
+-              if (!toolCall.hasFinished) {
+-                controller.enqueue({
+-                  type: "tool-input-end",
+-                  id: toolCall.id
+-                });
+-                controller.enqueue({
+-                  type: "tool-call",
+-                  toolCallId: (_a = toolCall.id) != null ? _a : generateId(),
+-                  toolName: toolCall.function.name,
+-                  input: toolCall.function.arguments
+-                });
+-                toolCall.hasFinished = true;
+-              }
+-            }
++            toolCallTracker.flush({
++              finishReason: hasFinishReason ? finishReason.unified : void 0
++            });
+             controller.enqueue({
+               type: "finish",
+               finishReason,
+@@ -813,13 +749,13 @@ var groqChatChunkSchema = lazySchema(
+               reasoning: z3.string().nullish(),
+               tool_calls: z3.array(
+                 z3.object({
+-                  index: z3.number(),
++                  index: z3.number().nullish(),
+                   id: z3.string().nullish(),
+-                  type: z3.literal("function").optional(),
++                  type: z3.string().nullish(),
+                   function: z3.object({
+                     name: z3.string().nullish(),
+                     arguments: z3.string().nullish()
+-                  })
++                  }).nullish()
+                 })
+               ).nullish()
+             }).nullish(),

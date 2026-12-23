@@ -1,12 +1,18 @@
 import type { JobHandler, JobSettledEvent } from '@main/core/job/types'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
-import type { FileProcessingTask, FileProcessingTaskId } from '@shared/data/types/fileProcessing'
+import {
+  FileProcessingErrorCodeSchema,
+  type FileProcessingTask,
+  type FileProcessingTaskId
+} from '@shared/data/types/fileProcessing'
 
 import type { SettledFileProcessingTask } from '../types'
 import { type FileProcessingJobPayload, FileProcessingJobOutputSchema } from './shared'
 
 type TaskJob = Pick<FileProcessingJobPayload, 'feature' | 'processorId'>
-type SettledJob = Pick<JobSettledEvent, 'status' | 'output' | 'error'>
+type SettledJob = Pick<JobSettledEvent, 'status' | 'output' | 'error'> & {
+  metadata?: Readonly<Record<string, unknown>>
+}
 
 const FILE_PROCESSING_JOB_TYPES: ReadonlySet<string> = new Set([
   'file-processing.background',
@@ -37,8 +43,10 @@ export function toSettledTask(id: FileProcessingTaskId, job: TaskJob, settled: S
   switch (settled.status) {
     case 'completed':
       return { ...fields, status: 'completed', artifact: FileProcessingJobOutputSchema.parse(settled.output).artifact }
-    case 'failed':
-      return { ...fields, status: 'failed', error }
+    case 'failed': {
+      const code = FileProcessingErrorCodeSchema.safeParse(settled.metadata?.errorCode)
+      return { ...fields, status: 'failed', error, ...(code.success && { errorCode: code.data }) }
+    }
     case 'cancelled':
       return { ...fields, status: 'cancelled', error }
   }
@@ -55,7 +63,12 @@ export function toFileProcessingTask(snapshot: JobSnapshot, progress: number): F
     case 'running':
       return { ...taskFields(id, job), status: 'processing', progress }
     default:
-      return toSettledTask(id, job, { status: snapshot.status, output: snapshot.output, error: snapshot.error })
+      return toSettledTask(id, job, {
+        status: snapshot.status,
+        output: snapshot.output,
+        error: snapshot.error,
+        metadata: snapshot.metadata
+      })
   }
 }
 

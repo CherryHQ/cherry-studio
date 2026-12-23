@@ -566,7 +566,7 @@ describe('main web search API providers', () => {
     })
   })
 
-  it('matches the Serply path-encoded search request and normalizes fixture results', async () => {
+  it('sends Serply search parameters and normalizes fixture results', async () => {
     fetchMock.mockResolvedValue(createJsonResponse(loadFixtureJson('serply-response.json')))
 
     const provider = createProviderDriver(
@@ -592,7 +592,7 @@ describe('main web search API providers', () => {
         'x-api-key': 'serply-key'
       },
       method: 'GET',
-      url: 'https://api.serply.io/v1/search/q=latest%20web%20research&num=4'
+      url: 'https://api.serply.io/v1/search/?q=latest+web+research&num=4'
     })
     expect(result).toEqual({
       capability: 'searchKeywords',
@@ -1976,6 +1976,28 @@ describe('main web search API providers', () => {
       capability: 'fetchUrls'
     })
   })
+
+  it.each(['searchKeywords', 'fetchUrls'] as const)(
+    'rejects hexadecimal Querit success codes for %s',
+    async (capability) => {
+      const url = 'https://querit.example/article'
+      const results =
+        capability === 'searchKeywords' ? { result: [{ url, snippet: 'Summary' }] } : [{ url, content: 'Body' }]
+      fetchMock.mockResolvedValue(createJsonResponse({ error_code: '0xC8', results }))
+      const provider = createProviderDriver(
+        QueritProvider,
+        createProvider({ id: 'querit', capabilities: [{ feature: capability, apiHost: 'https://api.querit.ai' }] })
+      )
+
+      await expect(
+        provider[capability](capability === 'searchKeywords' ? 'hello' : url, runtimeConfig)
+      ).rejects.toMatchObject({
+        kind: 'invalid_response',
+        code: 'schema_mismatch',
+        capability
+      })
+    }
+  )
 
   it('accepts Querit responses whose error_code is a numeric string', async () => {
     fetchMock.mockResolvedValue(

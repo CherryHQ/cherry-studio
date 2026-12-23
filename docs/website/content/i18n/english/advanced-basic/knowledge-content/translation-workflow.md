@@ -42,13 +42,13 @@ After uploading a PDF with extractable text, the page will detect BabelDOC. On f
 {% step %}
 #### 1. Upload PDF and Check Dependencies
 
-Click **Drag or click to upload image/document** to select a PDF. If the page indicates missing or outdated versions, install or update BabelDOC. Installation is managed uniformly by Cherry Studio's **Environment Dependencies**.
+Click **Drag or click to upload image/document** to select a PDF. If the page indicates missing or outdated versions, install or update BabelDOC. Installation is managed uniformly by Cherry Studio's **Local Tools**.
 {% endstep %}
 
 {% step %}
 #### 2. Select Translation Model and Target Language
 
-PDF translation requires the current model to be callable via the local API gateway. If the model is unavailable, first return to **Settings** → **Model Provider** to check the connection; do not repeatedly install BabelDOC.
+PDF translation requires the current model to be callable via the local Unified Gateway. If the model is unavailable, first return to **Settings** → **Model Provider** to check the connection; do not repeatedly install BabelDOC.
 {% endstep %}
 
 {% step %}

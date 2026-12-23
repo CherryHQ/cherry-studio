@@ -1,5 +1,7 @@
 import path from 'node:path'
 
+import { nativeScrollBaseline } from './native-scroll-baseline.mjs'
+
 const classHelpers = new Set(['cn', 'clsx', 'cx', 'classNames', 'twMerge', 'twJoin'])
 
 function definition(context, node) {
@@ -59,7 +61,7 @@ function scrollComponent(context, name) {
     : undefined
 }
 
-function paddingClass(token) {
+function utility(token) {
   let depth = 0
   let start = 0
   const variants = []
@@ -72,8 +74,12 @@ function paddingClass(token) {
     }
   }
   // Arbitrary selector variants can target descendants instead of the scroll container.
-  if (variants.some((variant) => variant.startsWith('[') && !variant.startsWith('[@'))) return false
-  return /^!?(?:p(?:[xytrblse]|[bi][se]?)?-|\[padding(?:-[\w-]+)?:)/.test(token.slice(start))
+  if (variants.some((variant) => variant.startsWith('[') && !variant.startsWith('[@'))) return ''
+  return token.slice(start)
+}
+
+function paddingClass(token) {
+  return /^!?(?:p(?:[xytrblse]|[bi][se]?)?-|\[padding(?:-[\w-]+)?:)/.test(utility(token))
 }
 
 function classStrings(context, raw, seen = new Set()) {
@@ -137,6 +143,74 @@ function checkViewport(context, value, component) {
   }
 }
 
+function jsxAttributes(context, node) {
+  return node.attributes.flatMap((attribute) =>
+    attribute.type === 'JSXAttribute'
+      ? [{ name: attribute.name.name, value: attribute.value }]
+      : objectProperties(context, attribute.argument)
+  )
+}
+
+const noNativeScroll = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: { nativeScroll: 'Use @cherrystudio/ui ScrollArea for vertical scrolling instead of {{value}}.' }
+  },
+  create(context) {
+    // Match individual existing literals, so additional scrollers in the same file still fail.
+    const filename = path.relative(context.cwd, context.filename).split(path.sep).join('/')
+    const remaining = [...(nativeScrollBaseline[filename] ?? [])]
+    function report(node, value) {
+      const existing = remaining.indexOf(context.sourceCode.getText(node))
+      if (existing !== -1) {
+        remaining.splice(existing, 1)
+        return
+      }
+      context.report({ node, messageId: 'nativeScroll', data: { value } })
+    }
+    return {
+      JSXOpeningElement(node) {
+        if (
+          node.name.type !== 'JSXIdentifier' ||
+          !/^[a-z]/.test(node.name.name) ||
+          ['textarea', 'select', 'input'].includes(node.name.name)
+        )
+          return
+        const attrs = jsxAttributes(context, node)
+        if (
+          attrs.some(
+            (attr) =>
+              attr.name === 'contentEditable' &&
+              (attr.value == null || [true, 'true', 'plaintext-only'].includes(resolve(context, attr.value)?.value))
+          )
+        )
+          return
+        for (const attr of attrs) {
+          if (attr.name === 'className') {
+            for (const part of classStrings(context, attr.value)) {
+              const value = part.text
+                .split(/\s+/)
+                .find((token) =>
+                  /^!?(?:overflow(?:-y)?-(?:auto|scroll)|\[overflow(?:-y)?:(?:auto|scroll)\])!?$/.test(utility(token))
+                )
+              if (value) report(part.node, value)
+            }
+          }
+          if (attr.name === 'style') {
+            for (const prop of objectProperties(context, attr.value)) {
+              if (prop.name !== 'overflow' && prop.name !== 'overflowY') continue
+              for (const part of classStrings(context, prop.value)) {
+                if (/^(auto|scroll)$/.test(part.text.trim().split(/\s+/).at(-1))) report(part.node, prop.name)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 const noContainerPadding = {
   meta: {
     type: 'problem',
@@ -151,11 +225,7 @@ const noContainerPadding = {
       JSXOpeningElement(node) {
         const component = scrollComponent(context, node.name)
         if (!component) return
-        const attributes = node.attributes.flatMap((attribute) =>
-          attribute.type === 'JSXAttribute'
-            ? [{ name: attribute.name.name, value: attribute.value }]
-            : objectProperties(context, attribute.argument)
-        )
+        const attributes = jsxAttributes(context, node)
         if (
           component.virtual &&
           attributes.some(
@@ -177,4 +247,17 @@ const noContainerPadding = {
   }
 }
 
-export default { meta: { name: 'cherry-scroll-area' }, rules: { 'no-container-padding': noContainerPadding } }
+export default {
+  meta: { name: 'cherry-scroll-area' },
+  rules: { 'no-native-scroll': noNativeScroll, 'no-container-padding': noContainerPadding }
+}
+
+export const overrides = [
+  {
+    files: ['src/renderer/**/*.{ts,tsx}', 'packages/ui/src/**/*.{ts,tsx}', 'packages/file-preview/src/**/*.{ts,tsx}'],
+    rules: {
+      'cherry-scroll-area/no-container-padding': 'error',
+      'cherry-scroll-area/no-native-scroll': 'error'
+    }
+  }
+]

@@ -11,15 +11,16 @@ import {
   LOCAL_EMBEDDING_PROVIDER_NAME,
   type LocalEmbeddingModelPreset
 } from '@shared/data/presets/localEmbedding'
+import { LOCAL_LLM_PROVIDER_ID, LOCAL_LLM_PROVIDER_NAME } from '@shared/data/presets/localLlm'
 import { MODEL_CAPABILITY, type ModelCapability } from '@shared/data/types/model'
 
 import type { DbType, ISeeder } from '../../types'
 import { hashObject } from '../hashObject'
 
-type LocalEmbeddingProviderRow = Omit<InsertUserProviderRow, 'orderKey'>
-type LocalEmbeddingModelRow = Omit<InsertUserModelRow, 'orderKey'>
+type LocalProviderRow = Omit<InsertUserProviderRow, 'orderKey'>
+type LocalModelRow = Omit<InsertUserModelRow, 'orderKey'> & { id: string; name: string }
 
-function createLocalEmbeddingProviderRow(): LocalEmbeddingProviderRow {
+function createLocalEmbeddingProviderRow(): LocalProviderRow {
   return {
     providerId: LOCAL_EMBEDDING_PROVIDER_ID,
     presetProviderId: LOCAL_EMBEDDING_PROVIDER_ID,
@@ -32,7 +33,7 @@ function createLocalEmbeddingProviderRow(): LocalEmbeddingProviderRow {
   }
 }
 
-function createLocalEmbeddingModelRow(preset: LocalEmbeddingModelPreset): LocalEmbeddingModelRow {
+function createLocalEmbeddingModelRow(preset: LocalEmbeddingModelPreset): LocalModelRow {
   return {
     id: preset.uniqueModelId,
     providerId: LOCAL_EMBEDDING_PROVIDER_ID,
@@ -59,27 +60,31 @@ function createLocalEmbeddingModelRow(preset: LocalEmbeddingModelPreset): LocalE
   }
 }
 
-function createLocalEmbeddingModelRows(): LocalEmbeddingModelRow[] {
+function createLocalEmbeddingModelRows(): LocalModelRow[] {
   return LOCAL_EMBEDDING_MODELS.map((preset) => createLocalEmbeddingModelRow(preset))
 }
 
+function createLocalLlmProviderRow(): LocalProviderRow {
+  return {
+    ...createLocalEmbeddingProviderRow(),
+    providerId: LOCAL_LLM_PROVIDER_ID,
+    presetProviderId: LOCAL_LLM_PROVIDER_ID,
+    name: LOCAL_LLM_PROVIDER_NAME
+  }
+}
+
+const providers = [createLocalEmbeddingProviderRow(), createLocalLlmProviderRow()]
+const embeddings = createLocalEmbeddingModelRows()
+
 export class LocalModelSeeder implements ISeeder {
   readonly name = 'localModel'
-  readonly description = 'Ensure built-in local model provider and catalog entries'
-  readonly version: string
-
-  constructor() {
-    this.version = hashObject({
-      provider: createLocalEmbeddingProviderRow(),
-      models: createLocalEmbeddingModelRows()
-    })
-  }
+  readonly description = 'Ensure local providers and the built-in embedding models'
+  readonly version = hashObject({ providers, embeddings })
 
   run(db: DbType): void {
     db.transaction((tx) => {
-      providerService.batchUpsertTx(tx, [createLocalEmbeddingProviderRow()])
+      providerService.batchUpsertTx(tx, providers)
 
-      const rows = createLocalEmbeddingModelRows()
       const existingIds = new Set(
         tx
           .select({ id: userModelTable.id })
@@ -88,14 +93,18 @@ export class LocalModelSeeder implements ISeeder {
           .all()
           .map((row) => row.id)
       )
-      // Refresh builtin names so a renamed preset propagates to existing installs.
-      for (const row of rows) {
+      // Refresh builtin fields so a renamed preset propagates to existing installs.
+      for (const row of embeddings) {
         if (existingIds.has(row.id)) {
-          tx.update(userModelTable).set({ name: row.name }).where(eq(userModelTable.id, row.id)).run()
+          const { name, capabilities, reasoning, contextWindow } = row
+          tx.update(userModelTable)
+            .set({ name, capabilities, reasoning, contextWindow })
+            .where(eq(userModelTable.id, row.id))
+            .run()
         }
       }
 
-      const missing = rows.filter((row) => !existingIds.has(row.id))
+      const missing = embeddings.filter((row) => !existingIds.has(row.id))
       if (missing.length === 0) return
 
       insertManyWithOrderKey(tx, userModelTable, missing, {

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-23-pi-gateway-error-stack-logging.md
+2026-12-23-pi-gateway-error-stack-logging.md: 4d1db971d45c1a9ae1b3cf4badafb5cec566b0ff
+2026-12-23-pi-gateway-error-stack-logging.zh.md: 60e996989612286524fd5df28342048e971c26d4

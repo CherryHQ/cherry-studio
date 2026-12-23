@@ -52,7 +52,7 @@ export interface LocalEmbeddingModelPreset {
   group: string
   /** Output vector size; used when wiring a knowledge base to this model. */
   dimensions: number
-  /** Installable bundle id in `LOCAL_MODEL_BUNDLE_IDS`. */
+  /** Installable bundle id (`LocalModelBundleId`). */
   bundleId: LocalModelBundleId
   uniqueModelId: string
   /** i18n key for the download dialog description (model name + download size). */
