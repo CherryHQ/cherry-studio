@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { LoaderCircle } from 'lucide-react'
+import { LoaderCircle, Target } from 'lucide-react'
 import type { FC } from 'react'
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -52,7 +52,6 @@ interface Props {
   messageParts?: CherryMessagePart[]
   index?: number
   total?: number
-  hideMenuBar?: boolean
   style?: React.CSSProperties
   isGrouped?: boolean
   isStreaming?: boolean
@@ -71,7 +70,6 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   message,
   // assistant,
   index,
-  hideMenuBar = false,
   isGrouped,
   onSelectContext,
   isGroupContextMessage,
@@ -131,7 +129,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const isProcessing = activityState.isProcessing
   const isStreamTarget = activityState.isStreamTarget
   const isApprovalAnchor = activityState.isApprovalAnchor
-  const showMenuBar = !hideMenuBar && !isEditing && !isStreamTarget && !isApprovalAnchor
+  const showMenuBar = !isEditing && !isStreamTarget && !isApprovalAnchor
   const isDeliveredAgentMessage = isUserMessage && Boolean(message.delivery) && !isMultiSelectMode && !isEditing
   const firstUserTextPart = isUserMessage
     ? messageParts.find((part): part is Extract<CherryMessagePart, { type: 'text' }> => part.type === 'text')
@@ -147,6 +145,13 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       : null
   const isUserBubbleMessage =
     messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode && !isDeliveredAgentMessage && !mcpWakeup
+  const isAuthorHidden =
+    !renderConfig.showMessageHeader &&
+    messageStyle === 'bubble' &&
+    (isAssistantMessage || (isUserMessage && isMultiSelectMode))
+  // Side-by-side replies and selection still need the model, and deliveries their sender, to tell messages apart.
+  const isHeaderHidden =
+    isAuthorHidden && (isUserMessage ? !message.delivery : !isMultiSelectMode && !(isGrouped && showModelIdentity))
   const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false
   const showUserFooterActions = showMenuBar && !isAssistantMessage && !isMultiSelectMode && !isUserBubbleMessage
   const keepAssistantFooterVisible = isLatestAssistantMessage || isMessageMenuOpen
@@ -261,6 +266,9 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
 
   const plainMessageContent = (
     <>
+      {isAssistantMessage && message.turnOrigin?.kind === 'goal-round' && (
+        <GoalRoundLabel round={message.turnOrigin.round} />
+      )}
       {isHorizontalMultiModelLayout ? (
         <ScrollArea
           data-ui="part:message-content"
@@ -331,12 +339,11 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           onStartEditing={hasEditCapability ? handleStartEditing : undefined}
           onMenuOpenChange={setIsMessageMenuOpen}
           onSelectContext={onSelectContext}
+          showTime={isHeaderHidden}
         />
       </HorizontalScrollContainer>
       <SiblingNavigator messageId={message.id} />
     </div>
-  ) : hideMenuBar && aiDisclaimer ? (
-    <div className="mt-1 text-end text-xs leading-5 text-muted-foreground">{aiDisclaimer}</div>
   ) : undefined
 
   return (
@@ -394,8 +401,9 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           model={model}
           key={model ? createUniqueModelId(model.provider, model.id) : ''}
           isGroupContextMessage={isGroupContextMessage}
-          showModelIdentity={showModelIdentity}
-          showHeader={message.showHeader}
+          showModelIdentity={showModelIdentity || isAuthorHidden}
+          showHeader={isHeaderHidden ? false : message.showHeader}
+          showAuthor={!isAuthorHidden}
           contentSlot={plainMessageContent}
           footerSlot={userFooter ?? assistantFooter}
         />
@@ -417,6 +425,17 @@ const MessageItem: FC<Props> = ({ message, messageParts, ...props }) => {
 }
 
 export default memo(MessageItem)
+
+/** Sits with the content because it explains a reply that has no user message above it, with or without a header. */
+const GoalRoundLabel: FC<{ round: number }> = ({ round }) => {
+  const { t } = useTranslation()
+  return (
+    <div className="mb-1 flex min-h-5 items-center gap-1 text-xs text-foreground-tertiary">
+      <Target aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className="min-w-0 truncate">{t('agent.session_turn_origin.goal_round', { round })}</span>
+    </div>
+  )
+}
 
 const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
   const { t } = useTranslation()

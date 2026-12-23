@@ -1,3 +1,4 @@
+import dayjs from 'dayjs'
 import type { FC } from 'react'
 import { memo, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -54,6 +55,8 @@ interface Props {
   onStartEditing?: (messageId: string) => void
   onMenuOpenChange?: (open: boolean) => void
   onSelectContext?: (msgId: string) => void
+  /** Shows the message time after the actions, for messages whose header does not carry it. */
+  showTime?: boolean
   variant?: 'footer' | 'header'
 }
 
@@ -70,6 +73,7 @@ const MessageMenuBar: FC<Props> = (props) => {
     onStartEditing,
     onMenuOpenChange,
     onSelectContext,
+    showTime = false,
     variant = 'footer'
   } = props
   const { t } = useTranslation()
@@ -201,7 +205,7 @@ const MessageMenuBar: FC<Props> = (props) => {
     if (action.commandId) await commandService.execute(action.commandId, target, action.id)
   }
 
-  const toolbar = (
+  const actionBar = (
     <div
       data-ui="part:message-actions"
       className={classNames(
@@ -233,6 +237,16 @@ const MessageMenuBar: FC<Props> = (props) => {
         />
       ))}
     </div>
+  )
+  const toolbar = showTime ? (
+    <div className="flex shrink-0 items-center gap-1.5">
+      {actionBar}
+      <span className="shrink-0 text-xs leading-5 text-foreground-tertiary">
+        {dayjs(message.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}
+      </span>
+    </div>
+  ) : (
+    actionBar
   )
   const tokens = showMessageTokens && <MessageTokens message={message} />
 

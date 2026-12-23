@@ -17,6 +17,7 @@ export function useMessageListRenderConfig() {
   const [expandLiveToolSteps] = usePreference('chat.message.expand_live_process')
   const [mathEnableSingleDollar] = usePreference('chat.message.math.single_dollar')
   const [showMessageOutline] = usePreference('chat.message.show_outline')
+  const [showMessageHeader] = usePreference('chat.message.show_header')
   const [showEstimatedTokens] = usePreference('chat.input.show_estimated_tokens')
   const [multiModelMessageStyle] = usePreference('chat.message.multi_model.style')
   const [multiModelFoldDisplayMode, setMultiModelFoldDisplayMode] = usePreference(
@@ -44,6 +45,7 @@ export function useMessageListRenderConfig() {
       keepIntermediateAssistantText,
       mathEnableSingleDollar,
       showMessageOutline,
+      showMessageHeader,
       showEstimatedTokens,
       multiModelMessageStyle,
       multiModelFoldDisplayMode,
@@ -66,6 +68,7 @@ export function useMessageListRenderConfig() {
       renderInputMessageAsMarkdown,
       userMessageDefaultExpanded,
       showEstimatedTokens,
+      showMessageHeader,
       showMessageOutline,
       thoughtAutoCollapse,
       userName

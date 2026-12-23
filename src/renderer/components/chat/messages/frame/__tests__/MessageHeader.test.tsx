@@ -90,9 +90,8 @@ vi.mock('../../MessageListProvider', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, values?: { agent?: string; session?: string; round?: number }) => {
+    t: (key: string, values?: { agent?: string; session?: string }) => {
       if (key === 'agent.session_delivery.from') return `From ${values?.agent} / ${values?.session}`
-      if (key === 'agent.session_turn_origin.goal_round') return `Goal round ${values?.round}`
       return key
     }
   })
@@ -174,6 +173,24 @@ describe('MessageHeader', () => {
     expect(screen.getByText('Run author')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Tool approval' })).toBe(tool)
     expect(tool).toHaveFocus()
+  })
+
+  it('drops only the avatar and name when the author is hidden', () => {
+    const message = createMessage('assistant', {
+      model: { id: 'gpt-5', name: 'GPT-5', provider: 'openai' },
+      messageSnapshot: { id: 'agent', name: 'Run author', emoji: '🐱' }
+    })
+    const props = { message, showModelIdentity: true, isGroupContextMessage: true, contentSlot: 'Reply' }
+    const { container, rerender } = render(<MessageHeader {...props} />)
+    expect(screen.getByText('Run author')).toBeVisible()
+    expect(screen.getAllByText('🐱')[0]).toBeVisible()
+
+    rerender(<MessageHeader {...props} showAuthor={false} />)
+    expect(screen.queryByText('Run author')).not.toBeInTheDocument()
+    expect(screen.queryByText('🐱')).not.toBeInTheDocument()
+    expect(screen.getByText('GPT-5')).toBeVisible()
+    expect(container.querySelector('.lucide-sparkle')).toBeInTheDocument()
+    expect(screen.getByText('Reply')).toBeVisible()
   })
 
   it('updates historical author avatars and restores the snapshot after deletion', () => {
@@ -284,19 +301,10 @@ describe('MessageHeader', () => {
     expect(screen.queryByRole('button', { name: 'chat.profile_pane.open' })).toBeNull()
   })
 
-  it('explains a runtime-started assistant turn with its origin', () => {
-    // A goal round has no user message above it; the badge is the transcript's only explanation.
-    const { getByText } = render(
-      <MessageHeader message={createMessage('assistant', { turnOrigin: { kind: 'goal-round', round: 2 } })} />
-    )
-    expect(getByText('Goal round 2')).toBeTruthy()
-  })
-
   it('renders no badge for a background continuation', () => {
     const { queryByText } = render(
       <MessageHeader message={createMessage('assistant', { turnOrigin: { kind: 'background-work' } })} />
     )
-    expect(queryByText(/Goal round/)).toBeNull()
     expect(queryByText('agent.session_turn_origin.background_work')).toBeNull()
   })
 
