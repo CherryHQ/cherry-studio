@@ -2881,12 +2881,9 @@ describe('desktop Pi Durable connection', () => {
     }
   })
 
-  it.each([
-    { modelLimit: 0, summaryBudget: 13_107 },
-    { modelLimit: 4096, summaryBudget: 4096 }
-  ])(
-    'writes a standalone compaction summary with a model limit of $modelLimit',
-    async ({ modelLimit, summaryBudget }) => {
+  it.each([0, 4096])(
+    'writes a standalone compaction summary without a max-token cap (model limit %s)',
+    async (modelLimit) => {
       mocks.binding.mockImplementation(async () =>
         createTestBinding({
           model: { ...MODEL, contextWindow: 1_000_000, maxTokens: modelLimit },
@@ -2906,7 +2903,7 @@ describe('desktop Pi Durable connection', () => {
         value: { compacted: true, summary: 'Compacted history' }
       })
       expect(script.calls).toHaveLength(3)
-      expect(script.calls[2].maxTokens).toBe(summaryBudget)
+      expect(script.calls[2].maxTokens).toBeUndefined()
     }
   )
 

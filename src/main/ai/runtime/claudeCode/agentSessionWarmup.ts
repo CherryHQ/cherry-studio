@@ -52,7 +52,7 @@ import { getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults
 
 import { resolveEffectiveEndpoint } from '../../provider/endpoint'
 import { gatewayCredentialsFingerprint, resolveApiGatewayRuntime } from '../agentApiGateway'
-import { taskCompactionPercent } from '../taskCompaction'
+import { globalCompactionPercent } from '../taskCompaction'
 import type { AgentRuntimeConnectInput, AgentSessionUsageCapture } from '../types'
 import type { WarmQueryRequest } from './ClaudeCodeWarmQueryManager'
 import { isAnthropicOfficialHost, with1mSuffix } from './contextWindowSuffix'
@@ -462,7 +462,7 @@ async function deriveConnectionConfigFromSnapshot(
     nativePromptEnabled: agent.configuration?.claude_code_native_prompt_enabled !== false,
     // Persistent variable inputs rebuild the connection. Date/time variables intentionally remain
     // connection snapshots instead of invalidating this signature every turn.
-    compactionPercent: materialized ? materialized.compactionPercent : taskCompactionPercent(session),
+    compactionPercent: materialized ? materialized.compactionPercent : globalCompactionPercent(),
     taskRunResult: agentTaskRunService.isRunSession(session.id),
     promptUserName: application.get('PreferenceService').get('app.user.name') || 'Unknown Username',
     promptModelName:
@@ -578,7 +578,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
   // Freeze the model metadata that configures this subprocess. Re-reading it after async route,
   // settings, and skill materialization can otherwise make the baseline describe a different
   // compaction window from the one actually passed to Claude Code.
-  const compactionPercent = taskCompactionPercent(session)
+  const compactionPercent = globalCompactionPercent()
   const contextWindow = model.contextWindow
   const maxOutputTokens = model.maxOutputTokens
   const nativeFastMode =

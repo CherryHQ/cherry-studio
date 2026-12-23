@@ -2283,12 +2283,13 @@ describe('deriveConnectionConfig', () => {
     expect(on.rebuildSignature).not.toBe(off.rebuildSignature)
   })
 
-  it('picks up a lower task threshold on the next warm connection reconcile', async () => {
-    mocks.getSessionById.mockReturnValue({ ...sessionWithWorkspace, isTaskReuseTarget: true })
+  it('picks up a lower threshold on the next warm connection reconcile', async () => {
     let percent = 80
-    mocks.preferenceGet.mockImplementation((key: string) =>
-      key === 'chat.context_settings.compress.threshold_percent' ? percent : undefined
-    )
+    mocks.preferenceGet.mockImplementation((key: string) => {
+      if (key === 'chat.context_settings.compress.threshold_percent') return percent
+      if (key === 'chat.context_settings.enabled' || key === 'chat.context_settings.compress.enabled') return true
+      return undefined
+    })
     const initial = await deriveSignature()
     percent = 60
     expect((await deriveSignature()).rebuildSignature).not.toBe(initial.rebuildSignature)
