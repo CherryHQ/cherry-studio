@@ -78,7 +78,8 @@ await ipcApi.request('diagnostics.doctor.fix', { scope, runId, checkId: 'mcp-ser
 ```
 
 `run_contextual` selects the applicable quick checks and contextual connectivity checks in main; generic `run`
-does not carry domain-selection flags. Running and terminal states expose Main's authoritative selected check IDs.
+does not carry domain-selection flags. For an operation without a model, the first diagnosis runs only system
+checks; a user-requested rerun passes `rerun: true` to add that provider's model-free live checks (DNS, TLS, proxy). Running and terminal states expose Main's authoritative selected check IDs.
 `run` returns `busy` with the in-flight `runId` while a run is active. `fix` is bound to the report's `runId`
 and re-probes before executing; it answers `stale` when the run was superseded or the finding changed.
 Only MCP restart requires a target; other fixes reject one. Passing checks never offer actions.
