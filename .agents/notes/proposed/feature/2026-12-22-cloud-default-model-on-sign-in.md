@@ -16,7 +16,7 @@ Model sync already reports the catalog's `is_default` model as `defaultModelId` 
 - Retry: receipts whose model facts are unknown or stale keep the sign-in pending. The first fresh model facts settle it; a null default skips this sign-in, and nothing is adopted until the next sign-in. Sign-out cancels a pending sign-in.
 - Coinciding events: when the plan activation path adopts from the same receipt, it keeps its behavior and notice, and the sign-in path does nothing.
 - Unchanged: plan activation and its notices, the notification center and seeding. Both regions use the same rule.
-- Deployment dependency: Cloud API #333 (server commit 48793a7) removed `is_default` from `/v1/models`. This feature and plan activation adoption both need the server to keep returning `is_default` on the catalog. Without the field, `defaultModelId` is null and both are silent no-ops.
+- Server field: Cloud API #392 (server commit 54baa14) restored `is_default` on `/v1/models` and its admin selection after #333 removed it. The feature relies on the server keeping `is_default` per the free default contract.
 
 ## Alternatives considered
 
@@ -37,6 +37,6 @@ Model sync already reports the catalog's `is_default` model as `defaultModelId` 
 
 ## Risks
 
-- Until the server returns `is_default` on the catalog again, the feature does nothing in production, and neither does plan activation adoption.
+- The production rollout of Cloud API #392 is not verified here.
 - A user who chose the built-in model or a Cherry Cloud model is moved at each sign-in, as plan activation already does.
 - A main window that is not open while the user signs in in the browser, or that reloads during it, misses the `authorizing` phase and adopts nothing for that sign-in.
