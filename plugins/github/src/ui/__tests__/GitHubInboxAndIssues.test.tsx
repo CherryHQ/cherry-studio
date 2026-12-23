@@ -762,6 +762,36 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     )
   })
 
+  it('offers an explicit admin force-merge flow when branch protection blocks the primary action', async () => {
+    mockInboxList.mockResolvedValue({
+      viewerLogin: 'alice',
+      viewerAvatarUrl: null,
+      repositories: ['CherryHQ/cherry-studio'],
+      items: [makePrItem(8)],
+      hasNextPage: false,
+      endCursor: null,
+      counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+    })
+    mockInboxDetail.mockResolvedValue(
+      makePrDetail(8, {
+        mergeStateStatus: 'BLOCKED',
+        viewerIsAdmin: true,
+        viewerCanEnableAutoMerge: false
+      })
+    )
+
+    render(<GitHubPrInboxPage />)
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Pull Request 8' })).toBeTruthy())
+
+    fireEvent.click(screen.getByText('pr.merge.force_button'))
+    await waitFor(() => expect(screen.getByText('pr.merge.force_confirm_short')).toBeTruthy())
+    fireEvent.click(screen.getByText('pr.merge.force_confirm_short'))
+
+    await waitFor(() =>
+      expect(mockInboxMerge).toHaveBeenCalledWith(expect.objectContaining({ number: 8, bypassBranchProtection: true }))
+    )
+  })
+
   it('guards inline review drafting on commit/outdated diffs, blocks stale draft submit, shows distinct merge toasts, and resets on account switch or cache clear', async () => {
     mockInboxList.mockResolvedValue({
       viewerLogin: 'alice',
