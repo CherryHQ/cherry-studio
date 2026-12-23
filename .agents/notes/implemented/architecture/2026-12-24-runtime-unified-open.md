@@ -26,7 +26,7 @@ A broad speculative capability matrix would invent unverified boolean flags and 
 
 ## Consequences
 
-Unverified harnesses omit `resumeSemantics` and isolate conservatively when MCP servers change on resume. Presets only declare modes backed by direct harness evidence, so adding new sharing-safe presets requires measuring their restore behavior first. Existing direct helpers (`startPiSession`, `startPiRpc`, `connectAcpStdio`) remain backwards compatible.
+Unverified harnesses omit `resumeSemantics` and isolate conservatively when MCP servers change on resume. Presets only declare modes backed by direct harness evidence, so adding new sharing-safe presets requires measuring their restore behavior first. Low-level protocol helpers (`startPiRpc`, `connectAcpStdio`) remain available alongside the unified runtime entry points.
 
 ## Verification
 

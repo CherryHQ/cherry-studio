@@ -26,7 +26,7 @@ Status: implemented
 
 ## 影响
 
-未验证的 Harness 省略 `resumeSemantics`，在恢复且 MCP 变更时保守隔离。预设只记录有直接实测证据的模式，后续新增支持共享恢复的预设前需先完成实测。现有直接接口（`startPiSession`、`startPiRpc`、`connectAcpStdio`）保持向后兼容。
+未验证的 Harness 省略 `resumeSemantics`，在恢复且 MCP 变更时保守隔离。预设只记录有直接实测证据的模式，后续新增支持共享恢复的预设前需先完成实测。底层协议辅助接口（`startPiRpc`、`connectAcpStdio`）继续与统一运行时入口并存。
 
 ## 验证
 

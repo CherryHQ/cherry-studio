@@ -5,7 +5,7 @@ import { expect, expectTypeOf, it, vi } from 'vitest'
 
 import { runtimeId, type ObservationPayload } from '@cherrystudio/agent-runtime'
 
-import { createPiRuntime, piRuntimeCapabilities, startPiRpc, startPiSession } from '../src'
+import { createPiRuntime, piRuntimeCapabilities, startPiRpc } from '../src'
 
 async function fixture() {
   const stdin = new PassThrough()
@@ -34,7 +34,7 @@ async function fixture() {
     })
   })
   const events: ObservationPayload[] = []
-  const handle = await startPiSession({
+  const runtime = createPiRuntime({
     backendId: runtimeId('pi'),
     launch: { executable: 'pi', args: [], cwd: '.', env: {} },
     report: console.error,
@@ -43,6 +43,9 @@ async function fixture() {
       return { stdin, stdout, stderr: new PassThrough(), closed: closed.promise, closeAndJoin }
     }
   })
+  const created = await runtime.create()
+  if (created.status !== 'confirmed') throw Error('Failed to create Pi session')
+  const handle = created.value
   const observed = await handle.observe((e) => {
     events.push(e)
   })

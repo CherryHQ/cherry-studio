@@ -185,7 +185,7 @@ export function createPiRuntime(options: PiRuntimeOptions): PiRuntime {
     })
     if (refused) return { status: 'unsupported', error: refused }
     try {
-      const handle = await startPiSession({
+      const handle = await startPiSessionHandle({
         backendId: options.backendId,
         launch: extraArgs.length ? { ...options.launch, args: [...options.launch.args, ...extraArgs] } : options.launch,
         placement: options.placement,
@@ -244,7 +244,7 @@ export function createPiRuntime(options: PiRuntimeOptions): PiRuntime {
     }
   }
 }
-export async function startPiSession(options: PiSessionOptions): Promise<PiThreadHandle> {
+async function startPiSessionHandle(options: PiSessionOptions): Promise<PiThreadHandle> {
   const { backendId, report } = options
   const feed = new ThreadFeed({ type: 'snapshot', messages: [], inputs: [], activity: { state: 'idle' } }, report)
   let released = false

@@ -11,7 +11,7 @@ import { expect, expectTypeOf, it } from 'vitest'
 import { runtimeId, type ObservationPayload } from '@cherrystudio/agent-runtime'
 import { spawnLocalAgentStdio } from '@cherrystudio/agent-runtime/stdio'
 
-import { startPiSession, startPiRpc, type PiSessionOptions } from '../src'
+import { createPiRuntime, startPiRpc, type PiSessionOptions } from '../src'
 
 const expected = [
   'prompt',
@@ -208,7 +208,10 @@ it('exercises every native Pi command and keeps HTTP knowledge tools across sess
       return { ...child, stdin }
     }
   })
-  const start = (header: string) => startPiSession(options(header))
+  const start = async (header: string) => {
+    const { mcpServers, ...base } = options(header)
+    return createPiRuntime(base).create({ mcpServers })
+  }
   try {
     const direct = await startPiRpc({ ...options('local-only'), spawn: undefined })
     try {
@@ -217,7 +220,9 @@ it('exercises every native Pi command and keeps HTTP knowledge tools across sess
       await direct.close()
     }
     expect(await direct.closed).toMatchObject({ kind: 'exited' })
-    const session = await start('local-only')
+    const created = await start('local-only')
+    if (created.status !== 'confirmed') throw new Error(created.error.message)
+    const session = created.value
     try {
       const events: ObservationPayload[] = []
       await session.observe((e) => {
@@ -378,7 +383,10 @@ it('exercises every native Pi command and keeps HTTP knowledge tools across sess
       await native.close()
     }
     expect(sessions.size).toBe(0)
-    await expect(start('wrong')).rejects.toThrow('Pi HTTP MCP extension failed to initialize')
+    expect(await start('wrong')).toMatchObject({
+      status: 'unknown',
+      error: { operation: 'create', message: 'Pi HTTP MCP extension failed to initialize' }
+    })
   } finally {
     server.close()
     server.closeAllConnections()

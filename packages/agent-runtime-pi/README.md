@@ -21,8 +21,6 @@ if (created.status !== 'confirmed') throw new Error(created.error.message)
 const handle = created.value
 ```
 
-For single-session legacy callers, `startPiSession(options)` remains exported and wraps one isolated Pi process directly.
-
 Node starts the specified executable by default. Hosts can supply a custom
 `SpawnStdio` for sandboxing or process tracking. Its
 `closeAndJoin` should end stdin, wait for process exit and handle a stalled
