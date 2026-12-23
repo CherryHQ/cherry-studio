@@ -18,6 +18,7 @@ import {
 import {
   extractAcpAskUserQuestion,
   isAskUserQuestionAcpToolName,
+  previousAcpDiff,
   projectAcpToolCall,
   resolveAcpSubagentSessionId,
   resolveAcpToolName,
@@ -214,6 +215,8 @@ function mergeAcpTool(previous: AcpToolCallState | undefined, patch: Record<stri
     }
     next[key] = value
   }
+  if (Array.isArray(patch.content) && previous?.content?.some((item) => item.type === 'diff'))
+    next.previousDiff = previousAcpDiff(previous.content)
   return next as unknown as AcpToolCallState
 }
 

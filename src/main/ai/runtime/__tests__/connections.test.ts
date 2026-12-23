@@ -4411,6 +4411,62 @@ describe('local protocol processes', () => {
     }
   }
 
+  it.each([
+    [
+      'deepagents',
+      { title: 'Writing file', kind: 'edit', input: { file_path: '/repo/a.ts', content: 'after' } },
+      { content: [{ type: 'content', content: { type: 'text', text: 'saved' } }] },
+      { kind: 'write', filePath: '/repo/a.ts', content: 'after' }
+    ],
+    [
+      'snow',
+      { title: 'filesystem-replaceedit' },
+      {
+        result: JSON.stringify({
+          filePath: '/repo/a.ts',
+          completeOldContent: 'keep\nold',
+          completeNewContent: 'keep\nnew'
+        })
+      },
+      { kind: 'edit', filePath: '/repo/a.ts', newStartLine: 1, newString: 'keep\nnew' }
+    ],
+    [
+      'qoder-global',
+      {
+        title: 'Edit a.ts',
+        kind: 'edit',
+        rawInput: { file_path: '/repo/a.ts', content: 'after' },
+        content: [{ type: 'diff', path: '/repo/a.ts', oldText: 'before', newText: 'after' }]
+      },
+      { content: [{ type: 'content', content: { type: 'text', text: 'saved' } }] },
+      { kind: 'write', filePath: '/repo/a.ts', hunks: [{ oldString: 'before', newString: 'after' }] }
+    ]
+  ] as const)(
+    'retains %s file evidence through SDK parsing and completion',
+    async (preset, initial, completed, expected) => {
+      const { connection, events, closeAndDrain } = await createInlineAcp(
+        'file-evidence',
+        `
+      function handleMessage({ id, method }) {
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's1' })
+        if (method !== 'session/prompt') return
+        update('s1', {sessionUpdate:'tool_call',toolCallId:'file',status:'pending',...${JSON.stringify(initial)}})
+        update('s1', {sessionUpdate:'tool_call_update',toolCallId:'file',status:'completed',...${JSON.stringify(completed)}})
+        reply(id, {stopReason:'end_turn'})
+      }
+      `,
+        preset
+      )
+      await connection.start(cwd)
+      await connection.send(input)
+      await closeAndDrain()
+      expect(
+        observedParts(events).find((part) => part.type === 'dynamic-tool' && part.state === 'output-available')
+      ).toMatchObject({ callProviderMetadata: { cherry: { canonicalTool: expected } } })
+    }
+  )
+
   it.each(['opencode', 'kilo'])('keeps completed %s write diffs alongside the native receipt', async (preset) => {
     const { connection, events, closeAndDrain } = await createInlineAcp(
       'write-evidence',

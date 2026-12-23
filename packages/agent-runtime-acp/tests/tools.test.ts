@@ -292,3 +292,44 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
     })
   })
 })
+
+it('only recovers matching snapshots after completion replaces the approval preview', () => {
+  const path = '/repo/a.ts'
+  const previousDiff = { type: 'diff' as const, path, oldText: 'before', newText: 'after' }
+  const tool = {
+    title: 'Write',
+    kind: 'edit' as const,
+    status: 'completed' as const,
+    rawInput: { path, content: 'after' },
+    rawOutput: 'saved',
+    previousDiff
+  }
+  expect(projectAcpToolCall(tool)).toMatchObject({
+    kind: 'write',
+    hunks: [{ oldString: 'before', newString: 'after' }]
+  })
+  for (const diff of [
+    { ...previousDiff, path: '/other' },
+    { ...previousDiff, newText: 'changed' },
+    { ...previousDiff, oldText: null }
+  ]) {
+    const write = projectAcpToolCall({ ...tool, previousDiff: diff })
+    expect(write).not.toHaveProperty('created')
+    expect(write).not.toHaveProperty('hunks')
+  }
+  expect(projectAcpToolCall({ ...tool, status: 'failed' })).not.toHaveProperty('hunks')
+})
+
+it('requires a completed creation receipt for the exact target before counting a text-only write', () => {
+  const path = '/repo/a.ts'
+  const tool = {
+    title: 'Write',
+    kind: 'edit' as const,
+    status: 'completed' as const,
+    rawInput: { path, content: 'one\ntwo' },
+    rawOutput: 'File created successfully at: ' + path
+  }
+  expect(projectAcpToolCall(tool)).toMatchObject({ kind: 'write', created: true })
+  expect(projectAcpToolCall({ ...tool, status: 'failed' })).not.toHaveProperty('created')
+  expect(projectAcpToolCall({ ...tool, rawOutput: tool.rawOutput + '.bak' })).not.toHaveProperty('created')
+})

@@ -5,6 +5,7 @@ import {
   asString,
   type CanonicalToolCall,
   commonAcpToolFields,
+  projectAcpPatchResult,
   extractAcpAskUserQuestion,
   extractAcpFirstString,
   extractAcpTextFromOutput,
@@ -60,6 +61,17 @@ function confirmsCreation(tool: AcpToolCallState, filePath: string | undefined):
 }
 
 export function projectOpenCodeToolCall(tool: AcpToolCallState, output?: unknown): CanonicalToolCall | undefined {
+  const metadata = isPlainRecord(tool.rawOutput) ? tool.rawOutput.metadata : undefined
+  if (
+    tool.kind === 'edit' &&
+    isPlainRecord(metadata) &&
+    isPlainRecord(metadata.filediff) &&
+    isPlainRecord(tool.rawInput) &&
+    metadata.filediff.file === tool.rawInput.filePath
+  ) {
+    const file = projectAcpPatchResult(tool, metadata.filediff.patch, metadata.exists === false, output)
+    if (file) return file
+  }
   const name = resolveAcpToolName(tool)?.toLowerCase()
   if (!name || !OPENCODE_TOOL_NAMES.has(name)) return undefined
   const typedName = name as OpenCodeToolName

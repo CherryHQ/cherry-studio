@@ -516,7 +516,7 @@ describe('AgentExecutionTimeline', () => {
       ['Read', windowsPath],
       ['Write', 'qa-permission.txt'],
       ['Edit', 'qa-permission.txt'],
-      ['MultiEdit', windowsPath]
+      ['MultiEdit', 'qa-permission.txt']
     ])('shows the Windows file label in a completed %s card', (name, expectedLabel) => {
       const toolResponse = createToolResponse({
         tool: { id: name, name, description: 'Access a file', type: 'provider' },

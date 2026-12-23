@@ -1209,3 +1209,97 @@ describe('OpenCode ACP file receipts', () => {
     ).not.toHaveProperty('newStartLine')
   })
 })
+
+describe('file results reported by native ACP harnesses', () => {
+  const path = '/repo/settings.ts'
+  const patch = `--- ${path}\n+++ ${path}\n@@ -8,2 +8,2 @@\n keep\n-old\n+new\n`
+  function project(id: string, fields: Partial<AcpToolCallState>) {
+    const tool: AcpToolCallState = {
+      title: 'edit',
+      kind: 'edit',
+      status: 'completed',
+      locations: [{ path }],
+      ...fields
+    }
+    const harness = bindAcpHarness(id, vi.fn(), { args: [], env: {} })
+    const output = tool.rawOutput ?? tool.content
+    return CanonicalToolCallSchema.parse(projectAcpToolCall(tool, output, harness?.projectToolCall?.(tool, output)))
+  }
+  it.each(['kilo', 'minimax', 'openclaw'])('uses the matching %s result patch ahead of a fragment', (id) => {
+    const rawInput = { filePath: path, oldString: 'old', newString: 'new' }
+    const result = (text: string) =>
+      id === 'kilo' ? { metadata: { filediff: { file: path, patch: text } } } : { details: { patch: text } }
+    const content = [{ type: 'diff' as const, path, oldText: 'old', newText: 'new' }]
+    expect(project(id, { rawInput, content, rawOutput: result(patch) })).toMatchObject({
+      kind: 'edit',
+      filePath: path,
+      hunks: [{ newStartLine: 8, oldString: 'keep\nold', newString: 'keep\nnew' }]
+    })
+    for (const invalid of [patch.replaceAll(path, '/other'), patch.slice(0, -5), patch + patch]) {
+      const edit = project(id, { rawInput, content, rawOutput: result(invalid) })
+      expect(edit).not.toHaveProperty('hunks')
+      expect(edit).not.toHaveProperty('newStartLine')
+    }
+  })
+  it('uses Vibe previous content and occurrence coordinates even with misleading ACP diffs', () => {
+    const content = [{ type: 'diff' as const, path, oldText: null, newText: 'new' }]
+    const write = { content, _meta: { tool_name: 'write_file' }, rawInput: { content: 'new', filePath: path } }
+    const output = { filePath: path, content: 'new', fileExisted: true }
+    expect(project('mistral-vibe', { ...write, rawOutput: { ...output, previousContent: 'old' } })).toMatchObject({
+      kind: 'write',
+      hunks: [{ oldString: 'old', newString: 'new' }]
+    })
+    expect(project('mistral-vibe', { ...write, rawOutput: output })).toMatchObject({ kind: 'write', created: false })
+    expect(
+      project('mistral-vibe', {
+        _meta: { tool_name: 'edit' },
+        rawOutput: { file: path, occurrences: [{ startLine: 5, newStartLine: 7, oldText: 'old', newText: 'new' }] }
+      })
+    ).toMatchObject({ kind: 'edit', oldStartLine: 5, newStartLine: 7 })
+  })
+  it('distinguishes complete Command Code receipts from partial or ambiguous snippets', () => {
+    const from = (snippet: string) =>
+      project('command-code', {
+        rawInput: { file_path: path, old_string: 'old', new_string: 'new' },
+        content: [
+          {
+            type: 'content',
+            content: { type: 'text', text: `Edited ${path} (1 replacement)\n\nSnippet (lines 1-2 of ${snippet}` }
+          }
+        ]
+      })
+    expect(from('2):\n1\tkeep\n2\tnew')).toMatchObject({ newStartLine: 2 })
+    for (const snippet of ['3):\n1\tkeep\n2\tnew', '2):\n1\tnew\n2\tnew', '2):\n1\tkeep\n3\tnew'])
+      expect(from(snippet)).not.toHaveProperty('newStartLine')
+  })
+  it('reads Amp JSON ranges and ignores inconsistent spans', () => {
+    const edit = (end: number) =>
+      project('amp-acp', {
+        title: 'edit_file',
+        rawInput: { path, old_str: 'a', new_str: 'b\nc' },
+        rawOutput: JSON.stringify({ lineRange: [4, end] })
+      })
+    expect(edit(5)).toMatchObject({ newStartLine: 4 })
+    expect(edit(4)).not.toHaveProperty('newStartLine')
+  })
+  it('maps Cline patch inputs without treating a context-free hunk as line one', () => {
+    const call = project('cline', {
+      title: 'apply_patch: {...}',
+      kind: 'other',
+      rawInput: { input: `*** Begin Patch\n*** Update File: ${path}\n@@\n-old\n+new\n*** End Patch` }
+    })
+    expect(call).toMatchObject({ kind: 'edit', filePath: path, oldString: 'old', newString: 'new' })
+    expect(call).not.toHaveProperty('newStartLine')
+  })
+  it('recognizes Goose file operations without a kind and distinguishes overwrites', () => {
+    const write = (verb: string) =>
+      project('goose', {
+        kind: undefined,
+        _meta: { goose: { toolCall: { toolName: 'write' } } },
+        rawInput: { path, content: 'a' },
+        content: [{ type: 'content', content: { type: 'text', text: `${verb} ${path} (1 line)` } }]
+      })
+    expect(write('Created')).toMatchObject({ kind: 'write', filePath: path, created: true })
+    expect(write('Wrote')).not.toHaveProperty('created')
+  })
+})
