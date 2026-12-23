@@ -97,15 +97,8 @@ export interface CreateRetryableWrapOptions {
   /** Invoked when retry starts or settles (e.g. to reconcile a live UI status part). */
   onRetryEvent?: (event: RetryPartData) => void
   shouldRetryError?: (error: unknown) => boolean
-  /** Allows cross-model fallback for this error; same-model retries are unaffected. */
-  shouldSwitchModel?: (error: unknown) => boolean
-  /** Wraps each model attempt before the retry layer sees it; `fallback` is absent for the primary model. */
-  wrapAttempt?: (model: LanguageModelV3, fallback?: RetryFallback) => LanguageModelV3
-  /**
-   * A fallback the operation has committed to, such as the model that answered an earlier step. Each later
-   * call starts on it, with its own call options, instead of on the primary model.
-   */
-  stickyModelId?: () => UniqueModelId | undefined
+  /** Route-owned policy for what each attempt is and when it may move to another model. */
+  attemptPolicy?: ModelAttemptPolicy
   /** Switches request-scoped helpers to the credential/model selected by a fallback. */
   onFallbackActivated?: (fallback: RetryFallback) => void
   /** Restores request-scoped helpers when a new operation starts from the primary model. */
@@ -113,6 +106,19 @@ export interface CreateRetryableWrapOptions {
 }
 
 const RETRY_BASE_DELAY_MS = 1_000
+
+/** Route-owned policy for what each attempt is and when it may move to another model. */
+export interface ModelAttemptPolicy {
+  /** Allows cross-model fallback for this error; same-model retries are unaffected. */
+  canSwitchModel?: (error: unknown) => boolean
+  /** Wraps each model attempt before the retry layer sees it; `fallback` is absent for the primary model. */
+  wrapAttempt?: (model: LanguageModelV3, fallback?: RetryFallback) => LanguageModelV3
+  /**
+   * A fallback the operation has committed to, such as the model that answered an earlier step. Each later
+   * call starts on it, with its own call options, instead of on the primary model.
+   */
+  stickyModelId?: () => UniqueModelId | undefined
+}
 
 function rememberFallback(resolve: FallbackResolver): FallbackResolver {
   let result: Promise<RetryFallback | null> | undefined
@@ -262,11 +268,12 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   ]
   const canSwitchModel = error(
     (cause, { current }) =>
-      options.shouldSwitchModel?.(cause) !== false &&
+      options.attemptPolicy?.canSwitchModel?.(cause) !== false &&
       !isCloudGenerationConflict(getTerminalModelError(cause)) &&
       !getPendingReplayRoute(current.options.prompt, { targetRequiresPlainReasoning: false })
   )
-  const attemptModel = (fallback: RetryFallback) => options.wrapAttempt?.(fallback.model, fallback) ?? fallback.model
+  const attemptModel = (fallback: RetryFallback) =>
+    options.attemptPolicy?.wrapAttempt?.(fallback.model, fallback) ?? fallback.model
   const crossModelRetries = options.retryPolicy.enabled
     ? fallbackResolvers.map<Retryable<LanguageModel>>((resolve) => async (context) => {
         if (!(await canSwitchModel.evaluate(context))) return
@@ -308,7 +315,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
     : []
 
   return (base) => {
-    const primary = withActivation(options.wrapAttempt?.(base) ?? base, options.onPrimaryActivated)
+    const primary = withActivation(options.attemptPolicy?.wrapAttempt?.(base) ?? base, options.onPrimaryActivated)
     let activeCredential: { index: number; fallback: RetryFallback } | undefined
     let exhaustedApiKeyError: APICallError | undefined
 
@@ -369,7 +376,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         throw new ToolContinuationRouteError()
       }
 
-      const sticky = options.stickyModelId?.()
+      const sticky = options.attemptPolicy?.stickyModelId?.()
       if (sticky) {
         for (const resolve of fallbackResolvers) {
           const fallback = await resolve()

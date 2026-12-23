@@ -22,11 +22,11 @@ import { type AiPlugin, resolveLanguageModel } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
 import type { ServingCredentialReceipt } from '@main/ai/provider/credential'
 import { needsPlainToolReasoning } from '@main/ai/replay/routePolicy'
+import { modelRouterRegistry } from '@main/ai/routing'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { isAbortError } from '@main/utils/error'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
-import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import type { Assistant } from '@shared/data/types/assistant'
 import {
   ENDPOINT_TYPE,
@@ -130,9 +130,9 @@ export function buildFallbackModels(args: BuildFallbackModelsArgs): FallbackReso
       logger.info('skipping fallback equal to the active model', { uniqueModelId: configuredId })
       continue
     }
-    // Auto has no model of its own to call; only its planner turns it into real models.
-    if (configuredId === CHERRY_CLOUD_AUTO_MODEL_ID) {
-      logger.info('skipping Cherry Cloud Auto as a fallback', { uniqueModelId: configuredId })
+    // A routed model has no model of its own to call; only its router turns it into real models.
+    if (modelRouterRegistry.get(configuredId)) {
+      logger.info('skipping a routed model as a fallback', { uniqueModelId: configuredId })
       continue
     }
     if (seen.has(configuredId)) {

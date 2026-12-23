@@ -278,11 +278,6 @@ vi.mock(import('../runtime/aiSdk/retry/createRetryableWrap'), async (importOrigi
   createRetryableWrap: mockCreateRetryableWrap
 }))
 
-vi.mock(import('../cherryCloudAuto/autoTurn'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  routeCherryCloudAutoTurn: mockRouteAutoTurn
-}))
-
 vi.mock(import('../tools/adapters/aiSdk/mcp/resolveAssistantMcpTools'), async (importOriginal) => ({
   ...(await importOriginal()),
   resolveServersForAssistant: (...args: unknown[]) => mockResolveServersForAssistant(...args) as never
@@ -312,7 +307,7 @@ const {
   resolveRequiredNativeFileSupport
 } = await import('../AiService')
 const { Agent } = await import('../runtime/aiSdk')
-const { measureAutoTurnMessages } = await import('../cherryCloudAuto/autoTurn')
+const { measureTurnMessages, modelRouterRegistry } = await import('../routing')
 const { CHERRY_CLOUD_AUTO_MODEL_ID } = await import('@shared/data/presets/cherryai')
 const routing = await import('../messages/attachmentRouting')
 const extraction = await import('../messages/attachmentTextExtraction')
@@ -330,6 +325,12 @@ function createService(): InstanceType<typeof AiService> {
 describe('AiService', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    modelRouterRegistry.clearForTest()
+    modelRouterRegistry.register({
+      modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      agentConversationId: (sessionId: string) => `agent-session:${sessionId}`,
+      route: mockRouteAutoTurn
+    })
     mockCreateAgent.mockReset()
     mockAssistantGetById.mockReturnValue(undefined)
     mockReadRetryPolicy.mockReturnValue({
@@ -565,7 +566,7 @@ describe('AiService', () => {
         maxAttempts: 0,
         fallbackModelIds: route.fallbackModelIds
       })
-      expect(options.shouldSwitchModel).toBe(route.shouldSwitchModel)
+      expect(options.attemptPolicy?.canSwitchModel).toBe(route.shouldSwitchModel)
     }
   )
 
@@ -683,7 +684,7 @@ describe('AiService', () => {
     expect(mockResolveServersForAssistant).toHaveBeenCalledWith(assistant, 'auto')
     expect(mockRouteAutoTurn).toHaveBeenCalledWith(
       expect.objectContaining({
-        content: measureAutoTurnMessages(undefined, 'hello', 'Answer as a release reviewer.'),
+        content: measureTurnMessages(undefined, 'hello', 'Answer as a release reviewer.'),
         usesTools: true
       })
     )

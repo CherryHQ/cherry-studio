@@ -6,20 +6,20 @@ import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import {
-  type AutoAttempt,
-  autoAgentConversationId,
-  autoAnsweredModelSnapshot,
-  isCherryCloudAutoAddress,
-  measureAutoTurnBody,
-  routeCherryCloudAutoTurn
-} from '@main/ai/cherryCloudAuto/autoTurn'
 import { getPiTraceContext } from '@main/ai/observability'
+import {
+  answeredModelSnapshot,
+  measureTurnBody,
+  modelRouterRegistry,
+  type ModelRouter,
+  type RoutingAttempt,
+  uniqueModelIdToGatewayAddress
+} from '@main/ai/routing'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import { resolveGatewayModelAddress } from '@main/features/apiGateway/utils/models'
 import { isPiCompatibleModel, mapEndpointToPiApi } from '@shared/ai/piModelCompatibility'
 import type { ModelSnapshot } from '@shared/data/types/message'
-import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY, parseUniqueModelId } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
@@ -51,8 +51,8 @@ interface BindingOptions {
 
 type PiGatewayModelBinding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
 
-// The Cherry Cloud Auto attempt a call belongs to; per call, because one binding serves every attempt on its model.
-const autoAttemptScope = new AsyncLocalStorage<AutoAttempt>()
+// The routed attempt a call belongs to; per call, because one binding serves every attempt on its model.
+const routingAttemptScope = new AsyncLocalStorage<RoutingAttempt>()
 
 /**
  * Size that `read` fits file images to before they enter the transcript. Every later turn replays them, so
@@ -192,8 +192,10 @@ export async function createPiGatewayModelBinding(
             : true
           const pending = getPendingPiReplay(context, { targetRequiresPlainReasoning })
           // A pending tool continuation stays on the real model that started it.
-          if (!pending && isCherryCloudAutoAddress(model.id)) {
-            await streamCherryCloudAuto({
+          const router = pending ? undefined : modelRouterRegistry.getByGatewayAddress(model.id)
+          if (router) {
+            await streamRoutedAttempts({
+              router,
               input,
               context,
               options,
@@ -228,7 +230,7 @@ export async function createPiGatewayModelBinding(
               ...input,
               cacheSessionId: options?.sessionId,
               replayRouteId: routeId,
-              autoAttempt: autoAttemptScope.getStore(),
+              routingAttempt: routingAttemptScope.getStore(),
               ...(model.api === 'google-generative-ai' && {
                 omitGeminiSignaturesFor: getForeignPiToolOrdinals(context, routeId)
               }),
@@ -308,11 +310,12 @@ export async function createPiGatewayModelBinding(
 }
 
 /**
- * Answers one Pi step under Cherry Cloud Auto: binds the routed real model for the step, so replay routes and
+ * Answers one Pi step under a model router: binds the routed real model for the step, so replay routes and
  * signatures follow the model that actually answers, and moves to the next model when the gateway reports a
- * failure before the first content that the policy moves on from.
+ * failure before the first content that the router's policy moves on from.
  */
-async function streamCherryCloudAuto(args: {
+async function streamRoutedAttempts(args: {
+  router: ModelRouter
   input: BindingInput
   context: Parameters<PiStreamSimple>[1]
   options: Parameters<PiStreamSimple>[2]
@@ -320,31 +323,30 @@ async function streamCherryCloudAuto(args: {
   bindTo: (provider: Provider, model: Model) => Promise<PiGatewayModelBinding>
   onAnswered: (model: ModelSnapshot) => void
 }): Promise<void> {
-  const route = await routeCherryCloudAutoTurn({
-    conversationId: autoAgentConversationId(args.input.sessionId),
+  const route = await args.router.route({
+    conversationId: args.router.agentConversationId(args.input.sessionId),
     agent: true,
-    content: measureAutoTurnBody(args.context),
+    content: measureTurnBody(args.context),
     usesTools: args.context.messages.some((message) => message.role === 'system' && !!message.toolsAdded?.length),
     reasoningEffort: args.input.reasoningEffort,
     maxOutputTokens: args.options?.maxTokens
   })
   const attempts = [route.uniqueModelId, ...route.fallbackModelIds]
   for (const [index, uniqueModelId] of attempts.entries()) {
-    const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
-    const target = await resolveGatewayModelAddress(formatGatewayModelId(providerId, modelId), true)
+    const target = await resolveGatewayModelAddress(uniqueModelIdToGatewayAddress(uniqueModelId), true)
     const binding = await args.bindTo(target.provider, target.model)
     let switched = false
-    const attempt: AutoAttempt = {
+    const attempt: RoutingAttempt = {
       canSwitch: (failure) => {
         switched = index < attempts.length - 1 && route.shouldSwitchModel(failure)
         return switched
       },
       started: () => {
         route.commit(uniqueModelId)
-        args.onAnswered(autoAnsweredModelSnapshot(uniqueModelId))
+        args.onAnswered(answeredModelSnapshot(uniqueModelId))
       }
     }
-    const stream = autoAttemptScope.run(attempt, () =>
+    const stream = routingAttemptScope.run(attempt, () =>
       binding.modelRuntime.streamSimple(binding.model, args.context, args.options)
     )
     // Hold events until the attempt either answers or is abandoned, so a switched attempt leaves no trace.
@@ -362,7 +364,7 @@ async function streamCherryCloudAuto(args: {
       for (const heldEvent of held) args.output.push(heldEvent)
     }
     if (switched) {
-      loggerService.withContext('PiGatewayModelBinding').info('Cherry Cloud Auto moves a Pi step to the next model', {
+      loggerService.withContext('PiGatewayModelBinding').info('Routed model moves a Pi step to the next model', {
         sessionId: args.input.sessionId,
         failedModel: uniqueModelId,
         nextModel: attempts[index + 1]

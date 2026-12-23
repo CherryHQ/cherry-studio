@@ -6,9 +6,9 @@ import { application } from '@application'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
+import { modelRouterRegistry } from '@main/ai/routing'
 import { parseProfileStarters } from '@shared/ai/profileStarters'
 import type { ProfileStarter } from '@shared/data/cache/cacheValueTypes'
-import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import { parseUniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { InputFor } from '@shared/ipc/types'
 
@@ -47,8 +47,8 @@ export async function generateProfileStarters(
     .get('AiService')
     .generateText({
       uniqueModelId: model.id,
-      // Auto has to reach its planner, which picks the real model; a resolved model would skip it.
-      resolvedModel: model.id === CHERRY_CLOUD_AUTO_MODEL_ID ? undefined : { provider, model },
+      // A routed model has to reach its router, which picks the real model; a resolved model would skip it.
+      resolvedModel: modelRouterRegistry.get(model.id) ? undefined : { provider, model },
       utilityTask: true,
       conversation: { id: `profile-starters:${randomUUID()}` },
       system: input.system,

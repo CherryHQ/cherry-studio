@@ -2,23 +2,17 @@ import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import type { AutoAttempt } from '@main/ai/cherryCloudAuto/autoTurn'
+import { isRoutedAnswerChunk, routedIdleTimeoutError, type RoutingAttempt } from '@main/ai/routing'
 import { SseListener, type StreamListener } from '@main/ai/streamManager'
 import type { SerializedError } from '@shared/types/error'
 
 import type { ISseFormatter, IStreamAdapter } from './adapters'
 import { StreamAdapterFactory } from './adapters'
-import { AutoAttemptSwitch, runGatewayAutoAttempts } from './autoRouting'
 import { buildStreamErrorFrame, internalGatewayError } from './errors'
-import type { MessageConfig } from './gatewayRequest'
+import type { GatewayIncoming, MessageConfig } from './gatewayRequest'
 import { gatewayPromptOptions, prepareGatewayMessage } from './prepareGatewayMessage'
-import {
-  autoIdleTimeoutError,
-  isAutoAnswerChunk,
-  isStartupCommitChunk,
-  requiresSemanticFrames,
-  streamInterruptedError
-} from './streamLifecycle'
+import { AttemptSwitchError, runRoutedAttempts } from './routedGateway'
+import { isStartupCommitChunk, requiresSemanticFrames, streamInterruptedError } from './streamLifecycle'
 
 export type { MessageConfig } from './gatewayRequest'
 
@@ -36,8 +30,8 @@ export async function processMessage(config: MessageConfig, release?: () => void
       }
     : undefined
   try {
-    return await runGatewayAutoAttempts(config, (attemptConfig, attempt) =>
-      startMessage(attemptConfig, releaseOnce, attempt)
+    return await runRoutedAttempts(config, (attemptConfig, attempt, incoming) =>
+      startMessage(attemptConfig, releaseOnce, attempt, incoming)
     )
   } catch (error) {
     releaseOnce?.()
@@ -45,8 +39,13 @@ export async function processMessage(config: MessageConfig, release?: () => void
   }
 }
 
-async function startMessage(config: MessageConfig, release?: () => void, attempt?: AutoAttempt): Promise<Response> {
-  const request = await prepareGatewayMessage(config)
+async function startMessage(
+  config: MessageConfig,
+  release?: () => void,
+  attempt?: RoutingAttempt,
+  incoming?: GatewayIncoming
+): Promise<Response> {
+  const request = await prepareGatewayMessage(config, incoming)
   const { continuationAppended, adapterOptions, internal, outputFormat, logContext, isStreaming } = request
   const { onError, onComplete, signal } = config
   const adapter: IStreamAdapter = StreamAdapterFactory.createAdapter(outputFormat, adapterOptions)
@@ -62,7 +61,7 @@ async function startMessage(config: MessageConfig, release?: () => void, attempt
   }
   const aiStreamManager = application.get('AiStreamManager')
   // An Auto attempt stays switchable until generated content, not just protocol scaffolding.
-  const commitsStartup = attempt ? isAutoAnswerChunk : isStartupCommitChunk
+  const commitsStartup = attempt ? isRoutedAnswerChunk : isStartupCommitChunk
 
   if (isStreaming) {
     // Do not commit the HTTP response until the provider has produced a meaningful
@@ -194,9 +193,9 @@ async function startMessage(config: MessageConfig, release?: () => void, attempt
           onPaused: (result) => {
             if (closed) return
             if (startupState === 'pending') {
-              if (attempt?.canSwitch(autoIdleTimeoutError(), request.modelAddress)) {
+              if (attempt?.canSwitch(routedIdleTimeoutError(), request.modelAddress)) {
                 keepSlot = true
-                fail(new AutoAttemptSwitch(autoIdleTimeoutError()))
+                fail(new AttemptSwitchError(routedIdleTimeoutError()))
                 safeClose()
                 return
               }
@@ -231,7 +230,7 @@ async function startMessage(config: MessageConfig, release?: () => void, attempt
 
             if (attempt?.canSwitch(originalError ?? result.error, request.modelAddress)) {
               keepSlot = true
-              fail(new AutoAttemptSwitch(originalError ?? result.error))
+              fail(new AttemptSwitchError(originalError ?? result.error))
               safeClose()
               return
             }
@@ -327,9 +326,9 @@ async function startMessage(config: MessageConfig, release?: () => void, attempt
         resolveDone()
         return
       }
-      if (!answered && attempt?.canSwitch(autoIdleTimeoutError(), request.modelAddress)) {
+      if (!answered && attempt?.canSwitch(routedIdleTimeoutError(), request.modelAddress)) {
         switching = true
-        rejectDone(new AutoAttemptSwitch(autoIdleTimeoutError()))
+        rejectDone(new AttemptSwitchError(routedIdleTimeoutError()))
         return
       }
       logger.warn('Gateway non-streaming request paused before completion (idle timeout)', {
@@ -342,7 +341,7 @@ async function startMessage(config: MessageConfig, release?: () => void, attempt
       // Nothing reaches the client before completion, but content already generated must not be paid twice.
       if (!answered && attempt?.canSwitch(originalError ?? result.error, request.modelAddress)) {
         switching = true
-        rejectDone(new AutoAttemptSwitch(originalError ?? result.error))
+        rejectDone(new AttemptSwitchError(originalError ?? result.error))
         return
       }
       callbackError = result.error
@@ -375,7 +374,7 @@ async function startMessage(config: MessageConfig, release?: () => void, attempt
       headers: { 'Content-Type': 'application/json' }
     })
   } catch (error) {
-    if (error instanceof AutoAttemptSwitch) throw error
+    if (error instanceof AttemptSwitchError) throw error
     logger.error('Error in message processing', error as Error, logContext)
     onError?.(callbackError ?? error)
     throw error

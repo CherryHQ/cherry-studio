@@ -11,6 +11,7 @@ import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
+import { registerCherryCloudAutoRouter } from '@main/ai/cherryCloudAuto/router'
 import { SignatureClient, type SignatureHeaders, type SignatureOptions } from '@main/ai/provider/cherryai'
 import { tryGzipJsonBody } from '@main/ai/utils/gzipRequestBody'
 import {
@@ -389,6 +390,7 @@ export class CherryCloudService extends BaseService {
   } | null = null
 
   protected async onInit(): Promise<void> {
+    registerCherryCloudAutoRouter()
     this.lifecycleGeneration += 1
     this.registerDisposable(() => {
       this.authorizationOperation?.controller.abort()

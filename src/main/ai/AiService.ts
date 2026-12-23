@@ -67,7 +67,7 @@ import {
 import type { AiToolApprovalRespondRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
-import { CHERRY_CLOUD_AUTO_MODEL_ID, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
+import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Assistant } from '@shared/data/types/assistant'
 import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
 import type { ImageGenerationMode, ListedModels } from '@shared/data/types/model'
@@ -86,14 +86,6 @@ import {
 import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
 import { CHERRYIN_GEMINI_MODALITY_VERSION, getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 
-import {
-  autoRetryOptions,
-  autoRetryPolicy,
-  type AutoTurnRoute,
-  measureAutoTurnMessages,
-  routeCherryCloudAutoTurn,
-  withAutoAnsweredModel
-} from './cherryCloudAuto/autoTurn'
 import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
 import { resolveAttachmentBudget } from './messages/attachmentBudget'
@@ -116,6 +108,14 @@ import { resolveEffectiveEndpoint, resolveEmbeddingEndpoint, resolveWireModelId 
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
 import { resolveSdkConfig } from './provider/sdkConfig'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from './replay/routePolicy'
+import {
+  measureTurnMessages,
+  modelRouterRegistry,
+  type ModelTurnRoute,
+  routeRetryOptions,
+  routeRetryPolicy,
+  withAnsweredModelMetadata
+} from './routing'
 import type {
   AgentLoopHooks,
   NativeFileSupport,
@@ -702,6 +702,12 @@ export interface AiRerankResult {
 
 // ── Service ────────────────────────────────────────────────────────
 
+/** Whether the assistant's MCP mode offers any server; automatic mode offers every active one, linked or not. */
+function offersMcpServers(assistant: Assistant): boolean {
+  const mode = getEffectiveMcpMode(assistant)
+  return mode !== 'disabled' && resolveServersForAssistant(assistant, mode).length > 0
+}
+
 /**
  * Lifecycle AI service. See `docs/dev/references/ai/core-architecture.md`.
  *
@@ -709,11 +715,6 @@ export interface AiRerankResult {
  * `runExecutionLoop` looks AiService up at runtime, and every `send()`
  * caller routes through AiService first.
  */
-/** Whether the assistant's MCP mode offers any server; automatic mode offers every active one, linked or not. */
-function offersMcpServers(assistant: Assistant): boolean {
-  const mode = getEffectiveMcpMode(assistant)
-  return mode !== 'disabled' && resolveServersForAssistant(assistant, mode).length > 0
-}
 
 @Injectable('AiService')
 @ServicePhase(Phase.WhenReady)
@@ -957,8 +958,8 @@ export class AiService extends BaseService {
     extraFeatures: readonly RequestFeature[],
     reportTransportFailure?: (error: unknown) => void
   ): Promise<AiStreamSource> {
-    const auto = await this.routeAutoTurn(request, { messages: request.messages })
-    if (auto) request = { ...request, uniqueModelId: auto.uniqueModelId }
+    const route = await this.routeTurn(request, { messages: request.messages })
+    if (route) request = { ...request, uniqueModelId: route.uniqueModelId }
     const repairUsagePlugins: { current?: AiPlugin[] } = {}
     const {
       sdkConfig,
@@ -1149,7 +1150,7 @@ export class AiService extends BaseService {
         hasApiKeyFallbacks: apiKeyFallbacks.length > 0
       })
       const { requestRepairRetries } = resolvedRetry
-      const retryPolicy = auto ? autoRetryPolicy(resolvedRetry.retryPolicy, auto) : resolvedRetry.retryPolicy
+      const retryPolicy = route ? routeRetryPolicy(resolvedRetry.retryPolicy, route) : resolvedRetry.retryPolicy
       if (retryPolicy.enabled || apiKeyFallbacks.length > 0) sdkMaxRetries = 0
       wrapModel = createRetryableWrap({
         primaryReplayRouteId,
@@ -1157,7 +1158,7 @@ export class AiService extends BaseService {
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
-        ...(auto && autoRetryOptions(auto, model.id)),
+        ...(route && routeRetryOptions(route, model.id)),
         primaryToolChoice: { endpointType, model },
         hasPersistedOutputs: () =>
           Boolean(
@@ -1211,10 +1212,10 @@ export class AiService extends BaseService {
         primaryReplayRouteId,
         ...resolveModelRetryPolicy(readRetryPolicy(), { owner: 'chat', maxRetries: 0 }),
         fallbacks: [],
-        wrapAttempt: auto && ((base) => auto.wrapAttempt(base, model.id))
+        attemptPolicy: route && { wrapAttempt: (base) => route.wrapAttempt(base, model.id) }
       })
     }
-    if (auto && !wrapModel) wrapModel = (base) => auto.wrapAttempt(base, model.id)
+    if (route && !wrapModel) wrapModel = (base) => route.wrapAttempt(base, model.id)
 
     const agent = new Agent({
       contextOwner: request.contextOwner,
@@ -1261,7 +1262,7 @@ export class AiService extends BaseService {
     agentRef.current = agent
 
     const stream = agent.stream(effectiveMessages, signal)
-    return { kind: 'chunks', stream: auto ? withAutoAnsweredModel(stream, auto) : stream }
+    return { kind: 'chunks', stream: route ? withAnsweredModelMetadata(stream, route) : stream }
   }
 
   private async withRuntimeActivity<T>(reason: string, operation: () => Promise<T>): Promise<T> {
@@ -1338,12 +1339,12 @@ export class AiService extends BaseService {
   ): Promise<AiGenerateResult> {
     logger.info('generateText started', { assistantId: request.assistantId })
     const signal = request.requestOptions?.signal
-    const auto = await this.routeAutoTurn(request, {
+    const route = await this.routeTurn(request, {
       messages: request.messages,
       prompt: request.prompt,
       system: request.system
     })
-    if (auto) request = { ...request, uniqueModelId: auto.uniqueModelId }
+    if (route) request = { ...request, uniqueModelId: route.uniqueModelId }
     // Model messages go directly to generation, not the UI-message context scanner.
     const { messages, ...parameterRequest } = request
 
@@ -1402,7 +1403,7 @@ export class AiService extends BaseService {
         hasApiKeyFallbacks: apiKeyFallbacks.length > 0
       })
       const { requestRepairRetries } = resolvedRetry
-      const retryPolicy = auto ? autoRetryPolicy(resolvedRetry.retryPolicy, auto) : resolvedRetry.retryPolicy
+      const retryPolicy = route ? routeRetryPolicy(resolvedRetry.retryPolicy, route) : resolvedRetry.retryPolicy
       if (retryPolicy.enabled || apiKeyFallbacks.length > 0) sdkMaxRetries = 0
       wrapModel = createRetryableWrap({
         primaryReplayRouteId,
@@ -1410,7 +1411,7 @@ export class AiService extends BaseService {
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
-        ...(auto && autoRetryOptions(auto, model.id)),
+        ...(route && routeRetryOptions(route, model.id)),
         primaryToolChoice: { endpointType, model },
         hasPersistedOutputs: () => Boolean((options.context as RequestContext | undefined)?.persistedOutputPaths?.size),
         diagnosticContext: { assistantId: request.assistantId },
@@ -1449,10 +1450,10 @@ export class AiService extends BaseService {
         primaryReplayRouteId,
         ...resolveModelRetryPolicy(readRetryPolicy(), { owner: 'chat', maxRetries: 0 }),
         fallbacks: [],
-        wrapAttempt: auto && ((base) => auto.wrapAttempt(base, model.id))
+        attemptPolicy: route && { wrapAttempt: (base) => route.wrapAttempt(base, model.id) }
       })
     }
-    if (auto && !wrapModel) wrapModel = (base) => auto.wrapAttempt(base, model.id)
+    if (route && !wrapModel) wrapModel = (base) => route.wrapAttempt(base, model.id)
 
     // Same media gating as the streaming path — `agent.generate` hands `ModelMessage[]` to the
     // SDK as-is, so without these the structured tool-result media the converter produces would
@@ -2272,22 +2273,24 @@ export class AiService extends BaseService {
   }
 
   /**
-   * Routes a Cherry Cloud Auto selection to the real models the turn tries; undefined for any other model.
-   * Caller-owned requests (the gateway) keep their model.
+   * Routes a model selection that has a registered router to the real models the turn tries; undefined for any
+   * other model. Caller-owned requests (the gateway) keep their model.
    */
-  private async routeAutoTurn(
+  private async routeTurn(
     request: AsInProcess<AiChatRequest>,
     content: { messages: ReadonlyArray<unknown> | undefined; prompt?: string; system?: string }
-  ): Promise<AutoTurnRoute | undefined> {
+  ): Promise<ModelTurnRoute | undefined> {
     if (request.resolvedModel || request.contextOwner === 'caller') return undefined
-    if (request.uniqueModelId && request.uniqueModelId !== CHERRY_CLOUD_AUTO_MODEL_ID) return undefined
+    const requestedRouter = request.uniqueModelId ? modelRouterRegistry.get(request.uniqueModelId) : undefined
+    if (request.uniqueModelId && !requestedRouter) return undefined
     let assistant: Assistant | undefined
     try {
       assistant = request.assistantId ? assistantDataService.getById(request.assistantId) : undefined
     } catch {
       assistant = undefined
     }
-    if ((request.uniqueModelId ?? assistant?.modelId) !== CHERRY_CLOUD_AUTO_MODEL_ID) return undefined
+    const router = requestedRouter ?? (assistant?.modelId ? modelRouterRegistry.get(assistant.modelId) : undefined)
+    if (!router) return undefined
 
     const settings = assistant?.settings
     // Tools the user turned on for this turn; built-in helpers alone do not make a turn an agent turn.
@@ -2301,10 +2304,10 @@ export class AiService extends BaseService {
         settings?.enableGenerateImage ||
         (assistant && offersMcpServers(assistant))
       )
-    return routeCherryCloudAutoTurn({
+    return router.route({
       conversationId: request.conversation.topicId ?? request.conversation.id,
       agent: request.tokenUsageSource === 'agent',
-      content: measureAutoTurnMessages(content.messages, content.prompt, content.system ?? assistant?.prompt),
+      content: measureTurnMessages(content.messages, content.prompt, content.system ?? assistant?.prompt),
       usesTools,
       reasoningEffort: request.reasoningEffort ?? settings?.reasoning_effort,
       maxOutputTokens:

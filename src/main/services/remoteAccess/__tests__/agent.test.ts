@@ -68,6 +68,7 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/AgentSessionMessageBackend'
+import { modelRouterRegistry } from '@main/ai/routing'
 import type * as LocalRuntimeDriver from '@main/ai/runtime/LocalRuntimeDriver'
 import { startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import type { StreamErrorResult } from '@main/ai/streamManager'
@@ -3862,6 +3863,14 @@ describe('remote agent access', () => {
         }
       }
       fake.listLocalAgentModels.mockResolvedValue({ models: [] })
+      modelRouterRegistry.clearForTest()
+      modelRouterRegistry.register({
+        modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+        agentConversationId: (sessionId: string) => sessionId,
+        route: async () => {
+          throw new Error('unused')
+        }
+      })
 
       const list = await call('agent.models.list', { agentId: 'local-claude-auto' })
       expect(

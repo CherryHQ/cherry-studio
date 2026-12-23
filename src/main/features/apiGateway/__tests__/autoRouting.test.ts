@@ -27,11 +27,8 @@ vi.mock('@data/services/AgentSessionContextService', () => ({
       mocks.replay.set(sessionId, { ...mocks.replay.get(sessionId), ...Object.fromEntries(entries) })
   }
 }))
-vi.mock(import('@main/ai/cherryCloudAuto/autoTurn'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  routeCherryCloudAutoTurn: mocks.route
-}))
-
+const { modelRouterRegistry } = await import('@main/ai/routing')
+const { CHERRY_CLOUD_AUTO_MODEL_ID } = await import('@shared/data/presets/cherryai')
 const { saveClaudeCodeReplay } = await import('../claudeCodeReplay')
 const { createGatewayObjectTransports } = await import('../objectStream')
 const { processMessage } = await import('../proxyStream')
@@ -92,13 +89,22 @@ beforeEach(() => {
     commit: mocks.commit,
     wrapAttempt: (model: unknown) => model
   })
+  modelRouterRegistry.clearForTest()
+  modelRouterRegistry.register({
+    modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+    agentConversationId: (sessionId: string) => `agent-session:${sessionId}`,
+    route: mocks.route
+  })
   mocks.streamPrompt.mockImplementation((options: { listener: StreamListener }) => {
     mocks.listeners.push(options.listener)
   })
   MockApplicationUtils.setService('AiStreamManager', { streamPrompt: mocks.streamPrompt, abort: mocks.abort })
 })
 
-afterEach(() => MockApplicationUtils.resetServices())
+afterEach(() => {
+  modelRouterRegistry.clearForTest()
+  MockApplicationUtils.resetServices()
+})
 
 describe('Cherry Cloud Auto on the Claude Code HTTP gateway', () => {
   const autoRequest = (overrides: { onError?: () => void } = {}) => ({
@@ -230,7 +236,7 @@ describe('Cherry Cloud Auto attempts on the in-process object gateway', () => {
     createGatewayObjectTransports({
       agentContext: {
         ...agentContext,
-        autoAttempt: { canSwitch: attempt.canSwitch, started: attempt.started }
+        routingAttempt: { canSwitch: attempt.canSwitch, started: attempt.started }
       }
     })['anthropic-messages']({ model, max_tokens: 1024, messages: [], stream: true }, {})
   const attempt = { canSwitch: vi.fn(), started: vi.fn() }
@@ -243,7 +249,7 @@ describe('Cherry Cloud Auto attempts on the in-process object gateway', () => {
     await nextListener(1)
     failBeforeContent(mocks.listeners[0], failure)
 
-    await expect(pending).rejects.toMatchObject({ name: 'AutoAttemptSwitch', failure })
+    await expect(pending).rejects.toMatchObject({ name: 'AttemptSwitchError', failure })
     expect(attempt.canSwitch).toHaveBeenCalledWith(failure, `${CLOUD}:flash`)
   })
 
@@ -255,7 +261,7 @@ describe('Cherry Cloud Auto attempts on the in-process object gateway', () => {
     mocks.listeners[0].onChunk({ type: 'text-start', id: 't' })
     failBeforeContent(mocks.listeners[0], upstreamFailure('UPSTREAM_UNAVAILABLE'))
 
-    await expect(pending).rejects.toMatchObject({ name: 'AutoAttemptSwitch' })
+    await expect(pending).rejects.toMatchObject({ name: 'AttemptSwitchError' })
   })
 
   it('reports the model that started answering', async () => {

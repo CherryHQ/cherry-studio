@@ -13,7 +13,9 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
+import { modelRouterRegistry } from '@main/ai/routing'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY, ModelSchema } from '@shared/data/types/model'
 import { type AuthConfig, type Provider, ProviderSchema } from '@shared/data/types/provider'
 import { getRawModelId } from '@shared/utils/model'
@@ -64,10 +66,6 @@ const gateway = vi.hoisted(() => ({
   respond: undefined as ((input: Record<string, unknown>, body: unknown) => Promise<unknown>) | undefined
 }))
 const autoRoute = vi.hoisted(() => vi.fn())
-vi.mock(import('@main/ai/cherryCloudAuto/autoTurn'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  routeCherryCloudAutoTurn: autoRoute
-}))
 vi.mock('@application', async () => {
   const { mockApplicationFactory, defaultServiceInstances } = await import('@test-mocks/main/application')
   const overrides = {
@@ -145,6 +143,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  modelRouterRegistry.clearForTest()
   vi.restoreAllMocks()
   providerRegistryService.clearCache()
 })
@@ -1113,6 +1112,12 @@ describe('Cherry Cloud Auto', () => {
   beforeEach(() => {
     commit.mockClear()
     registerGatewayModels(cloud, [cloudModel('flash'), cloudModel('reserve')])
+    modelRouterRegistry.clearForTest()
+    modelRouterRegistry.register({
+      modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      agentConversationId: (sessionId: string) => `agent-session:${sessionId}`,
+      route: autoRoute
+    })
     autoRoute.mockResolvedValue({
       uniqueModelId: 'cherryai-subscription::flash',
       fallbackModelIds: ['cherryai-subscription::reserve'],
@@ -1124,7 +1129,7 @@ describe('Cherry Cloud Auto', () => {
 
   async function autoReply(firstFailure: Error, onUsage?: Parameters<typeof createPiGatewayModelBinding>[3]) {
     gateway.respond = async (input, body) => {
-      const attempt = input.autoAttempt as {
+      const attempt = input.routingAttempt as {
         canSwitch: (f: unknown, a: string) => boolean
         started: (a: string) => void
       }
@@ -1181,7 +1186,7 @@ describe('Cherry Cloud Auto', () => {
 
   it('registers each routed model once, however many steps run on it', async () => {
     gateway.respond = async (input, body) => {
-      ;(input.autoAttempt as { started: (a: string) => void }).started((body as { model: string }).model)
+      ;(input.routingAttempt as { started: (a: string) => void }).started((body as { model: string }).model)
       return {
         status: 200,
         headers: new Headers(),

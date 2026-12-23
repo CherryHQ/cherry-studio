@@ -15,7 +15,8 @@ export { buildFallbackModels } from './retry/buildFallbackModels'
 export {
   createRetryableWrap,
   type CreateRetryableWrapOptions,
-  type FallbackResolver
+  type FallbackResolver,
+  type ModelAttemptPolicy
 } from './retry/createRetryableWrap'
 export {
   planModelTransportRetry,

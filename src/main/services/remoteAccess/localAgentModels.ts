@@ -2,6 +2,7 @@ import { dshModelAddress } from '@cherrystudio/agent-runtime-deepseek-harness-ac
 import { agentProviderService, type LocalAgentProviderPrecondition } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
+import { modelRouterRegistry } from '@main/ai/routing'
 import { acpPreset } from '@main/ai/runtime/acp/acpPresets'
 import { listLocalAgentModels } from '@main/ai/runtime/LocalRuntimeDriver'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
@@ -13,7 +14,6 @@ import {
   localAgentModelConfig
 } from '@shared/ai/localAgent'
 import { getLocalAgentLaunchBinding } from '@shared/ai/localAgentModel'
-import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import { type Model, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
@@ -70,8 +70,8 @@ export function isLocalAgentGatewayModelEligible(
     !provider?.isEnabled ||
     isAgentOnlyProvider(provider) ||
     !model.isEnabled ||
-    // External CLI agents keep a real model: only in-process Agent sessions route Auto.
-    model.id === CHERRY_CLOUD_AUTO_MODEL_ID ||
+    // External CLI agents keep a real model: only in-process Agent sessions route a registered model.
+    modelRouterRegistry.get(model.id) ||
     !isGatewayRoutableModel(model) ||
     !cloud.isSelectable(model, true)
   ) {

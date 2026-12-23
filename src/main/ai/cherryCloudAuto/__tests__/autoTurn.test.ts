@@ -26,8 +26,8 @@ vi.mock('@application', async () =>
 )
 vi.mock('@main/data/services/ModelService', () => ({ modelService: { getByKey: mocks.getByKey } }))
 
-const { autoRetryOptions, autoRetryPolicy, measureAutoTurnBody, measureAutoTurnMessages, routeCherryCloudAutoTurn } =
-  await import('../autoTurn')
+const { measureTurnBody, measureTurnMessages, routeRetryOptions, routeRetryPolicy } = await import('@main/ai/routing')
+const { routeCherryCloudAutoTurn } = await import('../autoTurn')
 const { ModelUnavailableError } = await import('@main/ai/provider/cherryCloud')
 const { CHERRY_CLOUD_AUTO_MODEL_ID } = await import('@shared/data/presets/cherryai')
 
@@ -90,7 +90,7 @@ const hello = [{ role: 'user', parts: [{ type: 'text', text: 'Hello' }] }]
 const turn = (extra: Partial<Parameters<typeof routeCherryCloudAutoTurn>[0]> = {}) => ({
   conversationId: 'topic-1',
   agent: false,
-  content: measureAutoTurnMessages(hello, undefined, undefined),
+  content: measureTurnMessages(hello, undefined, undefined),
   usesTools: false,
   reasoningEffort: undefined,
   maxOutputTokens: undefined,
@@ -197,7 +197,7 @@ describe('routeCherryCloudAutoTurn', () => {
 
     const route = await routeCherryCloudAutoTurn(
       turn({
-        content: measureAutoTurnMessages(
+        content: measureTurnMessages(
           [{ role: 'user', parts: [{ type: 'file', mediaType: 'image/png', url: 'data:' }] }],
           undefined,
           undefined
@@ -237,7 +237,7 @@ describe('routeCherryCloudAutoTurn', () => {
     )
 
     expect((await routeCherryCloudAutoTurn(turn())).uniqueModelId).toBe(id('small'))
-    const content = measureAutoTurnMessages(hello, undefined, system)
+    const content = measureTurnMessages(hello, undefined, system)
     expect((await routeCherryCloudAutoTurn(turn({ content }))).uniqueModelId).toBe(id('text-only'))
   })
 
@@ -256,7 +256,7 @@ describe('routeCherryCloudAutoTurn', () => {
       ])
     )
 
-    const content = measureAutoTurnMessages(hello, prompt, undefined)
+    const content = measureTurnMessages(hello, prompt, undefined)
     expect((await routeCherryCloudAutoTurn(turn({ content }))).uniqueModelId).toBe(id('vision'))
     expect((await routeCherryCloudAutoTurn(turn({ content, maxOutputTokens: 2_000 }))).uniqueModelId).toBe(
       id('messages')
@@ -293,9 +293,9 @@ describe('Auto attempts through the retry wrapper', () => {
   async function turnModel(primary: LanguageModelV3, fallback: LanguageModelV3, retry = userRetry) {
     const route = await routeCherryCloudAutoTurn(turn())
     const wrap = createRetryableWrap({
-      retryPolicy: autoRetryPolicy(retry, route),
+      retryPolicy: routeRetryPolicy(retry, route),
       fallbacks: [async () => ({ model: fallback, uniqueModelId: id('vision'), options: { temperature: 0.2 } })],
-      ...autoRetryOptions(route, route.uniqueModelId)
+      ...routeRetryOptions(route, route.uniqueModelId)
     })
     return wrap!(primary)
   }
@@ -388,7 +388,7 @@ describe('Auto attempts through the retry wrapper', () => {
   })
 })
 
-describe('measureAutoTurnBody', () => {
+describe('measureTurnBody', () => {
   const imageBytes = 'iVBORw0KGgo'.repeat(50_000)
 
   it.each([
@@ -422,7 +422,7 @@ describe('measureAutoTurnBody', () => {
       }
     ]
   ])('counts the text of a %s body but not its image bytes, and notices the image', (_dialect, body) => {
-    const measured = measureAutoTurnBody(body)
+    const measured = measureTurnBody(body)
 
     expect(measured.sendsImages).toBe(true)
     // The question still counts; only the image bytes are left out.
@@ -432,9 +432,9 @@ describe('measureAutoTurnBody', () => {
 
   it('counts long ordinary text in full', () => {
     const text = 'word '.repeat(30_000)
-    const measured = measureAutoTurnBody({ messages: [{ role: 'user', content: [{ type: 'text', text }] }] })
+    const measured = measureTurnBody({ messages: [{ role: 'user', content: [{ type: 'text', text }] }] })
 
-    expect(measured.inputTokens).toBeGreaterThanOrEqual(measureAutoTurnMessages(undefined, text, undefined).inputTokens)
+    expect(measured.inputTokens).toBeGreaterThanOrEqual(measureTurnMessages(undefined, text, undefined).inputTokens)
     expect(measured.sendsImages).toBe(false)
   })
 })

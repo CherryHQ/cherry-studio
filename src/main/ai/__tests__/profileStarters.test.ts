@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { modelRouterRegistry } from '@main/ai/routing'
 import { CHERRY_CLOUD_AUTO_MODEL_ID, CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { createUniqueModelId, ENDPOINT_TYPE } from '@shared/data/types/model'
 
@@ -148,6 +149,14 @@ describe('profile starter generation', () => {
       })
       .run()
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', CHERRY_CLOUD_AUTO_MODEL_ID)
+    modelRouterRegistry.clearForTest()
+    modelRouterRegistry.register({
+      modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      agentConversationId: (sessionId: string) => sessionId,
+      route: async () => {
+        throw new Error('unused')
+      }
+    })
 
     await expect(generateProfileStarters(request)).resolves.toEqual(questions('Auto'))
     expect(generateText).toHaveBeenCalledWith(

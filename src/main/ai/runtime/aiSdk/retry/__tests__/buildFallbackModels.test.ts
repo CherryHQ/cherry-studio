@@ -27,6 +27,7 @@ vi.mock('../../params/buildAgentParams', () => ({
   buildAgentParams: (...a: unknown[]) => buildAgentParams(...a)
 }))
 
+const { modelRouterRegistry } = await import('@main/ai/routing')
 const { buildFallbackModels } = await import('../buildFallbackModels')
 
 const usagePlugin = { name: 'usage' }
@@ -77,6 +78,14 @@ const baseArgs = {
 describe('buildFallbackModels', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    modelRouterRegistry.clearForTest()
+    modelRouterRegistry.register({
+      modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      agentConversationId: (sessionId: string) => sessionId,
+      route: async () => {
+        throw new Error('unused')
+      }
+    })
     getByProviderId.mockReturnValue(makeProvider({ id: 'anthropic' }))
     resolveLanguageModel.mockImplementation(async (_pid, _settings, modelId) => ({ modelId, _resolved: true }))
   })

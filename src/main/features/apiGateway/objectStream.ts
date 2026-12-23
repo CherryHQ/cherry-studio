@@ -5,23 +5,17 @@ import type { ObjectTransportResponse, ObjectTransports } from '@earendil-works/
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import type { AutoAttempt } from '@main/ai/cherryCloudAuto/autoTurn'
+import { isRoutedAnswerChunk, routedIdleTimeoutError, type RoutingAttempt } from '@main/ai/routing'
 import type { StreamListener } from '@main/ai/streamManager'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { RetryPartDataSchema } from '@shared/data/types/uiParts'
 
 import { type IStreamAdapter, StreamAdapterFactory, type StreamAdapterOptions } from './adapters'
-import { AutoAttemptSwitch, runGatewayAutoAttempts } from './autoRouting'
 import { objectGatewayError } from './errors'
-import type { AgentGatewayContext, MessageConfig } from './gatewayRequest'
+import type { AgentGatewayContext, GatewayIncoming, MessageConfig } from './gatewayRequest'
 import { gatewayPromptOptions, prepareGatewayMessage } from './prepareGatewayMessage'
-import {
-  autoIdleTimeoutError,
-  isAutoAnswerChunk,
-  isStartupCommitChunk,
-  requiresSemanticFrames,
-  streamInterruptedError
-} from './streamLifecycle'
+import { AttemptSwitchError, runRoutedAttempts } from './routedGateway'
+import { isStartupCommitChunk, requiresSemanticFrames, streamInterruptedError } from './streamLifecycle'
 
 const logger = loggerService.withContext('GatewayObjectStream')
 
@@ -186,9 +180,9 @@ async function processObjectMessage<T>(
           config.timeoutMs
         )
   try {
-    return await runGatewayAutoAttempts(
-      { ...config, signal },
-      (attemptConfig, attempt) => openObjectMessage(attemptConfig, createAdapter, attempt),
+    return await runRoutedAttempts(
+      { ...config, signal, streaming: true },
+      (attemptConfig, attempt, incoming) => openObjectMessage(attemptConfig, createAdapter, attempt, incoming),
       (error) => objectGatewayError(error, serializeError(error), config.outputFormat ?? 'anthropic')
     )
   } finally {
@@ -199,10 +193,11 @@ async function processObjectMessage<T>(
 async function openObjectMessage<T>(
   config: ObjectMessageConfig,
   createAdapter: (options: StreamAdapterOptions) => IStreamAdapter<T>,
-  attempt?: AutoAttempt
+  attempt?: RoutingAttempt,
+  incoming?: GatewayIncoming
 ): Promise<ObjectTransportResponse<T>> {
   config.signal?.throwIfAborted()
-  const request = await prepareGatewayMessage({ ...config, streaming: true }).catch((error: unknown) => {
+  const request = await prepareGatewayMessage({ ...config, streaming: true }, incoming).catch((error: unknown) => {
     if (config.signal?.aborted) throw error
     logger.warn('Gateway object request failed', { agentSessionId: config.agentContext?.agentSessionId, error })
     throw objectGatewayError(error, serializeError(error), config.outputFormat ?? 'anthropic')
@@ -289,7 +284,7 @@ async function openObjectMessage<T>(
         } else {
           write(adapter.transformChunk(chunk))
           // An Auto attempt stays switchable until generated content, not just protocol scaffolding.
-          if ((attempt ? isAutoAnswerChunk : isStartupCommitChunk)(chunk)) commit()
+          if ((attempt ? isRoutedAnswerChunk : isStartupCommitChunk)(chunk)) commit()
         }
       } catch (error) {
         fail(error)
@@ -309,13 +304,13 @@ async function openObjectMessage<T>(
     onError: (result, error) =>
       fail(
         !started && attempt?.canSwitch(error ?? result.error, request.modelAddress)
-          ? new AutoAttemptSwitch(error ?? result.error)
+          ? new AttemptSwitchError(error ?? result.error)
           : objectGatewayError(error, result.error, request.outputFormat)
       ),
     onPaused: () =>
       fail(
-        !started && attempt?.canSwitch(autoIdleTimeoutError(), request.modelAddress)
-          ? new AutoAttemptSwitch(autoIdleTimeoutError())
+        !started && attempt?.canSwitch(routedIdleTimeoutError(), request.modelAddress)
+          ? new AttemptSwitchError(routedIdleTimeoutError())
           : streamInterruptedError()
       ),
     isAlive: () => !closed
