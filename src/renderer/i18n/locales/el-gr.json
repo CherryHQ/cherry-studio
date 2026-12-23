@@ -1723,6 +1723,7 @@
   "code.tool_parameters": "Ρυθμίσεις Παραμέτρων",
   "code.update_manually": "Ενημερώστε χρησιμοποιώντας την αρχική μέθοδο εγκατάστασης.",
   "code.update_to": "Ενημέρωση σε {{version}}",
+  "code.update_with_command": "Ενημέρωση με: {{command}}",
   "code.upgrade_success": "Η αναβάθμιση ολοκληρώθηκε επιτυχώς",
   "code.upgrade_to": "Αναβάθμιση σε {{version}}",
   "code.upgrading_to": "Αναβάθμιση σε {{version}}…",

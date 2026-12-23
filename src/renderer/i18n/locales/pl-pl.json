@@ -1753,6 +1753,7 @@
   "code.tool_parameters": "Ustawienia parametrów",
   "code.update_manually": "Zaktualizuj przy użyciu pierwotnej metody instalacji.",
   "code.update_to": "Zaktualizuj do wersji {{version}}",
+  "code.update_with_command": "Zaktualizuj poleceniem: {{command}}",
   "code.upgrade_success": "Uaktualnienie powiodło się",
   "code.upgrade_to": "Zaktualizuj do {{version}}",
   "code.upgrading_to": "Aktualizowanie do {{version}}…",
