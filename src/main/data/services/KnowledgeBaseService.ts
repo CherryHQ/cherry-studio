@@ -37,11 +37,13 @@ import {
 
 import { registerDataService } from './dataServiceRegistry'
 import { groupService } from './GroupService'
+import { pluginStorageService } from './PluginStorageService'
 import { asNumericKey, asStringKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
 import { applyMoves, insertWithOrderKey } from './utils/orderKey'
 import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
 
 const logger = loggerService.withContext('DataApi:KnowledgeBaseService')
+const SQLITE_INARRAY_CHUNK = 500
 
 type KnowledgeBaseRow = typeof knowledgeBaseTable.$inferSelect
 type KnowledgeBaseEntitySearchItem = Extract<EntitySearchItem, { type: 'knowledge-base' }>
@@ -252,6 +254,27 @@ export class KnowledgeBaseService {
     )
   }
 
+  private getItemCountsByBaseIds(baseIds: readonly string[]): Map<string, number> {
+    const counts = new Map<string, number>()
+    if (baseIds.length === 0) return counts
+    for (let i = 0; i < baseIds.length; i += SQLITE_INARRAY_CHUNK) {
+      const chunk = baseIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+      const rows = this.db
+        .select({
+          baseId: knowledgeItemTable.baseId,
+          itemCount: sql<number>`count(*)`
+        })
+        .from(knowledgeItemTable)
+        .where(and(inArray(knowledgeItemTable.baseId, chunk), ne(knowledgeItemTable.status, 'deleting')))
+        .groupBy(knowledgeItemTable.baseId)
+        .all()
+      for (const row of rows) {
+        counts.set(row.baseId, row.itemCount)
+      }
+    }
+    return counts
+  }
+
   list(query: KnowledgeBaseOffsetListQuery): OffsetPaginationResponse<KnowledgeBaseListItem> {
     const { page, limit } = query
     const offset = (page - 1) * limit
@@ -262,16 +285,8 @@ export class KnowledgeBaseService {
     const orderFn = sortOrder === 'asc' ? asc : desc
     const sortColumn = getListSortColumn(sortBy)
     const rows = this.db
-      .select({
-        base: knowledgeBaseTable,
-        itemCount: sqlCount(knowledgeItemTable.id)
-      })
+      .select()
       .from(knowledgeBaseTable)
-      .leftJoin(
-        knowledgeItemTable,
-        and(eq(knowledgeItemTable.baseId, knowledgeBaseTable.id), ne(knowledgeItemTable.status, 'deleting'))
-      )
-      .groupBy(knowledgeBaseTable.id)
       .where(whereClause)
       .orderBy(orderFn(sortColumn), orderFn(knowledgeBaseTable.id))
       .limit(limit)
@@ -282,9 +297,10 @@ export class KnowledgeBaseService {
       .from(knowledgeBaseTable)
       .where(whereClause)
       .all()
+    const itemCounts = this.getItemCountsByBaseIds(rows.map((row) => row.id))
 
     return {
-      items: rows.map(rowToKnowledgeBaseListItem),
+      items: rows.map((base) => rowToKnowledgeBaseListItem({ base, itemCount: itemCounts.get(base.id) ?? 0 })),
       total: count,
       page
     }
@@ -335,16 +351,8 @@ export class KnowledgeBaseService {
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined
     const filterWhereClause = filterConditions.length > 0 ? and(...filterConditions) : undefined
     const rows = this.db
-      .select({
-        base: knowledgeBaseTable,
-        itemCount: sqlCount(knowledgeItemTable.id)
-      })
+      .select()
       .from(knowledgeBaseTable)
-      .leftJoin(
-        knowledgeItemTable,
-        and(eq(knowledgeItemTable.baseId, knowledgeBaseTable.id), ne(knowledgeItemTable.status, 'deleting'))
-      )
-      .groupBy(knowledgeBaseTable.id)
       .where(whereClause)
       .orderBy(...ordering.orderBy)
       .limit(limit + 1)
@@ -356,17 +364,21 @@ export class KnowledgeBaseService {
       .all()
     const pageRows = rows.slice(0, limit)
     const tail = pageRows.at(-1)
+    const itemCounts = this.getItemCountsByBaseIds(pageRows.map((row) => row.id))
 
     return {
-      items: pageRows.map(rowToKnowledgeBaseListItem),
+      items: pageRows.map((base) => rowToKnowledgeBaseListItem({ base, itemCount: itemCounts.get(base.id) ?? 0 })),
       total: count,
-      nextCursor:
-        rows.length > limit && tail ? encodeCursor(getListSortValue(tail.base, sortBy), tail.base.id) : undefined
+      nextCursor: rows.length > limit && tail ? encodeCursor(getListSortValue(tail, sortBy), tail.id) : undefined
     }
   }
 
   getById(id: string): KnowledgeBase {
-    const [row] = this.db.select().from(knowledgeBaseTable).where(eq(knowledgeBaseTable.id, id)).limit(1).all()
+    return this.getByIdTx(this.db, id)
+  }
+
+  private getByIdTx(tx: DbOrTx, id: string): KnowledgeBase {
+    const [row] = tx.select().from(knowledgeBaseTable).where(eq(knowledgeBaseTable.id, id)).limit(1).all()
 
     if (!row) {
       throw DataApiErrorFactory.notFound('KnowledgeBase', id)
@@ -431,7 +443,17 @@ export class KnowledgeBaseService {
   }
 
   update(id: string, dto: UpdateKnowledgeBaseDto, options?: { allowEmbeddingModelBackfill?: boolean }): KnowledgeBase {
-    const existing = this.getById(id)
+    return application.get('DbService').withWriteTx((tx) => this.updateTx(tx, id, dto, options))
+  }
+
+  /** {@link update} on the caller's transaction, so it can commit together with other writes. */
+  updateTx(
+    tx: DbOrTx,
+    id: string,
+    dto: UpdateKnowledgeBaseDto,
+    options?: { allowEmbeddingModelBackfill?: boolean }
+  ): KnowledgeBase {
+    const existing = this.getByIdTx(tx, id)
 
     const nextEmbeddingModelId =
       dto.embeddingModelId !== undefined ? dto.embeddingModelId?.trim() || null : existing.embeddingModelId
@@ -455,7 +477,7 @@ export class KnowledgeBaseService {
       const skipItemCountGuard = options?.allowEmbeddingModelBackfill === true && isFirstTimeEmbeddingSetup
 
       if (!skipItemCountGuard) {
-        const [{ count: itemCount }] = this.db
+        const [{ count: itemCount }] = tx
           .select({ count: sqlCount(knowledgeItemTable.id) })
           .from(knowledgeItemTable)
           .where(and(eq(knowledgeItemTable.baseId, id), ne(knowledgeItemTable.status, 'deleting')))
@@ -487,11 +509,8 @@ export class KnowledgeBaseService {
     // metadata-only updates (rename, move group) must not be blocked by them; that
     // gating lives inside `refineKnowledgeBaseInvariants` itself (only enforced
     // when `status === 'completed'`).
+    // Exclude identity, ordering and timestamps from the write candidate.
     const { orderKey: _orderKey, id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...existingConfig } = existing
-    void _id // Intentionally unused - excluding id/createdAt/updatedAt from the write candidate
-    void _orderKey
-    void _createdAt
-    void _updatedAt
     const updateCandidate = {
       ...existingConfig,
       embeddingModelId: nextEmbeddingModelId,
@@ -553,31 +572,23 @@ export class KnowledgeBaseService {
       this.assertEmbeddingModelIsNotBeingRemoved(nextEmbeddingModelId)
     }
 
-    const row = application.get('DbService').withWriteTx((tx) => {
-      if (dto.groupId !== undefined) {
-        validateKnowledgeBaseGroupTx(tx, dto.groupId)
-      }
-      const [updated] = tx
-        .update(knowledgeBaseTable)
-        .set(updates)
-        .where(eq(knowledgeBaseTable.id, id))
-        .returning()
-        .all()
-      if (updated && dto.groupId !== undefined && dto.groupId !== existing.groupId) {
-        applyMoves(tx, knowledgeBaseTable, [{ id, anchor: { position: 'last' } }], {
-          pkColumn: knowledgeBaseTable.id,
-          scope: dto.groupId === null ? isNull(knowledgeBaseTable.groupId) : eq(knowledgeBaseTable.groupId, dto.groupId)
-        })
-        return tx.select().from(knowledgeBaseTable).where(eq(knowledgeBaseTable.id, id)).get()!
-      }
-      if (!updated) {
-        throw DataApiErrorFactory.notFound('KnowledgeBase', id)
-      }
-      return updated
-    })
+    if (dto.groupId !== undefined) {
+      validateKnowledgeBaseGroupTx(tx, dto.groupId)
+    }
+    let [updated] = tx.update(knowledgeBaseTable).set(updates).where(eq(knowledgeBaseTable.id, id)).returning().all()
+    if (updated && dto.groupId !== undefined && dto.groupId !== existing.groupId) {
+      applyMoves(tx, knowledgeBaseTable, [{ id, anchor: { position: 'last' } }], {
+        pkColumn: knowledgeBaseTable.id,
+        scope: dto.groupId === null ? isNull(knowledgeBaseTable.groupId) : eq(knowledgeBaseTable.groupId, dto.groupId)
+      })
+      updated = tx.select().from(knowledgeBaseTable).where(eq(knowledgeBaseTable.id, id)).get()!
+    }
+    if (!updated) {
+      throw DataApiErrorFactory.notFound('KnowledgeBase', id)
+    }
 
     logger.info('Updated knowledge base', { id, changes: Object.keys(dto) })
-    return rowToKnowledgeBase(row)
+    return rowToKnowledgeBase(updated)
   }
 
   ungroupTx(tx: DbOrTx, groupId: string): void {
@@ -620,6 +631,7 @@ export class KnowledgeBaseService {
     let affectedAgentIds: string[] = []
     application.get('DbService').withWriteTx((tx) => {
       affectedAgentIds = agentService.removeKnowledgeBaseFromAllAgentsTx(tx, id)
+      pluginStorageService.purgeForEntityTx(tx, 'knowledge', id)
       tx.delete(knowledgeBaseTable).where(eq(knowledgeBaseTable.id, id)).run()
     })
 

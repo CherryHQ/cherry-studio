@@ -4,6 +4,7 @@ import { realpath } from 'node:fs/promises'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { logFailure } from '@main/core/logger/logFailure'
 import { atomicWriteIfUnchanged, hashContent, PathStaleVersionError } from '@main/utils/file'
 import type { FileHandle } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
@@ -12,12 +13,13 @@ import {
   type FileEditRead,
   type FileEditResource,
   type FileEditWrite,
-  type FileWriteOutcome
+  type FileEditWriteResult
 } from '@shared/ipc/schemas/fileEdit'
 import type { WindowId } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type AbsoluteFilePath } from '@shared/types/file'
+import { markReportingHandled } from '@shared/utils/errorReporting'
 
-import { EditWriteLedger } from './edit/EditWriteLedger'
+import { classifyFileFailure } from './failureFacts'
 import { ContentCommittedMetadataPendingError, StaleVersionError } from './FileManager'
 import { runPathMutationExclusive } from './pathMutationLock'
 import { readEditSnapshot } from './utils/editSnapshot'
@@ -30,8 +32,8 @@ interface EditLease {
   resource: FileEditResource
   path: AbsoluteFilePath
   handle: FileHandle
-  ledger: EditWriteLedger
-  reads: Set<Promise<FileEditRead>>
+  externalPath: boolean
+  pending: Set<Promise<unknown>>
   retention?: Disposable
   closing?: Promise<void>
 }
@@ -61,11 +63,13 @@ export class FileEditService extends BaseService {
 
   async open(owner: WindowId, handle: FileHandle): Promise<FileEditResource> {
     let retention: Disposable | undefined
+    let externalPath = handle.kind === 'path'
     try {
       if (this.stopped || this.closedOwners.has(owner)) throw this.closed()
       if (handle.kind === 'entry') {
         const files = application.get('FileManager')
         const entry = await files.getById(handle.entryId)
+        externalPath = entry.origin === 'external'
         if (entry.origin === 'internal' && entry.cleanupPolicy === 'delete_when_unreferenced')
           retention = files.retainTemporaryEntry(entry.id)
       }
@@ -81,14 +85,14 @@ export class FileEditService extends BaseService {
         resource,
         path,
         handle: { ...handle },
-        ledger: new EditWriteLedger(),
-        reads: new Set(),
+        externalPath,
+        pending: new Set(),
         retention
       })
       return resource
     } catch (error) {
       retention?.dispose()
-      throw this.normalize(error)
+      throw this.reportFailure(error, 'file.edit.open', externalPath)
     }
   }
 
@@ -101,32 +105,24 @@ export class FileEditService extends BaseService {
             await this.validateTarget(lease)
             return readEditSnapshot(lease.path)
           })
-    lease.reads.add(task)
+    lease.pending.add(task)
     try {
       const snapshot = await task
       this.require(owner, editId)
       return snapshot
     } catch (error) {
-      throw this.normalize(error)
+      throw this.reportFailure(error, 'file.edit.read', lease.externalPath)
     } finally {
-      lease.reads.delete(task)
+      lease.pending.delete(task)
     }
   }
 
-  write(owner: WindowId, input: FileEditWrite): Promise<FileWriteOutcome> {
+  async write(owner: WindowId, input: FileEditWrite): Promise<FileEditWriteResult> {
     const lease = this.require(owner, input.editId)
-    const sequence = input.sequence
-    const editId = input.editId
     const data = new Uint8Array(input.data)
-    const expected = { version: { ...input.expected.version }, contentHash: input.expected.contentHash }
+    const { expected } = input
     const contentHash = hashContent(data)
-    const fingerprint = JSON.stringify([
-      expected.version.mtime,
-      expected.version.size,
-      expected.contentHash,
-      contentHash
-    ])
-    return lease.ledger.write(sequence, fingerprint, async () => {
+    const task = (async (): Promise<FileEditWriteResult> => {
       try {
         const version =
           lease.handle.kind === 'entry'
@@ -137,34 +133,22 @@ export class FileEditService extends BaseService {
                 await this.validateTarget(lease)
                 return atomicWriteIfUnchanged(lease.path, data, expected.version, expected.contentHash)
               })
-        return {
-          kind: 'committed',
-          sequence: sequence,
-          baseline: { version, contentHash },
-          metadataRecoveryPending: false
-        }
+        return { baseline: { version, contentHash }, metadataRecoveryPending: false }
       } catch (error) {
         if (error instanceof ContentCommittedMetadataPendingError) {
-          return {
-            kind: 'committed',
-            sequence: sequence,
-            baseline: { version: error.version, contentHash },
-            metadataRecoveryPending: true
-          }
+          return { baseline: { version: error.version, contentHash }, metadataRecoveryPending: true }
         }
-        const failure = this.normalize(error)
-        logger.warn('File edit write did not commit', {
-          editId: editId,
-          sequence: sequence,
-          code: failure.code
-        })
-        return { kind: 'not-committed', sequence: sequence, code: failure.code }
+        const failure = this.reportFailure(error, 'file.edit.write', lease.externalPath)
+        logger.warn('File edit write did not commit', { editId: input.editId, code: failure.code })
+        throw failure
       }
-    })
-  }
-
-  settleWrite(owner: WindowId, editId: string, sequence: number): Promise<FileWriteOutcome> {
-    return this.require(owner, editId).ledger.settle(sequence)
+    })()
+    lease.pending.add(task)
+    try {
+      return await task
+    } finally {
+      lease.pending.delete(task)
+    }
   }
 
   async close(owner: WindowId, editId: string): Promise<void> {
@@ -172,7 +156,7 @@ export class FileEditService extends BaseService {
     if (!lease) return
     if (lease.owner !== owner) throw this.closed()
     lease.closing ??= (async () => {
-      await Promise.allSettled([...lease.reads, lease.ledger.drain()])
+      await Promise.allSettled(lease.pending)
       this.leases.delete(editId)
       lease.retention?.dispose()
     })()
@@ -206,6 +190,15 @@ export class FileEditService extends BaseService {
 
   private closed(): IpcError {
     return new IpcError(fileErrorCodes.EDIT_LEASE_CLOSED, 'File edit lease is unavailable')
+  }
+
+  private reportFailure(error: unknown, operation: string, externalPath: boolean): IpcError {
+    const failure = this.normalize(error)
+    const classifiedError =
+      error instanceof PathStaleVersionError || error instanceof StaleVersionError ? failure : error
+    logFailure(logger, 'File editing failed', error, operation, classifyFileFailure(classifiedError, externalPath))
+    markReportingHandled(failure)
+    return failure
   }
 
   private normalize(error: unknown): IpcError {

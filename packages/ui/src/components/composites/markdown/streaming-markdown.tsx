@@ -1,5 +1,5 @@
-import { type ReactElement, useMemo } from 'react'
-import type { AnimateOptions, Components, PluginConfig } from 'streamdown'
+import { type ComponentType, type ReactElement, useMemo } from 'react'
+import type { AnimateOptions, BlockProps, Components, PluginConfig } from 'streamdown'
 import type { Pluggable } from 'unified'
 
 import { MarkdownCore } from './internal'
@@ -18,10 +18,14 @@ export interface StreamingMarkdownProps {
   footnoteLabel?: string
   animated?: false | AnimateOptions
   parseIncompleteMarkdown?: boolean
+  /** Override block rendering and provide the block source context for custom controls. */
+  BlockComponent?: ComponentType<BlockProps>
   /** Keep custom syntax intact when splitting the stream into renderable blocks. */
   parseMarkdownIntoBlocksFn?: (source: string) => string[]
   /** Preserve local file hrefs for a custom anchor while retaining URL hardening. */
   preserveFileLinkHrefs?: boolean
+  /** Extra href schemes permitted by the caller. */
+  additionalLinkProtocols?: readonly string[]
   /** Preserve relative image destinations for a custom image renderer. */
   preserveRelativeImageSrcs?: boolean
 }
@@ -46,8 +50,10 @@ export function StreamingMarkdown({
   footnoteLabel,
   animated,
   parseIncompleteMarkdown = true,
+  BlockComponent,
   parseMarkdownIntoBlocksFn,
   preserveFileLinkHrefs,
+  additionalLinkProtocols,
   preserveRelativeImageSrcs
 }: StreamingMarkdownProps): ReactElement {
   // Stable reference so Streamdown's internal memo on JSON.stringify(animated)
@@ -61,6 +67,7 @@ export function StreamingMarkdown({
     <MarkdownCore
       id={id}
       mode="streaming"
+      BlockComponent={BlockComponent}
       parseIncompleteMarkdown={parseIncompleteMarkdown}
       parseMarkdownIntoBlocksFn={parseMarkdownIntoBlocksFn}
       components={components}
@@ -69,9 +76,15 @@ export function StreamingMarkdown({
       extraRemarkPlugins={remarkPlugins}
       animated={resolvedAnimated}
       disallowedElements={disallowedElements}
-      className={className}
+      className={[
+        className,
+        (!resolvedAnimated || (resolvedAnimated.animation ?? 'fadeIn') === 'fadeIn') && 'markdown-fade-in'
+      ]
+        .filter(Boolean)
+        .join(' ')}
       footnoteLabel={footnoteLabel}
       preserveFileLinkHrefs={preserveFileLinkHrefs}
+      additionalLinkProtocols={additionalLinkProtocols}
       preserveRelativeImageSrcs={preserveRelativeImageSrcs}>
       {children}
     </MarkdownCore>

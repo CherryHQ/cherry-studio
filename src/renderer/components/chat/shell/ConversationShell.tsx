@@ -16,6 +16,7 @@ export interface ConversationShellProps {
   pane?: ReactNode
   paneOpen?: boolean
   panePosition?: ChatPanePosition
+  hideLeftPane?: boolean
   topBar?: ReactNode
   topRightTool?: ReactNode
   showTopRightToolWhenPaneOpen?: boolean
@@ -26,6 +27,8 @@ export interface ConversationShellProps {
   centerTopOverlay?: ReactNode
   overlay?: ReactNode
   rightPane?: ReactNode
+  bottomPane?: ReactNode
+  bottomPaneMaximized?: boolean
   centerId?: string
   centerRef?: Ref<HTMLDivElement>
   centerClassName?: string
@@ -40,6 +43,7 @@ export default function ConversationShell({
   pane,
   paneOpen,
   panePosition,
+  hideLeftPane,
   topBar,
   topRightTool,
   showTopRightToolWhenPaneOpen = false,
@@ -49,6 +53,8 @@ export default function ConversationShell({
   centerTopOverlay,
   overlay,
   rightPane,
+  bottomPane,
+  bottomPaneMaximized = false,
   centerId,
   centerRef,
   centerClassName,
@@ -60,7 +66,10 @@ export default function ConversationShell({
   const isWindow = mode === 'window'
 
   const resolvedTopBar = topRightTool ? (
-    <ConversationShellTopBar topRightTool={topRightTool} showTopRightToolWhenPaneOpen={showTopRightToolWhenPaneOpen}>
+    <ConversationShellTopBar
+      topRightTool={topRightTool}
+      showTopRightToolWhenPaneOpen={showTopRightToolWhenPaneOpen}
+      bottomPaneMaximized={bottomPaneMaximized}>
       {topBar}
     </ConversationShellTopBar>
   ) : (
@@ -71,8 +80,8 @@ export default function ConversationShell({
       id={id}
       data-ui="chat.view"
       className={cn(
-        'relative flex h-full min-h-0 flex-1 overflow-hidden bg-background',
-        !isWindow && 'rounded-tl-[10px] rounded-bl-[10px]',
+        'relative flex h-full min-h-0 flex-1 overflow-hidden',
+        isWindow ? 'bg-background' : 'rounded-tl-[10px] rounded-bl-[10px]',
         className
       )}>
       <QuickPanelProvider>
@@ -81,16 +90,23 @@ export default function ConversationShell({
             pane={pane}
             paneOpen={paneOpen}
             panePosition={panePosition}
+            hideLeftPane={hideLeftPane}
             topBar={resolvedTopBar}
             centerContent={center}
             sidePanel={sidePanel}
             centerOverlay={centerOverlay}
             centerTopOverlay={centerTopOverlay}
             rightPane={rightPane}
+            bottomPane={bottomPane}
+            bottomPaneMaximized={bottomPaneMaximized}
             overlay={overlay}
             centerId={centerId}
             centerRef={centerRef}
-            centerClassName={centerClassName}
+            centerClassName={cn(
+              !isWindow && 'bg-[color:var(--shell-conversation-surface,transparent)]',
+              !isWindow && !hideLeftPane && 'bg-[image:var(--shell-conversation-top-background,none)]',
+              centerClassName
+            )}
             onPaneCollapse={onPaneCollapse}
             onPaneAutoCollapseChange={onPaneAutoCollapseChange}
             paneManualToggle={paneManualToggle}
@@ -104,12 +120,18 @@ export default function ConversationShell({
 type TopBarProps = {
   topRightTool?: ReactNode
   showTopRightToolWhenPaneOpen: boolean
+  bottomPaneMaximized?: boolean
   children?: ReactNode
 }
 
-const ConversationShellTopBar = ({ topRightTool, showTopRightToolWhenPaneOpen, children }: TopBarProps) => {
+const ConversationShellTopBar = ({
+  topRightTool,
+  showTopRightToolWhenPaneOpen,
+  bottomPaneMaximized = false,
+  children
+}: TopBarProps) => {
   const presentationState = useOptionalRightPanelState()
-  const maximized = presentationState?.presentationMaximized ?? false
+  const maximized = (presentationState?.presentationMaximized ?? false) || bottomPaneMaximized
   const open = presentationState?.presentationOpen ?? false
   const shouldShowTopRightTool = Boolean(topRightTool) && !maximized && (!open || showTopRightToolWhenPaneOpen)
   return (

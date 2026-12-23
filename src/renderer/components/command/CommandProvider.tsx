@@ -1,195 +1,141 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 
+import { KeyboardLayerProvider } from '@cherrystudio/ui'
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
-  type CommandHandler,
   type CommandHandlerOptions,
+  CommandMenuPresentationModeContext,
   CommandRuntimeContext,
+  type CommandRuntime,
+  runCommandHandler,
   type CommandSharedPreferences,
   CommandSharedPreferencesContext,
-  useCommandContextSnapshot
+  useCommandContextStore,
+  CommandFocusHostContext,
+  CommandFocusRegistry,
+  CommandFocusScopeContext,
+  CommandFocusScopeState,
+  findScopeHandler,
+  readScopeContext,
+  readRegisteredHandler
 } from '@renderer/hooks/command'
+import { commandService, windowContributions } from '@renderer/services/command'
 import { platform } from '@renderer/utils/platform'
-import type { PreferenceShortcutType } from '@shared/data/preference/preferenceTypes'
 import type { ContextReader, SupportedPlatform } from '@shared/types/command'
-import { type CommandId, REGISTERED_KEYBINDINGS, resolveCommandByKeybinding } from '@shared/utils/command'
+import { type CommandId, REGISTERED_KEYBINDINGS, resolveKeybinding } from '@shared/utils/command'
 import { getShortcutBindingFromKeyboardEvent } from '@shared/utils/shortcut'
+
+import { CommandKeyboardLayer } from './CommandFocusScope'
 
 const logger = loggerService.withContext('CommandProvider')
 
-interface CommandHandlerEntry {
-  id: number
-  handler: CommandHandler
-  enabled: boolean
-}
+type KeyboardAction = Pick<CommandHandlerOptions, 'shouldHandleKeyEvent'> & { run: () => void }
 
-interface CommandDispatcherState {
-  context: ContextReader
-  shortcutPreferences: Partial<Record<CommandId, PreferenceShortcutType>>
-  hasHandler: (command: CommandId) => boolean
-  execute: (command: CommandId) => void
-}
-
-/**
- * True when the event target is a text-entry surface — an `<input>`,
- * `<textarea>`, or any element with `contenteditable`. Used to suppress
- * no-modifier shortcuts so plain keys (Escape, single letters) don't hijack
- * typing.
- */
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) {
-    return false
+function isEditableEvent(event: KeyboardEvent): boolean {
+  for (const node of event.composedPath()) {
+    if (!(node instanceof HTMLElement)) continue
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(node.tagName)) return true
+    const editable = node.getAttribute('contenteditable')
+    if (editable === 'false') return false
+    if (node.isContentEditable || editable === '' || editable === 'true' || editable === 'plaintext-only') return true
   }
-  const tagName = target.tagName
-  if (tagName === 'INPUT' || tagName === 'TEXTAREA') {
-    return true
-  }
-  // `isContentEditable` reflects the inherited editing state in real browsers;
-  // the attribute fallback covers environments (jsdom) that don't compute it.
-  return target.isContentEditable || target.getAttribute('contenteditable') === 'true'
+  return false
 }
 
 const shortcutPreferenceKeys = Object.fromEntries(
   REGISTERED_KEYBINDINGS.map((rule) => [rule.command, rule.preferenceKey])
 ) as Record<CommandId, (typeof REGISTERED_KEYBINDINGS)[number]['preferenceKey']>
 
-export function CommandProvider({ children }: { children: React.ReactNode }) {
-  const contextSnapshot = useCommandContextSnapshot()
+export function CommandProvider({ children }: { children: ReactNode }) {
+  const contextSnapshot = useCommandContextStore().get
   const [shortcutPreferences] = useMultiplePreferences(shortcutPreferenceKeys)
   const [menuPresentationMode] = usePreference('menu.presentation_mode')
+  const stateRef = useRef({ context: contextSnapshot, shortcutPreferences })
+  stateRef.current = { context: contextSnapshot, shortcutPreferences }
 
-  const nextHandlerIdRef = useRef(0)
-  const handlersRef = useRef(new Map<CommandId, CommandHandlerEntry[]>())
-  const dispatcherStateRef = useRef<CommandDispatcherState>({
-    context: contextSnapshot,
-    shortcutPreferences: shortcutPreferences,
-    hasHandler: () => false,
-    execute: () => {}
-  })
-
-  const getActiveHandler = useCallback((command: CommandId): CommandHandlerEntry | undefined => {
-    const handlers = handlersRef.current.get(command)
-    return handlers?.findLast((entry) => entry.enabled)
+  const host = useMemo(() => {
+    const rootScope = new CommandFocusScopeState(null, { element: () => null, active: () => true, context: () => ({}) })
+    const registry = new CommandFocusRegistry()
+    const forScope = (scope: CommandFocusScopeState): CommandRuntime => ({
+      registerHandler: (command, handler, options) => scope.registerHandler(command, handler, options),
+      hasHandler: (command) => Boolean(findScopeHandler(scope, command)),
+      execute: (command, args) => {
+        const entry = findScopeHandler(scope, command)
+        if (entry) runCommandHandler(command, readRegisteredHandler(entry), args)
+        else logger.warn(`No renderer command handler registered: ${command}`)
+      }
+    })
+    return { rootScope, registry, forScope }
   }, [])
-
-  const registerHandler = useCallback(
-    (command: CommandId, handler: CommandHandler, options?: CommandHandlerOptions) => {
-      const entry: CommandHandlerEntry = {
-        id: nextHandlerIdRef.current++,
-        handler,
-        enabled: options?.enabled !== false
-      }
-      const handlers = handlersRef.current.get(command) ?? []
-      handlers.push(entry)
-      handlersRef.current.set(command, handlers)
-
-      return () => {
-        const currentHandlers = handlersRef.current.get(command)
-        if (!currentHandlers) {
-          return
-        }
-
-        const nextHandlers = currentHandlers.filter((current) => current.id !== entry.id)
-        if (nextHandlers.length > 0) {
-          handlersRef.current.set(command, nextHandlers)
-        } else {
-          handlersRef.current.delete(command)
-        }
-      }
-    },
-    []
-  )
-
-  const hasHandler = useCallback((command: CommandId) => Boolean(getActiveHandler(command)), [getActiveHandler])
-
-  const execute = useCallback(
-    (command: CommandId, args?: unknown) => {
-      const handler = getActiveHandler(command)?.handler
-      if (!handler) {
-        logger.warn(`No renderer command handler registered: ${command}`)
-        return
-      }
-
-      try {
-        void Promise.resolve(handler(args)).catch((error) => {
-          logger.error(`Renderer command handler failed: ${command}`, error as Error)
-        })
-      } catch (error) {
-        logger.error(`Renderer command handler failed: ${command}`, error as Error)
-      }
-    },
-    [getActiveHandler]
-  )
-
-  useEffect(() => {
-    dispatcherStateRef.current = {
-      context: contextSnapshot,
-      shortcutPreferences: shortcutPreferences,
-      hasHandler,
-      execute
-    }
-  }, [contextSnapshot, execute, hasHandler, shortcutPreferences])
+  const runtime = useMemo(() => host.forScope(host.rootScope), [host])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) {
-        return
-      }
-
-      // Skip no-modifier shortcuts while an editable target is focused so plain
-      // keys (Escape, single letters) don't hijack typing. Modifier combos
-      // (Ctrl/Meta/Alt) still fire everywhere; Shift alone does not count.
-      const hasModifier = event.ctrlKey || event.metaKey || event.altKey
-      if (!hasModifier && isEditableTarget(event.target)) {
-        return
-      }
-
-      const state = dispatcherStateRef.current
-      const binding = getShortcutBindingFromKeyboardEvent(event, platform as SupportedPlatform)
-      const command = resolveCommandByKeybinding({
-        binding,
-        preferences: state.shortcutPreferences,
-        context: state.context,
-        platform: platform as SupportedPlatform,
-        scope: 'renderer',
-        canExecuteCommand: state.hasHandler
-      })
-
-      if (!command) {
-        return
-      }
-
+      if (event.isComposing || event.keyCode === 229) return
+      const editable = isEditableEvent(event)
+      if (!(event.ctrlKey || event.metaKey || event.altKey) && editable) return
+      const scope = host.registry.resolve(event, host.rootScope)
+      const base = readScopeContext(scope, stateRef.current.context)
+      const context: ContextReader = (key) =>
+        key === 'input.focused' ? editable : typeof base === 'function' ? base(key) : undefined
+      const candidate = resolveKeybinding(
+        windowContributions.snapshot.bindings,
+        {
+          scope: 'renderer',
+          binding: getShortcutBindingFromKeyboardEvent(event, platform as SupportedPlatform),
+          preferences: stateRef.current.shortcutPreferences,
+          context,
+          platform: platform as SupportedPlatform
+        },
+        (rule): KeyboardAction | undefined => {
+          if ('preferenceKey' in rule) {
+            const id = rule.command
+            const entry = findScopeHandler(scope, id)
+            if (!entry) return undefined
+            const handler = readRegisteredHandler(entry)
+            return {
+              run: () => runCommandHandler(id, handler),
+              shouldHandleKeyEvent: entry.options.shouldHandleKeyEvent
+            }
+          }
+          const id = rule.command
+          for (let current: CommandFocusScopeState | null = scope; current; current = current.parent) {
+            if (current.options.boundary || !current.isActive()) return undefined
+          }
+          if (!commandService.has(id)) return undefined
+          return {
+            run: () => {
+              void commandService
+                .execute(id)
+                .catch((error: unknown) => logger.error('Plugin shortcut failed', error as Error))
+            }
+          }
+        }
+      )
+      if (!candidate || candidate.shouldHandleKeyEvent?.(event) === false) return
       event.preventDefault()
-      state.execute(command)
+      candidate.run()
     }
-
     window.addEventListener('keydown', handleKeyDown)
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [])
-
-  const value = useMemo(
-    () => ({
-      execute,
-      hasHandler,
-      registerHandler
-    }),
-    [execute, hasHandler, registerHandler]
-  )
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [host])
 
   const sharedPreferences = useMemo<CommandSharedPreferences>(
-    () => ({
-      shortcutPreferences: shortcutPreferences,
-      menuPresentationMode: menuPresentationMode
-    }),
+    () => ({ shortcutPreferences, menuPresentationMode }),
     [shortcutPreferences, menuPresentationMode]
   )
-
   return (
-    <CommandRuntimeContext value={value}>
-      <CommandSharedPreferencesContext value={sharedPreferences}>{children}</CommandSharedPreferencesContext>
-    </CommandRuntimeContext>
+    <CommandFocusHostContext value={host}>
+      <CommandFocusScopeContext value={host.rootScope}>
+        <CommandRuntimeContext value={runtime}>
+          <CommandMenuPresentationModeContext value={menuPresentationMode}>
+            <CommandSharedPreferencesContext value={sharedPreferences}>
+              <KeyboardLayerProvider adapter={CommandKeyboardLayer}>{children}</KeyboardLayerProvider>
+            </CommandSharedPreferencesContext>
+          </CommandMenuPresentationModeContext>
+        </CommandRuntimeContext>
+      </CommandFocusScopeContext>
+    </CommandFocusHostContext>
   )
 }

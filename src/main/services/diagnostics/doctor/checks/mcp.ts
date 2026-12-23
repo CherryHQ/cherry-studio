@@ -63,6 +63,17 @@ export const mcpServersConnected = defineDoctorCheck({
       const runtime = application.get('McpRuntimeService')
       if (!runtime.isReady) throw new Error('MCP runtime is not ready')
       await runtime.restartServer(target)
+      let latest: McpServer
+      try {
+        latest = mcpServerService.getById(target)
+      } catch {
+        return { status: 'failed', message: 'MCP server was removed' }
+      }
+      if (!latest.isActive) return { status: 'failed', message: 'MCP server is disabled' }
+      const status = application.get('CacheService').getShared(`mcp.status.${target}`)
+      if (status?.state !== 'connected') {
+        return { status: 'failed', message: status?.lastError ?? 'MCP server restart did not complete' }
+      }
       return { status: 'fixed' }
     }
   }
@@ -87,6 +98,9 @@ export const mcpLaunchCommands = defineDoctorCheck({
           signal,
           resolutionCache
         })
+        if (launch.resolution === 'unresolved' && 'lookupError' in launch) {
+          throw launch.lookupError
+        }
         if (launch.resolution === 'unresolved') {
           failed.push(server)
           unresolved.push({ serverId: server.id, command: launch.command })
@@ -112,7 +126,7 @@ export const mcpLaunchCommands = defineDoctorCheck({
         variant: errors.length ? 'query_failed' : 'unresolved',
         params: { count: errors.length || failed.length }
       },
-      actions: [{ kind: 'navigate', target: '/settings/mcp' }],
+      actions: [{ kind: 'navigate', target: '/app/marketplace/mcp' }],
       devMessage: `${failed.length} enabled stdio MCP command(s) could not be resolved`,
       evidence: [
         ...errors,

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-07-account-submenu-escape.md
+2026-12-07-account-submenu-escape.md: 3e241de5750f78e74dd03f2e0d26f69d23a6c8c5
+2026-12-07-account-submenu-escape.zh.md: 012a9abc1a1b689aedc3b5d352188b54a02a8497

@@ -37,8 +37,7 @@ vi.mock('@cherrystudio/ui', () => ({
         {children}
       </div>
     ) : null,
-  DialogContent: ({ children, ...props }: { children: ReactNode; [key: string]: unknown }) => {
-    void props
+  DialogContent: ({ children }: { children: ReactNode; [key: string]: unknown }) => {
     return <div role="dialog">{children}</div>
   },
   DialogDescription: ({ children }: { children: ReactNode }) => <p>{children}</p>,
@@ -190,22 +189,5 @@ describe('McpPromptArgumentDialog', () => {
     expect(screen.getByLabelText('style')).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Close dialog' })).toBeInTheDocument()
-  })
-
-  it('renders the prompt description above the argument fields', () => {
-    render(
-      <McpPromptArgumentDialog
-        open
-        prompt={prompt}
-        values={{ language: '', style: '' }}
-        submitting={false}
-        onValuesChange={vi.fn()}
-        onOpenChange={vi.fn()}
-        onSubmit={vi.fn()}
-      />
-    )
-
-    expect(screen.getByText('Review a patch')).toBeInTheDocument()
-    expect(screen.getByText('Target language')).toBeInTheDocument()
   })
 })

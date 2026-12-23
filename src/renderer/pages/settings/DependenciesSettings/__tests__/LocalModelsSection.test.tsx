@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as CherryStudioUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import {
   LOCAL_MODEL_STATUS_CACHE_KEY,
@@ -32,7 +33,9 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }))
 
-vi.mock('@cherrystudio/ui', () => ({
+vi.mock('@cherrystudio/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof CherryStudioUi>()),
+  HelpTooltip: () => null,
   Badge: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   Button: ({
     children,
@@ -47,23 +50,16 @@ vi.mock('@cherrystudio/ui', () => ({
       {children}
     </button>
   ),
-  DescriptionSwitch: ({
+  Label: ({ children, ...props }: React.LabelHTMLAttributes<HTMLLabelElement>) => <label {...props}>{children}</label>,
+  Switch: ({
     checked,
-    description,
-    label,
-    onCheckedChange
+    onCheckedChange,
+    id
   }: {
     checked: boolean
-    description?: string
-    label: string
+    id?: string
     onCheckedChange: (checked: boolean) => void
-  }) => (
-    <label>
-      <span>{label}</span>
-      {description && <span>{description}</span>}
-      <input type="checkbox" checked={checked} onChange={(event) => onCheckedChange(event.target.checked)} />
-    </label>
-  )
+  }) => <input id={id} type="checkbox" checked={checked} onChange={(event) => onCheckedChange(event.target.checked)} />
 }))
 
 const EMBEDDING = 'qwen3-embedding-0.6b'
@@ -214,13 +210,43 @@ describe('LocalModelsSection', () => {
     )
   })
 
+  it('explains that installed model files need the missing shared runtime', async () => {
+    mockRoutes(() => Promise.resolve())
+    publishLocalModelStatus(OCR, {
+      status: 'not_downloaded',
+      percent: 0,
+      hintCode: 'missing_shared_runtime'
+    })
+
+    render(<LocalModelsSection />)
+
+    await screen.findAllByRole('listitem')
+    const modelCard = screen.getAllByRole('listitem').find((item) => {
+      return within(item).queryByText('settings.dependencies.localModels.ocr.name') !== null
+    })
+    expect(modelCard).toBeDefined()
+    expect(within(modelCard!).getByText('settings.dependencies.localModels.notice.missingRuntime')).toBeInTheDocument()
+    expect(within(modelCard!).getByText('settings.dependencies.localModels.download')).toBeInTheDocument()
+  })
+
   it('shows a shared failure as retryable when reopening settings', async () => {
     const user = userEvent.setup()
     mockRoutes((route) => {
       if (route === 'local_model.download') return Promise.resolve({ result: 'ready' })
       return Promise.resolve()
     })
-    publishLocalModelStatus(EMBEDDING, { status: 'error', percent: 0, errorCode: 'download_failed' })
+    publishLocalModelStatus(EMBEDDING, {
+      status: 'error',
+      percent: 0,
+      errorCode: 'download_failed',
+      errorDetail: {
+        target: 'weights',
+        attempts: [
+          { url: 'https://github.com/weights', status: 404, reason: 'HTTP 404' },
+          { url: 'https://mirror.test/weights', reason: 'net::ERR_ADDRESS_INVALID' }
+        ]
+      }
+    })
 
     render(<LocalModelsSection />)
 
@@ -229,9 +255,13 @@ describe('LocalModelsSection', () => {
         within(embeddingCard()).getByText('settings.dependencies.localModels.notice.downloadFailed')
       ).toBeInTheDocument()
     )
+    expect(within(embeddingCard()).getByText(/HTTP 404.*github.com\/weights/)).toBeInTheDocument()
+    expect(within(embeddingCard()).getByText(/ERR_ADDRESS_INVALID.*mirror.test\/weights/)).toBeInTheDocument()
     await user.click(within(embeddingCard()).getByText('common.retry'))
 
     await waitFor(() => expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id: EMBEDDING }))
+    act(() => publishLocalModelStatus(EMBEDDING, { status: 'ready', percent: 100 }))
+    expect(screen.queryByText(/HTTP 404|ERR_ADDRESS_INVALID/)).not.toBeInTheDocument()
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.remove', { id: EMBEDDING })
   })
 

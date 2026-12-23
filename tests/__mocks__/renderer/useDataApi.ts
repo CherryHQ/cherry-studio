@@ -54,7 +54,18 @@ type RefreshOption<TPath extends ApiPath, TMethod extends 'POST' | 'PUT' | 'DELE
  * Create mock data based on API path
  */
 function createMockDataForPath(path: string): any {
-  if (path === '/skills' || path === '/api-gateway/paired-devices') return []
+  if (
+    path === '/skills' ||
+    path === '/api-gateway/paired-devices' ||
+    path === '/agent-channels' ||
+    path === '/mcp-tasks' ||
+    path === '/mcp-event-subscriptions'
+  ) {
+    return []
+  }
+  if (path === '/mcp-tasks/:id' || path.startsWith('/mcp-tasks/')) {
+    return null
+  }
   if (path === '/providers/:providerId/api-keys') {
     return { keys: [] }
   }
@@ -218,6 +229,7 @@ export const mockUsePaginatedQuery = vi.fn(
         hasPrev: boolean
         prevPage: () => void
         nextPage: () => void
+        goToPage: (page: number) => void
         refresh: () => Promise<unknown>
         reset: () => void
       }
@@ -241,6 +253,7 @@ export const mockUsePaginatedQuery = vi.fn(
       hasPrev: false,
       prevPage: vi.fn(),
       nextPage: vi.fn(),
+      goToPage: vi.fn(),
       refresh: vi.fn().mockResolvedValue(undefined),
       reset: vi.fn()
     } as unknown as ResponseForPath<TPath, 'GET'> extends PaginationResponse<infer T>
@@ -255,6 +268,7 @@ export const mockUsePaginatedQuery = vi.fn(
           hasPrev: boolean
           prevPage: () => void
           nextPage: () => void
+          goToPage: (page: number) => void
           refresh: () => Promise<unknown>
           reset: () => void
         }
@@ -391,6 +405,30 @@ function defaultMockUseWriteInfiniteCache<TPath extends ApiPath>(
 export const mockUseWriteInfiniteCache = vi.fn(defaultMockUseWriteInfiniteCache) as Mock &
   typeof defaultMockUseWriteInfiniteCache
 
+function defaultMockUseWriteInfinitePage<TPath extends ApiPath>(
+  path: TPath,
+  options?: Omit<MockInfiniteQueryOptions<TPath>, 'enabled' | 'swrOptions'>
+) {
+  type Page = Extract<ResponseForPath<TPath, 'GET'>, CursorPaginationResponse<unknown>>
+  const key = buildMockInfiniteQueryKey(path, options as MockInfiniteQueryOptions<TPath>)
+  return useCallback(
+    async (index: number, update: (page: Page) => Page['items']) => {
+      const pages = mockInfiniteQueryStore.get(key) as Page[] | undefined
+      const page = pages?.[index]
+      if (!pages || !page) return
+      const items = update(page)
+      if (items === page.items) return
+      const nextPages = pages.slice()
+      nextPages[index] = { ...page, items }
+      setMockInfiniteQueryPages(key, nextPages)
+    },
+    [key]
+  )
+}
+
+export const mockUseWriteInfinitePage = vi.fn(defaultMockUseWriteInfinitePage) as Mock &
+  typeof defaultMockUseWriteInfinitePage
+
 /**
  * Mock useInfiniteFlatItems helper.
  * Mirrors production: flattens `pages[].items` honoring optional reverse flags.
@@ -437,6 +475,12 @@ export const mockUseDataChange = vi.fn(
     hookRegistrations.set(listener, mockDataApiService.onDataChanged(endpoints, listener))
   }
 )
+
+/**
+ * Mock invalidateDataApiCache helper
+ * Matches actual signature: invalidateDataApiCache(keys?) => Promise<void>
+ */
+export const mockInvalidateDataApiCache = vi.fn(async (_keys?: string | string[] | boolean): Promise<void> => {})
 
 /**
  * Mock useInvalidateCache hook
@@ -534,10 +578,12 @@ export const MockUseDataApi = {
   useInfiniteFlatItems: mockUseInfiniteFlatItems,
   usePaginatedQuery: mockUsePaginatedQuery,
   useDataChange: mockUseDataChange,
+  invalidateDataApiCache: mockInvalidateDataApiCache,
   useInvalidateCache: mockUseInvalidateCache,
   useReadCache: mockUseReadCache,
   useWriteCache: mockUseWriteCache,
   useWriteInfiniteCache: mockUseWriteInfiniteCache,
+  useWriteInfinitePage: mockUseWriteInfinitePage,
   prefetch: mockPrefetch
 }
 
@@ -557,10 +603,12 @@ export const MockUseDataApiUtils = {
     mockUseInfiniteFlatItems.mockImplementation(defaultMockUseInfiniteFlatItems)
     mockUsePaginatedQuery.mockClear()
     mockUseDataChange.mockClear()
+    mockInvalidateDataApiCache.mockClear()
     mockUseInvalidateCache.mockClear()
     mockUseReadCache.mockClear()
     mockUseWriteCache.mockClear()
     mockUseWriteInfiniteCache.mockClear()
+    mockUseWriteInfinitePage.mockClear()
     mockPrefetch.mockClear()
     mockCacheStore.clear()
     mockInfiniteQueryStore.clear()
@@ -892,6 +940,7 @@ export const MockUseDataApiUtils = {
           hasPrev: options?.hasPrev ?? false,
           prevPage: vi.fn(),
           nextPage: vi.fn(),
+          goToPage: vi.fn(),
           refresh: vi.fn(),
           reset: vi.fn()
         }
@@ -908,6 +957,7 @@ export const MockUseDataApiUtils = {
         hasPrev: false,
         prevPage: vi.fn(),
         nextPage: vi.fn(),
+        goToPage: vi.fn(),
         refresh: vi.fn(),
         reset: vi.fn()
       }

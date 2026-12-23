@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "package": {
     "name": "CherryStudio",
-    "version": "2.1.7",
+    "version": "2.2.11",
     "description": "A powerful AI assistant for producer.",
     "homepage": "https://github.com/CherryHQ/cherry-studio"
   },
@@ -17,8 +17,16 @@
         "path": "/app/chat"
       },
       {
+        "id": "scheduled_tasks",
+        "path": "/app/scheduled-tasks"
+      },
+      {
         "id": "paintings",
         "path": "/app/paintings"
+      },
+      {
+        "id": "marketplace",
+        "path": "/app/marketplace"
       },
       {
         "id": "translate",
@@ -38,17 +46,31 @@
       },
       {
         "id": "code_tools",
-        "path": "/app/code"
+        "path": "/app/local-agents"
       },
       {
         "id": "notes",
         "path": "/app/notes"
+      },
+      {
+        "id": "api_gateway",
+        "path": "/app/api-gateway"
+      },
+      {
+        "id": "phone_remote",
+        "path": "/app/phone-remote"
+      },
+      {
+        "id": "archive",
+        "path": "/app/archive"
       }
     ],
     "all": [
       "/app",
       "/settings",
       "/app/agents",
+      "/app/api-gateway",
+      "/app/archive",
       "/app/browser",
       "/app/chat",
       "/app/code",
@@ -56,9 +78,14 @@
       "/app/files",
       "/app/knowledge",
       "/app/launchpad",
+      "/app/local-agents",
+      "/app/marketplace",
       "/app/notes",
+      "/app/phone-remote",
       "/app/release-notes",
+      "/app/scheduled-tasks",
       "/app/translate",
+      "/app/usage",
       "/settings/about",
       "/settings/api-gateway",
       "/settings/appearance",
@@ -71,12 +98,16 @@
       "/settings/dependencies",
       "/settings/device-connections",
       "/settings/file-processing",
+      "/settings/gen-ui",
       "/settings/general",
+      "/settings/labs",
+      "/settings/local-agents",
       "/settings/local-models",
       "/settings/mcp",
       "/settings/model",
       "/settings/notifications",
       "/settings/ocr",
+      "/settings/plugins",
       "/settings/profile",
       "/settings/prompts",
       "/settings/provider",
@@ -92,6 +123,9 @@
       "/settings/usage",
       "/settings/voice",
       "/settings/websearch",
+      "/app/marketplace/agents",
+      "/app/marketplace/scan",
+      "/app/marketplace/sources",
       "/app/mini-app/$appId",
       "/app/paintings/$",
       "/settings/mcp/$",
@@ -100,11 +134,19 @@
       "/settings/mcp/mcp-install",
       "/settings/mcp/npx-search",
       "/settings/mcp/servers",
+      "/settings/plugins/$pluginId",
       "/settings/scheduled-tasks/$taskId",
       "/settings/skills/$skillId",
       "/app/mini-app",
       "/app/paintings",
-      "/settings/mcp/settings/$serverId"
+      "/app/marketplace/mcp/$serverId",
+      "/app/marketplace/plugins/$pluginId",
+      "/app/marketplace/skills/$skillId",
+      "/app/plugins/$pluginId/$pageId",
+      "/settings/mcp/settings/$serverId",
+      "/app/marketplace/mcp",
+      "/app/marketplace/plugins",
+      "/app/marketplace/skills"
     ]
   },
   "commands": [
@@ -118,6 +160,7 @@
           "Escape"
         ],
         "editable": false,
+        "enableToggle": true,
         "when": "!webview.focused"
       }
     },
@@ -156,6 +199,123 @@
           "CommandOrControl",
           "["
         ]
+      }
+    },
+    {
+      "id": "app.sidebar.open_1",
+      "titleKey": "settings.shortcuts.open_sidebar_item_1",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "1"
+        ],
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "app.sidebar.open_2",
+      "titleKey": "settings.shortcuts.open_sidebar_item_2",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "2"
+        ],
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "app.sidebar.open_3",
+      "titleKey": "settings.shortcuts.open_sidebar_item_3",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "3"
+        ],
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "app.sidebar.open_4",
+      "titleKey": "settings.shortcuts.open_sidebar_item_4",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "4"
+        ],
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "app.sidebar.open_5",
+      "titleKey": "settings.shortcuts.open_sidebar_item_5",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "5"
+        ],
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "app.sidebar.open_6",
+      "titleKey": "settings.shortcuts.open_sidebar_item_6",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "6"
+        ],
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "app.sidebar.open_7",
+      "titleKey": "settings.shortcuts.open_sidebar_item_7",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "7"
+        ],
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "app.sidebar.open_8",
+      "titleKey": "settings.shortcuts.open_sidebar_item_8",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "8"
+        ],
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "app.sidebar.open_9",
+      "titleKey": "settings.shortcuts.open_sidebar_item_9",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "9"
+        ],
+        "when": "!webview.focused"
       }
     },
     {
@@ -255,6 +415,19 @@
       }
     },
     {
+      "id": "agent.workspace.open",
+      "titleKey": "settings.shortcuts.open_workspace",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "O"
+        ],
+        "when": "!webview.focused"
+      }
+    },
+    {
       "id": "chat.input.focus",
       "titleKey": "settings.shortcuts.focus_input",
       "categoryKey": "settings.shortcuts.chat",
@@ -290,6 +463,20 @@
           "Shift",
           "C"
         ]
+      }
+    },
+    {
+      "id": "chat.message.quote_selection",
+      "titleKey": "chat.message.quote",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "Shift",
+          "Y"
+        ],
+        "when": "!input.focused && !webview.focused"
       }
     },
     {
@@ -421,7 +608,8 @@
         "defaultBinding": [
           "CommandOrControl",
           "N"
-        ]
+        ],
+        "when": "!input.focused"
       }
     },
     {
@@ -449,6 +637,71 @@
       }
     },
     {
+      "id": "resource.delete_permanently",
+      "titleKey": "settings.shortcuts.delete_current_list_item",
+      "categoryKey": "settings.shortcuts.topic",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "Backspace"
+        ],
+        "when": "resource.focused && !input.focused"
+      }
+    },
+    {
+      "id": "assistant.next",
+      "titleKey": "settings.shortcuts.next_assistant",
+      "categoryKey": "settings.shortcuts.topic",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "Alt",
+          "Right"
+        ]
+      }
+    },
+    {
+      "id": "assistant.prev",
+      "titleKey": "settings.shortcuts.prev_assistant",
+      "categoryKey": "settings.shortcuts.topic",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "Alt",
+          "Left"
+        ]
+      }
+    },
+    {
+      "id": "topic.next",
+      "titleKey": "settings.shortcuts.next_topic",
+      "categoryKey": "settings.shortcuts.topic",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "Alt",
+          "Down"
+        ]
+      }
+    },
+    {
+      "id": "topic.prev",
+      "titleKey": "settings.shortcuts.prev_topic",
+      "categoryKey": "settings.shortcuts.topic",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "Alt",
+          "Up"
+        ]
+      }
+    },
+    {
       "id": "tab.close",
       "titleKey": "settings.shortcuts.close_tab",
       "categoryKey": "settings.shortcuts.general",
@@ -458,6 +711,177 @@
           "CommandOrControl",
           "W"
         ]
+      }
+    },
+    {
+      "id": "tab.open_1",
+      "titleKey": "settings.shortcuts.number_keys.tabs",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": {
+          "default": [
+            "Alt",
+            "1"
+          ],
+          "darwin": [
+            "Ctrl",
+            "1"
+          ]
+        },
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "tab.open_2",
+      "titleKey": "settings.shortcuts.number_keys.tabs",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": {
+          "default": [
+            "Alt",
+            "2"
+          ],
+          "darwin": [
+            "Ctrl",
+            "2"
+          ]
+        },
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "tab.open_3",
+      "titleKey": "settings.shortcuts.number_keys.tabs",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": {
+          "default": [
+            "Alt",
+            "3"
+          ],
+          "darwin": [
+            "Ctrl",
+            "3"
+          ]
+        },
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "tab.open_4",
+      "titleKey": "settings.shortcuts.number_keys.tabs",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": {
+          "default": [
+            "Alt",
+            "4"
+          ],
+          "darwin": [
+            "Ctrl",
+            "4"
+          ]
+        },
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "tab.open_5",
+      "titleKey": "settings.shortcuts.number_keys.tabs",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": {
+          "default": [
+            "Alt",
+            "5"
+          ],
+          "darwin": [
+            "Ctrl",
+            "5"
+          ]
+        },
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "tab.open_6",
+      "titleKey": "settings.shortcuts.number_keys.tabs",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": {
+          "default": [
+            "Alt",
+            "6"
+          ],
+          "darwin": [
+            "Ctrl",
+            "6"
+          ]
+        },
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "tab.open_7",
+      "titleKey": "settings.shortcuts.number_keys.tabs",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": {
+          "default": [
+            "Alt",
+            "7"
+          ],
+          "darwin": [
+            "Ctrl",
+            "7"
+          ]
+        },
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "tab.open_8",
+      "titleKey": "settings.shortcuts.number_keys.tabs",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": {
+          "default": [
+            "Alt",
+            "8"
+          ],
+          "darwin": [
+            "Ctrl",
+            "8"
+          ]
+        },
+        "when": "!webview.focused"
+      }
+    },
+    {
+      "id": "tab.open_9",
+      "titleKey": "settings.shortcuts.number_keys.tabs",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": {
+          "default": [
+            "Alt",
+            "9"
+          ],
+          "darwin": [
+            "Ctrl",
+            "9"
+          ]
+        },
+        "when": "!webview.focused"
       }
     },
     {
@@ -497,11 +921,84 @@
           ]
         }
       }
+    },
+    {
+      "id": "agent.workbench.toggle_bottom",
+      "titleKey": "settings.shortcuts.workbench_toggle_bottom",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.new_tab",
+      "titleKey": "settings.shortcuts.workbench_new_tab",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_terminal",
+      "titleKey": "settings.shortcuts.workbench_open_terminal",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "J"
+        ],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_files",
+      "titleKey": "settings.shortcuts.workbench_open_files",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_changes",
+      "titleKey": "settings.shortcuts.workbench_open_changes",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_browser",
+      "titleKey": "settings.shortcuts.workbench_open_browser",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_trace",
+      "titleKey": "settings.shortcuts.workbench_open_trace",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
     }
   ],
   "providers": {
-    "version": "1b44511badb438e6",
-    "count": 66,
+    "version": "cb03111d996b1479",
+    "count": 71,
     "entries": [
       {
         "id": "cherryin",
@@ -584,6 +1081,10 @@
         "name": "AMD GPU Cloud"
       },
       {
+        "id": "amd-tokenlab",
+        "name": "AMD GPU Cloud (Global)"
+      },
+      {
         "id": "tokendance",
         "name": "TokenDance"
       },
@@ -618,6 +1119,10 @@
       {
         "id": "omlx",
         "name": "oMLX"
+      },
+      {
+        "id": "rapid-mlx",
+        "name": "Rapid-MLX"
       },
       {
         "id": "openai",
@@ -657,7 +1162,15 @@
       },
       {
         "id": "dashscope",
-        "name": "Bailian"
+        "name": "Qianwen AI platform - CN"
+      },
+      {
+        "id": "qwencloud",
+        "name": "Qwen Cloud"
+      },
+      {
+        "id": "qwen-token-plan",
+        "name": "Qwen Token Plan"
       },
       {
         "id": "stepfun",
@@ -766,6 +1279,10 @@
       {
         "id": "minimax-global",
         "name": "minimax-global"
+      },
+      {
+        "id": "commandcode",
+        "name": "Command Code"
       }
     ]
   },
@@ -786,6 +1303,11 @@
       "label": "English"
     },
     {
+      "value": "cs-CZ",
+      "flag": "🇨🇿",
+      "label": "Čeština"
+    },
+    {
       "value": "de-DE",
       "flag": "🇩🇪",
       "label": "Deutsch"
@@ -794,6 +1316,11 @@
       "value": "ja-JP",
       "flag": "🇯🇵",
       "label": "日本語"
+    },
+    {
+      "value": "ko-KR",
+      "flag": "🇰🇷",
+      "label": "한국어"
     },
     {
       "value": "ru-RU",
@@ -814,6 +1341,11 @@
       "value": "fr-FR",
       "flag": "🇫🇷",
       "label": "Français"
+    },
+    {
+      "value": "pl-PL",
+      "flag": "🇵🇱",
+      "label": "Polski"
     },
     {
       "value": "pt-PT",
@@ -860,23 +1392,24 @@
     "scheduleTriggerKinds": [
       "cron",
       "interval",
-      "once"
+      "once",
+      "external"
     ],
     "codeCli": {
-      "route": "/app/code",
+      "route": "/app/local-agents",
       "tools": [
         "claude-code",
         "openai-codex",
         "opencode",
         "openclaw",
         "deepseek-harness",
-        "gemini-cli",
         "antigravity-cli",
         "qwen-code",
         "kimi-code",
         "qoder-cli",
         "github-copilot-cli",
         "pi",
+        "omp",
         "hermes",
         "minimax-code"
       ]
@@ -912,6 +1445,7 @@
         "manual",
         "ai_assisted",
         "protocol",
+        "plugin",
         "unknown"
       ]
     },
@@ -931,6 +1465,10 @@
         ".doc",
         ".pptx",
         ".ppt",
+        ".odt",
+        ".odp",
+        ".ods",
+        ".rtf",
         ".epub",
         ".draftsexport"
       ],

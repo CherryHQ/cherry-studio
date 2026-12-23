@@ -3,23 +3,26 @@
  * errors into `finalMessage.parts`, carries message-owned runtime stats, and
  * delegates the write to a `PersistenceBackend`.
  */
-
 import type { ExecutionFailure } from '@cherrystudio/remote-protocol/failure'
+import { createTerminalSentinelError } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { logFailure } from '@main/core/logger/logFailure'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
+import { getProviderModelId } from '@shared/ai/executionIdentity'
+import type { ExecutionId } from '@shared/ai/executionIdentity'
 import type {
   CherryMessagePart,
   CherryUIMessage,
   MessageRuntimeStatsInput,
   MessageRuntimeTiming
 } from '@shared/data/types/message'
-import type { UniqueModelId } from '@shared/data/types/model'
 import type { SerializedError } from '@shared/types/error'
 
 import {
   dropEmptyContentParts,
   finalizeInterruptedParts,
+  hasRenderableTurnContent,
   type PersistenceBackend,
   stripTransientStatusParts
 } from '../persistence/PersistenceBackend'
@@ -34,8 +37,12 @@ export interface PersistenceListenerOptions {
   /** Listener id namespace — typically the topic id. */
   topicId: string
   /** Multi-model: one listener per execution, filter by modelId. Undefined = single-model "any". */
-  modelId?: UniqueModelId
+  modelId?: ExecutionId
   backend: PersistenceBackend
+  /** The content owner may normalize grouped sources before their checkpoint is saved. */
+  prepareMessage?: (message: CherryUIMessage, status: 'success' | 'paused' | 'error') => CherryUIMessage | undefined
+  /** Exempts explicit control-only turns (such as `/compact`) from empty-turn error downgrade. */
+  allowEmptySuccess?: boolean
   /**
    * Called when persistence fails after a terminal event. The DB row is already driven to
    * `error`; this lets the caller surface that error while the manager suppresses the original
@@ -63,7 +70,21 @@ export class PersistenceListener implements StreamListener {
 
   async onDone(result: StreamDoneResult): Promise<void> {
     if (!this.owns(result.modelId)) return
-    return this.persistAssistant(result.finalMessage, 'success', result.runtimeTiming, result)
+    const prepared = this.prepareFinalMessage(result.finalMessage, 'success')
+    if (!this.opts.allowEmptySuccess && !hasRenderableTurnContent(prepared?.parts)) {
+      const error = createTerminalSentinelError('turn.no_content')
+      const failure = toExecutionFailure(error, result.modelId, 'host')
+      const withErrorPart = mergeErrorIntoMessage(
+        prepared,
+        error,
+        failure,
+        result.anchorMessageId ?? this.opts.backend.assistantMessageId
+      )
+      await this.persistAssistant(withErrorPart, 'error', result.runtimeTiming, result)
+      result.downgradedError = { error, failure }
+      return
+    }
+    return this.persistPreparedAssistant(prepared, 'success', result.runtimeTiming, result)
   }
 
   async onPaused(result: StreamPausedResult): Promise<void> {
@@ -79,7 +100,7 @@ export class PersistenceListener implements StreamListener {
       result.finalMessage,
       result.error,
       result.failure,
-      result.anchorMessageId
+      result.anchorMessageId ?? this.opts.backend.assistantMessageId
     )
     return this.persistAssistant(withErrorPart, 'error', result.runtimeTiming, result)
   }
@@ -88,8 +109,21 @@ export class PersistenceListener implements StreamListener {
     return true
   }
 
-  private owns(modelId: UniqueModelId | undefined): boolean {
+  private owns(modelId: ExecutionId | undefined): boolean {
     return !modelId || !this.opts.modelId || modelId === this.opts.modelId
+  }
+
+  private prepareFinalMessage(
+    finalMessage: CherryUIMessage | undefined,
+    status: 'success' | 'paused' | 'error'
+  ): CherryUIMessage | undefined {
+    if (!finalMessage) return undefined
+    return (
+      this.opts.prepareMessage?.(finalMessage, status) ?? {
+        ...finalMessage,
+        parts: finalizeInterruptedParts(dropEmptyContentParts(stripTransientStatusParts(finalMessage.parts)), status)
+      }
+    )
   }
 
   private async persistAssistant(
@@ -111,17 +145,30 @@ export class PersistenceListener implements StreamListener {
       return
     }
 
-    // Strip live-only status parts (e.g. data-retry), then empty
-    // text/reasoning parts so neither can reach storage. Applied for all
-    // statuses. The `finalMessage`
-    // guard is for the typed-undefined error path (no finalMessage).
-    const finalMessageForPersistence = finalMessage
-      ? {
-          ...finalMessage,
-          parts: finalizeInterruptedParts(dropEmptyContentParts(stripTransientStatusParts(finalMessage.parts)), status)
-        }
-      : finalMessage
+    const finalMessageForPersistence = this.prepareFinalMessage(finalMessage, status)
+    return this.persistPreparedAssistant(finalMessageForPersistence, status, runtimeTiming, result)
+  }
+
+  private async persistPreparedAssistant(
+    finalMessageForPersistence: CherryUIMessage | undefined,
+    status: 'success' | 'paused' | 'error',
+    runtimeTiming: MessageRuntimeTiming | undefined,
+    result: StreamDoneResult | StreamPausedResult | StreamErrorResult
+  ): Promise<void> {
+    const canPersistEmpty =
+      status === 'success'
+        ? this.opts.backend.canPersistEmptySuccessTerminal
+        : this.opts.backend.canPersistEmptyTerminal
+    if (!finalMessageForPersistence && !canPersistEmpty) {
+      logger.warn('Terminal event without finalMessage, skipping persistence', {
+        backend: this.opts.backend.kind,
+        topicId: this.opts.topicId,
+        status
+      })
+      return
+    }
     const contextTokens = finalMessageForPersistence?.metadata?.stats?.contextTokens
+    result.finalMessage = finalMessageForPersistence
     const runtimeStats: MessageRuntimeStatsInput = {
       ...(runtimeTiming ? { runtimeTiming } : {}),
       ...(typeof contextTokens === 'number' && Number.isFinite(contextTokens) ? { contextTokens } : {})
@@ -131,7 +178,7 @@ export class PersistenceListener implements StreamListener {
       const saved = await this.opts.backend.persistAssistant({
         finalMessage: finalMessageForPersistence,
         status,
-        modelId: this.opts.modelId,
+        modelId: this.opts.modelId ? getProviderModelId(this.opts.modelId) : undefined,
         ...(Object.keys(runtimeStats).length > 0 ? { runtimeStats } : {})
       })
       if (saved) result.persistence = { status: 'saved', message: saved }
@@ -141,16 +188,28 @@ export class PersistenceListener implements StreamListener {
         status
       })
     } catch (err) {
+      const raw = serializeError(err)
+      const serialized: SerializedError = {
+        ...raw,
+        stack: null,
+        errorSource: 'local',
+        i18nKey: raw.i18nKey || 'turn.persist_failed'
+      }
       result.persistence = {
         status: 'failed',
-        failure: toExecutionFailure(serializeError(err), this.opts.modelId, 'host')
+        failure: toExecutionFailure(serialized, this.opts.modelId, 'host')
       }
-      logger.error('Failed to persist assistant message', {
-        backend: this.opts.backend.kind,
-        topicId: this.opts.topicId,
-        status,
-        err
-      })
+      logFailure(
+        logger.withContext('PersistenceListener', {
+          backend: this.opts.backend.kind,
+          topicId: this.opts.topicId,
+          status
+        }),
+        'Failed to persist assistant message',
+        err,
+        'message.persist',
+        { source: 'application', kind: 'reliability', reason: 'persistence_failed', outcome: 'failed' }
+      )
       // The placeholder row stays `pending` forever (boot-time reconcile aside), so on reload it
       // shows a frozen loading bubble. Best-effort drive it to a terminal `error` state instead.
       try {
@@ -165,7 +224,7 @@ export class PersistenceListener implements StreamListener {
       }
       // Surface the persistence error now; the manager suppresses the original terminal notification.
       try {
-        this.opts.onPersistFailed(serializeError(err))
+        this.opts.onPersistFailed(serialized)
       } catch (notifyErr) {
         logger.error('Failed to surface terminal persistence error', {
           backend: this.opts.backend.kind,

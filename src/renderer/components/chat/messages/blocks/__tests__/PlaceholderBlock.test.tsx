@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import PlaceholderBlock, { formatPlaceholderElapsed } from '../PlaceholderBlock'
@@ -10,7 +10,7 @@ const translations: Record<string, string> = {
   'message.tools.placeholder.elapsed.seconds': '{{seconds}} seconds',
   'message.tools.placeholder.generating': 'Generating response',
   'message.tools.placeholder.preparing': 'Preparing response',
-  'message.tools.placeholder.thinking': 'Thinking',
+  'stream.thinking': 'Thinking',
   'message.tools.placeholder.usingTools': 'Working with tools'
 }
 
@@ -27,29 +27,28 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
-vi.mock('react-spinners', () => ({
-  BeatLoader: () => <span data-testid="beat-loader" />
-}))
-
 describe('PlaceholderBlock', () => {
   afterEach(() => {
     vi.useRealTimers()
   })
 
-  it('shows the processing stage with a beat loader and no elapsed time', () => {
-    const { container } = render(<PlaceholderBlock isProcessing createdAt={new Date().toISOString()} />)
-
-    expect(screen.getByTestId('message-status-placeholder')).toBeInTheDocument()
-    expect(screen.getByTestId('message-status-text')).toHaveTextContent('Preparing response')
-    expect(screen.getByTestId('beat-loader')).toBeInTheDocument()
-    expect(screen.queryByTestId('message-status-elapsed')).not.toBeInTheDocument()
-    expect(container.querySelector('svg')).toBeNull()
-  })
-
-  it('shows the requested generation stage', () => {
+  it('skips short waits and shows the thinking status after 300ms', async () => {
+    vi.useFakeTimers()
     render(<PlaceholderBlock isProcessing createdAt={new Date().toISOString()} status="thinking" />)
 
-    expect(screen.getByTestId('message-status-text')).toHaveTextContent('Thinking')
+    await act(async () => {
+      vi.advanceTimersByTime(299)
+    })
+    expect(screen.queryByRole('status')).toBeNull()
+    await act(async () => {
+      vi.advanceTimersByTime(1)
+    })
+    const statusText = screen.getByTestId('message-status-text')
+    expect(statusText).toHaveTextContent('Thinking')
+    expect(statusText.className).toContain('animation-shimmer')
+    expect(screen.getByRole('status')).toHaveTextContent('Thinking')
+    expect(screen.getByRole('status').querySelector('svg')).toHaveClass('size-3.5')
+    expect(screen.getByRole('status').querySelector('canvas')).toBeNull()
   })
 
   it('formats elapsed time across seconds, minutes, hours, and days', () => {

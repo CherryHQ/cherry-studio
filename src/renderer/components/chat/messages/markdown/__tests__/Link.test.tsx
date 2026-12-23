@@ -1,12 +1,16 @@
-import { createEvent, fireEvent, render, screen } from '@testing-library/react'
+import { createEvent, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Element } from 'hast'
 import React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as CherryStudioUi from '@cherrystudio/ui'
 import type { Citation } from '@renderer/types/message'
 
+import type * as CitationTooltipModule from '../CitationTooltip'
 import Link from '../Link'
+
+const { default: ActualCitationTooltip } = await vi.importActual<typeof CitationTooltipModule>('../CitationTooltip')
 
 const mocks = vi.hoisted(() => {
   const navigateToRoute = vi.fn()
@@ -30,6 +34,8 @@ const mocks = vi.hoisted(() => {
     )
   }
 })
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 vi.mock('@renderer/utils/markdownLight', () => ({ findCitationInChildren: mocks.findCitationInChildren }))
 vi.mock('@renderer/components/icons/FallbackFavicon', () => ({ __esModule: true, default: mocks.Favicon }))
@@ -136,6 +142,96 @@ describe('Link', () => {
       path: '/app/paintings',
       query: { source: 'assistant' }
     })
+  })
+
+  it('keeps the author’s link text and selected local agent query', async () => {
+    render(<Link href="/app/local-agents?id=codex">Codex</Link>)
+
+    await userEvent.click(screen.getByRole('button', { name: /💻 Codex/ }))
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path: '/app/local-agents', query: { id: 'codex' } })
+  })
+
+  it.each(['QA%20audit', 'QA+audit'])('labels and navigates self, empty and custom links for from=%s', async (from) => {
+    const user = userEvent.setup()
+    const path = '/settings/general'
+    const href = `${path}?from=${from}`
+    render(
+      <>
+        <Link href={href}>{href}</Link>
+        <Link href={href}>{''}</Link>
+        <Link href={href}>Open General QA</Link>
+      </>
+    )
+
+    const buttons = screen.getAllByRole('button')
+    expect(buttons).toHaveLength(3)
+    expect(buttons[0]).toHaveAccessibleName(/^⚙️ (General|通用)$/)
+    expect(buttons[1]).toHaveAccessibleName(/^⚙️ (General|通用)$/)
+    expect(buttons[2]).toHaveAccessibleName('⚙️ Open General QA')
+    for (const button of buttons) {
+      mocks.navigateToRoute.mockClear()
+      await user.click(button)
+      expect(mocks.navigateToRoute).toHaveBeenCalledExactlyOnceWith({ path, query: { from: 'QA audit' } })
+    }
+  })
+
+  it('preserves question marks and decoded values when a route label reorders parameters', async () => {
+    const user = userEvent.setup()
+    render(<Link href="/app/local-agents?id=%E4%B8%AD%28a%29&q=why?">/app/local-agents?q=why?&amp;id=中(a)</Link>)
+
+    await user.click(screen.getByRole('button'))
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path: '/app/local-agents', query: { id: '中(a)', q: 'why?' } })
+    expect(screen.getByRole('button')).toHaveAccessibleName(/^💻 (Agents|智能体)$/)
+  })
+
+  it.each(['Open /settings/general', '/settings/general?from=other', '/settings/general?from=QA%2Baudit'])(
+    'keeps distinct authored text "%s"',
+    (text) => {
+      render(<Link href="/settings/general?from=QA%20audit">{text}</Link>)
+      expect(screen.getByRole('button')).toHaveAccessibleName(`⚙️ ${text}`)
+    }
+  )
+
+  const taskPath = '/settings/scheduled-tasks/9cc7469d-1234-4567-89ab-cdef01234567'
+
+  it.each([taskPath, '/settings/plugins/example', '/settings/prompts'])(
+    'keeps formatted link text for %s',
+    async (path) => {
+      render(
+        <Link href={path}>
+          Open <strong>details</strong>
+        </Link>
+      )
+
+      await userEvent.click(screen.getByRole('button', { name: /Open details/ }))
+      expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path, query: undefined })
+    }
+  )
+
+  it.each([null, <em key="space"> </em>, taskPath, taskPath + '?source=chat'])(
+    'falls back to the page name for empty or path-only text (%#)',
+    (children) => {
+      render(<Link href={taskPath + '?source=chat'}>{children}</Link>)
+      expect(screen.getByRole('button')).toHaveAccessibleName(/^⏰ (Scheduled Tasks|定时任务)$/)
+    }
+  )
+
+  it.each([
+    ['/app/archive', /归档|Archive/],
+    ['/app/api-gateway', /统一网关|Unified Gateway/],
+    ['/app/phone-remote', /手机遥控电脑|Phone Remote/],
+    ['/settings/labs', /实验室|Labs/]
+  ] as const)('navigates to %s with a localized label instead of opening a file', async (path, label) => {
+    const openFilePath = vi.fn()
+    render(
+      <Link href={path} openFilePath={openFilePath}>
+        {path}
+      </Link>
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: label }))
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path })
+    expect(openFilePath).not.toHaveBeenCalled()
   })
 
   it('uses trusted registry data when the opaque id and href agree', () => {
@@ -278,4 +374,39 @@ describe('Link file-path opener', () => {
     // No opener → the existing Hyperlink behavior is preserved (no regression).
     expect(screen.getByTestId('hyperlink')).toBeInTheDocument()
   })
+})
+
+describe('trusted application citations', () => {
+  it.each(['zotero://select/items/Note', 'obsidian://new?file=Note'])(
+    'opens %s exactly once without web metadata',
+    (href) => {
+      mocks.openExternalUrl.mockClear()
+      mocks.findCitationInChildren.mockReturnValue('1')
+      render(
+        <Link href={href} node={supNode} citationRegistry={new Map([[1, { ...citation, url: href }]])}>
+          <CitationSup>1</CitationSup>
+        </Link>
+      )
+      const anchor = screen.getByRole('link', { name: '1' })
+      const event = createEvent.click(anchor)
+      fireEvent(anchor, event)
+      expect(event.defaultPrevented).toBe(true)
+      expect(mocks.openExternalUrl).toHaveBeenCalledExactlyOnceWith(href)
+      expect(screen.queryByTestId('hyperlink')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('favicon')).not.toBeInTheDocument()
+    }
+  )
+})
+
+it('keeps a Zotero citation on non-web hover content', async () => {
+  const user = userEvent.setup()
+  render(
+    <ActualCitationTooltip citation={{ ...citation, url: 'zotero://select/items/Note', content: 'Saved note snippet' }}>
+      <a href="zotero://select/items/Note">Saved note</a>
+    </ActualCitationTooltip>
+  )
+  await user.hover(screen.getByRole('link', { name: 'Saved note' }))
+  const tooltip = await screen.findByRole('tooltip')
+  expect(within(tooltip).getByRole('article')).toHaveTextContent('Saved note snippet')
+  expect(screen.getAllByRole('link')).toHaveLength(1)
 })

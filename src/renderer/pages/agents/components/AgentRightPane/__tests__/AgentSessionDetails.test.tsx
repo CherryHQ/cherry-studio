@@ -1,0 +1,109 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+
+import { AgentSessionDetailsProvider, AgentSessionDetailsToggle } from '../AgentSessionDetails'
+import { OverviewSection } from '../OverviewSection'
+import { useAgentSessionDetails } from '../useAgentSessionDetails'
+
+vi.mock('@cherrystudio/ui', async (original) => original())
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+
+function BackToDetails() {
+  const { openDetails } = useAgentSessionDetails()
+  return (
+    <button type="button" onClick={openDetails}>
+      Back to details
+    </button>
+  )
+}
+
+function Fixture({
+  session = 'a',
+  showProjectGuide,
+  available = true,
+  width = 1200
+}: {
+  session?: string
+  showProjectGuide?: boolean
+  available?: boolean
+  width?: number
+}) {
+  return (
+    <AgentSessionDetailsProvider sessionId={session} available={available} showProjectGuide={showProjectGuide}>
+      <div style={{ width }}>
+        <BackToDetails />
+        <AgentSessionDetailsToggle>
+          <button type="button">Content {session}</button>
+          <OverviewSection id="running" title="Running" autoExpand>
+            Task
+          </OverviewSection>
+        </AgentSessionDetailsToggle>
+        <input aria-label="Composer" />
+      </div>
+    </AgentSessionDetailsProvider>
+  )
+}
+
+const toggle = () => screen.getByRole('button', { name: 'agent.right_pane.tabs.details' })
+
+describe('session details presentation', () => {
+  it('targets the overview button only while the project guide applies', () => {
+    const view = render(<Fixture showProjectGuide />)
+    expect(toggle()).toHaveAttribute('data-onboarding-target', 'agent-project-overview')
+    view.rerender(<Fixture />)
+    expect(toggle()).not.toHaveAttribute('data-onboarding-target')
+  })
+
+  it('opens floating details when returning from the task panel', () => {
+    render(<Fixture />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to details' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Content a')
+  })
+
+  it('keeps composer state across toggle and clears the popup on session or availability changes', () => {
+    const view = render(<Fixture />)
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'Unsent message' } })
+    fireEvent.click(toggle())
+    expect(screen.getByRole('dialog')).toHaveTextContent('Content a')
+    view.rerender(<Fixture width={800} />)
+    expect(screen.getByRole('dialog')).toHaveTextContent('Content a')
+    expect(screen.getByRole('textbox')).toBe(input)
+    expect(input).toHaveValue('Unsent message')
+    view.rerender(<Fixture width={1200} />)
+    expect(screen.getByRole('dialog')).toHaveTextContent('Content a')
+    view.rerender(<Fixture session="b" />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(toggle())
+    expect(screen.getByRole('dialog')).toHaveTextContent('Content b')
+
+    view.rerender(<Fixture session="b" available={false} />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('opens by keyboard and returns focus on Escape', async () => {
+    const user = userEvent.setup()
+    render(<Fixture />)
+    act(() => toggle().focus())
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(toggle()).toHaveFocus()
+  })
+})
+
+it('remembers a manual collapse across popup reopen only in the same session', async () => {
+  const user = userEvent.setup()
+  const view = render(<Fixture />)
+  await user.click(toggle())
+  await user.click(screen.getByRole('button', { name: 'Running' }))
+  await user.keyboard('{Escape}')
+  await user.click(toggle())
+  expect(screen.getByRole('button', { name: 'Running' })).toHaveAttribute('aria-expanded', 'false')
+  view.rerender(<Fixture session="b" />)
+  await user.click(toggle())
+  expect(screen.getByRole('button', { name: 'Running' })).toHaveAttribute('aria-expanded', 'true')
+})

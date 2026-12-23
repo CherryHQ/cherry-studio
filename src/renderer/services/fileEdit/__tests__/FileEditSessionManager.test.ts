@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto'
 
+import { mockFileObservationService } from '@test-mocks/renderer/FileObservationService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ipcApi } from '@renderer/ipc'
 import { ContentHashSchema } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
-import { fileEditRequestSchemas, type FileEditRead, type FileWriteOutcome } from '@shared/ipc/schemas/fileEdit'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { fileEditRequestSchemas, type FileEditRead } from '@shared/ipc/schemas/fileEdit'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { FileEditSessionManager } from '../FileEditSessionManager'
@@ -17,20 +19,15 @@ const hash = (value: string) => ContentHashSchema.parse(`sha256:${createHash('sh
 let disk: FileEditRead
 let manager: FileEditSessionManager
 let writes: string[]
-let receipts: Map<number, FileWriteOutcome>
 let failWrite: boolean
 let holdWrite: Promise<void> | undefined
-let failSettlement: boolean
-let loseReceipt: boolean
 
 beforeEach(() => {
   vi.useFakeTimers()
+  mockFileObservationService.reset()
   disk = snapshot('a')
   writes = []
-  receipts = new Map()
   failWrite = false
-  failSettlement = false
-  loseReceipt = false
   holdWrite = undefined
   manager = new FileEditSessionManager()
   vi.mocked(ipcApi.request).mockImplementation(async (route, ...args) => {
@@ -42,37 +39,16 @@ beforeEach(() => {
     }
     if (route === 'file.edit.read') return disk
     if (route === 'file.edit.close') return undefined
-    if (route === 'file.edit.settle_write' && input && typeof input === 'object' && 'sequence' in input) {
-      if (failSettlement) throw new Error('disconnected')
-      const receipt = receipts.get(input.sequence)
-      if (!receipt) throw new Error('no receipt')
-      return receipt
-    }
-    if (
-      route === 'file.edit.write' &&
-      input &&
-      typeof input === 'object' &&
-      'expected' in input &&
-      'sequence' in input &&
-      'data' in input
-    ) {
+    if (route === 'file.edit.write' && input && typeof input === 'object' && 'expected' in input && 'data' in input) {
       await holdWrite
       const content = new TextDecoder().decode(input.data)
-      if (failWrite) return { kind: 'not-committed', sequence: input.sequence, code: fileErrorCodes.EDIT_NO_SPACE }
+      if (failWrite) throw new IpcError(fileErrorCodes.EDIT_NO_SPACE, 'File save failed')
       if (input.expected.contentHash !== disk.baseline.contentHash) {
-        return { kind: 'not-committed', sequence: input.sequence, code: fileErrorCodes.STALE_VERSION }
+        throw new IpcError(fileErrorCodes.STALE_VERSION, 'File changed since the editing baseline')
       }
       writes.push(content)
       disk = snapshot(content)
-      const receipt = {
-        kind: 'committed',
-        sequence: input.sequence,
-        baseline: disk.baseline,
-        metadataRecoveryPending: false
-      } as const
-      receipts.set(input.sequence, receipt)
-      if (loseReceipt) throw new Error('lost receipt')
-      return receipt
+      return { baseline: disk.baseline, metadataRecoveryPending: false }
     }
     throw new Error(`Unexpected request ${route}`)
   })
@@ -88,6 +64,22 @@ function snapshot(text: string): FileEditRead {
 }
 
 describe('file editing lifetime', () => {
+  it('checks disk explicitly while preserving a draft, detects conflict, and reports read failure separately from saving', async () => {
+    const lease = await manager.acquire('manual-refresh', handle)
+    lease.setAutoSave(false)
+    lease.acceptEdit('local draft')
+    await lease.refresh()
+    expect(lease.getSnapshot()).toMatchObject({ draft: 'local draft', conflict: false, isDirty: true })
+    disk = snapshot('external version')
+    await lease.refresh()
+    expect(lease.getSnapshot()).toMatchObject({ draft: 'local draft', conflict: true })
+    expect(writes).toEqual([])
+    vi.mocked(ipcApi.request).mockRejectedValueOnce(new Error('Read unavailable'))
+    await expect(lease.refresh()).rejects.toThrow('File refresh failed')
+    expect(lease.getSnapshot()).toMatchObject({ draft: 'local draft', conflict: true })
+    expect(lease.getSnapshot().saveError).toBeUndefined()
+  })
+
   it('retains a failed draft after release and rejects callbacks from the previous attachment', async () => {
     const first = await manager.acquire('notes', handle)
     failWrite = true
@@ -100,6 +92,24 @@ describe('file editing lifetime', () => {
     failWrite = false
     await next.flush()
     expect(new TextDecoder().decode(disk.data)).toBe('b')
+  })
+
+  it('releases observation after a detached save fails while keeping the draft recoverable', async () => {
+    const lease = await manager.acquire('artifact', handle)
+    const observation = mockFileObservationService.get(handle)
+    failWrite = true
+    lease.acceptEdit('retained draft')
+    lease.release()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(observation.subscriberCount).toBe(1)
+    await vi.advanceTimersByTimeAsync(10_000)
+
+    expect(observation.subscriberCount).toBe(0)
+    expect(manager.getSnapshot()).toEqual([expect.objectContaining({ draft: 'retained draft', isDirty: true })])
+    failWrite = false
+    await manager.recover(lease.getSnapshot().sessionId, 'retry')
+    expect(new TextDecoder().decode(disk.data)).toBe('retained draft')
+    await vi.waitFor(() => expect(manager.listRetained()).toEqual([]))
   })
 
   it('keeps different owners editable and reports a conflict without losing either draft', async () => {
@@ -144,18 +154,37 @@ describe('file editing lifetime', () => {
     expect(writes).toEqual(['b', 'a', 'c'])
   })
 
-  it('settles a lost receipt before issuing the next sequence', async () => {
-    const lease = await manager.acquire('notes', handle)
-    loseReceipt = true
-    failSettlement = true
+  it('holds edits until an explicit flush while autosave is off, and saves pending edits when it turns back on', async () => {
+    const lease = await manager.acquire('artifact', handle)
+    lease.setAutoSave(false)
     lease.acceptEdit('b')
-    await expect(lease.flush()).rejects.toThrow('disconnected')
-    expect(lease.getSnapshot().outcomeUnknown).toBe(true)
-    lease.acceptEdit('c')
-    failSettlement = false
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(writes).toEqual([])
+    expect(lease.getSnapshot()).toMatchObject({ draft: 'b', isDirty: true })
+
     await lease.flush()
+    expect(writes).toEqual(['b'])
+
+    lease.acceptEdit('c')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(writes).toEqual(['b'])
+    lease.setAutoSave(true)
+    await vi.advanceTimersByTimeAsync(1_000)
     expect(writes).toEqual(['b', 'c'])
-    expect(lease.getSnapshot()).toMatchObject({ savedContent: 'c', outcomeUnknown: false })
+  })
+
+  it('treats a committed write whose reply was lost as saved on the next flush', async () => {
+    const lease = await manager.acquire('notes', handle)
+    const original = vi.mocked(ipcApi.request).getMockImplementation()!
+    vi.mocked(ipcApi.request).mockImplementationOnce(async (route, ...args) => {
+      await original(route, ...args)
+      throw new Error('reply lost')
+    })
+    lease.acceptEdit('b')
+    await expect(lease.flush()).rejects.toThrow('reply lost')
+    await lease.flush()
+    expect(writes).toEqual(['b'])
+    expect(lease.getSnapshot()).toMatchObject({ savedContent: 'b', isDirty: false, conflict: false })
   })
 
   it('preserves the draft on an external change and only replaces it on explicit reload', async () => {
@@ -168,6 +197,19 @@ describe('file editing lifetime', () => {
     await lease.reload()
     expect(lease.getSnapshot()).toMatchObject({ conflict: false, draft: 'c', documentEpoch: 2, isDirty: false })
     expect(writes).toEqual([])
+  })
+
+  it('pauses a pending autosave on conflict without manufacturing a save failure', async () => {
+    const lease = await manager.acquire('artifact', handle)
+    lease.acceptEdit('local draft')
+    disk = snapshot('external edit')
+    await lease.invalidate()
+    await vi.advanceTimersByTimeAsync(1_000)
+
+    expect(new TextDecoder().decode(disk.data)).toBe('external edit')
+    expect(lease.getSnapshot()).toMatchObject({ draft: 'local draft', conflict: true })
+    expect(lease.getSnapshot().saveError).toBeUndefined()
+    lease.release()
   })
 
   it('rejects a delayed clean read after a local edit and reports the conflict on save', async () => {
@@ -226,6 +268,42 @@ describe('file editing lifetime', () => {
     expect(new TextDecoder().decode(disk.data)).toBe('still needs retry')
     lease.release()
   })
+
+  it.each(['write failure', 'lost reply'] as const)(
+    'pauses a newer autosave timer after an in-flight %s',
+    async (failure) => {
+      const lease = await manager.acquire('artifact', handle)
+      const started = Promise.withResolvers<void>()
+      const finish = Promise.withResolvers<void>()
+      const original = vi.mocked(ipcApi.request).getMockImplementation()!
+      let interrupt = true
+      vi.mocked(ipcApi.request).mockImplementation(async (route, ...args) => {
+        if (route !== 'file.edit.write' || !interrupt) return original(route, ...args)
+        interrupt = false
+        if (failure === 'lost reply') await original(route, ...args)
+        started.resolve()
+        await finish.promise
+        throw new Error('Save interrupted')
+      })
+      lease.acceptEdit('first draft')
+      const saving = lease.flush()
+      await started.promise
+      lease.acceptEdit('newer draft')
+      finish.resolve()
+      await expect(saving).rejects.toThrow('Save interrupted')
+
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(new TextDecoder().decode(disk.data)).toBe(failure === 'lost reply' ? 'first draft' : 'a')
+      expect(lease.getSnapshot()).toMatchObject({ draft: 'newer draft', isDirty: true })
+      expect(lease.getSnapshot().saveError?.message).toBe('Save interrupted')
+
+      if (failure === 'lost reply') await lease.keepLocal()
+      else await lease.flush()
+      expect(new TextDecoder().decode(disk.data)).toBe('newer draft')
+      expect(lease.getSnapshot()).toMatchObject({ isDirty: false, saveError: undefined })
+      lease.release()
+    }
+  )
 
   it('reconciles an invalidation received after commit but before the save receipt returns', async () => {
     const lease = await manager.acquire('notes', handle)
@@ -289,6 +367,116 @@ describe('file editing lifetime', () => {
     expect(next.acceptEdit('new instance')).toBe(true)
     await next.flush()
     expect(new TextDecoder().decode(disk.data)).toBe('new instance')
+  })
+
+  it('does not re-read or publish a read error for a session the mutation moved or removed', async () => {
+    const lease = await manager.acquire('notes', handle)
+    const prepared = await manager.prepareMutation()
+    // The mutation renamed the active note away; reading the old path would fail.
+    const original = vi.mocked(ipcApi.request).getMockImplementation()!
+    vi.mocked(ipcApi.request).mockImplementation(async (route, ...args) => {
+      if (route === 'file.edit.read') throw new Error('missing after rename')
+      return original(route, ...args)
+    })
+    const readCalls = () => vi.mocked(ipcApi.request).mock.calls.filter(([route]) => route === 'file.edit.read').length
+    const before = readCalls()
+    await prepared.finish({ displacedPaths: [path] })
+    expect(readCalls()).toBe(before)
+    expect(lease.writable).toBe(false)
+    expect(lease.acceptEdit('edit after rename')).toBe(false)
+    await expect(lease.flush()).rejects.toThrow('no longer writable')
+    expect(lease.getSnapshot().readError).toBeUndefined()
+    // A later observation invalidation of the old path is ignored as well.
+    mockFileObservationService.get(handle).invalidate()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(readCalls()).toBe(before)
+    expect(lease.getSnapshot().readError).toBeUndefined()
+    vi.mocked(ipcApi.request).mockImplementation(original)
+  })
+
+  it('retires an already detached draft under a moved folder without overwriting a replacement at its old path', async () => {
+    const lease = await manager.acquire('notes', handle)
+    const { sessionId } = lease.getSnapshot()
+    lease.acceptEdit('unsaved draft')
+    failWrite = true
+    await expect(lease.flush()).rejects.toThrow('File save failed')
+    lease.release()
+    await vi.waitFor(() => expect(manager.getSnapshot()[0].isSaving).toBe(false))
+
+    const prepared = await manager.prepareMutation()
+    await expect(manager.recover(sessionId, 'retry')).rejects.toThrow('transition')
+    const completed = prepared.finish({ displacedPaths: [AbsoluteFilePathSchema.parse('/notes')] })
+    expect(prepared.finish()).toBe(completed)
+    await completed
+    expect(manager.getSnapshot()).toEqual([
+      expect.objectContaining({ sessionId, draft: 'unsaved draft', target: 'retired' })
+    ])
+    expect(mockFileObservationService.get(handle).subscriberCount).toBe(0)
+
+    failWrite = false
+    const replacement = await manager.acquire('notes', handle)
+    expect(replacement.getSnapshot().sessionId).not.toBe(sessionId)
+    expect(replacement.getSnapshot().draft).toBe('a')
+    await expect(manager.recover(sessionId, 'retry')).rejects.toThrow('unavailable')
+    expect(writes).toEqual([])
+    await manager.recover(sessionId, 'discard')
+    expect(manager.getSnapshot()).toEqual([])
+  })
+
+  it('keeps a reopened draft non-writable until its own read reconciles a changed baseline', async () => {
+    const lease = await manager.acquire('notes', handle)
+    failWrite = true
+    lease.acceptEdit('retained draft')
+    await expect(lease.flush()).rejects.toThrow('File save failed')
+    lease.release()
+
+    const olderRead = Promise.withResolvers<FileEditRead>()
+    const olderStarted = Promise.withResolvers<void>()
+    const currentRead = Promise.withResolvers<FileEditRead>()
+    const currentStarted = Promise.withResolvers<void>()
+    const original = vi.mocked(ipcApi.request).getMockImplementation()!
+    let readingOld = true
+    vi.mocked(ipcApi.request).mockImplementation((route, ...args) => {
+      if (route !== 'file.edit.read') return original(route, ...args)
+      if (readingOld) {
+        readingOld = false
+        olderStarted.resolve()
+        return olderRead.promise
+      }
+      currentStarted.resolve()
+      return currentRead.promise
+    })
+    const observing = lease.invalidate()
+    await olderStarted.promise
+    const reopened = manager.acquire('notes', handle)
+    let eligibleBeforeCheck = false
+    void reopened.then((binding) => {
+      eligibleBeforeCheck = binding.writable
+    })
+    olderRead.resolve(snapshot('a'))
+    await currentStarted.promise
+    expect(eligibleBeforeCheck).toBe(false)
+    expect(lease.acceptEdit('stale edit')).toBe(false)
+    currentRead.resolve(snapshot('external version'))
+    const newBinding = await reopened
+    await observing
+    expect(newBinding.getSnapshot()).toMatchObject({ draft: 'retained draft', conflict: true })
+    await expect(newBinding.flush()).rejects.toThrow('external changes')
+    expect(writes).toEqual([])
+  })
+
+  it('keeps an uncertain target unwritable after a transient read error and resumes it on a successful check', async () => {
+    const lease = await manager.acquire('notes', handle)
+    const prepared = await manager.prepareMutation()
+    vi.mocked(ipcApi.request).mockRejectedValueOnce(new Error('Temporarily unreadable'))
+    await prepared.finish()
+    expect(lease.writable).toBe(false)
+    expect(lease.acceptEdit('unverified')).toBe(false)
+    await expect(lease.flush()).rejects.toThrow('no longer writable')
+    await lease.refresh()
+    expect(lease.acceptEdit('verified')).toBe(true)
+    await lease.flush()
+    expect(new TextDecoder().decode(disk.data)).toBe('verified')
   })
 
   it('retries an acquisition interrupted by a mutation without publishing its stale read', async () => {
@@ -368,6 +556,50 @@ describe('file editing lifetime', () => {
     await vi.waitFor(() => expect(manager.listRetained()).toEqual([]))
   })
 
+  it('does not let a conflicted session block mutations or flushes of other files', async () => {
+    const other = AbsoluteFilePathSchema.parse('/notes/B.md')
+    const files = new Map<string, FileEditRead>([
+      [path, snapshot('a')],
+      [other, snapshot('b')]
+    ])
+    const ids = new Map<string, string>()
+    vi.mocked(ipcApi.request).mockImplementation(async (route, ...args) => {
+      const input = args[0] as Record<string, any>
+      if (route === 'file.edit.open') {
+        const editId = crypto.randomUUID()
+        ids.set(editId, input.handle.path)
+        return { editId }
+      }
+      const target = ids.get(input?.editId)!
+      if (route === 'file.edit.read') return files.get(target)
+      if (route === 'file.edit.close') return undefined
+      if (route === 'file.edit.write') {
+        if (input.expected.contentHash !== files.get(target)!.baseline.contentHash)
+          throw new IpcError(fileErrorCodes.STALE_VERSION, 'stale')
+        files.set(target, snapshot(new TextDecoder().decode(input.data)))
+        return { baseline: files.get(target)!.baseline, metadataRecoveryPending: false }
+      }
+      throw new Error(`Unexpected request ${route}`)
+    })
+    const conflicted = await manager.acquire('notes', handle)
+    conflicted.acceptEdit('local A')
+    files.set(path, snapshot('external A'))
+    await expect(conflicted.flush()).rejects.toThrow('external changes')
+    conflicted.release()
+    const editing = await manager.acquire('notes', { kind: 'path', path: other })
+    editing.acceptEdit('B edit')
+
+    const prepared = await manager.prepareMutation()
+    await prepared.finish()
+
+    expect(new TextDecoder().decode(files.get(other)!.data)).toBe('B edit')
+    expect(new TextDecoder().decode(files.get(path)!.data)).toBe('external A')
+    expect(manager.getSnapshot()).toEqual([
+      expect.objectContaining({ locator: path, draft: 'local A', conflict: true })
+    ])
+    editing.release()
+  })
+
   it('refuses file mutations during composition without discarding accepted text', async () => {
     const lease = await manager.acquire('notes', handle)
     lease.acceptEdit('b')
@@ -379,4 +611,25 @@ describe('file editing lifetime', () => {
     expect(new TextDecoder().decode(disk.data)).toBe('c')
     await prepared.finish()
   })
+})
+
+vi.mock('@renderer/services/fileObservation', async () => {
+  const { mockFileObservationService } = await import('@test-mocks/renderer/FileObservationService')
+  return { fileObservationService: mockFileObservationService }
+})
+
+it('observes clean and dirty editing instances independently while the directory tree is absent', async () => {
+  const clean = await manager.acquire('notes', handle)
+  const dirty = await manager.acquire('agent', handle)
+  dirty.setAutoSave(false)
+  dirty.acceptEdit('local draft')
+  disk = snapshot('external')
+  mockFileObservationService.get(handle).invalidate()
+  await vi.waitFor(() => expect(clean.getSnapshot().draft).toBe('external'))
+  expect(clean.getSnapshot().isDirty).toBe(false)
+  await vi.waitFor(() => expect(dirty.getSnapshot().conflict).toBe(true))
+  expect(dirty.getSnapshot().draft).toBe('local draft')
+  expect(writes).toEqual([])
+  clean.release()
+  dirty.release()
 })

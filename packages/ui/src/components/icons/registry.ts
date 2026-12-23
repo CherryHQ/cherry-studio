@@ -14,7 +14,21 @@ import type { IconMeta } from './types'
  * Order matters: more specific patterns must come before general ones.
  */
 const MODEL_ICON_PATTERNS: ReadonlyArray<[RegExp, string]> = [
-  [/gpt-6-astra/i, 'gpt-6-astra'],
+  [/(?:^|[-_/: .])gpt-6[.-]3-astra(?:[-_/: .]|$)/i, 'gpt-6-3-astra'],
+  [/(?:^|[-_/: .])gpt-6[.-]2-astra(?:[-_/: .]|$)/i, 'gpt-6-2-astra'],
+  [/(?:^|[-_/: .])gpt-6[.-]2-sol(?:[-_/: .]|$)/i, 'gpt-6-2-sol'],
+  [/(?:^|[-_/: .])gpt-6[.-]1-sol(?:[-_/: .]|$)/i, 'gpt-6-1-sol'],
+  [/(?:^|[-_/: .])gpt-6[.-]1-terra(?:[-_/: .]|$)/i, 'gpt-6-1-terra'],
+  [/(?:^|[-_/: .])gpt-6-astra(?:[-_/: .]|$)/i, 'gpt-6-astra'],
+  [/(?:^|[-_/: .])gpt-6-sol(?:[-_/: .]|$)/i, 'gpt-6-sol'],
+  [/(?:^|[-_/: .])gpt-6-luna(?:[-_/: .]|$)/i, 'gpt-6-luna'],
+  [/(?:^|[-_/: .])gpt-6-cyber(?:[-_/: .]|$)/i, 'gpt-6-cyber'],
+  [/gpt-5[.-]6-cyber/i, 'gpt-5-6-cyber'],
+  [/gpt-rosalind-research/i, 'gpt-rosalind-research'],
+  [/gpt-daybreak-red/i, 'gpt-daybreak-red-latest'],
+  [/gpt-daybreak-blue/i, 'gpt-daybreak-blue-latest'],
+  [/chatgpt-image-latest/i, 'chatgpt-image-latest'],
+  [/(?:^|[-_/])chat-latest(?:[-_]|$)/i, 'chat-latest'],
   // GPT 5.6 series (most specific first; APIs use both `5.6` and `5-6`)
   [/gpt-5[.-]6-luna/i, 'gpt-5-6-luna'],
   [/gpt-5[.-]6-sol/i, 'gpt-5-6-sol'],
@@ -75,10 +89,17 @@ const MODEL_ICON_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   [/gpt-oss-120b/i, 'gpt-oss-120b'],
   [/gpt-oss-20b/i, 'gpt-oss-20b'],
   // GPT image
+  [/gpt-image-2[.-]6-sunburst/i, 'gpt-image-2-6-sunburst'],
+  [/gpt-image-2[.-]6-flare/i, 'gpt-image-2-6-flare'],
+  [/gpt-image-2[.-]5-sunburst/i, 'gpt-image-2-5-sunburst'],
+  [/gpt-image-2[.-]5-flare/i, 'gpt-image-2-5-flare'],
   [/gpt-image-2/i, 'gpt-image-2'],
   [/gpt-image-1-mini/i, 'gpt-image-1-mini'],
   [/gpt-image-1[.-]5/i, 'gpt-image-1-5'],
   [/gpt-image/i, 'gpt-image-1'],
+  [/gpt-live-transcribe/i, 'gpt-live-transcribe'],
+  [/gpt-live-1/i, 'gpt-live-1'],
+  [/gpt-transcribe/i, 'gpt-transcribe'],
   // GPT audio and realtime
   [/gpt-audio-1[.-]5/i, 'gpt-audio-1-5'],
   [/gpt-audio-mini/i, 'gpt-audio-mini'],
@@ -103,7 +124,10 @@ const MODEL_ICON_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   // Widely used model families with dedicated model marks
   [/deepseek/i, 'deepseek'],
   [/nous-|hermes|deephermes/i, 'nousresearch'],
+  [/(?:^|[-_/ ])inkling(?:[-_ .:]|$)/i, 'inkling'],
+  [/(?:^|[-_/ ])muse(?:[- ]?spark|[- ]image)(?:[-_ .:]|$)/i, 'meta'],
   [/llama|meta-/i, 'meta'],
+  [/(?:^|[-_/ ])mai[- ][a-z]/i, 'mai'],
   [/mistral|pixtral|codestral|ministral|voxtral|devstral|mixtral|magistral/i, 'mistral'],
   [/minimax|abab/i, 'minimax'],
   [/jamba|j2-/i, 'ai21'],
@@ -111,11 +135,15 @@ const MODEL_ICON_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   [/command-r|command-a|c4ai-|cohere|north-/i, 'cohere'],
   [/nemotron|nvidia/i, 'nvidia'],
   [/voyage/i, 'voyage'],
-  [/solar/i, 'upstage'],
+  [/(?:^|\/)solar/i, 'upstage'],
   [/bge/i, 'baai'],
   [/cogito/i, 'deepcogito'],
   [/mercury/i, 'inception'],
   [/relace/i, 'relace'],
+  [/(?:^|\/)flint(?:[-_ .:]|$)/i, 'recursive'],
+  [/(?:^|\/)beam(?:[-_ .:]|$)/i, 'reflection'],
+  [/(?:^|\/)(?:fugu|(?:sakana[- ])?namazu)(?:[-_ .:]|$)/i, 'sakana'],
+  [/(?:^|\/)(?:scaledown[-/]|(?:extract|summarize)-1(?:[-_ .:]|$))/i, 'scaledown'],
   [/jina/i, 'jina'],
   [/(?:^|[-_/])(?:pplx|sonar)(?:[-_/]|$)/i, 'perplexity'],
   [/(?:^|[-_/])flux(?:[-_.\d]|$)/i, 'flux'],
@@ -307,7 +335,9 @@ const PROVIDER_ID_ALIASES: Record<string, string> = {
   zai: 'z-ai',
   'minimax-global': 'minimax',
   'moonshot-global': 'moonshot',
-  cherryai: 'cherryin'
+  cherryai: 'cherryin',
+  // Cherry Cloud subscription models without their own artwork, such as Auto, show the official Cherry mark.
+  'cherryai-subscription': 'cherry'
 }
 
 /**

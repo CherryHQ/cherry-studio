@@ -2,15 +2,18 @@ import type { CacheMode, Tool } from '@modelcontextprotocol/client'
 
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
+import { mcpToolService } from '@data/services/McpToolService'
 import { loggerService } from '@logger'
 import { withSpanFunc } from '@main/ai/observability'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { isMcpToolDisabledBySource } from '@shared/ai/tools/mcpSourcePolicy'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
+import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpPrompt, McpResource, McpTool } from '@shared/types/mcp'
 
-import { buildMcpToolWireId } from './mcpToolId'
+import { classifyDesktopEventSupport, type DesktopEventSupport, type EventDescriptor } from './extensions/events'
+import { isMcpToolVisibleTo, type McpToolAudience } from './mcpAppTool'
 
 const logger = loggerService.withContext('McpCatalogService')
 const mcpToolsCacheKey = (serverId: string): SharedCacheKey => `mcp.tools.${serverId}`
@@ -18,7 +21,11 @@ const failedToolsBackoffKey = (serverId: string) => `mcp:tools-failed-backoff:${
 const PREWARM_CONCURRENCY = 3
 const FAILED_TOOLS_RETRY_MS = 30 * 1000
 
-type ListToolsOptions = { includeDisabled?: boolean; cacheMode?: CacheMode }
+type ListToolsOptions = {
+  includeDisabled?: boolean
+  cacheMode?: CacheMode
+  audience?: McpToolAudience
+}
 
 @Injectable('McpCatalogService')
 @ServicePhase(Phase.WhenReady)
@@ -41,10 +48,10 @@ export class McpCatalogService extends BaseService {
    * The runtime event carries the SDK's refreshed catalog; this event only announces
    * changes to the application projection, so consumers must not trigger another refresh.
    *
-   * Lifecycle-registered so service stop/destroy drops all listeners even if a bridge's
-   * own `onclose` unsubscribe never ran (e.g. a session torn down abnormally).
+   * Disposed in `onDestroy`, which drops all listeners even if a bridge's own
+   * `onclose` unsubscribe never ran (e.g. a session torn down abnormally).
    */
-  private readonly _onToolsCacheUpdated = this.registerDisposable(new Emitter<{ serverId: string }>())
+  private readonly _onToolsCacheUpdated = new Emitter<{ serverId: string }>()
   readonly onToolsCacheUpdated: Event<{ serverId: string }> = this._onToolsCacheUpdated.event
 
   protected async onInit(): Promise<void> {
@@ -61,12 +68,22 @@ export class McpCatalogService extends BaseService {
     )
   }
 
+  public async listSkills(serverId: string, signal?: AbortSignal, includeDisabled = false) {
+    const skills = await this.runtimeService().listSkills(serverId, signal)
+    const server = this.getServerById(serverId)
+    return includeDisabled ? skills : skills.filter((skill) => resolveMcpSourceSkillAccess(server, skill.uri).enabled)
+  }
+
   protected async onReady(): Promise<void> {
     void this.prewarmActiveServerTools()
   }
 
   protected async onStop(): Promise<void> {
     this.prewarmCancelled = true
+  }
+
+  protected async onDestroy(): Promise<void> {
+    this._onToolsCacheUpdated.dispose()
   }
 
   private getServerById(serverId: string): McpServer {
@@ -117,7 +134,7 @@ export class McpCatalogService extends BaseService {
     } catch {
       latestServer = server
     }
-    return tools.filter((tool) => !isMcpToolDisabledBySource(latestServer, tool))
+    return tools.filter((tool) => mcpToolService.resolveExternal(latestServer, tool).enabled)
   }
 
   private projectTools(server: McpServer, tools: Tool[]): McpTool[] {
@@ -157,6 +174,20 @@ export class McpCatalogService extends BaseService {
       this.runtimeService().setServerStatus(server.id, 'connected')
       return options.includeDisabled ? tools : this.filterEnabledTools(server, tools)
     } catch (error) {
+      // Disabling the server mid-attempt aborts the connection work behind it, so the
+      // interrupted attempt must land on the state the user just chose instead of a
+      // startup failure they would have to dismiss.
+      let current: McpServer | undefined
+      try {
+        current = this.getServerById(server.id)
+      } catch {
+        current = undefined
+      }
+      if (current && !current.isActive) {
+        this.writeToolsCache(server.id, [])
+        this.runtimeService().setServerStatus(server.id, 'disabled')
+        return []
+      }
       if (this.projectionRevisions.get(server.id) !== revision) throw error
       this.writeToolsCache(server.id, [], FAILED_TOOLS_RETRY_MS)
       this.runtimeService().setServerStatus(server.id, 'error', error)
@@ -182,7 +213,8 @@ export class McpCatalogService extends BaseService {
     // their `[]` and are not re-probed here. Routed through the single-flighted warm so a kick
     // racing an in-flight session warm doesn't open a second connection to the same server.
     if (cached === undefined) void this.warmToolsCache(serverId)
-    const tools = cached ?? []
+    const audience = options.audience
+    const tools = audience ? (cached ?? []).filter((tool) => isMcpToolVisibleTo(tool, audience)) : (cached ?? [])
     if (options.includeDisabled || tools.length === 0) return tools
     let server: McpServer | undefined
     try {
@@ -190,7 +222,7 @@ export class McpCatalogService extends BaseService {
     } catch {
       server = undefined
     }
-    return server ? tools.filter((tool) => !isMcpToolDisabledBySource(server, tool)) : tools
+    return server ? tools.filter((tool) => mcpToolService.resolveExternal(server, tool).enabled) : tools
   }
 
   /** Fill an empty snapshot; list_changed keeps a populated one fresh, and failed reads back off. */
@@ -217,16 +249,27 @@ export class McpCatalogService extends BaseService {
   }
 
   // Protocol freshness stays with the connection's SDK cache.
-  public async listResources(serverId: string): Promise<McpResource[]> {
-    return this.runtimeService().listResources(serverId)
+  public async listResources(serverId: string, signal?: AbortSignal): Promise<McpResource[]> {
+    return this.runtimeService().listResources(serverId, 'use', signal)
   }
 
-  public async listResourceTemplates(serverId: string) {
-    return this.runtimeService().listResourceTemplates(serverId)
+  public async listResourceTemplates(serverId: string, signal?: AbortSignal) {
+    return this.runtimeService().listResourceTemplates(serverId, 'use', signal)
   }
 
   public async listPrompts(serverId: string): Promise<McpPrompt[]> {
     return this.runtimeService().listPrompts(serverId)
+  }
+
+  public async listEvents(
+    serverId: string,
+    signal?: AbortSignal
+  ): Promise<Array<EventDescriptor & { desktopSupport: DesktopEventSupport }>> {
+    const events = await this.runtimeService().listEvents(serverId, signal)
+    return events.map((event) => ({
+      ...event,
+      desktopSupport: classifyDesktopEventSupport(event)
+    }))
   }
 
   public async refreshTools(serverId: string): Promise<void> {

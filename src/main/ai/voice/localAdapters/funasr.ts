@@ -23,6 +23,10 @@ import { withScratch } from './scratch'
 import { completeTranscriptionOperation } from './sdkOperations'
 
 const ASR_INFERENCE_TIMEOUT_MS = 120_000
+// Deadline ceiling for recordings longer than the fixed floor: twice the audio
+// duration, so a slow machine still finishes instead of failing with a retry
+// that can never succeed.
+const ASR_INFERENCE_REALTIME_FACTOR = 2
 const logger = loggerService.withContext('FunAsrAdapter')
 
 function normalizeFailure(error: unknown, signal?: AbortSignal): VoiceRuntimeError {
@@ -74,6 +78,20 @@ async function requireReady(signal?: AbortSignal): Promise<void> {
   if (status.status !== 'ready') throw new VoiceRuntimeError(status.reason ?? 'operation_failed')
 }
 
+function wavForFunAsr(audio: Uint8Array, metadata: ReturnType<typeof inspectCanonicalWav>): Uint8Array {
+  if (!metadata.hasOddChunkBeforeData) return audio
+
+  // Sherpa's WAV reader does not skip the padding byte after an odd-sized metadata chunk.
+  const { formatOffset, formatBytes, dataOffset, dataBytes } = metadata
+  const wav = Buffer.concat([
+    audio.subarray(0, 12),
+    audio.subarray(formatOffset - 8, formatOffset + formatBytes),
+    audio.subarray(dataOffset - 8, dataOffset + dataBytes)
+  ])
+  wav.writeUInt32LE(wav.byteLength - 8, 4)
+  return wav
+}
+
 export function createFunAsrTranscriptionModel(options: TranscriptionOptions): TranscriptionModelV3 {
   return {
     specificationVersion: 'v3',
@@ -86,13 +104,24 @@ export function createFunAsrTranscriptionModel(options: TranscriptionOptions): T
       const isWebm = ['audio/webm', 'audio/webm;codecs=opus'].includes(input.mediaType)
       const wavMetadata = input.mediaType === 'audio/wav' ? inspectCanonicalWav(audio) : undefined
       if (!isWebm && !wavMetadata) throw new VoiceRuntimeError('invalid_audio')
+      if (wavMetadata) {
+        // FunASR accepts a narrower PCM fmt contract than the shared RIFF validator.
+        const { formatOffset, formatBytes } = wavMetadata
+        const view = new DataView(audio.buffer, audio.byteOffset, audio.byteLength)
+        if (
+          (formatBytes !== 16 && formatBytes !== 18) ||
+          (formatBytes === 18 && view.getUint16(formatOffset + 16, true) !== 0)
+        ) {
+          throw new VoiceRuntimeError('invalid_audio')
+        }
+      }
       await requireReady(input.abortSignal)
       return withScratch(
         async (directory) => {
           let wavBytes: Uint8Array
           let durationSeconds: number
           if (wavMetadata) {
-            wavBytes = audio
+            wavBytes = wavForFunAsr(audio, wavMetadata)
             durationSeconds = wavMetadata.durationSeconds
           } else {
             const decoded = await decodeVoiceRecording(audio, input.abortSignal)
@@ -102,7 +131,13 @@ export function createFunAsrTranscriptionModel(options: TranscriptionOptions): T
           checkAbort(input.abortSignal)
           const inputPath = join(directory, 'input.wav')
           await writeFile(inputPath, wavBytes, { mode: 0o600 })
-          const inferenceTimeout = AbortSignal.timeout(ASR_INFERENCE_TIMEOUT_MS)
+          // Inference is chunked CPU work whose cost scales with the recording;
+          // the fixed floor only covers short clips, so longer recordings get
+          // realtime-factor headroom instead of a deadline they cannot meet.
+          // AbortSignal.timeout rejects fractional milliseconds.
+          const inferenceTimeout = AbortSignal.timeout(
+            Math.max(ASR_INFERENCE_TIMEOUT_MS, Math.ceil(durationSeconds * 1_000 * ASR_INFERENCE_REALTIME_FACTOR))
+          )
           const inferenceSignal = input.abortSignal
             ? AbortSignal.any([input.abortSignal, inferenceTimeout])
             : inferenceTimeout

@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'child_process'
 import fs from 'fs'
+import { StringDecoder } from 'node:string_decoder'
 import { promisify } from 'node:util'
 import path from 'path'
 
@@ -24,8 +25,9 @@ const execFileAsync = promisify(execFile)
 // Timeout for command lookup operations (in milliseconds)
 const COMMAND_LOOKUP_TIMEOUT_MS = 5000
 
-// Regex to validate command names - must start with alphanumeric or underscore, max 128 chars
-const VALID_COMMAND_NAME_REGEX = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$/
+// Regex to validate command names - must start with alphanumeric or underscore, max 128 chars.
+// Declared executables may have file extensions but cannot start with a dot.
+const VALID_COMMAND_NAME_REGEX = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$/
 
 // Maximum output size to prevent buffer overflow (10KB)
 const MAX_OUTPUT_SIZE = 10240
@@ -172,7 +174,9 @@ export async function findCommandInShellEnv(
 
   // Validate command name to prevent command injection
   if (!VALID_COMMAND_NAME_REGEX.test(command)) {
-    logger.warn(`Invalid command name '${command}' - must only contain alphanumeric characters, underscore, or hyphen`)
+    logger.warn(
+      `Invalid command name '${command}' - must only contain alphanumeric characters, underscore, hyphen, or dot`
+    )
     return null
   }
 
@@ -213,6 +217,7 @@ export async function findCommandInShellEnv(
     })
 
     let output = ''
+    const stdoutDecoder = new StringDecoder('utf8')
     const timeoutId = setTimeout(() => {
       if (resolved) return
       child.kill('SIGKILL')
@@ -221,15 +226,16 @@ export async function findCommandInShellEnv(
       reject(new Error(`Timed out resolving command '${command}'`))
     }, COMMAND_LOOKUP_TIMEOUT_MS)
 
-    child.stdout.on('data', (data) => {
+    child.stdout.on('data', (data: Buffer | string) => {
       if (output.length < MAX_OUTPUT_SIZE) {
-        output += data.toString()
+        output += typeof data === 'string' ? data : stdoutDecoder.write(data)
       }
     })
 
     child.on('close', (code) => {
       clearTimeout(timeoutId)
       if (resolved) return
+      output += stdoutDecoder.end()
 
       if (code === 0 && output.trim()) {
         const commandPath = output.trim().split('\n')[0]
@@ -432,6 +438,20 @@ export async function findExecutableInEnv(
   }
 
   return null
+}
+
+/**
+ * Every PATH match for `name` in `env`, in PATH order. On Windows the same
+ * current-directory guard as the other lookups applies.
+ */
+export async function findAllCommandsInEnv(
+  name: string,
+  env: Record<string, string | undefined>
+): Promise<readonly string[]> {
+  if (isWin) {
+    return findWindowsCommandCandidates(name, env, DEFAULT_WINDOWS_COMMAND_EXTENSIONS)
+  }
+  return (await which(name, { all: true, nothrow: true, path: getPathFromEnvironment(env) ?? '' })) ?? []
 }
 
 /**

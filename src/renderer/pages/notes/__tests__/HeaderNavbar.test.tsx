@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { HTMLAttributes } from 'react'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -31,11 +31,12 @@ vi.mock('@renderer/hooks/useShowWorkspace', () => ({
   useShowWorkspace: () => workspaceMock
 }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() } }))
-vi.mock('@renderer/services/NotesTreeService', () => ({ findNode: vi.fn() }))
 vi.mock('@renderer/services/toast', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
 vi.mock('../NotesSettings', () => ({ default: () => null }))
 
 import i18n from '@renderer/i18n/resolver'
+import { toast } from '@renderer/services/toast'
+import type { NoteRenameResult } from '@renderer/types/note'
 
 import HeaderNavbar from '../HeaderNavbar'
 
@@ -52,6 +53,7 @@ afterAll(async () => {
 
 describe('HeaderNavbar accessibility', () => {
   beforeEach(() => {
+    vi.clearAllMocks()
     workspaceMock.showWorkspace = false
     workspaceMock.toggleShowWorkspace.mockClear()
     notesQueryMock.activeNode = undefined
@@ -99,9 +101,115 @@ describe('HeaderNavbar accessibility', () => {
     await user.tab()
     expect(moreButton).toHaveFocus()
     await user.keyboard('{Enter}')
-    expect(await screen.findByRole('button', { name: 'Copy Content' })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: 'Copy Content' })).toBeInTheDocument()
 
     await user.keyboard('{Escape}')
     expect(moreButton).toHaveFocus()
+  })
+
+  it('discards a title edit on Escape and still saves a later edit on blur', async () => {
+    const note: NotesTreeNode = {
+      id: '/notes/note.md',
+      name: 'note',
+      type: 'file',
+      treePath: '/note',
+      externalPath: '/notes/note.md',
+      createdAt: '',
+      updatedAt: ''
+    }
+    notesQueryMock.activeNode = note
+    const onRenameNode = vi.fn(async (): Promise<NoteRenameResult> => ({ ok: true, name: 'Keep me' }))
+    const user = userEvent.setup()
+    render(<HeaderNavbar notesTree={[note]} activeFilePath={note.externalPath} onRenameNode={onRenameNode} />)
+    const title = screen.getByRole('textbox')
+
+    await user.clear(title)
+    await user.type(title, 'Discard me')
+    await user.keyboard('{Escape}')
+
+    expect(title).toHaveValue('note')
+    expect(title).not.toHaveFocus()
+    expect(onRenameNode).not.toHaveBeenCalled()
+
+    await user.clear(title)
+    await user.type(title, 'Keep me')
+    await user.tab()
+
+    expect(onRenameNode).toHaveBeenCalledExactlyOnceWith(note.id, 'Keep me')
+  })
+
+  it.each([
+    ['Enter', { isComposing: true }],
+    ['Enter', { keyCode: 229 }],
+    ['Escape', { isComposing: true }],
+    ['Escape', { keyCode: 229 }]
+  ] as const)('ignores %s during IME composition (%j)', async (key, imeEvent) => {
+    const note: NotesTreeNode = {
+      id: '/notes/note.md',
+      name: 'note',
+      type: 'file',
+      treePath: '/note',
+      externalPath: '/notes/note.md',
+      createdAt: '',
+      updatedAt: ''
+    }
+    notesQueryMock.activeNode = note
+    const onRenameNode = vi.fn(async (): Promise<NoteRenameResult> => ({ ok: true, name: '笔记' }))
+    const user = userEvent.setup()
+    render(<HeaderNavbar notesTree={[note]} activeFilePath={note.externalPath} onRenameNode={onRenameNode} />)
+    const title = screen.getByRole('textbox')
+
+    await user.clear(title)
+    await user.type(title, 'biji')
+    fireEvent.keyDown(title, { key, ...imeEvent })
+
+    expect(title).toHaveFocus()
+    expect(title).toHaveValue('biji')
+    expect(onRenameNode).not.toHaveBeenCalled()
+
+    await user.clear(title)
+    await user.type(title, '笔记')
+    await user.keyboard('{Enter}')
+
+    expect(onRenameNode).toHaveBeenCalledExactlyOnceWith(note.id, '笔记')
+  })
+
+  it.each([
+    ['blur', true],
+    ['blur', false],
+    ['Enter', true],
+    ['Enter', false]
+  ] as const)('awaits rename through %s (ok=%s) without extra notifications', async (trigger, ok) => {
+    const note: NotesTreeNode = {
+      id: '/notes/note.md',
+      name: 'note',
+      type: 'file',
+      treePath: '/note',
+      externalPath: '/notes/note.md',
+      createdAt: '',
+      updatedAt: ''
+    }
+    notesQueryMock.activeNode = note
+    let finish!: (outcome: NoteRenameResult) => void
+    const pending = new Promise<NoteRenameResult>((resolve) => {
+      finish = resolve
+    })
+    const onRenameNode = vi.fn(() => pending)
+    const user = userEvent.setup()
+    render(<HeaderNavbar notesTree={[note]} activeFilePath={note.externalPath} onRenameNode={onRenameNode} />)
+    const input = screen.getByRole('textbox')
+    await user.clear(input)
+    await user.type(input, 'Roadmap')
+    if (trigger === 'blur') await user.tab()
+    else await user.keyboard('{Enter}')
+    expect(onRenameNode).toHaveBeenCalledExactlyOnceWith(note.id, 'Roadmap')
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+    await act(async () => {
+      finish(ok ? { ok: true, name: 'Roadmap' } : { ok: false, reason: 'exists' })
+      await pending
+    })
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
   })
 })

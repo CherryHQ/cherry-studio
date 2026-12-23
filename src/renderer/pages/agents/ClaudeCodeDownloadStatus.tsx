@@ -1,3 +1,5 @@
+import { TriangleAlert } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, CircularProgress, Spinner } from '@cherrystudio/ui'
@@ -15,6 +17,9 @@ const errorKeys = {
   installation: 'agent.runtime_download.errors.installation'
 } as const
 
+/** An installed runtime answers within one IPC round trip; only a slower check is worth showing. */
+const CHECKING_DELAY_MS = 200
+
 export function ClaudeCodeDownloadStatus({
   status,
   onRetry
@@ -24,8 +29,18 @@ export function ClaudeCodeDownloadStatus({
 }) {
   const { t } = useTranslation()
   const runtime = t('library.config.agent.field.runtime.option.claude_code')
-  const { railGutterPx } = useChatLayoutMode()
+  const { railGutterPx, sidePaddingPx } = useChatLayoutMode()
   const [narrowMode] = usePreference('chat.narrow_mode')
+  const checking = status === undefined
+  const [checkingVisible, setCheckingVisible] = useState(false)
+
+  useEffect(() => {
+    if (!checking) return
+    const timer = window.setTimeout(() => setCheckingVisible(true), CHECKING_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [checking])
+
+  if (checking && !checkingVisible) return null
   const percent = status?.totalBytes
     ? Math.min(100, Math.floor((status.receivedBytes / status.totalBytes) * 100))
     : undefined
@@ -34,27 +49,31 @@ export function ClaudeCodeDownloadStatus({
     <NarrowLayout
       narrowMode={narrowMode}
       withSidePadding
-      style={{ paddingLeft: 24 + railGutterPx, paddingRight: 24 + railGutterPx }}>
+      style={{ paddingLeft: sidePaddingPx + railGutterPx, paddingRight: sidePaddingPx + railGutterPx }}>
       <div
-        className="pointer-events-auto mb-2 flex items-center gap-3 rounded-lg bg-muted px-3 py-2 text-sm"
+        className="pointer-events-auto mb-1.5 flex items-center gap-2.5 rounded-2xl border-[0.5px] border-border px-3 py-2 text-xs text-foreground shadow-xs backdrop-blur"
+        style={{ backgroundColor: 'color-mix(in srgb, var(--background) 88%, transparent)' }}
         role="status"
         aria-live="polite">
-        {phase !== 'error' &&
-          (phase === 'downloading' && percent !== undefined ? (
-            <div
-              role="progressbar"
-              aria-label={t('agent.runtime_download.downloading')}
-              aria-valuenow={percent}
-              aria-valuemin={0}
-              aria-valuemax={100}>
-              <CircularProgress value={percent} size={24} strokeWidth={2} />
-            </div>
-          ) : (
-            <Spinner text={null} />
-          ))}
+        {phase === 'error' ? (
+          <TriangleAlert className="size-4 shrink-0 text-warning" aria-hidden="true" />
+        ) : phase === 'downloading' && percent !== undefined ? (
+          <div
+            role="progressbar"
+            aria-label={t('agent.runtime_download.downloading')}
+            aria-valuenow={percent}
+            aria-valuemin={0}
+            aria-valuemax={100}>
+            <CircularProgress value={percent} size={24} strokeWidth={2} />
+          </div>
+        ) : (
+          <Spinner text={null} />
+        )}
         <div className="min-w-0 flex-1">
-          <div>{t('agent.runtime_download.title', { runtime })}</div>
-          <div className="text-muted-foreground">
+          <div className="leading-snug font-medium text-foreground">
+            {t('agent.runtime_download.title', { runtime })}
+          </div>
+          <div className="leading-snug text-muted-foreground">
             {phase === 'error'
               ? t(errorKeys[status?.error ?? 'installation'], { runtime })
               : phase === 'installing'

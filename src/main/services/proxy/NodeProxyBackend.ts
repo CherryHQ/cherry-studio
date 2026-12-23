@@ -7,7 +7,7 @@ import { socksDispatcher } from 'fetch-socks'
 import { Dispatcher, EnvHttpProxyAgent, getGlobalDispatcher, setGlobalDispatcher } from 'undici'
 
 import { type NodeProxyLogger, ProxyBypassRuleMatcher } from './bypassRules'
-import type { ProxyEndpoint } from './proxyRouting'
+import { SKIP_GLOBAL_NODE_PROXY, type ProxyEndpoint } from './proxyRouting'
 
 const SOCKS_DISPATCHER_SYMBOL = Symbol.for('undici.globalDispatcher.1')
 const globalDispatcherRegistry = globalThis as typeof globalThis & Record<symbol, Dispatcher | undefined>
@@ -27,7 +27,7 @@ class SelectiveDispatcher extends Dispatcher {
     super()
   }
 
-  dispatch(opts: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandlers) {
+  dispatch(opts: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler) {
     if (opts.origin && this.shouldByPass(opts.origin.toString())) {
       return this.directDispatcher.dispatch(opts, handler)
     }
@@ -146,6 +146,11 @@ export class NodeProxyBackend {
         callback = args[1]
       }
 
+      if (Reflect.get(options, SKIP_GLOBAL_NODE_PROXY) === true) {
+        Reflect.deleteProperty(options, SKIP_GLOBAL_NODE_PROXY)
+        return url ? originalMethod(url, options, callback) : originalMethod(options, callback)
+      }
+
       const targetOptions = url
         ? { ...urlToHttpOptions(typeof url === 'string' ? new URL(url) : url), ...options }
         : options
@@ -186,8 +191,11 @@ export class NodeProxyBackend {
 
     axios.defaults.adapter = 'fetch'
     if (endpoint.kind === 'http') {
+      // NO_PROXY is disabled for the in-process agent: undici's NO_PROXY matching is flat, so it
+      // would outvote the ordered `<-loopback>` semantics. SelectiveDispatcher's matcher is the
+      // single bypass decision here; child processes still get NO_PROXY through the environment.
       this.proxyDispatcher = new SelectiveDispatcher(
-        new EnvHttpProxyAgent(),
+        new EnvHttpProxyAgent({ noProxy: '' }),
         this.originalGlobalDispatcher,
         (origin) => this.proxyBypassRuleMatcher.isByPass(origin, this.logger),
         this.logger

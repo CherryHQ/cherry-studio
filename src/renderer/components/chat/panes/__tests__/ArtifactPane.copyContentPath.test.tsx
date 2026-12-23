@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import React from 'react'
+import React, { type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
+import type * as CommandModule from '@renderer/components/command'
+import { type MenuAction, CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
+import type * as OpenTargetModule from '@renderer/components/OpenTarget'
 import i18n from '@renderer/i18n/resolver'
 
 import { ARTIFACT_PREVIEW_MAX_SIZE_BYTES, ArtifactPaneView } from '../ArtifactPane'
@@ -27,14 +29,44 @@ vi.mock('@renderer/hooks/useCodeStyle', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
+// Renders the breadcrumb menu's items inline; the real menu is native-only in tests.
+vi.mock('@renderer/components/command', async (importOriginal) => ({
+  ...(await importOriginal<typeof CommandModule>()),
+  CommandContextMenu: ({
+    children,
+    contributions,
+    pendingContributions = contributions
+  }: {
+    children: ReactNode
+    contributions?: readonly MenuAction[]
+    pendingContributions?: readonly MenuAction[]
+  }) => (
+    <>
+      {children}
+      {(pendingContributions ?? [])
+        .flatMap((item) => (item.type === 'submenu' ? item.children : [item]))
+        .map((item) =>
+          item.type === 'command' ? (
+            <button key={item.id} type="button" role="menuitem" onClick={() => item.run()}>
+              {item.label}
+            </button>
+          ) : null
+        )}
+    </>
+  )
+}))
 
-vi.mock('@renderer/components/OpenTarget', () => ({
+vi.mock('@renderer/components/OpenTarget', async (importOriginal) => ({
+  ...(await importOriginal<typeof OpenTargetModule>()),
   OpenTargetButton: () => null,
   loadOpenTargetMenuItems: async () => []
 }))
+vi.mock('@renderer/hooks/useExternalOpenTargets', () => ({
+  useExternalOpenTargets: () => ({ targets: [], openTarget: async () => undefined })
+}))
 
 type Meta = { kind: 'file'; type: 'text'; size: number; createdAt: number; modifiedAt: number; mime: string }
-type Envelope = { ok: true; data: Meta | null }
+type Envelope = { ok: true; data: Meta | string | null }
 
 function textFile(size: number): Meta {
   return { kind: 'file', type: 'text', size, createdAt: 1, modifiedAt: 1, mime: 'text/plain' }
@@ -56,9 +88,12 @@ function defer<T>() {
   return { promise, resolve }
 }
 
-function installMetadata(files: Map<string, Meta>) {
+function installMetadata(files: Map<string, Meta>, readText?: (path: string) => Promise<string>) {
   const pending: Array<{ path: string; resolve: (value: Envelope) => void; promise: Promise<Envelope> }> = []
   requestMock().mockImplementation((route, input) => {
+    if (route === 'file.read_text' && readText) {
+      return readText(input?.path ?? '').then((data) => ({ ok: true, data }))
+    }
     if (route !== 'file.get_metadata') return Promise.resolve({ ok: true, data: null })
     const gate = defer<Envelope>()
     pending.push({ path: input?.path ?? '', resolve: gate.resolve, promise: gate.promise })
@@ -81,25 +116,25 @@ function model(): ArtifactFileTreeModel {
     expandedIds: new Set(),
     errorKind: undefined,
     onExpandedChange: vi.fn(),
-    refresh: vi.fn(),
-    reloadExpandedDirectories: vi.fn(),
     expandDirectory: vi.fn(),
     collapseDirectory: vi.fn()
   } as unknown as ArtifactFileTreeModel
 }
 
 function renderPreview(workspacePath: string, filePath: string) {
+  const selection = { workspacePath, filePath }
   return render(
     <CommandContextKeyProvider>
       <CommandProvider>
         <ArtifactPaneView
-          headerVariant="pane"
           paneTitle="Files"
           paneActions={null}
           workspacePath={workspacePath}
           selectedFile={null}
           onSelectedFileChange={vi.fn()}
-          previewFileSelection={{ workspacePath, filePath }}
+          previewFileSelection={selection}
+          fileTabs={[selection]}
+          onPreviewClose={vi.fn()}
           model={model()}
           searchKeyword=""
           onSearchKeywordChange={vi.fn()}
@@ -114,6 +149,7 @@ describe('ArtifactPane Copy Content uses the selected file', () => {
   let originalLanguage = i18n.language
 
   beforeEach(async () => {
+    Element.prototype.scrollIntoView = vi.fn()
     originalLanguage = i18n.language
     clipboard.value = ''
     await i18n.changeLanguage('en-US')
@@ -162,8 +198,8 @@ describe('ArtifactPane Copy Content uses the selected file', () => {
     renderPreview(scenario.workspacePath, scenario.filePath)
     await waitFor(() => expect(metadata.pending.length).toBeGreaterThan(0))
     await metadata.settle()
-    expect(screen.queryByRole('button', { name: 'Copy Content' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Copy Path' })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: 'Absolute Path' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'File Content' })).toBeNull()
   })
 
   // A missing sibling must not hide Copy Content for a small selected text file.
@@ -185,20 +221,15 @@ describe('ArtifactPane Copy Content uses the selected file', () => {
   ])('$name copies the small selected file when its sibling is missing', async (scenario) => {
     const selectedContent = `selected-body:${scenario.selected}`
     const siblingContent = `sibling-body:${scenario.sibling}`
-    const api = window.api as typeof window.api & { fs?: { readText?: (path: string) => Promise<string> } }
-    api.fs = {
-      ...api.fs,
-      readText: async (path: string) => {
-        if (path === scenario.selected) return selectedContent
-        if (path === scenario.sibling) return siblingContent
-        throw new Error(`unexpected read ${path}`)
-      }
-    }
-    const metadata = installMetadata(new Map([[scenario.selected, textFile(8)]]))
+    const metadata = installMetadata(new Map([[scenario.selected, textFile(8)]]), async (path) => {
+      if (path === scenario.selected) return selectedContent
+      if (path === scenario.sibling) return siblingContent
+      throw new Error(`unexpected read ${path}`)
+    })
     renderPreview(scenario.workspacePath, scenario.filePath)
     await waitFor(() => expect(metadata.pending.length).toBeGreaterThan(0))
     await metadata.settle()
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy Content' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'File Content' }))
     await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(selectedContent))
   })
 })

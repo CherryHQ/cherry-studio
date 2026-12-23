@@ -1,9 +1,11 @@
 import { isDev, isLinux, isMac, isWin } from '@main/core/platform'
 import { type WindowOptions, WindowType, type WindowTypeMetadata } from '@main/core/window/types'
-import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH } from '@shared/utils/window'
+import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, SUB_WINDOW_TITLE_BAR_HEIGHT } from '@shared/utils/window'
 
-// Matches the renderer's sub-window title bar (TITLE_BAR_HEIGHT_PX = 37.5px), rounded down to whole DIPs.
-const SUB_WINDOW_TITLE_BAR_HEIGHT = 37
+// Match the renderer's --app-top-chrome-height at 100% zoom.
+export const MAIN_TITLE_BAR_HEIGHT = 42
+
+export const SUB_WINDOW_DEFAULT_CONTENT_SIZE = { width: 1000, height: 720 } as const
 
 /**
  * Default window configuration.
@@ -60,9 +62,11 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
     showMode: 'manual',
     // Persist & restore position/size across launches (maximize re-applied by the service).
     rememberBounds: true,
+    // Defer secondary eager pool/singleton warmups until Main finishes its initial ready-to-show.
+    gatesEagerWarmup: true,
     windowOptions: {
-      width: MIN_WINDOW_WIDTH,
-      height: MIN_WINDOW_HEIGHT,
+      width: 1440,
+      height: 900,
       minWidth: MIN_WINDOW_WIDTH,
       minHeight: MIN_WINDOW_HEIGHT,
       autoHideMenuBar: true,
@@ -72,13 +76,13 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       platformOverrides: {
         mac: {
           titleBarStyle: 'hidden',
-          trafficLightPosition: { x: 13, y: 16 },
-          // WCO height; consumed by renderer's env(titlebar-area-height)
-          titleBarOverlay: { height: 42 }
+          // Center the 14 DIP traffic lights in the tab bar.
+          trafficLightPosition: { x: 13, y: (MAIN_TITLE_BAR_HEIGHT - 14) / 2 },
+          titleBarOverlay: { height: MAIN_TITLE_BAR_HEIGHT }
         },
         win: {
           titleBarStyle: 'hidden',
-          titleBarOverlay: { height: 44 }
+          titleBarOverlay: { height: MAIN_TITLE_BAR_HEIGHT }
         }
         // linux: WCO vs system frame honors `app.use_system_title_bar`, icon is nativeImage
         //        → both injected via args.options
@@ -100,6 +104,25 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       // every show/hide/minimize/restore, replacing the manual app.dock?.show()
       // / app.dock?.hide() calls that used to live in the close handler.
       macShowInDock: true
+    }
+  },
+
+  [WindowType.DatabaseUpgrade]: {
+    type: WindowType.DatabaseUpgrade,
+    lifecycle: 'default',
+    htmlPath: 'windows/databaseUpgrade/index.html',
+    preload: 'databaseUpgrade.js',
+    showMode: 'manual',
+    windowOptions: {
+      width: 432,
+      height: 212,
+      center: true,
+      frame: false,
+      resizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      autoHideMenuBar: true,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
     }
   },
 
@@ -195,8 +218,7 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
     // preload omitted → defaults to 'preload.js' (full API preload).
     showMode: 'manual',
     windowOptions: {
-      width: 800,
-      height: 600,
+      ...SUB_WINDOW_DEFAULT_CONTENT_SIZE,
       minWidth: 400,
       minHeight: 300,
       useContentSize: true,
@@ -213,9 +235,8 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       platformOverrides: {
         mac: {
           titleBarStyle: 'hidden',
-          trafficLightPosition: { x: 8, y: 13 },
-          // WCO height; consumed by renderer's env(titlebar-area-height)
-          titleBarOverlay: { height: 42 }
+          trafficLightPosition: { x: 8, y: (SUB_WINDOW_TITLE_BAR_HEIGHT - 14) / 2 },
+          titleBarOverlay: { height: SUB_WINDOW_TITLE_BAR_HEIGHT }
         },
         win: {
           titleBarStyle: 'hidden',
@@ -321,9 +342,7 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       alwaysOnTop: { level: 'floating' },
       // Quick window is visible across all workspaces and over fullscreen apps.
       // `skipTransformProcessType: true` prevents TransformProcessType(UIElement)
-      // during window creation on macOS (app deactivation + Dock icon loss);
-      // MainWindowService's boot-time `app.dock?.show()` hack only masks that
-      // transform on the startup path, not on runtime re-creates.
+      // during window creation on macOS (app deactivation + Dock icon loss).
       visibleOnAllWorkspaces: { enabled: true, visibleOnFullScreen: true, skipTransformProcessType: true },
       // Quick window is a floating helper, not a primary surface — never touch the Dock.
       macShowInDock: false
@@ -508,6 +527,123 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
     }
   },
 
+  // Agent window for agent selection actions — pooled like the action window, but a hidden
+  // instance is still in use (collapsed), so only close returns it to the pool.
+  // Managed by SelectionAgentWindowService, which sizes it per layout and shows it.
+  [WindowType.SelectionAgent]: {
+    type: WindowType.SelectionAgent,
+    lifecycle: 'pooled',
+    htmlPath: 'windows/selection/agent/index.html',
+    showMode: 'manual',
+    windowOptions: {
+      width: 560,
+      height: 160,
+      frame: false,
+      transparent: true,
+      autoHideMenuBar: true,
+      hasShadow: false,
+      thickFrame: false,
+      platformOverrides: {
+        mac: {
+          type: 'panel',
+          fullscreenable: false,
+          titleBarStyle: 'hidden',
+          trafficLightPosition: { x: 16, y: 16 }
+        }
+      },
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+        // Matches Main: the conversation renders local files (user avatar, attachments) as file:// URLs.
+        webSecurity: false,
+        devTools: true
+      }
+    },
+    behavior: {
+      macShowInDock: false
+    },
+    quirks: {
+      macRestoreFocusOnHide: true
+    },
+    poolConfig: {
+      standbySize: 1,
+      recycleMaxSize: 3,
+      decayInterval: 60,
+      inactivityTimeout: 300,
+      warmup: 'eager'
+    }
+  },
+
+  // Capsule stack of collapsed agent windows — one per display that has capsules, closed when its stack empties.
+  // Managed by SelectionAgentWindowService, which sizes it to the stack it measures and anchors it bottom-right.
+  // Pooled so the next first capsule appears without waiting for a renderer to boot.
+  [WindowType.SelectionCapsule]: {
+    type: WindowType.SelectionCapsule,
+    lifecycle: 'pooled',
+    htmlPath: 'windows/selection/capsule/index.html',
+    showMode: 'manual',
+    windowOptions: {
+      width: 240,
+      height: 52,
+      frame: false,
+      transparent: true,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      autoHideMenuBar: true,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false, // [macOS] must be false, as for the toolbar
+      movable: false,
+      hasShadow: false,
+      thickFrame: false,
+      // The capsules draw their own rounded surfaces, like the toolbar pill.
+      roundedCorners: false,
+      // Clicks reach the capsules without the window ever taking focus; macOS drops focus at show time instead.
+      platformOverrides: {
+        mac: {
+          type: 'panel',
+          hiddenInMissionControl: true,
+          acceptFirstMouse: true
+        },
+        win: {
+          type: 'toolbar',
+          focusable: false
+        },
+        linux: {
+          type: 'toolbar',
+          focusable: false
+        }
+      },
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+        devTools: isDev,
+        // A recycled host shows only after measuring its next stack, and a throttled hidden page draws no frames to measure.
+        backgroundThrottling: false
+      }
+    },
+    behavior: {
+      alwaysOnTop: { level: 'screen-saver' },
+      // Same as the toolbar: visible over full-screen apps without transforming the process type.
+      visibleOnAllWorkspaces: { enabled: true, visibleOnFullScreen: true, skipTransformProcessType: true },
+      macShowInDock: false
+    },
+    quirks: {
+      reapplyAlwaysOnTop: true
+    },
+    poolConfig: {
+      // Like the screenshot overlays: one per display, warmed by first use instead of kept resident.
+      standbySize: 0,
+      recycleMaxSize: 4,
+      decayInterval: 0,
+      inactivityTimeout: 600,
+      warmup: 'lazy'
+    }
+  },
+
   // Full-display capture overlay — one instance per display, opened and dismissed together.
   // Pooled because a session creates N windows at once and users re-trigger it repeatedly.
   [WindowType.Screenshot]: {
@@ -564,8 +700,7 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
-        // Required by every window on the shared preload: that bundle is code-split, and a
-        // sandboxed preload cannot require its chunks — it dies with "module not found".
+        // Keep the trusted shared-preload environment consistent with the other application windows.
         sandbox: false,
         devTools: true,
         // Declared on WebPreferences, NOT at the constructor-options root. Off because a red

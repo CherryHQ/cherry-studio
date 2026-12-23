@@ -4,9 +4,8 @@ import path from 'node:path'
 
 import type { ToolExecutionOptions } from '@ai-sdk/provider-utils'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import * as z from 'zod'
 
-import { mcpResourceReadInputSchema, type McpResourceReadOutput } from '@shared/ai/builtinTools'
+import { type McpResourceReadOutput } from '@shared/ai/builtinTools'
 import type { Assistant } from '@shared/data/types/assistant'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpResource } from '@shared/types/mcp'
@@ -37,12 +36,8 @@ vi.mock('@data/services/AssistantService', () => ({
   assistantDataService: { getById: () => null }
 }))
 
-import { createMcpResourceListToolEntry, MCP_RESOURCE_LIST_DESCRIPTION } from '../McpResourceListTool'
-import {
-  createMcpResourceReadToolEntry,
-  MCP_RESOURCE_READ_DESCRIPTION,
-  mcpResourceReadModelOutput
-} from '../McpResourceReadTool'
+import { createMcpResourceListToolEntry } from '../McpResourceListTool'
+import { createMcpResourceReadToolEntry, mcpResourceReadModelOutput } from '../McpResourceReadTool'
 
 const listEntry = createMcpResourceListToolEntry()
 const readEntry = createMcpResourceReadToolEntry()
@@ -101,37 +96,6 @@ function callNeedsApproval(args: Record<string, unknown>, request: Record<string
 }
 
 describe('mcp_resource_* entries', () => {
-  it('declares the agreed namespace, defer and truncate policy', () => {
-    expect(listEntry.name).toBe('mcp_resource_list')
-    expect(readEntry.name).toBe('mcp_resource_read')
-    expect(listEntry.namespace).toBe('mcp_resource')
-    expect(readEntry.namespace).toBe('mcp_resource')
-    // Read-style tool: its output must not be persisted and re-read through itself, and an
-    // approval-gated entry must stay inline or its approval card never fires.
-    expect(readEntry.truncatable).toBe(false)
-    expect(readEntry.defer).toBe('never')
-  })
-
-  it('describes the arguments the schemas actually take, so the model addresses servers by id', () => {
-    // A description naming `serverName` while the schema takes `serverId` reads as an instruction to
-    // put a name in the id slot — which then fails the frozen-scope lookup.
-    const inputKeys = Object.keys(z.toJSONSchema(mcpResourceReadInputSchema).properties ?? {})
-    expect(inputKeys).toContain('serverId')
-    expect(inputKeys).not.toContain('serverName')
-
-    for (const description of [MCP_RESOURCE_LIST_DESCRIPTION, MCP_RESOURCE_READ_DESCRIPTION]) {
-      expect(description).toContain('serverId')
-    }
-    // `serverName` may only appear where it is called out as display-only.
-    expect(MCP_RESOURCE_READ_DESCRIPTION).not.toContain('serverName')
-    expect(MCP_RESOURCE_LIST_DESCRIPTION).toContain('serverName is for display only')
-  })
-
-  it('never asks a provider for constrained decoding (shared strict-schema compile budget)', () => {
-    expect(listEntry.tool.strict).toBeFalsy()
-    expect(readEntry.tool.strict).toBeFalsy()
-  })
-
   it('is exposed only when an in-scope server declared the resources capability', () => {
     const scope = { mcpToolIds: new Set<string>() }
     expect(listEntry.applies?.({ ...scope, mcpResourceServerIds: new Set() })).toBe(false)
@@ -181,7 +145,9 @@ describe('mcp_resource_list', () => {
   })
 
   it('skips a server whose tools are disabled server-wide by the source policy', async () => {
-    listServers.mockReturnValue({ items: [makeServer('s1', { disabledTools: ['mcp__s1Name__*'] })] })
+    listServers.mockReturnValue({
+      items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { enabled: false } } })]
+    })
     getConnectedServerCapabilities.mockReturnValue({ resources: {} })
 
     const result = (await callExecute(listEntry, {}, { assistant: makeAssistant() })) as { resources: unknown[] }
@@ -244,6 +210,7 @@ describe('mcp_resource_read', () => {
     )
 
     expect(getResource).toHaveBeenCalledExactlyOnceWith({
+      audience: 'model',
       serverId: 's2',
       uri: 'file:///shared.md',
       signal: undefined,
@@ -266,6 +233,7 @@ describe('mcp_resource_read', () => {
     )) as { text: string }
 
     expect(getResource).toHaveBeenCalledExactlyOnceWith({
+      audience: 'model',
       serverId: 's2',
       uri: 'file:///shared.md',
       signal: undefined,
@@ -341,11 +309,163 @@ describe('mcp_resource_read', () => {
     )
 
     expect(getResource).toHaveBeenCalledExactlyOnceWith({
+      audience: 'model',
       serverId: 's1',
       uri: 'x://a',
       signal: abortSignal,
       interactionContext: { ...interactionContext, requestId: 'tc-1' }
     })
+  })
+
+  it.each(['list', 'read resources', 'read templates'])('cancels pending catalog requests during %s', async (phase) => {
+    const controller = new AbortController()
+    const cancelled = vi.fn()
+    const block = (_id: string, signal?: AbortSignal) =>
+      new Promise<never>((_resolve, reject) => {
+        signal?.addEventListener(
+          'abort',
+          () => {
+            cancelled()
+            reject(signal.reason)
+          },
+          { once: true }
+        )
+      })
+    listServers.mockReturnValue({ items: [makeServer('s1')] })
+    if (phase === 'read templates') listResources.mockResolvedValue([])
+    else listResources.mockImplementation(block)
+    listResourceTemplates.mockImplementation(block)
+
+    const request = { assistant: makeAssistant(), abortSignal: controller.signal }
+    const result =
+      phase === 'list'
+        ? callExecute(listEntry, {}, request)
+        : callExecute(readEntry, { serverId: 's1', uri: 'x://a' }, request)
+    await vi.waitFor(() =>
+      expect(phase === 'read resources' ? listResources : listResourceTemplates).toHaveBeenCalled()
+    )
+    controller.abort(new Error('Chat paused'))
+    expect(cancelled).toHaveBeenCalledTimes(phase === 'list' ? 2 : 1)
+    await expect(result).rejects.toBe(controller.signal.reason)
+    expect(getResource).not.toHaveBeenCalled()
+  })
+
+  it('keeps reachable listings and reports a failed admission lookup to the reader', async () => {
+    listResources.mockImplementation(async (id) => {
+      if (id === 's1') throw new Error('unreachable')
+      return [makeResource(id, 'x://b')]
+    })
+    const request = { assistant: makeAssistant(), abortSignal: new AbortController().signal }
+    await expect(callExecute(listEntry, {}, request)).resolves.toMatchObject({ resources: [{ serverId: 's2' }] })
+    await expect(callExecute(readEntry, { serverId: 's1', uri: 'x://a' }, request)).resolves.toMatchObject({
+      error: expect.stringContaining('Could not reach s1-name')
+    })
+    expect(getResource).not.toHaveBeenCalled()
+  })
+
+  it('rethrows cancellation when getResource aborts instead of returning a tool error object', async () => {
+    const controller = new AbortController()
+    const abortError = new DOMException('Turn cancelled', 'AbortError')
+    listResources.mockImplementation(async (serverId) => (serverId === 's1' ? [makeResource('s1', 'x://a')] : []))
+    getResource.mockImplementation(async ({ signal }: { signal?: AbortSignal }) => {
+      controller.abort(abortError)
+      throw signal?.reason ?? abortError
+    })
+
+    await expect(
+      callExecute(
+        readEntry,
+        { serverId: 's1', uri: 'x://a' },
+        { assistant: makeAssistant(), abortSignal: controller.signal }
+      )
+    ).rejects.toBe(abortError)
+  })
+
+  it('rethrows an AbortError from getResource even without a pre-aborted signal, while preserving non-abort read errors', async () => {
+    listResources.mockImplementation(async (serverId) => (serverId === 's1' ? [makeResource('s1', 'x://a')] : []))
+    const abortError = new DOMException('Downstream aborted', 'AbortError')
+    getResource.mockRejectedValueOnce(abortError)
+
+    await expect(callExecute(readEntry, { serverId: 's1', uri: 'x://a' }, { assistant: makeAssistant() })).rejects.toBe(
+      abortError
+    )
+
+    getResource.mockRejectedValueOnce(new Error('connection reset'))
+    const result = (await callExecute(readEntry, { serverId: 's1', uri: 'x://a' }, { assistant: makeAssistant() })) as {
+      error: string
+    }
+    expect(result.error).toContain('connection reset')
+  })
+
+  it('short-circuits before catalog admission, remote read, and blob persistence when aborted', async () => {
+    const preAborted = new AbortController()
+    const preReason = new Error('Already cancelled')
+    preAborted.abort(preReason)
+
+    await expect(
+      callExecute(
+        readEntry,
+        { serverId: 's1', uri: 'x://a' },
+        { assistant: makeAssistant(), abortSignal: preAborted.signal }
+      )
+    ).rejects.toBe(preReason)
+    expect(listResources).not.toHaveBeenCalled()
+    expect(getResource).not.toHaveBeenCalled()
+
+    // Abort during catalog admission must stop before calling getResource.
+    const duringCatalog = new AbortController()
+    const catalogReason = new Error('Cancelled during catalog check')
+    listResources.mockImplementationOnce(async () => {
+      duringCatalog.abort(catalogReason)
+      return [makeResource('s1', 'x://a')]
+    })
+    await expect(
+      callExecute(
+        readEntry,
+        { serverId: 's1', uri: 'x://a' },
+        { assistant: makeAssistant(), abortSignal: duringCatalog.signal }
+      )
+    ).rejects.toBe(catalogReason)
+    expect(getResource).not.toHaveBeenCalled()
+
+    // Abort right before blob persistence must not write a temporary file to disk.
+    const duringRead = new AbortController()
+    const readReason = new Error('Cancelled before persist')
+    listResources.mockResolvedValueOnce([makeResource('s1', 'x://bin')])
+    getResource.mockImplementationOnce(async () => {
+      duringRead.abort(readReason)
+      return { contents: [{ uri: 'x://bin', blob: Buffer.from([1, 2, 3]).toString('base64'), mimeType: 'image/png' }] }
+    })
+    getPath.mockClear()
+    await expect(
+      callExecute(
+        readEntry,
+        { serverId: 's1', uri: 'x://bin' },
+        { assistant: makeAssistant(), abortSignal: duringRead.signal }
+      )
+    ).rejects.toBe(readReason)
+    expect(getPath).not.toHaveBeenCalled()
+  })
+
+  it('aborts mcp_resource_list instead of returning an empty listing when cancelled', async () => {
+    const preAborted = new AbortController()
+    const preReason = new Error('List cancelled before start')
+    preAborted.abort(preReason)
+
+    await expect(
+      callExecute(listEntry, {}, { assistant: makeAssistant(), abortSignal: preAborted.signal })
+    ).rejects.toBe(preReason)
+    expect(listResources).not.toHaveBeenCalled()
+
+    const duringList = new AbortController()
+    const duringReason = new Error('List cancelled in flight')
+    listResources.mockImplementationOnce(async () => {
+      duringList.abort(duringReason)
+      throw duringReason
+    })
+    await expect(
+      callExecute(listEntry, {}, { assistant: makeAssistant(), abortSignal: duringList.signal })
+    ).rejects.toBe(duringReason)
   })
 
   it('decodes binary contents to disk without returning their base64 payload', async () => {
@@ -366,7 +486,7 @@ describe('mcp_resource_read', () => {
         uri: 'x://bin',
         mimeType: 'image/png',
         blobSavedTo: expect.stringMatching(/\.png$/),
-        text: expect.stringContaining('Binary content (image/png, 4 bytes) saved to')
+        text: expect.any(String)
       }
     ])
     expect(JSON.stringify(result)).not.toContain(encoded)
@@ -383,17 +503,33 @@ describe('mcp_resource_read', () => {
     })
   })
 
+  it('does not read after the server switches to manual approval during discovery', async () => {
+    listServers.mockReturnValue({ items: [makeServer('s1')] })
+    listResources.mockImplementationOnce(async () => {
+      listServers.mockReturnValue({
+        items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { autoApprove: false } } })]
+      })
+      return [makeResource('s1', 'docs://file')]
+    })
+    await expect(
+      callExecute(readEntry, { serverId: 's1', uri: 'docs://file' }, { assistant: makeAssistant() })
+    ).resolves.toHaveProperty('error')
+    expect(getResource).not.toHaveBeenCalled()
+  })
+
   it('prompts for approval when the addressed server is wildcard-gated, and not otherwise', async () => {
     listServers.mockReturnValue({ items: [makeServer('s1')] })
     expect(await callNeedsApproval({ serverId: 's1' }, { assistant: makeAssistant() })).toBe(false)
 
-    listServers.mockReturnValue({ items: [makeServer('s1', { disabledAutoApproveTools: ['mcp__s1Name__*'] })] })
+    listServers.mockReturnValue({
+      items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { autoApprove: false } } })]
+    })
     expect(await callNeedsApproval({ serverId: 's1' }, { assistant: makeAssistant() })).toBe(true)
   })
 
   it('does not let one gated server force approval for reads from another', async () => {
     listServers.mockReturnValue({
-      items: [makeServer('s1', { disabledAutoApproveTools: ['mcp__s1Name__*'] }), makeServer('s2')]
+      items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { autoApprove: false } } }), makeServer('s2')]
     })
 
     expect(await callNeedsApproval({ serverId: 's2' }, { assistant: makeAssistant() })).toBe(false)

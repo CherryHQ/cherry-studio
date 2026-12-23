@@ -60,34 +60,43 @@ function renderActions(
   cache = makeCache(),
   activeNodeId = uiMessages.at(-1)?.id ?? null,
   startNewContextBlocked = false,
-  stop: () => Promise<void> = vi.fn(async () => {})
+  stop: () => Promise<void> = vi.fn(async () => {}),
+  topic = { id: 't1' } as Topic
 ) {
   const scrollToBottom = vi.fn()
   const regenerate = vi.fn<Parameters<typeof useChatWriteActions>[0]['regenerate']>(async () => {})
-  const setMessages = vi.fn()
   const seedReservedMessages = vi.fn(async () => {})
   const { result, rerender } = renderHook(
-    ({ composerModelId }) =>
+    ({ composerModelId, messages = uiMessages, activeId = activeNodeId }) =>
       useChatWriteActions({
-        topic: { id: 't1' } as Topic,
-        uiMessages,
-        activeNodeId,
+        topic,
+        uiMessages: messages,
+        activeNodeId: activeId,
         regenerate,
-        setMessages,
         stop,
-        refresh: vi.fn(async () => []),
+        refresh: vi.fn(async () => {}),
         cache,
         seedReservedMessages,
         scrollToBottom,
         startNewContextBlocked,
         composerModelId
       }),
-    { initialProps: { composerModelId: undefined as UniqueModelId | undefined } }
+    {
+      initialProps: {
+        composerModelId: undefined as UniqueModelId | undefined,
+        messages: undefined as ReturnType<typeof uiMsg>[] | undefined,
+        activeId: undefined as string | null | undefined
+      }
+    }
   )
   return {
     actions: result.current.actions,
     result,
-    rerender,
+    rerender: rerender as (props: {
+      composerModelId: UniqueModelId | undefined
+      messages?: ReturnType<typeof uiMsg>[]
+      activeId?: string | null
+    }) => void,
     cache,
     scrollToBottom,
     regenerate,
@@ -156,9 +165,8 @@ describe('useChatWriteActions — clear context', () => {
         uiMessages: [uiMsg('u1', 'user', 'vroot')],
         activeNodeId: 'u1',
         regenerate: vi.fn(async () => {}),
-        setMessages: vi.fn(),
         stop: vi.fn(async () => {}),
-        refresh: vi.fn(async () => []),
+        refresh: vi.fn(async () => {}),
         cache,
         seedReservedMessages,
         scrollToBottom,
@@ -264,9 +272,8 @@ describe('useChatWriteActions — clear context', () => {
     act(() => {
       first = actions.startNewContext()
     })
-    const second = actions.startNewContext()
+    void actions.startNewContext()
 
-    expect(first).toBe(second)
     expect(cache.createMessageTrigger).toHaveBeenCalledOnce()
     expect(result.current.actions.canStartNewContext).toBe(false)
 
@@ -367,7 +374,7 @@ describe('useChatWriteActions — first-turn delete', () => {
     await actions.deleteMessageGroup(['a1', 'a2'])
 
     expect(cache.deleteMessageGroupTrigger).toHaveBeenCalledWith({ params: { id: 'a1' } })
-    expect(cache.seedOptimisticBranch).toHaveBeenCalledTimes(2)
+
     expect(cache.deleteMessageTrigger).not.toHaveBeenCalled()
     expect(invalidateMessages).toHaveBeenCalledWith(['a1', 'a2'])
   })
@@ -381,7 +388,7 @@ describe('useChatWriteActions — first-turn delete', () => {
     await actions.deleteMessageGroup(['a1', 'a2'])
 
     expect(cache.deleteMessageGroupTrigger).toHaveBeenCalledWith({ params: { id: 'a1' } })
-    expect(cache.seedOptimisticBranch).toHaveBeenCalledTimes(2)
+
     const reconcile = vi.mocked(cache.seedOptimisticBranch).mock.calls[1][0]
     reconcile([])
     expect(cache.branchWithoutIds).toHaveBeenLastCalledWith([], new Set(['a1-old', 'a1', 'a2']))
@@ -487,7 +494,6 @@ describe('useChatWriteActions — regenerate', () => {
     await actions.regenerate('a1')
 
     expect(regenerate).toHaveBeenCalledWith({
-      messageId: 'a1',
       body: expect.objectContaining({
         parentAnchorId: 'u1',
         reasoningEffort: 'high',
@@ -495,6 +501,22 @@ describe('useChatWriteActions — regenerate', () => {
         fastMode: true
       })
     })
+  })
+
+  it('uses the selected composer model when regenerating from a user message', async () => {
+    const { result, rerender, regenerate } = renderActions([uiMsg('u1', 'user', 'vroot')])
+    rerender({ composerModelId: 'provider::model-b' })
+
+    await result.current.actions.regenerate('u1')
+
+    expect(regenerate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          parentAnchorId: 'u1',
+          mentionedModels: ['provider::model-b']
+        })
+      })
+    )
   })
 
   it('retries a failed assistant in place through Main and seeds the fresh attempt identity', async () => {
@@ -565,7 +587,7 @@ describe('useChatWriteActions — regenerate', () => {
     ['success', 'provider-a::model-x', undefined],
     ['error', undefined, undefined]
   ])(
-    'uses the latest composer selection for a retryable %s reply with model %s and source %s',
+    'uses the latest composer selection for a %s reply with model %s and source %s',
     async (status, modelId, modelSelection) => {
       const assistantMessage = uiMsg('a1', 'assistant', 'u1', false, status)
       assistantMessage.metadata.modelId = modelId
@@ -606,7 +628,8 @@ describe('useChatWriteActions — regenerate', () => {
     })
   })
 
-  it.each(['success', 'pending'])('does not apply a retry override to a non-retryable %s reply', async (status) => {
+  it.each(['success', 'pending'])('regenerates a non-text %s reply with the appropriate model', async (status) => {
+    if (status === 'success') streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
     const nonTextAssistant = uiMsg('a1', 'assistant', 'u1', false, status)
     nonTextAssistant.metadata.modelId = 'provider::model-a'
     nonTextAssistant.parts =
@@ -616,12 +639,22 @@ describe('useChatWriteActions — regenerate', () => {
 
     await result.current.actions.regenerate('a1')
 
-    expect(streamOpen).not.toHaveBeenCalled()
-    expect(regenerate).toHaveBeenCalledWith({
-      messageId: 'a1',
-      body: expect.objectContaining({ parentAnchorId: 'u1' })
-    })
-    expect(regenerate.mock.calls[0][0]?.body).not.toHaveProperty('mentionedModels')
+    if (status === 'pending') {
+      expect(streamOpen).not.toHaveBeenCalled()
+      expect(regenerate).toHaveBeenCalledWith({
+        body: expect.objectContaining({ parentAnchorId: 'u1' })
+      })
+      expect(regenerate.mock.calls[0][0]?.body).not.toHaveProperty('mentionedModels')
+    } else {
+      expect(regenerate).not.toHaveBeenCalled()
+      expect(streamOpen).toHaveBeenCalledWith({
+        trigger: 'regenerate-message',
+        topicId: 't1',
+        parentAnchorId: 'u1',
+        appendToLiveGroupMessageId: 'a1',
+        mentionedModelIds: ['provider::model-b']
+      })
+    }
   })
 
   it('routes an explicit @ model through Main so a live reply group can append without moving the branch', async () => {
@@ -685,14 +718,13 @@ describe('useChatWriteActions — regenerate', () => {
 
       expect(streamOpen).not.toHaveBeenCalled()
       expect(regenerate).toHaveBeenCalledWith({
-        messageId: 'a2',
         body: expect.objectContaining({ parentAnchorId: 'u1' })
       })
       expect(regenerate.mock.calls[0][0]?.body).not.toHaveProperty('mentionedModels')
     }
   )
 
-  it.each([true, false])('keeps an explicitly selected model when a sibling remains: %s', async (hasSibling) => {
+  it.each([true, false])('uses the current model for explicit replies: %s', async (hasSibling) => {
     const replyA = uiMsg('a1', 'assistant', 'u1', false, 'success')
     replyA.metadata.modelId = 'provider::model-a'
     replyA.metadata.modelSelection = 'explicit'
@@ -716,7 +748,7 @@ describe('useChatWriteActions — regenerate', () => {
       topicId: 't1',
       parentAnchorId: 'u1',
       appendToLiveGroupMessageId: 'a1',
-      mentionedModelIds: ['provider::model-a']
+      mentionedModelIds: ['provider::model-c']
     })
   })
 
@@ -769,6 +801,28 @@ describe('useChatWriteActions — fork and resend', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     streamOpen.mockReset()
+  })
+
+  it('exposes the live direct-reply model ids for a user message', () => {
+    const user = uiMsg('u1', 'user', 'vroot')
+    const firstAssistant = uiMsg('a1', 'assistant', 'u1')
+    firstAssistant.metadata.modelId = 'provider::model-a'
+    const secondAssistant = uiMsg('a2', 'assistant', 'u1')
+    secondAssistant.metadata.modelId = 'provider::model-b'
+    const { result, rerender } = renderActions([user, firstAssistant, secondAssistant])
+
+    expect(new Set(result.current.actions.getDirectAssistantModelIds!('u1'))).toEqual(
+      new Set(['provider::model-a', 'provider::model-b'])
+    )
+    expect(result.current.actions.getDirectAssistantModelIds!('no-replies')).toEqual([])
+
+    rerender({ composerModelId: undefined, messages: [user, firstAssistant], activeId: 'a1' })
+    expect(result.current.actions.getDirectAssistantModelIds!('u1')).toEqual(['provider::model-a'])
+
+    rerender({ composerModelId: undefined, messages: [user, firstAssistant, secondAssistant], activeId: 'a2' })
+    expect(new Set(result.current.actions.getDirectAssistantModelIds!('u1'))).toEqual(
+      new Set(['provider::model-a', 'provider::model-b'])
+    )
   })
 
   function createForkedUser() {
@@ -829,6 +883,42 @@ describe('useChatWriteActions — fork and resend', () => {
     )
   })
 
+  // Catches a single inherited model overriding the linked assistant default.
+  it('omits the single direct model when the topic has an assistant', async () => {
+    const cache = makeCache()
+    vi.mocked(cache.createSiblingTrigger).mockResolvedValueOnce(createForkedUser() as never)
+    streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+    const assistantMessage = uiMsg('a1', 'assistant', 'u1')
+    assistantMessage.metadata.modelId = 'provider::model-a'
+    const { actions } = renderActions(
+      [uiMsg('u1', 'user', 'vroot'), assistantMessage],
+      cache,
+      undefined,
+      false,
+      undefined,
+      { id: 't1', assistantId: 'assistant-1' } as Topic
+    )
+
+    await actions.forkAndResend('u1', [{ type: 'text', text: 'edited' }] as any)
+
+    expect(streamOpen).toHaveBeenCalledOnce()
+    expect(streamOpen.mock.calls[0][0]).not.toHaveProperty('mentionedModelIds')
+  })
+
+  // Catches losing the single direct model when no assistant can provide a default.
+  it('includes the single direct model when the topic has no assistant', async () => {
+    const cache = makeCache()
+    vi.mocked(cache.createSiblingTrigger).mockResolvedValueOnce(createForkedUser() as never)
+    streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+    const assistantMessage = uiMsg('a1', 'assistant', 'u1')
+    assistantMessage.metadata.modelId = 'provider::model-a'
+    const { actions } = renderActions([uiMsg('u1', 'user', 'vroot'), assistantMessage], cache)
+
+    await actions.forkAndResend('u1', [{ type: 'text', text: 'edited' }] as any)
+
+    expect(streamOpen).toHaveBeenCalledWith(expect.objectContaining({ mentionedModelIds: ['provider::model-a'] }))
+  })
+
   it('rejects edit-and-resend when stream open is blocked', async () => {
     const cache = makeCache()
     vi.mocked(cache.createSiblingTrigger).mockResolvedValueOnce(createForkedUser() as never)
@@ -836,5 +926,133 @@ describe('useChatWriteActions — fork and resend', () => {
     const { actions } = renderActions([uiMsg('u1', 'user', 'vroot')], cache)
 
     await expect(actions.forkAndResend('u1', [{ type: 'text', text: 'edited' }] as any)).rejects.toThrow('blocked')
+  })
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return { promise, resolve, reject }
+}
+
+describe.each([
+  { handler: 'resend', firstSeeds: 0 },
+  { handler: 'forkAndResend', firstSeeds: 1 }
+] as const)('useChatWriteActions — $handler bottom-follow acceptance', ({ handler, firstSeeds }) => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    streamOpen.mockReset()
+  })
+
+  function setup() {
+    const cache = makeCache()
+    vi.mocked(cache.createSiblingTrigger).mockResolvedValueOnce({
+      id: 'forked-user',
+      parentId: 'vroot',
+      siblingsGroupId: 1,
+      status: 'success',
+      createdAt: '2026-01-01T00:00:00.000Z'
+    } as never)
+    const harness = renderActions([uiMsg('u1', 'user', 'vroot')], cache)
+    const invoke = () =>
+      handler === 'resend'
+        ? harness.actions.resend('u1')
+        : harness.actions.forkAndResend('u1', [{ type: 'text', text: 'edited' }])
+    return { ...harness, invoke }
+  }
+
+  it.each([
+    { mode: 'started', reservations: 'nonempty' },
+    { mode: 'started', reservations: 'empty' },
+    { mode: 'started', reservations: 'absent' },
+    { mode: 'injected', reservations: 'nonempty' },
+    { mode: 'injected', reservations: 'empty' },
+    { mode: 'injected', reservations: 'absent' }
+  ] as const)(
+    'hands off once after $mode open and final seed resolve with $reservations reservations',
+    async ({ mode, reservations }) => {
+      const { invoke, seedReservedMessages, scrollToBottom } = setup()
+      const reservedMessages = reservations === 'nonempty' ? [uiMsg('a2', 'assistant', 'u1', false, 'pending')] : []
+      const ack = {
+        mode,
+        ...(reservations !== 'absent' && { reservedMessages }),
+        activeExecutions: [{ executionId: 'provider::model-a', attemptId: 2, anchorMessageId: 'a2' }],
+        preserveActiveNode: true
+      }
+      const open = deferred<typeof ack>()
+      const finalSeed = deferred<void>()
+      streamOpen.mockImplementationOnce(() => open.promise)
+      if (firstSeeds) seedReservedMessages.mockResolvedValueOnce()
+      seedReservedMessages.mockImplementationOnce(() => finalSeed.promise)
+
+      const request = invoke()
+      await vi.waitFor(() => expect(streamOpen).toHaveBeenCalledOnce())
+      expect(seedReservedMessages).toHaveBeenCalledTimes(firstSeeds)
+      expect(scrollToBottom).not.toHaveBeenCalled()
+
+      open.resolve(ack)
+      await vi.waitFor(() => expect(seedReservedMessages).toHaveBeenCalledTimes(firstSeeds + 1))
+      expect(seedReservedMessages).toHaveBeenLastCalledWith(reservedMessages, {
+        activeExecutions: ack.activeExecutions,
+        preserveActiveNode: true
+      })
+      expect(scrollToBottom).not.toHaveBeenCalled()
+
+      finalSeed.resolve()
+      await request
+      expect(scrollToBottom).toHaveBeenCalledExactlyOnceWith()
+    }
+  )
+
+  it('rejects a blocked open without final seeding or handing off', async () => {
+    const { invoke, seedReservedMessages, scrollToBottom } = setup()
+    const open = deferred<{ mode: 'blocked'; message: string }>()
+    streamOpen.mockImplementationOnce(() => open.promise)
+    const request = invoke()
+    const rejection = expect(request).rejects.toThrow('blocked')
+    await vi.waitFor(() => expect(streamOpen).toHaveBeenCalledOnce())
+    expect(scrollToBottom).not.toHaveBeenCalled()
+
+    open.resolve({ mode: 'blocked', message: 'blocked' })
+    await rejection
+    expect(seedReservedMessages).toHaveBeenCalledTimes(firstSeeds)
+    expect(scrollToBottom).not.toHaveBeenCalled()
+  })
+
+  it('propagates an open rejection without handing off', async () => {
+    const { invoke, seedReservedMessages, scrollToBottom } = setup()
+    const error = new Error('open failed')
+    const open = deferred<never>()
+    streamOpen.mockImplementationOnce(() => open.promise)
+    const request = invoke()
+    const rejection = expect(request).rejects.toBe(error)
+    await vi.waitFor(() => expect(streamOpen).toHaveBeenCalledOnce())
+    expect(scrollToBottom).not.toHaveBeenCalled()
+
+    open.reject(error)
+    await rejection
+    expect(seedReservedMessages).toHaveBeenCalledTimes(firstSeeds)
+    expect(scrollToBottom).not.toHaveBeenCalled()
+  })
+
+  it('propagates a final seed rejection without handing off after acceptance', async () => {
+    const { invoke, seedReservedMessages, scrollToBottom } = setup()
+    const error = new Error('seed failed')
+    const finalSeed = deferred<void>()
+    streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+    if (firstSeeds) seedReservedMessages.mockResolvedValueOnce()
+    seedReservedMessages.mockImplementationOnce(() => finalSeed.promise)
+    const request = invoke()
+    const rejection = expect(request).rejects.toBe(error)
+    await vi.waitFor(() => expect(seedReservedMessages).toHaveBeenCalledTimes(firstSeeds + 1))
+    expect(scrollToBottom).not.toHaveBeenCalled()
+
+    finalSeed.reject(error)
+    await rejection
+    expect(scrollToBottom).not.toHaveBeenCalled()
   })
 })

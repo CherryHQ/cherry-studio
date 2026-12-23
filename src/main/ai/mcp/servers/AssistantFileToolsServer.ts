@@ -1,8 +1,9 @@
-import { type CallToolResult, McpServer } from '@modelcontextprotocol/server'
+import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 
 import { loggerService } from '@logger'
 import { listAgentSessionAttachments } from '@main/ai/messages/agentSessionAttachments'
 import {
+  READ_FILE_TITLE,
   READ_FILE_DESCRIPTION,
   readFile,
   readFileModelOutput
@@ -21,15 +22,30 @@ import {
 } from '@main/ai/tools/saveAttachment'
 import { isAbortError } from '@main/utils/error'
 import { READ_FILE_TOOL_NAME, readFileInputSchema } from '@shared/ai/builtinTools'
+import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 
 const logger = loggerService.withContext('McpServer:AssistantFileTools')
 
 interface AssistantFileToolContext {
   sessionId: string
   workspacePath: string
+  workspaceType: AgentWorkspaceType
 }
 
-// Failures stay opaque to the model: they can carry attachment entry ids or absolute paths.
+const MAX_FAILURE_TEXT = 500
+
+/** Surface an actionable reason without control characters or unbounded log text. */
+function failureText(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  const sanitized = Array.from(message, (char) => {
+    const code = char.charCodeAt(0)
+    return code < 0x20 || code === 0x7f ? ' ' : char
+  })
+    .join('')
+    .trim()
+  return sanitized ? sanitized.slice(0, MAX_FAILURE_TEXT) : 'Tool execution failed'
+}
+
 async function runTool(name: string, signal: AbortSignal, run: () => Promise<unknown>): Promise<CallToolResult> {
   try {
     const value = await run()
@@ -37,16 +53,14 @@ async function runTool(name: string, signal: AbortSignal, run: () => Promise<unk
   } catch (error) {
     if (signal.aborted || isAbortError(error)) throw error
     logger.error(`Tool error: ${name}`, error instanceof Error ? error : { error: String(error) })
-    return { content: [{ type: 'text', text: 'Tool execution failed' }], isError: true }
+    return { content: [{ type: 'text', text: failureText(error) }], isError: true }
   }
 }
 
-export function createAssistantFileToolsServer(context: AssistantFileToolContext): McpServer {
-  const server = new McpServer({ name: 'assistant-files', version: '1.0.0' })
-
+export function registerAssistantFileTools(server: McpServer, context: AssistantFileToolContext): void {
   server.registerTool(
     READ_FILE_TOOL_NAME,
-    { description: READ_FILE_DESCRIPTION, inputSchema: readFileInputSchema },
+    { title: READ_FILE_TITLE, description: READ_FILE_DESCRIPTION, inputSchema: readFileInputSchema },
     async (input, ctx) =>
       runTool(READ_FILE_TOOL_NAME, ctx.mcpReq.signal, async () => {
         const result = await readFile(
@@ -62,7 +76,7 @@ export function createAssistantFileToolsServer(context: AssistantFileToolContext
 
   server.registerTool(
     SAVE_ATTACHMENT_TOOL_NAME,
-    { description: SAVE_ATTACHMENT_DESCRIPTION, inputSchema: saveAttachmentInputSchema },
+    { title: 'Save attachment', description: SAVE_ATTACHMENT_DESCRIPTION, inputSchema: saveAttachmentInputSchema },
     async (input, ctx) =>
       runTool(SAVE_ATTACHMENT_TOOL_NAME, ctx.mcpReq.signal, () =>
         saveAttachmentToWorkspace(
@@ -76,12 +90,10 @@ export function createAssistantFileToolsServer(context: AssistantFileToolContext
 
   server.registerTool(
     MOVE_TO_TRASH_TOOL_NAME,
-    { description: MOVE_TO_TRASH_DESCRIPTION, inputSchema: moveToTrashInputSchema },
+    { title: 'Move to trash', description: MOVE_TO_TRASH_DESCRIPTION, inputSchema: moveToTrashInputSchema },
     async (input, ctx) =>
       runTool(MOVE_TO_TRASH_TOOL_NAME, ctx.mcpReq.signal, () =>
-        moveWorkspaceItemToTrash(context.workspacePath, input, ctx.mcpReq.signal)
+        moveWorkspaceItemToTrash(context.workspacePath, input, ctx.mcpReq.signal, context.workspaceType)
       )
   )
-
-  return server
 }

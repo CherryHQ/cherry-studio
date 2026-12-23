@@ -2,7 +2,7 @@ import type { ReasoningEffort } from '../schemas/enums'
 import type { ReasoningSupport } from '../schemas/model'
 import type { ProviderModelOverride } from '../schemas/provider-models'
 import type { ReasoningWireProfile } from '../schemas/reasoningWire'
-import { defineProvider } from './types'
+import { defineProvider, type ProviderModelTemplate } from './types'
 import { modeWire, openaiResponsesSummaryWire } from './wires'
 
 const fixedSupport: ReasoningSupport = { controls: [] }
@@ -65,6 +65,7 @@ const chatEffortModels: Array<{
       output: { currency: 'USD', perMillionTokens: 0.5 }
     }
   },
+  { modelId: 'glm-5-4', values: ['low', 'high', 'max'], defaultEffort: 'max' },
   { modelId: 'hy3', values: ['none', 'low', 'high'] },
   { modelId: 'kimi-k3', values: ['max'] },
   { modelId: 'minimax-m3-1-flash', values: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'max' },
@@ -86,7 +87,7 @@ const qwenBudgetModels = [
   { max: 262_144, modelId: 'qwen3-8-max' }
 ]
 
-const endpointOverrides: Partial<ProviderModelOverride>[] = [
+const endpointOverrides: ProviderModelTemplate[] = [
   ...chatFixedModels.map((modelId) => ({
     modelId,
     endpointTypes: ['openai-chat-completions' as const],
@@ -103,6 +104,7 @@ const endpointOverrides: Partial<ProviderModelOverride>[] = [
     }
   })),
   { modelId: 'longcat-2-0', endpointTypes: ['openai-chat-completions'] },
+  { modelId: 'step-5', endpointTypes: ['openai-chat-completions'] },
   // models.dev routes Zen Go's Grok 4.5 through `@ai-sdk/openai` (Responses); the Go endpoint table
   // still prints chat/completions, so Chat stays selectable behind the Responses default (#17860).
   {
@@ -210,5 +212,15 @@ export default defineProvider({
     }
   },
   modelsDevProvider: 'opencode-go',
-  overrides: endpointOverrides
+  modelsDevEndpoint: (sdk) => {
+    switch (sdk) {
+      case '@ai-sdk/anthropic':
+        return 'anthropic-messages'
+      case '@ai-sdk/openai':
+        return 'openai-responses'
+      default:
+        return 'openai-chat-completions'
+    }
+  },
+  modelTemplates: endpointOverrides
 })

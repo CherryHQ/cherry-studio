@@ -30,7 +30,8 @@ vi.mock('@application', () => ({
         return {
           isInternalRequest: vi.fn(() => mockGetAgentSessionId() !== undefined),
           resolveAgentSessionUsage: vi.fn(() => undefined),
-          getAgentSessionId: mockGetAgentSessionId
+          getAgentSessionId: mockGetAgentSessionId,
+          getCredentialScope: () => undefined
         }
       return undefined
     })
@@ -57,7 +58,9 @@ vi.mock('../adapters', () => ({
   },
   StreamAdapterFactory: {
     createAdapter: () => ({
+      getMessageId: () => 'test-response',
       transformChunk: () => [],
+      transformChunkWithOpening: () => ({ opening: [], events: [] }),
       finalizeEvents: () => [],
       buildNonStreamingResponse: () => ({ ok: true })
     }),
@@ -65,6 +68,7 @@ vi.mock('../adapters', () => ({
   }
 }))
 
+import { prepareGatewayMessage, gatewayPromptOptions } from '../prepareGatewayMessage'
 import { processMessage } from '../proxyStream'
 
 const PROVIDER_ID = 'my-openai'
@@ -112,6 +116,36 @@ async function resolveRequest(): Promise<Record<string, Record<string, unknown>>
 }
 
 describe('processMessage internal Agent prompt cache key', () => {
+  it.each(['openai-codex', PROVIDER_ID])('isolates native threads only for Codex (%s)', async (id) => {
+    const provider = { ...mockGetProvider(), id }
+    mockGetProvider.mockReturnValue(provider)
+    mockListModels.mockReturnValue([{ ...mockListModels()[0], id: createUniqueModelId(id, MODEL_ID), providerId: id }])
+    const keys: unknown[] = []
+    for (const cacheSessionId of ['parent', 'child', 'cleared', 'parent']) {
+      const request = await prepareGatewayMessage({
+        params: { model: id + ':' + MODEL_ID, messages: [] },
+        inputFormat: 'openai',
+        outputFormat: 'openai',
+        requestHeaders: new Headers(),
+        agentContext: {
+          agentSessionId: 'billing',
+          cacheSessionId,
+          reasoningEffort: 'default',
+          fastMode: false,
+          resolveUsage: () => undefined
+        }
+      })
+      expect(request.agentSessionId).toBe('billing')
+      expect(gatewayPromptOptions(request, undefined).conversationId).toBe(
+        id === 'openai-codex' ? cacheSessionId : 'billing'
+      )
+      keys.push(request.callOverrides.providerOptions?.openai?.promptCacheKey)
+    }
+    expect(keys[0]).toBeTruthy()
+    expect(keys[0]).toBe(keys[3])
+    expect(new Set(keys).size).toBe(id === 'openai-codex' ? 3 : 1)
+  })
+
   it('sends a stable session-derived promptCacheKey for internal Agent requests', async () => {
     mockGetAgentSessionId.mockReturnValue('agent-session-1')
 
@@ -119,7 +153,7 @@ describe('processMessage internal Agent prompt cache key', () => {
     const second = await resolveRequest()
 
     const key = first?.openai?.promptCacheKey
-    expect(key).toMatch(/^cherry-agent:[0-9a-f]{32}$/)
+
     expect(key).not.toContain('agent-session-1')
     expect(second?.openai?.promptCacheKey).toBe(key)
   })

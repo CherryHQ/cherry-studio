@@ -5,7 +5,10 @@ import { BaseService } from '@main/core/lifecycle'
 
 import { ComputerUseService } from '../ComputerUseService'
 
-vi.mock('@cherrystudio/computer-use', () => ({ ComputerUse: { start: vi.fn() } }))
+vi.mock(import('@cherrystudio/computer-use'), async (original) => ({
+  ...(await original()),
+  ComputerUse: { start: vi.fn() }
+}))
 
 class TestService extends ComputerUseService {
   stop() {
@@ -17,16 +20,27 @@ const unknown: PermissionStatus = {
   permissions: [{ id: 'accessibility', label: 'Accessibility', status: 'unknown', interaction: 'systemSettings' }]
 }
 
+function permissionResult(status: PermissionStatus) {
+  return process.platform === 'darwin' ? { ...status, features: { pointerActivity: false, lockedUse: false } } : status
+}
+
 function client(overrides: Partial<ComputerUseClient> = {}): ComputerUseClient {
   return {
-    getCapabilities: vi.fn(),
+    getAppIcon: async () => ({ status: 'unavailable' }),
+    getCapabilities: async () => ({ platform: 'darwin', capabilities: [] }),
     listApps: vi.fn(),
     openAppSession: vi.fn(),
     listAppSessions: vi.fn(),
     stopAppSession: vi.fn(),
     getAppState: vi.fn(),
     act: vi.fn(),
-    ...{ resolveApp: vi.fn(), resolveAppIdentity: vi.fn(), perform: vi.fn() },
+    resolveApp: vi.fn(),
+    resolveAppIdentity: vi.fn(),
+    perform: vi.fn(),
+    listWindows: vi.fn(),
+    getWindowInventory: vi.fn(),
+    queryControls: vi.fn(),
+    query: vi.fn(),
     onClosed: vi.fn(),
     getPermissionStatus: vi.fn().mockResolvedValue(unknown),
     requestPermissions: vi.fn().mockResolvedValue(unknown),
@@ -54,16 +68,16 @@ describe('ComputerUseService permission sessions', () => {
       .mockResolvedValueOnce(refreshed)
     const service = new TestService()
     expect(ComputerUse.start).not.toHaveBeenCalled()
-    expect(await service.getPermissionStatus()).toEqual(unknown)
+    expect(await service.getPermissionStatus()).toEqual(permissionResult(unknown))
     expect(first.requestPermissions).not.toHaveBeenCalled()
     expect(first.close).toHaveBeenCalledOnce()
-    expect(await service.requestPermissions(['accessibility'])).toEqual(unknown)
+    expect(await service.requestPermissions(['accessibility'])).toEqual(permissionResult(unknown))
     expect(request.requestPermissions).toHaveBeenCalledWith(
       { ids: ['accessibility'] },
       { signal: expect.any(AbortSignal) }
     )
     expect(request.close).toHaveBeenCalledOnce()
-    expect(await service.getPermissionStatus()).toEqual(granted)
+    expect(await service.getPermissionStatus()).toEqual(permissionResult(granted))
     expect(refreshed.close).toHaveBeenCalledOnce()
   })
 
@@ -88,8 +102,8 @@ describe('ComputerUseService permission sessions', () => {
     expect(request.close).not.toHaveBeenCalled()
     expect(ComputerUse.start).toHaveBeenCalledOnce()
     dismissed.resolve(unknown)
-    expect(await pending).toEqual(unknown)
-    expect(await refresh).toEqual(granted)
+    expect(await pending).toEqual(permissionResult(unknown))
+    expect(await refresh).toEqual(permissionResult(granted))
     expect(request.close).toHaveBeenCalledOnce()
     expect(refreshed.close).toHaveBeenCalledOnce()
   })
@@ -100,7 +114,7 @@ describe('ComputerUseService permission sessions', () => {
     const service = new TestService()
     await expect(service.getPermissionStatus()).rejects.toThrow('disconnected')
     expect(failed.close).toHaveBeenCalledOnce()
-    expect(await service.getPermissionStatus()).toEqual(unknown)
+    expect(await service.getPermissionStatus()).toEqual(permissionResult(unknown))
   })
 
   it('shutdown cancels active work, drains cleanup, and prevents queued prompts from starting', async () => {
@@ -132,4 +146,38 @@ describe('ComputerUseService permission sessions', () => {
     expect(ComputerUse.start).toHaveBeenCalledOnce()
     await expect(service.getPermissionStatus()).rejects.toMatchObject({ name: 'AbortError' })
   })
+})
+
+it('queries icons without app control and closes the presentation client', async () => {
+  let closed = false
+  const native = Object.assign(client(), {
+    getAppIcon: async ({ identity }: { identity: string }) => {
+      expect(identity).toBe('com.apple.finder')
+      return { status: 'available', icon: { mimeType: 'image/png', dataBase64: 'aWNvbg==' } }
+    },
+    openAppSession: async () => {
+      throw new Error('Icon lookup must not open control')
+    },
+    close: async () => {
+      closed = true
+    }
+  })
+  vi.mocked(ComputerUse.start).mockResolvedValue(native)
+  const service = new TestService()
+  expect(await service.getAppIcon('com.apple.finder')).toEqual({
+    status: 'available',
+    icon: { mimeType: 'image/png', dataBase64: 'aWNvbg==' }
+  })
+  expect(closed).toBe(true)
+  expect(service.getControls()).toEqual([])
+})
+
+it('rejects invalid icon payloads', async () => {
+  vi.mocked(ComputerUse.start).mockResolvedValueOnce(
+    Object.assign(client(), {
+      getAppIcon: async () => ({ status: 'available', icon: { mimeType: 'image/svg+xml', dataBase64: 'YQ==' } })
+    })
+  )
+  const service = new TestService()
+  await expect(service.getAppIcon('com.apple.finder')).rejects.toThrow()
 })

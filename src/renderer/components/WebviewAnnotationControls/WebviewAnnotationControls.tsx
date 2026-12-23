@@ -196,7 +196,7 @@ export function WebviewAnnotationControls({
             align="center"
             sideOffset={8}
             collisionPadding={8}
-            className="flex max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1rem)] flex-col gap-3 overflow-y-auto rounded-xl border-border-strong p-3 shadow-lg">
+            className="flex max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1rem)] flex-col gap-3 overflow-y-auto p-3">
             <div className="min-h-0 min-w-0 overflow-y-auto">
               <AnnotationCommentEditor
                 initialComment={editor.draft}
@@ -284,10 +284,7 @@ function AnnotationCommentEditor({
 }: AnnotationCommentEditorProps) {
   // Captured once: the parent remounts this component per editor request.
   const [initialContent] = useState(() => createComposerDraftContent({ text: initialComment, tokens: [] }))
-  const extensions = useMemo(
-    () => createComposerEditorPreset({ placeholder: ({ editor }) => (editor.isEmpty ? placeholder : '') }),
-    [placeholder]
-  )
+  const extensions = useMemo(() => createComposerEditorPreset({ placeholder }), [placeholder])
   const editor = useRichTextEditorKernel({
     extensions,
     content: initialContent,

@@ -21,7 +21,7 @@ Reasoning controls have an additional model-capability/request-encoding boundary
                                    buildProviderModels
 ```
 
-The pipeline never reads its own previous output — the JSON is a function of `src/**` plus the upstream catalogs (models.dev / OpenRouter, read **live**). It is deterministic for fixed inputs, but since upstream is live, regenerating on different days can absorb upstream metadata/pricing drift. The catalog is kept honest not by byte-reproducibility but by the [no-hand-edit guard](#the-no-hand-edit-guard).
+Full generation takes the source declarations, the upstream feeds, and the starting `data/models.json` and `data/provider-models.json`. It carries forward missing base models that offers still reference and exact offers for declared templates missing from a fresh listing. To replay a refresh, use the same starting files and capture the same upstream feeds. The [no-hand-edit guard](#the-no-hand-edit-guard) checks whether changes to generated files accompany source changes.
 
 ## The three output files
 
@@ -57,7 +57,8 @@ A provider declares how to connect + what it serves. Fields:
   `providers.json` (minus `description`, which is templated).
 - `modelsDevProvider` — models.dev key whose listing is this provider's served catalog (with per-model pricing). **Generation-only**, not emitted to `providers.json`.
 - `fetchModels()` — or pull the served list from the provider's own API.
-- `overrides[]` — manual `ProviderModelOverride`s for what the runtime can't derive: bedrock arns, `apiModelId` maps, pricing, image transport, endpoint-keyed reasoning contracts, `disabled`, and standalone models.
+- `overrides[]` — models the provider serves, each with its exact request `apiModelId` (type-required; `modelId` defaults to its canonical key), plus what the runtime can't derive: bedrock arns, pricing, image transport, endpoint-keyed reasoning contracts, `disabled`, and standalone models.
+- `modelTemplates[]` — metadata merged into `modelsDevProvider` listings by canonical `modelId`; the request id comes from the listing.
 
 `openaiCompatible({ id, name, baseUrl, … })` is the helper for the ~half of providers that are a plain OpenAI-compatible endpoint.
 

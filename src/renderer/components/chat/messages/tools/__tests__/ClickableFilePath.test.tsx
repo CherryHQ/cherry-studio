@@ -126,15 +126,19 @@ describe('ClickableFilePath', () => {
     mockPlatform.value = 'darwin'
     setInlineFilePathHomePath(undefined)
     metadata = { kind: 'file', type: 'text', mime: 'text/plain', size: 4, createdAt: 0, modifiedAt: 0 }
-    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => ({
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, input) => ({
       ok: true,
-      data: route === 'file.get_metadata' ? metadata : { content: bytes }
+      data:
+        route === 'file.read_text'
+          ? await mockReadText((input as { path: string }).path)
+          : route === 'file.get_metadata'
+            ? metadata
+            : { content: bytes }
     }))
     mockReadText.mockResolvedValue('  original text\n')
     mockSave.mockResolvedValue('/tmp/saved.ts')
     vi.stubGlobal('api', {
       ...window.api,
-      fs: { readText: mockReadText },
       file: { ...window.api.file, save: mockSave }
     })
   })
@@ -153,6 +157,17 @@ describe('ClickableFilePath', () => {
     await user.hover(screen.getByRole('link', { name: 'report.ts' }))
 
     expect(await screen.findByRole('tooltip')).toHaveTextContent(expectedPath)
+  })
+
+  it('opens a structured source location without putting the line number into the file path', async () => {
+    renderWithProvider(<ClickableFilePath path="/tmp/中文 项目/report.ts" line={42} />, {
+      openArtifactFile: mockOpenArtifactFile
+    })
+    const link = screen.getByRole('link', { name: /report\.ts\s*:42/ })
+    await userEvent.click(link)
+    expect(mockOpenArtifactFile).toHaveBeenLastCalledWith('/tmp/中文 项目/report.ts', { line: 42 })
+    await userEvent.keyboard('{Enter}')
+    expect(mockOpenArtifactFile).toHaveBeenCalledTimes(2)
   })
 
   it('should open relative paths directly', async () => {
@@ -232,7 +247,7 @@ describe('ClickableFilePath', () => {
     })
   })
 
-  it('should strip line suffixes before opening', async () => {
+  it('separates line and column from the filesystem path', async () => {
     renderWithProvider(<ClickableFilePath path="src/renderer/src/index.tsx:42:5" />, {
       openArtifactFile: mockOpenArtifactFile
     })
@@ -240,7 +255,7 @@ describe('ClickableFilePath', () => {
     fireEvent.click(screen.getByRole('link', { name: 'src/renderer/src/index.tsx' }))
 
     await waitFor(() => {
-      expect(mockOpenArtifactFile).toHaveBeenCalledWith('src/renderer/src/index.tsx')
+      expect(mockOpenArtifactFile).toHaveBeenCalledWith('src/renderer/src/index.tsx', { line: 42, column: 5 })
     })
   })
 
@@ -254,7 +269,7 @@ describe('ClickableFilePath', () => {
     fireEvent.click(screen.getByRole('link', { name: path }))
 
     await waitFor(() => {
-      expect(mockOpenArtifactFile).toHaveBeenCalledWith('/tmp/report(final)[v2].ts')
+      expect(mockOpenArtifactFile).toHaveBeenCalledWith('/tmp/report(final)[v2].ts', { line: 42, column: 5 })
     })
   })
 

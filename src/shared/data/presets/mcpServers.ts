@@ -13,7 +13,9 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 import { type BuiltinMcpServerName, BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 /** A builtin server as declared in code; the `id` is assigned by the database on install. */
-export type McpServerPreset = Omit<McpServer, 'id' | 'name'> & { name: BuiltinMcpServerName }
+export type McpServerPreset = Omit<McpServer, 'id' | 'name' | 'createdAt' | 'updatedAt'> & {
+  name: BuiltinMcpServerName
+}
 
 /** Frozen because both the renderer catalog and the seeder read these objects live. */
 const freezePresets = (presets: McpServerPreset[]): readonly Readonly<McpServerPreset>[] =>
@@ -22,12 +24,45 @@ const freezePresets = (presets: McpServerPreset[]): readonly Readonly<McpServerP
       if (preset.env) Object.freeze(preset.env)
       if (preset.headers) Object.freeze(preset.headers)
       if (preset.args) Object.freeze(preset.args)
+      if (preset.toolSettings) {
+        Object.values(preset.toolSettings).forEach(Object.freeze)
+        Object.freeze(preset.toolSettings)
+      }
       return Object.freeze(preset)
     })
   )
 
+const requireApproval = (names: readonly string[]) =>
+  Object.fromEntries(names.map((name) => [name, { autoApprove: false }]))
 const filesystemManualApprovalTools = ['write', 'edit', 'delete'] as const
-const evolinkManualApprovalTools = ['generate_image', 'generate_video', 'generate_audio'] as const
+
+// Require confirmation before spending Kling credits or deleting assets. Keep read-only tools such as query_tasks available for polling.
+const klingManualApprovalTools = [
+  'text_to_image',
+  'image_to_image',
+  'text_to_video',
+  'image_to_video',
+  'omni_ref_video',
+  'motion_control',
+  'text_to_audio',
+  'audio_edit',
+  'draft_to_final_video',
+  'element_delete',
+  'voice_delete'
+] as const
+
+// Every EvoLink tool that can spend the user's balance. Model search, quotes and task status stay on auto-approve.
+const evolinkManualApprovalTools = [
+  'generate_image',
+  'generate_video',
+  'generate_audio',
+  'generate_workflow_media',
+  'analyze_video',
+  'ad_clone_generate',
+  'ad_clone_resume',
+  'ad_refresh_generate',
+  'ad_refresh_resume'
+] as const
 
 export const PRESET_MCP_SERVERS = freezePresets([
   {
@@ -57,21 +92,8 @@ export const PRESET_MCP_SERVERS = freezePresets([
     isTrusted: true
   },
   {
-    name: BuiltinMcpServerNames.evolink,
-    reference: 'https://evolink.ai/mcp',
-    type: 'streamableHttp',
-    baseUrl: 'https://mcp.evolink.ai/mcp',
-    headers: { APP: 'Cherry Studio' },
-    // Every call to these tools spends the user's EvoLink balance, so each one asks for approval.
-    disabledAutoApproveTools: [...evolinkManualApprovalTools],
-    isActive: false,
-    provider: 'EvoLink',
-    installSource: 'builtin',
-    isTrusted: true
-  },
-  {
     name: BuiltinMcpServerNames.mcpAutoInstall,
-    reference: 'https://docs.cherry-ai.com/advanced-basic/mcp/auto-install',
+    reference: 'https://cherryai.com/docs/en/advanced-basic/extensions/mcp/',
     type: 'stdio',
     command: 'npx',
     args: ['-y', '@mcpmarket/mcp-auto-install', 'connect', '--json'],
@@ -125,7 +147,7 @@ export const PRESET_MCP_SERVERS = freezePresets([
     name: BuiltinMcpServerNames.filesystem,
     type: 'inMemory',
     // An unconfigured server uses <userData>/Workspace; a platform-shaped path would bypass that fallback.
-    disabledAutoApproveTools: [...filesystemManualApprovalTools],
+    toolSettings: requireApproval(filesystemManualApprovalTools),
     shouldConfig: true,
     isActive: false,
     provider: 'CherryAI',
@@ -175,5 +197,47 @@ export const PRESET_MCP_SERVERS = freezePresets([
     provider: 'Nowledge',
     installSource: 'builtin',
     isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.kling,
+    reference: 'https://kling.ai/',
+    type: 'streamableHttp',
+    baseUrl: 'https://kling.ai/mcp/plugin',
+    toolSettings: requireApproval(klingManualApprovalTools),
+    isActive: false,
+    provider: 'Kling AI',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.klingCn,
+    reference: 'https://klingai.com/app/mcp/guide',
+    type: 'streamableHttp',
+    baseUrl: 'https://klingai.com/mcp/plugin',
+    toolSettings: requireApproval(klingManualApprovalTools),
+    isActive: false,
+    provider: 'Kling AI',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.evolink,
+    reference: 'https://evolink.ai/mcp',
+    type: 'streamableHttp',
+    baseUrl: 'https://mcp.evolink.ai/mcp',
+    headers: { APP: 'Cherry Studio' },
+    toolSettings: requireApproval(evolinkManualApprovalTools),
+    isActive: false,
+    provider: 'EvoLink',
+    installSource: 'builtin',
+    isTrusted: true
   }
 ])
+
+/** Presets that can run without user setup or a separately installed application. */
+export const FEATURED_MCP_PRESETS = PRESET_MCP_SERVERS.filter(
+  ({ name }) =>
+    name === BuiltinMcpServerNames.sequentialThinking ||
+    name === BuiltinMcpServerNames.fetch ||
+    name === BuiltinMcpServerNames.python
+)

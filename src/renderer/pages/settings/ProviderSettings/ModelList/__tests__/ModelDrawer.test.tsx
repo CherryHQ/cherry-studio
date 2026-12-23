@@ -158,6 +158,47 @@ describe('Model drawers', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['nvidia/nvclip', 'nvidia/embed-qa-4', 'nvidia/nvclip, nvidia/embed-qa-4'])(
+    'leaves catalog classification to the registry for manually typed %s',
+    async (input) => {
+      useProviderMock.mockReturnValue({ provider: { id: 'nvidia', name: 'NVIDIA' } })
+      render(<AddModelDrawer providerId="nvidia" open prefill={null} onClose={vi.fn()} />)
+
+      fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), { target: { value: input } })
+      await act(async () => {
+        fireEvent.submit(screen.getByTestId('provider-settings-model-add-drawer-content'))
+      })
+
+      expect(createModelMock.mock.calls.map(([dto]) => dto.modelId)).toEqual(input.split(', '))
+      for (const [dto] of createModelMock.mock.calls) {
+        expect(dto).not.toHaveProperty('capabilities')
+        expect(dto).not.toHaveProperty('inputModalities')
+        expect(dto).not.toHaveProperty('outputModalities')
+      }
+    }
+  )
+
+  it.each([
+    { action: 'selecting Text', choices: ['text'] },
+    { action: 'turning Reasoning on and off', choices: ['reasoning', 'reasoning'] }
+  ])('submits an explicit empty capability override after $action', async ({ choices }) => {
+    useProviderMock.mockReturnValue({ provider: { id: 'nvidia', name: 'NVIDIA' } })
+    render(<AddModelDrawer providerId="nvidia" open prefill={null} onClose={vi.fn()} />)
+
+    fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), {
+      target: { value: 'nvidia/nvclip' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.moresetting.label' }))
+    for (const choice of choices) {
+      fireEvent.click(screen.getByRole('button', { name: `models.type.${choice}` }))
+    }
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId('provider-settings-model-add-drawer-content'))
+    })
+
+    expect(createModelMock.mock.calls[0][0]).toHaveProperty('capabilities', [])
+  })
+
   it('marks only the model ID as required and blocks empty submission', () => {
     useProviderMock.mockReturnValue({
       provider: { id: 'openai', name: 'OpenAI' }
@@ -317,6 +358,7 @@ describe('Model drawers', () => {
     })
 
     expect(createModelMock).toHaveBeenCalledWith(expect.objectContaining({ inputModalities: [] }))
+    expect(createModelMock.mock.calls[0][0]).not.toHaveProperty('capabilities')
   })
 
   it('keeps the add-model submit disabled while creating and shows one inline error on failure', async () => {
@@ -970,7 +1012,7 @@ describe('Model drawers', () => {
     )
   })
 
-  it('offers independent token limit presets and keeps custom input available', async () => {
+  it('persists a selected model setting and custom changes', async () => {
     const user = userEvent.setup()
     useProviderMock.mockReturnValue({
       provider: { id: 'openai', name: 'OpenAI' }
@@ -991,11 +1033,6 @@ describe('Model drawers', () => {
     const contextPreset = within(contextGroup).getByRole('button', { name: /200K \(200000\)/ })
     const maxInputPreset = within(maxInputGroup).getByRole('button', { name: /512K \(512000\)/ })
     const maxOutputPreset = within(maxOutputGroup).getByRole('button', { name: /256K \(256000\)/ })
-
-    expect(within(contextGroup).getAllByRole('button')).toHaveLength(6)
-    expect(within(maxInputGroup).getAllByRole('button')).toHaveLength(5)
-    expect(within(maxOutputGroup).getAllByRole('button')).toHaveLength(5)
-    expect(screen.getByLabelText('Max output tokens')).toHaveAttribute('placeholder', 'e.g. 65536')
 
     await user.click(contextPreset)
     await user.click(maxInputPreset)

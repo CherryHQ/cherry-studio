@@ -1,4 +1,5 @@
-import { escapeCode as escape, plainTokens, type SnapshotExecutor } from '@cherrystudio/ui/code-highlight'
+import { plainCodeBlockTokens } from '@cherrystudio/ui/code-block'
+import { escapeCode as escape, type SnapshotExecutor } from '@cherrystudio/ui/code-highlight'
 import { loggerService } from '@logger'
 import type {
   HighlightRange,
@@ -7,10 +8,13 @@ import type {
   HighlightResult,
   HighlightValue
 } from '@renderer/types/codeHighlight'
+// oxlint-disable-next-line import/default -- Vite exports the worker URL for ?worker&url.
+import codeHighlightWorkerUrl from '@renderer/workers/codeHighlight.worker.ts?worker&url'
 
 const logger = loggerService.withContext('CodeHighlightService')
 
 class MissingSession extends Error {}
+class SessionClosed extends Error {}
 interface Session {
   id: string
   code: string
@@ -39,7 +43,7 @@ class CodeHighlightService {
 
   private request(request: HighlightRequest): Promise<HighlightValue> {
     if (!this.worker) {
-      const worker = new Worker(new URL('../workers/codeHighlight.worker.ts', import.meta.url), { type: 'module' })
+      const worker = new Worker(codeHighlightWorkerUrl, { type: 'module' })
       this.worker = worker
       this.generation++
       worker.onmessage = ({ data }: MessageEvent<HighlightResponse>) => {
@@ -118,7 +122,7 @@ class CodeHighlightService {
     }
     const current = session
     const run = async () => {
-      if (current.closed) throw new Error('Highlight session closed')
+      if (current.closed) throw new SessionClosed('Highlight session closed')
       const open = async () => {
         await this.request({
           type: 'open',
@@ -135,7 +139,7 @@ class CodeHighlightService {
         current.generation = this.generation
       }
       const read = async () => {
-        if (current.closed) throw new Error('Highlight session closed')
+        if (current.closed) throw new SessionClosed('Highlight session closed')
         const result = await this.request({
           type: 'read',
           sessionId: current.id,
@@ -143,7 +147,7 @@ class CodeHighlightService {
           configurationRevision: current.configurationRevision,
           range
         })
-        if (current.closed) throw new Error('Highlight session closed')
+        if (current.closed) throw new SessionClosed('Highlight session closed')
         if (result && typeof result !== 'string' && 'lines' in result) return result
         throw new Error('Expected highlighted lines')
       }
@@ -165,7 +169,7 @@ class CodeHighlightService {
             current.code = code
             current.revision++
           }
-          if (language !== current.language || theme !== current.theme) {
+          if (language !== current.language) {
             await this.request({
               type: 'configure',
               sessionId: current.id,
@@ -190,8 +194,12 @@ class CodeHighlightService {
     try {
       return await task
     } catch (error) {
-      logger.warn('Code highlighting unavailable; displaying plain text', error as Error)
-      return { start: range.start, lines: plainTokens(code).tokens.slice(range.start, range.end) }
+      if (error instanceof SessionClosed) {
+        logger.debug('Highlight session closed')
+      } else {
+        logger.warn('Code highlighting unavailable; displaying plain text', error as Error)
+      }
+      return plainCodeBlockTokens(code, range)
     }
   }
 

@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
 import { projectNotesTree } from '@renderer/services/NotesService'
@@ -19,14 +20,18 @@ interface NoteImportContentProps {
 const NoteImportContent = ({ selectedNotes, onToggle, onSelectionChange }: NoteImportContentProps) => {
   const { t } = useTranslation()
   const { notesPath } = useNotesSettings()
-  const { root, isLoading, error } = useDirectoryTree(notesPath || undefined)
+  const { root, version, isLoading, error } = useDirectoryTree(notesPath || undefined, {
+    extensions: ['.md'],
+    respectGitignore: false
+  })
 
   const noteFiles = useMemo(() => {
     if (!root || !notesPath) {
       return []
     }
     return flattenTreeToFiles(projectNotesTree(root, notesPath))
-  }, [root, notesPath])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Directory mutations retain root identity and increment version.
+  }, [root, version, notesPath])
 
   const selectedPaths = useMemo(() => new Set(selectedNotes.map((note) => note.externalPath)), [selectedNotes])
   const allNotesSelected = noteFiles.every((note) => selectedPaths.has(note.externalPath))
@@ -85,14 +90,14 @@ const NoteImportContent = ({ selectedNotes, onToggle, onSelectionChange }: NoteI
                 onCheckedChange={() => onToggle({ name: note.name, externalPath: note.externalPath })}
               />
               <NotebookPen className="size-3.5 shrink-0 text-foreground-tertiary" />
-              <span className="min-w-0 truncate text-foreground text-xs leading-4" title={note.name}>
-                {note.name}
-              </span>
-              <span
-                className="min-w-0 max-w-60 truncate text-foreground-tertiary text-xs leading-4"
-                title={note.treePath}>
-                {note.treePath}
-              </span>
+              <OverflowTitle title={note.name}>
+                <span className="min-w-0 truncate text-foreground text-xs leading-4">{note.name}</span>
+              </OverflowTitle>
+              <OverflowTitle title={note.treePath}>
+                <span className="min-w-0 max-w-60 truncate text-foreground-tertiary text-xs leading-4">
+                  {note.treePath}
+                </span>
+              </OverflowTitle>
             </label>
           ))}
         </div>

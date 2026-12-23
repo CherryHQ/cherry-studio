@@ -3,7 +3,12 @@ import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { mapRegexToPatterns } from '@shared/utils/blacklistMatchPattern'
 import { getRawModelId, isOpenAIDeepResearchModel, isOpenAIWebSearchChatCompletionOnlyModel } from '@shared/utils/model'
-import { isBuiltinWebFetchAvailable, matchesPreset } from '@shared/utils/provider'
+import {
+  DASHSCOPE_HOSTED_WEB_SEARCH_MODELS,
+  isBuiltinWebFetchAvailable,
+  isBuiltinWebSearchAvailable,
+  matchesPreset
+} from '@shared/utils/provider'
 
 import type { KimiFormulaCredentials } from '../provider/custom/moonshotProvider'
 import type { AppProviderId } from '../types'
@@ -28,6 +33,15 @@ export interface CherryWebSearchConfig {
  * `model.providerId` there routed those copies to the server side and then injected nothing.
  */
 export function getWebSearchParams(model: Model, provider: Provider | undefined): Record<string, any> {
+  if (provider && matchesPreset(provider, 'zai')) {
+    // Z.AI global endpoint serves the same `web_search` tool shape as BigModel
+    // but documents only `search_pro_jina` (docs.z.ai/api-reference/llm/chat-completion.md
+    // WebSearchObject, default `search_pro_jina`); the domestic `search_pro`
+    // engine is outside the global contract. transformZhipuRequestBody still
+    // moves this marker into `tools` since zai matches the zhipu preset.
+    return { web_search: { enable: true, search_engine: 'search_pro_jina', search_result: true } }
+  }
+
   if (provider && matchesPreset(provider, 'zhipu')) {
     // BigModel's web search rides the tools array, which providerOptions cannot
     // reach — transformZhipuRequestBody moves this marker into `tools`
@@ -55,6 +69,32 @@ export function getWebSearchParams(model: Model, provider: Provider | undefined)
     }
   }
 
+  if (provider && matchesPreset(provider, 'qwencloud')) {
+    // Qwen3.8 text models reject agent search on Chat; Omni Flash requires it.
+    // https://docs.qwencloud.com/developer-guides/tool-calling/web-search
+    const apiModelId = getRawModelId(model)
+    if (!isBuiltinWebSearchAvailable(model, provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)) {
+      return {}
+    }
+    const searchStrategy =
+      /qwen3[.-]8-omni-flash|qwen3[.-]7-(?:max|plus|flash)|qwen3[.-]6-(?:plus|flash)|qwen3[.-]5-(?:plus|flash)|qwen3-max/.test(
+        apiModelId
+      )
+        ? 'agent'
+        : undefined
+    return {
+      enable_search: true,
+      search_options: {
+        forced_search: true,
+        ...(searchStrategy ? { search_strategy: searchStrategy } : {})
+      }
+    }
+  }
+
+  if (provider && matchesPreset(provider, 'perplexity')) {
+    return { tools: [{ type: 'web_search' }] }
+  }
+
   // https://creator.poe.com/docs/external-applications/openai-compatible-api#using-custom-parameters-with-extra_body
   if (provider && matchesPreset(provider, 'poe')) {
     return {
@@ -72,21 +112,16 @@ export function getWebSearchParams(model: Model, provider: Provider | undefined)
   return {}
 }
 
-/**
- * Bailian splits built-in web search by endpoint. The Responses `{ type: 'web_search' }` tool is served
- * for the Qwen3.x line only — "Responses API 仅支持 Qwen3.7 Max系列、Qwen3.6、Qwen3.5、qwen3-max"
- * (help.aliyun.com/zh/model-studio/web-search). The `qwen-plus` / `qwen-flash` / character aliases and the
- * hosted third-party models search through Chat Completions' `enable_search` instead (see
- * `getWebSearchParams`), so emitting the tool for them yields a provider error or an empty result.
- *
- * Those aliases are ordered chat-first in the registry, so this only guards a manual endpoint override.
- */
+// Bailian Responses search covers Qwen3.x and the hosted SKUs in the shared hosted-model declaration.
+// Qwen aliases outside Qwen3.x keep Chat search; see DASHSCOPE_HOSTED_WEB_SEARCH_MODELS.
 function servesResponsesWebSearch(model: Model): boolean {
-  // Key off the shared wire-id resolution: `apiModelId` alone is optional on the
-  // runtime Model, and reading it directly made this silently return false — the
-  // route still picked the server side, so the request went out with no search
-  // tool AND no client tools.
-  return /^qwen3[.-]/.test(getRawModelId(model))
+  // Use shared wire-id resolution: runtime Model.apiModelId is optional; reading it directly can
+  // return false while the route stays `server`, leaving the request with neither server nor client tools.
+  const rawId = getRawModelId(model)
+  return (
+    /^qwen3[.-]/.test(rawId) ||
+    DASHSCOPE_HOSTED_WEB_SEARCH_MODELS.some((row) => row.wireIds.some((wireId) => wireId === rawId))
+  )
 }
 
 /**
@@ -137,6 +172,10 @@ export function buildProviderBuiltinWebSearchConfig(
         // `undefined` (not `{}`) is what suppresses the tool: `providerWebSearchFeature` applies on a
         // truthy config, so an empty object would still attach it.
         return servesResponsesWebSearch(model) ? { openai: {} } : undefined
+      }
+      if (model && provider && matchesPreset(provider, 'qwencloud')) {
+        // Qwen Cloud and Token Plan share the wire format but declare different Responses models.
+        return isBuiltinWebSearchAvailable(model, provider, ENDPOINT_TYPE.OPENAI_RESPONSES) ? { openai: {} } : undefined
       }
       const searchContextSize =
         model && isOpenAIDeepResearchModel(model)

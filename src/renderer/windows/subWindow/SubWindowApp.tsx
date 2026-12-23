@@ -8,7 +8,9 @@ import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
 import { TabsProvider } from '@renderer/components/layout/TabsProvider'
 import { McpInteractionHost } from '@renderer/components/McpInteractionHost'
+import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { PopupHost } from '@renderer/components/PopupHost'
+import { WorkspaceCreationTaskDock } from '@renderer/components/resourceCatalog/WorkspaceCreationTaskDock'
 import { ThemeProvider } from '@renderer/components/ThemeProvider'
 import ToastHost from '@renderer/components/ToastHost'
 import { VoicePlaybackHost } from '@renderer/components/VoicePlaybackHost'
@@ -17,6 +19,7 @@ import { useAutoReadPreferenceSync } from '@renderer/hooks/useAutoReadPreference
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
 import { registerImageModeChooser } from '@renderer/services/imageExportModeChooser'
 import { SubWindowAppShell } from '@renderer/windows/subWindow/SubWindowAppShell'
+import { WindowFileEditRecovery } from '@renderer/windows/WindowFileEditRecovery'
 
 // Headless behavior leaf inside the providers: the shared window runtime (same route
 // tree as main, so it needs the same window-level side effects). It renders nothing;
@@ -46,18 +49,22 @@ function SubWindowApp(): React.ReactElement {
         <CodeStyleProvider>
           <FileEditSessionProvider>
             <CommandContextKeyProvider>
-              <CommandProvider>
-                <TabsProvider initialDefaultTab={null} includePinnedTabs={false}>
-                  <SubWindowAppShell />
-                  <SubWindowRuntime />
-                  <ConversationNotificationRuntime />
-                  <McpInteractionHost />
-                  <PopupHost />
-                  <ToastHost />
-                  <DictationShortcutHost />
-                  <VoicePlaybackHost />
-                </TabsProvider>
-              </CommandProvider>
+              <CherryPluginUiHostProvider>
+                <CommandProvider>
+                  <TabsProvider initialDefaultTab={null} includePinnedTabs={false}>
+                    <SubWindowAppShell />
+                    <SubWindowRuntime />
+                    <ConversationNotificationRuntime />
+                    <McpInteractionHost />
+                    <PopupHost />
+                    <ToastHost />
+                    <WorkspaceCreationTaskDock />
+                    <WindowFileEditRecovery />
+                    <DictationShortcutHost />
+                    <VoicePlaybackHost />
+                  </TabsProvider>
+                </CommandProvider>
+              </CherryPluginUiHostProvider>
             </CommandContextKeyProvider>
           </FileEditSessionProvider>
         </CodeStyleProvider>

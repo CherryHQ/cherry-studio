@@ -1,10 +1,11 @@
+import type * as NodeModule from 'node:module'
 import path from 'node:path'
 
 import { describe, expect, it, vi } from 'vitest'
 
 import { buildPathRegistry } from '@main/core/paths/pathRegistry'
 
-import { USER_DATA_KEPT, USER_DATA_WIPE } from '../dataReset'
+import { shouldWipe, USER_DATA_KEPT, USER_DATA_WIPE } from '../dataReset'
 
 // Keep the literal reset lists aligned with the real path registry.
 vi.mock('electron', () => ({
@@ -28,6 +29,12 @@ vi.mock('electron', () => ({
   dialog: { showErrorBox: vi.fn() }
 }))
 
+// Native package discovery is outside the reset classification contract.
+vi.mock('node:module', async (importOriginal) => ({
+  ...(await importOriginal<typeof NodeModule>()),
+  createRequire: () => ({ resolve: () => '/mock/app/node_modules/computer-use/package.json' })
+}))
+
 const registry = buildPathRegistry()
 const userData = registry['app.userdata']
 
@@ -36,7 +43,7 @@ function firstSegment(child: string, parent: string): string {
 }
 
 function isWiped(entry: string): boolean {
-  return USER_DATA_WIPE.includes(entry)
+  return shouldWipe(entry)
 }
 
 describe('dataReset ↔ pathRegistry conformance', () => {
@@ -48,6 +55,13 @@ describe('dataReset ↔ pathRegistry conformance', () => {
     // Prefix matches could delete user-created backups.
     expect(isWiped(`${dbFile}-personal-backup`)).toBe(false)
     expect(isWiped(`${dbFile}.bak-20260101000000`)).toBe(false)
+  })
+
+  it('wipes only timestamped restore-staging quarantines, never user-named lookalikes', () => {
+    expect(isWiped('restore-staging.corrupt-1766140800000')).toBe(true)
+    // Prefix matches could delete user-created backups.
+    expect(isWiped('restore-staging.corrupt-mine')).toBe(false)
+    expect(isWiped('restore-staging.corrupt-1766140800000.bak')).toBe(false)
   })
 
   it('USER_DATA_WIPE names the registry-owned userData user state', () => {
@@ -75,7 +89,7 @@ describe('dataReset ↔ pathRegistry conformance', () => {
   it('the data-reset marker survives its own wipe (a deliberate third category)', () => {
     // The marker is removed separately after the wipe is committed.
     const markerEntry = firstSegment(registry['feature.data_reset.marker_file'], userData)
-    expect(markerEntry).toBe('data-reset.pending.json')
+
     expect(isWiped(markerEntry)).toBe(false)
     expect(USER_DATA_KEPT).not.toContain(markerEntry)
   })

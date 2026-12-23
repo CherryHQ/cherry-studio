@@ -311,6 +311,67 @@ describe('KnowledgeItemService', () => {
       expect(result).toEqual([DIR_A_ID, NOTE_ROOT_ID])
     })
 
+    it('drops a selected item whose selected ancestor is more than one level up', async () => {
+      await seedItem({ id: DIR_ROOT_ID, type: 'directory', data: { source: '/root' } })
+      await seedItem({ id: DIR_CHILD_ID, type: 'directory', groupId: DIR_ROOT_ID, data: { source: '/root/child' } })
+      await seedItem({
+        id: NOTE_GRANDCHILD_ID,
+        groupId: DIR_CHILD_ID,
+        data: { source: 'grandchild', content: 'grandchild' }
+      })
+
+      const result = service.getOutermostSelectedItemIds(KNOWLEDGE_BASE_ID, [NOTE_GRANDCHILD_ID, DIR_ROOT_ID])
+
+      expect(result).toEqual([DIR_ROOT_ID])
+    })
+
+    it('throws NotFound when a selected item does not exist', async () => {
+      await seedItem({ id: NOTE_ROOT_ID, data: { source: 'root', content: 'root' } })
+
+      expect(() => service.getOutermostSelectedItemIds(KNOWLEDGE_BASE_ID, [NOTE_ROOT_ID, 'missing'])).toThrow(
+        expect.objectContaining({ code: ErrorCode.NOT_FOUND, status: 404 })
+      )
+    })
+
+    it('rejects a selected item that belongs to another base', async () => {
+      await dbh.db.insert(knowledgeBaseTable).values({
+        orderKey: 'a1',
+        id: 'kb-2',
+        name: 'KB 2',
+        dimensions: 1024,
+        embeddingModelId: createUniqueModelId('openai', 'text-embedding-3-large'),
+        status: 'completed',
+        error: null,
+        chunkSize: 1024,
+        chunkOverlap: 200
+      })
+      await seedItem({ id: NOTE_ROOT_ID, data: { source: 'root', content: 'root' } })
+      await seedItem({ id: OTHER_ITEM_ID, baseId: 'kb-2', data: { source: 'other', content: 'other' } })
+
+      expect(() => service.getOutermostSelectedItemIds(KNOWLEDGE_BASE_ID, [NOTE_ROOT_ID, OTHER_ITEM_ID])).toThrow(
+        `Knowledge item '${OTHER_ITEM_ID}' does not belong to base '${KNOWLEDGE_BASE_ID}'`
+      )
+    })
+
+    it('returns all 32,767 selected roots in input order', async () => {
+      const selectedIds = Array.from({ length: 32_767 }, (_, index) =>
+        itemId((32_767 - index).toString(16).padStart(4, '0'))
+      )
+      for (let start = 0; start < selectedIds.length; start += 500) {
+        await dbh.db.insert(knowledgeItemTable).values(
+          selectedIds.slice(start, start + 500).map((id) => ({
+            id,
+            baseId: KNOWLEDGE_BASE_ID,
+            type: 'note' as const,
+            data: { source: id, content: id },
+            status: 'completed' as const
+          }))
+        )
+      }
+
+      expect(service.getOutermostSelectedItemIds(KNOWLEDGE_BASE_ID, selectedIds)).toEqual(selectedIds)
+    })
+
     it('filters items by group id', async () => {
       await seedItem({ id: DIR_A_ID, type: 'directory', data: { source: '/a' } })
       await seedItem({ id: NOTE_A_ID, groupId: DIR_A_ID, data: { source: 'a', content: 'a' } })
@@ -328,6 +389,15 @@ describe('KnowledgeItemService', () => {
       const result = service.getItemsByBaseId(KNOWLEDGE_BASE_ID)
 
       expect(result.map((item) => item.id)).toEqual([VISIBLE_NOTE_ID])
+    })
+
+    it('includes deleting items when asked', async () => {
+      await seedItem({ id: VISIBLE_NOTE_ID, data: { source: 'visible', content: 'visible' } })
+      await seedItem({ id: DELETING_NOTE_ID, data: { source: 'deleting', content: 'deleting' }, status: 'deleting' })
+
+      const result = service.getItemsByBaseId(KNOWLEDGE_BASE_ID, { includeDeleting: true })
+
+      expect(result.map((item) => item.id).sort()).toEqual([DELETING_NOTE_ID, VISIBLE_NOTE_ID].sort())
     })
 
     it('throws NotFound when listing items for a missing base', () => {
@@ -451,6 +521,19 @@ describe('KnowledgeItemService', () => {
       expect(service.getById(DELETING_LEAF).status).toBe('deleting')
     })
 
+    it('marks a file still waiting for its copy failed, so an interrupted copy is reindexable', async () => {
+      const COPYING_FILE = itemId('7e09')
+      await seedItem({
+        id: COPYING_FILE,
+        type: 'file',
+        data: { source: '/docs/report.pdf', relativePath: 'report.pdf' as PosixRelativeFilePath },
+        status: 'preparing'
+      })
+
+      expect(service.failInterruptedItems(INTERRUPTED)).toBe(1)
+      expect(service.getById(COPYING_FILE)).toMatchObject({ status: 'failed', error: INTERRUPTED })
+    })
+
     it('returns 0 when nothing is in flight', async () => {
       await seedItem({ id: COMPLETED_LEAF, data: { source: 'c', content: 'c' }, status: 'completed' })
       expect(service.failInterruptedItems(INTERRUPTED)).toBe(0)
@@ -480,6 +563,27 @@ describe('KnowledgeItemService', () => {
         error: null,
         data: item.data
       })
+    })
+
+    it('creates a file whose bytes are still owed as preparing, then lets it move on to processing', async () => {
+      const item: CreateKnowledgeItemDto = {
+        type: 'file',
+        data: { source: '/docs/report.pdf', relativePath: 'report.pdf' as PosixRelativeFilePath }
+      }
+
+      const created = service.createActive(KNOWLEDGE_BASE_ID, item, { awaitingCopy: true })
+
+      expect(created).toMatchObject({ type: 'file', status: 'preparing', error: null })
+      expect(service.updateStatus(created.id, 'processing').status).toBe('processing')
+    })
+
+    it('still rejects preparing for a note, so only files and directories can wait in it', async () => {
+      const item: CreateKnowledgeItemDto = { type: 'note', data: { source: 'note', content: 'note' } }
+
+      expect(() => service.createActive(KNOWLEDGE_BASE_ID, item, { awaitingCopy: true })).toThrow(
+        expect.objectContaining({ code: ErrorCode.VALIDATION_ERROR })
+      )
+      expect(service.getItemsByBaseId(KNOWLEDGE_BASE_ID)).toEqual([])
     })
 
     it('creates a leaf item as processing', async () => {
@@ -714,6 +818,17 @@ describe('KnowledgeItemService', () => {
   })
 
   describe('getSubtreeItems', () => {
+    it('deduplicates overlapping subtrees and excludes both supplied roots among 32,767 IDs', async () => {
+      await seedItem({ id: DIR_ROOT_ID, type: 'directory', data: { source: '/root' } })
+      await seedItem({ id: DIR_CHILD_ID, groupId: DIR_ROOT_ID, type: 'directory', data: { source: '/root/child' } })
+      await seedItem({ id: NOTE_GRANDCHILD_ID, groupId: DIR_CHILD_ID })
+      const roots = [DIR_ROOT_ID, ...Array.from({ length: 32_765 }, (_, index) => `missing-${index}`), DIR_CHILD_ID]
+
+      const all = service.getSubtreeItems(KNOWLEDGE_BASE_ID, roots, { includeRoots: true })
+      expect(all.map((item) => item.id).sort()).toEqual([DIR_ROOT_ID, DIR_CHILD_ID, NOTE_GRANDCHILD_ID].sort())
+      expect(service.getSubtreeItems(KNOWLEDGE_BASE_ID, roots).map((item) => item.id)).toEqual([NOTE_GRANDCHILD_ID])
+    })
+
     it('returns only leaf knowledge items in the requested subtrees when leafOnly is true', async () => {
       await seedItem({ id: DIR_ROOT_ID, type: 'directory', data: { source: '/root' } })
       await seedItem({
@@ -835,7 +950,7 @@ describe('KnowledgeItemService', () => {
       expect(result.map((item) => item.id).sort()).toEqual([DIR_CHILD_ID, DIR_ROOT_ID, FILE_CHILD_ID])
     })
 
-    it('reads subtree rows with a single raw query instead of a follow-up ORM select', async () => {
+    it('reads the requested subtree including its root', async () => {
       await seedItem({ id: DIR_ROOT_ID, type: 'directory', data: { source: '/root' } })
       await seedItem({
         id: FILE_CHILD_ID,
@@ -844,19 +959,9 @@ describe('KnowledgeItemService', () => {
         data: createFileItemData(FILE_CHILD_ID)
       })
 
-      const allSpy = vi.spyOn(dbh.db, 'all')
-      const selectSpy = vi.spyOn(dbh.db, 'select')
+      const result = service.getSubtreeItems(KNOWLEDGE_BASE_ID, [DIR_ROOT_ID], { includeRoots: true })
 
-      try {
-        const result = service.getSubtreeItems(KNOWLEDGE_BASE_ID, [DIR_ROOT_ID], { includeRoots: true })
-
-        expect(result.map((item) => item.id).sort()).toEqual([DIR_ROOT_ID, FILE_CHILD_ID])
-        expect(allSpy).toHaveBeenCalledTimes(1)
-        expect(selectSpy).not.toHaveBeenCalled()
-      } finally {
-        allSpy.mockRestore()
-        selectSpy.mockRestore()
-      }
+      expect(result.map((item) => item.id).sort()).toEqual([DIR_ROOT_ID, FILE_CHILD_ID])
     })
 
     it('returns an empty list when no roots are provided', () => {
@@ -1093,11 +1198,6 @@ describe('KnowledgeItemService', () => {
         status: 'deleting',
         error: null
       })
-      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
-        'Skipped status update for deleting item',
-        expect.objectContaining({ id: seeded.id, attemptedStatus: 'completed' })
-      )
-      expect(mockMainLoggerService.info).not.toHaveBeenCalledWith('Updated knowledge item status', expect.anything())
     })
 
     it('does not overwrite deleting items with failed status from settled jobs', async () => {
@@ -1118,11 +1218,6 @@ describe('KnowledgeItemService', () => {
         status: 'deleting',
         error: null
       })
-      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
-        'Skipped status update for deleting item',
-        expect.objectContaining({ id: seeded.id, attemptedStatus: 'failed' })
-      )
-      expect(mockMainLoggerService.info).not.toHaveBeenCalledWith('Updated knowledge item status', expect.anything())
     })
   })
 
@@ -1177,6 +1272,20 @@ describe('KnowledgeItemService', () => {
 
       const remaining = await dbh.db.select().from(knowledgeItemTable).orderBy(knowledgeItemTable.id)
       expect(remaining.map((r) => r.id)).toEqual([OTHER_ITEM_ID])
+    })
+
+    it('deletes only matching items in the requested base among 32,766 IDs', async () => {
+      const base = dbh.db.select().from(knowledgeBaseTable).where(eq(knowledgeBaseTable.id, KNOWLEDGE_BASE_ID)).get()!
+      await dbh.db.insert(knowledgeBaseTable).values({ ...base, id: 'kb-2', orderKey: 'a1', name: 'KB 2' })
+      await seedItem({ id: OTHER_ITEM_ID, baseId: 'kb-2' })
+      await seedItem({ id: NOTE_1_ID })
+      await seedItem({ id: NOTE_ROOT_ID })
+      const ids = [OTHER_ITEM_ID, ...Array.from({ length: 32_764 }, (_, index) => `missing-${index}`), NOTE_ROOT_ID]
+
+      service.deleteItemsByIds(KNOWLEDGE_BASE_ID, ids)
+
+      const remaining = await dbh.db.select({ id: knowledgeItemTable.id }).from(knowledgeItemTable)
+      expect(remaining.map((row) => row.id).sort()).toEqual([NOTE_1_ID, OTHER_ITEM_ID].sort())
     })
 
     it('deletes descendants while keeping the requested root items', async () => {

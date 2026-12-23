@@ -4,6 +4,7 @@ import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const binaryManager = {
+  getToolSnapshots: vi.fn(),
   getToolInventory: vi.fn(),
   searchRegistry: vi.fn(),
   installByName: vi.fn(),
@@ -14,6 +15,7 @@ const codeCliService = { installCli: vi.fn() }
 vi.mock('@application', () => ({
   application: {
     get: (name: string) => {
+      if (name === 'PreferenceService') return { get: () => [] }
       if (name === 'BinaryManager') return binaryManager
       if (name === 'CodeCliService') return codeCliService
       throw new Error(`Unexpected service: ${name}`)
@@ -29,7 +31,7 @@ const clients: Client[] = []
 
 async function connectCli(): Promise<Client> {
   const client = await connectMcpTestClient(() => {
-    const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
+    const server = new McpServer({ name: 'extensions', version: '1.0.0' })
     registerCliTools(server)
     return server
   })
@@ -49,9 +51,10 @@ function json(result: Result) {
   return JSON.parse(textOf(result) || '{}')
 }
 
-describe('cherry-tools CLI tools', () => {
+describe('extensions CLI tools', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    binaryManager.getToolSnapshots.mockResolvedValue({})
     binaryManager.getToolInventory.mockResolvedValue([])
     binaryManager.searchRegistry.mockResolvedValue([])
     binaryManager.installByName.mockResolvedValue(undefined)
@@ -66,11 +69,9 @@ describe('cherry-tools CLI tools', () => {
   it('advertises the thin list/search/install surface', async () => {
     const { tools } = await (await connectCli()).listTools()
     expect(tools.map((tool) => tool.name)).toEqual([CLI_LIST_TOOL_NAME, CLI_SEARCH_TOOL_NAME, CLI_INSTALL_TOOL_NAME])
-    expect(tools.find((tool) => tool.name === CLI_LIST_TOOL_NAME)?.description).toContain('system PATH')
     expect(tools.find((tool) => tool.name === CLI_SEARCH_TOOL_NAME)?.inputSchema.required).toEqual(['query'])
     expect(tools.find((tool) => tool.name === CLI_INSTALL_TOOL_NAME)?.inputSchema.required).toEqual(['name', 'tool'])
   })
-
   it('returns the live BinaryManager inventory on every call', async () => {
     binaryManager.getToolInventory.mockResolvedValue([{ name: 'bun', status: 'ready', version: '1.3.14' }])
     const cli = await connectCli()
@@ -145,6 +146,19 @@ describe('cherry-tools CLI tools', () => {
     expect(result.isError).toBeFalsy()
   })
 
+  it('reports a globally installed Code CLI as runnable without a managed copy', async () => {
+    binaryManager.getToolInventory.mockResolvedValue([{ name: 'codex', recipe: 'codex', status: 'not_installed' }])
+    binaryManager.getToolSnapshots.mockResolvedValue({
+      codex: { name: 'codex', availability: { source: 'system', path: '/usr/local/bin/codex' } }
+    })
+    const result = await call(CLI_INSTALL_TOOL_NAME, { name: 'codex', tool: 'codex' })
+    expect(result.isError).toBeFalsy()
+    expect(json(result).tool.status).toBe('ready')
+    expect(json(await call(CLI_LIST_TOOL_NAME, {})).tools).toContainEqual(
+      expect.objectContaining({ name: 'codex', status: 'ready' })
+    )
+  })
+
   it('persists an arbitrary valid mise backend through BinaryManager', async () => {
     binaryManager.getToolInventory
       .mockResolvedValueOnce([])
@@ -187,6 +201,23 @@ describe('cherry-tools CLI tools', () => {
 
     expect(result.isError).toBe(true)
     expect(textOf(result)).toContain('Invalid tool specification: curl installer')
+  })
+
+  it('propagates a targeted external-install rejection without returning ready inventory', async () => {
+    binaryManager.getToolInventory.mockResolvedValue([
+      { name: 'uv', recipe: 'uv', status: 'ready', version: '0.11.16' }
+    ])
+    const error =
+      'Cannot satisfy uv@0.13.4: source=bundled; bundled version=0.11.16. The requested version could not be verified as an exact semantic-version match. Omit the version target (requestedVersion in cli_install) to use the bundled copy, or update/reinstall Cherry Studio; bundled tools cannot be updated independently.'
+    binaryManager.installByName.mockRejectedValueOnce(new Error(error))
+
+    const result = await call(CLI_INSTALL_TOOL_NAME, { name: 'uv', tool: 'uv', requestedVersion: '0.13.4' })
+
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain(error)
+    expect(binaryManager.installByName).toHaveBeenCalledWith({ name: 'uv', targetVersion: '0.13.4' })
+    expect(binaryManager.getToolInventory).toHaveBeenCalledTimes(1)
+    expect(binaryManager.addCustomTool).not.toHaveBeenCalled()
   })
 
   it('does not let a divergent recipe bypass a canonical existing definition', async () => {

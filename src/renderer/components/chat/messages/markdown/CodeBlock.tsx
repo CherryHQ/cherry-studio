@@ -8,7 +8,7 @@ import HtmlArtifactsCard from '@renderer/components/CodeBlockView/HtmlArtifactsC
 import { INLINE_CODE_CLASS, useMarkdownCode } from '@renderer/components/markdown'
 import { getCodeBlockId } from '@renderer/utils/markdownLight'
 
-import { useMessageRenderConfig, useOptionalMessageListActions } from '../MessageListProvider'
+import { useOptionalMessageListActions, useOptionalMessageRenderConfig } from '../MessageListProvider'
 import type { InlineHtmlPreviewMode } from './ChatMarkdown'
 import { classifyHtmlArtifactSource } from './plugins/remarkHtmlArtifact'
 
@@ -19,6 +19,7 @@ interface Props {
    */
   children?: ReactNode
   className?: string
+  sourceFormat?: 'hast' | 'raw'
   inlineHtmlPreviewMode?: InlineHtmlPreviewMode
   node?: Omit<Node, 'type'>
   blockId: string // Message block id
@@ -31,14 +32,15 @@ const mergeClassNames = (...classNames: Array<string | undefined>) => classNames
 const CodeBlock: React.FC<Props> = ({
   children: rawChildren,
   className,
+  sourceFormat,
   inlineHtmlPreviewMode,
   node,
   blockId,
   isStreaming = false
 }) => {
   const children = rawChildren ?? ''
-  const { text, language, isIncomplete } = useMarkdownCode(children, className)
-  const { codeFancyBlock } = useMessageRenderConfig()
+  const { text, language, isIncomplete } = useMarkdownCode(children, className, sourceFormat)
+  const { codeFancyBlock } = useOptionalMessageRenderConfig()
 
   // 代码块 id
   const id = useMemo(() => getCodeBlockId(node?.position?.start), [node?.position?.start])

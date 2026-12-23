@@ -10,8 +10,13 @@
  * `resolveKnowledgeBaseScope(binding, composerSelection)`, so an agent with no static
  * binding still gets the tools when the composer picked bases for the turn. Only the
  * binding half is live — the composer selection is frozen when the server set is built, so
- * changing it takes a rebuild. The destructive `kb_manage` tool relies on Claude Code's own
- * per-call permission prompt for approval (the AI-SDK path uses `needsApproval` instead).
+ * changing it takes a rebuild. The plugin sets the default approval for `kb_manage`.
+ *
+ * One deliberate widening on top of that grant: a base the session itself created via
+ * `kb_manage` action="create" joins the effective scope for the rest of the connection
+ * (`sessionCreatedBaseIds` below) — the binding remains the ceiling for pre-existing bases,
+ * but refusing the agent access to the base it just created would leave every created base
+ * permanently empty.
  *
  * Scope is modelled as an explicit {@link KnowledgeScope} rather than a bare id array so
  * the "empty scope" case can never be silently reinterpreted as "all bases": the shared
@@ -24,9 +29,13 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import { loggerService } from '@logger'
 import { modelOutputToMcpResult } from '@main/ai/mcp/toolResult'
 import {
+  KNOWLEDGE_LIST_TITLE,
   KNOWLEDGE_LIST_DESCRIPTION,
+  KNOWLEDGE_MANAGE_TITLE,
   KNOWLEDGE_MANAGE_DESCRIPTION,
+  KNOWLEDGE_READ_TITLE,
   KNOWLEDGE_READ_DESCRIPTION,
+  KNOWLEDGE_SEARCH_TITLE,
   KNOWLEDGE_SEARCH_DESCRIPTION,
   knowledgeListModelOutput,
   knowledgeManageModelOutput,
@@ -84,8 +93,14 @@ function resolveKnowledgeScope({ allKnowledgeBases, baseIds: boundBaseIds }: Kno
   return { kind: 'restricted', baseIds: boundBaseIds as readonly [string, ...string[]] }
 }
 
+export function hasKnowledgeAccess(access: KnowledgeAccess) {
+  return resolveKnowledgeScope(access).kind !== 'none'
+}
+
 export function registerKnowledgeTools(server: McpServer, { getKnowledgeAccess }: KnowledgeToolsContext): void {
-  if (resolveKnowledgeScope(getKnowledgeAccess()).kind === 'none') return
+  // Newly created bases stay usable only on the creating connection while its scope remains live.
+  // Approval preferences never expand access to other existing bases.
+  const sessionCreatedBaseIds = new Set<string>()
 
   // Fail-closed: an unscoped lookup must never reach the shared core with an empty `allowedIds`,
   // which that core would treat as "all bases".
@@ -96,13 +111,15 @@ export function registerKnowledgeTools(server: McpServer, { getKnowledgeAccess }
       // "in scope", not "bound": naming only the binding would point the model at the wrong remedy.
       throw new Error(`Tool unavailable: ${tool} (no knowledge base in scope)`)
     }
-    return scope.kind === 'unrestricted' ? [] : scope.baseIds
+    if (scope.kind === 'unrestricted') return []
+    if (sessionCreatedBaseIds.size === 0) return scope.baseIds
+    return Array.from(new Set([...scope.baseIds, ...sessionCreatedBaseIds]))
   }
 
   // kb cores take no AbortSignal: KnowledgeService exposes no cancellation plumbing (see knowledgeLookup).
   server.registerTool(
     KB_SEARCH_TOOL_NAME,
-    { description: KNOWLEDGE_SEARCH_DESCRIPTION, inputSchema: kbSearchInputSchema },
+    { title: KNOWLEDGE_SEARCH_TITLE, description: KNOWLEDGE_SEARCH_DESCRIPTION, inputSchema: kbSearchInputSchema },
     async ({ query, baseIds }) =>
       modelOutputToMcpResult(
         knowledgeSearchModelOutput(await searchKnowledge(query, baseIds, allowedIds(KB_SEARCH_TOOL_NAME)))
@@ -111,14 +128,14 @@ export function registerKnowledgeTools(server: McpServer, { getKnowledgeAccess }
   // kb_read has two modes (read the document / grep it for `pattern`); readOrGrepConcept routes by `pattern`.
   server.registerTool(
     KB_READ_TOOL_NAME,
-    { description: KNOWLEDGE_READ_DESCRIPTION, inputSchema: kbReadInputSchema },
+    { title: KNOWLEDGE_READ_TITLE, description: KNOWLEDGE_READ_DESCRIPTION, inputSchema: kbReadInputSchema },
     async (input) =>
       modelOutputToMcpResult(knowledgeReadModelOutput(await readOrGrepConcept(input, allowedIds(KB_READ_TOOL_NAME))))
   )
   // kb_list has two modes (list the bases / outline one base); listOrOutlineKnowledge routes by `baseId`.
   server.registerTool(
     KB_LIST_TOOL_NAME,
-    { description: KNOWLEDGE_LIST_DESCRIPTION, inputSchema: kbListInputSchema },
+    { title: KNOWLEDGE_LIST_TITLE, description: KNOWLEDGE_LIST_DESCRIPTION, inputSchema: kbListInputSchema },
     async (input) =>
       modelOutputToMcpResult(
         knowledgeListModelOutput(await listOrOutlineKnowledge(input, allowedIds(KB_LIST_TOOL_NAME)), input)
@@ -126,8 +143,12 @@ export function registerKnowledgeTools(server: McpServer, { getKnowledgeAccess }
   )
   server.registerTool(
     KB_MANAGE_TOOL_NAME,
-    { description: KNOWLEDGE_MANAGE_DESCRIPTION, inputSchema: kbManageInputSchema },
-    async (input) =>
-      modelOutputToMcpResult(knowledgeManageModelOutput(await manageKnowledge(input, allowedIds(KB_MANAGE_TOOL_NAME))))
+    { title: KNOWLEDGE_MANAGE_TITLE, description: KNOWLEDGE_MANAGE_DESCRIPTION, inputSchema: kbManageInputSchema },
+    async (input) => {
+      const result = await manageKnowledge(input, allowedIds(KB_MANAGE_TOOL_NAME))
+      // A successful create elevates the new base into this connection's scope (see the set above).
+      if ('created' in result && result.created) sessionCreatedBaseIds.add(result.created.baseId)
+      return modelOutputToMcpResult(knowledgeManageModelOutput(result))
+    }
   )
 }

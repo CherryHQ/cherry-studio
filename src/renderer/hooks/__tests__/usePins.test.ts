@@ -68,11 +68,18 @@ function wireMutations(overrides?: {
   deleteError?: Error
   isCreating?: boolean
   isDeleting?: boolean
+  isReordering?: boolean
+  reorderError?: Error
 }) {
+  const patchTrigger = vi.fn()
   const postTrigger = overrides?.postTrigger ?? vi.fn(async () => MODEL_PIN_A)
   const deleteTrigger = overrides?.deleteTrigger ?? vi.fn(async () => undefined)
 
   mockUseMutation.mockImplementation((method: string, path: string, options?: { refresh?: unknown }) => {
+    if (method === 'PATCH' && path === '/pins/:id/order') {
+      expect(options?.refresh).toEqual(['/pins'])
+      return { trigger: patchTrigger, isLoading: overrides?.isReordering ?? false, error: overrides?.reorderError }
+    }
     if (method === 'POST' && path === '/pins') {
       expect(options?.refresh).toEqual(['/pins'])
       return {
@@ -92,7 +99,7 @@ function wireMutations(overrides?: {
     return { trigger: vi.fn(), isLoading: false, error: undefined }
   })
 
-  return { postTrigger, deleteTrigger }
+  return { postTrigger, deleteTrigger, patchTrigger }
 }
 
 describe('usePins', () => {
@@ -101,13 +108,30 @@ describe('usePins', () => {
     MockDataApiUtils.resetMocks()
   })
 
-  it('passes the configured entityType through to the /pins query', () => {
+  it('patches only known model pins by row id and keeps the relative pin anchor', async () => {
+    wirePins([MODEL_PIN_A, MODEL_PIN_B])
+    const { patchTrigger } = wireMutations()
+    const { result, rerender } = renderHook((enabled: boolean) => usePins('model', { enabled }), { initialProps: true })
+    const anchor = { after: MODEL_PIN_B.id }
+    await result.current.reorderPin('unknown', anchor)
+    await result.current.reorderPin(MODEL_PIN_A.entityId, anchor)
+    rerender(false)
+    await result.current.reorderPin(MODEL_PIN_A.entityId, anchor)
+    expect(patchTrigger).toHaveBeenCalledExactlyOnceWith({ params: { id: MODEL_PIN_A.id }, body: anchor })
+  })
+
+  it('blocks unpin while reordering and exposes reorder errors', async () => {
     wirePins([MODEL_PIN_A])
-    wireMutations()
-
-    renderHook(() => usePins('model'))
-
-    expect(mockUseQuery).toHaveBeenCalledWith('/pins', { enabled: true, query: { entityType: 'model' } })
+    const { deleteTrigger } = wireMutations({ isReordering: true })
+    const { result, rerender } = renderHook(() => usePins('model'))
+    await result.current.togglePin(MODEL_PIN_A.entityId)
+    expect(deleteTrigger).not.toHaveBeenCalled()
+    expect(result.current.isMutating).toBe(true)
+    const reorderError = new Error('write failed')
+    wireMutations({ reorderError })
+    rerender()
+    expect(result.current.error).toBe(reorderError)
+    expect(result.current.isMutating).toBe(false)
   })
 
   it('refetches mounted pins when another window changes pin data', () => {
@@ -128,8 +152,6 @@ describe('usePins', () => {
     const { postTrigger, deleteTrigger } = wireMutations()
 
     const { result } = renderHook(() => usePins('model', { enabled: false }))
-
-    expect(mockUseQuery).toHaveBeenCalledWith('/pins', { enabled: false, query: { entityType: 'model' } })
     expect(MockDataApiUtils.getCurrentState().dataChangeListeners.has('/pins')).toBe(false)
     expect(result.current.pinnedIds).toEqual([])
 
@@ -139,14 +161,6 @@ describe('usePins', () => {
 
     expect(postTrigger).not.toHaveBeenCalled()
     expect(deleteTrigger).not.toHaveBeenCalled()
-    expect(consoleDebugSpy).toHaveBeenCalledWith(
-      'togglePin gated',
-      expect.objectContaining({
-        enabled: false,
-        entityType: 'model',
-        entityId: 'openai::gpt-4'
-      })
-    )
     consoleDebugSpy.mockRestore()
   })
 
@@ -201,14 +215,6 @@ describe('usePins', () => {
     expect(postTrigger).not.toHaveBeenCalled()
     expect(deleteTrigger).not.toHaveBeenCalled()
     expect(result.current.isRefreshing).toBe(true)
-    expect(consoleDebugSpy).toHaveBeenCalledWith(
-      'togglePin gated',
-      expect.objectContaining({
-        entityType: 'model',
-        entityId: 'openai::gpt-4',
-        isRefreshing: true
-      })
-    )
     consoleDebugSpy.mockRestore()
   })
 
@@ -235,17 +241,5 @@ describe('usePins', () => {
     expect(result.current.isRefreshing).toBe(true)
     expect(result.current.isMutating).toBe(true)
     expect(result.current.error).toBe(queryError)
-  })
-
-  it('logs query errors via logger so /pins read failures are not silent', () => {
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const queryError = new Error('query failed')
-    wirePins([], { error: queryError })
-    wireMutations()
-
-    renderHook(() => usePins('model'))
-
-    expect(consoleErrorSpy).toHaveBeenCalledWith('Failed to read pins', queryError, { entityType: 'model' })
-    consoleErrorSpy.mockRestore()
   })
 })

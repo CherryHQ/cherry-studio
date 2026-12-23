@@ -2,8 +2,11 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 
-import { dialog, shell } from 'electron'
+import { BrowserWindow, dialog, shell } from 'electron'
+import iconv from 'iconv-lite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { FILE_NAME_MAX_LENGTH } from '@shared/utils/file'
 
 const documentParserMocks = vi.hoisted(() => ({
   extractWord: vi.fn(),
@@ -24,9 +27,17 @@ import { fileStorage } from '../FileStorage'
 
 const event = {} as Electron.IpcMainInvokeEvent
 
+// The global electron mock has no BrowserWindow statics. Default the sender
+// lookup to "no window" (unparented fallback); parented tests override it.
+function mockSenderWindow(ownerWindow: Electron.BrowserWindow | null): Electron.IpcMainInvokeEvent {
+  Object.assign(BrowserWindow, { fromWebContents: vi.fn(() => ownerWindow) })
+  return { sender: {} as Electron.WebContents } as Electron.IpcMainInvokeEvent
+}
+
 describe('FileStorage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    Object.assign(BrowserWindow, { fromWebContents: vi.fn(() => null) })
   })
 
   afterEach(() => {
@@ -43,45 +54,59 @@ describe('FileStorage', () => {
       vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: false, filePath: '' })
       await expect(fileStorage.save(event, 'note.md', 'content')).resolves.toBeNull()
     })
-  })
 
-  // resolveHomeRelativeFilePath is module-private; exercise it through showInFolder,
-  // which throws with the *resolved* path when the target is missing.
-  describe('resolveHomeRelativeFilePath', () => {
-    it('expands a ~/-prefixed path against the home directory', async () => {
-      await expect(fileStorage.showInFolder(event, '~/Documents/x.txt')).rejects.toThrow(
-        path.join('/mock/sys.home', 'Documents', 'x.txt')
+    it('parents the save dialog to the caller window, keeping a Unicode file name', async () => {
+      const ownerWindow = { isDestroyed: () => false } as Electron.BrowserWindow
+      vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: true, filePath: undefined } as never)
+
+      await expect(fileStorage.save(mockSenderWindow(ownerWindow), '测试-笔记-note.md', 'content')).resolves.toBeNull()
+
+      expect(dialog.showSaveDialog).toHaveBeenCalledWith(
+        ownerWindow,
+        expect.objectContaining({ defaultPath: '测试-笔记-note.md' })
       )
     })
 
-    it('leaves a path without the ~/ prefix unchanged', async () => {
-      await expect(fileStorage.showInFolder(event, '/no/such/path/x.txt')).rejects.toThrow('/no/such/path/x.txt')
-    })
-  })
+    it('falls back to an unparented dialog when the sender window is gone', async () => {
+      vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: true, filePath: undefined } as never)
 
-  describe('openPath', () => {
-    let tmpFile: string
+      await expect(fileStorage.save(mockSenderWindow(null), '测试-笔记-note.md', 'content')).resolves.toBeNull()
 
-    beforeEach(() => {
-      tmpFile = path.join(os.tmpdir(), `filestorage-openpath-test-${uniqueId()}.md`)
-      fs.writeFileSync(tmpFile, 'note')
+      expect(dialog.showSaveDialog).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: '测试-笔记-note.md' }))
     })
 
-    afterEach(() => {
-      fs.rmSync(tmpFile, { force: true })
+    it('falls back to an unparented dialog when the sender window is destroyed', async () => {
+      const destroyedWindow = { isDestroyed: () => true } as Electron.BrowserWindow
+      vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: true, filePath: undefined } as never)
+
+      await expect(
+        fileStorage.save(mockSenderWindow(destroyedWindow), '测试-笔记-note.md', 'content')
+      ).resolves.toBeNull()
+
+      expect(dialog.showSaveDialog).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(dialog.showSaveDialog).mock.calls[0]).toHaveLength(1)
+      expect(dialog.showSaveDialog).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: '测试-笔记-note.md' }))
     })
 
-    // The target has to exist: on Linux an unresolvable path kills the child Electron forks inside
-    // `shell.openPath`, so only real paths may reach the default-open guard.
-    it('opens a file with a safe extension via the system default app', async () => {
-      vi.mocked(shell.openPath).mockResolvedValue('')
-      await fileStorage.openPath(event, tmpFile)
-      expect(shell.openPath).toHaveBeenCalledWith(tmpFile)
-    })
+    // The native dialog itself is mocked, but the confirmed path runs the real
+    // Win32 filesystem write — on a Windows host this round-trips a CJK file
+    // name end to end through the save branch.
+    it('writes content to a CJK file path on the confirm path', async () => {
+      const tmpFile = path.join(os.tmpdir(), `测试-笔记-${uniqueId()}.md`)
+      vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: false, filePath: tmpFile })
 
-    it('refuses script extensions before reaching the OS handler', async () => {
-      await expect(fileStorage.openPath(event, '/mock/notes/report.py')).rejects.toThrow('Refusing to open .py')
-      expect(shell.openPath).not.toHaveBeenCalled()
+      try {
+        await expect(
+          fileStorage.save(
+            mockSenderWindow({ isDestroyed: () => false } as Electron.BrowserWindow),
+            '测试-笔记.md',
+            '你好世界'
+          )
+        ).resolves.toBe(tmpFile)
+        expect(fs.readFileSync(tmpFile, 'utf-8')).toBe('你好世界')
+      } finally {
+        fs.rmSync(tmpFile, { force: true })
+      }
     })
   })
 
@@ -132,6 +157,14 @@ describe('FileStorage', () => {
       expect(shell.trashItem).toHaveBeenCalledWith('C:\\Users\\test\\Notes\\note.md')
     })
 
+    it('permanently deletes the file when the trash API fails', async () => {
+      vi.mocked(shell.trashItem).mockRejectedValue(new Error('Failed to move item to trash'))
+
+      await fileStorage.deleteExternalFile(event, tmpFile)
+
+      expect(fs.existsSync(tmpFile)).toBe(false)
+    })
+
     it('does not invoke the trash API for an empty path', async () => {
       await fileStorage.deleteExternalFile(event, '')
 
@@ -166,9 +199,7 @@ describe('FileStorage', () => {
     })
   })
 
-  // Round-trips through the real text branches of readFileCore; catches a
-  // readFileSync → fs.promises.readFile swap regressing content or return type.
-  describe('readExternalFile', () => {
+  describe('extractText', () => {
     let tmpFile: string
 
     beforeEach(() => {
@@ -180,12 +211,8 @@ describe('FileStorage', () => {
       fs.rmSync(tmpFile, { force: true })
     })
 
-    it('returns utf-8 file content verbatim (plain branch)', async () => {
-      await expect(fileStorage.readExternalFile(event, tmpFile)).resolves.toBe('Hello 世界\nsecond line')
-    })
-
-    it('returns utf-8 file content verbatim (auto-encoding branch)', async () => {
-      await expect(fileStorage.readExternalFile(event, tmpFile, true)).resolves.toBe('Hello 世界\nsecond line')
+    it('returns the content of a non-document file verbatim', async () => {
+      await expect(fileStorage.extractText(tmpFile)).resolves.toBe('Hello 世界\nsecond line')
     })
 
     it('extracts document content from an uppercase DOCX extension', async () => {
@@ -194,7 +221,7 @@ describe('FileStorage', () => {
       documentParserMocks.parseOfficeAsync.mockResolvedValueOnce('extracted document text')
 
       try {
-        await expect(fileStorage.readExternalFile(event, documentPath, true)).resolves.toBe('extracted document text')
+        await expect(fileStorage.extractText(documentPath)).resolves.toBe('extracted document text')
       } finally {
         fs.rmSync(documentPath, { force: true })
       }
@@ -211,9 +238,7 @@ describe('FileStorage', () => {
       })
 
       try {
-        await expect(fileStorage.readExternalFile(event, documentPath, true)).resolves.toBe(
-          'extracted legacy document text'
-        )
+        await expect(fileStorage.extractText(documentPath)).resolves.toBe('extracted legacy document text')
       } finally {
         fs.rmSync(documentPath, { force: true })
       }
@@ -230,7 +255,7 @@ describe('FileStorage', () => {
     })
 
     it('decodes the base64 payload to disk and returns true on confirm', async () => {
-      const tmpFile = path.join(os.tmpdir(), `filestorage-image-test-${uniqueId()}.png`)
+      const tmpFile = path.join(os.tmpdir(), `测试-图片-${uniqueId()}.png`)
       vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: false, filePath: tmpFile })
       const payload = Buffer.from('fake-png-bytes').toString('base64')
 
@@ -241,6 +266,137 @@ describe('FileStorage', () => {
         fs.rmSync(tmpFile, { force: true })
       }
     })
+
+    it('parents the image save dialog to the caller window, keeping a Unicode file name', async () => {
+      const ownerWindow = { isDestroyed: () => false } as Electron.BrowserWindow
+      vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: true, filePath: undefined } as never)
+
+      await expect(
+        fileStorage.saveImage(mockSenderWindow(ownerWindow), '图片-导出', 'data:image/png;base64,AAAA')
+      ).resolves.toBe(false)
+
+      expect(dialog.showSaveDialog).toHaveBeenCalledWith(
+        ownerWindow,
+        expect.objectContaining({ defaultPath: '图片-导出.png' })
+      )
+    })
+
+    it('falls back to an unparented dialog when the sender window is gone', async () => {
+      vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: true, filePath: undefined } as never)
+
+      await expect(
+        fileStorage.saveImage(mockSenderWindow(null), '图片-导出', 'data:image/png;base64,AAAA')
+      ).resolves.toBe(false)
+
+      expect(dialog.showSaveDialog).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: '图片-导出.png' }))
+    })
+  })
+
+  it('imports both native Markdown extensions without losing same-name files', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-'))
+    try {
+      const names = [
+        'manual.MD',
+        'manual.MarkDown',
+        'ignored.txt',
+        'truncated.md',
+        'minutes.md',
+        'short.md',
+        'mixed.md'
+      ]
+      const folder = path.join(root, 'source', 'manuals')
+      fs.mkdirSync(folder, { recursive: true })
+      const sources = names.map((name) => path.join(folder, name))
+      fs.writeFileSync(sources[0], Buffer.from('\uFEFF' + names[0], 'utf16le'))
+      fs.writeFileSync(sources[1], Buffer.from('\uFEFF' + names[1], 'utf16le').swap16())
+      fs.writeFileSync(sources[2], names[2])
+      fs.writeFileSync(sources[3], Buffer.from([0xff, 0xfe, 0x41]))
+      const minutes = '# Café\nRésumé du projet : coût prévu, 20 €.'
+      fs.writeFileSync(sources[4], iconv.encode(minutes, 'windows-1252'))
+      fs.writeFileSync(sources[5], iconv.encode('# 项目\n', 'gbk'))
+      fs.writeFileSync(sources[6], Buffer.from('23232052656e646572657220cffbb7d1d5df', 'hex'))
+
+      const strictTarget = path.join(root, 'notes-strict')
+      const strictResult = await fileStorage.batchUploadMarkdownFiles(event, sources, strictTarget)
+      expect(strictResult).toMatchObject({ fileCount: 2, failedFiles: 4, skippedFiles: 1 })
+      const strictOutput = fs
+        .readdirSync(strictTarget, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+      expect(strictOutput.map((entry) => entry.name).sort()).toEqual(['manual.md', 'manual1.md'])
+      expect(
+        strictOutput.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')).sort()
+      ).toEqual(names.slice(0, 2))
+
+      const mixedBatchTarget = path.join(root, 'notes-mixed-batch')
+      const mixedBatchResult = await fileStorage.batchUploadMarkdownFiles(event, sources, mixedBatchTarget, {
+        4: 'windows-1252',
+        5: 'gb18030',
+        6: 'gb18030'
+      })
+      expect(mixedBatchResult).toMatchObject({ fileCount: 5, failedFiles: 1, skippedFiles: 1 })
+      const mixedBatchOutput = fs
+        .readdirSync(mixedBatchTarget, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+      expect(mixedBatchOutput.map((entry) => entry.name).sort()).toEqual([
+        'manual.md',
+        'manual1.md',
+        'minutes.md',
+        'mixed.md',
+        'short.md'
+      ])
+      expect(
+        mixedBatchOutput.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')).sort()
+      ).toEqual([minutes, '# 项目\n', '## Renderer 消费者', ...names.slice(0, 2)])
+
+      const partialConfirmedTarget = path.join(root, 'notes-partial-confirmed')
+      const partialConfirmedResult = await fileStorage.batchUploadMarkdownFiles(
+        event,
+        [sources[4], sources[6]],
+        partialConfirmedTarget,
+        { 0: 'windows-1252' }
+      )
+      expect(partialConfirmedResult).toMatchObject({ fileCount: 1, failedFiles: 1, skippedFiles: 0 })
+      const partialConfirmedOutput = fs
+        .readdirSync(partialConfirmedTarget, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+      expect(partialConfirmedOutput.map((entry) => entry.name)).toEqual(['minutes.md'])
+      expect(
+        partialConfirmedOutput.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8'))
+      ).toEqual([minutes])
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('shortens deduplicated note filenames to the filesystem limit instead of failing', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-length-'))
+    try {
+      const sourceDir = path.join(root, 'source')
+      fs.mkdirSync(sourceDir, { recursive: true })
+      const title = 'a'.repeat(FILE_NAME_MAX_LENGTH - '.md'.length)
+      const source = path.join(sourceDir, `${title}.md`)
+      fs.writeFileSync(source, '# long title note')
+      const target = path.join(root, 'notes')
+
+      const first = await fileStorage.batchUploadMarkdownFiles(event, [source], target)
+      expect(first).toMatchObject({ fileCount: 1, failedFiles: 0 })
+
+      const second = await fileStorage.batchUploadMarkdownFiles(event, [source], target)
+      expect(second).toMatchObject({ fileCount: 1, failedFiles: 0 })
+
+      const imported = fs
+        .readdirSync(target, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+      expect(imported).toHaveLength(2)
+      expect(imported.every((entry) => entry.name.length <= FILE_NAME_MAX_LENGTH)).toBe(true)
+      expect(
+        imported.every(
+          (entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8') === '# long title note'
+        )
+      ).toBe(true)
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
   })
 
   describe('fileNameGuard', () => {
@@ -262,6 +418,27 @@ describe('FileStorage', () => {
       expect(result.exists).toBe(true)
       // safeName stays the deduplicated suggestion for callers that want it
       expect(result.safeName).toBe('b1')
+    })
+
+    it('reports collisions after reserving the Markdown extension budget', async () => {
+      const stem = 'a'.repeat(FILE_NAME_MAX_LENGTH - '.md'.length)
+      fs.writeFileSync(path.join(tmpDir, `${stem}.md`), 'existing')
+      const result = await fileStorage.fileNameGuard(event, tmpDir, `${stem}b`, true)
+      expect(result.exists).toBe(true)
+      expect(result.safeName).toBe(`${stem.slice(0, -1)}1`)
+      expect(fs.readFileSync(path.join(tmpDir, `${stem}.md`), 'utf8')).toBe('existing')
+    })
+
+    it('keeps a nonempty stem when truncation removes its last non-dot character', async () => {
+      const result = await fileStorage.fileNameGuard(
+        event,
+        tmpDir,
+        `${'.'.repeat(FILE_NAME_MAX_LENGTH - '.md'.length)}x`,
+        true
+      )
+      expect(result.safeName).not.toBe('')
+      expect(result.safeName).not.toMatch(/^\./)
+      expect(result.exists).toBe(false)
     })
 
     it('reports a fresh name as available and keeps it unchanged', async () => {

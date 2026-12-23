@@ -1,23 +1,39 @@
-import { useCallback } from 'react'
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
+import { createQuoteToken } from '@renderer/components/composer/variants/shared/composerQuote'
+import { useCurrentTabId } from '@renderer/hooks/tab'
 import { ipcApi } from '@renderer/ipc'
+import { composerReplyDraftService } from '@renderer/services/ComposerReplyDraftService'
+import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import { isAgentSessionTopic, extractAgentSessionId } from '@shared/ai/agentSessionTopic'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 import { isHttpUrl } from '@shared/utils/url'
 
 import { TextSelectionToolbar } from './TextSelectionToolbar'
 
 const logger = loggerService.withContext('SelectionContextMenu')
 
+const MARKDOWN_FENCE_LINE = /^(?:`{3,}[^`]*|~{3,}.*)$/
+
 const TEXT_BLOCK_TAGS = new Set(['BLOCKQUOTE', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'P', 'PRE', 'TR'])
 
 interface SelectionContextMenuProps {
   children: React.ReactNode
   openBrowserUrl?: (url: string) => void
+  quoteTopicId?: string
+  replyDisabled?: boolean
+}
+
+function getSourceMessageId(range: Range): string | undefined {
+  const node = range.startContainer
+  const element = node instanceof Element ? node : node.parentElement
+  return element?.closest<HTMLElement>('[data-message-id]')?.dataset.messageId
 }
 
 /**
@@ -106,9 +122,24 @@ function extractSelectedText(selection: Selection, mathOptions?: { singleDollar:
 /**
  * Context menu and automatic toolbar actions for selected conversation content.
  */
-const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({ children, openBrowserUrl }) => {
+const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
+  children,
+  openBrowserUrl,
+  quoteTopicId,
+  replyDisabled
+}) => {
   const { t } = useTranslation()
+  const tabId = useCurrentTabId()
+  const sessionId = quoteTopicId && isAgentSessionTopic(quoteTopicId) ? extractAgentSessionId(quoteTopicId) : undefined
+  const getReplyDestination = useCallback(
+    () => composerReplyDraftService.getDestination(tabId, quoteTopicId),
+    [quoteTopicId, tabId]
+  )
+  const replyDestination = useSyncExternalStore(composerReplyDraftService.subscribe, getReplyDestination)
   const [mathEnableSingleDollar] = usePreference('chat.message.math.single_dollar')
+  const [notesPath] = usePreference('feature.notes.path')
+  const savingNote = useRef(false)
+  const [isSavingNote, setIsSavingNote] = useState(false)
   const handleCopy = useCallback(
     (text: string) => {
       navigator.clipboard
@@ -122,58 +153,127 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({ children, o
     [t]
   )
 
-  const handleQuote = useCallback((text: string) => {
-    void window.api.quoteToMainWindow(text)
-  }, [])
+  const handleQuote = useCallback(
+    (text: string, sourceMessageId?: string) => {
+      if (quoteTopicId && sourceMessageId) {
+        void EventEmitter.emit(EVENT_NAMES.INSERT_COMPOSER_QUOTE, { topicId: quoteTopicId, text, sourceMessageId })
+      } else {
+        void ipcApi.request('window.main.quote', text)
+      }
+    },
+    [quoteTopicId]
+  )
+
+  const handleSaveToNotes = useCallback(
+    async (text: string) => {
+      if (!text.trim() || savingNote.current) return
+      savingNote.current = true
+      setIsSavingNote(true)
+      try {
+        const { exportContentToNotes } = await import('@renderer/services/ExportService')
+        const title = text
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .find((line) => line && !MARKDOWN_FENCE_LINE.test(line))
+        const noteTitle = title?.slice(0, clampSurrogateBoundary(title, 50)) || t('notes.untitled_note')
+        await exportContentToNotes(noteTitle, text, notesPath)
+      } catch (error) {
+        // The Notes exporter owns the write-failure toast.
+        logger.error('Failed to save selection to Notes', error as Error)
+      } finally {
+        savingNote.current = false
+        setIsSavingNote(false)
+      }
+    },
+    [notesPath, t]
+  )
 
   const getMenuItems = useCallback(
-    (text: string, quoteText: string): CommandContextMenuExtraItem[] => {
+    (text: string, quoteText: string, canSaveSelection: boolean, sourceMessageId?: string): MenuAction[] => {
       if (text.length === 0) return []
 
       return [
         {
-          type: 'item',
+          type: 'command',
           id: 'selection.copy',
           label: t('common.copy'),
-          onSelect: () => handleCopy(text)
+          run: () => handleCopy(text)
         },
         {
-          type: 'item',
+          type: 'command',
           id: 'selection.quote',
           label: t('chat.message.quote'),
-          onSelect: () => handleQuote(quoteText)
-        }
+          run: () => handleQuote(quoteText, sourceMessageId)
+        },
+        ...(canSaveSelection
+          ? [
+              {
+                type: 'command' as const,
+                id: 'selection.save-notes',
+                label: t('notes.save'),
+                enabled: !isSavingNote && !!quoteText.trim(),
+                run: () => void handleSaveToNotes(quoteText)
+              }
+            ]
+          : [])
       ]
     },
-    [handleCopy, handleQuote, t]
+    [handleCopy, handleQuote, handleSaveToNotes, isSavingNote, t]
   )
 
-  const getExtraItems = useCallback(
-    (event: React.MouseEvent): CommandContextMenuExtraItem[] => {
+  const resolveContributions = useCallback(
+    (event: React.MouseEvent): MenuAction[] => {
       const selection = window.getSelection()
       const selectedText = selection ? extractSelectedText(selection) : ''
       const quoteText = selection ? extractSelectedText(selection, { singleDollar: mathEnableSingleDollar }) : ''
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null
+      const canSaveSelection =
+        !!range &&
+        [range.startContainer, range.endContainer].every((node) => {
+          const element = node instanceof Element ? node : node.parentElement
+          return (
+            element &&
+            event.currentTarget.contains(element) &&
+            !element.closest(
+              'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]'
+            )
+          )
+        })
+      const sourceMessageId = canSaveSelection && range ? getSourceMessageId(range) : undefined
       const target = event.target instanceof Element ? event.target : null
+      const latex = target
+        ?.closest('.katex')
+        ?.querySelector('.katex-mathml annotation[encoding="application/x-tex"]')?.textContent
+      const formulaItems: MenuAction[] = latex?.trim()
+        ? [
+            {
+              type: 'command',
+              id: 'math.copy-latex',
+              label: t('chat.message.copy_latex'),
+              run: () => handleCopy(latex)
+            }
+          ]
+        : []
       const anchor = target?.closest('a[href]')
       const href = anchor?.getAttribute('href')
       if (href && isHttpUrl(href)) {
         const selectedLinkText =
           selectedText && selection && anchor && selection.getRangeAt(0).intersectsNode(anchor) ? selectedText : ''
-        const linkItems: CommandContextMenuExtraItem[] = [
+        const linkItems: MenuAction[] = [
           {
-            type: 'item',
+            type: 'command',
             id: 'link.openBrowser',
             label: t('common.link.open_browser'),
-            onSelect: () => {
+            run: () => {
               if (openBrowserUrl) openBrowserUrl(href)
               else openRoute('/app/browser', { url: href })
             }
           },
           {
-            type: 'item',
+            type: 'command',
             id: 'link.openExternal',
             label: t('webview.navigation.open_external'),
-            onSelect: () => {
+            run: () => {
               void ipcApi.request('system.shell.open_external_website', href).catch((error) => {
                 logger.error('Failed to open external website', error as Error)
                 toast.error(t('chat.artifacts.preview.openExternal.error.content'))
@@ -182,27 +282,52 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({ children, o
           },
           { type: 'separator' },
           {
-            type: 'item',
+            type: 'command',
             id: 'link.copy',
             label: t('common.link.copy'),
-            onSelect: () => handleCopy(href)
+            run: () => handleCopy(href)
           }
         ]
-        return selectedLinkText
-          ? [...getMenuItems(selectedLinkText, quoteText), { type: 'separator' }, ...linkItems]
-          : linkItems
+        const contentItems = [
+          ...getMenuItems(selectedLinkText, quoteText, canSaveSelection, sourceMessageId),
+          ...formulaItems
+        ]
+        return contentItems.length > 0 ? [...contentItems, { type: 'separator' }, ...linkItems] : linkItems
       }
 
-      return getMenuItems(selectedText, quoteText)
+      return [...getMenuItems(selectedText, quoteText, canSaveSelection, sourceMessageId), ...formulaItems]
     },
     [getMenuItems, handleCopy, mathEnableSingleDollar, openBrowserUrl, t]
   )
 
+  const getQuoteText = (selection: Selection) =>
+    extractSelectedText(selection, { singleDollar: mathEnableSingleDollar })
+
   return (
     <TextSelectionToolbar
       onCopy={(selection) => handleCopy(extractSelectedText(selection))}
-      onQuote={(selection) => handleQuote(extractSelectedText(selection, { singleDollar: mathEnableSingleDollar }))}>
-      <CommandContextMenu location="chat.message.context" getExtraItems={getExtraItems}>
+      onQuote={(selection) => handleQuote(getQuoteText(selection), getSourceMessageId(selection.getRangeAt(0)))}
+      onSaveToNotes={(selection) => void handleSaveToNotes(getQuoteText(selection))}
+      onStartReply={(selection) => {
+        const quote = getQuoteText(selection)
+        const sourceMessageId = getSourceMessageId(selection.getRangeAt(0))
+        return quote.trim() ? createQuoteToken(quote, t('selection.action.builtin.quote'), sourceMessageId) : null
+      }}
+      onSaveReply={
+        replyDestination && !replyDisabled
+          ? (text, token) =>
+              getReplyDestination()?.({
+                selectedText: token.description,
+                sourceMessageId: token.sourceMessageId,
+                text
+              }) ?? false
+          : undefined
+      }
+      isSavingNote={isSavingNote}>
+      <CommandContextMenu
+        location={sessionId ? 'agent.message.context' : 'chat.message.context'}
+        target={{ sessionId, topicId: quoteTopicId }}
+        resolveContributions={resolveContributions}>
         {children}
       </CommandContextMenu>
     </TextSelectionToolbar>

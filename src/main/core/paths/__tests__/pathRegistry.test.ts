@@ -1,14 +1,17 @@
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { parse } from 'yaml'
 
 const packagedState = vi.hoisted(() => ({ value: false }))
 const getPathMock = vi.hoisted(() => vi.fn((key: string) => `/mock/${key}`))
+const getAppPathMock = vi.hoisted(() => vi.fn(() => '/mock/app'))
 
 vi.mock('electron', () => ({
   app: {
-    getAppPath: vi.fn(() => '/mock/app'),
+    getAppPath: getAppPathMock,
     getPath: getPathMock,
     get isPackaged() {
       return packagedState.value
@@ -29,6 +32,7 @@ import { buildPathRegistry, shouldAutoEnsure } from '../pathRegistry'
 // local Electron mock also lets the path-layout test exercise the real registry.
 
 beforeEach(() => {
+  getAppPathMock.mockReset().mockReturnValue('/mock/app')
   getPathMock.mockReset().mockImplementation((key: string) => `/mock/${key}`)
 })
 
@@ -38,6 +42,113 @@ afterEach(() => {
 })
 
 describe('buildPathRegistry', () => {
+  it('keeps the terminal executable outside asar while reading WASM assets through Electron', () => {
+    getAppPathMock.mockReturnValue('/mock/app.asar')
+    const registry = buildPathRegistry()
+    expect(registry['feature.terminal.scope_helper_file']).toBe(
+      path.join(
+        '/mock/app.asar.unpacked/resources/binaries',
+        `${process.platform}-${process.arch}`,
+        process.platform === 'win32' ? 'terminal-scope.exe' : 'terminal-scope'
+      )
+    )
+    expect(registry['feature.terminal.ghostty']).toBe(path.join('/mock/app.asar/resources/terminal/ghostty'))
+    expect(shouldAutoEnsure('feature.terminal.scope_helper_file')).toBe(false)
+    expect(shouldAutoEnsure('feature.terminal.ghostty')).toBe(false)
+  })
+  it('uses the installed native Computer Use runtime without a manual development binary', () => {
+    getAppPathMock.mockReturnValue(path.resolve(import.meta.dirname, '../../../../..'))
+    const runtime = buildPathRegistry()['feature.computer_use.runtime']
+    const executable = process.platform === 'darwin' ? path.join(runtime, 'Contents/MacOS/OpenComputerUse') : runtime
+
+    expect(statSync(executable).isFile()).toBe(true)
+    expect(() => accessSync(executable, process.platform === 'win32' ? constants.F_OK : constants.X_OK)).not.toThrow()
+    expect(shouldAutoEnsure('feature.computer_use.runtime')).toBe(false)
+  })
+
+  it('does not require optional Computer Use packages until the feature is used', () => {
+    const registry = buildPathRegistry()
+    expect(registry['app.root']).toBe('/mock/app')
+    expect(() => registry['feature.computer_use.runtime']).toThrow()
+  })
+
+  it.each([
+    ['darwin', 'Cherry Computer Use.app'],
+    ['win32', 'open-computer-use.exe'],
+    ['linux', 'open-computer-use']
+  ])('reads the packaged %s Computer Use runtime from extraResources', (platform, name) => {
+    packagedState.value = true
+    vi.stubGlobal(
+      'process',
+      Object.defineProperties(Object.create(process), {
+        platform: { value: platform },
+        resourcesPath: { value: '/mock/resources' }
+      })
+    )
+    expect(buildPathRegistry()['feature.computer_use.runtime']).toBe(path.join('/mock/resources', 'computer-use', name))
+  })
+
+  it('resolves WorkBuddy storage without creating it or using CodeBuddy configuration', () => {
+    const previous = process.env.WORKBUDDY_CONFIG_DIR
+    const previousCodeBuddy = process.env.CODEBUDDY_CONFIG_DIR
+    try {
+      delete process.env.WORKBUDDY_CONFIG_DIR
+      process.env.CODEBUDDY_CONFIG_DIR = '/unrelated-codebuddy'
+      expect(buildPathRegistry()['external.workbuddy.home']).toBe(path.join(os.homedir(), '.workbuddy'))
+      process.env.WORKBUDDY_CONFIG_DIR = '/selected-workbuddy'
+      expect(buildPathRegistry()['external.workbuddy.home']).toBe('/selected-workbuddy')
+      expect(shouldAutoEnsure('external.workbuddy.home')).toBe(false)
+    } finally {
+      if (previous === undefined) delete process.env.WORKBUDDY_CONFIG_DIR
+      else process.env.WORKBUDDY_CONFIG_DIR = previous
+      if (previousCodeBuddy === undefined) delete process.env.CODEBUDDY_CONFIG_DIR
+      else process.env.CODEBUDDY_CONFIG_DIR = previousCodeBuddy
+    }
+  })
+
+  it.each(['darwin', 'win32', 'linux'] as const)(
+    'locates the %s addon in target-specific unpackable resources',
+    (platform) => {
+      for (const arch of ['arm64', 'x64']) {
+        vi.stubGlobal(
+          'process',
+          Object.defineProperties(Object.create(process), {
+            platform: { value: platform },
+            arch: { value: arch }
+          })
+        )
+        expect(buildPathRegistry()['feature.external_app.native_file']).toBe(
+          path.normalize(`/mock/app/resources/binaries/${platform}-${arch}/external-app.node`)
+        )
+      }
+      expect(shouldAutoEnsure('feature.external_app.native_file')).toBe(false)
+    }
+  )
+
+  it('leaves managed ACP materialization to the installation owner', () => {
+    expect(shouldAutoEnsure('feature.acp.agents')).toBe(false)
+  })
+  it.each(['feature.terminal.integration', 'feature.pdfjs.cmaps', 'feature.pdfjs.standard_fonts'] as const)(
+    'reads %s from the extraResources directory electron-builder ships',
+    (key) => {
+      const repoRoot = path.resolve(import.meta.dirname, '../../../../..')
+      const { extraResources } = parse(readFileSync(path.join(repoRoot, 'electron-builder.yml'), 'utf8')) as {
+        extraResources: { from: string; to: string }[]
+      }
+      vi.stubGlobal(
+        'process',
+        Object.defineProperties(Object.create(process), { resourcesPath: { value: '/mock/resources' } })
+      )
+      packagedState.value = true
+      const shipped = path.relative('/mock/resources', buildPathRegistry()[key]).split(path.sep).join('/')
+      packagedState.value = false
+      const source = path.relative('/mock/app', buildPathRegistry()[key]).split(path.sep).join('/')
+
+      expect(extraResources).toContainEqual({ from: source, to: shipped })
+      expect(existsSync(path.join(repoRoot, source))).toBe(true)
+    }
+  )
+
   it('isolates voice scratch directories for profiles sharing the same basename', () => {
     const voiceTemp = (profile: string) => {
       getPathMock.mockImplementation((key) => (key === 'userData' ? profile : `/mock/${key}`))
@@ -50,9 +161,9 @@ describe('buildPathRegistry', () => {
   })
 
   it.each([
-    ['win32', 'x64', false, '/mock/app/packages/system-speech/dist/native/win32-x64/cherry-system-speech.exe'],
+    ['win32', 'x64', false, '/mock/app/native/system-speech/dist/native/win32-x64/cherry-system-speech.exe'],
     ['win32', 'x64', true, '/mock/resources/system-speech/cherry-system-speech.exe'],
-    ['darwin', 'arm64', false, '/mock/app/packages/system-speech/dist/native/darwin-arm64/cherry-system-speech'],
+    ['darwin', 'arm64', false, '/mock/app/native/system-speech/dist/native/darwin-arm64/cherry-system-speech'],
     ['darwin', 'x64', true, '/mock/Cherry Studio.app/Contents/Helpers/cherry-system-speech'],
     ['darwin', 'arm64', true, '/mock/Cherry Studio.app/Contents/Helpers/cherry-system-speech']
   ] as const)('resolves the %s/%s packaged=%s system speech helper', (platform, arch, packaged, expected) => {
@@ -90,6 +201,12 @@ describe('buildPathRegistry', () => {
     expect(registry['feature.agents.claude.skills']).toBe(path.join(claudeRoot, 'skills'))
   })
 
+  it('keeps external skill exports under the user home without creating the shared directory', () => {
+    const registry = buildPathRegistry()
+    expect(registry['external.agents.skills']).toBe(path.join(registry['sys.home'], '.agents', 'skills'))
+    expect(shouldAutoEnsure('external.agents.skills')).toBe(false)
+  })
+
   it('keeps conditional Code Mate skill templates in read-only app resources', () => {
     const registry = buildPathRegistry()
 
@@ -112,8 +229,8 @@ describe('buildPathRegistry', () => {
 
     expect(registry['feature.agents.pi.root']).toBe(piRoot)
     expect(registry['feature.agents.pi.sessions']).toBe(path.join(piRoot, 'sessions'))
-    expect(registry['feature.agents.pi.vcc_file']).toBe(path.join('/mock/app', 'out', 'main', 'pi-vcc.mjs'))
-    expect(shouldAutoEnsure('feature.agents.pi.vcc_file')).toBe(false)
+    expect(registry['feature.agents.outputs']).toBe(path.join('/mock/userData', 'Data', 'Agents', '.outputs'))
+    expect(shouldAutoEnsure('feature.agents.outputs')).toBe(true)
   })
 
   it('keeps the provider registry override under userData Runtime', () => {
@@ -132,6 +249,30 @@ describe('buildPathRegistry', () => {
     expect(registry['feature.binary.data']).toBe(miseRoot)
     expect(registry['feature.binary.data.isolated.localappdata']).toBe(path.join(miseRoot, 'localappdata'))
     expect(registry['feature.binary.data.isolated.appdata']).toBe(path.join(miseRoot, 'appdata'))
+  })
+
+  it('keeps the uv cache under Cherry home', () => {
+    const registry = buildPathRegistry()
+    const cacheRoot = path.join(registry['cherry.home'], 'cache', 'uv')
+
+    expect(path.relative(cacheRoot, registry['feature.binary.data.uv_cache'])).toMatch(/^[a-f0-9]{64}$/)
+  })
+
+  it('leaves uv cache materialization to binary management', () => {
+    expect(shouldAutoEnsure('feature.binary.data.uv_cache')).toBe(false)
+  })
+
+  it('separates uv caches by resolved profile identity without copying a spaced suffix into the cache leaf', () => {
+    const uvCache = (profile: string) => {
+      getPathMock.mockImplementation((key) => (key === 'userData' ? profile : `/mock/${key}`))
+      return buildPathRegistry()['feature.binary.data.uv_cache']
+    }
+
+    const first = uvCache('/profiles/first/Dev Oslo')
+    expect(uvCache('/profiles/second/Dev Oslo')).not.toBe(first)
+    expect(uvCache('/profiles/first/./Dev Oslo')).toBe(first)
+    expect(path.basename(first)).toMatch(/^[a-f0-9]{64}$/)
+    expect(path.relative(path.join(buildPathRegistry()['cherry.home'], 'cache', 'uv'), first)).not.toMatch(/\s/u)
   })
 
   it('keeps persisted MCP resource blobs in Cherry temporary storage', () => {
@@ -237,13 +378,6 @@ describe('buildPathRegistry', () => {
     expect(registry['external.deepseek_harness.config']).toBe(path.join(os.homedir(), '.dsh'))
   })
 
-  it('registers standalone Pi settings as external data', () => {
-    expect(buildPathRegistry()['external.pi.settings_file']).toBe(
-      path.join(os.homedir(), '.pi', 'agent', 'settings.json')
-    )
-    expect(shouldAutoEnsure('external.pi.settings_file')).toBe(false)
-  })
-
   it('registers the platform-native default Hermes home as external data', () => {
     const registry = buildPathRegistry()
     const windowsBase = process.env.LOCALAPPDATA?.trim() || path.join(os.homedir(), 'AppData', 'Local')
@@ -300,6 +434,17 @@ describe('buildPathRegistry', () => {
       path.join(registry['feature.cli.antigravity.root'], 'antigravity-cli', 'settings.json')
     )
     expect(shouldAutoEnsure('feature.cli.antigravity.settings.file')).toBe(true)
+  })
+
+  it('registers builtin plugin user asset roots under cherry.home without auto-creating them', () => {
+    const registry = buildPathRegistry()
+
+    expect(registry['feature.plugins.user_assets.worktrees']).toBe(path.join(registry['cherry.home'], 'worktrees'))
+    expect(registry['feature.plugins.user_assets.repos']).toBe(path.join(registry['cherry.home'], 'repos'))
+    expect(registry['feature.agents.projects']).toBe(path.join(registry['cherry.home'], 'projects'))
+    expect(shouldAutoEnsure('feature.plugins.user_assets.worktrees')).toBe(false)
+    expect(shouldAutoEnsure('feature.plugins.user_assets.repos')).toBe(false)
+    expect(shouldAutoEnsure('feature.agents.projects')).toBe(false)
   })
 })
 
@@ -427,12 +572,17 @@ describe('pathRegistry.shouldAutoEnsure', () => {
   })
 
   describe('NO_ENSURE exact keys — read-only build artifacts', () => {
-    it('returns false for the system-workspace root so DataApi can store paths without creating directories', () => {
+    it('returns false for the system-workspace and default-projects roots without creating directories', () => {
       expect(shouldAutoEnsure('feature.agents.system_workspaces')).toBe(false)
+      expect(shouldAutoEnsure('feature.agents.projects')).toBe(false)
     })
 
     it('returns false for app.exe_file', () => {
       expect(shouldAutoEnsure('app.exe_file')).toBe(false)
+    })
+
+    it('returns false for app.portable_executable', () => {
+      expect(shouldAutoEnsure('app.portable_executable')).toBe(false)
     })
 
     it('returns false for app.root', () => {

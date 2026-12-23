@@ -3,7 +3,7 @@ import type {
   ActionDescriptor,
   ActionNode,
   ResolvedAction
-} from '@renderer/components/chat/actions/actionTypes'
+} from '@renderer/components/chat/actions/menuPresentation'
 
 const DEFAULT_RESOLVED_ACTION_AVAILABILITY: ActionAvailability = {
   visible: true,
@@ -31,6 +31,8 @@ type ResolvedResourceEntityMenuActionParams<TContext = unknown> = {
   group?: string
   icon?: ResolvedAction<TContext>['icon']
   order?: number
+  /** Configured command label. Empty omits the hint. */
+  shortcut?: string
 }
 
 export function buildResolvedResourceEntityMenuAction<TContext = unknown>({
@@ -50,7 +52,7 @@ export function buildResolvedResourceEntityMenuAction<TContext = unknown>({
 type ResourceEntityIconTypeActionDescriptorParams<TContext> = {
   id: string
   commandId?: string
-  label: ActionNode<TContext>
+  label: ActionDescriptor<TContext>['label']
   icon: ActionNode<TContext>
   order: number
   children: readonly ActionDescriptor<TContext>[]

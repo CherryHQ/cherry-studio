@@ -1,11 +1,12 @@
 import { prefetch } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
-import type { FileMetadata } from '@renderer/types/file'
 import { uuid } from '@renderer/utils/uuid'
 import type { ImageGenerationMode, ImageGenerationSupport } from '@shared/data/types/model'
+import { FILE_TYPE } from '@shared/types/file'
+import { getFileTypeByExt } from '@shared/utils/file'
 
 import { tabToImageGenerationMode } from '../utils/paintingProviderMode'
-import { canonicalGenerate } from './canonicalGenerate'
+import { canonicalGenerate, type PaintingGenerationResult } from './canonicalGenerate'
 import type { GenerateInput } from './types/generateInput'
 import type { PaintingData } from './types/paintingData'
 
@@ -48,9 +49,12 @@ export function createDefaultPainting({ providerId, modelId }: PaintingDraftDefa
  * (`aihubmix/aihubmixImageModel.ts`, `{ppio,dmxapi,ovms,modelscope}/<vendor>Transport.ts`),
  * not here.
  */
-export async function paintingGenerate(input: GenerateInput): Promise<FileMetadata[]> {
+export async function paintingGenerate(input: GenerateInput): Promise<PaintingGenerationResult> {
   const modelId = input.painting.model
-  const canonicalMode = tabToImageGenerationMode(input.painting.mode)
+  const canonicalMode = tabToImageGenerationMode(
+    input.painting.mode,
+    (input.painting.inputFiles ?? []).filter((file) => getFileTypeByExt(file.ext ?? '') === FILE_TYPE.IMAGE).length
+  )
   let requirePrompt: boolean | undefined
   // Threaded into canonicalGenerate so it can validate/coerce params against
   // the model's registry support + central catalog (already prefetched here).
@@ -82,6 +86,7 @@ export async function paintingGenerate(input: GenerateInput): Promise<FileMetada
   }
 
   const options = {
+    ...(input.model && { model: input.model }),
     ...(requirePrompt !== undefined && { requirePrompt }),
     ...(support !== undefined && { support }),
     ...(effectiveMode !== undefined && { mode: effectiveMode })

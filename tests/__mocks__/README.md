@@ -13,6 +13,7 @@ Unified test mocks for the project, organized by process type and globally confi
 | Renderer | `PreferenceService` | User preferences |
 | Renderer | `useDataApi` | Data API hooks (useQuery, useMutation, etc.) |
 | Renderer | `usePreference` | Preference hooks |
+| Renderer | `FileObservationService` | Opt-in file-observation fixture; tests explicitly import the factory or named mock |
 | Renderer | `useCache` | Cache hooks |
 | Main | `application` | Unified mock application factory with `application.get()` |
 | Main | `DbService` | Database service with mock db |
@@ -188,6 +189,7 @@ React hooks for data operations.
 | `useInfiniteQuery` | `(path, options?)` | `{ pages, isLoading, error, loadNext, mutate }` |
 | `useWriteInfiniteCache` | `(path, options?)` | cache-only updater scoped to one infinite-query key |
 | `usePaginatedQuery` | `(path, options?)` | `{ items, total, page, loading, error, hasMore, hasPrev, prevPage, nextPage, refresh, reset }` |
+| `invalidateDataApiCache` | `(keys?)` | `Promise<void>` |
 | `useInvalidateCache` | `()` | `(keys?) => Promise<any>` |
 | `useReadCache` | `()` | `(path, query?) => TResponse \| undefined` |
 | `useWriteCache` | `()` | `async (path, value, query?) => void` |

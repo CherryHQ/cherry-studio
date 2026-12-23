@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import { KnowledgeItemStatusSchema } from '@shared/data/types/knowledge'
+import { KNOWLEDGE_RUNTIME_ITEMS_MAX, KnowledgeItemStatusSchema } from '@shared/data/types/knowledge'
 import { isHttpUrl } from '@shared/utils/url'
 
 /**
@@ -136,6 +136,7 @@ export type KbListOutput = z.infer<typeof kbListOutputSchema>
 // ── kb_search ────────────────────────────────────────────────────
 
 export const KB_SEARCH_TOOL_NAME = 'kb_search'
+export const KB_SEARCH_NO_MATCHES_PREFIX = 'No matches in the requested knowledge bases.'
 
 export const kbSearchInputSchema = z.object({
   query: z
@@ -308,6 +309,9 @@ export const kbTreeNodeSchema = z.object({
   // The item's indexing status. A node only carries a `conceptId` (readable by kb_read) once it is
   // `completed`; this field explains a missing `conceptId` (still indexing, failed, …).
   status: KnowledgeItemStatusSchema,
+  // The knowledge item id. For a folder (`type: "directory"`) it is the `groupId` that kb_manage add
+  // takes to place documents inside that folder.
+  itemId: z.string(),
   conceptId: z.string().optional()
 })
 
@@ -325,26 +329,87 @@ export type KbTreeOutput = z.infer<typeof kbTreeOutputSchema>
 
 export const KB_MANAGE_TOOL_NAME = 'kb_manage'
 
-export const KB_MANAGE_ACTIONS = ['add', 'delete', 'refresh'] as const
+export const KB_MANAGE_ACTIONS = ['add', 'delete', 'refresh', 'create'] as const
 export const KB_MANAGE_ADD_TYPES = ['file', 'url', 'note'] as const
+// Batch add shares the ingestion pipeline's batch bound (`knowledge.add_items` enforces the same
+// constant), so the tool can never advertise a size the service would reject.
+export const KB_MANAGE_ADD_MAX_ITEMS = KNOWLEDGE_RUNTIME_ITEMS_MAX
 
 // One flat object, not a discriminated union: which fields apply depends on `action`
-// (and, for add, on `type`). The core validates the combination and returns a steer
-// string on a missing field, so the model gets a clear error rather than a schema reject.
-// Fields the chosen action does not use are simply omitted.
+// (and, for add, on `type` — or on the per-entry fields of `items`). The core validates the
+// combination and returns a steer string on a missing field, so the model gets a clear error
+// rather than a schema reject. Fields the chosen action does not use are simply omitted.
+export const kbManageAddItemSchema = z.object({
+  type: z
+    .enum(KB_MANAGE_ADD_TYPES)
+    .optional()
+    .describe('The source kind — "file" (set `path`), "url" (set `url`), or "note" (set `content`).'),
+  path: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('For type="file": absolute local filesystem path of the file to import.'),
+  url: z.string().trim().min(1).optional().describe('For type="url": the URL to fetch and index.'),
+  content: z.string().min(1).optional().describe('For type="note": the plain-text note content to index.'),
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('For type="note": optional display title (defaults to the note\'s first line).'),
+  groupId: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      'Folder to place this source in: the `itemId` of a folder (type "directory") from kb_list. Omit for the base root.'
+    )
+})
+
+export type KbManageAddItem = z.infer<typeof kbManageAddItemSchema>
+
 export const kbManageInputSchema = z.object({
-  baseId: z.string().trim().min(1).describe('ID of the knowledge base to modify — a base id from kb_list.'),
+  baseId: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      'ID of the knowledge base to modify — a base id from kb_list. Required for add/delete/refresh; not used by create.'
+    ),
   action: z
     .enum(KB_MANAGE_ACTIONS)
     .describe(
-      'add: import a new source (set `type` + its field). delete: remove documents by `conceptIds`. ' +
-        'refresh: re-index documents by `conceptIds`. All actions modify the base and require user approval.'
+      'add: import source(s) into `baseId` (set `items`, or the single-source `type` + its field). ' +
+        'delete: remove documents by `conceptIds`. refresh: re-index documents by `conceptIds`. ' +
+        'create: create a new knowledge base (set `name`). All actions modify knowledge data and require user approval.'
+    ),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      'For action="create": display name of the new knowledge base. The base is created keyword-searchable ' +
+        '(BM25-only); an embedding model can be attached later from the knowledge-base settings.'
+    ),
+  items: z
+    .array(kbManageAddItemSchema)
+    .min(1)
+    .max(KB_MANAGE_ADD_MAX_ITEMS)
+    .optional()
+    .describe(
+      `For action="add": import up to ${KB_MANAGE_ADD_MAX_ITEMS} sources in one call, each entry carrying ` +
+        '`type` and its field. Omit `items` to add the single source given by the top-level `type` + its ' +
+        'field; passing both forms in one call is rejected.'
     ),
   type: z
     .enum(KB_MANAGE_ADD_TYPES)
     .optional()
     .describe(
-      'For action="add" only: the source kind — "file" (set `path`), "url" (set `url`), or "note" (set `content`).'
+      'For action="add" without `items`: the source kind — "file" (set `path`), "url" (set `url`), or "note" (set `content`).'
     ),
   path: z
     .string()
@@ -364,6 +429,15 @@ export const kbManageInputSchema = z.object({
     .min(1)
     .optional()
     .describe('For action="add", type="note": optional display title (defaults to the note\'s first line).'),
+  groupId: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      'For action="add": folder to place the source(s) in — the `itemId` of a folder (type "directory") from kb_list. ' +
+        'Omit for the base root. Applies to every source in `items`.'
+    ),
   conceptIds: z
     .array(z.string().trim().min(1))
     .optional()
@@ -374,7 +448,9 @@ export const kbManageInputSchema = z.object({
 
 export const kbManageOutputSchema = z.object({
   action: z.enum(KB_MANAGE_ACTIONS),
-  // add: the source identifiers that were imported (one per add call).
+  // create: the base that was created — `baseId` for follow-up add/search calls, `name` as confirmation.
+  created: z.object({ baseId: z.string(), name: z.string() }).optional(),
+  // add: the source identifiers that were imported (one entry per source — a batch `items` add reports all).
   added: z.array(z.string()).optional(),
   // delete / refresh: the Concept IDs that resolved to a document and were applied.
   deleted: z.array(z.string()).optional(),
@@ -405,6 +481,8 @@ export const webSearchInputSchema = z.object({
 })
 
 export const webSearchOutputItemSchema = z.object({
+  webProviderId: z.string().optional(),
+  sourceUrlIndex: z.number().int().nonnegative().optional(),
   // Citation id the model echoes back as `[cite:id]`. New results use a per-call
   // random-prefixed string ("3f2a1b9c-2") so ids stay unique across multiple lookup
   // calls in one message; number is kept so older persisted results still parse.
@@ -476,7 +554,7 @@ export const toMarkdownOutputSchema = z.object({
 })
 
 export const TO_MARKDOWN_DESCRIPTION =
-  'Convert a local document to Markdown in a temp file; scan-only PDFs need OCR. See path for supported formats.'
+  'Convert a local document to Markdown in a temp file. Scanned PDFs use the default processor in Document processing settings. See path for supported formats.'
 
 export type ToMarkdownInput = z.infer<typeof toMarkdownInputSchema>
 export type ToMarkdownOutput = z.infer<typeof toMarkdownOutputSchema>
@@ -489,7 +567,11 @@ export const reportArtifactsInputSchema = z.object({
   artifacts: z
     .array(
       z.object({
-        path: z.string().trim().min(1).describe('Absolute or workspace-relative path to a final deliverable file.'),
+        path: z
+          .string()
+          .trim()
+          .min(1)
+          .describe('Absolute or relative path to a final deliverable inside the session workspace.'),
         description: z.string().trim().min(1).optional().describe('One-line description of what this file is.')
       })
     )
@@ -502,7 +584,7 @@ export const reportArtifactsInputSchema = z.object({
 })
 
 export const REPORT_ARTIFACTS_DESCRIPTION =
-  'Declare final deliverable files once, at the end of the task. Omit scratch files; skip if none were produced.'
+  'Declare standalone user-facing deliverable files (such as reports, documents, HTML pages, or exported media) once at the end of the task. Omit routine source code edits, patches, and scratch files; skip if none were produced.'
 
 export type ReportArtifactsInput = z.infer<typeof reportArtifactsInputSchema>
 
@@ -519,6 +601,10 @@ export { GENERATE_IMAGE_TOOL_NAME, generateImageOutputItemSchema, generateImageO
 export const CRON_TOOL_NAME = 'cron'
 export const NOTIFY_TOOL_NAME = 'notify'
 export const CONFIG_TOOL_NAME = 'config'
+/** The approval-gated sibling of `config` that changes the calling Agent's own settings. */
+export const CONFIG_UPDATE_TOOL_NAME = 'config_update'
+export const AGENT_CREATE_TOOL_NAME = 'agent_create'
+export const ASSISTANT_CREATE_TOOL_NAME = 'assistant_create'
 
 // ── read_file ────────────────────────────────────────────────────
 
@@ -664,3 +750,20 @@ export type McpResourceSavedBlob = z.infer<typeof mcpResourceSavedBlobSchema>
 export type McpResourceListOutput = z.infer<typeof mcpResourceListOutputSchema>
 export type McpResourceReadOutput = z.infer<typeof mcpResourceReadOutputSchema>
 export type McpResourceReadResult = z.infer<typeof mcpResourceReadResultSchema>
+
+// ── mcp_task_* ──────────────────────────────────────────────────
+
+export const MCP_TASK_LIST_TOOL_NAME = 'mcp_task_list'
+export const MCP_TASK_STATUS_TOOL_NAME = 'mcp_task_status'
+export const MCP_TASK_CANCEL_TOOL_NAME = 'mcp_task_cancel'
+export const MCP_TASK_TOOL_NAMES = [
+  MCP_TASK_LIST_TOOL_NAME,
+  MCP_TASK_STATUS_TOOL_NAME,
+  MCP_TASK_CANCEL_TOOL_NAME
+] as const
+
+// ── mcp_events_* ────────────────────────────────────────────────
+
+export const MCP_EVENTS_LIST_TOOL_NAME = 'mcp_events_list'
+export const MCP_EVENTS_WATCH_TOOL_NAME = 'mcp_events_watch'
+export const MCP_EVENTS_UNWATCH_TOOL_NAME = 'mcp_events_unwatch'

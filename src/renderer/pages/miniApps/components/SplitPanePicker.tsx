@@ -3,10 +3,10 @@ import type { FC } from 'react'
 import { useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ScrollArea } from '@cherrystudio/ui'
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import MiniApp from '@renderer/components/MiniApp/MiniApp'
-import Scrollbar from '@renderer/components/Scrollbar'
 import { useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
 import { useMiniApps } from '@renderer/hooks/useMiniApps'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
@@ -112,10 +112,10 @@ const SplitPanePicker: FC<Props> = ({ occupiedAppId, onClose, className }) => {
   return (
     // `pointer-events-auto`: the page's split container is `pointer-events-none`
     // so pooled webviews stay clickable through it, which would leave this inert.
-    <div className={cn('pointer-events-auto flex h-full min-h-0 flex-col bg-background', className)}>
+    <div className={cn('pointer-events-auto flex h-full min-h-0 flex-col', className)}>
       {/* Matches MinimalToolbar's height so the close button lines up with the
           split button it replaces in the other pane. */}
-      <div className="flex h-8.75 shrink-0 items-center justify-end bg-background px-3">
+      <div className="flex h-8.75 shrink-0 items-center justify-end px-3">
         <Tooltip content={t('miniApp.split.close')} placement="bottom">
           <Button
             type="button"
@@ -128,14 +128,14 @@ const SplitPanePicker: FC<Props> = ({ occupiedAppId, onClose, className }) => {
           </Button>
         </Tooltip>
       </div>
-      <Scrollbar className="min-h-0 flex-1">
+      <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto flex w-full max-w-140 flex-col gap-3 py-8">
           <h2 className="m-0 px-4 py-0 font-semibold text-[14px] text-foreground opacity-80">
             {t('miniApp.split.choose')}
           </h2>
           <div className={GRID_CLASS}>{miniApps.map(renderMiniApp)}</div>
         </div>
-      </Scrollbar>
+      </ScrollArea>
     </div>
   )
 }

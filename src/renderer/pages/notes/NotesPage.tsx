@@ -14,12 +14,17 @@ import { useActiveNode } from '@renderer/hooks/useNotesQuery'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
 import { useShowWorkspace } from '@renderer/hooks/useShowWorkspace'
 import { ipcApi } from '@renderer/ipc'
-import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { PreparedFileMutation } from '@renderer/services/fileEdit/FileEditSessionManager'
+import type { SearchMatch } from '@renderer/services/NotesSearchService'
 import {
   addDir,
+  addDirInDirectory,
   addNote,
+  addNoteInDirectory,
   delNode,
+  findNotesNeedingEncoding,
+  HiddenNoteNameError,
+  type PendingEncodingNote,
   projectNotesTree,
   renameNode as renameEntry,
   resolveNotesPath,
@@ -35,12 +40,14 @@ import {
   updateTreeNode
 } from '@renderer/services/NotesTreeService'
 import { toast } from '@renderer/services/toast'
-import type { NotesSortType, NotesTreeNode } from '@renderer/types/note'
+import type { NoteRenameResult, NotesSortType, NotesTreeNode } from '@renderer/types/note'
 import type { Note } from '@shared/data/types/note'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle, type DirectoryTreeOptions } from '@shared/utils/file'
+import type { MarkdownNoteFallbackEncodingMap } from '@shared/utils/markdownNotes'
 
 import HeaderNavbar from './HeaderNavbar'
+import NoteEncodingDialog, { getDefaultLegacyEncoding } from './NoteEncodingDialog'
 import NotesEditor, { NotesEditorLoading } from './NotesEditor'
 import NotesSidebar from './NotesSidebar'
 
@@ -59,10 +66,15 @@ const NOTES_TREE_OPTIONS: DirectoryTreeOptions = {
 
 type NoteMetadataSnapshot = Pick<Note, 'path' | 'isStarred' | 'isExpanded'>
 
-const NotesPage: FC = () => {
+interface NotesPageProps {
+  notePath?: string
+  onNoteOpened?: () => void
+}
+
+const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const editorRef = useRef<RichEditorRef>(null)
   const codeEditorRef = useRef<CodeEditorHandles>(null)
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { showWorkspace } = useShowWorkspace()
   const [activeFilePath, setActiveFilePath] = useCache('notes.active_file_path')
   const voiceNoteId = useMemo(() => (activeFilePath ? crypto.randomUUID() : undefined), [activeFilePath])
@@ -74,19 +86,18 @@ const NotesPage: FC = () => {
   const noteByPathRef = useRef(noteByPath)
   const { activeNode } = useActiveNode(notesTree, activeFilePath)
 
+  const noteFilePath = activeFilePath || activeNode?.externalPath
+  const imageBaseDir = noteFilePath?.slice(
+    0,
+    Math.max(noteFilePath.lastIndexOf('/'), noteFilePath.lastIndexOf('\\')) + 1
+  )
+
   const activeFileHandle = useMemo(
     () => (activeFilePath ? createFilePathHandle(activeFilePath) : undefined),
     [activeFilePath]
   )
   const fileSession = useFileEditSession(activeFileHandle, 'notes')
-  const {
-    discard: discardFileDraft,
-    flush: flushFileDraft,
-    prepareMutation,
-    notifyExternalChange,
-    reload: reloadFileDraft,
-    setDraft: setFileDraft
-  } = fileSession
+  const { flush: flushFileDraft, prepareMutation, reload: reloadFileDraft, setDraft: setFileDraft } = fileSession
   // Render from the in-memory draft so a failed save survives normal
   // re-renders and editor-mode changes until retry or explicit discard.
   const currentContent = fileSession.draft
@@ -103,9 +114,14 @@ const NotesPage: FC = () => {
 
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null)
   const [showConflict, setShowConflict] = useState(false)
-  const [showDiscardChanges, setShowDiscardChanges] = useState(false)
-  const pendingFileTransitionRef = useRef<(() => void) | null>(null)
+  const [pendingEncodingUpload, setPendingEncodingUpload] = useState<{
+    files: File[]
+    targetFolderPath: string
+    legacyFiles: PendingEncodingNote[]
+  } | null>(null)
+  const [isComposing, setIsComposing] = useState(false)
   const isRenamingRef = useRef(false)
+  const pendingMovedPathRef = useRef<string | undefined>(undefined)
   const isCreatingNoteRef = useRef(false)
   const pendingScrollRef = useRef<{ lineNumber: number; lineContent?: string } | null>(null)
 
@@ -119,7 +135,7 @@ const NotesPage: FC = () => {
     treeId,
     isLoading: isTreeLoading,
     error: treeError
-  } = useDirectoryTree(notesPath || undefined, NOTES_TREE_OPTIONS, notifyExternalChange)
+  } = useDirectoryTree(notesPath || undefined, NOTES_TREE_OPTIONS)
 
   // Surface tree-create failures (missing ripgrep, EACCES on the notes
   // folder, deleted root). Without this, the user sees a silently-empty
@@ -132,33 +148,11 @@ const NotesPage: FC = () => {
 
   const requestFileTransition = useCallback(
     (transition: () => void) => {
-      if (fileSession.isDirty) {
-        pendingFileTransitionRef.current = transition
-        setShowDiscardChanges(true)
-        return false
-      }
-      transition()
-      return true
+      // Keep the editor mounted until the input method has committed its text.
+      if (!isComposing) transition()
     },
-    [fileSession.isDirty]
+    [isComposing]
   )
-
-  const handleDiscardAndContinue = useCallback(async () => {
-    const transition = pendingFileTransitionRef.current
-    try {
-      await discardFileDraft()
-    } catch {
-      return
-    }
-    if (pendingFileTransitionRef.current !== transition) return
-    pendingFileTransitionRef.current = null
-    transition?.()
-  }, [discardFileDraft])
-
-  const handleDiscardChangesOpenChange = useCallback((open: boolean) => {
-    setShowDiscardChanges(open)
-    if (!open) pendingFileTransitionRef.current = null
-  }, [])
 
   const mergeTreeState = useCallback((nodes: NotesTreeNode[]): NotesTreeNode[] => {
     return nodes.map((node) => {
@@ -179,23 +173,21 @@ const NotesPage: FC = () => {
     })
   }, [])
 
-  // Project the FS tree (from `useDirectoryTree`) into the legacy
-  // `NotesTreeNode[]` shape every time the FS changes — watcher events
-  // bump `treeVersion`, the user toggling sort changes `sortType`, and
-  // the initial mount triggers when `treeRoot` first becomes non-null.
+  const directoryNotes = useMemo(() => {
+    return treeRoot && notesPath ? projectNotesTree(treeRoot, notesPath) : null
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Directory mutations retain root identity and increment version.
+  }, [treeRoot, treeVersion, notesPath])
+
   useEffect(() => {
-    if (!treeRoot || !notesPath) {
+    if (!directoryNotes) {
       setNotesTree([])
       setHasProjectedTree(false)
       return
     }
-    const projected = projectNotesTree(treeRoot, notesPath)
-    const sorted = sortTree(projected, sortType)
+    const sorted = sortTree(directoryNotes, sortType)
     setNotesTree(mergeTreeState(sorted))
     setHasProjectedTree(true)
-    // `treeVersion` participates so that watcher-driven mutations re-derive
-    // the projection even though `treeRoot` is the same object identity.
-  }, [treeRoot, treeVersion, notesPath, sortType, mergeTreeState])
+  }, [directoryNotes, sortType, mergeTreeState])
 
   // Re-merge tree state when note metadata changes
   useEffect(() => {
@@ -237,11 +229,15 @@ const NotesPage: FC = () => {
     [activeFilePath, contentLoadError, setFileDraft, t]
   )
 
-  // Surface an external-change conflict as a dismissible reload dialog; the
-  // draft stays put and autosave is paused until the user reloads.
+  // Surface an unresolved external-change conflict as the reload dialog; it
+  // blocks every later file mutation until resolved. saveError changes reopen it.
+  const conflictResolvedRef = useRef(false)
   useEffect(() => {
-    if (fileSession.conflict) setShowConflict(true)
-  }, [fileSession.conflict])
+    if (fileSession.conflict) {
+      conflictResolvedRef.current = false
+      setShowConflict(true)
+    }
+  }, [fileSession.conflict, fileSession.saveError])
 
   // Autosave failures — warn, throttled so a typing burst doesn't stack
   // toasts. A committed-metadata-pending result is distinct: bytes landed and
@@ -333,6 +329,9 @@ const NotesPage: FC = () => {
 
   // 处理树同步时的状态管理
   useEffect(() => {
+    if (pendingMovedPathRef.current === activeFilePath && (activeNode || fileSession.status === 'error')) {
+      pendingMovedPathRef.current = undefined
+    }
     // 如果有activeFilePath但找不到对应节点，清空选择
     // 但要排除正在同步树结构、重命名或创建笔记的情况，避免在这些操作中误清空
     const shouldClearPath =
@@ -340,6 +339,8 @@ const NotesPage: FC = () => {
       !isTreeLoading &&
       activeFilePath &&
       !activeNode &&
+      !shouldRetainMissingDraft &&
+      pendingMovedPathRef.current !== activeFilePath &&
       !isRenamingRef.current &&
       !isCreatingNoteRef.current
 
@@ -350,7 +351,17 @@ const NotesPage: FC = () => {
       })
       requestFileTransition(() => setActiveFilePath(undefined))
     }
-  }, [notesTree, hasProjectedTree, isTreeLoading, activeFilePath, activeNode, requestFileTransition, setActiveFilePath])
+  }, [
+    notesTree,
+    hasProjectedTree,
+    isTreeLoading,
+    activeFilePath,
+    activeNode,
+    fileSession.status,
+    shouldRetainMissingDraft,
+    requestFileTransition,
+    setActiveFilePath
+  ])
 
   // Clear create/rename suppression once the new node appears in the tree.
   // Replaces a 500ms timer that could race chokidar on slow filesystems
@@ -496,11 +507,24 @@ const NotesPage: FC = () => {
   const handleCreateFolder = useCallback(
     async (name: string, targetFolderId?: string) => {
       try {
-        const targetPath = getTargetFolderPath(targetFolderId)
-        if (!targetPath) {
-          throw new Error('No folder path selected')
+        const folderId = targetFolderId || selectedFolderId
+        let targetPath: string
+
+        if (folderId) {
+          const selectedNode = findNode(notesTree, folderId)
+          if (!selectedNode || selectedNode.type !== 'folder' || !selectedNode.externalPath) {
+            throw new Error(`Selected folder is no longer available: ${folderId}`)
+          }
+          targetPath = selectedNode.externalPath
+          await addDirInDirectory(name, targetPath)
+        } else {
+          if (!notesPath) {
+            throw new Error('No folder path selected')
+          }
+          targetPath = notesPath
+          await addDir(name, targetPath)
         }
-        await addDir(name, targetPath)
+
         setFolderExpandedByPath(targetPath, true)
         await refreshTree()
       } catch (error) {
@@ -508,7 +532,7 @@ const NotesPage: FC = () => {
         toast.error(t('notes.create_folder_failed'))
       }
     },
-    [getTargetFolderPath, refreshTree, setFolderExpandedByPath, t]
+    [notesPath, notesTree, refreshTree, selectedFolderId, setFolderExpandedByPath, t]
   )
 
   const createNote = useCallback(
@@ -516,11 +540,25 @@ const NotesPage: FC = () => {
       try {
         isCreatingNoteRef.current = true
 
-        const targetPath = getTargetFolderPath(targetFolderId)
-        if (!targetPath) {
-          throw new Error('No folder path selected')
+        const folderId = targetFolderId || selectedFolderId
+        let targetPath: string
+        let notePath: string
+
+        if (folderId) {
+          const selectedNode = findNode(notesTree, folderId)
+          if (!selectedNode || selectedNode.type !== 'folder' || !selectedNode.externalPath) {
+            throw new Error(`Selected folder is no longer available: ${folderId}`)
+          }
+          targetPath = selectedNode.externalPath
+          ;({ path: notePath } = await addNoteInDirectory(name, '', targetPath))
+        } else {
+          if (!notesPath) {
+            throw new Error('No folder path selected')
+          }
+          targetPath = notesPath
+          ;({ path: notePath } = await addNote(name, '', targetPath))
         }
-        const { path: notePath } = await addNote(name, '', targetPath)
+
         setFolderExpandedByPath(targetPath, true)
         setActiveFilePath(AbsoluteFilePathSchema.parse(notePath))
         setSelectedFolderId(null)
@@ -536,10 +574,10 @@ const NotesPage: FC = () => {
         toast.error(t('notes.create_note_failed'))
       }
     },
-    [getTargetFolderPath, refreshTree, setActiveFilePath, setFolderExpandedByPath, t]
+    [notesPath, notesTree, refreshTree, selectedFolderId, setActiveFilePath, setFolderExpandedByPath, t]
   )
 
-  // 创建笔记会离开当前编辑会话；用户取消时不创建空文件。
+  // The previous session retains its draft and saves after detachment.
   const handleCreateNote = useCallback(
     async (name: string, targetFolderId?: string) => {
       requestFileTransition(() => void createNote(name, targetFolderId))
@@ -583,19 +621,46 @@ const NotesPage: FC = () => {
   const handleSelectNode = useCallback(
     async (node: NotesTreeNode) => {
       if (node.type === 'file') {
-        if (node.externalPath === activeFilePath) return
+        if (node.externalPath === activeFilePath) {
+          if (notePath) onNoteOpened?.()
+          return
+        }
         // Switching the active path re-reads the file through the session.
         requestFileTransition(() => {
           setActiveFilePath(AbsoluteFilePathSchema.parse(node.externalPath))
           setSelectedFolderId(null)
+          if (notePath) onNoteOpened?.()
         })
       } else if (node.type === 'folder') {
         setSelectedFolderId(node.id)
         handleToggleExpanded(node.id)
       }
     },
-    [activeFilePath, handleToggleExpanded, requestFileTransition, setActiveFilePath]
+    [activeFilePath, handleToggleExpanded, requestFileTransition, setActiveFilePath, notePath, onNoteOpened]
   )
+
+  useEffect(() => {
+    if (!notePath || !hasProjectedTree || isTreeLoading || isComposing) return
+    const node = findNodeByPath(notesTree, normalizePathValue(notePath))
+    if (node?.type !== 'file') return
+    requestFileTransition(() => {
+      if (node.externalPath !== activeFilePath) {
+        setActiveFilePath(AbsoluteFilePathSchema.parse(node.externalPath))
+        setSelectedFolderId(null)
+      }
+      onNoteOpened?.()
+    })
+  }, [
+    notePath,
+    hasProjectedTree,
+    isTreeLoading,
+    isComposing,
+    notesTree,
+    activeFilePath,
+    requestFileTransition,
+    setActiveFilePath,
+    onNoteOpened
+  ])
 
   // 删除节点
   const handleDeleteNode = useCallback(
@@ -619,7 +684,11 @@ const NotesPage: FC = () => {
           throw fileError
         }
 
-        await prepared.finish()
+        if (nodeToDelete.type === 'folder') {
+          setSelectedFolderId((prev) => (prev && findNode([nodeToDelete], prev) ? null : prev))
+        }
+
+        await prepared.finish({ displacedPaths: [nodeToDelete.externalPath] })
 
         const normalizedActivePath = activeFilePath ? normalizePathValue(activeFilePath) : undefined
         const normalizedDeletePath = normalizePathValue(nodeToDelete.externalPath)
@@ -659,14 +728,22 @@ const NotesPage: FC = () => {
 
   // 重命名节点
   const handleRenameNode = useCallback(
-    async (nodeId: string, newName: string) => {
+    async (nodeId: string, newName: string): Promise<NoteRenameResult> => {
+      let result: NoteRenameResult = { ok: false, reason: 'failed' }
+      let failureReported = false
+      let changed = false
       let prepared: PreparedFileMutation | undefined
       try {
         isRenamingRef.current = true
 
         const node = findNode(notesTree, nodeId)
-        if (!node || node.name === newName) {
-          return
+        if (!node) {
+          toast.error(t('notes.rename_failed'))
+          failureReported = true
+          return result
+        }
+        if (node.name === newName) {
+          return { ok: true, name: node.name }
         }
 
         const oldPath = node.externalPath
@@ -708,31 +785,43 @@ const NotesPage: FC = () => {
           () => rollbackFileMove(renamed.path, oldPath, node.type)
         )
         if (!metadataSynced) {
-          return
+          failureReported = true
+          return result
         }
 
-        await prepared.finish()
+        if (node.type === 'folder') {
+          setSelectedFolderId((prev) => (prev && findNode([node], prev) ? null : prev))
+        }
+
+        await prepared.finish({ displacedPaths: [oldPath] })
 
         if (nextActivePath) {
           setActiveFilePath(AbsoluteFilePathSchema.parse(nextActivePath))
         }
 
         await refreshTree()
-        // Success: flag stays true until the watcher reports the renamed
-        // node and the [activeNode] effect above clears it.
+        changed = true
+        result = { ok: true, name: renamed.name }
       } catch (error) {
-        // Rename failed → clear the flag now so subsequent tree updates
-        // aren't suppressed.
-        isRenamingRef.current = false
         logger.error('Failed to rename node:', error as Error)
-        toast.error(
-          error instanceof Error && error.message.startsWith('Target name already exists')
-            ? t('notes.target_name_exists')
-            : t('notes.rename_failed')
-        )
+        const exists = error instanceof Error && error.message.startsWith('Target name already exists')
+        result = { ok: false, reason: exists ? 'exists' : 'failed' }
+        if (error instanceof HiddenNoteNameError) toast.error(t('notes.rename_hidden_name'))
+        else toast.error(exists ? t('notes.target_name_exists') : t('notes.rename_failed'))
+        failureReported = true
       } finally {
-        await prepared?.finish()
+        try {
+          await prepared?.finish()
+        } catch (error) {
+          logger.error('Failed to finish note rename:', error as Error)
+          if (!failureReported) {
+            toast.error(t('notes.rename_failed'))
+            result = { ok: false, reason: 'failed' }
+          }
+        }
+        if (!changed || !result.ok) isRenamingRef.current = false
       }
+      return result
     },
     [
       activeFilePath,
@@ -748,30 +837,12 @@ const NotesPage: FC = () => {
     ]
   )
 
-  // 处理文件上传
-  const handleUploadFiles = useCallback(
-    async (files: File[]) => {
+  const performUploadFiles = useCallback(
+    async (files: File[], targetFolderPath: string, fallbackEncodings?: MarkdownNoteFallbackEncodingMap) => {
       try {
-        if (!files || files.length === 0) {
-          toast.warning(t('notes.no_file_selected'))
-          return
-        }
-
-        const targetFolderPath = getTargetFolderPath()
-        if (!targetFolderPath) {
-          throw new Error('No folder path selected')
-        }
-
-        // Validate uploadNotes function is available
-        if (typeof uploadNotes !== 'function') {
-          logger.error('uploadNotes function is not available', { uploadNotes })
-          toast.error(t('notes.upload_failed'))
-          return
-        }
-
         let result: Awaited<ReturnType<typeof uploadNotes>>
         try {
-          result = await uploadNotes(files, targetFolderPath)
+          result = await uploadNotes(files, targetFolderPath, fallbackEncodings)
         } catch (uploadError) {
           logger.error('Upload operation failed:', uploadError as Error)
           throw uploadError
@@ -809,7 +880,43 @@ const NotesPage: FC = () => {
         toast.error(t('notes.upload_failed'))
       }
     },
-    [getTargetFolderPath, refreshTree, setFolderExpandedByPath, t]
+    [refreshTree, setFolderExpandedByPath, t]
+  )
+
+  // 处理文件上传
+  const handleUploadFiles = useCallback(
+    async (files: File[]) => {
+      try {
+        if (!files || files.length === 0) {
+          toast.warning(t('notes.no_file_selected'))
+          return
+        }
+
+        const targetFolderPath = getTargetFolderPath()
+        if (!targetFolderPath) {
+          throw new Error('No folder path selected')
+        }
+
+        // Validate uploadNotes function is available
+        if (typeof uploadNotes !== 'function') {
+          logger.error('uploadNotes function is not available', { uploadNotes })
+          toast.error(t('notes.upload_failed'))
+          return
+        }
+
+        const legacyFiles = await findNotesNeedingEncoding(files)
+        if (legacyFiles.length > 0) {
+          setPendingEncodingUpload({ files, targetFolderPath, legacyFiles })
+          return
+        }
+
+        await performUploadFiles(files, targetFolderPath)
+      } catch (error) {
+        logger.error('Failed to handle file upload:', error as Error)
+        toast.error(t('notes.upload_failed'))
+      }
+    },
+    [getTargetFolderPath, performUploadFiles, t]
   )
 
   // 处理节点移动
@@ -832,6 +939,11 @@ const NotesPage: FC = () => {
           return
         }
 
+        if (sourceNode.children && findNode(sourceNode.children, targetNodeId)) {
+          toast.warning(t('notes.move_into_subtree_rejected'))
+          return
+        }
+
         const rootPath = normalizePathValue(notesPath)
         const sourceParentNode = findParent(notesTree, sourceNodeId)
         const targetParentNode = position === 'inside' ? targetNode : findParent(notesTree, targetNodeId)
@@ -843,13 +955,10 @@ const NotesPage: FC = () => {
         const normalizedSourceParent = normalizePathValue(sourceParentPath)
         const normalizedTargetParent = normalizePathValue(targetParentPath)
 
-        const isManualReorder = position !== 'inside' && normalizedSourceParent === normalizedTargetParent
-
-        if (isManualReorder) {
-          // For manual reordering within the same parent, we can optimize by only updating the affected parent
-          setNotesTree((prev) =>
-            reorderTreeNodes(prev, sourceNodeId, targetNodeId, position === 'before' ? 'before' : 'after')
-          )
+        if (normalizedSourceParent === normalizedTargetParent) {
+          if (position !== 'inside') {
+            setNotesTree((prev) => reorderTreeNodes(prev, sourceNodeId, targetNodeId, position))
+          }
           return
         }
 
@@ -886,6 +995,9 @@ const NotesPage: FC = () => {
           return
         }
         setFolderExpandedByPath(normalizedTargetParent, true)
+        if (sourceNode.type === 'folder') {
+          setSelectedFolderId((prev) => (prev && findNode([sourceNode], prev) ? null : prev))
+        }
 
         const normalizedActivePath = activeFilePath ? normalizePathValue(activeFilePath) : undefined
         let nextActivePath: string | undefined
@@ -898,9 +1010,10 @@ const NotesPage: FC = () => {
           }
         }
 
-        await prepared.finish()
+        await prepared.finish({ displacedPaths: [sourceNode.externalPath] })
 
         if (nextActivePath) {
+          pendingMovedPathRef.current = nextActivePath
           setActiveFilePath(AbsoluteFilePathSchema.parse(nextActivePath))
         }
 
@@ -982,17 +1095,8 @@ const NotesPage: FC = () => {
     return richContent ?? currentContent
   }, [currentContent])
 
-  // Listen for external requests to locate a specific line in a note
-  useEffect(() => {
-    const handleLocateNoteLine = ({
-      noteId,
-      lineNumber,
-      lineContent
-    }: {
-      noteId: string
-      lineNumber: number
-      lineContent?: string
-    }) => {
+  const handleLocateNoteLine = useCallback(
+    (noteId: string, { lineNumber, lineContent }: SearchMatch) => {
       const targetNode = findNode(notesTree, noteId)
 
       if (!targetNode || targetNode.type !== 'file') {
@@ -1022,27 +1126,33 @@ const NotesPage: FC = () => {
           logger.error('Failed to scroll to line:', error as Error)
         }
       }
-    }
-
-    const unsubscribe = EventEmitter.on(EVENT_NAMES.LOCATE_NOTE_LINE, handleLocateNoteLine)
-    return () => {
-      unsubscribe()
-    }
-  }, [activeNode?.id, activeFilePath, notesTree, requestFileTransition, setActiveFilePath])
+    },
+    [activeFilePath, notesTree, requestFileTransition, setActiveFilePath]
+  )
 
   return (
-    <div data-ui="notes.view" id="notes-page" className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
+    <div
+      data-ui="notes.view"
+      id="notes-page"
+      onCompositionStartCapture={() => {
+        setIsComposing(true)
+      }}
+      onCompositionEndCapture={() => {
+        setIsComposing(false)
+      }}
+      className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
       <div id="content-container" className="flex h-full min-h-0 flex-1 flex-row overflow-hidden">
         <AnimatePresence initial={false}>
           {showWorkspace && (
             <motion.div
               initial={{ width: 0, opacity: 0 }}
-              animate={{ width: 250, opacity: 1 }}
+              animate={{ width: 'auto', opacity: 1 }}
               exit={{ width: 0, opacity: 0 }}
               transition={{ duration: 0.3, ease: 'easeInOut' }}
               style={{ height: '100%', overflow: 'hidden', flexShrink: 0 }}>
               <NotesSidebar
                 notesTree={notesTree}
+                searchTree={directoryNotes}
                 activeFilePath={activeFilePath}
                 sortType={sortType}
                 selectedFolderId={selectedFolderId}
@@ -1056,11 +1166,12 @@ const NotesPage: FC = () => {
                 onMoveNode={handleMoveNode}
                 onSortNodes={handleSortNodes}
                 onUploadFiles={handleUploadFiles}
+                onLocateNoteLine={handleLocateNoteLine}
               />
             </motion.div>
           )}
         </AnimatePresence>
-        <div className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col justify-between overflow-hidden">
+        <div className="relative flex min-h-0 max-w-full min-w-0 flex-1 flex-col justify-between overflow-hidden">
           <HeaderNavbar
             notesTree={notesTree}
             activeFilePath={activeFilePath}
@@ -1072,7 +1183,7 @@ const NotesPage: FC = () => {
           {fileSession.saveError && (
             <div
               role="alert"
-              className="flex shrink-0 items-center gap-2 border-error-border border-b bg-error-subtle px-3 py-2 text-error-subtle-foreground text-xs">
+              className="bg-error-subtle text-error-subtle-foreground flex shrink-0 items-center gap-2 border-b border-error-border px-3 py-2 text-xs">
               <span className="min-w-0 flex-1">
                 {t(
                   fileSession.metadataRecoveryPending
@@ -1085,7 +1196,7 @@ const NotesPage: FC = () => {
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={fileSession.isSaving}
+                  disabled={fileSession.isSaving || fileSession.readOnly}
                   onClick={() => void handleRetrySave()}>
                   {t('common.retry')}
                 </Button>
@@ -1095,7 +1206,7 @@ const NotesPage: FC = () => {
           {shouldRetainMissingDraft && (
             <div
               role="alert"
-              className="shrink-0 border-warning-border border-b bg-warning-subtle px-3 py-2 text-warning-subtle-foreground text-xs">
+              className="border-warning-border bg-warning-subtle text-warning-subtle-foreground shrink-0 border-b px-3 py-2 text-xs">
               {t('notes.file_removed_draft')}
             </div>
           )}
@@ -1106,6 +1217,7 @@ const NotesPage: FC = () => {
               key={`${fileSession.sessionId}:${fileSession.documentEpoch}`}
               readOnly={fileSession.readOnly}
               activeNodeId={editorNodeId}
+              imageBaseDir={imageBaseDir}
               voiceNoteId={activeNode?.type === 'file' ? voiceNoteId : undefined}
               currentContent={currentContent}
               contentLoadError={contentLoadError}
@@ -1120,13 +1232,21 @@ const NotesPage: FC = () => {
       </div>
       <ConfirmDialog
         open={showConflict}
-        onOpenChange={setShowConflict}
+        onOpenChange={(open) => {
+          setShowConflict(open)
+          if (open || conflictResolvedRef.current) return
+          void fileSession.keepDraft().catch((error) => {
+            logger.error('Failed to keep the note draft after an external change', error as Error)
+            toast.error(t('notes.save_failed'))
+          })
+        }}
         title={t('notes.conflict.title')}
         description={t('notes.conflict.description')}
         confirmText={t('notes.conflict.reload')}
         cancelText={t('notes.conflict.keep_draft')}
         destructive
         onConfirm={() => {
+          conflictResolvedRef.current = true
           setShowConflict(false)
           void reloadFileDraft().catch((error) => {
             logger.error('Failed to reload note after external change', error as Error)
@@ -1134,17 +1254,19 @@ const NotesPage: FC = () => {
           })
         }}
       />
-      <ConfirmDialog
-        open={showDiscardChanges}
-        onOpenChange={handleDiscardChangesOpenChange}
-        title={t('notes.leave.title')}
-        description={t('notes.leave.description')}
-        confirmText={t('notes.leave.discard_and_continue')}
-        cancelText={t('common.cancel')}
-        destructive
-        confirmLoading={fileSession.isSaving}
-        onConfirm={handleDiscardAndContinue}
-      />
+      {pendingEncodingUpload && (
+        <NoteEncodingDialog
+          open
+          files={pendingEncodingUpload.legacyFiles}
+          defaultEncoding={getDefaultLegacyEncoding(i18n?.language ?? '')}
+          onCancel={() => setPendingEncodingUpload(null)}
+          onConfirm={(encodings) => {
+            const { files, targetFolderPath } = pendingEncodingUpload
+            setPendingEncodingUpload(null)
+            void performUploadFiles(files, targetFolderPath, encodings)
+          }}
+        />
+      )}
     </div>
   )
 }

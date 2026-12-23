@@ -33,13 +33,14 @@ export const MCP_RESOURCE_LIST_DESCRIPTION =
   'display only and is not unique.'
 
 const mcpResourceListTool = tool({
+  title: 'List MCP resources',
   description: MCP_RESOURCE_LIST_DESCRIPTION,
   inputSchema: mcpResourceListInputSchema,
   outputSchema: mcpResourceListOutputSchema,
   execute: async (_input, options) => {
     const { request } = getToolCallContext(options)
     const servers = resolveMcpResourceServers(request.assistant, request.mcpResourceServerIds)
-    const listing = await listScopedMcpResources(servers)
+    const listing = await listScopedMcpResources(servers, request.abortSignal)
     logger.debug('Listed MCP resources', { servers: servers.length, resources: listing.resources.length })
     return listing
   }

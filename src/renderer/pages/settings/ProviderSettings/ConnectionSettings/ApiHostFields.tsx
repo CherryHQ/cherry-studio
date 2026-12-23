@@ -1,14 +1,14 @@
-import { Copy, RotateCcw, Settings } from 'lucide-react'
+import { Check, Copy, RotateCcw, Settings } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, InputGroup, InputGroupAddon, InputGroupInput, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 
+import { useCopyToClipboard } from '../hooks/useCopyToClipboard'
 import ProviderField from '../primitives/ProviderField'
 import ProviderSection from '../primitives/ProviderSection'
 import { fieldClasses } from '../primitives/ProviderSettingsPrimitives'
 import CherryInSettings from '../ProviderSpecific/CherryInSettings'
-import { copyApiKeyToClipboard } from './copyApiKeyToClipboard'
 
 function ApiHostEndpointButton({ onClick }: { onClick: () => void }) {
   const { t } = useTranslation()
@@ -84,6 +84,7 @@ export function ApiHostField({
   onOpenRequestConfig
 }: ApiHostFieldProps) {
   const { t } = useTranslation()
+  const [apiHostCopied, copyApiHost] = useCopyToClipboard()
   const trimmedApiHost = apiHost.trim()
   const help = isVertexAI ? (
     <div className="space-y-1 pt-1">
@@ -135,19 +136,17 @@ export function ApiHostField({
             />
             {trimmedApiHost ? (
               <InputGroupAddon align="inline-end" className="-mr-0.5 pr-0">
-                <Tooltip content={t('common.copy')}>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="size-5 shrink-0 rounded-md p-0 text-muted-foreground opacity-0 shadow-none transition-opacity group-hover:opacity-100 hover:bg-accent/50 hover:text-foreground focus-visible:opacity-100"
-                    aria-label={t('common.copy')}
-                    onClick={() => {
-                      void copyApiKeyToClipboard(trimmedApiHost, t)
-                    }}>
-                    <Copy className="size-2.5" />
-                  </Button>
-                </Tooltip>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-5 shrink-0 rounded-md p-0 text-muted-foreground opacity-0 shadow-none transition-opacity group-hover:opacity-100 hover:bg-accent/50 hover:text-foreground focus-visible:opacity-100"
+                  aria-label={t('common.copy')}
+                  onClick={() => {
+                    void copyApiHost(trimmedApiHost)
+                  }}>
+                  {apiHostCopied ? <Check className="size-2.5 text-success" /> : <Copy className="size-2.5" />}
+                </Button>
               </InputGroupAddon>
             ) : null}
           </InputGroup>
@@ -199,6 +198,7 @@ export function AnthropicApiHostField({
   onOpenRequestConfig
 }: AnthropicApiHostFieldProps) {
   const { t } = useTranslation()
+  const [anthropicApiHostCopied, copyAnthropicApiHost] = useCopyToClipboard()
   const trimmedAnthropicApiHost = anthropicApiHost.trim()
 
   return (
@@ -228,19 +228,17 @@ export function AnthropicApiHostField({
           />
           {trimmedAnthropicApiHost ? (
             <InputGroupAddon align="inline-end" className="-mr-0.5 pr-0">
-              <Tooltip content={t('common.copy')}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="size-5 shrink-0 rounded-md p-0 text-muted-foreground opacity-0 shadow-none transition-opacity group-hover:opacity-100 hover:bg-accent/50 hover:text-foreground focus-visible:opacity-100"
-                  aria-label={t('common.copy')}
-                  onClick={() => {
-                    void copyApiKeyToClipboard(trimmedAnthropicApiHost, t)
-                  }}>
-                  <Copy className="size-2.5" />
-                </Button>
-              </Tooltip>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="size-5 shrink-0 rounded-md p-0 text-muted-foreground opacity-0 shadow-none transition-opacity group-hover:opacity-100 hover:bg-accent/50 hover:text-foreground focus-visible:opacity-100"
+                aria-label={t('common.copy')}
+                onClick={() => {
+                  void copyAnthropicApiHost(trimmedAnthropicApiHost)
+                }}>
+                {anthropicApiHostCopied ? <Check className="size-2.5 text-success" /> : <Copy className="size-2.5" />}
+              </Button>
             </InputGroupAddon>
           ) : null}
         </InputGroup>

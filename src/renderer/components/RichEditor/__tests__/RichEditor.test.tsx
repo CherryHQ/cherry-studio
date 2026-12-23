@@ -32,6 +32,21 @@ describe('RichEditor accessibility', () => {
     )
   })
 
+  it('keeps the toolbar from shrinking inside the editor column when the note body grows', () => {
+    const { getByTestId } = render(
+      <RichEditor initialContent={'long note body\n\n'.repeat(200)} autoFocus={false} showToolbar />
+    )
+    const toolbar = getByTestId('rich-editor-toolbar')
+    expect(toolbar).toHaveClass('ToolbarWrapper')
+
+    // jsdom does no layout and ignores @layer when computing styles, so read the rule from the injected
+    // stylesheet: a toolbar that may shrink is clipped away by a growing note body in the flex column.
+    const css = Array.from(document.styleSheets)
+      .flatMap((sheet) => Array.from(sheet.cssRules).map((rule) => rule.cssText))
+      .join('\n')
+    expect(css).toMatch(/\.ToolbarWrapper\s*\{[^}]*flex-shrink:\s*0/)
+  })
+
   // Asserted on the attribute rather than through `getByRole('textbox', { name })`: ProseMirror
   // leaves the contenteditable without an explicit `role`, and giving every editor in the app one
   // changes how assistive tech navigates rich content — a separate decision from naming this one.
@@ -39,12 +54,6 @@ describe('RichEditor accessibility', () => {
     const { container } = render(<RichEditor initialContent="" autoFocus={false} ariaLabel="Content" />)
 
     expect(container.querySelector('[contenteditable="true"]')).toHaveAttribute('aria-label', 'Content')
-  })
-
-  it('leaves the editing surface unnamed when no label is supplied', () => {
-    const { container } = render(<RichEditor initialContent="" autoFocus={false} />)
-
-    expect(container.querySelector('[contenteditable="true"]')).not.toHaveAttribute('aria-label')
   })
 
   it('reads the live selection and exposes the current draft immediately after edits', async () => {

@@ -30,8 +30,24 @@ type AppItem = {
 }
 
 const uiMocks = vi.hoisted(() => ({
+  isLinux: false,
+  isMac: false,
+  isWin: false,
   sortableCalls: [] as any[],
   contextMenuOpenChange: undefined as ((open: boolean) => void) | undefined
+}))
+
+vi.mock(import('@renderer/utils/platform'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  get isLinux() {
+    return uiMocks.isLinux
+  },
+  get isMac() {
+    return uiMocks.isMac
+  },
+  get isWin() {
+    return uiMocks.isWin
+  }
 }))
 
 vi.mock('@cherrystudio/ui', async () => {
@@ -70,11 +86,11 @@ vi.mock('@renderer/hooks/useMacTransparentWindow', () => ({
 vi.mock('@renderer/components/command', () => ({
   CommandContextMenu: ({
     children,
-    extraItems,
+    contributions,
     onOpenChange
   }: {
     children: ReactNode
-    extraItems: ReadonlyArray<{ id: string; label: string; enabled?: boolean; onSelect?: () => void }>
+    contributions: ReadonlyArray<{ id: string; label: string; enabled?: boolean; run?: () => void }>
     onOpenChange?: (open: boolean) => void
   }) => {
     uiMocks.contextMenuOpenChange = onOpenChange
@@ -82,13 +98,13 @@ vi.mock('@renderer/components/command', () => ({
     return (
       <div data-testid="command-context-menu">
         {children}
-        {extraItems.map((item) => (
+        {contributions.map((item) => (
           <button
             key={item.id}
             type="button"
             data-testid={`context-menu-${item.id}`}
             disabled={item.enabled === false}
-            onClick={item.onSelect}>
+            onClick={item.run}>
             {item.label}
           </button>
         ))}
@@ -122,6 +138,9 @@ const entries: ResolvedSidebarEntry[] = items.map(appEntry)
 const INTERMEDIATE_WIDTH = SIDEBAR_ICON_WIDTH + 30
 
 afterEach(() => {
+  uiMocks.isLinux = false
+  uiMocks.isMac = false
+  uiMocks.isWin = false
   vi.useRealTimers()
   uiMocks.sortableCalls.length = 0
   uiMocks.contextMenuOpenChange = undefined
@@ -225,44 +244,26 @@ describe('Sidebar resize handle', () => {
     expect(onResizePreview).toHaveBeenCalledTimes(previewCalls)
   })
 
-  it('renders intermediate widths with icon layout without menu text', () => {
-    const { container, queryByText } = render(
-      <Sidebar width={INTERMEDIATE_WIDTH} setWidth={vi.fn()} entries={entries} />
-    )
-
-    expect(container.firstElementChild).toHaveStyle({ width: `${INTERMEDIATE_WIDTH}px` })
-    expect(queryByText('Chat')).not.toBeInTheDocument()
-  })
-
   it('resolves display widths for CSS variable consumers', () => {
     expect(getSidebarDisplayWidth(SIDEBAR_HIDDEN_THRESHOLD + 10)).toBe(SIDEBAR_ICON_WIDTH)
     expect(getSidebarDisplayWidth(INTERMEDIATE_WIDTH)).toBe(INTERMEDIATE_WIDTH)
     expect(getSidebarDisplayWidth(SIDEBAR_FULL_THRESHOLD)).toBe(SIDEBAR_FULL_THRESHOLD)
   })
 
+  it.each(['macOS', 'Windows', 'Linux'])('renders a 48px icon sidebar on %s', (platform) => {
+    uiMocks.isMac = platform === 'macOS'
+    uiMocks.isWin = platform === 'Windows'
+    uiMocks.isLinux = platform === 'Linux'
+
+    const { container } = render(<Sidebar width={SIDEBAR_ICON_WIDTH} setWidth={vi.fn()} entries={entries} />)
+
+    expect(container.firstElementChild).toHaveStyle({ width: '48px' })
+  })
+
   it('normalizes persisted intermediate widths to icon width', () => {
     expect(normalizeSidebarWidth(SIDEBAR_ICON_WIDTH)).toBe(SIDEBAR_ICON_WIDTH)
     expect(normalizeSidebarWidth(INTERMEDIATE_WIDTH)).toBe(SIDEBAR_ICON_WIDTH)
     expect(normalizeSidebarWidth(SIDEBAR_FULL_THRESHOLD)).toBe(SIDEBAR_FULL_THRESHOLD)
-  })
-
-  it('keeps the hidden-state hot zone full height without moving the resize binding', () => {
-    const { container } = render(
-      <Sidebar
-        width={SIDEBAR_HIDDEN_THRESHOLD - 10}
-        setWidth={vi.fn()}
-
-        entries={entries}
-      />
-    )
-
-    const resizeHandle = container.querySelector('.cursor-col-resize') as HTMLElement
-    const hotZone = resizeHandle.parentElement
-
-    // The hidden sidebar still needs a full-height interactive resize target outside the window drag region.
-    expect(resizeHandle).toHaveClass('h-full', 'w-full', 'cursor-col-resize')
-    expect(hotZone).toHaveClass('absolute', 'inset-y-0', 'left-0', 'z-50', 'w-4')
-    expect(hotZone).toHaveClass('[-webkit-app-region:no-drag]')
   })
 
   it('restores a hidden sidebar by dragging wider from the hot zone', () => {
@@ -277,42 +278,50 @@ describe('Sidebar resize handle', () => {
     expect(setWidth).toHaveBeenLastCalledWith(SIDEBAR_FULL_THRESHOLD)
   })
 
-  it('renders the full layout at the full threshold', () => {
-    const { container, getByText } = render(
-      <Sidebar width={SIDEBAR_FULL_THRESHOLD} setWidth={vi.fn()} entries={entries} />
-    )
+  describe.each(['macOS', 'Windows', 'Linux'] as const)('%s account placement', (platform) => {
+    it.each([
+      { name: 'icon', width: SIDEBAR_ICON_WIDTH, isFloating: false },
+      { name: 'full', width: SIDEBAR_FULL_THRESHOLD, isFloating: false },
+      { name: 'floating', width: 0, isFloating: true }
+    ])('keeps the $name account entry after navigation and settings', async ({ width, isFloating }) => {
+      uiMocks.isLinux = platform === 'Linux'
+      uiMocks.isMac = platform === 'macOS'
+      uiMocks.isWin = platform === 'Windows'
+      const user = userEvent.setup()
+      const onAccountClick = vi.fn()
+      const props = {
+        width,
+        setWidth: vi.fn(),
+        entries,
+        user: { name: 'User', onClick: onAccountClick },
+        isFloating,
+        actions: <button type="button">Settings</button>
+      }
+      const { rerender } = render(<Sidebar {...props} />)
 
-    expect(container.firstElementChild).toHaveStyle({ width: `${SIDEBAR_FULL_THRESHOLD}px` })
-    expect(getByText('Chat')).toBeInTheDocument()
+      const expectFooterAccount = () => {
+        const accountButton = screen.getByRole('button', { name: 'User' })
+        for (const name of ['Chat', 'Settings']) {
+          expect(
+            screen.getByRole('button', { name }).compareDocumentPosition(accountButton) &
+              Node.DOCUMENT_POSITION_FOLLOWING
+          ).toBeTruthy()
+        }
+      }
+
+      expectFooterAccount()
+      rerender(<Sidebar {...props} isFullscreen />)
+      expectFooterAccount()
+      rerender(<Sidebar {...props} />)
+      expectFooterAccount()
+
+      await user.click(screen.getByRole('button', { name: 'User' }))
+      expect(onAccountClick).toHaveBeenCalledOnce()
+    })
   })
 
-  it.each([
-    { name: 'icon', width: SIDEBAR_ICON_WIDTH, isFloating: false },
-    { name: 'full', width: SIDEBAR_FULL_THRESHOLD, isFloating: false },
-    { name: 'floating', width: 0, isFloating: true }
-  ])('renders the $name account entry as an accessible footer button', async ({ width, isFloating }) => {
-    const user = userEvent.setup()
-    const onAccountClick = vi.fn()
-    render(
-      <Sidebar
-        width={width}
-        setWidth={vi.fn()}
-        entries={entries}
-        user={{ name: 'User', onClick: onAccountClick }}
-        isFloating={isFloating}
-        renderUserTrigger={(trigger: ReactElement) => <div data-testid="footer-account-trigger">{trigger}</div>}
-      />
-    )
-
-    const accountButton = screen.getByRole('button', { name: 'User' })
-
-    expect(screen.getByTestId('footer-account-trigger')).toContainElement(accountButton)
-    expect(accountButton.querySelector('.size-6')).toBeTruthy()
-    await user.click(accountButton)
-    expect(onAccountClick).toHaveBeenCalledOnce()
-  })
-
-  it('exposes account menu state and restores focus to its footer trigger', async () => {
+  it('exposes account menu state and restores focus to its macOS footer trigger', async () => {
+    uiMocks.isMac = true
     const user = userEvent.setup()
 
     function AccountSidebar() {
@@ -353,6 +362,7 @@ describe('Sidebar resize handle', () => {
   })
 
   it('keeps the full footer update action independent from the account trigger', async () => {
+    uiMocks.isMac = true
     const user = userEvent.setup()
     const onAccountClick = vi.fn()
     const onUpdateClick = vi.fn()
@@ -386,7 +396,7 @@ describe('Sidebar resize handle', () => {
     const settingsButton = screen.getByRole('button', { name: 'Settings full' })
     const helpButton = screen.getByRole('button', { name: 'Help full' })
     expect(accountButton).not.toHaveTextContent('›')
-    expect(updateButton.parentElement?.parentElement).toBe(accountButton.parentElement)
+    expect(accountButton.compareDocumentPosition(updateButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(settingsButton.parentElement).not.toBe(accountButton.parentElement)
     expect(helpButton.parentElement).not.toBe(accountButton.parentElement)
   })
@@ -416,7 +426,7 @@ describe('Sidebar resize handle', () => {
         entries={[
           appEntry({
             ...items[0],
-            contextMenuItems: [{ type: 'item', id: 'remove-chat', label: 'Remove from Sidebar', onSelect: onRemove }]
+            contextMenuItems: [{ type: 'command', id: 'remove-chat', label: 'Remove from Sidebar', run: onRemove }]
           })
         ]}
       />
@@ -442,6 +452,24 @@ describe('Sidebar resize handle', () => {
     expect(onRemove).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the floating sidebar visible and inert until its exit finishes', async () => {
+    vi.useFakeTimers()
+    const props = { width: 0, setWidth: vi.fn(), entries, isFloating: true }
+    const { rerender } = render(<Sidebar {...props} />)
+    const shortcut = screen.getByRole('button', { name: 'Chat' })
+
+    rerender(<Sidebar {...props} floatingOpen={false} />)
+
+    expect(shortcut).toBeVisible()
+    expect(shortcut.closest('[inert]')).not.toBeNull()
+
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync()
+    })
+
+    expect(shortcut).not.toBeInTheDocument()
+  })
+
   it('keeps the floating sidebar open while a context menu is open', () => {
     vi.useFakeTimers()
     const onDismiss = vi.fn()
@@ -455,7 +483,7 @@ describe('Sidebar resize handle', () => {
           entries={[
             appEntry({
               ...items[0],
-              contextMenuItems: [{ type: 'item', id: 'remove-chat', label: 'Remove from Sidebar', onSelect: vi.fn() }]
+              contextMenuItems: [{ type: 'command', id: 'remove-chat', label: 'Remove from Sidebar', run: vi.fn() }]
             })
           ]}
           isFloating
@@ -465,9 +493,11 @@ describe('Sidebar resize handle', () => {
 
       const panel = container.querySelector('.slide-in-from-left-2') as HTMLElement
 
+      // Floating blank space must leave pointer input available for the edge resize gesture.
+      expect(panel).toHaveClass('[-webkit-app-region:no-drag]')
+      expect(panel).not.toHaveClass('[-webkit-app-region:drag]')
       fireEvent.mouseEnter(panel)
       act(() => uiMocks.contextMenuOpenChange?.(true))
-      // The floating branch must honor the same Electron drag-region contract as the docked sidebar.
       expect(panel).toHaveClass('[-webkit-app-region:no-drag]')
       fireEvent.mouseLeave(panel)
       vi.advanceTimersByTime(350)
@@ -475,7 +505,8 @@ describe('Sidebar resize handle', () => {
       expect(onDismiss).not.toHaveBeenCalled()
 
       act(() => uiMocks.contextMenuOpenChange?.(false))
-      expect(panel).toHaveClass('[-webkit-app-region:drag]')
+      expect(panel).toHaveClass('[-webkit-app-region:no-drag]')
+      expect(panel).not.toHaveClass('[-webkit-app-region:drag]')
       vi.advanceTimersByTime(350)
 
       expect(onDismiss).toHaveBeenCalledTimes(1)
@@ -568,7 +599,7 @@ describe('Sidebar resize handle', () => {
     )
 
     const sortableCall = uiMocks.sortableCalls.at(-1)
-    sortableCall.onDragStart({ active: { id: 'app:chat' } })
+    sortableCall.onDragStart({ activeId: 'app:chat' })
     sortableCall.onDragEnd()
 
     fireEvent.click(screen.getByRole('button', { name: 'Chat' }))
@@ -611,7 +642,7 @@ describe('Sidebar resize handle', () => {
     )
 
     const sortableCall = uiMocks.sortableCalls.at(-1)
-    sortableCall.onDragStart({ active: { id: 'app:chat' } })
+    sortableCall.onDragStart({ activeId: 'app:chat' })
     sortableCall.onDragEnd()
 
     const chatButton = screen.getByRole('button', { name: 'Chat' })
@@ -625,35 +656,6 @@ describe('Sidebar resize handle', () => {
     expect(mouseDown.defaultPrevented).toBe(true)
     expect(onChatOpenNewTab).not.toHaveBeenCalled()
     expect(onAgentOpenNewTab).toHaveBeenCalledTimes(1)
-  })
-
-  it('renders footer actions with the current sidebar layout', () => {
-    const renderActions = (layout: 'icon' | 'full') => <button type="button">theme-{layout}</button>
-
-    const { rerender } = render(
-      <Sidebar
-        width={SIDEBAR_ICON_WIDTH}
-        setWidth={vi.fn()}
-
-        entries={entries}
-        actions={renderActions}
-      />
-    )
-
-    expect(document.body).toHaveTextContent('theme-icon')
-
-    rerender(
-      <Sidebar
-        width={SIDEBAR_FULL_THRESHOLD}
-        setWidth={vi.fn()}
-
-        entries={entries}
-        actions={renderActions}
-      />
-    )
-
-    expect(document.body).toHaveTextContent('theme-full')
-    expect(document.body).not.toHaveTextContent('theme-icon')
   })
 
   it('triggers onOpenNewTab on middle-click (auxclick with button 1) in icon layout', () => {
@@ -675,9 +677,19 @@ describe('Sidebar resize handle', () => {
     const button = screen.getByRole('button', { name: 'Chat' })
     const mouseDown = new MouseEvent('mousedown', { button: 1, bubbles: true, cancelable: true })
     fireEvent(button, mouseDown)
-    fireEvent(button, new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))
-
     expect(mouseDown.defaultPrevented).toBe(true)
+    expect(onChatOpenNewTab).not.toHaveBeenCalled()
+    expect(onChatOpen).not.toHaveBeenCalled()
+
+    const mouseUp = new MouseEvent('mouseup', { button: 1, bubbles: true, cancelable: true })
+    fireEvent(button, mouseUp)
+    expect(mouseUp.defaultPrevented).toBe(true)
+    expect(onChatOpenNewTab).not.toHaveBeenCalled()
+    expect(onChatOpen).not.toHaveBeenCalled()
+
+    const auxClick = new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true })
+    fireEvent(button, auxClick)
+    expect(auxClick.defaultPrevented).toBe(true)
     expect(onChatOpenNewTab).toHaveBeenCalledTimes(1)
     expect(onChatOpen).not.toHaveBeenCalled()
   })
@@ -708,14 +720,24 @@ describe('Sidebar resize handle', () => {
     const button = screen.getByRole('button', { name: /Chat/ })
     const mouseDown = new MouseEvent('mousedown', { button: 1, bubbles: true, cancelable: true })
     fireEvent(button, mouseDown)
-    fireEvent(button, new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))
-
     expect(mouseDown.defaultPrevented).toBe(true)
+    expect(onChatOpenNewTab).not.toHaveBeenCalled()
+    expect(onChatOpen).not.toHaveBeenCalled()
+
+    const mouseUp = new MouseEvent('mouseup', { button: 1, bubbles: true, cancelable: true })
+    fireEvent(button, mouseUp)
+    expect(mouseUp.defaultPrevented).toBe(true)
+    expect(onChatOpenNewTab).not.toHaveBeenCalled()
+    expect(onChatOpen).not.toHaveBeenCalled()
+
+    const auxClick = new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true })
+    fireEvent(button, auxClick)
+    expect(auxClick.defaultPrevented).toBe(true)
     expect(onChatOpenNewTab).toHaveBeenCalledTimes(1)
     expect(onChatOpen).not.toHaveBeenCalled()
   })
 
-  it('does not trigger onOpenNewTab on auxclick with non-middle button', () => {
+  it.each([SIDEBAR_ICON_WIDTH, SIDEBAR_FULL_THRESHOLD])('leaves non-middle mouse events alone at width %s', (width) => {
     const onChatOpen = vi.fn()
     const onChatOpenNewTab = vi.fn()
     const testEntries: ResolvedSidebarEntry[] = [
@@ -729,14 +751,22 @@ describe('Sidebar resize handle', () => {
       }
     ]
 
-    render(<Sidebar width={SIDEBAR_ICON_WIDTH} setWidth={vi.fn()} entries={testEntries} />)
+    render(<Sidebar width={width} setWidth={vi.fn()} entries={testEntries} />)
 
     const button = screen.getByRole('button', { name: 'Chat' })
-    const mouseDown = new MouseEvent('mousedown', { button: 2, bubbles: true, cancelable: true })
-    fireEvent(button, mouseDown)
-    fireEvent(button, new MouseEvent('auxclick', { button: 2, bubbles: true, cancelable: true }))
+    for (const mouseButton of [0, 2]) {
+      const mouseDown = new MouseEvent('mousedown', { button: mouseButton, bubbles: true, cancelable: true })
+      fireEvent(button, mouseDown)
+      expect(mouseDown.defaultPrevented).toBe(false)
 
-    expect(mouseDown.defaultPrevented).toBe(false)
+      const mouseUp = new MouseEvent('mouseup', { button: mouseButton, bubbles: true, cancelable: true })
+      fireEvent(button, mouseUp)
+      expect(mouseUp.defaultPrevented).toBe(false)
+    }
+
+    const auxClick = new MouseEvent('auxclick', { button: 2, bubbles: true, cancelable: true })
+    fireEvent(button, auxClick)
+    expect(auxClick.defaultPrevented).toBe(false)
     expect(onChatOpenNewTab).not.toHaveBeenCalled()
     expect(onChatOpen).not.toHaveBeenCalled()
   })
@@ -744,13 +774,22 @@ describe('Sidebar resize handle', () => {
 
 describe('Sidebar icon presentation', () => {
   it.each([
-    [SIDEBAR_FULL_THRESHOLD, { slotSize: 18, glyphSize: 16 }],
-    [SIDEBAR_ICON_WIDTH, { slotSize: 24, glyphSize: 18 }]
-  ])('uses one fixed icon slot at width %s', (width, expectedPresentation) => {
+    { name: 'full sidebar', width: SIDEBAR_FULL_THRESHOLD, isMac: false, slotSize: 18, glyphSize: 16 },
+    {
+      name: 'compact sidebar on Windows and Linux',
+      width: SIDEBAR_ICON_WIDTH,
+      isMac: false,
+      slotSize: 24,
+      glyphSize: 17
+    },
+    { name: 'compact macOS sidebar', width: SIDEBAR_ICON_WIDTH, isMac: true, slotSize: 24, glyphSize: 18 }
+  ])('uses consistent icon sizing in the $name', ({ width, isMac, slotSize, glyphSize }) => {
+    uiMocks.isMac = isMac
+    const renderIcon = vi.fn(() => <span />)
     const mixedEntries: ResolvedSidebarEntry[] = ['glyph', 'avatar'].map((kind) => ({
       key: kind,
       label: kind,
-      renderIcon: () => <span>{kind}</span>,
+      renderIcon,
       isActive: false,
       onOpen: vi.fn()
     }))
@@ -761,9 +800,10 @@ describe('Sidebar icon presentation', () => {
     expect(slots).toHaveLength(2)
     for (const slot of slots) {
       expect(slot).toHaveStyle({
-        width: `${expectedPresentation.slotSize}px`,
-        height: `${expectedPresentation.slotSize}px`
+        width: `${slotSize}px`,
+        height: `${slotSize}px`
       })
     }
+    expect(renderIcon).toHaveBeenCalledWith({ slotSize, glyphSize, active: false })
   })
 })

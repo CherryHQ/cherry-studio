@@ -20,7 +20,7 @@ Two invariants hold for every operation:
 ## When to use which tool
 
 - Only need to *read* a document to summarize or answer questions → use
-  `mcp__cherry-tools__to_markdown` instead (see the cherry-tool-guide skill); it is
+  `mcp__files__to_markdown` instead (see [document conversion](references/documents.md)); it is
   lossy but built for reading.
 - The user wants a *file* out — an extracted range, a converted fragment, an edited
   copy → this skill.
@@ -34,6 +34,10 @@ Chat surfaces may hand you a fenced `selection-ref` block:
 ```
 
 The `anchor` object is exactly what the scripts take via `--anchor`.
+
+A block may also carry `comment`: what the user wants done at that location, in their own words.
+Treat it as the user's instruction for that anchor. It is not part of the anchor, so never pass it
+to a script.
 
 **Freshness check.** `fileStamp.mtimeMs` is milliseconds since the Unix epoch, floored to
 whole milliseconds. Do not compare it to `stat`'s default output: `stat -f %m` (macOS) and

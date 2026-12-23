@@ -31,13 +31,14 @@ import type {
   KbListInput,
   KbListOutput,
   KbListOutputItem,
+  KbManageAddItem,
   KbManageOutput,
   KbReadInput,
   KbReadOutput,
   KbSearchOutput,
   KbTreeOutput
 } from '@shared/ai/builtinTools'
-import { KB_LIST_DEFAULT_LIMIT } from '@shared/ai/builtinTools'
+import { KB_LIST_DEFAULT_LIMIT, KB_SEARCH_NO_MATCHES_PREFIX } from '@shared/ai/builtinTools'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type {
   KnowledgeAddItemInput,
@@ -72,13 +73,17 @@ const KNOWLEDGE_BASE_NOT_FOUND_RESOURCE = 'KnowledgeBase'
  */
 const KNOWLEDGE_CONCEPT_CONTENT_NOT_FOUND_RESOURCE = 'Knowledge concept content'
 
+export const KNOWLEDGE_SEARCH_TITLE = 'Search knowledge bases'
 export const KNOWLEDGE_SEARCH_DESCRIPTION = `Search the user's documents, notes, and clippings. Pass known baseIds, else kb_list first; cite with [cite:id].`
 
+export const KNOWLEDGE_LIST_TITLE = 'Browse knowledge bases'
 export const KNOWLEDGE_LIST_DESCRIPTION = `List knowledge bases or outline one with baseId. Metadata only; use kb_search or kb_read for content.`
 
+export const KNOWLEDGE_READ_TITLE = 'Read knowledge base documents'
 export const KNOWLEDGE_READ_DESCRIPTION = `Read one document by baseId and conceptId, or grep it with pattern. Cite with [cite:id].`
 
-export const KNOWLEDGE_MANAGE_DESCRIPTION = `Add, delete, or re-index knowledge documents. Destructive; get conceptIds first and confirm the user's request.`
+export const KNOWLEDGE_MANAGE_TITLE = 'Manage knowledge bases'
+export const KNOWLEDGE_MANAGE_DESCRIPTION = `Add, delete, or re-index knowledge documents, or create a knowledge base (action="create"). Destructive; get conceptIds first and confirm the user's request.`
 
 /**
  * A failed search must be distinguishable from "ran fine, found nothing": both
@@ -214,8 +219,7 @@ export function knowledgeSearchModelOutput(
   if (output.length === 0) {
     return {
       type: 'text',
-      value:
-        'No matches in the requested knowledge bases. If you are not sure which bases to search, call kb_list first to inspect available bases and their sample sources, then retry kb_search with refined baseIds or query.'
+      value: `${KB_SEARCH_NO_MATCHES_PREFIX} If you are not sure which bases to search, call kb_list first to inspect available bases and their sample sources, then retry kb_search with refined baseIds or query.`
     }
   }
   return { type: 'json', value: output }
@@ -403,6 +407,7 @@ function readTree(
         depth: node.depth,
         title: node.title,
         type: node.itemType,
+        itemId: node.itemId,
         status: node.status,
         conceptId: node.conceptId
       }))
@@ -436,23 +441,39 @@ export async function listOrOutlineKnowledge(
 /** Longest a derived note title (its first line) may be before it is truncated. */
 const NOTE_TITLE_MAX_CHARS = 80
 
-/** kb_manage input shape — the fields the chosen `action` does not use are simply absent. */
+/**
+ * kb_manage input shape — the fields the chosen `action` does not use are simply absent.
+ * `create` targets no existing base (it takes `name` instead of `baseId`); every other action
+ * operates on `baseId`.
+ */
 type ManageKnowledgeInput = {
-  baseId: string
-  action: 'add' | 'delete' | 'refresh'
+  baseId?: string
+  action: 'add' | 'delete' | 'refresh' | 'create'
+  name?: string
+  items?: KbManageAddItem[]
   type?: 'file' | 'url' | 'note'
   path?: string
   url?: string
   content?: string
   title?: string
+  groupId?: string
   conceptIds?: string[]
 }
 
+/** The add-source fields, shared verbatim by the single-source form (top level) and each `items` entry. */
+type ManageAddSource = Pick<ManageKnowledgeInput, 'type' | 'path' | 'url' | 'content' | 'title' | 'groupId'>
+
 /**
- * Apply a destructive knowledge-base change (add / delete / refresh). Like the
+ * Apply a destructive knowledge-base change (add / delete / refresh / create). Like the
  * read cores it never throws: an out-of-scope base, a missing required field, an
  * unknown base, or a service error all return `{ error }` with a message the model
  * can act on. `allowedIds` scopes which bases are reachable (empty = all).
+ *
+ * `create` is deliberately NOT scoped to `allowedIds`: the scope ceiling governs which
+ * *existing* bases an agent may reach, and a freshly created one is not in it. Every
+ * create is user-approved like the other actions (kb_manage is a `required` tool), and
+ * the caller decides what the new base grants — the Claude Code bridge elevates it into
+ * the creating session's scope; the AI-SDK path leaves binding it to the user.
  *
  * The caller is responsible for gating the call behind user approval — this core
  * executes the mutation unconditionally once invoked.
@@ -461,14 +482,44 @@ export async function manageKnowledge(
   input: ManageKnowledgeInput,
   allowedIds: readonly string[]
 ): Promise<KnowledgeManageResultOrError> {
-  if (allowedIds.length > 0 && !allowedIds.includes(input.baseId)) {
-    logger.warn('kb_manage targeted a base outside the assistant scope', { baseId: input.baseId, allowedIds })
-    return { error: `Knowledge base "${input.baseId}" is not available to this assistant.` }
-  }
   try {
     const service = application.get('KnowledgeService')
+    if (input.action === 'create') {
+      const name = input.name?.trim()
+      if (!name) {
+        return { error: 'kb_manage create requires `name` — the display name of the new knowledge base.' }
+      }
+      const base = await service.createBase({ name })
+      return { action: 'create', created: { baseId: base.id, name: base.name } }
+    }
+    if (!input.baseId) {
+      return { error: `kb_manage ${input.action} requires \`baseId\` — a knowledge base id from kb_list.` }
+    }
+    if (allowedIds.length > 0 && !allowedIds.includes(input.baseId)) {
+      logger.warn('kb_manage targeted a base outside the assistant scope', { baseId: input.baseId, allowedIds })
+      return { error: `Knowledge base "${input.baseId}" is not available to this assistant.` }
+    }
     switch (input.action) {
       case 'add': {
+        if (input.items) {
+          if (input.type || input.path || input.url || input.content || input.title) {
+            return {
+              error:
+                'kb_manage add accepts either `items` (batch) or the single-source form (`type` + its field) — not both in one call.'
+            }
+          }
+          const built: ValidatedAddInput[] = []
+          for (const [index, item] of input.items.entries()) {
+            const result = buildAddInput({ ...item, groupId: item.groupId ?? input.groupId })
+            if (!result.ok) return { error: `items[${index}]: ${result.error}` }
+            built.push(result)
+          }
+          await service.addItems(
+            input.baseId,
+            built.map((entry) => entry.input)
+          )
+          return { action: 'add', added: built.map((entry) => entry.source) }
+        }
         const built = buildAddInput(input)
         if (!built.ok) return { error: built.error }
         await service.addItems(input.baseId, [built.input])
@@ -491,7 +542,7 @@ export async function manageKnowledge(
         return { action: 'refresh', refreshed: applied, notFound }
       }
       default:
-        return { error: 'kb_manage requires `action` to be "add", "delete", or "refresh".' }
+        return { error: 'kb_manage requires `action` to be "add", "delete", "refresh", or "create".' }
     }
   } catch (error) {
     if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
@@ -523,14 +574,18 @@ export function knowledgeManageModelOutput(
 /** Either a validated add input plus the source identifier to report, or a steer string for a missing/invalid field. */
 type AddInputResult = { ok: true; input: KnowledgeAddItemInput; source: string } | { ok: false; error: string }
 
+/** A validated add source — what batch `items` collection accumulates before one `addItems` call. */
+type ValidatedAddInput = Extract<AddInputResult, { ok: true }>
+
 /**
- * Turn the flat kb_manage `add` payload into a validated {@link KnowledgeAddItemInput}.
- * The per-type required field is checked first (a clear steer when it is missing),
- * then the assembled item is run through {@link KnowledgeAddItemInputSchema} so an
- * invalid value (e.g. a non-absolute file path) is rejected before it reaches the
- * filesystem boundary. `source` is the identifier reported back as `added`.
+ * Turn one kb_manage add source (the single-source top-level fields, or one `items` entry)
+ * into a validated {@link KnowledgeAddItemInput}. The per-type required field is checked first
+ * (a clear steer when it is missing), then the assembled item is run through
+ * {@link KnowledgeAddItemInputSchema} so an invalid value (e.g. a non-absolute file path) is
+ * rejected before it reaches the filesystem boundary. `source` is the identifier reported
+ * back as `added`.
  */
-function buildAddInput(input: ManageKnowledgeInput): AddInputResult {
+function buildAddInput(input: ManageAddSource): AddInputResult {
   switch (input.type) {
     case 'file': {
       if (!input.path) {
@@ -541,20 +596,26 @@ function buildAddInput(input: ManageKnowledgeInput): AddInputResult {
       // call after PR #19829 made reindex re-acquire from the real source
       // (issue #19954).
       const source = input.path
-      return validateAddInput({ type: 'file', data: { source, path: input.path } }, source)
+      return validateAddInput({ type: 'file', groupId: input.groupId, data: { source, path: input.path } }, source)
     }
     case 'url': {
       if (!input.url) {
         return { ok: false, error: 'kb_manage add with type "url" requires `url`.' }
       }
-      return validateAddInput({ type: 'url', data: { source: input.url, url: input.url } }, input.url)
+      return validateAddInput(
+        { type: 'url', groupId: input.groupId, data: { source: input.url, url: input.url } },
+        input.url
+      )
     }
     case 'note': {
       if (!input.content) {
         return { ok: false, error: 'kb_manage add with type "note" requires `content`.' }
       }
       const source = deriveNoteSource(input.content, input.title)
-      return validateAddInput({ type: 'note', data: { source, content: input.content } }, source)
+      return validateAddInput(
+        { type: 'note', groupId: input.groupId, data: { source, content: input.content } },
+        source
+      )
     }
     default:
       return { ok: false, error: 'kb_manage add requires `type` to be "file", "url", or "note".' }

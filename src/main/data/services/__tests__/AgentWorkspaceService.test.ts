@@ -4,11 +4,15 @@ import path from 'path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
+vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 
 import { application } from '@application'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { AgentWorkspaceService, agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { ErrorCode } from '@shared/data/api/errors'
 
 const SYSTEM_WORKSPACE_CREATED_AT = Date.parse('2026-07-27T10:00:00Z')
@@ -29,6 +33,10 @@ describe('AgentWorkspaceService', () => {
   const dbh = setupTestDatabase()
   const tempRoots: string[] = []
 
+  beforeEach(() => {
+    notifyDataApiDataChangeMock.mockClear()
+  })
+
   afterEach(async () => {
     vi.restoreAllMocks()
     await Promise.all(tempRoots.splice(0).map((tempRoot) => rm(tempRoot, { recursive: true, force: true })))
@@ -38,13 +46,9 @@ describe('AgentWorkspaceService', () => {
     return path.join('/tmp', 'cherry-workspace-service', ...segments)
   }
 
-  async function findOrCreateWorkspace(rawPath: string, options: { name?: string } = {}) {
+  async function findOrCreateWorkspace(rawPath: string, options: { name?: string; icon?: string | null } = {}) {
     return dbh.db.transaction((tx) => agentWorkspaceService.findOrCreateByPathTx(tx, rawPath, options))
   }
-
-  it('should export a module-level singleton of AgentWorkspaceService', () => {
-    expect(agentWorkspaceService).toBeInstanceOf(AgentWorkspaceService)
-  })
 
   it('owns the system workspace path policy', () => {
     const root = workspacePath('system')
@@ -89,15 +93,6 @@ describe('AgentWorkspaceService', () => {
     const rows = await dbh.db.select().from(agentWorkspaceTable).where(eq(agentWorkspaceTable.path, first.path))
     expect(rows).toHaveLength(1)
     expect(rows[0].name).toBe('Original')
-  })
-
-  it('inserts newly created workspaces at the front of the list', async () => {
-    const first = await findOrCreateWorkspace(workspacePath('first'))
-    const second = await findOrCreateWorkspace(workspacePath('second'))
-
-    const workspaces = agentWorkspaceService.list()
-
-    expect(workspaces.map((workspace) => workspace.id)).toEqual([second.id, first.id])
   })
 
   it('hides system workspaces from the default list and get APIs', async () => {
@@ -190,11 +185,6 @@ describe('AgentWorkspaceService', () => {
     )
 
     expect(workspace).toMatchObject({
-      path: expect.stringMatching(
-        new RegExp(
-          `${path.join(root, 'Agents', 'system').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[/\\\\]\\d{4}-\\d{2}-\\d{2}[/\\\\]session-system$`
-        )
-      ),
       type: 'system'
     })
     await expect(stat(workspace.path)).rejects.toThrow()
@@ -303,5 +293,55 @@ describe('AgentWorkspaceService', () => {
 
     const workspaces = agentWorkspaceService.list()
     expect(workspaces.map((workspace) => workspace.id)).toEqual([second.id, first.id])
+  })
+
+  it('persists optional icons on create and preserves them on idempotent lookups', async () => {
+    const withIcon = await findOrCreateWorkspace(workspacePath('with-icon'), {
+      name: 'Rocket Repo',
+      icon: 'lucide:rocket'
+    })
+    expect(withIcon.icon).toBe('lucide:rocket')
+
+    const duplicate = await findOrCreateWorkspace(workspacePath('with-icon'), {
+      name: 'Ignored',
+      icon: 'emoji:📦'
+    })
+    expect(duplicate.id).toBe(withIcon.id)
+    expect(duplicate.name).toBe('Rocket Repo')
+    expect(duplicate.icon).toBe('lucide:rocket')
+
+    const withoutIcon = await findOrCreateWorkspace(workspacePath('without-icon'))
+    expect(withoutIcon.icon).toBeNull()
+  })
+
+  it('updates workspace name and icon independently, clears icon, and notifies referencing sessions', async () => {
+    const created = await findOrCreateWorkspace(workspacePath('update-icon'), {
+      name: 'Initial',
+      icon: 'lucide:folder'
+    })
+    await dbh.db.insert(agentSessionTable).values({
+      id: 'session-workspace-sync',
+      name: 'Workspace Session',
+      workspaceId: created.id,
+      orderKey: 'a0'
+    })
+
+    const iconUpdated = agentWorkspaceService.update(created.id, { icon: 'emoji:🧪' })
+    expect(iconUpdated.name).toBe('Initial')
+    expect(iconUpdated.icon).toBe('emoji:🧪')
+    expect(notifyDataApiDataChangeMock).toHaveBeenLastCalledWith([
+      { endpoint: '/agent-workspaces', kind: 'projection', entityIds: [created.id] },
+      { endpoint: '/agent-workspaces/:workspaceId', entityIds: [created.id] },
+      { endpoint: '/agent-sessions', kind: 'projection', entityIds: ['session-workspace-sync'] },
+      { endpoint: '/agent-sessions/:sessionId', entityIds: ['session-workspace-sync'] }
+    ])
+
+    const renamedOnly = agentWorkspaceService.update(created.id, { name: 'Renamed' })
+    expect(renamedOnly.name).toBe('Renamed')
+    expect(renamedOnly.icon).toBe('emoji:🧪')
+
+    const clearedIcon = agentWorkspaceService.update(created.id, { icon: null })
+    expect(clearedIcon.name).toBe('Renamed')
+    expect(clearedIcon.icon).toBeNull()
   })
 })

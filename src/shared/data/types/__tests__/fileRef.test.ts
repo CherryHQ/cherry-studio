@@ -53,19 +53,24 @@ describe('chatMessageFileRefSchema', () => {
 })
 
 describe('agentSessionMessageFileRefSchema', () => {
-  it('accepts only attachment refs owned by an agent-session message', () => {
-    const ref = {
+  it('accepts attachment, author_avatar, and tool_output refs owned by an agent-session message', () => {
+    const baseRef = {
       id: REF_ID,
       fileEntryId: ENTRY_ID,
       sourceType: agentSessionMessageSourceType,
       sourceId: MESSAGE_ID,
-      role: 'attachment',
       createdAt: TS,
       updatedAt: TS
     }
 
-    expect(agentSessionMessageFileRefSchema.parse(ref)).toEqual(ref)
-    expect(() => agentSessionMessageFileRefSchema.parse({ ...ref, role: 'tool_output' })).toThrow()
+    for (const role of ['attachment', 'author_avatar', 'tool_output']) {
+      const ref = { ...baseRef, role }
+      expect(agentSessionMessageFileRefSchema.parse(ref)).toEqual(ref)
+    }
+
+    for (const role of ['output', 'thumbnail', '']) {
+      expect(() => agentSessionMessageFileRefSchema.parse({ ...baseRef, role })).toThrow()
+    }
   })
 })
 
@@ -83,17 +88,10 @@ describe('paintingFileRefSchema', () => {
     }
   }
 
-  it('accepts a well-formed painting ref', () => {
-    const parsed = paintingFileRefSchema.parse(makePaintingRef())
-    expect(parsed.sourceType).toBe('painting')
-    expect(parsed.sourceId).toBe(PAINTING_ID)
-    expect(parsed.role).toBe('output')
-  })
-
   it('accepts both painting roles (output/input — the two PaintingFiles buckets)', () => {
     for (const role of ['output', 'input']) {
       const parsed = paintingFileRefSchema.parse(makePaintingRef({ role }))
-      expect(parsed.role).toBe(role)
+      expect(parsed).toMatchObject({ sourceType: 'painting', sourceId: PAINTING_ID, role })
     }
   })
 
@@ -280,5 +278,20 @@ describe('FileRefSchema discriminated union', () => {
         })
       ).toThrow()
     }
+  })
+})
+
+describe('assistant avatar references', () => {
+  it('accepts roleless owner slots and the dedicated frozen author role', () => {
+    const common = { id: REF_ID, fileEntryId: ENTRY_ID, sourceId: MESSAGE_ID, createdAt: TS, updatedAt: TS }
+    expect(FileRefSchema.parse({ ...common, sourceType: 'assistant_avatar' })).toEqual({
+      ...common,
+      sourceType: 'assistant_avatar'
+    })
+    expect(FileRefSchema.parse({ ...common, sourceType: 'chat_message', role: 'author_avatar' })).toEqual({
+      ...common,
+      sourceType: 'chat_message',
+      role: 'author_avatar'
+    })
   })
 })

@@ -4,6 +4,7 @@ import { Elysia } from 'elysia'
 import { application } from '@application'
 import { CHERRY_FAST_MODE_HEADER } from '@main/ai/constants'
 
+import { processClaudeAutoModeClassifierRequest } from '../claudeAutoModeClassifier'
 import { DOC_DESCRIPTIONS, DOC_TAGS } from '../openapiDocs'
 import { processMessage } from '../proxyStream'
 import { estimateAnthropicRequestTokens } from '../tokens/estimateAnthropicRequestTokens'
@@ -27,16 +28,21 @@ export const messagesRoutes = new Elysia({ prefix: '/messages' })
   .post(
     '/',
     // `model` is "providerId:apiModelId"; ProxyStreamService resolves it.
-    ({ body, request, headers }) => {
-      const isInternalRequest = application.get('ApiGatewayService').isInternalRequest(request.headers)
-      return processMessage({
+    async ({ body, request, headers }) => {
+      const gateway = application.get('ApiGatewayService')
+      const isInternalRequest = gateway.isInternalRequest(request.headers)
+      const release = gateway.getAgentSessionId(request.headers)
+        ? await gateway.acquireInternalRequestBudget(request.headers, request.signal)
+        : undefined
+      const config = {
         params: body,
-        inputFormat: 'anthropic',
-        outputFormat: 'anthropic',
+        inputFormat: 'anthropic' as const,
+        outputFormat: 'anthropic' as const,
         fastMode: isInternalRequest && headers[CHERRY_FAST_MODE_HEADER.toLowerCase()] === 'true',
         signal: request.signal,
         requestHeaders: request.headers
-      })
+      }
+      return processClaudeAutoModeClassifierRequest(config, release) ?? processMessage(config, release)
     },
     {
       body: MessagesBodySchema,
@@ -47,13 +53,21 @@ export const messagesRoutes = new Elysia({ prefix: '/messages' })
     '/count_tokens',
     async ({ body, status, request }) => {
       if (!body.model) return status(400, invalidRequest('model parameter is required'))
-      const isInternalRequest = application.get('ApiGatewayService').isInternalRequest(request.headers)
-      return {
-        input_tokens: await estimateAnthropicRequestTokens(
-          body as unknown as MessageCreateParams,
-          request.signal,
-          isInternalRequest
-        )
+      const gateway = application.get('ApiGatewayService')
+      const isInternalRequest = gateway.isInternalRequest(request.headers)
+      const release = gateway.getAgentSessionId(request.headers)
+        ? await gateway.acquireInternalRequestBudget(request.headers, request.signal)
+        : undefined
+      try {
+        return {
+          input_tokens: await estimateAnthropicRequestTokens(
+            body as unknown as MessageCreateParams,
+            request.signal,
+            isInternalRequest
+          )
+        }
+      } finally {
+        release?.()
       }
     },
     {

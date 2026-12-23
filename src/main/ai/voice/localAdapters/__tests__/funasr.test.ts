@@ -23,6 +23,10 @@ const transcriptCanary = 'PRIVATE_TRANSCRIPT_CANARY'
 const CANONICAL_WAV_HEADER_BYTES = 44
 const CANONICAL_WAV_BYTE_RATE = 32_000
 const MAX_CANONICAL_WAV_BYTES = 32 * 1024 * 1024
+// Windows ignores the requested POSIX modes and reports 0o666 for both the
+// scratch directory and file, so the restrictive-mode assertions only hold
+// where POSIX permissions are enforced.
+const POSIX_PERMISSIONS_ENFORCED = process.platform !== 'win32'
 
 /** 16 kHz mono PCM16 WAV. Duration is `dataBytes / 32000`, independent of the adapter. */
 function canonicalPcmWav(dataBytes: number): Buffer {
@@ -46,6 +50,26 @@ function canonicalPcmWav(dataBytes: number): Buffer {
 function stereoWav(): Buffer {
   const audio = canonicalPcmWav(2)
   audio.writeUInt16LE(2, 22)
+  return audio
+}
+
+function canonicalWav(samples: number, channels = 1, fmtSize = 16): Uint8Array {
+  const dataSize = samples * channels * 2
+  const dataOffset = 20 + fmtSize + (fmtSize % 2)
+  const audio = new Uint8Array(dataOffset + 8 + dataSize)
+  const view = new DataView(audio.buffer)
+  audio.set(new TextEncoder().encode('RIFF'), 0)
+  view.setUint32(4, audio.byteLength - 8, true)
+  audio.set(new TextEncoder().encode('WAVEfmt '), 8)
+  view.setUint32(16, fmtSize, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, channels, true)
+  view.setUint32(24, 16_000, true)
+  view.setUint32(28, 16_000 * channels * 2, true)
+  view.setUint16(32, channels * 2, true)
+  view.setUint16(34, 16, true)
+  audio.set(new TextEncoder().encode('data'), dataOffset)
+  view.setUint32(dataOffset + 4, dataSize, true)
   return audio
 }
 
@@ -74,8 +98,10 @@ beforeEach(async () => {
     assert(source.kind === 'wav')
     const { filePath } = source
     expect(await readFile(filePath)).toEqual(wav)
-    expect((await stat(dirname(filePath))).mode & 0o777).toBe(0o700)
-    expect((await stat(filePath)).mode & 0o777).toBe(0o600)
+    if (POSIX_PERMISSIONS_ENFORCED) {
+      expect((await stat(dirname(filePath))).mode & 0o777).toBe(0o700)
+      expect((await stat(filePath)).mode & 0o777).toBe(0o600)
+    }
     return { text: transcriptCanary, segments: [{ text: transcriptCanary, start: 0.5, end: 2 }] }
   })
   mockMainLoggerService.debug.mockClear()
@@ -119,6 +145,122 @@ describe('FunASR local adapter', () => {
     const logs = JSON.stringify(mockMainLoggerService.debug.mock.calls)
     expect(logs).not.toContain(transcriptCanary)
     expect(logs).not.toContain(directory)
+    expect(await readdir(directory)).toEqual([])
+  })
+
+  it.each([16, 18])('transcribes WAV with a %i-byte fmt unchanged and reports the data duration', async (fmtSize) => {
+    const bytes = canonicalWav(1600, 1, fmtSize)
+    const backing = Buffer.alloc(bytes.byteLength + 2)
+    backing.set(bytes, 1)
+    const input = backing.subarray(1, -1)
+    mocks.transcribe.mockImplementation(async (_modelId, source) => {
+      assert(source.kind === 'wav')
+      const { filePath } = source
+      expect(await readFile(filePath)).toEqual(input)
+      expect((await stat(dirname(filePath))).mode & 0o777).toBe(0o700)
+      expect((await stat(filePath)).mode & 0o777).toBe(0o600)
+      return { text: transcriptCanary, segments: [{ text: transcriptCanary, start: 0.5, end: 2 }] }
+    })
+
+    const result = await createFunAsrTranscriptionModel({}).doGenerate({
+      audio: input,
+      mediaType: 'audio/wav'
+    })
+
+    expect(result).toMatchObject({ text: transcriptCanary, durationInSeconds: 0.1 })
+    expect(mocks.decode).not.toHaveBeenCalled()
+    expect(mocks.transcribe).toHaveBeenCalledOnce()
+    expect(mockMainLoggerService.debug).toHaveBeenCalledWith('Local transcription completed', {
+      modelId: FUNASR_MODEL_ID,
+      status: 'completed',
+      durationSeconds: 0.1,
+      segmentCount: 1,
+      transcriptNonEmpty: true
+    })
+    expect(await readdir(directory)).toEqual([])
+  })
+
+  it.each([
+    { chunkSize: 3, afterData: false },
+    { chunkSize: 4, afterData: false },
+    { chunkSize: 3, afterData: true }
+  ])(
+    'preserves the PCM samples with a $chunkSize-byte metadata chunk (afterData: $afterData)',
+    async ({ chunkSize, afterData }) => {
+      const canonical = canonicalPcmWav(3200)
+      canonical.writeInt16LE(-16384, CANONICAL_WAV_HEADER_BYTES)
+      canonical.writeInt16LE(8192, CANONICAL_WAV_HEADER_BYTES + 2)
+      const metadata = Buffer.alloc(8 + chunkSize + (chunkSize % 2))
+      metadata.write('JUNK')
+      metadata.writeUInt32LE(chunkSize, 4)
+      const offset = afterData ? canonical.byteLength : CANONICAL_WAV_HEADER_BYTES - 8
+      const input = Buffer.concat([canonical.subarray(0, offset), metadata, canonical.subarray(offset)])
+      input.writeUInt32LE(input.byteLength - 8, 4)
+
+      mocks.transcribe.mockImplementation(async (_modelId, source) => {
+        assert(source.kind === 'wav')
+        expect(await readFile(source.filePath)).toEqual(!afterData && chunkSize % 2 !== 0 ? canonical : input)
+        return { text: transcriptCanary, segments: [] }
+      })
+
+      await expect(
+        createFunAsrTranscriptionModel({}).doGenerate({ audio: input, mediaType: 'audio/wav' })
+      ).resolves.toMatchObject({
+        text: transcriptCanary,
+        durationInSeconds: 0.1
+      })
+      expect(await readdir(directory)).toEqual([])
+    }
+  )
+
+  it.each([
+    ['truncated header', () => new Uint8Array(11)],
+    ['17-byte fmt chunk', () => canonicalWav(1, 1, 17)],
+    ['20-byte fmt chunk', () => canonicalWav(1, 1, 20)],
+    ['40-byte fmt chunk', () => canonicalWav(1, 1, 40)],
+    [
+      '18-byte fmt chunk with nonzero extension size',
+      () => {
+        const audio = canonicalWav(1, 1, 18)
+        new DataView(audio.buffer).setUint16(36, 1, true)
+        return audio
+      }
+    ],
+    [
+      'wrong RIFF size',
+      () => {
+        const audio = canonicalWav(1)
+        new DataView(audio.buffer).setUint32(4, 0, true)
+        return audio
+      }
+    ],
+    [
+      'missing data chunk',
+      () => {
+        const audio = canonicalWav(1).slice(0, 36)
+        new DataView(audio.buffer).setUint32(4, audio.byteLength - 8, true)
+        return audio
+      }
+    ],
+    ['empty data chunk', () => canonicalWav(0)],
+    [
+      'odd data chunk size',
+      () => {
+        const audio = canonicalWav(1)
+        new DataView(audio.buffer).setUint32(40, 1, true)
+        return audio
+      }
+    ]
+  ])('rejects a WAV with %s before creating scratch', async (_case, makeAudio) => {
+    await expect(
+      createFunAsrTranscriptionModel({}).doGenerate({
+        audio: makeAudio(),
+        mediaType: 'audio/wav'
+      })
+    ).rejects.toMatchObject({ reason: 'invalid_audio' })
+    expect(mocks.refreshStatus).not.toHaveBeenCalled()
+    expect(mocks.decode).not.toHaveBeenCalled()
+    expect(mocks.transcribe).not.toHaveBeenCalled()
     expect(await readdir(directory)).toEqual([])
   })
 
@@ -264,7 +406,9 @@ describe('FunASR local adapter', () => {
       const { filePath } = source
       const written = await readFile(filePath)
       expect(Buffer.compare(written, audio)).toBe(0)
-      expect((await stat(filePath)).mode & 0o777).toBe(0o600)
+      if (POSIX_PERMISSIONS_ENFORCED) {
+        expect((await stat(filePath)).mode & 0o777).toBe(0o600)
+      }
       return { text: transcriptCanary, segments: [{ text: transcriptCanary, start: 0, end: 1 }] }
     })
 
@@ -335,6 +479,32 @@ describe('FunASR local adapter', () => {
     const inferenceTimeout = new AbortController()
     vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds: number) => {
       expect(milliseconds).toBe(120_000)
+      return inferenceTimeout.signal
+    })
+    mocks.transcribe.mockImplementation((_modelId, _source, signal) => {
+      assert(signal)
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      )
+    })
+
+    const work = createFunAsrTranscriptionModel({}).doGenerate({
+      audio,
+      mediaType: 'audio/wav'
+    })
+    await vi.waitFor(() => expect(mocks.transcribe).toHaveBeenCalledOnce())
+    inferenceTimeout.abort(new DOMException('private timeout details', 'TimeoutError'))
+
+    await expect(work).rejects.toMatchObject({ reason: 'timeout', message: 'timeout' })
+    expect(await readdir(directory)).toEqual([])
+  })
+
+  it('extends the inference deadline for long recordings beyond the fixed floor', async () => {
+    // 120s of canonical WAV: max(120s floor, 120s × 2 realtime factor) = 240s.
+    const audio = canonicalPcmWav(120 * 32_000)
+    const inferenceTimeout = new AbortController()
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds: number) => {
+      expect(milliseconds).toBe(240_000)
       return inferenceTimeout.signal
     })
     mocks.transcribe.mockImplementation((_modelId, _source, signal) => {

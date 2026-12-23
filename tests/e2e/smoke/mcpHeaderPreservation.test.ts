@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 
 import type { McpServer } from '../../../src/shared/data/types/mcpServer'
+import { openMcpServers } from '../regression/helpers/settings'
 import { expect, test } from './fixtures/electron.fixture'
-import { uiLocator } from './utils/uiLocator'
 
 test('MCP detail save preserves literal hashes in persisted and outgoing headers', async ({ mainWindow }, testInfo) => {
   test.setTimeout(120_000)
@@ -126,16 +126,12 @@ test('MCP detail save preserves literal hashes in persisted and outgoing headers
   try {
     preferences = await prepare()
     await mainWindow.reload()
-    await uiLocator(mainWindow, 'app.sidebar').getByRole('button', { name: 'Settings', exact: true }).click()
-    const settings = uiLocator(mainWindow, 'settings.view')
-    await mainWindow.locator('[data-ui~="settings.navigation"]').getByRole('button', { name: /MCP$/ }).click()
-    const content = uiLocator(settings, 'settings.content')
-    await content.locator('#setting-mcp-servers-tab-servers').click()
+    const content = await openMcpServers(mainWindow)
     await content.getByRole('button', { name: 'Add', exact: true }).click()
-    await mainWindow.getByRole('button', { name: 'Quick Create', exact: true }).click()
-    const create = mainWindow.getByRole('dialog').filter({ hasText: 'Quick Create' }).first()
-    await create.getByRole('textbox', { name: 'Name', exact: true }).fill(name)
-    await create.getByRole('combobox').first().click()
+    await mainWindow.getByRole('menuitem', { name: /^Add custom MCP server\b/ }).click()
+    const create = mainWindow.getByRole('dialog', { name: 'Add custom MCP server', exact: true })
+    await create.locator('input[name="name"]').fill(name)
+    await create.getByRole('combobox').click()
     await mainWindow.getByRole('option', { name: 'Streamable HTTP (streamableHttp)', exact: true }).click()
     await create.getByPlaceholder('http://localhost:3000/mcp').fill(`${server.url}/mcp`)
     await create.getByRole('button', { name: 'Add', exact: true }).click()
@@ -179,7 +175,7 @@ test('MCP detail save preserves literal hashes in persisted and outgoing headers
     const toolsPath = testInfo.outputPath('mcp-tools-connected.png')
     await mainWindow.screenshot({ path: toolsPath })
     await testInfo.attach('MCP tools connected', { path: toolsPath, contentType: 'image/png' })
-    await content.locator('#setting-mcp-servers-tab-servers').click()
+    await content.getByRole('button', { name: 'Back', exact: true }).click()
     await content
       .locator('[data-slot="mcp-server-row"]')
       .filter({ has: mainWindow.getByText(name, { exact: true }) })
