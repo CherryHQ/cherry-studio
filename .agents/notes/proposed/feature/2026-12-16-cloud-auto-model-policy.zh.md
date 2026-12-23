@@ -6,9 +6,9 @@ Status: proposed
 
 ## Problem
 
-Cherry Cloud 以前在服务端路由一个名为 `auto` 的目录模型，并在 `/v1/models` 里用 `is_default` 标出推荐模型。Cloud API #333 把这两样都删掉了，改为提供 `GET /v1/auto-model/policy`：客户端拿到一个虚拟的 Auto 入口和每种任务档位下按顺序排好的真实模型，每轮自己选真实模型、在首个 token 之前重试，并记录实际作答的模型。协议见 Cloud API 仓库的 `docs/protocol/auto-model-policy.md`。
+Cherry Cloud 以前在服务端路由一个名为 `auto` 的目录模型，并在 `/v1/models` 里用 `is_default` 标出推荐模型。Cloud API #333 把这两样都删掉了。之后 Cloud API #392（提交 54baa14）恢复了目录的 `is_default` 和后台的默认模型选择；#392 是否已上生产尚未确认。#333 改为提供 `GET /v1/auto-model/policy` 取代服务端的 `auto`：客户端拿到一个虚拟的 Auto 入口和每种任务档位下按顺序排好的真实模型，每轮自己选真实模型、在首个 token 之前重试，并记录实际作答的模型。协议见 Cloud API 仓库的 `docs/protocol/auto-model-policy.md`。
 
-桌面端目前没有客户端路由。[订阅生效时采用 Cherry Cloud 目录默认模型](../../implemented/feature/2026-12-07-cloud-default-model-on-subscription.md)仍读取 `is_default`，服务端改动上线后就找不到默认模型。默认模型是 `cherryai-subscription::auto` 的用户，在下次目录刷新后会发现它已下架，只能另选模型，也没有地方再提供 Auto。
+桌面端目前没有客户端路由。[订阅生效时采用 Cherry Cloud 目录默认模型](../../implemented/feature/2026-12-07-cloud-default-model-on-subscription.md)在付费套餐生效时把默认模型切到目录的 `is_default`，但那是任何已登录用户都能用的免费模型，新套餐并不会让用户用上所付费的模型。默认模型是 `cherryai-subscription::auto` 的用户，在下次目录刷新后会发现它已下架，只能另选模型，也没有地方再提供 Auto。
 
 ## Proposal
 
@@ -22,7 +22,7 @@ Cherry Cloud 以前在服务端路由一个名为 `auto` 的目录模型，并�
   - *会话粘性。* 某个会话在某个模型上成功作答后，只要策略允许（`upgrade_only` 或 `conversation`），之后继续优先用这个模型，保住提示词缓存的前缀。开启 `reset_on_policy_revision_change` 时，`(scope, plan_id, revision)` 一变就丢掉这个偏好。这份记录是可丢弃的 Cache 状态，按会话区分。
 - **回退。** 按计划顺序逐个尝试，总次数以 `fallback.max_attempts` 为上限。每次尝试的流外面套一道首字闸门，在第一个生成内容到达前先不往下传：生成内容指文本、可显示的思考片段、工具调用数据，或完整的非流式结果；响应头、心跳、空增量、角色声明和只含用量的帧都不算。在此之前，请求失败或流被拒绝都可以换下一次尝试。一旦有生成内容传了出去，这次尝试就锁定：之后的任何错误，包括读流时被拒绝，都在这次尝试上结束本轮并保留已输出的内容，绝不换模型。闸门不依赖 `createRetryableWrap` 的跨模型回退，因为流本身被拒绝时它可能在内容已经传给调用方之后重试；但复用它的错误分类和按次记录用量。只有错误类型在 `retry_on_errors` 里时才回退。先按 Cherry 错误码分类；只有响应不带错误码时，才按上游 5xx 或超时处理。400、401、403、409、426 和用户取消都直接停止，不回退。遇到限流时按 `Retry-After` 等待，不换模型。每次尝试都使用新的请求 ID 和幂等键。
 - **显示。** 选中 Auto 时，输入框显示本地化名称「默认」。助手消息在快照和统计里记录实际生成它的模型，消息头显示这个模型，旁边是本轮开始时的 Auto 名称。Token、首字时间、生成速度和费用估算都按实际模型计算。首个 token 之前换模型时，占位处提示「正在改用 {model}」。所有尝试都失败时，消息显示最终错误，草稿保留。
-- **订阅生效时的默认模型。** 改为读取策略里的 `auto_model.is_default`，不再读目录的 `is_default`；按现有规则把由 Cherry 提供的默认模型切到 Auto 记录。
+- **订阅生效时的默认模型。** 付费套餐生效时，主窗口只针对该账号范围，等到这个套餐的策略（按 `plan_id`）发布后再做一次决定。策略标了 `auto_model.is_default` 且提供 Auto 时，按现有规则把由 Cherry 提供的默认模型静默切到 Auto 记录，不弹提示；「{plan} 已生效」提示保持不变。否则什么都不采用：套餐生效时绝不采用目录的 `is_default`。退出登录或账号范围变化会丢弃这次待定的决定。登录时仍采用目录的 `is_default`：按业务约定，它是任何已登录用户都能用的免费模型，由 #29766 处理。
 - **Agent。** 只有通过 AiService 和内置网关发送的运行时才提供 Auto，外部 CLI 智能体继续使用真实模型。
 - **不在范围内。** `router_mode: "hybrid_classifier"`，以及首个 token 之后改用其他模型续写。
 
@@ -42,12 +42,12 @@ Cherry Cloud 以前在服务端路由一个名为 `auto` 的目录模型，并�
 - AC5 — 还没有生成内容时出错，只有错误类型在配置里、且次数没超过 `max_attempts` 时才回退到下一次尝试；400、401、403、409、426 和取消直接停止；一旦有生成内容传出，之后的任何错误（包括先输出文本、随后流被拒绝）都不换模型（verification: unit）
 - AC6 — `upgrade_only`、`conversation`、`none` 三种粘性和 `reset_on_policy_revision_change` 的行为与协议伪代码一致（verification: unit）
 - AC7 — Auto 轮次的助手消息显示实际作答的模型和 Auto 名称；token、首字时间、生成速度和费用按实际模型计算，回退之后也是如此（verification: renderer）
-- AC8 — 付费套餐生效时，默认模型采用策略里的 `auto_model.is_default`，代码中不再读取目录的 `is_default`（verification: unit）
+- AC8 — 付费套餐生效时，一旦新套餐的策略标了 `auto_model.is_default` 且提供 Auto（包括套餐变化之后才发布的策略），由 Cherry 提供的默认模型就静默切到 Auto，不弹提示；否则，或在退出登录、账号范围变化之后，什么都不采用，套餐生效时也绝不采用目录的 `is_default`（verification: unit）
 - AC9 — 连上海 dev Cloud 并登录后，用 Auto 发一轮对话和一轮 Agent 任务都能在真实模型上成功并记录该模型；策略关闭时入口隐藏（verification: Electron）
 
 ## Risks
 
-- **上线顺序。** 如果服务端在桌面端带上这项改动的版本发布之前把 #333 上到生产，已经切到 `auto` 的已发布客户端会请求失败，`is_default` 默认模型也会失效。服务端应在这样的版本发布之前保留 `auto` 别名和 `is_default`，或者桌面端先发版。
+- **上线顺序。** 如果服务端在桌面端带上这项改动的版本发布之前把 #333 上到生产，已经切到 `auto` 的已发布客户端会请求失败。在 #392 把目录的 `is_default` 恢复到生产之前（尚未确认），已发布客户端也不会再采用默认模型。服务端应在这样的版本发布之前保留 `auto` 别名，或者桌面端先发版。
 - **Token 估算。** 估算是近似值。接近上下文上限时，可能选中一个随后被服务端拒绝的模型；只有该错误类型在配置里时，回退才能兜住。
 - **重复计费。** 超时的尝试可能已经在上游产生费用。回退只发生在首个 token 之前，并受 `max_attempts` 限制。
 - **dev 验证。** 需要 staging Config Service 为 `cloud-dev.cherry-ai.com` 配上桌面端登录注册。目前未登录时 dev 的策略是关闭的，因为 dev 没有对游客开放的模型。

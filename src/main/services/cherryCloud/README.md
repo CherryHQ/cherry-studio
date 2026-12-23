@@ -116,12 +116,21 @@ Cloud model missing from it has been delisted; the field is null when the
 catalog could not be read, so a failed read never delists anything.
 
 `defaultModelId` is the catalog's `is_default` model when the account can use
-it for chat and translation. When a paid plan becomes active, the main window moves the chat, quick
-assistant and translate defaults that are still on a Cherry-provided model to
-it, fills unset chat and translate defaults, and tells the user. Main checks and
-writes those defaults in one synchronous step, so a choice the user saves
-meanwhile is never overwritten. See the
-[default model note](../../../../.agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md).
+it for chat and translation. Cloud API #392 restored that field after #333
+removed it. Under the business contract it is a free model any signed-in user
+can use, so a plan activation never adopts it.
+
+When a paid plan becomes active, the main window waits, for that account scope
+only, until the Auto policy for the new plan (the `plan_id` in its `version`)
+is published, then decides once. If that policy marks `auto_model.is_default`
+and offers Auto, it silently moves the chat, quick assistant and translate
+defaults that are still on a Cherry-provided model to
+`cherryai-subscription::auto` and fills unset chat and translate defaults.
+Otherwise it adopts nothing. Sign-out or a scope change drops the pending
+decision. Main checks and writes those defaults in one synchronous step, so a
+choice the user saves meanwhile is never overwritten. See the
+[default model note](../../../../.agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md)
+and the [Auto policy Spec](../../../../.agents/notes/proposed/feature/2026-12-16-cloud-auto-model-policy.md).
 
 ## Auto model policy
 
