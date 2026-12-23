@@ -57,6 +57,7 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     isContextBoundary: hasClearContextPart(message.parts) || undefined,
     ...(isTimelineMarker ? { presentation: 'marker' as const } : {}),
     createdAt: metadata.createdAt ?? '',
+    persistedAt: metadata.updatedAt,
     status:
       message.role === 'assistant'
         ? (metadata.status ?? 'pending')

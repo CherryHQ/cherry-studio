@@ -1,9 +1,11 @@
-import { use, useState, useEffect } from 'react'
+import { type ReactNode, use, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
 import { useToolChanges } from '@renderer/hooks/agent/useToolChanges'
+import { useToolResult } from '@renderer/hooks/useToolResult'
 import { loadRecordedEdits } from '@renderer/services/agentDiff'
 import { cn } from '@renderer/utils/style'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
@@ -181,6 +183,47 @@ export function AgentToolCallCard({
   const output = isDeferredToolOutput(rawOutput) || isPersistedToolOutput(rawOutput) ? undefined : rawOutput
   const actions = useOptionalMessageListActions()
   const { t } = useTranslation()
+  const failed = hasError || status === 'error'
+  // An oversized failure arrives as a reference; Details reads its bounded preview for the cause.
+  const {
+    output: deferredFault,
+    isLoading: faultLoading,
+    state: faultState
+  } = useToolResult(failed ? deferredOutput?.$deferredToolResult : undefined)
+  const faultOutput = output ?? deferredFault
+  const faultPending = failed && output === undefined && faultLoading
+  const rawErrorText = failed ? extractToolErrorText(faultOutput) : undefined
+  // Main drops a preview that still exceeds its budget; Details then reports what is known.
+  const faultTooLarge = faultState.status === 'ready' && faultState.purpose === 'preview' && faultState.output == null
+  const toolFault = useMemo(() => {
+    if (!failed) return undefined
+    if (rawErrorText) return rawErrorText
+    if (faultOutput != null) return faultOutput
+    return {
+      status: 'error' as const,
+      ...(toolName ? { name: toolName } : {}),
+      ...(faultTooLarge ? { message: t('message.tools.error_output_too_large') } : {})
+    }
+  }, [failed, faultOutput, faultTooLarge, rawErrorText, t, toolName])
+  // Details sits on the header row, even when the disclosure below it is expanded.
+  const withToolFault = (node: ReactNode, headerHeightClass: string) =>
+    toolFault ? (
+      <div className="flex w-full min-w-0 items-start gap-2">
+        <div className="min-w-0 flex-1">{node}</div>
+        <div className={cn('flex shrink-0 items-center', headerHeightClass)}>
+          <ErrorDetailAction
+            error={toolFault}
+            message={t('message.tools.error')}
+            source="agent.tool"
+            operation="agent.tool.call"
+            recordId={toolCallId}
+            pending={faultPending}
+          />
+        </div>
+      </div>
+    ) : (
+      node
+    )
   const displayStatus = status === 'invoking' && canonicalTool?.status === 'pending' ? 'pending' : status
   const openToolFlow =
     openFlowOnClick && actions?.openAgentToolFlow && toolCallId
@@ -194,7 +237,7 @@ export function AgentToolCallCard({
   if (openToolFlow) {
     const title = getAgentToolFlowTitle(toolName, input, canonicalTool) ?? t('agent.right_pane.info.subagents')
     const selected = actions?.isAgentToolFlowActive ? actions.isAgentToolFlowActive(toolCallId ?? '') : undefined
-    return (
+    return withToolFault(
       <SubagentTaskRow
         toolCallId={toolCallId}
         toolName={toolName}
@@ -205,7 +248,8 @@ export function AgentToolCallCard({
         hasError={hasError}
         selected={selected}
         onOpenFlow={openToolFlow}
-      />
+      />,
+      'h-8'
     )
   }
 
@@ -374,7 +418,7 @@ export function AgentToolCallCard({
   const isLiveStreaming = isStreaming && !canonicalTool?.turnEnded
   const showPreview = !canonicalTool?.turnEnded && (isStreaming || phase === 'running' || (background && !hasError))
 
-  return (
+  return withToolFault(
     <ToolRowFrame
       phase={phase}
       variant="agent"
@@ -415,6 +459,7 @@ export function AgentToolCallCard({
         </div>
       }
       renderBody={canShowInlineDetails ? renderDetails : undefined}
-    />
+    />,
+    'h-7'
   )
 }

@@ -199,7 +199,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(screen.queryByText(/HTTP 502/)).not.toBeInTheDocument()
     expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button'))
+    await user.click(screen.getByRole('button', { expanded: false }))
     expect(await screen.findByText(/HTTP 502/)).toHaveAttribute('data-testid', 'terminal-output')
   })
 
@@ -225,7 +225,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(screen.queryByText(/HTTP 502/)).not.toBeInTheDocument()
     expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button'))
+    await user.click(screen.getByRole('button', { expanded: false }))
     const expanded = screen.getByTestId('collapse-content-Bash')
     expect(screen.queryByTestId('tool-command-preview')).not.toBeInTheDocument()
     expect(within(expanded).getByText(command)).toBeVisible()

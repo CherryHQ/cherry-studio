@@ -13,6 +13,8 @@ import {
   getScheduledRunReport,
   scheduledRunReportTaskName
 } from '@renderer/components/chat/messages/utils/scheduledRunReport'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
 import { toAgentSessionUIMessage } from '@renderer/hooks/useAgentSessionParts'
 import { useConversationHistoryQuery } from '@renderer/hooks/useConversationHistoryQuery'
@@ -430,9 +432,19 @@ export function GlobalSearchMessagePreviewPanel({
         </div>
       ) : error && messageItems.length === 0 ? (
         <div className="min-h-0 flex-1 px-6 pt-5 pb-20">
-          <div className="flex h-full items-center justify-center text-muted-foreground text-sm">
-            {t('globalSearch.error')}
-          </div>
+          <ErrorNotice
+            variant="inline"
+            title={t('globalSearch.preview_error')}
+            detail={
+              <ErrorDetailAction
+                error={error}
+                message={t('globalSearch.preview_error')}
+                operation="globalSearch.messages"
+                recordId={target.sourceType === 'topic' ? target.topicId : target.sessionId}
+                source="globalSearch"
+              />
+            }
+          />
         </div>
       ) : messageItems.length === 0 ? (
         <div className="min-h-0 flex-1 px-6 pt-5 pb-20">
@@ -460,11 +472,20 @@ export function GlobalSearchMessagePreviewPanel({
             header={
               <>
                 {error && (
-                  <div
-                    role="alert"
-                    className="mb-4 rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-error-subtle-foreground text-xs leading-4">
-                    {t('globalSearch.error')}
-                  </div>
+                  <ErrorNotice
+                    variant="inline"
+                    className="mb-4"
+                    title={t('globalSearch.preview_error')}
+                    detail={
+                      <ErrorDetailAction
+                        error={error}
+                        message={t('globalSearch.preview_error')}
+                        operation="globalSearch.messages"
+                        recordId={target.sourceType === 'topic' ? target.topicId : target.sessionId}
+                        source="globalSearch"
+                      />
+                    }
+                  />
                 )}
                 {isLoadingMore && (
                   <div className="py-2 text-center text-muted-foreground text-xs">{t('common.loading')}</div>
