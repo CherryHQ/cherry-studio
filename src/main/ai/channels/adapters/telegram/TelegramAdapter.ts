@@ -1,4 +1,6 @@
-import { type ApiCallFn, Bot, InputFile, type Transformer } from 'grammy'
+import { Readable } from 'node:stream'
+
+import { type ApiCallFn, type ApiClientOptions, Bot, InputFile, type Transformer } from 'grammy'
 import { convert as toMarkdownV2 } from 'telegram-markdown-v2'
 
 import {
@@ -10,7 +12,7 @@ import {
 } from '@main/utils/downloadAsBase64'
 
 import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } from '../../ChannelAdapter'
-import { splitMessage } from '../../utils'
+import { formatChannelError, splitMessage } from '../../utils'
 
 const TELEGRAM_MAX_LENGTH = 4096
 const TELEGRAM_LONG_POLL_TIMEOUT_SECONDS = 30
@@ -41,6 +43,47 @@ const withGetUpdatesTimeout: Transformer = async (prev, method, payload, signal)
     clearTimeout(timeout)
     signal?.removeEventListener('abort', abort)
   }
+}
+
+/**
+ * Route grammY requests through the main-process undici `globalThis.fetch` instead of
+ * bundled `node-fetch@2` + `abort-controller@3`, which breaks under oxc name mangling.
+ */
+function createTelegramFetch(): NonNullable<ApiClientOptions['fetch']> {
+  return (async (url: string | URL, init?: Record<string, unknown>) => {
+    const incomingSignal = init?.signal as AbortSignal | undefined
+    const nativeController = incomingSignal ? new globalThis.AbortController() : undefined
+    const onAbort = () => nativeController?.abort(incomingSignal?.reason)
+    if (incomingSignal) {
+      if (incomingSignal.aborted) onAbort()
+      else incomingSignal.addEventListener('abort', onAbort, { once: true })
+    }
+
+    const rawBody = init?.body
+    const isStreamBody =
+      rawBody instanceof Readable ||
+      (typeof rawBody === 'object' && rawBody !== null && Symbol.asyncIterator in rawBody)
+    const body = isStreamBody
+      ? (Readable.toWeb(
+          rawBody instanceof Readable ? rawBody : Readable.from(rawBody as AsyncIterable<Uint8Array>)
+        ) as unknown as BodyInit)
+      : (rawBody as BodyInit | undefined)
+
+    // Build a clean WHATWG RequestInit because grammY spreads node-fetch agent/compress before baseFetchConfig.
+    const fetchInit: RequestInit & { duplex?: 'half' } = {
+      method: init?.method as string | undefined,
+      headers: init?.headers as HeadersInit | undefined,
+      body,
+      signal: nativeController?.signal,
+      ...(isStreamBody ? { duplex: 'half' } : {})
+    }
+
+    try {
+      return await globalThis.fetch(url, fetchInit)
+    } finally {
+      incomingSignal?.removeEventListener('abort', onAbort)
+    }
+  }) as unknown as NonNullable<ApiClientOptions['fetch']>
 }
 
 class TelegramAdapter extends ChannelAdapter {
@@ -95,8 +138,11 @@ class TelegramAdapter extends ChannelAdapter {
       return
     }
 
-    const bot = new Bot(this.botToken)
-    this.bot = bot
+    const bot = new Bot(this.botToken, {
+      client: {
+        fetch: createTelegramFetch()
+      }
+    })
     bot.api.config.use(withGetUpdatesTimeout)
 
     // Auth middleware — must be first
@@ -202,19 +248,26 @@ class TelegramAdapter extends ChannelAdapter {
       })
     })
 
-    // Register bot commands with Telegram
-    await bot.api.setMyCommands([
-      { command: 'new', description: 'Start a new conversation' },
-      { command: 'compact', description: 'Compact conversation history' },
-      { command: 'help', description: 'Show help information' },
-      { command: 'whoami', description: 'Show the current chat ID' }
-    ])
+    // Register bot commands with Telegram before marking the bot active so teardown
+    // does not emit "Telegram bot stopped" when initial setup fails.
+    try {
+      await bot.api.setMyCommands([
+        { command: 'new', description: 'Start a new conversation' },
+        { command: 'compact', description: 'Compact conversation history' },
+        { command: 'help', description: 'Show help information' },
+        { command: 'whoami', description: 'Show the current chat ID' }
+      ])
+    } catch (err) {
+      this.log.error('Telegram setMyCommands failed', { ...formatChannelError(err) })
+      throw err
+    }
+
+    if (this.shouldStop) return
+    this.bot = bot
 
     // Error handler — err is a BotError wrapping the original cause in err.error
     bot.catch((err) => {
-      const cause = err.error
-      const msg = cause instanceof Error ? cause.message : String(cause)
-      this.log.error(`Bot error: ${msg}`)
+      this.log.error('Bot error', { ...formatChannelError(err) })
     })
 
     this.startPolling(bot)
@@ -238,10 +291,10 @@ class TelegramAdapter extends ChannelAdapter {
         if (this.shouldStop || this.bot !== bot || this.pollingBot !== bot || this.pollingGeneration !== generation)
           return
         this.pollingBot = null
-        const msg = err instanceof Error ? err.message : String(err)
+        const details = formatChannelError(err)
         this.clearStabilityTimer()
-        this.markDisconnected(msg)
-        this.log.error(`Polling stopped: ${msg}`)
+        this.markDisconnected(details.error)
+        this.log.error('Polling stopped', { ...details })
         this.scheduleReconnect()
       })
   }
@@ -308,9 +361,9 @@ class TelegramAdapter extends ChannelAdapter {
       this.reconnectTimer = null
       if (this.shouldStop) return
       this.startBot().catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err)
-        this.markDisconnected(msg)
-        this.log.error(`Telegram reconnect failed: ${msg}`)
+        const details = formatChannelError(err)
+        this.markDisconnected(details.error)
+        this.log.error('Telegram reconnect failed', { ...details })
         this.scheduleReconnect()
       })
     }, delay)
@@ -347,7 +400,7 @@ class TelegramAdapter extends ChannelAdapter {
     } catch (error) {
       this.log.warn('Failed to download Telegram file', {
         fileId,
-        error: error instanceof Error ? error.message : String(error)
+        ...formatChannelError(error)
       })
       return []
     }
@@ -372,7 +425,7 @@ class TelegramAdapter extends ChannelAdapter {
       this.log.warn('Failed to download Telegram document', {
         fileId,
         filename,
-        error: error instanceof Error ? error.message : String(error)
+        ...formatChannelError(error)
       })
       return []
     }

@@ -160,11 +160,9 @@ type SessionsBaseProps = {
   agentIdFilter?: string | null
   dataEnabled?: boolean
   historyRecordsActive?: boolean
-  manageAgentsActive?: boolean
   onActiveAgentDeleted?: (agentId: string) => void | Promise<void>
   onAddAgent?: () => void | Promise<void>
   onOpenHistoryRecords?: () => void
-  onManageAgents?: () => void | Promise<void>
   onSetPanePosition?: (position: TopicTabPosition) => void | Promise<void>
   onCreateSession?: (
     defaults: CreateAgentSessionDefaults
@@ -209,11 +207,9 @@ const Sessions = ({
   agentIdFilter,
   dataEnabled = true,
   historyRecordsActive,
-  manageAgentsActive = false,
   onActiveAgentDeleted,
   onAddAgent,
   onOpenHistoryRecords,
-  onManageAgents,
   onSetPanePosition,
   onCreateSession,
   onShowMissingAgentSelection,
@@ -2089,7 +2085,6 @@ const Sessions = ({
       : visibleGroupedSessions.length === 0 && (isRightPanel || orderedSessionGroups.length === 0)
         ? 'empty'
         : 'idle'
-  const hasActiveCenterSurface = manageAgentsActive || historyRecordsActive
   const headerCreateLabel = displayMode === 'agent' ? t('agent.add.title') : t('agent.session.new')
   const headerCreateDisabled =
     displayMode === 'agent' ? !onAddAgent : creatingSession || (!onCreateSession && !onShowMissingAgentSelection)
@@ -2103,7 +2098,7 @@ const Sessions = ({
       presentation={presentation}
       items={visibleGroupedSessions}
       status={listStatus}
-      selectedId={hasActiveCenterSurface ? null : activeSessionId}
+      selectedId={historyRecordsActive ? null : activeSessionId}
       groupBy={sessionGroupByForDisplay}
       groupSeeds={sessionGroupSeeds}
       sectionBy={sessionSectionBy}
@@ -2179,11 +2174,9 @@ const Sessions = ({
               actions={
                 <SessionListOptionsMenu
                   historyRecordsActive={historyRecordsActive}
-                  manageAgentsActive={manageAgentsActive}
                   mode={displayMode}
                   onChange={(nextMode) => void setSessionDisplayMode(nextMode)}
                   onCreateGroup={() => handleOpenCreateGroupDialog()}
-                  onManageAgents={onManageAgents}
                   onOpenHistoryRecords={onOpenHistoryRecords}
                   sectionIds={
                     displayMode === 'agent'

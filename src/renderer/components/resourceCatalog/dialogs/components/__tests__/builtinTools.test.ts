@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import enUsCatalog from '@renderer/i18n/locales/en-us.json'
+
 import { getAgentBuiltinTools } from '../builtinTools'
 
 const platform = vi.hoisted(() => ({ current: 'darwin' }))
@@ -72,4 +74,25 @@ describe('getAgentBuiltinTools', () => {
     platform.current = os
     expect(getAgentBuiltinTools('pi-durable', true).some((tool) => tool.id === 'powershell')).toBe(os === 'win32')
   })
+
+  it.each(['claude-code', 'pi-durable'] as const)(
+    'defines en-us label and description keys for every %s built-in tool across platforms',
+    (runtime) => {
+      const catalog = enUsCatalog as Record<string, string>
+      const missing: string[] = []
+
+      for (const os of ['darwin', 'linux', 'win32'] as const) {
+        platform.current = os
+        for (const tool of getAgentBuiltinTools(runtime, true)) {
+          for (const key of [tool.labelKey, tool.descriptionKey]) {
+            if (!catalog[key]?.trim()) {
+              missing.push(`${os}:${tool.id}:${key}`)
+            }
+          }
+        }
+      }
+
+      expect(missing).toEqual([])
+    }
+  )
 })

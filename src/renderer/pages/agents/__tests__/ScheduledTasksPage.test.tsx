@@ -139,7 +139,9 @@ it('opens a report at its message and a failed run at its retained process', asy
   )
 
   expect(screen.getByLabelText(i18next.t('scheduledTasks.recent.unread', { count: 2 }))).toHaveTextContent('2')
-  expect(await screen.findByText('Model request timed out')).toBeInTheDocument()
+  // The row names the cause in the interface language; the raw error waits in the process dialog.
+  expect(await screen.findByText(i18next.t('error.diagnosis.network'))).toBeInTheDocument()
+  expect(screen.queryByText('Model request timed out')).not.toBeInTheDocument()
   const user = userEvent.setup()
   const report = screen.getByRole('button', {
     name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`)
