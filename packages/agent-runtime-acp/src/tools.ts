@@ -550,9 +550,10 @@ function isTextContentToolBlock(block: ToolContentBlock): boolean {
   )
 }
 
-function withWriteDiff(tool: AcpToolCallState, projected: CanonicalToolCall): CanonicalToolCall {
-  if (projected.kind !== 'write' || tool.status !== 'completed' || projected.created || projected.hunks?.length)
-    return projected
+function withFileDiff(tool: AcpToolCallState, projected: CanonicalToolCall): CanonicalToolCall {
+  if (tool.status !== 'completed' || (projected.kind !== 'write' && projected.kind !== 'edit')) return projected
+  if (projected.hunks?.length || (projected.kind === 'edit' && projected.partial)) return projected
+  if (projected.kind === 'write' && projected.created) return projected
 
   const diffs = tool.content?.filter((item) => item.type === 'diff')
   if (diffs?.length !== 1) return projected
@@ -568,7 +569,35 @@ function withWriteDiff(tool: AcpToolCallState, projected: CanonicalToolCall): Ca
     )
       return projected
   }
-  const write = { ...projected, filePath: projected.filePath ?? diff.path, content: diff.newText }
+  const filePath = projected.filePath ?? diff.path
+  if (projected.kind === 'edit') {
+    // Native coordinates and replacement semantics belong to the harness.
+    const { oldString: before, newString: after, oldStartLine, newStartLine, replaceAll } = projected
+    if (oldStartLine !== undefined || newStartLine !== undefined || replaceAll || !after || before === after)
+      return projected
+    const { oldText, newText } = diff
+    // A location beyond both snapshots indicates a fragment with no reliable base line.
+    const location = tool.locations?.find(({ path, line }) => path === filePath && line != null)?.line
+    if (
+      location &&
+      location > 1 &&
+      location > newText.split('\n').length &&
+      location > (oldText ?? '').split('\n').length
+    )
+      return projected
+    // A full ACP snapshot starts at line one. The presenter trims unchanged context.
+    if (oldText != null && oldText === before && newText === after)
+      return { ...projected, filePath, oldStartLine: 1, newStartLine: 1 }
+    if (!oldText || !before) return projected
+    const offset = oldText.indexOf(before)
+    if (offset < 0 || oldText.lastIndexOf(before) !== offset) return projected
+    // Require the exact replacement to reproduce the complete ACP snapshot.
+    const prefix = oldText.slice(0, offset)
+    if (prefix + after + oldText.slice(offset + before.length) !== newText) return projected
+    const line = prefix.split('\n').length
+    return { ...projected, filePath, oldStartLine: line, newStartLine: line }
+  }
+  const write = { ...projected, filePath, content: diff.newText }
   return diff.oldText == null
     ? { ...write, created: true }
     : { ...write, hunks: [{ oldString: diff.oldText, newString: diff.newText }] }
@@ -580,7 +609,11 @@ export function projectAcpToolCall(
   specialized?: CanonicalToolCall
 ): CanonicalToolCall {
   // Harnesses identify the operation. The protocol can carry its final diff separately from rawOutput.
-  if (specialized) return withWriteDiff(tool, specialized)
+  return withFileDiff(tool, specialized ?? projectAcpToolInput(tool, output))
+}
+
+/** Project the input before completion-only file evidence is applied. */
+export function projectAcpToolInput(tool: AcpToolCallState, output?: unknown): CanonicalToolCall {
   const resolvedOutput = output ?? tool.rawOutput ?? tool.content
   const rawArgs = isPlainRecord(tool.rawInput) ? tool.rawInput : undefined
   const common = commonAcpToolFields(tool)

@@ -33,7 +33,7 @@ import { type CanonicalToolCall, stripCanonicalToolOutput } from '@cherrystudio/
 import { updateAcpCompactionSummary } from './compactionSummary'
 import type { AcpSessionControls } from './configuration'
 import { unavailable } from './result'
-import { projectAcpToolCall, type AcpToolCallState } from './tools'
+import { projectAcpToolCall, projectAcpToolInput, type AcpToolCallState } from './tools'
 import type { AcpNativeMessage, AcpSessionState, AcpSubagentState } from './types'
 
 type Chunk = Parameters<RuntimeMessageStream['append']>[0][number]
@@ -372,7 +372,7 @@ export class Projection {
       const previousInput = this.emittedToolInputs.get(update.toolCallId)
       const previousOutput = this.emittedToolOutputs.get(update.toolCallId)
       const alreadyTerminal = previousOutput !== undefined
-      const inputCanonicalTool = stripCanonicalToolOutput(projectAcpToolCall(acpState))
+      const inputCanonicalTool = stripCanonicalToolOutput(projectAcpToolInput(acpState))
       const canonicalFingerprint = withoutCanonicalStatus(inputCanonicalTool)
       const inputChanged =
         !previousInput ||

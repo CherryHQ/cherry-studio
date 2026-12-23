@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { projectAcpToolCall, type AcpToolCallState } from '@cherrystudio/agent-runtime-acp/tools'
 import { ampAcpAdapter } from '@cherrystudio/agent-runtime-amp-acp'
@@ -18,6 +18,9 @@ import { kiloAcpAdapter, openCodeAcpAdapter } from '@cherrystudio/agent-runtime-
 import { piAcpAdapter } from '@cherrystudio/agent-runtime-pi-acp'
 import { createQwenAcpAdapter } from '@cherrystudio/agent-runtime-qwen-acp'
 import { CanonicalToolCallSchema, extractCanonicalWrittenPaths } from '@cherrystudio/agent-runtime/tools'
+import { LOCAL_AGENT_PRESETS } from '@shared/data/presets/localAgents'
+
+import { bindAcpHarness } from '../acpPresets'
 
 describe('ACP harness-specific tool projections', () => {
   it('projects Antigravity, Qwen, DeepSeek Harness, Grok, OpenCode/Kilo, and Pi tools cleanly', () => {
@@ -1014,30 +1017,83 @@ describe('ACP harness-specific tool projections', () => {
   })
 })
 
-describe('ACP write results', () => {
+describe('ACP file results', () => {
+  const path = '/repo/a.ts'
+  it.each(LOCAL_AGENT_PRESETS.filter((preset) => preset.protocol === 'acp'))(
+    'projects standard ACP file snapshots for $id',
+    ({ id }) => {
+      const adapter = bindAcpHarness(id, vi.fn(), { args: [], env: {} })
+      const project = (oldText: string | null) => {
+        const tool: AcpToolCallState = {
+          title: 'Change file',
+          kind: 'edit',
+          status: 'completed',
+          content: [{ type: 'diff', path, oldText, newText: 'keep\nnew' }]
+        }
+        return projectAcpToolCall(tool, 'saved', adapter?.projectToolCall?.(tool, 'saved'))
+      }
+      expect(project(null)).toMatchObject({ kind: 'write', filePath: path, created: true, content: 'keep\nnew' })
+      expect(project('keep\nold')).toMatchObject({
+        kind: 'edit',
+        filePath: path,
+        oldString: 'keep\nold',
+        newString: 'keep\nnew',
+        newStartLine: 1
+      })
+    }
+  )
+
   const grok = createGrokAcpAdapter({
     ask: async () => ({ outcome: 'cancelled' }),
     reviewPlan: async () => ({ approved: true })
   })
 
-  it.each([
-    ['OpenCode', openCodeAcpAdapter, 'write'],
-    ['Kilo', kiloAcpAdapter, 'write'],
-    ['Pi', piAcpAdapter, 'write'],
-    ['Amp', ampAcpAdapter, 'create_file'],
-    ['Antigravity', antigravityPreset.protocol, 'write_file'],
-    ['Cline', clinePreset.protocol, 'write_to_file'],
-    ['CodeBuddy', codeBuddyPreset.protocol, 'Write'],
-    ['Copilot', copilotAcpAdapter, 'create'],
-    ['DeepSeek', dshAcpAdapter, 'write'],
-    ['Factory', factoryAcpAdapter, 'Create'],
-    ['Grok', grok, 'write_file'],
-    ['Hermes', hermesPreset.protocol, 'write_file'],
-    ['Kimi', kimiAcpAdapter, 'Write'],
-    ['Kiro', kiroAcpAdapter, 'fs_write'],
-    ['OMP', ompAcpAdapter, 'write'],
-    ['Qwen', createQwenAcpAdapter(), 'write_file']
-  ] as const)('keeps creation and overwrite evidence for %s', (_, adapter, name) => {
+  const camel = { path, oldString: '960', newString: '1024' }
+  const text = { path, oldText: '960', newText: '1024' }
+  const short = { path, old_str: '960', new_str: '1024' }
+  const snake = { path, old_string: '960', new_string: '1024' }
+  const target = { TargetFile: path, TargetContent: '960', ReplacementContent: '1024' }
+  const single = { path, edit: { old: '960', new: '1024' } }
+  const adapters = [
+    ['OpenCode', openCodeAcpAdapter, 'write', 'edit', camel],
+    ['Kilo', kiloAcpAdapter, 'write', 'edit', camel],
+    ['Pi', piAcpAdapter, 'write', 'edit', text],
+    ['Amp', ampAcpAdapter, 'create_file', 'edit_file', short],
+    ['Antigravity', antigravityPreset.protocol, 'write_file', 'replace_file_content', target],
+    ['Cline', clinePreset.protocol, 'write_to_file', 'replace_in_file', snake],
+    ['CodeBuddy', codeBuddyPreset.protocol, 'Write', 'Edit', snake],
+    ['Copilot', copilotAcpAdapter, 'create', 'edit', short],
+    ['DeepSeek', dshAcpAdapter, 'write', 'edit', snake],
+    ['Factory', factoryAcpAdapter, 'Create', 'Edit', short],
+    ['Grok', grok, 'write_file', 'replace', snake],
+    ['Hermes', hermesPreset.protocol, 'write_file', 'patch', snake],
+    ['Kimi', kimiAcpAdapter, 'Write', 'Edit', single],
+    ['Kiro', kiroAcpAdapter, 'fs_write', 'fs_write', short],
+    ['OMP', ompAcpAdapter, 'write', 'edit', text],
+    ['Qwen', createQwenAcpAdapter(), 'write_file', 'replace', snake]
+  ] as const
+
+  it.each(adapters)('locates the recorded replacement for %s', (_, adapter, _write, name, rawInput) => {
+    const tool: AcpToolCallState = {
+      name,
+      title: name,
+      kind: 'edit',
+      status: 'completed',
+      locations: [{ path }],
+      rawInput,
+      content: [{ type: 'diff', path, oldText: 'keep\r\nwidth = 960\r\nend', newText: 'keep\r\nwidth = 1024\r\nend' }]
+    }
+    expect(projectAcpToolCall(tool, 'saved', adapter.projectToolCall?.(tool, 'saved'))).toMatchObject({
+      kind: 'edit',
+      filePath: path,
+      oldString: '960',
+      newString: '1024',
+      oldStartLine: 2,
+      newStartLine: 2
+    })
+  })
+
+  it.each(adapters)('keeps creation and overwrite evidence for %s', (_, adapter, name) => {
     for (const oldText of [null, '', 'old']) {
       const tool: AcpToolCallState = {
         title: name,
@@ -1056,6 +1112,20 @@ describe('ACP write results', () => {
         expect(write).toHaveProperty('hunks', [{ oldString: oldText, newString: 'written' }])
       }
     }
+  })
+
+  it('keeps native Antigravity coordinates and skips AllowMultiple even with a matching snapshot', () => {
+    const project = (args: Record<string, unknown>) => {
+      const tool: AcpToolCallState = {
+        title: 'replace_file_content',
+        status: 'completed',
+        rawInput: { TargetFile: path, TargetContent: 'old', ReplacementContent: 'new', ...args },
+        content: [{ type: 'diff', path, oldText: 'keep\nold', newText: 'keep\nnew' }]
+      }
+      return projectAcpToolCall(tool, undefined, antigravityPreset.protocol.projectToolCall?.(tool))
+    }
+    expect(project({ StartLine: 18, EndLine: 18 })).toMatchObject({ oldStartLine: 18, newStartLine: 18 })
+    expect(project({ AllowMultiple: true })).not.toHaveProperty('newStartLine')
   })
 
   it('uses the sole diff as the target when the harness only supplies the operation', () => {
@@ -1126,7 +1196,7 @@ describe('OpenCode ACP file receipts', () => {
         { type: 'diff', path: filePath, oldText: 'keep\r\nwidth = 960\r\nend', newText: 'keep\r\nwidth = 1024\r\nend' }
       ]
     }
-    expect(openCodeAcpAdapter.projectToolCall?.(tool, output)).toMatchObject({
+    expect(projectAcpToolCall(tool, output, openCodeAcpAdapter.projectToolCall?.(tool, output))).toMatchObject({
       kind: 'edit',
       filePath,
       ...edit,
@@ -1134,6 +1204,8 @@ describe('OpenCode ACP file receipts', () => {
       newStartLine: 2
     })
     const unrelated = { ...tool, rawInput: { path: filePath, oldString: 'keep', newString: 'different' } }
-    expect(openCodeAcpAdapter.projectToolCall?.(unrelated, output)).not.toHaveProperty('newStartLine')
+    expect(
+      projectAcpToolCall(unrelated, output, openCodeAcpAdapter.projectToolCall?.(unrelated, output))
+    ).not.toHaveProperty('newStartLine')
   })
 })

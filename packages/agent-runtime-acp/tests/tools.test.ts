@@ -11,6 +11,31 @@ import {
 } from '../src/tools'
 
 describe('@cherrystudio/agent-runtime-acp/tools', () => {
+  it('only anchors a completed, unambiguous replacement in the matching file', () => {
+    const path = '/repo/a.ts'
+    const edit = { kind: 'edit' as const, filePath: path, oldString: 'old', newString: 'new' }
+    const diff = { type: 'diff' as const, path: 'a.ts', oldText: 'keep\nold', newText: 'keep\nnew' }
+    const tool = { title: 'Edit', status: 'completed' as const, rawInput: { path: 'a.ts' }, content: [diff] }
+    expect(projectAcpToolCall(tool, undefined, edit)).toMatchObject({ oldStartLine: 2, newStartLine: 2 })
+    expect(projectAcpToolCall({ ...tool, locations: [{ path, line: 12 }] }, undefined, edit)).toEqual(edit)
+    for (const content of [
+      [],
+      [diff, diff],
+      [{ ...diff, path: 'other.ts' }],
+      [{ ...diff, oldText: 'old\nold', newText: 'old\nnew' }],
+      [{ ...diff, newText: 'formatted\nnew' }]
+    ]) {
+      expect(projectAcpToolCall({ ...tool, content }, undefined, edit)).toEqual(edit)
+    }
+    for (const status of ['failed', 'in_progress'] as const) {
+      expect(projectAcpToolCall({ ...tool, status }, undefined, edit)).toEqual(edit)
+    }
+    for (const metadata of [{ partial: true }, { oldStartLine: 9 }, { newStartLine: 7 }, { replaceAll: true }]) {
+      const native = { ...edit, ...metadata }
+      expect(projectAcpToolCall(tool, undefined, native)).toEqual(native)
+    }
+  })
+
   it('projects strict ACP v1 spec execute, edit, and read calls into Tier 1 canonical tools', () => {
     expect(
       projectAcpToolCall({
