@@ -1283,6 +1283,52 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(retryBody).not.toHaveProperty('reasoning_effort')
       expect(retryBody.messages).toEqual(payload.messages)
     })
+
+    it.each([
+      ['http://127.0.0.1:23333/v1/chat/completions', false],
+      ['https://custom-relay.example.com/v1/chat/completions', false],
+      ['https://open.cherryin.ai/v1/chat/completions', true]
+    ] as const)('only gzips official CherryIN hosts (%s -> %s)', async (targetUrl, shouldGzip) => {
+      const provider = makeProvider({
+        id: 'cherryin-custom-uuid',
+        presetProviderId: 'cherryin',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: new URL(targetUrl).origin,
+            adapterFamily: 'cherryin'
+          }
+        }
+      })
+      const model = makeModel({
+        id: 'cherryin-custom-uuid::gpt-4o',
+        apiModelId: 'gpt-4o',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      const fetchFn = config.providerSettings.fetch!
+      const rawBody = JSON.stringify({
+        model: 'gpt-4o',
+        messages: [{ role: 'user', content: 'relay test '.repeat(200) }]
+      })
+      vi.mocked(net.fetch).mockResolvedValueOnce(Response.json({ id: 'ok' }, { status: 200 }))
+
+      await fetchFn(targetUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: rawBody
+      })
+
+      const [, init] = vi.mocked(net.fetch).mock.calls[0]
+      if (shouldGzip) {
+        expect(new Headers(init?.headers).get('content-encoding')).toBe('gzip')
+        expect(Buffer.from(gunzipSync(init?.body as Uint8Array)).toString('utf8')).toBe(rawBody)
+      } else {
+        expect(new Headers(init?.headers).get('content-encoding')).toBeNull()
+        expect(init?.body).toBe(rawBody)
+      }
+    })
   })
 
   describe('ZhiPu image routing (#22533)', () => {

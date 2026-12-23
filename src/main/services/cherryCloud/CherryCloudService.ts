@@ -296,6 +296,16 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise
   })
 }
 
+function sessionRequiredResponse(error: CherryCloudSessionRequiredError): Response {
+  return new Response(
+    JSON.stringify({
+      type: 'error',
+      error: { type: 'authentication_error', message: error.message }
+    }),
+    { status: 401, headers: { 'Content-Type': 'application/json' } }
+  )
+}
+
 @Injectable('CherryCloudService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['PowerService'])
@@ -1544,13 +1554,7 @@ export class CherryCloudService extends BaseService {
       init?.signal?.throwIfAborted()
       if (error instanceof CherryCloudRefreshError) return error.response.clone()
       if (!(error instanceof CherryCloudSessionRequiredError)) throw error
-      return new Response(
-        JSON.stringify({
-          type: 'error',
-          error: { type: 'authentication_error', message: error.message }
-        }),
-        { status: 401, headers: { 'Content-Type': 'application/json' } }
-      )
+      return sessionRequiredResponse(error)
     }
     const url = this.resolveRequestUrl(path, session.apiOrigin)
     const headers = new Headers(init?.headers)
@@ -1558,7 +1562,17 @@ export class CherryCloudService extends BaseService {
       ? (headers.get('Idempotency-Key') ?? createIdempotencyKey())
       : undefined
     const generation = this.sessionGeneration
-    let response = await this.signedFetch(url, init, session, { bearer: true, idempotencyKey })
+    let response: Response
+    try {
+      response = await this.signedFetch(url, init, session, {
+        bearer: true,
+        idempotencyKey,
+        expectedSessionGeneration: generation
+      })
+    } catch (error) {
+      if (error instanceof CherryCloudSessionRequiredError) return sessionRequiredResponse(error)
+      throw error
+    }
     if (isAccountDisabled(response)) {
       await this.clearSession(session, 'disabled')
       return response
@@ -1607,7 +1621,16 @@ export class CherryCloudService extends BaseService {
     session = this.cloudState.session
 
     discardResponse(response)
-    response = await this.signedFetch(url, init, session, { bearer: true, idempotencyKey })
+    try {
+      response = await this.signedFetch(url, init, session, {
+        bearer: true,
+        idempotencyKey,
+        expectedSessionGeneration: generation
+      })
+    } catch (error) {
+      if (error instanceof CherryCloudSessionRequiredError) return sessionRequiredResponse(error)
+      throw error
+    }
     if (requiresLogin(response)) await this.clearSession(session, signOutReason(response))
     if (
       idempotencyKey &&
@@ -1900,15 +1923,24 @@ export class CherryCloudService extends BaseService {
     url: URL,
     init: CherryCloudRequestInit | undefined,
     session: ProductSession,
-    options: { bearer: boolean; idempotencyKey?: string }
+    options: { bearer: boolean; idempotencyKey?: string; expectedSessionGeneration?: number }
   ): Promise<Response> {
     init?.signal?.throwIfAborted()
     if (url.origin !== new URL(session.apiOrigin).origin) throw new Error('Cherry Cloud session origin mismatch')
     const device = this.cloudState.device
     if (!device) throw new Error('Cherry Cloud device credentials are unavailable')
+    const ensureSessionActive = () => {
+      if (
+        options.expectedSessionGeneration !== undefined &&
+        (this.sessionGeneration !== options.expectedSessionGeneration || this.cloudState.session !== session)
+      ) {
+        throw new CherryCloudSessionRequiredError()
+      }
+    }
     const machineCode = this.machineCode ?? (await getMachineCode())
     init?.signal?.throwIfAborted()
     if (this.cloudState.device !== device) throw new Error('Cherry Cloud device credentials changed')
+    ensureSessionActive()
     this.machineCode = machineCode
     const method = (init?.method ?? 'GET').toUpperCase()
     const headers = new Headers(init?.headers)
@@ -1924,14 +1956,17 @@ export class CherryCloudService extends BaseService {
       headers.delete(name)
     }
     headers.delete('Content-Encoding')
-    let body: Uint8Array<ArrayBuffer> = Buffer.from(init?.body ?? '', 'utf8')
-    if (isCloudModelInferencePost(method, url.pathname) && init?.body) {
-      const compressed = await tryGzipJsonBody(init.body, {
+    const rawBytes = Buffer.from(init?.body ?? '', 'utf8')
+    let body: Uint8Array<ArrayBuffer> = rawBytes
+    if (isCloudModelInferencePost(method, url.pathname) && rawBytes.byteLength > 0) {
+      // Reuse rawBytes to avoid encoding large JSON bodies twice during compression.
+      const compressed = await tryGzipJsonBody(rawBytes, {
         maxUncompressedBytes: CLOUD_SIGNED_GZIP_MAX_UNCOMPRESSED_BYTES,
-        signal: init.signal
+        signal: init?.signal
       })
-      init.signal?.throwIfAborted()
+      init?.signal?.throwIfAborted()
       if (this.cloudState.device !== device) throw new Error('Cherry Cloud device credentials changed')
+      ensureSessionActive()
       if (compressed !== null) {
         body = compressed
         headers.set('Content-Encoding', 'gzip')
@@ -1958,7 +1993,7 @@ export class CherryCloudService extends BaseService {
       method,
       redirect: 'error',
       headers,
-      body: body.byteLength > 0 ? Buffer.from(body) : undefined
+      body: body.byteLength > 0 ? body : undefined
     })
   }
 

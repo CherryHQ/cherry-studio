@@ -20,32 +20,35 @@ export interface GzipRequestBodyOptions {
   minBytes?: number
   /** Skip compression when raw UTF-8 byte length exceeds this limit. */
   maxUncompressedBytes?: number
+  /** Optional predicate to limit compression to destinations with known gzip support. */
+  shouldCompress?: (input: RequestInfo | URL) => boolean
   /** Optional compression hook for unit tests. */
   compress?: (input: Buffer) => Promise<Buffer>
 }
 
-export interface TryGzipJsonBodyOptions extends GzipRequestBodyOptions {
+export interface TryGzipJsonBodyOptions extends Omit<GzipRequestBodyOptions, 'shouldCompress'> {
   /** Optional abort signal checked before and after async compression. */
   signal?: AbortSignal | null
 }
 
 /**
- * Compresses a JSON string body with gzip when it falls within the byte bounds
- * and shrinks on the wire, returning `null` to fall back to plaintext.
+ * Compresses a JSON string or pre-encoded UTF-8 buffer with gzip when it falls
+ * within the byte bounds and shrinks on the wire, returning `null` otherwise.
  */
 export async function tryGzipJsonBody(
-  body: string,
+  body: string | Buffer<ArrayBuffer>,
   options: TryGzipJsonBodyOptions = {}
 ): Promise<Uint8Array<ArrayBuffer> | null> {
   if (options.signal?.aborted) return null
 
-  const rawBytes = Buffer.from(body, 'utf8')
+  const rawLength = typeof body === 'string' ? Buffer.byteLength(body, 'utf8') : body.byteLength
   const minBytes = options.minBytes ?? DEFAULT_GZIP_MIN_BYTES
-  if (rawBytes.byteLength < minBytes) return null
-  if (options.maxUncompressedBytes !== undefined && rawBytes.byteLength > options.maxUncompressedBytes) {
+  if (rawLength < minBytes) return null
+  if (options.maxUncompressedBytes !== undefined && rawLength > options.maxUncompressedBytes) {
     return null
   }
 
+  const rawBytes = typeof body === 'string' ? Buffer.from(body, 'utf8') : body
   const compress = options.compress ?? ((buf: Buffer) => gzipAsync(buf))
   let compressed: Buffer
   try {
@@ -55,7 +58,7 @@ export async function tryGzipJsonBody(
     return null
   }
 
-  if (options.signal?.aborted || compressed.byteLength >= rawBytes.byteLength) {
+  if (options.signal?.aborted || compressed.byteLength >= rawLength) {
     return null
   }
 
@@ -91,6 +94,10 @@ export function withGzipRequestBody(baseFetch: FetchFunction, options: GzipReque
 
     const contentType = headers.get('content-type')
     if (contentType !== null && !JSON_CONTENT_TYPE_RE.test(contentType)) {
+      return baseFetch(input, init)
+    }
+
+    if (options.shouldCompress && !options.shouldCompress(input)) {
       return baseFetch(input, init)
     }
 

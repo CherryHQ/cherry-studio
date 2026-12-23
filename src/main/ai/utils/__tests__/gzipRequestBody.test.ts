@@ -266,4 +266,39 @@ describe('withGzipRequestBody', () => {
 
     await expect(tryGzipJsonBody(overLimit, { maxUncompressedBytes: limit })).resolves.toBeNull()
   })
+
+  it('accepts a pre-encoded Buffer and skips encoding strings outside bounds', async () => {
+    const payload = JSON.stringify({ pad: 'a'.repeat(1500) })
+    const rawBuffer = Buffer.from(payload, 'utf8')
+    const compressed = await tryGzipJsonBody(rawBuffer)
+    expect(compressed).toBeInstanceOf(Uint8Array)
+    expect(Buffer.from(gunzipSync(compressed!)).toString('utf8')).toBe(payload)
+
+    const fromSpy = vi.spyOn(Buffer, 'from')
+    try {
+      await expect(tryGzipJsonBody(JSON.stringify({ small: true }))).resolves.toBeNull()
+      await expect(tryGzipJsonBody(payload, { maxUncompressedBytes: 512 })).resolves.toBeNull()
+      expect(fromSpy).not.toHaveBeenCalled()
+    } finally {
+      fromSpy.mockRestore()
+    }
+  })
+
+  it('skips compression when shouldCompress returns false', async () => {
+    const innerFetch = vi.fn<typeof fetch>().mockResolvedValue(new Response('ok'))
+    const wrapped = withGzipRequestBody(innerFetch, {
+      shouldCompress: () => false
+    })
+    const payload = JSON.stringify({ pad: 'a'.repeat(2048) })
+
+    await wrapped(URL_TARGET, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload
+    })
+
+    const [, init] = innerFetch.mock.calls[0]
+    expect(new Headers(init?.headers).get('content-encoding')).toBeNull()
+    expect(init?.body).toBe(payload)
+  })
 })

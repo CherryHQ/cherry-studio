@@ -1,10 +1,11 @@
 import { createHash, createHmac, createPublicKey, verify } from 'node:crypto'
-import { gunzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 
 import { AccountsPortalError } from '@cherryinternal/accounts-portal/client'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as GzipRequestBody from '@main/ai/utils/gzipRequestBody'
 import type { Model } from '@shared/data/types/model'
 
 import type * as AccountCredentialStore from '../CherryAccountCredentialStore'
@@ -49,8 +50,22 @@ const mocks = vi.hoisted(() => ({
   sessionClear: vi.fn(),
   sessionReplace: vi.fn(),
   showMainWindow: vi.fn(),
+  tryGzipJsonBodyOverride: null as
+    | ((body: string | Buffer<ArrayBuffer>, options?: unknown) => Promise<Uint8Array<ArrayBuffer> | null>)
+    | null,
   windowLookup: vi.fn(() => ({ isDestroyed: (): boolean => false }))
 }))
+
+vi.mock('@main/ai/utils/gzipRequestBody', async (importOriginal) => {
+  const actual = await importOriginal<typeof GzipRequestBody>()
+  return {
+    ...actual,
+    tryGzipJsonBody: (body: string | Buffer<ArrayBuffer>, options?: Parameters<typeof actual.tryGzipJsonBody>[1]) =>
+      mocks.tryGzipJsonBodyOverride
+        ? mocks.tryGzipJsonBodyOverride(body, options)
+        : actual.tryGzipJsonBody(body, options)
+  }
+})
 
 vi.mock('@main/i18n', () => ({ t: (key: string) => key }))
 vi.mock('systeminformation', () => ({
@@ -455,6 +470,7 @@ describe('CherryCloudService', () => {
     mocks.appIsPackaged = false
     mocks.savedDevice = null
     mocks.savedSession = null
+    mocks.tryGzipJsonBodyOverride = null
     mocks.modelList.mockReturnValue([])
     mocks.modelCreate.mockReturnValue([])
     mocks.modelBulkUpdate.mockReturnValue([])
@@ -3478,6 +3494,49 @@ describe('CherryCloudService', () => {
           .update(`POST\n/v1/chat/completions\n\ncherry-studio\n${timestamp}\n${body}`)
           .digest('hex')
       )
+    })
+
+    it('aborts signed inference dispatch when local sign-out happens during async gzip', async () => {
+      const service = await createSignedInService()
+      // Prime cached machine code so signedFetch reaches async compression directly.
+      mockCloudRoute(
+        '/api/v1/amd/desktop/status',
+        jsonResponse({ status: 'existing_account', action: 'login', activated: false, registration_enabled: false })
+      )
+      await service.getAmdStatus()
+      mocks.netFetch.mockClear()
+
+      const compressionStarted = deferred<void>()
+      const compression = deferred<Uint8Array<ArrayBuffer> | null>()
+      mocks.tryGzipJsonBodyOverride = () => {
+        compressionStarted.resolve()
+        return compression.promise
+      }
+      const body = JSON.stringify({
+        model: 'claude-sonnet',
+        messages: [{ role: 'user', content: 'signout '.repeat(200) }]
+      })
+
+      const pendingRequest = service.modelFetch('/v1/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body
+      })
+      await compressionStarted.promise
+
+      mockCloudRoute('/api/v1/product-sessions/current', new Response(null, { status: 204 }))
+      await service.revokeCurrentSession()
+      await vi.waitFor(() => expect(requestCalls('/api/v1/product-sessions/current')).toHaveLength(1))
+
+      const gzipped = gzipSync(Buffer.from(body, 'utf8'))
+      const payload = new Uint8Array(gzipped.byteLength)
+      payload.set(gzipped)
+      compression.resolve(payload)
+
+      const response = await pendingRequest
+      expect(response.status).toBe(401)
+      expect(await response.json()).toMatchObject({ error: { type: 'authentication_error' } })
+      expect(requestCalls('/v1/messages')).toHaveLength(0)
     })
   })
 
