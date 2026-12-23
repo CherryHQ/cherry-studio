@@ -41,6 +41,11 @@ import { TerminalCapture, type TerminalOutputSource } from './TerminalCapture'
 const logger = loggerService.withContext('TerminalService')
 const MAX_MATCHER_PATTERN_LENGTH = 512
 const MAX_MATCHER_BUFFER_CHARS = 16 * 1024
+// Completed captures are bounded independently per conversation and globally; active, waiting,
+// cleanup-unconfirmed and viewed executions keep their suffix until they settle.
+const MAX_RETAINED_COMPLETED_OUTPUTS = 512
+const MAX_RETAINED_COMPLETED_OUTPUTS_PER_CONVERSATION = 64
+const MAX_RETAINED_SCREEN_BYTES = 32 * 1024 * 1024
 
 declare module '@main/ai/mcp/events/internalEventRegistry' {
   interface CherryInternalEventRegistry {
@@ -107,6 +112,8 @@ interface Execution {
   toolTaskId?: string
   usageId?: string
   output: TerminalCapture
+  activeWaits: number
+  completedOrder?: number
   ready: Promise<TerminalReceipt>
   onOutput?: (data: Uint8Array, truncated: boolean, source: 'stdout' | 'stderr' | 'terminal') => void
   outputError?: unknown
@@ -144,10 +151,17 @@ interface Conversation {
   host?: Host
 }
 
+export interface TerminalServiceOptions {
+  maxRetainedCompletedOutputs?: number
+  maxRetainedCompletedOutputsPerConversation?: number
+}
+
 @Injectable('TerminalService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['UtilityProcessManager', 'AgentWorkspaceStorageService'])
 export class TerminalService extends BaseService {
+  private readonly maxRetainedCompletedOutputs: number
+  private readonly maxRetainedCompletedOutputsPerConversation: number
   private readonly changes = new Emitter<TerminalConversationId>()
   readonly onDidChange = this.changes.event
   private readonly resourceStates = new Emitter<TerminalResourceState>()
@@ -174,6 +188,14 @@ export class TerminalService extends BaseService {
   private bindingCount = 0
   private pending = 0
   private screenBytes = 0
+  private completedOutputSequence = 0
+
+  constructor(options: TerminalServiceOptions = {}) {
+    super()
+    this.maxRetainedCompletedOutputs = options.maxRetainedCompletedOutputs ?? MAX_RETAINED_COMPLETED_OUTPUTS
+    this.maxRetainedCompletedOutputsPerConversation =
+      options.maxRetainedCompletedOutputsPerConversation ?? MAX_RETAINED_COMPLETED_OUTPUTS_PER_CONVERSATION
+  }
 
   protected override onDestroy() {
     this.changes.dispose()
@@ -565,6 +587,7 @@ export class TerminalService extends BaseService {
       }),
       ...(launch.kind === 'pipe' && { toolCallId: input.toolCallId ?? input.replayKey, toolTaskId: input.toolTaskId }),
       output: new TerminalCapture(64 * 1024),
+      activeWaits: 0,
       ready: completion.promise,
       onOutput: input.onOutput
     }
@@ -871,6 +894,8 @@ export class TerminalService extends BaseService {
     })
     const aborted = () => wake()
     options.signal?.addEventListener('abort', aborted)
+    const tracked = this.conversations.get(ref.host.conversationId)?.executions.get(ref.id)
+    if (tracked?.ref.host.generation === ref.host.generation) tracked.activeWaits++
     try {
       while (true) {
         const changed = Promise.withResolvers<void>()
@@ -955,6 +980,10 @@ export class TerminalService extends BaseService {
     } finally {
       subscription.dispose()
       options.signal?.removeEventListener('abort', aborted)
+      if (tracked) {
+        tracked.activeWaits = Math.max(0, tracked.activeWaits - 1)
+        this.evictCompletedOutputs()
+      }
     }
   }
 
@@ -1210,6 +1239,7 @@ export class TerminalService extends BaseService {
     const host = this.conversations.get(view.ref.host.conversationId)?.host
     if (host?.identity.generation === view.ref.host.generation && host.phase === 'ready')
       await host.instance.request('detachView', { ...view.ref, viewId })
+    this.evictCompletedOutputs()
   }
 
   async viewLink(
@@ -1221,6 +1251,48 @@ export class TerminalService extends BaseService {
     const host = this.conversations.get(view.ref.host.conversationId)?.host
     if (!host || host.phase !== 'ready' || host.identity.generation !== view.ref.host.generation) return null
     return host.instance.request('link', { ...view.ref, viewId, ...input })
+  }
+
+  private markOutputCompleteIfReady(execution: Execution): void {
+    if (execution.completedOrder !== undefined || execution.output.isReleased) return
+    const state = execution.state
+    if (state?.cleanup !== 'confirmed' || state.outputCursor !== execution.output.cursor) return
+    execution.completedOrder = ++this.completedOutputSequence
+    this.evictCompletedOutputs()
+  }
+
+  private evictCompletedOutputs(): void {
+    const protectedIds = new Set<string>()
+    for (const view of this.views.values()) protectedIds.add(view.ref.id)
+    const candidates: Execution[] = []
+    let total = 0
+    for (const conversation of this.conversations.values()) {
+      const conversationCandidates: Execution[] = []
+      for (const execution of conversation.executions.values()) {
+        if (execution.completedOrder === undefined || execution.output.isReleased) continue
+        total++
+        conversationCandidates.push(execution)
+      }
+      conversationCandidates.sort((a, b) => a.completedOrder! - b.completedOrder!)
+      let excess = conversationCandidates.length - this.maxRetainedCompletedOutputsPerConversation
+      for (const execution of conversationCandidates) {
+        if (excess <= 0) break
+        if (execution.activeWaits > 0 || protectedIds.has(execution.ref.id)) continue
+        execution.output.release()
+        excess--
+        total--
+      }
+      for (const execution of conversationCandidates) if (!execution.output.isReleased) candidates.push(execution)
+    }
+    if (total <= this.maxRetainedCompletedOutputs) return
+    candidates.sort((a, b) => a.completedOrder! - b.completedOrder!)
+    let excess = total - this.maxRetainedCompletedOutputs
+    for (const execution of candidates) {
+      if (excess <= 0) break
+      if (execution.output.isReleased || execution.activeWaits > 0 || protectedIds.has(execution.ref.id)) continue
+      execution.output.release()
+      excess--
+    }
   }
 
   private updateUsage(execution: Execution): void {
@@ -1367,6 +1439,7 @@ export class TerminalService extends BaseService {
                     ? 'stdout'
                     : 'terminal'
               execution.output.append(frame.payload, outputSource)
+              this.markOutputCompleteIfReady(execution)
               this.processTerminalOutputForMatchers(id, conversation.id, frame.payload, outputSource)
               try {
                 execution.onOutput?.(frame.payload, gap, outputSource)
@@ -1407,7 +1480,7 @@ export class TerminalService extends BaseService {
                         revision: frames[0]?.revision ?? null
                       })
                       bytes += Buffer.byteLength(JSON.stringify(frame))
-                      if (bytes > 1024 * 1024 || this.screenBytes + bytes > 32 * 1024 * 1024)
+                      if (bytes > 1024 * 1024 || this.screenBytes + bytes > MAX_RETAINED_SCREEN_BYTES)
                         throw new Error('Retained terminal screen capacity exceeded')
                       frames.push(frame)
                       if (frame.complete) break
@@ -1424,6 +1497,7 @@ export class TerminalService extends BaseService {
                   host.resources.delete(id)
                   void this.recycle(conversation, host)
                 }
+                this.markOutputCompleteIfReady(execution)
               }
             }
             this.changes.fire(conversation.id)
@@ -1508,6 +1582,7 @@ export class TerminalService extends BaseService {
           revision: Math.max(execution.state.revision, state.revision) + 1
         }
         this.updateUsage(execution)
+        this.markOutputCompleteIfReady(execution)
         this.resourceStates.fire(execution.state)
       }
       this.changes.fire(conversation.id)
@@ -1604,6 +1679,7 @@ export class TerminalService extends BaseService {
           ) {
             execution.state = state
             this.updateUsage(execution)
+            this.markOutputCompleteIfReady(execution)
           }
         }
       } catch (error) {
