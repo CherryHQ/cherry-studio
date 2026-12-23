@@ -20,13 +20,25 @@ function readRemoteAddress(request: Request): string | undefined {
   return carrier.ip ?? carrier.runtime?.node?.req?.socket?.remoteAddress
 }
 
-function isModelApiRequest(request: Request, pathname: string): boolean {
-  if (request.method === 'GET') return /^\/v1\/models\/?$/.test(pathname)
+function isModelApiMethodAndPath(method: string, pathname: string): boolean {
+  if (method === 'GET') return /^\/v1\/models\/?$/.test(pathname)
   return (
-    request.method === 'POST' &&
+    method === 'POST' &&
     (/^\/v1\/(?:chat\/completions|responses|messages(?:\/count_tokens)?)\/?$/.test(pathname) ||
       /^\/v1beta\/models\/.+:(?:generateContent|streamGenerateContent|countTokens)\/?$/.test(pathname))
   )
+}
+
+function isModelApiRequest(request: Request, pathname: string): boolean {
+  return isModelApiMethodAndPath(request.method, pathname)
+}
+
+function isModelApiPreflight(request: Request, pathname: string): boolean {
+  if (request.method !== 'OPTIONS') return false
+  const origin = request.headers.get('origin')?.trim()
+  const requestedMethod = request.headers.get('access-control-request-method')?.trim().toUpperCase()
+  if (!origin || !requestedMethod) return false
+  return isModelApiMethodAndPath(requestedMethod, pathname)
 }
 
 export function allowsKeylessModelRequest(request: Request): boolean {
@@ -61,7 +73,10 @@ export function screenLanRequest(request: Request, pathname: string): { error: s
     request.headers.get('upgrade')?.toLowerCase() === 'websocket'
   )
     return undefined
-  if (preferences.get('feature.api_gateway.lan_http_enabled') === true && isModelApiRequest(request, pathname)) {
+  if (
+    preferences.get('feature.api_gateway.lan_http_enabled') === true &&
+    (isModelApiRequest(request, pathname) || isModelApiPreflight(request, pathname))
+  ) {
     return undefined
   }
   return { error: 'Forbidden: this endpoint is not reachable over the LAN' }

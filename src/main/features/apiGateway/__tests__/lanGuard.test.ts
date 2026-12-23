@@ -74,4 +74,51 @@ describe('screenLanRequest', () => {
       error: 'Forbidden: LAN access is disabled'
     })
   })
+
+  it('allows CORS preflight OPTIONS only for shared LAN model routes when lan_http_enabled is true', () => {
+    const postPreflight = requestFrom('OPTIONS', '192.168.1.8', {
+      origin: 'http://192.168.1.20:3000',
+      'access-control-request-method': 'POST'
+    })
+    const getPreflight = requestFrom('OPTIONS', '192.168.1.8', {
+      origin: 'http://192.168.1.20:3000',
+      'access-control-request-method': 'GET'
+    })
+
+    // Blocked when lan_http_enabled is false (default)
+    expect(screenLanRequest(postPreflight, '/v1/chat/completions')).toEqual({
+      error: expect.stringContaining('not reachable over the LAN')
+    })
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.api_gateway.lan_http_enabled', true)
+
+    expect(screenLanRequest(postPreflight, '/v1/chat/completions')).toBeUndefined()
+    expect(screenLanRequest(postPreflight, '/v1/responses')).toBeUndefined()
+    expect(screenLanRequest(postPreflight, '/v1/messages')).toBeUndefined()
+    expect(screenLanRequest(postPreflight, '/v1beta/models/deepseek:deepseek-chat:generateContent')).toBeUndefined()
+    expect(screenLanRequest(getPreflight, '/v1/models')).toBeUndefined()
+
+    // Mismatched requested method, non-CORS OPTIONS, and non-model endpoints stay blocked
+    expect(screenLanRequest(getPreflight, '/v1/chat/completions')).toEqual({
+      error: expect.stringContaining('not reachable over the LAN')
+    })
+    expect(screenLanRequest(postPreflight, '/v1/models')).toEqual({
+      error: expect.stringContaining('not reachable over the LAN')
+    })
+    expect(
+      screenLanRequest(
+        requestFrom('OPTIONS', '192.168.1.8', { 'access-control-request-method': 'POST' }),
+        '/v1/chat/completions'
+      )
+    ).toEqual({ error: expect.stringContaining('not reachable over the LAN') })
+    expect(
+      screenLanRequest(requestFrom('OPTIONS', '192.168.1.8', { origin: 'http://192.168.1.20:3000' }), '/v1/models')
+    ).toEqual({ error: expect.stringContaining('not reachable over the LAN') })
+    expect(screenLanRequest(postPreflight, '/v1/mcps/x/mcp')).toEqual({
+      error: expect.stringContaining('not reachable over the LAN')
+    })
+    expect(screenLanRequest(getPreflight, '/v1/knowledge-bases')).toEqual({
+      error: expect.stringContaining('not reachable over the LAN')
+    })
+  })
 })
