@@ -2,7 +2,6 @@ import { Monitor, Plus } from 'lucide-react'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import {
@@ -1785,18 +1784,16 @@ const Sessions = ({
             />
           )}
           {canCreateSession && (
-            <Tooltip title={t('agent.session.new')} delay={500}>
-              <ResourceList.GroupHeaderActionButton
-                type="button"
-                aria-label={t('agent.session.new')}
-                disabled={creatingSession}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  requestCreateSessionFromSeed(createSessionSeed)
-                }}>
-                <NewConversationIcon className="block" />
-              </ResourceList.GroupHeaderActionButton>
-            </Tooltip>
+            <ResourceList.GroupHeaderActionButton
+              type="button"
+              aria-label={t('agent.session.new')}
+              disabled={creatingSession}
+              onClick={(event) => {
+                event.stopPropagation()
+                requestCreateSessionFromSeed(createSessionSeed)
+              }}>
+              <NewConversationIcon className="block" />
+            </ResourceList.GroupHeaderActionButton>
           )}
         </>
       )
@@ -1848,18 +1845,16 @@ const Sessions = ({
       if (!canCreateSession) return null
 
       return (
-        <Tooltip title={t('agent.session.new')} delay={500}>
-          <ResourceList.GroupHeaderActionButton
-            type="button"
-            aria-label={t('agent.session.new')}
-            disabled={creatingSession}
-            onClick={(event) => {
-              event.stopPropagation()
-              requestCreateSessionFromSeed(createSessionSeed)
-            }}>
-            <NewConversationIcon className="block" />
-          </ResourceList.GroupHeaderActionButton>
-        </Tooltip>
+        <ResourceList.GroupHeaderActionButton
+          type="button"
+          aria-label={t('agent.session.new')}
+          disabled={creatingSession}
+          onClick={(event) => {
+            event.stopPropagation()
+            requestCreateSessionFromSeed(createSessionSeed)
+          }}>
+          <NewConversationIcon className="block" />
+        </ResourceList.GroupHeaderActionButton>
       )
     },
     [agentById, createSessionSeedIndex, creatingSession, requestCreateSessionFromSeed, t]

@@ -1,6 +1,7 @@
 import { ArrowRight, Send } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
@@ -50,9 +51,9 @@ function SessionSendHeader({
       <Send aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
       {result?.senderLabel && target && delivery ? (
         <>
-          <span className="truncate" title={result.senderLabel}>
-            {result.senderLabel}
-          </span>
+          <OverflowTitle title={result.senderLabel}>
+            <span className="truncate">{result.senderLabel}</span>
+          </OverflowTitle>
           <ArrowRight aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="sr-only">{action}</span>
         </>

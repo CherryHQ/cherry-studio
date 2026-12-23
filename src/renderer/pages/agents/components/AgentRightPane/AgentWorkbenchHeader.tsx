@@ -22,10 +22,10 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  Tooltip
+  DropdownMenuTrigger
 } from '@cherrystudio/ui'
 import NavbarIcon from '@renderer/components/NavbarIcon'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useOptionalTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
 import { ipcApi } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
@@ -96,26 +96,24 @@ export function WorkbenchHeaderTrailing({
           }
           setMenuOpen(open)
         }}>
-        <Tooltip content={t('agent.workbench.more_actions')} placement="bottom" delay={600} asChild>
-          <DropdownMenuTrigger asChild>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={t('agent.workbench.more_actions')}
-              data-testid={group === 'bottom' ? 'workbench-bottom-more-button' : 'workbench-more-button'}
-              data-workbench-more-button={group}
-              className="relative size-6.5 shrink-0 text-muted-foreground [-webkit-app-region:no-drag] hover:text-foreground">
-              <MoreHorizontal className="size-3.5" />
-              {cleanupWarning && (
-                <span
-                  data-testid={group === 'bottom' ? 'workbench-bottom-more-warning' : 'workbench-more-warning'}
-                  aria-hidden="true"
-                  className="pointer-events-none absolute end-0.5 top-0.5 size-1.5 rounded-full bg-warning"
-                />
-              )}
-            </Button>
-          </DropdownMenuTrigger>
-        </Tooltip>
+        <DropdownMenuTrigger asChild>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={t('agent.workbench.more_actions')}
+            data-testid={group === 'bottom' ? 'workbench-bottom-more-button' : 'workbench-more-button'}
+            data-workbench-more-button={group}
+            className="relative size-6.5 shrink-0 text-muted-foreground [-webkit-app-region:no-drag] hover:text-foreground">
+            <MoreHorizontal className="size-3.5" />
+            {cleanupWarning && (
+              <span
+                data-testid={group === 'bottom' ? 'workbench-bottom-more-warning' : 'workbench-more-warning'}
+                aria-hidden="true"
+                className="pointer-events-none absolute end-0.5 top-0.5 size-1.5 rounded-full bg-warning"
+              />
+            )}
+          </Button>
+        </DropdownMenuTrigger>
         <DropdownMenuContent
           align="end"
           className="max-h-[70vh] w-64 overflow-y-auto"
@@ -194,9 +192,9 @@ export function WorkbenchHeaderTrailing({
                     activateTabInGroup(group, `cleanup:${record.id}`)
                   }}>
                   <TriangleAlert className="size-3.5 shrink-0 text-warning" />
-                  <span className="truncate" title={record.cwd}>
-                    {record.cwd}
-                  </span>
+                  <OverflowTitle title={record.cwd}>
+                    <span className="truncate">{record.cwd}</span>
+                  </OverflowTitle>
                 </DropdownMenuItem>
               ))}
               {cleanup.error && (
@@ -225,29 +223,25 @@ export function WorkbenchHeaderTrailing({
 
       <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
         {(canMaximize || isMaximized) && (
-          <Tooltip content={maximizeLabel} delay={800}>
-            <NavbarIcon
-              tone="conversation"
-              className="shrink-0 [&>svg]:!size-3.5"
-              data-testid={group === 'bottom' ? 'workbench-bottom-maximize-button' : 'workbench-maximize-button'}
-              aria-label={maximizeLabel}
-              aria-pressed={isMaximized}
-              onClick={() => toggleGroupMaximized(group)}>
-              <MaximizeIcon />
-            </NavbarIcon>
-          </Tooltip>
+          <NavbarIcon
+            tone="conversation"
+            className="shrink-0 [&>svg]:!size-3.5"
+            data-testid={group === 'bottom' ? 'workbench-bottom-maximize-button' : 'workbench-maximize-button'}
+            aria-label={maximizeLabel}
+            aria-pressed={isMaximized}
+            onClick={() => toggleGroupMaximized(group)}>
+            <MaximizeIcon />
+          </NavbarIcon>
         )}
         {group === 'right' && isMaximized && <WorkbenchDockToggles />}
         {group === 'bottom' && (
-          <Tooltip content={closeLabel} delay={800}>
-            <NavbarIcon
-              tone="conversation"
-              data-testid="workbench-bottom-close-button"
-              aria-label={closeLabel}
-              onClick={() => closeGroupAndRestoreFocus(group)}>
-              <PanelBottomClose className="size-3.5" />
-            </NavbarIcon>
-          </Tooltip>
+          <NavbarIcon
+            tone="conversation"
+            data-testid="workbench-bottom-close-button"
+            aria-label={closeLabel}
+            onClick={() => closeGroupAndRestoreFocus(group)}>
+            <PanelBottomClose className="size-3.5" />
+          </NavbarIcon>
         )}
       </div>
     </>

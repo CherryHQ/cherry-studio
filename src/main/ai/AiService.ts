@@ -237,7 +237,7 @@ function createCallerRetryWrap(
     ...policy,
     fallbacks: [],
     onRetryEvent,
-    repairResponsesDeveloperRole: repairRejectedRequest && request.replayProviderState
+    labelClaudeCodeRuntimeContext: Boolean(request.replayProviderState)
   })
 }
 

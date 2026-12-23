@@ -1636,7 +1636,7 @@ describe('KnowledgeItemRow', () => {
       key === 'knowledge.item.reindex_blocked.folder-1' ? cachedReason : undefined
     )
     const blocked = render(row)
-    expect(screen.getByText(reason)).toHaveAttribute('title', reason)
+    expect(screen.getByText(reason)).toBeVisible()
     expect(screen.getByLabelText(reason)).toBeVisible()
     expect(screen.getByText('失败')).toBeVisible()
     expect(screen.queryByText('就绪')).not.toBeInTheDocument()
