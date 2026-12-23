@@ -1724,6 +1724,7 @@
   "code.tool_parameters": "參數設定",
   "code.update_manually": "請使用原安裝方式更新。",
   "code.update_to": "更新到 {{version}}",
+  "code.update_with_command": "請執行更新指令：{{command}}",
   "code.upgrade_success": "升級成功",
   "code.upgrade_to": "升級至 {{version}}",
   "code.upgrading_to": "正在升級至 {{version}}…",

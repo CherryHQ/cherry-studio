@@ -1724,6 +1724,7 @@
   "code.tool_parameters": "Configuración de Parámetros",
   "code.update_manually": "Actualiza con el método de instalación original.",
   "code.update_to": "Actualizar a {{version}}",
+  "code.update_with_command": "Actualizar con: {{command}}",
   "code.upgrade_success": "Actualización exitosa",
   "code.upgrade_to": "Actualizar a {{version}}",
   "code.upgrading_to": "Actualizando a {{version}}…",

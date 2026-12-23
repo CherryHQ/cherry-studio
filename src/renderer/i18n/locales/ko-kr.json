@@ -1724,6 +1724,7 @@
   "code.tool_parameters": "매개변수 설정",
   "code.update_manually": "처음 사용한 설치 방식으로 업데이트하세요.",
   "code.update_to": "{{version}}으로 업데이트",
+  "code.update_with_command": "다음 명령으로 업데이트하세요: {{command}}",
   "code.upgrade_success": "업그레이드 성공",
   "code.upgrade_to": "{{version}}(으)로 업그레이드",
   "code.upgrading_to": "{{version}}(으)로 업그레이드 중…",

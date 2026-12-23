@@ -1727,6 +1727,7 @@
   "code.tool_parameters": "Setări Parametri",
   "code.update_manually": "Actualizează folosind metoda inițială de instalare.",
   "code.update_to": "Actualizează la {{version}}",
+  "code.update_with_command": "Actualizați cu: {{command}}",
   "code.upgrade_success": "Actualizare reușită",
   "code.upgrade_to": "Actualizează la {{version}}",
   "code.upgrading_to": "Se actualizează la {{version}}…",

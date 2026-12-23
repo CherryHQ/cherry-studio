@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger
 } from '@cherrystudio/ui'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
 import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import {
@@ -96,20 +97,20 @@ function TaskRow({
             {task.name}
           </span>
           <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-            <span className="min-w-0 truncate" title={agentName ?? task.agentId}>
-              {agentName ?? task.agentId}
-            </span>
+            <OverflowTitle title={agentName ?? task.agentId}>
+              <span className="min-w-0 truncate">{agentName ?? task.agentId}</span>
+            </OverflowTitle>
             <span aria-hidden="true" className="shrink-0">
               ·
             </span>
-            <span className="min-w-0 truncate" title={getTriggerSummary(task.trigger, t)}>
-              {getTriggerSummary(task.trigger, t)}
-            </span>
+            <OverflowTitle title={getTriggerSummary(task.trigger, t)}>
+              <span className="min-w-0 truncate">{getTriggerSummary(task.trigger, t)}</span>
+            </OverflowTitle>
           </span>
           {task.status === 'missed' && (
-            <span className="truncate text-xs text-muted-foreground" title={t('scheduledTasks.missedTime')}>
-              {t('scheduledTasks.missedTime')}
-            </span>
+            <OverflowTitle title={t('scheduledTasks.missedTime')}>
+              <span className="truncate text-xs text-muted-foreground">{t('scheduledTasks.missedTime')}</span>
+            </OverflowTitle>
           )}
         </span>
       </Button>
