@@ -229,7 +229,7 @@ export function ScheduledTaskGroup({
           />
         </Button>
       </h2>
-      <div id={contentId} hidden={!expanded}>
+      <div id={contentId} hidden={!expanded} className="pt-0.5">
         <div className="flex flex-col gap-1">
           {source.error ? (
             <div role="alert" className="p-2 text-sm">
