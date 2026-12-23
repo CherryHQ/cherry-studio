@@ -14,7 +14,7 @@ Cherry Cloud 以前在服务端路由一个名为 `auto` 的目录模型，并�
 
 - **拉取策略（主进程）。** `CherryCloudService` 复用现有的签名请求方法拉取策略：已登录用设备签名，未登录用客户端 HMAC。它在内存里保留最近一次成功结果，按 Cloud 地址和会话范围区分；每隔 `refresh_interval_seconds` 刷新一次，登录状态、套餐或 AMD 激活变化时立即重拉。同一身份的并发请求共用一次拉取。网络错误时，同一身份继续沿用上次结果，并遵循 `Retry-After`。401 进入现有的会话恢复流程，409 `REQUEST_REPLAYED` 换新的请求 ID 重拉。策略作为账号回执里的又一项数据提供给渲染层，并用 `autoPolicyFollowsPlans` 说明它是否来自回执里的套餐读取返回之后才开始的那次读取。因此完整刷新在套餐返回时才发起策略读取，而不是与套餐并行。
 - **支持的策略。** 只使用 `schema_version: 1` 且 `router_mode: "policy"` 的策略。`enabled: false`、未知的版本或模式，以及旧服务端返回的 404，都会隐藏 Auto，并清除该身份下各会话记住的 Auto 选择。未知的能力和错误类型一律保守忽略。
-- **虚拟入口。** 策略开启时，模型同步保留一条 `cherryai-subscription::auto` 模型记录。消息通过外键引用模型，所以虚拟入口需要这条记录。记录的说明和能力标签来自 `auto_model`，名称用客户端的本地化文案「默认」，不用服务端的 `auto_model.display_name`（服务端仍叫 auto）。能力取所有候选模型的并集，上下文窗口和输出上限取最大值。选择器把它和其他 Cherry Cloud 模型列在一起。只有在用户还没选过模型的地方，`auto_model.is_default` 才会让它默认选中。
+- **虚拟入口。** 策略开启时，模型同步保留一条 `cherryai-subscription::auto` 模型记录。消息通过外键引用模型，所以虚拟入口需要这条记录。记录的说明来自 `auto_model`，名称用客户端的本地化文案「默认」，不用服务端的 `auto_model.display_name`（服务端仍叫 auto）。能力取所有候选模型的并集，上下文窗口和输出上限取最大值。选择器在显示时把它排在 Cherry Cloud 模型的第一位，不改动已存记录的顺序。每轮实际作答的是不同的真实模型，所以这个入口不显示能力标签。其他套餐模型显示当前付费套餐名称时，它也在行尾显示该名称；策略标为免费时则显示「免费」。图标用 Cherry Studio 官方应用图标，不做任何改动。只有在用户还没选过模型的地方，`auto_model.is_default` 才会让它默认选中。
 - **每轮选模型（主进程）。** 解析出的模型是 Auto 记录时，AiService 在发送前先生成本轮计划：
   - *档位。* Agent 轮次和要执行工具的轮次用 `agent`，翻译用 `translate`，快捷助手用 `quick`（没有时回落到 `chat`），其余都用 `chat`。档位缺失时回落到 `default_profile`。
   - *硬性筛选。* 候选模型必须支持本轮需要的全部能力：图片、文件、函数调用，用户要求思考时还要支持推理。它的 `max_output_tokens` 必须不小于本轮请求的输出 token，估算的输入加请求的输出不能超过它的上下文窗口，端点类型也必须是客户端支持的。兜底模型也按同样条件筛选。
@@ -37,7 +37,7 @@ Cherry Cloud 以前在服务端路由一个名为 `auto` 的目录模型，并�
 
 - AC1 — 已登录和未登录时，客户端都用正确的签名拉取策略，在 `refresh_interval_seconds` 内按身份复用结果，登录、退出或套餐变化后立即重拉，并按协议处理 401、409 `REQUEST_REPLAYED`、网络错误和 `Retry-After`（verification: unit）
 - AC2 — `enabled: false`、不支持的 `schema_version` 或 `router_mode`、以及 404，都会隐藏 Auto 入口并清除该身份的 Auto 会话粘性，已选的真实模型和草稿不受影响（verification: unit）
-- AC3 — 策略开启时，模型选择器列出 Auto，显示本地化名称「默认」，以及服务端的说明和能力标签；只有在没有选过模型的地方，`auto_model.is_default` 才会让它默认选中（verification: renderer）
+- AC3 — 策略开启时，每个模型选择器都把 Auto 排在 Cherry Cloud 模型的第一位，显示本地化名称「默认」、服务端的说明和官方应用图标，不显示能力标签，并像其他 Cloud 模型一样显示当前套餐名称或「免费」；只有在没有选过模型的地方，`auto_model.is_default` 才会让它默认选中（verification: renderer）
 - AC4 — 对话、Agent、翻译和快捷助手轮次中，Auto 在对应档位里选第一个满足能力、推理、输出上限、上下文和端点要求的候选，其次是放宽规则后的候选，最后是能解析且满足同样要求的兜底模型（verification: unit）
 - AC5 — 还没有生成内容时出错，只有错误类型在配置里、且次数没超过 `max_attempts` 时才回退到下一次尝试；400、401、403、409、426 和取消直接停止；一旦有生成内容传出，之后的任何错误（包括先输出文本、随后流被拒绝）都不换模型（verification: unit）
 - AC6 — `upgrade_only`、`conversation`、`none` 三种粘性和 `reset_on_policy_revision_change` 的行为与协议伪代码一致（verification: unit）
