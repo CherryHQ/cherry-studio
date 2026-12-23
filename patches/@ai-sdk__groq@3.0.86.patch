@@ -1,8 +1,8 @@
 diff --git a/dist/index.js b/dist/index.js
-index 6fd5ee808981ec6672750045c4a66fdf4f5406bd..ceeba25ca4378c0c205f2279aedaea2f1d8cb6f3 100644
+index 06e3bea918e6282e71ea035cffb5312d353f9d9b..4be98608b66869ef1e88c1d179b1575b74e6e9db 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -542,7 +542,8 @@ var GroqChatLanguageModel = class {
+@@ -567,7 +567,8 @@ var GroqChatLanguageModel = class {
        abortSignal: options.abortSignal,
        fetch: this.config.fetch
      });
@@ -12,7 +12,7 @@ index 6fd5ee808981ec6672750045c4a66fdf4f5406bd..ceeba25ca4378c0c205f2279aedaea2f
      let finishReason = {
        unified: "other",
        raw: void 0
-@@ -556,6 +557,9 @@ var GroqChatLanguageModel = class {
+@@ -580,6 +581,9 @@ var GroqChatLanguageModel = class {
        stream: response.pipeThrough(
          new TransformStream({
            start(controller) {
@@ -22,7 +22,7 @@ index 6fd5ee808981ec6672750045c4a66fdf4f5406bd..ceeba25ca4378c0c205f2279aedaea2f
              controller.enqueue({ type: "stream-start", warnings });
            },
            transform(chunk, controller) {
-@@ -592,6 +596,7 @@ var GroqChatLanguageModel = class {
+@@ -616,6 +620,7 @@ var GroqChatLanguageModel = class {
              }
              const choice = value.choices[0];
              if ((choice == null ? void 0 : choice.finish_reason) != null) {
@@ -30,7 +30,7 @@ index 6fd5ee808981ec6672750045c4a66fdf4f5406bd..ceeba25ca4378c0c205f2279aedaea2f
                finishReason = {
                  unified: mapGroqFinishReason(choice.finish_reason),
                  raw: choice.finish_reason
-@@ -642,90 +647,7 @@ var GroqChatLanguageModel = class {
+@@ -666,90 +671,20 @@ var GroqChatLanguageModel = class {
                  isActiveReasoning = false;
                }
                for (const toolCallDelta of delta.tool_calls) {
@@ -77,19 +77,6 @@ index 6fd5ee808981ec6672750045c4a66fdf4f5406bd..ceeba25ca4378c0c205f2279aedaea2f
 -                        delta: toolCall2.function.arguments
 -                      });
 -                    }
--                    if ((0, import_provider_utils3.isParsableJson)(toolCall2.function.arguments)) {
--                      controller.enqueue({
--                        type: "tool-input-end",
--                        id: toolCall2.id
--                      });
--                      controller.enqueue({
--                        type: "tool-call",
--                        toolCallId: (_f = toolCall2.id) != null ? _f : (0, import_provider_utils3.generateId)(),
--                        toolName: toolCall2.function.name,
--                        input: toolCall2.function.arguments
--                      });
--                      toolCall2.hasFinished = true;
--                    }
 -                  }
 -                  continue;
 -                }
@@ -97,65 +84,71 @@ index 6fd5ee808981ec6672750045c4a66fdf4f5406bd..ceeba25ca4378c0c205f2279aedaea2f
 -                if (toolCall.hasFinished) {
 -                  continue;
 -                }
--                if (((_g = toolCallDelta.function) == null ? void 0 : _g.arguments) != null) {
--                  toolCall.function.arguments += (_i = (_h = toolCallDelta.function) == null ? void 0 : _h.arguments) != null ? _i : "";
+-                if (((_f = toolCallDelta.function) == null ? void 0 : _f.arguments) != null) {
+-                  toolCall.function.arguments += (_h = (_g = toolCallDelta.function) == null ? void 0 : _g.arguments) != null ? _h : "";
 -                }
 -                controller.enqueue({
 -                  type: "tool-input-delta",
 -                  id: toolCall.id,
--                  delta: (_j = toolCallDelta.function.arguments) != null ? _j : ""
+-                  delta: (_i = toolCallDelta.function.arguments) != null ? _i : ""
 -                });
--                if (((_k = toolCall.function) == null ? void 0 : _k.name) != null && ((_l = toolCall.function) == null ? void 0 : _l.arguments) != null && (0, import_provider_utils3.isParsableJson)(toolCall.function.arguments)) {
--                  controller.enqueue({
--                    type: "tool-input-end",
--                    id: toolCall.id
--                  });
--                  controller.enqueue({
--                    type: "tool-call",
--                    toolCallId: (_m = toolCall.id) != null ? _m : (0, import_provider_utils3.generateId)(),
--                    toolName: toolCall.function.name,
--                    input: toolCall.function.arguments
--                  });
--                  toolCall.hasFinished = true;
--                }
 +                toolCallTracker.processDelta(toolCallDelta);
                }
              }
            },
-@@ -736,6 +658,9 @@ var GroqChatLanguageModel = class {
+           flush(controller) {
+-            var _a;
+             if (isActiveReasoning) {
+               controller.enqueue({ type: "reasoning-end", id: "reasoning-0" });
+             }
              if (isActiveText) {
                controller.enqueue({ type: "text-end", id: "txt-0" });
              }
+-            for (const toolCall of toolCalls) {
+-              if (!toolCall.hasFinished) {
+-                controller.enqueue({
+-                  type: "tool-input-end",
+-                  id: toolCall.id
+-                });
+-                controller.enqueue({
+-                  type: "tool-call",
+-                  toolCallId: (_a = toolCall.id) != null ? _a : (0, import_provider_utils3.generateId)(),
+-                  toolName: toolCall.function.name,
+-                  input: toolCall.function.arguments
+-                });
+-                toolCall.hasFinished = true;
+-              }
+-            }
 +            toolCallTracker.flush({
 +              finishReason: hasFinishReason ? finishReason.unified : void 0
 +            });
              controller.enqueue({
                type: "finish",
                finishReason,
-@@ -798,13 +723,13 @@ var groqChatChunkSchema = import_v43.z.union([
-           reasoning: import_v43.z.string().nullish(),
-           tool_calls: import_v43.z.array(
-             import_v43.z.object({
--              index: import_v43.z.number(),
-+              index: import_v43.z.number().nullish(),
-               id: import_v43.z.string().nullish(),
--              type: import_v43.z.literal("function").optional(),
-+              type: import_v43.z.string().nullish(),
-               function: import_v43.z.object({
-                 name: import_v43.z.string().nullish(),
-                 arguments: import_v43.z.string().nullish()
--              })
-+              }).nullish()
-             })
-           ).nullish()
-         }).nullish(),
+@@ -817,13 +752,13 @@ var groqChatChunkSchema = (0, import_provider_utils3.lazySchema)(
+               reasoning: import_v43.z.string().nullish(),
+               tool_calls: import_v43.z.array(
+                 import_v43.z.object({
+-                  index: import_v43.z.number(),
++                  index: import_v43.z.number().nullish(),
+                   id: import_v43.z.string().nullish(),
+-                  type: import_v43.z.literal("function").optional(),
++                  type: import_v43.z.string().nullish(),
+                   function: import_v43.z.object({
+                     name: import_v43.z.string().nullish(),
+                     arguments: import_v43.z.string().nullish()
+-                  })
++                  }).nullish()
+                 })
+               ).nullish()
+             }).nullish(),
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 3414b221a61750e2001af95d4070aaddb7f85953..9656c141b371002630cff3c10dfc65ec2d40c0c1 100644
+index e162953e5b6c64998900b313b6a1441d6571bb36..34f71e2195c4202795f33e8bfeb6740874f94c54 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -19,7 +19,8 @@ import {
+@@ -20,7 +20,8 @@ import {
+   createJsonResponseHandler,
    generateId,
-   isParsableJson,
    parseProviderOptions,
 -  postJsonToApi
 +  postJsonToApi,
@@ -163,7 +156,7 @@ index 3414b221a61750e2001af95d4070aaddb7f85953..9656c141b371002630cff3c10dfc65ec
  } from "@ai-sdk/provider-utils";
  import { z as z3 } from "zod/v4";
  
-@@ -533,7 +534,8 @@ var GroqChatLanguageModel = class {
+@@ -563,7 +564,8 @@ var GroqChatLanguageModel = class {
        abortSignal: options.abortSignal,
        fetch: this.config.fetch
      });
@@ -173,7 +166,7 @@ index 3414b221a61750e2001af95d4070aaddb7f85953..9656c141b371002630cff3c10dfc65ec
      let finishReason = {
        unified: "other",
        raw: void 0
-@@ -547,6 +549,9 @@ var GroqChatLanguageModel = class {
+@@ -576,6 +578,9 @@ var GroqChatLanguageModel = class {
        stream: response.pipeThrough(
          new TransformStream({
            start(controller) {
@@ -183,7 +176,7 @@ index 3414b221a61750e2001af95d4070aaddb7f85953..9656c141b371002630cff3c10dfc65ec
              controller.enqueue({ type: "stream-start", warnings });
            },
            transform(chunk, controller) {
-@@ -583,6 +588,7 @@ var GroqChatLanguageModel = class {
+@@ -612,6 +617,7 @@ var GroqChatLanguageModel = class {
              }
              const choice = value.choices[0];
              if ((choice == null ? void 0 : choice.finish_reason) != null) {
@@ -191,7 +184,7 @@ index 3414b221a61750e2001af95d4070aaddb7f85953..9656c141b371002630cff3c10dfc65ec
                finishReason = {
                  unified: mapGroqFinishReason(choice.finish_reason),
                  raw: choice.finish_reason
-@@ -633,90 +639,7 @@ var GroqChatLanguageModel = class {
+@@ -662,90 +668,20 @@ var GroqChatLanguageModel = class {
                  isActiveReasoning = false;
                }
                for (const toolCallDelta of delta.tool_calls) {
@@ -238,19 +231,6 @@ index 3414b221a61750e2001af95d4070aaddb7f85953..9656c141b371002630cff3c10dfc65ec
 -                        delta: toolCall2.function.arguments
 -                      });
 -                    }
--                    if (isParsableJson(toolCall2.function.arguments)) {
--                      controller.enqueue({
--                        type: "tool-input-end",
--                        id: toolCall2.id
--                      });
--                      controller.enqueue({
--                        type: "tool-call",
--                        toolCallId: (_f = toolCall2.id) != null ? _f : generateId(),
--                        toolName: toolCall2.function.name,
--                        input: toolCall2.function.arguments
--                      });
--                      toolCall2.hasFinished = true;
--                    }
 -                  }
 -                  continue;
 -                }
@@ -258,55 +238,61 @@ index 3414b221a61750e2001af95d4070aaddb7f85953..9656c141b371002630cff3c10dfc65ec
 -                if (toolCall.hasFinished) {
 -                  continue;
 -                }
--                if (((_g = toolCallDelta.function) == null ? void 0 : _g.arguments) != null) {
--                  toolCall.function.arguments += (_i = (_h = toolCallDelta.function) == null ? void 0 : _h.arguments) != null ? _i : "";
+-                if (((_f = toolCallDelta.function) == null ? void 0 : _f.arguments) != null) {
+-                  toolCall.function.arguments += (_h = (_g = toolCallDelta.function) == null ? void 0 : _g.arguments) != null ? _h : "";
 -                }
 -                controller.enqueue({
 -                  type: "tool-input-delta",
 -                  id: toolCall.id,
--                  delta: (_j = toolCallDelta.function.arguments) != null ? _j : ""
+-                  delta: (_i = toolCallDelta.function.arguments) != null ? _i : ""
 -                });
--                if (((_k = toolCall.function) == null ? void 0 : _k.name) != null && ((_l = toolCall.function) == null ? void 0 : _l.arguments) != null && isParsableJson(toolCall.function.arguments)) {
--                  controller.enqueue({
--                    type: "tool-input-end",
--                    id: toolCall.id
--                  });
--                  controller.enqueue({
--                    type: "tool-call",
--                    toolCallId: (_m = toolCall.id) != null ? _m : generateId(),
--                    toolName: toolCall.function.name,
--                    input: toolCall.function.arguments
--                  });
--                  toolCall.hasFinished = true;
--                }
 +                toolCallTracker.processDelta(toolCallDelta);
                }
              }
            },
-@@ -727,6 +650,9 @@ var GroqChatLanguageModel = class {
+           flush(controller) {
+-            var _a;
+             if (isActiveReasoning) {
+               controller.enqueue({ type: "reasoning-end", id: "reasoning-0" });
+             }
              if (isActiveText) {
                controller.enqueue({ type: "text-end", id: "txt-0" });
              }
+-            for (const toolCall of toolCalls) {
+-              if (!toolCall.hasFinished) {
+-                controller.enqueue({
+-                  type: "tool-input-end",
+-                  id: toolCall.id
+-                });
+-                controller.enqueue({
+-                  type: "tool-call",
+-                  toolCallId: (_a = toolCall.id) != null ? _a : generateId(),
+-                  toolName: toolCall.function.name,
+-                  input: toolCall.function.arguments
+-                });
+-                toolCall.hasFinished = true;
+-              }
+-            }
 +            toolCallTracker.flush({
 +              finishReason: hasFinishReason ? finishReason.unified : void 0
 +            });
              controller.enqueue({
                type: "finish",
                finishReason,
-@@ -789,13 +715,13 @@ var groqChatChunkSchema = z3.union([
-           reasoning: z3.string().nullish(),
-           tool_calls: z3.array(
-             z3.object({
--              index: z3.number(),
-+              index: z3.number().nullish(),
-               id: z3.string().nullish(),
--              type: z3.literal("function").optional(),
-+              type: z3.string().nullish(),
-               function: z3.object({
-                 name: z3.string().nullish(),
-                 arguments: z3.string().nullish()
--              })
-+              }).nullish()
-             })
-           ).nullish()
-         }).nullish(),
+@@ -813,13 +749,13 @@ var groqChatChunkSchema = lazySchema(
+               reasoning: z3.string().nullish(),
+               tool_calls: z3.array(
+                 z3.object({
+-                  index: z3.number(),
++                  index: z3.number().nullish(),
+                   id: z3.string().nullish(),
+-                  type: z3.literal("function").optional(),
++                  type: z3.string().nullish(),
+                   function: z3.object({
+                     name: z3.string().nullish(),
+                     arguments: z3.string().nullish()
+-                  })
++                  }).nullish()
+                 })
+               ).nullish()
+             }).nullish(),

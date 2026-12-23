@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 5d7dd4e99a89b04b8af3b22adc04528a4adef667..df957cf4bf9cfedf6331750a5f0a14cd02693c02 100644
+index 2217ba7c62d8ab05346f45eaefe4473088f4d3b6..87c64301fcb290fcaa4265b0d749a2cf8cc5c966 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -608,13 +608,13 @@ var deepseekChatChunkSchema = (0, import_provider_utils4.lazySchema)(
@@ -134,7 +134,7 @@ index 5d7dd4e99a89b04b8af3b22adc04528a4adef667..df957cf4bf9cfedf6331750a5f0a14cd
                type: "finish",
                finishReason,
 diff --git a/dist/index.mjs b/dist/index.mjs
-index ea5f0d506eb9bb02c9b775454ea5895ae56b1095..6c9c66b1dd4d3c1fd871cf09d226f8705808ce6d 100644
+index 78b91d670465a610308a6cd77fa7530888dc723e..2266e4f98d25f52b11a1895a3d705fe427e78db7 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
 @@ -13,6 +13,7 @@ import {

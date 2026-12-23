@@ -98,15 +98,14 @@ overrides:
   "@ai-sdk/provider": "3.0.19"
   "@ai-sdk/provider-utils": "4.0.69"
   # Keep Vertex and workspace consumers on the same patched Google adapter.
-  "@ai-sdk/google": "3.0.146"
-  # Keep every OpenAI-compatible and DeepSeek consumer on the single patched build.
+  "@ai-sdk/google": "3.0.156"
+  # Keep every OpenAI-compatible consumer (including github-copilot-openai-compatible) on the patched build.
   "@ai-sdk/openai-compatible": "2.0.96"
-  "@ai-sdk/deepseek": "2.0.79"
   # Keep every OpenAI consumer on the single patched build, including Azure's transitive copy.
-  "@ai-sdk/openai": "3.0.149"
+  "@ai-sdk/openai": "3.0.150"
   # Share one patched Anthropic build across direct, Bedrock, and Vertex consumers.
-  # 3.0.125 adds Sonnet 5.5; our patch preserves gateway schema and token-limit compatibility.
-  "@ai-sdk/anthropic": "3.0.125"
+  # 3.0.150 aligns with google-vertex@4.0.249 and adds Opus/Sonnet 5.6 + strict tool schema fixes.
+  "@ai-sdk/anthropic": "3.0.150"
   # Same reason: packages/aiCore and @openrouter/ai-sdk-provider peer-depend on `ai`
   # with ranges, which used to resolve to a second, unpatched copy. Pin every instance
   # to the patched build so the app runs exactly one `ai` module.
@@ -118,9 +117,6 @@ patchedDependencies:
   # Preserve the parsed diagram background in the single-SVG TeaVM renderer (issue #25658).
   "@plantuml/mcp-js@0.2.4": patches/@plantuml__mcp-js@0.2.4.patch
   "@larksuiteoapi/node-sdk@1.73.0": patches/@larksuiteoapi__node-sdk@1.73.0.patch
-  # Accumulate streaming chat-completions tool-call deltas missing id and synthesize stable IDs (Issue #23741).
-  # Remove only when an upstream version tolerates first deltas without id and all repository regressions pass unpatched.
-  "@ai-sdk/mistral@3.0.30": patches/@ai-sdk__mistral@3.0.30.patch
   # Forward native idle facts so runtime observation can confirm backup quiescence.
   "@anthropic-ai/claude-agent-sdk@0.3.355": patches/@anthropic-ai__claude-agent-sdk@0.3.355.patch
   dingtalk-stream@2.1.7-beta.1: patches/dingtalk-stream@2.1.7-beta.1.patch
@@ -131,11 +127,8 @@ patchedDependencies:
   "ollama-ai-provider-v2@3.3.1": patches/ollama-ai-provider-v2@3.3.1.patch
   "@opeoginni/github-copilot-openai-compatible@1.0.0": patches/@opeoginni__github-copilot-openai-compatible@1.0.0.patch
   "@ai-sdk/amazon-bedrock@4.0.96": patches/@ai-sdk__amazon-bedrock@4.0.96.patch
-  "@ai-sdk/openai@3.0.149": patches/@ai-sdk__openai@3.0.149.patch
   # Remove when the ESM transport exposes socket creation, event and interruption hooks (#29621).
   "@vercel/ai-sdk-openai-websocket-fetch@1.0.0": patches/@vercel__ai-sdk-openai-websocket-fetch@1.0.0.patch
-  "@ai-sdk/google@3.0.146": patches/@ai-sdk__google@3.0.146.patch
-  "@ai-sdk/anthropic": patches/@ai-sdk__anthropic.patch
   "@tiptap/extension-drag-handle@3.26.1": patches/@tiptap__extension-drag-handle@3.26.1.patch
   "@tiptap/markdown@3.26.1": patches/@tiptap__markdown@3.26.1.patch
   "@openrouter/ai-sdk-provider@2.10.0": patches/@openrouter__ai-sdk-provider@2.10.0.patch
@@ -193,9 +186,13 @@ patchedDependencies:
   # Tolerate non-standard streaming tool_calls deltas (blank/late function.name, ID swap, cumulative args, truncated streams; #12397).
   "@ai-sdk/provider-utils@4.0.69": patches/@ai-sdk__provider-utils@4.0.69.patch
   "@ai-sdk/openai-compatible@2.0.96": patches/@ai-sdk__openai-compatible@2.0.96.patch
-  "@ai-sdk/deepseek@2.0.79": patches/@ai-sdk__deepseek@2.0.79.patch
-  "@ai-sdk/groq@3.0.35": patches/@ai-sdk__groq@3.0.35.patch
-  "@ai-sdk/xai@3.0.126": patches/@ai-sdk__xai@3.0.126.patch
+  "@ai-sdk/deepseek@2.0.84": patches/@ai-sdk__deepseek@2.0.84.patch
+  "@ai-sdk/xai@3.0.156": patches/@ai-sdk__xai@3.0.156.patch
+  "@ai-sdk/groq@3.0.86": patches/@ai-sdk__groq@3.0.86.patch
+  "@ai-sdk/mistral@3.0.86": patches/@ai-sdk__mistral@3.0.86.patch
+  "@ai-sdk/openai@3.0.150": patches/@ai-sdk__openai@3.0.150.patch
+  "@ai-sdk/google@3.0.156": patches/@ai-sdk__google@3.0.156.patch
+  "@ai-sdk/anthropic@3.0.150": patches/@ai-sdk__anthropic@3.0.150.patch
 
 allowBuilds:
   "@google/genai": false
@@ -233,18 +230,21 @@ supportedArchitectures:
 
 minimumReleaseAgeExclude:
   - "@ai-sdk/open-responses@1.0.34"
-  - "@ai-sdk/google-vertex@4.0.188"
-  - "@ai-sdk/google@3.0.146"
+  - "@ai-sdk/google-vertex@4.0.249"
+  - "@ai-sdk/google@3.0.156"
   - "@ai-sdk/openai-compatible@2.0.96"
-  - "@ai-sdk/cerebras@2.0.78"
-  - "@ai-sdk/huggingface@1.0.74"
-  - "@ai-sdk/togetherai@2.0.78"
-  - "@ai-sdk/xai@3.0.126"
+  - "@ai-sdk/cerebras@2.0.102"
+  - "@ai-sdk/huggingface@1.0.99"
+  - "@ai-sdk/togetherai@2.0.103"
+  - "@ai-sdk/xai@3.0.156"
+  - "@ai-sdk/deepseek@2.0.84"
+  - "@ai-sdk/groq@3.0.86"
+  - "@ai-sdk/mistral@3.0.86"
   - "@ai-sdk/provider-utils@4.0.69"
   - "@cherrystudio/analytics-client@1.4.0"
-  - "@ai-sdk/openai@3.0.149"
-  - "@ai-sdk/azure@3.0.116"
-  - "@ai-sdk/anthropic@3.0.125"
+  - "@ai-sdk/openai@3.0.150"
+  - "@ai-sdk/azure@3.0.162"
+  - "@ai-sdk/anthropic@3.0.150"
   - "@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.355"
   - "@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.355"
   - "@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.355"
