@@ -747,7 +747,7 @@ function AgentSettingsCards({
   const { total: taskTotal = 0, activeTotal: activeTaskTotal = 0 } = useAgentTasks(agent.id)
 
   const tools = getAgentBuiltinTools(agent.type, knowledgeBaseIds.length > 0)
-  const availableSkills = skills.filter((skill) => skill.isGlobalEnabled)
+  const availableSkills = skills.filter((skill) => skill.isGlobalEnabled && skill.source !== 'builtin')
   const servers = mcpServers.filter((server) => !isBrowserMcpServer(server))
   const rows: { page: EditSubPage; label: string; summary: string; hint?: string }[] = [
     {

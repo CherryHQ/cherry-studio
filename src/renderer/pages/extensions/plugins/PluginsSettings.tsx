@@ -181,6 +181,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
   const uiSnapshot = useUiPluginRegistrySnapshot(registry)
   const { rawCatalog, catalog, isLoading, refresh, patchPlugin, upsertPlugin, removePlugin } = usePluginCatalog()
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [bulkPending, setBulkPending] = useState(false)
   const [searchText, setSearchText] = useState('')
   const deferredSearchText = useDeferredValue(searchText)
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
@@ -278,6 +279,50 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
     })
   }, [registry, t, truePlugins, uiSnapshot.version, localeVersion])
 
+  const bulkTargets = useMemo(() => {
+    // Reuse the prepared list so bulk actions use the localized display names for errors.
+    return preparedCatalog.map((entry) => ({
+      id: entry.item.id,
+      title: entry.title,
+      enabled: entry.item.installState === 'installed-enabled'
+    }))
+  }, [preparedCatalog])
+  const allPluginsEnabled = bulkTargets.length > 0 && bulkTargets.every((target) => target.enabled)
+  const bulkSwitchDisabled = isLoading || bulkPending || pendingIds.size > 0 || bulkTargets.length === 0
+
+  const setAllPluginsEnabled = useCallback(
+    async (nextEnabled: boolean) => {
+      const targets = bulkTargets.filter((target) => target.enabled !== nextEnabled)
+      if (targets.length === 0) return
+      const targetIds = targets.map((target) => target.id)
+      setBulkPending(true)
+      setPendingIds((prev) => new Set([...prev, ...targetIds]))
+      await Promise.all(
+        targets.map(async (target) => {
+          try {
+            const updated = await ipcApi.request('plugin.set_enabled', {
+              pluginId: target.id,
+              enabled: nextEnabled
+            })
+            patchPlugin(target.id, updated)
+            if (nextEnabled) registry.enablePlugin(target.id)
+            else registry.disablePlugin(target.id)
+          } catch {
+            toast.error({ title: t('settings.plugins.toggleFailed', { name: target.title }) })
+          } finally {
+            setPendingIds((prev) => {
+              const next = new Set(prev)
+              next.delete(target.id)
+              return next
+            })
+          }
+        })
+      )
+      setBulkPending(false)
+    },
+    [bulkTargets, patchPlugin, registry, t]
+  )
+
   const filteredCatalog = useMemo(() => {
     const keywords = deferredSearchText.trim().toLowerCase().split(/\s+/).filter(Boolean)
     if (keywords.length === 0) return [...preparedCatalog]
@@ -301,7 +346,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
             description={entry.description}
             pluginIcon={entry.pluginIcon}
             buttonLabel={entry.buttonLabel}
-            pending={pendingIds.has(entry.item.id)}
+            pending={pendingIds.has(entry.item.id) || bulkPending}
             builtinBadgeLabel={builtinBadgeLabel}
             skillsBadgeLabel={
               skillsCount > 0 ? t('settings.plugins.skillsCountBadge', { count: skillsCount }) : undefined
@@ -313,7 +358,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
         </div>
       )
     },
-    [builtinBadgeLabel, handleToggleRow, openPluginDetail, pendingIds, t]
+    [builtinBadgeLabel, bulkPending, handleToggleRow, openPluginDetail, pendingIds, t]
   )
 
   return (
@@ -338,6 +383,17 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
           </>
         }
       />
+
+      <div className="flex shrink-0 items-center justify-between gap-3 px-4 pb-2">
+        <span className="text-foreground text-sm">{t('settings.plugins.enableAll')}</span>
+        <Switch
+          size="sm"
+          aria-label={t('settings.plugins.enableAll')}
+          checked={allPluginsEnabled}
+          disabled={bulkSwitchDisabled}
+          onCheckedChange={(checked) => void setAllPluginsEnabled(checked)}
+        />
+      </div>
 
       <div className="shrink-0 px-4">
         <SettingDivider className={cn(settingsFlatDividerClassName, 'mt-0')} />

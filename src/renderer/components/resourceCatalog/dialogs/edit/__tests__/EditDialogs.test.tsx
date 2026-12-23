@@ -2126,7 +2126,7 @@ describe('edit dialogs', () => {
     }
   })
 
-  // AC3: the counting rules — tool gating, builtin skills, live knowledge bases, no browser server.
+  // AC3: the counting rules — tool gating, user-selectable skills, live knowledge bases, no browser server.
   it('summarizes each agent capability with the Spec counting rules', async () => {
     const user = userEvent.setup()
     knowledgeBasesState.current = [
@@ -2190,7 +2190,7 @@ describe('edit dialogs', () => {
     }
     const withKnowledge = toolCount()
     expect(withKnowledge.on).toBe(withKnowledge.total - 1)
-    expect(screen.getByRole('button', { name: '技能: Enabled 1 / 3' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '技能: Enabled 1 / 2' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Knowledge: Linked 1 / 2' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'MCP servers: Enabled 1 / 2' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Channels: Enabled 1 / 2' })).toBeInTheDocument()
