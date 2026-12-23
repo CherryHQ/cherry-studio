@@ -363,7 +363,7 @@
     },
     {
       "path": "docs/dev/references/i18n/README.md",
-      "sources": ["scripts/i18n-check.ts","scripts/i18n-glossary.json","scripts/i18n-key-format.ts","scripts/i18n-plurals.ts","scripts/i18n-sync.ts","src/main/i18n/locales","src/renderer/i18n"]
+      "sources": ["scripts/i18n-check.ts","scripts/i18n-glossary.json","scripts/i18n-key-format.ts","scripts/i18n-plurals.ts","scripts/i18n-renderer-keys.ts","scripts/i18n-sync.ts","src/main/i18n/locales","src/renderer/i18n"]
     },
     {
       "path": "docs/dev/references/ipc/ipc-migration-guide.md",
@@ -407,7 +407,7 @@
     },
     {
       "path": "docs/dev/references/job-and-scheduler/scheduled-tasks-page.md",
-      "sources": ["src/main/data/db/seeding/seeders/scheduledTasksShortcutSeeder.ts","src/main/data/services/AgentTaskRunService.ts","src/main/data/services/AgentTaskService.ts","src/main/data/services/NotificationRecordService.ts","src/renderer/components/ScheduledTask/BoundConversationDelete.tsx","src/renderer/components/app/sidebarIcons.tsx","src/renderer/hooks/agent/useTaskRuns.ts","src/renderer/pages/agents/ScheduledTasksPage.tsx","src/renderer/pages/agents/components/AgentRightPane/AgentRightPane.tsx","src/renderer/pages/agents/components/AgentRightPane/AgentSessionDetailsSections.tsx","src/renderer/pages/agents/components/AgentRightPane/SessionAutomationsSection.tsx","src/renderer/pages/agents/components/AgentRightPane/SessionMcpConnectorsSection.tsx","src/renderer/pages/agents/components/ScheduledTaskConversation.tsx","src/renderer/pages/agents/components/ScheduledTaskRuns.tsx","src/renderer/pages/agents/components/ScheduledTaskSidebar.tsx","src/renderer/pages/agents/components/ScheduledTaskViews.tsx"]
+      "sources": ["src/main/data/services/AgentTaskRunService.ts","src/main/data/services/AgentTaskService.ts","src/main/data/services/NotificationRecordService.ts","src/renderer/components/ScheduledTask/BoundConversationDelete.tsx","src/renderer/components/app/sidebarIcons.tsx","src/renderer/hooks/agent/useTaskRuns.ts","src/renderer/pages/agents/ScheduledTasksPage.tsx","src/renderer/pages/agents/components/AgentRightPane/AgentRightPane.tsx","src/renderer/pages/agents/components/AgentRightPane/AgentSessionDetailsSections.tsx","src/renderer/pages/agents/components/AgentRightPane/SessionAutomationsSection.tsx","src/renderer/pages/agents/components/AgentRightPane/SessionMcpConnectorsSection.tsx","src/renderer/pages/agents/components/ScheduledTaskConversation.tsx","src/renderer/pages/agents/components/ScheduledTaskRuns.tsx","src/renderer/pages/agents/components/ScheduledTaskSidebar.tsx","src/renderer/pages/agents/components/ScheduledTaskViews.tsx"]
     },
     {
       "path": "docs/dev/references/job-and-scheduler/scheduler-usage.md",
