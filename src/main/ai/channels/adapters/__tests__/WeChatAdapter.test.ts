@@ -38,13 +38,16 @@ const mockBot = {
   downloadFile: vi.fn().mockResolvedValue(null)
 }
 
-vi.mock('../wechat/WeChatProtocol', () => ({
+vi.mock('../wechat/WeChatProtocol', async (importOriginal) => ({
+  ...(await importOriginal<typeof WeChatProtocol>()),
   WeixinBot: vi.fn().mockImplementation(function WeixinBotMock() {
     return mockBot
   })
 }))
 
+import { ChannelQrLoginError } from '../../utils'
 import { createWeChatAdapter } from '../wechat/WeChatAdapter'
+import type * as WeChatProtocol from '../wechat/WeChatProtocol'
 import { WeixinBot } from '../wechat/WeChatProtocol'
 
 describe('WeChatAdapter', () => {
@@ -87,9 +90,12 @@ describe('WeChatAdapter', () => {
   }
 
   it.each([
-    { reason: 'Login unavailable', expected: 'error' },
-    { reason: 'QR login failed after 3 expired QR codes. Use config tool to reconnect.', expected: 'expired' }
-  ])('reports the $expected QR status to the channel runtime', async ({ reason, expected }) => {
+    { reason: 'Login unavailable', expected: { status: 'error', reason: 'UNKNOWN' } },
+    {
+      reason: 'QR login failed after 3 expired QR codes. Use config tool to reconnect.',
+      expected: { status: 'expired' }
+    }
+  ])('reports the $expected.status QR status to the channel runtime', async ({ reason, expected }) => {
     mockBot.login.mockRejectedValue(new Error(reason))
     const adapter = createAdapter()
     const status = vi.fn()
@@ -98,8 +104,26 @@ describe('WeChatAdapter', () => {
     await expect(adapter.connect()).rejects.toThrow(reason)
     expect(status).toHaveBeenCalledWith({
       type: 'wechat',
-      data: { channelId: 'ch-1', url: '', status: expected, userId: undefined }
+      data: { channelId: 'ch-1', url: '', userId: undefined, ...expected }
     })
+  })
+
+  it('tells QR login failures apart by a safe reason code instead of the raw error text', async () => {
+    const reasons: unknown[] = []
+    for (const error of [
+      new ChannelQrLoginError('confirmed without bot_token for qrcode=qr-secret', 'MISSING_CREDENTIALS'),
+      new Error('net::ERR_INTERNET_DISCONNECTED')
+    ]) {
+      mockBot.login.mockRejectedValueOnce(error)
+      const adapter = createAdapter()
+      const status = vi.fn()
+      adapter.on('qrLogin', status)
+      await expect(adapter.connect()).rejects.toThrow(error.message)
+      const payload = status.mock.calls.at(-1)?.[0]
+      expect(JSON.stringify(payload)).not.toContain('qr-secret')
+      reasons.push(payload.data.reason)
+    }
+    expect(reasons).toEqual(['MISSING_CREDENTIALS', 'NETWORK_ERROR'])
   })
 
   it('disconnect() stops the bot', async () => {
@@ -525,7 +549,7 @@ describe('WeChatAdapter', () => {
     )
     expect(qrLogin).toHaveBeenCalledWith({
       type: 'wechat',
-      data: { channelId: 'ch-1', url: '', status: 'error', userId: undefined }
+      data: { channelId: 'ch-1', url: '', status: 'error', reason: 'UNKNOWN', userId: undefined }
     })
 
     qrLogin.mockClear()

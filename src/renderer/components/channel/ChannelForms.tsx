@@ -32,13 +32,25 @@ import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import type { FeishuChannelConfig, FeishuDomain } from '@renderer/types/agent'
 import { cn } from '@renderer/utils/style'
+import type { ChannelEventSchemas } from '@shared/ipc/schemas/channel'
 
 import { ChannelPermissionMode } from './ChannelPermissionMode'
 import type { ChannelFormProps } from './channelTypes'
 import { DingTalkForm } from './DingTalkForm'
 import { WeComForm } from './WeComForm'
 
-type QrLoginFault = { channelId: string; status: 'error' }
+type QrLoginEvent = ChannelEventSchemas['channel.feishu.qr_login' | 'channel.wechat.qr_login']
+type QrLoginFault = { channelId: string; status: 'error'; name?: string; code?: QrLoginEvent['reason'] }
+
+// The adapter reason becomes the Details error code; a `name` is what makes the detail builder keep a code.
+function qrLoginFault(data: QrLoginEvent): QrLoginFault | null {
+  if (data.status !== 'error') return null
+  return {
+    channelId: data.channelId,
+    status: 'error',
+    ...(data.reason ? { name: 'ChannelQrLoginError', code: data.reason } : {})
+  }
+}
 
 // --------------- Form types ---------------
 
@@ -242,7 +254,7 @@ export const FeishuForm: FC<ChannelFormProps> = (props) => {
 
   useIpcOn('channel.feishu.qr_login', (data) => {
     if (data.channelId !== channel.id) return
-    setLoginFault(data.status === 'error' ? { channelId: data.channelId, status: 'error' } : null)
+    setLoginFault(qrLoginFault(data))
     if (data.status === 'confirmed') {
       setQrUrl(null)
       setStatus('confirmed')
@@ -506,7 +518,7 @@ export const WeChatForm: FC<
 
   useIpcOn('channel.wechat.qr_login', (data) => {
     if (data.channelId !== channel.id) return
-    setLoginFault(data.status === 'error' ? { channelId: data.channelId, status: 'error' } : null)
+    setLoginFault(qrLoginFault(data))
     if (data.status === 'confirmed') {
       setQrUrl(null)
       setStatus('confirmed')

@@ -67,6 +67,7 @@ vi.mock('@larksuiteoapi/node-sdk', () => ({
 }))
 
 import { ChannelRuntime, type ChannelRuntimeDesired } from '../../ChannelRuntime'
+import { ChannelQrLoginError } from '../../utils'
 import { createFeishuAdapter } from '../feishu/FeishuAdapter'
 
 function deferred<T = void>() {
@@ -380,6 +381,38 @@ describe('FeishuAdapter', () => {
       })
     })
     expect(mockConnect).not.toHaveBeenCalled()
+  })
+
+  it('tells QR registration failures apart by a safe reason code instead of the raw error text', async () => {
+    registrationMocks.begin.mockResolvedValue({
+      deviceCode: 'device-code',
+      verificationUri: 'https://accounts.feishu.cn/device/qr',
+      interval: 1,
+      expiresIn: 600
+    })
+    const reasons: unknown[] = []
+    for (const error of [
+      new ChannelQrLoginError('User denied the Feishu app registration', 'ACCESS_DENIED'),
+      new ChannelQrLoginError('Feishu registration poll error: device_code=device-code', 'SERVICE_ERROR'),
+      new Error('net::ERR_CONNECTION_RESET')
+    ]) {
+      registrationMocks.poll.mockRejectedValueOnce(error)
+      const adapter = createAdapter({ app_id: '', app_secret: '' })
+      const onLogin = vi.fn()
+      adapter.on('qrLogin', onLogin)
+      await adapter.connect()
+      await vi.waitFor(() =>
+        expect(onLogin).toHaveBeenLastCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ status: 'error' }) })
+        )
+      )
+      const payload = onLogin.mock.calls.at(-1)?.[0]
+      expect(payload.data).toEqual({ channelId: 'ch-1', url: '', status: 'error', reason: expect.any(String) })
+      expect(JSON.stringify(payload)).not.toContain('device-code')
+      reasons.push(payload.data.reason)
+      await adapter.disconnect()
+    }
+    expect(reasons).toEqual(['ACCESS_DENIED', 'SERVICE_ERROR', 'NETWORK_ERROR'])
   })
 
   it('does not finish QR registration after disconnect', async () => {

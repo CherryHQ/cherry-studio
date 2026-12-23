@@ -1,4 +1,26 @@
+import * as z from 'zod'
+
+import type { ChannelQrFailureReason } from '@shared/ipc/schemas/channel'
 import { clampSurrogateBoundary } from '@shared/utils/text'
+
+/** A QR-login failure whose cause the thrower already knows; `reason` is safe to send to the renderer. */
+export class ChannelQrLoginError extends Error {
+  constructor(
+    message: string,
+    readonly reason: ChannelQrFailureReason
+  ) {
+    super(message)
+    this.name = 'ChannelQrLoginError'
+  }
+}
+
+/** Map a QR-login failure to a safe reason code; the error text itself never leaves main. */
+export function qrFailureReason(error: unknown): ChannelQrFailureReason {
+  if (error instanceof ChannelQrLoginError) return error.reason
+  if (error instanceof z.ZodError) return 'INVALID_RESPONSE'
+  if (error instanceof Error && /^net::ERR_[A-Z0-9_]+$/.test(error.message)) return 'NETWORK_ERROR'
+  return 'UNKNOWN'
+}
 
 /** Split outbound text at paragraph, line or word boundaries while preserving indentation. */
 export function splitMessage(text: string, maxLength: number): string[] {

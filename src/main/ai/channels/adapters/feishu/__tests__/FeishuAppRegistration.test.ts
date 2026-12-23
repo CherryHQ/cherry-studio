@@ -90,6 +90,18 @@ describe('registrationPoll', () => {
     expect(listenersAfterDelay).toHaveLength(0)
   })
 
+  it.each([
+    { response: { error: 'access_denied' }, reason: 'ACCESS_DENIED' },
+    { response: { error: 'invalid_client' }, reason: 'SERVICE_ERROR' }
+  ])('rejects a $response.error poll with the $reason reason code', async ({ response, reason }) => {
+    vi.mocked(net.fetch).mockResolvedValue(jsonResponse(response))
+
+    const polling = registrationPoll('feishu', 'device-code', { interval: 0.001, expiresIn: 10 })
+    const settled = expect(polling).rejects.toMatchObject({ reason })
+    await vi.advanceTimersByTimeAsync(1)
+    await settled
+  })
+
   it('forwards AbortSignal to net.fetch and rejects when aborted while poll request is in flight', async () => {
     let resolveFetch!: (response: Response) => void
     vi.mocked(net.fetch).mockReturnValue(

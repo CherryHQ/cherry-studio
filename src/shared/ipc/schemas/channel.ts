@@ -59,6 +59,15 @@ export const channelRequestSchemas = {
 
 export type ChannelQrStatus = 'pending' | 'confirmed' | 'expired' | 'disconnected' | 'error'
 
+/** Why an adapter reported `error`: a fixed machine code, never adapter text, URLs, or tokens. */
+export type ChannelQrFailureReason =
+  | 'ACCESS_DENIED'
+  | 'INVALID_RESPONSE'
+  | 'SERVICE_ERROR'
+  | 'MISSING_CREDENTIALS'
+  | 'NETWORK_ERROR'
+  | 'UNKNOWN'
+
 export type ChannelEventSchemas = {
   'channel.qr_login.status': { channelId: string; requestId: string; url: string; status: ChannelQrStatus }
   'channel.log': { timestamp: number; level: 'debug' | 'info' | 'warn' | 'error'; message: string; channelId: string }
@@ -66,12 +75,14 @@ export type ChannelEventSchemas = {
     channelId: string
     url: string
     status: ChannelQrStatus
+    reason?: ChannelQrFailureReason
     userId?: string
   }
   'channel.feishu.qr_login': {
     channelId: string
     url: string
     status: ChannelQrStatus
+    reason?: ChannelQrFailureReason
     appId?: string
     appSecret?: string
   }
