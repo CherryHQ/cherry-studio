@@ -90,7 +90,7 @@ export function RecentRunsView({
   upcoming,
   ...listProps
 }: RunListProps & { runs: AgentTaskRunListItem[]; upcoming: ScheduledTaskListItem[] }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   useMinuteTick(upcoming.length > 0)
   return (
     <RunHistory>
@@ -110,7 +110,7 @@ export function RecentRunsView({
                   </OverflowTitle>
                   <span className="sr-only">{listProps.agentLabels.get(task.agentId)}</span>
                   <p className="mt-1 text-[13px] leading-5 text-muted-foreground tabular-nums">
-                    {formatRunWhen(task.nextRun!, t)}
+                    {formatRunWhen(task.nextRun!, t, i18n.resolvedLanguage)}
                   </p>
                 </div>
                 <AlarmClock aria-hidden className="size-4 shrink-0 text-foreground-tertiary" />
@@ -233,12 +233,16 @@ export function TaskDetailActions({
   )
 }
 
-function taskStateLine(task: ScheduledTaskListItem, t: ReturnType<typeof useTranslation>['t']): ReactNode {
+function taskStateLine(
+  task: ScheduledTaskListItem,
+  t: ReturnType<typeof useTranslation>['t'],
+  language: string | undefined
+): ReactNode {
   if (task.status === 'active' && task.nextRun) {
     return (
       <>
         <span className="text-foreground-tertiary">{t('scheduledTasks.detail.nextRun')}</span>{' '}
-        <span className="tabular-nums">{formatRunWhen(task.nextRun, t)}</span>
+        <span className="tabular-nums">{formatRunWhen(task.nextRun, t, language)}</span>
       </>
     )
   }
@@ -264,7 +268,7 @@ export function TaskDetailView({
   focusRunId?: string
   onOpenConversation: (conversationId: string) => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   useMinuteTick(Boolean(task.nextRun))
   const { recentOutcomes } = task
   const counts = [
@@ -283,7 +287,7 @@ export function TaskDetailView({
         <h2 className="sr-only">{t('scheduledTasks.detail.runs')}</h2>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5 text-muted-foreground">
           <span className="truncate font-medium text-foreground">{agentLabel}</span>
-          <span>{taskStateLine(task, t)}</span>
+          <span>{taskStateLine(task, t, i18n.resolvedLanguage)}</span>
           {summary && <span>{t('scheduledTasks.detail.recent', { summary })}</span>}
           {task.reuseSession && task.reuseSessionId && (
             <Button

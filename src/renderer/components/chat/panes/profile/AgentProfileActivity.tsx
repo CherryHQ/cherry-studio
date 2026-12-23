@@ -130,7 +130,7 @@ function ScheduledTasksSection({
   tasks: ScheduledTaskEntity[]
   onFillComposer?: (text: string) => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { setTaskEnabled } = useSetTaskEnabled()
   const { updateTask } = useUpdateTask()
   const [editingTask, setEditingTask] = useState<ScheduledTaskEntity | null>(null)
@@ -162,7 +162,9 @@ function ScheduledTasksSection({
               <span className="min-w-0">
                 <span className="block truncate text-foreground text-sm">{task.name}</span>
                 <span className="block truncate text-muted-foreground text-xs">
-                  {task.enabled ? getTriggerSummary(task.trigger, t) : t('agent.tasks.status.paused')}
+                  {task.enabled
+                    ? getTriggerSummary(task.trigger, t, i18n.resolvedLanguage)
+                    : t('agent.tasks.status.paused')}
                 </span>
               </span>
             </button>

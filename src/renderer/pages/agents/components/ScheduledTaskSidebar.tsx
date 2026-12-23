@@ -57,7 +57,7 @@ function TaskRow({
   onSelect: () => void
   onDeleted?: () => void | Promise<void>
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { setTaskEnabled } = useSetTaskEnabled()
   const { runTask } = useRunTask()
   const { updateTask } = useUpdateTask()
@@ -67,7 +67,7 @@ function TaskRow({
   const [editOpen, setEditOpen] = useState<boolean>()
   const [deleteOpen, setDeleteOpen] = useState<boolean>()
   const paused = task.status === 'paused'
-  const summary = getTriggerSummary(task.trigger, t)
+  const summary = getTriggerSummary(task.trigger, t, i18n.resolvedLanguage)
   const perform = async (command: () => Promise<unknown>) => {
     if (busy) return
     setBusy(true)

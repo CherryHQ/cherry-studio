@@ -193,7 +193,7 @@ describe('scheduled task conversation', () => {
     expect(screen.getByText(i18next.t('scheduledTasks.conversation.ended'))).toBeVisible()
     expect(
       screen.getByText(
-        `${i18next.t('scheduledTasks.detail.nextRun')} ${formatRunWhen('2026-12-17T09:00:00Z', i18next.t)}`
+        `${i18next.t('scheduledTasks.detail.nextRun')} ${formatRunWhen('2026-12-17T09:00:00Z', i18next.t, i18next.resolvedLanguage)}`
       )
     ).toBeVisible()
 
@@ -230,7 +230,10 @@ describe('scheduled task conversation', () => {
       [{ task: task('daily', 'paused', 'conv'), run }, i18next.t('agent.tasks.runSummary.running')],
       [{ task: task('daily', 'missed', 'conv') }, i18next.t('agent.tasks.status.paused')],
       [{ task: task('daily', 'completed', 'conv') }, i18next.t('scheduledTasks.conversation.ended')],
-      [{ task: task('daily', 'active', 'conv') }, formatRunWhen('2026-12-17T09:00:00Z', i18next.t)]
+      [
+        { task: task('daily', 'active', 'conv') },
+        formatRunWhen('2026-12-17T09:00:00Z', i18next.t, i18next.resolvedLanguage)
+      ]
     ] as const
     for (const [binding, text] of cases) {
       const { unmount } = render(<TaskConversationStatus bindings={[binding]} />)
@@ -243,10 +246,13 @@ describe('scheduled task conversation', () => {
   it('ends the row of several tasks with a run in progress, then the soonest run, then a pause, then the end', () => {
     const soon = { ...task('soon', 'active', 'conv'), nextRun: '2026-12-16T12:00:00Z' }
     const cases = [
-      [[task('later', 'active', 'conv'), soon], formatRunWhen('2026-12-16T12:00:00Z', i18next.t)],
+      [
+        [task('later', 'active', 'conv'), soon],
+        formatRunWhen('2026-12-16T12:00:00Z', i18next.t, i18next.resolvedLanguage)
+      ],
       [
         [task('paused', 'paused', 'conv'), task('later', 'active', 'conv')],
-        formatRunWhen('2026-12-17T09:00:00Z', i18next.t)
+        formatRunWhen('2026-12-17T09:00:00Z', i18next.t, i18next.resolvedLanguage)
       ],
       [[task('ended', 'completed', 'conv'), task('paused', 'paused', 'conv')], i18next.t('agent.tasks.status.paused')],
       [[soon, task('busy', 'paused', 'conv')], i18next.t('agent.tasks.runSummary.running'), 'busy']

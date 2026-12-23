@@ -52,7 +52,7 @@ export function AgentTasksPage({
   agentType: AgentType
   onCreateWithAgent: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [page, setPage] = useState(1)
   const { tasks, total, isLoading } = useAgentTasks(agentId, page)
   const pageCount = Math.max(1, Math.ceil((total ?? 0) / TASKS_PAGE_LIMIT))
@@ -104,9 +104,9 @@ export function AgentTasksPage({
                   ) : null}
                 </div>
                 <div className="truncate text-muted-foreground text-xs">
-                  {getTriggerSummary(task.trigger, t)}
+                  {getTriggerSummary(task.trigger, t, i18n.resolvedLanguage)}
                   {task.lastRun
-                    ? ` · ${t('library.config.dialogs.edit.tasks.last_run', { time: formatTaskCardTime(task.lastRun) })}`
+                    ? ` · ${t('library.config.dialogs.edit.tasks.last_run', { time: formatTaskCardTime(task.lastRun, i18n.resolvedLanguage) })}`
                     : ''}
                 </div>
               </button>
@@ -250,7 +250,7 @@ function TaskEditActions({ agentId, taskId, onDeleted }: { agentId: string; task
 const HISTORY_LIMIT = 5
 
 function TaskRunHistory({ agentId, taskId }: { agentId: string; taskId: string }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { data, error } = useQuery('/agents/:agentId/tasks/:taskId/logs', {
     params: { agentId, taskId },
     query: { limit: HISTORY_LIMIT }
@@ -268,7 +268,7 @@ function TaskRunHistory({ agentId, taskId }: { agentId: string; taskId: string }
         <ul className="mt-1 grid gap-0.5 text-muted-foreground">
           {logs.map((log) => (
             <li key={log.id}>
-              {formatTaskCardTime(log.startedAt)} · {t(TASK_RUN_STATUS_KEYS[log.status])}
+              {formatTaskCardTime(log.startedAt, i18n.resolvedLanguage)} · {t(TASK_RUN_STATUS_KEYS[log.status])}
             </li>
           ))}
         </ul>

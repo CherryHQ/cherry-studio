@@ -30,9 +30,9 @@ const SelectableTaskFormDialog = lazy(async () => {
   return { default: module.SelectableTaskFormDialog }
 })
 
-function formatNextRun(value: string) {
+function formatNextRun(value: string, language: string | undefined) {
   const date = new Date(value)
-  const time = date.toLocaleString(undefined, {
+  const time = date.toLocaleString(language, {
     month: 'numeric',
     day: 'numeric',
     hour: '2-digit',
@@ -40,7 +40,7 @@ function formatNextRun(value: string) {
     hour12: false
   })
   // Some locales place an inline zone name mid-date ("10/16 GMT+8 21:00"); append it instead.
-  const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
+  const zone = new Intl.DateTimeFormat(language, { timeZoneName: 'short' })
     .formatToParts(date)
     .find((part) => part.type === 'timeZoneName')?.value
   return zone ? `${time} (${zone})` : time
@@ -75,7 +75,7 @@ export function ScheduledTaskToolInline({ result }: { result: ScheduledTaskResul
 }
 
 function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const actions = useOptionalMessageListActions()
   const { agent } = useAgent(task.agentId)
   const { channels } = useChannels()
@@ -111,9 +111,10 @@ function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
   // A one-time run's date is its schedule, so it is shown once instead of repeating as "next run".
   const schedule =
     trigger.kind === 'once'
-      ? `${t('agent.tasks.schedule.once')} · ${formatNextRun(new Date(trigger.at).toISOString())}`
-      : getTriggerSummary(trigger, t)
-  const nextRun = !isOnce && task.status === 'active' && task.nextRun ? formatNextRun(task.nextRun) : undefined
+      ? `${t('agent.tasks.schedule.once')} · ${formatNextRun(new Date(trigger.at).toISOString(), i18n.resolvedLanguage)}`
+      : getTriggerSummary(trigger, t, i18n.resolvedLanguage)
+  const nextRun =
+    !isOnce && task.status === 'active' && task.nextRun ? formatNextRun(task.nextRun, i18n.resolvedLanguage) : undefined
 
   const runExclusive = async <T,>(operation: () => Promise<T>): Promise<T> => {
     setBusy(true)

@@ -32,7 +32,7 @@ export function TaskConversationStatus({
   bindings: readonly TaskConversation[]
   unread?: boolean
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { task, run } = rowBinding(bindings)
   const running = isTaskRunRunning(run)
   const queued = isTaskRunQueued(run)
@@ -46,7 +46,7 @@ export function TaskConversationStatus({
         : task.status === 'completed'
           ? t('scheduledTasks.conversation.ended')
           : task.nextRun
-            ? formatRunWhen(task.nextRun, t)
+            ? formatRunWhen(task.nextRun, t, i18n.resolvedLanguage)
             : null
   if (!text) return null
   const icon = running ? (

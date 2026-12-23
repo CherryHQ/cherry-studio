@@ -42,7 +42,11 @@ export function getAutomationsSummary(
   return parts.length > 0 ? parts.join(' · ') : String(scheduledTasks.length + watches.length)
 }
 
-function scheduledTaskSubtitle({ task, run }: TaskConversation, t: TFunction): string | null {
+function scheduledTaskSubtitle(
+  { task, run }: TaskConversation,
+  t: TFunction,
+  language: string | undefined
+): string | null {
   if (isTaskRunQueued(run)) return t('scheduledTasks.conversation.queued')
   if (isTaskRunRunning(run)) {
     const minutes = Math.max(1, Math.round((Date.now() - new Date(run.startedAt).getTime()) / 60_000))
@@ -51,7 +55,7 @@ function scheduledTaskSubtitle({ task, run }: TaskConversation, t: TFunction): s
   if (task.status === 'paused') return t('agent.tasks.status.paused')
   if (task.status === 'missed') return t('scheduledTasks.missedTime')
   if (task.status === 'completed') return t('scheduledTasks.conversation.ended')
-  return task.nextRun ? `${t('scheduledTasks.detail.nextRun')} ${formatRunWhen(task.nextRun, t)}` : null
+  return task.nextRun ? `${t('scheduledTasks.detail.nextRun')} ${formatRunWhen(task.nextRun, t, language)}` : null
 }
 
 function renderScheduledTaskIcon({ task, run }: TaskConversation) {
@@ -105,13 +109,13 @@ export function SessionAutomationsList({
   onResumeWatch?: (subscriptionId: string) => void
   onDeleteWatch?: (subscriptionId: string) => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   useMinuteTick(scheduledTasks.some(({ task, run }) => Boolean(task.nextRun) || isTaskRunRunning(run)))
 
   return (
     <div className="space-y-2">
       {scheduledTasks.map((binding) => {
-        const subtitle = scheduledTaskSubtitle(binding, t)
+        const subtitle = scheduledTaskSubtitle(binding, t, i18n.resolvedLanguage)
         return (
           <div key={binding.task.id} className="space-y-1 py-0.5 text-xs">
             <div className="flex min-w-0 items-center justify-between gap-1.5">

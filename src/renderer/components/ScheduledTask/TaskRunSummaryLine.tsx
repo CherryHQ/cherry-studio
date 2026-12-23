@@ -17,8 +17,8 @@ export const TASK_RUN_STATUS_KEYS = {
   missed: 'agent.tasks.logs.missed'
 } as const
 
-export function formatTaskCardTime(value: string) {
-  return new Date(value).toLocaleString(undefined, {
+export function formatTaskCardTime(value: string, language: string | undefined) {
+  return new Date(value).toLocaleString(language, {
     month: 'numeric',
     day: 'numeric',
     hour: '2-digit',
@@ -28,7 +28,7 @@ export function formatTaskCardTime(value: string) {
 }
 
 export const TaskRunSummaryLine: FC<{ summary: TaskRunSummary }> = ({ summary }) => {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
 
   if (summary.status === 'queued') {
     return (
@@ -48,7 +48,7 @@ export const TaskRunSummaryLine: FC<{ summary: TaskRunSummary }> = ({ summary })
     )
   }
 
-  const time = formatTaskCardTime(summary.finishedAt)
+  const time = formatTaskCardTime(summary.finishedAt, i18n.resolvedLanguage)
   if (summary.status === 'skipped') {
     return (
       <span className="flex items-center gap-1.5 text-muted-foreground">
