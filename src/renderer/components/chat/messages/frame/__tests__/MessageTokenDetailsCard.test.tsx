@@ -205,7 +205,8 @@ describe('Cherry Cloud Auto replies', () => {
 
     expect(screen.getByTitle('GLM 4.6')).toHaveTextContent('GLM 4.6')
     expect(screen.getByTestId('model-avatar')).toHaveAttribute('data-model-id', 'glm-4.6')
-    expect(screen.getByText('Assigned by Default')).toBeInTheDocument()
+    // The provider and the Auto assignment share one line.
+    expect(screen.getByText(/^.+ · Assigned by Default$/)).toBeInTheDocument()
   })
 
   it('keeps the Auto name alone when no model answered', () => {
