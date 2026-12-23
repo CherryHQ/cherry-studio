@@ -28,7 +28,7 @@ The guide only adds to the product. Everything that already exists keeps its cur
 A **scripted guide** is a fixed, client-defined sequence of Cherry Assistant messages with quick-reply buttons. It is posted into an Agent session on the Work page without any model request. Main owns the script definition, its state and every write. Each step has a message and at most four replies. A reply does one of four things:
 
 - `next` posts the next scripted step.
-- `handoff` sends a real user message and runs the model.
+- `handoff` sends the step's hand-off prompt as a real user message and runs the model.
 - `action` performs a deterministic local operation, such as creating a schedule.
 - `end` closes the script.
 
@@ -36,11 +36,11 @@ The mechanism is written so that another script could reuse it later, but this S
 
 ### Representation: persisted session messages marked as scripted
 
-- Scripted turns are real `agent_session_message` rows in the guide session. Assistant rows carry Cherry Assistant's snapshot and no model ID, stats or cost. A chosen reply becomes a user row containing the reply's label. They survive reloads, appear in search and stay in the session after the guide ends.
+- Scripted turns are real `agent_session_message` rows in the guide session. Assistant rows carry Cherry Assistant's snapshot and no model ID, stats or cost. A chosen `next`, `action` or `end` reply becomes a user row containing the reply's label. A `handoff` reply becomes the user row of an ordinary submission containing the hand-off prompt. They survive reloads, appear in search and stay in the session after the guide ends.
 - Main marks each row with a Main-only stored field, `scriptedGuide: { scriptId, stepId }`, in the same way as `locallyHandled`: Main strips the field from renderer writes, so the renderer cannot forge it. Scripted rows offer no regenerate, edit or fork actions. Delete behaves as it does for any message.
 - Replies are a new `data-guide-replies` part, registered in `CherryDataPartTypes`, with `{ scriptId, stepId, replies: [{ id, label, kind, variant }] }`. Labels are stored as resolved text, so any reader can show the message.
 - Main resolves the copy from main-process i18next keys in the app language at write time and stores it as ordinary text parts. Search, export, the remote and mobile readers and forks therefore need no script catalog. Changing the language later does not rewrite old messages, which matches every other message.
-- Main validates a reply click through IpcApi (`ai.agent.guide.reply`). The reply must belong to the newest message on the active branch and that message must still be unanswered. Main then appends the user row and the next scripted row in one `withWriteTx`. A repeated or stale click is a no-op.
+- Main validates a reply click through IpcApi (`ai.agent.guide.reply`). The reply must belong to the newest message on the active branch and that message must still be unanswered. For `next`, `action` and `end`, Main then appends the user row and the next scripted row in one `withWriteTx`. For `handoff`, Main closes the reply group and submits the hand-off prompt through the same Agent session runtime path as a composer submission; no scripted row follows until N3. A repeated or stale click is a no-op.
 
 ### Model context and token use
 
@@ -95,13 +95,13 @@ The guide session pins its own per-session model, **M**, so the hand-off runs on
 3. Otherwise use the first ID in `availableModelIds.agent` that is not in `quotaExhaustedModelIds`. This is the model onboarding just assigned.
 4. If none exists, the guide does not start. This case cannot follow a successful onboarding sign-in unless quotas changed in between.
 
-Deployment dependency: Cloud API #333 removed `is_default` from `/v1/models`, and Cloud API #392 restored it on server main. Its production rollout is unverified. While the flag is missing or its model is not usable, `defaultModelId` is `null` and steps 2 and 3 apply. 「（免费）」 / "(free)" is shown only when M is in `freeModelIds`, including for the `is_default` model.
+Deployment: Cloud API #333 removed `is_default` from `/v1/models`, and Cloud API #392 restored it. The server team confirmed that #392 is deployed in production. If the flag is missing or its model is not usable, `defaultModelId` is `null` and steps 2 and 3 apply. 「（免费）」 / "(free)" is shown only when M is in `freeModelIds`, including for the `is_default` model.
 
 ### Session lifecycle and state
 
 - **Session.** The guide reuses the seeded Cherry Assistant session while it has no messages; otherwise it creates one in the system workspace. The session model is set to M. Main creates or claims the session, writes the record and posts N1 in one write transaction. The renderer opens it after any mandatory gate closes.
 - **State.** Main stores one `app_state` record, key `scripted-guide:first-run`, value `{ phase: 'started' | 'ended', sessionId, startedAt }`. The record is owned by a new Main lifecycle service in the Agent session domain. It is internal, must survive restarts, and losing it would repeat a completed one-time flow, so `app_state` fits. Renderer persist cache was rejected because it can be lost. Preference was rejected because this is not a user setting. Once the record exists, the guide never starts again on that install, even after the session is deleted or the app restarts.
-- **Ending.** A hand-off, a typed message or an `end` reply sets `phase: 'ended'`. N3 is the only step posted after a model turn. Main posts it only when that turn ends successfully and no newer user message exists. Ignoring the guide leaves it `started`, which still blocks a restart.
+- **Ending.** A typed message, an `end` reply or a step without replies (N3b, N4, N6) sets `phase: 'ended'`. A hand-off waits on its model turn. N3 is the only step posted after a model turn. Main posts it only when that turn ends successfully and no newer user message exists; otherwise it sets `phase: 'ended'`. Ignoring the guide leaves it `started`, which still blocks a restart.
 
 ### Script: `first-run`
 
@@ -127,8 +127,8 @@ Hand-off prompts are i18n strings sent as the user's own message:
 
 Further rules for the script:
 
-- A task needs `function-call` on M. N2a also needs the Web Search plugin. A task whose requirement fails is not offered.
-- "Yes, every day at 9" creates one Cherry Assistant scheduled task through the existing `/agents/:agentId/tasks` path, daily at 09:00 local time, with the N2a prompt. It makes no model call.
+- N2a needs `function-call` on M and the Web Search plugin. N2b needs `function-call` on M. N2c needs neither, because it uses no tools. A task whose requirement fails is not offered, so N1 always offers at least 整理会议待办 / Turn meeting notes into to-dos and 我先随便看看 / Just looking around. N5 offers 那先查个资料试试 / Let's try some research only when N2a is offered; otherwise N5 has no replies and the script ends.
+- "Yes, every day at 9" creates one Cherry Assistant scheduled task by calling `AgentJobsService.createTask` in Main, the same service behind the existing `ai.agent.task.create` IpcApi command. The DataApi `/agents/:agentId/tasks` route is read-only. The task runs daily at 09:00 local time, with the N2a prompt. It makes no model call.
 - `{{work}}`, `{{chat}}` and `{{scheduledTasks}}` are interpolated from the existing renderer labels rather than duplicated text.
 - Copy never promises behavior that the session does not produce. Prototype D said 「要改文件时我会先问你」 ("I'll ask before changing files"), but Cherry Assistant runs with `permission_mode: auto`. The script therefore says where files go instead.
 
@@ -146,21 +146,21 @@ Further rules for the script:
 
 ## Acceptance criteria
 
-- AC1 — On a fresh install, completing onboarding through Cherry Cloud sign-in with a usable agent model opens the Work page on a Cherry Assistant session that shows N1 with its four replies, without any model request. (verification: renderer)
+- AC1 — On a fresh install, completing onboarding through Cherry Cloud sign-in with a usable agent model opens the Work page on a Cherry Assistant session that shows N1, without any model request, with the replies whose requirements M meets: always 整理会议待办 and 我先随便看看, plus 查资料、做汇总 and 做个小工具 when their requirements hold. (verification: renderer)
 - AC2 — Scripted messages and `next`, `action` and `end` replies create no runtime submission and no usage or cost record, and they persist across reload with Cherry Assistant attribution, no model name and no regenerate, edit or fork action. (verification: unit)
-- AC3 — Clicking a reply appends its label as a user message and the next scripted message in one write; only the newest unanswered group is interactive, a stale or repeated click changes nothing, and replies are reachable and operable by Tab, Enter and Space inside a labeled group whose new messages a screen reader announces. (verification: renderer)
+- AC3 — Clicking a `next`, `action` or `end` reply appends its label as a user message and the next scripted message in one write, and clicking a `handoff` reply submits the hand-off prompt as an ordinary user message with no scripted message after it until N3; only the newest unanswered group is interactive, a stale or repeated click changes nothing, and replies are reachable and operable by Tab, Enter and Space inside a labeled group whose new messages a screen reader announces. (verification: renderer)
 - AC4 — A hand-off reply or a typed message starts a real model turn on the session model whose context excludes every scripted row and includes one fixed summary of at most 600 characters, and the open reply group becomes inert. (verification: unit)
 - AC5 — The guide session's model is `defaultModelId` when it is a non-exhausted agent model, else the first free, non-exhausted agent model in server order, else the first non-exhausted agent model; N2 names it and shows the free label only when it is in `freeModelIds`; tasks whose capability or plugin requirement fails are not offered. (verification: unit)
 - AC6 — The guide does not start after onboarding ends without Cherry Cloud sign-in, after the no-models dialog or a failed model sync, on a later sign-in elsewhere, on a v1-upgraded install, or on an install with existing messages. (verification: unit)
 - AC7 — Once the `scripted-guide:first-run` record exists, the guide never starts again, including after its session is deleted or the app restarts. (verification: unit)
 - AC8 — N3a or N3b is posted only after the hand-off turn ends successfully with no newer user message; N3a appears only while the Schedules plugin is enabled, and accepting it creates one daily 09:00 Cherry Assistant task with the N2a prompt, without a model call, visible under Scheduled Tasks. (verification: Electron)
-- AC9 — Every script message, reply label, hand-off prompt and summary comes from i18next keys present in all main and renderer locales, and no model or plan name appears in script code or catalogs. (verification: docs gate)
+- AC9 — Every script message, reply label, hand-off prompt and summary comes from i18next keys present in all main and renderer locales, and no model or plan name appears in script code or catalogs. (verification: `pnpm i18n:check` and unit)
 - AC10 — Existing behavior is unchanged: the onboarding steps and flag, the seeded-agent model assignment, subscription toasts and notifications, and the existing spotlight guides behave as before, and their existing tests pass without modification. (verification: unit)
 
 ## Risks
 
 - While `ENABLE_CHERRY_ACCOUNT_LOGIN` stays `false`, and in the global edition, onboarding has no Cherry Cloud sign-in, so the guide never starts.
-- The `is_default` rule depends on the server returning `is_default` per the business contract. Cloud API #392 restored it on server main, but its production rollout is unverified. While it is missing or not usable, server order decides which free model leads, and a catalog reorder changes the guide's model.
+- The `is_default` rule depends on the server returning `is_default` per the business contract. Cloud API #392 restored it and is confirmed deployed in production. If it goes missing again or is not usable, server order decides which free model leads, and a catalog reorder changes the guide's model.
 - Users who skip sign-in in onboarding, or sign in later, never see the guide.
 - The fixed summary can still mislead the model about which option the user meant.
 - Text written in one language stays in that language after the app language changes.

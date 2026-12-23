@@ -28,7 +28,7 @@ Cherry Assistant 应当打开一个会话，用按钮给出几个具体的首个
 **脚本化引导**是一段由客户端写定的 Cherry Assistant 消息序列，消息下方带快捷回复按钮。它被写入「工作」页上的一个 Agent 会话，不发起任何模型请求。脚本定义、状态和所有写入都由 Main 负责。每一步包含一条消息和最多四个回复。一个回复做以下四种事之一：
 
 - `next` 发出下一步脚本。
-- `handoff` 发送一条真实的用户消息并运行模型。
+- `handoff` 把该步骤的交接 prompt 作为一条真实的用户消息发送，并运行模型。
 - `action` 执行确定性的本地操作，例如创建定时任务。
 - `end` 结束脚本。
 
@@ -36,11 +36,11 @@ Cherry Assistant 应当打开一个会话，用按钮给出几个具体的首个
 
 ### 表示方式：持久化的会话消息，带脚本标记
 
-- 脚本轮次是引导会话中真实的 `agent_session_message` 行。助手行带 Cherry Assistant 的快照，没有模型 ID、统计或费用。用户选中的回复成为一条用户行，内容是回复的文字。这些行在刷新后保留，可以被搜索，引导结束后仍留在会话里。
+- 脚本轮次是引导会话中真实的 `agent_session_message` 行。助手行带 Cherry Assistant 的快照，没有模型 ID、统计或费用。用户选中的 `next`、`action` 或 `end` 回复成为一条用户行，内容是回复的文字。`handoff` 回复成为一次普通提交的用户行，内容是交接 prompt。这些行在刷新后保留，可以被搜索，引导结束后仍留在会话里。
 - Main 给每行加一个仅 Main 可写的存储字段 `scriptedGuide: { scriptId, stepId }`，做法与 `locallyHandled` 相同：Main 会从渲染进程的写入中剥离该字段，因此渲染进程无法伪造它。脚本行不提供重新生成、编辑或分叉操作。删除与普通消息相同。
 - 回复是新的 `data-guide-replies` part，登记在 `CherryDataPartTypes` 中，内容为 `{ scriptId, stepId, replies: [{ id, label, kind, variant }] }`。文字以解析后的文本存储，因此任何阅读端都能显示这条消息。
 - Main 在写入时按当时的应用语言，从主进程 i18next key 解析文案，并存成普通文本 part。搜索、导出、远程与移动阅读端以及分叉因此都不需要脚本目录。之后切换语言不会改写旧消息，这与所有其他消息一致。
-- Main 通过 IpcApi（`ai.agent.guide.reply`）校验回复点击。该回复必须属于当前分支上最新的消息，且这条消息尚未被回复。随后 Main 在一个 `withWriteTx` 中追加用户行和下一条脚本行。重复或过期的点击不产生任何效果。
+- Main 通过 IpcApi（`ai.agent.guide.reply`）校验回复点击。该回复必须属于当前分支上最新的消息，且这条消息尚未被回复。对于 `next`、`action` 和 `end`，Main 随后在一个 `withWriteTx` 中追加用户行和下一条脚本行。对于 `handoff`，Main 关闭该回复组，并通过与输入框提交相同的 Agent 会话运行时路径提交交接 prompt；在 N3 之前不会追加脚本行。重复或过期的点击不产生任何效果。
 
 ### 模型上下文与 token 消耗
 
@@ -95,13 +95,13 @@ Cherry Assistant 应当打开一个会话，用按钮给出几个具体的首个
 3. 否则取 `availableModelIds.agent` 中第一个不在 `quotaExhaustedModelIds` 中的 ID，也就是引导页刚刚分配的模型。
 4. 以上都不存在时，引导不会开始。除非额度在这期间变化，否则引导页登录成功之后不会出现这种情况。
 
-部署依赖：Cloud API #333 曾从 `/v1/models` 中移除 `is_default`，Cloud API #392 已在服务端 main 上恢复它。生产环境是否已上线尚未验证。该标记缺失或其模型不可用期间，`defaultModelId` 为 `null`，按第 2、3 步选择。只有当 M 在 `freeModelIds` 中时才显示「（免费）」/ "(free)"，`is_default` 模型也一样。
+部署：Cloud API #333 曾从 `/v1/models` 中移除 `is_default`，Cloud API #392 已恢复它。服务端团队已确认 #392 部署到生产环境。如果该标记缺失或其模型不可用，`defaultModelId` 为 `null`，按第 2、3 步选择。只有当 M 在 `freeModelIds` 中时才显示「（免费）」/ "(free)"，`is_default` 模型也一样。
 
 ### 会话生命周期与状态
 
 - **会话。** 种子 Cherry Assistant 会话还没有消息时，引导复用它；否则在系统工作目录中新建一个。会话模型设为 M。Main 在一个写事务中创建或占用会话、写入记录并发出 N1。渲染进程在所有强制门禁关闭后打开该会话。
 - **状态。** Main 保存一条 `app_state` 记录，key 为 `scripted-guide:first-run`，值为 `{ phase: 'started' | 'ended', sessionId, startedAt }`。记录归 Agent 会话领域中一个新的 Main 生命周期服务所有。它是内部状态，必须跨重启保留，丢失会让已完成的一次性流程重复，所以适合 `app_state`。不用渲染进程持久缓存，因为它可能丢失。不用 Preference，因为这不是用户设置。记录一旦存在，该安装上的引导就永远不会再次开始，删除会话或重启应用之后也是如此。
-- **结束。** 交接、用户打字或 `end` 回复会把记录设为 `phase: 'ended'`。N3 是唯一在模型轮次之后发出的步骤。只有当该轮次成功结束且没有更新的用户消息时，Main 才会发出它。用户不理会引导时，记录保持 `started`，同样阻止再次开始。
+- **结束。** 用户打字、`end` 回复或没有回复的步骤（N3b、N4、N6）会把记录设为 `phase: 'ended'`。交接会等待它的模型轮次。N3 是唯一在模型轮次之后发出的步骤。只有当该轮次成功结束且没有更新的用户消息时，Main 才会发出它；否则把记录设为 `phase: 'ended'`。用户不理会引导时，记录保持 `started`，同样阻止再次开始。
 
 ### 脚本：`first-run`
 
@@ -127,8 +127,8 @@ Cherry Assistant 应当打开一个会话，用按钮给出几个具体的首个
 
 这份脚本的其他规则：
 
-- 任务要求 M 支持 `function-call`，N2a 还要求网络搜索插件开启。不满足要求的任务不会出现。
-- 「好，每天 9 点」通过现有的 `/agents/:agentId/tasks` 路径创建一个 Cherry Assistant 定时任务，每天本地时间 09:00 运行，使用 N2a 的 prompt。它不调用模型。
+- N2a 要求 M 支持 `function-call` 且网络搜索插件开启。N2b 要求 M 支持 `function-call`。N2c 不使用工具，因此两者都不需要。不满足要求的任务不会出现，所以 N1 至少总会提供 整理会议待办 / Turn meeting notes into to-dos 和 我先随便看看 / Just looking around。只有 N2a 可用时，N5 才提供 那先查个资料试试 / Let's try some research；否则 N5 没有回复，脚本结束。
+- 「好，每天 9 点」由 Main 调用 `AgentJobsService.createTask` 创建一个 Cherry Assistant 定时任务，与现有 IpcApi 命令 `ai.agent.task.create` 使用同一个服务。DataApi 的 `/agents/:agentId/tasks` 路由只读。该任务每天本地时间 09:00 运行，使用 N2a 的 prompt。它不调用模型。
 - `{{work}}`、`{{chat}}` 和 `{{scheduledTasks}}` 从现有的渲染进程界面名称插值，不重复写死文字。
 - 文案绝不承诺会话不会产生的行为。方案 D 原型中写了「要改文件时我会先问你」，但 Cherry Assistant 以 `permission_mode: auto` 运行。因此脚本改为说明文件放在哪里。
 
@@ -146,21 +146,21 @@ Cherry Assistant 应当打开一个会话，用按钮给出几个具体的首个
 
 ## 验收标准
 
-- AC1 — 在全新安装上，通过 Cherry Cloud 登录并找到可用 agent 模型而完成引导页后，「工作」页打开一个 Cherry Assistant 会话，显示带四个回复的 N1，且没有任何模型请求。(verification: renderer)
+- AC1 — 在全新安装上，通过 Cherry Cloud 登录并找到可用 agent 模型而完成引导页后，「工作」页打开一个 Cherry Assistant 会话，显示 N1，且没有任何模型请求；N1 的回复是 M 满足要求的那些：总有 整理会议待办 和 我先随便看看，查资料、做汇总 和 做个小工具 在要求满足时出现。(verification: renderer)
 - AC2 — 脚本消息以及 `next`、`action`、`end` 回复不产生运行时提交，也不产生用量或费用记录；它们在刷新后保留，署名为 Cherry Assistant，不显示模型名，也没有重新生成、编辑或分叉操作。(verification: unit)
-- AC3 — 点击回复会在一次写入中追加其文字作为用户消息，以及下一条脚本消息；只有最新且未回复的一组可交互，过期或重复的点击不产生变化；回复位于带标签的按钮组中，可以通过 Tab、Enter 和 Space 到达和操作，新消息会被屏幕阅读器播报。(verification: renderer)
+- AC3 — 点击 `next`、`action` 或 `end` 回复会在一次写入中追加其文字作为用户消息，以及下一条脚本消息；点击 `handoff` 回复会把交接 prompt 作为普通用户消息提交，在 N3 之前不追加脚本消息；只有最新且未回复的一组可交互，过期或重复的点击不产生变化；回复位于带标签的按钮组中，可以通过 Tab、Enter 和 Space 到达和操作，新消息会被屏幕阅读器播报。(verification: renderer)
 - AC4 — 交接回复或用户打字会在会话模型上开始一个真实的模型轮次，其上下文排除所有脚本行，并包含一段不超过 600 个字符的固定摘要；未回复的按钮组随之失效。(verification: unit)
 - AC5 — 引导会话的模型在 `defaultModelId` 是额度未用尽的 agent 模型时取它，否则是按服务端顺序第一个免费且额度未用尽的 agent 模型，再否则是第一个额度未用尽的 agent 模型；N2 点名该模型，只在它属于 `freeModelIds` 时显示免费标签；不满足能力或插件要求的任务不会出现。(verification: unit)
 - AC6 — 以下情况引导不会开始：引导页未通过 Cherry Cloud 登录就结束、出现「没有可用模型」弹窗或模型同步失败、之后在其他地方登录、从 v1 升级的安装，以及已有消息的安装。(verification: unit)
 - AC7 — `scripted-guide:first-run` 记录一旦存在，引导就永远不会再次开始，包括其会话被删除或应用重启之后。(verification: unit)
 - AC8 — 只有交接轮次成功结束且没有更新的用户消息时才发出 N3a 或 N3b；只有在定时任务插件开启时才出现 N3a，接受后创建一个每天 09:00 运行、使用 N2a prompt 的 Cherry Assistant 定时任务，不调用模型，并可在「定时任务」中看到。(verification: Electron)
-- AC9 — 所有脚本消息、回复文字、交接 prompt 和摘要都来自 i18next key，且在所有主进程和渲染进程语言中存在；脚本代码和文案目录中不出现任何模型名或套餐名。(verification: docs gate)
+- AC9 — 所有脚本消息、回复文字、交接 prompt 和摘要都来自 i18next key，且在所有主进程和渲染进程语言中存在；脚本代码和文案目录中不出现任何模型名或套餐名。(verification: `pnpm i18n:check` and unit)
 - AC10 — 现有行为不变：引导页步骤和开关、种子智能体模型分配、订阅 toast 和通知，以及现有的聚光引导都表现如前，且它们的现有测试无需修改即可通过。(verification: unit)
 
 ## 风险
 
 - 在 `ENABLE_CHERRY_ACCOUNT_LOGIN` 保持 `false` 期间，以及在海外版中，引导页没有 Cherry Cloud 登录，因此引导永远不会开始。
-- `is_default` 规则依赖服务端按业务约定继续返回 `is_default`。Cloud API #392 已在服务端 main 上恢复它，但生产环境是否已上线尚未验证。它缺失或不可用期间，哪个免费模型排在前面由服务端顺序决定，目录顺序变化会改变引导使用的模型。
+- `is_default` 规则依赖服务端按业务约定继续返回 `is_default`。Cloud API #392 已恢复它，并已确认部署到生产环境。如果它再次缺失或不可用，哪个免费模型排在前面由服务端顺序决定，目录顺序变化会改变引导使用的模型。
 - 在引导页跳过登录或之后才登录的用户，永远不会看到这个引导。
 - 固定摘要仍可能让模型误解用户指的是哪个选项。
 - 以某种语言写入的文字在应用语言改变后仍保持原语言。
