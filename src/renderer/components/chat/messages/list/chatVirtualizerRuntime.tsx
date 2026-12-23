@@ -1104,11 +1104,21 @@ export function useChatVirtualizerRuntime<T>({
 
   const scrollToElement = useCallback(
     (element: HTMLElement, align: 'start' | 'center' = 'start') => {
-      const itemKey = element.closest<HTMLElement>('[data-message-key]')?.dataset.messageKey
+      const item = element.closest<HTMLElement>('[data-message-key]')
+      const itemKey = item?.dataset.messageKey
       if (itemKey) rememberNavigationBase(itemKey)
+      // Remeasurement can recycle the target before the animation reaches it.
+      const rect = element.getBoundingClientRect()
+      const offsetInItem = item ? rect.top - item.getBoundingClientRect().top : 0
       navigateForReading(
         (scroller) => {
-          if (!element.isConnected) return scroller.scrollTop
+          if (!element.isConnected) {
+            const handle = vlistHandleRef.current
+            const index = itemKey ? findDataIndexByKey(itemKey) : -1
+            if (!handle || index < 0) return scroller.scrollTop
+            const start = Math.max(0, topPadding) + handle.getItemOffset(index) + offsetInItem
+            return align === 'center' ? start - (scroller.clientHeight - rect.height) / 2 : start
+          }
           const elementRect = element.getBoundingClientRect()
           const scrollerRect = scroller.getBoundingClientRect()
           const start = scroller.scrollTop + elementRect.top - scrollerRect.top
@@ -1118,7 +1128,7 @@ export function useChatVirtualizerRuntime<T>({
         () => (element.isConnected ? element : null)
       )
     },
-    [navigateForReading, rememberNavigationBase]
+    [findDataIndexByKey, navigateForReading, rememberNavigationBase, topPadding]
   )
 
   const scrollToRange = useCallback(
