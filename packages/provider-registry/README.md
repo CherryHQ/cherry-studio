@@ -38,8 +38,8 @@ on first launch. Importing the core alone does not load any catalog JSON.
 | `@cherrystudio/provider-registry/data/provider-models` | `bundledProviderModels` |
 | `@cherrystudio/provider-registry/node` | File readers, `RegistryLoader` and Desktop manifest compatibility policy |
 
-Raw JSON is also exported as `/data/providers.json`, `/data/models.json`, and
-`/data/provider-models.json` and `/data/local-models.json`. Each file retains its content-hash `version`.
+Raw JSON is also exported as `/data/providers.json`, `/data/models.json`,
+`/data/provider-models.json`, `/data/local-models.json` and `/data/local-runtimes.json`. Each file retains its content-hash `version`.
 The JavaScript data entries avoid platform-specific JSON import syntax.
 
 ## Query contract
@@ -144,9 +144,11 @@ attempts and successful reads from disk, respectively.
 
 ## Development
 
-The data entry also exports `bundledModelAssets` for embedding, OCR, ASR and TTS. Edit `src/localModelAssets.ts` for these app-bundled files. Desktop owns paths and native runtime archives.
+The data entry also exports `bundledModelAssets` for embedding, OCR, ASR and TTS. Edit `src/localModelAssets.ts` for these app-bundled files. Desktop owns installation paths and platform selection.
 
-Edit `src/localModels.ts` and run `pnpm --filter @cherrystudio/provider-registry generate:local` to regenerate `data/local-models.json` offline. Use `registry.listLocalModels()` to enumerate GGUF releases and `bundledLocalModels.officialProfiles` from the data entry for hardware recommendations. Generation resolves shared input modalities and context limits from `models.json` before writing the offline snapshot. A release ID identifies a specific quantization. Its `modelId` identifies the underlying model and may be absent from the general catalog.
+Edit `src/localRuntimes.ts` to change native runtime pins. The same `generate:local` command produces `data/local-runtimes.json`. The data entry exposes `bundledLocalRuntimes` separately from the catalog so remote registry updates cannot change executable downloads.
+
+Edit `src/localModels.ts` and run `pnpm --filter @cherrystudio/provider-registry generate:local` to regenerate `data/local-models.json` offline. Use `registry.listLocalModels()` to enumerate GGUF and MLX releases and `bundledLocalModels.officialProfiles` from the data entry for hardware recommendations. Generation resolves shared input modalities and context limits from `models.json` before writing the offline snapshot. A release ID identifies a specific quantization. Its `modelId` identifies the underlying model and may be absent from the general catalog.
 
 Use `LocalModelReleaseSchema.parse` for a raw GGUF release. The parsed release includes ordered weight keys, the projector role, complete source paths and revisions, repository links, an engine, sampling defaults and a context size capped by the model's context window. A projector requires `llama-server`. Text-only releases can explicitly select either engine.
 

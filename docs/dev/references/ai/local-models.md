@@ -27,7 +27,7 @@ src/main/ai/localModel/
 ├── index.ts                       ← the module's public API; import through it
 ├── LocalModelService.ts           ← management facade: list/status/download/remove/readiness/GC
 ├── acquisition/
-│   ├── runtimeArtifacts.ts        ← platform archives, binaries and runtime versions
+│   ├── runtimeArtifacts.ts        ← platform selection and desktop installation paths
 │   ├── modelSource.ts             ← HuggingFace / ModelScope mirror table
 │   ├── downloadEngine.ts          ← mirror fallback, streaming + sha256, atomic writes
 │   ├── bundleDownload.ts          ← a bundle's files: mirror order, weighted progress
@@ -135,6 +135,11 @@ Runtime IDs must match the release. Each verification record must reference a de
 A **shared artifact** is a pinned native runtime. Embedding and OCR use
 `onnxruntime-node`; FunASR and Kokoro use `sherpa-onnx`; Qwen3-ASR, Qwen3-TTS and MLX chat share the same mlx-node archive. The `requiredArtifacts` function in `runtime/modelRuntime.ts` derives dependencies from the selected engine. Installation, manifest recovery and cleanup use the same function. A shared archive stays on disk while another installed bundle needs it.
 
+Provider Registry generates `data/local-runtimes.json` from `src/localRuntimes.ts` with
+`pnpm --filter @cherrystudio/provider-registry generate:local`. Desktop imports
+`bundledLocalRuntimes` from the package and maps each runtime ID to an application path.
+Only an application update can change the binary pins. The remote catalog manifest excludes them.
+
 The runtime registry resolves a platform entry into one base archive and optional
 accelerator groups. Each group requires all its archives. For example, the CUDA
 binding and its companion library ship separately on Windows and Linux x64.
@@ -169,7 +174,7 @@ offering a download that could only fail. Each entry pins its npm package and ta
 and lists the files extracted for that target. `onnxruntime-node` selects a platform subtree
 from one package and has no Intel Mac build; `sherpa-onnx` uses one npm package per platform
 (including Windows ARM64 via `@cherrystudio/sherpa-onnx-win32-arm64`, pinned in
-`acquisition/sherpaRuntimeRelease.json`), and `llama-server` and `ffmpeg` likewise ship platform
+`packages/provider-registry/data/local-runtimes.json`), and `llama-server` and `ffmpeg` likewise ship platform
 packages under `@cherrystudio/*`, resolving across `npmmirror` / `npmjs` (and any user
 `npmRegistry` override).
 
@@ -273,7 +278,7 @@ still reports not-installed.
 - Model files: `{userData}/Runtime/models/pp-ocrv6/` (for the OCR bundle; the files sit directly
   in that directory, with the names from its `files` list).
 - Shared runtime: `{userData}/Toolchain/onnxruntime/<installSubdir>/` for the platform in
-  `acquisition/runtimeArtifacts.ts`, such as `napi-v6/linux/x64`. This part is platform- and architecture-specific,
+  `packages/provider-registry/data/local-runtimes.json`, such as `napi-v6/linux/x64`. This part is platform- and architecture-specific,
   so copy the entire directory, including the hidden `.runtime.json` receipt, from
   a matching release and platform before starting the app. Files without a valid
   receipt require reinstallation.
@@ -598,7 +603,7 @@ GGUF releases retain their own inference engines and independent installations.
 ## Downloadable Qwen3-TTS
 
 The initial package is CustomVoice 0.6B, affine 8-bit/group-size 64, with the dense speech
-codec. The native runtime is pinned in `acquisition/mlxNodeRelease.json`. The model revision and file digests live in `packages/provider-registry/src/qwen3TtsRelease.json`.
+codec. The native runtime is pinned in `packages/provider-registry/data/local-runtimes.json`. The model revision and file digests live in `packages/provider-registry/src/qwen3TtsRelease.json`.
 
 The app ships the JavaScript packages `@mlx-node/core`, `@mlx-node/tts` and `@mlx-node/asr`
 at the same version as the native runtime. The workspace excludes optional platform binaries.

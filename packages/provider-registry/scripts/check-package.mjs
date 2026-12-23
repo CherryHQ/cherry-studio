@@ -25,6 +25,7 @@ try {
   for (const file of [
     'LICENSE',
     'data/local-models.json',
+    'data/local-runtimes.json',
     'data/models.json',
     'data/providers.json',
     'data/provider-models.json'
@@ -45,6 +46,7 @@ try {
   ])
 
   const assertions = `
+    assert(data.bundledLocalRuntimes['mlx-node'].platforms['darwin-arm64'].entryFile.endsWith('.node'))
     const registry = core.createRegistry(data.bundledCatalog)
     assert(data.bundledModelAssets['funasr-nano-int8'].files.some(file => file.sources.some(source => source.source === 'huggingface')))
     assert(registry.listLocalModels().some(model=>model.format==='gguf'))

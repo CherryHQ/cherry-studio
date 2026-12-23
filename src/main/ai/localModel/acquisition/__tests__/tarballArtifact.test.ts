@@ -68,7 +68,7 @@ vi.mock('../runtimeArtifacts', async (importOriginal) => {
   }
 })
 
-const { isArtifactSupported, getRuntimeRelease } = await import('../runtimeArtifacts')
+const { SHARED_ARTIFACTS, isArtifactSupported, getRuntimeRelease } = await import('../runtimeArtifacts')
 const { runtimeArtifactManager } = await import('../../installation/RuntimeArtifactManager')
 const {
   artifactEntryPath,
@@ -79,9 +79,6 @@ const {
   sweepArtifactStaging
 } = await import('../runtimeStorage')
 const { artifactRegistryOrder, installRuntimeArchive } = await import('../tarballArtifact')
-const { default: llamaServerRelease } = await import('../llamaServerRelease.json', {
-  with: { type: 'json' }
-})
 
 /** A `net.fetch` Response shell streaming `content`. */
 function tarballResponse(content: Buffer) {
@@ -813,7 +810,7 @@ describe('shared artifact acquisition', () => {
   })
 
   it('rejects unverified Linux libraries even when all filenames match', async () => {
-    const linuxPlatform = llamaServerRelease['linux-x64']
+    const linuxPlatform = SHARED_ARTIFACTS['llama-server'].platforms['linux-x64']
     const installDir = path.join(toolchainDir, linuxPlatform.installSubdir)
     const fsPromises = await import('node:fs/promises')
     await fsPromises.mkdir(installDir, { recursive: true })

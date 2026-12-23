@@ -4,7 +4,6 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import mlxNodeRelease from '../../acquisition/mlxNodeRelease.json'
 import { SHARED_ARTIFACTS } from '../../acquisition/runtimeArtifacts'
 
 let modelDir: string
@@ -85,7 +84,7 @@ describe('application-owned TTS JavaScript package', () => {
     for (const name of ['asr', 'tts', 'core']) {
       const packageDir = path.resolve('node_modules/@mlx-node', name)
       const manifest = JSON.parse(await readFile(path.join(packageDir, 'package.json'), 'utf8'))
-      expect(manifest.version).toBe(mlxNodeRelease.version)
+      expect(manifest.version).toBe(SHARED_ARTIFACTS['mlx-node'].version)
       const packageFiles = await readdir(packageDir, { recursive: true })
       expect(packageFiles.some((file) => /\.(node|metallib|safetensors)$/.test(file))).toBe(false)
     }

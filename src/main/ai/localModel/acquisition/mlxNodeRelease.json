@@ -1,9 +1,0 @@
-{
-  "version": "0.0.38",
-  "sourceRevision": "5166e5b765f1c5b01cfe70188f35fffd1d2950ea",
-  "runtime": {
-    "sha256": "40df2c0054cc01c39bb6fa8bb1c0699fdb72f92b8b886435ba65e94903fa3666",
-    "entryFile": "mlx-core.darwin-arm64.node",
-    "supportFiles": ["mlx.metallib", "paged_attn.metallib"]
-  }
-}

@@ -20,6 +20,7 @@ This document describes how Cherry Studio loads, parses, and merges provider/mod
 │   ├── models.json           Preset models (capabilities, pricing, modalities...)
 │   ├── providers.json        Preset providers (endpoints, apiFeatures, metadata)
 │   ├── local-models.json     GGUF and MLX releases and hardware recommendations
+│   ├── local-runtimes.json   App-bundled native runtime versions and platform archives
 │   └── provider-models.json  Provider-specific model overrides (per-provider tweaks)
 ├── src/
 │   ├── registry-loader.ts    RegistryLoader: load, validate, cache, index, idle TTL

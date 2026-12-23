@@ -82,12 +82,17 @@ describe('publishRegistryCatalog', () => {
     writeCatalog(sourceDirectory, OVERRIDE_WITH_UNKNOWN_EFFORT)
     const local = stampAndSerialize({ models: [], officialProfiles: [] })
     fs.writeFileSync(path.join(sourceDirectory, 'local-models.json'), local)
+    fs.writeFileSync(path.join(sourceDirectory, 'local-runtimes.json'), stampAndSerialize({ runtimes: {} }))
     await publishRegistryCatalog({ ...publishOptions, sourceDirectory, destinationDirectory })
     const current = path.join(destinationDirectory, 'v2')
     expect(JSON.parse(fs.readFileSync(path.join(current, 'manifest.json'), 'utf8')).files['local-models.json']).toBe(
       JSON.parse(local).version
     )
     expect(fs.readFileSync(path.join(current, 'local-models.json'), 'utf8')).toBe(local)
+    expect(JSON.parse(fs.readFileSync(path.join(current, 'manifest.json'), 'utf8')).files).not.toHaveProperty([
+      'local-runtimes.json'
+    ])
+    expect(fs.existsSync(path.join(current, 'local-runtimes.json'))).toBe(false)
     expect(fs.existsSync(path.join(destinationDirectory, 'v1/local-models.json'))).toBe(false)
   })
   it('keeps existing catalog streams available when the current schema advances', async () => {

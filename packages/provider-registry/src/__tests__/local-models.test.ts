@@ -1,13 +1,16 @@
 import { describe, it, expect } from 'vitest'
 
 import data from '../../data/local-models.json'
+import runtimeData from '../../data/local-runtimes.json'
 import { stampAndSerialize } from '../../scripts/catalogSerialization.mjs'
 import { localModels } from '../localModels'
+import { localRuntimes } from '../localRuntimes'
 import { LocalModelListSchema, LocalModelReleaseSchema } from '../schemas/local-model'
 
 describe('local releases', () => {
   it('ships the validated offline catalog with its content version', () => {
     expect(data).toEqual(JSON.parse(stampAndSerialize(localModels)))
+    expect(runtimeData).toEqual(JSON.parse(stampAndSerialize({ runtimes: localRuntimes })))
   })
   it('normalizes split weights and download defaults once, including after a manifest round trip', () => {
     const source = { source: 'huggingface', repo: 'org/model' }
