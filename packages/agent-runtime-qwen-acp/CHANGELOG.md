@@ -1,5 +1,12 @@
 # @cherrystudio/agent-runtime-qwen-acp
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies [[`de09b40`](https://github.com/CherryHQ/cherry-studio/commit/de09b404e086efd2d424535d542098ded85dab75)]:
+  - @cherrystudio/agent-runtime-acp@0.1.2
+
 ## 0.1.1
 
 ### Patch Changes
