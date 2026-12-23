@@ -22,6 +22,7 @@ import {
   Signal
 } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
+import { bindAccount } from '@main/services/analytics/attribution'
 import { desktopRegionService } from '@main/services/DesktopRegionService'
 import { CHERRY_CLOUD_MODEL_GROUP, CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import {
@@ -678,24 +679,11 @@ export class CherryCloudService extends BaseService {
           })
         })
       void this.syncEntitledModels().catch(() => undefined)
-      if (
-        import.meta.env.CHERRY_ANALYTICS_LOGIN_EXPERIMENT === 'true' &&
-        getAccountEdition(session.apiOrigin) === 'cn'
-      ) {
-        void Promise.resolve()
-          .then(() =>
-            application.get('AnalyticsService').loginExperiment.offerAttribution('cherryai', async (ticket, signal) => {
-              if (this.cloudState.session?.sessionId !== session.sessionId) throw new Error('Session changed')
-              return this.authenticatedFetch('/api/v1/account/login-experiment', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ticket }),
-                signal,
-                redirect: 'error'
-              })
-            })
-          )
-          .catch(() => undefined)
+      if (getAccountEdition(session.apiOrigin) === 'cn') {
+        bindAccount('cherryai', session.accountId, async (path, request) => {
+          if (this.cloudState.session?.sessionId !== session.sessionId) throw new Error('Session changed')
+          return this.authenticatedFetch(path, request)
+        })
       }
       return session.accountId
     } catch (error) {

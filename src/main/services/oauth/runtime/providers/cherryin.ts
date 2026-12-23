@@ -1,6 +1,9 @@
+import { randomUUID } from 'node:crypto'
+
 import { net } from 'electron'
 
 import { application } from '@application'
+import { bindAccount } from '@main/services/analytics/attribution'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { ApiKeysResponseSchema, CHERRYIN_CONFIG, validateCherryInApiHost } from '../../CherryInOAuthConfig'
@@ -28,7 +31,7 @@ function resolveCherryInContext(context?: CherryInOAuthContext): { oauthServer: 
   return { oauthServer, apiHost }
 }
 
-async function fetchCherryInApiKeys(accessToken: string, apiHost: string): Promise<string> {
+async function fetchCherryInApiKeys(accessToken: string, apiHost: string) {
   const response = await net.fetch(`${apiHost}/api/v1/oauth/tokens`, {
     method: 'GET',
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -39,11 +42,26 @@ async function fetchCherryInApiKeys(accessToken: string, apiHost: string): Promi
     throw new OAuthServiceError(`Failed to fetch API keys: ${response.status}`)
   }
 
-  const keysArray = ApiKeysResponseSchema.parse(await response.json())
-  return keysArray
+  const payload = await response.json()
+  const keysArray = ApiKeysResponseSchema.parse(payload)
+  // Token row IDs are local retry guards only. A rotated or missing ID disables cross-login retries.
+  const rows: unknown[] = Array.isArray(payload) ? payload : payload.data
+  const ids = rows.flatMap((row) =>
+    row &&
+    typeof row === 'object' &&
+    'id' in row &&
+    typeof row.id === 'number' &&
+    Number.isSafeInteger(row.id) &&
+    row.id > 0
+      ? [row.id]
+      : []
+  )
+  const identity = apiHost + '/' + (ids.length ? Math.min(...ids) : randomUUID())
+  const apiKeys = keysArray
     .map((key) => key.trim())
     .filter(Boolean)
     .join(',')
+  return { apiKeys, identity }
 }
 
 export const cherryInOAuthProvider = {
@@ -71,26 +89,17 @@ export const cherryInOAuthProvider = {
   afterPersistTokens: async (tokenData, context) => {
     const { apiHost } = resolveCherryInContext(context)
     const accessToken = tokenData.access_token
-    const apiKeys = await fetchCherryInApiKeys(accessToken, apiHost)
-    if (import.meta.env.CHERRY_ANALYTICS_LOGIN_EXPERIMENT === 'true' && apiHost === CHERRYIN_CONFIG.ALLOWED_HOSTS[0]) {
-      void Promise.resolve()
-        .then(() =>
-          application.get('AnalyticsService').loginExperiment.offerAttribution('cherryin', async (ticket, signal) => {
-            const current = await application
-              .get('OAuthRuntimeService')
-              .getValidAccessToken(SystemProviderIds.cherryin, context)
-            if (current?.accessToken !== accessToken) throw new Error('CherryIN session changed')
-            return net.fetch(apiHost + '/api/v1/oauth/login-experiment', {
-              method: 'POST',
-              headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
-              credentials: 'omit',
-              redirect: 'error',
-              signal,
-              body: JSON.stringify({ ticket })
-            })
-          })
-        )
-        .catch(() => undefined)
+    const { apiKeys, identity } = await fetchCherryInApiKeys(accessToken, apiHost)
+    if (apiHost === CHERRYIN_CONFIG.ALLOWED_HOSTS[0]) {
+      bindAccount('cherryin', identity, async (path, request) => {
+        const current = await application
+          .get('OAuthRuntimeService')
+          .getValidAccessToken(SystemProviderIds.cherryin, context)
+        if (current?.accessToken !== accessToken) throw new Error('CherryIN session changed')
+        const headers = new Headers(request.headers)
+        headers.set('Authorization', 'Bearer ' + accessToken)
+        return net.fetch(apiHost + path, { ...request, headers })
+      })
     }
     return { apiKeys }
   }

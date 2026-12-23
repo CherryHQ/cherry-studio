@@ -12,7 +12,7 @@ import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
  */
 
 const {
-  mockTrack,
+  mockObserve,
   mockTrackAppLaunch,
   mockTrackTokenUsage,
   mockTrackAppUpdate,
@@ -29,7 +29,7 @@ const {
   const getQueueSize = vi.fn(() => 0)
   const clientOptions: { fetch?: typeof fetch } = {}
   return {
-    mockTrack: track,
+    mockObserve: track,
     mockTrackAppLaunch: trackAppLaunch,
     mockTrackTokenUsage: trackTokenUsage,
     mockTrackAppUpdate: trackAppUpdate,
@@ -40,11 +40,16 @@ const {
     ): Pick<
       AnalyticsClient,
       'track' | 'trackAppLaunch' | 'trackTokenUsage' | 'trackAppUpdate' | 'destroy' | 'getQueueSize'
-    > & { experiments: Pick<AnalyticsClient['experiments'], 'init'> } {
+    > & { experiments: Pick<AnalyticsClient['experiments'], 'init' | 'observe'> } {
       clientOptions.fetch = options?.fetch
       return {
-        experiments: { init: vi.fn() },
-        track,
+        experiments: {
+          init: vi.fn(),
+          observe: async (kind) => {
+            track(kind)
+          }
+        },
+        track: vi.fn(),
         trackAppLaunch,
         trackTokenUsage,
         trackAppUpdate,
@@ -87,7 +92,7 @@ vi.mock('@application', async () => {
   })
 })
 
-import { AnalyticsService } from '../AnalyticsService'
+import { AnalyticsService } from '../analytics/AnalyticsService'
 
 let destroyResolvers: Array<() => void>
 
@@ -106,7 +111,7 @@ beforeEach(() => {
   captured.preferenceValues['app.privacy.data_collection.enabled'] = true
   captured.preferenceValues['app.privacy.policy_version'] = LATEST_PRIVACY_POLICY_VERSION
   destroyResolvers = []
-  mockTrack.mockReset()
+  mockObserve.mockReset()
   mockTrackAppLaunch.mockReset()
   mockTrackTokenUsage.mockReset()
   mockTrackAppUpdate.mockReset()
@@ -148,11 +153,11 @@ describe('AnalyticsService data collection preference', () => {
     const service = new AnalyticsService()
     await service._doInit()
     await vi.waitFor(() => expect(service.isActivated).toBe(true))
-    service.trackExperimentEvent('activated')
-    service.trackExperimentEvent('foreground')
+    service.trackActivation()
+    service.trackForeground()
     changePreference('app.privacy.data_collection.enabled', false)
-    service.trackExperimentEvent('activated')
-    expect(mockTrack.mock.calls).toEqual([['activated'], ['foreground']])
+    service.trackActivation()
+    expect(mockObserve.mock.calls).toEqual([['activated'], ['foreground']])
     await vi.waitFor(() => expect(mockDestroy).toHaveBeenCalledTimes(1))
     destroyResolvers.shift()?.()
   })
@@ -394,19 +399,19 @@ describe('AnalyticsService token usage', () => {
 
 describe('AnalyticsService package edition delivery', () => {
   it.each(['cn', 'global'] as const)(
-    'sends %s on both SDK endpoints and stops after consent revocation',
+    'batches %s activity with launch on the development endpoint and stops after consent revocation',
     async (edition) => {
       const { AnalyticsClient } = await vi.importActual<{
         AnalyticsClient: new (options: AnalyticsClientOptions) => AnalyticsClient
       }>('@cherrystudio/analytics-client')
       vi.mocked(getPackageEdition).mockReturnValue(edition)
       const fetch = vi.fn<typeof globalThis.fetch>(
-        async () => new Response(JSON.stringify({ success: true, count: 1 }), { status: 200 })
+        async () => new Response(JSON.stringify({ success: true, count: 2 }), { status: 200 })
       )
       vi.stubGlobal('fetch', fetch)
       let sdkClient: InstanceType<typeof AnalyticsClient> | undefined
       MockAnalyticsClient.mockImplementationOnce(function (options) {
-        sdkClient = new AnalyticsClient({ ...options, baseUrl: 'http://analytics.test', autoBatch: false })
+        sdkClient = new AnalyticsClient({ ...options, autoBatch: false })
         return sdkClient
       })
       try {
@@ -415,18 +420,20 @@ describe('AnalyticsService package edition delivery', () => {
         await vi.waitFor(() => expect(service.isActivated).toBe(true))
         await service.trackAppUpdate()
         await sdkClient!.flush()
-        expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-          'http://analytics.test/api/track',
-          'http://analytics.test/api/events'
-        ])
+        expect(fetch.mock.calls.map(([url]) => url)).toEqual(['http://127.0.0.1:39843/api/events'])
+        const batch = JSON.parse(String(fetch.mock.calls[0][1]?.body))
+        expect(batch.events.map((e: { event_type: string }) => e.event_type)).toEqual(['app_launch', 'activity'])
+        expect(new Set(batch.events.map((e: { event_id: string }) => e.event_id)).size).toBe(2)
         for (const [, init] of fetch.mock.calls) {
-          expect(new Headers(init?.headers).get('X-App-Edition')).toBe(edition)
+          const headers = new Headers(init?.headers)
+          expect(headers.get('X-App-Edition')).toBe(edition)
+          for (const name of ['Client-Id', 'App-Name', 'App-Version', 'OS']) expect(headers.has(name)).toBe(false)
         }
         changePreference('app.privacy.data_collection.enabled', false)
         await vi.waitFor(() => expect(service.isActivated).toBe(false))
         await service.trackAppUpdate()
         service.trackTokenUsage({ provider: 'openai', model: 'gpt-test', input_tokens: 1, output_tokens: 1 })
-        expect(fetch).toHaveBeenCalledTimes(2)
+        expect(fetch).toHaveBeenCalledTimes(1)
       } finally {
         await sdkClient?.destroy({ flush: false })
         vi.unstubAllGlobals()

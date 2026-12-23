@@ -35,6 +35,8 @@ export const USER_DATA_WIPE = [
   'Credentials',
   'IndexedDB.restore',
   'Local Storage.restore',
+  'analytics.json',
+  'analytics.json.tmp',
   'cache.json',
   'version.log',
   'restore-journal.json',

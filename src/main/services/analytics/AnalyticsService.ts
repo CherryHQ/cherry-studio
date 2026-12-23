@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { app } from 'electron'
 
 import { application } from '@application'
@@ -8,11 +10,10 @@ import { type Activatable, BaseService, Injectable, Phase, ServicePhase } from '
 import { getPackageEdition } from '@main/utils/appEdition'
 import { isDataCollectionConsented } from '@main/utils/privacyConsent'
 import { generateUserAgent, getClientId } from '@main/utils/systemInfo'
-import { APP_NAME } from '@shared/utils/constants'
 
-import { getCommunityConfigs } from './communityConfig'
-import { createExperimentOptions } from './experimentApi'
-import { LoginExperiment } from './experiments/LoginExperiment'
+import { getCommunityConfigs } from '../communityConfig'
+import { createExperimentOptions } from './config'
+import { OnboardingLoginExperiment } from './experiments/OnboardingLoginExperiment'
 
 const logger = loggerService.withContext('AnalyticsService')
 
@@ -41,13 +42,21 @@ function linkSignals(first: AbortSignal, second?: AbortSignal | null): AbortSign
 @Injectable('AnalyticsService')
 @ServicePhase(Phase.WhenReady)
 export class AnalyticsService extends BaseService implements Activatable {
-  readonly loginExperiment = new LoginExperiment(() => this.experiments)
   private client: AnalyticsClient | null = null
   private readonly experimentOptions = createExperimentOptions()
+  readonly onboardingLogin = new OnboardingLoginExperiment(this.experimentOptions.storage, () => this.experiments)
 
-  trackExperimentEvent(kind: 'activated' | 'foreground') {
-    this.loginExperiment.track(kind)
-    if (this.desiredEnabled && this.isActivated) this.client?.track(kind)
+  trackActivation() {
+    this.observe('activated')
+  }
+
+  trackForeground() {
+    this.observe('foreground')
+  }
+
+  private observe(kind: 'activated' | 'foreground') {
+    this.onboardingLogin.track(kind)
+    void this.experiments?.observe(kind).catch(() => logger.warn('Unable to record experiment event'))
   }
 
   get experiments() {
@@ -83,7 +92,7 @@ export class AnalyticsService extends BaseService implements Activatable {
       preferenceService.get('app.privacy.data_collection.enabled'),
       preferenceService.get('app.privacy.policy_version')
     )
-    this.loginExperiment.syncConsent(this.desiredEnabled)
+    this.onboardingLogin.syncConsent(this.desiredEnabled)
     void syncExperimentConsent(
       this.experimentOptions,
       this.desiredEnabled ? preferenceService.get('app.user.id') : null
@@ -107,7 +116,7 @@ export class AnalyticsService extends BaseService implements Activatable {
 
   protected async onReady() {
     this.refreshDesiredEnabled()
-    this.loginExperiment.prefetch()
+    this.onboardingLogin.prefetch()
     await this.reconciler.flush()
   }
 
@@ -130,17 +139,15 @@ export class AnalyticsService extends BaseService implements Activatable {
     }
 
     this.client = new AnalyticsClient({
+      baseUrl: this.experimentOptions.baseUrl,
+      eventId: randomUUID,
       clientId,
       channel: 'cherry-studio',
       fetch: revokedFetch,
       onError: (error) => logger.error('Analytics error:', error),
       headers: {
         'User-Agent': generateUserAgent(),
-        'Client-Id': clientId,
-        'App-Name': APP_NAME,
-        'App-Version': `v${app.getVersion()}`,
-        'X-App-Edition': getPackageEdition(),
-        OS: process.platform
+        'X-App-Edition': getPackageEdition()
       }
     })
 
@@ -196,6 +203,6 @@ export class AnalyticsService extends BaseService implements Activatable {
       return
     }
 
-    await this.client.trackAppUpdate()
+    this.client.track('activity', {})
   }
 }

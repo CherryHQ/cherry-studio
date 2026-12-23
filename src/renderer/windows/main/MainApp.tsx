@@ -55,7 +55,7 @@ function MainContentReady(): null {
       const day = new Date().toISOString().slice(0, 10)
       if (day === lastDay || document.hidden || !document.hasFocus()) return
       lastDay = day
-      void ipcApi.request('app.login_experiment.event', { kind: 'foreground' }).catch(() => {
+      void ipcApi.request('analytics.event', 'foreground').catch(() => {
         lastDay = ''
       })
     }

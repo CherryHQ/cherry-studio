@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { AnalyticsClient, requestExperiment, syncExperimentConsent } from '@cherrystudio/analytics-client'
 
-import { createExperimentOptions, experimentOrigin } from '../experimentApi'
+import { createExperimentOptions, experimentOrigin } from '../analytics/config'
 
 vi.mock('electron', () => ({ app: { isPackaged: true } }))
 vi.mock('@application', async () => (await import('@test-mocks/main/application')).mockApplicationFactory({}))

@@ -10,21 +10,15 @@ import {
   type ExperimentTransport,
   type PendingExperiment
 } from '@cherrystudio/analytics-client'
-import { sessionFile } from '@cherrystudio/analytics-client/node'
+import { experimentBucket } from '@cherrystudio/analytics-client/node'
 import { isDataCollectionConsented } from '@main/utils/privacyConsent'
 import { getClientId } from '@main/utils/systemInfo'
-import type { LoginDecision as Decision } from '@shared/ipc/schemas/app'
+import type { LoginDecision as Decision, LoginAction as Action, LoginEvent } from '@shared/ipc/schemas/analytics'
 
-import { getCommunityConfigs } from '../communityConfig'
-import { desktopRegionService } from '../DesktopRegionService'
-import { experimentOrigin } from '../experimentApi'
-import { sessionSchema } from './ExperimentStorage'
-function loginBucket(id: string, domain: 'admission' | 'arm', client: string) {
-  const digest = createHash('sha256').update([id, domain, client.toLowerCase()].join('\n')).digest()
-  return Number((digest.readBigUInt64BE() * 10000n) >> 64n)
-}
-
-export { loginBucket }
+import { getCommunityConfigs } from '../../communityConfig'
+import { desktopRegionService } from '../../DesktopRegionService'
+import { type createExperimentOptions, experimentOrigin } from '../config'
+import { sessionSchema } from './onboardingLoginSchema'
 
 const loginKey = 'cherrystudio.onboarding-login'
 const phases = { calibration: 'login-aa-v1', treatment: 'login-ab-v1' } as const
@@ -35,7 +29,7 @@ const config = z.object({
   state: z.enum(['running', 'paused', 'rollback']),
   enrollment_bps: z.number().int().min(0).max(10000)
 })
-const PREVIEW_WAIT_MS = 500
+const CANDIDATE_WAIT_MS = 500
 const PREFETCH_TTL_MS = 30_000
 const loginShare = 5000
 const loginHint = config.extend({
@@ -50,17 +44,7 @@ const assignment = z.object({
   assigned_at: z.iso.datetime({ offset: true }),
   assignment_id: z.uuidv4()
 })
-type Action = 'prepare' | 'accept' | 'decline' | 'check'
-type EventKind =
-  | 'exposure'
-  | 'click'
-  | 'authorized'
-  | 'ready'
-  | 'skip'
-  | 'other_provider'
-  | 'foreground'
-  | 'activated'
-  | 'fallback'
+type EventKind = LoginEvent['kind'] | 'activated' | 'foreground' | 'fallback'
 function consented() {
   const prefs = application.get('PreferenceService')
   return isDataCollectionConsented(
@@ -81,22 +65,18 @@ async function loadHint(): Promise<LoginHint> {
   return loginHint.parse(z.record(z.string(), z.unknown()).parse(experiments)[loginKey])
 }
 
-export class LoginExperiment extends ExperimentSession {
+export class OnboardingLoginExperiment extends ExperimentSession {
   private prefetched?: { expires: number; hint: Promise<LoginHint | undefined> }
   private candidate?: Candidate
   private pending?: Promise<Decision>
-  constructor(transport?: () => ExperimentTransport | undefined) {
-    super(
-      loginKey,
-      sessionFile(() => application.getPath('app.userdata', 'login-experiment-v1.json'), sessionSchema.parse),
-      experimentOrigin,
-      authorized,
-      enabled,
-      transport
-    )
+  constructor(
+    storage: ReturnType<typeof createExperimentOptions>['storage'],
+    transport?: () => ExperimentTransport | undefined
+  ) {
+    super(loginKey, storage.session(loginKey, sessionSchema.parse), experimentOrigin, authorized, enabled, transport)
   }
   // Start only the anonymous read alongside window startup. Do not decide eligibility
-  // or persist an attempt until the welcome page actually requests a preview.
+  // or persist an attempt until the welcome page actually checks eligibility.
   prefetch() {
     if (!enabled()) return
     try {
@@ -123,7 +103,7 @@ export class LoginExperiment extends ExperimentSession {
       return await Promise.race([
         hint,
         new Promise<undefined>((resolve) => {
-          timer = setTimeout(() => resolve(undefined), PREVIEW_WAIT_MS)
+          timer = setTimeout(() => resolve(undefined), CANDIDATE_WAIT_MS)
         })
       ])
     } finally {
@@ -138,12 +118,6 @@ export class LoginExperiment extends ExperimentSession {
       .finally(() => {
         this.pending = undefined
       }))
-  }
-  // A preview only chooses the button. No assignment ID or events exist until the user acts.
-  private preview({ config, client }: Candidate): Decision {
-    return config.experiment === phases.treatment && loginBucket(config.experiment, 'arm', client) >= loginShare
-      ? 'preview_cherryai'
-      : 'preview_cherryin'
   }
   private async resolve(action: Action): Promise<Decision> {
     const saved = this.load()
@@ -180,7 +154,7 @@ export class LoginExperiment extends ExperimentSession {
       return 'cherryin'
     }
     if (action === 'prepare') {
-      if (this.candidate) return this.preview(this.candidate)
+      if (this.candidate) return 'candidate'
       if (saved || !application.get('DbService').createdProfile) return 'outside'
       // Fail closed on disconnect, process death or a later ramp.
       this.storage.save({ status: 'outside' })
@@ -189,9 +163,9 @@ export class LoginExperiment extends ExperimentSession {
       const remote = config.parse(hint)
       if (remote.state !== 'running' || !remote.enrollment_bps) return 'outside'
       const client = getClientId()
-      if (loginBucket(remote.experiment, 'admission', client) >= remote.enrollment_bps) return 'outside'
+      if (experimentBucket(remote.experiment, 'admission', client) >= remote.enrollment_bps) return 'outside'
       this.candidate = { config: remote, client }
-      return this.preview(this.candidate)
+      return 'candidate'
     }
     const candidate = this.candidate
     this.candidate = undefined
@@ -215,17 +189,13 @@ export class LoginExperiment extends ExperimentSession {
     )
   }
   private async join(p: PendingExperiment, restart: boolean): Promise<Decision> {
-    const arm = loginBucket(p.experiment, 'arm', p.body.client_id) < loginShare ? 'A' : 'B'
+    const arm = experimentBucket(p.experiment, 'arm', p.body.client_id) < loginShare ? 'A' : 'B'
     const result = await this.assign(p, restart, (raw) => {
       const a = assignment.parse(raw)
       if (a.arm !== arm) throw new Error('Assignment mismatch')
       return a
     })
     if (!result) return 'outside'
-    if (result.recovered) {
-      this.track('fallback', 'timeout')
-      return 'cherryin'
-    }
     if (result.value.experiment !== phases.treatment || arm !== 'B') return 'cherryin'
     if (result.value.serve === 'B') return result.value.payload.provider
     this.track('fallback', 'rollback')
@@ -237,7 +207,13 @@ export class LoginExperiment extends ExperimentSession {
     if (['skip', 'foreground', 'other_provider', 'activated'].includes(kind) && route) return
     super.track(kind, route)
   }
-  offerAttribution(source: 'cherryai' | 'cherryin', send: (ticket: string, signal: AbortSignal) => Promise<Response>) {
-    return this.bindProvider('login-attribution-v1', 30, source, send)
+  offerAttribution(
+    source: 'cherryai' | 'cherryin',
+    send: (ticket: string, signal: AbortSignal) => Promise<Response>,
+    identity: string
+  ) {
+    return this.bindProvider('login-attribution-v1', 30, source, send, (id) =>
+      createHash('sha256').update([id, source, identity].join('\n')).digest('hex')
+    )
   }
 }
