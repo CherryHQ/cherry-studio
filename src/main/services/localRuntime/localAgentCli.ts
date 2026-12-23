@@ -1,4 +1,11 @@
+import { constants } from 'node:fs'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+
 import { application } from '@application'
+import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentService } from '@data/services/AgentService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveCliProgram } from '@main/ai/runtime/cli/cliProgram'
 import {
   getClaudeSdkFallback,
@@ -6,9 +13,14 @@ import {
   selectAvailableInstallation
 } from '@main/ai/runtime/cli/installedCli'
 import { readInstalledPackageVersion } from '@main/ai/runtime/cli/installedVersion'
+import { resolveUpdatedWindowsAppsExecutable } from '@main/ai/runtime/cli/windowsAppsExecutable'
 import { resolveLocalRuntimeCliPolicy, resolveLocalRuntimeTerminalAuth } from '@main/ai/runtime/LocalRuntimeDriver'
+import { isWin } from '@main/core/platform'
+import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { getEnvironmentValue, mergeEnvironment } from '@main/utils/env'
+import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import {
+  getLocalAgentPreset,
   LOCAL_CLI_AGENT_PRESETS,
   type LocalAgentConfiguration,
   type LocalAgentDetection,
@@ -16,7 +28,105 @@ import {
 } from '@shared/ai/localAgent'
 import type { InputFor } from '@shared/ipc/types'
 
-export async function detectLocalAgents(): Promise<LocalAgentDetection[]> {
+async function isExecutableOverrideValid(override: string, lookupEnv: Record<string, string>): Promise<boolean> {
+  const isAbsoluteOverride = path.isAbsolute(override) || (isWin && path.win32.isAbsolute(override))
+  const resolved = isAbsoluteOverride ? override : await findExecutableInEnv(override, { env: lookupEnv })
+  if (!resolved) return false
+  try {
+    const stats = await fs.stat(resolved)
+    if (!stats.isFile()) return false
+    await fs.access(resolved, isWin ? constants.F_OK : constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function reconcileLocalAgentExecutableOverrides(
+  detections: readonly LocalAgentDetection[]
+): Promise<string[]> {
+  const candidates = agentProviderService.listPresetOverrideBindings()
+  if (candidates.length === 0) return []
+
+  const shellEnv = await getRawShellEnv()
+  const detectionByPreset = new Map(detections.map((entry) => [entry.presetId, entry]))
+  const planned: Array<
+    | { agentId: string; presetId: string; expectedOverride: string; mode: 'same-target'; executable: string }
+    | { agentId: string; presetId: string; expectedOverride: string; mode: 'clear-override' }
+  > = []
+
+  for (const { agentId, runtime } of candidates) {
+    const { presetId, executableOverride } = runtime
+    if (!presetId || !executableOverride) continue
+    const preset = getLocalAgentPreset(presetId)
+    const lookupEnv = mergeEnvironment(shellEnv, preset?.env, runtime.env)
+    if (await isExecutableOverrideValid(executableOverride, lookupEnv)) continue
+
+    const isAbsoluteOverride =
+      path.isAbsolute(executableOverride) || (isWin && path.win32.isAbsolute(executableOverride))
+    const updatedStorePath = isAbsoluteOverride
+      ? await resolveUpdatedWindowsAppsExecutable(executableOverride)
+      : undefined
+    if (updatedStorePath) {
+      planned.push({
+        agentId,
+        presetId,
+        expectedOverride: executableOverride,
+        mode: 'same-target',
+        executable: updatedStorePath
+      })
+      continue
+    }
+
+    const detection = detectionByPreset.get(presetId)
+    if (detection?.path && !detection.missingChatExecutable) {
+      planned.push({
+        agentId,
+        presetId,
+        expectedOverride: executableOverride,
+        mode: 'clear-override'
+      })
+    }
+  }
+
+  if (planned.length === 0) return []
+
+  const { repairedAgentIds, clearedSessionIds } = application.get('DbService').withWriteTx((tx) => {
+    const repaired: string[] = []
+    const clearedSessions: string[] = []
+    for (const item of planned) {
+      const current = agentProviderService.getBindingTx(tx, item.agentId)
+      if (!current || current.presetId !== item.presetId || current.executableOverride !== item.expectedOverride) {
+        continue
+      }
+      if (item.mode === 'same-target') {
+        agentProviderService.updateSameTargetExecutableTx(tx, item.agentId, item.executable)
+        repaired.push(item.agentId)
+      } else {
+        agentProviderService.setBindingTx(tx, item.agentId, { executableOverride: undefined })
+        clearedSessions.push(...agentSessionService.clearLocalModelsForAgentTx(tx, item.agentId))
+        repaired.push(item.agentId)
+      }
+    }
+    return { repairedAgentIds: repaired, clearedSessionIds: clearedSessions }
+  })
+
+  if (clearedSessionIds.length > 0) {
+    agentSessionService.notifyReadModelChange(clearedSessionIds, 'projection')
+  }
+  if (repairedAgentIds.length > 0) {
+    agentService.notifyReadModelChange(repairedAgentIds, 'projection')
+  }
+  return repairedAgentIds
+}
+
+export async function detectLocalAgents(options?: {
+  reconcileOverrides?: boolean
+  onRepairedAgent?: (agentId: string) => void
+}): Promise<LocalAgentDetection[]> {
+  if (options?.reconcileOverrides && isWin) {
+    await refreshShellEnv().catch(() => undefined)
+  }
   const snapshots = await application
     .get('BinaryManager')
     .getToolSnapshots(
@@ -27,7 +137,7 @@ export async function detectLocalAgents(): Promise<LocalAgentDetection[]> {
       ])
     )
   const unresolved = (command: string) => !snapshots[command] || snapshots[command].application?.status === 'unknown'
-  return Promise.all(
+  const detections = await Promise.all(
     LOCAL_CLI_AGENT_PRESETS.map(async (preset) => {
       const { available: detected, installed } = await inspectAgentInstallation(preset, snapshots)
       const available = detected.source === 'none' ? (getClaudeSdkFallback(preset.executable) ?? detected) : detected
@@ -62,6 +172,11 @@ export async function detectLocalAgents(): Promise<LocalAgentDetection[]> {
       }
     })
   )
+  if (options?.reconcileOverrides) {
+    const repairedAgentIds = await reconcileLocalAgentExecutableOverrides(detections)
+    for (const agentId of repairedAgentIds) options.onRepairedAgent?.(agentId)
+  }
+  return detections
 }
 
 export async function resolveLocalAgentCli(config: LocalAgentConfiguration, signal?: AbortSignal, bindModel = false) {

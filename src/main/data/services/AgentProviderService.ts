@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
-import { and, eq, inArray, notExists } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, notExists } from 'drizzle-orm'
 
 import { application } from '@application'
+import { agentTable } from '@data/db/schemas/agent'
 import { agentProviderBindingTable as bindings, agentProviderTable as providers } from '@data/db/schemas/agentProvider'
 import { agentSessionContextTable as contexts } from '@data/db/schemas/agentSessionContext'
 import type { DbType } from '@data/db/types'
@@ -11,6 +12,7 @@ import {
   getLocalAgentModelSelection,
   type LocalAgentAccount,
   LocalAgentAccountSchema,
+  LocalAgentConfigurationSchema,
   LocalAgentModelSelectionSchema,
   type LocalAgentRuntime,
   localAgentModelConfig,
@@ -103,6 +105,46 @@ class AgentProviderService {
   getProviderConfigurationTx(tx: ReadDb, providerId: string) {
     const provider = this.getProviderTx(tx, providerId)
     return provider ? { ...providerConfiguration(provider), encryptedEnv: provider.encryptedEnv } : undefined
+  }
+
+  listPresetOverrideBindings(): Array<{ agentId: string; runtime: LocalAgentRuntime }> {
+    return this.listPresetOverrideBindingsTx(application.get('DbService').getDb())
+  }
+
+  listPresetOverrideBindingsTx(tx: ReadDb): Array<{ agentId: string; runtime: LocalAgentRuntime }> {
+    return tx
+      .select({ binding: bindings, provider: providers })
+      .from(bindings)
+      .innerJoin(providers, eq(providers.id, bindings.providerId))
+      .innerJoin(agentTable, eq(agentTable.id, bindings.agentId))
+      .where(and(eq(agentTable.type, 'local'), isNotNull(providers.presetId), isNotNull(providers.executable)))
+      .all()
+      .map(({ binding, provider }) => ({
+        agentId: binding.agentId,
+        runtime: bindingConfiguration(binding, provider)
+      }))
+  }
+
+  updateSameTargetExecutableTx(
+    tx: Pick<DbType, 'select' | 'update'>,
+    agentId: string,
+    executable: string
+  ): LocalAgentRuntime | undefined {
+    const existing = this.bindingRows(tx, [agentId])[0]
+    if (!existing || !existing.provider.presetId) return undefined
+    const validation = LocalAgentConfigurationSchema.shape.executableOverride.safeParse(executable)
+    if (!validation.success || !validation.data) throw toDataApiError(validation.error)
+    const nextExecutable = validation.data
+    if (existing.provider.executable === nextExecutable) {
+      return bindingConfiguration(existing.binding, existing.provider)
+    }
+    const provider = tx
+      .update(providers)
+      .set({ executable: nextExecutable })
+      .where(eq(providers.id, existing.provider.id))
+      .returning()
+      .get()
+    return bindingConfiguration(existing.binding, provider)
   }
 
   setBindingTx(
