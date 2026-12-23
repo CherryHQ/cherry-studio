@@ -3,9 +3,10 @@ import useSWR, { useSWRConfig } from 'swr'
 
 import { useDataChange, useInvalidateCache, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
+import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
-import { toast } from '@renderer/services/toast'
-import { searchSkills } from '@renderer/utils/skillSearch'
+import { toastAppError } from '@renderer/services/AppErrorDetailService'
+import { searchSkills, SKILL_SEARCH_FAILED_ERROR } from '@renderer/utils/skillSearch'
 import type {
   InstalledSkill,
   LocalSkill,
@@ -48,19 +49,20 @@ const logger = loggerService.withContext('useSkills')
 const EMPTY_SKILLS: readonly InstalledSkill[] = Object.freeze([])
 
 function skillErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error ?? 'Unknown error')
+  if (error instanceof Error && error.message.trim().length > 0) return error.message
+  if (typeof error === 'string' && error.trim().length > 0) return error
+  return i18n.t('error.unknown')
+}
+
+function searchFailureMessage(cause: unknown): string {
+  if (cause instanceof Error && cause.message.trim().length > 0) return cause.message
+  if (typeof cause === 'string' && cause.trim().length > 0) return cause
+  return SKILL_SEARCH_FAILED_ERROR
 }
 
 function unwrapSkillResult<T>(result: SkillResult<T>): T {
   if (result.success) return result.data
   throw new Error(skillErrorMessage(result.error))
-}
-
-function reportSkillMutationError(action: string, error: unknown): string {
-  const message = skillErrorMessage(error)
-  logger.error(`Failed to ${action}`, { error: message })
-  toast.error(message)
-  return message
 }
 
 function logAndRethrowSkillMutationError(action: string, error: unknown): never {
@@ -299,7 +301,7 @@ export function useAvailableSkills(agentId?: string, workdir?: string, options: 
 export function useSystemSkills(enabled = true) {
   const [skills, setSkills] = useState<SystemSkillCandidate[]>([])
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [cause, setCause] = useState<unknown>(null)
   const [importing, setImporting] = useState<Set<string>>(() => new Set())
   const importingRef = useRef<Set<string>>(new Set())
   const invalidate = useInvalidateSkills()
@@ -309,22 +311,21 @@ export function useSystemSkills(enabled = true) {
     const requestId = ++requestIdRef.current
     if (!enabled) {
       setSkills([])
-      setError(null)
+      setCause(null)
       setLoading(false)
       return
     }
 
     setLoading(true)
-    setError(null)
+    setCause(null)
     try {
       const discovered = await ipcApi.request('skill.discover_system', {})
       if (requestId === requestIdRef.current) setSkills(discovered)
-    } catch (cause) {
+    } catch (caught) {
       if (requestId !== requestIdRef.current) return
-      const message = skillErrorMessage(cause)
       setSkills([])
-      setError(message)
-      logger.warn('Failed to discover system skills', { error: message })
+      setCause(caught)
+      logger.warn('Failed to discover system skills', { error: skillErrorMessage(caught) })
     } finally {
       if (requestId === requestIdRef.current) setLoading(false)
     }
@@ -337,8 +338,12 @@ export function useSystemSkills(enabled = true) {
     }
   }, [discover])
 
+  /** Imports a candidate; failures toast unless `onFailure` takes them, e.g. for inline display inside a modal. */
   const importSkill = useCallback(
-    async (skill: SystemSkillCandidate): Promise<InstalledSkill | null> => {
+    async (
+      skill: SystemSkillCandidate,
+      options?: { onFailure?: (cause: unknown) => void }
+    ): Promise<InstalledSkill | null> => {
       if (skill.status !== 'available') return null
       if (importingRef.current.has(skill.id)) return null
       importingRef.current.add(skill.id)
@@ -350,7 +355,17 @@ export function useSystemSkills(enabled = true) {
         return installed
       } catch (cause) {
         await discover()
-        reportSkillMutationError('import system skill', cause)
+        logger.error('Failed to import system skill', { error: skillErrorMessage(cause) })
+        if (options?.onFailure) {
+          options.onFailure(cause)
+          return null
+        }
+        const name = skill.name.trim() || i18n.t('settings.skills.source.system')
+        toastAppError(i18n.t('settings.skills.installFailed', { name }), cause, {
+          source: 'skills',
+          operation: 'skill.import_system',
+          recordId: skill.id
+        })
         return null
       } finally {
         importingRef.current.delete(skill.id)
@@ -364,7 +379,15 @@ export function useSystemSkills(enabled = true) {
     [discover, invalidate]
   )
 
-  return { skills, loading, error, importSkill, importing, refresh: discover }
+  return {
+    skills,
+    loading,
+    error: cause == null ? null : skillErrorMessage(cause),
+    cause,
+    importSkill,
+    importing,
+    refresh: discover
+  }
 }
 
 /**
@@ -373,7 +396,7 @@ export function useSystemSkills(enabled = true) {
 export function useSkillSearch(source?: SkillSearchSource) {
   const [results, setResults] = useState<SkillSearchResult[]>([])
   const [searching, setSearching] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [cause, setCause] = useState<unknown>(null)
   const abortRef = useRef(0)
 
   const search = useCallback(
@@ -387,7 +410,7 @@ export function useSkillSearch(source?: SkillSearchSource) {
       }
 
       setSearching(true)
-      setError(null)
+      setCause(null)
 
       try {
         const data = await searchSkills(query, source)
@@ -395,9 +418,7 @@ export function useSkillSearch(source?: SkillSearchSource) {
           setResults(data)
         }
       } catch (err) {
-        if (requestId === abortRef.current) {
-          setError(err instanceof Error ? err.message : 'Search failed')
-        }
+        if (requestId === abortRef.current) setCause(err)
       } finally {
         if (requestId === abortRef.current) {
           setSearching(false)
@@ -411,10 +432,17 @@ export function useSkillSearch(source?: SkillSearchSource) {
     abortRef.current++
     setResults([])
     setSearching(false)
-    setError(null)
+    setCause(null)
   }, [])
 
-  return { results, searching, error, search, clear }
+  return {
+    results,
+    searching,
+    error: cause == null ? null : searchFailureMessage(cause),
+    cause,
+    search,
+    clear
+  }
 }
 
 /**
@@ -446,14 +474,14 @@ export function useSkillInstall() {
   }, [])
 
   const install = useCallback(
-    async (installSource: string): Promise<{ skill: InstalledSkill | null; error?: string }> => {
+    async (installSource: string): Promise<{ skill: InstalledSkill | null; error?: string; cause?: unknown }> => {
       beginInstalling(installSource)
       try {
         const skill = unwrapSkillResult(await ipcApi.request('skill.install', { installSource }))
         await refreshSkillsBestEffort(invalidate)
         return { skill }
       } catch (err) {
-        return { skill: null, error: skillErrorMessage(err) }
+        return { skill: null, error: skillErrorMessage(err), cause: err }
       } finally {
         finishInstalling(installSource)
       }

@@ -265,6 +265,8 @@ it('keeps unexpected failures in the error and retry path', async () => {
   await act(async () => router.navigate({ to: '/app/scheduled-tasks', search: { taskId: 'completed-0' } }))
   expect(await screen.findByRole('alert')).toHaveTextContent(en['scheduledTasks.unavailable'])
   expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
+  expect(screen.getByRole('button', { name: en['common.detail'] })).toBeVisible()
+  expect(screen.queryByText(/transport timeout/)).not.toBeInTheDocument()
   expect(screen.queryByText('recent stored result')).not.toBeInTheDocument()
 })
 

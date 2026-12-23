@@ -9,6 +9,7 @@ import {
   redactDiagnosticText,
   redactLiteral,
   redactRecord,
+  redactSecretLiterals,
   redactSecretText,
   redactSecretTokens,
   redactServerKey,
@@ -415,6 +416,69 @@ describe('redactLiteral', () => {
   it('ignores an empty secret instead of destroying the text', () => {
     expect(redactLiteral('text', '')).toBe('text')
     expect(redactLiteral('text', undefined)).toBe('text')
+  })
+})
+
+describe('redactSecretLiterals', () => {
+  it('masks every known secret in nested strings and leaves other values intact', () => {
+    const value = { statusCode: 401, body: { detail: ['bad key gw7Qx9LmZ2vR4nT8'] }, note: 'other gw7Qx9LmZ2vR4nT8' }
+    expect(redactSecretLiterals(value, ['gw7Qx9LmZ2vR4nT8'])).toEqual({
+      statusCode: 401,
+      body: { detail: [`bad key ${REDACTED}`] },
+      note: `other ${REDACTED}`
+    })
+  })
+
+  it('ignores an empty secret instead of destroying the text', () => {
+    expect(redactSecretLiterals('text', [''])).toBe('text')
+  })
+
+  // A shorter key masked first used to break the longer key's match and leak its suffix.
+  it('masks a longer secret whole when a shorter secret is its prefix, in either order', () => {
+    expect(redactSecretLiterals('key gw7Qx9LmZ2vR4nT8', ['gw7Qx9Lm', 'gw7Qx9LmZ2vR4nT8'])).toBe(`key ${REDACTED}`)
+    expect(redactSecretLiterals('key gw7Qx9LmZ2vR4nT8', ['gw7Qx9LmZ2vR4nT8', 'gw7Qx9Lm'])).toBe(`key ${REDACTED}`)
+  })
+
+  it('masks secrets that partially overlap in the original text without leaving either tail', () => {
+    const result = redactSecretLiterals('token abcXYZdef end', ['abcXYZ', 'XYZdef'])
+    expect(result).toBe(`token ${REDACTED} end`)
+  })
+
+  // Providers echo a rejected key inside a JSON body, which escapes quotes, backslashes and non-ASCII.
+  it('masks a secret echoed in escaped JSON, doubly serialized JSON, ASCII-only JSON or a URL', () => {
+    const secret = 'gw7"Qx\\9<é>&Lm'
+    const body = JSON.stringify({ error: { message: `invalid key ${secret}` } })
+    const echoes = {
+      body,
+      nested: JSON.stringify({ responseBody: body }),
+      ascii: body.replace(/[<>&\u007f-\uffff]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`),
+      url: `https://api.example.com/v1?key=${encodeURIComponent(secret)}`
+    }
+
+    const redacted = redactSecretLiterals(echoes, [secret])
+
+    for (const text of Object.values(redacted)) {
+      expect(text).toContain(REDACTED)
+      expect(text).not.toMatch(/Qx/)
+    }
+  })
+
+  // Other JSON encoders (System.Text.Json, for one) write `"` as " and use uppercase hex, which JSON.stringify never emits.
+  it.each([
+    ['\\u escapes with uppercase hex', 'gw7\\u0022Qx\\u005C9\\u003C\\u00E9\\u003E\\u0026Lm'],
+    ['simple and \\u escapes mixed', 'gw7\\"Qx\\u005c9<\\u00e9>&Lm'],
+    ['\\u escapes serialized twice', 'gw7\\\\u0022Qx\\\\u005C9\\\\u003C\\\\u00E9\\\\u003E\\\\u0026Lm']
+  ])('masks a secret echoed with %s', (_label, spelling) => {
+    const secret = 'gw7"Qx\\9<é>&Lm'
+    expect(redactSecretLiterals(`{"error":"invalid key ${spelling} rejected"}`, [secret])).toBe(
+      `{"error":"invalid key ${REDACTED} rejected"}`
+    )
+  })
+
+  // Span maps index UTF-16 units; counting code points would drop the last unit after an astral character.
+  it('masks an escaped echo that ends the text after raw and escaped surrogate pairs', () => {
+    const text = '😀 \\uD83D\\uDE00 key gw7\\u0022Qx\\u005C9'
+    expect(redactSecretLiterals(text, ['gw7"Qx\\9'])).toBe(`😀 \\uD83D\\uDE00 key ${REDACTED}`)
   })
 })
 

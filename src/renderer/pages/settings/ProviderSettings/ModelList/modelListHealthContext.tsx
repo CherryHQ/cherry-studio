@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { createContext, use, useCallback, useMemo, useState } from 'react'
+import { createContext, use, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
@@ -12,7 +12,7 @@ import type {
 } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { toast } from '@renderer/services/toast'
 import type { Model } from '@shared/data/types/model'
-import type { ApiKeyEntry } from '@shared/data/types/provider'
+import type { ApiKeyEntry, ProviderSettings } from '@shared/data/types/provider'
 
 import { useHealthCheck } from './useHealthCheck'
 
@@ -22,6 +22,8 @@ interface ModelListHealthRunContextValue {
   providerId: string
   models: readonly Model[]
   apiKeyEntries: readonly ApiKeyEntry[]
+  /** Sent with every check request, so error details must mask these values too. */
+  extraHeaders: ProviderSettings['extraHeaders']
   canSelectApiKey: boolean
   requiresApiKey: boolean
   modelCheckOpen: boolean
@@ -60,8 +62,13 @@ export function ModelListHealthProvider({ providerId, children }: { providerId: 
   const resetSingleModelResult = single.resetSingleModelResult
   const { updateApiKey } = useProviderMutations(providerId)
   const [modelCheckOpen, setModelCheckOpen] = useState(false)
+  const modelCheckOpenRef = useRef(modelCheckOpen)
   const [savingKeyId, setSavingKeyId] = useState<string | null>(null)
   const isModelChecking = isSingleModelChecking || isHealthChecking
+
+  useLayoutEffect(() => {
+    modelCheckOpenRef.current = modelCheckOpen
+  }, [modelCheckOpen])
 
   const openModelCheck = useCallback(() => {
     resetSingleModelResult()
@@ -72,7 +79,8 @@ export function ModelListHealthProvider({ providerId, children }: { providerId: 
   const startSingleModelCheck = useCallback(
     async (config: { model: Model; keySelection: ModelCheckKeySelection }) => {
       if (isHealthChecking || isSingleModelChecking) return 'failed' as const
-      const outcome = await runSingleModel(config)
+      // The open dialog shows the failed result inline; a toast is only needed once it has been closed.
+      const outcome = await runSingleModel({ ...config, isFailureShownInline: () => modelCheckOpenRef.current })
       if (outcome === 'passed') setModelCheckOpen(false)
       return outcome
     },
@@ -111,6 +119,7 @@ export function ModelListHealthProvider({ providerId, children }: { providerId: 
       providerId,
       models: single.models,
       apiKeyEntries: credentials.apiKeyEntries,
+      extraHeaders: single.extraHeaders,
       canSelectApiKey: credentials.canSelectApiKey,
       requiresApiKey: credentials.requiresApiKey,
       modelCheckOpen,
@@ -131,6 +140,7 @@ export function ModelListHealthProvider({ providerId, children }: { providerId: 
       credentials.apiKeyEntries,
       credentials.canSelectApiKey,
       credentials.requiresApiKey,
+      single.extraHeaders,
       all.completedModelStatuses,
       isHealthChecking,
       closeModelCheck,

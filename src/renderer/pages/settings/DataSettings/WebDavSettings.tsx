@@ -4,8 +4,10 @@ import type { FC } from 'react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Input, RowFlex, Switch, WarnTooltip, HelpTooltip } from '@cherrystudio/ui'
+import { Button, HelpTooltip, Input, RowFlex, Switch } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import {
   SettingDivider,
   SettingGroup,
@@ -81,18 +83,38 @@ const WebDavSettings: FC = () => {
     return (
       <RowFlex className="items-center gap-1.25">
         {webdavSync.syncing && <RefreshCw className="animate-spin" size={14} />}
-        {!webdavSync.syncing && webdavSync.lastSyncError && (
-          <WarnTooltip
-            content={`${t('settings.data.webdav.syncError')}: ${webdavSync.lastSyncError}`}
-            iconProps={{ color: 'var(--error)' }}
-          />
-        )}
         {webdavSync.lastSyncTime && (
           <span style={{ color: SYNC_STATUS_COLOR }}>
             {t('settings.data.webdav.lastSync')}: {dayjs(webdavSync.lastSyncTime).format('HH:mm:ss')}
           </span>
         )}
       </RowFlex>
+    )
+  }
+
+  const renderSyncError = () => {
+    if (!webdavHost || webdavSync.syncing || !webdavSync.lastSyncError) return null
+
+    // A failed cleanup still stored the backup, so it must not read as a failed backup.
+    const summary =
+      webdavSync.lastSyncOutcome === 'cleanup_failed'
+        ? t('message.backup.cleanup_failed')
+        : t('settings.data.webdav.syncError')
+
+    return (
+      <ErrorNotice
+        variant="inline"
+        className="mb-2"
+        title={summary}
+        detail={
+          <ErrorDetailAction
+            error={webdavSync.lastSyncCause ?? webdavSync.lastSyncError}
+            message={summary}
+            source="settings.data.webdav"
+            operation="backup.sync"
+          />
+        }
+      />
     )
   }
 
@@ -236,6 +258,7 @@ const WebDavSettings: FC = () => {
               <SettingRowTitle>{t('settings.data.webdav.syncStatus')}</SettingRowTitle>
               {renderSyncStatus()}
             </SettingRow>
+            {renderSyncError()}
           </>
         )}
         <SettingDivider className={settingsFlatDividerClassName} />

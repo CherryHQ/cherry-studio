@@ -15,9 +15,11 @@ import {
   ModelCheckCredentialsError
 } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import { enableProviderWhenModelsAvailable } from '@renderer/pages/settings/ProviderSettings/utils/providerEnablement'
+import { providerRequestSecrets } from '@renderer/pages/settings/ProviderSettings/utils/providerModelSetup'
 import { toast } from '@renderer/services/toast'
 import { LocalizedToastError } from '@renderer/utils/errorToast'
 import type { Model } from '@shared/data/types/model'
+import { redactSecretLiterals } from '@shared/utils/redaction'
 
 import { PROVIDER_SETTINGS_MODEL_SWR_OPTIONS } from './constants'
 import { ModelCheckCredentialsSaveError, type ModelCheckCredentialsState } from './useModelCheckCredentials'
@@ -64,11 +66,14 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
     async ({
       model,
       keySelection,
-      notify = true
+      notify = true,
+      isFailureShownInline
     }: {
       model: Model
       keySelection: ModelCheckKeySelection
       notify?: boolean
+      /** Read when the probe fails: true while an open surface renders the stored failed result itself. */
+      isFailureShownInline?: () => boolean
     }): Promise<'passed' | 'failed'> => {
       if (!provider) {
         return 'failed' as const
@@ -87,7 +92,8 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
           modelName: model.name,
           category: error instanceof ModelCheckCredentialsError ? 'auth' : undefined,
           actions: {
-            retry: async () => (await startSingleModelCheck({ model, keySelection, notify: false })) === 'passed'
+            retry: async () =>
+              (await startSingleModelCheck({ model, keySelection, notify: false, isFailureShownInline })) === 'passed'
           },
           isCurrent: () => feedbackScope.active
         })
@@ -96,8 +102,18 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
         const credentials = await prepareCredentials(keySelection, controller.signal)
         if (runId !== runIdRef.current || controller.signal.aborted) return 'failed' as const
 
-        const keyResults = await checkModelWithMultipleKeys(model, credentials, 15000, controller.signal)
+        const rawKeyResults = await checkModelWithMultipleKeys(model, credentials, 15000, controller.signal)
         if (runId !== runIdRef.current || controller.signal.aborted) return 'failed' as const
+        // Providers may echo a credential with no recognizable prefix; mask what was sent before any result leaves here.
+        const sentSecrets = providerRequestSecrets(
+          credentials.map((credential) => (credential.kind === 'api-key' ? credential.entry.key : '')),
+          provider.settings?.extraHeaders
+        )
+        const keyResults = rawKeyResults.map((keyResult) =>
+          keyResult.kind === 'failed'
+            ? { ...keyResult, error: redactSecretLiterals(keyResult.error, sentSecrets) }
+            : keyResult
+        )
 
         const analysis = aggregateApiKeyResults(keyResults)
         const result: ModelWithStatus =
@@ -148,6 +164,9 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
         }
         // Mixed failures use credential order; keep the aggregate for the results panel.
         const error = keyResults.find((keyResult) => keyResult.kind === 'failed')?.error ?? result.error
+        // One failure keeps one Details occurrence: the open dialog's inline notice already carries it,
+        // and a toast retry that returns without throwing closes its toast.
+        if (isFailureShownInline?.()) return 'failed' as const
         if (!notify) throw error ?? new Error(i18n.t('settings.models.check.failed_to_start'))
         reportFailure(error)
         return 'failed' as const
@@ -194,6 +213,7 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
 
   return {
     models,
+    extraHeaders: provider?.settings?.extraHeaders,
     isSingleModelChecking,
     singleModelResult,
     resetSingleModelResult,

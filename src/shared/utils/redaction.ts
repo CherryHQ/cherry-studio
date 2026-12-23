@@ -314,3 +314,113 @@ export function redactLiteral(text: string, secret: string | undefined): string 
   if (!secret) return text
   return text.split(secret).join(REDACTED)
 }
+
+/** Text with each character's span in the original string, so a match found after decoding maps back. */
+interface DecodedLayer {
+  readonly text: string
+  readonly starts: readonly number[]
+  readonly ends: readonly number[]
+}
+
+const JSON_SIMPLE_ESCAPES: Readonly<Record<string, string>> = {
+  '"': '"',
+  '\\': '\\',
+  '/': '/',
+  b: '\b',
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t'
+}
+const JSON_UNICODE_ESCAPE = /^u[0-9a-fA-F]{4}/
+// A secret can sit in a provider body that was itself serialized into another JSON string.
+const MAX_JSON_ESCAPE_DEPTH = 3
+
+// Undoes one level of JSON string escaping as any encoder may write it (`"`, `\"`, upper- or lowercase hex).
+function unescapeJsonLayer(layer: DecodedLayer): DecodedLayer {
+  const { text, starts, ends } = layer
+  let decoded = ''
+  const decodedStarts: number[] = []
+  const decodedEnds: number[] = []
+  for (let index = 0; index < text.length;) {
+    let length = 1
+    let char = text[index]
+    if (char === '\\') {
+      const rest = text.slice(index + 1, index + 6)
+      if (JSON_UNICODE_ESCAPE.test(rest)) {
+        char = String.fromCharCode(Number.parseInt(rest.slice(1), 16))
+        length = 6
+      } else if (rest[0] !== undefined && Object.hasOwn(JSON_SIMPLE_ESCAPES, rest[0])) {
+        char = JSON_SIMPLE_ESCAPES[rest[0]]
+        length = 2
+      }
+    }
+    decoded += char
+    decodedStarts.push(starts[index])
+    decodedEnds.push(ends[index + length - 1])
+    index += length
+  }
+  return { text: decoded, starts: decodedStarts, ends: decodedEnds }
+}
+
+// A provider can echo a credential inside JSON (escaped by any encoder, possibly serialized again) or a URL.
+// Each secret is searched in the text and in each JSON-unescaped layer, and hits map back to original spans.
+function literalSpans(text: string, secrets: readonly string[]): Array<[number, number]> {
+  const needles = [...new Set(secrets.flatMap((secret) => (secret ? [secret, encodeURIComponent(secret)] : [])))]
+  const spans: Array<[number, number]> = []
+  const collect = (haystack: string, toSpan: (at: number, length: number) => [number, number]) => {
+    for (const needle of needles) {
+      for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
+        spans.push(toSpan(at, needle.length))
+      }
+    }
+  }
+  collect(text, (at, length) => [at, at + length])
+  if (!text.includes('\\')) return spans
+  let layer: DecodedLayer = {
+    text,
+    starts: Array.from({ length: text.length }, (_, index) => index),
+    ends: Array.from({ length: text.length }, (_, index) => index + 1)
+  }
+  for (let depth = 1; depth <= MAX_JSON_ESCAPE_DEPTH && layer.text.includes('\\'); depth++) {
+    layer = unescapeJsonLayer(layer)
+    const { starts, ends } = layer
+    collect(layer.text, (at, length) => [starts[at], ends[at + length - 1]])
+  }
+  return spans
+}
+
+// Matches are found in the original text and overlapping spans merged, so masking one secret
+// never breaks the match of a longer or overlapping one and leaks its remainder.
+function maskLiteralSpans(text: string, secrets: readonly string[], replacement: string): string {
+  const spans = literalSpans(text, secrets)
+  if (spans.length === 0) return text
+  spans.sort((left, right) => left[0] - right[0])
+  let masked = ''
+  let cursor = 0
+  let [start, end] = spans[0]
+  for (const [nextStart, nextEnd] of spans.slice(1)) {
+    if (nextStart < end) {
+      end = Math.max(end, nextEnd)
+      continue
+    }
+    masked += text.slice(cursor, start) + replacement
+    cursor = end
+    start = nextStart
+    end = nextEnd
+  }
+  return masked + text.slice(cursor, start) + replacement + text.slice(end)
+}
+
+/** Redact exact runtime-known secret literals from every string nested in a JSON-like value. */
+export function redactSecretLiterals<T>(value: T, secrets: readonly string[], replacement: string = REDACTED): T {
+  const redact = (val: unknown): unknown => {
+    if (typeof val === 'string') return maskLiteralSpans(val, secrets, replacement)
+    if (Array.isArray(val)) return val.map(redact)
+    if (val && typeof val === 'object') {
+      return Object.fromEntries(Object.entries(val).map(([key, item]) => [key, redact(item)]))
+    }
+    return val
+  }
+  return redact(value) as T
+}

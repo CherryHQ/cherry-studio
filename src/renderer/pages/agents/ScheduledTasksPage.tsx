@@ -10,6 +10,8 @@ import { ConversationNavigationPane } from '@renderer/components/chat/shell/Conv
 import ConversationShell from '@renderer/components/chat/shell/ConversationShell'
 import { ConversationSidebarToggleButton } from '@renderer/components/chat/shell/ConversationSidebarToggleButton'
 import { useMarkConversationRead } from '@renderer/components/ConversationNotificationRuntime'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useTaskRunAttention, useTaskRuns } from '@renderer/hooks/agent/useTaskRuns'
@@ -315,12 +317,24 @@ export default function ScheduledTasksPage() {
     ) : (
       <div
         className="flex h-full flex-col items-center justify-center gap-3 p-6 text-sm text-muted-foreground"
-        role={taskError ? 'alert' : 'status'}>
-        <p>{taskError ? t('scheduledTasks.unavailable') : taskLoading ? t('common.loading') : null}</p>
-        {!!taskError && (
-          <Button variant="outline" onClick={() => void refreshTask()}>
-            {t('common.retry')}
-          </Button>
+        role={taskError ? undefined : 'status'}>
+        {taskError ? (
+          <ErrorNotice
+            className="w-full max-w-lg text-left"
+            title={t('scheduledTasks.unavailable')}
+            action={{ label: t('common.retry'), onClick: () => void refreshTask() }}
+            detail={
+              <ErrorDetailAction
+                error={taskError}
+                message={t('scheduledTasks.unavailable')}
+                source="agent.tasks"
+                operation="task.load"
+                {...(taskId ? { recordId: taskId } : {})}
+              />
+            }
+          />
+        ) : (
+          <p>{taskLoading ? t('common.loading') : null}</p>
         )}
       </div>
     )
@@ -378,12 +392,24 @@ export default function ScheduledTasksPage() {
           <SelectableTaskFormDialog
             agentNotice={
               !agentsLoading &&
-              (agentsError || !availableAgents?.items.length) && (
-                <div role="status" className="flex items-center gap-2 p-3">
-                  {agentsError ? t('agent.tasks.error.loadFailed') : t('settings.scheduledTasks.noAgents')}
-                  {agentsError ? (
-                    <Button onClick={() => void refreshAgents()}>{t('common.retry')}</Button>
-                  ) : (
+              (agentsError ? (
+                <ErrorNotice
+                  variant="inline"
+                  title={t('agent.tasks.error.loadFailed')}
+                  action={{ label: t('common.retry'), onClick: () => void refreshAgents() }}
+                  detail={
+                    <ErrorDetailAction
+                      error={agentsError}
+                      message={t('agent.tasks.error.loadFailed')}
+                      source="agent.tasks"
+                      operation="agent.list"
+                    />
+                  }
+                />
+              ) : (
+                !availableAgents?.items.length && (
+                  <div role="status" className="flex items-center gap-2 p-3">
+                    {t('settings.scheduledTasks.noAgents')}
                     <Button
                       onClick={() => {
                         changeCreateOpen(false)
@@ -391,9 +417,9 @@ export default function ScheduledTasksPage() {
                       }}>
                       {t('title.work')}
                     </Button>
-                  )}
-                </div>
-              )
+                  </div>
+                )
+              ))
             }
             open={createOpen}
             agents={availableAgents?.items ?? []}

@@ -14,6 +14,8 @@ import {
   DialogTitle,
   Label
 } from '@cherrystudio/ui'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { cacheService } from '@renderer/data/CacheService'
 import { ipcApi } from '@renderer/ipc'
 
@@ -51,11 +53,11 @@ function BrowserClearContent({
 }) {
   const { t } = useTranslation()
   const [selected, setSelected] = useState({ history: false, site_data: false, cache: true })
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<unknown>(null)
 
   const clear = async () => {
     setBusy(true)
-    setError(false)
+    setError(null)
     try {
       let rememberedPagesCleared = false
       for (const { kind } of categories) {
@@ -68,8 +70,8 @@ function BrowserClearContent({
         setSelected((current) => ({ ...current, [kind]: false }))
       }
       onDone()
-    } catch {
-      setError(true)
+    } catch (caught) {
+      setError(caught)
     } finally {
       setBusy(false)
     }
@@ -104,11 +106,20 @@ function BrowserClearContent({
           </ControlRow>
         ))}
       </div>
-      {error && (
-        <p role="alert" className="text-error text-sm">
-          {t('settings.browser.clearError')}
-        </p>
-      )}
+      {error ? (
+        <ErrorNotice
+          variant="inline"
+          title={t('settings.browser.clearError')}
+          detail={
+            <ErrorDetailAction
+              error={error}
+              message={t('settings.browser.clearError')}
+              source="settings.browser"
+              operation="browser.clear"
+            />
+          }
+        />
+      ) : null}
       <DialogFooter>
         <DialogClose asChild>
           <Button variant="outline" disabled={busy}>

@@ -1,15 +1,18 @@
 import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as CherryUiModule from '@cherrystudio/ui'
+import type * as AppErrorDetailService from '@renderer/services/AppErrorDetailService'
 import type { SystemSkillCandidate } from '@shared/types/skill'
 
 import { SystemSkillDialog } from '../SystemSkillDialog'
 
-const { importSkillMock, toastSuccess, useSystemSkillsMock } = vi.hoisted(() => ({
+const { importSkillMock, openErrorDetail, toastSuccess, useSystemSkillsMock } = vi.hoisted(() => ({
   importSkillMock: vi.fn(),
+  openErrorDetail: vi.fn().mockResolvedValue('opened'),
   toastSuccess: vi.fn(),
   useSystemSkillsMock: vi.fn()
 }))
@@ -43,7 +46,13 @@ vi.mock('@renderer/services/toast', () => ({
   toast: { success: toastSuccess }
 }))
 
-vi.mock('@cherrystudio/ui', () => ({
+vi.mock('@renderer/services/AppErrorDetailService', async (importOriginal) => ({
+  ...(await importOriginal<typeof AppErrorDetailService>()),
+  appErrorDetailService: { openAppErrorDetail: openErrorDetail }
+}))
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => ({
+  Alert: (await importOriginal<typeof CherryUiModule>()).Alert,
   ScrollArea: MockCherrystudioUI.ScrollArea,
   Button: ({ children, size, variant, ...props }: ComponentProps<'button'> & { size?: string; variant?: string }) => {
     void size
@@ -59,10 +68,11 @@ vi.mock('@cherrystudio/ui', () => ({
   DialogContent: ({ children }: { children?: ReactNode }) => <div role="dialog">{children}</div>,
   DialogHeader: ({ children }: { children?: ReactNode }) => <header>{children}</header>,
   DialogTitle: ({ children }: { children?: ReactNode }) => <h2>{children}</h2>,
-  EmptyState: ({ description, title }: { description?: string; title?: string }) => (
+  EmptyState: ({ description, detail, title }: { description?: string; detail?: ReactNode; title?: string }) => (
     <div>
-      {title}
-      {description}
+      {title ? <div>{title}</div> : null}
+      {description ? <div>{description}</div> : null}
+      {detail}
     </div>
   ),
   Input: (props: ComponentProps<'input'>) => <input {...props} />,
@@ -88,8 +98,36 @@ describe('SystemSkillDialog', () => {
 
     await user.click(screen.getByRole('button', { name: 'library.system_skill.import' }))
 
-    expect(importSkillMock).toHaveBeenCalledWith(candidate)
+    expect(importSkillMock).toHaveBeenCalledWith(candidate, expect.anything())
     expect(toastSuccess).toHaveBeenCalledWith('library.system_skill.import_success:System Skill')
+  })
+
+  it('keeps an import failure inside the dialog with keyboard-reachable Details', async () => {
+    const failure = new Error('import rejected')
+    importSkillMock.mockImplementation(async (_skill, options?: { onFailure?: (cause: unknown) => void }) => {
+      options?.onFailure?.(failure)
+      return null
+    })
+    const user = userEvent.setup()
+    render(<SystemSkillDialog mode="manage" open onOpenChange={vi.fn()} />)
+    const dialog = screen.getByRole('dialog')
+
+    await user.click(within(dialog).getByRole('button', { name: 'library.system_skill.import' }))
+
+    expect(await within(dialog).findByText('settings.skills.installFailed:System Skill')).toBeVisible()
+    expect(within(dialog).queryByText('import rejected')).not.toBeInTheDocument()
+    const details = within(dialog).getByRole('button', { name: 'common.detail' })
+    for (let step = 0; step < 10 && document.activeElement !== details; step++) await user.tab()
+    expect(details).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(openErrorDetail).toHaveBeenCalledTimes(1))
+    expect(openErrorDetail.mock.calls[0][0].context).toMatchObject({
+      message: 'import rejected',
+      source: 'skills',
+      operation: 'skill.import_system',
+      recordId: 'candidate-1'
+    })
+    expect(toastSuccess).not.toHaveBeenCalled()
   })
 
   it('imports without enabling from agent creation', async () => {
@@ -199,5 +237,23 @@ describe('SystemSkillDialog', () => {
     expect(screen.queryByText('System Skill')).not.toBeInTheDocument()
     expect(screen.queryByText('Other Skill')).not.toBeInTheDocument()
     expect(screen.getByText('common.no_results')).toBeInTheDocument()
+  })
+
+  it('shows a translated discover failure and details without the raw cause', () => {
+    const failure = new Error('discover down')
+    useSystemSkillsMock.mockReturnValue({
+      skills: [],
+      loading: false,
+      error: failure.message,
+      cause: failure,
+      importSkill: importSkillMock,
+      importing: new Set<string>()
+    })
+
+    render(<SystemSkillDialog mode="manage" open onOpenChange={vi.fn()} />)
+
+    expect(screen.getByText('library.system_skill.load_failed')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'common.detail' })).toBeInTheDocument()
+    expect(screen.queryByText('discover down')).not.toBeInTheDocument()
   })
 })

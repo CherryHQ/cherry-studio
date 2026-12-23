@@ -4,7 +4,7 @@ import { fileTypeFromBuffer } from 'file-type'
 import { t } from '@main/i18n'
 import { type FileAttachment, type ImageAttachment, MAX_FILE_SIZE_BYTES } from '@main/utils/downloadAsBase64'
 import type { FeishuDomain } from '@shared/data/types/channel'
-import type { ChannelQrStatus } from '@shared/ipc/schemas/channel'
+import type { ChannelQrFailureReason, ChannelQrStatus } from '@shared/ipc/schemas/channel'
 
 import {
   ChannelAdapter,
@@ -13,7 +13,7 @@ import {
   type SendMessageOptions
 } from '../../ChannelAdapter'
 import { isSlashCommand } from '../../constants'
-import { FILE_EXTENSION_MIME_MAP, splitMarkdownMessage } from '../../utils'
+import { FILE_EXTENSION_MIME_MAP, qrFailureReason, splitMarkdownMessage } from '../../utils'
 import { registrationBegin, registrationPoll } from './FeishuAppRegistration'
 import { createFeishuHttpInstance } from './FeishuHttpInstance'
 
@@ -458,15 +458,22 @@ class FeishuAdapter extends ChannelAdapter {
       .catch((error) => {
         if (signal.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
         const errorMessage = error instanceof Error ? error.message : String(error)
-        this.emitQrLogin('', /expired|timed out/i.test(errorMessage) ? 'expired' : 'error')
+        if (/expired|timed out/i.test(errorMessage)) this.emitQrLogin('', 'expired')
+        else this.emitQrLogin('', 'error', undefined, undefined, qrFailureReason(error))
         this.log.warn(`Registration failed: ${errorMessage}`)
       })
   }
 
-  private emitQrLogin(url: string, status: ChannelQrStatus, appId?: string, appSecret?: string): void {
+  private emitQrLogin(
+    url: string,
+    status: ChannelQrStatus,
+    appId?: string,
+    appSecret?: string,
+    reason?: ChannelQrFailureReason
+  ): void {
     this.emit('qrLogin', {
       type: 'feishu',
-      data: { channelId: this.channelId, url, status, appId, appSecret }
+      data: { channelId: this.channelId, url, status, appId, appSecret, ...(reason ? { reason } : {}) }
     } satisfies ChannelQrLoginEvent)
   }
 

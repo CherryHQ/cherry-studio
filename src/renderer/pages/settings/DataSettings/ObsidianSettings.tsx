@@ -1,5 +1,4 @@
-import type { FC } from 'react'
-import { useEffect, useState } from 'react'
+import { type FC, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -14,6 +13,8 @@ import {
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import {
   SettingDivider,
   SettingGroup,
@@ -23,6 +24,7 @@ import {
 } from '@renderer/components/SettingsPrimitives'
 import { ipcApi } from '@renderer/ipc'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
+import { toastAppError } from '@renderer/services/AppErrorDetailService'
 import {
   findPreferredObsidianVault,
   getObsidianVaultOptions,
@@ -44,41 +46,60 @@ const ObsidianSettings: FC = () => {
 
   const [vaults, setVaults] = useState<ObsidianVaultOption[]>([])
   const [loading, setLoading] = useState<boolean>(false)
-  const [error, setError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<unknown>(null)
+  // A rejected write rolls the preference back to empty, which would re-trigger automatic selection forever.
+  const autoSelectRejectedRef = useRef(false)
+
+  const saveVault = useCallback(
+    async (preference: string, automatic = false) => {
+      try {
+        await setDefaultObsidianVault(preference)
+      } catch (cause) {
+        if (automatic) autoSelectRejectedRef.current = true
+        logger.error('Failed to save Obsidian vault', cause as Error)
+        toastAppError(t('common.save_failed'), cause, {
+          source: 'settings.obsidian',
+          operation: 'obsidian.vault.save',
+          recordId: preference
+        })
+      }
+    },
+    [setDefaultObsidianVault, t]
+  )
 
   useEffect(() => {
     const fetchVaults = async () => {
       try {
         setLoading(true)
-        setError(null)
+        setLoadError(null)
         const vaultsData = getObsidianVaultOptions(await ipcApi.request('export.obsidian.get_vaults'))
 
         if (vaultsData.length === 0) {
-          setError(t('settings.data.obsidian.default_vault_no_vaults'))
-          setLoading(false)
           return
         }
 
         setVaults(vaultsData)
 
-        if (!defaultObsidianVault && vaultsData.length > 0) {
-          void setDefaultObsidianVault(vaultsData[0].preference)
+        if (!defaultObsidianVault && !autoSelectRejectedRef.current) {
+          void saveVault(vaultsData[0].preference, true)
         }
-      } catch (error) {
-        logger.error('Failed to fetch Obsidian vaults', error as Error)
-        setError(t('settings.data.obsidian.default_vault_fetch_error'))
+      } catch (caught) {
+        logger.error('Failed to fetch Obsidian vaults', caught as Error)
+        setLoadError(caught)
       } finally {
         setLoading(false)
       }
     }
 
     void fetchVaults()
-  }, [defaultObsidianVault, setDefaultObsidianVault, t])
+  }, [defaultObsidianVault, saveVault])
 
   const handleChange = (id: string) => {
     const vault = vaults.find((item) => item.id === id)
-    if (vault) void setDefaultObsidianVault(vault.preference)
+    if (vault) void saveVault(vault.preference)
   }
+
+  const fetchFailureSummary = t('settings.data.obsidian.default_vault_fetch_error')
 
   return (
     <>
@@ -105,8 +126,21 @@ const ObsidianSettings: FC = () => {
                   ))}
                 </SelectContent>
               </Select>
+            ) : loadError != null ? (
+              <ErrorNotice
+                variant="inline"
+                title={fetchFailureSummary}
+                detail={
+                  <ErrorDetailAction
+                    error={loadError}
+                    message={fetchFailureSummary}
+                    source="settings.obsidian"
+                    operation="obsidian.vaults.fetch"
+                  />
+                }
+              />
             ) : (
-              <EmptyState compact description={error || t('settings.data.obsidian.default_vault_no_vaults')} />
+              <EmptyState compact description={t('settings.data.obsidian.default_vault_no_vaults')} />
             )}
           </RowFlex>
         </SettingRow>

@@ -13,25 +13,44 @@ import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import type { SerializedError } from '@renderer/types/error'
 import { getBackupErrorTitleKey, getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
 import { uuid } from '@renderer/utils/uuid'
 import type { AutoBackupType } from '@shared/types/backup'
+import { isSafeErrorCode } from '@shared/utils/appError'
+import { redactDiagnosticText } from '@shared/utils/redaction'
 
+import { diagnosticErrorFromUnknown } from './AppErrorContextService'
 import { notificationService } from './notification'
 
 const logger = loggerService.withContext('BackupService')
 
+/** `upload_failed`: no backup was stored; `cleanup_failed`: the backup was stored but old backups were not removed. */
+export type RemoteSyncOutcome = 'upload_failed' | 'cleanup_failed'
+
 export interface RemoteSyncState {
   lastSyncTime: number | null
   syncing: boolean
+  /** Localized summary of the last failed sync. */
   lastSyncError: string | null
+  /** Redacted technical cause for Details; null when only a localized summary was recorded. */
+  lastSyncCause: SerializedError | null
+  lastSyncOutcome: RemoteSyncOutcome | null
+}
+
+const IDLE_SYNC_STATE: RemoteSyncState = {
+  lastSyncTime: null,
+  syncing: false,
+  lastSyncError: null,
+  lastSyncCause: null,
+  lastSyncOutcome: null
 }
 
 let backupSyncState: Record<AutoBackupType, RemoteSyncState> = {
-  webdav: { lastSyncTime: null, syncing: false, lastSyncError: null },
-  s3: { lastSyncTime: null, syncing: false, lastSyncError: null },
-  local: { lastSyncTime: null, syncing: false, lastSyncError: null },
-  nutstore: { lastSyncTime: null, syncing: false, lastSyncError: null }
+  webdav: IDLE_SYNC_STATE,
+  s3: IDLE_SYNC_STATE,
+  local: IDLE_SYNC_STATE,
+  nutstore: IDLE_SYNC_STATE
 }
 const backupSyncListeners = new Set<() => void>()
 
@@ -42,8 +61,41 @@ export const subscribeBackupSyncState = (listener: () => void) => {
 }
 
 export const setBackupSyncState = (type: AutoBackupType, patch: Partial<RemoteSyncState>) => {
-  backupSyncState = { ...backupSyncState, [type]: { ...backupSyncState[type], ...patch } }
+  // A plain-string error write replaces the whole failure, so a stale cause or outcome cannot outlive it.
+  const failureReset = 'lastSyncError' in patch ? { lastSyncCause: null, lastSyncOutcome: null } : {}
+  backupSyncState = { ...backupSyncState, [type]: { ...backupSyncState[type], ...failureReset, ...patch } }
   backupSyncListeners.forEach((listener) => listener())
+}
+
+const SYNC_OUTCOME_CODES: Record<RemoteSyncOutcome, string> = {
+  upload_failed: 'BACKUP_UPLOAD_FAILED',
+  cleanup_failed: 'BACKUP_CLEANUP_FAILED'
+}
+
+/**
+ * Sync-state patch for a failed or partial sync: the localized summary, the outcome, and a redacted
+ * technical cause. Without a technical error the summary stands in, tagged with the outcome code.
+ */
+export function remoteSyncFailure(
+  outcome: RemoteSyncOutcome,
+  message: string,
+  error?: unknown
+): Pick<RemoteSyncState, 'lastSyncError' | 'lastSyncCause' | 'lastSyncOutcome'> {
+  const serialized = error === undefined ? undefined : diagnosticErrorFromUnknown(error)
+  const redact = (text: string | null | undefined) => (text ? redactDiagnosticText(text) : null)
+  const statusCode = serialized?.statusCode
+  const code = serialized?.code
+  return {
+    lastSyncError: message,
+    lastSyncOutcome: outcome,
+    lastSyncCause: {
+      name: serialized?.name ?? null,
+      message: redact(serialized?.message) ?? message,
+      stack: redact(serialized?.stack),
+      ...(typeof statusCode === 'number' ? { statusCode } : {}),
+      code: isSafeErrorCode(code) ? code : SYNC_OUTCOME_CODES[outcome]
+    }
+  }
 }
 
 export async function recordManualBackupCompletion(type: AutoBackupType): Promise<void> {
@@ -147,7 +199,7 @@ export async function backupToWebdav({ customFileName = '' }: ManualBackupOption
       await recordManualBackupCompletion('webdav')
       if (cleanupFailed) {
         const message = i18n.t('message.backup.cleanup_failed')
-        setWebDAVSyncState({ lastSyncError: message })
+        setWebDAVSyncState(remoteSyncFailure('cleanup_failed', message))
         toast.warning(message)
       } else {
         setWebDAVSyncState({ lastSyncError: null })
@@ -155,12 +207,12 @@ export async function backupToWebdav({ customFileName = '' }: ManualBackupOption
       }
     } else {
       const message = i18n.t('message.backup.failed')
-      setWebDAVSyncState({ lastSyncError: message })
+      setWebDAVSyncState(remoteSyncFailure('upload_failed', message))
       toast.error(message)
     }
   } catch (error: any) {
     const message = getLocalizedBackupErrorMessage(error, 'message.backup.failed', { tlsCertificateHint: true })
-    setWebDAVSyncState({ lastSyncError: message })
+    setWebDAVSyncState(remoteSyncFailure('upload_failed', message, error))
     toast.error(message)
     logger.error('[Backup] backupToWebdav: Error uploading file to WebDAV:', error)
   } finally {

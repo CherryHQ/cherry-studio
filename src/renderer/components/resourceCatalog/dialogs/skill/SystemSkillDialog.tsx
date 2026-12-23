@@ -13,6 +13,8 @@ import {
   ScrollArea,
   Spinner
 } from '@cherrystudio/ui'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { ResourceCatalogSearchInput } from '@renderer/components/resourceCatalog/ResourceCatalogSearchInput'
 import { useSystemSkills } from '@renderer/hooks/useSkills'
 import { toast } from '@renderer/services/toast'
@@ -32,7 +34,10 @@ type Props = BaseProps &
 export function SystemSkillDialog({ mode, open, onOpenChange, onEnabled, selectedSkillIds }: Props) {
   const { t } = useTranslation()
   const [query, setQuery] = useState('')
-  const { skills, loading, error, importSkill, importing } = useSystemSkills(open)
+  // The dialog traps focus, so an import failure stays inside it rather than in a window toast.
+  const [importFailure, setImportFailure] = useState<{ skill: SystemSkillCandidate; cause: unknown } | null>(null)
+  const { skills, loading, error, cause, importSkill, importing } = useSystemSkills(open)
+  const loadFailureSummary = t('library.system_skill.load_failed')
   const visibleSkills = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase()
     if (!normalizedQuery) return skills
@@ -44,7 +49,8 @@ export function SystemSkillDialog({ mode, open, onOpenChange, onEnabled, selecte
 
   const handleImport = useCallback(
     async (skill: SystemSkillCandidate) => {
-      const installed = await importSkill(skill)
+      setImportFailure(null)
+      const installed = await importSkill(skill, { onFailure: (cause) => setImportFailure({ skill, cause }) })
       if (installed) toast.success(t('library.system_skill.import_success', { name: skill.name }))
     },
     [importSkill, t]
@@ -59,8 +65,19 @@ export function SystemSkillDialog({ mode, open, onOpenChange, onEnabled, selecte
     [mode, onEnabled, t]
   )
 
+  const importFailureSummary = importFailure
+    ? t('settings.skills.installFailed', {
+        name: importFailure.skill.name.trim() || t('settings.skills.source.system')
+      })
+    : ''
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) setImportFailure(null)
+        onOpenChange(nextOpen)
+      }}>
       <DialogContent
         closeOnOverlayClick
         size="xl"
@@ -78,6 +95,23 @@ export function SystemSkillDialog({ mode, open, onOpenChange, onEnabled, selecte
             placeholder={t('library.system_skill.search_placeholder')}
             className="mt-3"
           />
+          {importFailure ? (
+            <ErrorNotice
+              variant="inline"
+              title={importFailureSummary}
+              className="mt-3"
+              onDismiss={() => setImportFailure(null)}
+              detail={
+                <ErrorDetailAction
+                  error={importFailure.cause}
+                  message={importFailureSummary}
+                  source="skills"
+                  operation="skill.import_system"
+                  recordId={importFailure.skill.id}
+                />
+              }
+            />
+          ) : null}
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col">
@@ -86,7 +120,20 @@ export function SystemSkillDialog({ mode, open, onOpenChange, onEnabled, selecte
               <Spinner text={t('common.loading')} />
             </Center>
           ) : error ? (
-            <EmptyState title={t('common.error')} description={error} className="min-h-0 flex-1" />
+            <div className="flex min-h-0 flex-1 flex-col">
+              <EmptyState
+                title={loadFailureSummary}
+                className="min-h-0 flex-1"
+                detail={
+                  <ErrorDetailAction
+                    error={cause ?? error}
+                    message={loadFailureSummary}
+                    source="skills"
+                    operation="skill.discover_system"
+                  />
+                }
+              />
+            </div>
           ) : skills.length === 0 ? (
             <EmptyState
               title={t('library.system_skill.empty_title')}

@@ -4,7 +4,10 @@ import { useTranslation } from 'react-i18next'
 import { Alert, Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@cherrystudio/ui'
 import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
-import { importService } from '@renderer/services/import'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
+import { toastAppError } from '@renderer/services/AppErrorDetailService'
+import { type ImportFailureStage, importService } from '@renderer/services/import'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 
@@ -62,11 +65,14 @@ const PopupContainer: React.FC<Props> = ({ open, resolve, source }) => {
   const [selecting, setSelecting] = useState(false)
   const [importing, setImporting] = useState(false)
   const [importProgress, setImportProgress] = useState(0)
+  // The dialog traps focus, so a failure it survives keeps its Details inside it rather than in a toast.
+  const [failure, setFailure] = useState<{ cause: unknown; stage?: ImportFailureStage } | null>(null)
   const { t } = useTranslation()
   const config = IMPORT_CONFIG[source]
   const translations = config.translations
 
   const onOk = async () => {
+    setFailure(null)
     setSelecting(true)
     try {
       // Select conversation JSON file
@@ -99,11 +105,14 @@ const PopupContainer: React.FC<Props> = ({ open, resolve, source }) => {
         )
         resolve({})
       } else {
-        toast.error(result.error || t(translations.unknownError))
+        setFailure({ cause: result.error?.trim() || result, stage: result.failedStage })
       }
     } catch (error) {
       logger.error(`${config.loggerName} import failed:`, error as Error)
-      toast.error(t(translations.unknownError))
+      toastAppError(t(translations.unknownError), error, {
+        source: 'settings.import',
+        operation: `import.${source}`
+      })
       resolve({})
     } finally {
       setSelecting(false)
@@ -111,6 +120,9 @@ const PopupContainer: React.FC<Props> = ({ open, resolve, source }) => {
       setImportProgress(0)
     }
   }
+
+  // A valid export that failed to save must not send the user to re-check the file format.
+  const failureTitle = t(failure?.stage === 'persist' ? 'import.error.save_failed' : translations.unknownError)
 
   const onCancel = () => {
     resolve({})
@@ -160,6 +172,20 @@ const PopupContainer: React.FC<Props> = ({ open, resolve, source }) => {
               showIcon
             />
           )}
+          {failure ? (
+            <ErrorNotice
+              variant="inline"
+              title={failureTitle}
+              detail={
+                <ErrorDetailAction
+                  error={failure.cause}
+                  message={failureTitle}
+                  source="settings.import"
+                  operation={`import.${source}`}
+                />
+              }
+            />
+          ) : null}
         </div>
         <DialogFooter>
           <Button variant="outline" disabled={selecting || importing} onClick={onCancel}>
