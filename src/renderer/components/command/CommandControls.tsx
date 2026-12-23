@@ -79,17 +79,19 @@ export function CommandTooltip({
   command,
   children,
   label,
+  shortcutOnly = false,
   ...tooltipProps
 }: {
   command: CommandId
   children: React.ReactNode
   label?: React.ReactNode
+  shortcutOnly?: boolean
 } & Omit<TooltipProps, 'children' | 'content' | 'title'>): React.ReactNode {
   const resolved = useResolvedCommand(command)
   const tooltipLabel = label ?? resolved.label
   const content = resolved.shortcutLabel ? (
     <TooltipLabelWithShortcut label={tooltipLabel} shortcutLabel={resolved.shortcutLabel} />
-  ) : (
+  ) : shortcutOnly ? undefined : (
     tooltipLabel
   )
 

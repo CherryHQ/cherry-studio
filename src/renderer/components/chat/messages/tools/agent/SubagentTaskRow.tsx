@@ -5,6 +5,7 @@ import { type CanonicalToolCall, isPlainRecord, nonEmptyString } from '@cherryst
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { AssistantAvatarImage, AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { cn } from '@renderer/utils/style'
 import { deriveCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
@@ -52,6 +53,7 @@ export function SubagentTaskRow({
   onOpenFlow
 }: SubagentTaskRowProps) {
   const { t } = useTranslation()
+  const [titleRef, titleOverflows] = useTextOverflow<HTMLSpanElement>(title)
   const isToolFlowActive = useOptionalIsAgentToolFlowActive()
   const isSelected = selected ?? (toolCallId ? (isToolFlowActive?.(toolCallId) ?? false) : false)
   const args: Record<string, unknown> = isPlainRecord(input) ? input : {}
@@ -77,7 +79,7 @@ export function SubagentTaskRow({
             : t('message.tools.pending')
 
   return (
-    <Tooltip content={title} delay={600} asChild>
+    <Tooltip content={title} delay={600} isOpen={titleOverflows ? undefined : false} asChild>
       <Button
         variant="ghost"
         aria-pressed={isSelected}
@@ -94,7 +96,9 @@ export function SubagentTaskRow({
             <AvatarGlyph emoji={fallback} size={16} />
           )}
         </span>
-        <span className={cn('min-w-0 flex-1 truncate text-left', working && 'text-muted-foreground')}>{title}</span>
+        <span ref={titleRef} className={cn('min-w-0 flex-1 truncate text-left', working && 'text-muted-foreground')}>
+          {title}
+        </span>
         {requestedModel && (
           <span className="max-w-[55%] truncate text-xs text-muted-foreground" title={requestedModel}>
             {t('message.tools.subagent.requestedModel', { model: requestedModel })}

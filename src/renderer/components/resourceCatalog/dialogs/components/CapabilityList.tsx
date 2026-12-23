@@ -15,6 +15,7 @@ import {
   InputGroupInput,
   Switch
 } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 
 export type CapabilityItem = {
   id: string
@@ -66,9 +67,9 @@ export function CapabilityRow({
       {item.icon ? <span className="flex size-6 shrink-0 items-center justify-center">{item.icon}</span> : null}
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 truncate text-foreground text-sm">
-          <span className="truncate" title={item.name}>
-            {item.name}
-          </span>
+          <OverflowTitle title={item.name}>
+            <span className="truncate">{item.name}</span>
+          </OverflowTitle>
           {item.badge ? (
             <Badge
               variant="secondary"
@@ -78,9 +79,9 @@ export function CapabilityRow({
           ) : null}
         </div>
         {item.description ? (
-          <div className="truncate text-muted-foreground text-xs" title={item.description}>
-            {item.description}
-          </div>
+          <OverflowTitle title={item.description}>
+            <div className="truncate text-muted-foreground text-xs">{item.description}</div>
+          </OverflowTitle>
         ) : null}
       </div>
       {item.pending ? <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" /> : null}
