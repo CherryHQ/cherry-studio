@@ -2534,6 +2534,7 @@
       "group": "MiniCPM",
       "repoLinks": ["openbmb/MiniCPM5-15B-A2.5B-GGUF"],
       "tunedFor": null,
+      "engine": "llama-server",
       "contextWindow": 524288,
       "contextSize": 32768,
       "inputModalities": ["text"],
@@ -2586,7 +2587,7 @@
           "contextSize": 32768
         },
         {
-          "id": "qwen4-35b-a3b-ud-iq1_s",
+          "id": "qwen3.5-9b-q4_0",
           "fit": "recommended",
           "priority": 2,
           "contextSize": 32768
@@ -2621,12 +2622,6 @@
           "fit": "recommended",
           "priority": 2,
           "contextSize": 32768
-        },
-        {
-          "id": "qwen4-35b-a3b-ud-iq2_xs",
-          "fit": "recommended",
-          "priority": 3,
-          "contextSize": 32768
         }
       ]
     },
@@ -2641,21 +2636,15 @@
       },
       "models": [
         {
-          "id": "qwen4-35b-a3b-ud-q4_k_m",
+          "id": "qwen3.5-9b-q4_0",
           "fit": "recommended",
           "priority": 1,
           "contextSize": 32768
         },
         {
-          "id": "qwen3.5-9b-q4_0",
-          "fit": "recommended",
-          "priority": 2,
-          "contextSize": 32768
-        },
-        {
           "id": "qwen3.5-4b-q4_0",
           "fit": "recommended",
-          "priority": 3,
+          "priority": 2,
           "contextSize": 32768
         }
       ]
@@ -2694,21 +2683,15 @@
       },
       "models": [
         {
-          "id": "qwen4-35b-a3b-ud-q4_k_m",
+          "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
           "fit": "recommended",
           "priority": 1,
           "contextSize": 32768
         },
         {
-          "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
-          "fit": "recommended",
-          "priority": 2,
-          "contextSize": 32768
-        },
-        {
           "id": "qwen3-4b-instruct-2507-q4_k_m",
           "fit": "recommended",
-          "priority": 3,
+          "priority": 2,
           "contextSize": 32768
         }
       ]
@@ -2724,21 +2707,15 @@
       },
       "models": [
         {
-          "id": "qwen4-35b-a3b-ud-q4_k_m",
+          "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
           "fit": "recommended",
           "priority": 1,
           "contextSize": 32768
         },
         {
-          "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
-          "fit": "recommended",
-          "priority": 2,
-          "contextSize": 32768
-        },
-        {
           "id": "qwen3-4b-instruct-2507-q4_k_m",
           "fit": "recommended",
-          "priority": 3,
+          "priority": 2,
           "contextSize": 32768
         }
       ]
