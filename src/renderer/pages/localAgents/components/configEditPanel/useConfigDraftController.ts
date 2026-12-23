@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { InlineErrorDetailInput } from '@renderer/services/AppErrorDetailService'
+import { type InlineErrorDetailInput, toastAppError } from '@renderer/services/AppErrorDetailService'
 import {
   cliConfigConnectionMatchesProvider,
   extractConfigFromCliConfigDraft,
@@ -32,7 +32,7 @@ const logger = loggerService.withContext('useConfigDraftController')
 
 interface ConfigDraftControllerOptions extends Pick<
   ConfigEditPanelProps,
-  'cliTool' | 'provider' | 'providerConfig' | 'isCurrentProvider' | 'onSubmit'
+  'open' | 'cliTool' | 'provider' | 'providerConfig' | 'isCurrentProvider' | 'onSubmit'
 > {
   apiKeys?: Parameters<typeof cliConfigConnectionMatchesProvider>[3]
   onClose: () => void
@@ -61,6 +61,7 @@ interface ConfigDraftController {
 
 /* oxlint-disable react-doctor/no-event-handler -- ConfigEditPanel is keyed by tool/provider, so prop changes remount instead of driving event-like effects. */
 export function useConfigDraftController({
+  open = true,
   onClose,
   cliTool,
   provider,
@@ -93,6 +94,17 @@ export function useConfigDraftController({
   const loadIdRef = useRef(0)
   const apiKeysRef = useRef<Parameters<typeof cliConfigConnectionMatchesProvider>[3]>(undefined)
   const initialLoadHasRunRef = useRef(false)
+  // Ended on close or unmount: Escape dismisses the dialog mid-save, so a late failure needs the toast.
+  const sessionRef = useRef(0)
+  useEffect(() => {
+    if (!open) sessionRef.current++
+  }, [open])
+  useEffect(
+    () => () => {
+      sessionRef.current++
+    },
+    []
+  )
 
   if (initialDraftSnapshotRef.current === undefined) {
     initialDraftSnapshotRef.current = createDraftSnapshot(initialDraftSeed)
@@ -368,6 +380,7 @@ export function useConfigDraftController({
   const handleSubmit = useCallback(async () => {
     if (!canSave) return
     const current = draftRef.current
+    const session = sessionRef.current
     setSaveFailure(null)
     try {
       setSubmitting(true)
@@ -405,16 +418,20 @@ export function useConfigDraftController({
           writePrimaryModel: !isClaudeDetailedSubmit
         })
       }
-      onClose()
+      if (session === sessionRef.current) onClose()
     } catch (err) {
-      // Keep the dialog open so the user's edits survive a failed apply.
       logger.error('Failed to save CLI provider config', err as Error)
-      setSaveFailure({
-        error: err,
+      const failure = {
         message: t('code.apply_failed'),
         source: 'code.config',
         operation: 'code_cli.save_provider_config'
-      })
+      }
+      if (session === sessionRef.current) {
+        // Keep the dialog open so the user's edits survive a failed apply.
+        setSaveFailure({ error: err, ...failure })
+      } else {
+        toastAppError(failure.message, err, failure)
+      }
     } finally {
       setSubmitting(false)
     }

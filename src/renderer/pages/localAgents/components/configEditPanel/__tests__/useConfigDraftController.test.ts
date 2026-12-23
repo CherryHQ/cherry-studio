@@ -68,9 +68,11 @@ function renderController(
     isCurrentProvider?: boolean
   } = {}
 ) {
+  const initialProps: { apiKeys: ApiKeyEntry[] | undefined; open?: boolean } = { apiKeys }
   return renderHook(
-    (props: { apiKeys: ApiKeyEntry[] | undefined }) =>
+    (props: typeof initialProps) =>
       useConfigDraftController({
+        open: props.open,
         cliTool: CodeCli.OPENAI_CODEX,
         provider: codexProvider,
         providerConfig: { modelId: 'deepseek::deepseek-chat' },
@@ -79,7 +81,7 @@ function renderController(
         onSubmit: handlers.onSubmit ?? vi.fn(),
         onClose: handlers.onClose ?? vi.fn()
       }),
-    { initialProps: { apiKeys } }
+    { initialProps }
   )
 }
 
@@ -446,6 +448,7 @@ describe('useConfigDraftController (submit failure)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.readCliConfigFiles.mockResolvedValue([])
+    mocks.readCliConfigDraft.mockResolvedValue([])
     mocks.extractConnectionFromCliConfigDraft.mockReturnValue(null)
   })
 
@@ -503,5 +506,35 @@ describe('useConfigDraftController (submit failure)', () => {
 
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(mocks.toastError).not.toHaveBeenCalled()
+  })
+
+  // Escape dismisses the dialog mid-save; the late failure has no dialog left to show it in.
+  it('reports a save that fails after the dialog closed through a toast with its cause', async () => {
+    const write = Promise.withResolvers<never>()
+    const onSubmit = vi.fn().mockReturnValue(write.promise)
+    const onClose = vi.fn()
+    const { result, rerender } = await renderDirtyController(onSubmit, onClose)
+
+    act(() => {
+      result.current.onSubmit()
+    })
+    rerender({ apiKeys: [{ id: 'k1', key: 'sk-real', isEnabled: true }], open: false })
+    const failure = new Error('EACCES: config.toml')
+    await act(async () => write.reject(failure))
+
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'code.apply_failed',
+        cause: failure,
+        data: expect.objectContaining({
+          errorContext: expect.objectContaining({
+            source: 'code.config',
+            operation: 'code_cli.save_provider_config'
+          })
+        })
+      })
+    )
+    expect(result.current.saveFailure).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
   })
 })

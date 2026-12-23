@@ -60,6 +60,7 @@ export function useConfigEditPanelBodyProps({
     onCliConfigFilesChange,
     onSubmit: submitDraft
   } = useConfigDraftController({
+    open,
     onClose,
     cliTool,
     provider,
