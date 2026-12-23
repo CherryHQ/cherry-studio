@@ -348,3 +348,19 @@ it('keeps a latest ThinkingBlock single-line in collapsed live preview and locks
   expect(screen.queryByTestId('live-process-latest-row')).toBeNull()
   expect(await screen.findByText('test.ts', { selector: 'span' })).toBeVisible()
 })
+
+it('does not lock an outer mixed process group open when thoughtAutoCollapse toggles while live steps are expanded', () => {
+  const reasoning = {
+    type: 'reasoning',
+    text: 'Checking config before reading.',
+    state: 'done'
+  } as CherryMessagePart
+  const { rerender } = render(
+    tree([reasoning, read], { expandLiveToolSteps: true, thoughtAutoCollapse: true, live: true })
+  )
+  expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+
+  rerender(tree([reasoning, read], { expandLiveToolSteps: true, thoughtAutoCollapse: false, live: true }))
+  rerender(tree([reasoning, read], { expandLiveToolSteps: true, thoughtAutoCollapse: false, live: false }))
+  expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+})

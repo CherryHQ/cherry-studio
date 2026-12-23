@@ -96,7 +96,7 @@ const ThinkingBlock: React.FC<Props> = ({
   const content = part?.type === 'reasoning' ? part.text : initialContent
   const { thoughtAutoCollapse } = useMessageRenderConfig()
   const compactPreview = use(CompactLivePreviewContext)
-  const [isExpanded, setIsExpanded] = useMessageDisclosureState(
+  const [isExpanded, setIsExpanded, resetExpanded] = useMessageDisclosureState(
     `reasoning:${id}`,
     !compactPreview && !thoughtAutoCollapse
   )
@@ -138,10 +138,10 @@ const ThinkingBlock: React.FC<Props> = ({
   useEffect(() => {
     if (compactPreview) return
     if (previousThoughtAutoCollapse !== thoughtAutoCollapse) {
-      setIsExpanded(!thoughtAutoCollapse)
+      resetExpanded()
     }
     setPreviousThoughtAutoCollapse(thoughtAutoCollapse)
-  }, [compactPreview, previousThoughtAutoCollapse, setIsExpanded, setPreviousThoughtAutoCollapse, thoughtAutoCollapse])
+  }, [compactPreview, previousThoughtAutoCollapse, resetExpanded, setPreviousThoughtAutoCollapse, thoughtAutoCollapse])
 
   if (!content) {
     return null
