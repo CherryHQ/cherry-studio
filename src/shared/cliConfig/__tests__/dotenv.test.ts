@@ -3,6 +3,102 @@ import { describe, expect, it } from 'vitest'
 
 import { parseDotenv, renderDotenvFile } from '../dotenv'
 
+const PYTHON_DOTENV_VERSIONS = ['1.2.2', '1.2.4'] as const
+type PythonDotenvVersion = (typeof PYTHON_DOTENV_VERSIONS)[number]
+
+class PythonDotenvParseError extends Error {}
+
+const PYTHON_DOUBLE_QUOTE_ESCAPES = /\\([\\'"abfnrtv])/g
+const PYTHON_SINGLE_QUOTE_ESCAPES = /\\([\\'])/g
+const PYTHON_ESCAPED_CHARS: Record<string, string> = {
+  '\\': '\\',
+  "'": "'",
+  '"': '"',
+  a: '\x07',
+  b: '\b',
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+  v: '\v'
+}
+
+function decodePythonDotenvEscapes(text: string, pattern: RegExp): string {
+  return text.replace(pattern, (_match, escaped: string) => PYTHON_ESCAPED_CHARS[escaped] ?? escaped)
+}
+
+/**
+ * Oracle for the `python-dotenv` parser versions pinned by the Python CLIs (Vibe 1.2.2, Hermes 1.2.4).
+ * Mirrors `parser.py` value scanning, including greedy quote matching and escape decoding, so the tests
+ * reject representations (such as backtick delimiters) that only npm `dotenv` accepts.
+ */
+function parseWithPythonDotenv(content: string, version: PythonDotenvVersion): Map<string, string | null> {
+  // Reading the file as text normalizes CR/CRLF line endings before parsing.
+  const source = content.replace(/\r\n?/g, '\n')
+  let pos = 0
+
+  const read = (regex: RegExp): string[] => {
+    regex.lastIndex = pos
+    const match = regex.exec(source)
+    if (!match) throw new PythonDotenvParseError()
+    pos = regex.lastIndex
+    return match.slice(1)
+  }
+  const peek = (count: number): string => source.slice(pos, pos + count)
+  const singleQuotedValue = version === '1.2.4' ? /'((?:\\.|[^'\\])*)'/sy : /'((?:\\'|[^'])*)'/y
+  const doubleQuotedValue = version === '1.2.4' ? /"((?:\\.|[^"\\])*)"/sy : /"((?:\\"|[^"])*)"/y
+
+  const parseValue = (): string => {
+    const char = peek(1)
+    if (char === "'") {
+      return decodePythonDotenvEscapes(read(singleQuotedValue)[0], PYTHON_SINGLE_QUOTE_ESCAPES)
+    }
+    if (char === '"') {
+      return decodePythonDotenvEscapes(read(doubleQuotedValue)[0], PYTHON_DOUBLE_QUOTE_ESCAPES)
+    }
+    if (char === '' || char === '\n' || char === '\r') return ''
+    const part = read(/([^\r\n]*)/y)[0]
+    return part.replace(/\s+#.*/, '').trimEnd()
+  }
+
+  const parseBinding = (): [key: string | null, value: string | null] => {
+    try {
+      read(/\s*/y)
+      if (pos >= source.length) return [null, null]
+      read(/(?:export[^\S\r\n]+)?/y)
+      let key: string | null
+      if (peek(1) === '#') {
+        key = null
+      } else if (peek(1) === "'") {
+        key = read(/'([^']+)'/y)[0]
+      } else {
+        key = read(/([^=#\s]+)/y)[0]
+      }
+      read(/[^\S\r\n]*/y)
+      let value: string | null = null
+      if (peek(1) === '=') {
+        const [equalSign] = read(/(=[^\S\r\n]*)/y)
+        if (version === '1.2.4' && equalSign.length > 1 && peek(1) === '#') value = ''
+        else value = parseValue()
+      }
+      read(/(?:[^\S\r\n]*#[^\r\n]*)?/y)
+      read(/[^\S\r\n]*(?:\r\n|\n|\r|$)/y)
+      return [key, value]
+    } catch (error) {
+      if (!(error instanceof PythonDotenvParseError)) throw error
+      read(/[^\r\n]*(?:\r|\n|\r\n)?/y)
+      return [null, null]
+    }
+  }
+
+  const values = new Map<string, string | null>()
+  while (pos < source.length) {
+    const [key, value] = parseBinding()
+    if (key !== null) values.set(key, value)
+  }
+  return values
+}
+
 describe('renderDotenvFile', () => {
   it('writes plain values without quotes', () => {
     expect(renderDotenvFile(new Map([['KEY', 'value']]))).toBe('KEY=value\n')
@@ -37,9 +133,28 @@ describe('renderDotenvFile', () => {
     // `dotenv` package never unescapes `\\` — it would come back with twice as many backslashes.
     expect(renderDotenvFile(new Map([['KEY', 'C:\\Users\\me']]))).toBe("KEY='C:\\Users\\me'\n")
   })
+
+  it('escapes a raw CR in double quotes instead of single-quoting it', () => {
+    expect(renderDotenvFile(new Map([['KEY', 'carriage\rreturn']]))).toBe('KEY="carriage\\rreturn"\n')
+  })
+
+  it('leaves a value with a single quote and a literal backslash-n bare so npm dotenv does not expand it', () => {
+    expect(renderDotenvFile(new Map([['KEY', "it's\\n"]]))).toBe("KEY=it's\\n\n")
+  })
+
+  it('leaves a mixed-quote value ending with a backslash bare so it cannot escape a closing quote', () => {
+    expect(renderDotenvFile(new Map([['KEY', `a'b"c\\`]]))).toBe('KEY=a\'b"c\\\n')
+  })
+
+  it('never wraps a value in backticks when single and double quotes both conflict', () => {
+    // python-dotenv (Vibe, Hermes) keeps backticks as literal characters instead of delimiters.
+    const rendered = renderDotenvFile(new Map([['KEY', `a'b"#c`]]))
+    expect(rendered).toBe(`KEY="a'b"#c"\n`)
+    expect(rendered).not.toContain('`')
+  })
 })
 
-describe('renderDotenvFile output round-trips through the real dotenv package', () => {
+describe('renderDotenvFile output round-trips through npm dotenv and python-dotenv', () => {
   const cases = [
     'plain-value',
     'http://user:p#ss@host',
@@ -47,15 +162,23 @@ describe('renderDotenvFile output round-trips through the real dotenv package', 
     'say "hi"',
     '',
     'C:\\Users\\me',
+    'C:\\temp',
     'sk-proj-\\backslash\\and-hash#mixed',
-    `a'b"#c`,
+    `a'b"c`,
+    `a'b"c\\`,
     "it's\\n",
-    'carriage\rreturn'
+    'carriage\rreturn',
+    'a`b#c',
+    'C:\\\\path',
+    'line1\nline2'
   ]
 
-  it.each(cases)('renders %j so the real dotenv package reads it back unchanged', (value) => {
+  it.each(cases)('renders %j so both parsers read it back unchanged', (value) => {
     const rendered = renderDotenvFile(new Map([['KEY', value]]))
     expect(parseWithRealDotenv(rendered).KEY).toBe(value)
+    for (const version of PYTHON_DOTENV_VERSIONS) {
+      expect(parseWithPythonDotenv(rendered, version).get('KEY'), `python-dotenv ${version}`).toBe(value)
+    }
   })
 })
 
@@ -114,6 +237,31 @@ describe('renderDotenvFile merge with the original content', () => {
     const rewritten = renderDotenvFile(envMap, original)
 
     expect(parseWithRealDotenv(rewritten)).toEqual({ USER_KEY: 'with # hash', GEMINI_API_KEY: 'new' })
+  })
+
+  it('clearing a managed key whose value ends with a backslash keeps the following user entry', () => {
+    // A quoted closing delimiter preceded by a backslash can be treated as escaped, swallowing the
+    // next entry (whose comment ends in a backtick) when that entry is later cleared.
+    const original = 'CHERRY_VIBE_API_KEY=old\nUSER_SETTING=keep # literal `\n'
+    const envMap = parseDotenv(original)
+    envMap.set('CHERRY_VIBE_API_KEY', `a'b"c\\`)
+    const rewritten = renderDotenvFile(envMap, original)
+
+    expect(parseWithRealDotenv(rewritten)).toEqual({ CHERRY_VIBE_API_KEY: `a'b"c\\`, USER_SETTING: 'keep' })
+    for (const version of PYTHON_DOTENV_VERSIONS) {
+      expect(Object.fromEntries(parseWithPythonDotenv(rewritten, version))).toEqual({
+        CHERRY_VIBE_API_KEY: `a'b"c\\`,
+        USER_SETTING: 'keep'
+      })
+    }
+
+    const cleared = new Map(envMap)
+    cleared.delete('CHERRY_VIBE_API_KEY')
+    const afterClear = renderDotenvFile(cleared, rewritten)
+    expect(parseWithRealDotenv(afterClear)).toEqual({ USER_SETTING: 'keep' })
+    for (const version of PYTHON_DOTENV_VERSIONS) {
+      expect(Object.fromEntries(parseWithPythonDotenv(afterClear, version))).toEqual({ USER_SETTING: 'keep' })
+    }
   })
 })
 

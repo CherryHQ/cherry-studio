@@ -20,18 +20,35 @@ export function parseDotenv(content: string): Map<string, string> {
 // Quote whenever that would otherwise corrupt the value on read-back by the CLI
 // tool's own loader.
 function needsDotenvQuoting(value: string): boolean {
-  return value === '' || /^\s|\s$|[\n\r"'#\\]/.test(value)
+  return value === '' || /^\s|\s$|[\n\r"'`#\\]/.test(value)
 }
 
-// dotenv re-expands literal `\n`/`\r` sequences inside double quotes and normalizes raw CR line
-// endings, so pick a delimiter that survives read-back: single quote, then double quote, then backtick.
-function quoteDotenvValue(value: string): string {
-  if (!value.includes("'") && !value.includes('\r')) return `'${value}'`
-  if (!value.includes('"') && !/\\[nr]/.test(value)) {
-    return `"${value.replace(/\r/g, '\\r').replace(/\n/g, '\\n')}"`
-  }
-  if (!value.includes('`') && !value.includes('\r')) return `\`${value}\``
+// npm dotenv is Cherry's reader while python-dotenv is used by Vibe and Hermes; they disagree on
+// backticks and backslash escapes, so choose a representation both read back unchanged.
+function canSingleQuote(value: string): boolean {
+  // python-dotenv decodes `\\`/`\'`; both parsers let a trailing `\` escape the closing quote.
+  return !value.includes("'") && !value.includes('\r') && !value.includes('\\\\') && !value.endsWith('\\')
+}
+
+function canDoubleQuote(value: string): boolean {
+  // npm expands `\n`/`\r`; python-dotenv decodes `\\ \' \" \a \b \f \n \r \t \v`.
+  return !value.includes('"') && !value.endsWith('\\') && !/\\[\\'"abfnrtv\r\n]/.test(value)
+}
+
+// Bare values stay literal in both parsers; only `#` and a leading quote or backtick change meaning.
+function canRenderBare(value: string): boolean {
+  return value !== '' && !/^\s|\s$/.test(value) && !/[\r\n#]/.test(value) && !/^['"`]/.test(value)
+}
+
+function doubleQuoteDotenvValue(value: string): string {
   return `"${value.replace(/\r/g, '\\r').replace(/\n/g, '\\n')}"`
+}
+
+function quoteDotenvValue(value: string): string {
+  if (canSingleQuote(value)) return `'${value}'`
+  if (canDoubleQuote(value)) return doubleQuoteDotenvValue(value)
+  if (canRenderBare(value)) return value
+  return doubleQuoteDotenvValue(value)
 }
 
 function renderDotenvEntry(key: string, value: string): string {
