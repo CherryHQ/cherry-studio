@@ -1963,6 +1963,65 @@ describe('edit dialogs', () => {
     }
   })
 
+  it('persists Off for an assistant recent limit that exceeds the global window', async () => {
+    const previousRecent = MockUsePreferenceUtils.getPreferenceValue('chat.context_settings.max_messages')
+    const previousWindow = MockUsePreferenceUtils.getPreferenceValue('chat.context_settings.compress_window')
+    try {
+      MockUsePreferenceUtils.setPreferenceValue('chat.context_settings.max_messages', 3)
+      MockUsePreferenceUtils.setPreferenceValue('chat.context_settings.compress_window', 6)
+      const user = userEvent.setup()
+      render(
+        <AssistantEditDialog
+          open
+          resource={{
+            ...ASSISTANT,
+            settings: { ...ASSISTANT.settings, contextSettings: { maxMessages: 7, compressWindow: 8 } }
+          }}
+          onOpenChange={vi.fn()}
+        />
+      )
+      fireEvent.click(screen.getByRole('button', { name: /^Custom context:/ }))
+      await user.click(screen.getByRole('combobox', { name: 'Compression window' }))
+      await user.click(await screen.findByRole('option', { name: 'Off' }))
+      await waitFor(() =>
+        expect(updateAssistantMock).toHaveBeenLastCalledWith({
+          body: { settings: { contextSettings: { maxMessages: 7, compressWindow: null } } }
+        })
+      )
+    } finally {
+      MockUsePreferenceUtils.setPreferenceValue('chat.context_settings.max_messages', previousRecent)
+      MockUsePreferenceUtils.setPreferenceValue('chat.context_settings.compress_window', previousWindow)
+    }
+  })
+
+  it('rejects Follow global when the inherited window cannot pair with the saved recent limit', async () => {
+    const previousRecent = MockUsePreferenceUtils.getPreferenceValue('chat.context_settings.max_messages')
+    const previousWindow = MockUsePreferenceUtils.getPreferenceValue('chat.context_settings.compress_window')
+    try {
+      MockUsePreferenceUtils.setPreferenceValue('chat.context_settings.max_messages', 3)
+      MockUsePreferenceUtils.setPreferenceValue('chat.context_settings.compress_window', 4)
+      const user = userEvent.setup()
+      render(
+        <AssistantEditDialog
+          open
+          resource={{
+            ...ASSISTANT,
+            settings: { ...ASSISTANT.settings, contextSettings: { maxMessages: 5, compressWindow: 8 } }
+          }}
+          onOpenChange={vi.fn()}
+        />
+      )
+      fireEvent.click(screen.getByRole('button', { name: /^Custom context:/ }))
+      await user.click(screen.getByRole('combobox', { name: 'Compression window' }))
+      await user.click(await screen.findByRole('option', { name: 'Follow global' }))
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      expect(updateAssistantMock).not.toHaveBeenCalled()
+    } finally {
+      MockUsePreferenceUtils.setPreferenceValue('chat.context_settings.max_messages', previousRecent)
+      MockUsePreferenceUtils.setPreferenceValue('chat.context_settings.compress_window', previousWindow)
+    }
+  })
+
   it('uses the successful PATCH resource when a stale list survives a failed refresh', async () => {
     const user = userEvent.setup()
     const original = {

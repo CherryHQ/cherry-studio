@@ -69,8 +69,10 @@ const scope = (overrides: {
     provider: provider(overrides.adapterFamily),
     contextSettings: {
       enabled: overrides.enabled ?? true,
+      truncateThreshold: 100_000,
       compress: { enabled: overrides.compressEnabled ?? true, thresholdPercent: overrides.thresholdPercent ?? 80 }
     },
+    registry: { getAll: () => [] },
     compressionModel: 'compressionModel' in overrides ? overrides.compressionModel : COMPRESSION_MODEL
   }) as any
 
@@ -277,6 +279,18 @@ describe('inLoopCompactionFeature', () => {
       steps: []
     } as any)
     expect(compactModelMessages.mock.calls.length > 0).toBe(compacts)
+  })
+
+  it('retains a first request whose oversized tool output fits once truncated', async () => {
+    compactModelMessages.mockClear()
+    const custom = scope({ chatId: 'topic-1', contextWindow: 20_000, thresholdPercent: 80 })
+    custom.contextSettings.maxMessages = 3
+    custom.contextSettings.compressWindow = 4
+    custom.contextSettings.truncateThreshold = 4000
+    custom.outputReservation = { maxOutputTokens: 2000 }
+    const messages = [userMessage(100), assistantMessage(100), toolMessage(30_000)]
+    expect(await getPrepareStep(custom)({ messages, steps: [] } as any)).toBeUndefined()
+    expect(compactModelMessages).not.toHaveBeenCalled()
   })
 
   // #17837: at step 0 there is no usage anchor, so the whole prompt is estimated locally.

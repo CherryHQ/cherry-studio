@@ -243,8 +243,9 @@ empty, or summarization throws, the turn-start durable-compaction stage serves t
 history unchanged. In the unresolved-model case, with context building and compression enabled and
 a known request-model window, request construction still installs the sliding-window fallback
 (`contextBuild.ts`); over-budget history may therefore lose its oldest turns before reaching
-the provider. This fallback estimates the current history after tool-output truncation and deducts
-requested output, the system prompt, and active tool definitions from the window. An in-loop
+the provider. This fallback estimates the current history after tool-output truncation against the full configured
+model window. It makes no separate deduction for requested output, the system prompt, or active tool
+definitions, so that headroom is not reserved. An in-loop
 summarization failure stops further in-loop compaction for that request and
 lets it continue. Unless a valid compression window is enabled, a finite
 `max_messages` also short-circuits turn-start durable compaction: the window

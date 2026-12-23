@@ -317,21 +317,22 @@ function AssistantEditDialogContent({
 
   const windowInvalidMessage = t('settings.models.context_management.window_invalid')
 
-  // Validate the bounds pair the PATCH would actually write: each bound is the
-  // outgoing override when it changes, otherwise the assistant's own saved
-  // override, falling back to the global only when neither sets it. A PATCH
-  // that leaves the saved bounds untouched (an overflow-only toggle) has
-  // nothing to validate, so an unrelated invalid global pair must not block it.
+  // Validate the bounds the PATCH would store. The service replaces the nested
+  // contextSettings object, so a bound absent from the payload inherits the global,
+  // while an explicit null is kept (null compressWindow = Off, null maxMessages = unlimited).
+  // A PATCH that leaves the saved bounds untouched (an overflow-only toggle) has nothing
+  // to validate, so an unrelated invalid global pair must not block it.
   const hasInvalidOutgoingContextPair = (intent: AssistantSaveIntent | null): boolean => {
     const settings = intent?.payload.settings
     if (!settings || !Object.hasOwn(settings, 'contextSettings')) return false
     const outgoing = settings.contextSettings
     if (!outgoing) return false
     const savedContext = savedResourceRef.current?.settings.contextSettings
-    const recent = outgoing.maxMessages !== undefined ? outgoing.maxMessages : savedContext?.maxMessages
-    const total = outgoing.compressWindow !== undefined ? outgoing.compressWindow : savedContext?.compressWindow
-    if (recent === savedContext?.maxMessages && total === savedContext?.compressWindow) return false
-    return !isValidCompressionWindow(recent ?? globalMaxMessages, total ?? globalCompressWindow)
+    if (outgoing.maxMessages === savedContext?.maxMessages && outgoing.compressWindow === savedContext?.compressWindow)
+      return false
+    const recent = outgoing.maxMessages !== undefined ? outgoing.maxMessages : globalMaxMessages
+    const total = outgoing.compressWindow !== undefined ? outgoing.compressWindow : globalCompressWindow
+    return !isValidCompressionWindow(recent, total)
   }
 
   // A bounds pair rejected by the persist guard leaves its footer error behind
