@@ -190,8 +190,9 @@ export class UiPluginRegistry {
       id,
       installState,
       revision,
-      generation
-    }: { id: string; installState: string; revision?: number; generation?: number },
+      generation,
+      runtimeState
+    }: { id: string; installState: string; revision?: number; generation?: number; runtimeState?: string },
     initial = false
   ) {
     const previous = this.revisions.get(id)
@@ -203,7 +204,8 @@ export class UiPluginRegistry {
     const builtin = existing && 'setup' in existing.module
     try {
       if (builtin) {
-        if (!enabled) this.disablePlugin(id)
+        const active = enabled && runtimeState !== 'faulted' && runtimeState !== 'disposed'
+        if (!active) this.disablePlugin(id)
         else if (!existing.active || (generation !== undefined && existing.active.generation !== generation)) {
           this.activate(existing.module, generation)
         }
@@ -482,7 +484,7 @@ export function usePluginNamespaceTranslation(pluginId: string): {
   const { t } = useTranslation(namespaces, { useSuspense: false })
 
   return useMemo(() => {
-    void bundleVersion
+    bundleVersion
     return {
       t: (key: string, vars?: Record<string, unknown>) => String(t(key, { ...vars, ns: namespaces }))
     }

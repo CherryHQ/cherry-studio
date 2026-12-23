@@ -3,10 +3,8 @@ import { useCallback, useMemo } from 'react'
 import { useDataChange, useInvalidateCache, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
-import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { CreateMcpServerDto, ListMcpServersQuery } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpTool } from '@shared/types/mcp'
 
 /**
  * MCP servers list hook — data fetching with optional filters and create mutation.
@@ -106,19 +104,6 @@ export const useMcpServer = (id: string) => {
   const server = useMemo(() => data?.items?.[0], [data])
 
   return { server, isLoading, updateMcpServer }
-}
-
-/**
- * Resolve auto-approval for a tool without plumbing the server prop through
- * every renderer. Reads the server list from the shared `/mcp-servers` SWR
- * query.
- */
-export const useIsToolAutoApproved = (tool: McpTool): boolean => {
-  const { mcpServers } = useMcpServers()
-  return useMemo(() => {
-    const server = mcpServers.find((s) => s.id === tool.serverId)
-    return server ? resolveMcpSourceToolAccess(server, tool).approval === 'auto' : false
-  }, [mcpServers, tool])
 }
 
 /**

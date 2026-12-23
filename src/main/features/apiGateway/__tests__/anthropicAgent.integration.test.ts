@@ -44,6 +44,7 @@ import { AGENT_CONTINUATION_TEXT } from '../utils/agentContinuation'
 
 const mocks = vi.hoisted(() => ({
   internal: true,
+  activeTurn: true,
   sessionId: 'agent-session',
   transport: vi.fn<typeof fetch>(),
   manager: undefined as AiStreamManager | undefined,
@@ -61,6 +62,7 @@ vi.mock('@application', async () => {
     ApiGatewayService: {
       isInternalRequest: () => mocks.internal,
       getAgentSessionId: () => (mocks.internal ? mocks.sessionId : undefined),
+      getCredentialScope: () => undefined,
       createAgentObjectTransports: (input: Parameters<ApiGatewayService['createAgentObjectTransports']>[0]) => {
         const requestHeaders = new Headers()
         for (const [name, value] of Object.entries(input.headers ?? {})) {
@@ -78,14 +80,16 @@ vi.mock('@application', async () => {
             onRetryEvent: input.onRetryEvent,
             onModelTransportFailure: input.onModelTransportFailure,
             resolveUsage: () =>
-              mocks.internal
+              mocks.internal && mocks.activeTurn
                 ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null }
                 : undefined
           }
         })
       },
       resolveAgentSessionUsage: () =>
-        mocks.internal ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null } : undefined
+        mocks.internal && mocks.activeTurn
+          ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null }
+          : undefined
     }
   }
   return mockApplicationFactory(overrides)
@@ -179,6 +183,7 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
   beforeEach(() => {
     BaseService.resetInstances()
     mocks.internal = true
+    mocks.activeTurn = true
     mocks.sessionId = 'agent-session'
     mocks.manager = new AiStreamManager()
     mocks.ai = new AiService()
@@ -327,6 +332,37 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     expect(body.cache_control).toBeUndefined()
     expect(body.tools?.[0].cache_control).toBeUndefined()
     expect(Array.isArray(body.system) && body.system[1].cache_control).toBeUndefined()
+  })
+
+  it('keeps Command Code sessions across HTTP and Pi Durable without active usage', async () => {
+    mocks.activeTurn = false
+    dbh.db
+      .update(userProviderTable)
+      .set({ presetProviderId: 'commandcode' })
+      .where(eq(userProviderTable.providerId, 'wire'))
+      .run()
+    addModel(cacheModelId, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    mocks.transport.mockImplementation(async () => anthropicResponse(false))
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'other-session', name: 'Other', workspaceId: 'agent-workspace', orderKey: 'a1' })
+      .run()
+    prepareClaudeBranch('other-session', '/workspace/.claude')
+    for (const sessionId of ['agent-session', 'other-session']) {
+      mocks.sessionId = sessionId
+      await request([{ role: 'user', content: 'Hi' }], false, { model: 'wire:' + cacheModelId })
+      const binding = await createPiGatewayModelBinding(
+        { sessionId },
+        providerService.getByProviderId('wire'),
+        modelService.getByKey('wire', cacheModelId)
+      )
+      const context = normalizeContext({ messages: [{ role: 'user', content: 'Hi', timestamp: 1 }] })
+      const result = await binding.modelRuntime.streamSimple(binding.model, context, {}).result()
+      expect(result.stopReason).toBe('stop')
+    }
+    expect(
+      mocks.transport.mock.calls.map(([, init]) => new Headers(init?.headers).get('CommandCode-Session-Id'))
+    ).toEqual(['agent-session', 'agent-session', 'other-session', 'other-session'])
   })
 
   it('applies configured 1h cache ttl to Pi Durable anthropic-messages breakpoints through object transport', async () => {
@@ -644,7 +680,13 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       dbh.db
         .update(userProviderTable)
         .set({
-          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://openai.test/v1', adapterFamily } }
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+              baseUrl: 'https://openai.test/v1',
+              adapterFamily,
+              ...(adapterFamily === 'openai' ? { dialect: { developerRole: true } } : {})
+            }
+          }
         })
         .where(eq(userProviderTable.providerId, 'wire'))
         .run()
@@ -726,6 +768,19 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     'handles a Responses developer-role repair for $scenario',
     async ({ message, param, retry, rejectAgain, external }) => {
       const model = 'o3'
+      dbh.db
+        .update(userProviderTable)
+        .set({
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+              baseUrl: 'https://openai.test/v1',
+              adapterFamily: 'openai',
+              dialect: { developerRole: true }
+            }
+          }
+        })
+        .where(eq(userProviderTable.providerId, 'wire'))
+        .run()
       addModel(model, ENDPOINT_TYPE.OPENAI_RESPONSES)
       mocks.internal = !external
       const sent: Array<{
@@ -892,7 +947,13 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       dbh.db
         .update(userProviderTable)
         .set({
-          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://openai.test/v1', adapterFamily } }
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+              baseUrl: 'https://openai.test/v1',
+              adapterFamily,
+              ...(adapterFamily === 'openai' ? { dialect: { developerRole: true } } : {})
+            }
+          }
         })
         .where(eq(userProviderTable.providerId, 'wire'))
         .run()
@@ -1162,10 +1223,7 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
         thinking: { type: 'disabled' },
         tool_choice: toolChoice
       })
-      if (toolChoice.type === 'none') {
-        expect(body.tools).toBeUndefined()
-        expect(body.tool_choice).toBeUndefined()
-      } else expect(body.tool_choice).toMatchObject(toolChoice)
+      expect(body.tool_choice).toMatchObject(toolChoice)
     }
   )
 

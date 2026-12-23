@@ -72,7 +72,7 @@ vi.mock('react-i18next', () => ({
     t: (key: string) =>
       ({
         'agent.settings.toolsMcp.mcp.tab': 'MCP',
-        'deviceConnections.title': '设备互联',
+        'deviceConnections.title': zhCN['deviceConnections.title'],
         'local_agents.beta_badge': 'Beta',
         'local_agents.beta_tooltip': zhCN['local_agents.beta_tooltip'],
         'local_agents.title': zhCN['local_agents.title'],
@@ -177,6 +177,22 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('button', { name: 'settings.search.placeholder' })).toBeInTheDocument()
   })
 
+  it('closes compact navigation on Escape and after choosing a section', async () => {
+    const user = userEvent.setup()
+    render(<SettingsPage />)
+    const toggle = screen.getByRole('button', { name: 'title.settings' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await user.keyboard('{Escape}')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveFocus()
+    await user.click(toggle)
+    await user.click(screen.getByRole('button', { name: '实验室' }))
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/labs' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('opens General, local model settings and Labs', () => {
     render(<SettingsPage />)
 
@@ -191,12 +207,11 @@ describe('SettingsPage', () => {
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/labs' })
   })
 
-  it('exposes device connections as its own settings destination without developer mode', () => {
+  it('keeps phone remote as its own settings destination without developer mode', () => {
     MockUsePreferenceUtils.setPreferenceValue('app.developer_mode.enabled', false)
     render(<SettingsPage />)
 
-    const deviceConnectionsItem = screen.getByRole('button', { name: '设备互联' })
-    fireEvent.click(deviceConnectionsItem)
+    fireEvent.click(screen.getByRole('button', { name: '手机遥控电脑' }))
 
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/device-connections' })
   })

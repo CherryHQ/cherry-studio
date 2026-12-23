@@ -13,6 +13,7 @@ import {
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import en from '@renderer/i18n/locales/en-us.json'
+import { DiffFileCache } from '@renderer/services/agentDiff'
 import { attachPluginI18nBridge, UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import DiffReviewPanel from '../DiffReviewPanel'
@@ -94,7 +95,10 @@ function makeTurnBuiltInSource(firstPath = 'src/a.ts'): AgentDiffSourceContribut
     ],
     listFiles: async (_ctx, scopeId) => {
       if (scopeId === 'tool-call:tc-9') {
-        return [{ path: 'src/tool.ts', previousPath: null, kind: 'added', additions: 3, deletions: 0, binary: false }]
+        return [
+          { path: 'tool.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false },
+          { path: 'src/tool.ts', previousPath: null, kind: 'added', additions: 3, deletions: 0, binary: false }
+        ]
       }
       return [
         { path: firstPath, previousPath: null, kind: 'modified', additions: 2, deletions: 1, binary: false },
@@ -406,6 +410,99 @@ describe('DiffReviewPanel', () => {
     expect(items[2]).toHaveTextContent('Turn 1')
   })
 
+  it('shares pending reads, bounds retained contents and rejects a stale version after replacement', async () => {
+    type Contents = { oldContents: string; newContents: string }
+    const cache = new DiffFileCache<Contents | null>(540)
+    const a = {},
+      b = {},
+      c = {}
+    const first = Promise.withResolvers<Contents>()
+    const read = vi.fn(() => first.promise)
+    const stale = cache.load('a', a, read)
+    expect(cache.load('a', a, read)).toBe(stale)
+    await Promise.resolve()
+    expect(read).toHaveBeenCalledTimes(1)
+    const value = { oldContents: 'ab', newContents: 'cd' }
+    await cache.load('a', b, async () => value)
+    first.resolve({ oldContents: 'ef', newContents: 'gh' })
+    await expect(stale).rejects.toThrow()
+    await cache.load('b', b, async () => value)
+    expect(cache.get('a', b)).toBe(value)
+    await cache.load('c', c, async () => value)
+    expect(cache.get('b', b)).toBeUndefined()
+    expect(cache.get('a', b)).toBe(value)
+    cache.clear()
+    expect(cache.get('a', b)).toBeUndefined()
+    await cache.load('a', a, async () => null)
+    expect(await cache.load('a', a, async () => value)).toBe(value)
+  })
+
+  it('reuses a recorded preview after A → B → A', async () => {
+    const registry = new UiPluginRegistry()
+    const source = makeTurnBuiltInSource()
+    const read = vi.spyOn(source, 'loadFileDiff')
+    render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={source} registry={registry} />)
+    await screen.findByTestId('styled-diff-view')
+    fireEvent.click(screen.getByRole('button', { name: /deleted\.ts/ }))
+    await waitFor(() => expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-file', 'src/deleted.ts'))
+    fireEvent.click(screen.getByRole('button', { name: /a\.ts/ }))
+    await waitFor(() => expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-file', 'src/a.ts'))
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('delays the skeleton and keeps the current preview on refresh without reprobing unrelated sources', async () => {
+    vi.useFakeTimers()
+    try {
+      const listScopes = vi.fn().mockResolvedValue([])
+      const registry = registerWorkspaceSource(listScopes)
+      const original = makeTurnBuiltInSource()
+      const files = await original.listFiles({ scope: baseSessionScope }, 'session:all')
+      const source = { ...original, listFiles: async () => files }
+      const first = Promise.withResolvers<void>()
+      const refresh = Promise.withResolvers<void>()
+      const load = source.loadFileDiff
+      const loadFileDiff = vi
+        .fn<typeof load>()
+        .mockImplementationOnce(async (...args) => {
+          await first.promise
+          return load(...args)
+        })
+        .mockImplementation(async (...args) => {
+          await refresh.promise
+          return load(...args)
+        })
+      const panel = () => (
+        <DiffReviewPanel
+          active
+          scope={baseSessionScope}
+          builtInSource={{ ...source, loadFileDiff }}
+          registry={registry}
+        />
+      )
+      const { rerender } = render(panel())
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      await act(() => vi.advanceTimersByTimeAsync(140))
+      expect(screen.queryByTestId('diff-skeleton')).toBeNull()
+      await act(() => vi.advanceTimersByTimeAsync(20))
+      expect(screen.getByTestId('diff-skeleton')).toBeVisible()
+      expect(screen.getByText('src/a.ts')).toBeVisible()
+      await act(async () => first.resolve())
+      expect(screen.getByTestId('styled-diff-view')).toBeVisible()
+      rerender(panel())
+      await act(() => vi.advanceTimersByTimeAsync(300))
+      expect(listScopes).toHaveBeenCalledTimes(1)
+      expect(loadFileDiff).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('button', { name: 'agent.diff.refresh' }))
+      await act(() => vi.advanceTimersByTimeAsync(300))
+      expect(loadFileDiff).toHaveBeenCalledTimes(2)
+      expect(screen.queryByTestId('diff-skeleton')).toBeNull()
+      expect(screen.getByTestId('styled-diff-view')).toBeVisible()
+      await act(async () => refresh.resolve())
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps fast asynchronous source priority and retains its selection during a same-session refresh only', async () => {
     vi.useFakeTimers()
     try {
@@ -661,7 +758,7 @@ describe('DiffReviewPanel', () => {
         active
         scope={baseSessionScope}
         builtInSource={makeTurnBuiltInSource()}
-        targetRequest={{ seq: 2, target: { kind: 'tool-call', toolCallId: 'tc-9', filePath: 'src/tool.ts' } }}
+        targetRequest={{ seq: 2, target: { kind: 'tool-call', toolCallId: 'tc-9', filePath: '/repo/src/tool.ts' } }}
         registry={registry}
       />
     )
@@ -671,7 +768,7 @@ describe('DiffReviewPanel', () => {
     })
   })
 
-  it('upgrades hunks to contents via loadFileContents and toggles expandUnchanged when available', async () => {
+  it('shows recorded hunks before loading full context on explicit expansion', async () => {
     const registry = new UiPluginRegistry()
     const baseSource = makeTurnBuiltInSource()
     const hydratedSource: AgentDiffSourceContribution = {
@@ -684,13 +781,15 @@ describe('DiffReviewPanel', () => {
     render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={hydratedSource} registry={registry} />)
 
     const diffView = await screen.findByTestId('styled-diff-view')
-    expect(diffView).toHaveAttribute('data-kind', 'contents')
-    expect(diffView).toHaveAttribute('data-expand-unchanged', 'false')
-    expect(diffView).toHaveTextContent('contents:full old a=>full new a')
-
+    expect(diffView).toHaveAttribute('data-kind', 'hunks')
+    expect(hydratedSource.loadFileContents).not.toHaveBeenCalled()
     const toggleBtn = screen.getByTestId('diff-expand-full-file-toggle')
     expect(toggleBtn).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(toggleBtn)
+    await waitFor(() =>
+      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('contents:full old a=>full new a')
+    )
+    expect(hydratedSource.loadFileContents).toHaveBeenCalledTimes(1)
     expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-expand-unchanged', 'true')
     expect(toggleBtn).toHaveAttribute('aria-pressed', 'true')
 
@@ -714,7 +813,9 @@ describe('DiffReviewPanel', () => {
 
     const diffView = await screen.findByTestId('styled-diff-view')
     expect(diffView).toHaveAttribute('data-kind', 'hunks')
-    expect(screen.queryByTestId('diff-expand-full-file-toggle')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('diff-expand-full-file-toggle'))
+    await waitFor(() => expect(screen.queryByTestId('diff-expand-full-file-toggle')).not.toBeInTheDocument())
+    expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-kind', 'hunks')
   })
 
   it('exposes expand-full-file toggle for patch plugin sources with loadFileContents', async () => {

@@ -67,7 +67,7 @@ export async function listCheckoutRefs(
       { cwd, signal }
     ),
     listWorktrees(git, cwd, signal).catch(() => []),
-    git.run(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { cwd, signal }).catch(() => ''),
+    git.run(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], { cwd, signal }).catch(() => ''),
     head
   ])
 
@@ -265,15 +265,15 @@ export async function inspectBranchSwitch(
   const repo = await readRepo(git, workspacePath, signal)
   if (!repo) throw new Error(`Not a Git repository: ${workspacePath}`)
 
-  const [dirtyCount, checkout] = await Promise.all([
-    countDirtyPaths(git, repo.root, signal),
-    branchCheckoutState(git, repo.root, targetBranchName, signal)
-  ])
+  const checkout = await branchCheckoutState(git, repo.root, targetBranchName, signal)
+  // A local no-op neither passes the ref to Git as an operand nor needs a readable index.
+  if (targetKind === 'local' && checkout.isCurrent) {
+    return { dirtyCount: 0, isCurrent: true, checkedOutInWorktree: checkout.checkedOutInWorktree, targetBranchName }
+  }
 
-  // Inspection only compares names. A no-op never passes the ref to Git as an operand.
-  const isCurrent = targetKind === 'local' && checkout.isCurrent
-  if (!isCurrent) assertSafeSwitchTarget(targetRef, targetKind, targetBranchName)
-  return { dirtyCount, isCurrent, checkedOutInWorktree: checkout.checkedOutInWorktree, targetBranchName }
+  assertSafeSwitchTarget(targetRef, targetKind, targetBranchName)
+  const dirtyCount = await countDirtyPaths(git, repo.root, signal)
+  return { dirtyCount, isCurrent: false, checkedOutInWorktree: checkout.checkedOutInWorktree, targetBranchName }
 }
 
 /**
@@ -410,11 +410,11 @@ function refTier(item: GitRefItem): number {
   return 4
 }
 
-function resolveDefaultBranch(originHeadRaw: string, localNames: ReadonlySet<string>): string | null {
-  const trimmed = originHeadRaw.trim()
-  if (trimmed) {
-    const slash = trimmed.indexOf('/')
-    const candidate = slash >= 0 ? trimmed.slice(slash + 1) : trimmed
+function resolveDefaultBranch(originHeadRef: string, localNames: ReadonlySet<string>): string | null {
+  const originPrefix = 'refs/remotes/origin/'
+  const trimmed = originHeadRef.trim()
+  if (trimmed.startsWith(originPrefix)) {
+    const candidate = trimmed.slice(originPrefix.length)
     if (localNames.has(candidate)) return candidate
   }
   if (localNames.has('main')) return 'main'

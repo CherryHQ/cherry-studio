@@ -31,7 +31,7 @@ import { ComposerFocusShortcut } from './ComposerFocusShortcut'
 import { COMPOSER_INPUT_MAX_LENGTH } from './composerLimits'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
 import { getComposerEditorMinHeight } from './composerSizing'
-import { ComposerSurfaceFrame } from './ComposerSurfaceFrame'
+import { ComposerSurfaceFrame, ComposerTools, ComposerTextInput } from './ComposerSurfaceFrame'
 import type { ComposerDeferredIntent, ComposerSurfaceActions, ComposerSurfaceProps } from './ComposerSurfaceRuntime'
 import type { ComposerSerializedDraft, ComposerSerializedToken } from './tokens'
 
@@ -361,30 +361,21 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       onFocusCapture={markVoiceTargetCurrent}
       className={props.embedded ? undefined : `pt-2 ${belowControls ? 'mb-0.5' : 'mb-3'}`}>
       {props.topContent}
-      <div className="group/composer-editor relative flex min-w-0 flex-1">
+      <div className="relative flex min-w-0 flex-1">
         <ScrollArea
           type="auto"
           className="min-w-0 flex-1 [-webkit-app-region:no-drag]"
           style={{ height: editorMinHeight }}>
-          <textarea
-            dir="auto"
+          <ComposerTextInput
+            fontSize={props.fontSize}
+            className="overflow-hidden"
             ref={textareaRef}
             data-voice-target-id={voiceTargetId}
             aria-label={props.placeholder}
             value={props.text}
             placeholder={props.promptSuggestion && !isComposing ? '' : props.placeholder}
-            rows={1}
             readOnly={props.editable === false}
             spellCheck={props.enableSpellCheck}
-            data-ui="part:composer-input"
-            className="box-border block field-sizing-content w-full min-w-0 resize-none overflow-hidden bg-transparent text-foreground outline-none"
-            style={{
-              minHeight: editorMinHeight,
-              padding: '6px 15px 0',
-              fontSize: props.fontSize,
-              textAlign: 'start',
-              lineHeight: 1.4
-            }}
             onChange={(event) => {
               updateSelection()
               props.onTextChange(event.currentTarget.value)
@@ -498,22 +489,25 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
         )}
         <ComposerFocusShortcut focus={() => textareaRef.current?.focus()} editable={props.editable} />
       </div>
+
       <div
         data-ui="part:composer-actions"
         data-composer-actions=""
         data-composer-toolbar=""
         className="relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25">
-        <div data-composer-fit-group="" className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
-          {leftControls}
-        </div>
-        <div className="flex min-w-0 shrink flex-row items-center gap-1.5">
-          <div
-            data-composer-fit-group=""
-            className="-m-[3px] flex min-w-0 shrink items-center gap-1.5 overflow-hidden p-[3px]">
-            {sendAccessoryElement}
+        <ComposerTools left={leftControls} accessory={sendAccessoryElement}>
+          <div data-composer-fit-group="" className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
+            {leftControls}
           </div>
-          <div className="flex shrink-0 items-center">{sendAction}</div>
-        </div>
+          <div className="flex min-w-0 shrink flex-row items-center gap-0.5">
+            <div
+              data-composer-fit-group=""
+              className="-m-[3px] flex min-w-0 shrink items-center overflow-hidden p-[3px]">
+              {sendAccessoryElement}
+            </div>
+            <div className="flex shrink-0 items-center">{sendAction}</div>
+          </div>
+        </ComposerTools>
       </div>
     </ComposerSurfaceFrame>
   )
@@ -547,20 +541,22 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       }}>
       <div className="pointer-events-auto w-full">
         <div className="inputbar relative z-2 flex flex-col pt-0" onDragOver={handleDragOver} onDrop={handleDrop}>
+          {/* The tray tucks under the input bar, so notices go above it rather than between. */}
+          {aboveControls ? props.queueContent : null}
           {aboveControls ? (
-            <div className="relative z-0 mx-6 -mb-2.5 min-w-0 rounded-t-[14px] bg-muted/65 px-2.5 pt-1 pb-3.5 dark:bg-muted/35">
+            <div className="relative z-0 -mb-4 min-w-0 rounded-t-2xl bg-muted/65 px-2.5 pt-1 pb-5 dark:bg-muted/35">
               {aboveControls}
             </div>
           ) : null}
           {belowControls ? (
             <div className="mb-6 rounded-[20px] bg-muted/45 pb-1.5 dark:bg-muted/25">
-              {props.queueContent}
+              {aboveControls ? null : props.queueContent}
               <div className="relative z-1">{inputbarElement}</div>
               <div className="min-w-0 px-2 pt-0.5">{belowControls}</div>
             </div>
           ) : (
             <>
-              {props.queueContent}
+              {aboveControls ? null : props.queueContent}
               <div className="relative z-1">{inputbarElement}</div>
             </>
           )}

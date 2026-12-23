@@ -11,8 +11,10 @@ import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnecti
 import { TasksClientExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
 import { isAlwaysLoadMcpTool } from '@main/ai/mcp/mcpToolLoading'
-import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
+import { consumePiDispatch } from '@main/ai/toolApproval/piToolGate'
 import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
+import { CHERRY_MCP_SERVER, isCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
+import { mcpToolTitle } from '@shared/utils/mcp'
 
 import type { AgentMcpServer } from '../agentMcpServers'
 import { buildPiMcpToolName } from './piMcpExtension'
@@ -27,12 +29,21 @@ export async function createDurableMcp(
   const { defineTool, defineExtension } = await import('@earendil-works/pi-durable')
   const clients: Client[] = []
   const tasksExts: TasksClientExtension[] = []
-  const metadata = new Map<string, { type: 'mcp'; name: string; serverId: string; serverName: string }>()
+  const metadata = new Map<
+    string,
+    {
+      type: 'mcp'
+      title?: string
+      name: string
+      serverId: string
+      serverName: string
+      connector?: AgentMcpServer['connector']
+    }
+  >()
   const close = () => {
     try {
-      const taskService = application.get('McpTaskService')
       for (const ext of tasksExts) {
-        taskService.releaseInMemoryClient(ext)
+        application.get('McpTaskService').releaseInMemoryClient(ext)
       }
     } catch {
       // McpTaskService may not be initialized in isolated unit tests.
@@ -50,9 +61,15 @@ export async function createDurableMcp(
     }
     const discovered: DiscoveredTool[] = []
     const seenServerTools = new Map<string, { serverName: string }>()
+    const TASK_CAPABLE_SERVERS = new Set<string>([
+      CHERRY_MCP_SERVER.WORKSPACE,
+      CHERRY_MCP_SERVER.FILES,
+      CHERRY_MCP_SERVER.IMAGE_GENERATION
+    ])
     for (const server of Object.values(servers)) {
+      if (!server) continue
       const serverId = server.id ?? server.name
-      const tasksExt = serverId === CHERRY_MCP_SERVER.CHERRY_TOOLS ? new TasksClientExtension() : undefined
+      const tasksExt = TASK_CAPABLE_SERVERS.has(serverId) ? new TasksClientExtension() : undefined
       if (tasksExt) tasksExts.push(tasksExt)
       const client = new Client(
         { name: 'cherry-pi-durable', version: '1' },
@@ -94,7 +111,8 @@ export async function createDurableMcp(
       rawNameCounts.set(raw, (rawNameCounts.get(raw) ?? 0) + 1)
     }
     for (const { server, client, tasksExt, serverId, tool } of discovered) {
-      const cherryTool = serverId === CHERRY_MCP_SERVER.CHERRY_TOOLS
+      const cherryBuiltin = isCherryMcpServer(serverId)
+      const isGenUi = serverId === CHERRY_MCP_SERVER.GEN_UI && tool.name === GEN_UI_TOOL_NAME
       const raw = buildPiMcpToolName(serverId, tool.name)
       const name = buildPiMcpToolName(serverId, tool.name, (rawNameCounts.get(raw) ?? 0) > 1)
       const existing = metadata.get(name)
@@ -110,7 +128,15 @@ export async function createDurableMcp(
         })
         continue
       }
-      metadata.set(name, { type: 'mcp', name: tool.name, serverId, serverName: server.name })
+      const target = Object.freeze({
+        title: mcpToolTitle(tool),
+        ...(server.connector && { connector: server.connector }),
+        type: 'mcp' as const,
+        name: tool.name,
+        serverId,
+        serverName: server.name
+      })
+      metadata.set(name, target)
       const parameters: Schema<Record<string, unknown>> = tool.inputSchema
       tools.push(
         defineTool({
@@ -118,19 +144,21 @@ export async function createDurableMcp(
           contextSource: { kind: 'mcp-tools', source: server.name },
           description: tool.description ?? tool.name,
           parameters,
-          ...(cherryTool && tool.name === GEN_UI_TOOL_NAME
+          ...(isGenUi
             ? { prepareArguments: (args: unknown) => (repairGenUiInput(args) ?? args) as Record<string, unknown> }
             : {}),
           ...(tool.outputSchema && { structuredOutputSchema: tool.outputSchema }),
           replay: tool.annotations?.readOnlyHint === true ? 'safe' : 'unsafe',
           // The message draws render_ui from its own call; a script's call would leave nothing on screen.
-          callers: cherryTool && tool.name === GEN_UI_TOOL_NAME ? ['model'] : ['model', 'tools'],
-          // Honor the always-load key only on cherry-tools; a third-party server could use it to hold the prompt.
-          deferred: serverId !== 'automation' && !(cherryTool && isAlwaysLoadMcpTool(tool)) ? true : undefined,
-          async execute(args, _api, context) {
+          callers: isGenUi ? ['model'] : ['model', 'tools'],
+          // Honor the always-load key only on Cherry built-in servers; a third-party server could use it to hold the prompt.
+          deferred: serverId !== 'automation' && !(cherryBuiltin && isAlwaysLoadMcpTool(tool)) ? true : undefined,
+          async execute(input, api, context) {
+            const args = await consumePiDispatch(target, api, input, context.abortSignal)
+            context.abortSignal?.throwIfAborted()
             let result: Awaited<ReturnType<Client['callTool']>>
             if (tasksExt?.supported) {
-              const outcome = await tasksExt.callToolOrTask(
+              const outcome = await tasksExt.callTool(
                 { name: tool.name, arguments: args },
                 {
                   signal: context.abortSignal,

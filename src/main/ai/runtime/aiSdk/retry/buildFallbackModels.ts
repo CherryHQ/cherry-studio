@@ -84,9 +84,14 @@ const FALLBACK_CALL_OPTION_KEYS = [
 ] as const satisfies readonly (keyof AgentOptions & keyof FallbackCallOptions)[]
 
 /** Lifts the per-fallback call-option overrides from a fallback's resolved `AgentOptions`. */
-function pickFallbackCallOptions(options: AgentOptions): FallbackCallOptions {
+function pickFallbackCallOptions(options: AgentOptions, stripStopSequences = false): FallbackCallOptions {
   return {
-    ...Object.fromEntries(FALLBACK_CALL_OPTION_KEYS.map((key) => [key, options[key]])),
+    ...Object.fromEntries(
+      FALLBACK_CALL_OPTION_KEYS.map((key) => [
+        key,
+        stripStopSequences && key === 'stopSequences' ? undefined : options[key]
+      ])
+    ),
     providerOptions: options.providerOptions ?? {}
   }
 }
@@ -238,10 +243,15 @@ async function resolveFallback(
       : resolved
   return {
     model: fallbackModel,
+    providerId: provider.id,
+    modelId: model.apiModelId ?? model.id,
     replayRouteId,
     requiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
     repairUnsupportedAutoToolChoice: canRepairAutoToolChoice(endpointType, model),
-    options: pickFallbackCallOptions(options),
+    options: pickFallbackCallOptions(
+      options,
+      args.request.allowCallerFallbacks === true && endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
+    ),
     repairToolCall: options.repairToolCall
   }
 }

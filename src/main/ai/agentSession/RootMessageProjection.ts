@@ -321,8 +321,14 @@ export class RootMessageProjection {
     const active = this.activeSourceOwner(event.ref.id)
     if (!active) return []
     const accepted = active.ledger.applyLiveEdit(active.sourceId, event, this.singlePartReader(active.ledger.messageId))
+    // Streaming input never feeds the plan, and syncing it would reread the whole reply on every delta.
     if (
-      accepted.some(({ patch }) => (patch.type === 'part-add' || patch.type === 'part-put') && isToolUIPart(patch.part))
+      accepted.some(
+        ({ patch }) =>
+          (patch.type === 'part-add' || patch.type === 'part-put') &&
+          isToolUIPart(patch.part) &&
+          patch.part.state !== 'input-streaming'
+      )
     ) {
       const planPatch = this.syncReplyTaskPlan(active.ledger.messageId, active.ledger)
       if (planPatch) accepted.push(planPatch)

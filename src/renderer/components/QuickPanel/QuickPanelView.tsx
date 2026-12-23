@@ -1,4 +1,5 @@
 import { t } from 'i18next'
+import { Loader2 } from 'lucide-react'
 import React, { use, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
@@ -373,6 +374,7 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
       title: ctx.title,
       footerTitle: ctx.footerTitle,
       list: ctx.list,
+      isLoading: ctx.isLoading,
       footerActions: ctx.footerActions,
       symbol: ctx.symbol,
       multiple: ctx.multiple,
@@ -1143,7 +1145,7 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
         data-testid="quick-panel-body"
         style={constrainBody ? { height: panelMaxHeight } : undefined}
         className={classNames(
-          'relative isolate transform-gpu overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--card)_76%,transparent)] py-1.25 text-card-foreground backdrop-blur-2xl transition-[translate,opacity] will-change-[translate,opacity] [border:0.5px_solid_var(--border)] motion-reduce:translate-y-0 motion-reduce:transition-none dark:bg-[color:color-mix(in_srgb,color-mix(in_srgb,var(--card)_95%,var(--foreground)_5%)_90%,transparent)]',
+          'relative isolate transform-gpu overflow-hidden rounded-xl bg-popover py-1.25 text-popover-foreground transition-[translate,opacity] will-change-[translate,opacity] [border:0.5px_solid_var(--border)] motion-reduce:translate-y-0 motion-reduce:transition-none',
           constrainBody && 'flex flex-col justify-end',
           ctx.isVisible
             ? 'translate-y-0 opacity-100 shadow-none duration-[140ms,200ms] ease-[cubic-bezier(0.16,1,0.3,1),ease-out]'
@@ -1161,7 +1163,14 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
         ) : null}
         {collapsed ? (
           <div ref={emptyStateRef} className="p-4 text-center text-[13px] text-muted-foreground">
-            {t('settings.quickPanel.noResult', 'No results')}
+            {ctx.isLoading ? (
+              <span role="status" className="flex items-center justify-center gap-1.5">
+                <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                {t('common.loading', 'Loading...')}
+              </span>
+            ) : (
+              t('settings.quickPanel.noResult', 'No results')
+            )}
           </div>
         ) : null}
         {!collapsed ? (

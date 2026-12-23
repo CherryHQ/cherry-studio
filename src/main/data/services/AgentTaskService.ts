@@ -8,6 +8,7 @@
 
 import { getToolName, isToolUIPart } from 'ai'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -215,6 +216,12 @@ export function taskPauseReason(snapshot: JobScheduleSnapshot): AgentTaskPauseRe
   return 'user'
 }
 
+type TaskWithRevision = ScheduledTaskEntity & { reuseRevision: number }
+
+function toTaskEntity(task: TaskWithRevision): ScheduledTaskEntity {
+  return omit(task, ['reuseRevision'])
+}
+
 function deriveStatus(snapshot: JobScheduleSnapshot): ScheduledTaskEntity['status'] {
   if (isMissedTask(snapshot.metadata)) return 'missed'
   if (
@@ -360,10 +367,15 @@ export class AgentTaskService {
   }
 
   /** Publish every DataApi projection backed by the composed task read model. */
-  notifyReadModelChange(taskIds: readonly string[], kind: 'membership' | 'projection' = 'projection'): void {
+  notifyReadModelChange(
+    taskIds: readonly string[],
+    kind: 'membership' | 'projection' = 'projection',
+    options?: { sessionLinksChanged: boolean }
+  ): void {
     const entityIds = [...new Set(taskIds)]
     if (entityIds.length === 0) return
     notifyDataApiDataChange([
+      ...(options?.sessionLinksChanged ? [{ endpoint: '/agent-sessions', kind: 'projection' } as const] : []),
       ...taskReadModelEffects(entityIds, kind),
       // Run lists show the task's name, and deleting a task deletes its runs and their badges.
       { endpoint: '/agent-task-runs', kind },
@@ -410,7 +422,7 @@ export class AgentTaskService {
     return references.map(({ schedule }) => ({ id: schedule.id, name: schedule.name ?? '' }))
   }
 
-  getTaskById(taskId: string): ScheduledTaskEntity | null {
+  getTaskById(taskId: string): TaskWithRevision | null {
     const snapshot = jobScheduleService.getById(taskId)
     if (!snapshot || snapshot.type !== AGENT_TASK_TYPE) return null
     const template = normalizeAgentTaskTemplate(snapshot.jobInputTemplate)
@@ -460,7 +472,7 @@ export class AgentTaskService {
   getTask(agentId: string, taskId: string): ScheduledTaskEntity | null {
     const task = this.getTaskById(taskId)
     if (!task || task.agentId !== agentId) return null
-    return task
+    return toTaskEntity(task)
   }
 
   /** Pause reasons of the paused and missed tasks among `taskIds`; other tasks are absent. */
@@ -478,16 +490,17 @@ export class AgentTaskService {
     agentId: string,
     options: ListOptions = {}
   ): { tasks: ScheduledTaskEntity[]; total: number; activeTotal: number } {
-    return this.queryTasks({ ...options, agentId })
+    const result = this.queryTasks({ ...options, agentId })
+    return { ...result, tasks: result.tasks.map(toTaskEntity) }
   }
 
   /** Tasks of active Agents that are bound to a conversation. */
   listBoundTasks(): ScheduledTaskEntity[] {
     const boundSessionIds = agentSessionService.getAllBoundTaskSessionIds()
     if (boundSessionIds.size === 0) return []
-    return this.queryTasks({ scheduleIds: [...boundSessionIds.keys()] }).tasks.filter(
-      (task) => task.reuseSessionId !== null
-    )
+    return this.queryTasks({ scheduleIds: [...boundSessionIds.keys()] })
+      .tasks.filter((task) => task.reuseSessionId !== null)
+      .map(toTaskEntity)
   }
 
   /** Cross-agent listing for the settings overview — one scan instead of one per agent. */
@@ -516,7 +529,7 @@ export class AgentTaskService {
       sortBy?: ListOptions['sortBy'] | ListTasksQuery['sortBy']
     }
   ): {
-    tasks: ScheduledTaskEntity[]
+    tasks: TaskWithRevision[]
     total: number
     activeTotal: number
   } {
@@ -644,8 +657,10 @@ export class AgentTaskService {
       .filter((message) => message.role === 'assistant')
       .flatMap((message) => message.data.parts ?? [])
       .flatMap((part): AgentTaskRunProcessStep[] => {
-        if (part.type === 'text')
-          return part.text.trim() ? [{ kind: 'text', text: truncate(part.text.trim(), 400) }] : []
+        if (part.type === 'text') {
+          const text = part.text.trim()
+          return text ? [{ kind: 'text', text }] : []
+        }
         if (!isToolUIPart(part)) return []
         const input = part.input === undefined ? null : truncate(JSON.stringify(part.input), 160)
         return [{ kind: 'tool', name: getToolName(part), input, failed: part.state === 'output-error' }]
@@ -743,7 +758,7 @@ export class AgentTaskService {
     snapshot: JobScheduleSnapshot,
     reuseSessionId: string | null,
     preloadedChannelIds?: readonly string[]
-  ): ScheduledTaskEntity {
+  ): TaskWithRevision {
     const tmpl = normalizeAgentTaskTemplate(snapshot.jobInputTemplate)
     if (!tmpl) {
       throw DataApiErrorFactory.invalidOperation('read task', 'invalid agent task template')
@@ -769,6 +784,7 @@ export class AgentTaskService {
       workspace: tmpl.workspace,
       reuseSession: reuse.enabled,
       reuseSessionId: reuse.enabled ? reuseSessionId : null,
+      reuseRevision: reuse.revision,
       channelIds,
       nextRun: snapshot.nextRun,
       lastRun: snapshot.lastRun,

@@ -1,6 +1,8 @@
 import { isValidElement, type ReactNode, useState } from 'react'
 
 import { EmojiIcon } from '@cherrystudio/ui'
+import { cn } from '@cherrystudio/ui/lib/utils'
+import { isEmoji } from '@renderer/utils/naming'
 import { parseCherryIpAvatarSpec } from '@shared/utils/cherryIpAvatar'
 
 import { CherryIpAvatar, type CherryIpState } from './CherryIpAvatar'
@@ -21,6 +23,35 @@ export function AvatarGlyph({ emoji, size, className }: { emoji: string; size: n
     <CherryIpAvatar {...spec} size={size} animated={false} className={className} />
   ) : (
     <EmojiIcon emoji={emoji} size={size} className={className} />
+  )
+}
+
+/** Renders an Agent's resolved display avatar: image URL, emoji, or Cherry IP preset. */
+export function AgentAvatarGlyph({
+  avatar,
+  size,
+  className,
+  alt = ''
+}: {
+  avatar?: string
+  size: number
+  className?: string
+  alt?: string
+}) {
+  const [failedAvatar, setFailedAvatar] = useState<string>()
+  if (!avatar || avatar === failedAvatar) return null
+  if (parseCherryIpAvatarSpec(avatar) || isEmoji(avatar)) {
+    return <AvatarGlyph emoji={avatar} size={size} className={className} />
+  }
+  return (
+    <img
+      src={avatar}
+      alt={alt}
+      draggable={false}
+      className={cn('shrink-0 rounded-full object-cover', className)}
+      style={{ width: size, height: size }}
+      onError={() => setFailedAvatar(avatar)}
+    />
   )
 }
 

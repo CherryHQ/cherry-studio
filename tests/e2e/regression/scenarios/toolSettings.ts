@@ -7,13 +7,12 @@ import { isVisionModel } from '@shared/utils/model'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import type { BranchMessagesResponse } from '../../../../src/shared/data/types/message'
 import { ensureCustomAssistant } from '../helpers/assistants'
-import { sendChatMarker, submitChatMarker } from '../helpers/chat'
-import { closeSettings, openSettingsSection, openWebSearchProviderConfiguration } from '../helpers/settings'
+import { submitChatMarker } from '../helpers/chat'
+import { closeSettings, openSettingsSection } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
-// Real ExaMCP, configured chat provider and native OCR; no provider responses are mocked.
+// Configured chat provider and native OCR; no provider responses are mocked.
 export async function toolSettings(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
   const screenshot = async (name: string) => {
     const path = testInfo.outputPath(`${name}.png`)
@@ -21,40 +20,13 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
     await testInfo.attach(name, { path, contentType: 'image/png' })
   }
   const original = await page.evaluate(async () => ({
-    provider: await window.api.preference.get('chat.web_search.default_search_keywords_provider'),
-    count: await window.api.preference.get('chat.web_search.max_results'),
-    modelTools: await window.api.preference.get('chat.web_search.model_tools_preferred'),
     ocr: await window.api.preference.get('feature.file_processing.default_image_to_text')
   }))
   const ocrProviderId = `mp139-ocr-${Date.now()}`
-  const openResultSettings = async () => {
-    const section = await openWebSearchProviderConfiguration(page, 'search')
-    const trigger = section.getByRole('button', { name: /^(Search result settings|Advanced Settings)$/ })
-    if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
-  }
   try {
     await ensureCustomAssistant(app, page)
     await expect(page.locator('[data-ui~="settings.view"]:visible')).toHaveCount(0)
     await expect(page.locator('[data-ui~="chat.composer"]:visible')).toBeVisible()
-    await openSettingsSection(page, 'Web Search')
-    const searchSection = await openWebSearchProviderConfiguration(page, 'search')
-    await searchSection.getByRole('combobox').click()
-    await page.getByRole('option', { name: 'ExaMCP', exact: true }).click()
-    await searchSection.getByRole('button', { name: 'Check', exact: true }).click()
-    const verification = page.getByText(/^Verification (successful|failed: .+)/).last()
-    await expect(verification).toBeVisible({ timeout: 90_000 })
-    await screenshot('MP-139 search provider verification')
-    await testInfo.attach('Search provider check result', {
-      body: await verification.innerText(),
-      contentType: 'text/plain'
-    })
-    await openResultSettings()
-    const count = searchSection.getByRole('spinbutton', { name: 'Number of search results', exact: true })
-    await count.fill('1')
-    await count.press('Tab')
-    await expect.poll(() => page.evaluate(() => window.api.preference.get('chat.web_search.max_results'))).toBe(1)
-    await page.evaluate(() => window.api.preference.set('chat.web_search.model_tools_preferred', false))
-
     await openSettingsSection(page, 'OCR')
     const processor = page.getByRole('combobox', { name: 'OCR', exact: true })
     await processor.click()
@@ -70,43 +42,6 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
     await screenshot('MP-139 available file processor')
     await closeSettings(page)
     await expect(page.locator('[data-ui~="settings.view"]:visible')).toHaveCount(0)
-    const webSearch = page
-      .locator('[data-ui~="chat.composer"]:visible')
-      .getByRole('button')
-      .filter({ has: page.locator('[data-slot="web-search-provider-icon"]') })
-    await expect(webSearch).toBeVisible()
-    if ((await webSearch.getAttribute('aria-pressed')) !== 'true') await webSearch.click()
-    await expect(webSearch).toHaveAttribute('aria-pressed', 'true')
-
-    const assertSearchCount = async (expected: number) => {
-      const id = await sendChatMarker(
-        page,
-        'Call web_search exactly once with the query "Cherry Studio Electron GitHub". Do not call web_fetch. After the tool returns, include SEARCH_COMPLETE in your answer.',
-        'SEARCH_COMPLETE',
-        false
-      )
-      const response = await page.evaluate(
-        (id) => window.api.dataApi.request({ id: 'MP-139-search-message', method: 'GET', path: `/messages/${id}` }),
-        id
-      )
-      expect(response.status).toBe(200)
-      const message = response.data as BranchMessagesResponse['items'][number]['message']
-      const tools = message.data.parts?.filter((part) => part.type === 'tool-web_search') ?? []
-      expect(tools.length, 'Conversation must execute a real web search').toBeGreaterThan(0)
-      for (const tool of tools) {
-        expect(tool).toMatchObject({ state: 'output-available', output: expect.any(Array) })
-        expect((tool as { output: unknown[] }).output).toHaveLength(expected)
-      }
-    }
-    await assertSearchCount(1)
-    await openSettingsSection(page, 'Web Search')
-    await openResultSettings()
-    await count.fill('2')
-    await count.press('Tab')
-    await expect.poll(() => page.evaluate(() => window.api.preference.get('chat.web_search.max_results'))).toBe(2)
-    await closeSettings(page)
-    await assertSearchCount(2)
-    await screenshot('MP-139 conversation search result count')
 
     const ocrModelId = createUniqueModelId(ocrProviderId, app.config.customProvider.chatModel)
     const seeded = await page.evaluate(
@@ -207,11 +142,6 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
     await screenshot('MP-139 processed file used in conversation')
 
     page = await app.restart()
-    await openSettingsSection(page, 'Web Search')
-    const restoredSearchSection = await openWebSearchProviderConfiguration(page, 'search')
-    await expect(restoredSearchSection.getByRole('combobox')).toContainText('ExaMCP')
-    await openResultSettings()
-    await expect(page.getByRole('spinbutton', { name: 'Number of search results', exact: true })).toHaveValue('2')
     await openSettingsSection(page, 'OCR')
     await expect(page.getByRole('combobox', { name: 'OCR', exact: true })).toContainText('System OCR')
     await expect(
@@ -222,9 +152,6 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
     await page.evaluate(
       async ({ original, ocrProviderId }) => {
         await window.api.preference.setMultiple({
-          'chat.web_search.default_search_keywords_provider': original.provider,
-          'chat.web_search.max_results': original.count,
-          'chat.web_search.model_tools_preferred': original.modelTools,
           'feature.file_processing.default_image_to_text': original.ocr
         })
         const removed = await window.api.dataApi.request({

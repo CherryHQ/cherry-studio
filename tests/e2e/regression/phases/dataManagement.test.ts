@@ -212,6 +212,14 @@ test(...caseDefinition('MP-115'), async ({ app, mainWindow: page }, testInfo) =>
       backups.map(({ name }) => name).sort()
     )
     running.complete(' finished')
+    await page.keyboard.press('Escape')
+    await expect(errorDialog).toBeHidden()
+    await expect(backupDialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(backupDialog).toBeHidden()
+    await selectSidebarApp(page, 'Chat')
+    await expect(page.getByText('MP115 still running finished', { exact: true })).toBeVisible()
+    await expect(page.locator('[data-ui~="chat.composer.action.pause"]')).toBeHidden()
   } finally {
     await server.close()
     await page.keyboard.press('Escape')
@@ -224,7 +232,9 @@ test(...caseDefinition('MP-115'), async ({ app, mainWindow: page }, testInfo) =>
             deleteTopics: true
           })) as IpcResult<{ deleted: boolean }>
           if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
+            throw new Error(
+              `Could not permanently delete the case assistant: ${JSON.stringify(permanentlyDeletedAssistant)}`
+            )
         }
         await window.api.dataApi.request({ id: 'mp115-cleanup', method: 'DELETE', path: `/providers/${providerId}` })
       },

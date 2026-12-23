@@ -14,6 +14,7 @@ import {
 } from '@renderer/pages/settings/ProviderSettings/utils/providerDisplay'
 import { toast } from '@renderer/services/toast'
 import { isProviderSettingsListVisibleProvider } from '@renderer/utils/providerSettings'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Provider } from '@shared/data/types/provider'
 import { canManageProvider } from '@shared/utils/provider'
 
@@ -29,6 +30,7 @@ import { type ProviderCreationContext, type SubmitProviderEditorParams, useProvi
 const ProviderEditorDrawer = lazy(() => import('./ProviderEditorDrawer'))
 
 export interface ProviderListProps {
+  hasInstalledLocalModels?: boolean
   selectedProviderId?: string
   filterModeHint?: ProviderFilterMode
   onSelectProvider: (providerId: string) => void
@@ -36,6 +38,7 @@ export interface ProviderListProps {
 }
 
 export default function ProviderList({
+  hasInstalledLocalModels = false,
   selectedProviderId,
   filterModeHint,
   onSelectProvider,
@@ -137,7 +140,7 @@ export default function ProviderList({
   const filteredProviders = useMemo(() => {
     const keywords = searchText.toLowerCase().split(/\s+/).filter(Boolean)
     const matched = providers.filter((provider) => {
-      if (!isProviderSettingsListVisibleProvider(provider)) {
+      if (!isProviderSettingsListVisibleProvider(provider, hasInstalledLocalModels)) {
         return false
       }
       if (provider.id === 'ovms' && !isOvmsSupported) {
@@ -153,7 +156,7 @@ export default function ProviderList({
     })
     // Stable partition: enabled providers first, preserving relative order.
     return [...matched.filter((p) => p.isEnabled), ...matched.filter((p) => !p.isEnabled)]
-  }, [filterMode, isOvmsSupported, providers, providerModelsIndex, searchText])
+  }, [filterMode, hasInstalledLocalModels, isOvmsSupported, providers, providerModelsIndex, searchText])
 
   const providerCounts = useMemo(
     () =>
@@ -282,7 +285,11 @@ export default function ProviderList({
         onSelect={() => onSelectProvider(provider.id)}
         onEdit={() => openProviderEditorForEdit(provider)}
         onDelete={() => handleDeleteProvider(provider.id)}
-        onDuplicate={provider.presetProviderId ? () => openProviderEditorFrom(provider) : undefined}
+        onDuplicate={
+          provider.id !== LOCAL_LLM_PROVIDER_ID && provider.presetProviderId
+            ? () => openProviderEditorFrom(provider)
+            : undefined
+        }
         showManagementActions={showManagementActions}
         listState={state}
         onSetListItemRef={setProviderItemRef}
