@@ -842,7 +842,7 @@ export function AgentWorkbenchProvider({
   }, [hintAnchorTabKey, persistDockState, terminalPlaceholderActive, visibleTerminalTabs])
 
   const availableTabs = useMemo<WorkbenchOpenTab[]>(() => {
-    void pluginBundleVersion
+    pluginBundleVersion
     const result: WorkbenchOpenTab[] = []
     if (
       fileTabs.length === 0 &&
@@ -1423,7 +1423,7 @@ export function AgentWorkbenchProvider({
 
   const decorateTool = useCallback(
     (entry: ResolvedWorkbenchTool<WorkbenchToolDescriptor>): WorkbenchToolItem => {
-      void pluginBundleVersion
+      pluginBundleVersion
       let label: string
       let icon: ComponentType<{ readonly className?: string }>
 

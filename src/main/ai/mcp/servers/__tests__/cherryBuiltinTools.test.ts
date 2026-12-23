@@ -74,8 +74,7 @@ vi.mock('@application', () => ({
   }
 }))
 
-const { createAppServer: _app } = await import('../appServer')
-void _app
+await import('../appServer')
 const { createExtensionsServer } = await import('../extensionsServer')
 const { createFilesServer } = await import('../filesServer')
 const { createGenUiServer } = await import('../genUiServer')

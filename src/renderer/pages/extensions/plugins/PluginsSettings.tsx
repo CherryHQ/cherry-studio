@@ -249,8 +249,8 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
   const builtinBadgeLabel = t('settings.plugins.builtinBadge')
 
   const preparedCatalog = useMemo<readonly PreparedPluginItem[]>(() => {
-    void localeVersion
-    void uiSnapshot.version
+    localeVersion
+    uiSnapshot.version
     const configureLabel = t('settings.plugins.configure')
     const detailsLabel = t('settings.plugins.details')
 

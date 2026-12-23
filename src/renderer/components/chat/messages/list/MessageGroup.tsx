@@ -590,7 +590,6 @@ const MessageWrapper = ({
   onElementChange,
   ...props
 }: Omit<ComponentProps<'div'>, 'ref'> & MessageWrapperProps) => {
-  void $isInPopover
   const isHorizontal = className?.includes('horizontal')
   const isGridCard = className?.includes('grid') && !className?.includes('in-popover')
   const setElementRef = useCallback(

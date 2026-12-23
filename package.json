@@ -511,7 +511,6 @@
     "oxc-parser": "0.142.0",
     "oxfmt": "0.61.0",
     "oxlint": "1.94.0",
-    "oxlint-tsgolint": "7.0.2007",
     "p-queue": "^8.1.0",
     "partial-json": "0.1.7",
     "pdf-lib": "^1.17.1",

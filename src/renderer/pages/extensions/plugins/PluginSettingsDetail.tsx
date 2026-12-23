@@ -342,7 +342,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const { t: tPlugin } = usePluginNamespaceTranslation(pluginId)
   const navigate = useNavigate()
   const snapshot = useUiPluginRegistrySnapshot(registry)
-  void snapshot.version
+  snapshot.version
   const { getCachedPlugin, syncCachedPlugin, patchCachedPlugin } = usePluginCatalogCacheActions()
   const getCachedPluginRef = useRef(getCachedPlugin)
   getCachedPluginRef.current = getCachedPlugin

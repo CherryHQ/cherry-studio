@@ -142,7 +142,6 @@ function MessageGroupLayer({
   partsByMessageId,
   ...messageGroupProps
 }: MessageGroupLayerProps) {
-  void isLive
   return (
     <PartsProvider value={partsByMessageId ?? null}>
       <NarrowLayout
