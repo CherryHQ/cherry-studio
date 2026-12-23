@@ -214,6 +214,11 @@ export async function createPiGatewayModelBinding(
           output.end(result)
         } catch (cause) {
           const reason = options?.signal?.aborted ? 'aborted' : 'error'
+          // Log unexpected causes with their stack (#27853); deliberate route errors already carry a user-facing message.
+          if (reason === 'error' && !(cause instanceof ToolContinuationRouteError))
+            loggerService
+              .withContext('PiGatewayModelBinding')
+              .error('Pi gateway model request failed', { error: cause, modelId: model.id })
           const error: AssistantMessage = {
             role: 'assistant',
             content: [],
