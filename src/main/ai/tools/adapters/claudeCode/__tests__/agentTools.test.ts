@@ -254,6 +254,61 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
       await snapshot.update(makeAgent(['mcp__docs__search'], ['mcp-b']))
       expect(snapshot.isDisabled('mcp__docs-706f9c9b__search')).toBe(true)
     })
+
+    // Catches a reused prewarm snapshot rejecting the survivor's calls after a rebuild
+    // re-registers it under the bare name the removed first mount used to claim.
+    it('binds the survivor under the bare name after the first mount is removed', async () => {
+      const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-a', 'mcp-b']))
+      expect(snapshot.mcpIdentity('mcp__docs__search')?.serverId).toBe('mcp-a')
+
+      await snapshot.update(makeAgent([], ['mcp-b']))
+
+      expect(snapshot.mcpIdentity('mcp__docs__search')?.serverId).toBe('mcp-b')
+      expect(snapshot.isDisabled('mcp__docs__search')).toBe(false)
+      expect(accessFor(snapshot, 'mcp__docs__search')).toMatchObject({ enabled: true, approval: 'auto' })
+
+      // The removed mount's legacy exclusion must not follow the bare name onto the survivor,
+      // while the survivor's own legacy exclusion still applies under its re-claimed name.
+      await snapshot.update(makeAgent(['mcp__mcp-a__search'], ['mcp-b']))
+      expect(snapshot.isDisabled('mcp__docs__search')).toBe(false)
+      await snapshot.update(makeAgent(['mcp__mcp-b__search'], ['mcp-b']))
+      expect(snapshot.isDisabled('mcp__docs__search')).toBe(true)
+    })
+
+    // Catches the survivor still being rejected when its catalog was cold at snapshot
+    // time, so no discovered identity proved it was mounted before the rebuild.
+    it('binds a cold-catalog survivor under the bare name after the first mount is removed', async () => {
+      mocks.listMcpTools.mockImplementation((serverId: string) => (serverId === 'mcp-a' ? [{ name: 'search' }] : []))
+      const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-a', 'mcp-b']))
+      expect(snapshot.mcpIdentity('mcp__docs__search')?.serverId).toBe('mcp-a')
+
+      mocks.listMcpTools.mockReturnValue([{ name: 'search' }])
+      await snapshot.update(makeAgent([], ['mcp-b']))
+
+      expect(snapshot.mcpIdentity('mcp__docs__search')?.serverId).toBe('mcp-b')
+      expect(snapshot.isDisabled('mcp__docs__search')).toBe(false)
+    })
+  })
+
+  // Catches the policy claimer handing `cherry-browser` to the skipped legacy browser
+  // mount, pushing the server registering under that name to a hash suffix, rejecting it.
+  it('does not let the legacy browser mount claim the cherry-browser name', async () => {
+    const servers: Record<string, { id: string; name: string; type: string; isActive: boolean }> = {
+      'legacy-browser': { id: 'legacy-browser', name: '@cherry/browser', type: 'inMemory', isActive: true },
+      'mcp-b': { id: 'mcp-b', name: 'cherry-browser', type: 'stdio', isActive: true }
+    }
+    mocks.findMcpServer.mockImplementation((id: string) => servers[id])
+    mocks.getById.mockImplementation((id: string) => servers[id])
+    mocks.listMcpTools.mockImplementation((serverId: string) =>
+      serverId === 'legacy-browser' ? [{ name: 'open' }] : [{ name: 'search' }]
+    )
+    const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['legacy-browser', 'mcp-b']))
+
+    expect(snapshot.mcpIdentity('mcp__cherry-browser__search')?.serverId).toBe('mcp-b')
+    expect(snapshot.isDisabled('mcp__cherry-browser__search')).toBe(false)
+    expect(accessFor(snapshot, 'mcp__cherry-browser__search')).toMatchObject({ enabled: true })
+    // Registration skips the legacy browser bridge entirely; policy binds nothing for it.
+    expect(snapshot.mcpIdentity('mcp__cherry-browser__open')).toBeUndefined()
   })
 
   // Catches a prewarm snapshot (built before discovery) denying every tool after update,
