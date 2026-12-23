@@ -13,6 +13,7 @@ import CopyButton from '@renderer/components/CopyButton'
 import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
 import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import LanguageSelect from '@renderer/components/LanguageSelect'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { translation, StreamStyleContext, StreamWait } from '@renderer/components/StreamText'
 import { detectLanguageOrUnknown, useDetectLang, useLanguages, useTranslate } from '@renderer/hooks/translate'
 import { useDefaultModel } from '@renderer/hooks/useModel'
@@ -367,9 +368,9 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
                   <span className="mr-1 shrink-0">
                     {detectedLanguage?.emoji || <Globe2 className="inline size-3.5 align-[-2px]" />}
                   </span>
-                  <span className="min-w-0 truncate" title={detectedLanguageLabel}>
-                    {detectedLanguageLabel}
-                  </span>
+                  <OverflowTitle title={detectedLanguageLabel}>
+                    <span className="min-w-0 truncate">{detectedLanguageLabel}</span>
+                  </OverflowTitle>
                 </>
               )}
             </div>

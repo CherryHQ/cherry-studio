@@ -7,6 +7,7 @@ import { dataApiService } from '@data/DataApiService'
 import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { McpTaskRespondDialog } from '@renderer/components/mcp/McpTaskRespondDialog'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { ipcApi } from '@renderer/ipc'
@@ -388,9 +389,9 @@ export function SessionMcpConnectorsList({
             <div className="flex min-w-0 items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-1.5">
                 <span aria-hidden="true" className={cn('mx-[3px] size-2 shrink-0 rounded-full', dotClass)} />
-                <span className="min-w-0 truncate font-normal" title={connector.serverName}>
-                  {connector.serverName}
-                </span>
+                <OverflowTitle title={connector.serverName}>
+                  <span className="min-w-0 truncate font-normal">{connector.serverName}</span>
+                </OverflowTitle>
               </div>
               {connector.transportType && (
                 <span className="shrink-0 text-[11px] text-muted-foreground">{connector.transportType}</span>
@@ -407,9 +408,9 @@ export function SessionMcpConnectorsList({
                       <div className="flex min-w-0 items-center justify-between gap-1.5">
                         <div className="flex min-w-0 items-center gap-1.5">
                           {renderTaskIcon(task.status)}
-                          <span className="truncate font-normal" title={task.toolName}>
-                            {task.toolName}
-                          </span>
+                          <OverflowTitle title={task.toolName}>
+                            <span className="truncate font-normal">{task.toolName}</span>
+                          </OverflowTitle>
                         </div>
                         <div className="flex shrink-0 items-center gap-1">
                           {task.status === 'input_required' && (
@@ -446,9 +447,9 @@ export function SessionMcpConnectorsList({
                           )}
                         </div>
                       </div>
-                      <p className="truncate ps-5 text-[11px] leading-4 text-muted-foreground" title={subtitle}>
-                        {subtitle}
-                      </p>
+                      <OverflowTitle title={subtitle}>
+                        <p className="truncate ps-5 text-[11px] leading-4 text-muted-foreground">{subtitle}</p>
+                      </OverflowTitle>
                     </div>
                   )
                 })}
