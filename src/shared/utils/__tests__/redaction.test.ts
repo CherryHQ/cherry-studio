@@ -462,6 +462,24 @@ describe('redactSecretLiterals', () => {
       expect(text).not.toMatch(/Qx/)
     }
   })
+
+  // Other JSON encoders (System.Text.Json, for one) write `"` as " and use uppercase hex, which JSON.stringify never emits.
+  it.each([
+    ['\\u escapes with uppercase hex', 'gw7\\u0022Qx\\u005C9\\u003C\\u00E9\\u003E\\u0026Lm'],
+    ['simple and \\u escapes mixed', 'gw7\\"Qx\\u005c9<\\u00e9>&Lm'],
+    ['\\u escapes serialized twice', 'gw7\\\\u0022Qx\\\\u005C9\\\\u003C\\\\u00E9\\\\u003E\\\\u0026Lm']
+  ])('masks a secret echoed with %s', (_label, spelling) => {
+    const secret = 'gw7"Qx\\9<é>&Lm'
+    expect(redactSecretLiterals(`{"error":"invalid key ${spelling} rejected"}`, [secret])).toBe(
+      `{"error":"invalid key ${REDACTED} rejected"}`
+    )
+  })
+
+  // Span maps index UTF-16 units; counting code points would drop the last unit after an astral character.
+  it('masks an escaped echo that ends the text after raw and escaped surrogate pairs', () => {
+    const text = '😀 \\uD83D\\uDE00 key gw7\\u0022Qx\\u005C9'
+    expect(redactSecretLiterals(text, ['gw7"Qx\\9'])).toBe(`😀 \\uD83D\\uDE00 key ${REDACTED}`)
+  })
 })
 
 describe('maskSecretTokens', () => {
