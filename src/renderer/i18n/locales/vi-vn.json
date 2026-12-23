@@ -2537,6 +2537,7 @@
   "knowledge.context.move_to": "Di chuyển đến",
   "knowledge.context.rename": "Đổi tên",
   "knowledge.data_source.actions.delete": "Xóa",
+  "knowledge.data_source.actions.force_reindex": "Buộc lập chỉ mục lại",
   "knowledge.data_source.actions.preview_source": "Xem trước Nguồn",
   "knowledge.data_source.actions.reindex": "Lập chỉ mục lại",
   "knowledge.data_source.actions.view_chunks": "Xem các khối",

@@ -2537,6 +2537,7 @@
   "knowledge.context.move_to": "Déplacer vers",
   "knowledge.context.rename": "Renommer",
   "knowledge.data_source.actions.delete": "Supprimer",
+  "knowledge.data_source.actions.force_reindex": "Forcer la réindexation",
   "knowledge.data_source.actions.preview_source": "Aperçu de la source",
   "knowledge.data_source.actions.reindex": "Réindexer",
   "knowledge.data_source.actions.view_chunks": "Afficher les morceaux",

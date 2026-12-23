@@ -314,6 +314,7 @@
   "file_processing.errors.pdf_page_limit_exceeded": "Tệp PDF này vượt quá giới hạn {{maxPages}} trang của dịch vụ phân tích tài liệu hiện tại. Hãy chia nhỏ PDF theo cách thủ công rồi thêm lại.",
   "knowledge.file.already_exists": "Tệp đã tồn tại trong cơ sở tri thức: {{path}}",
   "knowledge.reindex.directory_blocked": "Thư mục này chứa các tài liệu được thêm riêng lẻ. Mở thư mục và chọn từng tài liệu bạn muốn lập chỉ mục lại. Các tài liệu vẫn ở nguyên vị trí.",
+  "knowledge.reindex.force_pending": "Mục đã chọn hoặc thư mục chứa mục đó vẫn đang được lập chỉ mục lại. Hãy buộc lập chỉ mục lại sau khi quá trình đó hoàn tất.",
   "knowledge.reindex.schedule_failed": "Không thể lên lịch lập chỉ mục lại sau khi đặt lại: {{message}}",
   "knowledge.source.invalid_url": "Nhập URL hợp lệ bắt đầu bằng http:// hoặc https://.",
   "local_agent.configuration_required": "Hãy cấu hình mô hình và khóa API trong terminal của tác tử rồi thử lại.",

@@ -52,7 +52,7 @@ export interface DataSourcePanelProps {
   onNavigateUp?: () => void
   onDelete: (item: KnowledgeItem) => void | Promise<unknown>
   onDeleteItems: (itemIds: string[]) => void | Promise<unknown>
-  onReindex: (item: KnowledgeItem) => void | Promise<unknown>
+  onReindex: (item: KnowledgeItem, options?: { force?: boolean }) => void | Promise<unknown>
   onReindexItems: (itemIds: string[]) => void | Promise<unknown>
 }
 
@@ -156,6 +156,7 @@ interface DataSourcePanelContentProps extends DataSourcePanelProps {
 const DataSourcePanelContent = ({
   sort = null,
   onSortChange,
+  embeddingModelId,
   items,
   total = items.length,
   isLoading,
@@ -411,6 +412,7 @@ const DataSourcePanelContent = ({
             key={currentDirectory?.id ?? 'root'}
             sort={sort}
             onSortChange={handleSortChange}
+            canForceReindex={Boolean(embeddingModelId)}
             items={items}
             isLoading={isLoading}
             hasMore={hasMore}

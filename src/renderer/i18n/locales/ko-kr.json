@@ -2537,6 +2537,7 @@
   "knowledge.context.move_to": "이동 대상",
   "knowledge.context.rename": "이름 변경",
   "knowledge.data_source.actions.delete": "삭제",
+  "knowledge.data_source.actions.force_reindex": "강제로 다시 색인",
   "knowledge.data_source.actions.preview_source": "원본 미리보기",
   "knowledge.data_source.actions.reindex": "다시 색인",
   "knowledge.data_source.actions.view_chunks": "청크 보기",

@@ -2571,6 +2571,7 @@
   "knowledge.context.move_to": "Przenieś do",
   "knowledge.context.rename": "Zmień nazwę",
   "knowledge.data_source.actions.delete": "Usuń",
+  "knowledge.data_source.actions.force_reindex": "Wymuś ponowne indeksowanie",
   "knowledge.data_source.actions.preview_source": "Podgląd źródła",
   "knowledge.data_source.actions.reindex": "Zindeksuj ponownie",
   "knowledge.data_source.actions.view_chunks": "Pokaż fragmenty (chunki)",

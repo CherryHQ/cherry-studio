@@ -2540,6 +2540,7 @@
   "knowledge.context.move_to": "Mută la",
   "knowledge.context.rename": "Redenumește",
   "knowledge.data_source.actions.delete": "Șterge",
+  "knowledge.data_source.actions.force_reindex": "Forțează reindexarea",
   "knowledge.data_source.actions.preview_source": "Previzualizare Sursă",
   "knowledge.data_source.actions.reindex": "Reindexare",
   "knowledge.data_source.actions.view_chunks": "Vezi Fragmente",

@@ -2537,6 +2537,7 @@
   "knowledge.context.move_to": "Mover a",
   "knowledge.context.rename": "Renombrar",
   "knowledge.data_source.actions.delete": "Eliminar",
+  "knowledge.data_source.actions.force_reindex": "Forzar reindexación",
   "knowledge.data_source.actions.preview_source": "Vista previa de la fuente",
   "knowledge.data_source.actions.reindex": "Reindexar",
   "knowledge.data_source.actions.view_chunks": "Ver Fragmentos",

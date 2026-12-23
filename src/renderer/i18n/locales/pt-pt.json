@@ -2537,6 +2537,7 @@
   "knowledge.context.move_to": "Mover para",
   "knowledge.context.rename": "Renomear",
   "knowledge.data_source.actions.delete": "Eliminar",
+  "knowledge.data_source.actions.force_reindex": "Forçar reindexação",
   "knowledge.data_source.actions.preview_source": "Pré-visualização da Fonte",
   "knowledge.data_source.actions.reindex": "Reindexar",
   "knowledge.data_source.actions.view_chunks": "Ver Blocos",
