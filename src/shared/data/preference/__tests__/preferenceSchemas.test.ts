@@ -9,10 +9,9 @@ describe('DefaultPreferences', () => {
     expect(DefaultPreferences.default['chat.code.html_artifact.default_view']).toBe('preview')
   })
 
-  it('keeps notification history enabled while chat history stays off and sound, usage popups and an unset budget remain opt-in', () => {
+  it('keeps notification history enabled while sound, usage popups and an unset budget remain opt-in', () => {
     const defaults = DefaultPreferences.default as Record<string, unknown>
     expect({
-      chat: defaults['app.notification.center.chat.enabled'],
       system: defaults['app.notification.center.system.enabled'],
       usage: defaults['app.notification.center.usage.enabled'],
       official: defaults['app.notification.center.official.enabled'],
@@ -20,16 +19,7 @@ describe('DefaultPreferences', () => {
       sound: defaults['app.notification.completion_sound.enabled'],
       budget: defaults['app.notification.daily_budget.tokens'],
       threshold: defaults['app.notification.daily_budget.threshold']
-    }).toEqual({
-      chat: false,
-      system: true,
-      usage: true,
-      official: true,
-      os: false,
-      sound: false,
-      budget: 0,
-      threshold: 80
-    })
+    }).toEqual({ system: true, usage: true, official: true, os: false, sound: false, budget: 0, threshold: 80 })
   })
 
   it('seeds Voice selections without guessing resources or enabling auto-read', () => {

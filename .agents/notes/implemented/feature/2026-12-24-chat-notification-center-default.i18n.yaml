@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-24-chat-notification-center-default.md
-2026-12-24-chat-notification-center-default.md: 326d7addb1b835be50c3c9aa55cf79057bade57a
-2026-12-24-chat-notification-center-default.zh.md: e65f8f71dea60066a3e1dc71d5aa5dcbf89d607f

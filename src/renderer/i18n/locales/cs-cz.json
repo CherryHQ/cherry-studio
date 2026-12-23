@@ -4217,7 +4217,6 @@
   "notes.upload_success": "Poznámka byla úspěšně nahrána",
   "notification.assistant": "Odpověď asistenta",
   "notification.center.activation_failed": "Toto oznámení nelze otevřít. Jeho cíl už možná neexistuje.",
-  "notification.center.chat": "Chat",
   "notification.center.dismiss": "Smazat toto oznámení",
   "notification.center.empty": "Žádná oznámení",
   "notification.center.error": "Oznámení nelze načíst",

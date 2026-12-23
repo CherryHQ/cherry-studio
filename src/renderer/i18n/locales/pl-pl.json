@@ -4274,7 +4274,6 @@
   "notes.upload_success": "Notatka została pomyślnie przesłana",
   "notification.assistant": "Odpowiedź asystenta",
   "notification.center.activation_failed": "Nie udało się otworzyć tego powiadomienia. Element docelowy może już nie istnieć.",
-  "notification.center.chat": "Czat",
   "notification.center.dismiss": "Usuń to powiadomienie",
   "notification.center.empty": "Brak powiadomień",
   "notification.center.error": "Nie udało się załadować powiadomień",

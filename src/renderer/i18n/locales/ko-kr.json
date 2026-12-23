@@ -4212,7 +4212,6 @@
   "notes.upload_success": "노트를 업로드했습니다",
   "notification.assistant": "어시스턴트 응답",
   "notification.center.activation_failed": "이 알림을 열지 못했습니다. 연결된 대상이 더 이상 존재하지 않을 수 있습니다.",
-  "notification.center.chat": "채팅",
   "notification.center.dismiss": "이 알림 삭제",
   "notification.center.empty": "알림이 없습니다",
   "notification.center.error": "알림을 불러오지 못했습니다",
