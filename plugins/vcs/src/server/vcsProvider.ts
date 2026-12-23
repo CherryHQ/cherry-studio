@@ -380,7 +380,14 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const branch = await currentBranch(git, root, signal)
       const defaultRef = await resolveDefaultBranchName(git, root, branch, signal)
       if (!defaultRef) return null
-      return classifyTargetRef(root, defaultRef, signal)
+      const target = await classifyTargetRef(root, defaultRef, signal)
+      if (target.kind !== 'other') return target
+
+      // An ambiguous short name can resolve to a tag instead of the automatic local branch.
+      const localRef = `refs/heads/${defaultRef}`
+      return (await git.succeeds(['show-ref', '--verify', '--quiet', localRef], { cwd: root, signal }))
+        ? parseTargetBranchRef(localRef)
+        : target
     },
 
     async setSessionTargetBranch(cwd, sessionId, targetBranch, callOpts) {
