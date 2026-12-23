@@ -19,8 +19,8 @@ Interactive steer carries the active turn ID and product input ID. Only the nati
 ## App Server client
 
 `CodexSession.launch()` and the launcher used by Settings share the same App Server startup. The
-host resolves the selected installation, workspace and environment, then supplies the cross-platform
-process operations. The launcher builds the Codex command, fixes the native transport to stdio and
+host resolves the selected installation, workspace and environment. It may override
+the default Node launcher with `spawnStdio`. The launcher builds the Codex command, fixes the native transport to stdio and
 joins shutdown. Explicit wrappers with their own command still connect over their stdio pipes.
 Settings checks and model discovery close their processes without opening a native thread.
 

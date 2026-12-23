@@ -50,7 +50,12 @@ import {
   selectedPermissionMode,
   type AgentPermissionMode
 } from '@cherrystudio/agent-runtime/cli'
-import type { SpawnStdio, StdioProcess } from '@cherrystudio/agent-runtime/stdio'
+import {
+  spawnLocalAgentStdio,
+  stopLocalAgentProcess,
+  type SpawnStdio,
+  type StdioProcess
+} from '@cherrystudio/agent-runtime/stdio'
 import {
   formatShellCommandArgv,
   isAllowApprovalDecision,
@@ -101,7 +106,6 @@ import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeServic
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
-import { spawnLocalAgentStdio, stopLocalAgentProcess } from '../stdioProcess'
 import type {
   AgentRuntimeInput,
   AgentRuntimeReconcileResult,

@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-22-runtime-cli-delivery.md
-2026-12-22-runtime-cli-delivery.md: 6d9415b4da7db16b458b487aafa39b869b8b810e
-2026-12-22-runtime-cli-delivery.zh.md: 7f1bfe8556384a413cd28ed995187f06e16b3b7c
