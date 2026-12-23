@@ -264,7 +264,7 @@ export function PromptSettings() {
               value={search}
               onSearch={setSearch}
               placeholder={t('settings.prompts.searchPlaceholder')}
-              tooltip={t('common.search')}
+              label={t('common.search')}
               clearLabel={t('common.clear')}
               variant="settings"
             />

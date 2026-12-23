@@ -119,30 +119,26 @@ const ModelListHeader: React.FC<ModelListHeaderProps> = ({
               ) : null}
             </div>
           ) : (
-            <Tooltip content={t('common.search')}>
-              <button
-                type="button"
-                className={modelListClasses.searchIconButton}
-                aria-label={t('common.search')}
-                onClick={() => setSearchOpen(true)}>
-                <Search className={modelListClasses.toolbarHeaderIcon} />
-              </button>
-            </Tooltip>
-          )}
-          <Tooltip content={t('settings.models.filter.label')}>
             <button
               type="button"
-              className={cn(
-                modelListClasses.searchIconButton,
-                (filterOpen || isFilterActive) && 'bg-accent/40 text-accent-foreground'
-              )}
-              aria-label={t('settings.models.filter.label')}
-              aria-pressed={filterOpen}
-              disabled={hasNoModels}
-              onClick={() => setFilterOpen((open) => !open)}>
-              <Filter className={modelListClasses.toolbarHeaderIcon} />
+              className={modelListClasses.searchIconButton}
+              aria-label={t('common.search')}
+              onClick={() => setSearchOpen(true)}>
+              <Search className={modelListClasses.toolbarHeaderIcon} />
             </button>
-          </Tooltip>
+          )}
+          <button
+            type="button"
+            className={cn(
+              modelListClasses.searchIconButton,
+              (filterOpen || isFilterActive) && 'bg-accent/40 text-accent-foreground'
+            )}
+            aria-label={t('settings.models.filter.label')}
+            aria-pressed={filterOpen}
+            disabled={hasNoModels}
+            onClick={() => setFilterOpen((open) => !open)}>
+            <Filter className={modelListClasses.toolbarHeaderIcon} />
+          </button>
           <ProviderBillingButton providerId={providerId} disabled={hasNoModels} />
         </div>
         <div className={modelListClasses.headerInlineActions}>

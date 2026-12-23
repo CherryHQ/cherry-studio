@@ -8,9 +8,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  NormalTooltip
+  DropdownMenuTrigger
 } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
 import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import { TaskRunSummaryLine } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
@@ -58,9 +58,9 @@ export function ScheduledTaskToolInline({ result }: { result: ScheduledTaskResul
     <div className="my-2 flex w-full max-w-lg items-start gap-2.5 rounded-lg border border-border-subtle bg-card p-3">
       <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
       <div className="min-w-0 flex-1">
-        <div className="truncate font-medium text-foreground text-sm" title={result.name}>
-          {result.name}
-        </div>
+        <OverflowTitle title={result.name}>
+          <div className="truncate font-medium text-foreground text-sm">{result.name}</div>
+        </OverflowTitle>
         <div className="mt-1 text-muted-foreground text-xs" role="status">
           {isDeleted ? t('agent.tasks.card.deleted') : error ? t('agent.tasks.card.loadFailed') : t('common.loading')}
         </div>
@@ -130,18 +130,16 @@ function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
     <div className="my-2 w-full max-w-lg rounded-lg border border-border-subtle bg-card p-3">
       <div className="flex items-center gap-2.5">
         <CalendarClock aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
-        <div className="min-w-0 flex-1 truncate font-medium text-foreground text-sm" title={task.name}>
-          {task.name}
-        </div>
+        <OverflowTitle title={task.name}>
+          <div className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">{task.name}</div>
+        </OverflowTitle>
         <span className="shrink-0 text-muted-foreground text-xs">{statusLabel}</span>
         <DropdownMenu>
-          <NormalTooltip content={t('common.more')}>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon-sm" disabled={busy} aria-label={t('common.more')}>
-                <MoreHorizontal aria-hidden="true" size={16} />
-              </Button>
-            </DropdownMenuTrigger>
-          </NormalTooltip>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="icon-sm" disabled={busy} aria-label={t('common.more')}>
+              <MoreHorizontal aria-hidden="true" size={16} />
+            </Button>
+          </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {!isCompleted ? (
               <DropdownMenuItem
