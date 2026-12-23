@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { SerializedError } from '../../types/error'
 import { toExecutionFailure } from '../executionFailure'
 import {
+  extractProviderErrorFromValidationValue,
   getSafeProviderErrorMessage,
   PROXY_413_ERROR_MESSAGE,
   serializeNestedProviderError,
@@ -1025,5 +1026,88 @@ describe('TypeValidationError carrying a provider error object (#27974)', () => 
       providerErrorCategory: 'parse'
     })
     expect(JSON.stringify(serialized)).not.toContain('PRIVATE_MODEL_OUTPUT')
+  })
+
+  it.each([
+    {
+      label: 'standalone data_inspection_failed line under invalid_parameter',
+      payload: {
+        error: {
+          code: 'invalid_parameter',
+          type: 'invalid_request_error',
+          status: 400,
+          message: 'Invalid parameter: response_format\nReceived:\ndata_inspection_failed'
+        }
+      }
+    },
+    {
+      label: 'quoted security rejection under invalid_parameter',
+      payload: {
+        error: {
+          code: 'invalid_parameter',
+          type: 'invalid_request_error',
+          status: 400,
+          message: 'response_format: "Inappropriate input/output rejected for security reasons"'
+        }
+      }
+    },
+    {
+      label: 'quoted moderation phrase under invalid_value',
+      payload: {
+        error: {
+          code: 'invalid_value',
+          status: 400,
+          message: 'Received: "Input text data may contain inappropriate content."'
+        }
+      }
+    },
+    {
+      label: 'quoted safety token under invalid_parameter',
+      payload: {
+        error: {
+          code: 'invalid_parameter',
+          status: 400,
+          message: 'response_format: "safety"'
+        }
+      }
+    }
+  ])('passes structured codes separately so $label stays bad_request', ({ payload }) => {
+    expect(extractProviderErrorFromValidationValue(payload)).toMatchObject({
+      status: 400,
+      category: 'bad_request'
+    })
+
+    const error = new TypeValidationError({
+      value: payload,
+      cause: new Error('Invalid discriminator value')
+    })
+    expect(serializeNestedProviderError(error)).toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'bad_request'
+    })
+  })
+
+  it('keeps genuine structured moderation codes classified as content', () => {
+    const payload = {
+      error: {
+        code: 'data_inspection_failed',
+        type: 'invalid_request_error',
+        status: 400,
+        message: 'Input data may contain inappropriate content.'
+      }
+    }
+    expect(extractProviderErrorFromValidationValue(payload)).toMatchObject({
+      status: 400,
+      category: 'content'
+    })
+
+    const error = new TypeValidationError({
+      value: payload,
+      cause: new Error('Invalid discriminator value')
+    })
+    expect(serializeNestedProviderError(error)).toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'content'
+    })
   })
 })

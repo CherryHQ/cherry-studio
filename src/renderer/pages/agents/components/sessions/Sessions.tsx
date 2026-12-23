@@ -94,6 +94,7 @@ import {
   getSessionAgentGroupId,
   getWorkdirPathFromSessionGroupId,
   getWorkspaceSessionGroupId,
+  hasSessionStatusFilter,
   isSessionCustomGroupId,
   moveSessionAgentGroupAfterDrop,
   moveSessionWorkdirGroupAfterDrop,
@@ -159,11 +160,9 @@ type SessionsBaseProps = {
   agentIdFilter?: string | null
   dataEnabled?: boolean
   historyRecordsActive?: boolean
-  manageAgentsActive?: boolean
   onActiveAgentDeleted?: (agentId: string) => void | Promise<void>
   onAddAgent?: () => void | Promise<void>
   onOpenHistoryRecords?: () => void
-  onManageAgents?: () => void | Promise<void>
   onSetPanePosition?: (position: TopicTabPosition) => void | Promise<void>
   onCreateSession?: (
     defaults: CreateAgentSessionDefaults
@@ -208,11 +207,9 @@ const Sessions = ({
   agentIdFilter,
   dataEnabled = true,
   historyRecordsActive,
-  manageAgentsActive = false,
   onActiveAgentDeleted,
   onAddAgent,
   onOpenHistoryRecords,
-  onManageAgents,
   onSetPanePosition,
   onCreateSession,
   onShowMissingAgentSelection,
@@ -230,6 +227,9 @@ const Sessions = ({
 
   const [sessionDisplayMode, setSessionDisplayMode] = usePreference('agent.session.display_mode')
   const sortLocale = getConversationListSortLocale()
+  const [hiddenFilters] = usePreference(
+    isRightPanel ? 'agent.session.panel_hidden_filters' : 'agent.session.hidden_filters'
+  )
   const [sessionSort] = usePreference('agent.session.sort')
   const [rawSessionShow] = usePreference('agent.session.show')
   const sidebarBadgeContributions = useAgentSessionSidebarBadgeContributions()
@@ -549,9 +549,10 @@ const Sessions = ({
     [agents]
   )
 
+  const needsStatus = displayMode === 'status' || hasSessionStatusFilter(hiddenFilters)
   const statusSubscriptionSessionIds = useMemo(
-    () => (displayMode === 'status' ? sessionItems.map((session) => session.id) : EMPTY_SESSION_IDS),
-    [displayMode, sessionItems]
+    () => (needsStatus ? sessionItems.map((session) => session.id) : EMPTY_SESSION_IDS),
+    [needsStatus, sessionItems]
   )
   const streamStateBySessionId = useAgentSessionStreamStatuses(statusSubscriptionSessionIds)
 
@@ -577,6 +578,7 @@ const Sessions = ({
         status: {
           'needs-you': t('agent.session.group.status.needs_you'),
           active: t('agent.session.group.status.active'),
+          idle: t('agent.session.group.status.idle'),
           done: t('agent.session.group.status.done')
         }
       },
@@ -584,7 +586,8 @@ const Sessions = ({
       now: groupNow,
       sort: sessionSort,
       sortLocale,
-      streamStateBySessionId: displayMode === 'status' ? streamStateBySessionId : undefined,
+      hiddenFilters,
+      streamStateBySessionId: needsStatus ? streamStateBySessionId : undefined,
       visibleAgentId: isRightPanel ? (agentIdFilter ?? null) : undefined,
       workspaces: workspaceRowsForDisplay
     }),
@@ -594,6 +597,8 @@ const Sessions = ({
       agentRankById,
       displayMode,
       groupNow,
+      hiddenFilters,
+      needsStatus,
       isRightPanel,
       orderedSessionGroups,
       sessionSort,
@@ -1703,14 +1708,12 @@ const Sessions = ({
         const customGroup = sessionGroupById.get(customGroupId)
         if (!customGroup) return null
         return (
-          <Tooltip title={t('common.more')} delay={500}>
-            <CustomGroupHeaderMoreMenu
-              group={{ id: customGroup.id, name: customGroup.name }}
-              onDelete={handleDeleteSessionGroup}
-              onRename={setRenamingSessionGroup}
-              t={t}
-            />
-          </Tooltip>
+          <CustomGroupHeaderMoreMenu
+            group={{ id: customGroup.id, name: customGroup.name }}
+            onDelete={handleDeleteSessionGroup}
+            onRename={setRenamingSessionGroup}
+            t={t}
+          />
         )
       }
 
@@ -1743,49 +1746,43 @@ const Sessions = ({
       return (
         <>
           {canManageAgentGroup && agentGroupId && (
-            <Tooltip title={t('common.more')} delay={500}>
-              <AgentGroupMoreMenu
-                agentId={agentGroupId}
-                isLocalAgent={!!agentById.get(agentGroupId)?.localRuntime}
-                assistantIconType={assistantIconType}
-                deleteAgentDisabled={deletingAgentId !== null}
-                deleteSessionsOnly={isProtectedBuiltinAgentRole(
-                  agentById.get(agentGroupId)?.configuration?.builtin_role
-                )}
-                pinDisabled={isAgentPinActionDisabled}
-                pinned={agentPinnedIdSet.has(agentGroupId)}
-                onArchiveSessions={handleArchiveSessions}
-                onDeleteAgent={handleDeleteAgent}
-                onPermanentDeleteAgent={
-                  isAgentGroupPermanentDeleteEligible(agentGroupId) ? handlePermanentDeleteAgent : undefined
-                }
-                permanentDeleteShortcut={permanentDeleteShortcut}
-                onEdit={openAgentEditor}
-                onSetAgentIconType={setAssistantIconType}
-                onTogglePin={handleToggleAgentPin}
-                onToggleSidebar={handleToggleAgentSidebar}
-                sidebarPinned={sidebarAgentFavoriteIdSet.has(agentGroupId)}
-              />
-            </Tooltip>
+            <AgentGroupMoreMenu
+              agentId={agentGroupId}
+              isLocalAgent={!!agentById.get(agentGroupId)?.localRuntime}
+              assistantIconType={assistantIconType}
+              deleteAgentDisabled={deletingAgentId !== null}
+              deleteSessionsOnly={isProtectedBuiltinAgentRole(agentById.get(agentGroupId)?.configuration?.builtin_role)}
+              pinDisabled={isAgentPinActionDisabled}
+              pinned={agentPinnedIdSet.has(agentGroupId)}
+              onArchiveSessions={handleArchiveSessions}
+              onDeleteAgent={handleDeleteAgent}
+              onPermanentDeleteAgent={
+                isAgentGroupPermanentDeleteEligible(agentGroupId) ? handlePermanentDeleteAgent : undefined
+              }
+              permanentDeleteShortcut={permanentDeleteShortcut}
+              onEdit={openAgentEditor}
+              onSetAgentIconType={setAssistantIconType}
+              onTogglePin={handleToggleAgentPin}
+              onToggleSidebar={handleToggleAgentSidebar}
+              sidebarPinned={sidebarAgentFavoriteIdSet.has(agentGroupId)}
+            />
           )}
           {workdirPath && (
-            <Tooltip title={t('common.more')} delay={500}>
-              <WorkdirGroupMoreMenu
-                canPin={!!workspaceId}
-                pinned={pinnedGroupIds.has(group.id)}
-                pinDisabled={isWorkspacePinActionDisabled}
-                onTogglePin={handleToggleWorkspacePin}
-                canDelete={!!workspaceId}
-                canRename={!!workspaceId}
-                deleteDisabled={!!deletingWorkspaceGroupId}
-                group={group}
-                renameDisabled={isUpdatingWorkspace}
-                workdirPath={workdirPath}
-                onDelete={handleDeleteWorkdirGroup}
-                onOpen={handleOpenWorkdirGroup}
-                onRename={handleStartEditWorkdirGroup}
-              />
-            </Tooltip>
+            <WorkdirGroupMoreMenu
+              canPin={!!workspaceId}
+              pinned={pinnedGroupIds.has(group.id)}
+              pinDisabled={isWorkspacePinActionDisabled}
+              onTogglePin={handleToggleWorkspacePin}
+              canDelete={!!workspaceId}
+              canRename={!!workspaceId}
+              deleteDisabled={!!deletingWorkspaceGroupId}
+              group={group}
+              renameDisabled={isUpdatingWorkspace}
+              workdirPath={workdirPath}
+              onDelete={handleDeleteWorkdirGroup}
+              onOpen={handleOpenWorkdirGroup}
+              onRename={handleStartEditWorkdirGroup}
+            />
           )}
           {canCreateSession && (
             <Tooltip title={t('agent.session.new')} delay={500}>
@@ -2088,7 +2085,6 @@ const Sessions = ({
       : visibleGroupedSessions.length === 0 && (isRightPanel || orderedSessionGroups.length === 0)
         ? 'empty'
         : 'idle'
-  const hasActiveCenterSurface = manageAgentsActive || historyRecordsActive
   const headerCreateLabel = displayMode === 'agent' ? t('agent.add.title') : t('agent.session.new')
   const headerCreateDisabled =
     displayMode === 'agent' ? !onAddAgent : creatingSession || (!onCreateSession && !onShowMissingAgentSelection)
@@ -2102,7 +2098,7 @@ const Sessions = ({
       presentation={presentation}
       items={visibleGroupedSessions}
       status={listStatus}
-      selectedId={hasActiveCenterSurface ? null : activeSessionId}
+      selectedId={historyRecordsActive ? null : activeSessionId}
       groupBy={sessionGroupByForDisplay}
       groupSeeds={sessionGroupSeeds}
       sectionBy={sessionSectionBy}
@@ -2153,10 +2149,18 @@ const Sessions = ({
       }>
       <ResourceList.Header>
         {isRightPanel ? (
-          <ResourceList.Search
-            aria-label={t('agent.session.search.title')}
-            placeholder={t('agent.session.search.placeholder')}
-          />
+          <div className="flex items-center gap-1 pt-1">
+            <ResourceList.Search
+              wrapperClassName="min-w-0 flex-1 pt-0"
+              aria-label={t('agent.session.search.title')}
+              placeholder={t('agent.session.search.placeholder')}
+            />
+            <SessionListOptionsMenu
+              placement="right-panel"
+              mode={displayMode}
+              hasAgentFilter={Boolean(agentIdFilter)}
+            />
+          </div>
         ) : (
           <>
             <ResourceList.HeaderItem
@@ -2170,11 +2174,9 @@ const Sessions = ({
               actions={
                 <SessionListOptionsMenu
                   historyRecordsActive={historyRecordsActive}
-                  manageAgentsActive={manageAgentsActive}
                   mode={displayMode}
                   onChange={(nextMode) => void setSessionDisplayMode(nextMode)}
                   onCreateGroup={() => handleOpenCreateGroupDialog()}
-                  onManageAgents={onManageAgents}
                   onOpenHistoryRecords={onOpenHistoryRecords}
                   sectionIds={
                     displayMode === 'agent'
@@ -2208,6 +2210,7 @@ const Sessions = ({
           defaultModelId={defaultModelId}
           displayMode={displayMode}
           effectiveShow={effectiveShow}
+          groupNow={groupNow}
           enabledSidebarBadgeEntries={enabledSidebarBadgeEntries}
           error={listError}
           isDraggable={isDraggableMode}

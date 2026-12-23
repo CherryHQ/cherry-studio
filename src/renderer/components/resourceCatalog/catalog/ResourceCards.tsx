@@ -10,6 +10,7 @@ import { useSkillMutationsById } from '@renderer/hooks/resourceCatalog'
 import { toast } from '@renderer/services/toast'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
 import { RESOURCE_TYPE_META } from '@renderer/utils/resourceCatalog'
+import { resolveSkillGlobalToggleDisabledReason } from '@renderer/utils/skillGlobalToggle'
 import { cn } from '@renderer/utils/style'
 import type { Group } from '@shared/data/types/group'
 import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
@@ -46,11 +47,19 @@ function hasOverflowActions(resource: ResourceItem) {
   return resource.type === 'assistant' || resource.type === 'agent' || resource.type === 'skill'
 }
 
-function SkillGlobalToggle({ resource }: { resource: Extract<ResourceItem, { type: 'skill' }> }) {
+function SkillGlobalToggle({
+  resource,
+  disabledReason
+}: {
+  resource: Extract<ResourceItem, { type: 'skill' }>
+  disabledReason?: string
+}) {
   const { t } = useTranslation()
   const { updateGlobalEnabled, isUpdating } = useSkillMutationsById(resource.id)
+  const isDisabled = isUpdating || disabledReason !== undefined
 
   const handleCheckedChange = async (checked: boolean) => {
+    if (isDisabled) return
     try {
       await updateGlobalEnabled(checked)
     } catch {
@@ -59,12 +68,13 @@ function SkillGlobalToggle({ resource }: { resource: Extract<ResourceItem, { typ
   }
 
   return (
-    <Tooltip title={t('settings.skills.globalEnabled')} asChild>
+    <Tooltip title={disabledReason ?? t('settings.skills.globalEnabled')} asChild>
       <span className="inline-flex shrink-0">
         <Switch
           size="sm"
           checked={resource.raw.isGlobalEnabled}
-          disabled={isUpdating}
+          disabled={isDisabled}
+          aria-description={disabledReason}
           aria-label={t('settings.skills.globalToggle', { name: resource.name })}
           onCheckedChange={handleCheckedChange}
         />
@@ -203,7 +213,10 @@ export function ResourceCard({
                     {t('settings.skills.tryNow')}
                   </Button>
                 ) : null}
-                <SkillGlobalToggle resource={r} />
+                <SkillGlobalToggle
+                  resource={r}
+                  disabledReason={resolveSkillGlobalToggleDisabledReason(r.raw, extensionsCtx, t)}
+                />
                 <ResourceCardMenu
                   resource={r}
                   onDuplicate={onDuplicate}

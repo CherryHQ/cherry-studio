@@ -342,6 +342,38 @@ export class AgentService {
     this.getActiveTypeTx(tx, agentId)
   }
 
+  /**
+   * Record durable channel-linked provenance on an Agent (#25615): external
+   * channel participants may have answered onboarding questions into this
+   * Agent's `USER.md`, so the profile must never become a trusted
+   * shared-inheritance source. This is the sole writer of the
+   * `ever_channel_linked` configuration key — callers (channel-session
+   * activation, channel deletion, startup backfill) pass their own
+   * transaction and own read-model notification after it commits; the
+   * configuration PATCH applier always skips the key, so it can neither be
+   * cleared nor forged from the renderer. Returns whether the marker was
+   * newly written. Does not bump `updatedAt`, matching the other
+   * provenance-only writes.
+   */
+  markEverChannelLinkedTx(tx: DbOrTx, agentId: string): boolean {
+    const row = tx
+      .select({ configuration: agentsTable.configuration })
+      .from(agentsTable)
+      .where(eq(agentsTable.id, agentId))
+      .get()
+    if (!row) return false
+    const configuration =
+      row.configuration && typeof row.configuration === 'object' && !Array.isArray(row.configuration)
+        ? row.configuration
+        : {}
+    if (configuration.ever_channel_linked === true) return false
+    tx.update(agentsTable)
+      .set({ configuration: { ...configuration, ever_channel_linked: true } })
+      .where(eq(agentsTable.id, agentId))
+      .run()
+    return true
+  }
+
   clearAvatarSlotTx(tx: DbOrTx, agentId: string): void {
     clearSingleFileRefTx(tx, agentAvatarFileRefTable, agentId)
     tx.update(agentsTable).set({ updatedAt: Date.now() }).where(eq(agentsTable.id, agentId)).run()

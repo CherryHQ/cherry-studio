@@ -1450,7 +1450,8 @@ function ProcessHistory({
   options,
   active,
   latest,
-  live
+  live,
+  hasTrailingAnswer = false
 }: {
   entries: readonly PartEntry[]
   groupId: string | number
@@ -1460,6 +1461,7 @@ function ProcessHistory({
   active: boolean
   latest: boolean
   live: boolean
+  hasTrailingAnswer?: boolean
 }) {
   const { expandToolSteps, thoughtAutoCollapse } = useMessageRenderConfig()
   const unsettled =
@@ -1511,7 +1513,7 @@ function ProcessHistory({
         (reasoning && !thoughtAutoCollapse) ||
         (running
           ? options.expandLiveToolGroups
-          : (expandToolSteps || (message.status !== 'paused' && (error || !!digest?.errorCount))) &&
+          : (expandToolSteps || (message.status !== 'paused' && error && !hasTrailingAnswer)) &&
             !isCompletedHistoryOversized(entries))
       }
       thinkingPart={live && last?.part.type === 'reasoning' ? last : undefined}
@@ -1613,6 +1615,9 @@ const MessageProcessLayout = React.memo(function MessageProcessLayout({
               active={isActive}
               latest={position === boundary}
               live={isActive && isStreamLive && position === boundary && !hasTrailingContent}
+              hasTrailingAnswer={items
+                .slice(position + 1)
+                .some((next) => next.kind === 'part' && isSubstantiveAnswerPart(next.entry.part))}
               entries={item.entries}
               collapseHistory={collapseHistory}
               message={message}
@@ -1756,8 +1761,17 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
 
   const partEntries = useMemo(() => {
     const shownErrors = new Set<string>()
+    const turnStartFailures = new Set<CompactionAnchorData['reason']>()
     return messageParts.flatMap((part, index) => {
       if (hasPartParentToolCallId(part)) return []
+      if (!isActiveTurnProcessing && part.type === 'data-compaction-anchor' && part.data) {
+        const { status, phase, reason, trigger } = part.data
+        if (status === 'done') turnStartFailures.clear()
+        if (status === 'failed' && trigger !== 'manual' && reason) {
+          if (phase === 'turn-start') turnStartFailures.add(reason)
+          if (phase === 'in-loop' && turnStartFailures.has(reason)) return []
+        }
+      }
       if (part.type === 'data-error') {
         // Older builds could persist one failure twice; each distinct error gets one card.
         const errorKey = JSON.stringify(part.data)
@@ -1772,7 +1786,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
         }
       ]
     })
-  }, [auxiliary, messageParts, message.partIds])
+  }, [auxiliary, isActiveTurnProcessing, messageParts, message.partIds])
   const placeholderStatus = useMemo(
     () => liveLayout?.status ?? getProcessingPlaceholderStatus(partEntries),
     [liveLayout?.status, partEntries]
@@ -2180,14 +2194,12 @@ function AddressedProcessHistory({
       if (completed && !collapseHistory) return render()
       // Only materialize a settled projection when an error needs retry reconciliation.
       let digest = section.digest
-      let expandFailure = false
       if (completed && digest?.errorCount) {
         const { first, middle, last: end } = section.runs
         const entries = [first, ...collect(middle), ...(end ? [end] : [])]
           .flatMap((run) => collect(run.entries))
           .map(({ key, part }, index) => ({ partId: key, part, index }))
         digest = digestCompletedTools(buildToolRenderItems(entries, message.id, true))
-        expandFailure = message.status !== 'paused' && digest.errorCount > 0 && !isCompletedHistoryOversized(entries)
       }
       const thinkingPart =
         last && isStreamLive && !hasTail && section.lastThinkingEntry
@@ -2202,9 +2214,7 @@ function AddressedProcessHistory({
             completed && section.shortcuts ? <SessionResultCards toolCalls={collect(section.shortcuts)} /> : null
           }
           defaultExpanded={
-            expandFailure ||
-            (!completed && options.expandLiveToolGroups) ||
-            (section.hasReasoning && !options.thoughtAutoCollapse)
+            (!completed && options.expandLiveToolGroups) || (section.hasReasoning && !options.thoughtAutoCollapse)
           }
           digest={digest}
           groupId={section.key}

@@ -275,6 +275,7 @@ export interface AgentWorkbenchContextValue {
   readonly reorderGroupTabs: (group: WorkbenchDockGroup, nextKeys: readonly string[]) => void
   readonly closeTabKey: (tabKey: string, options?: { skipPrompt?: boolean }) => Promise<boolean>
   readonly openNewTab: (group?: WorkbenchDockGroup) => void
+  readonly selectConversation: () => void
   readonly focusGroup: (group: WorkbenchDockGroup) => void
   readonly closeGroup: (group: WorkbenchDockGroup) => void
   readonly closeGroupAndRestoreFocus: (group: WorkbenchDockGroup) => void
@@ -989,6 +990,13 @@ export function AgentWorkbenchProvider({
 
   // Track external RightPanelProvider opens/closes (explicit links, plugin actions, Classic Profile/Resource pane, Cmd+B).
   const expectedPanelSyncRef = useRef<{ open: boolean; panelId: string | undefined } | null>(null)
+  const [rightClaimSeq, setRightClaimSeq] = useState(0)
+  const rightClaimSeqRef = useRef(0)
+  const handledRightClaimSeqRef = useRef(0)
+  const claimRightWorkbench = useCallback(() => {
+    rightClaimSeqRef.current += 1
+    setRightClaimSeq(rightClaimSeqRef.current)
+  }, [])
   const prevObservedPanelRef = useRef<{ open: boolean; panelId: string | undefined; seq: number }>({
     open: false,
     panelId: undefined,
@@ -1246,6 +1254,10 @@ export function AgentWorkbenchProvider({
     }
     if (panelChanged) expectedPanelSyncRef.current = null
 
+    if (panelChanged && panel.presentationOpen && !isWorkbenchPanelId(panel.activePanelId)) {
+      handledRightClaimSeqRef.current = rightClaimSeqRef.current
+    }
+
     if (panelChanged && prevObservedOpen && !panel.presentationOpen && dockStateRef.current.openByGroup.right) {
       const next = closeWorkbenchGroup(dockStateRef.current, 'right')
       dockStateRef.current = next
@@ -1345,7 +1357,8 @@ export function AgentWorkbenchProvider({
 
   // Synchronize Right group state back into RightPanelProvider (for RightPaneHost sizing & non-workbench panels).
   useLayoutEffect(() => {
-    if (isRightNonWorkbench) return
+    const hasRightClaim = rightClaimSeq !== handledRightClaimSeqRef.current
+    if (isRightNonWorkbench && !hasRightClaim) return
 
     const liveDock = dockStateRef.current
     const desiredOpen = liveDock.openByGroup.right
@@ -1356,13 +1369,19 @@ export function AgentWorkbenchProvider({
     if (desiredOpen && desiredPanelId) {
       if (!panel.presentationOpen || panel.activePanelId !== desiredPanelId) {
         if (panelActions.canOpen(desiredPanelId)) {
+          handledRightClaimSeqRef.current = rightClaimSeq
           expectedPanelSyncRef.current = { open: true, panelId: desiredPanelId }
           panelActions.tryOpen(desiredPanelId, { userInitiated: true })
         }
+      } else {
+        handledRightClaimSeqRef.current = rightClaimSeq
       }
     } else if (!desiredOpen && panel.presentationOpen && isWorkbenchPanelId(panel.activePanelId)) {
+      handledRightClaimSeqRef.current = rightClaimSeq
       expectedPanelSyncRef.current = { open: false, panelId: undefined }
       panelActions.close()
+    } else if (!desiredOpen) {
+      handledRightClaimSeqRef.current = rightClaimSeq
     }
   }, [
     dockState.activeKeyByGroup.right,
@@ -1371,7 +1390,8 @@ export function AgentWorkbenchProvider({
     isRightNonWorkbench,
     panel.activePanelId,
     panel.presentationOpen,
-    panelActions
+    panelActions,
+    rightClaimSeq
   ])
 
   // Keep RightPanel maximize state aligned with dockState.maximizedGroup === 'right'.
@@ -1702,6 +1722,7 @@ export function AgentWorkbenchProvider({
       } else if (tab?.kind === 'cleanup') {
         terminal?.openCleanup(tab.record, { openPanel: false })
       }
+      if (group === 'right') claimRightWorkbench()
       const next = activateWorkbenchTabInGroup(dockStateRef.current, group, tabKey)
       dockStateRef.current = next
       setDockState(next)
@@ -1710,8 +1731,16 @@ export function AgentWorkbenchProvider({
         requestLauncherFocus(group)
       }
     },
-    [onActivateFileSelection, persistDockState, requestLauncherFocus, sessionId, tabMap, terminal]
+    [claimRightWorkbench, onActivateFileSelection, persistDockState, requestLauncherFocus, sessionId, tabMap, terminal]
   )
+
+  const selectConversation = useCallback(() => {
+    const current = dockStateRef.current
+    if (!current.maximizedGroup || current.conversationSelected) return
+    const next = { ...current, conversationSelected: true }
+    dockStateRef.current = next
+    setDockState(next)
+  }, [])
 
   const focusGroup = useCallback((group: WorkbenchDockGroup) => {
     const current = dockStateRef.current
@@ -1725,6 +1754,7 @@ export function AgentWorkbenchProvider({
     (tabKey: string, targetGroup: WorkbenchDockGroup, options?: { insertIndex?: number }) => {
       if (!feasibility[targetGroup].feasible) return
       if (pendingRestoreOpenRef.current) pendingRestoreOpenRef.current[targetGroup] = false
+      if (targetGroup === 'right') claimRightWorkbench()
       const next = moveWorkbenchTabToGroup(dockStateRef.current, tabKey, targetGroup, options)
       dockStateRef.current = next
       setDockState(next)
@@ -1743,7 +1773,16 @@ export function AgentWorkbenchProvider({
       }
       updateHints({ hasMovedDock: true, terminalDockHintDismissed: true })
     },
-    [activeHint, feasibility, onActivateFileSelection, persistDockState, sessionId, tabMap, updateHints]
+    [
+      activeHint,
+      claimRightWorkbench,
+      feasibility,
+      onActivateFileSelection,
+      persistDockState,
+      sessionId,
+      tabMap,
+      updateHints
+    ]
   )
 
   const reorderGroupTabs = useCallback(
@@ -1849,6 +1888,7 @@ export function AgentWorkbenchProvider({
       pendingNewTabGroupRef.current = group
       const replaceTabKey = options?.replaceTabKey ?? null
       if (!replaceTabKey && visibleTerminalTabs.length === 0) {
+        if (group === 'right') claimRightWorkbench()
         setTerminalPlaceholderActive(true)
         const next = activateWorkbenchTabInGroup(dockStateRef.current, group, 'terminal')
         dockStateRef.current = next
@@ -1862,6 +1902,7 @@ export function AgentWorkbenchProvider({
           pendingNewTabGroupRef.current = null
           setTerminalPlaceholderActive(false)
           if (!createdId || currentSessionIdRef.current !== targetSessionId) return
+          if (group === 'right') claimRightWorkbench()
           const createdKey = `terminal:${createdId}`
           manualTerminalPendingRef.current = { group, targetKey: createdKey }
           const current = dockStateRef.current
@@ -1877,18 +1918,20 @@ export function AgentWorkbenchProvider({
           setTerminalPlaceholderActive(false)
         })
     },
-    [notifyToolActivated, persistDockState, terminal, visibleTerminalTabs.length]
+    [claimRightWorkbench, notifyToolActivated, persistDockState, terminal, visibleTerminalTabs.length]
   )
 
   const reportFileTabActivated = useCallback(
     (file: ArtifactPaneFileSelection, group?: WorkbenchDockGroup) => {
+      const targetGroup = group ?? 'right'
       const key = buildFileTabKey(file)
-      const next = ensureAndActivateWorkbenchTab(dockStateRef.current, key, group ?? 'right')
+      const next = ensureAndActivateWorkbenchTab(dockStateRef.current, key, targetGroup)
+      if (getTabGroup(next, key) === 'right') claimRightWorkbench()
       dockStateRef.current = next
       setDockState(next)
       persistDockState(next)
     },
-    [persistDockState]
+    [claimRightWorkbench, persistDockState]
   )
 
   const reportFileBrowserOpened = useCallback(
@@ -1896,22 +1939,24 @@ export function AgentWorkbenchProvider({
       setFilesPlaceholderActive(true)
       terminal?.setTabs((current) => (current.fileBrowserOpen ? current : { ...current, fileBrowserOpen: true }))
       const next = ensureAndActivateWorkbenchTab(dockStateRef.current, 'files', group)
+      if (getTabGroup(next, 'files') === 'right') claimRightWorkbench()
       dockStateRef.current = next
       setDockState(next)
       persistDockState(next)
     },
-    [persistDockState, terminal]
+    [claimRightWorkbench, persistDockState, terminal]
   )
 
   const reportBrowserPageOpened = useCallback(
     (pageId: string, group: WorkbenchDockGroup = 'right') => {
+      if (group === 'right') claimRightWorkbench()
       const key = `browser:${pageId}`
       const next = activateWorkbenchTabInGroup(dockStateRef.current, group, key)
       dockStateRef.current = next
       setDockState(next)
       persistDockState(next)
     },
-    [persistDockState]
+    [claimRightWorkbench, persistDockState]
   )
 
   const reportTerminalTabActivated = useCallback(
@@ -1919,11 +1964,12 @@ export function AgentWorkbenchProvider({
       const preferred = options?.group ?? getTabGroup(dockStateRef.current, tabKey) ?? 'right'
       notifyToolActivated('terminal', { manual: options?.manual, group: preferred, tabKey })
       const next = ensureAndActivateWorkbenchTab(dockStateRef.current, tabKey, preferred)
+      if (getTabGroup(next, tabKey) === 'right') claimRightWorkbench()
       dockStateRef.current = next
       setDockState(next)
       persistDockState(next)
     },
-    [notifyToolActivated, persistDockState]
+    [claimRightWorkbench, notifyToolActivated, persistDockState]
   )
 
   const openTool = useCallback(
@@ -1951,6 +1997,7 @@ export function AgentWorkbenchProvider({
           const key = buildFileTabKey(preferredFile)
           onActivateFileSelection(preferredFile)
           const next = replaceWorkbenchTabInGroup(dockStateRef.current, targetGroup, replaceTabKey, key)
+          if (getTabGroup(next, key) === 'right') claimRightWorkbench()
           dockStateRef.current = next
           setDockState(next)
           persistDockState(next)
@@ -1961,6 +2008,7 @@ export function AgentWorkbenchProvider({
             terminal?.setTabs((current) => (current.fileBrowserOpen ? current : { ...current, fileBrowserOpen: true }))
           }
           const next = replaceWorkbenchTabInGroup(dockStateRef.current, targetGroup, replaceTabKey, 'files')
+          if (getTabGroup(next, 'files') === 'right') claimRightWorkbench()
           dockStateRef.current = next
           setDockState(next)
           persistDockState(next)
@@ -1976,6 +2024,7 @@ export function AgentWorkbenchProvider({
           const key = `browser:${activePage.pageId}`
           if (sessionId) browserRuntime.activate(sessionId, activePage.pageId)
           const next = replaceWorkbenchTabInGroup(dockStateRef.current, targetGroup, replaceTabKey, key)
+          if (getTabGroup(next, key) === 'right') claimRightWorkbench()
           dockStateRef.current = next
           setDockState(next)
           persistDockState(next)
@@ -1990,6 +2039,7 @@ export function AgentWorkbenchProvider({
             const next = replaceWorkbenchTabInGroup(dockStateRef.current, targetGroup, replaceTabKey, key, {
               forceTargetGroup: true
             })
+            if (getTabGroup(next, key) === 'right') claimRightWorkbench()
             dockStateRef.current = next
             setDockState(next)
             persistDockState(next)
@@ -1999,6 +2049,7 @@ export function AgentWorkbenchProvider({
             const next = replaceWorkbenchTabInGroup(dockStateRef.current, targetGroup, replaceTabKey, 'browser', {
               forceTargetGroup: true
             })
+            if (getTabGroup(next, 'browser') === 'right') claimRightWorkbench()
             dockStateRef.current = next
             setDockState(next)
             persistDockState(next)
@@ -2008,6 +2059,7 @@ export function AgentWorkbenchProvider({
           const next = replaceWorkbenchTabInGroup(dockStateRef.current, targetGroup, replaceTabKey, 'browser', {
             forceTargetGroup: true
           })
+          if (getTabGroup(next, 'browser') === 'right') claimRightWorkbench()
           dockStateRef.current = next
           setDockState(next)
           persistDockState(next)
@@ -2032,6 +2084,7 @@ export function AgentWorkbenchProvider({
           const key = `terminal:${preferredId}`
           const owner = getTabGroup(dockStateRef.current, key) ?? targetGroup
           const next = replaceWorkbenchTabInGroup(dockStateRef.current, targetGroup, replaceTabKey, key)
+          if (getTabGroup(next, key) === 'right') claimRightWorkbench()
           dockStateRef.current = next
           setDockState(next)
           persistDockState(next)
@@ -2042,6 +2095,7 @@ export function AgentWorkbenchProvider({
           const key = `cleanup:${record.id}`
           terminal.openCleanup(record, { openPanel: false })
           const next = replaceWorkbenchTabInGroup(dockStateRef.current, targetGroup, replaceTabKey, key)
+          if (getTabGroup(next, key) === 'right') claimRightWorkbench()
           dockStateRef.current = next
           setDockState(next)
           persistDockState(next)
@@ -2052,6 +2106,7 @@ export function AgentWorkbenchProvider({
       if (!panelActions.canOpen(toolId)) return
       setOpenToolTabIds((current) => (current.includes(toolId) ? current : [...current, toolId]))
       const next = replaceWorkbenchTabInGroup(dockStateRef.current, targetGroup, replaceTabKey, toolId)
+      if (getTabGroup(next, toolId) === 'right') claimRightWorkbench()
       dockStateRef.current = next
       setDockState(next)
       persistDockState(next)
@@ -2062,6 +2117,7 @@ export function AgentWorkbenchProvider({
       browserControlEnabled,
       browserProfile,
       browserUrl,
+      claimRightWorkbench,
       effectiveBrowserEnabled,
       fileTabs,
       notifyToolActivated,
@@ -2079,36 +2135,50 @@ export function AgentWorkbenchProvider({
   const openNewTab = useCallback(
     (group: WorkbenchDockGroup = 'right') => {
       if (pendingRestoreOpenRef.current) pendingRestoreOpenRef.current[group] = false
+      if (group === 'right') claimRightWorkbench()
       const next = openWorkbenchNewTab(dockStateRef.current, group)
       dockStateRef.current = next
       setDockState(next)
       persistDockState(next)
       requestLauncherFocus(group)
     },
-    [persistDockState, requestLauncherFocus]
+    [claimRightWorkbench, persistDockState, requestLauncherFocus]
   )
 
   const toggleWorkbench = useCallback(
     (group: WorkbenchDockGroup) => {
       // Opening or closing Right remounts both toggles in the opposite header.
-      if (group === 'right' && document.activeElement === workbenchToggleRef.current) restoreFocusToToggle(group)
       const current = dockStateRef.current
-      if (current.openByGroup[group]) {
+      const activeKey = current.activeKeyByGroup[group]
+      const hasTab = activeKey && tabMap.has(activeKey)
+      const isGroupOpen = group === 'right' ? rightWorkbenchOpen : current.openByGroup[group]
+      if (group === 'right' && (isGroupOpen || hasTab) && document.activeElement === workbenchToggleRef.current)
+        restoreFocusToToggle(group)
+      if (isGroupOpen) {
         closeGroup(group)
         return
       }
       if (group === 'bottom' && !feasibility.bottom.feasible) return
       if (pendingRestoreOpenRef.current) pendingRestoreOpenRef.current[group] = false
-      const activeKey = current.activeKeyByGroup[group]
-      const next =
-        activeKey && tabMap.has(activeKey)
-          ? activateWorkbenchTabInGroup(current, group, activeKey)
-          : openWorkbenchNewTab({ ...current, maximizedGroup: null }, group)
+      if (group === 'right') claimRightWorkbench()
+      if (!hasTab) requestLauncherFocus(group)
+      const next = hasTab
+        ? activateWorkbenchTabInGroup(current, group, activeKey)
+        : openWorkbenchNewTab({ ...current, maximizedGroup: null }, group)
       dockStateRef.current = next
       setDockState(next)
       persistDockState(next)
     },
-    [closeGroup, feasibility.bottom.feasible, persistDockState, restoreFocusToToggle, tabMap]
+    [
+      claimRightWorkbench,
+      closeGroup,
+      feasibility.bottom.feasible,
+      persistDockState,
+      requestLauncherFocus,
+      restoreFocusToToggle,
+      rightWorkbenchOpen,
+      tabMap
+    ]
   )
 
   const toggleGroupMaximized = useCallback(
@@ -2439,6 +2509,7 @@ export function AgentWorkbenchProvider({
       reorderGroupTabs,
       closeTabKey,
       openNewTab,
+      selectConversation,
       focusGroup,
       closeGroup,
       closeGroupAndRestoreFocus,
@@ -2488,6 +2559,7 @@ export function AgentWorkbenchProvider({
       moveTabToGroup,
       moveTool,
       notifyToolActivated,
+      selectConversation,
       focusGroup,
       openNewTab,
       openNewTerminalInGroup,

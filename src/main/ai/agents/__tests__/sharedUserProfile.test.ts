@@ -131,6 +131,15 @@ describe('resolveSharedUserProfile', () => {
     expect(result?.agentId).toBe('real-agent')
   })
 
+  it('never follows a symlinked source agent directory for a recorded source', async () => {
+    const outsideDir = path.join(root, 'outside-agent')
+    await mkdir(outsideDir, { recursive: true })
+    await writeFile(path.join(outsideDir, 'USER.md'), profile('outside'))
+    await symlink(outsideDir, path.join(root, 'linked-agent'), process.platform === 'win32' ? 'junction' : 'dir')
+
+    await expect(readSharedUserProfileSource(root, 'linked-agent')).resolves.toBeUndefined()
+  })
+
   it('returns undefined for a symlinked agents root', async () => {
     const realRoot = path.join(root, 'real-agents')
     await mkdir(realRoot)

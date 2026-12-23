@@ -1,21 +1,20 @@
-import { agentChannelService } from '@data/services/AgentChannelService'
-import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { loadBuiltinAgentDefinition, provisionBuiltinAgent } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
-import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
-import { buildGenUiGuidance } from '@main/ai/tools/genUi'
+import {
+  hasUnconfirmedSharedUserProfileSource,
+  isSharedUserProfileSourceEligible
+} from '@main/ai/agents/sharedUserProfileEligibility'
+import { agentHasChannelBinding } from '@main/ai/runtime/linkedNotifyChannel'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
-import { PICTURE_INSTRUCTIONS } from '@main/ai/utils/pictureInstructions'
+import { builtinMcpGuidanceWithServers } from '@main/services/plugins/builtinAgentPlugins'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { type AgentPromptOverrides, isEditablePromptSection } from '@shared/ai/agentPromptSections'
-import { CONFIG_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
+import { CONFIG_TOOL_NAME } from '@shared/ai/builtinTools'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 
-import { buildAgentConfigInstructions } from './agentConfigInstructions'
-import { buildArtifactReportingInstructions } from './artifactReportingInstructions'
-import { buildCitationInstructions } from './citationInstructions'
 import { collectAgentPluginContext } from './pluginContext'
 import { type AgentPromptBase, PromptBuilder } from './promptContext'
 
@@ -46,7 +45,10 @@ export interface AgentPromptBlock {
 export interface AgentRuntimePrompt {
   base: AgentPromptBase
   append: string
-  /** The generated blocks `append` is made of, in order, before any override. */
+  mcpInstructions: string
+  /** Editable guidance grouped by the domain MCP server that carries it. */
+  mcpInstructionsByServer: Record<string, string>
+  /** Generated blocks before overrides, including those delivered through MCP initialization. */
   blocks: AgentPromptBlock[]
 }
 
@@ -58,6 +60,11 @@ export interface BuildAgentPromptOptions {
   /** Formats a model-facing call reference when the session can reach the tool. */
   referenceTool?: (server: string, tool: string) => string | undefined
   toolCallHint?: string
+  /** Script callers do not see the tool schemas alongside the prompt. */
+  includeToolSignatures?: boolean
+  /** A native MCP client receives editable guidance on initialize instead of in the system prompt. */
+  nativeMcpInstructions?: boolean
+  memoryAvailable?: boolean
   /** How the session names `render_ui` when it can call it directly; omitted when the tool is not offered. */
   genUiTool?: string
   includeKnowledgeCitations?: boolean
@@ -80,44 +87,6 @@ export interface BuildAgentPromptOptions {
 
 const promptBuilder = new PromptBuilder()
 
-/**
- * Revalidate a recorded deferred-inheritance source (#25615) against current
- * database state before desktop bootstrap presents its profile or names it
- * as a write-back target: the source was eligible at creation, but it may
- * since have been trashed/deleted (`getAgent` excludes trashed Agents),
- * gained a built-in role, or become channel-linked — in which case its
- * `USER.md` may have been written from external participants' answers and
- * must no longer be trusted. Fail closed on any lookup error.
- */
-function isSharedUserProfileSourceEligible(sourceAgentId: string): boolean {
-  try {
-    const source = agentService.getAgent(sourceAgentId)
-    if (!source || source.configuration?.builtin_role) return false
-    return !agentChannelService.listChannelLinkedAgentIds().includes(sourceAgentId)
-  } catch {
-    return false
-  }
-}
-
-/**
- * Whether the recipient Agent is bound to a channel right now (#25615).
- * Session classification alone is not the delivery boundary: headless runs
- * (scheduled tasks with channel subscriptions, MCP-event triggers with
- * trusted notify channels, delivery relays) execute in desktop-classified
- * sessions whose output can still reach channel subscribers, so a bound
- * Agent's deferred inherited profile is presented in no session at all
- * until it is unbound (or desktop bootstrap completes via the full Q&A).
- * Fail closed on lookup errors.
- */
-function isAgentBoundToChannel(agentId: string): boolean {
-  if (!agentId) return false
-  try {
-    return agentChannelService.hasBoundChannel(agentId)
-  } catch {
-    return true
-  }
-}
-
 /** Materialize Cherry-owned prompt policy once; runtime adapters only map base/append into their SDK. */
 export async function buildAgentPrompt({
   workspacePath,
@@ -126,6 +95,9 @@ export async function buildAgentPrompt({
   agent,
   referenceTool,
   toolCallHint,
+  includeToolSignatures,
+  nativeMcpInstructions,
+  memoryAvailable,
   genUiTool,
   includeKnowledgeCitations = false,
   channelLinked = false,
@@ -157,22 +129,36 @@ export async function buildAgentPrompt({
     ? await replacePromptVariables(instructions, modelName ?? agent.modelName ?? undefined)
     : ''
   const hasAgentInstructions = Boolean(resolvedInstructions.trim())
+  // Channel-linked sessions get no inherited-profile confirmation or
+  // cross-Agent write-back (#15600 sender identity is not isolated yet, and
+  // replies are delivered externally); desktop sessions may confirm and opt in.
+  // A currently channel-bound Agent gets neither in ANY session: headless
+  // task/event runs classify as desktop sessions but can deliver output to
+  // channel subscribers, so confirmation waits for an unbound Agent.
+  // `agentHasChannelBinding` fails closed (counts lookup errors as bound).
+  const sharedProfileWriteBackEnabled = !channelLinked && !agentHasChannelBinding(agent.id)
+  // A bootstrap override saved from the desktop editor embeds whatever the
+  // generated block contained at save time — including a deferred sibling
+  // profile and its write-back path. While that profile is still
+  // unconfirmed, a channel-bound/linked session must fall back to the safe
+  // generated bootstrap instead of replaying the saved text (#25615).
+  const inheritedProfileSuppressed =
+    !sharedProfileWriteBackEnabled && hasUnconfirmedSharedUserProfileSource(agent.configuration)
+  let effectiveOverrides = overrides
+  if (inheritedProfileSuppressed && overrides?.bootstrap !== undefined) {
+    effectiveOverrides = { ...overrides }
+    delete effectiveOverrides.bootstrap
+  }
   const parts = await promptBuilder.buildPromptParts(
     workspacePath,
     agent.configuration,
     hasAgentInstructions,
     agentDataPath,
     agent.name,
-    // The call form differs per runtime (Pi spells the server `cherry_tools`), so name the tool the way
-    // this session can reach it. Without a runtime reference the default spelling is kept.
-    referenceTool ? (referenceTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CONFIG_TOOL_NAME) ?? '`config`') : undefined,
-    // Channel-linked sessions get no inherited-profile confirmation or
-    // cross-Agent write-back (#15600 sender identity is not isolated yet, and
-    // replies are delivered externally); desktop sessions may confirm and opt in.
-    // A currently channel-bound Agent gets neither in ANY session: headless
-    // task/event runs classify as desktop sessions but can deliver output to
-    // channel subscribers, so confirmation waits for an unbound Agent.
-    !channelLinked && !isAgentBoundToChannel(agent.id),
+    // A runtime that cannot call config cannot complete onboarding. Omitted resolvers keep the default spelling.
+    referenceTool ? (referenceTool(CHERRY_MCP_SERVER.WORKSPACE, CONFIG_TOOL_NAME) ?? null) : undefined,
+    memoryAvailable,
+    sharedProfileWriteBackEnabled,
     // Desktop bootstrap revalidates the recorded source against current
     // database state before presenting a deferred profile (#25615).
     isSharedUserProfileSourceEligible
@@ -188,22 +174,24 @@ export async function buildAgentPrompt({
         ? parts.base
         : { kind: 'custom', content: '' }
 
-  const canLookUpPictures =
-    !channelLinked &&
-    [WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME].some((tool) => referenceTool?.(CHERRY_MCP_SERVER.CHERRY_TOOLS, tool))
+  const guidanceEntries = builtinMcpGuidanceWithServers({
+    bootstrap: parts.bootstrap,
+    includeKnowledgeCitations,
+    referenceTool,
+    toolCallHint,
+    includeToolSignatures,
+    overrides: effectiveOverrides,
+    channelLinked,
+    genUiTool,
+    askTool: 'AskUserQuestion'
+  })
+  const guidance = guidanceEntries.map(([key, kind, text]) => [key, kind, text] as const)
 
   // Stable prefix first for prompt-cache sharing; deferential language stays last so persona/workspace win.
   const blocks: AgentPromptBlock[] = (
     [
       ['instruction_precedence', 'guidance', hasAgentInstructions ? AGENT_INSTRUCTION_PRECEDENCE_PROMPT : undefined],
-      [
-        'report_artifacts',
-        'guidance',
-        referenceTool && buildArtifactReportingInstructions(referenceTool, toolCallHint)
-      ],
-      ['config_tools', 'guidance', referenceTool && buildAgentConfigInstructions(referenceTool, toolCallHint)],
-      ['pictures', 'guidance', canLookUpPictures ? PICTURE_INSTRUCTIONS : undefined],
-      ['gen_ui', 'guidance', genUiTool && buildGenUiGuidance(genUiTool, 'AskUserQuestion')],
+      ...guidance,
       [
         'instructions',
         'instructions',
@@ -211,7 +199,6 @@ export async function buildAgentPrompt({
           ? buildAgentInstructionsSection(instructionsSlot ?? resolvedInstructions)
           : instructionsSlot
       ],
-      ['bootstrap', 'guidance', parts.bootstrap],
       ['memories', 'guidance', parts.memories],
       ['cwd', 'live', base.kind === 'custom' ? customBaseContext : undefined],
       [
@@ -223,19 +210,31 @@ export async function buildAgentPrompt({
             ? (pluginContext ?? undefined)
             : await collectAgentPluginContext(workspacePath)
       ],
-      ['citations', 'guidance', referenceTool && buildCitationInstructions(referenceTool, includeKnowledgeCitations)],
       ['language', 'setting', getLanguageInstruction(agent, effectiveLanguage)]
-    ] satisfies [string, AgentPromptBlockKind, string | undefined][]
+    ] satisfies (readonly [string, AgentPromptBlockKind, string | undefined])[]
   ).flatMap(([key, kind, text]) => (text ? [{ key, kind, text }] : []))
+  const mcpInstructions = guidance
+    .map(([key, , text]) => effectiveOverrides?.[key] ?? text)
+    .filter(Boolean)
+    .join('\n\n')
+  const mcpInstructionsByServer: Record<string, string> = {}
+  for (const [key, , text, server] of guidanceEntries) {
+    const resolved = effectiveOverrides?.[key] ?? text
+    if (!resolved) continue
+    mcpInstructionsByServer[server] = mcpInstructionsByServer[server]
+      ? `${mcpInstructionsByServer[server]}\n\n${resolved}`
+      : resolved
+  }
   const append = blocks
-    .map(({ key, text }) => (isEditablePromptSection(key) ? (overrides?.[key] ?? text) : text))
+    .filter(({ key }) => !nativeMcpInstructions || (key !== 'memories' && !guidance.some(([id]) => key === id)))
+    .map(({ key, text }) => (isEditablePromptSection(key) ? (effectiveOverrides?.[key] ?? text) : text))
     .filter(Boolean)
     .join('\n\n')
 
   if (parts.base.kind === 'custom' && parts.base.content) {
     blocks.unshift({ key: 'workspace_system', kind: 'live', text: parts.base.content })
   }
-  return { base, append, blocks }
+  return { base, append, blocks, mcpInstructions, mcpInstructionsByServer }
 }
 
 function buildAgentInstructionsSection(instructions: string): string {

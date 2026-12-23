@@ -228,7 +228,7 @@ export function WorkbenchHeaderTrailing({
           <Tooltip content={maximizeLabel} delay={800}>
             <NavbarIcon
               tone="conversation"
-              className="shrink-0 [&_svg]:!size-3.5"
+              className="shrink-0 [&>svg]:!size-3.5"
               data-testid={group === 'bottom' ? 'workbench-bottom-maximize-button' : 'workbench-maximize-button'}
               aria-label={maximizeLabel}
               aria-pressed={isMaximized}
@@ -237,9 +237,8 @@ export function WorkbenchHeaderTrailing({
             </NavbarIcon>
           </Tooltip>
         )}
-        {group === 'right' ? (
-          <WorkbenchDockToggles />
-        ) : (
+        {group === 'right' && isMaximized && <WorkbenchDockToggles />}
+        {group === 'bottom' && (
           <Tooltip content={closeLabel} delay={800}>
             <NavbarIcon
               tone="conversation"

@@ -15,7 +15,10 @@ import type { DbType, ISeeder } from '../../types'
 export class ChannelLinkedProvenanceSeeder implements ISeeder {
   readonly name = 'agentChannelLinkedProvenance'
   readonly description = 'Mark Agents with pre-existing channel conversations as ever channel-linked'
-  readonly version = '1'
+  // v2 additionally marks Agents whose pre-upgrade channel was deleted
+  // (associations cascaded away) using their surviving `Channel session`
+  // session rows as evidence.
+  readonly version = '2'
 
   run(db: DbType): void {
     db.transaction((tx) => {

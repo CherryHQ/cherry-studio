@@ -89,7 +89,7 @@ function linkTaskRunSession(sessionId: string, agentId: string): void {
 async function startLocalClaude(
   nativeModel = 'cherryin:anthropic/claude-haiku-4.5',
   headless = false,
-  options?: { sessionType?: 'conversation' | 'background'; linkedToTaskRun?: boolean }
+  options?: { sessionType?: 'conversation' | 'background'; linkedToTaskRun?: boolean; gatewayBound?: boolean }
 ) {
   const workspaceId = randomUUID()
   const sessionId = randomUUID()
@@ -114,7 +114,18 @@ async function startLocalClaude(
     installation: { componentId: 'claude', path: '/usr/local/bin/claude', source: 'system' },
     cwd,
     args: ['--verbose'],
-    env: {}
+    env: {},
+    ...(options?.gatewayBound
+      ? {
+          modelBinding: {
+            model: 'cherry-gateway:claude-haiku-4.5',
+            env: {},
+            args: [],
+            files: {},
+            dispose: async () => {}
+          }
+        }
+      : {})
   })
   vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue(undefined)
   MockApplicationUtils.setService('ClaudeCodeProcessManager', { spawn: vi.fn() })
@@ -389,6 +400,38 @@ describe('LocalClaudeConnection', () => {
     ])
 
     expect(events.filter((e) => e.type === 'context-usage')).toEqual([])
+  })
+
+  it('reports gateway correlation when the local Claude launch has a Cherry gateway model binding', async () => {
+    const { events, emitObservation } = await startLocalClaude('cherryin:anthropic/claude-haiku-4.5', false, {
+      gatewayBound: true
+    })
+
+    await emitObservation({
+      native: [
+        {
+          source: 'live',
+          message: {
+            type: 'result',
+            subtype: 'success',
+            uuid: 'msg-gateway-turn',
+            session_id: 'claude-native-gw',
+            is_error: false,
+            result: 'ok',
+            usage: { input_tokens: 10, output_tokens: 5 }
+          } as any
+        }
+      ]
+    })
+
+    await vi.waitFor(() => expect(events.filter((e) => e.type === 'local-turn-usage')).toHaveLength(1))
+    expect(events.find((e) => e.type === 'local-turn-usage')).toMatchObject({
+      type: 'local-turn-usage',
+      summary: {
+        nativeSessionId: 'claude-native-gw',
+        correlation: 'gateway'
+      }
+    })
   })
 
   it('passes promptSuggestions based on preference and headless, reads suggestions, and reconciles toggles', async () => {

@@ -1,12 +1,14 @@
-import '@cherrystudio/ui/components/composites/markdown/styles'
 import type { Key } from 'react'
+
+import '@cherrystudio/ui/components/composites/markdown/styles'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, ColFlex, Flex, Markdown, RequiredMark, Switch, Tooltip } from '@cherrystudio/ui'
-import { useIsToolAutoApproved } from '@renderer/hooks/useMcpServer'
+import { Badge, ColFlex, Flex, Markdown, RequiredMark, Tooltip } from '@cherrystudio/ui'
+import { resolveMcpSourceToolSettings } from '@shared/ai/tools/mcpSourcePolicy'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpTool } from '@shared/types/mcp'
+import { mcpToolTitle } from '@shared/utils/mcp'
 
 import McpPermissionTable from './McpPermissionTable'
 
@@ -14,8 +16,7 @@ interface McpToolsSectionProps {
   tools: McpTool[]
   server: McpServer
   searchText: string
-  onToggleTool: (tool: McpTool, enabled: boolean) => void
-  onToggleAutoApprove: (tool: McpTool, autoApprove: boolean) => void
+  onChange: (tool: McpTool, field: 'enabled' | 'autoApprove', value: boolean | null) => void
 }
 
 const MAX_NESTING_DEPTH = 5
@@ -34,45 +35,9 @@ type SchemaProperties = Record<string, SchemaProperty>
 const getToolSchemaProperties = (tool: McpTool): SchemaProperties | undefined =>
   tool.inputSchema?.properties as SchemaProperties | undefined
 
-const AutoApproveCell = ({
-  tool,
-  enabled,
-  onToggle
-}: {
-  tool: McpTool
-  enabled: boolean
-  onToggle: (tool: McpTool, autoApprove: boolean) => void
-}) => {
-  const { t } = useTranslation()
-  const isAutoApproved = useIsToolAutoApproved(tool)
-  return (
-    <Tooltip
-      content={
-        !enabled
-          ? t('settings.mcp.tools.autoApprove.tooltip.howToEnable')
-          : isAutoApproved
-            ? t('settings.mcp.tools.autoApprove.tooltip.enabled')
-            : t('settings.mcp.tools.autoApprove.tooltip.disabled')
-      }>
-      <Switch
-        size="xs"
-        aria-label={`${t('settings.mcp.tools.autoApprove.label')}: ${tool.name}`}
-        checked={isAutoApproved}
-        disabled={!enabled}
-        onCheckedChange={(checked) => onToggle(tool, checked)}
-      />
-    </Tooltip>
-  )
-}
-
-const McpToolsSection = ({ tools, server, searchText, onToggleTool, onToggleAutoApprove }: McpToolsSectionProps) => {
+const McpToolsSection = ({ tools, server, searchText, onChange }: McpToolsSectionProps) => {
   const { t } = useTranslation()
   const [expandedRowKeys, setExpandedRowKeys] = useState<Key[]>([])
-
-  // Check if a tool is enabled (not in the disabledTools array)
-  const isToolEnabled = (tool: McpTool) => {
-    return !server.disabledTools?.includes(tool.name)
-  }
 
   const getTypeBadgeClass = (type: string | undefined) => {
     switch (type) {
@@ -196,7 +161,7 @@ const McpToolsSection = ({ tools, server, searchText, onToggleTool, onToggleAuto
     }
 
     return tools.filter((tool) =>
-      [tool.name, tool.id, tool.description].some((value) => value?.toLowerCase().includes(query))
+      [tool.name, mcpToolTitle(tool), tool.id, tool.description].some((value) => value?.toLowerCase().includes(query))
     )
   }, [searchText, tools])
 
@@ -205,11 +170,9 @@ const McpToolsSection = ({ tools, server, searchText, onToggleTool, onToggleAuto
       data={filteredTools}
       nameLabel={t('settings.mcp.tools.availableTools')}
       enableLabel={t('settings.mcp.tools.enable')}
-      isEnabled={isToolEnabled}
-      onToggleEnabled={onToggleTool}
-      renderAutoApprove={(tool) => (
-        <AutoApproveCell tool={tool} enabled={isToolEnabled(tool)} onToggle={onToggleAutoApprove} />
-      )}
+      getSettings={(tool) => resolveMcpSourceToolSettings(server, tool)}
+      onChange={onChange}
+      onReset={(tool, field) => onChange(tool, field, null)}
       emptyText={searchText ? t('common.no_results') : t('settings.mcp.tools.noToolsAvailable')}
       expandedRowKeys={expandedRowKeys}
       onExpandedRowChange={setExpandedRowKeys}

@@ -45,8 +45,13 @@ function mcpTool(serverId: string, name: string, description = '') {
   }
 }
 
-function activeServer(id: string, disabledAutoApproveTools: string[] = []) {
-  return { id, name: id, isActive: true, disabledAutoApproveTools }
+function activeServer(id: string, prompt: string[] = []) {
+  return {
+    id,
+    name: id,
+    isActive: true,
+    toolSettings: Object.fromEntries(prompt.map((name) => [name, { autoApprove: false }]))
+  }
 }
 
 describe('syncMcpToolsToRegistry', () => {
@@ -319,7 +324,7 @@ describe('syncMcpToolsToRegistry', () => {
     it('registers an exact selected id containing readable camelCase slugs', async () => {
       const reg = new ToolRegistry()
       list.mockReturnValue({
-        items: [{ id: 'srv', name: 'my-server', isActive: true, disabledAutoApproveTools: [] }]
+        items: [{ id: 'srv', name: 'my-server', isActive: true, toolSettings: {} }]
       })
       listTools.mockReturnValue([
         {

@@ -7,14 +7,21 @@ import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
+import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
+import {
+  hasUnconfirmedSharedUserProfileSource,
+  sharedUserProfilePolicyFact
+} from '@main/ai/agents/sharedUserProfileEligibility'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import {
   type McpServerSnapshotMap,
   type NotifyChannel,
+  agentHasChannelBinding,
+  warmAgentMcpToolCatalogs,
   resolveAgentNotificationContext,
   resolveLinkedNotifyChannel
 } from '@main/ai/runtime/agentMcpServers'
-import { listPiSessionSkillSources } from '@main/ai/skills/piSessionSkills'
+import { listPiSessionSkillSources, piRoleSkillPaths } from '@main/ai/skills/piSessionSkills'
 import { skillService } from '@main/ai/skills/SkillService'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -42,6 +49,7 @@ export interface PiConnectionSnapshot {
   provider: Provider
   model: Model
   additionalSkillPaths: readonly string[]
+  builtinMcp: ReturnType<typeof builtinMcpContext>
   mcpServerSnapshots: McpServerSnapshotMap
   linkedChannel: NotifyChannel | null
   effectiveLanguage: string | null
@@ -58,6 +66,9 @@ export class PiInvalidConnectionSnapshotError extends Error {}
  * Capture every reconcilable fact consumed while constructing a Pi connection.
  * Workspace prompt files remain connection-lifetime snapshots. Agent identity
  * files refresh through the turn hook without invalidating the warm connection.
+ * The inherited-profile policy fact is the exception for bootstrap: its
+ * instructions are connection-lifetime, so source eligibility and recipient
+ * channel binding changes rebuild the connection.
  * The effective agent language (per-agent `configuration.language` or global
  * `agent.language` preference) is a rebuild fact: changing it invalidates the
  * warm connection so the new language instruction is baked into the next
@@ -70,17 +81,24 @@ export async function capturePiConnectionSnapshot(
   sessionId: string,
   agentId: string,
   requestedModelId?: UniqueModelId,
-  selectedKnowledgeBaseIds?: readonly string[]
+  selectedKnowledgeBaseIds?: readonly string[],
+  warmCatalogs = false
 ): Promise<PiConnectionSnapshot> {
-  const session = agentSessionService.getById(sessionId, { includeTaskReuse: true })
-  const agent = agentService.getAgent(agentId)
-  // A cleared agent default still routes when the caller passes the session's
-  // own override — only a session with no effective model is unroutable.
-  const modelId = requestedModelId ?? agent?.model
-  if (!session?.agentId || session.agentId !== agentId || !agent || !modelId) {
-    throw new PiInvalidConnectionSnapshotError(`Invalid Pi session snapshot: ${sessionId}`)
-  }
+  function readSource() {
+    const session = agentSessionService.getById(sessionId, { includeTaskReuse: true })
+    const agent = agentService.getAgent(agentId)
+    // A cleared agent default still routes when the caller passes the session's
+    // own override — only a session with no effective model is unroutable.
+    const modelId = requestedModelId ?? agent?.model
+    if (!session?.agentId || session.agentId !== agentId || !agent || !modelId) {
+      throw new PiInvalidConnectionSnapshotError(`Invalid Pi session snapshot: ${sessionId}`)
+    }
 
+    return { session, agent, modelId }
+  }
+  // Re-read the binding after asynchronous discovery. Only the final snapshot needs prompts and skills.
+  if (warmCatalogs) await warmAgentMcpToolCatalogs(readSource().agent.mcps ?? [])
+  const { session, agent, modelId } = readSource()
   const parsed = parseUniqueModelId(modelId)
   const provider = providerService.getByProviderId(parsed.providerId)
   const model = modelService.getByKey(parsed.providerId, parsed.modelId)
@@ -93,13 +111,19 @@ export async function capturePiConnectionSnapshot(
     return server ?? { idOrName }
   })
   const catalog = application.get('McpCatalogService')
-  const mcpInstructions = buildMcpInstructionsContext(
-    mcpServers.flatMap((server) => ('id' in server ? [server.id] : []))
-  )
+  const knowledgeBaseIds = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds)
+  const notificationContext = resolveAgentNotificationContext(sessionId, agent.id, linkedChannel)
+  const builtin = builtinMcpContext(agent, knowledgeBaseIds, notificationContext)
+  const mcpInstructions =
+    [
+      builtin.facts.instructions,
+      buildMcpInstructionsContext(mcpServers.flatMap((server) => ('id' in server ? [server.id] : [])))
+    ]
+      .filter(Boolean)
+      .join('\n\n') || undefined
   const mcpTools = mcpServers.flatMap((server) =>
     'id' in server ? [{ serverId: server.id, tools: catalog.listTools(server.id, { includeDisabled: false }) }] : []
   )
-  const notificationContext = resolveAgentNotificationContext(sessionId, agent.id, linkedChannel)
   const apiKeys = providerService.getApiKeys(parsed.providerId, { enabled: true })
   const configuration = { ...agent.configuration, permission_mode: undefined }
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
@@ -122,18 +146,25 @@ export async function capturePiConnectionSnapshot(
           provider,
           model,
           apiKeys,
+          roleSkills: piRoleSkillPaths(agent),
           enabledSkills,
           workspaceSkillPaths,
-          mcpServers,
+          // The filtered catalog below captures enablement. Keep live approval choices out of the key.
+          mcpServers: mcpServers.map((server) => ('id' in server ? { ...server, toolSettings: undefined } : server)),
           mcpTools,
           mcpInstructions,
           linkedChannel,
           notificationContext,
-          browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-          computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
-          genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
-          knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
+          builtinTools: builtin.facts.tools,
+          knowledgeBaseIds,
           effectiveLanguage,
+          // Inherited-profile policy (#25615): the prompt presents the
+          // recorded source's profile only while it stays eligible and this
+          // Agent stays unbound, so eligibility/binding changes must
+          // invalidate a warm Pi connection on the next turn.
+          sharedUserProfilePolicy: hasUnconfirmedSharedUserProfileSource(agent.configuration)
+            ? sharedUserProfilePolicyFact(agent.configuration, agentHasChannelBinding(agent.id))
+            : null,
           modelTransport: 'gateway-objects'
         })
       )
@@ -153,6 +184,7 @@ export async function capturePiConnectionSnapshot(
       ...enabledSkills.map((skill) => skillService.getInstalledSkillDirectory(skill)),
       ...workspaceSkillPaths
     ],
+    builtinMcp: builtin,
     mcpServerSnapshots,
     linkedChannel,
     signature

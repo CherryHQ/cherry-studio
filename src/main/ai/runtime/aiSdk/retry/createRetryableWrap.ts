@@ -35,8 +35,8 @@ import { attachErrorAttribution, type ErrorAttribution } from '../../../utils/er
 import { getTerminalModelError } from '../../../utils/retryError'
 import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
 import { canRepairAutoToolChoice, chatAutoToolChoiceRetry } from './chatAutoToolChoiceRetry'
+import { chatBodyRetry } from './chatBodyRetry'
 import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
-import { chatTokenFieldRetry } from './chatTokenFieldRetry'
 import { insufficientCreditRetry } from './insufficientCreditRetry'
 import { outputTokenRetry } from './outputTokenRetry'
 import { MAX_REACTIVE_MEDIA_RETRIES, reactiveMediaRetry } from './reactiveMediaRetry'
@@ -186,7 +186,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   const autoToolChoiceEligible = new WeakSet<LanguageModel>()
   const requestRepairs = options.requestRepairRetries
     ? [
-        chatTokenFieldRetry(options.requestRepairRetries),
+        chatBodyRetry(options.requestRepairRetries),
         chatStreamOptionsRetry(options.requestRepairRetries),
         ...(repairPrimary || (options.retryPolicy.enabled && fallbackResolvers.length > 0)
           ? [

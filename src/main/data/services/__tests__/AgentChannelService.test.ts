@@ -492,6 +492,8 @@ describe('AgentChannelService', () => {
       })
 
       expect(agentChannelService.getActiveSessionId(channel.id, 'dm-alice')).toBe(second.id)
+      const channelRows = agentSessionService.listByCursor({ ids: [first.id, second.id] }).items
+      expect(channelRows.map((row) => row.linkedSource)).toEqual(['channel', 'channel'])
       expect(agentChannelService.findBySessionId(first.id)?.id).toBe(channel.id)
       expect(agentChannelService.findBySessionId(second.id)?.id).toBe(channel.id)
       const rows = dbh.db
@@ -720,6 +722,80 @@ describe('AgentChannelService', () => {
       // and session history are deleted.
       agentChannelService.deleteChannel(historyChannel.id)
       expect(agentChannelService.listChannelLinkedAgentIds()).toContain(historyAgentId)
+    })
+
+    it('marks conversation Agents when their channel is deleted without activation-time marking', async () => {
+      const agentId = 'agent-delete-marks-history'
+      const boundOnlyAgentId = 'agent-delete-bound-only'
+      await insertAgent(agentId)
+      await insertAgent(boundOnlyAgentId)
+      const channel = agentChannelService.createChannel({
+        type: 'telegram',
+        name: 'Delete Marks Bot',
+        workspace: SYSTEM_WORKSPACE,
+        config: TELEGRAM_CONFIG,
+        agentId
+      })
+      const boundOnlyChannel = agentChannelService.createChannel({
+        type: 'discord',
+        name: 'Delete Bound-only Bot',
+        workspace: SYSTEM_WORKSPACE,
+        config: DISCORD_CONFIG,
+        agentId: boundOnlyAgentId
+      })
+      const session = agentSessionService.create({ agentId, name: 'External chat', workspace: SYSTEM_WORKSPACE })
+      // Pre-marker conversation: association row exists, durable marker does not.
+      dbh.db
+        .insert(agentChannelSessionTable)
+        .values({ sessionId: session.id, channelId: channel.id, conversationId: 'dm-external', isActive: false })
+        .run()
+      const readConfiguration = (id: string) =>
+        dbh.db.select({ configuration: agentTable.configuration }).from(agentTable).where(eq(agentTable.id, id)).get()
+          ?.configuration
+      expect(readConfiguration(agentId)).not.toMatchObject({ ever_channel_linked: true })
+
+      // Deletion cascades the association rows away, so the marker must be
+      // written before the cascade in the same transaction.
+      agentChannelService.deleteChannel(channel.id)
+      agentChannelService.deleteChannel(boundOnlyChannel.id)
+
+      expect(readConfiguration(agentId)).toMatchObject({ ever_channel_linked: true })
+      expect(agentChannelService.listChannelLinkedAgentIds()).toContain(agentId)
+      // Merely bound — no conversation ever held — stays unmarked.
+      expect(readConfiguration(boundOnlyAgentId)).not.toMatchObject({ ever_channel_linked: true })
+    })
+
+    it('backfills from surviving Channel session rows after a pre-upgrade channel deletion', async () => {
+      const agentId = 'agent-pre-upgrade-deleted'
+      await insertAgent(agentId)
+      const channel = agentChannelService.createChannel({
+        type: 'telegram',
+        name: 'Pre-upgrade Bot',
+        workspace: SYSTEM_WORKSPACE,
+        config: TELEGRAM_CONFIG,
+        agentId
+      })
+      // Sessions created by the channel handler are named `Channel session`;
+      // that row survives channel deletion even though the association
+      // cascades away (the pre-upgrade deletion path).
+      const session = agentSessionService.create({ agentId, name: 'Channel session', workspace: SYSTEM_WORKSPACE })
+      dbh.db
+        .insert(agentChannelSessionTable)
+        .values({ sessionId: session.id, channelId: channel.id, conversationId: 'dm-external', isActive: false })
+        .run()
+      // Simulate the frozen-base deletion: raw row delete, no marker write.
+      dbh.db.delete(agentChannelTable).where(eq(agentChannelTable.id, channel.id)).run()
+      const readConfiguration = () =>
+        dbh.db
+          .select({ configuration: agentTable.configuration })
+          .from(agentTable)
+          .where(eq(agentTable.id, agentId))
+          .get()?.configuration
+      expect(readConfiguration()).not.toMatchObject({ ever_channel_linked: true })
+
+      application.get('DbService').withWriteTx((tx) => agentChannelService.backfillEverChannelLinkedMarkersTx(tx))
+
+      expect(readConfiguration()).toMatchObject({ ever_channel_linked: true })
     })
   })
 })

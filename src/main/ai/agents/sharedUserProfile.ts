@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { lstat, open, readdir } from 'node:fs/promises'
+import { lstat, open, readdir, realpath } from 'node:fs/promises'
 import path from 'node:path'
 
 import { loggerService } from '@logger'
@@ -133,6 +133,23 @@ async function statSiblingUserProfile(
   let agentDataPath: string
   try {
     agentDataPath = agentDataDirectoryPath(agentsDataRoot, agentId)
+  } catch {
+    return undefined
+  }
+
+  // The deferred single-source lookup must re-run the same directory checks
+  // as the scan in `resolveSharedUserProfile`: a source directory replaced
+  // by a symbolic link/junction after creation must never be followed into
+  // an arbitrary location (#25615 review). Checking the root and the Agent
+  // directory with `lstat` rejects a substituted final component, and the
+  // realpath parent check also rejects a junction whose target sits outside
+  // the Agents data root even when `lstat` semantics differ by platform.
+  try {
+    const [rootStat, agentStat] = await Promise.all([lstat(agentsDataRoot), lstat(agentDataPath)])
+    if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return undefined
+    if (!agentStat.isDirectory() || agentStat.isSymbolicLink()) return undefined
+    const [resolvedRoot, resolvedAgentPath] = await Promise.all([realpath(agentsDataRoot), realpath(agentDataPath)])
+    if (path.dirname(resolvedAgentPath) !== resolvedRoot) return undefined
   } catch {
     return undefined
   }

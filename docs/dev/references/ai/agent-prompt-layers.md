@@ -1,6 +1,8 @@
 ---
 description: Precedence and lifecycle of agent prompt sources — System Prompt, workspace system.md, SOUL.md persona, and variables
 sources:
+  - src/main/services/plugins/builtin
+  - src/main/services/plugins/builtinAgentPlugins.ts
   - src/main/ai/agents/prompt
   - packages/plugin-sdk/src/server/agent/index.ts
   - src/main/ai/runtime
@@ -9,6 +11,7 @@ sources:
   - src/main/ai/runtime/piDurable/durableDesktop.ts
   - src/main/ai/agents/bootstrap.ts
   - src/main/ai/agents/sharedUserProfile.ts
+  - src/main/ai/agents/sharedUserProfileEligibility.ts
   - src/main/ai/agents/createAgent.ts
   - src/main/ai/mcp/servers/agentMemory.ts
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
@@ -53,15 +56,28 @@ skips the file lookup for sealed Agents. Each driver maps the common
 `{ base, append }` result into its SDK: Claude Code uses its preset/custom base,
 Pi uses system/append overrides. Runtime-
 native workspace context can still load according to that driver's trust
-boundary. Cherry-owned persona, memory, workspace-path, security, citation,
-artifact, create-tool, and language guidance is appended independently of the
-base. The shared `agents/prompt/` module builds tool instructions from references
-provided by the runtime. Those references follow the session's role, channel
-binding, and disabled tools. Configuration instructions list public argument
-names with optional ones marked because `codemode` does not show tool signatures.
-Internal approval fields stay out of the generated instructions. Claude Code calls `mcp__cherry-tools__…` directly. Pi and
+boundary. Cherry appends persona, memory, workspace-path, security, citation,
+and language guidance independently of the base.
+
+Workspace, Files, Web Search, Knowledge Base and Gen UI
+contribute editable tool guidance through their built-in plugin declarations. Claude Code receives each resolved section through
+its owning domain MCP server (`workspace`, `files`, `web-search`, `knowledge`, `gen-ui`) in `InitializeResult.instructions`. Pi renders the same sections
+in its host prompt with Pi call names. Native chat tools reuse the applicable
+Web Search, Knowledge Base and Gen UI sections. Web Search and Knowledge Base
+share one citations section. It names only the available lookup tools, including
+deferred first-party tools. A client replacement with the same name does not
+inherit the citation contract. Native search still receives the current date
+when the local Web Search plugin is disabled. The prompt editor retains the original section
+keys and overrides, including an empty replacement. Schedules supplies its own
+cron instructions independently of Agent Management. Tool references follow
+the session's role, channel binding, and disabled tools. Direct Claude tools and Pi Durable tools loaded
+via `tool_search` expose argument schemas through their tool definitions.
+Only `codemode` needs compact public configuration signatures in the prompt.
+Configuration and artifact guidance share one discovery hint in the first
+available section without a user override.
+Internal approval fields stay out of the generated instructions. Claude Code calls `mcp__<domain>__…` directly (for example `mcp__workspace__…`, `mcp__knowledge__…`, `mcp__files__…`). Pi and
 Pi Durable take theirs from `resolvePiToolCallForm`, which follows the session's
-actual exposure: `tools.mcp__cherry_tools__…()` inside `codemode` while codemode
+actual exposure: `tools.mcp__<domain_underscored>__…()` inside `codemode` while codemode
 is enabled; otherwise, on Pi Durable only, a direct call after `tool_search`
 loads the tool, because Durable defers MCP tools while Pi exposes them to
 codemode only and leaves `tool_search` inactive. With no path left, the
@@ -119,6 +135,12 @@ rebuilds the warm Claude Code connection before its next turn.
 
 ## Persona and onboarding
 
+The Onboarding plugin contributes the optional first-run instructions and the
+`complete_bootstrap` and `reset_bootstrap` actions on `config`. Agent Management
+contributes rename, status and channel actions. Disabling either plugin keeps
+the other actions available. Existing connections check the action owner again
+before execution. Turning off Onboarding preserves each Agent's completion state.
+
 Creating an Agent preserves an empty System Prompt; it does not supply a generic
 role. Having a configured System Prompt selects the kind of onboarding, not
 whether onboarding is complete. `bootstrap_completed: true` skips onboarding,
@@ -127,22 +149,22 @@ whether onboarding is complete. `bootstrap_completed: true` skips onboarding,
 
 `SOUL.md` is not a replica of Agent configuration. With a configured System Prompt, bootstrap may create or edit it only to record the Agent's name, personality, tone, and communication style; it must not discover, restate, or replace the configured role. Without a configured System Prompt, bootstrap preserves the legacy flow and may discover and store the role in `SOUL.md`. Bootstrap records user context in `USER.md` in both modes.
 
-When an Agent is created through the desktop creation command (`ai.agent.create`, the only entry point that opts in — model-tool creation does not), the newest still-active sibling Agent with a substantive (non-template) `USER.md` is recorded as its deferred inheritance source in `shared_user_profile_source_agent_id` (creation-only: `z.never()` in the update DTO and rejected on PATCH); no content is copied into the new Agent, whose `USER.md` stays an empty placeholder. Built-in Agents, Agents created with channels, and Agents bound to a channel now, with channel-linked sessions on record, or carrying the durable `ever_channel_linked` configuration marker written at first channel-session activation (and backfilled once for pre-marker channel conversations by the `agentChannelLinkedProvenance` seeder, which derives candidates from recorded channel sessions only, not mere bindings) are never sources — their profiles may have been written from external participants' onboarding answers, and the marker survives channel/session deletion — and creation records no source when none qualifies or resolution fails. On the new Agent's first desktop bootstrap, the recorded source is revalidated against current database state (still active, non-built-in, never channel-linked; failing closed — a source trashed, deleted, or channel-linked since creation is neither presented nor named for write-back) and its profile is read back from the sibling and presented for confirmation (a substantive own `USER.md` from an earlier setup is likewise confirmed from the identity snapshot) instead of asking name, address, timezone, and communication preferences again, while persona discovery still runs; confirming writes the new Agent's own `USER.md`. Channel-linked sessions receive no inherited profile at all: no confirmation, no source content or path in the bootstrap block, and the identity snapshot withholds `USER.md` while the inherited profile is unconfirmed, so binding an Agent to a channel later cannot surface a copied profile externally. The same withholding applies in every session of a currently channel-bound Agent (fail-closed on lookup errors): session classification alone is not the delivery boundary, because headless scheduled-task and MCP-event runs execute in desktop-classified sessions whose output can still reach channel subscribers; unbinding restores desktop confirmation. Corrections apply to the new Agent only by default; the prompt names the source `USER.md` as an opt-in write-back target only when the user explicitly asks to update other Agents, and never for channel-linked sessions. Agents without a substantive profile or recorded source keep the full item-by-item user questions.
+When an Agent is created through the desktop creation command (`ai.agent.create`, the only entry point that opts in — model-tool creation does not), the newest still-active sibling Agent with a substantive (non-template) `USER.md` is recorded as its deferred inheritance source in `shared_user_profile_source_agent_id` (creation-only: `z.never()` in the update DTO and rejected on PATCH); no content is copied into the new Agent, whose `USER.md` stays an empty placeholder. Built-in Agents, Agents created with channels, and Agents bound to a channel now, with channel-linked sessions on record, or carrying the durable `ever_channel_linked` configuration marker written at first channel-session activation and when a channel holding conversations is deleted (and backfilled once for pre-marker channel conversations by the `agentChannelLinkedProvenance` seeder, which derives candidates from recorded channel sessions, legacy channel default sessions, and surviving sessions the channel handler named `Channel session` for channels deleted before upgrading, not mere bindings) are never sources — their profiles may have been written from external participants' onboarding answers, and the marker survives channel/session deletion — and creation records no source when none qualifies or resolution fails. On the new Agent's first desktop bootstrap, the recorded source is revalidated against current database state (still active, non-built-in, never channel-linked; failing closed — a source trashed, deleted, or channel-linked since creation is neither presented nor named for write-back) and its profile is read back from the sibling (only through a real, non-symlink source directory under the Agents data root) and presented for confirmation (a substantive own `USER.md` from an earlier setup is likewise confirmed from the identity snapshot) instead of asking name, address, timezone, and communication preferences again, while persona discovery still runs; confirming writes the new Agent's own `USER.md`. Channel-linked sessions receive no inherited profile at all: no confirmation, no source content or path in the bootstrap block, and the identity snapshot withholds `USER.md` while the inherited profile is unconfirmed, so binding an Agent to a channel later cannot surface a copied profile externally. The same withholding applies in every session of a currently channel-bound Agent (fail-closed on lookup errors): session classification alone is not the delivery boundary, because headless scheduled-task and MCP-event runs execute in desktop-classified sessions whose output can still reach channel subscribers; unbinding restores desktop confirmation. A bootstrap-block override saved from the desktop editor while the profile is unconfirmed is ignored in channel-linked and channel-bound sessions, which keep the generated bootstrap. Source eligibility and recipient channel binding are connection-rebuild facts for both runtimes, so a warm connection rebuilds on the next turn after either changes. Corrections apply to the new Agent only by default; the prompt names the source `USER.md` as an opt-in write-back target only when the user explicitly asks to update other Agents, and never for channel-linked sessions. Agents without a substantive profile or recorded source keep the full item-by-item user questions.
 
 Saving Agent configuration never writes `SOUL.md`, and editing `SOUL.md` never writes `agent.instructions`. Existing custom files are preserved.
 
-The memory context tells the Agent to apply its loaded persona in replies and
-introductions, personalize responses with the user profile, and consult durable
-facts when recalling decisions. The stable system prompt supplies the identity
-application rules and absolute storage paths; mutable file contents are loaded by runtime hooks.
+The Workspace plugin supplies the identity and storage guidance. Claude Code receives
+the resolved `memories` section through `workspace` during MCP initialization.
+Pi uses the same section in its host prompt. Runtime hooks load the mutable
+identity files separately, even when the tool is unavailable.
 
-The `agent-memory` MCP server owns memory tool instructions: updating durable
+The `workspace` MCP server owns memory tool instructions: updating durable
 facts, appending events, and searching journal history. Each runtime connection
-gets an in-process protocol instance bound to its Agent's storage. Disabling
-Memory unmounts this server and its instructions; it does not disable the
-SOUL.md, USER.md, or existing FACT.md snapshots. Pi exposes full MCP instructions
-through native namespace discovery, so basic identity application rules remain
-in the stable prompt independently of MCP discovery.
+gets an in-process protocol instance bound to its Agent's storage. The per-Agent
+memory tool restriction leaves identity snapshots intact. Disabling the global
+Memory plugin also removes the memory prompt and withdraws FACT.md from new
+snapshots. SOUL.md and USER.md still provide persona and profile context.
+Neither switch deletes stored files.
 
 Before each new turn, the harness checks `SOUL.md`, `USER.md`, and `memory/FACT.md`
 in Agent storage and delivers a complete `<agent_identity>` snapshot — except that

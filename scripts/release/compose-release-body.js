@@ -39,21 +39,38 @@ function createReleaseNotes(curatedNotes) {
   return `<details>\n<summary>Release Notes</summary>\n\n${english}\n\n</details>`
 }
 
-function composeReleaseBody({ builderContent, generatedNotes, productName, repository, tag }) {
+// GitHub caps bodies at 125,000 characters. Leave room for assets in Linux's 128 KiB RELEASE_JSON entry.
+function fitsDraft(body) {
+  return Buffer.byteLength(JSON.stringify(body)) <= 64 * 1024
+}
+
+function composeReleaseBody({ builderContent, generatedNotes, productName, repository, tag, previousTag = '' }) {
   const curatedNotes = readBuilderReleaseNotes(builderContent).releaseNotes
   const changes = generatedNotes?.trim() || ''
 
   const body = `${createDownloadTable({ productName, repository, tag })}\n\n${createReleaseNotes(curatedNotes)}`
-  if (!changes) return `${body}\n`
+  const full = changes ? `${body}\n\n${changes}\n` : `${body}\n`
+  if (fitsDraft(full)) return full
 
-  return `${body}\n\n${changes}\n`
+  if (changes && previousTag) {
+    const link = `**Full Changelog**: https://github.com/${repository}/compare/${previousTag}...${tag}`
+    const creditsStart = changes.indexOf('## New Contributors')
+    const credits = creditsStart < 0 ? '' : changes.slice(creditsStart).split('**Full Changelog**:')[0].trim()
+    if (credits) {
+      const compact = `${body}\n\n${credits}\n\n${link}\n`
+      if (fitsDraft(compact)) return compact
+    }
+    const linked = `${body}\n\n${link}\n`
+    if (fitsDraft(linked)) return linked
+  }
+  throw new Error('Release body exceeds the draft size budget. Shorten the curated release notes.')
 }
 
 function main() {
-  const [builderPath, generatedNotesPath, outputPath, repository, tag, productName] = process.argv.slice(2)
+  const [builderPath, generatedNotesPath, outputPath, repository, tag, productName, previousTag] = process.argv.slice(2)
   if (!builderPath || !generatedNotesPath || !outputPath || !repository || !tag || !productName) {
     throw new Error(
-      'Usage: compose-release-body.js <electron-builder.yml> <generated-notes.md> <output.md> <repository> <tag> <product-name>'
+      'Usage: compose-release-body.js <electron-builder.yml> <generated-notes.md> <output.md> <repository> <tag> <product-name> [previous-tag]'
     )
   }
 
@@ -62,6 +79,7 @@ function main() {
     generatedNotes: generatedNotesPath === '-' ? '' : fs.readFileSync(generatedNotesPath, 'utf8'),
     productName,
     repository,
+    previousTag,
     tag
   })
   fs.writeFileSync(outputPath, body)

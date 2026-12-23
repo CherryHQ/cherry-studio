@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-22-macos-terminal-job-cleanup.md
+2026-12-22-macos-terminal-job-cleanup.md: d03fbace7009c16cde306708e50a75fea760403a
+2026-12-22-macos-terminal-job-cleanup.zh.md: 6703a93169ef5be8f92568f6cdc287e187def190
