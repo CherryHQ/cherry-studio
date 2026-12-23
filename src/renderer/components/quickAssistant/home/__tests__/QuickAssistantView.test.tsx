@@ -638,10 +638,13 @@ describe('QuickAssistantView', () => {
     const { toMessageListItem } = await vi.importActual<typeof MessageListItemModule>(
       '@renderer/components/chat/messages/utils/messageListItem'
     )
-    const reply = toMessageListItem(state.listMessages.find((message) => message.id === 'reply-1')!, {
-      assistantId: 'helper',
-      topicId: 'temp-topic'
-    })
+    const reply = toMessageListItem(
+      state.listMessages.find((message) => message.id === 'reply-1')!,
+      {
+        assistantId: 'helper',
+        topicId: 'temp-topic'
+      }
+    )
 
     act(() => {
       void state.chatWindowProps?.openErrorDetail?.({ message: reply, partId: 'reply-1-error', error })
