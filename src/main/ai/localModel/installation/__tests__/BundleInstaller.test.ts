@@ -11,6 +11,7 @@ import type { BundleFile } from '@cherrystudio/provider-registry'
 
 import type * as BundleDownloadModule from '../../acquisition/bundleDownload'
 import type * as ArtifactModule from '../../acquisition/runtimeArtifacts'
+import type * as RuntimeStorageModule from '../../acquisition/runtimeStorage'
 import type * as TarballArtifactModule from '../../acquisition/tarballArtifact'
 import type { PublishLocalModelStatus } from '../BundleInstaller'
 import type { ModelBundle } from '../modelBundles'
@@ -18,9 +19,9 @@ import { chatRuntimeDir, getBundleStatus } from '../modelResources'
 
 let rootDir: string
 
-const { artifactInstalled, installArtifact, downloadBundleFiles, statfsOverride } = vi.hoisted(() => ({
+const { artifactInstalled, installRuntimeArchive, downloadBundleFiles, statfsOverride } = vi.hoisted(() => ({
   artifactInstalled: vi.fn(),
-  installArtifact: vi.fn(),
+  installRuntimeArchive: vi.fn(),
   downloadBundleFiles: vi.fn(),
   statfsOverride: { freeBytes: undefined as number | undefined }
 }))
@@ -54,9 +55,13 @@ vi.mock('../../acquisition/tarballArtifact', async (importOriginal) => ({
   ...(await importOriginal<typeof TarballArtifactModule>()),
   artifactRegistryOrder: (preference: 'china-first' | 'global-first') =>
     preference === 'china-first' ? ['npmmirror', 'npmjs'] : ['npmjs', 'npmmirror'],
-  isArtifactSupported: () => true,
+  installRuntimeArchive
+}))
+
+vi.mock('../../acquisition/runtimeStorage', async (importOriginal) => ({
+  ...(await importOriginal<typeof RuntimeStorageModule>()),
+  platformFilesInstalled: artifactInstalled,
   isArtifactInstalled: artifactInstalled,
-  installArtifact,
   artifactEntryPath: () => '/binding.node',
   removeArtifact: vi.fn()
 }))
@@ -70,7 +75,7 @@ vi.mock('../../acquisition/llamaAcceleration', () => ({
 // Pin the artifact support matrix to a supported platform; unsupported inference has its own test.
 vi.mock('../../acquisition/runtimeArtifacts', async (importOriginal) => {
   const actual = await importOriginal<typeof ArtifactModule>()
-  return { ...actual, currentPlatformKey: () => 'darwin-arm64' }
+  return { ...actual, isArtifactSupported: () => true }
 })
 const { installBundle } = await import('../BundleInstaller')
 
@@ -134,7 +139,7 @@ beforeEach(() => {
   rootDir = mkdtempSync(path.join(tmpdir(), 'bundle-installer-test-'))
   publishStatus = vi.fn()
   artifactInstalled.mockReturnValue(true)
-  installArtifact.mockResolvedValue(undefined)
+  installRuntimeArchive.mockResolvedValue(undefined)
   downloadBundleFiles.mockReset().mockImplementation(async () => installComplete())
   controller = new AbortController()
 })
@@ -309,7 +314,7 @@ describe('download', () => {
 
   it('never moves the bar backwards across the runtime→files boundary', async () => {
     artifactInstalled.mockReturnValue(false)
-    installArtifact.mockImplementation(async (_artifact, _signal, onProgress?: (f: number) => void) => {
+    installRuntimeArchive.mockImplementation(async (_artifact, _signal, onProgress?: (f: number) => void) => {
       onProgress?.(0.5)
       onProgress?.(1)
       artifactInstalled.mockReturnValue(true)
@@ -330,7 +335,7 @@ describe('download', () => {
 
   it('reports each stage in order: preparing, then the shared runtime, then the model files', async () => {
     artifactInstalled.mockReturnValue(false)
-    installArtifact.mockImplementation(async () => artifactInstalled.mockReturnValue(true))
+    installRuntimeArchive.mockImplementation(async () => artifactInstalled.mockReturnValue(true))
 
     await expect(install(BUNDLE, GLOBAL_FIRST)).resolves.toMatchObject({ kind: 'installed' })
 
@@ -409,12 +414,26 @@ describe('download', () => {
     resolveRegion?.('china-first')
   })
 
+  it('reports a runtime disk error even if a usable installation remains', async () => {
+    installComplete()
+    artifactInstalled.mockReturnValue(false)
+    installRuntimeArchive.mockImplementationOnce(async () => {
+      artifactInstalled.mockReturnValue(true)
+      throw Object.assign(new Error('no space'), { code: 'ENOSPC' })
+    })
+    await expect(install(BUNDLE, GLOBAL_FIRST)).resolves.toMatchObject({
+      kind: 'failed',
+      detail: { errorCode: 'insufficient_disk' }
+    })
+    expect(getBundleStatus(BUNDLE).status).toBe('ready')
+  })
+
   it('keeps a complete model on disk when the runtime-only repair fails', async () => {
     // The runtime is fetched before the weights are touched, so a ~40MB registry failure
     // must not cost the ~614MB already downloaded.
     installComplete()
     artifactInstalled.mockReturnValue(false)
-    installArtifact.mockRejectedValueOnce(new Error('every registry mirror failed'))
+    installRuntimeArchive.mockRejectedValueOnce(new Error('every registry mirror failed'))
 
     await expect(install(BUNDLE, GLOBAL_FIRST)).resolves.toMatchObject({
       kind: 'failed',
@@ -428,7 +447,7 @@ describe('download', () => {
   it('leaves those files usable on the next run once the runtime is repaired', async () => {
     installComplete()
     artifactInstalled.mockReturnValue(false)
-    installArtifact.mockRejectedValueOnce(new Error('every registry mirror failed'))
+    installRuntimeArchive.mockRejectedValueOnce(new Error('every registry mirror failed'))
     await expect(install(BUNDLE, GLOBAL_FIRST)).resolves.toMatchObject({
       kind: 'failed',
       detail: { errorCode: 'download_failed' }

@@ -424,9 +424,8 @@ describe('chatDownloadSize', () => {
       files: [{ ...source.files[0], relPath: 'model.gguf', sha256: sha, sizeBytes: total }]
     })
     const dir = localModelStorageService.bundleInstallDir(chatBundle)
-    vi.spyOn(runtimeArtifactManager, 'isReady').mockReturnValue(true)
 
-    expect(chatDownloadSize(chatBundle)).toEqual({
+    expect(chatDownloadSize(chatBundle, [])).toEqual({
       weights: total,
       archives: 0,
       extracted: 0
@@ -438,7 +437,7 @@ describe('chatDownloadSize', () => {
       path.join(dir, 'model.gguf.part.json'),
       JSON.stringify({ sha256: sha, total, chunkBytes, completed: [0] })
     )
-    expect(chatDownloadSize(chatBundle)).toEqual({
+    expect(chatDownloadSize(chatBundle, [])).toEqual({
       weights: total - chunkBytes,
       archives: 0,
       extracted: 0
@@ -448,7 +447,7 @@ describe('chatDownloadSize', () => {
       path.join(dir, 'model.gguf.part.json'),
       JSON.stringify({ sha256: 'b'.repeat(64), total, chunkBytes, completed: [0] })
     )
-    expect(chatDownloadSize(chatBundle)).toEqual({
+    expect(chatDownloadSize(chatBundle, [])).toEqual({
       weights: total,
       archives: 0,
       extracted: 0

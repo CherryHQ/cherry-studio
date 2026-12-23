@@ -9,7 +9,6 @@ import { net } from 'electron'
 
 import { loggerService } from '@logger'
 import { atomicWriteFile, createPreparedAtomicWriteStream, ensureDir } from '@main/utils/file'
-import type { LocalModelDownloadFailureDetail } from '@shared/data/presets/localModel'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 
 /** Maximum silence (headers or body chunks) before one mirror attempt times out. */
@@ -17,7 +16,7 @@ export const DOWNLOAD_IDLE_TIMEOUT_MS = 30_000
 
 const logger = loggerService.withContext('localModelDownloadEngine')
 
-export const MIRROR_PROBE_MIN_BYTES = 4 * 1024 * 1024
+const MIRROR_PROBE_MIN_BYTES = 4 * 1024 * 1024
 export const PARALLEL_RANGE_MIN_BYTES = 16 * 1024 * 1024
 const RANGE_CHUNK_BYTES = 8 * 1024 * 1024
 const RANGE_CONCURRENCY = 6
@@ -35,7 +34,7 @@ export interface RangeDownloadOptions {
   stallTimeoutMs?: number
 }
 
-export interface StreamDownloadOptions {
+interface StreamDownloadOptions {
   sha256: string
   signal: AbortSignal
   sizeBytes?: number
@@ -53,19 +52,67 @@ export interface MirrorRaceOptions {
   graceMs?: number
 }
 
-type DownloadAttemptFailure = LocalModelDownloadFailureDetail['attempts'][number]
+interface DownloadAttemptFailure {
+  url: string
+  status?: number
+  reason: string
+}
 
-export class LocalModelDownloadError extends Error {
+export class DownloadError extends Error {
   constructor(
     readonly target: string,
     readonly attempts: DownloadAttemptFailure[]
   ) {
     super(`Failed to download ${target}: ${attempts.map(({ reason, url }) => `${reason} for ${url}`).join(', ')}`)
   }
+}
 
-  toDetail(): LocalModelDownloadFailureDetail {
-    return { target: this.target.slice(0, 256), attempts: this.attempts.slice(0, 4) }
+export interface DownloadRequest extends StreamDownloadOptions {
+  urls: readonly string[]
+  destination: string
+  target: string
+  preferredHost?: string
+  onSource?: (host: string) => void
+  /** Only small text inputs may be transformed, after verifying the original bytes. */
+  transformText?: (text: string) => string
+}
+
+/** Returns the successful URL so callers can reuse its source for related files. */
+export async function downloadFile(request: DownloadRequest): Promise<string> {
+  const { urls, destination, target, preferredHost, onSource, transformText, ...options } = request
+  const { signal, sizeBytes, onProgress } = options
+  signal.throwIfAborted()
+  let ordered = urls
+  if (preferredHost) {
+    ordered = [...urls].sort(
+      (a, b) => Number(new URL(b).host === preferredHost) - Number(new URL(a).host === preferredHost)
+    )
+  } else if (urls.length > 1 && (sizeBytes ?? 0) >= MIRROR_PROBE_MIN_BYTES) {
+    ordered = await rankMirrorsBySpeed(urls, signal)
   }
+
+  let reported = 0
+  const url = await withMirrorFallback(ordered, signal, target, async (source) => {
+    onSource?.(new URL(source).host)
+    if (transformText) {
+      const text = await fetchTextVerified(source, options)
+      signal.throwIfAborted()
+      await writeFileAtomic(destination, transformText(text))
+      signal.throwIfAborted()
+    } else {
+      await streamToFileVerified(source, destination, {
+        ...options,
+        onProgress(fraction) {
+          if (fraction <= reported || fraction >= 1) return
+          reported = fraction
+          onProgress?.(fraction)
+        }
+      })
+    }
+    return source
+  })
+  onProgress?.(1)
+  return url
 }
 
 class HttpError extends Error {
@@ -143,6 +190,14 @@ function createAttemptWatchdog(signal: AbortSignal, timeoutMs = DOWNLOAD_IDLE_TI
   }
 }
 
+// Local storage failures cannot be repaired by trying another mirror.
+function isStorageError(error: unknown): boolean {
+  const { code, path } = (error ?? {}) as NodeJS.ErrnoException
+  return (
+    !!path || ['ENOSPC', 'EACCES', 'EPERM', 'EROFS', 'EIO', 'EDQUOT', 'EBUSY', 'EMFILE', 'ENFILE'].includes(code ?? '')
+  )
+}
+
 /**
  * The one way bytes enter the local-model directories: try each mirror in turn,
  * verify digests before landing, and only rename into place once complete.
@@ -159,13 +214,13 @@ export async function withMirrorFallback<T>(
     try {
       return await attempt(url)
     } catch (error) {
-      if (signal.aborted || (error as NodeJS.ErrnoException)?.code === 'ENOSPC') throw error
+      if (signal.aborted || isStorageError(error)) throw error
       const failure = describeFailure(url, error)
       attempts.push(failure)
       logger.warn(`mirror failed for ${label}`, failure)
     }
   }
-  throw new LocalModelDownloadError(label, attempts)
+  throw new DownloadError(label, attempts)
 }
 
 /**
@@ -602,14 +657,19 @@ function parseResumeMeta(
  * Used by disk-space preflight so resuming a large download does not re-charge blocks
  * already held in `${target}.part`.
  */
-export function resumablePartialBytesSync(target: string, sha256: string, chunkBytes = RANGE_CHUNK_BYTES): number {
+export function resumablePartialBytesSync(
+  target: string,
+  sha256: string,
+  chunkBytes = RANGE_CHUNK_BYTES,
+  expectedTotal?: number
+): number {
   const partPath = `${target}.part`
   const metaPath = `${target}.part.json`
   try {
     const rawMeta = fs.readFileSync(metaPath, 'utf8')
     const stat = fs.statSync(partPath)
     const parsed = parseResumeMeta(rawMeta, stat, sha256, chunkBytes)
-    if (!parsed) return 0
+    if (!parsed || (expectedTotal !== undefined && parsed.total !== expectedTotal)) return 0
     let bytes = 0
     for (const idx of parsed.completed) {
       bytes += Math.min(chunkBytes, parsed.total - idx * chunkBytes)
@@ -886,7 +946,7 @@ async function parallelRangeDownload(
             shouldCleanupPart = true
             throw error
           }
-          if (attemptController.signal.aborted) throw error
+          if (attemptController.signal.aborted || isStorageError(error)) throw error
           if (retry >= maxChunkRetries) throw error
         }
       }
@@ -967,22 +1027,16 @@ async function parallelRangeDownload(
   }
 }
 
-async function hashFileSha256(filePath: string, signal: AbortSignal): Promise<string> {
+export async function hashFileSha256(filePath: string, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted()
   const hash = crypto.createHash('sha256')
-  const stream = fs.createReadStream(filePath, { highWaterMark: 1024 * 1024 })
-  const onAbort = () => stream.destroy(signal.reason instanceof Error ? signal.reason : new Error('aborted'))
-  if (signal.aborted) {
-    stream.destroy()
-    throw signal.reason
-  }
-  signal.addEventListener('abort', onAbort, { once: true })
+  const stream = fs.createReadStream(filePath, { highWaterMark: 1024 * 1024, signal })
   try {
-    for await (const chunk of stream) {
-      hash.update(chunk as Buffer)
-    }
+    for await (const chunk of stream) hash.update(chunk as Buffer)
     return hash.digest('hex')
-  } finally {
-    signal.removeEventListener('abort', onAbort)
+  } catch (error) {
+    signal?.throwIfAborted()
+    throw error
   }
 }
 

@@ -8,8 +8,6 @@ import { DEFAULT_IDLE_UNLOAD_MINUTES } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { detectLlamaAcceleration } from '../../acquisition/llamaAcceleration'
-import { getSharedArtifact } from '../../acquisition/runtimeArtifacts'
-import { artifactPlatformFiles, platformFilesInstalled } from '../../acquisition/tarballArtifact'
 import { bundleFile } from '../../installation/modelBundles'
 import { chatRuntimeDir } from '../../installation/modelResources'
 import { runtimeArtifactManager } from '../../installation/RuntimeArtifactManager'
@@ -24,6 +22,12 @@ import type {
   LlmInitData
 } from './protocol'
 
+async function resolveBackend(): Promise<LlmInitData['backend']> {
+  if (process.platform === 'darwin') return 'metal'
+  const acceleration = await detectLlamaAcceleration()
+  return acceleration && runtimeArtifactManager.hasAccelerator('node-llama-cpp', acceleration) ? acceleration : false
+}
+
 export const llmInferenceProcess = defineUtilityProcess<LlmInferenceContract, LlmInitData>({
   id: 'inference.llm',
   entry: 'inference-llm',
@@ -31,15 +35,10 @@ export const llmInferenceProcess = defineUtilityProcess<LlmInferenceContract, Ll
   // Agent turns pause for tool execution; reloading the weights after each pause costs seconds.
   idleTimeoutMs: DEFAULT_IDLE_UNLOAD_MINUTES * 60_000,
   createInitData: async () => {
-    const artifact = getSharedArtifact('node-llama-cpp')
-    const acceleration = await detectLlamaAcceleration()
-    const archives = acceleration ? artifactPlatformFiles(artifact)?.accelerators?.[acceleration] : undefined
-    const gpu =
-      archives?.length && archives.every((item) => platformFilesInstalled(artifact, item)) ? acceleration : undefined
     return {
       appPath: application.getPath('app.root'),
       binsDir: path.dirname(path.dirname(runtimeArtifactManager.entryPath('node-llama-cpp'))),
-      backend: process.platform === 'darwin' ? 'metal' : (gpu ?? false)
+      backend: await resolveBackend()
     }
   }
 })
@@ -51,6 +50,11 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
 
   constructor() {
     super(llmInferenceProcess, 'llm')
+  }
+
+  protected override async runtimeProfileId(modelId: LocalModelBundleId) {
+    if (this.inferenceBundle(modelId).runtime.engine === 'llama-server') return 'llama-server'
+    return (await resolveBackend()) || 'cpu'
   }
 
   protected override onWorkerStopped(): void {

@@ -4,20 +4,31 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as RuntimeStorageModule from '../../acquisition/runtimeStorage'
 import type * as TarballArtifactModule from '../../acquisition/tarballArtifact'
 
 let installDir: string
-const { artifactInstalled, installArtifact, removeArtifact } = vi.hoisted(() => ({
-  artifactInstalled: vi.fn(() => false),
-  installArtifact: vi.fn(),
+const { installRuntimeArchive, removeArtifact } = vi.hoisted(() => ({
+  installRuntimeArchive: vi.fn(),
   removeArtifact: vi.fn()
 }))
 
 vi.mock('../../acquisition/tarballArtifact', async (importOriginal) => ({
   ...(await importOriginal<typeof TarballArtifactModule>()),
-  artifactStagingDir: () => path.join(installDir, 'runtime', '.tmp'),
-  installArtifact,
-  isArtifactInstalled: artifactInstalled,
+  installRuntimeArchive
+}))
+
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const result = mockApplicationFactory()
+  result.application.getPath.mockImplementation((_key: string, filename = '') =>
+    path.join(installDir, 'runtime', filename)
+  )
+  return result
+})
+
+vi.mock('../../acquisition/runtimeStorage', async (importOriginal) => ({
+  ...(await importOriginal<typeof RuntimeStorageModule>()),
   removeArtifact
 }))
 
@@ -25,7 +36,12 @@ const { runtimeArtifactManager } = await import('../RuntimeArtifactManager')
 const REGISTRY_ORDER = ['npmjs', 'npmmirror'] as const
 
 function ensureArtifact(signal: AbortSignal): Promise<void> {
-  return runtimeArtifactManager.ensure('onnxruntime-node', signal, undefined, REGISTRY_ORDER)
+  return runtimeArtifactManager.ensure(
+    runtimeArtifactManager.plan(['onnxruntime-node'], undefined)[0],
+    signal,
+    undefined,
+    REGISTRY_ORDER
+  )
 }
 
 function writeBundleFile(relPath: string, size: number): void {
@@ -36,8 +52,7 @@ function writeBundleFile(relPath: string, size: number): void {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  artifactInstalled.mockReset().mockReturnValue(false)
-  installArtifact.mockReset().mockResolvedValue(undefined)
+  installRuntimeArchive.mockReset().mockResolvedValue(undefined)
   removeArtifact.mockReset().mockResolvedValue(undefined)
   installDir = mkdtempSync(path.join(tmpdir(), 'runtime-artifact-test-'))
 })
@@ -112,10 +127,65 @@ describe('runtime staging', () => {
   })
 })
 describe('shared artifact installation', () => {
+  it('finishes the extra GPU step for a caller joining a CPU-only install', async () => {
+    const [cpu] = runtimeArtifactManager.plan(['onnxruntime-node'], undefined)
+    const gpu = { ...cpu.steps[0].archive, installSubdir: 'gpu', tarballSha256: 'a'.repeat(64) }
+    const extended = { ...cpu, steps: [...cpu.steps, { archive: gpu, required: false }] }
+    const signal = new AbortController().signal
+    const gate = Promise.withResolvers<void>()
+    installRuntimeArchive
+      .mockImplementationOnce(async (_item, _signal, report) => {
+        await gate.promise
+        report(1)
+      })
+      .mockImplementationOnce(async (_item, _signal, report) => {
+        report(0.5)
+        report(1)
+      })
+    const first = runtimeArtifactManager.ensure(cpu, signal, undefined, REGISTRY_ORDER)
+    await vi.waitFor(() => expect(installRuntimeArchive).toHaveBeenCalledOnce())
+    const progress: number[] = []
+    const second = runtimeArtifactManager.ensure(
+      extended,
+      signal,
+      (fraction) => progress.push(fraction),
+      REGISTRY_ORDER
+    )
+    gate.resolve()
+    await Promise.all([first, second])
+    expect(progress).toEqual([0.5, 0.75, 1])
+    expect(installRuntimeArchive.mock.calls.map(([step]) => step.archive)).toEqual([cpu.steps[0].archive, gpu])
+  })
+
+  it('isolates throwing progress listeners during replay and live updates', async () => {
+    const [plan] = runtimeArtifactManager.plan(['onnxruntime-node'], undefined)
+    const signal = new AbortController().signal
+    const gate = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    installRuntimeArchive.mockImplementationOnce(async (_item, _signal, report) => {
+      report(0.25)
+      started.resolve()
+      await gate.promise
+      report(1)
+    })
+    const progress = vi.fn()
+    const first = runtimeArtifactManager.ensure(plan, signal, progress, REGISTRY_ORDER)
+    await started.promise
+    const broken = vi.fn(() => {
+      throw new Error('observer failed')
+    })
+    const second = runtimeArtifactManager.ensure(plan, signal, broken, REGISTRY_ORDER)
+    const result = Promise.allSettled([first, second])
+    await vi.waitFor(() => expect(broken).toHaveBeenCalled())
+    gate.resolve()
+    expect((await result).map((r) => r.status)).toEqual(['fulfilled', 'fulfilled'])
+    expect(progress).toHaveBeenLastCalledWith(1)
+  })
+
   it('lets one caller cancel without aborting another caller awaiting the same install', async () => {
     let finishInstall: (() => void) | undefined
     let sharedSignal: AbortSignal | undefined
-    installArtifact.mockImplementation(
+    installRuntimeArchive.mockImplementation(
       (_artifact, signal: AbortSignal) =>
         new Promise<void>((resolve, reject) => {
           sharedSignal = signal
@@ -135,12 +205,12 @@ describe('shared artifact installation', () => {
 
     finishInstall?.()
     await expect(second).resolves.toBeUndefined()
-    expect(installArtifact).toHaveBeenCalledOnce()
+    expect(installRuntimeArchive).toHaveBeenCalledOnce()
   })
 
   it('starts a fresh install for a caller arriving while an aborted install drains', async () => {
     let finishDrain: (() => void) | undefined
-    installArtifact
+    installRuntimeArchive
       .mockImplementationOnce(
         (_artifact, signal: AbortSignal) =>
           new Promise<void>((_resolve, reject) => {
@@ -158,22 +228,22 @@ describe('shared artifact installation', () => {
     const lateController = new AbortController()
 
     const first = ensureArtifact(firstController.signal)
-    await vi.waitFor(() => expect(installArtifact).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(installRuntimeArchive).toHaveBeenCalledOnce())
     firstController.abort(new Error('first caller cancelled'))
     await vi.waitFor(() => expect(finishDrain).toBeDefined())
 
     const late = ensureArtifact(lateController.signal)
-    expect(installArtifact).toHaveBeenCalledOnce()
+    expect(installRuntimeArchive).toHaveBeenCalledOnce()
 
     finishDrain?.()
     await expect(first).rejects.toThrow('first caller cancelled')
     await expect(late).resolves.toBeUndefined()
-    expect(installArtifact).toHaveBeenCalledTimes(2)
+    expect(installRuntimeArchive).toHaveBeenCalledTimes(2)
   })
 
   it('does not release the last caller until the install it cancelled has drained', async () => {
     let finishDrain: (() => void) | undefined
-    installArtifact.mockImplementationOnce(
+    installRuntimeArchive.mockImplementationOnce(
       (_artifact, signal: AbortSignal) =>
         new Promise<void>((_resolve, reject) => {
           signal.addEventListener(
@@ -188,7 +258,7 @@ describe('shared artifact installation', () => {
     const controller = new AbortController()
 
     const only = ensureArtifact(controller.signal)
-    await vi.waitFor(() => expect(installArtifact).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(installRuntimeArchive).toHaveBeenCalledOnce())
     let settled = false
     only.catch(() => {
       settled = true
@@ -274,7 +344,7 @@ describe('shared artifact removal coordination', () => {
 
   it('waits for an aborted install to drain before deleting the artifact', async () => {
     let finishInstall: (() => void) | undefined
-    installArtifact.mockImplementationOnce(
+    installRuntimeArchive.mockImplementationOnce(
       (_artifact, signal: AbortSignal) =>
         new Promise<void>((_resolve, reject) => {
           signal.addEventListener(
@@ -287,7 +357,7 @@ describe('shared artifact removal coordination', () => {
         })
     )
     const install = ensureArtifact(new AbortController().signal)
-    await vi.waitFor(() => expect(installArtifact).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(installRuntimeArchive).toHaveBeenCalledOnce())
 
     const removal = runtimeArtifactManager.removeIfUnused('onnxruntime-node', () => false)
     await vi.waitFor(() => expect(finishInstall).toBeDefined())
@@ -354,11 +424,11 @@ describe('shared artifact removal coordination', () => {
     await vi.waitFor(() => expect(finishRemoval).toBeDefined())
 
     const install = ensureArtifact(new AbortController().signal)
-    expect(installArtifact).not.toHaveBeenCalled()
+    expect(installRuntimeArchive).not.toHaveBeenCalled()
 
     finishRemoval?.()
     await removal
     await install
-    expect(installArtifact).toHaveBeenCalledOnce()
+    expect(installRuntimeArchive).toHaveBeenCalledOnce()
   })
 })

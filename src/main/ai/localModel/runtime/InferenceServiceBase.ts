@@ -2,7 +2,6 @@ import PQueue from 'p-queue'
 
 import { application } from '@application'
 import type { ModelTask } from '@cherrystudio/provider-registry'
-import { loggerService } from '@logger'
 import { BaseService, DependsOn } from '@main/core/lifecycle'
 import type {
   UtilityProcessClient,
@@ -39,16 +38,14 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
   private readonly removingModels = new Set<LocalModelBundleId>()
   private readonly modelGenerations = new Map<LocalModelBundleId, number>()
   private launchedProfileId: string | null = null
-  private readonly logger: ReturnType<typeof loggerService.withContext>
 
   protected constructor(
     private readonly definition: UtilityProcessDefinition<Contract, unknown> & {
-      resolveRuntimeProfile?: () => { id: string }
+      resolveRuntimeProfile?: (modelId: LocalModelBundleId) => { id: string }
     },
     private readonly task: ModelTask
   ) {
     super()
-    this.logger = loggerService.withContext(`InferenceService:${task}`)
   }
 
   protected onInit(): void {
@@ -62,9 +59,7 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
         processId: this.definition.id
       })
     )
-    this.residentModelId = null
-    this.onWorkerStopped()
-    await this.client.stop()
+    await this.terminate()
   }
 
   protected onWorkerStopped(): void {}
@@ -135,14 +130,15 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     return (await this.queue.add(async () => {
       dispatchSignal.throwIfAborted()
       this.assertModelAvailable(modelId, generation)
-      if (this.residentModelId !== null && this.residentModelId !== modelId) {
-        await this.client.stop()
-        this.residentModelId = null
-        this.onWorkerStopped()
-      }
-      await this.restartIfRuntimeChanged()
+      const profile = await this.runtimeProfileId(modelId)
       dispatchSignal.throwIfAborted()
       this.assertModelAvailable(modelId, generation)
+      if (this.residentModelId !== null && (this.residentModelId !== modelId || this.launchedProfileId !== profile)) {
+        await this.terminate()
+      }
+      dispatchSignal.throwIfAborted()
+      this.assertModelAvailable(modelId, generation)
+      this.launchedProfileId = profile
       this.residentModelId = modelId
       return operation()
     })) as T
@@ -161,22 +157,33 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     }
   }
 
-  private async restartIfRuntimeChanged(): Promise<void> {
-    const profile = this.definition.resolveRuntimeProfile?.()
-    if (!profile) return
-    if (this.launchedProfileId !== null && this.launchedProfileId !== profile.id) {
-      this.logger.info('inference runtime configuration changed; restarting process')
-      await this.client.stop()
-      this.residentModelId = null
-      this.onWorkerStopped()
-    }
-    this.launchedProfileId = profile.id
+  protected runtimeProfileId(modelId: LocalModelBundleId): string | null | Promise<string | null> {
+    return this.definition.resolveRuntimeProfile?.(modelId).id ?? null
   }
 
   async terminate(): Promise<void> {
+    await this.client.stop()
     this.residentModelId = null
     this.onWorkerStopped()
-    await this.client.stop()
+  }
+
+  /** Keep the installed manifest authoritative until the last reader has left the old release. */
+  async replaceModelThen(modelId: LocalModelBundleId, signal: AbortSignal, commit: () => Promise<void>): Promise<void> {
+    signal.throwIfAborted()
+    const pending = Promise.withResolvers<void>()
+    const cancel = () => pending.reject(signal.reason)
+    signal.addEventListener('abort', cancel, { once: true })
+    void this.queue
+      .add(async () => {
+        // Cancellation may skip a queued replacement, but must not detach a commit in progress.
+        signal.removeEventListener('abort', cancel)
+        signal.throwIfAborted()
+        if (this.residentModelId === modelId) await this.terminate()
+        signal.throwIfAborted()
+        await commit()
+      })
+      .then(() => pending.resolve(), pending.reject)
+    return pending.promise
   }
 
   private assertModelAvailable(

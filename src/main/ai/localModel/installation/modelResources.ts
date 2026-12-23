@@ -4,7 +4,7 @@ import type { LocalModelStatusSnapshot } from '@shared/data/presets/localModel'
 import { requiredArtifacts } from '../runtime/modelRuntime'
 import { localModelStorageService } from './LocalModelStorageService'
 import type { ChatBundle, ModelBundle } from './modelBundles'
-import { runtimeArtifactManager } from './RuntimeArtifactManager'
+import { runtimeArtifactManager, type RuntimeInstallPlan } from './RuntimeArtifactManager'
 
 export function isBundleSupported(bundle: ModelBundle) {
   return requiredArtifacts(bundle.runtime).every((id) => runtimeArtifactManager.isSupported(id))
@@ -22,10 +22,14 @@ export function chatRuntimeDir(bundle: ChatBundle, needsVideo: boolean) {
     : null
 }
 
-export function chatDownloadSize(bundle: ChatBundle, pending?: ModelBundle['files']) {
+export function chatDownloadSize(
+  bundle: ChatBundle,
+  plans: readonly RuntimeInstallPlan[],
+  pending?: ModelBundle['files']
+) {
   const weights = localModelStorageService.remainingWeightBytes(bundle, pending)
   if (weights === undefined) return undefined
-  const runtime = runtimeArtifactManager.downloadSize(requiredArtifacts(bundle.runtime))
+  const runtime = runtimeArtifactManager.downloadSize(plans)
   return runtime && { weights, ...runtime }
 }
 

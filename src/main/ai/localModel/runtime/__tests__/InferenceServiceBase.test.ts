@@ -455,6 +455,45 @@ describe('InferenceServiceBase teardown', () => {
   })
 })
 
+describe('model replacement', () => {
+  it('drains old requests and confirms worker exit before publishing the replacement', async () => {
+    const { service, adapter } = await createService()
+    const active = service.block()
+    await waitUntil(() => childStates[0]?.waitSignals.length === 1, 'active inference')
+    const commit = vi.fn(async () => {
+      expect(adapter.spawns[0].child.exited).toBe(true)
+      expect(adapter.spawns).toHaveLength(1)
+    })
+    const replacement = service.replaceModelThen('qwen3-embedding-0.6b', new AbortController().signal, commit)
+    const next = service.ping()
+    expect(commit).not.toHaveBeenCalled()
+    childStates[0].release()
+    await expect(active).resolves.toBe('released')
+    await replacement
+    await next
+    expect(commit).toHaveBeenCalledOnce()
+    expect(adapter.spawns).toHaveLength(2)
+    await service.terminate()
+  })
+
+  it('cancels a queued replacement without stopping the old worker or committing later', async () => {
+    const { service, adapter } = await createService()
+    const active = service.block()
+    await waitUntil(() => childStates[0]?.waitSignals.length === 1, 'active inference')
+    const controller = new AbortController()
+    const commit = vi.fn(async () => {})
+    const replacement = service.replaceModelThen('qwen3-embedding-0.6b', controller.signal, commit)
+    controller.abort(new Error('cancel upgrade'))
+    await expect(replacement).rejects.toThrow('cancel upgrade')
+    childStates[0].release()
+    await active
+    await service.ping()
+    expect(commit).not.toHaveBeenCalled()
+    expect(adapter.spawns).toHaveLength(1)
+    await service.terminate()
+  })
+})
+
 describe('model-scoped removal', () => {
   it('removes an unused model without interrupting another model using the same process', async () => {
     const { service, adapter } = await createService()

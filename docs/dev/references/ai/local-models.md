@@ -32,12 +32,13 @@ src/main/ai/localModel/
 │   ├── downloadEngine.ts          ← mirror fallback, streaming + sha256, atomic writes
 │   ├── bundleDownload.ts          ← a bundle's files: mirror order, weighted progress
 │   ├── derivations.ts             ← transforms applied to a fetched file before it lands
+│   ├── runtimeStorage.ts          ← installed files, staging and removal
 │   └── tarballArtifact.ts         ← npm-published native runtimes
 ├── installation/
 │   ├── modelBundles.ts           ← release mapping, desktop paths and engine selection
 │   ├── modelResolution.ts        ← Registry candidates and local release views
 │   ├── LocalModelStorageService.ts ← model files, manifests and runtime references
-│   ├── RuntimeArtifactManager.ts  ← shared downloads, reservations, staging and removal
+│   ├── RuntimeArtifactManager.ts  ← shared downloads, reservations and cleanup coordination
 │   ├── modelResources.ts          ← combined file and runtime checks
 │   └── BundleInstaller.ts          ← installation attempts, progress and cancellation
 ├── runtime/
@@ -131,7 +132,35 @@ Runtime IDs must match the release. Each verification record must reference a de
 A **shared artifact** is a pinned native runtime. Embedding and OCR use
 `onnxruntime-node`; FunASR and Kokoro use `sherpa-onnx`; Qwen3-ASR and Qwen3-TTS share a Cherry-distributed mlx-node archive. The `requiredArtifacts` function in `runtime/modelRuntime.ts` derives dependencies from the selected engine. Installation, manifest recovery and cleanup use the same function. A shared archive stays on disk while another installed bundle needs it.
 
-`platforms` is a support matrix, not just a path table. A missing entry means the artifact
+The runtime registry resolves a platform entry into one base archive and optional
+accelerator groups. Each group requires all its archives. For example, the CUDA
+binding and its companion library ship separately on Windows and Linux x64.
+Runtime storage checks the base archive independently of hardware detection.
+A complete CPU runtime stays usable when a GPU group is missing or incomplete.
+After hardware detection, `RuntimeArtifactManager` creates a `RuntimeInstallPlan`
+for each dependency with missing archives. Disk preflight and installation share
+these plans. Before each transfer the manager skips archives another caller
+has completed. It installs the required base first. When all mirrors fail to
+deliver a verified optional archive, the manager keeps the CPU runtime and
+skips the rest of that accelerator group. A later install can retry the group.
+Cancellation, local I/O errors, extraction failures and required archive failures
+propagate to the installer even if the CPU runtime is still usable.
+
+Storage invalidates the previous receipt before replacing files. It atomically
+publishes `.runtime.json` after verifying every installed file. The receipt binds
+the artifact ID, version, platform, install directory and archive digest to each
+file's identity and SHA-256. A status check compares nonempty files against the
+recorded size, inode and timestamps. Startup rehashes files whose identity changed
+and refreshes their metadata only when their contents still match.
+
+The preflight credits validated chunks of each runtime archive and separately
+accounts for the extracted files, even when the archive is fully downloaded.
+Discarding a partial triggers a fresh space check on the staging volume for
+the full archive and its extracted contents.
+Cleanup considers every declared archive so changing backends preserves valid
+partial downloads for the other accelerators.
+
+`platforms` is a support matrix. A missing entry means the artifact
 ships nothing there, so every bundle requiring it reads as `unsupported` rather than
 offering a download that could only fail. Each entry pins its npm package and tarball digest
 and lists the files extracted for that target. `onnxruntime-node` selects a platform subtree
@@ -161,7 +190,10 @@ The boundary resolves the download source preference once per attempt into `chin
 geolocation is unreachable) and reads any user-configured `githubMirror` / `npmRegistry` overrides
 from `feature.binary.install_settings`, preserving default mirrors as fallbacks.
 
-One path is then used by model files and runtime tarballs alike:
+Both model files and runtime archives use `downloadFile`. Callers supply candidate URLs,
+a stable destination and the expected digest. The downloader returns the successful URL
+and reports completion once the verified output is committed. Derived text files use a
+caller-provided transform after the input digest matches.
 
 1. **Speed probe** (`rankMirrorsBySpeed`) — multi-source files (`>= 4 MiB`) probe initial chunk
    throughput concurrently across mirrors before starting the full download.
@@ -239,7 +271,9 @@ still reports not-installed.
   in that directory, with the names from its `files` list).
 - Shared runtime: `{userData}/Toolchain/onnxruntime/<installSubdir>/` for the platform in
   `acquisition/runtimeArtifacts.ts`, such as `napi-v6/linux/x64`. This part is platform- and architecture-specific,
-  so copy it from a machine that matches the target.
+  so copy the entire directory, including the hidden `.runtime.json` receipt, from
+  a matching release and platform before starting the app. Files without a valid
+  receipt require reinstallation.
 
 Model files are platform-independent and can come from any machine. The `Toolchain` contents
 must match the target's OS and architecture.
@@ -268,10 +302,8 @@ weighted progress scale. Two consequences worth keeping:
 
 - Files already on disk are never re-fetched, so repairing a half-finished install — or one
   missing only its runtime — costs only what is actually missing.
-- Nothing is deleted when a download fails. Every write goes through a temp file renamed
-  only on completion, so a failed attempt leaves no partials, while the files already there
-  may predate it entirely. Wiping them would turn a failed ~40MB runtime fetch into the loss
-  of a complete ~614MB model.
+- A failed runtime repair preserves existing model weights. Validated partial chunks
+  remain available for the next attempt.
 
 `LocalModelService` handles each installation result once, including when callers share
 a download. After an attempt, removal or startup it checks all committed chat installations,
@@ -297,11 +329,22 @@ and awaits the worker only when that model is resident, before deleting open wei
 Removing an unused model does not terminate another model's active inference. Each adapter
 must release the previous model before loading a different model; residency remains bounded.
 
-`LocalModelService` requests runtime cleanup after removal or an interrupted download.
-`RuntimeArtifactManager` checks reservations, staging sweeps and current Storage references
-under the same per-artifact lock before admitting removal. Committed and pending GGUF
+For a replacement, the inference queue finishes earlier requests and stops the
+resident worker for that model before committing the new manifest. The old
+manifest retains the runtime until then. Cancelling while queued leaves the old
+worker and manifest intact. Later requests resolve the newly committed release.
+
+`LocalModelService` requests runtime cleanup after removal, replacement or an interrupted download.
+`RuntimeArtifactManager` keeps one state per artifact with a reservation count and
+at most one operation (install, sweep or removal). It checks current Storage references
+and publishes the operation synchronously before starting I/O. Committed and pending GGUF
 manifests retain their dependencies even after catalog withdrawal. Native bundles retain
 theirs while their files are complete. A new reservation waits for an ongoing removal.
+
+Concurrent installers share a transfer. Each caller then checks the steps its own plan
+still needs. Failure of an optional group can be retried on the next attempt. A failing
+progress listener cannot interrupt another subscriber. Only the last waiter cancels
+a transfer and waits for its staging cleanup.
 
 Removing installed binaries preserves the runtime staging directory. Startup sweeps each
 runtime once, retaining validated partial downloads and clearing stale extraction files.
@@ -458,7 +501,9 @@ the JS package is an app dependency patched to load them from the artifact direc
 Apple Silicon uses Metal on macOS 14 and later. Windows and Linux x64 fetch the CPU archive.
 The installer checks the available driver libraries with the loader. On Windows it also checks for the cuBLAS libraries required by the pinned CUDA binaries. NVIDIA devices use CUDA when available and Vulkan otherwise. AMD devices use Vulkan when available. Both can use CPU. Windows Vulkan loads weights without memory mapping to reduce peak host memory during upload. GPU archives go beside the CPU binary under the same versioned runtime
 directory. The worker checks for every required file before loading the chosen backend. If
-the GPU addon fails to initialize, the worker opens the CPU backend. Each platform requires
+the GPU addon fails to initialize, the worker opens the CPU backend. When a GPU
+archive becomes available later, the next request checks the backend profile and
+restarts a resident CPU worker before dispatch. Each platform requires
 packaged verification before its models can earn a hardware recommendation.
 
 The process differs from the other tasks because a chat model is large and conversations

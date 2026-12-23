@@ -5,7 +5,7 @@ import { loggerService } from '@logger'
 import type { LocalModelStatusSnapshot } from '@shared/data/presets/localModel'
 
 import { downloadBundleFiles } from '../acquisition/bundleDownload'
-import { LocalModelDownloadError, resumablePartialBytesSync } from '../acquisition/downloadEngine'
+import { DownloadError, resumablePartialBytesSync } from '../acquisition/downloadEngine'
 import { detectLlamaAcceleration } from '../acquisition/llamaAcceleration'
 import { type DownloadSourcePreference, type ModelSourceId, modelSourceOrder } from '../acquisition/modelSource'
 import { type ArtifactRegistryId, artifactRegistryOrder } from '../acquisition/tarballArtifact'
@@ -14,7 +14,7 @@ import { assertChatDownloadSpace } from './chatDownloadSpace'
 import { localModelStorageService } from './LocalModelStorageService'
 import type { ChatBundle, ModelBundle } from './modelBundles'
 import { chatDownloadSize, isBundleSupported, runtimeReady } from './modelResources'
-import { runtimeArtifactManager } from './RuntimeArtifactManager'
+import { runtimeArtifactManager, type RuntimeInstallPlan } from './RuntimeArtifactManager'
 
 const logger = loggerService.withContext('BundleInstaller')
 
@@ -27,6 +27,7 @@ interface InstallationAttempt {
   resolvePreference: ResolveDownloadSourcePreference
   onProgress: PublishLocalModelStatus
   startupSweep?: Promise<void>
+  replaceRelease?: (commit: () => Promise<void>) => Promise<void>
 }
 
 export type InstallationResult =
@@ -71,7 +72,7 @@ export async function installBundle(attempt: InstallationAttempt): Promise<Insta
   }
   releaseReservations?.()
 
-  if (installed) return { kind: 'installed', target }
+  if (installed && (!failure || signal.aborted)) return { kind: 'installed', target }
   if (signal.aborted) {
     return { kind: 'cancelled', target }
   }
@@ -83,14 +84,20 @@ export async function installBundle(attempt: InstallationAttempt): Promise<Insta
     error,
     detail: {
       errorCode: (error as NodeJS.ErrnoException)?.code === 'ENOSPC' ? 'insufficient_disk' : 'download_failed',
-      ...(error instanceof LocalModelDownloadError && { errorDetail: error.toDetail() })
+      ...(error instanceof DownloadError && {
+        errorDetail: { target: error.target.slice(0, 256), attempts: error.attempts.slice(0, 4) }
+      })
     }
   }
 }
 
-async function checkChatDownloadSpace(bundle: ChatBundle, pending: BundleFile[]): Promise<void> {
-  const size = chatDownloadSize(bundle, pending)
-  if (size && (size.weights || size.archives)) {
+async function checkChatDownloadSpace(
+  bundle: ChatBundle,
+  pending: BundleFile[],
+  plans: RuntimeInstallPlan[]
+): Promise<void> {
+  const size = chatDownloadSize(bundle, plans, pending)
+  if (size && (size.weights || size.archives || size.extracted)) {
     await assertChatDownloadSpace(
       size,
       localModelStorageService.bundleInstallDir(bundle),
@@ -106,16 +113,14 @@ async function performDownload(
 ): Promise<void> {
   const { target: bundle, signal, onProgress } = attempt
   const pending = localModelStorageService.pendingBundleFiles(bundle)
+  const backend = bundle.task === 'llm' ? await detectLlamaAcceleration() : undefined
+  signal.throwIfAborted()
+  const plans = runtimeArtifactManager.plan(requiredArtifacts(bundle.runtime), backend)
   if (bundle.task === 'llm') {
-    await detectLlamaAcceleration()
-    await checkChatDownloadSpace(bundle, pending)
+    await checkChatDownloadSpace(bundle, pending, plans)
     signal.throwIfAborted()
   }
-  const artifacts = requiredArtifacts(bundle.runtime)
-  const artifactWeight = artifacts.reduce(
-    (sum, id) => sum + (runtimeArtifactManager.isReady(id) ? 0 : SHARED_ARTIFACT_WEIGHT),
-    0
-  )
+  const artifactWeight = plans.length * SHARED_ARTIFACT_WEIGHT
   const filesWeight = pending.reduce((sum, file) => sum + file.weight, 0)
   const totalWeight = artifactWeight + filesWeight || 1
   let doneWeight = 0
@@ -128,13 +133,12 @@ async function performDownload(
   }
   const advance = (fraction: number) => report({ percent: Math.round((100 * fraction) / totalWeight) })
 
-  for (const id of artifacts) {
-    if (runtimeArtifactManager.isReady(id)) continue
+  for (const plan of plans) {
     signal.throwIfAborted()
     report({ stage: 'runtime' })
     const base = doneWeight
     await runtimeArtifactManager.ensure(
-      id,
+      plan,
       signal,
       (fraction) => advance(base + SHARED_ARTIFACT_WEIGHT * fraction),
       registryOrder
@@ -196,11 +200,16 @@ async function performDownload(
       onVerifying: () => report({ stage: 'verifying', bytesPerSecond: undefined, etaSeconds: undefined }),
       onDiscardPartial:
         bundle.task === 'llm'
-          ? () => checkChatDownloadSpace(bundle, localModelStorageService.pendingBundleFiles(bundle))
+          ? () => checkChatDownloadSpace(bundle, localModelStorageService.pendingBundleFiles(bundle), [])
           : undefined
     })
   }
-  if (bundle.task === 'llm') await localModelStorageService.commitRelease(bundle)
+  if (bundle.task === 'llm') {
+    signal.throwIfAborted()
+    const commit = () => localModelStorageService.commitRelease(bundle)
+    if (attempt.replaceRelease) await attempt.replaceRelease(commit)
+    else await commit()
+  }
 }
 
 function waitFor<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {

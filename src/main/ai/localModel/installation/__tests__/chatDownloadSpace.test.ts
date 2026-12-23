@@ -24,3 +24,11 @@ it('checks the model volume independently when the runtime lives on another driv
     assertChatDownloadSpace({ weights: 100, archives: 20, extracted: 40 }, 'models', 'runtime')
   ).rejects.toMatchObject({ code: 'ENOSPC' })
 })
+
+it('still checks extraction on the runtime volume when every archive chunk is present', async () => {
+  disks.set('models', { dev: 1, free: 1000 })
+  disks.set('runtime', { dev: 2, free: 39 })
+  await expect(
+    assertChatDownloadSpace({ weights: 0, archives: 0, extracted: 40 }, 'models', 'runtime')
+  ).rejects.toMatchObject({ code: 'ENOSPC' })
+})

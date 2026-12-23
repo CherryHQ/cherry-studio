@@ -12,7 +12,7 @@ export async function assertChatDownloadSpace(
   runtimeDir: string
 ): Promise<void> {
   const weights = await volume(modelDir)
-  const runtime = size.archives ? await volume(runtimeDir) : weights
+  const runtime = size.archives || size.extracted ? await volume(runtimeDir) : weights
   // Compressed archives are removed once installation completes, before the weights are fetched.
   const sameVolume = runtime.device === weights.device
   const required = size.extracted + Math.max(size.archives, sameVolume ? size.weights : 0)

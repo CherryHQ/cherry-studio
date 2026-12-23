@@ -1,55 +1,108 @@
 import { loggerService } from '@logger'
-import { KeyedMutex } from '@shared/utils/async'
 
-import { SHARED_ARTIFACTS, getSharedArtifact, type SharedArtifactId } from '../acquisition/runtimeArtifacts'
+import { DownloadError } from '../acquisition/downloadEngine'
+import {
+  SHARED_ARTIFACTS,
+  getSharedArtifact,
+  getRuntimeRelease,
+  isArtifactSupported,
+  type SharedArtifactId,
+  type SharedArtifact,
+  type RuntimeArchive,
+  type RuntimeAccelerator
+} from '../acquisition/runtimeArtifacts'
 import {
   artifactEntryPath,
-  artifactPlatformFiles,
-  type ArtifactRegistryId,
-  artifactStagingDir,
-  installArtifact,
-  pendingArtifactArchives,
+  platformFilesInstalled,
+  restoreRuntimeFiles,
+  remainingArchiveBytes,
   isArtifactInstalled,
-  isArtifactSupported,
+  isAcceleratorInstalled,
   removeArtifact,
   sweepArtifactStaging
-} from '../acquisition/tarballArtifact'
+} from '../acquisition/runtimeStorage'
+import { installRuntimeArchive, type ArtifactRegistryId } from '../acquisition/tarballArtifact'
 
 const logger = loggerService.withContext('RuntimeArtifactManager')
 
+export interface RuntimeInstallPlan {
+  readonly artifact: SharedArtifact
+  readonly steps: readonly { archive: RuntimeArchive; required: boolean }[]
+}
+
+function transferWeight(steps: RuntimeInstallPlan['steps']) {
+  return steps.reduce((sum, { archive }) => sum + (archive.downloadBytes ?? 1), 0)
+}
+
 interface ArtifactInstall {
+  kind: 'install'
+  steps: RuntimeInstallPlan['steps']
   controller: AbortController
   listeners: Set<(fraction: number) => void>
   progress: number
   promise: Promise<void>
-  start: () => void
   waiters: number
 }
 
+interface RuntimeArtifactState {
+  reservations: number
+  operation?: ArtifactInstall | { kind: 'sweep' | 'remove'; promise: Promise<void> }
+}
+
 class RuntimeArtifactManager {
-  /** One in-flight install per artifact, so an embedding and an OCR download racing for
-   * the same runtime await a single fetch instead of both writing the same files. */
-  private readonly artifactInstalls = new Map<SharedArtifactId, ArtifactInstall>()
-  private readonly artifactReservations = new Map<SharedArtifactId, number>()
-  private readonly artifactRemovals = new Map<SharedArtifactId, Promise<void>>()
-  private readonly artifactSweeps = new Map<SharedArtifactId, Promise<void>>()
-  private readonly artifactLifecycleGate = new KeyedMutex()
+  private readonly states = new Map<SharedArtifactId, RuntimeArtifactState>()
+
+  private state(id: SharedArtifactId): RuntimeArtifactState {
+    let state = this.states.get(id)
+    if (!state) {
+      state = { reservations: 0 }
+      this.states.set(id, state)
+    }
+    return state
+  }
+
+  // Admission and publication are synchronous. Defer I/O so reentrant callers see the operation.
+  private run(state: RuntimeArtifactState, task: () => Promise<void>): Promise<void> {
+    const promise = Promise.resolve()
+      .then(task)
+      .finally(() => {
+        if (state.operation?.promise === promise) state.operation = undefined
+      })
+    return promise
+  }
 
   isReady(id: SharedArtifactId): boolean {
     return isArtifactInstalled(getSharedArtifact(id))
   }
 
-  downloadSize(ids: readonly SharedArtifactId[]) {
+  hasAccelerator(id: SharedArtifactId, backend: RuntimeAccelerator): boolean {
+    return isAcceleratorInstalled(getSharedArtifact(id), backend)
+  }
+
+  plan(ids: readonly SharedArtifactId[], backend: RuntimeAccelerator | undefined): RuntimeInstallPlan[] {
+    const plans: RuntimeInstallPlan[] = []
+    for (const id of ids) {
+      const artifact = getSharedArtifact(id)
+      const release = getRuntimeRelease(artifact)
+      if (!release) throw new Error(`Unsupported runtime: ${id}`)
+      const extras = backend ? (release.accelerators?.[backend] ?? []) : []
+      const steps = [
+        { archive: release.base, required: true },
+        ...extras.map((archive) => ({ archive, required: false }))
+      ].filter(({ archive }) => !platformFilesInstalled(artifact, archive))
+      if (steps.length) plans.push({ artifact, steps })
+    }
+    return plans
+  }
+
+  downloadSize(plans: readonly RuntimeInstallPlan[]) {
     let archives = 0
     let extracted = 0
-    for (const id of ids) {
-      if (this.isReady(id)) continue
-      const artifact = getSharedArtifact(id)
-      const platform = artifactPlatformFiles(artifact)
-      if (!platform) return undefined
-      for (const item of pendingArtifactArchives(artifact, platform)) {
-        if (item.downloadBytes === undefined || item.installedBytes === undefined) return undefined
-        archives += item.downloadBytes
+    for (const plan of plans) {
+      for (const { archive: item } of plan.steps) {
+        const remaining = remainingArchiveBytes(plan.artifact, item)
+        if (remaining === undefined || item.installedBytes === undefined) return undefined
+        archives += remaining
         extracted += item.installedBytes
       }
     }
@@ -67,40 +120,16 @@ class RuntimeArtifactManager {
   }
 
   async sweep(id: SharedArtifactId): Promise<void> {
-    const admission = await this.artifactLifecycleGate.runExclusive(id, () => {
-      const existing = this.artifactSweeps.get(id)
-      if (existing) return { kind: 'sweeping' as const, sweep: existing }
-      if (
-        (this.artifactReservations.get(id) ?? 0) > 0 ||
-        this.artifactInstalls.has(id) ||
-        this.artifactRemovals.has(id)
-      ) {
-        return { kind: 'active' as const }
-      }
-
-      let start!: () => void
-      let started = false
-      const operation = new Promise<void>((resolve, reject) => {
-        start = () => {
-          if (started) return
-          started = true
-          const artifact = getSharedArtifact(id)
-          void sweepArtifactStaging(artifact, {
-            tmpDir: artifactStagingDir(artifact),
-            installed: isArtifactInstalled(artifact)
-          }).then(resolve, reject)
-        }
-      })
-      const sweep = operation.finally(() => {
-        if (this.artifactSweeps.get(id) === sweep) this.artifactSweeps.delete(id)
-      })
-      this.artifactSweeps.set(id, sweep)
-      return { kind: 'created' as const, sweep, start }
+    const state = this.state(id)
+    if (state.operation?.kind === 'sweep') return state.operation.promise
+    if (state.operation || state.reservations) return
+    const promise = this.run(state, async () => {
+      const artifact = getSharedArtifact(id)
+      await restoreRuntimeFiles(artifact)
+      await sweepArtifactStaging(artifact)
     })
-
-    if (admission.kind === 'active') return
-    if (admission.kind === 'created') admission.start()
-    await admission.sweep
+    state.operation = { kind: 'sweep', promise }
+    return promise
   }
 
   isSupported(id: SharedArtifactId): boolean {
@@ -115,113 +144,67 @@ class RuntimeArtifactManager {
   /** Idempotent: returns immediately when already installed, and concurrent callers share
    * the one download. */
   async ensure(
-    id: SharedArtifactId,
+    plan: RuntimeInstallPlan,
     signal: AbortSignal,
     onProgress: ((fraction: number) => void) | undefined,
     registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]]
   ): Promise<void> {
-    for (;;) {
-      if (signal.aborted) throw this.abortError(signal)
-      const admission = await this.artifactLifecycleGate.runExclusive(id, () => {
-        if (signal.aborted) return { kind: 'aborted' as const }
-        const sweep = this.artifactSweeps.get(id)
-        if (sweep) return { kind: 'sweeping' as const, sweep }
-        const removal = this.artifactRemovals.get(id)
-        if (removal) return { kind: 'removing' as const, removal }
-        if (this.isReady(id)) return { kind: 'ready' as const }
-
-        let install = this.artifactInstalls.get(id)
-        if (install?.controller.signal.aborted) return { kind: 'draining' as const, install }
-        if (!install) {
-          install = this.createArtifactInstall(id, registryOrder)
-          this.artifactInstalls.set(id, install)
-        }
-        return { kind: 'installing' as const, install }
-      })
-
-      switch (admission.kind) {
-        case 'aborted':
-          throw this.abortError(signal)
-        case 'ready':
-          return
-        case 'sweeping':
-          try {
-            await this.awaitWithAbort(admission.sweep, signal)
-          } catch (error) {
-            if (signal.aborted) throw error
-          }
-          break
-        case 'removing':
-          try {
-            await this.awaitWithAbort(admission.removal, signal)
-          } catch (error) {
-            if (signal.aborted) throw error
-          }
-          break
-        case 'draining':
-          try {
-            await this.awaitArtifactInstall(admission.install, signal)
-          } catch (error) {
-            if (signal.aborted) throw error
-          }
-          break
-        case 'installing':
-          admission.install.start()
-          return this.awaitArtifactInstall(admission.install, signal, onProgress)
+    const state = this.state(plan.artifact.id)
+    const total = transferWeight(plan.steps)
+    let remaining = plan.steps
+    while (remaining.length) {
+      signal.throwIfAborted()
+      const current = state.operation
+      if (current && (current.kind !== 'install' || current.controller.signal.aborted)) {
+        await this.waitForOperation(current.promise, signal)
+        continue
       }
+      const steps = remaining.filter(({ archive }) => !platformFilesInstalled(plan.artifact, archive))
+      if (!steps.length) return
+      const install = current ?? this.createArtifactInstall(state, { ...plan, steps }, registryOrder)
+      // Optional steps attempted by this transfer must not be retried in the same request.
+      remaining = steps.filter(
+        ({ archive }) =>
+          !install.steps.some(
+            (step) =>
+              step.archive.tarballSha256 === archive.tarballSha256 &&
+              step.archive.installSubdir === archive.installSubdir
+          )
+      )
+      const weight = transferWeight(steps)
+      const shared = weight - transferWeight(remaining)
+      if (!shared) {
+        await this.waitForOperation(install.promise, signal)
+        continue
+      }
+      await this.awaitArtifactInstall(
+        install,
+        signal,
+        onProgress ? (fraction) => onProgress((total - weight + fraction * shared) / total) : undefined
+      )
     }
   }
 
   async reserve(ids: readonly SharedArtifactId[], signal: AbortSignal): Promise<() => void> {
-    const acquired: SharedArtifactId[] = []
+    const acquired: RuntimeArtifactState[] = []
+    const release = () => {
+      for (const state of acquired) state.reservations--
+      acquired.length = 0
+    }
     try {
       for (const id of new Set(ids)) {
-        for (;;) {
-          if (signal.aborted) throw this.abortError(signal)
-          const admission = await this.artifactLifecycleGate.runExclusive(id, () => {
-            if (signal.aborted) return { kind: 'aborted' as const }
-            const sweep = this.artifactSweeps.get(id)
-            if (sweep) return { kind: 'sweeping' as const, sweep }
-            const removal = this.artifactRemovals.get(id)
-            if (removal) return { kind: 'removing' as const, removal }
-
-            this.artifactReservations.set(id, (this.artifactReservations.get(id) ?? 0) + 1)
-            return { kind: 'acquired' as const }
-          })
-          switch (admission.kind) {
-            case 'aborted':
-              throw this.abortError(signal)
-            case 'acquired':
-              acquired.push(id)
-              break
-            case 'sweeping':
-              try {
-                await this.awaitWithAbort(admission.sweep, signal)
-              } catch (error) {
-                if (signal.aborted) throw error
-              }
-              continue
-            case 'removing':
-              try {
-                await this.awaitWithAbort(admission.removal, signal)
-              } catch (error) {
-                if (signal.aborted) throw error
-              }
-              continue
-          }
-          break
+        const state = this.state(id)
+        while (state.operation && state.operation.kind !== 'install') {
+          await this.waitForOperation(state.operation.promise, signal)
         }
+        signal.throwIfAborted()
+        state.reservations++
+        acquired.push(state)
       }
+      return release
     } catch (error) {
-      this.releaseArtifactReservations(acquired)
+      release()
       throw error
-    }
-
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      this.releaseArtifactReservations(acquired)
     }
   }
 
@@ -237,71 +220,83 @@ class RuntimeArtifactManager {
 
   /** Removes an artifact only after atomically excluding new users. */
   async removeIfUnused(id: SharedArtifactId, isReferenced: (id: SharedArtifactId) => boolean): Promise<boolean> {
-    const admission = await this.artifactLifecycleGate.runExclusive(id, () => {
-      if (this.artifactSweeps.has(id) || (this.artifactReservations.get(id) ?? 0) > 0 || isReferenced(id))
-        return { kind: 'reserved' as const }
-
-      const existing = this.artifactRemovals.get(id)
-      if (existing) return { kind: 'removing' as const, removal: existing }
-
-      let start!: () => void
-      let started = false
-      const operation = new Promise<void>((resolve, reject) => {
-        start = () => {
-          if (started) return
-          started = true
-          void this.performArtifactRemoval(id).then(resolve, reject)
-        }
-      })
-      const removal = operation.finally(() => {
-        if (this.artifactRemovals.get(id) === removal) this.artifactRemovals.delete(id)
-      })
-      this.artifactRemovals.set(id, removal)
-      return { kind: 'removing' as const, removal, start }
+    const state = this.state(id)
+    if (state.reservations || state.operation?.kind === 'sweep' || isReferenced(id)) return false
+    const current = state.operation
+    if (current?.kind === 'remove') {
+      await current.promise
+      return true
+    }
+    const promise = this.run(state, async () => {
+      if (current?.kind === 'install') {
+        current.controller.abort(new Error('shared artifact removed'))
+        await current.promise.catch(() => {})
+      }
+      await removeArtifact(getSharedArtifact(id))
     })
-    if (admission.kind === 'reserved') return false
-
-    admission.start?.()
-    await admission.removal
+    state.operation = { kind: 'remove', promise }
+    await promise
     return true
   }
 
+  private async executePlan(
+    { artifact, steps }: RuntimeInstallPlan,
+    signal: AbortSignal,
+    onProgress: (fraction: number) => void,
+    registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]]
+  ): Promise<void> {
+    const total = transferWeight(steps)
+    let completed = 0
+    for (const { archive, required } of steps) {
+      signal.throwIfAborted()
+      const size = archive.downloadBytes ?? 1
+      try {
+        await installRuntimeArchive(
+          { artifact, archive },
+          signal,
+          (fraction) => onProgress((completed + fraction * size) / total),
+          registryOrder
+        )
+      } catch (error) {
+        if (signal.aborted || required || !(error instanceof DownloadError)) throw error
+        // A failed companion makes the whole accelerator unavailable for this attempt.
+        logger.warn('Optional accelerator unavailable, keeping CPU runtime', {
+          packageName: archive.packageName,
+          error
+        })
+        return
+      }
+      completed += size
+    }
+    signal.throwIfAborted()
+  }
+
   private createArtifactInstall(
-    id: SharedArtifactId,
+    state: RuntimeArtifactState,
+    plan: RuntimeInstallPlan,
     registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]]
   ): ArtifactInstall {
     const controller = new AbortController()
     const install: ArtifactInstall = {
+      kind: 'install',
+      steps: plan.steps,
       controller,
       listeners: new Set(),
       progress: 0,
-      promise: Promise.resolve(),
-      start: () => {},
-      waiters: 0
+      waiters: 0,
+      promise: this.run(state, () =>
+        this.executePlan(
+          plan,
+          controller.signal,
+          (fraction) => {
+            install.progress = fraction
+            for (const listener of install.listeners) listener(fraction)
+          },
+          registryOrder
+        )
+      )
     }
-    let resolveInstall!: () => void
-    let rejectInstall!: (error: unknown) => void
-    const operation = new Promise<void>((resolve, reject) => {
-      resolveInstall = resolve
-      rejectInstall = reject
-    })
-    install.promise = operation.finally(() => {
-      if (this.artifactInstalls.get(id) === install) this.artifactInstalls.delete(id)
-    })
-    let started = false
-    install.start = () => {
-      if (started) return
-      started = true
-      void installArtifact(
-        getSharedArtifact(id),
-        controller.signal,
-        (fraction) => {
-          install.progress = fraction
-          for (const listener of install.listeners) listener(fraction)
-        },
-        registryOrder
-      ).then(resolveInstall, rejectInstall)
-    }
+    state.operation = install
     return install
   }
 
@@ -312,20 +307,21 @@ class RuntimeArtifactManager {
   ): Promise<void> {
     if (signal.aborted) return this.abandonArtifactInstall(install, signal)
 
-    const listener = onProgress ? (fraction: number) => onProgress(fraction) : undefined
-    install.waiters += 1
-    if (listener) {
-      install.listeners.add(listener)
-      if (install.progress > 0) listener(install.progress)
+    const listener = (fraction: number) => {
+      try {
+        onProgress?.(fraction)
+      } catch (error) {
+        logger.warn('Runtime progress listener failed', { error })
+      }
     }
-
+    install.waiters += 1
     return new Promise<void>((resolve, reject) => {
       let settled = false
       const cleanup = () => {
         if (settled) return
         settled = true
         install.waiters -= 1
-        if (listener) install.listeners.delete(listener)
+        install.listeners.delete(listener)
         signal.removeEventListener('abort', onAbort)
       }
       const onAbort = () => {
@@ -334,6 +330,10 @@ class RuntimeArtifactManager {
       }
 
       signal.addEventListener('abort', onAbort, { once: true })
+      if (onProgress) {
+        install.listeners.add(listener)
+        if (install.progress > 0) listener(install.progress)
+      }
       install.promise.then(
         () => {
           cleanup()
@@ -361,45 +361,18 @@ class RuntimeArtifactManager {
     return signal.reason instanceof Error ? signal.reason : new Error('aborted')
   }
 
-  private releaseArtifactReservations(ids: readonly SharedArtifactId[]): void {
-    for (const id of ids) {
-      const remaining = (this.artifactReservations.get(id) ?? 1) - 1
-      if (remaining === 0) this.artifactReservations.delete(id)
-      else this.artifactReservations.set(id, remaining)
+  private async waitForOperation(promise: Promise<void>, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
+    const pending = Promise.withResolvers<void>()
+    const cancel = () => pending.reject(this.abortError(signal))
+    signal.addEventListener('abort', cancel, { once: true })
+    // A failed cleanup or cancelled install still releases its slot.
+    void promise.then(pending.resolve, () => pending.resolve())
+    try {
+      await pending.promise
+    } finally {
+      signal.removeEventListener('abort', cancel)
     }
-  }
-
-  private async performArtifactRemoval(id: SharedArtifactId): Promise<void> {
-    const install = this.artifactInstalls.get(id)
-    if (install) {
-      install.controller.abort(new Error('shared artifact removed'))
-      await install.promise.catch(() => {})
-    }
-    await removeArtifact(getSharedArtifact(id))
-  }
-
-  private awaitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-    if (signal.aborted) return Promise.reject(this.abortError(signal))
-
-    return new Promise<T>((resolve, reject) => {
-      const onAbort = () => {
-        cleanup()
-        reject(this.abortError(signal))
-      }
-      const cleanup = () => signal.removeEventListener('abort', onAbort)
-
-      signal.addEventListener('abort', onAbort, { once: true })
-      promise.then(
-        (value) => {
-          cleanup()
-          resolve(value)
-        },
-        (error) => {
-          cleanup()
-          reject(error)
-        }
-      )
-    })
   }
 }
 

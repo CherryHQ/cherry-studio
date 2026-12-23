@@ -36,9 +36,13 @@ vi.mock('@application', async () => {
   return factory
 })
 
+vi.mock('../../../acquisition/llamaAcceleration', () => ({ detectLlamaAcceleration: async () => 'cuda' }))
+const hasAccelerator = vi.hoisted(() => vi.fn(() => false))
+
 vi.mock('../../../installation/LocalModelStorageService', () => ({
   localModelStorageService: {
-    getInstallation: (id: string) => (id === MODEL_A || id === MODEL_B ? chatCandidates().get(id) : undefined),
+    getInstallation: (id: string) =>
+      id === MODEL_A || id === MODEL_B || id === 'lfm2.5-1.2b-q4_k_m' ? chatCandidates().get(id) : undefined,
     isCommitted: () => true,
     resolveInstalledDir: () => '/models/chat'
   }
@@ -47,6 +51,7 @@ vi.mock('../../../installation/RuntimeArtifactManager', () => ({
   runtimeArtifactManager: {
     isReady: () => true,
     isSupported: () => true,
+    hasAccelerator,
     entryPath: (id: string) => `/bins/${id}`
   }
 }))
@@ -79,7 +84,7 @@ vi.mock('../chatSettings', async (importOriginal) => {
   }
 })
 
-const { LlmInferenceService } = await import('../LlmInferenceService')
+const { LlmInferenceService, llmInferenceProcess } = await import('../LlmInferenceService')
 const service = new LlmInferenceService()
 
 beforeEach(async () => {
@@ -90,9 +95,34 @@ beforeEach(async () => {
 describe('LlmInferenceService effectiveContextSize tracking', () => {
   it('rejects an available but uncommitted chat model before launching inference', async () => {
     await expect(
-      service.generate('lfm2.5-1.2b-q4_k_m', { messages: [], thinking: false }, { onEvent: vi.fn() })
+      service.generate('gpt-oss-20b-mxfp4', { messages: [], thinking: false }, { onEvent: vi.fn() })
     ).rejects.toThrow()
     expect(clientRequestMock).not.toHaveBeenCalled()
+  })
+
+  it('restarts once on the next request when CUDA becomes complete for the resident model', async () => {
+    const platform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'linux' })
+    try {
+      const backends: unknown[] = []
+      clientRequestMock.mockImplementation(async () => {
+        if (backends.length === clientStopMock.mock.calls.length)
+          backends.push((await llmInferenceProcess.createInitData!()).backend)
+        return { finishReason: 'stop' }
+      })
+      const generate = () =>
+        service.generate('lfm2.5-1.2b-q4_k_m', { messages: [], thinking: false }, { onEvent: vi.fn() })
+      await generate()
+      hasAccelerator.mockReturnValue(true)
+      await generate()
+      await generate()
+      expect(clientStopMock).toHaveBeenCalledOnce()
+      expect(backends).toEqual([false, 'cuda'])
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform })
+      hasAccelerator.mockReturnValue(false)
+      clientRequestMock.mockReset()
+    }
   })
 
   it('publishes capped context size on allocation even if the first prompt fails, and does not leak context_info to callers', async () => {

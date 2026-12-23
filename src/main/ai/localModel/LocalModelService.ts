@@ -18,7 +18,7 @@ import { LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY, LOCAL_MODEL_STATUS_CACHE_KEY }
 
 import {
   detectLlamaAcceleration,
-  llamaBackendState,
+  availableLlamaAccelerators,
   readGpu,
   readLlamaGpuMemory,
   readMetalWorkingSetBytes
@@ -55,6 +55,7 @@ import {
   chatRuntimeDir,
   bundleRevision,
   getBundleStatus,
+  isBundleSupported,
   type InstallationInterruption
 } from './installation/modelResources'
 import { runtimeArtifactManager } from './installation/RuntimeArtifactManager'
@@ -70,7 +71,7 @@ function chatBackends(active: ChatBackend) {
   if (process.platform === 'darwin') {
     return { engines: [{ backend: 'metal' as const, status: 'active' as const }], fellBackToCpu: false }
   }
-  const { usable, fellBackToCpu } = llamaBackendState()
+  const usable = availableLlamaAccelerators()
   const engines = (['cuda', 'vulkan', 'cpu'] as const).map((backend) => ({
     backend,
     status:
@@ -80,7 +81,7 @@ function chatBackends(active: ChatBackend) {
           ? ('available' as const)
           : ('notApplicable' as const)
   }))
-  return { engines, fellBackToCpu }
+  return { engines, fellBackToCpu: active === 'cpu' && usable.length > 0 }
 }
 
 /** Free space on the volume chat model weights download to; the directory may not exist yet. */
@@ -201,10 +202,16 @@ export class LocalModelService extends BaseService {
   }
 
   private async probeHostContext() {
-    const acceleration = await detectLlamaAcceleration()
+    const preferred = await detectLlamaAcceleration()
+    const acceleration =
+      preferred &&
+      runtimeArtifactManager.isReady('node-llama-cpp') &&
+      !runtimeArtifactManager.hasAccelerator('node-llama-cpp', preferred)
+        ? undefined
+        : preferred
     const [gpuMemory, gpu, npu, diskFreeBytes, metalWorkingSetBytes] = await Promise.all([
       readLlamaGpuMemory(acceleration),
-      readGpu(acceleration),
+      readGpu(preferred),
       readNpuName(),
       freeBytesForChatModels(),
       process.platform === 'darwin' ? readMetalWorkingSetBytes() : Promise.resolve(undefined)
@@ -358,7 +365,12 @@ export class LocalModelService extends BaseService {
     resolvePreference: ResolveDownloadSourcePreference
   ): Promise<LocalModelDownloadResult> {
     const { target, controller } = operation
+    const previous = target.task === 'llm' && localModelStorageService.getInstallation(target.id)
+    const replacing = previous && target.task === 'llm' && !sameChatRelease(previous.bundle, target)
     const result = await installBundle({
+      replaceRelease: replacing
+        ? (commit) => application.get('LlmInferenceService').replaceModelThen(target.id, controller.signal, commit)
+        : undefined,
       target,
       signal: controller.signal,
       resolvePreference,
@@ -374,8 +386,8 @@ export class LocalModelService extends BaseService {
         target.id,
         result.kind === 'failed' ? { revision, kind: 'failed', detail: result.detail } : { revision, kind: 'cancelled' }
       )
-      await this.collectUnusedRuntimes()
     }
+    if (result.kind !== 'installed' || replacing) await this.collectUnusedRuntimes()
     this.syncRegistration()
     if (result.kind === 'failed') {
       this.publishStatus(target, { status: 'error', percent: 0, ...result.detail })
@@ -481,8 +493,14 @@ export class LocalModelService extends BaseService {
     const { id } = bundle
     const cacheService = application.get('CacheService')
     const snapshots = cacheService.getShared(LOCAL_MODEL_STATUS_CACHE_KEY) ?? {}
-    if (bundle.task === 'llm' && snapshot.status !== 'downloading' && snapshot.status !== 'unsupported') {
-      const size = chatDownloadSize(bundle)
+    if (
+      bundle.task === 'llm' &&
+      snapshot.status !== 'downloading' &&
+      snapshot.status !== 'unsupported' &&
+      isBundleSupported(bundle)
+    ) {
+      const plans = runtimeArtifactManager.plan(requiredArtifacts(bundle.runtime), availableLlamaAccelerators()[0])
+      const size = chatDownloadSize(bundle, plans)
       if (size) {
         const totalWeights = bundle.files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
         const keptBytes = snapshot.status === 'ready' ? 0 : totalWeights - size.weights

@@ -14,10 +14,9 @@ import { loggerService } from '@logger'
 import type { LocalModelHardwareVendor } from '@shared/data/presets/localModel'
 
 import type { ChatModelHost } from '../capabilities/llm/memoryFit'
+import type { RuntimeAccelerator } from './runtimeArtifacts'
 
 const logger = loggerService.withContext('llamaAcceleration')
-
-export type LlamaAcceleration = 'cuda' | 'vulkan'
 
 const VIRTUAL_DISPLAY_RE =
   /\b(virtual|gameviewer|parsec|todesk|sunlogin|oray|iddsample|indirect display|microsoft basic|remote display|citrix|mirror driver)\b/i
@@ -45,13 +44,10 @@ function isIntegratedAmdGpu(
   return /\bw\/\s*radeon\b|\bwith\s+radeon\b/i.test(cpuModel) && reportedMiB <= 4096
 }
 
-let selected: LlamaAcceleration | undefined
-/** GPU backends this machine can load, and whether one failed and installation fell back to CPU. */
-let usable: LlamaAcceleration[] = []
-let fellBackToCpu = false
+let usable: RuntimeAccelerator[] = []
 
-export function llamaBackendState(): { usable: readonly LlamaAcceleration[]; fellBackToCpu: boolean } {
-  return { usable, fellBackToCpu }
+export function availableLlamaAccelerators(): readonly RuntimeAccelerator[] {
+  return usable
 }
 
 export interface GpuInfo {
@@ -63,7 +59,7 @@ export interface GpuInfo {
 let gpu: Promise<GpuInfo | undefined> | undefined
 
 /** The display GPU, preferring the vendor the accelerated runtime targets. */
-export function readGpu(backend: LlamaAcceleration | undefined): Promise<GpuInfo | undefined> {
+export function readGpu(backend: RuntimeAccelerator | undefined): Promise<GpuInfo | undefined> {
   const preferred: readonly LocalModelHardwareVendor[] =
     backend === 'cuda' ? ['nvidia'] : backend === 'vulkan' ? ['nvidia', 'amd'] : []
   return (gpu ??= graphics()
@@ -137,12 +133,8 @@ export function readMetalWorkingSetBytes(): Promise<number | undefined> {
   }))
 }
 
-export function selectedLlamaAcceleration(): LlamaAcceleration | undefined {
-  return selected
-}
-
 /** A driver may expose its capacity but omit current free VRAM. Such a device has an unknown budget. */
-export async function readLlamaGpuMemory(backend: LlamaAcceleration | undefined): Promise<ChatModelHost['gpuMemory']> {
+export async function readLlamaGpuMemory(backend: RuntimeAccelerator | undefined): Promise<ChatModelHost['gpuMemory']> {
   if (!backend) return undefined
   try {
     const { controllers } = await graphics()
@@ -170,7 +162,7 @@ export async function readLlamaGpuMemory(backend: LlamaAcceleration | undefined)
   return undefined
 }
 
-let detection: Promise<LlamaAcceleration | undefined> | undefined
+let detection: Promise<RuntimeAccelerator | undefined> | undefined
 
 /** The pinned Windows CUDA backends link against cuBLAS 13 or CUDA 12. The upstream driver probe also accepts CUDA 11. */
 export async function hasWindowsCudaLibraries(): Promise<boolean> {
@@ -192,20 +184,14 @@ export async function hasWindowsCudaLibraries(): Promise<boolean> {
   return cuda13.every(Boolean) || cuda12.every(Boolean)
 }
 
-export function selectCpuFallback(): void {
-  if (selected) fellBackToCpu = true
-  selected = undefined
-  detection = Promise.resolve(undefined)
-}
-
 /** The native loader checks driver compatibility. Vendor detection selects which archives to fetch. */
-export function detectLlamaAcceleration(): Promise<LlamaAcceleration | undefined> {
+export function detectLlamaAcceleration(): Promise<RuntimeAccelerator | undefined> {
   if (process.arch !== 'x64' || (process.platform !== 'win32' && process.platform !== 'linux')) {
     return Promise.resolve(undefined)
   }
   return (detection ??= app
     .getGPUInfo('basic')
-    .then(async (info): Promise<LlamaAcceleration | undefined> => {
+    .then(async (info): Promise<RuntimeAccelerator | undefined> => {
       const devices = (info as { gpuDevice?: Array<{ vendorId: number }> }).gpuDevice ?? []
       let nvidia = devices.some((gpu) => gpu.vendorId === 0x10de)
       let amd = devices.some((gpu) => gpu.vendorId === 0x1002)
@@ -227,6 +213,5 @@ export function detectLlamaAcceleration(): Promise<LlamaAcceleration | undefined
     .catch((error) => {
       logger.warn('Failed to detect llama GPU acceleration, falling back to CPU', { error: String(error) })
       return undefined
-    })
-    .then((backend) => (selected = backend)))
+    }))
 }

@@ -10,12 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as ArtifactModule from '../runtimeArtifacts'
 
-vi.mock('../llamaAcceleration', () => ({
-  detectLlamaAcceleration: async () => 'cuda',
-  selectedLlamaAcceleration: () => 'cuda',
-  selectCpuFallback: vi.fn()
-}))
-
 const FAKE_PLATFORM = 'linux'
 const FAKE_ARCH = 'x64'
 // sha256 of FAKE_TARBALL_CONTENT (see FIXTURE_ARTIFACT below) — precomputed with:
@@ -45,6 +39,7 @@ const { extractMock, FIXTURE_ARTIFACT, installSettingsMock } = vi.hoisted(() => 
 }))
 
 let toolchainDir: string
+let fixture: ArtifactModule.SharedArtifact
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -53,7 +48,8 @@ vi.mock('@application', async () => {
   })
   const originalGetPath = result.application.getPath.getMockImplementation()!
   result.application.getPath.mockImplementation((key: string, filename?: string) => {
-    if (key === 'feature.onnxruntime.binary') return filename ? path.join(toolchainDir, filename) : toolchainDir
+    if (key === 'feature.onnxruntime.binary' || key === 'feature.llama_cpp.binary')
+      return filename ? path.join(toolchainDir, filename) : toolchainDir
     return originalGetPath(key, filename)
   })
   return result
@@ -65,20 +61,24 @@ vi.mock('tar', () => ({ extract: extractMock }))
 
 vi.mock('../runtimeArtifacts', async (importOriginal) => {
   const actual = await importOriginal<typeof ArtifactModule>()
-  return { ...actual, getSharedArtifact: () => FIXTURE_ARTIFACT }
+  return {
+    ...actual,
+    getSharedArtifact: (id: ArtifactModule.SharedArtifactId) =>
+      id === 'node-llama-cpp' ? actual.getSharedArtifact(id) : fixture
+  }
 })
 
+const { isArtifactSupported, getRuntimeRelease } = await import('../runtimeArtifacts')
 const { runtimeArtifactManager } = await import('../../installation/RuntimeArtifactManager')
 const {
   artifactEntryPath,
-  artifactRegistryOrder,
+  installExtractedFiles,
   artifactStagingDir,
-  installArtifact,
-  isArtifactSupported,
   platformFilesInstalled,
   removeArtifact,
   sweepArtifactStaging
-} = await import('../tarballArtifact')
+} = await import('../runtimeStorage')
+const { artifactRegistryOrder, installRuntimeArchive } = await import('../tarballArtifact')
 const { default: llamaServerRelease } = await import('../llamaServerRelease.json', {
   with: { type: 'json' }
 })
@@ -97,10 +97,13 @@ function tarballResponse(content: Buffer) {
   }
 }
 
-const ensure = (
+const ensure = async (
   signal = new AbortController().signal,
   registryOrder: ['npmjs' | 'npmmirror', ...Array<'npmjs' | 'npmmirror'>] = ['npmjs', 'npmmirror']
-) => runtimeArtifactManager.ensure('onnxruntime-node', signal, undefined, registryOrder)
+) => {
+  const [plan] = runtimeArtifactManager.plan(['onnxruntime-node'], 'cuda')
+  if (plan) await runtimeArtifactManager.ensure(plan, signal, undefined, registryOrder)
+}
 const isReady = () => runtimeArtifactManager.isReady('onnxruntime-node')
 
 describe('shared artifact acquisition', () => {
@@ -109,6 +112,7 @@ describe('shared artifact acquisition', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    fixture = FIXTURE_ARTIFACT
     installSettingsMock.githubMirror = ''
     installSettingsMock.npmRegistry = ''
     toolchainDir = mkdtempSync(path.join(tmpdir(), 'onnxruntime-binary-test-'))
@@ -145,13 +149,13 @@ describe('shared artifact acquisition', () => {
       tarballSha256: createHash('sha256').update(bytes).digest('hex'),
       tarballUrls: ['https://example.com/video.tar.xz']
     }
-    await installArtifact(
-      { ...FIXTURE_ARTIFACT, platforms: { [`${originalPlatform}-${originalArch}`]: platform } },
+    await installRuntimeArchive(
+      { artifact: FIXTURE_ARTIFACT, archive: platform },
       new AbortController().signal,
       undefined,
       ['npmjs', 'npmmirror']
     )
-    expect(fs.readdirSync(path.join(toolchainDir, 'video')).sort()).toEqual(['ffmpeg', 'ffprobe'])
+    expect(fs.readdirSync(path.join(toolchainDir, 'video')).sort()).toEqual(['.runtime.json', 'ffmpeg', 'ffprobe'])
     expect(fs.readFileSync(path.join(toolchainDir, 'video', 'ffprobe'), 'utf8')).toBe('ffprobe')
   })
 
@@ -182,8 +186,8 @@ describe('shared artifact acquisition', () => {
       tarballSha256: createHash('sha256').update(bytes).digest('hex'),
       tarballUrls: ['https://example.com/server.tar.gz']
     }
-    await installArtifact(
-      { ...FIXTURE_ARTIFACT, platforms: { 'linux-x64': platform } },
+    await installRuntimeArchive(
+      { artifact: FIXTURE_ARTIFACT, archive: platform },
       new AbortController().signal,
       undefined,
       ['npmjs', 'npmmirror']
@@ -227,13 +231,17 @@ describe('shared artifact acquisition', () => {
       tarballSha256: createHash('sha256').update(bytes).digest('hex'),
       tarballUrls: ['https://example.com/server.zip']
     }
-    await installArtifact(
-      { ...FIXTURE_ARTIFACT, platforms: { 'linux-x64': platform } },
+    await installRuntimeArchive(
+      { artifact: FIXTURE_ARTIFACT, archive: platform },
       new AbortController().signal,
       undefined,
       ['npmjs', 'npmmirror']
     )
-    expect(fs.readdirSync(path.join(toolchainDir, 'zip')).sort()).toEqual(['llama-server.exe', 'mtmd.dll'])
+    expect(fs.readdirSync(path.join(toolchainDir, 'zip')).sort()).toEqual([
+      '.runtime.json',
+      'llama-server.exe',
+      'mtmd.dll'
+    ])
     expect(fs.readFileSync(path.join(toolchainDir, 'zip', 'mtmd.dll'), 'utf8')).toBe('projector library')
   })
 
@@ -247,12 +255,12 @@ describe('shared artifact acquisition', () => {
     expect(isReady()).toBe(false)
   })
 
-  it('reports ready on a platform the artifact ships nothing for', () => {
+  it('reports unavailable on a platform the artifact ships nothing for', () => {
     Object.defineProperty(process, 'platform', { value: 'darwin' })
     Object.defineProperty(process, 'arch', { value: 'x64' }) // absent from the fixture matrix
 
     expect(isArtifactSupported(FIXTURE_ARTIFACT)).toBe(false)
-    expect(isReady()).toBe(true)
+    expect(isReady()).toBe(false)
   })
 
   it('enforces the runtime minimum macOS version before offering installation', () => {
@@ -288,13 +296,31 @@ describe('shared artifact acquisition', () => {
     expect(existsSync(path.join(toolchainDir, '.tmp'))).toBe(false)
   })
 
-  it('does not download again once already ready', async () => {
+  it('keeps a repaired archive unavailable until its new entry lands', async () => {
+    const archive = FIXTURE_ARTIFACT.platforms['linux-x64']
+    const entry = artifactEntryPath(FIXTURE_ARTIFACT)
+    fs.mkdirSync(path.dirname(entry), { recursive: true })
+    fs.writeFileSync(entry, 'old binding')
+    const staging = artifactStagingDir(FIXTURE_ARTIFACT)
+    fs.mkdirSync(staging, { recursive: true })
+    fs.writeFileSync(path.join(staging, archive.supportFiles[0]), 'library')
+
+    await expect(installExtractedFiles(FIXTURE_ARTIFACT, staging, archive)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(isReady()).toBe(false)
+    await ensure()
+    expect(fs.readFileSync(entry, 'utf8')).toBe('binding')
+    expect(isReady()).toBe(true)
+  })
+
+  it('skips an archive completed by another caller after preflight', async () => {
+    const [plan] = runtimeArtifactManager.plan(['onnxruntime-node'], undefined)
     await ensure()
     vi.mocked(net.fetch).mockClear()
 
-    await ensure()
+    await runtimeArtifactManager.ensure(plan, new AbortController().signal, undefined, ['npmjs', 'npmmirror'])
 
     expect(net.fetch).not.toHaveBeenCalled()
+    expect(extractMock).toHaveBeenCalledOnce()
   })
 
   it('coalesces concurrent callers into a single download', async () => {
@@ -326,7 +352,12 @@ describe('shared artifact acquisition', () => {
       }
     }
 
-    await installArtifact(artifact, new AbortController().signal, undefined, ['npmjs', 'npmmirror'])
+    await installRuntimeArchive(
+      { artifact: artifact, archive: getRuntimeRelease(artifact)!.base },
+      new AbortController().signal,
+      undefined,
+      ['npmjs', 'npmmirror']
+    )
 
     expect(vi.mocked(net.fetch).mock.calls[0][0]).toBe(
       'https://registry.npmjs.org/@scope/runtime-linux-x64/-/runtime-linux-x64-1.25.1.tgz'
@@ -334,33 +365,177 @@ describe('shared artifact acquisition', () => {
     expect(fs.readFileSync(artifactEntryPath(artifact), 'utf8')).toBe('binding')
   })
 
+  it('revalidates an offline copy on startup but refuses changed bytes', async () => {
+    await ensure()
+    const entry = artifactEntryPath(fixture)
+    const copy = entry + '.copy'
+    fs.copyFileSync(entry, copy)
+    fs.renameSync(copy, entry)
+    expect(isReady()).toBe(false)
+    await runtimeArtifactManager.sweep(fixture.id)
+    expect(isReady()).toBe(true)
+    fs.writeFileSync(entry, 'changed')
+    await runtimeArtifactManager.sweep(fixture.id)
+    expect(isReady()).toBe(false)
+  })
+
+  it('propagates optional archive extraction failures', async () => {
+    await ensure()
+    const base = FIXTURE_ARTIFACT.platforms['linux-x64']
+    fixture = {
+      ...FIXTURE_ARTIFACT,
+      platforms: { 'linux-x64': { ...base, accelerators: { cuda: [{ ...base, installSubdir: 'gpu' }] } } }
+    }
+    extractMock.mockRejectedValueOnce(new Error('cannot extract'))
+    await expect(ensure()).rejects.toThrow('cannot extract')
+    expect(isReady()).toBe(true)
+  })
+
+  it('rejects stale releases and changed or empty files even when all paths exist', async () => {
+    await ensure()
+    const archive = FIXTURE_ARTIFACT.platforms['linux-x64']
+    expect(platformFilesInstalled({ ...fixture, version: '2.0' }, archive)).toBe(false)
+    expect(platformFilesInstalled(fixture, { ...archive, tarballSha256: 'a'.repeat(64) })).toBe(false)
+    const entry = artifactEntryPath(fixture)
+    fs.writeFileSync(entry, 'changed')
+    expect(isReady()).toBe(false)
+    await ensure()
+    expect(isReady()).toBe(true)
+    fs.truncateSync(path.join(path.dirname(entry), archive.supportFiles[0]))
+    expect(isReady()).toBe(false)
+  })
+
+  it('credits only matching runtime chunks and rechecks space if a mirror ignores Range', async () => {
+    const chunkBytes = 8 * 1024 * 1024
+    const total = 2 * chunkBytes
+    const archive = { ...FIXTURE_ARTIFACT.platforms['linux-x64'], downloadBytes: total, installedBytes: 123 }
+    fixture = { ...FIXTURE_ARTIFACT, platforms: { 'linux-x64': archive } }
+    const plans = runtimeArtifactManager.plan(['onnxruntime-node'], undefined)
+    const dir = artifactStagingDir(fixture)
+    fs.mkdirSync(dir, { recursive: true })
+    const part = path.join(dir, 'onnxruntime-node-1.25.1.tgz.part')
+    fs.writeFileSync(part, Buffer.alloc(total))
+    const meta = (sha256: string) =>
+      fs.writeFileSync(part + '.json', JSON.stringify({ sha256, total, chunkBytes, completed: [0] }))
+    meta('0'.repeat(64))
+    expect(runtimeArtifactManager.downloadSize(plans)).toEqual({ archives: total, extracted: 123 })
+    meta(archive.tarballSha256)
+    expect(runtimeArtifactManager.downloadSize(plans)).toEqual({ archives: chunkBytes, extracted: 123 })
+    const space = vi.spyOn(fs.promises, 'statfs').mockResolvedValue({ bavail: chunkBytes, bsize: 1 } as fs.StatsFs)
+    try {
+      await expect(ensure()).rejects.toMatchObject({ code: 'ENOSPC' })
+      expect(space).toHaveBeenCalled()
+      expect(extractMock).not.toHaveBeenCalled()
+    } finally {
+      space.mockRestore()
+    }
+  })
+
+  it.each(['EACCES', 'ENOSPC'])(
+    'reports %s during optional GPU transfer without losing CPU readiness',
+    async (code) => {
+      await ensure()
+      const base = FIXTURE_ARTIFACT.platforms['linux-x64']
+      const gpu = { ...base, packageName: 'gpu-backend', installSubdir: 'gpu' }
+      fixture = { ...FIXTURE_ARTIFACT, platforms: { 'linux-x64': { ...base, accelerators: { cuda: [gpu] } } } }
+      vi.mocked(net.fetch)
+        .mockClear()
+        .mockRejectedValue(Object.assign(new Error('local write failed'), { code }))
+      await expect(ensure()).rejects.toMatchObject({ code })
+      expect(net.fetch).toHaveBeenCalledOnce()
+      expect(isReady()).toBe(true)
+    }
+  )
+
+  it('requires the CUDA binding and its companion library together', async () => {
+    const { getSharedArtifact } = await import('../runtimeArtifacts')
+    const id = 'node-llama-cpp'
+    const release = getRuntimeRelease(getSharedArtifact(id))!
+    const [library, binding] = release.accelerators!.cuda!
+    const writeArchive = async (archive: ArtifactModule.RuntimeArchive) => {
+      const dir = path.join(toolchainDir, '.tmp', archive.installSubdir)
+      fs.mkdirSync(dir, { recursive: true })
+      for (const name of [archive.entryFile, ...archive.supportFiles]) fs.writeFileSync(path.join(dir, name), 'fixture')
+      await installExtractedFiles(getSharedArtifact(id), dir, archive)
+    }
+    await writeArchive(release.base)
+    expect(runtimeArtifactManager.isReady(id)).toBe(true)
+    expect(runtimeArtifactManager.plan([id], 'cuda')).toHaveLength(1)
+    await writeArchive(binding)
+    expect(runtimeArtifactManager.hasAccelerator(id, 'cuda')).toBe(false)
+    expect(runtimeArtifactManager.isReady(id)).toBe(true)
+    expect(runtimeArtifactManager.plan([id], 'cuda')).toHaveLength(1)
+    expect(runtimeArtifactManager.downloadSize(runtimeArtifactManager.plan([id], 'cuda'))).toEqual({
+      archives: library.downloadBytes,
+      extracted: library.installedBytes
+    })
+    await writeArchive(library)
+    expect(runtimeArtifactManager.plan([id], 'cuda')).toHaveLength(0)
+    expect(runtimeArtifactManager.hasAccelerator(id, 'cuda')).toBe(true)
+    expect(runtimeArtifactManager.hasAccelerator(id, 'vulkan')).toBe(false)
+  })
+
+  it('preserves resumable accelerator archives outside the selected backend when the base is installed', async () => {
+    await ensure()
+    const base = FIXTURE_ARTIFACT.platforms['linux-x64']
+    const gpu = { ...base, tarballSha256: 'a'.repeat(64), installSubdir: 'vulkan', packageName: 'vulkan' }
+    const artifact = { ...FIXTURE_ARTIFACT, platforms: { 'linux-x64': { ...base, accelerators: { vulkan: [gpu] } } } }
+    const staging = artifactStagingDir(artifact)
+    fs.mkdirSync(staging, { recursive: true })
+    for (const archive of [base, gpu]) {
+      const part = path.join(staging, archive.packageName + '.tgz.part')
+      fs.writeFileSync(part, Buffer.alloc(16))
+      fs.writeFileSync(
+        part + '.json',
+        JSON.stringify({ sha256: archive.tarballSha256, total: 16, chunkBytes: 8, completed: [0] })
+      )
+    }
+    await sweepArtifactStaging(artifact, { chunkBytes: 8 })
+    expect(fs.readdirSync(staging).sort()).toEqual(['vulkan.tgz.part', 'vulkan.tgz.part.json'])
+  })
+
   it('adds a newly eligible accelerator without downloading an already-installed CPU binding again', async () => {
     await ensure()
     vi.mocked(net.fetch).mockClear()
     const base = FIXTURE_ARTIFACT.platforms['linux-x64']
     const gpu = { ...base, packageName: 'gpu-backend', installSubdir: 'gpu' }
-    const artifact = { ...FIXTURE_ARTIFACT, platforms: { 'linux-x64': { ...base, accelerators: { cuda: [gpu] } } } }
-    await installArtifact(artifact, new AbortController().signal, undefined, ['npmjs', 'npmmirror'])
+    fixture = { ...FIXTURE_ARTIFACT, platforms: { 'linux-x64': { ...base, accelerators: { cuda: [gpu] } } } }
+    await ensure()
     expect(vi.mocked(net.fetch).mock.calls.map(([url]) => String(url))).toEqual([
       'https://registry.npmjs.org/gpu-backend/-/gpu-backend-1.25.1.tgz'
     ])
     expect(existsSync(path.join(toolchainDir, 'gpu', gpu.entryFile))).toBe(true)
   })
 
+  it('stops before optional archives if the required runtime fails verification', async () => {
+    const base = FIXTURE_ARTIFACT.platforms['linux-x64']
+    const gpu = { ...base, packageName: 'gpu-backend', installSubdir: 'gpu' }
+    fixture = { ...FIXTURE_ARTIFACT, platforms: { 'linux-x64': { ...base, accelerators: { cuda: [gpu] } } } }
+    vi.mocked(net.fetch).mockImplementation(async () => tarballResponse(Buffer.from('wrong bytes')) as Response)
+    await expect(ensure()).rejects.toThrow('sha256 mismatch')
+    expect(isReady()).toBe(false)
+    expect(net.fetch).toHaveBeenCalledTimes(2)
+    for (const [url] of vi.mocked(net.fetch).mock.calls) expect(String(url)).toContain(base.packageName)
+  })
+
   it('keeps a verified CPU binding when both GPU mirrors return corrupt bytes', async () => {
     const base = FIXTURE_ARTIFACT.platforms['linux-x64']
     const gpu = { ...base, packageName: 'gpu-backend', installSubdir: 'gpu' }
-    const artifact = { ...FIXTURE_ARTIFACT, platforms: { 'linux-x64': { ...base, accelerators: { cuda: [gpu] } } } }
+    fixture = { ...FIXTURE_ARTIFACT, platforms: { 'linux-x64': { ...base, accelerators: { cuda: [gpu] } } } }
     vi.mocked(net.fetch).mockImplementation(
       async (url) =>
         tarballResponse(
           String(url).includes('gpu-backend') ? Buffer.from('wrong bytes') : FAKE_TARBALL_CONTENT
         ) as Response
     )
-    await installArtifact(artifact, new AbortController().signal, undefined, ['npmjs', 'npmmirror'])
+    await ensure()
     expect(isReady()).toBe(true)
     expect(existsSync(path.join(toolchainDir, 'gpu', gpu.entryFile))).toBe(false)
     expect(net.fetch).toHaveBeenCalledTimes(3)
+    vi.mocked(net.fetch).mockResolvedValue(tarballResponse(FAKE_TARBALL_CONTENT) as Response)
+    await ensure()
+    expect(net.fetch).toHaveBeenCalledTimes(4)
+    expect(existsSync(path.join(toolchainDir, 'gpu', gpu.entryFile))).toBe(true)
   })
 
   it('maps source preference to registry order once', () => {
@@ -384,7 +559,12 @@ describe('shared artifact acquisition', () => {
         return tarballResponse(requested.length === 1 ? Buffer.from('corrupt archive') : FAKE_TARBALL_CONTENT)
       }) as typeof net.fetch)
 
-      await installArtifact(artifact, new AbortController().signal, undefined, artifactRegistryOrder(preference))
+      await installRuntimeArchive(
+        { artifact: artifact, archive: getRuntimeRelease(artifact)!.base },
+        new AbortController().signal,
+        undefined,
+        artifactRegistryOrder(preference)
+      )
 
       expect(isReady()).toBe(true)
       expect(fs.readFileSync(artifactEntryPath(artifact), 'utf8')).toBe('binding')
@@ -542,7 +722,12 @@ describe('shared artifact acquisition', () => {
       return tarballResponse(FAKE_TARBALL_CONTENT)
     }) as unknown as typeof net.fetch)
 
-    await installArtifact(FIXTURE_ARTIFACT, new AbortController().signal, undefined, ['npmjs', 'npmmirror'])
+    await installRuntimeArchive(
+      { artifact: FIXTURE_ARTIFACT, archive: getRuntimeRelease(FIXTURE_ARTIFACT)!.base },
+      new AbortController().signal,
+      undefined,
+      ['npmjs', 'npmmirror']
+    )
     expect(npmRequested).toEqual([
       'https://npm.internal.example/onnxruntime-node/-/onnxruntime-node-1.25.1.tgz',
       'https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.25.1.tgz'
@@ -567,7 +752,12 @@ describe('shared artifact acquisition', () => {
       return tarballResponse(FAKE_TARBALL_CONTENT)
     }) as unknown as typeof net.fetch)
 
-    await installArtifact(ghArtifact, new AbortController().signal, undefined, ['npmjs', 'npmmirror'])
+    await installRuntimeArchive(
+      { artifact: ghArtifact, archive: getRuntimeRelease(ghArtifact)!.base },
+      new AbortController().signal,
+      undefined,
+      ['npmjs', 'npmmirror']
+    )
     expect(ghRequested).toEqual([
       'https://ghproxy.example/https://github.com/org/repo/releases/download/v1/runtime.tgz',
       'https://github.com/org/repo/releases/download/v1/runtime.tgz'
@@ -612,12 +802,17 @@ describe('shared artifact acquisition', () => {
       return { ...tarballResponse(bigPayload), status: 200 }
     }) as unknown as typeof net.fetch)
 
-    await installArtifact(largeArtifact, new AbortController().signal, undefined, ['npmjs', 'npmmirror'])
+    await installRuntimeArchive(
+      { artifact: largeArtifact, archive: getRuntimeRelease(largeArtifact)!.base },
+      new AbortController().signal,
+      undefined,
+      ['npmjs', 'npmmirror']
+    )
     const fullFetch = fetched.find((f) => f.range === undefined)
     expect(fullFetch?.url).toContain('registry.npmmirror.com')
   })
 
-  it('keeps a Linux b12892 install from #26802 ready without requiring libggml-rpc.so', async () => {
+  it('rejects unverified Linux libraries even when all filenames match', async () => {
     const linuxPlatform = llamaServerRelease['linux-x64']
     const installDir = path.join(toolchainDir, linuxPlatform.installSubdir)
     const fsPromises = await import('node:fs/promises')
@@ -627,7 +822,7 @@ describe('shared artifact acquisition', () => {
       await fsPromises.writeFile(path.join(installDir, file), 'ok')
     }
 
-    expect(platformFilesInstalled(FIXTURE_ARTIFACT, linuxPlatform)).toBe(true)
+    expect(platformFilesInstalled(FIXTURE_ARTIFACT, linuxPlatform)).toBe(false)
   })
 
   it('preserves validated FFmpeg archive partials on cancel and resumes without redownloading completed chunks', async () => {
@@ -700,11 +895,17 @@ describe('shared artifact acquisition', () => {
     // Attempt 1 cancels after chunk 0 completes; staging keeps .part + .part.json.
     attempt = 1
     await expect(
-      installArtifact(ffmpegArtifact, cancelController.signal, undefined, ['npmjs', 'npmmirror'], {
-        minBytes: 1,
-        chunkBytes,
-        concurrency: 1
-      })
+      installRuntimeArchive(
+        { artifact: ffmpegArtifact, archive: getRuntimeRelease(ffmpegArtifact)!.base },
+        cancelController.signal,
+        undefined,
+        ['npmjs', 'npmmirror'],
+        {
+          minBytes: 1,
+          chunkBytes,
+          concurrency: 1
+        }
+      )
     ).rejects.toThrow('cancelled after chunk 0')
 
     // Cancellation releases the last reservation, so GC may run before the next startup.
@@ -729,11 +930,17 @@ describe('shared artifact acquisition', () => {
 
     // Attempt 2 resumes from chunk 1 (never re-requesting chunk 0) and completes install.
     attempt = 2
-    await installArtifact(ffmpegArtifact, new AbortController().signal, undefined, ['npmjs', 'npmmirror'], {
-      minBytes: 1,
-      chunkBytes,
-      concurrency: 1
-    })
+    await installRuntimeArchive(
+      { artifact: ffmpegArtifact, archive: getRuntimeRelease(ffmpegArtifact)!.base },
+      new AbortController().signal,
+      undefined,
+      ['npmjs', 'npmmirror'],
+      {
+        minBytes: 1,
+        chunkBytes,
+        concurrency: 1
+      }
+    )
 
     expect(firstAttemptRanges).toContain(`bytes=0-${chunkBytes - 1}`)
     expect(retryAttemptRanges).toEqual([`bytes=${chunkBytes}-${zipBytes.length - 1}`])

@@ -4,14 +4,7 @@ import type { BundleFile } from '@cherrystudio/provider-registry'
 
 import type { ModelBundle } from '../installation/modelBundles'
 import { applyDerivation } from './derivations'
-import {
-  fetchTextVerified,
-  MIRROR_PROBE_MIN_BYTES,
-  rankMirrorsBySpeed,
-  streamToFileVerified,
-  withMirrorFallback,
-  writeFileAtomic
-} from './downloadEngine'
+import { downloadFile } from './downloadEngine'
 import {
   applyGithubMirror,
   type DownloadSourcePreference,
@@ -44,11 +37,6 @@ export interface BundleDownloadOptions {
   onFileVerified?: (file: BundleFile) => Promise<void>
 }
 
-function prioritizeHost(urls: readonly string[], host: string): string[] {
-  const preferred = urls.filter((u) => new URL(u).host === host)
-  return preferred.length > 0 ? [...preferred, ...urls.filter((u) => new URL(u).host !== host)] : [...urls]
-}
-
 /**
  * Download `files` (a subset of `bundle`'s, normally the ones missing from disk) into
  * `installDir`.
@@ -77,67 +65,27 @@ export async function downloadBundleFiles(
               .map((source) => resolveModelFileUrl(id, source.repo, source.remoteFile, source.revision))
           )
         : sourceOrder.map((id) => resolveModelFileUrl(id, file.repo, file.remoteFile))
-    const rawUrls = applyGithubMirror(baseUrls, githubMirror)
-
-    const fileSizeBytes = 'sizeBytes' in file ? file.sizeBytes : undefined
-    let urls = preferredHost ? prioritizeHost(rawUrls, preferredHost) : rawUrls
-    if (!preferredHost && rawUrls.length > 1 && (fileSizeBytes ?? 0) >= MIRROR_PROBE_MIN_BYTES) {
-      urls = await rankMirrorsBySpeed(rawUrls, signal)
-    }
-
-    await withMirrorFallback(urls, signal, `${bundle.id}/${file.key}`, async (url) => {
-      const host = new URL(url).host
-      onSource?.(host)
-      await writeBundleFile(
-        file,
-        url,
-        path.join(installDir, file.relPath),
-        signal,
-        (fraction) => onProgress?.((doneWeight + file.weight * fraction) / totalWeight),
-        onBytes,
-        onVerifying,
-        onDiscardPartial
-      )
-      preferredHost = host
-      if (file.urls && 'china' in file.urls) {
-        region = url === applyGithubMirror([file.urls.china], githubMirror)[0] ? 'china-first' : 'global-first'
-      }
-    })
-    await options.onFileVerified?.(file)
-    doneWeight += file.weight
-    onProgress?.(doneWeight / totalWeight)
-  }
-}
-
-async function writeBundleFile(
-  file: BundleFile,
-  url: string,
-  dest: string,
-  signal: AbortSignal,
-  onProgress: (fraction: number) => void,
-  onBytes?: (deltaBytes: number, reusableDeltaBytes?: number) => void,
-  onVerifying?: () => void,
-  onDiscardPartial?: () => Promise<void>
-): Promise<void> {
-  const { derivation, sha256 } = file
-  const sizeBytes = 'sizeBytes' in file ? file.sizeBytes : undefined
-  if (!derivation) {
-    await streamToFileVerified(url, dest, {
-      sha256,
+    const { derivation } = file
+    const url = await downloadFile({
+      urls: applyGithubMirror(baseUrls, githubMirror),
+      target: `${bundle.id}/${file.key}`,
+      destination: path.join(installDir, file.relPath),
+      sha256: file.sha256,
+      sizeBytes: 'sizeBytes' in file ? file.sizeBytes : undefined,
       signal,
-      sizeBytes,
-      onProgress,
+      preferredHost,
+      onSource,
       onBytes,
       onVerifying,
-      onDiscardPartial
+      onDiscardPartial,
+      onProgress: (fraction) => onProgress?.((doneWeight + file.weight * fraction) / totalWeight),
+      transformText: derivation ? (text) => applyDerivation(derivation, text) : undefined
     })
-    return
+    preferredHost = new URL(url).host
+    if (file.urls && 'china' in file.urls) {
+      region = url === applyGithubMirror([file.urls.china], githubMirror)[0] ? 'china-first' : 'global-first'
+    }
+    await options.onFileVerified?.(file)
+    doneWeight += file.weight
   }
-  // Derived files are small configs whose bytes are rewritten before they land, so
-  // streaming them to disk would only write something that is not the artifact.
-  const fetched = await fetchTextVerified(url, { sha256, signal })
-  signal.throwIfAborted()
-  await writeFileAtomic(dest, applyDerivation(derivation, fetched))
-  signal.throwIfAborted()
-  onProgress(1)
 }

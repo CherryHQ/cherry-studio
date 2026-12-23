@@ -14,7 +14,7 @@ import {
 } from '@shared/data/presets/localModel'
 import { localModelRequestSchemas } from '@shared/ipc/schemas/localModel'
 
-import type * as TarballModule from '../acquisition/tarballArtifact'
+import type * as RuntimeStorageModule from '../acquisition/runtimeStorage'
 import * as recommendations from '../capabilities/llm/recommendations'
 import type * as StorageModule from '../installation/LocalModelStorageService'
 import { LOCAL_MODEL_BUNDLES, materializeChatModel, type InstallState } from '../installation/modelBundles'
@@ -31,7 +31,7 @@ vi.mock('../acquisition/llamaAcceleration', () => ({
   readLlamaGpuMemory: async () => undefined,
   readMetalWorkingSetBytes: async () => (process.platform === 'darwin' ? 25_769_803_776 : undefined),
   readGpu: async () => ({ name: 'Test GPU', vendor: 'amd' }),
-  llamaBackendState: () => ({ usable: [], fellBackToCpu: false })
+  availableLlamaAccelerators: () => []
 }))
 
 vi.mock('../acquisition/npuDetection', () => ({ readNpuName: async () => 'Test NPU' }))
@@ -90,7 +90,10 @@ vi.mock('@application', async () => {
     if (name === 'OcrInferenceService')
       return { removeModelThen: (_id: string, after: () => Promise<unknown>) => terminateOcrRuntime(after) }
     if (name === 'LlmInferenceService')
-      return { removeModelThen: (_id: string, after: () => Promise<unknown>) => after() }
+      return {
+        removeModelThen: (_id: string, after: () => Promise<unknown>) => after(),
+        replaceModelThen: (_id: string, _signal: AbortSignal, commit: () => Promise<void>) => commit()
+      }
     return originalGet(name)
   })
   return result
@@ -126,8 +129,8 @@ vi.mock('../installation/modelResources', async (importOriginal) => ({
   chatDownloadSize,
   chatRuntimeDir
 }))
-vi.mock('../acquisition/tarballArtifact', async (importOriginal) => ({
-  ...(await importOriginal<typeof TarballModule>()),
+vi.mock('../acquisition/runtimeStorage', async (importOriginal) => ({
+  ...(await importOriginal<typeof RuntimeStorageModule>()),
   removeArtifact: ({ id }: { id: string }) => removeArtifactIfUnused(id)
 }))
 vi.mock('../installation/RuntimeArtifactManager', async (importOriginal) => {
@@ -136,6 +139,7 @@ vi.mock('../installation/RuntimeArtifactManager', async (importOriginal) => {
     runtimeArtifactManager: Object.assign(runtimeArtifactManager, {
       isSupported: () => true,
       isReady: isArtifactReady,
+      plan: () => [],
       sweep: vi.fn(async () => {}),
       reserve: vi.fn(async () => () => {})
     })
@@ -155,6 +159,7 @@ function onDisk(states: Partial<Record<string, InstallState>>): void {
 beforeEach(() => {
   vi.clearAllMocks()
   chatRuntimeDir.mockReset()
+  chatDownloadSize.mockReset()
   localInstallationIds.mockReset()
   getInstallation.mockReset()
   getPendingInstallation.mockReset()
@@ -458,6 +463,26 @@ it('resumes a withdrawn download without using a committed release as a new down
   await expect(attempt).resolves.toBe('cancelled')
   expect(scanBundleFiles).toHaveBeenCalledWith(pending.bundle)
   expect(scanBundleFiles).toHaveBeenLastCalledWith(installed.bundle)
+})
+
+it('reports CPU fallback only while the preferred GPU runtime is incomplete', async () => {
+  const acceleration = await import('../acquisition/llamaAcceleration')
+  const { runtimeArtifactManager } = await import('../installation/RuntimeArtifactManager')
+  const platform = process.platform
+  Object.defineProperty(process, 'platform', { value: 'linux' })
+  const detected = vi.spyOn(acceleration, 'detectLlamaAcceleration').mockResolvedValue('cuda')
+  const available = vi.spyOn(acceleration, 'availableLlamaAccelerators').mockReturnValue(['cuda'])
+  const installed = vi.spyOn(runtimeArtifactManager, 'hasAccelerator').mockReturnValue(false)
+  try {
+    expect((await localModelService.listModels()).host).toMatchObject({ backend: 'cpu', fellBackToCpu: true })
+    installed.mockReturnValue(true)
+    expect((await localModelService.listModels()).host).toMatchObject({ backend: 'cuda', fellBackToCpu: false })
+  } finally {
+    installed.mockRestore()
+    available.mockRestore()
+    detected.mockRestore()
+    Object.defineProperty(process, 'platform', { value: platform })
+  }
 })
 
 it('passes dedicated GPU VRAM from readGpu when readLlamaGpuMemory is unavailable (Intel Arc Pro B60)', async () => {
@@ -768,6 +793,22 @@ describe('installation coordination', () => {
 })
 
 describe('shared artifact cleanup', () => {
+  it('collects the previous engine after a successful replacement', async () => {
+    const id = 'lfm2.5-1.2b-q4_k_m'
+    const target = chatCandidates().get(id)!
+    const old = materializeChatModel({ ...target.bundle.release, engine: 'llama-server' })
+    getInstallation.mockImplementation((key) => (key === id ? old : undefined))
+    onDisk({ [id]: INSTALLED })
+    const { localModelStorageService } = await import('../installation/LocalModelStorageService')
+    vi.mocked(localModelStorageService.commitRelease).mockImplementationOnce(async () => {
+      expect(removeArtifactIfUnused).not.toHaveBeenCalled()
+      getInstallation.mockReturnValue(target)
+    })
+    await expect(localModelService.download(id, async () => 'global-first')).resolves.toBe('ready')
+    expect(getInstallation(id)).toBe(target)
+    expect(removeArtifactIfUnused).toHaveBeenCalledWith('llama-server')
+  })
+
   it('drops a runtime once no model has files on disk', async () => {
     await localModelService.remove(OCR)
 

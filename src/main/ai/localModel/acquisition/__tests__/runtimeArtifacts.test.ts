@@ -4,27 +4,44 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { FUNASR_SUPPORTED_PLATFORM_KEYS } from '@shared/ai/localVoice'
 
-import { SHARED_ARTIFACTS } from '../runtimeArtifacts'
-import { isArtifactSupported } from '../tarballArtifact'
+import { SHARED_ARTIFACTS, getRuntimeRelease, runtimeArchives, isArtifactSupported } from '../runtimeArtifacts'
+
 const artifacts = Object.values(SHARED_ARTIFACTS)
 describe('runtime artifacts', () => {
   it.each(artifacts)('$id ships a complete file set for each platform it supports', (artifact) => {
-    for (const [platform, files] of Object.entries(artifact.platforms)) {
-      expect(files.packageName, `${artifact.id}/${platform} has no npm package`).toBeTruthy()
-      expect(files.entryFile, `${artifact.id}/${platform} has no entry file`).toBeTruthy()
-      expect(files.installSubdir, `${artifact.id}/${platform} has no install subdir`).toBeTruthy()
-      // The entry file is installed separately from the support files; listing it twice
-      // would make the install rename it after it has already been moved.
-      expect(files.supportFiles).not.toContain(files.entryFile)
-      // Flattening relies on the prefix ending at a directory boundary.
-      expect(files.tarballPrefix).toMatch(/^(?:.*\/)?$/)
-      expect(files.tarballSha256, `${artifact.id}/${platform} has no tarball digest`).toMatch(/^[0-9a-f]{64}$/)
+    for (const platform of Object.keys(artifact.platforms)) {
+      for (const files of runtimeArchives(getRuntimeRelease(artifact, platform)!)) {
+        expect(files.packageName, `${artifact.id}/${platform} has no npm package`).toBeTruthy()
+        expect(files.entryFile, `${artifact.id}/${platform} has no entry file`).toBeTruthy()
+        expect(files.installSubdir, `${artifact.id}/${platform} has no install subdir`).toBeTruthy()
+        // The entry file is installed separately from the support files; listing it twice
+        // would make the install rename it after it has already been moved.
+        expect(files.supportFiles).not.toContain(files.entryFile)
+        // Flattening relies on the prefix ending at a directory boundary.
+        expect(files.tarballPrefix).toMatch(/^(?:.*\/)?$/)
+        expect(files.tarballSha256, `${artifact.id}/${platform} has no tarball digest`).toMatch(/^[0-9a-f]{64}$/)
+      }
     }
   })
 
   it.each(artifacts)('$id installs each platform into its own directory', (artifact) => {
     const subdirs = Object.values(artifact.platforms).map((files) => files.installSubdir)
     expect(new Set(subdirs).size).toBe(subdirs.length)
+  })
+
+  it.each(['linux-x64', 'win32-x64'])('separates the %s base from complete accelerator groups', (platform) => {
+    const artifact = SHARED_ARTIFACTS['node-llama-cpp']
+    const release = getRuntimeRelease(artifact, platform)!
+    expect(release.base).not.toHaveProperty('accelerators')
+    expect(release.base.entryFile).toBe('llama-addon.node')
+    expect(release.accelerators?.cuda?.map((item) => item.entryFile)).toEqual([
+      expect.stringMatching(/ggml-cuda/),
+      'llama-addon.node'
+    ])
+    expect(release.accelerators?.vulkan?.map((item) => item.entryFile)).toEqual(['llama-addon.node'])
+    expect(new Set(runtimeArchives(release).map((item) => item.installSubdir)).size).toBe(4)
+    expect(getRuntimeRelease(artifact, 'darwin-arm64')?.accelerators).toBeUndefined()
+    expect(getRuntimeRelease(artifact, 'darwin-x64')).toBeUndefined()
   })
 
   it('derives the FunASR platform contract from the sherpa artifact matrix', () => {
