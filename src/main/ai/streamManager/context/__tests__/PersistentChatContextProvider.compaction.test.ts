@@ -986,7 +986,7 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     compressionOn()
     mockSummarizeModelMessages.mockRejectedValueOnce(new Error('compressor unavailable'))
 
-    const { messages } = await makeHistory('u3')
+    const { messages, prepared } = await makeHistory('u3')
 
     expect(mockSetCompactionSummary).not.toHaveBeenCalled()
     const ids = messages.map((m) => m.id)
@@ -994,6 +994,11 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     expect(ids).not.toContain('u1')
     expect(ids).not.toContain('a1')
     expect(ids).toContain('u3')
+    // The settled failed anchor must survive the emergency window, or the
+    // warning never reaches the persisted assistant message.
+    expect(prepared.models[0].compactionAnchors).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ status: 'failed' }) })
+    ])
   })
 
   it('2g. custom 72192-token window with 72213-token history windows instead of sending as-is (#25897)', async () => {
@@ -1082,6 +1087,31 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     // of the trimmed candidate (~2000) fits — so the window is served
     // instead of the original over-window history.
     expect(messages.map((m) => m.id)).toEqual(['u2', 'a2', 'u3'])
+  })
+
+  it('2j. a successful fold still over the hard ceiling is windowed but keeps its done anchor (#25897)', async () => {
+    // Window 4000 → trigger 3200, hard ceiling 3600. The fold succeeds but the
+    // summary alone (~4000 tokens) still busts the ceiling, so the served view
+    // is windowed to the newest turn — without dropping the done anchor.
+    const BIG = 'word '.repeat(700)
+    const path = [
+      fakeMsg('u1', 'user', BIG),
+      fakeMsg('a1', 'assistant', BIG),
+      fakeMsg('u2', 'user', BIG),
+      fakeMsg('a2', 'assistant', BIG),
+      fakeMsg('u3', 'user', BIG)
+    ]
+    mockGetPathToNode.mockReturnValue(path)
+    compressionOn()
+    mockSummarizeModelMessages.mockResolvedValueOnce('word '.repeat(4000))
+
+    const { messages, prepared } = await makeHistory('u3')
+
+    expect(mockSetCompactionSummary).toHaveBeenCalledTimes(1)
+    expect(messages.map((m) => m.id)).toEqual(['u3'])
+    expect(prepared.models[0].compactionAnchors).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ status: 'done' }) })
+    ])
   })
 
   it('3. existing marker, under budget → apply marker, no new summarization', async () => {

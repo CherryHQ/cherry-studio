@@ -1058,13 +1058,23 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       retainedContext,
       compactionAnchors
     })
+    // Windowed returns must carry the same settled anchors as `serve()`:
+    // `compactionAnchors` is read at call time, so a fold that already settled
+    // as `done`/`failed` above is not lost when the emergency window trims
+    // further (otherwise the marker vanishes from the persisted assistant
+    // message and is gone after reopening the conversation).
+    const serveWindowed = (rows_: CompactionRow[]) => ({
+      messages: rows_.map((r) => this.toServed(r)),
+      retainedContext: retainedForWindow(rows_),
+      compactionAnchors
+    })
     // NOT gated on `contextSettings.enabled`: that switch owns the overflow
     // policy, while this decides how much history is sent at all.
     if (contextSettings.maxMessages != null) {
       // RAW rows, no compaction state: a summary covers everything up to its
       // boundary, so serving one would carry pre-window content back in.
       const windowed = applyMaxMessagesWindow(rows, contextSettings.maxMessages)
-      return { messages: windowed.map((r) => this.toServed(r)), retainedContext: retainedForWindow(windowed) }
+      return serveWindowed(windowed)
     }
     if (!on) return serve(effective)
     if (!compressionModel) return serve(effective)
@@ -1108,7 +1118,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
           preTokens: this.estimateContext(effective, dialect),
           postTokens: this.estimateContext(windowed, dialect)
         })
-        return { messages: windowed.map((r) => this.toServed(r)), retainedContext: retainedForWindow(windowed) }
+        return serveWindowed(windowed)
       }
       return serve(effective)
     }
@@ -1182,7 +1192,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         skip()
         const windowed = this.windowRowsToHardCeiling(effective, hardCeiling, dialect)
         if (windowed && windowed !== effective) {
-          return { messages: windowed.map((r) => this.toServed(r)), retainedContext: retainedForWindow(windowed) }
+          return serveWindowed(windowed)
         }
         return serve(effective)
       }
@@ -1207,10 +1217,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
             ceiling: hardCeiling
           })
           settle({ postTokens: this.estimateContext(windowed, dialect), foldedCount: keepIdx, summary })
-          return {
-            messages: windowed.map((r) => this.toServed(r)),
-            retainedContext: retainedForWindow(windowed)
-          }
+          return serveWindowed(windowed)
         }
       }
       settle({ postTokens, foldedCount: keepIdx, summary })
@@ -1227,7 +1234,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       })
       const windowed = this.windowRowsToHardCeiling(effective, hardCeiling, dialect)
       if (windowed && windowed !== effective) {
-        return { messages: windowed.map((r) => this.toServed(r)), retainedContext: retainedForWindow(windowed) }
+        return serveWindowed(windowed)
       }
       return serve(effective)
     }
