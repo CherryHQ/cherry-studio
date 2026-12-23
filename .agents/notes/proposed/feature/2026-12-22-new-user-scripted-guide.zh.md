@@ -90,11 +90,12 @@ Cherry Assistant 应当打开一个会话，用按钮给出几个具体的首个
 
 引导会话固定使用自己的会话级模型 **M**，这样交接运行在账号真正可用的模型上。Main 根据最近一次 Cherry Cloud 模型同步选择 M：
 
-1. 优先取 `availableModelIds.agent` 中按服务端顺序第一个、同时在 `freeModelIds` 中且不在 `quotaExhaustedModelIds` 中的 ID。
-2. 否则取 `availableModelIds.agent` 中第一个不在 `quotaExhaustedModelIds` 中的 ID，也就是引导页刚刚分配的模型。
-3. 两者都不存在时，引导不会开始。除非额度在这期间变化，否则成功完成第 3 步之后不会出现这种情况。
+1. 优先取 `defaultModelId`，即目录中的 `is_default` 模型，前提是它在 `availableModelIds.agent` 中且不在 `quotaExhaustedModelIds` 中。按 Cherry Cloud 的业务约定，`is_default` 模型是免费模型，任何已登录用户都能免费使用。
+2. 否则取 `availableModelIds.agent` 中按服务端顺序第一个、同时在 `freeModelIds` 中且不在 `quotaExhaustedModelIds` 中的 ID。
+3. 否则取 `availableModelIds.agent` 中第一个不在 `quotaExhaustedModelIds` 中的 ID，也就是引导页刚刚分配的模型。
+4. 以上都不存在时，引导不会开始。除非额度在这期间变化，否则引导页登录成功之后不会出现这种情况。
 
-M 不依赖目录的 `is_default` 标记或 `defaultModelId`，因为 Cloud API #333 已从 `/v1/models` 中移除 `is_default`。只有当 M 在 `freeModelIds` 中时，才显示「（免费）」/ "(free)"。
+部署依赖：Cloud API #333 已在服务端 main 上从 `/v1/models` 中移除 `is_default`。该标记缺失期间，`defaultModelId` 为 `null`，按第 2、3 步选择。只有当 M 在 `freeModelIds` 中时才显示「（免费）」/ "(free)"，`is_default` 模型也一样。
 
 ### 会话生命周期与状态
 
@@ -135,7 +136,7 @@ M 不依赖目录的 `is_default` 标记或 `defaultModelId`，因为 Cloud API 
 
 - **引导页未登录就结束时，以未登录分支开始引导。** 这需要登录和就绪两个步骤以及对应的状态，而这些用户已经选择了其他服务商或稍后设置。不开始引导是改动更小的选项。
 - **在任意地方第一次登录 Cherry Cloud 时开始引导。** 之后的登录发生在其他工作的中途，那时用户也不再是刚接触应用的新用户。
-- **按目录的 `is_default` 选择模型。** Cloud API #333 已从 `/v1/models` 中移除该标记，所以 `defaultModelId` 不再能确定一个模型。
+- **只按服务端顺序选择模型。** `is_default` 模型是业务约定中每个已登录用户都能免费使用的模型，所以排在第一位。该标记缺失期间，服务端顺序作为回退。
 - **让 Cherry Assistant 按 prompt 生成引导。** 每次问候都消耗 token，每次结果不同，也无法保证文案，例如文件会怎样处理。
 - **对话上方的临时 UI。** 刷新后消失，交接轮次缺少可见上下文，也无法在历史中找到。
 - **Gen UI（`render_ui`）part。** Gen UI 按钮总是发送一条聊天消息，因此会运行模型。这些 part 还会是伪造的工具调用，而且 Gen UI 可以被关闭，或按渠道受限。
@@ -149,7 +150,7 @@ M 不依赖目录的 `is_default` 标记或 `defaultModelId`，因为 Cloud API 
 - AC2 — 脚本消息以及 `next`、`action`、`end` 回复不产生运行时提交，也不产生用量或费用记录；它们在刷新后保留，署名为 Cherry Assistant，不显示模型名，也没有重新生成、编辑或分叉操作。(verification: unit)
 - AC3 — 点击回复会在一次写入中追加其文字作为用户消息，以及下一条脚本消息；只有最新且未回复的一组可交互，过期或重复的点击不产生变化；回复位于带标签的按钮组中，可以通过 Tab、Enter 和 Space 到达和操作，新消息会被屏幕阅读器播报。(verification: renderer)
 - AC4 — 交接回复或用户打字会在会话模型上开始一个真实的模型轮次，其上下文排除所有脚本行，并包含一段不超过 600 个字符的固定摘要；未回复的按钮组随之失效。(verification: unit)
-- AC5 — 引导会话的模型是按服务端顺序第一个免费且额度未用尽的 agent 模型，否则是第一个额度未用尽的 agent 模型；N2 点名该模型，只对免费模型显示免费标签，且从不读取目录的 `is_default`；不满足能力或插件要求的任务不会出现。(verification: unit)
+- AC5 — 引导会话的模型在 `defaultModelId` 是额度未用尽的 agent 模型时取它，否则是按服务端顺序第一个免费且额度未用尽的 agent 模型，再否则是第一个额度未用尽的 agent 模型；N2 点名该模型，只在它属于 `freeModelIds` 时显示免费标签；不满足能力或插件要求的任务不会出现。(verification: unit)
 - AC6 — 以下情况引导不会开始：引导页未通过 Cherry Cloud 登录就结束、出现「没有可用模型」弹窗或模型同步失败、之后在其他地方登录、从 v1 升级的安装，以及已有消息的安装。(verification: unit)
 - AC7 — `scripted-guide:first-run` 记录一旦存在，引导就永远不会再次开始，包括其会话被删除或应用重启之后。(verification: unit)
 - AC8 — 只有交接轮次成功结束且没有更新的用户消息时才发出 N3a 或 N3b；只有在定时任务插件开启时才出现 N3a，接受后创建一个每天 09:00 运行、使用 N2a prompt 的 Cherry Assistant 定时任务，不调用模型，并可在「定时任务」中看到。(verification: Electron)
@@ -159,7 +160,7 @@ M 不依赖目录的 `is_default` 标记或 `defaultModelId`，因为 Cloud API 
 ## 风险
 
 - 在 `ENABLE_CHERRY_ACCOUNT_LOGIN` 保持 `false` 期间，以及在海外版中，引导页没有 Cherry Cloud 登录，因此引导永远不会开始。
-- 没有 `is_default` 之后，哪个免费模型排在前面只能看服务端顺序。目录顺序变化会改变引导使用的模型。
+- `is_default` 规则依赖服务端按业务约定继续返回 `is_default`。在服务端针对 #333 的后续修复恢复它之前，哪个免费模型排在前面由服务端顺序决定，目录顺序变化会改变引导使用的模型。
 - 在引导页跳过登录或之后才登录的用户，永远不会看到这个引导。
 - 固定摘要仍可能让模型误解用户指的是哪个选项。
 - 以某种语言写入的文字在应用语言改变后仍保持原语言。

@@ -90,11 +90,12 @@ The guide does not start in any other case, and nothing else changes:
 
 The guide session pins its own per-session model, **M**, so the hand-off runs on a model the account can actually use. Main chooses M from the latest Cherry Cloud model sync:
 
-1. Prefer the first ID in `availableModelIds.agent`, in server order, that is also in `freeModelIds` and not in `quotaExhaustedModelIds`.
-2. Otherwise use the first ID in `availableModelIds.agent` that is not in `quotaExhaustedModelIds`. This is the model onboarding just assigned.
-3. If neither exists, the guide does not start. This case cannot follow a successful step 3 unless quotas changed in between.
+1. Prefer `defaultModelId`, the catalog's `is_default` model, when it is in `availableModelIds.agent` and not in `quotaExhaustedModelIds`. By the Cherry Cloud business contract, the `is_default` model is free and usable by any signed-in user.
+2. Otherwise use the first ID in `availableModelIds.agent`, in server order, that is also in `freeModelIds` and not in `quotaExhaustedModelIds`.
+3. Otherwise use the first ID in `availableModelIds.agent` that is not in `quotaExhaustedModelIds`. This is the model onboarding just assigned.
+4. If none exists, the guide does not start. This case cannot follow a successful onboarding sign-in unless quotas changed in between.
 
-M does not depend on the catalog `is_default` flag or on `defaultModelId`, because Cloud API #333 removed `is_default` from `/v1/models`. 「（免费）」 / "(free)" is shown only when M is in `freeModelIds`.
+Deployment dependency: Cloud API #333 removed `is_default` from `/v1/models` on server main. While the flag is absent, `defaultModelId` is `null` and steps 2 and 3 apply. 「（免费）」 / "(free)" is shown only when M is in `freeModelIds`, including for the `is_default` model.
 
 ### Session lifecycle and state
 
@@ -135,7 +136,7 @@ Further rules for the script:
 
 - **Start the guide with a signed-out branch when onboarding ends without sign-in.** This needs sign-in and ready steps plus their state, while those users already chose another provider or chose to set up later. Not starting is the smaller change.
 - **Start the guide on the first Cherry Cloud sign-in from anywhere.** Later sign-ins happen in the middle of other work, and the user is not new to the app at that point.
-- **Choose the model from catalog `is_default`.** Cloud API #333 removed that flag from `/v1/models`, so `defaultModelId` no longer identifies a model.
+- **Choose the model from server order alone.** The `is_default` model is the free model the contract names for every signed-in user, so it comes first. Server order remains the fallback while the flag is absent.
 - **Let Cherry Assistant generate the guide from a prompt.** This spends tokens on every greeting, varies between runs and cannot guarantee the copy, such as what happens to files.
 - **Ephemeral UI above the conversation.** It disappears on reload, leaves the hand-off turn without visible context and cannot be found in history.
 - **Gen UI (`render_ui`) parts.** A Gen UI Button always sends a chat message and therefore runs the model. The parts would also be fabricated tool calls, and Gen UI can be switched off or restricted per channel.
@@ -149,7 +150,7 @@ Further rules for the script:
 - AC2 — Scripted messages and `next`, `action` and `end` replies create no runtime submission and no usage or cost record, and they persist across reload with Cherry Assistant attribution, no model name and no regenerate, edit or fork action. (verification: unit)
 - AC3 — Clicking a reply appends its label as a user message and the next scripted message in one write; only the newest unanswered group is interactive, a stale or repeated click changes nothing, and replies are reachable and operable by Tab, Enter and Space inside a labeled group whose new messages a screen reader announces. (verification: renderer)
 - AC4 — A hand-off reply or a typed message starts a real model turn on the session model whose context excludes every scripted row and includes one fixed summary of at most 600 characters, and the open reply group becomes inert. (verification: unit)
-- AC5 — The guide session's model is the first free, non-exhausted agent model in server order, or else the first non-exhausted agent model; N2 names it, shows the free label only for a free model, and never reads catalog `is_default`; tasks whose capability or plugin requirement fails are not offered. (verification: unit)
+- AC5 — The guide session's model is `defaultModelId` when it is a non-exhausted agent model, else the first free, non-exhausted agent model in server order, else the first non-exhausted agent model; N2 names it and shows the free label only when it is in `freeModelIds`; tasks whose capability or plugin requirement fails are not offered. (verification: unit)
 - AC6 — The guide does not start after onboarding ends without Cherry Cloud sign-in, after the no-models dialog or a failed model sync, on a later sign-in elsewhere, on a v1-upgraded install, or on an install with existing messages. (verification: unit)
 - AC7 — Once the `scripted-guide:first-run` record exists, the guide never starts again, including after its session is deleted or the app restarts. (verification: unit)
 - AC8 — N3a or N3b is posted only after the hand-off turn ends successfully with no newer user message; N3a appears only while the Schedules plugin is enabled, and accepting it creates one daily 09:00 Cherry Assistant task with the N2a prompt, without a model call, visible under Scheduled Tasks. (verification: Electron)
@@ -159,7 +160,7 @@ Further rules for the script:
 ## Risks
 
 - While `ENABLE_CHERRY_ACCOUNT_LOGIN` stays `false`, and in the global edition, onboarding has no Cherry Cloud sign-in, so the guide never starts.
-- Without `is_default`, server order is the only signal for which free model leads. A catalog reorder changes the guide's model.
+- The `is_default` rule depends on the server returning `is_default` per the business contract. Until the server follow-up to #333 restores it, server order decides which free model leads, and a catalog reorder changes the guide's model.
 - Users who skip sign-in in onboarding, or sign in later, never see the guide.
 - The fixed summary can still mislead the model about which option the user meant.
 - Text written in one language stays in that language after the app language changes.
