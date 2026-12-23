@@ -2,10 +2,11 @@ import { loggerService } from '@logger'
 import { openSettingsInMainWindow } from '@main/services/mainWindowNavigation'
 
 const logger = loggerService.withContext('ProtocolService:providersImport')
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true })
 
-export function parseProvidersImportData(data: string) {
+function decodeBase64JsonObject(base64: string): string | null {
   try {
-    const decoded = Buffer.from(data, 'base64').toString('utf-8')
+    const decoded = utf8Decoder.decode(Buffer.from(base64, 'base64'))
     let result: unknown
 
     try {
@@ -14,11 +15,57 @@ export function parseProvidersImportData(data: string) {
       result = JSON.parse(decoded.replaceAll("'", '"').replaceAll('(', '').replaceAll(')', ''))
     }
 
+    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+      return null
+    }
+
     return JSON.stringify(result)
-  } catch (error) {
-    logger.error('parseProvidersImportData error:', error as Error)
+  } catch {
     return null
   }
+}
+
+export function parseProvidersImportData(data: string): string | null {
+  if (!data) {
+    return null
+  }
+
+  const parsed = decodeBase64JsonObject(data)
+  if (!parsed) {
+    logger.error('parseProvidersImportData error: invalid provider import payload')
+  }
+  return parsed
+}
+
+function decodeProviderQueryData(rawData: string): string | null {
+  if (!rawData) {
+    return null
+  }
+
+  if (rawData.includes('+') || rawData.includes('/')) {
+    return parseProvidersImportData(rawData)
+  }
+
+  const hasUrlSafeChars = rawData.includes('-') || rawData.includes('_')
+  if (!hasUrlSafeChars) {
+    return parseProvidersImportData(rawData)
+  }
+
+  // Legacy links swapped +/_ and /-, usually keeping standard '=' padding;
+  // RFC 4648 base64url maps + -> - and / -> _ without '=' padding.
+  const rfcBase64 = rawData.replaceAll('-', '+').replaceAll('_', '/')
+  const legacyBase64 = rawData.replaceAll('_', '+').replaceAll('-', '/')
+  const candidates = rawData.endsWith('=') ? [legacyBase64, rfcBase64] : [rfcBase64, legacyBase64]
+
+  for (const candidate of candidates) {
+    const parsed = decodeBase64JsonObject(candidate)
+    if (parsed) {
+      return parsed
+    }
+  }
+
+  logger.error('parseProvidersImportData error: invalid provider import payload')
+  return null
 }
 
 export async function handleProvidersProtocolUrl(url: URL) {
@@ -34,10 +81,9 @@ export async function handleProvidersProtocolUrl(url: URL) {
       // }
       // cherrystudio://providers/api-keys?v=1&data={base64Encode(JSON.stringify(jsonConfig))}
 
-      // replace + and / to _ and - because + and / are processed by URLSearchParams
-      const processedSearch = url.search.replaceAll('+', '_').replaceAll('/', '-')
-      const params = new URLSearchParams(processedSearch)
-      const data = parseProvidersImportData(params.get('data')?.replaceAll('_', '+').replaceAll('-', '/') || '')
+      // Preserve literal '+' characters in standard base64 payloads before URLSearchParams turns them into spaces.
+      const params = new URLSearchParams(url.search.replaceAll('+', '%2B'))
+      const data = decodeProviderQueryData(params.get('data') || '')
 
       if (!data) {
         logger.error('handleProvidersProtocolUrl data is null or invalid')
@@ -45,16 +91,16 @@ export async function handleProvidersProtocolUrl(url: URL) {
       }
 
       const version = params.get('v')
-      if (version == '1') {
+      if (version === '1') {
         // TODO: handle different version
-        logger.debug('handleProvidersProtocolUrl', { data, version })
+        logger.debug('handleProvidersProtocolUrl', { version })
       }
 
       openSettingsInMainWindow(`/settings/provider?addProviderData=${encodeURIComponent(data)}`)
       break
     }
     default:
-      logger.error(`Unknown MCP protocol URL: ${url}`)
+      logger.error('Unknown providers protocol URL', { pathname: url.pathname })
       break
   }
 }
