@@ -46,7 +46,7 @@ import { defaultLanguage } from '@shared/utils/languages'
 import { isNonChatModel } from '@shared/utils/model'
 
 import { PrivacyPolicyLink } from '../privacy/PrivacyPolicyLink'
-import { useOnboardingLogin, isEnrolled, reportLogin } from './useOnboardingLogin'
+import { useOnboardingLogin } from './useOnboardingLogin'
 
 type OnboardingStep = 'welcome' | 'provider' | 'select-model'
 type OnboardingCompletionStatus = Exclude<OnboardingProviderSetupStatus, 'pending'>
@@ -78,13 +78,13 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
   const [step, setStep] = useState<OnboardingStep>('welcome')
   const {
     candidate,
-    enrolled,
+    loginProgress,
     waitingForCandidate,
     shouldUseCherryAccountLogin,
     privacyAccepted,
     isUpdatingPrivacy,
     updatePrivacyAcceptance,
-    persistPrivacyChoice,
+    continueOnboarding,
     updateOnboardingPreferences,
     prepareLogin
   } = useOnboardingLogin(step === 'welcome', enableCherryAccountLogin)
@@ -180,9 +180,7 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
     async (status: OnboardingCompletionStatus) => {
       setIsCompleting(true)
       try {
-        const confirmed = await persistPrivacyChoice(status === 'skipped' ? 'skip' : undefined)
-        if (!confirmed) return
-        if (status === 'skipped' && isEnrolled(confirmed)) reportLogin('skip')
+        if (!(await continueOnboarding(status === 'skipped' ? 'skip' : undefined))) return
         if (status === 'completed' && defaultModel) {
           await updateSeededResourceModels(defaultModel)
         }
@@ -193,14 +191,14 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
         setIsCompleting(false)
       }
     },
-    [defaultModel, persistPrivacyChoice, t, updateOnboardingPreferences, updateSeededResourceModels]
+    [defaultModel, continueOnboarding, t, updateOnboardingPreferences, updateSeededResourceModels]
   )
 
   const completeWithCloudAgentModel = useCallback(
     async (modelId: UniqueModelId, expectedStatus: CherryCloudStatus) => {
       setIsCompleting(true)
       try {
-        if (!(await persistPrivacyChoice()) || expectedStatus.scopeId !== cloudStatusRef.current?.scopeId) return
+        if (!(await continueOnboarding()) || expectedStatus.scopeId !== cloudStatusRef.current?.scopeId) return
         await updateSeededAgentModels(modelId)
         if (expectedStatus.scopeId !== cloudStatusRef.current?.scopeId) return
         await updateOnboardingPreferences({ providerSetupStatus: 'skipped' })
@@ -212,7 +210,7 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
         setIsCompleting(false)
       }
     },
-    [persistPrivacyChoice, t, updateOnboardingPreferences, updateSeededAgentModels]
+    [continueOnboarding, t, updateOnboardingPreferences, updateSeededAgentModels]
   )
 
   const openProviderSetupAfterCloudModelUnavailable = () => {
@@ -229,7 +227,7 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
     if (isProviderSetupLoading || hasRoutedCloudLoginRef.current) return
 
     hasRoutedCloudLoginRef.current = true
-    if (enrolled) reportLogin('authorized', 'cherryai')
+    loginProgress('authorized', 'cherryai')
     const expectedStatus = cloudStatus
     void ipcApi
       .request('cherry_cloud.models.sync')
@@ -239,7 +237,7 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
         const exhaustedModelIds = new Set(quotaExhaustedModelIds)
         const agentModelId = availableModelIds.agent.find((modelId) => !exhaustedModelIds.has(modelId))
         if (agentModelId) {
-          if (enrolled) reportLogin('ready', 'cherryai')
+          loginProgress('ready', 'cherryai')
           void completeWithCloudAgentModel(agentModelId, expectedStatus)
         } else {
           setShowNoCloudModelsDialog(true)
@@ -253,7 +251,7 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
   }, [
     canContinueProviderSetup,
     cloudStatus,
-    enrolled,
+    loginProgress,
     completeWithCloudAgentModel,
     isProviderSetupLoading,
     shouldUseCherryAccountLogin,
@@ -261,9 +259,7 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
   ])
 
   const openOtherProvider = async () => {
-    const confirmed = await persistPrivacyChoice('other_provider')
-    if (!confirmed) return
-    if (isEnrolled(confirmed)) reportLogin('other_provider')
+    if (!(await continueOnboarding('other_provider'))) return
     setStep('provider')
   }
 
@@ -276,82 +272,76 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
     []
   )
 
-  const handleCherryInLogin = useCallback(
-    async (trackLogin: boolean) => {
-      const attemptId = ++loginAttemptRef.current
+  const handleCherryInLogin = useCallback(async () => {
+    const attemptId = ++loginAttemptRef.current
 
-      if (loginLoadingTimeoutRef.current !== null) {
-        window.clearTimeout(loginLoadingTimeoutRef.current)
+    if (loginLoadingTimeoutRef.current !== null) {
+      window.clearTimeout(loginLoadingTimeoutRef.current)
+    }
+
+    setIsLoggingIn(true)
+    loginLoadingTimeoutRef.current = window.setTimeout(() => {
+      if (loginAttemptRef.current === attemptId) {
+        loginLoadingTimeoutRef.current = null
+        setIsLoggingIn(false)
       }
+    }, CHERRYIN_LOGIN_LOADING_TIMEOUT_MS)
 
-      setIsLoggingIn(true)
-      loginLoadingTimeoutRef.current = window.setTimeout(() => {
-        if (loginAttemptRef.current === attemptId) {
+    try {
+      const apiKeys = await oauthWithCherryIn(
+        async (apiKeys) => {
+          if (loginAttemptRef.current !== attemptId) return
+
+          const keys = apiKeys
+            .split(',')
+            .map((key) => key.trim())
+            .filter(Boolean)
+
+          await Promise.all(keys.map((key) => addApiKey(key, 'OAuth')))
+          await updateProvider({ isEnabled: true })
+        },
+        { oauthServer: CHERRYIN_OAUTH_SERVER }
+      )
+      if (loginAttemptRef.current !== attemptId) return
+      setShowCherryInKeySetup(!apiKeys)
+      if (!apiKeys) return
+
+      loginProgress('authorized', 'cherryin')
+      const cherryInModels = await syncProviderModels()
+      if (loginAttemptRef.current !== attemptId) return
+
+      if (!cherryInModels.some((model) => model.isEnabled)) {
+        toast.error(t('onboarding.provider_setup.missing_model'))
+        setStep('provider')
+        return
+      }
+      loginProgress('ready', 'cherryin')
+      toast.success(t('onboarding.toast.connected'))
+      setStep('select-model')
+    } catch {
+      if (loginAttemptRef.current === attemptId) {
+        toast.error(t('settings.provider.oauth.error'))
+      }
+    } finally {
+      if (loginAttemptRef.current === attemptId) {
+        if (loginLoadingTimeoutRef.current !== null) {
+          window.clearTimeout(loginLoadingTimeoutRef.current)
           loginLoadingTimeoutRef.current = null
-          setIsLoggingIn(false)
         }
-      }, CHERRYIN_LOGIN_LOADING_TIMEOUT_MS)
-
-      try {
-        const apiKeys = await oauthWithCherryIn(
-          async (apiKeys) => {
-            if (loginAttemptRef.current !== attemptId) return
-
-            const keys = apiKeys
-              .split(',')
-              .map((key) => key.trim())
-              .filter(Boolean)
-
-            await Promise.all(keys.map((key) => addApiKey(key, 'OAuth')))
-            await updateProvider({ isEnabled: true })
-          },
-          { oauthServer: CHERRYIN_OAUTH_SERVER }
-        )
-        if (loginAttemptRef.current !== attemptId) return
-        setShowCherryInKeySetup(!apiKeys)
-        if (!apiKeys) return
-
-        if (trackLogin) reportLogin('authorized', 'cherryin')
-        const cherryInModels = await syncProviderModels()
-        if (loginAttemptRef.current !== attemptId) return
-
-        if (!cherryInModels.some((model) => model.isEnabled)) {
-          toast.error(t('onboarding.provider_setup.missing_model'))
-          setStep('provider')
-          return
-        }
-        if (trackLogin) reportLogin('ready', 'cherryin')
-        toast.success(t('onboarding.toast.connected'))
-        setStep('select-model')
-      } catch {
-        if (loginAttemptRef.current === attemptId) {
-          toast.error(t('settings.provider.oauth.error'))
-        }
-      } finally {
-        if (loginAttemptRef.current === attemptId) {
-          if (loginLoadingTimeoutRef.current !== null) {
-            window.clearTimeout(loginLoadingTimeoutRef.current)
-            loginLoadingTimeoutRef.current = null
-          }
-          setIsLoggingIn(false)
-        }
+        setIsLoggingIn(false)
       }
-    },
-    [addApiKey, syncProviderModels, t, updateProvider]
-  )
+    }
+  }, [addApiKey, loginProgress, syncProviderModels, t, updateProvider])
 
   const startLogin = async () => {
     if (busy || waitingForCandidate) return
     setStartingLogin(true)
-    let trackLogin = false
     try {
-      const login = await prepareLogin()
-      if (!login) return
-      trackLogin = login.trackLogin
+      if (!(await prepareLogin())) return
     } finally {
       setStartingLogin(false)
     }
-    await (shouldUseCherryAccountLogin ? handleCherryCloudLogin() : handleCherryInLogin(trackLogin))
+    await (shouldUseCherryAccountLogin ? handleCherryCloudLogin() : handleCherryInLogin())
   }
 
   const isPrimaryLoginPending = startingLogin || (shouldUseCherryAccountLogin ? isCloudAuthorizing : isLoggingIn)

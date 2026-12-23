@@ -137,6 +137,33 @@ describe('AnalyticsService data collection preference', () => {
     expect(mockTrackAppUpdate).not.toHaveBeenCalled()
   })
 
+  it('blocks direct service activation before policy acceptance', async () => {
+    captured.preferenceValues['app.privacy.policy_version'] = ''
+    const service = new AnalyticsService()
+    await service._doInit()
+
+    await expect(service._doActivate()).rejects.toMatchObject({ name: 'ConsentRevokedError' })
+    expect(MockAnalyticsClient).not.toHaveBeenCalled()
+    expect(service.isActivated).toBe(false)
+  })
+
+  it('checks current consent before sending even before preference listeners run', async () => {
+    const service = new AnalyticsService()
+    await service._doInit()
+    const send = captured.clientOptions.fetch!
+    const network = vi.fn(async () => new Response())
+    vi.stubGlobal('fetch', network)
+    try {
+      captured.preferenceValues['app.privacy.policy_version'] = 'outdated'
+      await expect(send('https://analytics.cherry-ai.com/api/events')).rejects.toMatchObject({
+        name: 'ConsentRevokedError'
+      })
+      expect(network).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('activates after the latest privacy policy is accepted', async () => {
     captured.preferenceValues['app.privacy.policy_version'] = ''
     const service = new AnalyticsService()

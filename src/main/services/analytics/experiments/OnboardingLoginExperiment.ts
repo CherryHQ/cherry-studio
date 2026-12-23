@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 
 import { app } from 'electron'
 import * as z from 'zod'
@@ -11,13 +11,13 @@ import {
   type PendingExperiment
 } from '@cherrystudio/analytics-client'
 import { experimentBucket } from '@cherrystudio/analytics-client/node'
-import { isDataCollectionConsented } from '@main/utils/privacyConsent'
 import { getClientId } from '@main/utils/systemInfo'
 import type { LoginDecision as Decision, LoginAction as Action, LoginEvent } from '@shared/ipc/schemas/analytics'
 
 import { getCommunityConfigs } from '../../communityConfig'
 import { desktopRegionService } from '../../DesktopRegionService'
-import { type createExperimentOptions, experimentOrigin } from '../config'
+import { accountScope } from '../attribution'
+import { type createExperimentOptions, experimentOrigin, hasAnalyticsConsent } from '../config'
 import { sessionSchema } from './onboardingLoginSchema'
 
 const loginKey = 'cherrystudio.onboarding-login'
@@ -45,16 +45,9 @@ const assignment = z.object({
   assignment_id: z.uuidv4()
 })
 type EventKind = LoginEvent['kind'] | 'activated' | 'foreground' | 'fallback'
-function consented() {
-  const prefs = application.get('PreferenceService')
-  return isDataCollectionConsented(
-    prefs.get('app.privacy.data_collection.enabled'),
-    prefs.get('app.privacy.policy_version')
-  )
-}
-
 const enabled = () => import.meta.env.CHERRY_ANALYTICS_LOGIN_EXPERIMENT === 'true'
-const authorized = (client: string) => consented() && client === application.get('PreferenceService').get('app.user.id')
+const authorized = (client: string) =>
+  hasAnalyticsConsent() && client === application.get('PreferenceService').get('app.user.id')
 
 type Candidate = { config: z.infer<typeof config>; client: string }
 
@@ -140,11 +133,15 @@ export class OnboardingLoginExperiment extends ExperimentSession {
     }
     if (prefs.get('app.onboarding.provider_setup.status') !== 'pending') return 'outside'
     if (saved?.status === 'assigned') {
-      if (!consented() || saved.client !== prefs.get('app.user.id')) return 'outside'
+      if (!authorized(saved.client)) return 'outside'
       if (saved.assignment.experiment === phases.treatment && saved.assignment.arm === 'B') {
         try {
           const remote = config.parse(await this.request('decide', { check_only: true }))
-          if (remote.experiment === saved.assignment.experiment && remote.state !== 'rollback' && consented())
+          if (
+            remote.experiment === saved.assignment.experiment &&
+            remote.state !== 'rollback' &&
+            authorized(saved.client)
+          )
             return 'cherryai'
           this.track('fallback', 'rollback')
         } catch {
@@ -169,8 +166,7 @@ export class OnboardingLoginExperiment extends ExperimentSession {
     }
     const candidate = this.candidate
     this.candidate = undefined
-    if (action !== 'accept' || !candidate || !consented() || candidate.client !== prefs.get('app.user.id'))
-      return 'outside'
+    if (action !== 'accept' || !candidate || !authorized(candidate.client)) return 'outside'
     const { client, config: remote } = candidate
     const id = randomUUID()
     const body = {
@@ -212,8 +208,6 @@ export class OnboardingLoginExperiment extends ExperimentSession {
     send: (ticket: string, signal: AbortSignal) => Promise<Response>,
     identity: string
   ) {
-    return this.bindProvider('login-attribution-v1', 30, source, send, (id) =>
-      createHash('sha256').update([id, source, identity].join('\n')).digest('hex')
-    )
+    return this.bindProvider('login-attribution-v1', 30, source, send, accountScope(source, identity))
   }
 }

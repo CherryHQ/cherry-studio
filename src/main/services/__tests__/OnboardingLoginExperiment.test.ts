@@ -8,8 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import type { ExperimentTransport } from '@cherrystudio/analytics-client'
 import { experimentBucket } from '@cherrystudio/analytics-client/node'
+import { BaseService } from '@main/core/lifecycle'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
+import { AnalyticsService } from '../analytics/AnalyticsService'
 import { createExperimentOptions } from '../analytics/config'
 import { OnboardingLoginExperiment } from '../analytics/experiments/OnboardingLoginExperiment'
 import { desktopRegionService } from '../DesktopRegionService'
@@ -19,16 +21,18 @@ const ctx = vi.hoisted(() => ({
   file: '',
   fresh: true,
   attribution: false,
+  collectionEnabled: true,
   consent: false
 }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   const mocked = mockApplicationFactory({
     PreferenceService: {
+      subscribeChange: () => () => {},
       get: (k: string) =>
         ({
           'app.privacy.policy_version': ctx.consent ? LATEST_PRIVACY_POLICY_VERSION : '',
-          'app.privacy.data_collection.enabled': ctx.consent,
+          'app.privacy.data_collection.enabled': ctx.collectionEnabled,
           'app.user.id': ctx.client,
           'app.onboarding.provider_setup.status': 'pending'
         })[k]
@@ -43,7 +47,7 @@ vi.mock('@application', async () => {
   return mocked
 })
 vi.mock('../DesktopRegionService', () => ({ desktopRegionService: { getEdition: vi.fn(() => 'cn') } }))
-vi.mock('@main/utils/systemInfo', () => ({ getClientId: () => ctx.client }))
+vi.mock('@main/utils/systemInfo', () => ({ getClientId: () => ctx.client, generateUserAgent: () => 'test' }))
 const remote = { experiment: 'login-ab-v1', revision: 4, enrollment_bps: 7000, state: 'running' }
 const server = vi.fn(async (url: string, init: RequestInit) => {
   if (url.endsWith('/api/configs?product=community')) {
@@ -94,6 +98,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'login-test-'))
   ctx.file = join(dir, 'analytics.json')
   ctx.consent = false
+  ctx.collectionEnabled = true
   ctx.attribution = false
   ctx.fresh = true
   ctx.client = '550e8400-e29b-41d4-a716-446655440000'
@@ -112,6 +117,54 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 describe('login experiment', () => {
+  it.each([
+    { consent: false, collectionEnabled: true },
+    { consent: false, collectionEnabled: false },
+    { consent: true, collectionEnabled: false }
+  ])('only reads public config from startup through shutdown with %o', async ({ consent, collectionEnabled }) => {
+    BaseService.resetInstances()
+    ctx.consent = consent
+    ctx.collectionEnabled = collectionEnabled
+    const service = new AnalyticsService()
+    await service._doInit()
+    const login = service.onboardingLogin
+    expect(await login.decide('prepare')).toBe('candidate')
+    expect(await login.decide('accept')).toBe('outside')
+    login.track('exposure', 'cherryin')
+    const bind = vi.fn()
+    await login.offerAttribution('cherryin', bind, 'test-account')
+    service.trackActivation()
+    service.trackForeground()
+    service.trackTokenUsage({ provider: 'test', model: 'test', input_tokens: 1, output_tokens: 2, source: 'agent' })
+    await service.trackAppUpdate()
+    await service._doStop()
+
+    expect(bind).not.toHaveBeenCalled()
+    expect(server).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:3378/api/configs?product=community', {
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+      signal: expect.any(AbortSignal)
+    })
+  })
+
+  it('retries only erasure for a corrupt pending record with a valid assignment ID', async () => {
+    const id = crypto.randomUUID()
+    const key = 'cherrystudio.onboarding-login'
+    const pending = { status: 'pending', body: { revision: 'broken', assignment_id: id } }
+    writeFileSync(ctx.file, JSON.stringify({ version: 1, sessions: { [key]: pending }, experiments: {} }))
+    server.mockRejectedValueOnce(new Error('offline'))
+    createOnboardingLoginExperiment().syncConsent(false)
+    await vi.waitFor(() => expect(readLogin()).toEqual({ status: 'withdraw', id }))
+    createOnboardingLoginExperiment().syncConsent(false)
+    await vi.waitFor(() => expect(readLogin().status).toBe('outside'))
+    expect(server).toHaveBeenCalledTimes(2)
+    for (const [url, init] of server.mock.calls) {
+      expect(url).toBe('http://127.0.0.1:39843/api/events?experiment_id=' + key)
+      expect(JSON.parse(String(init.body))).toEqual({ assignment_id: id, withdraw: true })
+    }
+  })
+
   it('preserves a concurrent study during enrollment and withdrawal in one profile file', async () => {
     const { storage } = createExperimentOptions()
     const login = new OnboardingLoginExperiment(storage)

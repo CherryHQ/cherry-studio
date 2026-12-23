@@ -8,11 +8,11 @@ import { toast } from '@renderer/services/toast'
 import type { LoginDecision, LoginEvent } from '@shared/ipc/schemas/analytics'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
-export function isEnrolled(decision: LoginDecision | 'loading'): decision is 'cherryin' | 'cherryai' {
+function isEnrolled(decision: LoginDecision | 'loading'): decision is 'cherryin' | 'cherryai' {
   return decision === 'cherryin' || decision === 'cherryai'
 }
 
-export function reportLogin(kind: LoginEvent['kind'], route?: 'cherryin' | 'cherryai') {
+function reportLogin(kind: LoginEvent['kind'], route?: 'cherryin' | 'cherryai') {
   void ipcApi.request('analytics.onboarding.event', { kind, route }).catch(() => undefined)
 }
 
@@ -113,11 +113,26 @@ export function useOnboardingLogin(welcome: boolean, enableCherryAccountLogin?: 
     [enrolled, t, updateOnboardingPreferences]
   )
 
+  const continueOnboarding = useCallback(
+    async (action?: 'skip' | 'other_provider') => {
+      const confirmed = await persistPrivacyChoice(action)
+      if (action && confirmed && isEnrolled(confirmed)) reportLogin(action)
+      return !!confirmed
+    },
+    [persistPrivacyChoice]
+  )
+
+  const loginProgress = useCallback(
+    (stage: 'authorized' | 'ready', provider: 'cherryai' | 'cherryin') => {
+      if (enrolled) reportLogin(stage, provider)
+    },
+    [enrolled]
+  )
+
   async function prepareLogin() {
     const confirmed = await persistPrivacyChoice()
     if (!confirmed || (candidate && privacyAccepted)) return
-    const trackLogin = isEnrolled(confirmed)
-    if (trackLogin) reportLogin('click', shouldUseCherryAccountLogin ? 'cherryai' : 'cherryin')
+    if (isEnrolled(confirmed)) reportLogin('click', shouldUseCherryAccountLogin ? 'cherryai' : 'cherryin')
     // A stale hint or rollback must not launch a different provider than the one clicked.
     if (shouldUseCherryAccountLogin && checkExperiment) {
       if (confirmed !== 'cherryai') return
@@ -127,17 +142,17 @@ export function useOnboardingLogin(welcome: boolean, enableCherryAccountLogin?: 
         return
       }
     }
-    return { trackLogin }
+    return true
   }
   return {
     candidate,
-    enrolled,
+    loginProgress,
     waitingForCandidate,
     shouldUseCherryAccountLogin,
     privacyAccepted,
     isUpdatingPrivacy,
     updatePrivacyAcceptance,
-    persistPrivacyChoice,
+    continueOnboarding,
     updateOnboardingPreferences,
     prepareLogin
   }

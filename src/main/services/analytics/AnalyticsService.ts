@@ -8,11 +8,10 @@ import { loggerService } from '@logger'
 import { createLatestReconciler, type LatestReconciler } from '@main/core/concurrency/latestReconciler'
 import { type Activatable, BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { getPackageEdition } from '@main/utils/appEdition'
-import { isDataCollectionConsented } from '@main/utils/privacyConsent'
 import { generateUserAgent, getClientId } from '@main/utils/systemInfo'
 
 import { getCommunityConfigs } from '../communityConfig'
-import { createExperimentOptions } from './config'
+import { createExperimentOptions, hasAnalyticsConsent } from './config'
 import { OnboardingLoginExperiment } from './experiments/OnboardingLoginExperiment'
 
 const logger = loggerService.withContext('AnalyticsService')
@@ -88,10 +87,7 @@ export class AnalyticsService extends BaseService implements Activatable {
 
   private refreshDesiredEnabled(): void {
     const preferenceService = application.get('PreferenceService')
-    this.desiredEnabled = isDataCollectionConsented(
-      preferenceService.get('app.privacy.data_collection.enabled'),
-      preferenceService.get('app.privacy.policy_version')
-    )
+    this.desiredEnabled = hasAnalyticsConsent()
     this.onboardingLogin.syncConsent(this.desiredEnabled)
     void syncExperimentConsent(
       this.experimentOptions,
@@ -120,13 +116,19 @@ export class AnalyticsService extends BaseService implements Activatable {
     await this.reconciler.flush()
   }
 
+  // Preferences may have changed before the lifecycle reconciler has stopped the SDK.
+  private get canSend(): boolean {
+    return this.desiredEnabled && hasAnalyticsConsent()
+  }
+
   async onActivate(): Promise<void> {
+    if (!this.canSend) throw new ConsentRevokedError()
     const clientId = getClientId()
 
     const revokeController = new AbortController()
     this.revokeController = revokeController
     const revokedFetch: typeof fetch = async (input, init) => {
-      if (revokeController.signal.aborted) throw new ConsentRevokedError()
+      if (revokeController.signal.aborted || !this.canSend) throw new ConsentRevokedError()
       try {
         return await globalThis.fetch(input, {
           ...init,
@@ -155,7 +157,7 @@ export class AnalyticsService extends BaseService implements Activatable {
       ...this.experimentOptions,
       notice: 'usage-v1',
       consented: () =>
-        this.desiredEnabled &&
+        this.canSend &&
         !revokeController.signal.aborted &&
         application.get('PreferenceService').get('app.user.id') === clientId,
       attributes: { platform: process.platform, version: app.getVersion() },
