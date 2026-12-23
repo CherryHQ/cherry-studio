@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { chatCandidates } from '../../../installation/modelResolution'
 import type * as ChatSettingsModule from '../chatSettings'
 
 const { clientRequestMock, clientStopMock, clientWithStoppedMock, clientSetIdleTimeoutMock } = vi.hoisted(() => ({
@@ -37,9 +38,9 @@ vi.mock('@application', async () => {
 
 vi.mock('../../../installation/LocalModelStorageService', () => ({
   localModelStorageService: {
+    getInstallation: (id: string) => (id === MODEL_A || id === MODEL_B ? chatCandidates().get(id) : undefined),
     isArtifactSupported: () => true,
     chatRuntimeDir: () => '/models/chat',
-    legacyChatDir: () => null,
     artifactPath: (id: string) => `/bins/${id}`
   }
 }))
@@ -81,6 +82,13 @@ beforeEach(async () => {
 })
 
 describe('LlmInferenceService effectiveContextSize tracking', () => {
+  it('rejects an available but uncommitted chat model before launching inference', async () => {
+    await expect(
+      service.generate('lfm2.5-1.2b-q4_k_m', { messages: [], thinking: false }, { onEvent: vi.fn() })
+    ).rejects.toThrow()
+    expect(clientRequestMock).not.toHaveBeenCalled()
+  })
+
   it('publishes capped context size on allocation even if the first prompt fails, and does not leak context_info to callers', async () => {
     const forwarded: unknown[] = []
     clientRequestMock.mockImplementationOnce(

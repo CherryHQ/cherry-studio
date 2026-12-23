@@ -8,10 +8,12 @@ import { DEFAULT_IDLE_UNLOAD_MINUTES } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { detectLlamaAcceleration } from '../../acquisition/llamaAcceleration'
+import { getSharedArtifact } from '../../acquisition/runtimeArtifacts'
 import { artifactPlatformFiles, platformFilesInstalled } from '../../acquisition/tarballArtifact'
-import { bundleFile, getModelBundle, getSharedArtifact } from '../../catalog/catalog'
 import { localModelStorageService } from '../../installation/LocalModelStorageService'
+import { bundleFile } from '../../installation/modelBundles'
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
+import { videoDecoder } from '../../runtime/modelRuntime'
 import { getLocalChatSettings } from './chatSettings'
 import type {
   LlmGenerateEvent,
@@ -82,32 +84,31 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
       modelId,
       'generate',
       () => {
-        const bundle = getModelBundle(modelId)
-        const runtime = bundle.runtime?.chat
-        if (bundle.capability !== 'llm' || !runtime) throw new Error(`${modelId} is not a local chat model`)
+        const bundle = this.inferenceBundle(modelId)
+        if (bundle.task !== 'llm') throw new Error(`${modelId} is not a local chat model`)
+        const runtime = bundle.runtime.config
         const media = input.messages.flatMap((message) =>
           message.role === 'user' ? (message.parts ?? []).filter((part) => part.type === 'file') : []
         )
-        const installedDir = localModelStorageService.chatRuntimeDir(
+        const modelDir = localModelStorageService.chatRuntimeDir(
           bundle,
           media.some((part) => part.mediaType.startsWith('video/'))
         )
-        const modelDir = installedDir ?? (!media.length && localModelStorageService.legacyChatDir(bundle))
         if (!modelDir) throw new Error(t('local_model.errors.chat_not_downloaded'))
         const { idleUnloadMinutes, contextSize, maxInputTokens, maxOutputTokens, ...sampling } =
           getLocalChatSettings(modelId).settings
         configuredContextSize = contextSize
         this.applyIdleTimeout(idleUnloadMinutes)
-        const usesLlamaServer = Boolean(installedDir && bundle.requires.includes('llama-server'))
-        const projector = usesLlamaServer ? bundle.files.find((file) => file.key === 'projector') : undefined
-        const hasFfmpeg = usesLlamaServer && bundle.requires.includes('ffmpeg')
+        const usesLlamaServer = bundle.runtime.engine === 'llama-server'
+        const { projector } = bundle.runtime
+        const decoder = videoDecoder(bundle.runtime)
         return {
           ...input,
           ...(usesLlamaServer && {
             multimodal: {
               executable: localModelStorageService.artifactPath('llama-server'),
-              ...(projector && { projector: path.join(modelDir, projector.relPath) }),
-              ...(hasFfmpeg && { ffmpegDir: path.dirname(localModelStorageService.artifactPath('ffmpeg')) })
+              ...(projector && { projector: path.join(modelDir, projector) }),
+              ...(decoder && { ffmpegDir: path.dirname(localModelStorageService.artifactPath(decoder)) })
             }
           }),
           maxInputTokens: maxInputTokens || undefined,

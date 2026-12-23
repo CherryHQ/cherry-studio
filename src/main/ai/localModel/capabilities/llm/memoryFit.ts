@@ -1,6 +1,6 @@
 import type { LocalChatModelFit } from '@shared/data/presets/localModel'
 
-import type { ChatModelRuntime } from '../../catalog/types'
+import type { ChatModelRuntime } from '../../runtime/modelRuntime'
 
 export interface ChatModelHost {
   availableBytes: number

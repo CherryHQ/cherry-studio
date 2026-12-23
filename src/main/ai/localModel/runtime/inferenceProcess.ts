@@ -7,10 +7,10 @@ import type {
   UtilityProcessStreamMethod
 } from '@main/core/utilityProcess/types'
 
+import type { SharedArtifactId } from '../acquisition/runtimeArtifacts'
 import type { AsrSegment, AsrTranscribePayload } from '../capabilities/asr/protocol'
 import type { EmbeddingCountTokensPayload, EmbeddingEmbedPayload } from '../capabilities/embedding/protocol'
 import type { OcrLine, OcrRecognizePayload } from '../capabilities/ocr/protocol'
-import type { SharedArtifactId } from '../catalog/types'
 import { localModelStorageService } from '../installation/LocalModelStorageService'
 import { resolveLocalInferenceProfile } from './inferenceAcceleration'
 import type { InferenceInitData, LocalInferenceRuntimeProfile } from './protocol'

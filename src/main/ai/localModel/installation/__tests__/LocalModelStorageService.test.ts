@@ -1,11 +1,16 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { assert, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
+import { providerRegistryService } from '@data/services/ProviderRegistryService'
 
 import type * as TarballArtifactModule from '../../acquisition/tarballArtifact'
-import type { ModelBundle } from '../../catalog/types'
+import { materializeChatModel, type ModelBundle } from '../modelBundles'
+import { chatCandidates, chatVersions } from '../modelResolution'
 
 let installDir: string
 
@@ -20,7 +25,8 @@ vi.mock('@application', async () => {
   const result = mockApplicationFactory()
   const originalGetPath = result.application.getPath.getMockImplementation()!
   result.application.getPath.mockImplementation((key: string, filename?: string) => {
-    if (key === 'feature.ocr.paddleocr') return filename ? path.join(installDir, filename) : installDir
+    if (key === 'feature.ocr.paddleocr' || key === 'feature.llm.models')
+      return filename ? path.join(installDir, filename) : installDir
     return originalGetPath(key, filename)
   })
   return result
@@ -40,9 +46,9 @@ const { localModelStorageService } = await import('../LocalModelStorageService')
 
 const BUNDLE: ModelBundle = {
   id: 'pp-ocrv6-medium',
-  capability: 'ocr',
+  task: 'ocr',
+  runtime: { engine: 'paddle-ocr' },
   installDirKey: 'feature.ocr.paddleocr',
-  requires: ['onnxruntime-node'],
   files: [
     { key: 'a', relPath: 'a.onnx', repo: 'r', remoteFile: 'a', sha256: 'x'.repeat(64), minBytes: 10, weight: 1 },
     { key: 'b', relPath: 'nested/b.onnx', repo: 'r', remoteFile: 'b', sha256: 'y'.repeat(64), minBytes: 10, weight: 1 }
@@ -74,44 +80,222 @@ beforeEach(() => {
 
 afterEach(() => rmSync(installDir, { recursive: true, force: true }))
 
-describe('scanBundleFiles', () => {
-  it('can still serve a pre-projector chat installation using its existing text runtime', () => {
-    const bundle: ModelBundle = {
-      ...BUNDLE,
-      requires: ['llama-server'],
+describe('GGUF installation identity', () => {
+  const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+  const storage = localModelStorageService
+  function release(contents: string) {
+    return {
+      ...source,
+      id: 'test-gguf',
       files: [
-        { ...BUNDLE.files[0], key: 'weights' },
-        { ...BUNDLE.files[1], key: 'projector' }
+        { ...source.files[0], sizeBytes: contents.length, sha256: createHash('sha256').update(contents).digest('hex') }
       ]
     }
-    writeBundleFile('a.onnx', 20)
-    expect(localModelStorageService.legacyChatDir(bundle)).toBeNull()
-    artifactInstalled.mockReturnValueOnce(true)
-    expect(localModelStorageService.legacyChatDir(bundle)).toBe(installDir)
-    expect(localModelStorageService.pendingBundleFiles(bundle).map((file) => file.key)).toEqual(['projector'])
+  }
+  async function stage(contents: string) {
+    const { bundle } = materializeChatModel(release(contents))
+    await storage.beginRelease(bundle)
+    const dir = storage.bundleInstallDir(bundle)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(path.join(dir, bundle.files[0].relPath), contents)
+    await storage.recordVerifiedFile(bundle, bundle.files[0])
+    return bundle
+  }
+
+  beforeEach(() => storage.restoreInstallations())
+
+  it('ignores preparation without any reusable bytes after cancellation or restart', async () => {
+    const { bundle } = materializeChatModel(release('one'))
+    await storage.beginRelease(bundle)
+    storage.finishAttempt(bundle)
+    expect(storage.getPendingInstallation(bundle.id)).toBeUndefined()
+    storage.restoreInstallations()
+    expect(storage.getPendingInstallation(bundle.id)).toBeUndefined()
   })
 
-  it('never falls back to node-llama-cpp for text-only llama-server bundles without a projector', () => {
-    const bundle: ModelBundle = {
-      ...BUNDLE,
-      requires: ['llama-server'],
-      files: [{ ...BUNDLE.files[0], key: 'weights' }]
+  it('resolves a replacement for download without exposing it to inference before commit', async ({
+    onTestFinished
+  }) => {
+    const old = await stage('one')
+    const snapshot = vi.spyOn(providerRegistryService, 'getLocalModels').mockReturnValue({
+      version: 'next',
+      models: [release('two')],
+      officialProfiles: []
+    })
+    onTestFinished(() => snapshot.mockRestore())
+    expect(chatVersions(old.id).pending?.bundle).toBe(old)
+    expect(chatVersions(old.id).installed).toBeUndefined()
+    await storage.commitRelease(old)
+    const next = chatVersions(old.id).available?.bundle
+    assert(next)
+    expect(next.release.files[0].sha256).toBe(release('two').files[0].sha256)
+    await stage('two')
+    storage.restoreInstallations()
+    expect(chatVersions(old.id).pending?.bundle.installSubdir).toBe(next.installSubdir)
+    expect(chatVersions(old.id).installed?.bundle.installSubdir).toBe(old.installSubdir)
+    snapshot.mockReturnValue({ version: 'withdrawn', models: [], officialProfiles: [] })
+    const withdrawn = chatVersions(old.id)
+    expect(withdrawn.available).toBeUndefined()
+    assert(withdrawn.pending)
+    await storage.commitRelease(withdrawn.pending.bundle)
+    storage.restoreInstallations()
+    expect(chatVersions(old.id).installed?.bundle.installSubdir).toBe(next.installSubdir)
+  })
+
+  it('keeps verified weights usable offline during an interrupted replacement, then switches on commit', async () => {
+    const old = await stage('one')
+    await storage.commitRelease(old)
+    const next = chatCandidates({ version: 'next', models: [release('two')], officialProfiles: [] }).get(old.id)!.bundle
+    expect(storage.pendingBundleFiles(next)).toHaveLength(1)
+    await storage.beginRelease(next)
+    await expect(storage.commitRelease(next)).rejects.toThrow(/incomplete/)
+    await stage('two')
+    storage.restoreInstallations()
+    expect(chatCandidates({ version: 'withdrawn', models: [], officialProfiles: [] }).has(old.id)).toBe(false)
+    expect(storage.getInstallation(old.id)?.bundle.release.files[0].sha256).toBe(release('one').files[0].sha256)
+    expect(storage.resolveInstalledDir(old)).toBe(storage.bundleInstallDir(old))
+    await storage.sweepStaleDownloads(old)
+    expect(storage.isCommitted(next)).toBe(false)
+    expect(storage.pendingBundleFiles(next)).toEqual([])
+    await storage.beginRelease(next)
+    await storage.commitRelease(next)
+    storage.restoreInstallations()
+    expect(storage.isCommitted(next)).toBe(true)
+    expect(storage.isCommitted(old)).toBe(false)
+    await storage.sweepStaleDownloads(next)
+    expect(existsSync(storage.bundleInstallDir(old))).toBe(false)
+    expect(storage.resolveInstalledDir(next)).toBe(storage.bundleInstallDir(next))
+  })
+
+  it('recognizes an installed release after restart despite mirror and recommendation changes', async () => {
+    const installed = await stage('one')
+    await storage.commitRelease(installed)
+    storage.restoreInstallations()
+    const updated = materializeChatModel({
+      ...installed.release,
+      priority: 42,
+      tunedFor: 'apple',
+      files: installed.release.files.map((file) => ({
+        ...file,
+        sources: [{ ...file.sources[0], repo: 'another/mirror' }] as const
+      }))
+    }).bundle
+    expect(storage.isCommitted(updated)).toBe(true)
+    expect(storage.isCommitted(materializeChatModel(release('two')).bundle)).toBe(false)
+    expect(storage.isCommitted(materializeChatModel({ ...updated.release, engine: 'llama-server' }).bundle)).toBe(false)
+  })
+
+  it('reuses identical weights without activating changed sampling before commit', async () => {
+    const old = await stage('one')
+    await storage.commitRelease(old)
+    const next = materializeChatModel({
+      ...old.release,
+      sampling: { ...old.release.sampling, temperature: 0.123 }
+    }).bundle
+    expect(storage.pendingBundleFiles(next)).toEqual([])
+    await storage.beginRelease(next)
+    expect(storage.isCommitted(next)).toBe(false)
+    expect(storage.isCommitted(old)).toBe(true)
+    await storage.commitRelease(next)
+    expect(storage.isCommitted(next)).toBe(true)
+    expect(storage.isCommitted(old)).toBe(false)
+  })
+
+  it.each(['sampling', 'engine', 'contextSize', 'key', 'revision', 'remoteFile'])(
+    'rejects a missing %s instead of filling in Registry defaults on restart',
+    async (field) => {
+      const installed = await stage('one')
+      await storage.commitRelease(installed)
+      const pending = await stage('two')
+      const root = storage.bundleRootDir(installed)
+      const corrupt = (name: string) => {
+        const filename = path.join(root, name)
+        const saved = JSON.parse(readFileSync(filename, 'utf8'))
+        const file = saved.release.files[0]
+        const target =
+          field === 'key' ? file : field === 'revision' || field === 'remoteFile' ? file.sources[0] : saved.release
+        delete target[field]
+        writeFileSync(filename, JSON.stringify(saved))
+      }
+      corrupt('pending.json')
+      storage.restoreInstallations()
+      expect(storage.isCommitted(installed)).toBe(true)
+      expect(storage.getPendingInstallation(pending.id)).toBeUndefined()
+
+      corrupt('manifest.json')
+      storage.restoreInstallations()
+      expect(storage.getInstallation(installed.id)).toBeUndefined()
     }
-    writeBundleFile('a.onnx', 20)
-    artifactInstalled.mockReturnValueOnce(true)
-    expect(localModelStorageService.legacyChatDir(bundle)).toBeNull()
+  )
+
+  it.each(['missing', 'unknown', 'wrong-size', 'empty-version'])(
+    'ignores a %s verification or runtime record on restart',
+    async (fault) => {
+      const bundle = await stage('one')
+      await storage.commitRelease(bundle)
+      const filename = path.join(storage.bundleRootDir(bundle), 'manifest.json')
+      const saved = JSON.parse(readFileSync(filename, 'utf8'))
+      const key = bundle.files[0].relPath
+      if (fault === 'missing') delete saved.verified[key]
+      if (fault === 'unknown') saved.verified['unknown.gguf'] = saved.verified[key]
+      if (fault === 'wrong-size') saved.verified[key] = '999:1:1:1'
+      if (fault === 'empty-version') saved.runtimes[0].version = ' '
+      writeFileSync(filename, JSON.stringify(saved))
+      storage.restoreInstallations()
+      expect(storage.getInstallation(bundle.id)).toBeUndefined()
+    }
+  )
+
+  it('rejects a manifest that replaces the release engine with a decoder', async () => {
+    const bundle = await stage('one')
+    await storage.commitRelease(bundle)
+    const manifest = path.join(storage.bundleRootDir(bundle), 'manifest.json')
+    const saved = JSON.parse(readFileSync(manifest, 'utf8'))
+    saved.runtimes = [{ id: 'ffmpeg', version: '1' }]
+    writeFileSync(manifest, JSON.stringify(saved))
+    storage.restoreInstallations()
+    expect(storage.getInstallation(bundle.id)).toBeUndefined()
   })
 
-  it('keeps the installed server usable for images while a missing video decoder is repaired', () => {
-    const bundle: ModelBundle = { ...BUNDLE, requires: ['llama-server', 'ffmpeg'] }
-    writeBundleFile('a.onnx', 20)
-    writeBundleFile('nested/b.onnx', 20)
-    vi.spyOn(localModelStorageService, 'isArtifactReady').mockImplementation((id) => id === 'llama-server')
+  it('rejects a replaced file of equal length and files left without a manifest', async () => {
+    const bundle = await stage('one')
+    await storage.commitRelease(bundle)
+    const file = path.join(storage.bundleInstallDir(bundle), bundle.files[0].relPath)
+    rmSync(file)
+    writeFileSync(file, 'two')
+    expect(storage.pendingBundleFiles(bundle)).toHaveLength(1)
+    rmSync(path.join(storage.bundleRootDir(bundle), 'manifest.json'))
+    storage.restoreInstallations()
+    expect(storage.resolveInstalledDir(bundle)).toBeNull()
+  })
+})
+
+describe('scanBundleFiles', () => {
+  it('keeps the installed server usable for images while a missing video decoder is repaired', async () => {
+    const source = bundledLocalModels.models.find((m) => m.id === 'qwen3.5-4b-q4_k_m')!
+    const { bundle } = materializeChatModel({
+      ...source,
+      files: source.files.map((file) => ({
+        ...file,
+        sizeBytes: 1,
+        sha256: createHash('sha256').update('x').digest('hex')
+      }))
+    })
+    const storage = localModelStorageService
+    const dir = storage.bundleInstallDir(bundle)
+    await storage.beginRelease(bundle)
+    mkdirSync(dir, { recursive: true })
+    for (const file of bundle.files) {
+      writeFileSync(path.join(dir, file.relPath), 'x')
+      await storage.recordVerifiedFile(bundle, file)
+    }
+    await storage.commitRelease(bundle)
+    vi.spyOn(storage, 'isArtifactReady').mockImplementation((id) => id === 'llama-server')
     try {
-      expect(localModelStorageService.chatRuntimeDir(bundle, false)).toBe(installDir)
-      expect(localModelStorageService.chatRuntimeDir(bundle, true)).toBeNull()
+      expect(storage.chatRuntimeDir(bundle, false)).toBe(dir)
+      expect(storage.chatRuntimeDir(bundle, true)).toBeNull()
     } finally {
-      vi.mocked(localModelStorageService.isArtifactReady).mockRestore()
+      vi.mocked(storage.isArtifactReady).mockRestore()
     }
   })
 
@@ -173,7 +357,7 @@ describe('sweepStaleDownloads', () => {
   })
 
   it('keeps validated artifact .part files during startup sweep while deleting extract and .tmp leftovers', async () => {
-    const { getSharedArtifact } = await import('../../catalog/catalog')
+    const { getSharedArtifact } = await import('../../acquisition/runtimeArtifacts')
     const platform = getSharedArtifact('onnxruntime-node').platforms[`${process.platform}-${process.arch}`]
     if (!platform) return
     const chunkBytes = 8 * 1024 * 1024
@@ -202,7 +386,8 @@ describe('sweepStaleDownloads', () => {
     const siblingBundle: ModelBundle = {
       ...BUNDLE,
       id: 'qwen3-embedding-0.6b',
-      capability: 'embedding'
+      task: 'embedding',
+      runtime: { engine: 'transformers', dtype: 'q8' }
     }
     const stagingPath = path.join(installDir, 'runtime', '.tmp')
     let releaseStagingRm!: () => void
@@ -563,23 +748,13 @@ describe('chatDownloadSize', () => {
     const sha = 'a'.repeat(64)
     const chunkBytes = 8 * 1024 * 1024
     const total = 20 * 1024 * 1024
-    const chatBundle: ModelBundle = {
-      id: 'qwen3.5-4b-q4_k_m',
-      capability: 'llm',
-      installDirKey: 'feature.ocr.paddleocr',
-      requires: ['onnxruntime-node'],
-      files: [
-        {
-          key: 'weights',
-          relPath: 'model.gguf',
-          sha256: sha,
-          sizeBytes: total,
-          minBytes: 10,
-          weight: 1,
-          urls: ['https://example.com/model.gguf']
-        }
-      ]
-    }
+    const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+    const { bundle: chatBundle } = materializeChatModel({
+      ...source,
+      id: 'chat-resume',
+      files: [{ ...source.files[0], relPath: 'model.gguf', sha256: sha, sizeBytes: total }]
+    })
+    const dir = localModelStorageService.bundleInstallDir(chatBundle)
     artifactInstalled.mockReturnValue(true)
 
     expect(localModelStorageService.chatDownloadSize(chatBundle)).toEqual({
@@ -588,9 +763,10 @@ describe('chatDownloadSize', () => {
       extracted: 0
     })
 
-    writeBundleFile('model.gguf.part', total)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(path.join(dir, 'model.gguf.part'), Buffer.alloc(total))
     writeFileSync(
-      path.join(installDir, 'model.gguf.part.json'),
+      path.join(dir, 'model.gguf.part.json'),
       JSON.stringify({ sha256: sha, total, chunkBytes, completed: [0] })
     )
     expect(localModelStorageService.chatDownloadSize(chatBundle)).toEqual({
@@ -600,7 +776,7 @@ describe('chatDownloadSize', () => {
     })
 
     writeFileSync(
-      path.join(installDir, 'model.gguf.part.json'),
+      path.join(dir, 'model.gguf.part.json'),
       JSON.stringify({ sha256: 'b'.repeat(64), total, chunkBytes, completed: [0] })
     )
     expect(localModelStorageService.chatDownloadSize(chatBundle)).toEqual({
@@ -611,18 +787,9 @@ describe('chatDownloadSize', () => {
   })
 
   it('isolates bundleRootDir per dynamic cloud model via rootSubdir', () => {
-    const first = {
-      ...BUNDLE,
-      id: 'cloud-a',
-      installDirKey: 'feature.llm.cloud_models' as const,
-      rootSubdir: 'cloud-a'
-    }
-    const second = {
-      ...BUNDLE,
-      id: 'cloud-b',
-      installDirKey: 'feature.llm.cloud_models' as const,
-      rootSubdir: 'cloud-b'
-    }
+    const source = bundledLocalModels.models[0]
+    const first = materializeChatModel({ ...source, id: 'cloud-a' }).bundle
+    const second = materializeChatModel({ ...source, id: 'cloud-b' }).bundle
 
     const dirA = localModelStorageService.bundleRootDir(first)
     const dirB = localModelStorageService.bundleRootDir(second)

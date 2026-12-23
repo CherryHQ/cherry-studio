@@ -1,6 +1,8 @@
 import path from 'node:path'
 
-import type { BundleFile, ModelBundle } from '../catalog/types'
+import type { BundleFile } from '@cherrystudio/provider-registry'
+
+import type { ModelBundle } from '../installation/modelBundles'
 import { applyDerivation } from './derivations'
 import {
   fetchTextVerified,
@@ -39,6 +41,7 @@ export interface BundleDownloadOptions {
   onVerifying?: () => void
   /** Re-validates disk space when a fallback discards a partial file. */
   onDiscardPartial?: () => Promise<void>
+  onFileVerified?: (file: BundleFile) => Promise<void>
 }
 
 function prioritizeHost(urls: readonly string[], host: string): string[] {
@@ -100,6 +103,7 @@ export async function downloadBundleFiles(
         region = url === applyGithubMirror([file.urls.china], githubMirror)[0] ? 'china-first' : 'global-first'
       }
     })
+    await options.onFileVerified?.(file)
     doneWeight += file.weight
     onProgress?.(doneWeight / totalWeight)
   }

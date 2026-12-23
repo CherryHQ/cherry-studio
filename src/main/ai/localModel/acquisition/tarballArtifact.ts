@@ -10,8 +10,6 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { CHINA_NPM_REGISTRY, OFFICIAL_NPM_REGISTRY } from '@main/utils/packageRegistry'
 
-import type { ArtifactPlatformFiles, SharedArtifact } from '../catalog/types'
-import { currentPlatformKey } from '../catalog/types'
 import {
   MIRROR_PROBE_MIN_BYTES,
   type RangeDownloadOptions,
@@ -27,6 +25,8 @@ import {
   orderDownloadUrls,
   readInstallMirrorSettings
 } from './modelSource'
+import type { ArtifactPlatformFiles, SharedArtifact } from './runtimeArtifacts'
+import { currentPlatformKey } from './runtimeArtifacts'
 
 const logger = loggerService.withContext('sharedArtifactAcquisition')
 

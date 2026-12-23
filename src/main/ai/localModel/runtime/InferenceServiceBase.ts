@@ -1,6 +1,7 @@
 import PQueue from 'p-queue'
 
 import { application } from '@application'
+import type { ModelTask } from '@cherrystudio/provider-registry'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn } from '@main/core/lifecycle'
 import type {
@@ -13,14 +14,16 @@ import type {
   UtilityProcessStream
 } from '@main/core/utilityProcess/types'
 import { UtilityProcessError, isUtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'
-import type { LocalModelBundleId, LocalModelCapability } from '@shared/data/presets/localModel'
+import { t } from '@main/i18n'
+import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
-import { getModelBundle } from '../catalog/catalog'
 import { localModelStorageService } from '../installation/LocalModelStorageService'
+import { getBuiltinBundle } from '../installation/modelBundles'
+import { requiredArtifacts } from './modelRuntime'
 
 /**
- * Shared host for local inference utility processes. Each capability gets its own process,
- * so stopping or removing one model cannot reject another capability's in-flight request.
+ * Shared host for local inference utility processes. Each task gets its own process,
+ * so stopping or removing one model cannot reject another task's in-flight request.
  *
  * Process spawning, cancellation, idle release and maintenance barriers belong to
  * `core/utilityProcess`. This layer serializes native inference calls, checks platform
@@ -41,10 +44,10 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     private readonly definition: UtilityProcessDefinition<Contract, unknown> & {
       resolveRuntimeProfile?: () => { id: string }
     },
-    private readonly capability: LocalModelCapability
+    private readonly task: ModelTask
   ) {
     super()
-    this.logger = loggerService.withContext(`InferenceService:${capability}`)
+    this.logger = loggerService.withContext(`InferenceService:${task}`)
   }
 
   protected onInit(): void {
@@ -103,17 +106,25 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     })
   }
 
+  protected inferenceBundle(modelId: LocalModelBundleId) {
+    if (this.task !== 'llm') return getBuiltinBundle(modelId)
+    const installation = localModelStorageService.getInstallation(modelId)
+    if (!installation) throw new Error(t('local_model.errors.chat_not_downloaded'))
+    return installation.bundle
+  }
+
   private async enqueue<T>(
     modelId: LocalModelBundleId,
     signal: AbortSignal | undefined,
     operation: () => Promise<T>
   ): Promise<T> {
-    const unsupportedArtifact = getModelBundle(modelId).requires.find(
+    const bundle = this.inferenceBundle(modelId)
+    const unsupportedArtifact = requiredArtifacts(bundle.runtime).find(
       (id) => !localModelStorageService.isArtifactSupported(id)
     )
     if (unsupportedArtifact) {
       throw new Error(
-        `Local ${this.capability} inference is not supported on this platform: ${unsupportedArtifact} is unavailable.`
+        `Local ${this.task} inference is not supported on this platform: ${unsupportedArtifact} is unavailable.`
       )
     }
     this.assertModelAvailable(modelId)

@@ -12,7 +12,7 @@ sources:
 
 # Local Models
 
-Cherry Studio can run five model capabilities on the user's own machine: knowledge-base
+Cherry Studio can run five model tasks on the user's own machine: knowledge-base
 embedding, PaddleOCR text recognition, speech recognition with FunASR Nano or Qwen3-ASR, speech synthesis with Qwen3-TTS or Kokoro,
 and GGUF chat models through llama.cpp on Apple Silicon, Windows x64, and Linux x64. Their model
 bundles and required native runtimes are fetched on demand rather than shipped in the installer.
@@ -26,44 +26,49 @@ how they come off again, and how inference runs over them once they are there.
 src/main/ai/localModel/
 ├── index.ts                       ← the module's public API; import through it
 ├── LocalModelService.ts           ← management facade: list/status/download/remove/readiness/GC
-├── catalog/
-│   ├── types.ts                   ← ModelBundle, SharedArtifact, InstallState
-│   └── catalog.ts                 ← the single source of truth: every bundle and artifact
 ├── acquisition/
+│   ├── runtimeArtifacts.ts        ← platform archives, binaries and runtime versions
 │   ├── modelSource.ts             ← HuggingFace / ModelScope mirror table
 │   ├── downloadEngine.ts          ← mirror fallback, streaming + sha256, atomic writes
 │   ├── bundleDownload.ts          ← a bundle's files: mirror order, weighted progress
 │   ├── derivations.ts             ← transforms applied to a fetched file before it lands
 │   └── tarballArtifact.ts         ← npm-published native runtimes
 ├── installation/
+│   ├── modelBundles.ts           ← release mapping, desktop paths and engine selection
+│   ├── modelResolution.ts        ← Registry candidates and local release views
 │   ├── LocalModelStorageService.ts ← disk state, installed paths, shared artifacts
 │   └── BundleInstaller.ts          ← one bundle's download/cancel/remove lifecycle
 ├── runtime/
-│   ├── InferenceServiceBase.ts    ← typed utility-process host and per-capability queue
+│   ├── modelRuntime.ts            ← task and engine bindings, required native artifacts
+│   ├── InferenceServiceBase.ts    ← typed utility-process host and per-task queue
 │   ├── inferenceProcess.ts        ← process definitions, typed contracts, init data
 │   ├── inferenceAcceleration.ts   ← platform → execution provider
 │   ├── protocol.ts                ← child init and runtime-profile types
-│   └── utilityEntries/            ← one packaged process entry and handlers per capability
+│   └── utilityEntries/            ← one packaged process entry and handlers per task
 └── capabilities/
-    ├── capabilityHooks.ts         ← removal behavior keyed by capability
+    ├── taskHooks.ts         ← removal behavior keyed by task
     ├── embedding/                 ← facade, protocol, pooling, model paths, limits
     ├── ocr/                       ← facade, protocol, model paths
     ├── asr/                       ← facade, discriminated engine requests, selected model paths
     ├── tts/                       ← facade, complete WAV and bounded PCM contracts
-    └── llm/                       ← chat facade and protocol
+    └── llm/                       ← chat facade, protocol, hardware recommendations and memory estimates
 ```
 
-## The catalog is the only per-model code
+## Model definitions and desktop installation
 
-Installation metadata belongs in `catalog/catalog.ts`. Downloads and removal are generic over
-that catalog. Inference dispatches on the selected bundle’s engine architecture; a new engine
-adds its own typed handler without duplicating installation machinery.
+Provider Registry publishes GGUF candidates in `local-models.json`. The bundled snapshot marks default chat entries with `preset`. Hardware recommendations filter the other candidates. LocalModelService joins the catalog with Storage by bundle ID, keeping local installations visible even if a candidate disappears.
+
+Storage keeps each set of GGUF files under `feature.llm.models/<bundle-id>/<file-set-digest>`. The digest covers the ordered relative paths and SHA-256 values. The downloader verifies each file before Storage records its filesystem identity in `pending.json`. A pending release without reusable data is ignored on restart. Once every file is present, Storage atomically renames the pending manifest to `manifest.json`. An interrupted replacement leaves the previous manifest and weights available. On the next startup, a verified current installation allows Storage to reclaim superseded file sets while preserving a staged replacement. Removal deletes the bundle root.
+
+The manifest records the release, required runtime versions and verified file identities. Loading checks the installed version, file sizes and identities, and runtime availability. A changed file needs repair even when its size matches. Listing models does not hash the weights again.
+
+Provider Registry ships the embedding, OCR, ASR and TTS file lists in `bundledModelAssets` from its data entry. Desktop binds each asset to an installation path and an engine in `installation/modelBundles.ts`. The runtime module defines which engines support each task and which parameters they need. Two models for the same task can use different engines.
 
 ### Bundles
 
-A **bundle** is what a user installs: one capability's files, fetched, verified, reported
+A **bundle** is what a user installs: one task's files, fetched, verified, reported
 and removed as a unit. It is the first-class citizen rather than a single file because a
-capability rarely is one file — OCR needs detection weights, recognition weights and a
+task rarely is one file — OCR needs detection weights, recognition weights and a
 character dictionary, while FunASR needs its encoder, LLM, embedding, tokenizer and
 voice-activity detector.
 
@@ -89,27 +94,40 @@ Bundles and shared artifacts may also declare `provenance`: immutable upstream a
 evidence, plus conversion provenance where downloaded bytes are derived from another model.
 This metadata is for auditability; `repo` or `sources` still own the actual download locations.
 
-### Capabilities and bundles
+### Tasks, capabilities and bundles
 
-Two words, deliberately distinct, both declared in `src/shared/data/presets/localModel.ts`
-so the renderer can speak them too:
-
-- A **capability** classifies models (`embedding`, `ocr`, `asr`, `tts`, `llm`). It does not identify an installation.
-- A **bundle id** identifies the exact model files/format/quantization a user installs.
+- A **task** (`ModelTask` in Provider Registry) selects the model's job and runtime hooks.
+  Each bundle has one task among `embedding`, `ocr`, `asr`, `tts` and `llm`.
+- A **capability** (`ModelCapability` in Provider Registry) describes a supported feature.
+  An `llm` model can support both `reasoning` and `function-call`.
+- A **bundle ID** identifies a logical model selection across release changes.
   Status, download, cancellation, removal and inference preserve this identity.
+- A **release ID** identifies a GGUF bundle's base model, format, ordered file roles, paths, sizes and hashes, engine, context limits, input modalities, thinking toggle and sampling defaults. Changes to labels, download mirrors or hardware recommendations preserve the ID. Runtime artifact versions are pinned separately in the manifest.
 
-`DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY` holds recommendations for consumers without a model
-selector. `isDefaultModelReady(capability)` is only for those consumers; selected models use
+`DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK` holds recommendations for consumers without a model
+selector. `isDefaultModelReady(task)` is only for those consumers; selected models use
 `isModelReady(bundleId)` or `refreshStatus(bundleId)`. Installing A must never make B ready.
-The catalog allows multiple bundles with the same capability. Engine process initialization
+The catalog allows multiple bundles with the same task. Engine process initialization
 names its runtime artifacts directly; it does not resolve them through a default model.
+
+For GGUF models, `chatVersions(id)` exposes the Registry candidate, committed installation and pending installation independently. An active installer keeps its selected bundle until the operation finishes.
+
+| Operation | Data source |
+| --- | --- |
+| Status and settings | Committed installation, then pending installation, then available candidate |
+| Download | Available candidate. After withdrawal only a pending download can resume. |
+| Inference | Committed installation with verified files and a usable runtime |
+| Cancel | Active installer |
+| Remove | Local installation or pending download. Removal of an absent model succeeds without deleting files. |
+
+Storage restores each manifest independently. Both manifests must already contain a normalized release. If parsing would add defaults or change any stored value, Storage ignores that manifest. A damaged pending manifest leaves the committed installation available.
+
+Runtime IDs must match the release. Each verification record must reference a declared file and match its expected size. A committed manifest must cover every file. A pending manifest can cover a subset. Releases with identical weights can reuse those files while keeping their inference settings separate until commit.
 
 ### Shared artifacts
 
 A **shared artifact** is a pinned native runtime. Embedding and OCR use
-`onnxruntime-node`; FunASR and Kokoro use `sherpa-onnx`; Qwen3-ASR and Qwen3-TTS share a Cherry-distributed mlx-node archive. Bundles declare what they need in `requires`, and
-that declaration is what makes the runtime removable: it outlives a bundle exactly as long
-as another *installed* bundle still requires it.
+`onnxruntime-node`; FunASR and Kokoro use `sherpa-onnx`; Qwen3-ASR and Qwen3-TTS share a Cherry-distributed mlx-node archive. The `requiredArtifacts` function in `runtime/modelRuntime.ts` derives dependencies from the selected engine. Installation, manifest recovery and cleanup use the same function. A shared archive stays on disk while another installed bundle needs it.
 
 `platforms` is a support matrix, not just a path table. A missing entry means the artifact
 ships nothing there, so every bundle requiring it reads as `unsupported` rather than
@@ -117,7 +135,7 @@ offering a download that could only fail. Each entry pins its npm package and ta
 and lists the files extracted for that target. `onnxruntime-node` selects a platform subtree
 from one package and has no Intel Mac build; `sherpa-onnx` uses one npm package per platform
 (including Windows ARM64 via `@cherrystudio/sherpa-onnx-win32-arm64`, pinned in
-`catalog/sherpaRuntimeRelease.json`), and `llama-server` and `ffmpeg` likewise ship platform
+`acquisition/sherpaRuntimeRelease.json`), and `llama-server` and `ffmpeg` likewise ship platform
 packages under `@cherrystudio/*`, resolving across `npmmirror` / `npmjs` (and any user
 `npmRegistry` override).
 
@@ -222,7 +240,7 @@ still reports not-installed.
 - Model files: `{userData}/Runtime/models/pp-ocrv6/` (for the OCR bundle; the files sit directly
   in that directory, with the names from its `files` list).
 - Shared runtime: `{userData}/Toolchain/onnxruntime/<installSubdir>/` for the platform in
-  `catalog.ts`, such as `napi-v6/linux/x64`. This part is platform- and architecture-specific,
+  `acquisition/runtimeArtifacts.ts`, such as `napi-v6/linux/x64`. This part is platform- and architecture-specific,
   so copy it from a machine that matches the target.
 
 Model files are platform-independent and can come from any machine. The `Toolchain` contents
@@ -248,7 +266,7 @@ weighted progress scale. Two consequences worth keeping:
   may predate it entirely. Wiping them would turn a failed ~40MB runtime fetch into the loss
   of a complete ~614MB model.
 
-What a capability contributes is narrow, and only what the generic installation layer cannot know:
+What a task contributes is narrow, and only what the generic installation layer cannot know:
 refusing removal while the model is still referenced, releasing the inference worker around
 the delete, any housekeeping once the files are gone, and mirroring the install state into
 data that should exist only while the model is installed (`syncInstallState`).
@@ -257,11 +275,10 @@ data that should exist only while the model is installed (`syncInstallState`).
 
 Removing a bundle has two independent questions, and they are answered in different places:
 
-- **Is the bundle itself still in use?** A capability-specific concern — the embedding
+- **Is the bundle itself still in use?** A task-specific concern — the embedding
   model checks whether any knowledge base still references it, and refuses if so. This
-  guard belongs with the capability, not with the generic installation layer.
-- **Is a shared artifact still needed?** A structural question answered from `requires`:
-  the artifact goes when no other installed bundle declares it.
+  guard belongs with the task, not with the generic installation layer.
+- **Is a shared artifact still needed?** The service removes an artifact only when no other installed bundle needs it.
 
 `removeModelThen(bundleId, after)` blocks new and queued requests for that model. It stops
 and awaits the worker only when that model is resident, before deleting open weight files.
@@ -276,7 +293,7 @@ either makes GC skip the artifact or waits for an already-started removal before
 
 ## Runtime
 
-Inference runs in an Electron `UtilityProcess`, **one per capability**. Sharing a single
+Inference runs in an Electron `UtilityProcess`, **one per task**. Sharing a single
 process would mean that cancelling an OCR download — which must release the file handles on
 its weights — also evicts the 600MB embedding pipeline an unrelated knowledge-base index is
 mid-way through. Separate processes isolate native runtimes, pending requests and termination.
@@ -296,7 +313,7 @@ runtime profile; `UtilityProcessManager` owns spawning, cancellation, idle relea
 
 ### Protocol
 
-`inferenceProcess.ts` declares one typed utility-process contract per capability. Connect-time
+`inferenceProcess.ts` declares one typed utility-process contract per task. Connect-time
 init data carries the app root, artifact-path map and runtime profile; request and result
 payloads live beside their facade under `capabilities/<name>/protocol.ts`. The core utility-
 process layer owns request ids, structured cloning, cancellation, errors and child logging.
@@ -306,12 +323,12 @@ so each client and child handler share the exact input, output and event contrac
 
 ### Utility-process entries
 
-Each capability has a packaged entry under `runtime/utilityEntries/`, built separately from
+Each task has a packaged entry under `runtime/utilityEntries/`, built separately from
 the main process. The entry calls `serveUtilityProcess` with its typed handlers and shares only
 child-safe package loading, model caching, cleanup and hardware fallback from
 `inferenceRuntime.ts`.
 
-Adding a capability is therefore a new contract, handler and utility-process entry, not
+Adding a task is therefore a new contract, handler and utility-process entry, not
 another branch in a shared request dispatcher. Models load by absolute path; downloading and
 proxy policy remain in the main process.
 
@@ -349,7 +366,7 @@ Commands use one generic IPC surface (`local_model.*`), addressed by bundle id:
 
 | Route | Purpose |
 |---|---|
-| `list` | Everything installable, with each bundle's capability (and a chat model's memory fit and the GPU vendor it is tuned for), plus the `host` snapshot those fits were computed from (CPU, GPU name and vendor, a detected NPU, total and available memory, free disk, the active backend, every chat backend's status, and whether a GPU runtime fell back to CPU) |
+| `list` | Available and local models, with each bundle's `task` (and a chat model's memory fit and the GPU vendor it is tuned for), plus the `host` snapshot those fits were computed from (CPU, GPU name and vendor, a detected NPU, total and available memory, free disk, the active backend, every chat backend's status, and whether a GPU runtime fell back to CPU) |
 | `get_status` / `download` / `cancel` / `remove` | That bundle's lifecycle |
 | `get_acceleration_capability` | Whether this platform has a hardware provider |
 
@@ -370,37 +387,42 @@ The renderer observes the map with the read-only `useSharedCacheValue` hook. On 
 snapshot; it ignores the response body. Disk remains the durable fact, Shared Cache is the
 cross-window projection, and an old RPC completion has no renderer state to overwrite.
 
+Chat rows expose independent `versions.installed`, `versions.pending` and `versions.available` summaries with release ID, engine, default context size and weight bytes. Different IDs indicate different releases without implying chronological order. The row shows the installed release first, then pending, then available. Registry labels and recommendations apply only when the candidate matches the displayed release.
+
 The settings cards render from `list`, one card per bundle. Chat models come first; the other
-capabilities follow as supporting models, each card labelled with its capability's i18n key. A
-capability filter, a hardware-vendor filter, a download-state filter and a search box narrow the
+tasks follow as supporting models, each card labelled with its task's i18n key. A
+task filter, a hardware-vendor filter, a download-state filter and a search box narrow the
 grid. The vendor filter applies to chat models only: Recommended lists those without `tunedFor`,
 and each vendor lists the bundles a team measurement tuned for it. The host's GPU vendor is marked
 as this machine. Chat models rated
 Incompatible (or unsupported on this platform) stay hidden behind a count until the user reveals
 them, searches for them, or filters by download state. The header button shows the `host`
 snapshot (a detected NPU is listed as not enabled; nothing runs on it), lists the chat backends on
-demand, and holds the embedding/OCR acceleration switch. Shipping a new capability therefore
+demand, and holds the embedding/OCR acceleration switch. Shipping a new task therefore
 needs no new route or handler, but does require the catalog, shared vocabulary and presentation
 described below.
 
 ## Adding a model
 
-1. Add a `ModelBundle` to `catalog/catalog.ts` — every file with a real `sha256`
+For GGUF chat models, edit `packages/provider-registry/src/localModels.ts`, run `pnpm --filter @cherrystudio/provider-registry generate:local`, and commit the generated catalog with its source. Include the release in a hardware profile or give it a global priority or fit. Provider Registry publishes the snapshot through its existing versioned workflow.
+
+For other tasks, follow the desktop bundle checklist.
+
+1. Declare the model in `packages/provider-registry/src/localModelAssets.ts` and bind it in `installation/modelBundles.ts` — every file with a real `sha256`
    (see [Obtaining a checksum](#obtaining-a-checksum)) and a `minBytes` floor.
 2. Add its install directory to the path registry as a `feature.*` key
    (see [paths/README](../../../../src/main/core/paths/README.md)).
 3. If it needs a native runtime that is not already a `SharedArtifact`, add one and list
    every platform it ships binaries for — omissions are what make a platform unsupported.
-4. Add its id — and, for a new capability, that capability and its bundle mapping — to
-   `src/shared/data/presets/localModel.ts`.
-5. Add its removal hooks in `capabilities/capabilityHooks.ts`.
+4. Built-in IDs come from the keys of `bundledModelAssets`. Set the default for a new task in `src/shared/data/presets/localModel.ts`. Declare any new task in `MODEL_TASK` in `packages/provider-registry/src/schemas/enums.ts`.
+5. Add its removal hooks in `capabilities/taskHooks.ts`.
 6. Add the model's name key and source links in `LocalModelsSection`. Add an icon for a new
-   capability.
-7. For a new capability, add a directory under `capabilities/` containing its request/result
+   task.
+7. For a new task, add a directory under `capabilities/` containing its request/result
    maps and facade service, plus a typed utility-process entry and handlers.
 
 The catalog's own test suite enforces the mechanical parts (checksum present and
-well-formed, keys and paths unique, `requires` resolvable), so a missed field fails in CI
+well-formed, keys and paths unique, runtime artifacts resolvable), so a missed field fails in CI
 rather than on a user's machine.
 
 ## Local chat
@@ -409,12 +431,11 @@ The `inference.llm` utility process owns the local chat runtime. Qwen3.5, Qwen3.
 use the pinned llama.cpp server with a matching multimodal projector. The worker starts one
 authenticated server on loopback. Its stdin is tied to the worker lifetime. Windows and Linux
 x64 use the Vulkan build with CPU backends. Apple Silicon uses Metal. The installer verifies
-both the runtime archive and the projector. Upgrading an existing installation fetches only
-the missing files. A previous installation can continue serving text during that upgrade. The same installation downloads pinned `ffmpeg` and `ffprobe` binaries into the application toolchain.
+both the runtime archive and the projector. Retries reuse verified files within the same file set. A replacement uses its own directory while the previous installation remains available. The same installation downloads pinned `ffmpeg` and `ffprobe` binaries into the application toolchain.
 Video-capable models share this download. The server receives its directory via `--video-ffmpeg-dir`.
 Opening Local Models or installing a text-only model does not download the video tools.
 
-LFM2.5 Instruct and gpt-oss use node-llama-cpp. Its native
+MiniCPM5 uses the text-only llama.cpp server without a projector or video tools. LFM2.5 Instruct and gpt-oss use node-llama-cpp. Its native
 binaries are the `node-llama-cpp` shared artifact (the npm `@node-llama-cpp/<platform>` package);
 the JS package is an app dependency patched to load them from the artifact directory.
 Apple Silicon uses Metal on macOS 14 and later. Windows and Linux x64 fetch the CPU archive.
@@ -423,7 +444,7 @@ directory. The worker checks for every required file before loading the chosen b
 the GPU addon fails to initialize, the worker opens the CPU backend. Each platform requires
 packaged verification before its models can earn a hardware recommendation.
 
-The process differs from the other capabilities because a chat model is large and conversations
+The process differs from the other tasks because a chat model is large and conversations
 are long:
 
 - Cancelling an active request stops generation and leaves resident weights available to the next request.
@@ -453,7 +474,7 @@ Without a matching trial, the rating estimates capacity. When no backend-specifi
 
 The historical Qwen3.5 4B Metal trial used node-llama-cpp. Multimodal bundles use size-based ratings until measurements exist for the current runtime.
 
-LFM2.5-1.2B-Instruct Q4_K_M, Gemma 4 E4B IT Q4_0, gpt-oss-20b MXFP4, and Qwen3.8-Flash-Next IQ4_NL can be deployed on supported hosts while their agent tool round trips await validation. Settings sorts cards within each capability by total model file size, counting both Qwen3.8 shards and placing unknown sizes last. A missing performance rating permits deployment. The agent model selector exposes models once installation finishes.
+LFM2.5-1.2B-Instruct Q4_K_M, Gemma 4 E4B IT Q4_0, gpt-oss-20b MXFP4, and Qwen3.8-Flash-Next IQ4_NL can be deployed on supported hosts while their agent tool round trips await validation. Settings sorts cards within each task by total model file size, counting both Qwen3.8 shards and placing unknown sizes last. A missing performance rating permits deployment. The agent model selector exposes models once installation finishes.
 
 Settings shows one localized use case per model and the rating as an icon and text. The remaining download size includes missing weights and the selected runtime archives. Before a transfer the installer checks available disk space for both the compressed archives and their extracted contents. On a shared volume it accounts for the archives being discarded before the weights arrive. Choosing a ready chat model opens the agent creation wizard with the local model selected.
 
@@ -470,7 +491,7 @@ Changing the context window recreates the context on the next request.
 
 The AI SDK side is the `local-llm` provider (`provider/custom/localLlm`), separate from
 `local-embedding`. The seeder creates its provider row and one model row per chat bundle, with
-the bundle id as `modelId`. Rows start **disabled**: the `llm` capability's `syncInstallState`
+the bundle id as `modelId`. Rows start **disabled**: the `llm` task's `syncInstallState`
 enables a row once the bundle is installed and disables it after removal, and
 `LocalModelService` re-syncs from disk at startup. The files on disk remain the install state;
 enabled rows appear in the model selector and under **Local Models** in provider settings.
@@ -481,8 +502,7 @@ Removing the last installed chat model hides the provider.
 
 ## Known limits
 
-- No remote catalog. Adding a model means shipping a release; nothing fetches the model
-  list at runtime.
+- Adding a native runtime or a new model format requires a desktop release.
 - No streaming download resume. A failed download restarts that file from zero.
 - ASR, embedding and OCR still return complete results. Qwen3-TTS also supports bounded PCM
   output; continuous ASR input and transcription revisions are separate capabilities.
@@ -495,8 +515,7 @@ Removing the last installed chat model hides the provider.
 ## Downloadable Qwen3-TTS
 
 The initial package is CustomVoice 0.6B, affine 8-bit/group-size 64, with the dense speech
-codec. The mlx-node commit, model revision, archive and every model-file digest are pinned in
-`catalog/mlxNodeRelease.json`. The JavaScript API is an application dependency,
+codec. The native runtime is pinned in `acquisition/mlxNodeRelease.json`. The model revision and file digests live in `packages/provider-registry/src/qwen3TtsRelease.json`. The JavaScript API is an application dependency,
 `@cherrystudio/mlx-tts`, pinned to a commit in the
 [CherryHQ/mlx-node fork](https://github.com/CherryHQ/mlx-node/tree/cherry/tts-package/distribution).
 The fork owns package generation; Cherry Studio does not compile MLX or repackage its API.
@@ -567,7 +586,7 @@ changes preserve compatible voices. Unsupported combinations remain unavailable.
 `qwen3-asr-1.7b-8bit` provides complete-audio and streaming PCM recognition on Apple Silicon with macOS 26.2+.
 It uses the existing MLX native artifact shared with Qwen3-TTS and an application-owned
 `@cherrystudio/mlx-asr` JavaScript package. Its official 1.7B checkpoint, conversion revision,
-standard safetensors shards and checksums are pinned in `catalog/qwen3AsrRelease.json`.
+standard safetensors shards and checksums are pinned in `packages/provider-registry/src/qwen3AsrRelease.json`.
 The audio encoder stays dense; the decoder uses affine 8-bit/group-size 64 quantization.
 Model files use pinned GitHub release assets and a pinned ModelScope revision, with the same
 SHA-256 at both sources. China egress prefers ModelScope; other regions prefer GitHub.

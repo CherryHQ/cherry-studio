@@ -2,7 +2,7 @@ import type { JSONSchema7 } from '@ai-sdk/provider'
 
 import type { UtilityProcessMethod } from '@main/core/utilityProcess/types'
 
-import type { ChatModelRuntime } from '../../catalog/types'
+import type { ChatModelRuntime } from '../../runtime/modelRuntime'
 
 /** `code` of the error a generation fails with when the prompt does not fit the model's context. */
 export const LLM_CONTEXT_OVERFLOW = 'context_overflow'

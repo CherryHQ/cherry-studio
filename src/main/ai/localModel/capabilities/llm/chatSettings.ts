@@ -8,8 +8,13 @@ import {
 } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
-import { getModelBundle, resolveLocalLlmModel } from '../../catalog/catalog'
-import { localModelCloudCatalog } from '../../catalog/cloudCatalog'
+import { sameChatRelease } from '../../installation/modelBundles'
+import { chatVersions, displayedChat } from '../../installation/modelResolution'
+
+let recommendations: ReadonlyMap<string, { contextSize?: number }> = new Map()
+export function setChatRecommendations(value: typeof recommendations) {
+  recommendations = value
+}
 
 const key = 'feature.local_model.chat_settings'
 // Agent prompts plus tool definitions (~18k tokens) overflow smaller cloud defaults like 4096/8192.
@@ -19,11 +24,21 @@ function fitsModel(settings: LocalChatSettings, contextWindow: number): boolean 
   return Math.max(settings.contextSize, settings.maxInputTokens, settings.maxOutputTokens) <= contextWindow
 }
 
+export function resolveLocalLlmModel(id: LocalModelBundleId) {
+  return displayedChat(chatVersions(id))?.llmModel
+}
+
 export function getLocalChatSettings(id: LocalModelBundleId) {
-  const runtime = getModelBundle(id).runtime?.chat
-  const model = resolveLocalLlmModel(id)
-  if (!runtime || !model) throw new Error(`${id} is not a local chat model`)
-  const cloudContext = localModelCloudCatalog.getCachedEntry(id)?.contextSize
+  const versions = chatVersions(id)
+  const { available } = versions
+  const selected = displayedChat(versions)
+  if (!selected) throw new Error(`${id} is not a local chat model`)
+  const runtime = selected.bundle.runtime.config
+  const model = selected.llmModel
+  const cloudContext =
+    available && sameChatRelease(selected.bundle, available.bundle)
+      ? (recommendations.get(id)?.contextSize ?? available.bundle.release.contextSize)
+      : undefined
   const contextSize =
     cloudContext !== undefined && cloudContext <= model.contextWindow
       ? Math.min(model.contextWindow, Math.max(cloudContext, MIN_CLOUD_DEFAULT_CONTEXT_SIZE))

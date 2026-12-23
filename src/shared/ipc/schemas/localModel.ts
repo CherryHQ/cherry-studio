@@ -1,10 +1,10 @@
 import * as z from 'zod'
 
+import { MODEL_TASK, objectValues } from '@cherrystudio/provider-registry'
 import { localChatSettingsPatchSchema, localChatSettingsSchema } from '@shared/data/presets/localLlm'
 import {
   isValidLocalModelBundleId,
   LOCAL_CHAT_MODEL_FITS,
-  LOCAL_MODEL_CAPABILITIES,
   LOCAL_MODEL_DOWNLOAD_RESULTS,
   LOCAL_MODEL_ERROR_CODES,
   LOCAL_MODEL_HARDWARE_VENDORS,
@@ -27,6 +27,13 @@ import { defineRoute } from '../define'
 const bundleIdSchema = z.string().refine(isValidLocalModelBundleId, 'Invalid local model bundle id')
 const bundleInput = z.object({ id: bundleIdSchema })
 
+const chatRelease = z.object({
+  releaseId: z.string(),
+  engine: z.enum(['llama-server', 'node-llama-cpp']),
+  contextSize: z.number(),
+  weightBytes: z.number()
+})
+
 // ── Request: renderer→main calls (zod values, always parsed) ──
 export const localModelRequestSchemas = {
   'local_model.get_chat_settings': defineRoute({
@@ -46,7 +53,7 @@ export const localModelRequestSchemas = {
     input: z.void(),
     output: z.object({ supported: z.boolean() })
   }),
-  // Everything installable, in catalog order. `capability` is what the cards render
+  // Everything installable, in catalog order. `task` is what the cards render
   // their name/icon from, so a new bundle needs no component change. Chat models add the
   // estimated memory at the default context size and how that fits this machine; `host`
   // is the machine snapshot those fit ratings were computed from.
@@ -77,8 +84,15 @@ export const localModelRequestSchemas = {
       models: z.array(
         z.object({
           id: bundleIdSchema,
-          capability: z.enum(LOCAL_MODEL_CAPABILITIES),
+          task: z.enum(objectValues(MODEL_TASK)),
           weightBytes: z.number().optional(),
+          versions: z
+            .object({
+              installed: chatRelease.optional(),
+              pending: chatRelease.optional(),
+              available: chatRelease.optional()
+            })
+            .optional(),
           tunedFor: z.enum(LOCAL_MODEL_HARDWARE_VENDORS).optional(),
           priority: z.number().optional(),
           fitSource: z.enum(['cloud', 'local']).optional(),

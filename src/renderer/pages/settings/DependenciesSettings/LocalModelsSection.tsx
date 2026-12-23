@@ -26,6 +26,7 @@ import type { FC, ReactNode } from 'react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { ModelTask } from '@cherrystudio/provider-registry'
 import {
   Badge,
   Button,
@@ -72,12 +73,10 @@ import { getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
-  type BuiltinLocalModelBundleId,
-  LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY,
+  LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalChatModelFit,
-  type LocalModelBundleId,
-  type LocalModelCapability
+  type LocalModelBundleId
 } from '@shared/data/presets/localModel'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { OutputFor } from '@shared/ipc/types'
@@ -94,9 +93,9 @@ const GROUP_TITLE_KEYS = {
   asr: 'settings.dependencies.localModels.group.asr',
   tts: 'settings.dependencies.localModels.group.tts',
   llm: 'settings.dependencies.localModels.group.llm'
-} as const satisfies Record<LocalModelCapability, string>
+} as const satisfies Record<ModelTask, string>
 
-const SECTION_ORDER: readonly LocalModelCapability[] = ['llm', 'embedding', 'ocr', 'asr', 'tts']
+const SECTION_ORDER: readonly ModelTask[] = ['llm', 'embedding', 'ocr', 'asr', 'tts']
 
 /** The page's tabs: speech recognition and synthesis share one audio tab. */
 const CATEGORY_LABEL_KEYS = {
@@ -106,8 +105,7 @@ const CATEGORY_LABEL_KEYS = {
   audio: 'settings.dependencies.localModels.category.audio'
 } as const
 type Category = keyof typeof CATEGORY_LABEL_KEYS
-const categoryOf = (capability: LocalModelCapability): Category =>
-  capability === 'asr' || capability === 'tts' ? 'audio' : capability
+const categoryOf = (task: ModelTask): Category => (task === 'asr' || task === 'tts' ? 'audio' : task)
 
 /** Spec AC1: each fit keeps its icon and label; the Badge variant carries the tone. */
 const FIT_BADGES = {
@@ -186,7 +184,7 @@ const ENGINE_STATUS_KEYS = {
 
 const BACKEND_LABELS = { metal: 'Metal', cuda: 'CUDA', vulkan: 'Vulkan', cpu: 'CPU' } as const
 
-/** Display metadata belongs to the installed model, not its capability. */
+/** Display metadata belongs to the installed model, not its task. */
 const MODEL_CARDS = {
   'qwen3-asr-1.7b-8bit': {
     icon: <Mic className="size-4" />,
@@ -300,7 +298,7 @@ const MODEL_CARDS = {
     sources: ['unsloth/Qwen3.6-35B-A3B-GGUF']
   }
 } as const satisfies Record<
-  BuiltinLocalModelBundleId,
+  string,
   {
     icon: ReactNode
     /** Only when the model's id does not resolve to its vendor's logo. */
@@ -318,7 +316,7 @@ type ListedModels = OutputFor<'local_model.list'>
 type ListedModel = ListedModels['models'][number]
 type Host = ListedModels['host']
 type CategoryTab = 'all' | Category
-type BuiltinCard = (typeof MODEL_CARDS)[BuiltinLocalModelBundleId]
+type BuiltinCard = (typeof MODEL_CARDS)[keyof typeof MODEL_CARDS]
 
 function builtinCardFor(id: LocalModelBundleId): BuiltinCard | undefined {
   return Object.hasOwn(MODEL_CARDS, id) ? (MODEL_CARDS as Partial<Record<string, BuiltinCard>>)[id] : undefined
@@ -469,18 +467,18 @@ const FitBadge: FC<{ fit: LocalChatModelFit }> = ({ fit }) => {
 
 interface ModelRowProps extends ListedModel {
   /** Shown as the row's subtitle when the group mixes capabilities. */
-  showCapability: boolean
+  showTask: boolean
   onCreateAgent: (modelId: UniqueModelId) => void
   onFreeSpace: () => void
 }
 
 const ModelRow: FC<ModelRowProps> = ({
   id,
-  capability,
+  task,
   weightBytes,
   display,
   memory,
-  showCapability,
+  showTask,
   onCreateAgent,
   onFreeSpace
 }) => {
@@ -509,13 +507,13 @@ const ModelRow: FC<ModelRowProps> = ({
     download,
     cancel,
     enable
-  } = useLocalModelRow(id, name, capability === 'llm' ? onCreateAgent : undefined)
-  const isChat = capability === 'llm'
+  } = useLocalModelRow(id, name, task === 'llm' ? onCreateAgent : undefined)
+  const isChat = task === 'llm'
   const ready = status === 'ready'
   const downloading = status === 'downloading'
   const retrying = status === 'error'
   const fit = isChat ? (status === 'unsupported' ? 'not_recommended' : (memory?.fit ?? 'unverified')) : null
-  const subtitle = vendor ?? (showCapability ? t(GROUP_TITLE_KEYS[capability]) : null)
+  const subtitle = vendor ?? (showTask ? t(GROUP_TITLE_KEYS[task]) : null)
 
   // Before the first status scan reports what is missing, the catalog size is the best estimate.
   const pendingBytes = remainingDownloadBytes ?? weightBytes
@@ -719,12 +717,7 @@ const ModelRow: FC<ModelRowProps> = ({
             </DropdownMenu>
           )}
           {settingsOpen && ready && (
-            <LocalModelSettingsDrawer
-              modelId={id}
-              name={name}
-              capability={capability}
-              onClose={() => setSettingsOpen(false)}
-            />
+            <LocalModelSettingsDrawer modelId={id} name={name} task={task} onClose={() => setSettingsOpen(false)} />
           )}
         </div>
       </SettingRow>
@@ -850,7 +843,7 @@ const MachineButton: FC<{ host: Host; accelerationSupported: boolean }> = ({ hos
 
 /**
  * Local model download rows, one per installable bundle as reported by the registry.
- * Language models come first; each remaining capability renders in its own group.
+ * Language models come first; each remaining task renders in its own group.
  */
 const LocalModelsSection: FC = () => {
   const { t, i18n } = useTranslation()
@@ -866,7 +859,7 @@ const LocalModelsSection: FC = () => {
   const [query, setQuery] = useState('')
   const [showIncompatible, setShowIncompatible] = useState(false)
   const snapshots = useSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)
-  const cloudCatalogRevision = useSharedCacheValue(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY) ?? 0
+  const registryRevision = useSharedCacheValue(LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY) ?? 0
   const statusOf = (id: LocalModelBundleId) => snapshots?.[id]?.status ?? 'not_downloaded'
 
   useEffect(() => {
@@ -900,13 +893,13 @@ const LocalModelsSection: FC = () => {
     return () => {
       mounted = false
     }
-  }, [cloudCatalogRevision])
+  }, [registryRevision])
 
   const unsupported =
-    models.length > 0 && models.every((model) => model.capability !== 'llm' && statusOf(model.id) === 'unsupported')
+    models.length > 0 && models.every((model) => model.task !== 'llm' && statusOf(model.id) === 'unsupported')
   const isDownloaded = (model: ListedModel) => statusOf(model.id) === 'ready'
   const available = models
-    .filter((model) => model.capability === 'llm' || statusOf(model.id) !== 'unsupported')
+    .filter((model) => model.task === 'llm' || statusOf(model.id) !== 'unsupported')
     .sort((a, b) => {
       const aDownloaded = Number(isDownloaded(a))
       const bDownloaded = Number(isDownloaded(b))
@@ -918,7 +911,7 @@ const LocalModelsSection: FC = () => {
     })
   // Language models come first: they are what most people open this page for.
   const categories = (Object.keys(CATEGORY_LABEL_KEYS) as Category[]).filter((category) =>
-    available.some((model) => categoryOf(model.capability) === category)
+    available.some((model) => categoryOf(model.task) === category)
   )
   const activeTab = tab === 'all' || categories.includes(tab) ? tab : 'all'
   const rawQuery = query.trim().toLowerCase()
@@ -927,12 +920,11 @@ const LocalModelsSection: FC = () => {
   const scoped = rawQuery
     ? available
     : available.filter(
-        (model) =>
-          model.capability !== 'llm' || !model.tunedFor || model.tunedFor === host?.gpuVendor || isDownloaded(model)
+        (model) => model.task !== 'llm' || !model.tunedFor || model.tunedFor === host?.gpuVendor || isDownloaded(model)
       )
-  const inTab = scoped.filter((model) => activeTab === 'all' || categoryOf(model.capability) === activeTab)
+  const inTab = scoped.filter((model) => activeTab === 'all' || categoryOf(model.task) === activeTab)
   const incompatible = (model: ListedModel) =>
-    model.capability === 'llm' &&
+    model.task === 'llm' &&
     !isDownloaded(model) &&
     (statusOf(model.id) === 'unsupported' || model.memory?.fit === 'not_recommended')
   const matchesQuery = (model: ListedModel) => {
@@ -964,7 +956,7 @@ const LocalModelsSection: FC = () => {
       <ModelRow
         key={model.id}
         {...model}
-        showCapability={activeTab === 'audio'}
+        showTask={activeTab === 'audio'}
         onCreateAgent={(modelId) => {
           // One wizard at a time: a download finishing meanwhile only reports that it is ready.
           if (agentModel) {
@@ -1014,10 +1006,10 @@ const LocalModelsSection: FC = () => {
 
   const sections =
     activeTab === 'all'
-      ? SECTION_ORDER.map((capability) => ({
-          key: capability,
-          title: t(GROUP_TITLE_KEYS[capability]),
-          models: visible.filter((model) => model.capability === capability)
+      ? SECTION_ORDER.map((task) => ({
+          key: task,
+          title: t(GROUP_TITLE_KEYS[task]),
+          models: visible.filter((model) => model.task === task)
         }))
       : [{ key: activeTab, title: null, models: visible }]
 
@@ -1084,7 +1076,7 @@ const LocalModelsSection: FC = () => {
                     <>
                       {t(CATEGORY_LABEL_KEYS[category])}
                       <span className="ml-1 text-foreground-tertiary tabular-nums">
-                        {scoped.filter((model) => categoryOf(model.capability) === category).length}
+                        {scoped.filter((model) => categoryOf(model.task) === category).length}
                       </span>
                     </>
                   )

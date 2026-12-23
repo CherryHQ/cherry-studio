@@ -5,8 +5,8 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { SHARED_ARTIFACTS } from '../../catalog/catalog'
-import mlxNodeRelease from '../../catalog/mlxNodeRelease.json'
+import mlxNodeRelease from '../../acquisition/mlxNodeRelease.json'
+import { SHARED_ARTIFACTS } from '../../acquisition/runtimeArtifacts'
 
 let modelDir: string
 

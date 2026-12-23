@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import type { LocalModelRelease } from '@cherrystudio/provider-registry'
 import { createUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 
 import type { LocalModelBundleId } from './localModel'
@@ -47,77 +48,18 @@ export interface LocalLlmModel {
   thinkingToggle?: boolean
 }
 
-export const LOCAL_LLM_MODELS = [
-  {
-    bundleId: 'qwen3.5-4b-q4_k_m',
-    inputModalities: ['text', 'image', 'video'],
-    name: 'Qwen3.5 4B',
-    group: 'Qwen',
-    contextWindow: 262_144,
-    thinkingToggle: true
-  },
-  {
-    bundleId: 'qwen3.5-9b-q4_k_m',
-    inputModalities: ['text', 'image', 'video'],
-    name: 'Qwen3.5 9B',
-    group: 'Qwen',
-    contextWindow: 262_144,
-    thinkingToggle: true
-  },
-  {
-    bundleId: 'qwen3.5-4b-q4_0',
-    inputModalities: ['text', 'image', 'video'],
-    name: 'Qwen3.5 4B Q4_0',
-    group: 'Qwen',
-    contextWindow: 262_144,
-    thinkingToggle: true
-  },
-  {
-    bundleId: 'qwen3.5-9b-q4_0',
-    inputModalities: ['text', 'image', 'video'],
-    name: 'Qwen3.5 9B Q4_0',
-    group: 'Qwen',
-    contextWindow: 262_144,
-    thinkingToggle: true
-  },
-  {
-    bundleId: 'qwen3.6-35b-a3b-iq4_xs',
-    inputModalities: ['text', 'image', 'video'],
-    name: 'Qwen3.6 35B A3B',
-    group: 'Qwen',
-    contextWindow: 262_144,
-    thinkingToggle: true
-  },
-  // LiquidAI supports 32,768 tokens even though the GGUF header allows 128,000 positions.
-  {
-    bundleId: 'lfm2.5-1.2b-q4_k_m',
-    inputModalities: ['text'],
-    name: 'LFM2.5-1.2B-Instruct',
-    group: 'LiquidAI',
-    contextWindow: 32_768
-  },
-  {
-    bundleId: 'gemma-4-e4b-it-q4_0',
-    inputModalities: ['text', 'image', 'audio', 'video'],
-    name: 'Gemma 4 E4B IT',
-    group: 'Gemma',
-    contextWindow: 131_072
-  },
-  {
-    bundleId: 'gpt-oss-20b-mxfp4',
-    inputModalities: ['text'],
-    name: 'gpt-oss-20b',
-    group: 'OpenAI',
-    contextWindow: 131_072
-  },
-  {
-    bundleId: 'qwen3.8-flash-next-iq4_nl',
-    inputModalities: ['text', 'image', 'video'],
-    name: 'Qwen3.8-Flash-Next',
-    group: 'Qwen',
-    contextWindow: 262_144
+export function localLlmModelFromRelease(entry: LocalModelRelease): LocalLlmModel {
+  const { id, name, group, contextWindow, inputModalities, thinkingToggle } = entry
+  const label = typeof name === 'string' ? name : (name['en-US'] ?? name['zh-CN'] ?? Object.values(name)[0])
+  return {
+    bundleId: id,
+    name: label?.trim() || id,
+    group,
+    contextWindow,
+    inputModalities,
+    ...(thinkingToggle && { thinkingToggle })
   }
-] as const satisfies readonly LocalLlmModel[]
+}
 
 export function localLlmUniqueModelId(bundleId: LocalModelBundleId): UniqueModelId {
   return createUniqueModelId(LOCAL_LLM_PROVIDER_ID, bundleId)

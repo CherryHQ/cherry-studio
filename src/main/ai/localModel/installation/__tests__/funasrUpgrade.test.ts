@@ -7,16 +7,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 
 import { resolveAsrModelPaths } from '../../capabilities/asr/modelPaths'
-import { bundleFile, getModelBundle } from '../../catalog/catalog'
 import { BundleInstaller } from '../BundleInstaller'
 import { localModelStorageService } from '../LocalModelStorageService'
+import { bundleFile, getBuiltinBundle } from '../modelBundles'
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory()
 })
 
-const bundle = getModelBundle('funasr-nano-int8')
+const bundle = getBuiltinBundle('funasr-nano-int8')
 let installDir: string
 
 function writeSparseFile(relPath: string, size: number): void {

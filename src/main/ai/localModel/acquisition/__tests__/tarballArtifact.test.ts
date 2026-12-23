@@ -8,7 +8,7 @@ import JSZip from 'jszip'
 import type * as Tar from 'tar'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type * as CatalogModule from '../../catalog/catalog'
+import type * as ArtifactModule from '../runtimeArtifacts'
 
 vi.mock('../llamaAcceleration', () => ({
   detectLlamaAcceleration: async () => 'cuda',
@@ -63,8 +63,8 @@ vi.mock('@application', async () => {
 // what a real extraction would produce: the platform's files under `cwd`.
 vi.mock('tar', () => ({ extract: extractMock }))
 
-vi.mock('../../catalog/catalog', async (importOriginal) => {
-  const actual = await importOriginal<typeof CatalogModule>()
+vi.mock('../runtimeArtifacts', async (importOriginal) => {
+  const actual = await importOriginal<typeof ArtifactModule>()
   return { ...actual, getSharedArtifact: () => FIXTURE_ARTIFACT }
 })
 
@@ -79,7 +79,7 @@ const {
   removeArtifact,
   sweepArtifactStaging
 } = await import('../tarballArtifact')
-const { default: llamaServerRelease } = await import('../../catalog/llamaServerRelease.json', {
+const { default: llamaServerRelease } = await import('../llamaServerRelease.json', {
   with: { type: 'json' }
 })
 

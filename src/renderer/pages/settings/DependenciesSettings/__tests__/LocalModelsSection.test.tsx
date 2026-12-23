@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { cacheService } from '@data/CacheService'
 import type * as DataApiModule from '@data/DataApiService'
 import {
-  LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY,
+  LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalModelBundleId,
   type LocalModelStatusSnapshot
@@ -65,8 +65,8 @@ const HOST = {
 const LISTED_MODELS = {
   host: HOST,
   models: [
-    { id: EMBEDDING, capability: 'embedding' },
-    { id: OCR, capability: 'ocr' }
+    { id: EMBEDDING, task: 'embedding' },
+    { id: OCR, task: 'ocr' }
   ]
 }
 
@@ -123,7 +123,7 @@ describe('LocalModelsSection', () => {
       idleUnloadMinutes: 10
     }
     mockRequest.mockImplementation(async (route) => {
-      if (route === 'local_model.list') return { models: [{ id, capability: 'llm' }] }
+      if (route === 'local_model.list') return { models: [{ id, task: 'llm' }] }
       if (route === 'local_model.get_chat_settings') return { defaults, settings: defaults, maxContextSize: 262_144 }
       return undefined
     })
@@ -499,7 +499,7 @@ describe('LocalModelsSection', () => {
     const asr = 'funasr-nano-int8'
     MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', 'local-voice::apple-system-asr')
     mockRequest.mockImplementation(async (route) => {
-      if (route === 'local_model.list') return { models: [{ id: asr, capability: 'asr' }] }
+      if (route === 'local_model.list') return { models: [{ id: asr, task: 'asr' }] }
       if (route === 'local_model.download') return { result: 'ready' }
       if (route === 'ai.voice.models.list') return { models: [] }
       return undefined
@@ -526,9 +526,9 @@ describe('LocalModelsSection', () => {
           host: HOST,
           models: [
             ...LISTED_MODELS.models,
-            { id: 'funasr-nano-int8', capability: 'asr' },
-            { id: 'kokoro-multi-lang-v1.1', capability: 'tts' },
-            { id: chat, capability: 'llm' }
+            { id: 'funasr-nano-int8', task: 'asr' },
+            { id: 'kokoro-multi-lang-v1.1', task: 'tts' },
+            { id: chat, task: 'llm' }
           ]
         }
       }
@@ -568,7 +568,7 @@ describe('LocalModelsSection', () => {
     const chat = 'qwen3.5-4b-q4_k_m'
     const status = installed ? 'ready' : 'not_downloaded'
     mockRequest.mockImplementation(async (route) => {
-      if (route === 'local_model.list') return { models: [{ id: chat, capability: 'llm' }] }
+      if (route === 'local_model.list') return { models: [{ id: chat, task: 'llm' }] }
       if (route === 'local_model.download') return { result: 'ready' }
       return { status }
     })
@@ -587,7 +587,7 @@ describe('LocalModelsSection', () => {
   it('re-enables a disabled local provider in place and then opens the wizard', async () => {
     const chat = 'qwen3.5-4b-q4_k_m'
     mockRequest.mockImplementation(async (route) => {
-      if (route === 'local_model.list') return { host: HOST, models: [{ id: chat, capability: 'llm' }] }
+      if (route === 'local_model.list') return { host: HOST, models: [{ id: chat, task: 'llm' }] }
       return { status: 'ready' }
     })
     getModelOrProvider.mockResolvedValueOnce({ isEnabled: true }).mockResolvedValueOnce({ isEnabled: false })
@@ -612,8 +612,8 @@ describe('LocalModelsSection', () => {
       route === 'local_model.list'
         ? {
             models: [
-              { id: larger, capability: 'llm', weightBytes: 2_740_937_888 },
-              { id, capability: 'llm', weightBytes: 730_895_168 }
+              { id: larger, task: 'llm', weightBytes: 2_740_937_888 },
+              { id, task: 'llm', weightBytes: 730_895_168 }
             ]
           }
         : undefined
@@ -633,8 +633,8 @@ describe('LocalModelsSection', () => {
       if (route !== 'local_model.list') return undefined
       return {
         models: [
-          { id: EMBEDDING, capability: 'embedding' },
-          { id: chat, capability: 'llm', memory: { bytes: 9_135_007_808, contextSize: 65_536, fit: 'runnable' } }
+          { id: EMBEDDING, task: 'embedding' },
+          { id: chat, task: 'llm', memory: { bytes: 9_135_007_808, contextSize: 65_536, fit: 'runnable' } }
         ]
       }
     })
@@ -660,8 +660,8 @@ describe('LocalModelsSection', () => {
         ? {
             host: HOST,
             models: [
-              { id: fits, capability: 'llm', memory: { fit: 'recommended' } },
-              { id: tooLarge, capability: 'llm', memory: { fit: 'not_recommended' } }
+              { id: fits, task: 'llm', memory: { fit: 'recommended' } },
+              { id: tooLarge, task: 'llm', memory: { fit: 'not_recommended' } }
             ]
           }
         : undefined
@@ -696,26 +696,26 @@ describe('LocalModelsSection', () => {
             models: [
               {
                 id: 'qwen3.5-4b-q4_k_m',
-                capability: 'llm',
+                task: 'llm',
                 weightBytes: 3_200_000_000,
                 memory: { fit: 'recommended' }
               },
               {
                 id: 'qwen3.5-9b-q4_k_m',
-                capability: 'llm',
+                task: 'llm',
                 weightBytes: 6_200_000_000,
                 memory: { fit: 'recommended' }
               },
               {
                 id: 'qwen3.5-4b-q4_0',
-                capability: 'llm',
+                task: 'llm',
                 tunedFor: 'amd',
                 weightBytes: 3_000_000_000,
                 memory: { fit: 'recommended' }
               },
               {
                 id: 'qwen3.5-9b-q4_0',
-                capability: 'llm',
+                task: 'llm',
                 tunedFor: 'amd',
                 weightBytes: 6_000_000_000,
                 memory: { fit: 'recommended' }
@@ -754,27 +754,27 @@ describe('LocalModelsSection', () => {
             models: [
               {
                 id: 'qwen3.5-4b-q4_k_m',
-                capability: 'llm',
+                task: 'llm',
                 weightBytes: 3_200_000_000,
                 priority: 5,
                 memory: { fit: 'recommended' }
               },
               {
                 id: 'qwen3.5-9b-q4_k_m',
-                capability: 'llm',
+                task: 'llm',
                 weightBytes: 6_200_000_000,
                 priority: 1,
                 memory: { fit: 'recommended' }
               },
               {
                 id: 'lfm2.5-1.2b-q4_k_m',
-                capability: 'llm',
+                task: 'llm',
                 weightBytes: 700_000_000,
                 memory: { fit: 'recommended' }
               },
               {
                 id: 'gpt-oss-20b-mxfp4',
-                capability: 'llm',
+                task: 'llm',
                 weightBytes: 12_000_000_000,
                 priority: 9,
                 memory: { fit: 'recommended' }
@@ -801,7 +801,7 @@ describe('LocalModelsSection', () => {
             models: [
               {
                 id: 'qwen4-35b-a3b-ud-q4_k_m',
-                capability: 'llm',
+                task: 'llm',
                 weightBytes: 19_000_000_000,
                 priority: 1,
                 display: {
@@ -815,7 +815,7 @@ describe('LocalModelsSection', () => {
               },
               {
                 id: 'qwen3.5-4b-q4_k_m',
-                capability: 'llm',
+                task: 'llm',
                 weightBytes: 3_200_000_000,
                 priority: 2,
                 memory: { fit: 'recommended' }
@@ -870,12 +870,12 @@ describe('LocalModelsSection', () => {
         ? {
             host: { ...HOST, gpuVendor: 'apple' },
             models: [
-              { id: EMBEDDING, capability: 'embedding', weightBytes: 600_000_000 },
-              { id: OCR, capability: 'ocr', weightBytes: 130_000_000 },
-              { id: recommendedId, capability: 'llm', weightBytes: 3_200_000_000, memory: { fit: 'recommended' } },
+              { id: EMBEDDING, task: 'embedding', weightBytes: 600_000_000 },
+              { id: OCR, task: 'ocr', weightBytes: 130_000_000 },
+              { id: recommendedId, task: 'llm', weightBytes: 3_200_000_000, memory: { fit: 'recommended' } },
               {
                 id: amdId,
-                capability: 'llm',
+                task: 'llm',
                 tunedFor: 'amd',
                 weightBytes: 3_000_000_000,
                 memory: { fit: 'recommended' }
@@ -932,7 +932,7 @@ describe('LocalModelsSection', () => {
   it('hides unsupported model downloads while retaining the supported ASR card', async () => {
     mockRequest.mockImplementation(async (route) => {
       if (route === 'local_model.list')
-        return { models: [...LISTED_MODELS.models, { id: 'funasr-nano-int8', capability: 'asr' }] }
+        return { models: [...LISTED_MODELS.models, { id: 'funasr-nano-int8', task: 'asr' }] }
       if (route === 'ai.voice.models.list') return { models: [] }
       return undefined
     })
@@ -949,7 +949,7 @@ describe('LocalModelsSection', () => {
     publishLocalModelStatus(id, { status: 'not_downloaded', percent: 0, keptBytes: 1024 * 1024 })
     mockRequest.mockImplementation(async (route) =>
       route === 'local_model.list'
-        ? { host: HOST, models: [{ id, capability: 'llm', memory: { fit: 'not_recommended' } }] }
+        ? { host: HOST, models: [{ id, task: 'llm', memory: { fit: 'not_recommended' } }] }
         : undefined
     )
 
@@ -977,7 +977,7 @@ describe('LocalModelsSection', () => {
       idleUnloadMinutes: 10
     }
     mockRequest.mockImplementation(async (route) => {
-      if (route === 'local_model.list') return { models: [{ id, capability: 'llm' }] }
+      if (route === 'local_model.list') return { models: [{ id, task: 'llm' }] }
       if (route === 'local_model.get_chat_settings') {
         return { defaults, settings: defaults, maxContextSize: 262_144, effectiveContextSize: 69376 }
       }
@@ -1007,7 +1007,7 @@ describe('LocalModelsSection', () => {
     )
   })
 
-  it('auto-refreshes when cloud catalog revision advances and matches hyphenated searches against spaced names', async () => {
+  it('auto-refreshes when registry revision advances and matches hyphenated searches against spaced names', async () => {
     const user = userEvent.setup()
     let includeDynamic = false
     mockRequest.mockImplementation(async (route) => {
@@ -1018,7 +1018,7 @@ describe('LocalModelsSection', () => {
           ? [
               {
                 id: 'qwen3-4b-instruct-2507-q4_k_m',
-                capability: 'llm',
+                task: 'llm',
                 weightBytes: 2_500_000_000,
                 priority: 1,
                 memory: { fit: 'recommended' },
@@ -1030,7 +1030,7 @@ describe('LocalModelsSection', () => {
               },
               {
                 id: 'qwen3.5-4b-q4_k_m',
-                capability: 'llm',
+                task: 'llm',
                 weightBytes: 3_200_000_000,
                 priority: 2,
                 memory: { fit: 'recommended' }
@@ -1039,7 +1039,7 @@ describe('LocalModelsSection', () => {
           : [
               {
                 id: 'qwen3.5-4b-q4_k_m',
-                capability: 'llm',
+                task: 'llm',
                 weightBytes: 3_200_000_000,
                 priority: 2,
                 memory: { fit: 'recommended' }
@@ -1054,7 +1054,7 @@ describe('LocalModelsSection', () => {
 
     includeDynamic = true
     act(() => {
-      cacheService.setShared(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY, 1)
+      cacheService.setShared(LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY, 1)
     })
 
     expect(await screen.findByText('Qwen3 4B Instruct 2507')).toBeInTheDocument()

@@ -1,3 +1,6 @@
+import type { ModelTask } from '@cherrystudio/provider-registry'
+import type { bundledModelAssets } from '@cherrystudio/provider-registry/data'
+
 /**
  * Shared vocabulary for the downloadable local-model subsystem — the settings
  * download cards and their `local_model.*` IPC. The embedding model/provider
@@ -60,43 +63,12 @@ export interface LocalModelStatusSnapshot {
 export const LOCAL_MODEL_DOWNLOAD_RESULTS = ['ready', 'cancelled'] as const
 export type LocalModelDownloadResult = (typeof LOCAL_MODEL_DOWNLOAD_RESULTS)[number]
 
-/**
- * What a local model does. Capabilities classify models; execution and installation
- * address a selected bundle. Multiple bundles may provide the same capability.
- */
-export const LOCAL_MODEL_CAPABILITIES = ['embedding', 'ocr', 'asr', 'tts', 'llm'] as const
-export type LocalModelCapability = (typeof LOCAL_MODEL_CAPABILITIES)[number]
-
 /** Whether a chat model's estimated memory need fits this machine. Says nothing about speed or answer quality. */
 export const LOCAL_CHAT_MODEL_FITS = ['recommended', 'runnable', 'not_recommended', 'unverified'] as const
 export type LocalChatModelFit = (typeof LOCAL_CHAT_MODEL_FITS)[number]
 
-/**
- * What a user *installs*: the addressing key of the whole management plane — status,
- * download, cancel, remove and shared status snapshots. Adding a model means adding an
- * id here and a catalog entry beside it, not another IPC route or another card.
- *
- * Kept in sync with `src/main/ai/localModel/catalog/catalog.ts` by construction: the
- * catalog's own bundle-id type is this one, so an unlisted id fails to typecheck.
- */
-export const LOCAL_MODEL_BUNDLE_IDS = [
-  'qwen3-embedding-0.6b',
-  'pp-ocrv6-medium',
-  'funasr-nano-int8',
-  'qwen3-asr-1.7b-8bit',
-  'qwen3-tts-0.6b-customvoice-8bit',
-  'kokoro-multi-lang-v1.1',
-  'qwen3.5-4b-q4_k_m',
-  'qwen3.5-9b-q4_k_m',
-  'qwen3.5-4b-q4_0',
-  'qwen3.5-9b-q4_0',
-  'qwen3.6-35b-a3b-iq4_xs',
-  'lfm2.5-1.2b-q4_k_m',
-  'gemma-4-e4b-it-q4_0',
-  'gpt-oss-20b-mxfp4',
-  'qwen3.8-flash-next-iq4_nl'
-] as const
-export type BuiltinLocalModelBundleId = (typeof LOCAL_MODEL_BUNDLE_IDS)[number]
+/** Desktop-native bundles. GGUF presets are declared by Provider Registry. */
+export type BuiltinLocalModelBundleId = keyof typeof bundledModelAssets
 export type LocalModelBundleId = BuiltinLocalModelBundleId | (string & {})
 
 export const LOCAL_MODEL_BUNDLE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/
@@ -108,7 +80,7 @@ export function isValidLocalModelBundleId(id: string): boolean {
 
 export type LocalModelStatusSnapshots = Partial<Record<LocalModelBundleId, LocalModelStatusSnapshot>>
 export const LOCAL_MODEL_STATUS_CACHE_KEY = 'local_model.statuses' as const
-export const LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY = 'local_model.cloud_catalog_revision' as const
+export const LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY = 'local_model.registry_revision' as const
 
 /**
  * Default recommendations for consumers that do not expose model selection.
@@ -117,10 +89,10 @@ export const LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY = 'local_model.cloud_c
  * Shared by main and renderer as the single mapping, and checked against the catalog so
  * the two cannot drift.
  */
-export const DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY = {
+export const DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK = {
   embedding: 'qwen3-embedding-0.6b',
   ocr: 'pp-ocrv6-medium',
   asr: 'funasr-nano-int8',
   tts: 'qwen3-tts-0.6b-customvoice-8bit',
   llm: 'qwen3.5-4b-q4_k_m'
-} as const satisfies Record<LocalModelCapability, BuiltinLocalModelBundleId>
+} as const satisfies Record<ModelTask, LocalModelBundleId>

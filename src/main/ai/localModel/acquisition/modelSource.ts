@@ -7,11 +7,10 @@
  * what keeps them off the network entirely.
  */
 import { application } from '@application'
+import type { DownloadUrls, ModelSourceId } from '@cherrystudio/provider-registry'
 import { BINARY_INSTALL_PREFERENCE_KEY } from '@shared/data/presets/binaryTools'
 
-import type { DownloadUrls, ModelSourceId } from '../catalog/types'
-
-export type { ModelSourceId } from '../catalog/types'
+export type { ModelSourceId } from '@cherrystudio/provider-registry'
 export type DownloadSourcePreference = 'china-first' | 'global-first'
 
 export function orderDownloadUrls(urls: DownloadUrls, preference: DownloadSourcePreference): string[] {

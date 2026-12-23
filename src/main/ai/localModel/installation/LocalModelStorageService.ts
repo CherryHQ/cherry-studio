@@ -1,11 +1,18 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+
+import * as z from 'zod'
 
 import { application } from '@application'
+import { LocalModelReleaseSchema, type BundleFile } from '@cherrystudio/provider-registry'
 import { loggerService } from '@logger'
+import { atomicWriteFile } from '@main/utils/file'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { KeyedMutex } from '@shared/utils/async'
 
 import { resumablePartialBytesSync } from '../acquisition/downloadEngine'
+import { getSharedArtifact, type SharedArtifactId } from '../acquisition/runtimeArtifacts'
 import {
   artifactEntryPath,
   artifactPlatformFiles,
@@ -18,10 +25,64 @@ import {
   removeArtifact,
   sweepArtifactStaging
 } from '../acquisition/tarballArtifact'
-import { getSharedArtifact } from '../catalog/catalog'
-import { type BundleFile, type InstallState, type ModelBundle, type SharedArtifactId } from '../catalog/types'
+import { requiredArtifacts } from '../runtime/modelRuntime'
+import {
+  type ChatBundle,
+  type ChatModelRecord,
+  describeChatBundle,
+  materializeChatModel,
+  sameChatRelease,
+  LOCAL_MODEL_BUNDLES,
+  type InstallState,
+  type ModelBundle
+} from './modelBundles'
 
 const logger = loggerService.withContext('LocalModelStorageService')
+
+const manifestSchema = z.object({
+  release: LocalModelReleaseSchema,
+  runtimes: z
+    .array(z.object({ id: z.enum(['llama-server', 'node-llama-cpp', 'ffmpeg']), version: z.string().trim().min(1) }))
+    .min(1),
+  verified: z.record(z.string(), z.string())
+})
+type Manifest = z.infer<typeof manifestSchema>
+type Installation = ChatModelRecord & { state: 'installed'; manifest: Manifest }
+type PendingInstallation = ChatModelRecord & { state: 'pending'; manifest: Manifest }
+
+function parseInstallation(raw: string, id: string, state: 'installed' | 'pending') {
+  const saved: unknown = JSON.parse(raw)
+  const manifest = manifestSchema.parse(saved)
+  // A saved manifest must already be normalized. Applying Registry defaults could change the installed release.
+  if (!isDeepStrictEqual(saved, manifest)) throw new Error('Expected a normalized installation manifest')
+  if (manifest.release.id !== id) throw new Error('Release ID does not match its directory')
+  const record = materializeChatModel(manifest.release)
+  const artifacts = requiredArtifacts(record.bundle.runtime)
+  if (
+    manifest.runtimes.length !== artifacts.length ||
+    manifest.runtimes.some((runtime, index) => runtime.id !== artifacts[index])
+  ) {
+    throw new Error('Manifest runtimes do not match the GGUF release')
+  }
+  const sizes = new Map(manifest.release.files.map((file) => [file.relPath, file.sizeBytes]))
+  const verified = Object.entries(manifest.verified)
+  if (state === 'installed' && verified.length !== sizes.size) throw new Error('Incomplete verification record')
+  for (const [name, identity] of verified) {
+    const parts = identity.split(':')
+    if (
+      parts.length !== 4 ||
+      parts.some((value) => !Number.isFinite(Number(value)) || String(Number(value)) !== value) ||
+      Number(parts[0]) !== sizes.get(name)
+    ) {
+      throw new Error('Invalid verified file identity')
+    }
+  }
+  return { ...record, manifest }
+}
+
+function fileIdentity(stat: fs.Stats): string {
+  return [stat.size, stat.ino, stat.ctimeMs, stat.mtimeMs].join(':')
+}
 
 interface ArtifactInstall {
   controller: AbortController
@@ -36,10 +97,8 @@ interface ArtifactInstall {
  * What is installed right now, and the gatekeeper for installing or deleting shared
  * artifacts. The catalog says what *can* exist; this says what *does*.
  *
- * State is read from disk on demand rather than cached or persisted: a status query is a
- * handful of `existsSync` calls, while a stored flag would need invalidating every time a
- * user clears a directory behind the app's back — and "the database says installed, the
- * disk disagrees" is a worse failure than a scan.
+ * The manifest identifies the selected release. File checks determine whether its bytes
+ * still exist and match the identity recorded after download verification.
  */
 export class LocalModelStorageService {
   /** One in-flight install per artifact, so an embedding and an OCR download racing for
@@ -50,20 +109,123 @@ export class LocalModelStorageService {
   private readonly artifactSweeps = new Map<SharedArtifactId, Promise<void>>()
   private readonly artifactLifecycleGate = new KeyedMutex()
 
-  /** A missing video decoder only blocks requests that actually contain video. */
-  chatRuntimeDir(bundle: ModelBundle, needsVideo: boolean): string | null {
-    const ready = bundle.requires.every((id) => (id === 'ffmpeg' && !needsVideo) || this.isArtifactReady(id))
-    return ready && this.isBundleSupported(bundle) ? this.resolveInstalledDir(bundle) : null
+  private readonly installed = new Map<string, Installation>()
+  private readonly pending = new Map<string, PendingInstallation>()
+
+  restoreInstallations(): void {
+    this.installed.clear()
+    this.pending.clear()
+    const root = application.getPath('feature.llm.models')
+    let directories
+    try {
+      directories = fs.readdirSync(root, { withFileTypes: true })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') logger.warn('Cannot list local installations', { error })
+      return
+    }
+    for (const dir of directories) {
+      if (!dir.isDirectory() || Object.hasOwn(LOCAL_MODEL_BUNDLES, dir.name)) continue
+      for (const state of ['installed', 'pending'] as const) {
+        const name = state === 'installed' ? 'manifest.json' : 'pending.json'
+        try {
+          const record = parseInstallation(fs.readFileSync(path.join(root, dir.name, name), 'utf8'), dir.name, state)
+          if (state === 'installed') {
+            this.installed.set(dir.name, { ...record, state })
+          } else {
+            this.pending.set(dir.name, { ...record, state })
+            if (!this.keptBundleBytes(record.bundle)) this.pending.delete(dir.name)
+          }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+            logger.warn('Ignoring unreadable local manifest', { id: dir.name, error })
+        }
+      }
+    }
   }
 
-  /** A pre-projector installation can still serve text while its multimodal files are pending. */
-  legacyChatDir(bundle: ModelBundle): string | null {
-    if (!bundle.requires.includes('llama-server') || !bundle.files.some((file) => file.key === 'projector')) {
-      return null
+  getInstallation(id: string): Installation | undefined {
+    return this.installed.get(id)
+  }
+
+  getPendingInstallation(id: string): PendingInstallation | undefined {
+    return this.pending.get(id)
+  }
+
+  localInstallationIds() {
+    return new Set([...this.installed.keys(), ...this.pending.keys()])
+  }
+
+  forgetInstallation(id: string): void {
+    this.installed.delete(id)
+    this.pending.delete(id)
+  }
+
+  private installationFor(bundle: ChatBundle) {
+    const pending = this.pending.get(bundle.id)
+    if (pending?.bundle === bundle) return pending
+    const installed = this.installed.get(bundle.id)
+    if (installed?.bundle === bundle) return installed
+    if (pending?.bundle.installSubdir === bundle.installSubdir) return pending
+    return installed?.bundle.installSubdir === bundle.installSubdir ? installed : undefined
+  }
+
+  async beginRelease(bundle: ChatBundle): Promise<void> {
+    const root = this.bundleRootDir(bundle)
+    const manifest = {
+      release: bundle.release,
+      runtimes: requiredArtifacts(bundle.runtime).map((id) => ({ id, version: getSharedArtifact(id).version })),
+      verified: { ...this.installationFor(bundle)?.manifest.verified }
+    } satisfies Manifest
+    await fs.promises.mkdir(root, { recursive: true })
+    await atomicWriteFile(AbsoluteFilePathSchema.parse(path.join(root, 'pending.json')), JSON.stringify(manifest))
+    this.pending.set(bundle.id, { ...describeChatBundle(bundle), state: 'pending', manifest })
+  }
+
+  async recordVerifiedFile(bundle: ChatBundle, file: BundleFile): Promise<void> {
+    const record = this.pending.get(bundle.id)
+    if (!record || record.bundle !== bundle) throw new Error('No matching staged release')
+    const stat = await fs.promises.stat(this.bundleFilePath(bundle, file))
+    if (!stat.isFile() || stat.size !== file.sizeBytes) throw new Error('Unexpected GGUF file size')
+    const manifest = {
+      ...record.manifest,
+      verified: { ...record.manifest.verified, [file.relPath]: fileIdentity(stat) }
     }
-    const weights = bundle.files.filter((file) => file.key !== 'projector')
-    const dir = this.resolveInstalledDir({ ...bundle, files: weights })
-    return dir && this.isArtifactSupported('node-llama-cpp') && this.isArtifactReady('node-llama-cpp') ? dir : null
+    await atomicWriteFile(
+      AbsoluteFilePathSchema.parse(path.join(this.bundleRootDir(bundle), 'pending.json')),
+      JSON.stringify(manifest)
+    )
+    record.manifest = manifest
+  }
+
+  async commitRelease(bundle: ChatBundle): Promise<void> {
+    const record = this.pending.get(bundle.id)
+    if (!record || record.bundle !== bundle || this.missingFilesIn(bundle, this.bundleInstallDir(bundle)).length) {
+      throw new Error('Cannot commit incomplete GGUF release')
+    }
+    const root = this.bundleRootDir(bundle)
+    await fs.promises.rename(path.join(root, 'pending.json'), path.join(root, 'manifest.json'))
+    this.installed.set(bundle.id, { ...record, state: 'installed' })
+    this.pending.delete(bundle.id)
+  }
+
+  finishAttempt(bundle: ChatBundle): void {
+    if (this.pending.get(bundle.id)?.bundle === bundle && !this.keptBundleBytes(bundle)) this.pending.delete(bundle.id)
+  }
+
+  isCommitted(bundle: ModelBundle): boolean {
+    if (bundle.task !== 'llm') return true
+    const record = this.installed.get(bundle.id)
+    return (
+      !!record &&
+      sameChatRelease(record.bundle, bundle) &&
+      record.manifest.runtimes.every(({ id, version }) => getSharedArtifact(id).version === version)
+    )
+  }
+
+  /** A missing video decoder only blocks requests that actually contain video. */
+  chatRuntimeDir(bundle: ChatBundle, needsVideo: boolean): string | null {
+    const ready = requiredArtifacts(bundle.runtime, needsVideo).every((id) => this.isArtifactReady(id))
+    return ready && this.isCommitted(bundle) && this.isBundleSupported(bundle) ? this.resolveInstalledDir(bundle) : null
   }
 
   /** The bundle's own root — what removal deletes. Wider than the model directory when
@@ -82,14 +244,23 @@ export class LocalModelStorageService {
     return path.join(dir, file.relPath)
   }
 
+  private filePresent(bundle: ModelBundle, file: BundleFile, stat: fs.Stats | undefined): boolean {
+    if (!stat?.isFile()) return false
+    if (bundle.task !== 'llm') return stat.size >= file.minBytes
+    return (
+      stat.size === file.sizeBytes &&
+      this.installationFor(bundle)?.manifest.verified[file.relPath] === fileIdentity(stat)
+    )
+  }
+
   private missingFilesIn(bundle: ModelBundle, dir: string): BundleFile[] {
     return bundle.files.filter((file) => {
       const stat = fs.statSync(this.bundleFilePath(bundle, file, dir), { throwIfNoEntry: false })
-      return !stat?.isFile() || stat.size < file.minBytes
+      return !this.filePresent(bundle, file, stat)
     })
   }
 
-  chatDownloadSize(bundle: ModelBundle, pending = this.pendingBundleFiles(bundle)) {
+  chatDownloadSize(bundle: ChatBundle, pending = this.pendingBundleFiles(bundle)) {
     const remaining: number[] = []
     for (const file of pending) {
       if (!('sizeBytes' in file) || file.sizeBytes === undefined) return undefined
@@ -101,7 +272,7 @@ export class LocalModelStorageService {
     const weights = remaining.reduce((sum, size) => sum + size, 0)
     let archives = 0
     let extracted = 0
-    for (const id of bundle.requires) {
+    for (const id of requiredArtifacts(bundle.runtime)) {
       if (this.isArtifactReady(id)) continue
       const artifact = getSharedArtifact(id)
       const platform = artifactPlatformFiles(artifact)
@@ -122,7 +293,7 @@ export class LocalModelStorageService {
     for (const file of bundle.files) {
       const target = this.bundleFilePath(bundle, file, dir)
       const stat = fs.statSync(target, { throwIfNoEntry: false })
-      if (stat?.isFile() && stat.size >= file.minBytes) {
+      if (stat && this.filePresent(bundle, file, stat)) {
         kept += stat.size
       } else if (!file.derivation) {
         kept += resumablePartialBytesSync(target, file.sha256)
@@ -238,13 +409,24 @@ export class LocalModelStorageService {
    */
   async sweepStaleDownloads(bundle: ModelBundle): Promise<void> {
     const installDir = this.bundleInstallDir(bundle)
+    // Wait until restart before reclaiming superseded weights that a running worker may still use.
+    if (bundle.task === 'llm' && this.isCommitted(bundle) && this.resolveInstalledDir(bundle)) {
+      const root = this.bundleRootDir(bundle)
+      const pending = this.pending.get(bundle.id)?.bundle.installSubdir
+      for (const entry of await fs.promises.readdir(root, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name)) continue
+        if (entry.name !== bundle.installSubdir && entry.name !== pending) {
+          await fs.promises.rm(path.join(root, entry.name), { recursive: true, force: true })
+        }
+      }
+    }
     for (const file of bundle.files) {
       const target = this.bundleFilePath(bundle, file, installDir)
       const dir = path.dirname(target)
       const base = path.basename(target)
       const prefix = `${base}.tmp-`
       const stat = fs.statSync(target, { throwIfNoEntry: false })
-      const alreadyInstalled = Boolean(stat?.isFile() && stat.size >= file.minBytes)
+      const alreadyInstalled = this.filePresent(bundle, file, stat)
       let entries: string[]
       try {
         entries = await fs.promises.readdir(dir)
@@ -259,7 +441,7 @@ export class LocalModelStorageService {
         }
       }
     }
-    await Promise.all([...new Set(bundle.requires)].map((id) => this.sweepStaleArtifactStaging(id)))
+    await Promise.all([...new Set(requiredArtifacts(bundle.runtime))].map((id) => this.sweepStaleArtifactStaging(id)))
   }
 
   private async sweepStaleArtifactStaging(id: SharedArtifactId): Promise<void> {
@@ -304,7 +486,7 @@ export class LocalModelStorageService {
   }
 
   isBundleSupported(bundle: ModelBundle): boolean {
-    return bundle.requires.every((id) => this.isArtifactSupported(id))
+    return requiredArtifacts(bundle.runtime).every((id) => this.isArtifactSupported(id))
   }
 
   /** Absolute path to the artifact's loadable entry file (see {@link artifactEntryPath}). */

@@ -28,7 +28,7 @@ describe('selected ASR model resolution', () => {
     expect(() => resolveAsrModelPaths('qwen3-asr-1.7b-8bit')).toThrow('not fully downloaded')
   })
 
-  it('rejects a bundle from another capability', () => {
+  it('rejects a bundle from another task', () => {
     expect(() => resolveAsrModelPaths('qwen3-tts-0.6b-customvoice-8bit')).toThrow('Unsupported ASR')
   })
 })

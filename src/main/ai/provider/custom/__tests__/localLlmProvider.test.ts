@@ -17,14 +17,15 @@ const generate =
     ) => Promise<LlmGenerateResult>
   >()
 
-vi.mock('@application', () => ({
-  application: {
-    get: (name: string) => {
-      if (name === 'LlmInferenceService') return { generate }
-      throw new Error(`Unexpected application.get(${name})`)
-    }
-  }
-}))
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const result = mockApplicationFactory()
+  const get = result.application.get.getMockImplementation()!
+  result.application.get.mockImplementation((name: string) =>
+    name === 'LlmInferenceService' ? { generate } : get(name)
+  )
+  return result
+})
 
 import { createLocalLlmProvider } from '../localLlm/localLlmProvider'
 

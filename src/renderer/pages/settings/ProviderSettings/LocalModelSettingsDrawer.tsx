@@ -2,6 +2,7 @@ import { CircleHelp, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { ModelTask } from '@cherrystudio/provider-registry'
 import {
   Button,
   Input,
@@ -23,7 +24,7 @@ import {
   localChatSettingsPatchSchema,
   localLlmUniqueModelId
 } from '@shared/data/presets/localLlm'
-import type { LocalModelBundleId, LocalModelCapability } from '@shared/data/presets/localModel'
+import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 import type { OutputFor } from '@shared/ipc/types'
 
 import { ModelIdentityFields } from './primitives/ModelIdentityFields'
@@ -34,7 +35,7 @@ import { drawerClasses } from './primitives/ProviderSettingsPrimitives'
 interface Props {
   modelId: LocalModelBundleId
   name: string
-  capability: LocalModelCapability
+  task: ModelTask
   onClose: () => void
 }
 
@@ -231,7 +232,7 @@ function ParameterField({
 
 type Details = { name: string; group: string; supportsStreaming: boolean }
 
-export function LocalModelSettingsDrawer({ modelId, name, capability, onClose }: Props) {
+export function LocalModelSettingsDrawer({ modelId, name, task, onClose }: Props) {
   const { t } = useTranslation()
   const { updateModel } = useModelMutations()
   const [config, setConfig] = useState<OutputFor<'local_model.get_chat_settings'>>()
@@ -251,7 +252,7 @@ export function LocalModelSettingsDrawer({ modelId, name, capability, onClose }:
   }, [])
 
   useEffect(() => {
-    if (capability !== 'llm') return
+    if (task !== 'llm') return
     let active = true
     void Promise.all([
       ipcApi.request('local_model.get_chat_settings', { id: modelId }),
@@ -275,7 +276,7 @@ export function LocalModelSettingsDrawer({ modelId, name, capability, onClose }:
     return () => {
       active = false
     }
-  }, [modelId, capability])
+  }, [modelId, task])
 
   function persist(write: () => Promise<unknown>): Promise<boolean> {
     const result = pending.current.then(async () => {
@@ -317,10 +318,10 @@ export function LocalModelSettingsDrawer({ modelId, name, capability, onClose }:
   async function remove() {
     const confirmed = await popup.confirm({
       title:
-        capability === 'asr'
+        task === 'asr'
           ? t('settings.voice.resources.remove_title')
           : t('models.selection.remove_model', { name: details?.name ?? name }),
-      content: capability === 'asr' ? t('settings.voice.resources.remove_description') : undefined,
+      content: task === 'asr' ? t('settings.voice.resources.remove_description') : undefined,
       okText: t('settings.dependencies.localModels.remove'),
       cancelText: t('common.cancel')
     })
@@ -341,7 +342,7 @@ export function LocalModelSettingsDrawer({ modelId, name, capability, onClose }:
   return (
     <ProviderSettingsDrawer
       open
-      title={capability === 'llm' ? t('models.edit') : name}
+      title={task === 'llm' ? t('models.edit') : name}
       contentClassName="max-w-[calc(100%-1.5rem)]"
       onClose={() => void close()}
       footer={
@@ -404,7 +405,7 @@ export function LocalModelSettingsDrawer({ modelId, name, capability, onClose }:
           </PortalContainerProvider>
         </form>
       )}
-      {capability === 'llm' && !config && !error && <p role="status">{t('common.loading')}</p>}
+      {task === 'llm' && !config && !error && <p role="status">{t('common.loading')}</p>}
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {t(error)}

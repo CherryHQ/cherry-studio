@@ -2,7 +2,9 @@ import path from 'node:path'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { BundleFile, ModelBundle } from '../../catalog/types'
+import type { BundleFile } from '@cherrystudio/provider-registry'
+
+import type { ModelBundle } from '../../installation/modelBundles'
 import type * as DownloadEngineModule from '../downloadEngine'
 
 const { streamToFileVerified, fetchTextVerified, writeFileAtomic } = vi.hoisted(() => ({
@@ -45,9 +47,9 @@ const DICT: BundleFile = {
 
 const BUNDLE: ModelBundle = {
   id: 'pp-ocrv6-medium',
-  capability: 'ocr',
+  task: 'ocr',
+  runtime: { engine: 'paddle-ocr' },
   installDirKey: 'feature.ocr.paddleocr',
-  requires: ['onnxruntime-node'],
   files: [WEIGHTS, DICT]
 }
 
@@ -173,9 +175,9 @@ it('fetches a pinned distribution URL without rewriting it as a model registry U
 })
 
 it('passes catalog sizeBytes for qwen3-embedding-0.6b weights so range resume is enabled', async () => {
-  const { getModelBundle } = await import('../../catalog/catalog')
+  const { getBuiltinBundle } = await import('../../installation/modelBundles')
   const { PARALLEL_RANGE_MIN_BYTES } = await import('../downloadEngine')
-  const embedding = getModelBundle('qwen3-embedding-0.6b')
+  const embedding = getBuiltinBundle('qwen3-embedding-0.6b')
   const weights = embedding.files.find((file) => file.key === 'weights')!
 
   await downloadBundleFiles(embedding, [weights], options())

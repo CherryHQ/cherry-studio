@@ -47,7 +47,7 @@ describe('inference process definitions', () => {
     expect(initData.runtimeProfile).toEqual(resolveLocalInferenceProfile(true))
   })
 
-  it('uses the capability-owned ASR profile policy for process initialization', async () => {
+  it('uses the task-owned ASR profile policy for process initialization', async () => {
     MockMainPreferenceServiceUtils.setPreferenceValue(HARDWARE_KEY, true)
 
     const initData = await asrInferenceProcess.createInitData!()

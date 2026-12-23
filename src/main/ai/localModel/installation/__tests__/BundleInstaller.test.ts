@@ -7,10 +7,13 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
+import type { BundleFile } from '@cherrystudio/provider-registry'
+
 import type * as BundleDownloadModule from '../../acquisition/bundleDownload'
+import type * as ArtifactModule from '../../acquisition/runtimeArtifacts'
 import type * as TarballArtifactModule from '../../acquisition/tarballArtifact'
-import type * as CatalogTypesModule from '../../catalog/types'
-import type { CapabilityHooks, PublishLocalModelStatus } from '../BundleInstaller'
+import type { TaskHooks, PublishLocalModelStatus } from '../BundleInstaller'
+import type { ModelBundle } from '../modelBundles'
 
 let rootDir: string
 
@@ -37,7 +40,8 @@ vi.mock('@application', async () => {
   const result = mockApplicationFactory()
   const originalGetPath = result.application.getPath.getMockImplementation()!
   result.application.getPath.mockImplementation((key: string, filename?: string) => {
-    if (key === 'feature.embedding.models') return filename ? path.join(rootDir, filename) : rootDir
+    if (key === 'feature.embedding.models' || key === 'feature.llm.models')
+      return filename ? path.join(rootDir, filename) : rootDir
     return originalGetPath(key, filename)
   })
   return result
@@ -63,13 +67,13 @@ vi.mock('../../acquisition/llamaAcceleration', () => ({
 }))
 
 // Pin the artifact support matrix to a supported platform; unsupported inference has its own test.
-vi.mock('../../catalog/types', async (importOriginal) => {
-  const actual = await importOriginal<typeof CatalogTypesModule>()
+vi.mock('../../acquisition/runtimeArtifacts', async (importOriginal) => {
+  const actual = await importOriginal<typeof ArtifactModule>()
   return { ...actual, currentPlatformKey: () => 'darwin-arm64' }
 })
 const { BundleInstaller } = await import('../BundleInstaller')
 
-const FILES: CatalogTypesModule.BundleFile[] = [
+const FILES: BundleFile[] = [
   {
     key: 'config',
     relPath: 'config.json',
@@ -90,22 +94,22 @@ const FILES: CatalogTypesModule.BundleFile[] = [
   }
 ]
 
-const BUNDLE: CatalogTypesModule.ModelBundle = {
+const BUNDLE: ModelBundle = {
   id: 'qwen3-embedding-0.6b',
-  capability: 'embedding',
+  task: 'embedding',
+  runtime: { engine: 'transformers', dtype: 'q8' },
   installDirKey: 'feature.embedding.models',
   installSubdir: 'org/model',
-  requires: ['onnxruntime-node'],
   files: FILES
 }
 
 const INSTALL_SUBDIR = 'org/model'
 const GLOBAL_FIRST = async () => 'global-first' as const
 
-let terminateRuntimeThen: Mock<CapabilityHooks['terminateRuntimeThen']>
-let acquireRemovalGuard: Mock<NonNullable<CapabilityHooks['acquireRemovalGuard']>>
+let terminateRuntimeThen: Mock<TaskHooks['terminateRuntimeThen']>
+let acquireRemovalGuard: Mock<NonNullable<TaskHooks['acquireRemovalGuard']>>
 let releaseRemovalGuard: Mock<() => void>
-let afterRemove: Mock<NonNullable<CapabilityHooks['afterRemove']>>
+let afterRemove: Mock<NonNullable<TaskHooks['afterRemove']>>
 let publishStatus: Mock<PublishLocalModelStatus>
 let finalizeSharedArtifacts: Mock<() => Promise<void>>
 let manager: InstanceType<typeof BundleInstaller>
@@ -115,7 +119,7 @@ function newManager(bundle = BUNDLE) {
     bundle,
     {
       acquireRemovalGuard,
-      terminateRuntimeThen: terminateRuntimeThen as CapabilityHooks['terminateRuntimeThen'],
+      terminateRuntimeThen: terminateRuntimeThen as TaskHooks['terminateRuntimeThen'],
       afterRemove
     },
     publishStatus,
@@ -156,13 +160,42 @@ beforeEach(() => {
 
 afterEach(() => rmSync(rootDir, { recursive: true, force: true }))
 
+it('keeps the previous GGUF available through a failed upgrade and removes both versions on uninstall', async () => {
+  const { bundledLocalModels } = await import('@cherrystudio/provider-registry/data')
+  const { materializeChatModel } = await import('../modelBundles')
+  const { localModelStorageService: storage } = await import('../LocalModelStorageService')
+  const actual = await vi.importActual<typeof BundleDownloadModule>('../../acquisition/bundleDownload')
+  downloadBundleFiles.mockImplementation(actual.downloadBundleFiles)
+  const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+  const release = {
+    ...source,
+    id: 'test-generation',
+    files: [
+      { ...source.files[0], sizeBytes: 25, sha256: 'fa90a2ff5342eae2188f54999f47de29dec613bc5bd55eb7b40094ebe357a9e9' }
+    ]
+  }
+  const old = materializeChatModel(release).bundle
+  const next = materializeChatModel({ ...release, files: [{ ...release.files[0], sha256: 'b'.repeat(64) }] }).bundle
+  vi.mocked(net.fetch).mockImplementation(async () => new Response('verified regional weights'))
+  await expect(newManager(old).download(GLOBAL_FIRST)).resolves.toBe('ready')
+  await expect(newManager(next).download(GLOBAL_FIRST)).rejects.toThrow()
+  storage.restoreInstallations()
+  expect(newManager(old).getStatus()).toBe('ready')
+  expect(storage.chatRuntimeDir(old, false)).toBe(storage.bundleInstallDir(old))
+  expect(storage.chatRuntimeDir(next, false)).toBeNull()
+  await newManager(old).remove()
+  expect(storage.getInstallation(old.id)).toBeUndefined()
+  expect(storage.getPendingInstallation(old.id)).toBeUndefined()
+  expect(existsSync(storage.bundleRootDir(old))).toBe(false)
+})
+
 describe('Qwen3 TTS regional downloads', () => {
   async function setupTts() {
-    const { getModelBundle } = await import('../../catalog/catalog')
+    const { getBuiltinBundle } = await import('../modelBundles')
     const { localModelStorageService } = await import('../LocalModelStorageService')
     const actual = await vi.importActual<typeof BundleDownloadModule>('../../acquisition/bundleDownload')
     downloadBundleFiles.mockImplementation(actual.downloadBundleFiles)
-    const catalog = getModelBundle('qwen3-tts-0.6b-customvoice-8bit')
+    const catalog = getBuiltinBundle('qwen3-tts-0.6b-customvoice-8bit')
     const bundle = {
       ...catalog,
       installDirKey: BUNDLE.installDirKey,
@@ -495,7 +528,7 @@ describe('download', () => {
 })
 
 describe('remove', () => {
-  it('keeps the files when the capability refuses removal', async () => {
+  it('keeps the files when the task refuses removal', async () => {
     acquireRemovalGuard.mockReturnValueOnce(undefined)
     installComplete()
 
@@ -592,7 +625,7 @@ describe('remove', () => {
 describe('install state sync', () => {
   // Stands in for state that must exist only while the model is installed (a model-selector row).
   let listed: boolean | undefined
-  let syncInstallState: Mock<NonNullable<CapabilityHooks['syncInstallState']>>
+  let syncInstallState: Mock<NonNullable<TaskHooks['syncInstallState']>>
 
   beforeEach(() => {
     listed = undefined
@@ -601,7 +634,7 @@ describe('install state sync', () => {
     })
     manager = new BundleInstaller(
       BUNDLE,
-      { terminateRuntimeThen: terminateRuntimeThen as CapabilityHooks['terminateRuntimeThen'], syncInstallState },
+      { terminateRuntimeThen: terminateRuntimeThen as TaskHooks['terminateRuntimeThen'], syncInstallState },
       publishStatus,
       finalizeSharedArtifacts
     )
@@ -655,37 +688,22 @@ describe('chat download space preflight with resumable partials', () => {
     const chunkBytes = 8 * 1024 * 1024
     const total = 20 * 1024 * 1024
     const sha = 'c'.repeat(64)
-    const chatBundle: CatalogTypesModule.ModelBundle = {
-      id: 'qwen3.5-4b-q4_k_m',
-      capability: 'llm',
-      installDirKey: 'feature.embedding.models',
-      installSubdir: 'chat-resume',
-      requires: ['onnxruntime-node'],
-      runtime: {
-        chat: {
-          maxContextSize: 4096,
-          sampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 1.5 }
-        }
-      },
-      files: [
-        {
-          key: 'weights',
-          relPath: 'model.gguf',
-          sha256: sha,
-          sizeBytes: total,
-          minBytes: 10,
-          weight: 1,
-          urls: ['https://example.com/model.gguf']
-        }
-      ]
-    }
+    const { bundledLocalModels } = await import('@cherrystudio/provider-registry/data')
+    const { materializeChatModel } = await import('../modelBundles')
+    const { localModelStorageService: storage } = await import('../LocalModelStorageService')
+    const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+    const { bundle: chatBundle } = materializeChatModel({
+      ...source,
+      id: 'chat-resume',
+      files: [{ ...source.files[0], relPath: 'model.gguf', sha256: sha, sizeBytes: total }]
+    })
     const chatManager = new BundleInstaller(
       chatBundle,
-      { terminateRuntimeThen: terminateRuntimeThen as CapabilityHooks['terminateRuntimeThen'] },
+      { terminateRuntimeThen: terminateRuntimeThen as TaskHooks['terminateRuntimeThen'] },
       publishStatus,
       finalizeSharedArtifacts
     )
-    const target = path.join(rootDir, 'chat-resume', 'model.gguf')
+    const target = path.join(storage.bundleInstallDir(chatBundle), 'model.gguf')
     mkdirSync(path.dirname(target), { recursive: true })
     writeFileSync(`${target}.part`, Buffer.alloc(total))
     writeFileSync(`${target}.part.json`, JSON.stringify({ sha256: sha, total, chunkBytes, completed: [0] }))
@@ -747,13 +765,13 @@ describe('chat download space preflight with resumable partials', () => {
   })
 
   it('keeps ETA valid after a partial chunk retry instead of counting discarded bytes twice', async () => {
-    const sizedBundle: CatalogTypesModule.ModelBundle = {
+    const sizedBundle: ModelBundle = {
       ...BUNDLE,
       files: [{ ...FILES[1], sizeBytes: 1_000 }]
     }
     const sizedManager = new BundleInstaller(
       sizedBundle,
-      { terminateRuntimeThen: terminateRuntimeThen as CapabilityHooks['terminateRuntimeThen'] },
+      { terminateRuntimeThen: terminateRuntimeThen as TaskHooks['terminateRuntimeThen'] },
       publishStatus,
       finalizeSharedArtifacts
     )

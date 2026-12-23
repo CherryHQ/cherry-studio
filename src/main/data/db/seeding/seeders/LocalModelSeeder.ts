@@ -1,5 +1,6 @@
 import { eq, inArray } from 'drizzle-orm'
 
+import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 import type { InsertUserModelRow } from '@data/db/schemas/userModel'
 import { userModelTable } from '@data/db/schemas/userModel'
 import type { InsertUserProviderRow } from '@data/db/schemas/userProvider'
@@ -14,10 +15,10 @@ import {
   LOCAL_EMBEDDING_UNIQUE_MODEL_ID
 } from '@shared/data/presets/localEmbedding'
 import {
-  LOCAL_LLM_MODELS,
   LOCAL_LLM_PROVIDER_ID,
   LOCAL_LLM_PROVIDER_NAME,
   type LocalLlmModel,
+  localLlmModelFromRelease,
   localLlmUniqueModelId
 } from '@shared/data/presets/localLlm'
 import { MODEL_CAPABILITY, type ModelCapability } from '@shared/data/types/model'
@@ -105,7 +106,12 @@ function createLocalLlmModelRow(model: LocalLlmModel): LocalModelRow {
 
 const LOCAL_PROVIDERS = (): Array<{ provider: LocalProviderRow; models: LocalModelRow[] }> => [
   { provider: createLocalEmbeddingProviderRow(), models: [createLocalEmbeddingModelRow()] },
-  { provider: createLocalLlmProviderRow(), models: LOCAL_LLM_MODELS.map(createLocalLlmModelRow) }
+  {
+    provider: createLocalLlmProviderRow(),
+    models: bundledLocalModels.models
+      .filter((release) => release.preset)
+      .map((release) => createLocalLlmModelRow(localLlmModelFromRelease(release)))
+  }
 ]
 
 export class LocalModelSeeder implements ISeeder {

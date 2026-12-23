@@ -1,7 +1,7 @@
 import type React from 'react'
 import { useCallback, useEffect, useState } from 'react'
 
-import { LOCAL_LLM_MODELS, LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 
 import { useProviderMeta } from '../hooks/providerSetting/useProviderMeta'
 import { LocalModelSettingsDrawer } from '../LocalModelSettingsDrawer'
@@ -40,12 +40,12 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
   const editingModel = modelList.editDrawer.model
   const localModel =
     isLocalProvider && editingModel
-      ? (LOCAL_LLM_MODELS.find(({ bundleId }) => localLlmUniqueModelId(bundleId) === editingModel.id) ?? {
+      ? {
           bundleId: editingModel.id.startsWith(`${LOCAL_LLM_PROVIDER_ID}::`)
             ? editingModel.id.slice(LOCAL_LLM_PROVIDER_ID.length + 2)
             : editingModel.id,
           name: editingModel.name
-        })
+        }
       : undefined
   const showContinueApiSetup =
     providerMeta.isApiKeyFieldVisible &&
@@ -120,7 +120,7 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
           key={localModel.bundleId}
           modelId={localModel.bundleId}
           name={localModel.name}
-          capability="llm"
+          task="llm"
           onClose={modelList.editDrawer.onClose}
         />
       )}

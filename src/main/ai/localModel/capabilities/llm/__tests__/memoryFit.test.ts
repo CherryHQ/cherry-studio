@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ChatModelRuntime } from '../../../catalog/types'
+import type { ChatModelRuntime } from '../../../runtime/modelRuntime'
 import { type ChatModelHost, chatModelMemoryFit } from '../memoryFit'
 
 const runtime = {

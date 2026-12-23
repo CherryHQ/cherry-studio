@@ -5,17 +5,18 @@ import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { LocalModelReleaseSchema } from '@cherrystudio/provider-registry'
+import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import {
-  DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY,
-  LOCAL_MODEL_BUNDLE_IDS,
-  LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY,
+  DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
+import { localModelRequestSchemas } from '@shared/ipc/schemas/localModel'
 
-import { getModelBundle } from '../catalog/catalog'
-import { localModelCloudCatalog, materializeDynamicChatModel } from '../catalog/cloudCatalog'
-import type { InstallState } from '../catalog/types'
+import * as recommendations from '../capabilities/llm/recommendations'
+import { LOCAL_MODEL_BUNDLES, materializeChatModel, type InstallState } from '../installation/modelBundles'
+import { chatCandidates } from '../installation/modelResolution'
 
 const EMBEDDING = 'qwen3-embedding-0.6b'
 const OCR = 'pp-ocrv6-medium'
@@ -32,6 +33,9 @@ vi.mock('../acquisition/llamaAcceleration', () => ({
 vi.mock('../acquisition/npuDetection', () => ({ readNpuName: async () => 'Test NPU' }))
 
 const {
+  localInstallationIds,
+  getInstallation,
+  getPendingInstallation,
   scanBundleFiles,
   chatDownloadSize,
   keptBundleBytes,
@@ -39,6 +43,9 @@ const {
   removeArtifactIfUnused,
   sweepStaleDownloads
 } = vi.hoisted(() => ({
+  localInstallationIds: vi.fn((): string[] => []),
+  getInstallation: vi.fn(),
+  getPendingInstallation: vi.fn(),
   scanBundleFiles: vi.fn(),
   chatDownloadSize: vi.fn(),
   keptBundleBytes: vi.fn(() => 0),
@@ -57,6 +64,7 @@ vi.mock('@application', async () => {
   const result = mockApplicationFactory()
   const originalGet = result.application.get.getMockImplementation()!
   result.application.get.mockImplementation((name: string) => {
+    if (name === 'ProviderRegistryUpdaterService') return { onDidUpdate: () => ({ dispose: () => {} }) }
     if (name === 'AsrInferenceService')
       return { removeModelThen: (_id: string, after: () => Promise<unknown>) => terminateAsrRuntime(after) }
     if (name === 'OcrInferenceService')
@@ -74,10 +82,16 @@ vi.mock('@data/services/KnowledgeBaseService', () => ({
 
 vi.mock('../installation/LocalModelStorageService', () => ({
   localModelStorageService: {
+    getInstallation,
+    getPendingInstallation,
+    finishAttempt: vi.fn(),
+    restoreInstallations: () => {},
+    forgetInstallation: () => {},
+    isCommitted: () => true,
+    localInstallationIds,
     scanBundleFiles,
     chatDownloadSize,
     keptBundleBytes,
-    legacyChatDir: () => null,
     chatRuntimeDir: () => null,
     isArtifactReady,
     isArtifactSupported: () => true,
@@ -103,6 +117,9 @@ function onDisk(states: Partial<Record<string, InstallState>>): void {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  localInstallationIds.mockReset()
+  getInstallation.mockReset()
+  getPendingInstallation.mockReset()
   MockMainCacheServiceUtils.resetMocks()
   MockMainPreferenceServiceUtils.resetMocks()
   isArtifactReady.mockReturnValue(true)
@@ -119,7 +136,8 @@ describe('lifecycle', () => {
     await expect(localModelService._doInit()).resolves.toBeUndefined()
 
     const swept = sweepStaleDownloads.mock.calls.map((call) => call[0].id).sort()
-    expect(swept).toEqual([...LOCAL_MODEL_BUNDLE_IDS].sort())
+    expect(swept).toEqual(expect.arrayContaining([...Object.keys(LOCAL_MODEL_BUNDLES), 'qwen4-35b-a3b-ud-iq1_s']))
+    expect(new Set(swept).size).toBe(swept.length)
   })
 
   it('waits for all startup sweeps touching a shared runtime before starting a download', async () => {
@@ -197,7 +215,12 @@ it('counts all GGUF shards and the projector when reporting weight size for the 
 
 it('groups exactly the AMD-measured builds under AMD and leaves every other model ungrouped', async () => {
   const { models } = await localModelService.listModels()
-  expect(models.filter(({ tunedFor }) => tunedFor).map(({ id, tunedFor }) => [id, tunedFor])).toEqual([
+  expect(
+    models
+      .filter((m) => m.task === 'llm')
+      .filter(({ tunedFor }) => tunedFor)
+      .map(({ id, tunedFor }) => [id, tunedFor])
+  ).toEqual([
     ['qwen3.5-4b-q4_0', 'amd'],
     ['qwen3.5-9b-q4_0', 'amd'],
     ['qwen3.6-35b-a3b-iq4_xs', 'amd']
@@ -215,8 +238,8 @@ it('reports the machine the fit ratings were computed for, falling back to CPU w
   ])
 })
 
-it('prefers cached cloud recommendations with OOM safety floor, falls back locally for unrated models, and triggers background refresh', async () => {
-  const cachedSpy = vi.spyOn(localModelCloudCatalog, 'getCachedOverrides').mockReturnValueOnce(
+it('prefers cached cloud recommendations with OOM safety floor, falls back locally for unrated models', async () => {
+  const cachedSpy = vi.spyOn(recommendations, 'recommendationsFor').mockReturnValueOnce(
     new Map([
       ['qwen3.5-9b-q4_k_m', { id: 'qwen3.5-9b-q4_k_m', fit: 'recommended', priority: 1, contextSize: 32_768 }],
       [
@@ -226,11 +249,10 @@ it('prefers cached cloud recommendations with OOM safety floor, falls back local
       ]
     ])
   )
-  const refreshSpy = vi.spyOn(localModelCloudCatalog, 'maybeRefresh').mockResolvedValueOnce(false)
 
   const { models } = await localModelService.listModels()
 
-  expect(cachedSpy).toHaveBeenCalledWith({
+  expect(cachedSpy.mock.calls.at(-1)?.[0]).toEqual({
     platform: process.platform,
     arch: process.arch,
     cpu: expect.any(String),
@@ -238,7 +260,6 @@ it('prefers cached cloud recommendations with OOM safety floor, falls back local
     ramBytes: os.totalmem(),
     vramBytes: process.platform === 'darwin' ? 25_769_803_776 : null
   })
-  expect(refreshSpy).toHaveBeenCalledWith(expect.any(AbortSignal))
 
   const cloudNineB = models.find((m) => m.id === 'qwen3.5-9b-q4_k_m')
   expect(cloudNineB).toMatchObject({
@@ -248,18 +269,22 @@ it('prefers cached cloud recommendations with OOM safety floor, falls back local
   })
 
   const unratedFourB = models.find((m) => m.id === 'qwen3.5-4b-q4_k_m')
-  expect(unratedFourB?.fitSource).toBe('local')
+  expect(unratedFourB).toMatchObject({ fitSource: 'local' })
 
   const twentyB = models.find((m) => m.id === 'gpt-oss-20b-mxfp4')
   const expectedTwentyBFit = 12_109_566_624 >= os.totalmem() ? 'not_recommended' : 'recommended'
-  expect(twentyB?.memory?.fit).toBe(expectedTwentyBFit)
+  expect(twentyB).toMatchObject({ memory: { fit: expectedTwentyBFit } })
 })
 
-it('includes dynamic cloud GGUF models in listModels and resolves their bundle status', async () => {
+it('includes dynamic cloud GGUF models in listModels and resolves their bundle status', async ({ onTestFinished }) => {
   const dynamicId = 'qwen4-35b-a3b-ud-q4_k_m'
-  const dynamicRecord = materializeDynamicChatModel({
+  const release = LocalModelReleaseSchema.parse({
+    modelId: 'qwen4',
+    format: 'gguf',
+    group: 'Qwen',
+    inputModalities: ['text'],
+    contextWindow: 65536,
     id: dynamicId,
-    capability: 'llm',
     name: { 'zh-CN': 'Qwen4 35B A3B', 'en-US': 'Qwen4 35B A3B' },
     vendor: 'Qwen',
     quant: 'UD-Q4_K_M',
@@ -274,22 +299,18 @@ it('includes dynamic cloud GGUF models in listModels and resolves their bundle s
         sources: [{ source: 'modelscope', repo: 'unsloth/Qwen4-35B-A3B-GGUF' }]
       }
     ]
-  })!
+  })
 
-  vi.spyOn(localModelCloudCatalog, 'getCachedOverrides').mockReturnValueOnce(
-    new Map([[dynamicId, { id: dynamicId, fit: 'recommended', priority: 1, contextSize: 65_536 }]])
-  )
-  vi.spyOn(localModelCloudCatalog, 'getDynamicModels').mockReturnValue([dynamicRecord])
-  vi.spyOn(localModelCloudCatalog, 'getDynamicBundle').mockImplementation((id) =>
-    id === dynamicId ? dynamicRecord.bundle : undefined
-  )
-  vi.spyOn(localModelCloudCatalog, 'maybeRefresh').mockResolvedValueOnce(false)
+  const snapshot = vi
+    .spyOn(providerRegistryService, 'getLocalModels')
+    .mockReturnValue({ version: 'test', models: [release], officialProfiles: [] })
 
+  onTestFinished(() => snapshot.mockRestore())
   const { models } = await localModelService.listModels()
   const listed = models.find((m) => m.id === dynamicId)
   expect(listed).toMatchObject({
     id: dynamicId,
-    capability: 'llm',
+    task: 'llm',
     weightBytes: 19_000_000_000,
     priority: 1,
     fitSource: 'cloud',
@@ -298,54 +319,36 @@ it('includes dynamic cloud GGUF models in listModels and resolves their bundle s
   expect(localModelService.refreshStatus(dynamicId)).toEqual({ status: 'not_downloaded' })
 })
 
-it('broadcasts shared cloud catalog revision idempotently and passes AbortSignal through shutdown', async () => {
-  const revSpy = vi.spyOn(localModelCloudCatalog, 'getContentRevision').mockReturnValue(2)
-  let capturedSignal: AbortSignal | undefined
-  const refreshSpy = vi.spyOn(localModelCloudCatalog, 'maybeRefresh').mockImplementation(async (signal) => {
-    capturedSignal = signal
-    return true
-  })
-
-  await localModelService.listModels()
-  await vi.waitFor(() =>
-    expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY)).toBe(2)
-  )
-
-  // Subsequent refresh with unchanged contentRevision (e.g. 304) leaves shared revision at 2.
-  await localModelService.listModels()
-  await new Promise((resolve) => setTimeout(resolve, 0))
-  expect(refreshSpy).toHaveBeenCalledTimes(2)
-  expect(capturedSignal).toBeInstanceOf(AbortSignal)
-  expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY)).toBe(2)
-  revSpy.mockRestore()
-  refreshSpy.mockRestore()
-})
-
-it('refreshes idle cached BundleInstaller when a dynamic model bundle changes and prunes withdrawn models on removal', async () => {
+it('refreshes idle cached BundleInstaller when a dynamic model bundle changes', async () => {
   const dynamicId = 'qwen4-35b-a3b-ud-q4_k_m'
   const mkRecord = (filename: string) =>
-    materializeDynamicChatModel({
-      id: dynamicId,
-      capability: 'llm',
-      fit: 'recommended',
-      files: [
-        {
-          relPath: filename,
-          sha256: 'b'.repeat(64),
-          sizeBytes: 1_000_000_000,
-          sources: [{ source: 'huggingface', repo: 'unsloth/Qwen4-35B-A3B-GGUF' }]
-        }
-      ]
-    })!
+    materializeChatModel(
+      LocalModelReleaseSchema.parse({
+        modelId: 'qwen4',
+        format: 'gguf',
+        group: 'Qwen',
+        inputModalities: ['text'],
+        contextWindow: 65536,
+        id: dynamicId,
+        name: 'Qwen4',
+        fit: 'recommended',
+        files: [
+          {
+            relPath: filename,
+            sha256: 'b'.repeat(64),
+            sizeBytes: 1_000_000_000,
+            sources: [{ source: 'huggingface', repo: 'unsloth/Qwen4-35B-A3B-GGUF' }]
+          }
+        ]
+      })
+    )
 
   const v1 = mkRecord('v1.gguf')
   const v2 = mkRecord('v2.gguf')
   let active = v1
   const bundleSpy = vi
-    .spyOn(localModelCloudCatalog, 'getDynamicBundle')
-    .mockImplementation((id) => (id === dynamicId ? active.bundle : undefined))
-  const pruneSpy = vi.spyOn(localModelCloudCatalog, 'pruneRetainedModel').mockImplementation(() => {})
-
+    .spyOn(providerRegistryService, 'getLocalModels')
+    .mockImplementation(() => ({ version: 'test', models: [active.bundle.release], officialProfiles: [] }))
   localModelService.refreshStatus(dynamicId)
   expect(scanBundleFiles).toHaveBeenLastCalledWith(v1.bundle)
 
@@ -354,10 +357,69 @@ it('refreshes idle cached BundleInstaller when a dynamic model bundle changes an
   expect(scanBundleFiles).toHaveBeenLastCalledWith(v2.bundle)
 
   await expect(localModelService.remove(dynamicId)).resolves.toEqual({ removed: true })
-  expect(pruneSpy).toHaveBeenCalledWith(dynamicId)
 
+  expect(fs.promises.rm).not.toHaveBeenCalled()
   bundleSpy.mockRestore()
-  pruneSpy.mockRestore()
+})
+
+it('lists independent releases and refreshes metadata only for matching weights and settings', async ({
+  onTestFinished
+}) => {
+  const source = chatCandidates().get('lfm2.5-1.2b-q4_k_m')!.bundle.release
+  const id = 'versioned-gguf'
+  const release = { ...source, id, preset: false }
+  const installed = materializeChatModel(release)
+  const pending = materializeChatModel({ ...release, contextSize: 4096 })
+  localInstallationIds.mockReturnValue([id])
+  getInstallation.mockImplementation((key) => (key === id ? installed : undefined))
+  getPendingInstallation.mockImplementation((key) => (key === id ? pending : undefined))
+  const snapshot = vi.spyOn(providerRegistryService, 'getLocalModels')
+  onTestFinished(() => snapshot.mockRestore())
+  const list = async (models: (typeof release)[]) => {
+    snapshot.mockReturnValue({ version: 'test', models, officialProfiles: [] })
+    const output = localModelRequestSchemas['local_model.list'].output.parse(await localModelService.listModels())
+    return output.models.find((model) => model.id === id)!
+  }
+  const renamed = { ...release, name: 'New label', priority: 5, repoLinks: ['new/repo'] }
+  const same = await list([renamed])
+  expect(same.display?.name).toBe(renamed.name)
+  expect(same.priority).toBe(5)
+  expect(same.versions?.installed?.releaseId).toMatch(/^[a-f0-9]{64}$/)
+  expect(same.versions?.available).toEqual(same.versions?.installed)
+  const changed = await list([{ ...renamed, sampling: { ...release.sampling, topK: 1 } }])
+  expect(changed.display?.name).toEqual(release.name)
+  expect(changed.priority).toBeUndefined()
+  expect(changed.versions?.pending?.contextSize).toBe(4096)
+  expect(
+    new Set([
+      changed.versions?.installed?.releaseId,
+      changed.versions?.available?.releaseId,
+      changed.versions?.pending?.releaseId
+    ]).size
+  ).toBe(3)
+  const withdrawn = await list([])
+  expect(withdrawn.versions?.available).toBeUndefined()
+  expect(withdrawn.versions?.installed).toEqual(same.versions?.installed)
+  expect(withdrawn.versions?.pending).toEqual(same.versions?.pending)
+})
+
+it('resumes a withdrawn download without using a committed release as a new download source', async () => {
+  const source = chatCandidates().get('lfm2.5-1.2b-q4_k_m')!.bundle.release
+  const id = 'withdrawn-gguf'
+  const installed = materializeChatModel({ ...source, id })
+  const pending = materializeChatModel({ ...source, id, engine: 'llama-server' })
+  getInstallation.mockReturnValue(installed)
+  const preference = vi.fn(async () => 'global-first' as const)
+  await expect(localModelService.download(id, preference)).rejects.toThrow(/No downloadable/)
+  expect(preference).not.toHaveBeenCalled()
+  getPendingInstallation.mockReturnValue(pending)
+  preference.mockImplementationOnce(() => new Promise(() => {}))
+  const attempt = localModelService.download(id, preference)
+  await vi.waitFor(() => expect(preference).toHaveBeenCalledOnce())
+  await localModelService.cancel(id)
+  await expect(attempt).resolves.toBe('cancelled')
+  expect(scanBundleFiles).toHaveBeenCalledWith(pending.bundle)
+  expect(scanBundleFiles).toHaveBeenLastCalledWith(installed.bundle)
 })
 
 it('passes dedicated GPU VRAM from readGpu when readLlamaGpuMemory is unavailable (Intel Arc Pro B60)', async () => {
@@ -367,20 +429,18 @@ it('passes dedicated GPU VRAM from readGpu when readLlamaGpuMemory is unavailabl
     vendor: 'intel',
     dedicatedVramBytes: 24 * 1024 ** 3
   })
-  const cachedSpy = vi.spyOn(localModelCloudCatalog, 'getCachedOverrides').mockReturnValueOnce(new Map())
-  const refreshSpy = vi.spyOn(localModelCloudCatalog, 'maybeRefresh').mockResolvedValueOnce(false)
+  const cachedSpy = vi.spyOn(recommendations, 'recommendationsFor').mockReturnValueOnce(new Map())
 
   await localModelService.listModels()
 
   if (process.platform !== 'darwin') {
-    expect(cachedSpy).toHaveBeenCalledWith(
+    expect(cachedSpy.mock.calls.at(-1)?.[0]).toEqual(
       expect.objectContaining({ gpu: 'Intel Arc Pro B60', vramBytes: 24 * 1024 ** 3 })
     )
   } else {
-    expect(cachedSpy).toHaveBeenCalledWith(expect.objectContaining({ gpu: 'Intel Arc Pro B60' }))
+    expect(cachedSpy.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ gpu: 'Intel Arc Pro B60' }))
   }
   readGpuSpy.mockRestore()
-  refreshSpy.mockRestore()
 })
 
 describe('status snapshots', () => {
@@ -409,8 +469,10 @@ describe('status snapshots', () => {
   })
 
   it('reports the chat model files a resumed download will skip', () => {
-    const chat = DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY.llm
-    const totalBytes = getModelBundle(chat).files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
+    const chat = DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK.llm
+    const totalBytes = chatCandidates()
+      .get(chat)!
+      .bundle.files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
     onDisk({ [chat]: { status: 'incomplete', missingFiles: ['projector.gguf'] } })
     chatDownloadSize.mockReturnValue({ weights: 1000, archives: 0, extracted: 0 })
 
@@ -448,7 +510,7 @@ describe('status snapshots', () => {
 })
 
 describe('LocalModelService readiness', () => {
-  it('answers for the capability, not for a specific bundle', () => {
+  it('answers for the task, not for a specific bundle', () => {
     onDisk({ [OCR]: INSTALLED })
 
     expect(localModelService.isDefaultModelReady('ocr')).toBe(true)

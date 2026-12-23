@@ -1,4 +1,5 @@
 import { application } from '@application'
+import type { ModelTask } from '@cherrystudio/provider-registry'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { modelService } from '@data/services/ModelService'
@@ -6,15 +7,15 @@ import { loggerService } from '@logger'
 import type { UnifiedPreferenceType } from '@shared/data/preference/preferenceTypes'
 import { LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '@shared/data/presets/localEmbedding'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
-import type { LocalModelBundleId, LocalModelCapability } from '@shared/data/presets/localModel'
+import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 import { MODEL_CAPABILITY } from '@shared/data/types/model'
 
-import { resolveLocalLlmModel } from '../catalog/catalog'
-import type { CapabilityHooks } from '../installation/BundleInstaller'
+import type { TaskHooks } from '../installation/BundleInstaller'
+import { resolveLocalLlmModel } from './llm/chatSettings'
 
-const logger = loggerService.withContext('localModelCapabilityHooks')
+const logger = loggerService.withContext('localModelTaskHooks')
 
-const CAPABILITY_HOOKS: Record<LocalModelCapability, (modelId: LocalModelBundleId) => CapabilityHooks> = {
+const TASK_HOOKS: Record<ModelTask, (modelId: LocalModelBundleId) => TaskHooks> = {
   embedding: (modelId) => ({
     acquireRemovalGuard: () => knowledgeBaseService.acquireEmbeddingModelRemovalGuard(LOCAL_EMBEDDING_UNIQUE_MODEL_ID),
     terminateRuntimeThen: (after) => application.get('EmbeddingInferenceService').removeModelThen(modelId, after)
@@ -76,8 +77,8 @@ const CAPABILITY_HOOKS: Record<LocalModelCapability, (modelId: LocalModelBundleI
   })
 }
 
-export function capabilityHooksFor(capability: LocalModelCapability, modelId: LocalModelBundleId): CapabilityHooks {
-  return CAPABILITY_HOOKS[capability](modelId)
+export function taskHooksFor(task: ModelTask, modelId: LocalModelBundleId): TaskHooks {
+  return TASK_HOOKS[task](modelId)
 }
 
 async function demoteOcrDefaults(): Promise<void> {

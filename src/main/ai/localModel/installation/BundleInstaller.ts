@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import type { BundleFile } from '@cherrystudio/provider-registry'
 import { loggerService } from '@logger'
 import type {
   LocalModelDownloadResult,
@@ -14,9 +15,10 @@ import { LocalModelDownloadError, resumablePartialBytesSync } from '../acquisiti
 import { detectLlamaAcceleration } from '../acquisition/llamaAcceleration'
 import { type DownloadSourcePreference, type ModelSourceId, modelSourceOrder } from '../acquisition/modelSource'
 import { type ArtifactRegistryId, artifactRegistryOrder } from '../acquisition/tarballArtifact'
-import type { BundleFile, ModelBundle } from '../catalog/types'
+import { requiredArtifacts, videoDecoder } from '../runtime/modelRuntime'
 import { assertChatDownloadSpace } from './chatDownloadSpace'
 import { localModelStorageService } from './LocalModelStorageService'
+import type { ChatBundle, ModelBundle } from './modelBundles'
 
 const logger = loggerService.withContext('BundleInstaller')
 
@@ -39,10 +41,10 @@ type DownloadOutcome =
   | { kind: 'error'; error: unknown; terminal: LocalModelStatusSnapshot }
 
 /**
- * What a capability contributes to installing and removing its own bundle. Everything
- * here is a question only the capability can answer — the installer owns the rest.
+ * What a task contributes to installing and removing its own bundle. Everything
+ * here is a question only the task can answer — the installer owns the rest.
  */
-export interface CapabilityHooks {
+export interface TaskHooks {
   /**
    * Refuse removal while the model is still referenced (the embedding model backs
    * knowledge bases that cannot be re-indexed without it). Returns a release callback,
@@ -80,7 +82,7 @@ export class BundleInstaller {
 
   constructor(
     private readonly bundle: ModelBundle,
-    private readonly hooks: CapabilityHooks,
+    private readonly hooks: TaskHooks,
     private readonly publishStatus: PublishLocalModelStatus,
     private readonly finalizeSharedArtifacts: () => Promise<void>,
     private readonly waitForStartupSweep?: (signal: AbortSignal) => Promise<void>
@@ -131,12 +133,7 @@ export class BundleInstaller {
           ? { status: 'ready' }
           : { status: 'not_downloaded', hintCode: 'missing_shared_runtime' }
       case 'incomplete':
-        // Text-only installations already have every weight. Offer the normal incremental download.
-        if (
-          this.pausedByCancel ||
-          (state.missingFiles.length === 1 &&
-            this.bundle.files.some((file) => file.key === 'projector' && file.relPath === state.missingFiles[0]))
-        ) {
+        if (this.pausedByCancel || (this.bundle.task === 'llm' && !localModelStorageService.isCommitted(this.bundle))) {
           return { status: 'not_downloaded' }
         }
         if (!this.incompleteLogged) {
@@ -151,7 +148,10 @@ export class BundleInstaller {
   }
 
   private artifactsReady(): boolean {
-    return this.bundle.requires.every((id) => localModelStorageService.isArtifactReady(id))
+    return (
+      localModelStorageService.isCommitted(this.bundle) &&
+      requiredArtifacts(this.bundle.runtime).every((id) => localModelStorageService.isArtifactReady(id))
+    )
   }
 
   private isDurablyReady(): boolean {
@@ -161,7 +161,7 @@ export class BundleInstaller {
   async download(resolvePreference: ResolveDownloadSourcePreference): Promise<LocalModelDownloadResult> {
     if (this.removalInFlight) throw new Error(`Local model bundle ${this.bundle.id} is being removed.`)
     if (!localModelStorageService.isBundleSupported(this.bundle)) {
-      throw new Error(`Local ${this.bundle.capability} model download is not supported on this platform.`)
+      throw new Error(`Local ${this.bundle.task} model download is not supported on this platform.`)
     }
     const active = this.attempt
     if (active) {
@@ -190,7 +190,10 @@ export class BundleInstaller {
 
     try {
       await this.waitForStartupSweep?.(signal)
-      releaseReservations = await localModelStorageService.reserveArtifacts(this.bundle.requires, signal)
+      releaseReservations = await localModelStorageService.reserveArtifacts(
+        requiredArtifacts(this.bundle.runtime),
+        signal
+      )
       const preference = await this.waitForSourcePreference(resolvePreference, signal)
       signal.throwIfAborted()
       await this.performDownload(signal, modelSourceOrder(preference), artifactRegistryOrder(preference))
@@ -200,6 +203,7 @@ export class BundleInstaller {
 
     let durableReady = false
     try {
+      if (this.bundle.task === 'llm') localModelStorageService.finishAttempt(this.bundle)
       durableReady = this.isDurablyReady()
     } catch (error) {
       failure ??= { error }
@@ -215,7 +219,7 @@ export class BundleInstaller {
       }
     } else {
       const error = failure?.error ?? new Error(`Local model bundle ${this.bundle.id} is incomplete after download.`)
-      logger.error(`local ${this.bundle.capability} model download failed`, error)
+      logger.error(`local ${this.bundle.task} model download failed`, error)
       outcome = {
         kind: 'error',
         error,
@@ -247,23 +251,13 @@ export class BundleInstaller {
     return outcome.result
   }
 
-  /**
-   * Shared runtimes first, then the bundle's own missing files, on one progress scale.
-   * Both phases map onto that single scale — a phase restarting the bar at 0 is what used
-   * to make it snap backwards at the boundary.
-   *
-   * Nothing is deleted on failure: every write goes through a temp file renamed only on
-   * completion, so a failed attempt leaves no partials — while the files already on disk
-   * may predate this attempt entirely. Wiping them would turn a failed ~40MB runtime fetch
-   * into the loss of a complete ~614MB model.
-   */
-  private async checkChatDownloadSpace(pending: BundleFile[]): Promise<void> {
-    const size = localModelStorageService.chatDownloadSize(this.bundle, pending)
+  private async checkChatDownloadSpace(bundle: ChatBundle, pending: BundleFile[]): Promise<void> {
+    const size = localModelStorageService.chatDownloadSize(bundle, pending)
     if (size && (size.weights || size.archives)) {
       await assertChatDownloadSpace(
         size,
-        localModelStorageService.bundleInstallDir(this.bundle),
-        path.dirname(localModelStorageService.artifactPath(this.bundle.requires[0]))
+        localModelStorageService.bundleInstallDir(bundle),
+        path.dirname(localModelStorageService.artifactPath(requiredArtifacts(bundle.runtime)[0]))
       )
     }
   }
@@ -273,13 +267,15 @@ export class BundleInstaller {
     sourceOrder: readonly [ModelSourceId, ...ModelSourceId[]],
     registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]]
   ): Promise<void> {
-    const pending = localModelStorageService.pendingBundleFiles(this.bundle)
-    if (this.bundle.runtime?.chat) {
+    const { bundle } = this
+    const pending = localModelStorageService.pendingBundleFiles(bundle)
+    if (bundle.task === 'llm') {
       await detectLlamaAcceleration()
-      await this.checkChatDownloadSpace(pending)
+      await this.checkChatDownloadSpace(bundle, pending)
       signal.throwIfAborted()
     }
-    const artifactWeight = this.bundle.requires.reduce(
+    const artifacts = requiredArtifacts(bundle.runtime)
+    const artifactWeight = artifacts.reduce(
       (sum, id) => sum + (localModelStorageService.isArtifactReady(id) ? 0 : SHARED_ARTIFACT_WEIGHT),
       0
     )
@@ -304,7 +300,7 @@ export class BundleInstaller {
     }
     const advance = (fraction: number) => report({ percent: Math.round((100 * fraction) / totalWeight) })
 
-    for (const id of this.bundle.requires) {
+    for (const id of artifacts) {
       if (localModelStorageService.isArtifactReady(id)) continue
       signal.throwIfAborted()
       report({ stage: 'runtime' })
@@ -319,11 +315,13 @@ export class BundleInstaller {
       advance(doneWeight)
     }
 
+    signal.throwIfAborted()
+    if (bundle.task === 'llm') await localModelStorageService.beginRelease(bundle)
     if (pending.length > 0) {
       signal.throwIfAborted()
       report({ stage: 'weights' })
       const base = doneWeight
-      const installDir = localModelStorageService.bundleInstallDir(this.bundle)
+      const installDir = localModelStorageService.bundleInstallDir(bundle)
       const totalPendingBytes = pending.every((file) => 'sizeBytes' in file && file.sizeBytes !== undefined)
         ? pending.reduce((sum, file) => {
             const size = 'sizeBytes' in file && file.sizeBytes !== undefined ? file.sizeBytes : 0
@@ -358,19 +356,23 @@ export class BundleInstaller {
         lastSpeedPublishAt = now
         report({ stage: 'weights', bytesPerSecond, etaSeconds })
       }
-      await downloadBundleFiles(this.bundle, pending, {
+      await downloadBundleFiles(bundle, pending, {
         signal,
         installDir,
         sourceOrder,
         onProgress: (fraction) => advance(base + filesWeight * fraction),
+        onFileVerified:
+          bundle.task === 'llm' ? (file) => localModelStorageService.recordVerifiedFile(bundle, file) : undefined,
         onSource: (source) => report({ stage: 'weights', source }),
         onBytes,
         onVerifying: () => report({ stage: 'verifying', bytesPerSecond: undefined, etaSeconds: undefined }),
-        onDiscardPartial: this.bundle.runtime?.chat
-          ? () => this.checkChatDownloadSpace(localModelStorageService.pendingBundleFiles(this.bundle))
-          : undefined
+        onDiscardPartial:
+          bundle.task === 'llm'
+            ? () => this.checkChatDownloadSpace(bundle, localModelStorageService.pendingBundleFiles(bundle))
+            : undefined
       })
     }
+    if (bundle.task === 'llm') await localModelStorageService.commitRelease(bundle)
   }
 
   async cancel(): Promise<void> {
@@ -438,9 +440,9 @@ export class BundleInstaller {
       await sync(
         installed ??
           (this.getStatus() === 'ready' ||
-            (this.bundle.requires.includes('ffmpeg') &&
-              Boolean(localModelStorageService.chatRuntimeDir(this.bundle, false))) ||
-            Boolean(localModelStorageService.legacyChatDir(this.bundle)))
+            (this.bundle.task === 'llm' &&
+              videoDecoder(this.bundle.runtime) !== undefined &&
+              Boolean(localModelStorageService.chatRuntimeDir(this.bundle, false))))
       )
     } catch (error) {
       logger.warn('failed to sync local model install state', { bundle: this.bundle.id, error: String(error) })
@@ -448,7 +450,7 @@ export class BundleInstaller {
   }
 
   /**
-   * Delete the bundle's files. Returns whether they were actually removed — a capability
+   * Delete the bundle's files. Returns whether they were actually removed — a task
    * may refuse while the model is still in use.
    */
   async remove(): Promise<{ removed: boolean }> {
@@ -474,6 +476,7 @@ export class BundleInstaller {
       await this.waitForStartupSweep?.(new AbortController().signal)
       const root = localModelStorageService.bundleRootDir(this.bundle)
       await this.hooks.terminateRuntimeThen(() => fs.promises.rm(root, { recursive: true, force: true }))
+      if (this.bundle.task === 'llm') localModelStorageService.forgetInstallation(this.bundle.id)
       this.lastDownloadError = null
       await this.hooks.afterRemove?.()
       await this.syncInstallState(false)
