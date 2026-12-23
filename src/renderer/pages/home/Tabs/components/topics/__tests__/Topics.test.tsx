@@ -525,6 +525,7 @@ import type { ResourceListRevealRequest } from '@renderer/components/chat/resour
 import { getChatDraftCacheKey, writeChatDraftCache } from '@renderer/components/composer/variants/chat/chatDraftCache'
 import type * as TopicDataApiModule from '@renderer/hooks/useTopic'
 import type { Topic } from '@renderer/types/topic'
+import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
 import {
   applyOptimisticTopicDisplayMove,
   TOPIC_PINNED_GROUP_ID,
@@ -532,6 +533,7 @@ import {
 } from '@renderer/utils/chat/topicsHelpers'
 import type { Pin } from '@shared/data/types/pin'
 import type { Topic as ApiTopic } from '@shared/data/types/topic'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
 
 import {
   clearPendingTopicImageActionsForTest,
@@ -2206,6 +2208,33 @@ describe('Topics', () => {
     await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith('Automatic rename failed'))
     await vi.waitFor(() => expect(topicRenameMocks.cancelTopicRenaming).toHaveBeenCalledWith('topic-a'))
     expect(topicRenameMocks.finishTopicRenaming).not.toHaveBeenCalled()
+  })
+
+  // Observed in 2.2.10: the naming toast appended the provider's English message to its localized title.
+  it('hands a provider naming failure to the localized error toast instead of appending its message', async () => {
+    const failure = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, 'Cherry Cloud model is unavailable', {
+      name: 'ModelUnavailableError',
+      message: 'Cherry Cloud model is unavailable',
+      stack: null
+    })
+    vi.mocked(fetchMessagesSummary).mockResolvedValueOnce({ text: null, error: failure })
+    topicRenameMocks.getTopicMessages.mockResolvedValueOnce([{}, {}])
+    const { getByText } = renderTopicList()
+
+    fireEvent.contextMenu(getByText('Alpha topic'))
+    const alphaMenu = getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
+    await act(async () => {
+      fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Generate conversation name' }))
+    })
+
+    await vi.waitFor(() =>
+      expect(toast.errorFromException).toHaveBeenCalledExactlyOnceWith(failure, {
+        title: 'message.error.fetchTopicName'
+      })
+    )
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(topicDataMocks.updateTopic).not.toHaveBeenCalled()
   })
 
   it('deletes from the shared context menu without opening a confirmation', async () => {

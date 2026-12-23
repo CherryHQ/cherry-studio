@@ -1,7 +1,7 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { PropsWithChildren, ReactNode } from 'react'
 import { SWRConfig } from 'swr'
@@ -158,13 +158,13 @@ describe('AgentChat top-bar controls', () => {
     }))
   })
 
-  it('keeps the workspace visible and restores the agent switcher when the agent list collapses', () => {
+  it('hides the workspace and restores the agent switcher when the agent list collapses', () => {
     MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', 'agent')
     const view = render(<AgentChat conversationBootstrap={bootstrap} sidebarOpen />)
     const bar = within(screen.getByRole('banner'))
     expect(bar.queryByText('My agent')).not.toBeInTheDocument()
     expect(bar.queryByRole('button', { name: 'Select Model' })).not.toBeInTheDocument()
-    expect(bar.getByRole('button', { name: workspace.name })).toBeInTheDocument()
+    expect(bar.queryByRole('button', { name: workspace.name })).not.toBeInTheDocument()
 
     view.rerender(<AgentChat conversationBootstrap={bootstrap} sidebarOpen={false} />)
     const switcher = bar.getByRole('button', { name: 'My agent' })
@@ -178,7 +178,7 @@ describe('AgentChat top-bar controls', () => {
     expect(screen.getByRole('button', { name: 'My agent' })).toBeEnabled()
   })
 
-  it('keeps the folder and workspace name in the non-empty conversation top bar as a directory opener', async () => {
+  it('omits the duplicate project opener once a conversation has messages', () => {
     history.messages = [
       {
         id: 'message-1',
@@ -187,25 +187,10 @@ describe('AgentChat top-bar controls', () => {
         metadata: { createdAt: timestamp, status: 'success' }
       }
     ]
-    const user = userEvent.setup()
-    const onSessionWorkspaceChange = vi.fn()
-    renderConversation(onSessionWorkspaceChange)
+    renderConversation(vi.fn())
 
-    const topBar = within(screen.getByRole('banner'))
-    const openWorkspace = topBar.getByRole('button', { name: workspace.name })
-    expect(within(openWorkspace).getByText(workspace.name)).toBeVisible()
-    expect(openWorkspace).not.toHaveAttribute('aria-haspopup')
-    expect(topBar.queryByTestId('clear-workspace-button')).not.toBeInTheDocument()
-    await waitFor(() => expect(openWorkspace).toBeEnabled())
-    await user.click(openWorkspace)
-
-    expect(window.api.ipcApi.request).toHaveBeenCalledWith('external_app.target.open', {
-      targetPath: workspace.path,
-      pathKind: 'directory',
-      targetId: 'file_manager'
-    })
-    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
-    expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
+    expect(within(screen.getByRole('banner')).queryByText(workspace.name)).not.toBeInTheDocument()
+    expect(within(screen.getByRole('main')).queryByText(workspace.name)).not.toBeInTheDocument()
   })
 
   it('keeps workspace selection available for a settled empty conversation', async () => {
@@ -262,8 +247,7 @@ describe('AgentChat top-bar controls', () => {
     expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
   })
 
-  it('opens the bound workspace environment directory instead of the parent workspace in the top bar', async () => {
-    const user = userEvent.setup()
+  it('shows the bound environment only in the empty conversation composer', () => {
     const envBootstrap: AgentConversationBootstrap = {
       ...bootstrap,
       session: {
@@ -285,19 +269,16 @@ describe('AgentChat top-bar controls', () => {
 
     render(
       <SWRConfig value={{ provider: () => new Map() }}>
-        <AgentChat conversationBootstrap={envBootstrap} showResourceListControls={false} />
+        <AgentChat
+          conversationBootstrap={envBootstrap}
+          onSessionWorkspaceChange={vi.fn()}
+          showResourceListControls={false}
+        />
       </SWRConfig>
     )
 
     const topBar = within(screen.getByRole('banner'))
-    const openEnv = topBar.getByRole('button', { name: 'My workspace (pr/42)' })
-    await waitFor(() => expect(openEnv).toBeEnabled())
-    await user.click(openEnv)
-
-    expect(window.api.ipcApi.request).toHaveBeenCalledWith('external_app.target.open', {
-      targetPath: '/worktrees/pr-42',
-      pathKind: 'directory',
-      targetId: 'file_manager'
-    })
+    expect(topBar.queryByText('My workspace (pr/42)')).not.toBeInTheDocument()
+    expect(within(screen.getByRole('main')).getByRole('button', { name: 'My workspace (pr/42)' })).toBeEnabled()
   })
 })

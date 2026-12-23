@@ -190,14 +190,14 @@ describe('session item actions', () => {
   })
 
   it.each([
-    { action: 'Complete', completed: false, headingKey: 'agent.session.group.status.done' },
-    { action: 'Restore', completed: true, headingKey: 'agent.session.group.status.active' }
-  ] as const)('uses the Greek group heading form for $action', async ({ completed, headingKey }) => {
+    { action: 'Complete', completed: false },
+    { action: 'Restore', completed: true }
+  ] as const)('uses the Greek Done heading when changing the completion flag for $action', async ({ completed }) => {
     await i18n.loadLanguages('el-GR')
     const t = i18n.getFixedT('el-GR')
     const context = createSessionActionFixture({ t, canToggleDone: true, completed })
     const label = resolveSessionMenuActions(context).find((item) => item.id === 'session.toggle-done')?.label
-    const heading = t(headingKey)
+    const heading = t('agent.session.group.status.done')
 
     expect(label?.toLocaleLowerCase('el-GR').match(/[\p{L}\p{M}]+/gu)).toContain(heading.toLocaleLowerCase('el-GR'))
   })

@@ -468,6 +468,17 @@ export function RightPanelProvider<TScope>({
   )
 }
 
+/** Keep the conversation in its normal layout even while another maximized tab covers it. */
+export function ConversationPanelPresentation({ active, children }: { active: boolean; children: ReactNode }) {
+  const maximized = useRightPanelPresentationMaximized()
+  const elevated = useRightPanelComposerElevated()
+  return (
+    <RightPanelPresentationMaximizedContext value={!active && maximized}>
+      <RightPanelComposerElevatedContext value={!active && elevated}>{children}</RightPanelComposerElevatedContext>
+    </RightPanelPresentationMaximizedContext>
+  )
+}
+
 /** Effective maximized presentation shared by shell layout and composer consumers. */
 export function useRightPanelPresentationMaximized(): boolean {
   return use(RightPanelPresentationMaximizedContext)
