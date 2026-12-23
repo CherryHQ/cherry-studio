@@ -1012,3 +1012,32 @@ describe('ACP harness-specific tool projections', () => {
     })
   })
 })
+
+it.each([null, '', 'old'])('keeps the Pi write baseline %j with an absolute location', (oldText) => {
+  const call = piAcpAdapter.projectToolCall?.({
+    title: 'Write file',
+    name: 'write',
+    locations: [{ path: '/repo/a.ts' }],
+    rawInput: { path: 'a.ts', content: 'requested' },
+    content: [{ type: 'diff', path: 'a.ts', oldText, newText: 'written' }]
+  })
+  const write = CanonicalToolCallSchema.parse(call)
+  expect(write).toMatchObject({ kind: 'write', filePath: '/repo/a.ts', content: 'written' })
+  if (oldText === null) expect(write).toHaveProperty('created', true)
+  else {
+    expect(write).not.toHaveProperty('created')
+    expect(write).toHaveProperty('hunks', [{ oldString: oldText, newString: 'written' }])
+  }
+})
+
+it('does not count a Pi write from an unrelated snapshot', () => {
+  const write = piAcpAdapter.projectToolCall?.({
+    title: 'Write file',
+    name: 'write',
+    rawInput: { path: 'a.ts', content: 'requested' },
+    content: [{ type: 'diff', path: 'b.ts', oldText: null, newText: 'unrelated' }]
+  })
+  expect(write).toMatchObject({ kind: 'write', filePath: 'a.ts', content: 'requested' })
+  expect(write).not.toHaveProperty('created')
+  expect(write).not.toHaveProperty('hunks')
+})
