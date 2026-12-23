@@ -79,6 +79,7 @@ import { McpOAuthCoordinator } from './oauth/McpOAuthCoordinator'
 import { deleteOAuthStorage, oauthServerUrlHash } from './oauth/storage'
 import { projectServerInstructions } from './serverInstructions'
 import { ServerLogBuffer } from './ServerLogBuffer'
+import { forgetStdioLegacyHint } from './stdioLegacyHint'
 
 type CallToolArgs = {
   serverId: string
@@ -590,6 +591,14 @@ export class McpRuntimeService extends BaseService {
 
     return createExternalMcpConnection({
       server: resolveBuiltinExternalMcpServer(server),
+      stdioServerKey:
+        mcpTransportKind(server) === 'stdio' &&
+        !server.sourcePluginId &&
+        !server.dxtPath &&
+        !legacyCandidateGeneration &&
+        !this.connectionVersionModes.has(serverKey)
+          ? serverKey
+          : undefined,
       oauthCoordinator: this.oauthCoordinator,
       allowInteractiveAuthorization: canAuthorizeInteractively(requestContext),
       authorizationWindowId: requestContext?.windowId,
@@ -2011,6 +2020,7 @@ export class McpRuntimeService extends BaseService {
   }
 
   private async closeConnectionsForServer(serverId: string): Promise<void> {
+    forgetStdioLegacyHint(serverId)
     this.serverCloseGenerations.set(serverId, Symbol(serverId))
     this.abortActiveToolCalls(serverId)
     for (const key of this.pendingProbes.keys()) {
