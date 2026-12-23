@@ -27,34 +27,43 @@ const rendererConfig = (electronViteConfig as any).renderer
 // Cap workers so subprocess, worker-thread and timing tests have CPU headroom.
 const maxWorkers = process.env.CI ? '50%' : 2
 
+const mainProject = {
+  extends: true as const,
+  plugins: mainConfig.plugins,
+  define: { __CLAUDE_CODE_BINARY_MANIFEST__: mainConfig.define.__CLAUDE_CODE_BINARY_MANIFEST__ },
+  resolve: {
+    alias: [...mainConfig.resolve.alias, { find: '@renderer', replacement: resolve('src/renderer') }]
+  },
+  test: {
+    name: 'main',
+    environment: 'node',
+    setupFiles: ['tests/main.setup.ts'],
+    include: [
+      'src/main/**/*.{test,spec}.{ts,tsx}',
+      'src/main/**/__tests__/**/*.{test,spec}.{ts,tsx}',
+      'tests/helpers/**/__tests__/**/*.{test,spec}.{ts,tsx}'
+    ],
+    benchmark: {
+      include: ['src/main/**/*.bench.{ts,tsx}', 'src/main/**/__tests__/**/*.bench.{ts,tsx}']
+    }
+  }
+}
+
 export default defineConfig({
   test: {
     tags: [{ name: 'native/windows' }, { name: 'native/macos' }],
     projects: [
       // 主进程单元测试配置
-      {
-        extends: true,
-        plugins: mainConfig.plugins,
-        define: { __CLAUDE_CODE_BINARY_MANIFEST__: mainConfig.define.__CLAUDE_CODE_BINARY_MANIFEST__ },
-        resolve: {
-          alias: [...mainConfig.resolve.alias, { find: '@renderer', replacement: resolve('src/renderer') }]
-        },
-        test: {
-          name: 'main',
-          environment: 'node',
-          setupFiles: ['tests/main.setup.ts', 'tests/electronPool/skipLinuxSharp.ts'],
-          // Whole files whose tests all decode images; see skipLinuxSharp.ts.
-          exclude: process.platform === 'linux' ? linuxSharpTests.files : [],
-          include: [
-            'src/main/**/*.{test,spec}.{ts,tsx}',
-            'src/main/**/__tests__/**/*.{test,spec}.{ts,tsx}',
-            'tests/helpers/**/__tests__/**/*.{test,spec}.{ts,tsx}'
-          ],
-          benchmark: {
-            include: ['src/main/**/*.bench.{ts,tsx}', 'src/main/**/__tests__/**/*.bench.{ts,tsx}']
-          }
-        }
-      },
+      // sharp crashes under Electron on Linux (#20485), so the files that use it run on the system Node there.
+      ...(process.platform === 'linux'
+        ? [
+            { ...mainProject, test: { ...mainProject.test, exclude: linuxSharpTests } },
+            {
+              ...mainProject,
+              test: { ...mainProject.test, name: 'main-sharp', pool: 'forks' as const, include: linuxSharpTests }
+            }
+          ]
+        : [mainProject]),
       // 渲染进程单元测试配置
       {
         extends: true,
