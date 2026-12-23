@@ -1,6 +1,6 @@
 import { Download, EyeOff, Grid2X2Plus, Grid2X2X, Info, LoaderCircle, Pencil, ShieldCheck, Trash2 } from 'lucide-react'
 import type { FC, KeyboardEvent } from 'react'
-import { memo, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog, IndicatorLight, Tooltip } from '@cherrystudio/ui'
@@ -97,6 +97,14 @@ const MiniApp: FC<Props> = ({
   const [pendingBusy, setPendingBusy] = useState(false)
   // In the dialog, not a toast: the dialog traps focus, so a toast's Details is out of keyboard reach.
   const [pendingFailure, setPendingFailure] = useState<InlineErrorDetailInput | null>(null)
+  // Bumped on dismissal or unmount: Escape closes the dialog mid-request, and a late failure then needs the toast.
+  const pendingSessionRef = useRef(0)
+  useEffect(
+    () => () => {
+      pendingSessionRef.current++
+    },
+    []
+  )
   const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false)
   const [detailOpen, setDetailOpen] = useState(false)
   const [removingCustom, setRemovingCustom] = useState(false)
@@ -192,22 +200,23 @@ const MiniApp: FC<Props> = ({
   const hasBuiltinIcon = getMiniAppsLogoRef(app.logo || undefined) !== undefined
 
   const answerPending = async (route: 'mini_app.grant.approve_pending' | 'mini_app.grant.snooze_pending') => {
+    const session = pendingSessionRef.current
+    const operation =
+      route === 'mini_app.grant.approve_pending' ? 'miniapp.grant.approve_pending' : 'miniapp.grant.snooze_pending'
     setPendingBusy(true)
     setPendingFailure(null)
     try {
       await ipcApi.request(route, { appId: app.appId })
-      setPendingOpen(false)
+      if (session === pendingSessionRef.current) setPendingOpen(false)
     } catch (error) {
-      setPendingFailure({
-        error,
-        message: t('miniApp.detail.action_failed'),
-        source: 'miniapp',
-        operation:
-          route === 'mini_app.grant.approve_pending' ? 'miniapp.grant.approve_pending' : 'miniapp.grant.snooze_pending',
-        recordId: app.appId
-      })
+      const message = t('miniApp.detail.action_failed')
+      if (session === pendingSessionRef.current) {
+        setPendingFailure({ error, message, source: 'miniapp', operation, recordId: app.appId })
+      } else {
+        toastAppError(message, error, { source: 'miniapp', operation, recordId: app.appId })
+      }
     } finally {
-      setPendingBusy(false)
+      if (session === pendingSessionRef.current) setPendingBusy(false)
     }
   }
 
@@ -444,7 +453,9 @@ const MiniApp: FC<Props> = ({
           busy={pendingBusy}
           failure={pendingFailure}
           onCancel={() => {
+            pendingSessionRef.current++
             setPendingOpen(false)
+            setPendingBusy(false)
             setPendingFailure(null)
           }}
           onGrant={() => void answerPending('mini_app.grant.approve_pending')}

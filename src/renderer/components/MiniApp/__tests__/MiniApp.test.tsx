@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -411,6 +411,41 @@ describe('MiniApp attention badge', () => {
     expect(mocks.openErrorDetail.mock.calls[1][0].context).toMatchObject({ message: 'again' })
 
     await user.click(screen.getByRole('button', { name: 'dismiss-dialog' }))
+    await user.click(screen.getByRole('button', { name: 'miniApp.menu.grant_pending' }))
+    expect(within(screen.getByTestId('ui-dialog')).queryByRole('alert')).toBeNull()
+  })
+
+  // Escape closes the dialog mid-request; the late failure has no dialog left to show it in.
+  it('reports a pending grant that fails after the dialog closed through a toast, not on the next open', async () => {
+    MockUseCacheUtils.setSharedCacheValue('mini_app.attention', [
+      { appId: calculatorApp.appId, updateVersion: null, pendingPermissions: ['storage.clear'], updating: null }
+    ])
+    const answer = Promise.withResolvers<never>()
+    mocks.ipcRequest.mockReturnValueOnce(answer.promise)
+    const user = userEvent.setup()
+    render(<TestMiniApp app={calculatorApp} variant="launchpad" />)
+
+    await user.click(screen.getByRole('button', { name: 'miniApp.menu.grant_pending' }))
+    await user.click(screen.getByRole('button', { name: 'miniApp.detail.pending_snooze' }))
+    await user.click(screen.getByRole('button', { name: 'dismiss-dialog' }))
+    const failure = new Error('grant store locked')
+    await act(async () => answer.reject(failure))
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'miniApp.detail.action_failed',
+          cause: failure,
+          data: expect.objectContaining({
+            errorContext: expect.objectContaining({
+              source: 'miniapp',
+              operation: 'miniapp.grant.snooze_pending',
+              recordId: calculatorApp.appId
+            })
+          })
+        })
+      )
+    )
     await user.click(screen.getByRole('button', { name: 'miniApp.menu.grant_pending' }))
     expect(within(screen.getByTestId('ui-dialog')).queryByRole('alert')).toBeNull()
   })
