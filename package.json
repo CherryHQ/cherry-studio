@@ -1,6 +1,6 @@
 {
   "name": "CherryStudio",
-  "version": "2.2.10",
+  "version": "2.2.11",
   "private": true,
   "description": "A powerful AI assistant for producer.",
   "homepage": "https://github.com/CherryHQ/cherry-studio",
@@ -257,7 +257,7 @@
     "@cherrystudio/agent-runtime-zcode-acp": "workspace:*",
     "@cherrystudio/ai-core": "workspace:*",
     "@cherrystudio/analytics-client": "1.4.0",
-    "@cherrystudio/computer-use": "0.4.1",
+    "@cherrystudio/computer-use": "0.4.2",
     "@cherrystudio/extension-table-plus": "workspace:^",
     "@cherrystudio/file-preview": "workspace:*",
     "@cherrystudio/gen-ui-protocol": "workspace:*",

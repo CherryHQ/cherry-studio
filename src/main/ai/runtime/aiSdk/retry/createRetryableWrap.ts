@@ -40,7 +40,7 @@ import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
 import { insufficientCreditRetry } from './insufficientCreditRetry'
 import { outputTokenRetry } from './outputTokenRetry'
 import { MAX_REACTIVE_MEDIA_RETRIES, reactiveMediaRetry } from './reactiveMediaRetry'
-import { responsesDeveloperRoleRetry } from './responsesDeveloperRoleRetry'
+import { developerRoleRetry } from './responsesDeveloperRoleRetry'
 import { createModelRetryEvents } from './retryEvents'
 import type { RetryPolicy } from './retryPolicy'
 
@@ -89,7 +89,7 @@ export interface CreateRetryableWrapOptions {
   requestRepairRetries?: number
   primaryToolChoice?: { endpointType: string | undefined; model: Pick<Model, 'customParameters'> }
   hasPersistedOutputs?: () => boolean
-  repairResponsesDeveloperRole?: boolean
+  labelClaudeCodeRuntimeContext?: boolean
   /** Stable request identifiers attached to retry diagnostics. */
   diagnosticContext?: Readonly<Record<string, unknown>>
   /** Invoked when retry starts or settles (e.g. to reconcile a live UI status part). */
@@ -196,7 +196,9 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
               })
             ]
           : []),
-        ...(options.repairResponsesDeveloperRole ? [responsesDeveloperRoleRetry] : []),
+        developerRoleRetry(options.requestRepairRetries, {
+          labelClaudeCodeRuntimeContext: options.labelClaudeCodeRuntimeContext
+        }),
         outputTokenRetry(options.requestRepairRetries),
         insufficientCreditRetry(options.requestRepairRetries),
         reactiveMediaRetry(Math.min(options.requestRepairRetries, MAX_REACTIVE_MEDIA_RETRIES))

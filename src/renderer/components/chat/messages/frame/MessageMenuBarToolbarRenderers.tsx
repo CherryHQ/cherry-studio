@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 
 import { Tooltip } from '@cherrystudio/ui'
 import { type MenuAction, CommandPopupMenu } from '@renderer/components/command'
@@ -19,21 +19,17 @@ const isMessageMenuBarTranslationDivider = (
 const ToolbarButton = ({
   action,
   executeAction,
-  icon = action.icon,
-  onPress,
-  softHoverBg,
-  tooltip = action.label
+  softHoverBg
 }: {
   action: MessageMenuBarResolvedAction
   executeAction: (action: MessageMenuBarResolvedAction) => void | Promise<void>
-  icon?: ReactNode
-  onPress?: () => void
   softHoverBg: boolean
-  tooltip?: ReactNode | false
 }) => {
   const disabled = !action.availability.enabled
   const label = typeof action.label === 'string' ? action.label : undefined
   const completedOnly = action.id === 'copy' || action.id === 'assistant-regenerate'
+  const hasFamiliarIcon = ['copy', 'user-edit', 'assistant-regenerate', 'delete', 'read-aloud'].includes(action.id)
+  const tooltip = action.availability.reason ?? (hasFamiliarIcon ? undefined : action.label)
   const button = (
     <MessageActionButton
       data-stream-action={completedOnly ? action.id : undefined}
@@ -41,53 +37,20 @@ const ToolbarButton = ({
       aria-label={label}
       onClick={(e) => {
         e.stopPropagation()
-        onPress?.()
         void executeAction(action)
       }}
       disabled={disabled}
       softHoverBg={softHoverBg}>
-      {icon}
+      {action.icon}
     </MessageActionButton>
   )
 
-  if (tooltip === false) return button
+  if (!tooltip) return button
 
   return (
     <Tooltip content={tooltip} delay={800}>
       {button}
     </Tooltip>
-  )
-}
-
-const DeleteToolbarAction = ({
-  action,
-  executeAction,
-  softHoverBg
-}: {
-  action: MessageMenuBarResolvedAction
-  executeAction: (action: MessageMenuBarResolvedAction) => void | Promise<void>
-  softHoverBg: boolean
-}) => {
-  const [showDeleteTooltip, setShowDeleteTooltip] = useState(false)
-  const unavailableReason = action.availability.reason
-
-  return (
-    <ToolbarButton
-      action={action}
-      executeAction={executeAction}
-      icon={
-        unavailableReason ? (
-          action.icon
-        ) : (
-          <Tooltip content={action.label} delay={1000} isOpen={showDeleteTooltip} onOpenChange={setShowDeleteTooltip}>
-            {action.icon}
-          </Tooltip>
-        )
-      }
-      onPress={() => setShowDeleteTooltip(false)}
-      softHoverBg={softHoverBg}
-      tooltip={unavailableReason ?? false}
-    />
   )
 }
 
@@ -133,40 +96,6 @@ const TranslateMenuPopover = ({
   )
 }
 
-const useMenuTooltipState = (onOpenChange?: (open: boolean) => void) => {
-  const [isMenuOpen, setIsMenuOpen] = useState(false)
-  const [isTooltipOpen, setIsTooltipOpen] = useState(false)
-  const isMenuOpenRef = useRef(false)
-  const suppressTooltipRef = useRef(false)
-
-  const handleMenuOpenChange = (open: boolean) => {
-    isMenuOpenRef.current = open
-    suppressTooltipRef.current = !open
-    setIsMenuOpen(open)
-    setIsTooltipOpen(false)
-    onOpenChange?.(open)
-  }
-
-  const handleTooltipOpenChange = (open: boolean) => {
-    setIsTooltipOpen(open && !isMenuOpenRef.current && !suppressTooltipRef.current)
-  }
-
-  const releaseTooltipSuppression = () => {
-    suppressTooltipRef.current = false
-  }
-
-  return {
-    tooltipOpen: !isMenuOpen && isTooltipOpen,
-    handleMenuOpenChange,
-    handleTooltipOpenChange,
-    tooltipTriggerProps: {
-      onPointerEnter: releaseTooltipSuppression,
-      onPointerLeave: releaseTooltipSuppression,
-      onBlur: releaseTooltipSuppression
-    }
-  }
-}
-
 export function renderDefaultToolbarAction({ action, executeAction, softHoverBg }: MessageMenuBarToolbarRenderContext) {
   return <ToolbarButton action={action} executeAction={executeAction} softHoverBg={softHoverBg} />
 }
@@ -209,18 +138,16 @@ export function renderTranslateToolbarAction({
   if (actionContext.isTranslating) {
     const label = actionContext.t('translate.stop')
     return (
-      <Tooltip content={label}>
-        <MessageActionButton
-          className="message-action-button"
-          aria-label={label}
-          onClick={(e) => {
-            e.stopPropagation()
-            void executeAction(action)
-          }}
-          softHoverBg={softHoverBg}>
-          {action.icon}
-        </MessageActionButton>
-      </Tooltip>
+      <MessageActionButton
+        className="message-action-button"
+        aria-label={label}
+        onClick={(e) => {
+          e.stopPropagation()
+          void executeAction(action)
+        }}
+        softHoverBg={softHoverBg}>
+        {action.icon}
+      </MessageActionButton>
     )
   }
 
@@ -254,26 +181,18 @@ const TranslateToolbarAction = ({
   softHoverBg: boolean
   onMenuOpenChange?: (open: boolean) => void
 }) => {
-  const { handleMenuOpenChange, handleTooltipOpenChange, tooltipOpen, tooltipTriggerProps } =
-    useMenuTooltipState(onMenuOpenChange)
   const label = typeof action.label === 'string' ? action.label : undefined
 
   return (
-    <Tooltip content={action.label} delay={1200} isOpen={tooltipOpen} onOpenChange={handleTooltipOpenChange}>
-      <TranslateMenuPopover
-        getTranslationItems={getTranslationItems}
-        align="center"
-        onOpenChange={handleMenuOpenChange}>
-        <MessageActionButton
-          className="message-action-button"
-          aria-label={label}
-          onClick={(e) => e.stopPropagation()}
-          softHoverBg={softHoverBg}
-          {...tooltipTriggerProps}>
-          {action.icon}
-        </MessageActionButton>
-      </TranslateMenuPopover>
-    </Tooltip>
+    <TranslateMenuPopover getTranslationItems={getTranslationItems} align="center" onOpenChange={onMenuOpenChange}>
+      <MessageActionButton
+        className="message-action-button"
+        aria-label={label}
+        onClick={(e) => e.stopPropagation()}
+        softHoverBg={softHoverBg}>
+        {action.icon}
+      </MessageActionButton>
+    </TranslateMenuPopover>
   )
 }
 
@@ -292,31 +211,22 @@ function ContributedMoreMenu(props: MessageMenuBarToolbarRenderContext) {
 }
 
 function MoreMenuToolbarAction({ action, menu, softHoverBg, onMenuOpenChange }: MessageMenuBarToolbarRenderContext) {
-  const { handleMenuOpenChange, handleTooltipOpenChange, tooltipOpen, tooltipTriggerProps } =
-    useMenuTooltipState(onMenuOpenChange)
   if (!menu) return null
   return (
-    <Tooltip content={action.label} delay={800} isOpen={tooltipOpen} onOpenChange={handleTooltipOpenChange}>
-      <CommandPopupMenu
-        {...menu}
-        align="end"
-        side="top"
-        onOpenChange={handleMenuOpenChange}
-        deferActionsUntilClosed
-        contentClassName="[-webkit-app-region:no-drag]">
-        <MessageActionButton
-          className="message-action-button"
-          aria-label={action.label}
-          onClick={(e) => e.stopPropagation()}
-          softHoverBg={softHoverBg}
-          {...tooltipTriggerProps}>
-          {action.icon}
-        </MessageActionButton>
-      </CommandPopupMenu>
-    </Tooltip>
+    <CommandPopupMenu
+      {...menu}
+      align="end"
+      side="top"
+      onOpenChange={onMenuOpenChange}
+      deferActionsUntilClosed
+      contentClassName="[-webkit-app-region:no-drag]">
+      <MessageActionButton
+        className="message-action-button"
+        aria-label={action.label}
+        onClick={(e) => e.stopPropagation()}
+        softHoverBg={softHoverBg}>
+        {action.icon}
+      </MessageActionButton>
+    </CommandPopupMenu>
   )
-}
-
-export function renderDeleteToolbarAction({ action, executeAction, softHoverBg }: MessageMenuBarToolbarRenderContext) {
-  return <DeleteToolbarAction action={action} executeAction={executeAction} softHoverBg={softHoverBg} />
 }
