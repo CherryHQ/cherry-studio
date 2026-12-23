@@ -440,7 +440,7 @@ export function AvatarPicker({
 
                 {/* Bottom divider + color swatch row */}
                 <div
-                  className="flex items-center justify-between gap-2 border-t border-border/70 pt-3 pb-0.5"
+                  className="flex items-center justify-between gap-1 border-t border-border/70 pt-3 pb-0.5"
                   role="group"
                   aria-label={t('library.config.dialogs.create.avatar_color_group')}>
                   {CHERRY_IP_COLOR_IDS.map((colorId) => {
@@ -473,7 +473,7 @@ export function AvatarPicker({
                           'conic-gradient(#f43f5e, #f59e0b, #10b981, #06b6d4, #3b6ef6, #8b5cf6, #ec4899, #f43f5e)'
                       }}
                       className={cn(
-                        'relative size-6.5 shrink-0 cursor-pointer rounded-full transition-transform hover:scale-110 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+                        'relative block size-6.5 shrink-0 cursor-pointer rounded-full transition-transform hover:scale-110 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
                         customColor
                           ? 'ring-2 ring-foreground/65 ring-offset-2 ring-offset-background'
                           : UNSELECTED_COLOR_SWATCH_CLASS
