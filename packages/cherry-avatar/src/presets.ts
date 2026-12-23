@@ -36,12 +36,23 @@ export const DEFAULT_CHERRY_IP_COLOR: CherryIpColorId = 'cherry'
 
 const CHERRY_IP_COLOR_ID_SET = new Set<string>(CHERRY_IP_COLOR_IDS)
 
+/** A user-picked body color as lowercase `#rrggbb`. */
+export type CherryIpCustomColor = `#${string}`
+
+/** A curated palette ID or a user-picked body color. */
+export type CherryIpColor = CherryIpColorId | CherryIpCustomColor
+
+const CHERRY_IP_CUSTOM_COLOR_PATTERN = /^#[0-9a-f]{6}$/
+
+/** Custom colors are tagged as `hex-rrggbb`, a slug older clients read as the default color. */
+const CHERRY_IP_CUSTOM_COLOR_TAG_PREFIX = 'hex-'
+
 /** Valid slug format for forward-compatible Cherry IP outfit and color IDs. */
 const CHERRY_IP_SLUG_PATTERN = /^[a-z][a-z0-9-]*$/
 
 export interface CherryIpAvatarSpec {
   outfit: CherryIpOutfitId
-  color: CherryIpColorId
+  color: CherryIpColor
 }
 
 export const CHERRY_IP_STATES = [
@@ -177,7 +188,43 @@ export interface ResolvedCherryIpPalette {
   blush: string
 }
 
-export function resolveCherryIpPalette(color: CherryIpColorId, isDark: boolean): ResolvedCherryIpPalette {
+function hexToRgb(hex: CherryIpCustomColor): [number, number, number] {
+  const value = Number.parseInt(hex.slice(1), 16)
+  return [(value >> 16) & 255, (value >> 8) & 255, value & 255]
+}
+
+/** Mixes `hex` toward white by `amount` (0–1). */
+function tintHex(hex: CherryIpCustomColor, amount: number): string {
+  const channels = hexToRgb(hex).map((channel) => Math.round(channel + (255 - channel) * amount))
+  return `#${channels.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`
+}
+
+/** WCAG relative luminance, 0 (black) to 1 (white). */
+function relativeLuminance(hex: CherryIpCustomColor): number {
+  const [r, g, b] = hexToRgb(hex).map((channel) => {
+    const c = channel / 255
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/** Derives a palette from a picked body color, following the curated palettes' tints. */
+function customCherryIpPalette(body: CherryIpCustomColor, isDark: boolean): ResolvedCherryIpPalette {
+  const luminance = relativeLuminance(body)
+  // Like ink, a near-black body flips to a light body on dark backgrounds.
+  if (isDark && luminance < 0.03) {
+    return { body: '#F3F4F6', eye: body, prop: tintHex(body, 0.35), blush: tintHex(body, 0.55) }
+  }
+  return {
+    body,
+    eye: luminance > 0.6 ? '#18181B' : '#FFFFFF',
+    prop: tintHex(body, 0.25),
+    blush: tintHex(body, 0.5)
+  }
+}
+
+export function resolveCherryIpPalette(color: CherryIpColor, isDark: boolean): ResolvedCherryIpPalette {
+  if (isCherryIpCustomColor(color)) return customCherryIpPalette(color, isDark)
   const meta = CHERRY_IP_COLORS[color] ?? CHERRY_IP_COLORS[DEFAULT_CHERRY_IP_COLOR]
   return {
     body: isDark && meta.darkBody ? meta.darkBody : meta.body,
@@ -225,10 +272,22 @@ export function isCherryIpColorId(value: string): value is CherryIpColorId {
   return CHERRY_IP_COLOR_ID_SET.has(value)
 }
 
-export function tagCherryIpAvatar(outfit: CherryIpOutfitId, color?: CherryIpColorId): string {
+export function isCherryIpCustomColor(value: string): value is CherryIpCustomColor {
+  return CHERRY_IP_CUSTOM_COLOR_PATTERN.test(value)
+}
+
+/** Normalizes `#RRGGBB` / `#rrggbb` input to a custom color, or `undefined` when it is not one. */
+export function normalizeCherryIpCustomColor(value: string): CherryIpCustomColor | undefined {
+  const normalized = value.trim().toLowerCase()
+  return isCherryIpCustomColor(normalized) ? normalized : undefined
+}
+
+export function tagCherryIpAvatar(outfit: CherryIpOutfitId, color?: CherryIpColor): string {
   if (!color || color === DEFAULT_CHERRY_IP_COLOR) {
     return `${CHERRY_IP_AVATAR_PREFIX}${outfit}`
   }
+  const custom = normalizeCherryIpCustomColor(color)
+  if (custom) return `${CHERRY_IP_AVATAR_PREFIX}${outfit}:${CHERRY_IP_CUSTOM_COLOR_TAG_PREFIX}${custom.slice(1)}`
   return `${CHERRY_IP_AVATAR_PREFIX}${outfit}:${color}`
 }
 
@@ -257,10 +316,15 @@ export function parseCherryIpAvatarSpec(value: string | undefined): CherryIpAvat
     return undefined
   }
 
-  let color: CherryIpColorId = DEFAULT_CHERRY_IP_COLOR
+  let color: CherryIpColor = DEFAULT_CHERRY_IP_COLOR
   if (rawColor !== undefined) {
+    const custom = rawColor.startsWith(CHERRY_IP_CUSTOM_COLOR_TAG_PREFIX)
+      ? normalizeCherryIpCustomColor(`#${rawColor.slice(CHERRY_IP_CUSTOM_COLOR_TAG_PREFIX.length)}`)
+      : undefined
     if (isCherryIpColorId(rawColor)) {
       color = rawColor
+    } else if (custom) {
+      color = custom
     } else if (CHERRY_IP_SLUG_PATTERN.test(rawColor)) {
       color = DEFAULT_CHERRY_IP_COLOR
     } else {
@@ -275,7 +339,7 @@ export function parseCherryIpAvatar(value: string | undefined): CherryIpOutfitId
   return parseCherryIpAvatarSpec(value)?.outfit
 }
 
-export function parseCherryIpAvatarColor(value: string | undefined): CherryIpColorId {
+export function parseCherryIpAvatarColor(value: string | undefined): CherryIpColor {
   return parseCherryIpAvatarSpec(value)?.color ?? DEFAULT_CHERRY_IP_COLOR
 }
 
