@@ -743,7 +743,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                     <CollapsibleSearchBar
                       onSearch={setToolSearchText}
                       placeholder={t('common.search')}
-                      tooltip={t('common.search')}
+                      label={t('common.search')}
                       maxWidth={220}
                       collapsedSize={28}
                       style={{ borderRadius: 14 }}

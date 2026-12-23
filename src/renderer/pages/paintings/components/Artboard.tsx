@@ -28,6 +28,7 @@ import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherr
 import { loggerService } from '@logger'
 import CopyButton from '@renderer/components/CopyButton'
 import ImageViewer from '@renderer/components/ImageViewer'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useModels } from '@renderer/hooks/useModel'
 import { toast } from '@renderer/services/toast'
 
@@ -235,9 +236,9 @@ const ArtboardPromptBar: FC<{
             <span className="shrink-0 whitespace-pre">{` · ${sizeMetadata}`}</span>
           </span>
         ) : (
-          <span title={metadataLabel} className={`min-w-0 truncate${prompt ? '' : ' ml-auto'}`}>
-            {metadataLabel}
-          </span>
+          <OverflowTitle title={metadataLabel}>
+            <span className={`min-w-0 truncate${prompt ? '' : ' ml-auto'}`}>{metadataLabel}</span>
+          </OverflowTitle>
         ))}
     </div>
   )
