@@ -75,7 +75,11 @@ vi.mock('../../acquisition/llamaAcceleration', () => ({
 // Pin the artifact support matrix to a supported platform; unsupported inference has its own test.
 vi.mock('../../acquisition/runtimeArtifacts', async (importOriginal) => {
   const actual = await importOriginal<typeof ArtifactModule>()
-  return { ...actual, isArtifactSupported: () => true }
+  return {
+    ...actual,
+    isArtifactSupported: () => true,
+    getRuntimeRelease: (artifact: ArtifactModule.SharedArtifact) => actual.getRuntimeRelease(artifact, 'darwin-arm64')
+  } satisfies typeof ArtifactModule
 })
 const { installBundle } = await import('../BundleInstaller')
 
