@@ -650,7 +650,7 @@ const ShortcutSettings: FC = () => {
               onSearch={setSearchQuery}
               clearLabel={t('common.clear')}
               placeholder={t('settings.shortcuts.search_placeholder')}
-              tooltip={t('common.search')}
+              label={t('common.search')}
               variant="settings"
             />
             <DropdownMenu>

@@ -7,6 +7,7 @@ import type {
 } from '@cherrystudio/plugin-sdk/ui/agent'
 
 import type { VcsDiffScopeDto, VcsRpcContract, VcsStatusDto } from '../server/rpcContract'
+import { isCompleteTurnSnapshot } from './diffPanelModel'
 
 export const VCS_DIFF_SOURCE_ID = 'vcs.changes'
 export const VCS_WORKING_SCOPE_ID = 'vcs:working'
@@ -33,7 +34,19 @@ function toVcsDiffScope(scopeId: string): VcsDiffScopeDto | null {
     case VCS_UNSTAGED_SCOPE_ID:
       return { kind: 'unstaged' }
     default:
-      return null
+      // Carry the immutable tree pair with the selection, without a second snapshot lookup.
+      const match = /^vcs:turn:([^:]+):([a-f0-9]{40,64}):([a-f0-9]{40,64})$/.exec(scopeId)
+      if (!match) return null
+      try {
+        return {
+          kind: 'turn',
+          assistantMessageId: decodeURIComponent(match[1]),
+          beforeTreeOid: match[2],
+          afterTreeOid: match[3]
+        }
+      } catch {
+        return null
+      }
   }
 }
 
@@ -66,20 +79,20 @@ export const vcsDiffSource: AgentDiffSourceContribution = {
       throw error
     }
 
-    if (status.dirtyCount === 0) return []
-
     const t = ctx.t ?? ((key: string) => key)
     const emptyMessage = t('changes.empty')
-    const scopes: DiffScopeDescriptor[] = [
-      {
-        id: VCS_WORKING_SCOPE_ID,
-        kind: 'workspace',
-        group: 'workspace',
-        label: t('changes.scope.working'),
-        badge: String(status.dirtyCount),
-        emptyMessage
-      }
-    ]
+    const scopes: DiffScopeDescriptor[] = status.dirtyCount
+      ? [
+          {
+            id: VCS_WORKING_SCOPE_ID,
+            kind: 'workspace',
+            group: 'workspace',
+            label: t('changes.scope.working'),
+            badge: String(status.dirtyCount),
+            emptyMessage
+          }
+        ]
+      : []
 
     if (status.stagedCount > 0) {
       scopes.push({
@@ -103,6 +116,21 @@ export const vcsDiffSource: AgentDiffSourceContribution = {
       }
     }
 
+    if (ctx.scope.sessionId && !ctx.signal?.aborted) {
+      const turns = await rpc.changes
+        .turns({ workspacePath, sessionId: ctx.scope.sessionId, limit: 30 }, { signal: ctx.signal })
+        .catch(() => [])
+      for (const turn of turns) {
+        if (!isCompleteTurnSnapshot(turn) || turn.beforeTreeOid === turn.afterTreeOid) continue
+        scopes.push({
+          id: `vcs:turn:${encodeURIComponent(turn.assistantMessageId)}:${turn.beforeTreeOid}:${turn.afterTreeOid}`,
+          kind: 'turn',
+          group: 'history',
+          label: `Git · ${t('changes.scope.turn_number', { n: turn.turnNumber })}`,
+          emptyMessage
+        })
+      }
+    }
     return scopes
   },
 

@@ -255,7 +255,7 @@ function createCallerRetryWrap(
     onRetryEvent,
     onFallbackActivated: callerFallbacks?.onFallbackActivated,
     onPrimaryActivated: callerFallbacks?.onPrimaryActivated,
-    repairResponsesDeveloperRole: repairRejectedRequest && request.replayProviderState
+    labelClaudeCodeRuntimeContext: Boolean(request.replayProviderState)
   })
 }
 
