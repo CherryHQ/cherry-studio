@@ -1526,6 +1526,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
       API_TIMEOUT_MS: '1800000',
       API_FORCE_IDLE_TIMEOUT: '0',
       CLAUDE_STREAM_IDLE_TIMEOUT_MS: '1800000',
+      CLAUDE_CODE_AUTO_MODE_SERVER: '0',
       ANTHROPIC_MODEL: 'openai:gpt-main-api',
       ANTHROPIC_DEFAULT_OPUS_MODEL: 'openai:gpt-main-api',
       ANTHROPIC_DEFAULT_SONNET_MODEL: 'openai:gpt-plan-api',
@@ -1926,6 +1927,8 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(request?.options.env).not.toHaveProperty('CLAUDE_CODE_SUBAGENT_MODEL')
     expect(request?.settings.env).not.toHaveProperty('CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL')
     expect(request?.options.env).not.toHaveProperty('CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL')
+    expect(request?.settings.env).not.toHaveProperty('CLAUDE_CODE_AUTO_MODE_SERVER')
+    expect(request?.options.env).not.toHaveProperty('CLAUDE_CODE_AUTO_MODE_SERVER')
     expect(request?.settings.env).not.toHaveProperty('ANTHROPIC_API_KEY')
     expect(request?.settings.env).not.toHaveProperty('ANTHROPIC_BASE_URL')
     expect(request?.settings.env).not.toHaveProperty('ANTHROPIC_CUSTOM_HEADERS')
