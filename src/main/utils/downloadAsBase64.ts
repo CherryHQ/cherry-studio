@@ -193,9 +193,13 @@ function requestProviderImage(url: URL, apiKey?: string, signal?: AbortSignal): 
     })
     // Electron net.fetch cannot expose a manual redirect and may forward Authorization when following it.
     request.once('redirect', (status, _method, location) => {
-      cleanup()
-      request.abort()
-      resolve(new Response(null, { status, headers: { location } }))
+      try {
+        cleanup()
+        request.abort()
+        resolve(new Response(null, { status, headers: { location } }))
+      } catch (error) {
+        reject(error)
+      }
     })
     request.once('response', (incoming) => {
       const stream = incoming as unknown as Readable
@@ -221,10 +225,10 @@ function requestProviderImage(url: URL, apiKey?: string, signal?: AbortSignal): 
         ])
         resolve(new Response(Readable.toWeb(stream) as ReadableStream, { status, headers }))
       } catch (error) {
+        reject(error)
         cleanup()
         stream.destroy()
         request.abort()
-        reject(error)
       }
     })
     request.end()

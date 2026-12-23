@@ -333,6 +333,47 @@ describe('downloadFileAsBase64', () => {
     })
   })
 
+  it('downloads a file whose response carries a raw UTF-8 Content-Disposition filename', async () => {
+    let respond!: () => void
+    mockNetRequest.mockImplementation(() => {
+      const request = Object.assign(new EventEmitter(), { abort: vi.fn(), end: vi.fn() })
+      respond = () =>
+        request.emit(
+          'response',
+          Object.assign(Readable.from([Buffer.from(PDF_BYTES)]), {
+            statusCode: 200,
+            headers: {
+              'content-type': 'application/pdf',
+              'content-disposition': 'attachment; filename="报告.pdf"'
+            }
+          })
+        )
+      return request as unknown as Electron.ClientRequest
+    })
+    const result = downloadFileAsBase64('https://example.com/report.pdf', 'report.pdf')
+    expect(respond).not.toThrow()
+    await expect(result).resolves.toEqual({
+      filename: 'report.pdf',
+      data: Buffer.from(PDF_BYTES).toString('base64'),
+      media_type: 'application/pdf',
+      size: PDF_BYTES.length
+    })
+  })
+
+  it('settles a redirect with an invalid location header instead of throwing from an event callback', async () => {
+    let redirect!: () => void
+    const abort = vi.fn()
+    mockNetRequest.mockImplementation(() => {
+      const request = Object.assign(new EventEmitter(), { abort, end: vi.fn() })
+      redirect = () => request.emit('redirect', 302, 'GET', 'https://example.com/报告')
+      return request as unknown as Electron.ClientRequest
+    })
+    const result = downloadFileAsBase64('https://example.com/report.pdf', 'report.pdf')
+    expect(redirect).not.toThrow()
+    await expect(result).resolves.toBeNull()
+    expect(abort).toHaveBeenCalled()
+  })
+
   it('does not follow redirects to local or private hosts', async () => {
     queueResponses(
       new Response(null, { status: 307, headers: { location: 'http://localhost/secret.txt' } }),
