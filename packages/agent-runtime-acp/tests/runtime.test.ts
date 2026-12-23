@@ -1505,3 +1505,197 @@ describe('plans and subagents', () => {
     )
   })
 })
+
+describe('unified open, restore negotiation, refused options and live MCP resume policy', () => {
+  const mcpA = {
+    type: 'http' as const,
+    name: 'browser',
+    url: 'http://127.0.0.1:4101/mcp',
+    headers: [{ name: 'Authorization', value: 'Bearer a' }]
+  }
+  const mcpB = {
+    type: 'http' as const,
+    name: 'browser',
+    url: 'http://127.0.0.1:4102/mcp',
+    headers: [{ name: 'Authorization', value: 'Bearer b' }]
+  }
+  const mcpExtra = {
+    type: 'http' as const,
+    name: 'knowledge',
+    url: 'http://127.0.0.1:4200/mcp',
+    headers: []
+  }
+
+  it('passes call-site configuration to open() and negotiates session/resume by default or session/load when harness prefers load', async () => {
+    const resumed: unknown[] = []
+    const loaded: unknown[] = []
+    const f = setup(
+      {
+        initialize: () => ({
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            mcpCapabilities: { http: true },
+            sessionCapabilities: { resume: {} }
+          },
+          authMethods: []
+        }),
+        'session/resume': ({ params }) => {
+          resumed.push(params)
+          return {}
+        },
+        'session/load': ({ params }) => {
+          loaded.push(params)
+          return {}
+        }
+      },
+      { loadConfiguration: undefined }
+    )
+    const thread = { backendId: runtimeId<'backend'>('fixture'), id: runtimeId<'thread'>('cold-resume') }
+    const handle = confirmed(await f.runtime.open(thread, { cwd: '/custom/cwd', mcpServers: [mcpA] }))
+    expect(resumed).toEqual([{ sessionId: 'cold-resume', cwd: '/custom/cwd', mcpServers: [mcpA] }])
+    expect(loaded).toEqual([])
+    const outcome = await handle.acp.runPrompt({
+      inputId: runtimeId<'input'>('unified-prompt'),
+      content: [{ type: 'text', text: 'hi' }]
+    })
+    expect(outcome.stopReason).toBe('end_turn')
+
+    const preferredLoad: unknown[] = []
+    const fLoad = setup(
+      {
+        initialize: () => ({
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            sessionCapabilities: { resume: {} }
+          },
+          authMethods: []
+        }),
+        'session/resume': () => {
+          throw new Error('should prefer session/load')
+        },
+        'session/load': ({ params }) => {
+          preferredLoad.push(params)
+          return {}
+        }
+      },
+      { loadConfiguration: undefined, harness: { preferredRestore: 'load' } }
+    )
+    confirmed(await fLoad.runtime.open(thread, { cwd: '/load/cwd', mcpServers: [] }))
+    expect(preferredLoad).toEqual([{ sessionId: 'cold-resume', cwd: '/load/cwd', mcpServers: [] }])
+  })
+
+  it('rejects declared refused options before connecting to the native transport', async () => {
+    let connected = 0
+    const f = setup(
+      {},
+      {
+        connect: async () => {
+          connected++
+          throw new Error('connect must not be called for refused options')
+        },
+        capabilities: {
+          refusedOptions: {
+            systemPrompt: 'Custom systemPrompt is not supported by this harness',
+            mcpServerCredentials: 'Credentialed MCP servers are refused'
+          }
+        }
+      }
+    )
+    expect(
+      await f.runtime.create({
+        cwd: '/fixture/workspace',
+        mcpServers: [],
+        systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'hi' }] }
+      })
+    ).toMatchObject({
+      status: 'unsupported',
+      error: {
+        operation: 'create',
+        code: 'unsupported-option:systemPrompt',
+        message: 'Custom systemPrompt is not supported by this harness'
+      }
+    })
+    const thread = { backendId: runtimeId<'backend'>('fixture'), id: runtimeId<'thread'>('refused') }
+    expect(await f.runtime.open(thread, { cwd: '/fixture/workspace', mcpServers: [mcpA] })).toMatchObject({
+      status: 'unsupported',
+      error: {
+        operation: 'open',
+        code: 'unsupported-option:mcpServerCredentials',
+        message: 'Credentialed MCP servers are refused'
+      }
+    })
+    expect(connected).toBe(0)
+  })
+
+  it('re-restores live sessions in-process when mcpServersMode is replace and requires a fresh process when incompatible', async () => {
+    const resumeCalls: unknown[] = []
+    const init = () => ({
+      protocolVersion: 1,
+      agentCapabilities: {
+        loadSession: true,
+        mcpCapabilities: { http: true },
+        sessionCapabilities: { resume: {} }
+      },
+      authMethods: []
+    })
+
+    // Replace mode: updates and removals apply in-process via restore
+    const replaceable = setup(
+      {
+        initialize: init,
+        'session/resume': ({ params }) => {
+          resumeCalls.push(params)
+          return {}
+        }
+      },
+      {
+        capabilities: { mcpTransports: ['http', 'stdio'], resumeSemantics: { mcpServersMode: 'replace' } }
+      }
+    )
+    const created = confirmed(await replaceable.runtime.create({ cwd: '/ws', mcpServers: [mcpA] }))
+    // Same MCP config reuses live session with no extra restore
+    confirmed(await replaceable.runtime.open(created.thread, { cwd: '/ws', mcpServers: [mcpA] }))
+    expect(resumeCalls).toHaveLength(0)
+    // Updated MCP config and removal re-restore in-process
+    confirmed(await replaceable.runtime.open(created.thread, { cwd: '/ws', mcpServers: [mcpB] }))
+    confirmed(await replaceable.runtime.open(created.thread, { cwd: '/ws', mcpServers: [] }))
+    expect(resumeCalls).toEqual([
+      { sessionId: created.thread.id, cwd: '/ws', mcpServers: [mcpB] },
+      { sessionId: created.thread.id, cwd: '/ws', mcpServers: [] }
+    ])
+
+    // Merge mode (e.g. Goose): allows addition/same-name update, rejects removal
+    const mergeCalls: unknown[] = []
+    const mergeable = setup(
+      {
+        initialize: init,
+        'session/resume': ({ params }) => {
+          mergeCalls.push(params)
+          return {}
+        }
+      },
+      {
+        capabilities: { mcpTransports: ['http', 'stdio'], resumeSemantics: { mcpServersMode: 'merge' } }
+      }
+    )
+    const mergeSession = confirmed(await mergeable.runtime.create({ cwd: '/ws', mcpServers: [mcpA] }))
+    confirmed(await mergeable.runtime.open(mergeSession.thread, { cwd: '/ws', mcpServers: [mcpB, mcpExtra] }))
+    expect(mergeCalls).toHaveLength(1)
+    expect(await mergeable.runtime.open(mergeSession.thread, { cwd: '/ws', mcpServers: [] })).toMatchObject({
+      status: 'rejected',
+      error: { operation: 'open', code: 'fresh-process-required' }
+    })
+
+    // Reuse mode (e.g. Qwen / Z Code) and undeclared: reject any MCP change on live session
+    for (const caps of [{ resumeSemantics: { mcpServersMode: 'reuse' as const } }, undefined]) {
+      const fReuse = setup({ initialize: init }, { capabilities: caps })
+      const live = confirmed(await fReuse.runtime.create({ cwd: '/ws', mcpServers: [mcpA] }))
+      expect(await fReuse.runtime.open(live.thread, { cwd: '/ws', mcpServers: [mcpB] })).toMatchObject({
+        status: 'rejected',
+        error: { operation: 'open', code: 'fresh-process-required' }
+      })
+    }
+  })
+})

@@ -23,7 +23,7 @@ type ToolPatch = {
 }
 
 export interface AcpDesktopEvents {
-  opened(session: AcpThreadHandle<true>, configuration: AcpSessionConfiguration): void
+  opened(session: AcpThreadHandle, configuration: AcpSessionConfiguration): void
   nativeTurn?(event: AcpNativeTurn): boolean
   backgroundTasks?(tasks: readonly AcpBackgroundTask[]): void
   content(kind: 'text' | 'reasoning', block: ContentBlock, messageId?: string): void

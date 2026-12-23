@@ -34,7 +34,12 @@ arguments and correlated input ID. The native entry point returns the outcome it
 confirm. Turn state and model output remain observable through the runtime.
 
 `Thread` is the stable native context identity within a backend. `ThreadHandle` is a live access
-with observation and release operations. A writable handle exposes its supported operations under
+with observation and release operations. `AgentRuntime<CreateOptions, OpenOptions, Handle>` exposes
+optional `capabilities`, optional `create(options)`, `open(ref, options?)`, and `shutdown()`.
+`RuntimeCapabilities` records measured pre-open contracts (`refusedOptions`, `resumeSemantics`,
+`mcpTransports`, `mcpToolsListChanged`); `findRefusedRuntimeOption` rejects unsupported options
+before native dispatch, and `canReuseProcessOnResume` decides whether a live or shared process can
+safely apply MCP server changes on restore. A writable handle exposes its supported operations under
 `input`. `submit` rejects busy work, `steer.submit` declares what happens when idle, and
 `followUp.submit` declares the queue's persistence. An observation-only handle omits `input`. Releasing an access does not delete the thread
 or abort its work. The host stores product-session relationships separately from native context storage.

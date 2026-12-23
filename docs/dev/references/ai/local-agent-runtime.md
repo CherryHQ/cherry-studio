@@ -125,6 +125,9 @@ while retaining CLI installations and per-Agent skill choices.
 - Desktop Codex and verified ACP chats can share a live process for the same agent,
   installation, working directory, arguments and environment. Gateway bindings,
   executable overrides and unattended launches keep their own process.
+  ACP presets that share MCP-enabled sessions reuse a shared process on restore only
+  when their declared `capabilities.resumeSemantics.mcpServersMode` is `replace`;
+  `merge`, `reuse` and undeclared presets restore in a fresh process.
   Codex supplies each browser lease through the thread's HTTP MCP headers and URL.
   When a server has used thread MCP, restore in place only if the server reports
   the thread is unloaded. Otherwise the desktop starts a separate server to prevent

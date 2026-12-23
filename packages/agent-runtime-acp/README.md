@@ -25,7 +25,11 @@ command through the live ACP session and returns its prompt outcome.
 
 Chat adapters can register typed reverse requests through `AcpHarnessAdapter.registerRequests`. The SDK routes each reply to the incoming JSON-RPC request and supplies its cancellation signal. The Grok Build adapter owns the question and plan wire formats. The desktop host checks the active session and turn before presenting either request.
 
-Create one runtime per backend connection. `create` starts a native session; `open` reuses a live owner or loads native history using the host's saved configuration. Observing and releasing handles never prompt, reload, cancel, or close sessions. `shutdown` joins the host transport lease and drains published observations. A failed join returns `unknown` and may be retried.
+Create one runtime per backend connection. `create` starts a native session; `open(thread, configuration?)`
+reuses a compatible live owner or restores native history through negotiated `session/resume` or `session/load`,
+falling back to `loadConfiguration(thread)` when call-site configuration is omitted. Declared `refusedOptions`
+are rejected before connecting, and incompatible live-session MCP changes return `fresh-process-required`.
+Observing and releasing handles never prompt, reload, cancel, or close sessions. `shutdown` joins the host transport lease and drains published observations. A failed join returns `unknown` and may be retried.
 
 Only one local prompt may run per session. Submission acknowledges dispatch, not acceptance or durable placement. Interrupt waits for the captured prompt's response. Transport loss leaves the outcome unknown. No request is automatically retried.
 

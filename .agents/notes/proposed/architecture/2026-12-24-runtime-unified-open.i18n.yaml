@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-24-runtime-unified-open.md
-2026-12-24-runtime-unified-open.md: a5cead21cd0adefbe199387c70dea168743b9df5
-2026-12-24-runtime-unified-open.zh.md: 171afe226bdbd13870f551c3a85144c58f4ba0f0

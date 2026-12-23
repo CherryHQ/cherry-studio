@@ -5,7 +5,7 @@ import { expect, expectTypeOf, it, vi } from 'vitest'
 
 import { runtimeId, type ObservationPayload } from '@cherrystudio/agent-runtime'
 
-import { startPiRpc, startPiSession } from '../src'
+import { createPiRuntime, piRuntimeCapabilities, startPiRpc, startPiSession } from '../src'
 
 async function fixture() {
   const stdin = new PassThrough()
@@ -218,4 +218,73 @@ it.each(['shared', 'in-process'] as const)('rejects %s before launching a Pi pro
     })
   ).rejects.toThrow('Unsupported runtime placement')
   expect(spawn).not.toHaveBeenCalled()
+})
+
+it('creates, restores via --session, enforces refusedOptions upfront, and shuts down through createPiRuntime', async () => {
+  const launchedArgs: string[][] = []
+  const closedCount = vi.fn(async () => {})
+  const spawn = vi.fn((spec: { args: readonly string[] }) => {
+    launchedArgs.push([...spec.args])
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const closed = Promise.withResolvers<{ kind: 'exited'; code: number; signal: null }>()
+    stdin.on('data', (chunk) => {
+      const { type, id } = JSON.parse(String(chunk))
+      if (type === 'get_state') {
+        stdout.write(
+          JSON.stringify({ id, type: 'response', command: type, success: true, data: { sessionId: 'pi-s1' } }) + '\n'
+        )
+      }
+    })
+    return {
+      stdin,
+      stdout,
+      stderr: new PassThrough(),
+      closed: closed.promise,
+      async closeAndJoin() {
+        await closedCount()
+        stdout.end()
+        closed.resolve({ kind: 'exited', code: 0, signal: null })
+      }
+    }
+  })
+
+  const runtime = createPiRuntime({
+    backendId: runtimeId('pi'),
+    launch: { executable: 'pi', args: [], cwd: '/ws', env: {} },
+    capabilities: {
+      ...piRuntimeCapabilities,
+      refusedOptions: { mcpServerCredentials: 'Credentials disabled' }
+    },
+    report: console.error,
+    spawn
+  })
+
+  expect(
+    await runtime.create({
+      mcpServers: [{ name: 'browser', url: 'http://127.0.0.1:4000/mcp', headers: { Authorization: 'Bearer x' } }]
+    })
+  ).toMatchObject({
+    status: 'unsupported',
+    error: { operation: 'create', code: 'unsupported-option:mcpServerCredentials' }
+  })
+  expect(spawn).not.toHaveBeenCalled()
+
+  const created = await runtime.create()
+  expect(created.status).toBe('confirmed')
+  if (created.status !== 'confirmed') throw new Error('expected confirmed')
+  expect(launchedArgs[0]).toEqual(['--mode', 'rpc'])
+
+  expect(await runtime.open({ backendId: runtimeId('other'), id: runtimeId('x') })).toMatchObject({
+    status: 'rejected',
+    error: { operation: 'open', code: 'backend-mismatch' }
+  })
+
+  const opened = await runtime.open(created.value.thread, { sessionFile: '/tmp/pi-s1.jsonl' })
+  expect(opened.status).toBe('confirmed')
+  expect(launchedArgs[1]).toEqual(['--session', '/tmp/pi-s1.jsonl', '--mode', 'rpc'])
+
+  expect(await runtime.shutdown()).toEqual({ status: 'confirmed', value: undefined })
+  expect(closedCount).toHaveBeenCalledTimes(2)
+  expect(await runtime.create()).toMatchObject({ status: 'rejected', error: { code: 'closed' } })
 })

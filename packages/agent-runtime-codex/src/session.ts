@@ -7,6 +7,7 @@ import {
   runtimeId,
   type InputId,
   type OperationResult,
+  type RuntimeCapabilities,
   type RuntimeCommandInvocation,
   type SubmitResult
 } from '@cherrystudio/agent-runtime'
@@ -1460,6 +1461,11 @@ function endedSteer(turn: ActiveTurn, inputId: InputId): SubmitResult {
   return turn.interruptRequested
     ? rejectedSteer(inputId, 'cancelled-before-dispatch', 'Codex stopped before dispatching the input')
     : rejectedSteer(inputId, 'turn-ended', 'The original Codex turn ended')
+}
+
+export const codexRuntimeCapabilities: RuntimeCapabilities = {
+  mcpTransports: ['http', 'stdio'],
+  resumeSemantics: { mcpServersMode: 'replace' }
 }
 
 export const listCodexBuiltinCommands = CodexSession.listBuiltinCommands

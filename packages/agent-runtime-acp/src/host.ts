@@ -2,7 +2,7 @@ import { Readable, Writable } from 'node:stream'
 
 import { ndJsonStream, RequestError } from '@agentclientprotocol/sdk'
 
-import type { BackendId, OperationResult } from '@cherrystudio/agent-runtime'
+import type { BackendId, OperationResult, RuntimeCapabilities } from '@cherrystudio/agent-runtime'
 
 import { acpAuthMethods, acpEffortOption, acpModelCatalog, connectAcpClient, type AcpClientOptions } from './client'
 import type { AcpModelCatalogReader } from './harness'
@@ -19,6 +19,7 @@ export function connectAcpStdio(
   stdout: Readable,
   options: DesktopOptions & {
     backendId: BackendId
+    capabilities?: RuntimeCapabilities
     closeAndJoin(): Promise<void>
     report(error: unknown): void
   }
@@ -26,6 +27,7 @@ export function connectAcpStdio(
   const runtime = buildAcpRuntime(
     {
       backendId: options.backendId,
+      capabilities: options.capabilities,
       connect: async () => ({ stream: stdioStream(stdin, stdout), closeAndJoin: options.closeAndJoin }),
       report: options.report
     },

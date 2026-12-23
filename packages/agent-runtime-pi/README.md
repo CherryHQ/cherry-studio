@@ -54,7 +54,8 @@ new process when switching to a different server configuration or trust boundary
 
 ## Native commands
 
-Use `startPiRpc(options)` for the full Pi 1.7.0 protocol. It owns a separate
+Use `createPiRuntime(options)` for the common `AgentRuntime` entry (`create`, `open(thread, { sessionFile })`,
+`shutdown`, and `piRuntimeCapabilities`). Use `startPiRpc(options)` for the full Pi 1.7.0 protocol. It owns a separate
 process. Omit `--no-session` for persistent history. Supply `onEvent` at startup
 to receive streaming, tool, retry and settlement events.
 

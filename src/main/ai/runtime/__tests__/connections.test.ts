@@ -297,6 +297,24 @@ describe('local protocol processes', () => {
     }
   )
 
+  it.each([
+    ['copilot', 1],
+    ['goose', 2],
+    ['qwen', 2]
+  ] as const)(
+    'applies verified MCP resume semantics for %s when restoring a session alongside a shared process',
+    async (presetId, expectedStarts) => {
+      const { open, starts } = await sharedFixture('acp', presetId)
+      const active = open('active')
+      await active.connection.start(cwd)
+      expect(await starts()).toBe(1)
+      const resumed = open('resumed')
+      await resumed.connection.start(cwd, 'chat-history')
+      expect(await starts()).toBe(expectedStarts)
+      await Promise.all([active.connection.close(), resumed.connection.close()])
+    }
+  )
+
   it.each(['opencode', 'zcode', 'codex', ...sessionMcpPresets])('isolates %s browser credentials', async (presetId) => {
     const protocol = presetId === 'codex' ? 'codex' : 'acp'
     const { open, starts } = await sharedFixture(protocol, presetId)

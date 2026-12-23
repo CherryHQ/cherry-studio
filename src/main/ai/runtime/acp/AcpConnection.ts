@@ -326,7 +326,7 @@ export class AcpConnection extends LocalConnection {
   private promptCapabilities: AcpPromptCapabilities = {}
   private commandReply?: { opened: boolean }
   private messageId?: string
-  private session?: AcpThreadHandle<true>
+  private session?: AcpThreadHandle
   private shutdownRuntime?: () => Promise<void>
   private readonly terminals = new Map<string, Terminal>()
   private harness?: ReturnType<typeof bindAcpHarness>
@@ -667,6 +667,7 @@ export class AcpConnection extends LocalConnection {
       })
     const events = publishSkillCatalog ? { ...this.liveEvents, commands: publishSkillCatalog } : this.liveEvents
     const sharing = this.preset?.processSharing
+    const resumeMode = this.preset?.capabilities?.resumeSemantics?.mcpServersMode
     const canShare =
       sharing !== undefined &&
       !this.headless &&
@@ -675,6 +676,7 @@ export class AcpConnection extends LocalConnection {
       !this.config.sourceModelId &&
       !preset?.acquireGateway &&
       !this.launchBypass
+    const resumeNeedsFreshProcess = Boolean(resume) && sharing !== 'without-mcp' && resumeMode !== 'replace'
     const acquireBrowser = () =>
       acquireLocalAgentBrowserLease({
         sessionId: this.sessionId,
@@ -685,10 +687,11 @@ export class AcpConnection extends LocalConnection {
         permissionMode: () => this.hostPermissionMode
       })
     if (canShare) this.browserLease = await acquireBrowser()
-    const shared = canShare && (!this.browserLease || sharing !== 'without-mcp')
+    const shared = canShare && !resumeNeedsFreshProcess && (!this.browserLease || sharing !== 'without-mcp')
     let client: ReturnType<typeof connectAcpStdio>
     if (shared) {
       const { agentId, config, harness } = this
+      const capabilities = this.preset?.capabilities
       const lease = await acquireSharedAcp({ agentId, presetId: config.presetId, cwd, launch }, async (retire) => {
         const process = new AcpProcess()
         const router = sharedCallbacks()
@@ -701,6 +704,7 @@ export class AcpConnection extends LocalConnection {
             connectAcpStdio(stdin, stdout, {
               clientInfo,
               backendId: runtimeId<'backend'>(agentId),
+              capabilities,
               closeAndJoin: () => process.close(),
               report: (error) => logger.warn('ACP runtime operation failed', { error }),
               authCapabilities: { terminal: true },
@@ -748,6 +752,7 @@ export class AcpConnection extends LocalConnection {
           connectAcpStdio(stdin, stdout, {
             clientInfo,
             backendId: runtimeId<'backend'>(this.agentId),
+            capabilities: this.preset?.capabilities,
             closeAndJoin: () => this.process.close(),
             report: (error) => logger.warn('ACP runtime operation failed', { error }),
             denyMutation: this.headless
@@ -801,7 +806,7 @@ export class AcpConnection extends LocalConnection {
       ...(additionalDirectories && { additionalDirectories }),
       ...(systemPrompt && { systemPrompt })
     }
-    const configure = async (session: AcpThreadHandle<true>) => {
+    const configure = async (session: AcpThreadHandle) => {
       this.abort.signal.throwIfAborted()
       const boundGateway = !!this.config.sourceModelId || !!this.gatewayLease
       const selection = acpModelSelection(this.config, launch, {
