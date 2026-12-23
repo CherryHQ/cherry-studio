@@ -39,7 +39,10 @@ describe('getSelectionActionErrorMessage', () => {
 
   it('classifies a stored error part by its status', () => {
     expect(
-      getSelectionActionErrorMessage({ name: 'AI_APICallError', message: 'Upstream failed', statusCode: 503 }, translate)
+      getSelectionActionErrorMessage(
+        { name: 'AI_APICallError', message: 'Upstream failed', statusCode: 503 },
+        translate
+      )
     ).toBe('error.diagnosis.server')
   })
 })
