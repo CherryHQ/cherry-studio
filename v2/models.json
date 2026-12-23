@@ -16145,6 +16145,85 @@
     },
     {
       "capabilities": [
+        "reasoning",
+        "function-call",
+        "image-recognition",
+        "audio-recognition",
+        "video-recognition",
+        "structured-output",
+        "file-input"
+      ],
+      "contextWindow": 1048576,
+      "family": "gemini-4",
+      "id": "gemini-helium",
+      "inputModalities": [
+        "text",
+        "image",
+        "audio",
+        "video"
+      ],
+      "maxOutputTokens": 65536,
+      "metadata": {},
+      "name": "Gemini Helium",
+      "outputModalities": [
+        "text"
+      ],
+      "ownedBy": "google",
+      "parameterSupport": {
+        "frequencyPenalty": false,
+        "maxTokens": true,
+        "presencePenalty": false,
+        "stopSequences": true,
+        "systemMessage": true,
+        "temperature": {
+          "supported": false
+        },
+        "topK": {
+          "supported": false
+        },
+        "topP": {
+          "supported": false
+        }
+      },
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7.5
+        }
+      },
+      "reasoning": {
+        "controls": [
+          {
+            "default": "high",
+            "kind": "effort",
+            "values": [
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ],
+        "defaultEffort": "high",
+        "supportedEfforts": [
+          "minimal",
+          "low",
+          "medium",
+          "high"
+        ],
+        "wireDialect": "effort"
+      }
+    },
+    {
+      "capabilities": [
         "function-call",
         "reasoning",
         "image-recognition",
@@ -38631,5 +38710,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "7ad1460bae8418ba"
+  "version": "e9734def5600b3c5"
 }
