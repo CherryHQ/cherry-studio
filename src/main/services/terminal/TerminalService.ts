@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 
 import type * as z from 'zod'
 
@@ -35,7 +36,7 @@ import {
   type TerminalResourceState,
   type TerminalRetention
 } from './contracts'
-import { TerminalCapture } from './TerminalCapture'
+import { TerminalCapture, type TerminalOutputSource } from './TerminalCapture'
 
 const logger = loggerService.withContext('TerminalService')
 const MAX_MATCHER_PATTERN_LENGTH = 512
@@ -59,18 +60,23 @@ declare module '@main/ai/mcp/events/internalEventRegistry' {
   }
 }
 
+interface TerminalMatcherStreamState {
+  decoder: StringDecoder
+  remainder: string
+}
+
 interface TerminalOutputMatcher {
   pattern: string
   regex: RegExp
   resourceId?: string
   conversationId?: string
-  lineBuffers: Map<string, string>
+  streamStates: Map<string, Map<TerminalOutputSource, TerminalMatcherStreamState>>
   emit: (payload: {
     resourceId: string
     conversationId: string
     pattern: string
     line: string
-    source: 'stdout' | 'stderr' | 'terminal'
+    source: TerminalOutputSource
   }) => void
 }
 const definition = defineUtilityProcess<TerminalHostContract, TerminalHostInit>({
@@ -239,14 +245,14 @@ export class TerminalService extends BaseService {
       regex: new RegExp(pattern),
       ...(typeof args?.resourceId === 'string' ? { resourceId: args.resourceId } : {}),
       ...(typeof args?.conversationId === 'string' ? { conversationId: args.conversationId } : {}),
-      lineBuffers: new Map(),
+      streamStates: new Map(),
       emit
     }
     this.outputMatchers.add(matcher)
     return {
       dispose: () => {
         this.outputMatchers.delete(matcher)
-        matcher.lineBuffers.clear()
+        matcher.streamStates.clear()
       }
     }
   }
@@ -256,21 +262,32 @@ export class TerminalService extends BaseService {
     resourceId: string,
     conversationId: string,
     chunk: Uint8Array,
-    source: 'stdout' | 'stderr' | 'terminal'
+    source: TerminalOutputSource
   ): void {
     if (this.outputMatchers.size === 0 || chunk.length === 0) return
-    const text = Buffer.from(chunk).toString('utf8')
+    const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
     for (const matcher of [...this.outputMatchers]) {
       if (matcher.resourceId && matcher.resourceId !== resourceId) continue
       if (matcher.conversationId && matcher.conversationId !== conversationId) continue
-      const combined = (matcher.lineBuffers.get(resourceId) ?? '') + text
+      let bySource = matcher.streamStates.get(resourceId)
+      if (!bySource) {
+        bySource = new Map()
+        matcher.streamStates.set(resourceId, bySource)
+      }
+      let state = bySource.get(source)
+      if (!state) {
+        state = { decoder: new StringDecoder('utf8'), remainder: '' }
+        bySource.set(source, state)
+      }
+      const text = state.decoder.write(bytes)
+      if (!text) continue
+      const combined = state.remainder + text
       const lines = combined.split('\n')
       let remainder = lines.pop() ?? ''
       if (remainder.length > MAX_MATCHER_BUFFER_CHARS) {
         remainder = remainder.slice(-MAX_MATCHER_BUFFER_CHARS)
       }
-      if (remainder.length > 0) matcher.lineBuffers.set(resourceId, remainder)
-      else matcher.lineBuffers.delete(resourceId)
+      state.remainder = remainder
       for (const rawLine of lines) {
         const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
         matcher.regex.lastIndex = 0
@@ -287,13 +304,17 @@ export class TerminalService extends BaseService {
     for (const matcher of [...this.outputMatchers]) {
       if (matcher.resourceId && matcher.resourceId !== resourceId) continue
       if (matcher.conversationId && matcher.conversationId !== conversationId) continue
-      const remaining = matcher.lineBuffers.get(resourceId)
-      matcher.lineBuffers.delete(resourceId)
-      if (!remaining) continue
-      const line = remaining.endsWith('\r') ? remaining.slice(0, -1) : remaining
-      matcher.regex.lastIndex = 0
-      if (matcher.regex.test(line)) {
-        matcher.emit({ resourceId, conversationId, pattern: matcher.pattern, line, source: 'terminal' })
+      const bySource = matcher.streamStates.get(resourceId)
+      if (!bySource) continue
+      matcher.streamStates.delete(resourceId)
+      for (const [source, state] of bySource) {
+        const remaining = state.remainder + state.decoder.end()
+        if (!remaining) continue
+        const line = remaining.endsWith('\r') ? remaining.slice(0, -1) : remaining
+        matcher.regex.lastIndex = 0
+        if (matcher.regex.test(line)) {
+          matcher.emit({ resourceId, conversationId, pattern: matcher.pattern, line, source })
+        }
       }
     }
   }
@@ -1339,13 +1360,13 @@ export class TerminalService extends BaseService {
               const start = Number(frame.metadata.start)
               const gap = start !== execution.output.cursor || frame.metadata.truncated === true
               if (start !== execution.output.cursor) execution.output.reset(start)
-              execution.output.append(frame.payload)
               const outputSource =
                 frame.metadata.source === 'stderr'
                   ? 'stderr'
                   : frame.metadata.source === 'stdout'
                     ? 'stdout'
                     : 'terminal'
+              execution.output.append(frame.payload, outputSource)
               this.processTerminalOutputForMatchers(id, conversation.id, frame.payload, outputSource)
               try {
                 execution.onOutput?.(frame.payload, gap, outputSource)
