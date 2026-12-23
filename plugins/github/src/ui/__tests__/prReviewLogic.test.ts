@@ -96,9 +96,9 @@ describe('resolvePrimaryAction', () => {
 })
 
 describe('merge blockers and admin bypass', () => {
-  const detail = {
+  const detail: Parameters<typeof resolveMergeBlock>[0] = {
     ...openPr,
-    allowedMergeMethods: ['squash'] as const,
+    allowedMergeMethods: ['squash'],
     viewerIsAdmin: true
   }
 
