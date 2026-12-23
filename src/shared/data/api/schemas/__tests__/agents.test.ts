@@ -2,6 +2,25 @@ import { describe, expect, it } from 'vitest'
 
 import { AgentConfigurationSchema, AgentEntitySchema, ListAgentsQuerySchema, UpdateAgentSchema } from '../agents'
 
+describe('compaction reserve', () => {
+  it.each([-1, 1.5, '25', Number.MAX_SAFE_INTEGER + 1])(
+    'rejects %s on create and update',
+    (compaction_reserve_tokens) => {
+      const configuration = { compaction_reserve_tokens }
+      expect(AgentConfigurationSchema.safeParse(configuration).success).toBe(false)
+      expect(UpdateAgentSchema.safeParse({ configuration }).success).toBe(false)
+    }
+  )
+
+  it('allows explicit resets only in patches', () => {
+    expect(AgentConfigurationSchema.safeParse({ compaction_reserve_tokens: null }).success).toBe(false)
+    for (const compaction_reserve_tokens of [null, undefined, 0, 32000]) {
+      const configuration = { compaction_reserve_tokens }
+      expect(UpdateAgentSchema.parse({ configuration }).configuration).toStrictEqual(configuration)
+    }
+  })
+})
+
 describe('AgentEntitySchema', () => {
   const baseAgent = {
     id: '550e8400-e29b-41d4-a716-446655440000',

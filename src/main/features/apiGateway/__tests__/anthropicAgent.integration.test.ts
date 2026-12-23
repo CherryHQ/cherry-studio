@@ -387,6 +387,56 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     expect(body.cache_control).toBeUndefined()
   })
 
+  it.each([0, 1])('commits a Pi Durable summary with %i reserved tokens', async (reserveTokens) => {
+    addModel('compact-model', ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    mocks.transport.mockImplementation(async () => anthropicResponse(false))
+    const { model, modelRuntime } = await createPiGatewayModelBinding(
+      { sessionId: mocks.sessionId },
+      providerService.getByProviderId('wire'),
+      modelService.getByKey('wire', 'compact-model')
+    )
+    const created = await createPiDurableRuntime({
+      backendId: runtimeId('gateway-compaction'),
+      openStorage: async () => new MemoryStorage(),
+      harness: {
+        models: modelRuntime,
+        registry: createRegistry(),
+        settings: { retry: { enabled: false }, compaction: { keepRecentTokens: 1 } }
+      },
+      behavior: createTestBehavior(model)
+    })
+    if (created.status !== 'confirmed') throw new Error(created.error.message)
+    const runtime = created.value
+    try {
+      const opened = await runtime.create({
+        ownership: { kind: 'ownerless' },
+        agent: {
+          model: { provider: model.provider, modelId: model.id },
+          compaction: { reserveTokens },
+          instructions: 'You are Cherry.',
+          cwd: tempDir('gateway-compaction')
+        }
+      })
+      if (opened.status !== 'confirmed') throw new Error(opened.error.message)
+      const handle = opened.value
+      for (const text of ['earlier', 'current']) {
+        const submitted = await handle.input.submit!({ inputId: runtimeId<'input'>(text), text })
+        if (submitted.status !== 'acknowledged') throw new Error(submitted.error.message)
+        await runtime.settled()
+      }
+      mocks.transport.mockClear()
+      const result = await handle.durable.compact()
+      if (result.status !== 'confirmed') throw new Error(result.error.message)
+      expect(result.value).toMatchObject({ compacted: true, summary: 'Done' })
+      expect(mocks.transport).toHaveBeenCalledTimes(1)
+      const body = JSON.parse(String(mocks.transport.mock.calls[0][1]?.body)) as MessageCreateParamsNonStreaming
+      expect(body.max_tokens).toBeGreaterThan(0)
+      expect(body.thinking?.type).not.toBe('enabled')
+    } finally {
+      await runtime.shutdown()
+    }
+  })
+
   const mixedBreakpoints = [shortCache, bareCache, shortCache] as const
 
   it.each([

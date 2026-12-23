@@ -50,6 +50,7 @@ export interface AgentFormState {
   permissionMode: string
   /** Raw multi-line `KEY=VALUE` text; parsed at save time. */
   envVarsText: string
+  compactionReserveTokens: number | null
   /** Tri-state driver for `configuration.language`: inherit (undefined), off (null), custom (string). */
   languageMode: AgentLanguageMode
   /** Draft label; only meaningful when `languageMode` is custom. */
@@ -120,6 +121,7 @@ export function buildInitialAgentFormState(agent?: AgentEntity | null, skillIds:
     ),
     avatar: asString(cfg.avatar),
     permissionMode: asString(cfg.permission_mode),
+    compactionReserveTokens: cfg.compaction_reserve_tokens ?? null,
     envVarsText: envVarsToText(cfg.env_vars),
     ...initialLanguageFields(cfg.language),
     claudeCodeNativePromptEnabled: cfg.claude_code_native_prompt_enabled !== false,
@@ -234,6 +236,10 @@ export function diffAgentUpdate(baseline: AgentFormState, next: AgentFormState):
     cfgPatch.permission_mode = normalizePermissionMode(next.permissionMode)
     cfgDirty = true
   }
+  if (baseline.compactionReserveTokens !== next.compactionReserveTokens) {
+    cfgPatch.compaction_reserve_tokens = next.compactionReserveTokens
+    cfgDirty = true
+  }
   if (baseline.envVarsText !== next.envVarsText) {
     cfgPatch.env_vars = envVarsFromText(next.envVarsText)
     cfgDirty = true
@@ -264,9 +270,9 @@ export function diffAgentUpdate(baseline: AgentFormState, next: AgentFormState):
   return { dto }
 }
 
-/** Reply language and env vars in the edit form's shape, so create saves what edit would. */
+/** Advanced settings in the edit form's shape, so create saves what edit would. */
 export type AgentCreateSettings = Pick<AgentFormState, 'languageMode' | 'languageCustom' | 'envVarsText'> &
-  Partial<Pick<AgentFormState, 'claudeCodeNativePromptEnabled'>>
+  Partial<Pick<AgentFormState, 'claudeCodeNativePromptEnabled' | 'compactionReserveTokens'>>
 
 /**
  * The configuration a new Agent's advanced settings produce: the keys that differ from a blank Agent,

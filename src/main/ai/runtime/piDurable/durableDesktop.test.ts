@@ -260,6 +260,35 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     }
   })
 
+  it.each([undefined, 0, 32000])(
+    'applies the compaction reserve %s to root and child configurations',
+    async (reserveTokens) => {
+      const agent = agentService.createAgentWithId('reserve-agent', {
+        type: 'pi-durable',
+        name: 'Pi',
+        model: MODEL,
+        configuration: { compaction_reserve_tokens: reserveTokens }
+      })
+      const workspace = agentWorkspaceService.findOrCreateByPath(root)
+      const session = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Session',
+        workspace: { type: 'user', workspaceId: workspace.id }
+      })
+      const desktop = await prepareDurableDesktop(
+        { sessionId: session.id, agentId: agent.id, modelId: MODEL },
+        () => {}
+      )
+      try {
+        for (const config of [desktop.agentConfig, desktop.inheritAgentConfig, desktop.childAgentConfig]) {
+          expect(config.compaction).toEqual(reserveTokens === undefined ? null : { reserveTokens })
+        }
+      } finally {
+        await desktop.close()
+      }
+    }
+  )
+
   it('keeps the pixel geometry of tool screenshots that click coordinates refer to', async () => {
     const agent = agentService.createAgentWithId('image-agent', {
       type: 'pi-durable',

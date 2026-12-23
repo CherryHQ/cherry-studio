@@ -901,6 +901,21 @@ describe('AgentService', () => {
       })
     })
 
+    it.each([null, undefined])('removes the compaction reserve with %s without changing siblings', (reset) => {
+      const agent = createAgentForTest({
+        type: 'pi-durable',
+        name: 'Pi',
+        model: TEST_MODEL_ID,
+        configuration: { avatar: '🤖', compaction_reserve_tokens: 30000 }
+      })
+      const read = () => dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id)).get()?.configuration
+      expect(read()).toHaveProperty('compaction_reserve_tokens', 30000)
+      agentService.updateAgent(agent.id, { configuration: { compaction_reserve_tokens: 0 } })
+      expect(read()).toHaveProperty('compaction_reserve_tokens', 0)
+      agentService.updateAgent(agent.id, { configuration: { compaction_reserve_tokens: reset } })
+      expect(read()).toEqual({ avatar: '🤖' })
+    })
+
     it('removes an explicitly undefined key while preserving omitted siblings', async () => {
       const created = await insertAgent({
         configuration: { avatar: '🤖', heartbeat_interval: 10 }

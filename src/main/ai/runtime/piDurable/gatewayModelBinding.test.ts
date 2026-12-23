@@ -141,6 +141,8 @@ afterEach(() => {
 
 it.each([
   ['anthropic-messages', 'anthropic', '/v1/messages', { expected: 8192 }],
+  ['anthropic-messages', 'anthropic', '/v1/messages', { call: 0, expected: 8192 }],
+  ['anthropic-messages', 'anthropic', '/v1/messages', { model: 32768, call: 0, expected: 32768 }],
   ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions', { expected: undefined }],
   ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions', { model: 32768, expected: 32768 }],
   ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions', { call: 4096, expected: 4096 }],
@@ -150,6 +152,8 @@ it.each([
   ['openai-responses', 'openai', '/v1/responses', { expected: undefined }],
   ['openai-responses', 'openai', '/v1/responses', { call: 12000, expected: 12000 }],
   ['google-generate-content', 'google', '/v1beta/', { expected: undefined }],
+  ['google-generate-content', 'google', '/v1beta/', { call: 0, expected: undefined }],
+  ['google-generate-content', 'google', '/v1beta/', { model: 32768, call: 0, expected: 32768 }],
   ['google-generate-content', 'google', '/v1beta/', { call: 12000, expected: 12000 }],
   ['openai-chat-completions', 'azure', '/v1/chat/completions'],
   ['openai-responses', 'azure-responses', '/v1/chat/completions'],

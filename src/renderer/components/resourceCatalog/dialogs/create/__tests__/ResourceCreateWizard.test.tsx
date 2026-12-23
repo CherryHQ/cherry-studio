@@ -62,7 +62,9 @@ vi.mock('react-i18next', () => ({
 vi.mock('@renderer/hooks/useModel', () => ({
   useDefaultModel: () => ({ defaultModel: modelHook.defaultModel, isDefaultModelLoading: false }),
   useModels: () => ({ models: modelHook.defaultModel?.isEnabled ? [modelHook.defaultModel] : [] }),
-  useModelById: (id: string | null) => ({ model: id === 'provider::model' ? { name: 'Picked model' } : undefined })
+  useModelById: (id: string | null) => ({
+    model: id === 'provider::model' ? { name: 'Picked model', contextWindow: 32000 } : undefined
+  })
 }))
 
 // Installed catalogs the result page resolves names from.
@@ -866,8 +868,16 @@ describe('ResourceCreateWizard', () => {
     await user.click(screen.getByRole('button', { name: 'fill basic' }))
     await user.click(screen.getByRole('button', { name: MANUAL }))
     await walkToLastStep(user)
+    const reserve = screen.queryByRole('spinbutton', { name: /compaction_reserve_tokens.label/ })
+    if (runtime === 'pi-durable') {
+      expect(reserve).toBeInTheDocument()
+      await user.type(reserve!, '-2')
+      await user.tab()
+      expect(reserve).toHaveValue('')
+    } else expect(reserve).toBeNull()
     await user.click(screen.getByRole('button', { name: CREATE }))
 
+    expect(onSubmit.mock.calls[0][0].agentSettings).not.toHaveProperty('compactionReserveTokens')
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ agentType: runtime, permissionMode: 'auto' }))
   })
 
@@ -1051,6 +1061,9 @@ describe('ResourceCreateWizard agent steps', () => {
     await user.clear(screen.getByRole('textbox', { name: AGENT_PROMPT }))
     await user.type(screen.getByRole('textbox', { name: AGENT_PROMPT }), 'Review carefully')
     await user.click(screen.getByRole('button', { name: 'reply in Japanese' }))
+    await user.type(screen.getByRole('spinbutton', { name: /compaction_reserve_tokens.label/ }), '32000')
+    await user.tab()
+    expect(screen.getByRole('alert')).toHaveTextContent('compaction_reserve_tokens.warning')
     await user.type(screen.getByRole('textbox', { name: /env_vars\.label/ }), 'API_KEY=secret{Enter}REGION=eu')
     await user.click(screen.getByRole('button', { name: CREATE }))
 
@@ -1064,6 +1077,7 @@ describe('ResourceCreateWizard agent steps', () => {
       mcps: ['mcp-github'],
       configuration: {
         language: '日本語',
+        compaction_reserve_tokens: 32000,
         env_vars: { API_KEY: 'secret', REGION: 'eu' }
       }
     })

@@ -1970,6 +1970,25 @@ describe('edit dialogs', () => {
     expect(screen.getByRole('heading', { name: 'Edit Assistant' })).toBeInTheDocument()
   })
 
+  it('displays, saves and clears the Pi compaction reserve', async () => {
+    const resource = { ...PI_AGENT, configuration: { ...PI_AGENT.configuration, compaction_reserve_tokens: 32000 } }
+    render(<AgentEditDialog open resource={resource} onOpenChange={vi.fn()} initialTab="advanced" />)
+    const field = screen.getByRole('spinbutton', { name: /compaction_reserve_tokens.label/ })
+    expect(field).toHaveValue('32000')
+    for (const value of ['0', '']) {
+      fireEvent.focus(field)
+      fireEvent.change(field, { target: { value } })
+      fireEvent.blur(field)
+      await waitFor(() =>
+        expect(updateAgentMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            body: expect.objectContaining({ configuration: { compaction_reserve_tokens: value ? 0 : null } })
+          })
+        )
+      )
+    }
+  })
+
   it('submits agent permission defaults and advanced changes', async () => {
     render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} initialTab="advanced" />)
 
@@ -1977,6 +1996,7 @@ describe('edit dialogs', () => {
     // Name matches loosely: each option renders its title and its description.
     fireEvent.click(await screen.findByRole('option', { name: /Plan Mode/ }))
 
+    expect(screen.queryByRole('spinbutton', { name: /compaction_reserve_tokens.label/ })).toBeNull()
     fireEvent.change(screen.getByRole('textbox', { name: 'Environment variables' }), { target: { value: 'FOO=bar' } })
 
     await waitFor(() => expect(updateAgentMock).toHaveBeenCalled())

@@ -2476,6 +2476,46 @@ describe('desktop Pi Durable connection', () => {
     }
   )
 
+  it('applies the compaction reserve to native generation and resets the same conversation on reconnect', async () => {
+    snapshot.model.contextWindow = 100_000
+    snapshot.agent.configuration = { compaction_reserve_tokens: 70_000 }
+    mocks.binding.mockImplementation(async () =>
+      createTestBinding({ model: { ...MODEL, contextWindow: 100_000 }, stream: script.model })
+    )
+    script = respondingModel(() => assistantReply('summary or answer'))
+    const first = await connect()
+    async function conversation({ connection, handle }: Awaited<ReturnType<typeof connect>>) {
+      const native = connection['runtime']!.durable as Harness
+      const root = await native.conversation(Number(handle.thread.id) as ConversationId, BACKGROUND_CONTEXT)
+      return { native, root: root! }
+    }
+    const { native, root } = await conversation(first)
+    expect((await root.contextUsage(BACKGROUND_CONTEXT))?.compactionThreshold).toBe(30_000)
+    const sibling = await native.createConversation(
+      {
+        ownership: { kind: 'ownerless' },
+        agent: { model: (await root.agent(BACKGROUND_CONTEXT)).model }
+      },
+      BACKGROUND_CONTEXT
+    )
+    expect((await sibling.contextUsage(BACKGROUND_CONTEXT))?.compactionThreshold).toBe(83_616)
+    for (const text of ['Original objective', 'Previous findings '.repeat(9000), 'Continue']) {
+      first.events.length = 0
+      await first.connection.send({ message: message(text) })
+      await done(first.events)
+      expect(first.events.some((event) => event.type === 'error')).toBe(false)
+    }
+    expect(script.calls.some((call) => call.systemPrompt.startsWith('You are a context summarization assistant'))).toBe(
+      true
+    )
+    await first.connection.close()
+    snapshot.agent.configuration = {}
+    const reopened = await connect()
+    expect(reopened.handle.thread.id).toBe(first.handle.thread.id)
+    const restored = await conversation(reopened)
+    expect((await restored.root.contextUsage(BACKGROUND_CONTEXT))?.compactionThreshold).toBe(83_616)
+  })
+
   it('reports unchanged history when standalone /compact has no summary to commit', async () => {
     BaseService.resetInstances()
     const service = new AgentSessionRuntimeService()
