@@ -14,7 +14,8 @@ export const accountScope = (source: keyof typeof routes, identity: string) => (
 export function bindAccount(
   source: keyof typeof routes,
   identity: string,
-  send: (path: string, request: RequestInit & { body: string }) => Promise<Response>
+  send: (path: string, request: RequestInit & { body: string }) => Promise<Response>,
+  resume = false
 ) {
   const deliver = (ticket: string, signal: AbortSignal) =>
     send(routes[source], {
@@ -28,6 +29,7 @@ export function bindAccount(
   void Promise.resolve()
     .then(() => {
       const analytics = application.get('AnalyticsService')
+      if (resume && !analytics.onboardingLogin.pendingBinding(source)) return
       return Promise.allSettled([
         analytics.experiments?.bindAccount(source, deliver, accountScope(source, identity)),
         analytics.onboardingLogin.offerAttribution(source, deliver, identity)

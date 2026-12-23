@@ -25,7 +25,7 @@ it('reads only the selected public configuration and sends events without creden
   await requestExperiment(experimentOrigin(), key, signal, 'events', batch)
   for (const [path, body] of [
     ['experiments/decide', check],
-    ['events', batch]
+    ['experiments/events', batch]
   ] as const) {
     expect(request).toHaveBeenCalledWith(`https://analytics.cherry-ai.com/api/${path}?experiment_id=${key}`, {
       method: 'POST',
@@ -74,7 +74,7 @@ it('persists offline withdrawals and retries without an active analytics client'
     await syncExperimentConsent(createExperimentOptions(), client)
     expect(request).toHaveBeenCalledTimes(3)
     for (const [url, init] of request.mock.calls) {
-      expect(url).toBe('https://analytics.cherry-ai.com/api/events?experiment_id=cherrystudio.layout')
+      expect(url).toBe('https://analytics.cherry-ai.com/api/experiments/events?experiment_id=cherrystudio.layout')
       expect(JSON.parse(String(init?.body))).toEqual({ assignment_id: id, withdraw: true })
     }
     expect(createExperimentOptions().storage.keys()).toEqual([])

@@ -12,6 +12,7 @@ import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
  */
 
 const {
+  mockInit,
   mockObserve,
   mockTrackAppLaunch,
   mockTrackTokenUsage,
@@ -21,6 +22,7 @@ const {
   MockAnalyticsClient,
   captured
 } = vi.hoisted(() => {
+  const init = vi.fn()
   const track = vi.fn()
   const trackAppLaunch = vi.fn()
   const trackTokenUsage = vi.fn()
@@ -29,6 +31,7 @@ const {
   const getQueueSize = vi.fn(() => 0)
   const clientOptions: { fetch?: typeof fetch } = {}
   return {
+    mockInit: init,
     mockObserve: track,
     mockTrackAppLaunch: trackAppLaunch,
     mockTrackTokenUsage: trackTokenUsage,
@@ -44,7 +47,7 @@ const {
       clientOptions.fetch = options?.fetch
       return {
         experiments: {
-          init: vi.fn(),
+          init,
           observe: async (kind) => {
             track(kind)
           }
@@ -111,6 +114,7 @@ beforeEach(() => {
   captured.preferenceValues['app.privacy.data_collection.enabled'] = true
   captured.preferenceValues['app.privacy.policy_version'] = LATEST_PRIVACY_POLICY_VERSION
   destroyResolvers = []
+  mockInit.mockReset()
   mockObserve.mockReset()
   mockTrackAppLaunch.mockReset()
   mockTrackTokenUsage.mockReset()
@@ -124,6 +128,21 @@ beforeEach(() => {
 })
 
 describe('AnalyticsService data collection preference', () => {
+  it('keeps ordinary analytics running if experiment initialization fails', async () => {
+    mockInit.mockImplementationOnce(() => {
+      throw new Error('unavailable experiment storage')
+    })
+    const service = new AnalyticsService()
+    await service._doInit()
+
+    expect(service.experiments).toBeUndefined()
+    expect(mockTrackAppLaunch).toHaveBeenCalledOnce()
+    await service.trackAppUpdate()
+    service.trackTokenUsage({ provider: 'test', model: 'demo', input_tokens: 42, output_tokens: 7 })
+    expect(mockTrackAppUpdate).toHaveBeenCalledOnce()
+    expect(mockTrackTokenUsage).toHaveBeenCalledOnce()
+  })
+
   it('does not activate before the latest privacy policy is accepted', async () => {
     captured.preferenceValues['app.privacy.policy_version'] = ''
 
@@ -426,14 +445,14 @@ describe('AnalyticsService token usage', () => {
 
 describe('AnalyticsService package edition delivery', () => {
   it.each(['cn', 'global'] as const)(
-    'batches %s activity with launch on the development endpoint and stops after consent revocation',
+    'keeps %s update checks separate from launch on the development endpoint and stops after consent revocation',
     async (edition) => {
       const { AnalyticsClient } = await vi.importActual<{
         AnalyticsClient: new (options: AnalyticsClientOptions) => AnalyticsClient
       }>('@cherrystudio/analytics-client')
       vi.mocked(getPackageEdition).mockReturnValue(edition)
       const fetch = vi.fn<typeof globalThis.fetch>(
-        async () => new Response(JSON.stringify({ success: true, count: 2 }), { status: 200 })
+        async () => new Response(JSON.stringify({ success: true, count: 1 }), { status: 200 })
       )
       vi.stubGlobal('fetch', fetch)
       let sdkClient: InstanceType<typeof AnalyticsClient> | undefined
@@ -447,10 +466,14 @@ describe('AnalyticsService package edition delivery', () => {
         await vi.waitFor(() => expect(service.isActivated).toBe(true))
         await service.trackAppUpdate()
         await sdkClient!.flush()
-        expect(fetch.mock.calls.map(([url]) => url)).toEqual(['http://127.0.0.1:39843/api/events'])
-        const batch = JSON.parse(String(fetch.mock.calls[0][1]?.body))
-        expect(batch.events.map((e: { event_type: string }) => e.event_type)).toEqual(['app_launch', 'activity'])
-        expect(new Set(batch.events.map((e: { event_id: string }) => e.event_id)).size).toBe(2)
+        expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+          'http://127.0.0.1:39843/api/track',
+          'http://127.0.0.1:39843/api/events'
+        ])
+        const batch = JSON.parse(String(fetch.mock.calls[1][1]?.body))
+        expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({ client_id: batch.client_id })
+        expect(batch.events.map((e: { event_type: string }) => e.event_type)).toEqual(['app_launch'])
+        expect(batch.events[0]).not.toHaveProperty('event_id')
         for (const [, init] of fetch.mock.calls) {
           const headers = new Headers(init?.headers)
           expect(headers.get('X-App-Edition')).toBe(edition)
@@ -460,7 +483,7 @@ describe('AnalyticsService package edition delivery', () => {
         await vi.waitFor(() => expect(service.isActivated).toBe(false))
         await service.trackAppUpdate()
         service.trackTokenUsage({ provider: 'openai', model: 'gpt-test', input_tokens: 1, output_tokens: 1 })
-        expect(fetch).toHaveBeenCalledTimes(1)
+        expect(fetch).toHaveBeenCalledTimes(2)
       } finally {
         await sdkClient?.destroy({ flush: false })
         vi.unstubAllGlobals()

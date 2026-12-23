@@ -45,7 +45,6 @@ const assignment = z.object({
   assignment_id: z.uuidv4()
 })
 type EventKind = LoginEvent['kind'] | 'activated' | 'foreground' | 'fallback'
-const enabled = () => import.meta.env.CHERRY_ANALYTICS_LOGIN_EXPERIMENT === 'true'
 const authorized = (client: string) =>
   hasAnalyticsConsent() && client === application.get('PreferenceService').get('app.user.id')
 
@@ -61,17 +60,26 @@ async function loadHint(): Promise<LoginHint> {
 export class OnboardingLoginExperiment extends ExperimentSession {
   private prefetched?: { expires: number; hint: Promise<LoginHint | undefined> }
   private candidate?: Candidate
+  private admission?: { outcome: 'unavailable' | 'outside' | 'candidate'; revision?: number }
+
+  // One best-effort aggregate count per new profile, only after the privacy choice.
+  recordAdmission() {
+    const admission = this.admission
+    if (!admission || !hasAnalyticsConsent()) return
+    this.admission = undefined
+    if (application.get('PreferenceService').get('app.onboarding.provider_setup.status') !== 'pending') return
+    void this.request('events', { admission }).catch(() => undefined)
+  }
   private pending?: Promise<Decision>
   constructor(
     storage: ReturnType<typeof createExperimentOptions>['storage'],
     transport?: () => ExperimentTransport | undefined
   ) {
-    super(loginKey, storage.session(loginKey, sessionSchema.parse), experimentOrigin, authorized, enabled, transport)
+    super(loginKey, storage.session(loginKey, sessionSchema.parse), experimentOrigin, authorized, transport)
   }
   // Start only the anonymous read alongside window startup. Do not decide eligibility
   // or persist an attempt until the welcome page actually checks eligibility.
   prefetch() {
-    if (!enabled()) return
     try {
       if (
         !application.get('DbService').createdProfile ||
@@ -105,7 +113,6 @@ export class OnboardingLoginExperiment extends ExperimentSession {
   }
 
   decide(action: Action): Promise<Decision> {
-    if (!enabled()) return Promise.resolve('outside')
     return (this.pending ??= this.resolve(action)
       .catch(() => 'outside' as const)
       .finally(() => {
@@ -116,6 +123,7 @@ export class OnboardingLoginExperiment extends ExperimentSession {
     const saved = this.load()
     const prefs = application.get('PreferenceService')
     if (action === 'decline') {
+      this.admission = undefined
       this.candidate = undefined
       if (saved?.status === 'pending' || saved?.status === 'assigned') this.withdraw()
       return 'outside'
@@ -155,12 +163,18 @@ export class OnboardingLoginExperiment extends ExperimentSession {
       if (saved || !application.get('DbService').createdProfile) return 'outside'
       // Fail closed on disconnect, process death or a later ramp.
       this.storage.save({ status: 'outside' })
+      this.admission = { outcome: 'unavailable' }
       const hint = await this.readHint()
       if (!hint || prefs.get('app.onboarding.provider_setup.status') !== 'pending') return 'outside'
       const remote = config.parse(hint)
-      if (remote.state !== 'running' || !remote.enrollment_bps) return 'outside'
+      if (remote.state !== 'running' || !remote.enrollment_bps) {
+        this.admission = undefined
+        return 'outside'
+      }
       const client = getClientId()
-      if (experimentBucket(remote.experiment, 'admission', client) >= remote.enrollment_bps) return 'outside'
+      const candidate = experimentBucket(remote.experiment, 'admission', client) < remote.enrollment_bps
+      if (this.admission) this.admission = { outcome: candidate ? 'candidate' : 'outside', revision: remote.revision }
+      if (!candidate) return 'outside'
       this.candidate = { config: remote, client }
       return 'candidate'
     }

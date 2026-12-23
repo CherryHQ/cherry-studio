@@ -6,6 +6,7 @@ import { dialog, session } from 'electron'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { preserveWithdrawals } from '@cherrystudio/analytics-client/node'
 import { loggerService } from '@logger'
 import { SHUTDOWN_TIMEOUT_MS } from '@main/core/lifecycle'
 // Preboot dialogs cannot use PreferenceService-backed translations.
@@ -327,7 +328,17 @@ export function runDataReset(): void {
     }
 
     const failures: string[] = []
-    wipeDirectoryEntries(userData, shouldWipe, failures)
+    // Keep only previously requested, unacknowledged deletions across the profile wipe.
+    try {
+      preserveWithdrawals(path.join(userData, 'analytics.json'), 'cherrystudio')
+    } catch {
+      failures.push('analytics.json')
+    }
+    wipeDirectoryEntries(
+      userData,
+      (entry) => !(entry === 'analytics.json' && failures.includes(entry)) && shouldWipe(entry),
+      failures
+    )
     wipeNestedUserDataTargets(failures)
     try {
       fs.rmSync(application.getPath('app.temp'), RM_OPTIONS)

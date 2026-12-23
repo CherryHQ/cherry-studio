@@ -1,9 +1,7 @@
-import { randomUUID } from 'node:crypto'
-
 import { app } from 'electron'
 
 import { application } from '@application'
-import { AnalyticsClient, syncExperimentConsent, type TokenUsageData } from '@cherrystudio/analytics-client'
+import { AnalyticsClient, consentRecovery, type TokenUsageData } from '@cherrystudio/analytics-client'
 import { loggerService } from '@logger'
 import { createLatestReconciler, type LatestReconciler } from '@main/core/concurrency/latestReconciler'
 import { type Activatable, BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -42,8 +40,11 @@ function linkSignals(first: AbortSignal, second?: AbortSignal | null): AbortSign
 @ServicePhase(Phase.WhenReady)
 export class AnalyticsService extends BaseService implements Activatable {
   private client: AnalyticsClient | null = null
+  private experimentsReady = false
   private readonly experimentOptions = createExperimentOptions()
   readonly onboardingLogin = new OnboardingLoginExperiment(this.experimentOptions.storage, () => this.experiments)
+
+  private readonly recovery = consentRecovery(this.experimentOptions, this.onboardingLogin)
 
   trackActivation() {
     this.observe('activated')
@@ -59,7 +60,7 @@ export class AnalyticsService extends BaseService implements Activatable {
   }
 
   get experiments() {
-    return this.desiredEnabled && this.isActivated ? this.client?.experiments : undefined
+    return this.experimentsReady && this.desiredEnabled && this.isActivated ? this.client?.experiments : undefined
   }
   private revokeController: AbortController | null = null
   private hasTrackedAppLaunch = false
@@ -88,15 +89,12 @@ export class AnalyticsService extends BaseService implements Activatable {
   private refreshDesiredEnabled(): void {
     const preferenceService = application.get('PreferenceService')
     this.desiredEnabled = hasAnalyticsConsent()
-    this.onboardingLogin.syncConsent(this.desiredEnabled)
-    void syncExperimentConsent(
-      this.experimentOptions,
-      this.desiredEnabled ? preferenceService.get('app.user.id') : null
-    ).catch(() => logger.warn('Could not sync experiment consent'))
+    void this.recovery.sync(this.desiredEnabled ? preferenceService.get('app.user.id') : null)
     this.reconciler.request()
   }
 
   protected async onInit() {
+    this.registerDisposable(this.recovery.stop)
     // The reconciler is the sole driver of activate/deactivate (latest-wins): a re-enable that lands
     // while the async onDeactivate (`await client.destroy()`) is in flight must not be dropped by the
     // shared `_activating` guard. The reconciler holds no OS resources and is a construct-once field
@@ -114,6 +112,15 @@ export class AnalyticsService extends BaseService implements Activatable {
     this.refreshDesiredEnabled()
     this.onboardingLogin.prefetch()
     await this.reconciler.flush()
+    if (this.canSend) {
+      void Promise.resolve()
+        .then(async () => {
+          if (!this.onboardingLogin.pendingBinding('cherryin')) return
+          const { resumeCherryInBinding } = await import('../oauth/runtime/providers/cherryin')
+          await resumeCherryInBinding()
+        })
+        .catch(() => logger.warn('Pending CherryIN association unavailable'))
+    }
   }
 
   // Preferences may have changed before the lifecycle reconciler has stopped the SDK.
@@ -142,7 +149,6 @@ export class AnalyticsService extends BaseService implements Activatable {
 
     this.client = new AnalyticsClient({
       baseUrl: this.experimentOptions.baseUrl,
-      eventId: randomUUID,
       clientId,
       channel: 'cherry-studio',
       fetch: revokedFetch,
@@ -153,17 +159,23 @@ export class AnalyticsService extends BaseService implements Activatable {
       }
     })
 
-    this.client.experiments.init({
-      ...this.experimentOptions,
-      notice: 'usage-v1',
-      consented: () =>
-        this.canSend &&
-        !revokeController.signal.aborted &&
-        application.get('PreferenceService').get('app.user.id') === clientId,
-      attributes: { platform: process.platform, version: app.getVersion() },
-      hints: async () => (await getCommunityConfigs()).experiments
-    })
+    try {
+      this.client.experiments.init({
+        ...this.experimentOptions,
+        notice: 'usage-v1',
+        consented: () =>
+          this.canSend &&
+          !revokeController.signal.aborted &&
+          application.get('PreferenceService').get('app.user.id') === clientId,
+        attributes: { platform: process.platform, version: app.getVersion() },
+        hints: async () => (await getCommunityConfigs()).experiments
+      })
+      this.experimentsReady = true
+    } catch {
+      logger.warn('Experiment initialization failed, using default variants')
+    }
 
+    this.onboardingLogin.recordAdmission()
     if (!this.hasTrackedAppLaunch) {
       this.client.trackAppLaunch({
         version: app.getVersion(),
@@ -176,6 +188,7 @@ export class AnalyticsService extends BaseService implements Activatable {
   }
 
   async onDeactivate(): Promise<void> {
+    this.experimentsReady = false
     if (this.client) {
       if (!this.desiredEnabled) {
         this.revokeController?.abort()
@@ -205,6 +218,6 @@ export class AnalyticsService extends BaseService implements Activatable {
       return
     }
 
-    this.client.track('activity', {})
+    await this.client.trackAppUpdate()
   }
 }

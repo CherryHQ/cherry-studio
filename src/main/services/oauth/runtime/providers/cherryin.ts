@@ -90,17 +90,31 @@ export const cherryInOAuthProvider = {
     const { apiHost } = resolveCherryInContext(context)
     const accessToken = tokenData.access_token
     const { apiKeys, identity } = await fetchCherryInApiKeys(accessToken, apiHost)
-    if (apiHost === CHERRYIN_CONFIG.ALLOWED_HOSTS[0]) {
-      bindAccount('cherryin', identity, async (path, request) => {
-        const current = await application
-          .get('OAuthRuntimeService')
-          .getValidAccessToken(SystemProviderIds.cherryin, context)
-        if (current?.accessToken !== accessToken) throw new Error('CherryIN session changed')
-        const headers = new Headers(request.headers)
-        headers.set('Authorization', 'Bearer ' + accessToken)
-        return net.fetch(apiHost + path, { ...request, headers })
-      })
-    }
+    associate(apiHost, accessToken, identity, context)
     return { apiKeys }
   }
 } satisfies OAuthRuntimeProviderDefinition<CherryInOAuthContext, Pick<CherryInSignInResult, 'apiKeys'>>
+
+function associate(apiHost: string, accessToken: string, identity: string, context?: CherryInOAuthContext) {
+  if (apiHost === CHERRYIN_CONFIG.ALLOWED_HOSTS[0]) {
+    bindAccount('cherryin', identity, async (path, request) => {
+      const current = await application
+        .get('OAuthRuntimeService')
+        .getValidAccessToken(SystemProviderIds.cherryin, context)
+      if (current?.accessToken !== accessToken) throw new Error('CherryIN session changed')
+      const headers = new Headers(request.headers)
+      headers.set('Authorization', 'Bearer ' + accessToken)
+      return net.fetch(apiHost + path, { ...request, headers })
+    })
+  }
+}
+
+export async function resumeCherryInBinding() {
+  const apiHost = CHERRYIN_CONFIG.ALLOWED_HOSTS[0]
+  const credentials = await application
+    .get('OAuthRuntimeService')
+    .getValidAccessToken(SystemProviderIds.cherryin, { apiHost })
+  if (!credentials || !application.get('AnalyticsService').onboardingLogin.pendingBinding('cherryin')) return
+  const { identity } = await fetchCherryInApiKeys(credentials.accessToken, apiHost)
+  associate(apiHost, credentials.accessToken, identity, { apiHost })
+}
