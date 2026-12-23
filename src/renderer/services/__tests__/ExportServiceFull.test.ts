@@ -112,9 +112,15 @@ describe('full markdown export with tool calls', () => {
     const withTool = createExportView([{ type: 'text', text: 'done' }, TOOL_PART], 'assistant', 'same-id')
 
     // Legacy outputs must not change at all just because the message carries
-    // a tool part (AC2): compare the full bytes, not substrings.
+    // a tool part (AC2): compare the full bytes, not substrings. The literal
+    // expectations pin the legacy layout independently of the current
+    // serializer (title, empty reasoning spacer, content, trailing newline
+    // from the empty citation), so a shared layout regression in both
+    // fixtures cannot pass unnoticed.
     expect(await messageToMarkdown(withTool)).toBe(await messageToMarkdown(withoutTool))
     expect(await messageToMarkdownWithReasoning(withTool)).toBe(await messageToMarkdownWithReasoning(withoutTool))
+    expect(await messageToMarkdown(withTool)).toBe('## 🤖 Assistant\n\ndone\n')
+    expect(await messageToMarkdownWithReasoning(withTool)).toBe('## 🤖 Assistant\n\n\ndone\n')
   })
 
   it('preserves the blank line before the multi-message separator', async () => {

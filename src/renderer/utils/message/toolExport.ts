@@ -1,10 +1,10 @@
 import { getToolName, isToolUIPart } from 'ai'
 import type { DynamicToolUIPart, ToolUIPart, UIMessagePart, UIDataTypes, UITools } from 'ai'
 
-import { extractOutputMetadata } from '@renderer/utils/message/toolOutput'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
+import { isMcpContentBlock } from '@shared/utils/mcp'
 
 type ToolResponsePart = ToolUIPart<UITools> | DynamicToolUIPart
 
@@ -14,22 +14,45 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** ACP tool content wraps the real block: `{ type: 'content', content: { type: 'text', text } }`. */
+function unwrapAcpContent(item: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (item.type !== 'content') return undefined
+  return isRecord(item.content) ? item.content : undefined
+}
+
+function contentBlockText(item: unknown): string | undefined {
+  if (!isRecord(item)) return undefined
+  const block = unwrapAcpContent(item) ?? item
+  if (block.type === 'text' && typeof block.text === 'string') return block.text
+  if (block.type === 'resource' && isRecord(block.resource) && typeof block.resource.text === 'string')
+    return block.resource.text
+  return undefined
+}
+
+function isRecognizableContentBlock(item: unknown): boolean {
+  if (!isRecord(item)) return false
+  if (isMcpContentBlock(item)) return true
+  const inner = unwrapAcpContent(item)
+  return inner !== undefined && typeof inner.type === 'string' && inner.type.trim() !== ''
+}
+
 function omittedBlockLabels(content: readonly unknown[]): string[] {
   const counts = new Map<string, number>()
   for (const item of content) {
     if (!isRecord(item)) continue
-    const type = typeof item.type === 'string' && item.type.trim() ? item.type.trim() : 'unknown'
-    if (type === 'text' && typeof item.text === 'string') continue
-    const resource = isRecord(item.resource) ? item.resource : undefined
+    const block = unwrapAcpContent(item) ?? item
+    const type = typeof block.type === 'string' && block.type.trim() ? block.type.trim() : 'unknown'
+    if (type === 'text' && typeof block.text === 'string') continue
+    const resource = isRecord(block.resource) ? block.resource : undefined
     // Embedded resources carrying plain text are included as text by the caller.
     if (type === 'resource' && typeof resource?.text === 'string') continue
     const mimeType =
-      typeof item.mimeType === 'string' && item.mimeType.trim()
-        ? item.mimeType.trim()
+      typeof block.mimeType === 'string' && block.mimeType.trim()
+        ? block.mimeType.trim()
         : typeof resource?.mimeType === 'string' && resource.mimeType.trim()
           ? resource.mimeType.trim()
           : undefined
-    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : undefined
+    const name = typeof block.name === 'string' && block.name.trim() ? block.name.trim() : undefined
     const detail = mimeType ?? name
     const label = detail ? `${type} (${detail})` : type
     counts.set(label, (counts.get(label) ?? 0) + 1)
@@ -37,14 +60,45 @@ function omittedBlockLabels(content: readonly unknown[]): string[] {
   return [...counts.entries()].map(([label, count]) => (count > 1 ? `${label} ×${count}` : label))
 }
 
+/**
+ * Some tools truncate their own result and say so in-band (e.g. `kb_read`
+ * returns `{ content: slice, charStart, charEnd, totalChars, truncated: true }`).
+ * Surface that as an explicit note so a partial slice never reads as complete.
+ */
+function getSelfTruncatedNote(value: unknown, depth = 0): string | undefined {
+  if (depth > 4) return undefined
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const note = getSelfTruncatedNote(item, depth + 1)
+      if (note) return note
+    }
+    return undefined
+  }
+  if (!isRecord(value)) return undefined
+  if (value.truncated === true) {
+    const totalChars = typeof value.totalChars === 'number' ? value.totalChars : undefined
+    const charStart = typeof value.charStart === 'number' ? value.charStart : undefined
+    const charEnd = typeof value.charEnd === 'number' ? value.charEnd : undefined
+    if (totalChars !== undefined && charStart !== undefined && charEnd !== undefined)
+      return `_Output truncated by the tool — showing characters ${charStart}–${charEnd} of ${totalChars}._`
+    if (totalChars !== undefined) return `_Output truncated by the tool — the full output is ${totalChars} characters._`
+    return `_Output truncated by the tool._`
+  }
+  for (const nested of Object.values(value)) {
+    const note = getSelfTruncatedNote(nested, depth + 1)
+    if (note) return note
+  }
+  return undefined
+}
+
 function extractOutputText(output: unknown): { text: string; omittedBlocks: string[] } {
   if (output === undefined || output === null || output === '') return { text: '', omittedBlocks: [] }
   if (typeof output === 'string') return { text: output, omittedBlocks: [] }
 
-  // MCP envelope already unwrapped by caller via extractOutputMetadata, but
-  // defensively handle `{ content: [...] }` shapes here too. Non-text blocks
-  // (image/audio/resource) are never dumped — their payloads can be large
-  // base64 — instead they surface as omission markers.
+  // `{ content: [...] }` envelopes (MCP results, ACP tool content) carry their
+  // payload as content blocks. Non-text blocks (image/audio/resource) are
+  // never dumped — their payloads can be large base64 — instead they surface
+  // as omission markers.
   const content =
     isRecord(output) && 'content' in output
       ? (output as { content?: unknown }).content
@@ -52,15 +106,16 @@ function extractOutputText(output: unknown): { text: string; omittedBlocks: stri
         ? output
         : undefined
 
-  if (Array.isArray(content)) {
+  // Only arrays made entirely of recognizable content blocks (MCP blocks, or
+  // ACP `{ type: 'content', content: <block> }` wrappers) get block extraction.
+  // Ordinary result arrays — e.g. `web_search`/`web_fetch` entities with
+  // id/title/url/content — and mixed ACP lists (diff/terminal entries) fall
+  // through to the JSON rendering below so nothing is silently dropped.
+  if (Array.isArray(content) && content.every(isRecognizableContentBlock)) {
     const texts: string[] = []
     for (const item of content) {
-      if (!isRecord(item)) continue
-      if (item.type === 'text' && typeof item.text === 'string') {
-        texts.push(item.text)
-      } else if (item.type === 'resource' && isRecord(item.resource) && typeof item.resource.text === 'string') {
-        texts.push(item.resource.text)
-      }
+      const text = contentBlockText(item)
+      if (text !== undefined) texts.push(text)
     }
     let text = texts.join('\n\n')
     // Preserve structured MCP payloads that live outside the content blocks.
@@ -337,16 +392,22 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
     return lines.join('\n')
   }
 
-  // Unwrap MCP `{ content, metadata }` envelope so the transcript shows the payload.
-  const { response } = extractOutputMetadata(rawOutput)
-  const { text: outputText, omittedBlocks } = extractOutputText(response ?? rawOutput)
+  // Do not collapse the output through `extractOutputMetadata`: it unwraps any
+  // record with a `content` field down to just that field, discarding siblings
+  // such as `kb_read`'s `truncated`/`totalChars`/`charStart`/`charEnd`.
+  // `extractOutputText` already understands MCP `{ content, … }` envelopes
+  // (including `structuredContent`); anything else renders as JSON of the
+  // whole value, preserving every field.
+  const { text: outputText, omittedBlocks } = extractOutputText(rawOutput)
+  const selfTruncatedNote = getSelfTruncatedNote(rawOutput)
   const errorText = getErrorText(part)
   const omittedNote = omittedBlocks.length > 0 ? `_Non-text content omitted: ${omittedBlocks.join(', ')}._` : undefined
 
   if (!outputText.trim()) {
-    if (omittedNote) {
+    if (omittedNote || selfTruncatedNote) {
       lines.push(`**Output:**`)
-      lines.push(omittedNote)
+      if (omittedNote) lines.push(omittedNote)
+      if (selfTruncatedNote) lines.push(selfTruncatedNote)
     }
     if (errorText) {
       const { text, truncated, originalLength } = truncateText(errorText)
@@ -364,6 +425,9 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
   lines.push(formatFencedBlock(text, 'text'))
   if (truncated) {
     lines.push(`_Output truncated — showing ${text.length} of ${originalLength} characters._`)
+  }
+  if (selfTruncatedNote) {
+    lines.push(selfTruncatedNote)
   }
   if (omittedNote) {
     lines.push(omittedNote)

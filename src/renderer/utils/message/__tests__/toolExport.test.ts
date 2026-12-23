@@ -174,6 +174,115 @@ describe('toolExport', () => {
     expect(lines[openIndex + 3]).toBe('after')
   })
 
+  it('preserves ordinary result arrays instead of treating them as MCP content', () => {
+    // `web_search`/`web_fetch` return entity arrays ({ id, title, url, content }),
+    // not MCP content blocks — they must render (as JSON), not be discarded.
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        toolPart({
+          type: 'tool-web_search',
+          output: [
+            { id: 'c1', title: 'Example Domain', url: 'https://example.com/', content: 'page text one' },
+            { id: 'c2', title: 'Example Two', url: 'https://example.org/', content: 'page text two' }
+          ]
+        })
+      ]
+    })
+    expect(markdown).toContain('Example Domain')
+    expect(markdown).toContain('https://example.com/')
+    expect(markdown).toContain('page text one')
+    expect(markdown).toContain('page text two')
+    expect(markdown).not.toContain('Non-text content omitted')
+  })
+
+  it('extracts text from ACP content wrappers', () => {
+    // ACP completed tool parts carry `[{ type: 'content', content: { type: 'text', text } }]`.
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName: 'read',
+          toolCallId: 'tc-acp',
+          state: 'output-available',
+          input: { path: 'a.txt' },
+          output: [{ type: 'content', content: { type: 'text', text: 'file contents' } }]
+        } as never
+      ]
+    })
+    expect(markdown).toContain('file contents')
+    expect(markdown).not.toContain('Non-text content omitted')
+  })
+
+  it('preserves mixed ACP content lists instead of discarding non-text entries', () => {
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName: 'edit',
+          toolCallId: 'tc-acp-edit',
+          state: 'output-available',
+          input: { path: 'a.txt' },
+          output: [
+            { type: 'content', content: { type: 'text', text: 'Updated 1 hunk' } },
+            { type: 'diff', path: '/repo/a.txt', oldText: 'one', newText: 'ONE' }
+          ]
+        } as never
+      ]
+    })
+    expect(markdown).toContain('Updated 1 hunk')
+    expect(markdown).toContain('ONE')
+    expect(markdown).not.toContain('Non-text content omitted')
+  })
+
+  it('marks kb_read-style self-truncated output instead of presenting it as complete', () => {
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        toolPart({
+          type: 'tool-kb_read',
+          output: {
+            id: 'k1',
+            baseId: 'base-1',
+            conceptId: 'doc-1',
+            title: 'Long Doc',
+            type: 'document',
+            totalChars: 25000,
+            charStart: 0,
+            charEnd: 20000,
+            content: 'document slice',
+            truncated: true
+          }
+        })
+      ]
+    })
+    expect(markdown).toContain('document slice')
+    expect(markdown).toContain('Output truncated by the tool')
+    expect(markdown).toContain('25000')
+  })
+
+  it('does not mark complete kb_read-style output as truncated', () => {
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        toolPart({
+          type: 'tool-kb_read',
+          output: {
+            id: 'k1',
+            baseId: 'base-1',
+            conceptId: 'doc-1',
+            title: 'Short Doc',
+            type: 'document',
+            totalChars: 14,
+            charStart: 0,
+            charEnd: 14,
+            content: 'document slice',
+            truncated: false
+          }
+        })
+      ]
+    })
+    expect(markdown).toContain('document slice')
+    expect(markdown).not.toContain('Output truncated by the tool')
+  })
+
   it('truncates very large outputs', () => {
     const big = 'x'.repeat(60_000)
     const markdown = getToolTranscriptMarkdown({ parts: [toolPart({ output: big })] })
