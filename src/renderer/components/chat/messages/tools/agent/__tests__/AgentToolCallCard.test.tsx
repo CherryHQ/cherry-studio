@@ -109,4 +109,28 @@ describe('AgentToolCallCard failure details', () => {
     // A bounded read: Details must not pull the full oversized output.
     expect(ipcRequest).toHaveBeenCalledWith('ai.tool.get_result', { ...resultRef, purpose: 'preview' })
   })
+  it('keeps details for a deferred failure whose bounded preview is still too large', async () => {
+    const preview = Promise.withResolvers<unknown>()
+    ipcRequest.mockReturnValue(preview.promise)
+    render(
+      <AgentToolCallCard
+        toolCallId="call-huge"
+        toolName="Mystery"
+        output={{ $deferredToolResult: { topicId: 'agent-session:s1', messageId: 'm1', toolCallId: 'call-huge' } }}
+        hasError
+      />
+    )
+
+    // A click while the preview loads must still open once Main returns an empty, truncated preview.
+    fireEvent.click(screen.getByRole('button', { name: 'common.detail' }))
+    await act(async () => {
+      preview.resolve({ status: 'ready', purpose: 'preview', output: null, truncated: true })
+    })
+
+    await waitFor(() => expect(detailMocks.open).toHaveBeenCalledOnce())
+    expect(detailMocks.open.mock.calls[0][0]).toMatchObject({
+      context: { recordId: 'call-huge', name: 'Mystery', message: 'message.tools.error_output_too_large' }
+    })
+    expect(screen.getByRole('button', { name: 'common.detail' })).toBeInTheDocument()
+  })
 })

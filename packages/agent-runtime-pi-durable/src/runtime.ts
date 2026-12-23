@@ -212,7 +212,7 @@ export interface PiDurableRuntime extends AgentRuntime {
   create(options: PiDurableSessionOptions): Promise<OperationResult<PiDurableThreadHandle>>
   open(ref: Thread): Promise<OperationResult<PiDurableThreadHandle>>
   resume(): Promise<OperationResult<void>>
-  /** Join admitted native work without closing the owner. The writes mode leaves parked follow-ups queued. */
+  /** Join admitted native work without closing the owner. Writes mode joins tasks and tracked operations without waiting for future input. */
   settled(mode?: 'writes'): Promise<void>
 }
 interface Entry {
@@ -1392,27 +1392,8 @@ export async function createPiDurableRuntime(
         while (!closing) {
           const work = await native.inspect(context)
           const tasks = work.tasks.map((task) => native.waitForTask(task.record.id, context))
-          let submissions = work.submissions
-          if (mode === 'writes') {
-            // A live task can defer queued follow-ups at its final boundary.
-            if (tasks.length || pending.size) {
-              await Promise.all([...tasks, ...pending])
-              continue
-            }
-            const parked = new Map<ConversationId, Set<SubmissionRecord['id']>>()
-            for (const { conversationId, status } of submissions) {
-              if (status !== 'queued' || parked.has(conversationId)) continue
-              const inbox = await native.snapshot(InboxDoc, conversationId, context)
-              const followups = inbox?.items.flatMap((item) => (item.mode === 'followUp' ? [item] : [])) ?? []
-              const blocked =
-                inbox?.followUpsPaused === true || (inbox?.followUpsDeferred === true && followups[0]?.editHold)
-              parked.set(conversationId, new Set(blocked ? followups.map(({ id }) => id) : []))
-            }
-            if (pending.size) continue
-            submissions = submissions.filter(
-              ({ conversationId, status, id }) => status !== 'queued' || !parked.get(conversationId)?.has(id)
-            )
-          }
+          // A failed run can leave submissions queued until the next user input.
+          const submissions = mode === 'writes' ? [] : work.submissions
           if (!tasks.length && !submissions.length) {
             if (!pending.size) return
             await Promise.all([...pending])

@@ -1352,17 +1352,17 @@ describe('AgentRightPane', () => {
     expect(screen.queryByTestId('agent-task-progress-capsule')).toBeNull()
   })
 
-  it('requires opt-in and readiness for overview shortcuts regardless of workbench priority', () => {
+  it('only offers ready, opted-in shortcuts missing from the workbench in Overview', () => {
     const plugin = uiPluginRegistry.registerPlugin(
       defineUiPlugin({
         id: 'fixture.overview',
         setup(ctx) {
-          for (const id of ['implicit', 'explicit', 'unavailable', 'plugin.iconless']) {
+          for (const id of ['implicit', 'explicit', 'unavailable', 'plugin.iconless', 'overview-only']) {
             ctx.slots.register(agentRightPanelSlot, {
               id,
               order: id === 'implicit' ? 1 : 90,
               overview: id === 'implicit' ? undefined : {},
-              icon: id === 'plugin.iconless' ? undefined : () => <span />,
+              icon: id === 'explicit' ? () => <span /> : undefined,
               resolve: () => (id === 'unavailable' ? null : { instanceKey: id, readiness: 'ready' }),
               component: () => null
             })
@@ -1378,10 +1378,8 @@ describe('AgentRightPane', () => {
       )
       fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
       const nav = within(screen.getByRole('navigation', { name: 'agent.right_pane.tabs.details' }))
-      expect(nav.getByRole('button', { name: 'explicit' })).toBeVisible()
-      expect(nav.getByRole('button', { name: 'plugin.iconless' })).toBeVisible()
-      expect(nav.queryByText('implicit')).toBeNull()
-      expect(nav.queryByText('unavailable')).toBeNull()
+      expect(nav.getByRole('button', { name: 'overview-only' })).toBeVisible()
+      expect(nav.getAllByRole('button')).toHaveLength(1)
     } finally {
       act(() => plugin.dispose())
     }

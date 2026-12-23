@@ -63,12 +63,9 @@ describe('DefaultPreferences', () => {
     const sidebarShortcutsDefault: PreferenceSchemas['default']['ui.sidebar_shortcut'] = [
       'agents',
       'assistants',
-      'scheduled_tasks',
       'translate',
       'paintings',
-      'knowledge',
-      'marketplace',
-      'phone_remote'
+      'marketplace'
     ].map((resourceId) => {
       const target: SidebarShortcutTarget = {
         kind: 'resource',

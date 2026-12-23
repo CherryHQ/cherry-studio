@@ -42,6 +42,7 @@ export interface ToolGuardContext {
   readonly signal?: AbortSignal
   /** Whether the connection model accepts native image input. Undefined preserves legacy behavior. */
   readonly supportsImages?: boolean
+  readonly supportsDocuments?: boolean
   readonly interaction: ToolGuardInteractionState
   /** Whether a subagent made the call; its caller reads only the subagent's final text. */
   readonly fromSubagent?: boolean

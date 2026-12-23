@@ -82,7 +82,8 @@ export const installUpdateAvailable = defineDoctorCheck({
   id: 'install-update-available',
   async run() {
     const update = await application.get('AppUpdaterService').queryUpdateAvailability()
-    if (update.status === 'current') return { status: 'pass' }
+    // A withheld release is not offered to this installation, so there is nothing to update yet.
+    if (update.status === 'current' || update.status === 'withheld') return { status: 'pass' }
     if (update.status === 'unsupported')
       return {
         status: 'warn',

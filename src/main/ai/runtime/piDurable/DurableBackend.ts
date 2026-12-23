@@ -109,7 +109,7 @@ export class DurableBackend {
 
   static async readWork(backendId: string, storage: Storage) {
     const { readDurableWork } = await import('@cherrystudio/agent-runtime-pi-durable')
-    return readDurableWork(storage, (root) => !!contexts.rootForThread(backendId, root))
+    return readDurableWork(storage, (root) => !!contexts.rootForThread(backendId, root), 'resume')
   }
 
   static async open(
