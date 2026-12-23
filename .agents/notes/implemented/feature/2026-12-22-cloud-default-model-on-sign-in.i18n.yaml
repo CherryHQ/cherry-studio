@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-22-cloud-default-model-on-sign-in.md
-2026-12-22-cloud-default-model-on-sign-in.md: 26a06b82a14b0539c7985e9430566c436d47968d
-2026-12-22-cloud-default-model-on-sign-in.zh.md: db71a23f2783d865cc4e289b94eca52cf9466e14
+2026-12-22-cloud-default-model-on-sign-in.md: 65499af1a84a7862f5fa0df87142dcc2cc9f4cf6
+2026-12-22-cloud-default-model-on-sign-in.zh.md: e7e25825de7460988801d4d2a2ae704af968bde3
