@@ -434,45 +434,53 @@ describe('DoctorService scopes', () => {
     expect(registryMocks.modelEndpointRun).toHaveBeenCalled()
   })
 
-  it('includes system and provider network checks for a provider-only operation and skips model probes', async () => {
-    const started = await createReadyService().runContextualDiagnosis({
-      kind: 'operation',
-      operationId: 'paint-missing-model',
-      providerId: 'openai'
-    })
-    if (started.status !== 'completed') throw new Error('expected report')
-    const ids = started.report.results.map((entry) => entry.id)
-    expect(ids).toEqual(
-      expect.arrayContaining([
-        'install-architecture-match',
-        'permission-screen-capture',
-        'storage-userdata-location',
-        'config-boot-config-valid',
-        'logs-recent-findings',
-        'network-online',
-        'network-dns-resolution',
-        'network-tls-handshake',
-        'network-proxy-applied'
-      ])
-    )
-    for (const id of [
-      'network-endpoint-update',
-      'provider-model',
-      'provider-api-key-present',
-      'network-provider-endpoint',
-      'network-model-endpoint',
-      'provider-model-conversation'
-    ]) {
-      expect(ids).not.toContain(id)
+  it.each([
+    { rerun: false, network: 'excludes' },
+    { rerun: true, network: 'includes' }
+  ])(
+    '$network provider network checks when rerun=$rerun for a provider-only operation and skips model probes',
+    async ({ rerun }) => {
+      const started = await createReadyService().runContextualDiagnosis(
+        { kind: 'operation', operationId: 'paint-missing-model', providerId: 'openai' },
+        { rerun }
+      )
+      if (started.status !== 'completed') throw new Error('expected report')
+      const ids = started.report.results.map((entry) => entry.id)
+      expect(ids).toEqual(
+        expect.arrayContaining([
+          'install-architecture-match',
+          'permission-screen-capture',
+          'storage-userdata-location',
+          'config-boot-config-valid',
+          'logs-recent-findings',
+          'network-online'
+        ])
+      )
+      // AC2: the first diagnosis runs only system checks; a rerun adds the provider's model-free checks.
+      const networkIds = ['network-dns-resolution', 'network-tls-handshake', 'network-proxy-applied']
+      for (const id of networkIds) {
+        if (rerun) expect(ids).toContain(id)
+        else expect(ids).not.toContain(id)
+      }
+      for (const id of [
+        'network-endpoint-update',
+        'provider-model',
+        'provider-api-key-present',
+        'network-provider-endpoint',
+        'network-model-endpoint',
+        'provider-model-conversation'
+      ]) {
+        expect(ids).not.toContain(id)
+      }
+      expect(registryMocks.bootConfigRun).toHaveBeenCalledWith(expect.objectContaining({ subject: null }))
+      expect(registryMocks.userDataRun).toHaveBeenCalledWith(expect.objectContaining({ subject: null }))
+      expect(registryMocks.providerModelRun).not.toHaveBeenCalled()
+      expect(registryMocks.providerApiKeyRun).not.toHaveBeenCalled()
+      expect(registryMocks.networkProviderEndpointRun).not.toHaveBeenCalled()
+      expect(registryMocks.modelEndpointRun).not.toHaveBeenCalled()
+      expect(registryMocks.modelConversationRun).not.toHaveBeenCalled()
     }
-    expect(registryMocks.bootConfigRun).toHaveBeenCalledWith(expect.objectContaining({ subject: null }))
-    expect(registryMocks.userDataRun).toHaveBeenCalledWith(expect.objectContaining({ subject: null }))
-    expect(registryMocks.providerModelRun).not.toHaveBeenCalled()
-    expect(registryMocks.providerApiKeyRun).not.toHaveBeenCalled()
-    expect(registryMocks.networkProviderEndpointRun).not.toHaveBeenCalled()
-    expect(registryMocks.modelEndpointRun).not.toHaveBeenCalled()
-    expect(registryMocks.modelConversationRun).not.toHaveBeenCalled()
-  })
+  )
 
   it('runs a provider-only provider check on that provider and system checks on no subject', async () => {
     const started = await createReadyService().run({
