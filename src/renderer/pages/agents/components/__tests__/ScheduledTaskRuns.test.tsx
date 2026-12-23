@@ -144,29 +144,15 @@ it.each([true, false])('groups delayed runs by local start day as history grows 
 })
 
 // A failed relay leaves the report in its conversation, so it must not read as never delivered.
-it('tells a report that never arrived from one its Agent could not reply to', () => {
+it.each([true, false])('visibly distinguishes delivery failures (recent: %s)', (showTask) => {
   render(
-    <I18nextProvider i18n={i18n}>
-      <TaskRunList
-        runs={[
-          run('lost', { report: 'undelivered' }),
-          run('unanswered', { report: 'relay-failed', reportSessionId: 'conv' })
-        ]}
-        showTask={false}
-        tasks={new Map()}
-        agentLabels={new Map()}
-        hasMore={false}
-        loading={false}
-        onRetry={vi.fn()}
-        onLoadMore={vi.fn()}
-        onViewConversation={vi.fn()}
-        onViewProcess={vi.fn()}
-      />
-    </I18nextProvider>
+    runList(
+      [run('lost', { report: 'undelivered' }), run('unanswered', { report: 'relay-failed', reportSessionId: 'conv' })],
+      showTask
+    )
   )
-
-  expect(screen.getByText(en['scheduledTasks.run.undelivered'])).toBeInTheDocument()
-  expect(screen.getByText(en['scheduledTasks.run.relayFailed'])).toBeInTheDocument()
+  expect(screen.getByText(en['scheduledTasks.run.undelivered'])).not.toHaveClass('sr-only')
+  expect(screen.getByText(en['scheduledTasks.run.relayFailed'])).not.toHaveClass('sr-only')
 })
 
 it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus and hover', async (kind) => {
@@ -186,7 +172,7 @@ it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus a
   render(
     <I18nextProvider i18n={i18n}>
       <TaskRunList
-        runs={[run('short', { result: 'Done.', startedAt: '2026-01-02T00:01:00Z' }), item]}
+        runs={[run('short', { result: 'Done.', durationMs: 65000, startedAt: '2026-01-02T00:01:00Z' }), item]}
         showTask={false}
         tasks={new Map()}
         agentLabels={new Map()}
@@ -200,6 +186,7 @@ it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus a
     </I18nextProvider>
   )
 
+  expect(screen.queryByText('1 s')).not.toBeInTheDocument()
   const detail = screen.getByText(summary)
   expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
   await user.tab()
@@ -226,7 +213,7 @@ it('takes one tab stop and moves between the runs that open something with arrow
       <TaskRunList
         runs={[
           run('delivered', { report: 'relayed', reportSessionId: 'conv' }),
-          run('missed', { status: 'missed', trigger: 'missed', startedAt: '2026-01-01T12:00:00Z' }),
+          run('missed', { status: 'missed', trigger: 'missed', durationMs: null, startedAt: '2026-01-01T12:00:00Z' }),
           run('failed', { status: 'failed', sessionId: 'run-session', startedAt: '2026-01-01T00:00:00Z' })
         ]}
         showTask={false}
@@ -348,6 +335,7 @@ it('reveals the full clipped run process task name on hover and keyboard focus',
   const heading = screen.getByRole('heading')
   expect(heading).toHaveTextContent(en['scheduledTasks.process.title'])
   expect(heading).toHaveTextContent('14:35')
+  expect(heading).toHaveTextContent('1 s')
   const name = screen.getByText(taskName)
   expect(heading).toContainElement(name)
   expect(screen.getByText(en['scheduledTasks.process.retention'])).toBeVisible()

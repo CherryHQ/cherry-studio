@@ -2,7 +2,6 @@ import { Monitor, Plus } from 'lucide-react'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import {
@@ -656,12 +655,7 @@ const Sessions = ({
     [filteredGroupedSessions, sessionGroupBy]
   )
   const headerCreateSessionSeed = useMemo(
-    () =>
-      isRightPanel
-        ? agentIdFilter
-          ? { agentId: agentIdFilter, workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM } }
-          : null
-        : createSessionSeedIndex.latest,
+    () => ({ agentId: isRightPanel ? agentIdFilter : createSessionSeedIndex.latest?.agentId }),
     [agentIdFilter, createSessionSeedIndex.latest, isRightPanel]
   )
 
@@ -1725,16 +1719,15 @@ const Sessions = ({
         displayMode === 'workdir'
           ? (workdirDisplay.pathByGroupId.get(group.id) ?? getWorkdirPathFromSessionGroupId(group.id))
           : undefined
-      const createSessionSeed =
-        createSessionSeedIndex.byGroupId.get(group.id) ??
-        (agentGroupId
-          ? { agentId: agentGroupId, workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM } }
-          : workspaceId
+      const createSessionSeed = agentGroupId
+        ? { agentId: agentGroupId }
+        : (createSessionSeedIndex.byGroupId.get(group.id) ??
+          (workspaceId
             ? {
                 agentId: agentsForDisplay[0]?.id ?? null,
                 workspace: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId }
               }
-            : null)
+            : null))
       const canCreateSession =
         group.id !== SESSION_UNKNOWN_AGENT_GROUP_ID &&
         createSessionSeed !== null &&
@@ -1785,18 +1778,16 @@ const Sessions = ({
             />
           )}
           {canCreateSession && (
-            <Tooltip title={t('agent.session.new')} delay={500}>
-              <ResourceList.GroupHeaderActionButton
-                type="button"
-                aria-label={t('agent.session.new')}
-                disabled={creatingSession}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  requestCreateSessionFromSeed(createSessionSeed)
-                }}>
-                <NewConversationIcon className="block" />
-              </ResourceList.GroupHeaderActionButton>
-            </Tooltip>
+            <ResourceList.GroupHeaderActionButton
+              type="button"
+              aria-label={t('agent.session.new')}
+              disabled={creatingSession}
+              onClick={(event) => {
+                event.stopPropagation()
+                requestCreateSessionFromSeed(createSessionSeed)
+              }}>
+              <NewConversationIcon className="block" />
+            </ResourceList.GroupHeaderActionButton>
           )}
         </>
       )
@@ -1848,18 +1839,16 @@ const Sessions = ({
       if (!canCreateSession) return null
 
       return (
-        <Tooltip title={t('agent.session.new')} delay={500}>
-          <ResourceList.GroupHeaderActionButton
-            type="button"
-            aria-label={t('agent.session.new')}
-            disabled={creatingSession}
-            onClick={(event) => {
-              event.stopPropagation()
-              requestCreateSessionFromSeed(createSessionSeed)
-            }}>
-            <NewConversationIcon className="block" />
-          </ResourceList.GroupHeaderActionButton>
-        </Tooltip>
+        <ResourceList.GroupHeaderActionButton
+          type="button"
+          aria-label={t('agent.session.new')}
+          disabled={creatingSession}
+          onClick={(event) => {
+            event.stopPropagation()
+            requestCreateSessionFromSeed(createSessionSeed)
+          }}>
+          <NewConversationIcon className="block" />
+        </ResourceList.GroupHeaderActionButton>
       )
     },
     [agentById, createSessionSeedIndex, creatingSession, requestCreateSessionFromSeed, t]

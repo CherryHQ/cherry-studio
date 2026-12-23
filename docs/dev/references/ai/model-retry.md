@@ -53,8 +53,13 @@ HTTP 400. If the error explicitly recommends setting `reasoning_effort` to
 the existing attempt budget. The retry preserves the tools. Subsequent calls
 start with the configured effort, even for the same model and host.
 
-Authenticated Claude Code Responses requests can repair an explicit HTTP 400
-rejection of the `developer` role once on the same model and credential. See
+Chat and trusted desktop Agent/gateway requests can repair an explicit HTTP 400
+or 422 rejection of the `developer` role once on the same model and credential
+before output: Chat Completions retries with `role: 'system'` (`systemMessageMode:
+'system'`), and Responses retries with startup prompts in top-level `instructions`
+(`systemMessageMode: 'remove'`) and mid-turn text reminders as user content.
+When an endpoint's `dialect.developerRole` is disabled (or absent on a custom
+provider), Cherry avoids emitting `role: 'developer'` on the first request. See
 [the gateway's instruction placement rules](../api-gateway/README.md#streaming-response-commitment).
 
 ```text

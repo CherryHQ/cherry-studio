@@ -680,7 +680,13 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       dbh.db
         .update(userProviderTable)
         .set({
-          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://openai.test/v1', adapterFamily } }
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+              baseUrl: 'https://openai.test/v1',
+              adapterFamily,
+              ...(adapterFamily === 'openai' ? { dialect: { developerRole: true } } : {})
+            }
+          }
         })
         .where(eq(userProviderTable.providerId, 'wire'))
         .run()
@@ -762,6 +768,19 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     'handles a Responses developer-role repair for $scenario',
     async ({ message, param, retry, rejectAgain, external }) => {
       const model = 'o3'
+      dbh.db
+        .update(userProviderTable)
+        .set({
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+              baseUrl: 'https://openai.test/v1',
+              adapterFamily: 'openai',
+              dialect: { developerRole: true }
+            }
+          }
+        })
+        .where(eq(userProviderTable.providerId, 'wire'))
+        .run()
       addModel(model, ENDPOINT_TYPE.OPENAI_RESPONSES)
       mocks.internal = !external
       const sent: Array<{
@@ -928,7 +947,13 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       dbh.db
         .update(userProviderTable)
         .set({
-          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://openai.test/v1', adapterFamily } }
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+              baseUrl: 'https://openai.test/v1',
+              adapterFamily,
+              ...(adapterFamily === 'openai' ? { dialect: { developerRole: true } } : {})
+            }
+          }
         })
         .where(eq(userProviderTable.providerId, 'wire'))
         .run()
@@ -1198,10 +1223,7 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
         thinking: { type: 'disabled' },
         tool_choice: toolChoice
       })
-      if (toolChoice.type === 'none') {
-        expect(body.tools).toBeUndefined()
-        expect(body.tool_choice).toBeUndefined()
-      } else expect(body.tool_choice).toMatchObject(toolChoice)
+      expect(body.tool_choice).toMatchObject(toolChoice)
     }
   )
 

@@ -6,7 +6,9 @@ import { deriveCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 import AgentSessionMessages from '../AgentSessionMessages'
 
-const useAgentMessageListProviderValueMock = vi.hoisted(() => vi.fn(() => ({ state: {}, actions: {}, meta: {} })))
+const useAgentMessageListProviderValueMock = vi.hoisted(() =>
+  vi.fn((_params: unknown) => ({ state: {}, actions: {}, meta: {} }))
+)
 const ipcRequestMock = vi.hoisted(() => vi.fn(() => Promise.resolve(undefined)))
 const ipcListenMock = vi.hoisted(() =>
   vi.fn<
@@ -16,6 +18,31 @@ const ipcListenMock = vi.hoisted(() =>
     ) => () => void
   >(() => () => {})
 )
+const provisioningSnapshotMock = vi.hoisted(() => ({
+  snapshot: {
+    workspaceId: null,
+    pendingProvision: null,
+    operationId: null,
+    progress: null,
+    environmentSwitching: false
+  } as {
+    workspaceId: string | null
+    pendingProvision: null
+    operationId: string | null
+    progress: null
+    environmentSwitching: boolean
+    activity?: {
+      pluginId: string
+      text: string
+      files: string[]
+      images?: string[]
+      attached?: boolean
+      logs: string[]
+      stages: []
+      status: 'running' | 'stopping' | 'failed' | 'completed' | 'switching'
+    }
+  }
+}))
 
 vi.mock('@renderer/components/chat/messages/MessageList', () => ({
   default: () => <div data-testid="message-list" />
@@ -27,6 +54,10 @@ vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
 
 vi.mock('@renderer/data/hooks/usePreference', () => ({
   usePreference: () => ['anchor']
+}))
+
+vi.mock('@renderer/hooks/agent/useAgentWorkspaceProvisioning', () => ({
+  useAgentWorkspaceProvisioning: () => provisioningSnapshotMock.snapshot
 }))
 
 vi.mock('@renderer/hooks/agent/useSession', () => ({
@@ -51,6 +82,13 @@ vi.mock('@renderer/ipc', () => ({
 
 describe('AgentSessionMessages', () => {
   beforeEach(() => {
+    provisioningSnapshotMock.snapshot = {
+      workspaceId: null,
+      pendingProvision: null,
+      operationId: null,
+      progress: null,
+      environmentSwitching: false
+    }
     useAgentMessageListProviderValueMock.mockClear()
     ipcRequestMock.mockClear()
     ipcListenMock.mockClear()
@@ -130,5 +168,33 @@ describe('AgentSessionMessages', () => {
 
     view.unmount()
     expect(ipcRequestMock).not.toHaveBeenCalled()
+  })
+  it('keeps the completed provisioning marker on the active first turn after edit-resend branches it', () => {
+    provisioningSnapshotMock.snapshot = {
+      ...provisioningSnapshotMock.snapshot,
+      activity: {
+        pluginId: 'vcs',
+        attached: true,
+        text: '',
+        files: [],
+        logs: [],
+        stages: [],
+        status: 'completed'
+      }
+    }
+    render(
+      <AgentSessionMessages
+        agentId="agent-1"
+        sessionId="session-1"
+        messages={[{ id: 'edited-user-message', role: 'user' } as any]}
+        partsByMessageId={{}}
+        isLoading={false}
+      />
+    )
+
+    const params = useAgentMessageListProviderValueMock.mock.calls.at(-1)?.[0] as
+      | { firstTurnActivity?: { messageId?: string } }
+      | undefined
+    expect(params?.firstTurnActivity?.messageId).toBe('edited-user-message')
   })
 })

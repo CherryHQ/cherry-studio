@@ -111,12 +111,12 @@ export function resolveCanonicalToolPresentation(
         options.hasError
       )
     case 'write':
-      return resolveAgentToolPresentation(
-        AgentToolsType.Write,
-        { file_path: canonical.filePath ?? '', content: canonical.content ?? '' },
-        effectiveOutput as ToolOutputMap['Write'],
-        options.hasError
-      )
+      return WriteTool({
+        input: { file_path: canonical.filePath ?? '', content: canonical.content ?? '' },
+        output: effectiveOutput as ToolOutputMap['Write'],
+        status: options.status,
+        hasError: options.hasError
+      })
     case 'edit': {
       const hunks =
         canonical.oldString === undefined && canonical.newString === undefined && canonical.hunks?.length
