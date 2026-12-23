@@ -176,8 +176,9 @@ failed, backed-off or aborted read leaves it false. See the
 While the policy is enabled, the virtual `cherryai-subscription::auto` model
 is offered like a Cloud model. A read that returns an enabled policy keeps a
 stored model row for it, because messages and assistants reference models by
-foreign key. The row takes its description, capabilities and limits from
-`auto_model`, its name from the localized `chat.cherry_cloud.auto_model_name`
+foreign key. A read whose row cannot be stored offers no Auto. The row takes
+its description (cleared to an empty string when the policy drops it),
+capabilities and limits from `auto_model`, its name from the localized `chat.cherry_cloud.auto_model_name`
 ("Default", 默认) rather than the server's "auto", and its endpoint types from
 the candidates. A change of `app.language` renames the row from the cached
 policy; messages keep the name captured when they were sent. The sync result
@@ -185,7 +186,8 @@ lists Auto in `availableModelIds` according to `auto_model.available_features`
 (`chat` for every non-agent module, `agent` for Work), in `catalogModelIds`,
 and in `freeModelIds` when `auto_model.is_free`. Auto never joins
 `entitledModelIds`, which names the models the Cloud API serves: external
-gateway clients and CLI agents keep real models. A withdrawal removes Auto from
+gateway clients and CLI agents keep real models, and Remote Access does not
+list Auto for Local Agent gateway models. A withdrawal removes Auto from
 these lists and keeps the row, like a delisted model.
 
 Each sync also reads `GET /v1/gateway/models`, the models the deployment opens

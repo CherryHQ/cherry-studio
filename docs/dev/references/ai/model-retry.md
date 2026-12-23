@@ -105,7 +105,9 @@ in `buildAgentParams`, closed over that model). So for each configured fallback
 `UniqueModelId`, `buildFallbackModels`:
 
 1. Returns `[]` when retry is disabled; rejects malformed ids and skips the
-   active model and duplicates, with diagnostics for each skipped entry.
+   active model, Cherry Cloud Auto and duplicates, with diagnostics for each
+   skipped entry. Only the Auto planner turns Auto into real models, so the
+   fallback picker does not offer it either.
 2. **Capability-gates** native image, PDF, audio, and video input plus active
    tools. A fallback reuses the primary's request shape and tools/system, so it
    must support everything that the primary preserved natively. Astra Responses
