@@ -355,6 +355,7 @@ vi.mock('react-i18next', async (importOriginal) => {
           'library.config.dialogs.create.avatar_emoji_tab': 'Emoji',
           'library.config.dialogs.create.avatar_upload': 'Image Upload',
           'library.config.dialogs.create.avatar_remove_image': 'Remove image',
+          'library.config.dialogs.create.avatar_upload_tab': 'Upload',
           'common.add': 'Add',
           'common.cancel': 'Cancel',
           'common.more': 'More',
@@ -2594,7 +2595,7 @@ describe('edit dialogs', () => {
     await user.click(avatarControls[0])
 
     expect(screen.getByRole('tab', { name: 'Avatar' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Image Upload' })).toBeVisible()
+    expect(screen.getByRole('tab', { name: 'Upload' })).toBeVisible()
     await user.click(screen.getByRole('tab', { name: 'Emoji' }))
     expect(screen.getByRole('button', { name: 'Graduation cap' })).toBeVisible()
   })

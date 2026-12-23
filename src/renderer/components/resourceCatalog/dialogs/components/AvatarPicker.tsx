@@ -1,4 +1,4 @@
-import { Dices, ImageUp, Loader2, Pencil, RotateCcw, Smile, Sparkles, Upload, X } from 'lucide-react'
+import { Dices, ImageUp, Loader2, Pencil, Smile, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { type DragEvent, type ReactNode, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -84,7 +84,7 @@ function pickDroppedImage(files: FileList | null | undefined): File | undefined 
   return Array.from(files ?? []).find((file) => ACCEPTED_IMAGE_TYPES.has(file.type))
 }
 
-type PickerTab = 'cherry-ip' | 'emoji'
+type PickerTab = 'cherry-ip' | 'emoji' | 'upload'
 
 type AvatarPickerProps = {
   /** The emoji shown when there is no image (callers apply their own fallback). */
@@ -135,7 +135,7 @@ function HeaderAction({ label, onClick, children }: { label: string; onClick: ()
 
 /**
  * Avatar trigger plus one popover: LobeHub-inspired hover overlay + drag-and-drop upload,
- * with Cherry IP outfits, Emoji picker, upload and 🎲 random actions.
+ * with Cherry IP outfit, Emoji and Upload tabs. 🎲 rolls within the open tab.
  */
 export function AvatarPicker({
   emoji,
@@ -162,9 +162,12 @@ export function AvatarPicker({
   const inputRef = useRef<HTMLInputElement>(null)
   const dragDepthRef = useRef(0)
   const [dragging, setDragging] = useState(false)
-  const [activeTab, setActiveTab] = useState<PickerTab>(onPresetSelect ? 'cherry-ip' : 'emoji')
-
+  const [zoneDragging, setZoneDragging] = useState(false)
   const parsedSpec = parseCherryIpAvatarSpec(emoji)
+  // The popover opens on the tab the current avatar came from.
+  const sourceTab: PickerTab = imageSrc ? 'upload' : onPresetSelect && parsedSpec ? 'cherry-ip' : 'emoji'
+  const [activeTab, setActiveTab] = useState<PickerTab>(sourceTab)
+
   const resolvedPreset = selectedPreset ?? parsedSpec?.outfit
   const resolvedColor: CherryIpColorId = selectedColor ?? parsedSpec?.color ?? DEFAULT_CHERRY_IP_COLOR
   // 'md' matches the h-8 Input the avatar sits beside in the edit dialogs.
@@ -204,6 +207,18 @@ export function AvatarPicker({
     if (file) onUpload(file)
   }
 
+  const handleZoneDrop = (event: DragEvent) => {
+    event.preventDefault()
+    setZoneDragging(false)
+    const file = pickDroppedImage(event.dataTransfer.files)
+    if (file) onUpload(file)
+  }
+
+  const handleOpenChange = (next: boolean) => {
+    if (next) setActiveTab(sourceTab)
+    onOpenChange(next)
+  }
+
   const handleRandomClick = () => {
     if (onPresetSelect && activeTab === 'cherry-ip') {
       onPresetSelect(pickRandomCherryIpOutfit(resolvedPreset), true, resolvedColor)
@@ -212,8 +227,13 @@ export function AvatarPicker({
     }
   }
 
+  const pickEmoji = (next: string) => {
+    onEmojiChange(next)
+    onOpenChange(false)
+  }
+
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <div
         className="group/avatar relative inline-flex shrink-0"
         onDragEnter={handleDragEnter}
@@ -315,39 +335,40 @@ export function AvatarPicker({
         <fieldset disabled={pending} aria-busy={pending} className="m-0 min-w-0 border-0 p-0">
           <div className="flex items-center justify-between gap-2 px-3 pt-3">
             <span className="font-medium text-foreground text-sm">{ariaLabel}</span>
-            <div className="flex items-center">
-              {imageSrc ? (
-                <HeaderAction label={t('library.config.dialogs.create.avatar_remove_image')} onClick={onReset}>
-                  <RotateCcw className="size-4" />
+            {/* Keeps the header height when the upload tab hides 🎲. */}
+            <div className="flex h-8 items-center">
+              {activeTab !== 'upload' ? (
+                <HeaderAction label={t('library.config.dialogs.create.avatar_random')} onClick={handleRandomClick}>
+                  <Dices className="size-4" />
                 </HeaderAction>
               ) : null}
-              <HeaderAction label={uploadLabel} onClick={() => inputRef.current?.click()}>
-                <ImageUp className="size-4" />
-              </HeaderAction>
-              <HeaderAction label={t('library.config.dialogs.create.avatar_random')} onClick={handleRandomClick}>
-                <Dices className="size-4" />
-              </HeaderAction>
             </div>
           </div>
 
-          {onPresetSelect ? (
-            <Tabs
-              value={activeTab}
-              onValueChange={(value) => setActiveTab(value as PickerTab)}
-              className="mt-2 flex flex-col">
-              <div className="px-3">
-                <TabsList className="grid h-8 w-full grid-cols-2">
+          <Tabs
+            value={activeTab}
+            onValueChange={(value) => setActiveTab(value as PickerTab)}
+            className="mt-2 flex flex-col">
+            <div className="px-3">
+              <TabsList className={cn('grid h-8 w-full', onPresetSelect ? 'grid-cols-3' : 'grid-cols-2')}>
+                {onPresetSelect ? (
                   <TabsTrigger value="cherry-ip" className="gap-1.5 text-xs">
                     <Sparkles className="size-3.5" aria-hidden />
                     {t('library.config.dialogs.create.avatar_cherry_ip')}
                   </TabsTrigger>
-                  <TabsTrigger value="emoji" className="gap-1.5 text-xs">
-                    <Smile className="size-3.5" aria-hidden />
-                    {t('library.config.dialogs.create.avatar_emoji_tab')}
-                  </TabsTrigger>
-                </TabsList>
-              </div>
+                ) : null}
+                <TabsTrigger value="emoji" className="gap-1.5 text-xs">
+                  <Smile className="size-3.5" aria-hidden />
+                  {t('library.config.dialogs.create.avatar_emoji_tab')}
+                </TabsTrigger>
+                <TabsTrigger value="upload" className="gap-1.5 text-xs">
+                  <ImageUp className="size-3.5" aria-hidden />
+                  {t('library.config.dialogs.create.avatar_upload_tab')}
+                </TabsTrigger>
+              </TabsList>
+            </div>
 
+            {onPresetSelect ? (
               <TabsContent value="cherry-ip" className="m-0 w-full p-3">
                 {/* Centered large live preview */}
                 <div className="flex items-center justify-center py-3">
@@ -420,24 +441,54 @@ export function AvatarPicker({
                   })}
                 </div>
               </TabsContent>
+            ) : null}
 
-              <TabsContent value="emoji" className="m-0 w-full min-w-0">
-                <EmojiPicker
-                  onEmojiClick={(next) => {
-                    onEmojiChange(next)
-                    onOpenChange(false)
+            <TabsContent value="emoji" className="m-0 w-full min-w-0">
+              <EmojiPicker onEmojiClick={pickEmoji} />
+            </TabsContent>
+
+            <TabsContent value="upload" className="m-0 w-full p-3">
+              {imageSrc ? (
+                <div className="flex flex-col items-center gap-3 py-2">
+                  <AssistantAvatarImage
+                    src={imageSrc}
+                    alt=""
+                    size={88}
+                    className="rounded-[28%] object-cover"
+                    fallback={null}
+                  />
+                  <div className="flex items-center gap-2">
+                    <Button type="button" variant="outline" size="sm" onClick={() => inputRef.current?.click()}>
+                      <ImageUp className="size-3.5" aria-hidden />
+                      {t('library.config.dialogs.create.avatar_replace_image')}
+                    </Button>
+                    <Button type="button" variant="ghost" size="sm" onClick={onReset}>
+                      <Trash2 className="size-3.5" aria-hidden />
+                      {t('library.config.dialogs.create.avatar_remove_image')}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => inputRef.current?.click()}
+                  onDragOver={(event) => {
+                    event.preventDefault()
+                    setZoneDragging(true)
                   }}
-                />
-              </TabsContent>
-            </Tabs>
-          ) : (
-            <EmojiPicker
-              onEmojiClick={(next) => {
-                onEmojiChange(next)
-                onOpenChange(false)
-              }}
-            />
-          )}
+                  onDragLeave={() => setZoneDragging(false)}
+                  onDrop={handleZoneDrop}
+                  className={cn(
+                    'flex h-44 w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border-strong text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground',
+                    zoneDragging && 'border-primary bg-primary/5 text-foreground'
+                  )}>
+                  <ImageUp className="size-6" aria-hidden />
+                  <span className="font-medium text-foreground text-sm">{uploadLabel}</span>
+                  <span className="text-xs">{t('library.config.dialogs.create.avatar_upload_hint')}</span>
+                </button>
+              )}
+            </TabsContent>
+          </Tabs>
         </fieldset>
       </PopoverContent>
     </Popover>

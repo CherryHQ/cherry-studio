@@ -14,7 +14,11 @@ vi.mock('react-i18next', () => ({
       (
         ({
           'library.config.dialogs.create.avatar_random': 'Random avatar',
-          'library.config.dialogs.create.avatar_upload': 'Upload image'
+          'library.config.dialogs.create.avatar_upload': 'Upload image',
+          'library.config.dialogs.create.avatar_upload_tab': 'Upload',
+          'library.config.dialogs.create.avatar_replace_image': 'Replace image',
+          'library.config.dialogs.create.avatar_remove_image': 'Remove image',
+          'library.config.dialogs.create.avatar_emoji_tab': 'Emoji'
         }) as Record<string, string>
       )[key] ?? key
   })
@@ -77,22 +81,52 @@ describe('AvatarPicker', () => {
     expect(screen.getByRole('button', { name: 'Random avatar' })).toBeVisible()
   })
 
-  it('uploads from the header and closes on an emoji pick', async () => {
+  it('uploads from the Upload tab without 🎲 and closes on an emoji pick', async () => {
     const user = userEvent.setup()
     const { onEmojiChange, onUpload } = renderHost()
     const file = new File(['image'], 'avatar.png', { type: 'image/png' })
     await user.click(screen.getByRole('button', { name: 'Choose avatar' }))
+    expect(screen.getByRole('tab', { name: 'Emoji' })).toHaveAttribute('aria-selected', 'true')
 
+    await user.click(screen.getByRole('tab', { name: 'Upload' }))
+    expect(screen.queryByRole('button', { name: 'Random avatar' })).not.toBeInTheDocument()
     const input = screen.getByLabelText('Upload image', { selector: 'input' })
     const openFileDialog = vi.spyOn(input, 'click')
-    await user.click(screen.getByRole('button', { name: 'Upload image' }))
+    await user.click(screen.getByRole('button', { name: /Upload image/ }))
     expect(openFileDialog).toHaveBeenCalledOnce()
     await user.upload(input, file)
     expect(onUpload).toHaveBeenCalledWith(file)
 
+    await user.click(screen.getByRole('tab', { name: 'Emoji' }))
     await user.click(screen.getByRole('button', { name: 'Graduation cap' }))
     expect(onEmojiChange).toHaveBeenCalledWith('🎓')
-    expect(screen.queryByRole('button', { name: 'Upload image' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Upload' })).not.toBeInTheDocument()
+  })
+
+  it('opens on the Upload tab for an image avatar and offers replace and remove there', async () => {
+    const user = userEvent.setup()
+    const onReset = vi.fn()
+    render(
+      <AvatarPicker
+        emoji="cherry-ip:sprout"
+        imageSrc="data:image/png;base64,AA=="
+        open
+        onOpenChange={vi.fn()}
+        onEmojiChange={vi.fn()}
+        onPresetSelect={vi.fn()}
+        onUpload={vi.fn()}
+        onReset={onReset}
+        ariaLabel="Choose avatar"
+        portalContainer={null}
+      />
+    )
+
+    expect(screen.getAllByRole('tab')).toHaveLength(3)
+    expect(screen.getByRole('tab', { name: 'Upload' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('button', { name: 'Random avatar' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Replace image' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Remove image' }))
+    expect(onReset).toHaveBeenCalledOnce()
   })
 
   it('keeps fixed w-80 popover width across Avatar and Emoji tabs and supports bottom color swatches', async () => {
@@ -141,11 +175,11 @@ describe('AvatarPicker', () => {
     )
 
     // Switch to Emoji tab -> popover keeps the exact same w-80 class
-    await user.click(screen.getByRole('tab', { name: 'library.config.dialogs.create.avatar_emoji_tab' }))
+    await user.click(screen.getByRole('tab', { name: 'Emoji' }))
     expect(document.querySelector('[data-slot="popover-content"]')?.className).toContain('w-80')
 
     // Both wrappers must shrink when the outer scrollbar takes space from the emoji list.
-    const panel = screen.getByRole('tabpanel', { name: 'library.config.dialogs.create.avatar_emoji_tab' })
+    const panel = screen.getByRole('tabpanel', { name: 'Emoji' })
     expect(panel.closest('fieldset')).toHaveClass('min-w-0')
     expect(panel).toHaveClass('w-full', 'min-w-0')
   })
