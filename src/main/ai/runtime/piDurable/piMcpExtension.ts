@@ -42,6 +42,15 @@ export function buildPiMcpToolName(
   return `mcp__${serverSegment}__${toolSegment}_${hash}`
 }
 
+// Pre-rename Pi runtime form, keyed by server id: sanitized name truncated to 55 chars
+// plus an id/tool hash. Stored exclusions carry this exact form, not the format above.
+function buildLegacyPiMcpToolName(serverId: string, toolName: string, collides = false): string {
+  const name = `mcp__${serverId}__${toolName}`.replace(/[^A-Za-z0-9_]/g, '_')
+  if (name.length <= 64 && !collides) return name
+  const hash = createHash('sha256').update(`${serverId}\0${toolName}`).digest('hex').slice(0, 8)
+  return `${name.slice(0, 55)}_${hash}`
+}
+
 export function isPiToolDisabled(
   disabledTools: ReadonlySet<string>,
   runtimeName: string,
@@ -61,8 +70,8 @@ export function isPiToolDisabled(
   // Tools whose sanitized names collided (sync-write vs sync_write) were registered under the
   // hash-suffixed form, so match that variant too or the exclusion silently stops applying.
   const legacyRuntimeNames = [
-    buildPiMcpToolName(serverId, tool.name, false, serverId),
-    buildPiMcpToolName(serverId, tool.name, true, serverId)
+    buildLegacyPiMcpToolName(serverId, tool.name),
+    buildLegacyPiMcpToolName(serverId, tool.name, true)
   ]
   const readableRuntimeNames = [
     buildPiMcpToolName(tool.serverName, tool.name, false, serverId),
