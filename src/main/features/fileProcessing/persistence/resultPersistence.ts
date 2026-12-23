@@ -71,11 +71,15 @@ export async function readMarkdownFromZipFile(zipFilePath: string): Promise<Uint
   }
 }
 
-export async function readMarkdownFromResponseZip(options: {
-  response: Response
-  tempDir: string
-  signal?: AbortSignal
-}): Promise<Uint8Array> {
+type ZipDownloadOptions = { response: Response; tempDir: string; signal?: AbortSignal }
+export function readMarkdownFromResponseZip(options: ZipDownloadOptions) {
+  return withDownloadedZip(options, readMarkdownFromZipFile)
+}
+
+export async function withDownloadedZip<T>(
+  options: ZipDownloadOptions,
+  read: (file: string) => Promise<T>
+): Promise<T> {
   await fs.mkdir(options.tempDir, { recursive: true })
 
   const tempDownloadDir = await fs.mkdtemp(path.join(options.tempDir, 'file-processing-result-'))
@@ -89,7 +93,7 @@ export async function readMarkdownFromResponseZip(options: {
     const responseStream = Readable.fromWeb(options.response.body as any)
     await pipeline(responseStream, createWriteStream(zipFilePath), { signal: options.signal })
 
-    return await readMarkdownFromZipFile(zipFilePath)
+    return await read(zipFilePath)
   } finally {
     await warnIfCleanupFails(() => fs.rm(tempDownloadDir, { recursive: true, force: true }), {
       tempDownloadDir,

@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+
+import { describe, expect, it, vi } from 'vitest'
 
 import type { FileProcessingTask, FileProcessingTaskId } from '@main/features/fileProcessing'
+import type * as FsUtils from '@main/utils/file'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED } from '@shared/data/types/knowledge'
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -18,7 +23,8 @@ import {
   knowledgeItemUpdateIndexedRelativePathMock,
   knowledgeItemUpdateStatusMock,
   knowledgeLockManager,
-  PROCESSED_RELATIVE_PATH
+  PROCESSED_RELATIVE_PATH,
+  removeDirMock
 } from './jobHandlerTestUtils'
 
 const TASK_ID = 'fp-task-1' as FileProcessingTaskId
@@ -62,6 +68,29 @@ describe('check-file-processing-result job handler', () => {
     expect(ctx.reportProgress).toHaveBeenCalledWith(100, { stage: 'done' })
   })
 
+  it('clears old MinerU assets when reindexing with a different processor', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'knowledge-reindex-'))
+    const { application } = await import('@application')
+    const getPath = vi.mocked(application.getPath)
+    const previous = getPath.getMockImplementation()
+    getPath.mockReturnValue(root)
+    try {
+      const { removeDir } = await vi.importActual<typeof FsUtils>('@main/utils/file')
+      removeDirMock.mockImplementationOnce(removeDir)
+      const assets = path.join(root, 'kb-1', 'raw', '.source.assets')
+      await fs.mkdir(assets, { recursive: true })
+      await fs.writeFile(path.join(assets, '.cherry-mineru'), '')
+      const handler = createCheckFileProcessingResultJobHandler(knowledgeLockManager as never, ingestionService)
+      knowledgeItemGetByIdMock.mockReturnValue(createFileItem())
+      getFileProcessingTaskMock.mockResolvedValue(createTask({ status: 'completed', artifact: MARKDOWN_ARTIFACT }))
+      await handler.execute(createCtx(createCheckPayload()))
+      await expect(fs.stat(assets)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      getPath.mockReset()
+      if (previous) getPath.mockImplementation(previous)
+      await fs.rm(root, { recursive: true, force: true })
+    }
+  })
   it('schedules indexing under the original workflow parent once file processing completes', async () => {
     const handler = createCheckFileProcessingResultJobHandler(knowledgeLockManager as never, ingestionService)
     knowledgeItemGetByIdMock.mockReturnValue(createFileItem())

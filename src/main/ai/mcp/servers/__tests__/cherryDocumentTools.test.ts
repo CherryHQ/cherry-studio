@@ -280,6 +280,10 @@ describe('files to_markdown', () => {
     const outputDirectory = path.join(agentDataPath, 'tmp', 'to-markdown')
     await mkdir(outputDirectory, { recursive: true })
     const stale = path.join(outputDirectory, 'stale.md')
+    const assets = path.join(outputDirectory, '.stale.assets')
+    await mkdir(assets)
+    await writeFile(path.join(assets, '.cherry-mineru'), '')
+    await writeFile(path.join(assets, 'figure.png'), 'image')
     const recent = path.join(outputDirectory, 'recent.md')
     await Promise.all([writeFile(stale, 'old'), writeFile(recent, 'new')])
     const old = new Date(Date.now() - 25 * 60 * 60 * 1000)
@@ -289,6 +293,7 @@ describe('files to_markdown', () => {
 
     await tools.call({ path: 'report.docx' })
 
+    await expect(readFile(path.join(assets, 'figure.png'))).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(readFile(stale)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(readFile(recent, 'utf-8')).resolves.toBe('new')
   })

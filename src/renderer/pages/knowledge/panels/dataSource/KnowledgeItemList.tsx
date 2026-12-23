@@ -29,7 +29,7 @@ export interface KnowledgeItemListProps {
   /** Left-click / Enter on a row: open the source, drill into a directory, or view a note's chunks. */
   onActivate: (item: KnowledgeItem) => void
   onDelete: (item: KnowledgeItem) => void | Promise<unknown>
-  onPreviewSource: (item: KnowledgeItem) => void | Promise<unknown>
+  onPreviewSource: (item: KnowledgeItem, variant?: 'processed') => void | Promise<unknown>
   onReindex: (item: KnowledgeItem) => void | Promise<unknown>
   onViewChunks: (itemId: string) => void
 }
@@ -170,7 +170,7 @@ const KnowledgeItemList = ({
         onToggleSelect={(next) => onToggleOne(item.id, next)}
         onClick={() => onActivate(item)}
         onDelete={() => onDelete(item)}
-        onPreviewSource={() => onPreviewSource(item)}
+        onPreviewSource={(variant) => (variant ? onPreviewSource(item, variant) : onPreviewSource(item))}
         onReindex={() => onReindex(item)}
         onViewChunks={() => onViewChunks(item.id)}
       />

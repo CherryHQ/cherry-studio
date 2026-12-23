@@ -218,13 +218,14 @@ describe('MarkdownFilePreview', () => {
     'resolves parsed images beside the document in %s mode without navigation',
     async (type) => {
       mocks.readText.mockResolvedValue(
-        '![](images/diagram.png)\n\n![](./icon.svg)\n\n![reference][x]\n\n[x]: ../images/diagram.png?v=1#detail'
+        '![](images/diagram.png)\n\n![](.note.assets/figure.png)\n\n![](./icon.svg)\n\n![reference][x]\n\n[x]: ../images/diagram.png?v=1#detail'
       )
       const { container } = renderPreview({ filePath: '/tmp/docs/note.md' as AbsoluteFilePath, type })
 
-      await waitFor(() => expect(container.querySelectorAll('img')).toHaveLength(3))
+      await waitFor(() => expect(container.querySelectorAll('img')).toHaveLength(4))
       expect(Array.from(container.querySelectorAll('img'), (image) => image.getAttribute('src'))).toEqual([
         'file:///tmp/docs/images/diagram.png',
+        'file:///tmp/docs/.note.assets/figure.png',
         'file:///tmp/docs/icon.svg',
         'file:///tmp/images/diagram.png?v=1#detail'
       ])

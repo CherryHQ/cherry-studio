@@ -56,7 +56,7 @@ export const mineruDocumentToMarkdownHandler: FileProcessingCapabilityHandler<
         }
         const batchResult = await getBatchResult(task.providerTaskId, context)
 
-        return buildPollResult(batchResult.extract_result[0], context.apiHost)
+        return buildPollResult(batchResult.extract_result[0], context.apiHost, startContext.keepExtractedImages)
       },
       toPersistable(remoteContext, providerTaskId) {
         return {
@@ -90,18 +90,27 @@ function prepareStartContext(
 
   const capability = getRequiredCapability(config, 'document_to_markdown', 'mineru')
 
+  if (capability.feature !== 'document_to_markdown') throw new Error('Expected document capability')
   return {
     apiHost: getRequiredApiHost(capability),
     apiKey: getRequiredApiKey(config, 'mineru'),
     dataId: dataId?.trim() ? dataId : randomUUID(),
     file,
-    modelVersion: capability.modelId
+    modelVersion: capability.modelId,
+    isOcr: capability.isOcr,
+    enableFormula: capability.enableFormula,
+    enableTable: capability.enableTable,
+    language: capability.language,
+    pageRanges: capability.pageRanges,
+    extraFormats: capability.extraFormats,
+    keepExtractedImages: capability.keepExtractedImages
   }
 }
 
 export function buildPollResult(
   fileResult: MineruExtractFileResult | undefined,
-  apiHost: string
+  apiHost: string,
+  extractImages = true
 ): FileProcessingRemotePollResult<'document_to_markdown', MineruQueryContext> {
   if (!fileResult) {
     return {
@@ -133,7 +142,8 @@ export function buildPollResult(
     output: {
       kind: 'remote-zip-url',
       downloadUrl: fileResult.full_zip_url,
-      configuredApiHost: apiHost
+      configuredApiHost: apiHost,
+      extractImages
     }
   }
 }

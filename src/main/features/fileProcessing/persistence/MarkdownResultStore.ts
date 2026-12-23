@@ -7,24 +7,13 @@ import { sanitizeRemoteUrl } from '@main/utils/remoteUrlSafety'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { redactUrlToOrigin } from '@shared/utils/redaction'
 
-import { readMarkdownFromResponseZip } from './resultPersistence'
+import type { DocumentToMarkdownHandlerOutput } from '../processors/types'
+import { persistMineruZip } from './mineruImages'
+import { readMarkdownFromResponseZip, withDownloadedZip } from './resultPersistence'
 
 const logger = loggerService.withContext('MarkdownResultStore')
 
-export type MarkdownPersistencePayload =
-  | {
-      kind: 'markdown'
-      markdownContent: string
-    }
-  | {
-      kind: 'remote-zip-url'
-      downloadUrl: string
-      configuredApiHost: string
-    }
-  | {
-      kind: 'response-zip'
-      response: Response
-    }
+export type MarkdownPersistencePayload = DocumentToMarkdownHandlerOutput
 
 class MarkdownResultStore {
   async persistResultToPath(options: {
@@ -34,8 +23,7 @@ class MarkdownResultStore {
     signal?: AbortSignal
   }): Promise<AbsoluteFilePath> {
     try {
-      const data = await this.resolveMarkdownBytes(options)
-      await atomicWriteFile(options.path, data)
+      await this.writeMarkdown(options)
       return options.path
     } catch (error) {
       logger.warn(
@@ -47,16 +35,20 @@ class MarkdownResultStore {
     }
   }
 
-  private async resolveMarkdownBytes(options: {
+  private async writeMarkdown(options: {
+    path: AbsoluteFilePath
     result: MarkdownPersistencePayload
     signal?: AbortSignal
-  }): Promise<Uint8Array> {
+  }): Promise<void> {
     switch (options.result.kind) {
       case 'markdown':
-        return new TextEncoder().encode(options.result.markdownContent)
+        return atomicWriteFile(options.path, new TextEncoder().encode(options.result.markdownContent))
 
       case 'response-zip':
-        return await this.readMarkdownFromZipResponse(options.result.response, options.signal)
+        return atomicWriteFile(
+          options.path,
+          await this.readMarkdownFromZipResponse(options.result.response, options.signal)
+        )
 
       case 'remote-zip-url': {
         const safeDownloadUrl = sanitizeRemoteUrl(options.result.downloadUrl, options.result.configuredApiHost)
@@ -75,7 +67,14 @@ class MarkdownResultStore {
           throw new Error(`Markdown result download returned unexpected content-type: ${contentType}`)
         }
 
-        return await this.readMarkdownFromZipResponse(response, options.signal)
+        const { extractImages } = options.result
+        if (extractImages !== undefined) {
+          return withDownloadedZip(
+            { response, tempDir: application.getPath('feature.file_processing.temp'), signal: options.signal },
+            (file) => persistMineruZip(file, options.path, extractImages, options.signal)
+          )
+        }
+        return atomicWriteFile(options.path, await this.readMarkdownFromZipResponse(response, options.signal))
       }
     }
   }

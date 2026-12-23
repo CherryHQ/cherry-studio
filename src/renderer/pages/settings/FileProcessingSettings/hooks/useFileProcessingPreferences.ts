@@ -1,7 +1,8 @@
-import { useCallback, useMemo } from 'react'
+import { type SetStateAction, useCallback, useMemo, useRef } from 'react'
 
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import type {
+  FileProcessorCapabilityOverride,
   FileProcessorFeature,
   FileProcessorId,
   FileProcessorOverride
@@ -21,6 +22,9 @@ const DEFAULT_KEY_BY_FEATURE = {
 export function useFileProcessingPreferences() {
   const [preferences, setPreferences] = useMultiplePreferences(FILE_PROCESSING_KEYS)
   const [overrides, setOverrides] = usePreference('feature.file_processing.overrides')
+
+  // PreferenceService only exposes the head of its write queue to renders.
+  const pendingOverrides = useRef<typeof overrides | null>(null)
 
   const processors = useMemo<FileProcessorMerged[]>(() => {
     return PRESETS_FILE_PROCESSORS.map((preset) => {
@@ -48,10 +52,14 @@ export function useFileProcessingPreferences() {
 
   const updateProcessor = useCallback(
     async (processorId: FileProcessorId, patch: FileProcessorOverride) => {
-      await setOverrides({
-        ...overrides,
-        [processorId]: { ...overrides[processorId], ...patch }
-      })
+      const current = pendingOverrides.current ?? overrides
+      const next = { ...current, [processorId]: { ...current[processorId], ...patch } }
+      pendingOverrides.current = next
+      try {
+        await setOverrides(next)
+      } finally {
+        if (pendingOverrides.current === next) pendingOverrides.current = null
+      }
     },
     [overrides, setOverrides]
   )
@@ -64,19 +72,21 @@ export function useFileProcessingPreferences() {
   )
 
   const setCapabilityField = useCallback(
-    async (
+    async <K extends keyof FileProcessorCapabilityOverride>(
       processorId: FileProcessorId,
       feature: FileProcessorFeature,
-      field: 'apiHost' | 'modelId' | 'formulaLevel' | 'mergeCrossPageForms',
-      value: string | number | boolean
+      field: K,
+      value: SetStateAction<FileProcessorCapabilityOverride[K]>
     ) => {
+      const capabilities = (pendingOverrides.current ?? overrides)[processorId]?.capabilities
+      const capability = { ...capabilities?.[feature] }
+      const next = typeof value === 'function' ? value(capability[field]) : value
+      if (next === undefined) delete capability[field]
+      else capability[field] = next
       await updateProcessor(processorId, {
         capabilities: {
-          ...overrides[processorId]?.capabilities,
-          [feature]: {
-            ...overrides[processorId]?.capabilities?.[feature],
-            [field]: value
-          }
+          ...capabilities,
+          [feature]: capability
         }
       })
     },
@@ -86,7 +96,7 @@ export function useFileProcessingPreferences() {
   const setLanguageOptions = useCallback(
     async (processorId: Extract<FileProcessorId, 'system' | 'tesseract'>, langs: string[]) => {
       await updateProcessor(processorId, {
-        options: { ...overrides[processorId]?.options, langs }
+        options: { ...(pendingOverrides.current ?? overrides)[processorId]?.options, langs }
       })
     },
     [overrides, updateProcessor]

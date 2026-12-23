@@ -133,6 +133,14 @@ describe('prepareItem', () => {
     expect(reserved.has('file-sibling.md')).toBe(true)
   })
 
+  it('reserves pending MinerU output before a folder can claim its name', () => {
+    const file = createFileItem('paper')
+    file.data.relativePath = 'paper.pdf' as PosixRelativeFilePath
+    knowledgeItemGetItemsByBaseIdMock.mockReturnValueOnce([file])
+    pinDirectoryPathPrefix(baseId, createDirectoryItem('new'), 'mineru')
+    expect(chooseDirectoryPathPrefixMock.mock.calls[0][1].has('.paper.assets')).toBe(true)
+  })
+
   it('keeps a deleting directory’s prefix reserved, since its cleanup still removes that folder', () => {
     const deletingDir: KnowledgeItemOf<'directory'> = {
       id: 'dir-deleting',

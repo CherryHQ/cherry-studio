@@ -229,8 +229,36 @@ describe('mineru utils', () => {
       output: {
         kind: 'remote-zip-url',
         downloadUrl: 'https://cdn.example.com/result.zip',
-        configuredApiHost: 'https://mineru.net'
+        configuredApiHost: 'https://mineru.net',
+        extractImages: true
       }
     })
+  })
+})
+
+it.each(['vlm', 'MinerU-HTML'])('maps batch options at the correct level for %s', async (modelVersion) => {
+  fetchMock
+    .mockReset()
+    .mockResolvedValueOnce(Response.json({ code: 0, data: { batch_id: 'batch', file_urls: ['url'] } }))
+  await createUploadTask({
+    apiHost: 'https://mineru.net',
+    apiKey: 'test',
+    file: { name: 'report', ext: 'pdf' } as never,
+    dataId: 'id',
+    modelVersion,
+    isOcr: false,
+    enableFormula: false,
+    enableTable: true,
+    language: 'en',
+    pageRanges: '1-5, 8',
+    extraFormats: ['docx']
+  })
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+    files: [
+      { name: 'report.pdf', data_id: 'id', page_ranges: '1-5,8', ...(modelVersion === 'vlm' ? { is_ocr: false } : {}) }
+    ],
+    model_version: modelVersion,
+    extra_formats: ['docx'],
+    ...(modelVersion === 'vlm' ? { enable_formula: false, enable_table: true, language: 'en' } : {})
   })
 })

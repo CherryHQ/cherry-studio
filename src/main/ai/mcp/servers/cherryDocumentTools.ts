@@ -14,6 +14,7 @@ import { isWinArm64 } from '@main/core/platform'
 import { t } from '@main/i18n'
 import type { FileAttachment } from '@main/utils/downloadAsBase64'
 import { isSameOrInside, realpath } from '@main/utils/file'
+import { markdownAssetsPath, ownsMarkdownAssets } from '@main/utils/markdownAssets'
 import {
   extractPdfTextLayerMarkdown,
   inspectPdfText,
@@ -26,7 +27,7 @@ import {
   toMarkdownInputSchema,
   toMarkdownOutputSchema
 } from '@shared/ai/builtinTools'
-import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 
 export interface CherryDocumentContext {
   agentDataPath: string
@@ -92,6 +93,8 @@ async function cleanupStaleOutputs(directory: string): Promise<void> {
       if (!entry.isFile() || !entry.name.endsWith('.md')) return
       const outputPath = path.join(directory, entry.name)
       if ((await stat(outputPath)).mtimeMs < cutoff) {
+        const assets = markdownAssetsPath(outputPath)
+        if (await ownsMarkdownAssets(assets)) await rm(assets, { recursive: true, force: true })
         await rm(outputPath, { force: true })
       }
     })
@@ -118,13 +121,17 @@ async function convertWithAnydoc(bytes: Buffer, extension: string): Promise<stri
   }
 }
 
-async function processScannedPdf(source: FileAttachment, bytes: Buffer, signal: AbortSignal): Promise<string> {
+async function processScannedPdf(
+  source: FileAttachment,
+  bytes: Buffer,
+  signal: AbortSignal,
+  outputPath: AbsoluteFilePath
+): Promise<string> {
   const service = application.get('FileProcessingService')
   signal.throwIfAborted()
   const stagingDirectory = await mkdtemp(application.getPath('feature.file_processing.temp', 'agent-pdf-'))
   try {
     const inputPath = AbsoluteFilePathSchema.parse(path.join(stagingDirectory, path.basename(source.filename)))
-    const outputPath = AbsoluteFilePathSchema.parse(path.join(stagingDirectory, 'converted.md'))
     await writeFile(inputPath, bytes, { flag: 'wx', mode: 0o600, signal })
     const { task, done } = await service.startTask(
       {
@@ -163,9 +170,7 @@ export function registerDocumentTools(
     TO_MARKDOWN_TOOL_NAME,
     { title: 'Convert to Markdown', description: TO_MARKDOWN_DESCRIPTION, inputSchema: toMarkdownInputSchema },
     async ({ path: sourcePath }, ctx) => {
-      const writeOutput = async (markdownText: string, signal: AbortSignal) => {
-        const markdown = markdownText.trim()
-        if (!markdown) throw new Error('Document conversion produced no text')
+      const writeOutput = async (markdownText: string | null, signal: AbortSignal) => {
         signal.throwIfAborted()
 
         const outputDirectory = path.join(context.agentDataPath, 'tmp', 'to-markdown')
@@ -174,8 +179,26 @@ export function registerDocumentTools(
           logger.warn('Failed to clean stale document conversion outputs', error as Error)
         })
 
-        const outputPath = path.join(outputDirectory, `${randomUUID()}.md`)
-        await writeFile(outputPath, markdown, { encoding: 'utf-8', flag: 'wx', signal })
+        const outputPath = AbsoluteFilePathSchema.parse(path.join(outputDirectory, `${randomUUID()}.md`))
+        let markdown: string
+        try {
+          const raw = markdownText ?? (await processScannedPdf(source, bytes, signal, outputPath))
+          markdown = raw.trim()
+          if (!markdown) throw new Error('Document conversion produced no text')
+          if (markdownText !== null || raw !== markdown) {
+            await writeFile(outputPath, markdown, {
+              encoding: 'utf-8',
+              flag: markdownText === null ? 'w' : 'wx',
+              signal
+            })
+          }
+        } catch (error) {
+          if (markdownText === null) {
+            await rm(outputPath, { force: true })
+            await rm(markdownAssetsPath(outputPath), { recursive: true, force: true })
+          }
+          throw error
+        }
         const output = toMarkdownOutputSchema.parse({ path: outputPath, chars: markdown.length })
         return { content: [{ type: 'text' as const, text: JSON.stringify(output) }] }
       }
@@ -197,14 +220,12 @@ export function registerDocumentTools(
           { pollIntervalMs: 2_000, ttlMs: 15 * 60_000, statusMessage: 'Running OCR on scanned PDF...' },
           async (handle) => {
             const taskSignal = handle?.signal ?? signal
-            const markdown = await processScannedPdf(source, bytes, taskSignal)
-            return writeOutput(markdown, taskSignal)
+            return writeOutput(null, taskSignal)
           }
         )
       }
 
-      const markdown = await processScannedPdf(source, bytes, signal)
-      return writeOutput(markdown, signal)
+      return writeOutput(null, signal)
     }
   )
 }

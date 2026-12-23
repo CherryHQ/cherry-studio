@@ -504,7 +504,16 @@ export type FileProcessorOptions = {
   langs?: string[]
 }
 
+export type MineruExtraFormat = 'docx' | 'html' | 'latex'
+
 export type FileProcessorCapabilityOverride = {
+  isOcr?: boolean
+  enableFormula?: boolean
+  enableTable?: boolean
+  language?: string
+  pageRanges?: string
+  extraFormats?: MineruExtraFormat[]
+  keepExtractedImages?: boolean
   apiHost?: string
   modelId?: string
   formulaLevel?: 0 | 1 | 2
