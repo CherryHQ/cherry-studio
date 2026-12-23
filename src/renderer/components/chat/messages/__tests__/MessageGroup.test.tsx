@@ -10,6 +10,7 @@ import { PartOverrides } from '@renderer/utils/message/messagePartRows'
 import type { MultiModelMessageStyle } from '@shared/data/preference/preferenceTypes'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 import type MessageHeaderComponent from '../frame/MessageHeader'
 import type MessageMenuBarComponent from '../frame/MessageMenuBar'
@@ -75,6 +76,7 @@ const mocks = vi.hoisted(() => ({
   MessageMenuBar: vi.fn((props: ComponentProps<typeof MessageMenuBarComponent>) => (
     <div className="message-menubar" data-message-id={props.message.id}>
       menubar
+      {props.aiDisclaimer && <span>{props.aiDisclaimer}</span>}
     </div>
   )),
   MessageOutline: vi.fn(() => null),
@@ -342,6 +344,7 @@ describe('MessageGroup', () => {
   it('renders one process body while preserving member lookup, multi-selection and capture', () => {
     const messages = ['call', 'result'].map((id, index) => ({
       ...createMessage(id, index, 'vertical'),
+      isImportedHistory: true,
       historicalProcessGroupId: 'result'
     }))
     const parts = Object.fromEntries(
@@ -371,12 +374,16 @@ describe('MessageGroup', () => {
       <MessageGroup
         messages={messages.map((message) => ({ ...message }))}
         partsByMessageId={sparse}
+        isLatestAssistantGroup
+        aiDisclaimer="AI-generated content"
         registerMessageElement={registerMessageElement}
       />
     )
     expect(screen.getAllByTestId('message-parts-content')).toHaveLength(1)
     expect(screen.getByTestId('message-parts-content')).toHaveAttribute('data-tool-outputs', '["call","result"]')
     expect(screen.getByTestId('message-parts-content')).toHaveAttribute('data-part-text', 'Final answer')
+    expect(screen.getByText('AI-generated content')).toBeVisible()
+    expect(screen.queryByText('menubar')).not.toBeInTheDocument()
     expect(elements.get('call')).toBeInstanceOf(HTMLElement)
     expect(elements.get('result')).toBe(elements.get('call'))
     expect(screen.queryByText('menu')).toBeNull()
@@ -569,6 +576,13 @@ describe('MessageGroup', () => {
 
     const contentContainer = container.querySelector('#message-msg-1 .message-content-container')
     expect(contentContainer).not.toHaveAttribute('tabindex')
+  })
+
+  it.each(['bubble', 'plain'])('keeps a user message footer visible in %s mode', (messageStyle) => {
+    mocks.settings.mockReturnValue({ ...mocks.settings(), messageStyle })
+    const messages = [{ ...createMessage('msg-1', 0, 'vertical'), role: 'user' as const }]
+    render(<MessageGroup messages={messages} messageFooter={{ messageId: 'msg-1', content: 'Workspace ready' }} />)
+    expect(screen.getByText('Workspace ready')).toBeVisible()
   })
 
   it('keeps bubble-style user message content out of the keyboard tab order', () => {
@@ -819,6 +833,21 @@ describe('MessageGroup', () => {
     expect(container.querySelector('#message-msg-1 [data-testid="message-tail"]')).toBeNull()
     expect(container.querySelector('#message-msg-2 [data-testid="message-tail"]')).toHaveTextContent('background tasks')
     expect(container.querySelectorAll('[data-testid="message-tail"]')).toHaveLength(1)
+  })
+
+  it('places the disclaimer only in the selected reply footer and clears it when a newer turn starts', () => {
+    const messages = [
+      { ...createMessage('model-a', 0, 'horizontal'), isActiveBranch: true },
+      createMessage('model-b', 1, 'horizontal')
+    ]
+    const { container, rerender } = render(<MessageGroup messages={messages} isLatestAssistantGroup />)
+    rerender(<MessageGroup messages={messages} isLatestAssistantGroup aiDisclaimer="AI-generated content" />)
+    expect(container.querySelector('#message-model-a .message-footer-slot')).toContainElement(
+      screen.getByText('AI-generated content')
+    )
+
+    rerender(<MessageGroup messages={messages} />)
+    expect(screen.queryByText('AI-generated content')).not.toBeInTheDocument()
   })
 
   it('makes horizontal message content keyboard focusable', () => {
@@ -1152,7 +1181,7 @@ describe('MessageGroup', () => {
     expect(container.querySelector('#message-user-editing-1 .message-menubar')).toBeNull()
   })
 
-  it('passes locked mentioned models into the editing snapshot', async () => {
+  it.each([1, 2])('passes the historical models into the editing snapshot (count %i)', async (count) => {
     const startEditing = vi.fn()
     let runtime: { startEditing: () => void } | undefined
     mocks.messageListActions.mockReturnValue({
@@ -1197,7 +1226,7 @@ describe('MessageGroup', () => {
 
     render(
       <MessageGroup
-        directAssistantModelsByUserId={new Map([['user-1', lockedMentionedModels]])}
+        directAssistantModelsByUserId={new Map([['user-1', lockedMentionedModels.slice(0, count)]])}
         messages={[userMessage]}
       />
     )
@@ -1214,10 +1243,55 @@ describe('MessageGroup', () => {
         lockedMentionedModels: [
           expect.objectContaining({ id: 'provider-a::model-a', name: 'Model A', providerId: 'provider-a' }),
           expect.objectContaining({ id: 'provider-b::model-b', name: 'Model B', providerId: 'provider-b' })
-        ]
+        ].slice(0, count)
       })
     )
-    expect(startEditing.mock.calls[0][2].lockedMentionedModels).toHaveLength(2)
+    expect(startEditing.mock.calls[0][2].lockedMentionedModels).toHaveLength(count)
+  })
+
+  // Catches a single direct assistant model being dropped from the editing snapshot.
+  it('passes a single direct assistant model into the editing snapshot', async () => {
+    const startEditing = vi.fn()
+    let runtime: { startEditing: () => void } | undefined
+    mocks.messageListActions.mockReturnValue({
+      setActiveBranch: vi.fn(),
+      deleteMessageGroup: vi.fn(),
+      editMessage: vi.fn(),
+      startEditing,
+      regenerateMessage: vi.fn(),
+      updateMessageUiState: vi.fn(),
+      bindMessageRuntime: vi.fn((_id, nextRuntime) => {
+        runtime = nextRuntime as { startEditing: () => void }
+        return vi.fn()
+      })
+    })
+    const userMessage = {
+      ...createMessage('user-1', 0, 'vertical'),
+      parentId: 'root',
+      role: 'user'
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+    const directModel = {
+      id: 'provider-a::model-a',
+      name: 'Model A',
+      providerId: 'provider-a',
+      apiModelId: 'model-a',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } satisfies Model
+
+    render(
+      <MessageGroup directAssistantModelsByUserId={new Map([['user-1', [directModel]]])} messages={[userMessage]} />
+    )
+    await waitFor(() => expect(runtime).toBeDefined())
+    act(() => runtime?.startEditing())
+
+    expect(startEditing).toHaveBeenCalledWith(
+      userMessage,
+      expect.any(Array),
+      expect.objectContaining({ lockedMentionedModels: [directModel] })
+    )
   })
 
   it('does not start editing an assistant reply while its translation is active', async () => {
@@ -1332,7 +1406,132 @@ describe('MessageGroup', () => {
     expect(screen.getByTestId('message-parts-content')).toBeVisible()
   })
 
-  it('starts failed delivered agent messages expanded with failed badge', () => {
+  // AC4: a run's report is written for the Agent; the user sees a collapsed marker linked to the run record and can expand it.
+  it.each([
+    ['consumed', 'success', false, false],
+    ['failed', 'failed', true, false],
+    ['consumed', 'success', false, true]
+  ] as const)(
+    'renders a %s/%s scheduled run report collapsed by default and expands on click (failed: %s, multi-select: %s)',
+    (status, outcome, failed, multiSelect) => {
+      if (multiSelect) mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: true, selectedMessageIds: [] })
+      const navigateToRoute = vi.fn()
+      mocks.messageListActions.mockReturnValue({ navigateToRoute, updateMessageUiState: vi.fn() })
+      mocks.settings.mockReturnValue({
+        multiModelMessageStyle: 'vertical',
+        gridColumns: 2,
+        gridPopoverTrigger: 'click',
+        messageFont: 'system',
+        fontSize: 14,
+        messageStyle: 'bubble',
+        showMessageOutline: false
+      })
+      const scheduledRun = {
+        taskId: 'task-1',
+        taskName: 'Digest',
+        runId: 'run-1',
+        firedAt: '2026-12-14T08:00:00.000Z'
+      }
+      const message = {
+        ...createMessage('report-1', 0, 'vertical'),
+        role: 'user',
+        presentation: 'marker',
+        delivery: {
+          version: 1,
+          scheduledRun,
+          sender: { agentId: 'agent-a', sessionId: 'run-session' },
+          receiver: { agentId: 'agent-a', sessionId: 'bound' },
+          // A runtime can retitle the run session during the run; the marker names the task.
+          senderSnapshot: { agentName: 'Agent A', sessionName: 'Checking open PRs' },
+          receiverSnapshot: { agentName: 'Agent A', sessionName: 'Bound' },
+          replyPolicy: 'none',
+          turnRef: null,
+          sourceMessageId: null,
+          outcome,
+          error: failed ? { code: 'TARGET_UNAVAILABLE', message: 'No model' } : null,
+          statusAt: new Date().toISOString(),
+          status,
+          inReplyTo: null
+        }
+      } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+      render(
+        <MessageGroup
+          messages={[message]}
+          partsByMessageId={{
+            'report-1': [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })]
+          }}
+        />
+      )
+
+      expect(screen.queryByText(/PR #12 needs your review/)).not.toBeInTheDocument()
+      const marker = screen.getByTestId('scheduled-run-report-marker')
+      expect(marker).toHaveTextContent('agent.session_delivery.scheduled_run.label Digest')
+      expect(screen.queryByTestId('delivered-agent-message')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('message-parts-content')).not.toBeInTheDocument()
+      expect(within(marker).queryByText('agent.session_delivery.status.failed') !== null).toBe(failed)
+
+      // Multi-select mode takes clicks for selection.
+      if (multiSelect) return
+
+      const trigger = within(marker).getByRole('button', { expanded: false })
+      fireEvent.click(trigger)
+      expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      const content = screen.getByTestId('scheduled-run-report-content')
+      expect(content).toBeVisible()
+      expect(within(content).getByText(/PR #12 needs your review/)).toBeInTheDocument()
+      if (failed) {
+        expect(within(content).getByText('No model')).toBeInTheDocument()
+      }
+
+      fireEvent.click(within(marker).getByRole('button', { name: 'agent.session_delivery.scheduled_run.open' }))
+      expect(navigateToRoute).toHaveBeenCalledWith({
+        path: '/app/scheduled-tasks',
+        query: { taskId: 'task-1', runId: 'run-1' }
+      })
+    }
+  )
+
+  // Catches a forked copy of a report, which has no delivery, falling back to showing the report text.
+  it('renders a forked copy of a scheduled run report collapsed and expands on click', () => {
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'vertical',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const scheduledRun = { taskId: 'task-1', taskName: 'Digest', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+    const message = {
+      ...createMessage('report-copy', 0, 'vertical'),
+      role: 'user',
+      presentation: 'marker',
+      scheduledRunReport: scheduledRun
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+    render(
+      <MessageGroup
+        messages={[message]}
+        partsByMessageId={{
+          'report-copy': [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })]
+        }}
+      />
+    )
+
+    expect(screen.queryByText(/PR #12 needs your review/)).not.toBeInTheDocument()
+    const marker = screen.getByTestId('scheduled-run-report-marker')
+    expect(marker).toHaveTextContent('agent.session_delivery.scheduled_run.label Digest')
+    fireEvent.click(within(marker).getByRole('button', { expanded: false }))
+    expect(screen.getByTestId('scheduled-run-report-content')).toHaveTextContent('PR #12 needs your review.')
+  })
+
+  it.each([
+    ['failed', 'failed', 'agent.session_delivery.status.failed'],
+    ['consumed', 'failed', 'agent.session_delivery.execution_failed'],
+    ['consumed', 'interrupted', 'agent.session_delivery.execution_interrupted']
+  ] as const)('distinguishes %s delivery from %s execution in the expanded message', (status, outcome, label) => {
     mocks.settings.mockReturnValue({
       multiModelMessageStyle: 'vertical',
       gridColumns: 2,
@@ -1354,10 +1553,10 @@ describe('MessageGroup', () => {
         replyPolicy: 'none',
         turnRef: null,
         sourceMessageId: null,
-        outcome: 'failed',
+        outcome,
         error: { message: 'Delivery timed out' },
         statusAt: new Date().toISOString(),
-        status: 'failed',
+        status,
         inReplyTo: null
       }
     } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
@@ -1370,7 +1569,7 @@ describe('MessageGroup', () => {
 
     const card = screen.getByTestId('delivered-agent-message')
     const trigger = within(card).getByRole('button', { expanded: true })
-    expect(within(trigger).getByText('agent.session_delivery.status.failed')).toBeVisible()
+    expect(within(trigger).getByText(label)).toBeVisible()
     expect(screen.getByTestId('message-parts-content')).toBeVisible()
   })
 

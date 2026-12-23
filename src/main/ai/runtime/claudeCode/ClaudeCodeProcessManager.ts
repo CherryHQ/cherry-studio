@@ -8,11 +8,13 @@ import crossSpawn from 'cross-spawn'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { sanitizeSpawnEnv } from '@main/utils/env'
 import { createOutputTail, killProcessTree } from '@main/utils/processRunner'
 
 import {
   type ClaudeCodeProcessDiagnostics,
   createClaudeCodeProcessDiagnostics,
+  getExitStatusName,
   recordClaudeCodeProcessExit,
   recordClaudeCodeSpawnError,
   resetClaudeCodeProcessDiagnostics
@@ -50,6 +52,7 @@ function logClaudeCodeProcessFailure(diagnostics: ClaudeCodeProcessDiagnostics):
     reference: diagnostics.reference,
     category: diagnostics.category,
     exitCode: diagnostics.exitCode,
+    exitStatusName: diagnostics.exitCode !== undefined ? getExitStatusName(diagnostics.exitCode) : undefined,
     exitSignal: diagnostics.exitSignal,
     spawnFailed: diagnostics.spawnFailed
   })
@@ -198,7 +201,7 @@ export class ClaudeCodeProcessManager extends BaseService {
     resetClaudeCodeProcessDiagnostics(diagnostics)
     const spawnOptions: Parameters<SpawnProcess>[2] = {
       cwd: options.cwd,
-      env: options.env,
+      env: sanitizeSpawnEnv(options.env),
       signal: options.signal,
       // Keeping stdin a pipe is also what makes the CLI exit on its own once this app dies.
       stdio: ['pipe', 'pipe', 'pipe'],

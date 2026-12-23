@@ -19,6 +19,8 @@ import {
   type CanonicalToolCall
 } from '@cherrystudio/agent-runtime/tools'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
+import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
@@ -29,6 +31,7 @@ import { buildCherryProviderMetadata, type AgentTaskEventPartData } from '@share
 
 import { acquireLocalAgentBrowserLease, LOCAL_AGENT_AUTOMATION_SERVER_NAME } from '../../mcp/localAgentBrowserBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import { CODEX_PROVIDER } from '../cli/launchBinding'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
 import { localContent } from '../localContent'
@@ -202,7 +205,7 @@ export class CodexSessionHost extends LocalConnection {
         config: this.config,
         headless: this.headless,
         signal,
-        isReadOnly: () => selectedPermissionMode(this.localSessionInfo.mode) === 'plan'
+        permissionMode: () => selectedPermissionMode(this.localSessionInfo.mode)
       })
       if (signal.aborted) {
         await browser?.dispose()
@@ -214,9 +217,14 @@ export class CodexSessionHost extends LocalConnection {
         { ...launch, env },
         {
           restore: typeof restore === 'string' ? { threadId: restore, kind: 'required' } : restore,
-          model: this.config.nativeModel,
+          model: modelBinding?.model ?? this.config.nativeModel,
+          ...(modelBinding && { modelProvider: CODEX_PROVIDER }),
           headless: this.headless,
           signal,
+          // A task run ends with a schema-checked result instead of free text.
+          ...(agentTaskRunService.isRunSession(this.sessionId) && {
+            outputSchema: TASK_RUN_RESULT_JSON_SCHEMA
+          }),
           mcp: this.browser && {
             name: LOCAL_AGENT_AUTOMATION_SERVER_NAME,
             url: this.browser.url,
@@ -230,7 +238,10 @@ export class CodexSessionHost extends LocalConnection {
             const toolName = resolveCodexApprovalToolName(title, input, this.codexTools.get(itemId)?.name)
             const canonicalTool = buildCodexCanonicalTool(itemId, toolName, input)
             const decision = await this.approve(itemId, title, input, approvalSignal, {
-              approval: { options },
+              approval: {
+                options,
+                ...((title === 'Codex: Command' || title === 'Codex: File change') && { denialDelivery: 'steer' })
+              },
               ...(canonicalTool && { canonicalTool })
             })
             const optionId = decision.updatedInput?.localPermissionOption
@@ -479,7 +490,7 @@ export class CodexSessionHost extends LocalConnection {
           model: model || null,
           usage: event.usage,
           reportedAt: Date.now(),
-          correlation: 'unknown'
+          correlation: this.modelBinding ? 'gateway' : 'unknown'
         })
         if (summary.success) this.events.push({ type: 'local-turn-usage', summary: summary.data })
         const { modelContextWindow, turnId, inputTokens } = event.lastRequest

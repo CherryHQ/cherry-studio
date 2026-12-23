@@ -2,6 +2,8 @@ import { render } from '@testing-library/react'
 import type { PropsWithChildren } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { deriveCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
+
 import AgentSessionMessages from '../AgentSessionMessages'
 
 const useAgentMessageListProviderValueMock = vi.hoisted(() => vi.fn(() => ({ state: {}, actions: {}, meta: {} })))
@@ -54,7 +56,7 @@ describe('AgentSessionMessages', () => {
     ipcListenMock.mockClear()
   })
 
-  it('normalizes blank agent avatars before passing the assistant profile to the message list', () => {
+  it('shows the ID-derived avatar for a blank agent avatar in the assistant profile of the message list', () => {
     render(
       <AgentSessionMessages
         agentId="agent-1"
@@ -70,7 +72,7 @@ describe('AgentSessionMessages', () => {
       expect.objectContaining({
         assistantProfile: expect.objectContaining({
           name: 'Blank avatar agent',
-          avatar: '🤖'
+          avatar: deriveCherryIpAvatar('agent-1')
         })
       })
     )

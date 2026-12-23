@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/ai-sdk-provider",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "description": "Cherry Studio AI SDK provider bundle with CherryIN routing.",
   "keywords": [
     "ai-sdk",
@@ -50,7 +50,7 @@
   },
   "devDependencies": {
     "tsdown": "0.23.8",
-    "typescript": "7.1.1-rc",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {

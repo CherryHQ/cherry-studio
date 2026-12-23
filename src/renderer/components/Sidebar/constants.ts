@@ -1,10 +1,18 @@
+import { DefaultRendererPersistCache } from '@shared/data/cache/cacheSchemas'
+
 import type { SidebarLayout } from './types'
 
-export const SIDEBAR_ICON_WIDTH = 50
+export const SIDEBAR_ICON_WIDTH = DefaultRendererPersistCache['ui.sidebar.width']
 export const SIDEBAR_MAX_WIDTH = 280
 
 export const SIDEBAR_HIDDEN_THRESHOLD = 20
 export const SIDEBAR_FULL_THRESHOLD = 120
+
+export const SIDEBAR_ICON_PRESENTATION = {
+  full: { slotSize: 18, glyphSize: 16 },
+  icon: { slotSize: 24, glyphSize: 18 },
+  compact: { slotSize: 24, glyphSize: 17 }
+} as const
 
 export function getSidebarLayout(width: number): SidebarLayout {
   if (width < SIDEBAR_HIDDEN_THRESHOLD) return 'hidden'
@@ -31,4 +39,8 @@ export function getSidebarDisplayWidth(width: number): number {
   if (isIntermediateSidebarWidth(width)) return width
   if (getSidebarLayout(width) === 'icon') return SIDEBAR_ICON_WIDTH
   return width
+}
+
+export function getSidebarDisplayWidthCss(width: number): string {
+  return `${getSidebarDisplayWidth(width)}px`
 }

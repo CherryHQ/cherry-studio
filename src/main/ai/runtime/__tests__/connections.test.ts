@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -37,6 +37,7 @@ import {
   ACP_NATIVE_PLAN_VALUE,
   isInjectedAcpAutomationTool
 } from '../acp/acpPermissionPolicy'
+import * as codexLaunch from '../codex/codexLaunch'
 import { CodexSessionHost } from '../codex/CodexSessionHost'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
@@ -177,6 +178,59 @@ describe('local protocol processes', () => {
       expect(text()).toBe(expected)
     }
   )
+
+  it('joins OpenCode skill processes before releasing a failed ACP startup', async () => {
+    const launch = await import('../acp/acpLaunch')
+    const { acpPreset } = await import('../acp/acpPresets')
+    const { config, target } = localLaunch({
+      ...fixtureConfig('acp', 'normal'),
+      presetId: 'opencode',
+      executableOverride: undefined
+    })
+    const prepare = launch.prepareAcpChatLaunch
+    const chat = vi
+      .spyOn(launch, 'prepareAcpChatLaunch')
+      .mockImplementationOnce((options, ...args) =>
+        prepare({ ...options, executableOverride: process.execPath, args: ['-e', 'process.exit(1)'] }, ...args)
+      )
+    const exited = vi.fn()
+    const discovery = vi.spyOn(acpPreset('opencode')!, 'readSkills').mockImplementationOnce(async (spec, spawn) => {
+      const child = spawn({ ...spec, executable: process.execPath, args: ['-e', 'setTimeout(() => {}, 2000)'] })
+      void child.closed.then(exited)
+      return []
+    })
+    const onStartupReleased = vi.fn(() => exited.mock.calls.length)
+    try {
+      await expect(
+        connectAcp(
+          { sessionId: 'session', agentId: 'agent', modelId: 'runtime:agent', localTarget: target, onStartupReleased },
+          config,
+          cwd
+        )
+      ).rejects.toThrow()
+      expect(discovery).toHaveBeenCalledOnce()
+      expect(onStartupReleased).toHaveReturnedWith(1)
+    } finally {
+      chat.mockRestore()
+      discovery.mockRestore()
+    }
+  })
+
+  it('confirms startup cleanup when an ACP executable disappeared', async () => {
+    const { config, target } = localLaunch({
+      ...fixtureConfig('acp', 'normal'),
+      executableOverride: path.join(cwd, 'missing-cli')
+    })
+    const onStartupReleased = vi.fn()
+    await expect(
+      connectAcp(
+        { sessionId: 'session', agentId: 'agent', modelId: 'runtime:agent', localTarget: target, onStartupReleased },
+        config,
+        cwd
+      )
+    ).rejects.toThrow()
+    expect(onStartupReleased).toHaveBeenCalledOnce()
+  })
 
   it('uses the Antigravity launch flag when the Agent requests bypass and ACP does not advertise it', async () => {
     const { config, target } = localLaunch({
@@ -1473,10 +1527,12 @@ describe('local protocol processes', () => {
     const models = [
       { id, name: 'K2.8 Preview', _meta: hint },
       { id: 'kimi-code/k3-256k', name: 'K3-256k' },
-      { id, name: 'Different release' }
+      { id, name: 'Different release' },
+      { id: 'kimi-code/k3.2-flash', name: 'K3.2 Flash' },
+      { id: 'kimi-code/k3.1-pro', name: 'K3.1 Pro' }
     ]
     try {
-      const [preview, restricted, unknown] = enrichLocalAgentModels(models, 'kimi')
+      const [preview, restricted, unknown, flash, pro] = enrichLocalAgentModels(models, 'kimi')
       expect(preview).toMatchObject({
         id,
         name: 'K2.8 Preview',
@@ -1488,6 +1544,19 @@ describe('local protocol processes', () => {
       })
       expect(restricted).toMatchObject({ id: 'kimi-code/k3-256k', registryModel: { id: 'kimi-k3' } })
       expect(unknown).toEqual(models[2])
+      expect(pro).toMatchObject({ id: 'kimi-code/k3.1-pro', registryModel: { id: 'kimi-k3-1-pro' } })
+      expect(flash).toMatchObject({
+        id: 'kimi-code/k3.2-flash',
+        registryModel: {
+          capabilities: expect.arrayContaining([
+            'function-call',
+            'reasoning',
+            'image-recognition',
+            'video-recognition'
+          ]),
+          inputModalities: ['text', 'image', 'video']
+        }
+      })
       const [oss, orchestrator] = enrichLocalAgentModels(
         [
           { id: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)' },
@@ -1550,6 +1619,101 @@ describe('local protocol processes', () => {
     expect(request.params).toMatchObject(
       protocol === 'acp' ? { configId: 'model', value: 'fixture-model' } : { model: 'fixture-model' }
     )
+  })
+
+  it.each([undefined, 'native-session'])(
+    'uses the bound gateway model in Codex with resume token %s',
+    async (resume) => {
+      const model = 'openai:gpt-6-luna'
+      const modelProvider = 'cherry-studio'
+      const dispose = vi.fn(async () => {})
+      const resolveLaunch = codexLaunch.resolveCodexLaunch
+      const launch = vi.spyOn(codexLaunch, 'resolveCodexLaunch').mockImplementationOnce(async (...args) => ({
+        ...(await resolveLaunch(...args)),
+        modelBinding: { model, args: [], env: {}, files: {}, dispose }
+      }))
+
+      try {
+        const { connection, closeAndDrain } = create('codex', 'normal', resume ? 'gpt-6-luna' : undefined)
+        await connection.start(cwd, resume)
+
+        const method = resume ? 'thread/resume' : 'thread/start'
+        const wire = await readWire()
+        expect(wire).toContainEqual(
+          expect.objectContaining({ method, params: expect.objectContaining({ model, modelProvider }) })
+        )
+        expect(connection.localSessionInfo.activeModel?.id).toBe(model)
+
+        await closeAndDrain()
+        expect(dispose).toHaveBeenCalledTimes(1)
+      } finally {
+        launch.mockRestore()
+      }
+    }
+  )
+
+  it('rejects resuming a native Codex thread with a gateway provider so the caller rebuilds with history', async () => {
+    const model = 'openai:gpt-6-luna'
+    const modelProvider = 'cherry-studio'
+    const dispose = vi.fn(async () => {})
+    const resolveLaunch = codexLaunch.resolveCodexLaunch
+    const launch = vi.spyOn(codexLaunch, 'resolveCodexLaunch').mockImplementation(async (...args) => ({
+      ...(await resolveLaunch(...args)),
+      modelBinding: { model, args: [], env: {}, files: {}, dispose }
+    }))
+
+    try {
+      const { connection } = create('codex', 'codex-provider-mismatch', 'gpt-6-luna')
+      await expect(connection.start(cwd, 'native-session')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
+      const wire = await readWire()
+      expect(wire).toContainEqual(
+        expect.objectContaining({
+          method: 'thread/resume',
+          params: expect.objectContaining({ model, modelProvider, threadId: 'native-session' })
+        })
+      )
+      expect(wire.some(({ method }) => method === 'thread/start')).toBe(false)
+      expect(dispose).toHaveBeenCalledTimes(1)
+    } finally {
+      launch.mockRestore()
+    }
+  })
+
+  it('starts a fresh Codex thread with the gateway provider when prewarm resume mismatches', async () => {
+    const model = 'openai:gpt-6-luna'
+    const modelProvider = 'cherry-studio'
+    const dispose = vi.fn(async () => {})
+    const resolveLaunch = codexLaunch.resolveCodexLaunch
+    const launch = vi.spyOn(codexLaunch, 'resolveCodexLaunch').mockImplementationOnce(async (...args) => ({
+      ...(await resolveLaunch(...args)),
+      modelBinding: { model, args: [], env: {}, files: {}, dispose }
+    }))
+
+    try {
+      const { connection, closeAndDrain } = create('codex', 'codex-provider-mismatch')
+      if (!(connection instanceof CodexSessionHost)) throw new Error('Expected Codex fixture')
+      await connection.start(cwd, { kind: 'empty-prewarm', threadId: 'stale-prewarm-thread' })
+
+      const wire = await readWire()
+      expect(wire).toContainEqual(
+        expect.objectContaining({
+          method: 'thread/resume',
+          params: expect.objectContaining({ model, modelProvider, threadId: 'stale-prewarm-thread' })
+        })
+      )
+      expect(wire).toContainEqual(
+        expect.objectContaining({
+          method: 'thread/start',
+          params: expect.objectContaining({ model, modelProvider })
+        })
+      )
+      expect(connection.localSessionInfo.activeModel?.id).toBe(model)
+
+      await closeAndDrain()
+      expect(dispose).toHaveBeenCalledTimes(1)
+    } finally {
+      launch.mockRestore()
+    }
   })
 
   it('sends the advertised ACP model ID for a provider-configured model', async () => {
@@ -1980,6 +2144,19 @@ describe('local protocol processes', () => {
     toolApprovalRegistry.dispatch(approval.request.approvalId, { approved: true })
     await sending
     expect(JSON.parse(text())).toMatchObject({ output: expect.stringContaining(expected), exitStatus: { exitCode } })
+  })
+
+  it('runs an ACP terminal with a relative cwd inside the session workspace', async () => {
+    const sub = path.join(cwd, 'sub')
+    await mkdir(sub)
+    const { connection, events, text } = create('acp', 'terminal-relative-cwd')
+    await connection.start(cwd)
+    const sending = connection.send(input)
+    const approval = await waitForApproval(events)
+    expect(approval.request.input.cwd).toBe(sub)
+    toolApprovalRegistry.dispatch(approval.request.approvalId, { approved: true })
+    await sending
+    expect(JSON.parse(text())).toMatchObject({ output: await realpath(sub), exitStatus: { exitCode: 0 } })
   })
 
   it('performs declared file and terminal callbacks only after write/execution approval', async () => {
@@ -3189,6 +3366,42 @@ describe('local protocol processes', () => {
     await overridden.drained
   })
 
+  it('keeps Antigravity usable when the server has no model control for a saved Agent preference', async () => {
+    const { connection, events, text, closeAndDrain } = create('acp', 'no-models', 'saved-model', 'antigravity-acp')
+    await connection.start(cwd)
+    expect(connection.localSessionInfo.modelSelection).toBe('unsupported')
+    expect(connection.localSessionInfo.activeModel).toBeUndefined()
+    await connection.send(input)
+    await connection.send(input)
+    await closeAndDrain()
+    const readings = events.flatMap((event) =>
+      event.type === 'context-usage' && event.result.status === 'confirmed' ? [event.result.value.model] : []
+    )
+    expect(readings).toEqual(['', ''])
+    expect(text()).toBe('turn 1: helloturn 2: hello')
+  })
+
+  it('rejects an explicit Antigravity model override without a model selector', async () => {
+    const { connection, closeAndDrain } = create(
+      'acp',
+      'no-models',
+      'requested-model',
+      'antigravity-acp',
+      undefined,
+      false,
+      true
+    )
+    await expect(connection.start(cwd)).rejects.toThrow('This ACP session does not support model switching')
+    await closeAndDrain()
+  })
+
+  it('still applies the saved Antigravity preference when the session offers model selection', async () => {
+    const { connection, closeAndDrain } = create('acp', 'normal', 'fixture-model', 'antigravity-acp')
+    await connection.start(cwd)
+    expect(connection.localSessionInfo.activeModel?.id).toBe('fixture-model')
+    await closeAndDrain()
+  })
+
   it('advertises writeTextFile: false and terminal: false for antigravity-acp while keeping defaults for other ACP agents', async () => {
     const anti = create('acp', 'normal', undefined, 'antigravity-acp')
     await anti.connection.start(cwd)
@@ -3766,6 +3979,9 @@ describe('local protocol processes', () => {
     const sending = connection.send(input)
 
     const writeApproval = await waitForApproval(events)
+    expect(
+      ToolApprovalPromptSchema.parse(writeApproval.request.providerMetadata?.cherry?.approval).denialDelivery
+    ).toBeUndefined()
     const writeSessionOpt = ToolApprovalPromptSchema.parse(
       writeApproval.request.providerMetadata?.cherry?.approval
     ).options.find((option) => option.decision === 'acceptForSession')
@@ -3935,22 +4151,19 @@ describe('local protocol processes', () => {
     })
     await known.connection.send(input)
     await vi.waitFor(() =>
-      expect(known.events.some((event) => event.type === 'context-usage' && event.result.status === 'confirmed')).toBe(
-        true
-      )
-    )
-    expect(known.events).toContainEqual({
-      type: 'context-usage',
-      result: {
-        status: 'confirmed',
-        value: {
-          model: 'gpt-5-codex',
-          revision: expect.any(String),
-          basis: 'last-request',
-          used: { tokens: 200, precision: 'reported' }
+      expect(known.events).toContainEqual({
+        type: 'context-usage',
+        result: {
+          status: 'confirmed',
+          value: {
+            model: 'gpt-5-codex',
+            revision: expect.any(String),
+            basis: 'last-request',
+            used: { tokens: 200, precision: 'reported' }
+          }
         }
-      }
-    })
+      })
+    )
     await known.closeAndDrain()
 
     const nativeWindow = create('codex', 'codex-usage-native-window', 'codex/gpt-6.2-sol')
@@ -3999,6 +4212,9 @@ describe('local protocol processes', () => {
     await agyWarn.connection.start(cwd)
     const sending = agyWarn.connection.send(input)
     const approval = await waitForApproval(agyWarn.events)
+    expect(ToolApprovalPromptSchema.parse(approval.request.providerMetadata?.cherry?.approval).denialDelivery).toBe(
+      'followUp'
+    )
     const options = ToolApprovalPromptSchema.parse(approval.request.providerMetadata?.cherry?.approval).options
     expect(options).toContainEqual({
       optionId: 'always-native',
@@ -5358,6 +5574,30 @@ describe('local protocol processes', () => {
     await closeAndDrain()
   })
 
+  it('exposes an ACP child waiting for input in the background snapshot', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'subagent-needs-action',
+      `
+      function handleMessage({ id, method }) {
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-root' })
+        if (method === 'session/prompt') {
+          update('s-root', {
+            sessionUpdate: 'subagent_update', sessionId: 'child', state: { state: 'requires_action' }
+          })
+          return reply(id, { stopReason: 'end_turn' })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+    expect(events.filter((event) => event.type === 'background-tasks').flatMap((event) => event.tasks)).toContainEqual(
+      expect.objectContaining({ id: 'child', type: 'subagent', requiresAction: true })
+    )
+  })
+
   it('republishes background-task-event when a running subagent gains or loses cancel capability without a state update', async () => {
     const { connection, events, closeAndDrain } = await createInlineAcp(
       'subagent-capability-transition',
@@ -6107,5 +6347,49 @@ describe('local protocol processes', () => {
 
     await sending
     await closeAndDrain()
+  })
+
+  it('preserves turnEnded unknown-result metadata on built-in ACP tool calls when turn finishes mid-call', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'builtin-acp-turn-ended-unknown-result',
+      `
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-turn' })
+        if (method === 'session/prompt') {
+          update('s-turn', {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'kb-mid-1',
+            title: 'kb_search',
+            name: 'mcp__knowledge__kb_search',
+            kind: 'search',
+            status: 'in_progress',
+            rawInput: { query: 'canonical tools' }
+          })
+          reply(id, { stopReason: 'end_turn' })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+
+    const settledPart = observedParts(events).findLast(
+      (chunk) => chunk.type === 'dynamic-tool' && chunk.toolCallId === 'kb-mid-1'
+    )
+    expect(settledPart).toMatchObject({
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'custom',
+            customType: 'cherry:kb_search',
+            status: 'in_progress',
+            turnEnded: true
+          }
+        }
+      }
+    })
   })
 })

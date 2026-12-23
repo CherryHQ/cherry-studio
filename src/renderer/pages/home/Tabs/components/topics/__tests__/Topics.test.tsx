@@ -395,7 +395,7 @@ vi.mock('react-i18next', () => ({
         if (key === 'chat.list.custom_groups.delete') return 'Delete Group'
         if (key === 'chat.list.custom_groups.delete_confirm_title') return 'Delete Group?'
         if (key === 'chat.list.custom_groups.delete_confirm_description')
-          return 'Conversations in this group will not be deleted.'
+          return `Conversations in "${options?.name ?? ''}" will be preserved and returned to their default group.`
         if (key === 'chat.list.custom_groups.error.assign_failed_after_create')
           return `Group "${options?.name ?? ''}" created, assign failed`
         if (key === 'common.group.name_max_length') return `Group name must be ${options?.max} characters or fewer`
@@ -525,6 +525,7 @@ import type { ResourceListRevealRequest } from '@renderer/components/chat/resour
 import { getChatDraftCacheKey, writeChatDraftCache } from '@renderer/components/composer/variants/chat/chatDraftCache'
 import type * as TopicDataApiModule from '@renderer/hooks/useTopic'
 import type { Topic } from '@renderer/types/topic'
+import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
 import {
   applyOptimisticTopicDisplayMove,
   TOPIC_PINNED_GROUP_ID,
@@ -532,6 +533,7 @@ import {
 } from '@renderer/utils/chat/topicsHelpers'
 import type { Pin } from '@shared/data/types/pin'
 import type { Topic as ApiTopic } from '@shared/data/types/topic'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
 
 import {
   clearPendingTopicImageActionsForTest,
@@ -1643,9 +1645,11 @@ describe('Topics', () => {
     expect(menuContent ?? null).toBeInTheDocument()
     expect(menuContent).not.toHaveTextContent('Edit Assistant')
 
-    expect(Array.from(menuContent?.querySelectorAll('[data-testid="context-menu-separator"]') ?? [])).toHaveLength(2)
-    expect(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' })).toBeEnabled()
-    expect(within(menuContent as HTMLElement).getByRole('button', { name: /Delete Permanently/ })).toBeEnabled()
+    const menu = within(menuContent as HTMLElement)
+    const archive = menu.getByRole('button', { name: 'Archive' })
+    expect(archive).toBeEnabled()
+    expect(archive.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+    expect(menu.getByRole('button', { name: /Delete Permanently/ })).toBeEnabled()
   })
 
   it('does not delete a topic until permanent deletion is confirmed', async () => {
@@ -1930,32 +1934,53 @@ describe('Topics', () => {
     )
   })
 
-  it('opens a topic message page in a new app tab from the context menu', async () => {
-    const { getByText } = renderTopicList()
+  it('groups both open destinations for the current topic', async () => {
+    const { getByText, setActiveTopic } = renderTopicList({
+      activeTopic: createRendererTopic({ id: 'topic-a', assistantId: 'assistant-1', name: 'Alpha topic' }),
+      onSetPanePosition: vi.fn(),
+      panePosition: 'left'
+    })
 
-    fireEvent.contextMenu(getByText('Gamma topic'))
-    const gammaMenu = getByText('Gamma topic').closest('[data-testid="context-menu"]')
-    const menuContent = gammaMenu?.querySelector('[data-testid="context-menu-content"]')
+    const row = getByText('Alpha topic')
+    fireEvent.contextMenu(row)
+    const menu = row.closest('[data-testid="context-menu"]')
+    const getMenuContent = () => within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement)
+    const menuContent = getMenuContent()
+    const openInTab = menuContent.getByRole('button', { name: 'Open in new tab' })
+    const openInWindow = menuContent.getByRole('button', { name: 'Open in New Window' })
+    expect(openInTab.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+    expect(openInTab.nextElementSibling).toBe(openInWindow)
+    expect(openInWindow.nextElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
     const animationFrameCallbacks: FrameRequestCallback[] = []
     const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
       animationFrameCallbacks.push(callback)
       return animationFrameCallbacks.length
     })
+    const flushMenuAction = () => {
+      act(() => {
+        for (const callback of animationFrameCallbacks.splice(0)) callback(0)
+      })
+    }
 
-    fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Open in new tab' }))
+    try {
+      fireEvent.click(openInTab)
+      flushMenuAction()
+      expect(tabsContextMocks.openTab).toHaveBeenCalledWith('/app/chat?topicId=topic-a', {
+        forceNew: true,
+        title: 'Alpha topic'
+      })
 
-    expect(tabsContextMocks.openTab).not.toHaveBeenCalled()
-
-    act(() => {
-      for (const callback of animationFrameCallbacks.splice(0)) {
-        callback(0)
-      }
-    })
-    expect(tabsContextMocks.openTab).toHaveBeenCalledWith('/app/chat?topicId=topic-c', {
-      forceNew: true,
-      title: 'Gamma topic'
-    })
-    requestAnimationFrameSpy.mockRestore()
+      fireEvent.contextMenu(row)
+      fireEvent.click(getMenuContent().getByRole('button', { name: 'Open in New Window' }))
+      flushMenuAction()
+      expect(ipcMocks.request).toHaveBeenCalledWith(
+        'tab.detach',
+        expect.objectContaining({ url: '/app/chat?topicId=topic-a', title: 'Alpha topic', type: 'route' })
+      )
+      expect(setActiveTopic).not.toHaveBeenCalled()
+    } finally {
+      requestAnimationFrameSpy.mockRestore()
+    }
   })
 
   it('shows loading while exporting a right-clicked topic as an image without switching topics', async () => {
@@ -2183,6 +2208,33 @@ describe('Topics', () => {
     await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith('Automatic rename failed'))
     await vi.waitFor(() => expect(topicRenameMocks.cancelTopicRenaming).toHaveBeenCalledWith('topic-a'))
     expect(topicRenameMocks.finishTopicRenaming).not.toHaveBeenCalled()
+  })
+
+  // Observed in 2.2.10: the naming toast appended the provider's English message to its localized title.
+  it('hands a provider naming failure to the localized error toast instead of appending its message', async () => {
+    const failure = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, 'Cherry Cloud model is unavailable', {
+      name: 'ModelUnavailableError',
+      message: 'Cherry Cloud model is unavailable',
+      stack: null
+    })
+    vi.mocked(fetchMessagesSummary).mockResolvedValueOnce({ text: null, error: failure })
+    topicRenameMocks.getTopicMessages.mockResolvedValueOnce([{}, {}])
+    const { getByText } = renderTopicList()
+
+    fireEvent.contextMenu(getByText('Alpha topic'))
+    const alphaMenu = getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
+    await act(async () => {
+      fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Generate conversation name' }))
+    })
+
+    await vi.waitFor(() =>
+      expect(toast.errorFromException).toHaveBeenCalledExactlyOnceWith(failure, {
+        title: 'message.error.fetchTopicName'
+      })
+    )
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(topicDataMocks.updateTopic).not.toHaveBeenCalled()
   })
 
   it('deletes from the shared context menu without opening a confirmation', async () => {
@@ -2808,6 +2860,20 @@ describe('Topics', () => {
 
     expect(topicStreamStatusMocks.markSeen).toHaveBeenCalledTimes(1)
     expect(topicStreamStatusMocks.markSeen).toHaveBeenCalledWith('topic-a')
+  })
+
+  it('shows every topic in the right panel without clicking Show more', () => {
+    renderTopicList({
+      assistantIdFilter: 'assistant-1',
+      assistantTopicsSource: createAssistantTopicsSource(withEarlierTopic(createTopicPageItems(56))),
+      presentation: 'right-panel'
+    })
+
+    for (let index = 1; index <= 56; index++) {
+      expect(getByRowText(`Topic ${index}`)).toBeInTheDocument()
+    }
+    expect(getByRowText('Earlier topic')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show more conversations' })).not.toBeInTheDocument()
   })
 
   it.each(['time', 'assistant'])(
@@ -4900,11 +4966,16 @@ describe('Topics', () => {
       // Delete custom group from header More menu
       await user.click(within(customGroupHeader).getByRole('button', { name: 'More' }))
       fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete Group' }))
-      await waitFor(() =>
+      await waitFor(() => {
+        expect(confirmActionShow).toHaveBeenCalledWith(
+          expect.objectContaining({
+            content: 'Conversations in "Focus Group" will be preserved and returned to their default group.'
+          })
+        )
         expect(groupReorderMocks.deleteGroup).toHaveBeenCalledWith({
           params: { id: TOPIC_GROUP_A.id }
         })
-      )
+      })
       await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith('Deleted'))
 
       // Context menu Move to Group on regular topic + Remove from Group on grouped topic + New Group

@@ -1,6 +1,6 @@
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'ai'
-import { omit } from 'es-toolkit'
+import { isPlainObject, omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
@@ -11,17 +11,25 @@ import { loggerService } from '@logger'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import { collectMcpToolResources } from '@main/ai/messages/mcpToolResources'
+import { bindChatApprovals } from '@main/ai/toolApproval/chatGate'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import type { AutomationRun } from '@main/services/automation'
+import { knowledgeMcp } from '@main/services/plugins/builtin/knowledge/plugin'
+import {
+  browserPlugin,
+  isAutomationSurfaceEnabled,
+  isPluginToolEnabled,
+  citableToolNames,
+  computerUsePlugin,
+  genUiPlugin,
+  isBuiltinEnabled,
+  imagePlugin,
+  webPlugin,
+  knowledgePlugin
+} from '@main/services/plugins/builtinAgentPlugins'
 import { getProviderById, getProviderForCapability, isPermanentWebSearchConfigError } from '@main/services/webSearch'
 import { mergeHeaders } from '@main/utils/http'
-import {
-  FS_READ_TOOL_NAME,
-  KB_READ_TOOL_NAME,
-  KB_SEARCH_TOOL_NAME,
-  WEB_FETCH_TOOL_NAME,
-  WEB_SEARCH_TOOL_NAME
-} from '@shared/ai/builtinTools'
+import { FS_READ_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
 import type { WebSearchCapability } from '@shared/data/preference/preferenceTypes'
 import { isCodexProviderId } from '@shared/data/presets/codex'
@@ -37,6 +45,7 @@ import { getBaseModelName, isFunctionCallingModel } from '@shared/utils/model'
 import {
   finalizeWebToolRoutes,
   isSupportFastMode,
+  matchesPreset,
   resolveEndpointDialect,
   resolveWebToolRoutes,
   type WebToolRoutes
@@ -46,7 +55,14 @@ import { getWebSearchFallbackProviderIds, resolveReadyWebSearchProvider } from '
 import { resolveRequestContextSettings } from '../../../contextBuild/resolveRequestContextSettings'
 import type { FileAttachmentRef } from '../../../messages/attachmentTypes'
 import { collectRetainedContext, type RetainedContext } from '../../../messages/retainedContext'
-import { applyHttpTrace, type AgentRuntimeTraceContext } from '../../../observability'
+import {
+  applyHttpTrace,
+  type AgentRuntimeTraceContext,
+  type ProviderExchangeAttempt,
+  resolveHttpTraceAttempt
+} from '../../../observability'
+import { CODEX_SKIP_WEBSOCKET } from '../../../provider/codex'
+import { buildConversationHeaders } from '../../../provider/conversationHeader'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
 import { resolveSdkConfig } from '../../../provider/sdkConfig'
@@ -82,8 +98,8 @@ import { getCustomParameters } from '../../../utils/reasoning'
 import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
 import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
+import { observeChatBodyPlugin } from '../retry/chatBodyRetry'
 import { withoutChatStreamUsage } from '../retry/chatStreamOptionsRetry'
-import { observeChatBudgetPlugin } from '../retry/chatTokenFieldRetry'
 import { assembleSystemPrompt } from './assembleSystemPrompt'
 import { buildTelemetry } from './buildTelemetry'
 import { resolveCapabilities } from './capabilities'
@@ -97,16 +113,11 @@ import { type NativeFileSupport, resolveNativeFileSupport } from './nativeFileSu
 import type { RequestScope, SdkConfig } from './scope'
 
 const logger = loggerService.withContext('buildAgentParams')
-const CITABLE_BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
-  WEB_SEARCH_TOOL_NAME,
-  WEB_FETCH_TOOL_NAME,
-  KB_SEARCH_TOOL_NAME,
-  KB_READ_TOOL_NAME
-])
 const NO_WEB_TOOL_ROUTES: WebToolRoutes = { webSearch: 'none', webFetch: 'none' }
 
 export interface BuildAgentParamsInput {
   traceContext?: AgentRuntimeTraceContext
+  providerExchangeAttempt?: ProviderExchangeAttempt
   request: AiChatRequest & {
     system?: string
     messageId?: string
@@ -156,6 +167,13 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   )
   const replayRouteId = getReplayRouteId(provider.id, resolvedEndpoint.endpointType, sdkConfig)
   applyHttpTrace(sdkConfig.providerSettings, {
+    attempt: request.utilityTask
+      ? undefined
+      : resolveHttpTraceAttempt(
+          input.providerExchangeAttempt?.topicId ?? request.conversation.topicId,
+          input.providerExchangeAttempt?.messageId ?? request.messageId,
+          input.providerExchangeAttempt
+        ),
     topicId: input.traceContext?.topicId ?? request.conversation.topicId,
     modelName: model.name ?? model.id
   })
@@ -206,11 +224,11 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
               (toolSignals.hasAnyKnowledgeBase && knowledgeBaseIds.length > 0) ||
               hasFileAttachments ||
               Object.keys(request.callOverrides?.tools ?? {}).length > 0 ||
-              assistant?.settings.enableGenerateImage === true
+              (assistant?.settings.enableGenerateImage === true && isPluginToolEnabled(imagePlugin, 'generate_image'))
             : false,
           reasoningEffort: request.reasoningEffort ?? assistant?.settings.reasoning_effort
         })
-  const { tools, deferredEntries, hasCitableTools, mcpToolIds, mcpResourceServerIds, mcpServerIds } = toolSignals
+  const { tools, deferredEntries, citableTools, mcpToolIds, mcpResourceServerIds, mcpServerIds } = toolSignals
     ? await resolveTools(
         request,
         assistant,
@@ -225,7 +243,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     : {
         tools: request.contextOwner === 'caller' && !request.disableTools ? request.callOverrides?.tools : undefined,
         deferredEntries: [] as ToolEntry[],
-        hasCitableTools: false,
+        citableTools: [],
         mcpToolIds: new Set<string>(),
         mcpResourceServerIds: new Set<string>(),
         mcpServerIds: new Set<string>()
@@ -251,6 +269,34 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
     : model
   const customParameters = extractAiSdkStandardParams(getCustomParameters(model))
+  const isDeepSeek = runtimeProviderId === 'deepseek' || matchesPreset(provider, 'deepseek')
+  if (isDeepSeek) {
+    // Raw body passthrough and Responses effort forwarding would otherwise ship blank or whitespace-padded values.
+    const { providerParams } = customParameters
+    const { reasoning_effort: effort, thinking } = providerParams
+    if (typeof effort === 'string') {
+      const trimmed = effort.trim()
+      if (!trimmed) delete providerParams.reasoning_effort
+      else providerParams.reasoning_effort = trimmed
+    }
+    if (runtimeProviderId === 'deepseek' && isPlainObject(thinking) && thinking.type === undefined) {
+      delete providerParams.thinking
+    }
+    // @ai-sdk/deepseek rejects blank namespace values that would override the base effort.
+    if (runtimeProviderId === 'deepseek') {
+      for (const namespaceKey of new Set([sdkConfig.providerOptionsKey, provider.id])) {
+        if (!Object.hasOwn(providerParams, namespaceKey)) continue
+        const namespace = providerParams[namespaceKey]
+        if (
+          isPlainObject(namespace) &&
+          typeof namespace.reasoningEffort === 'string' &&
+          !namespace.reasoningEffort.trim()
+        ) {
+          providerParams[namespaceKey] = omit(namespace, ['reasoningEffort'])
+        }
+      }
+    }
+  }
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
     request.callOverrides?.maxOutputTokens,
@@ -295,14 +341,14 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
                 throw new Error('Conversation owner changed')
               const settings = assistantDataService.getById(assistant.id).settings
               return {
+                traceOperation: (runId, attributes) =>
+                  application.get('AiStreamManager').recordComputerOperation(topicId, runId, attributes),
                 computerApproval: { bypass: false, windowId: request.interactionWindowId },
                 browser:
                   toolSignals?.browserEnabled === true &&
                   settings.enableBrowser !== false &&
-                  application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-                computer:
-                  toolSignals?.computerUseEnabled === true &&
-                  application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
+                  isPluginToolEnabled(browserPlugin, 'js'),
+                computer: toolSignals?.computerUseEnabled === true && isPluginToolEnabled(computerUsePlugin, 'js')
               }
             },
             signal ? AbortSignal.any([signal, automationAbort.signal]) : automationAbort.signal
@@ -331,6 +377,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     toolOutputCharCap: contextSettings.truncateThreshold
   }
 
+  bindChatApprovals(requestContext, request.messages ?? [])
   const scope: RequestScope = {
     request,
     signal,
@@ -374,7 +421,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
             model,
             tools,
             deferredEntries,
-            hasCitableTools,
+            citableTools,
             webSearchEnabled: finalWebToolRoutes.webSearch !== 'none',
             mcpInstructions
           })
@@ -421,7 +468,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     // The innermost adapter classifies failures before recovery or retry can observe them.
     plugins: [
       ...contributions.modelAdapters,
-      ...(endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ? [observeChatBudgetPlugin] : []),
+      ...(endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ? [observeChatBodyPlugin] : []),
       providerErrorBoundaryPlugin
     ],
     system,
@@ -531,23 +578,21 @@ async function resolveRequestToolSignals(
       request.conversation.topicId &&
       assistant &&
       assistant.settings.enableBrowser !== false &&
-      application.get('PreferenceService').get('app.browser.agent_control.enabled')
+      isAutomationSurfaceEnabled(browserPlugin)
     ),
     computerUseEnabled: Boolean(
       request.conversation.topicId &&
       assistant &&
       request.contextOwner !== 'caller' &&
-      application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
+      isAutomationSurfaceEnabled(computerUsePlugin)
     ),
     // Conversations only: a caller without a topic has no message list to draw the UI in, and a
     // one-shot window cannot send the message a Button fills in.
     genUiEnabled: Boolean(
-      request.conversation.topicId &&
-      !request.oneShot &&
-      assistant &&
-      application.get('PreferenceService').get('chat.gen_ui.enabled')
+      request.conversation.topicId && !request.oneShot && assistant && isPluginToolEnabled(genUiPlugin, 'render_ui')
     ),
-    hasAnyKnowledgeBase: resolveHasAnyKnowledgeBase()
+    hasAnyKnowledgeBase:
+      knowledgeMcp.tools.some((name) => isPluginToolEnabled(knowledgePlugin, name)) && resolveHasAnyKnowledgeBase()
   }
 }
 
@@ -569,7 +614,7 @@ export async function resolveTools(
 ): Promise<{
   tools: ToolSet | undefined
   deferredEntries: ToolEntry[]
-  hasCitableTools: boolean
+  citableTools: string[]
   mcpToolIds: ReadonlySet<string>
   mcpResourceServerIds: ReadonlySet<string>
   mcpServerIds: ReadonlySet<string>
@@ -582,7 +627,9 @@ export async function resolveTools(
     await syncMcpToolsToRegistry(undefined, { selectedToolIds: mcpToolIds })
   }
 
-  const paintingModel = resolveConfiguredPaintingModel()
+  const paintingModel = isPluginToolEnabled(imagePlugin, 'generate_image')
+    ? resolveConfiguredPaintingModel()
+    : undefined
   const selected = registry.selectActive({
     assistant,
     paintingModel: paintingModel ?? undefined,
@@ -611,7 +658,7 @@ export async function resolveTools(
     producers.length === 1 &&
     producers[0].name === FS_READ_TOOL_NAME
       ? selected.filter((entry) => entry.name !== FS_READ_TOOL_NAME)
-      : selected
+      : selected.filter((entry) => !clientToolNames.has(entry.name))
   let tools: ToolSet | undefined
   if (activeEntries.length > 0) {
     tools = {}
@@ -627,20 +674,16 @@ export async function resolveTools(
   const requestRegistry = new ToolRegistry()
   for (const entry of activeEntries) requestRegistry.register(entry)
   const exposed = await applyDeferExposition(tools, requestRegistry, model.contextWindow)
-  const hasCitableTools = activeEntries.some(
-    (entry) => CITABLE_BUILTIN_TOOL_NAMES.has(entry.name) && !clientToolNames.has(entry.name)
-  )
+  const citableTools = activeEntries.map((entry) => entry.name).filter((name) => citableToolNames.has(name))
   return {
     tools: exposed.tools,
     deferredEntries: exposed.deferredEntries,
-    hasCitableTools,
+    citableTools,
     mcpToolIds,
     mcpResourceServerIds,
     mcpServerIds: new Set([
       ...mcpResourceServerIds,
-      ...activeEntries.flatMap((entry) =>
-        entry.namespace.startsWith('mcp:') && !clientToolNames.has(entry.name) ? [entry.namespace.slice(4)] : []
-      )
+      ...activeEntries.flatMap((entry) => (entry.namespace.startsWith('mcp:') ? [entry.namespace.slice(4)] : []))
     ])
   }
 }
@@ -659,12 +702,13 @@ async function resolveRequestWebToolRoutes(
 
   const preferenceService = application.get('PreferenceService')
   const clientWebToolsEnabled = assistant.settings.enableWebSearch === true
-  const [clientSearchAvailable, clientFetchAvailable] = clientWebToolsEnabled
-    ? await Promise.all([
-        resolveClientWebCapabilityAvailability('searchKeywords'),
-        resolveClientWebCapabilityAvailability('fetchUrls')
-      ])
-    : [false, false]
+  const [clientSearchAvailable, clientFetchAvailable] =
+    clientWebToolsEnabled && isBuiltinEnabled(webPlugin.id)
+      ? await Promise.all([
+          isPluginToolEnabled(webPlugin, 'web_search') && resolveClientWebCapabilityAvailability('searchKeywords'),
+          isPluginToolEnabled(webPlugin, 'web_fetch') && resolveClientWebCapabilityAvailability('fetchUrls')
+        ])
+      : [false, false]
   const modelToolsPreferred = preferenceService.get('chat.web_search.model_tools_preferred')
 
   return resolveWebToolRoutes(model, provider, {
@@ -864,7 +908,8 @@ function buildAgentOptions(
 
   const sanitized = stripUnsupportedModelParams(
     { standardParams, providerOptions: effectiveProviderOptions, bodyParams },
-    model
+    model,
+    provider
   )
   const chatCompletions = endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   // The SDK adapter owns stream_options so raw parameters cannot restore it after repair.
@@ -874,8 +919,16 @@ function buildAgentOptions(
     sdkConfig.providerSettings.fetch = createCustomParamsFetch(
       sdkConfig.providerSettings.fetch ?? globalThis.fetch,
       customBodyParams,
-      chatCompletions
+      chatCompletions,
+      endpointType
     )
+  }
+  if (request.conversation.singleShot && isCodexProviderId(provider.id) && sdkConfig.providerSettings.fetch) {
+    const fetch = sdkConfig.providerSettings.fetch
+    sdkConfig.providerSettings.fetch = (input, init) => {
+      const probeInit = { ...init, [CODEX_SKIP_WEBSOCKET]: true }
+      return fetch(input, probeInit)
+    }
   }
   const finalProviderOptions =
     chatCompletions && !resolveEndpointDialect(provider, endpointType).streamOptions
@@ -884,9 +937,11 @@ function buildAgentOptions(
   const hasProviderOptions = Object.values(finalProviderOptions).some((ns) => Object.keys(ns ?? {}).length > 0)
 
   const { headers: callerHeaders, maxRetries } = request.requestOptions ?? {}
+  const { id, clearContextMarkerId } = request.conversation
+  const conversationId = clearContextMarkerId && isCodexProviderId(provider.id) ? `${id}:${clearContextMarkerId}` : id
   // A provider that keys on the conversation declared the header; the caller's own headers win.
   const headers = sdkConfig.conversationHeader
-    ? mergeHeaders({ [sdkConfig.conversationHeader]: request.conversation.id }, callerHeaders)
+    ? mergeHeaders(buildConversationHeaders(sdkConfig.conversationHeader, conversationId), callerHeaders)
     : callerHeaders
   const toolCallLimit = resolveToolCallLimit(assistant)
   const baseStopWhen = createToolCallLimitStopCondition(toolCallLimit)

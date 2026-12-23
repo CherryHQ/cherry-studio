@@ -22,6 +22,7 @@ beforeEach(() => {
   MockMainPreferenceServiceUtils.resetMocks()
   MockMainPreferenceServiceUtils.setPreferenceValue('app.computer_use.agent_control.enabled', true)
   const client = {
+    getCapabilities: async () => ({ platform: 'darwin', capabilities: [] }),
     openAppSession: async ({ appId }: { appId: string }) => ({
       id: appId,
       app: { id: appId, name: appId },

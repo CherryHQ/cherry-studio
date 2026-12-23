@@ -60,13 +60,12 @@ type PartialStreamingResponse = StreamingResponseFields & {
 }
 
 /**
- * Minimal usage type for streaming responses.
- * The SDK's ResponseUsage requires input_tokens_details and output_tokens_details,
- * but the details are only present when the usage projection carries them.
+ * `ResponseUsage` requires both detail objects and their counts, so only the
+ * gateway's cache-write extension is added to that shape.
  */
 type StreamingUsage = Pick<ResponseUsage, 'input_tokens' | 'output_tokens' | 'total_tokens'> & {
-  input_tokens_details?: Partial<ResponseUsage['input_tokens_details']> & { cache_write_tokens?: number }
-  output_tokens_details?: ResponseUsage['output_tokens_details']
+  input_tokens_details: ResponseUsage['input_tokens_details'] & { cache_write_tokens?: number }
+  output_tokens_details: ResponseUsage['output_tokens_details']
 }
 
 /**
@@ -172,26 +171,19 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   }
 
   /**
-   * Build usage object for streaming and non-streaming responses.
-   * The detailed breakdowns are forwarded only when the usage projection carries
-   * them — an absent breakdown stays absent rather than serializing as an explicit 0.
+   * Both detail objects and their counts are required by the Responses schema, so a
+   * breakdown the projection did not report is emitted as 0 instead of being omitted.
    */
   private buildUsage(): StreamingUsage {
     return {
       input_tokens: this.state.inputTokens,
       output_tokens: this.state.outputTokens,
       total_tokens: this.state.inputTokens + this.state.outputTokens,
-      ...(this.state.cacheReadTokens !== undefined || this.state.cacheWriteTokens !== undefined
-        ? {
-            input_tokens_details: {
-              ...(this.state.cacheReadTokens !== undefined ? { cached_tokens: this.state.cacheReadTokens } : {}),
-              ...(this.state.cacheWriteTokens !== undefined ? { cache_write_tokens: this.state.cacheWriteTokens } : {})
-            }
-          }
-        : {}),
-      ...(this.state.reasoningTokens !== undefined
-        ? { output_tokens_details: { reasoning_tokens: this.state.reasoningTokens } }
-        : {})
+      input_tokens_details: {
+        cached_tokens: this.state.cacheReadTokens ?? 0,
+        ...(this.state.cacheWriteTokens !== undefined ? { cache_write_tokens: this.state.cacheWriteTokens } : {})
+      },
+      output_tokens_details: { reasoning_tokens: this.state.reasoningTokens ?? 0 }
     }
   }
 

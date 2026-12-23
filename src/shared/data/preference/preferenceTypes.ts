@@ -11,7 +11,7 @@ import type { ShortcutBinding } from '@shared/utils/shortcut'
 
 import type { PreferenceSchemas } from './preferenceSchemas'
 
-export type { ConversationListSort } from '../types/conversationList'
+export type { AgentSessionShowConfig, AgentSessionShowField, ConversationListSort } from '../types/conversationList'
 
 /** DB-backed preferences only (stored in SQLite) */
 export type PreferenceDefaultScopeType = PreferenceSchemas['default']
@@ -40,10 +40,29 @@ export type PreferenceShortcutType = {
 /** Global menu presentation mode: native system menus or Cherry custom menus. */
 export type MenuPresentationMode = 'native' | 'cherry'
 
+export type TerminalCursorStyle = 'block' | 'bar' | 'underline'
+
 /** Side of a wide Agent file pane that holds the file tree. */
 export type AgentFilePaneTreePosition = 'left' | 'right'
 
 export type AgentDetailsSectionConfig = { id: string; visible: boolean }
+
+export type AgentWorkbenchDockPosition = 'right' | 'bottom'
+
+export type AgentWorkbenchConfig = {
+  order: string[]
+  pinnedIds: string[]
+  hiddenIds: string[]
+  dockPosition: AgentWorkbenchDockPosition
+}
+
+export type AgentWorkbenchHintsConfig = {
+  launcherHintDismissed: boolean
+  terminalDockHintDismissed: boolean
+  hasMovedDock: boolean
+  tipsDisabled: boolean
+  seenToolIds: string[] | null
+}
 
 export type OnboardingProviderSetupStatus = 'pending' | 'completed' | 'skipped'
 
@@ -144,7 +163,18 @@ export type TopicDisplayMode = 'time' | 'assistant'
 
 export type TopicTabPosition = 'left' | 'right'
 
-export type AgentSessionDisplayMode = 'time' | 'agent' | 'workdir'
+export type AgentSessionFilter =
+  | 'ordinary'
+  | 'scheduled'
+  | 'channel'
+  | 'imported'
+  | 'active'
+  | 'needs-you'
+  | 'idle'
+  | 'done'
+  | 'system'
+  | 'user'
+export type AgentSessionDisplayMode = 'time' | 'agent' | 'workdir' | 'status'
 
 export type BrowserStartPageMode = 'blank' | 'last' | 'custom'
 export type RemoteRelayMode = 'auto' | 'official' | 'custom'
@@ -162,7 +192,9 @@ export const SIDEBAR_FAVORITES = [
   'code_tools',
   'notes',
   'api_gateway',
+  'phone_remote',
   'usage',
+  'archive',
   'openclaw'
 ] as const
 
@@ -516,5 +548,7 @@ export type AdvertisedRemoteEndpoint = DirectEndpoint & {
   /** Original validated input for display; transport endpoints omit this field. */
   inputUrl?: string
 }
+
+export type HtmlArtifactDefaultView = 'preview' | 'code'
 
 export type ContextUsageDisplayFormat = 'compact' | 'exact'

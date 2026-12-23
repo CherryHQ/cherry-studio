@@ -37,6 +37,23 @@ export function derivePluginIdFromName(raw: string): string {
 }
 
 /**
+ * Derive a deterministic, collision-safe Agent Plugins v1.0.0 ID from a domain prefix,
+ * canonical identity string, and optional display label (truncated safely under 64 chars).
+ */
+export function deriveDeterministicPluginId(prefix: string, identity: string, label?: string): string {
+  const hash = createHash('sha256').update(identity).digest('hex').slice(0, 8)
+  const cleanPrefix = derivePluginIdFromName(prefix).replace(/\./g, '-').slice(0, 12).replace(/-+$/, '') || 'pkg'
+  const asciiSlug = (label ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  const maxSlugLen = Math.max(0, 64 - cleanPrefix.length - 2 - hash.length)
+  const slug = asciiSlug.slice(0, maxSlugLen).replace(/-+$/, '')
+  return derivePluginIdFromName(slug ? `${cleanPrefix}-${slug}-${hash}` : `${cleanPrefix}-${hash}`)
+}
+
+/**
  * Synchronous lexical containment check (does not touch the filesystem).
  */
 export function resolveContainedLexicalPath(
@@ -63,13 +80,16 @@ export function resolveContainedLexicalPath(
 export async function resolveContainedPath(
   rootDir: string,
   relativePath: string,
-  options?: { readonly requireDotSlash?: boolean }
+  options?: { readonly requireDotSlash?: boolean; readonly realRoot?: string }
 ): Promise<string | null> {
   const lexical = resolveContainedLexicalPath(rootDir, relativePath, options)
   if (!lexical) return null
 
   try {
-    const [realRoot, realTarget] = await Promise.all([fs.promises.realpath(rootDir), fs.promises.realpath(lexical)])
+    const [realRoot, realTarget] = await Promise.all([
+      options?.realRoot !== undefined ? Promise.resolve(options.realRoot) : fs.promises.realpath(rootDir),
+      fs.promises.realpath(lexical)
+    ])
     const rel = path.relative(realRoot, realTarget)
     if (rel && isOutsidePath(rel)) return null
     return realTarget
@@ -142,7 +162,18 @@ export async function sanitizeStagedPackageTree(rootDir: string): Promise<void> 
  * ignoring `.git` directories and rejecting any symlinks (staged trees must already be sanitized).
  */
 export async function computeDirectoryDigest(rootDir: string): Promise<string> {
+  return (await inspectPackageDigest(rootDir)).digest
+}
+
+export interface PackageDigest {
+  digest: string
+  fingerprint: string
+}
+
+/** Reuse a previously verified digest only while every file still has the same identity and change stamps. */
+export async function inspectPackageDigest(rootDir: string, previous?: PackageDigest): Promise<PackageDigest> {
   const realRoot = await fs.promises.realpath(rootDir)
+  const stamps = createHash('sha256')
   const files: string[] = []
 
   const walk = async (dir: string): Promise<void> => {
@@ -151,19 +182,25 @@ export async function computeDirectoryDigest(rootDir: string): Promise<string> {
     for (const entry of entries) {
       if (entry.name === '.git') continue
       const fullPath = path.join(dir, entry.name)
-      const stat = await fs.promises.lstat(fullPath)
+      const stat = await fs.promises.lstat(fullPath, { bigint: true })
       if (stat.isSymbolicLink()) {
         throw new Error(`Package contains unsupported symlink: ${path.relative(realRoot, fullPath)}`)
       }
       if (stat.isDirectory()) {
         await walk(fullPath)
       } else if (stat.isFile()) {
+        stamps
+          .update(fullPath)
+          .update('\0')
+          .update(`${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}\0`)
         files.push(fullPath)
       }
     }
   }
 
   await walk(realRoot)
+  const fingerprint = stamps.digest('hex')
+  if (previous?.fingerprint === fingerprint) return previous
   files.sort((a, b) => {
     const relA = path.relative(realRoot, a).split(path.sep).join('/')
     const relB = path.relative(realRoot, b).split(path.sep).join('/')
@@ -178,5 +215,10 @@ export async function computeDirectoryDigest(rootDir: string): Promise<string> {
     hash.update(await fs.promises.readFile(file))
     hash.update('\0')
   }
-  return `sha256:${hash.digest('hex')}`
+  return { digest: `sha256:${hash.digest('hex')}`, fingerprint }
+}
+
+/** Check whether `value` contains any non-ASCII code point (> 0x7f). */
+export function hasNonAsciiChars(value: string): boolean {
+  return Array.from(value).some((ch) => (ch.codePointAt(0) ?? 0) > 0x7f)
 }
