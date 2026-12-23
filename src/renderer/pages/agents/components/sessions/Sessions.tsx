@@ -1195,6 +1195,7 @@ const Sessions = ({
 
       if (deleteSessionsOnly) {
         await archiveAgentSessionsPopup.show({
+          agentId,
           agentName: agent?.name || t('common.unnamed'),
           sessionCount: isFullyLoaded
             ? sessionItemsRef.current.filter((session) => session.agentId === agentId).length

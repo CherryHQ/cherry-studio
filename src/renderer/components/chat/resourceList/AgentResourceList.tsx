@@ -488,6 +488,7 @@ export function AgentResourceList({
       try {
         if (deleteSessionsOnly) {
           await archiveAgentSessionsPopup.show({
+            agentId,
             agentName,
             sessionCount: isFullyLoaded ? sessions.filter((session) => session.agentId === agentId).length : undefined,
             t,

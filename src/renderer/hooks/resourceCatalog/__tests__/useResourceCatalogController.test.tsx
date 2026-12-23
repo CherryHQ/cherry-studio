@@ -714,7 +714,8 @@ describe('useResourceCatalogController', () => {
     } as unknown as ResourceItem
     const { result } = renderHook(() =>
       useResourceCatalogController('agent', {
-        onConfirmArchiveAgentSessions: (agentName, action) => archiveSessionsPopupMocks.show({ agentName, action })
+        onConfirmArchiveAgentSessions: (agent, action) =>
+          archiveSessionsPopupMocks.show({ agentId: agent.id, agentName: agent.name, action })
       })
     )
 

@@ -63,7 +63,8 @@ export function ResourceCatalogView({
   const { resourceError, refetch, gridProps, dialogs } = useResourceCatalogController(resourceType, {
     onOpenSkill,
     onLaunchSkill,
-    onConfirmArchiveAgentSessions: (agentName, action) => archiveAgentSessionsPopup.show({ agentName, t, action })
+    onConfirmArchiveAgentSessions: (agent, action) =>
+      archiveAgentSessionsPopup.show({ agentId: agent.id, agentName: agent.name, t, action })
   })
   const hasActiveDialog = Boolean(
     dialogs.assistantImportOpen ||

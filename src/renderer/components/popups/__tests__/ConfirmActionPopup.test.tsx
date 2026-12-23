@@ -132,8 +132,8 @@ describe('ConfirmActionPopup', () => {
     await act(async () => {})
 
     const alert = within(confirmDialog).getByRole('alert')
-    expect(alert).toHaveTextContent(i18n.t('common.error'))
-    expect(alert).toHaveTextContent('boom')
+    expect(alert).toHaveTextContent(i18n.t('error.unexpected'))
+    expect(alert).not.toHaveTextContent('boom')
     const details = within(alert).getByRole('button', { name: i18n.t('common.detail') })
     for (let step = 0; step < 10 && document.activeElement !== details; step++) await user.tab()
     expect(details).toHaveFocus()
@@ -173,6 +173,35 @@ describe('ConfirmActionPopup', () => {
 
     expect(action).toHaveBeenCalledTimes(2)
     await expect(result).resolves.toBe(true)
+  })
+
+  // Different confirmations failing with the same error must stay distinguishable in Details.
+  it('titles a failure with the caller summary and records its operation and record id in Details', async () => {
+    const user = userEvent.setup()
+    render(<PopupHost />)
+
+    act(() => {
+      void ConfirmActionPopup.show({
+        title: 'Delete provider',
+        okText: 'Delete',
+        failureTitle: 'Failed to delete',
+        operation: 'provider.delete',
+        recordId: 'provider-1',
+        action: () => Promise.reject(new Error('SQLITE_CONSTRAINT: FOREIGN KEY constraint failed'))
+      })
+    })
+
+    await user.click(await screen.findByRole('button', { name: 'Delete' }))
+    const alert = await within(screen.getByRole('dialog')).findByRole('alert')
+    expect(alert).toHaveTextContent('Failed to delete')
+    expect(alert).not.toHaveTextContent('SQLITE_CONSTRAINT')
+    await user.click(within(alert).getByRole('button', { name: i18n.t('common.detail') }))
+    await waitFor(() => expect(openErrorDetail).toHaveBeenCalledTimes(1))
+    expect(openErrorDetail.mock.calls[0][0]).toMatchObject({
+      context: { source: 'popup.confirm_action', operation: 'provider.delete', recordId: 'provider-1' },
+      localizedErrorMessage: 'Failed to delete',
+      error: { message: 'SQLITE_CONSTRAINT: FOREIGN KEY constraint failed' }
+    })
   })
 
   it('resolves false and never runs the action when cancelled', async () => {

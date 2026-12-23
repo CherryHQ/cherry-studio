@@ -15,7 +15,6 @@ import {
 import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
 import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
-import { formatErrorMessage } from '@renderer/utils/error'
 
 export interface ConfirmActionParams {
   title?: React.ReactNode
@@ -34,6 +33,12 @@ export interface ConfirmActionParams {
    * AppModal `onOk` owned, now in one place instead of scattered across call sites.
    */
   action: () => Promise<void> | void
+  /** Localized title for a failed `action`, e.g. "Failed to delete"; the raw error only appears in Details. */
+  failureTitle?: string
+  /** Names the action in Details so different confirmations are distinguishable (e.g. `provider.delete`). */
+  operation?: string
+  /** The record the action targets, recorded in Details. */
+  recordId?: string
 }
 
 type Props = ConfirmActionParams & PopupInjectedProps<boolean>
@@ -47,7 +52,10 @@ const PopupContainer: React.FC<Props> = ({
   cancelText,
   danger,
   icon,
-  action
+  action,
+  failureTitle,
+  operation = 'confirm_action.run',
+  recordId
 }) => {
   const { t } = useTranslation()
   const [loading, setLoading] = useState(false)
@@ -112,10 +120,15 @@ const PopupContainer: React.FC<Props> = ({
 
         {failure ? (
           <ErrorNotice
-            title={t('common.error')}
-            info={formatErrorMessage(failure.error)}
+            title={failureTitle || t('error.unexpected')}
             detail={
-              <ErrorDetailAction error={failure.error} source="popup.confirm_action" operation="confirm_action.run" />
+              <ErrorDetailAction
+                error={failure.error}
+                source="popup.confirm_action"
+                operation={operation}
+                {...(failureTitle ? { message: failureTitle } : {})}
+                {...(recordId ? { recordId } : {})}
+              />
             }
           />
         ) : null}

@@ -41,7 +41,7 @@ const CREATE_DIALOG_EXIT_ANIMATION_MS = 200
 const logger = loggerService.withContext('useResourceCatalogController')
 
 interface ResourceCatalogControllerOptions {
-  onConfirmArchiveAgentSessions?: (agentName: string, action: () => Promise<void>) => Promise<boolean>
+  onConfirmArchiveAgentSessions?: (agent: { id: string; name: string }, action: () => Promise<void>) => Promise<boolean>
   onOpenSkill?: (skill: InstalledSkill) => void
   onLaunchSkill?: (skill: InstalledSkill) => Promise<void>
 }
@@ -417,7 +417,7 @@ export function useResourceCatalogController(
   const handleDelete = useCallback(
     (resource: ResourceItem) => {
       if (resource.type === 'agent' && isProtectedBuiltinAgentRole(resource.raw.configuration?.builtin_role)) {
-        void onConfirmArchiveAgentSessions?.(resource.name, () => handleDeleteProtectedAgentSessions(resource))
+        void onConfirmArchiveAgentSessions?.(resource, () => handleDeleteProtectedAgentSessions(resource))
         return
       }
       setDeleteConfirm(resource)

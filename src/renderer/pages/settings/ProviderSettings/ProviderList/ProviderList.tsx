@@ -278,7 +278,10 @@ export default function ProviderList({
         content: t('settings.provider.delete.content'),
         danger: true,
         okText: t('common.delete'),
-        action: () => deleteProvider(providerId)
+        action: () => deleteProvider(providerId),
+        failureTitle: t('common.delete_failed'),
+        operation: 'provider.delete',
+        recordId: providerId
       })
     },
     [deleteProvider, t]
