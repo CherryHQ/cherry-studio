@@ -217,13 +217,34 @@ function withoutLoadFault(current: LoadFaults, source: LoadFaultSource): LoadFau
   return next
 }
 
-function latestLoadFault(faults: LoadFaults): unknown {
-  let latest: LoadFault | undefined
-  for (const fault of Object.values(faults)) {
-    if (!fault) continue
-    if (!latest || fault.token > latest.token) latest = fault
+/** Each load source keeps its own Details entry, so simultaneous failures stay separately reachable. */
+const LOAD_FAULT_DETAILS: Readonly<Record<LoadFaultSource, { readonly operation: string; readonly label: string }>> = {
+  catalog: { operation: 'voice.load.catalog', label: 'settings.voice.load.catalog' },
+  modelStatus: { operation: 'voice.load.model_status', label: 'settings.voice.load.model_status' },
+  locales: { operation: 'voice.load.locales', label: 'settings.voice.load.locales' },
+  voices: { operation: 'voice.load.voices', label: 'settings.voice.load.voices' },
+  recognition: { operation: 'voice.load.recognition', label: 'settings.voice.load.recognition' },
+  speech: { operation: 'voice.load.speech', label: 'settings.voice.load.speech' },
+  defaultVoice: { operation: 'voice.load.default_voice', label: 'settings.voice.load.default_voice' }
+}
+
+/** Active load causes in failure order; a failed status with no thrown cause keeps its reason. */
+function activeLoadFailures(
+  faults: LoadFaults,
+  recognition: StatusState,
+  speech: StatusState
+): { readonly source: LoadFaultSource; readonly error: unknown }[] {
+  const failures = (Object.entries(faults) as [LoadFaultSource, LoadFault | undefined][])
+    .flatMap(([source, fault]) => (fault ? [{ source, ...fault }] : []))
+    .sort((left, right) => left.token - right.token)
+    .map(({ source, error }) => ({ source, error }))
+  if (!faults.recognition && recognition.status === 'failed') {
+    failures.push({ source: 'recognition', error: recognition.reason ?? 'operation_failed' })
   }
-  return latest?.error
+  if (!faults.speech && speech.status === 'failed') {
+    failures.push({ source: 'speech', error: speech.reason ?? 'operation_failed' })
+  }
+  return failures
 }
 
 function VoiceFailureDetail({
@@ -838,14 +859,7 @@ function VoiceSettings() {
   const microphoneDetail = microphoneError
     ? (microphoneTestFailure ?? microphoneError)
     : (microphoneListFailure ?? 'operation_failed')
-  const currentLoadFault = latestLoadFault(loadFaults)
-  const showLoadFailure =
-    currentLoadFault !== undefined || recognitionStatus.status === 'failed' || speechStatus.status === 'failed'
-  const loadFailure =
-    currentLoadFault ??
-    (recognitionStatus.status === 'failed' ? (recognitionStatus.reason ?? 'operation_failed') : undefined) ??
-    (speechStatus.status === 'failed' ? (speechStatus.reason ?? 'operation_failed') : undefined) ??
-    'operation_failed'
+  const loadFailures = activeLoadFailures(loadFaults, recognitionStatus, speechStatus)
   const actionDetail = actionFailure ?? (typeof actionFailed === 'string' ? actionFailed : 'operation_failed')
 
   useEffect(() => {
@@ -1010,7 +1024,7 @@ function VoiceSettings() {
         description={t('settings.voice.description')}
         className="mb-5"
       />
-      {showLoadFailure ? (
+      {loadFailures.length > 0 ? (
         <ErrorNotice
           variant="inline"
           title={t('settings.voice.status.operation_failed')}
@@ -1019,14 +1033,16 @@ function VoiceSettings() {
             disabled: catalogLoading,
             onClick: () => setQueryRevision((revision) => revision + 1)
           }}
-          detail={
+          detail={loadFailures.map(({ source, error }) => (
             <ErrorDetailAction
-              error={loadFailure}
+              key={source}
+              error={error}
+              label={loadFailures.length > 1 ? t(LOAD_FAULT_DETAILS[source].label) : undefined}
               message={t('settings.voice.status.operation_failed')}
-              operation="voice.load"
+              operation={LOAD_FAULT_DETAILS[source].operation}
               source="voice"
             />
-          }
+          ))}
         />
       ) : null}
       <SettingGroup theme={theme} variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
