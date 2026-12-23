@@ -2187,7 +2187,11 @@ const Sessions = ({
         )}
       </ResourceList.Header>
       {(refreshError || sessionGroupsError) && (
-        <ResourceRefreshErrorBanner onRetry={handleRetry} retrying={listValidating || isSessionGroupsLoading} />
+        <ResourceRefreshErrorBanner
+          error={refreshError ?? sessionGroupsError}
+          onRetry={handleRetry}
+          retrying={listValidating || isSessionGroupsLoading}
+        />
       )}
       <SessionHoverPreviewGroup enabled={dataEnabled}>
         <SessionListBody

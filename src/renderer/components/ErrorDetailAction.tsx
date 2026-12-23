@@ -1,7 +1,30 @@
+import { useEffect, useRef } from 'react'
+
 import { ErrorDetailLink } from '@renderer/components/ErrorDetailLink'
 import { useErrorDetailOpener } from '@renderer/hooks/useErrorDetailOpener'
 import type { InlineErrorDetailInput } from '@renderer/services/AppErrorDetailService'
 
-export function ErrorDetailAction(props: InlineErrorDetailInput) {
-  return <ErrorDetailLink onClick={useErrorDetailOpener(props)} />
+interface ErrorDetailActionProps extends InlineErrorDetailInput {
+  /** The cause is still loading; a click waits for it instead of opening a placeholder occurrence. */
+  readonly pending?: boolean
+}
+
+export function ErrorDetailAction({ pending = false, ...input }: ErrorDetailActionProps) {
+  const open = useErrorDetailOpener(input)
+  const deferredRef = useRef(false)
+
+  useEffect(() => {
+    if (pending || !deferredRef.current) return
+    deferredRef.current = false
+    open()
+  })
+
+  return (
+    <ErrorDetailLink
+      onClick={() => {
+        if (pending) deferredRef.current = true
+        else open()
+      }}
+    />
+  )
 }

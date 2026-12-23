@@ -645,6 +645,7 @@ describe('AgentExecutionTimeline', () => {
     })
 
     it('keeps Read failure details behind the disclosure', async () => {
+      const user = userEvent.setup()
       const errorText = "ENOENT: no such file or directory, open '/nonexistent.ts'"
       const toolResponse = createToolResponse({
         tool: { id: 'Read', name: 'Read', description: 'Read a file', type: 'provider' },
@@ -656,8 +657,13 @@ describe('AgentExecutionTimeline', () => {
       render(<AgentExecutionTimeline view={toolResponse} />)
 
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { expanded: false }))
+      const disclosure = screen.getByRole('button', { expanded: false })
+      const details = screen.getByRole('button', { name: 'common.detail' })
+      expect(disclosure).not.toContainElement(details)
+      await user.click(disclosure)
+      expect(disclosure).toHaveAttribute('aria-expanded', 'true')
       expect(await screen.findByRole('alert')).toHaveTextContent(errorText)
+      expect(details).toBeEnabled()
     })
 
     it('renders the Write target path as a clickable link once the write completes', () => {
@@ -1533,12 +1539,17 @@ describe('AgentExecutionTimeline', () => {
       })
 
       render(<AgentExecutionTimeline view={toolResponse} />)
-      await user.click(screen.getByRole('button'))
+      const disclosure = screen.getByRole('button', { expanded: false })
+      const details = screen.getByRole('button', { name: 'common.detail' })
+      expect(disclosure).not.toContainElement(details)
+      await user.click(disclosure)
+      expect(disclosure).toHaveAttribute('aria-expanded', 'true')
 
       const content = screen.getByTestId('collapse-content-Bash')
       expect(screen.getAllByText('Error').length).toBeGreaterThan(0)
       await waitFor(() => expect(content).toHaveTextContent(errorText))
       expect(content).not.toHaveTextContent('Output')
+      expect(details).toBeEnabled()
     })
   })
 

@@ -90,7 +90,7 @@ export const translateText = async (
           error?.i18nKey === 'output_token_limit_reached'
             ? t('error.output_token_limit_reached')
             : (error?.message ?? 'Translation stream error')
-        const err = new Error(message)
+        const err = new Error(message, { cause: error })
         if (error?.name) err.name = error.name
         if (error?.i18nKey) Object.assign(err, { i18nKey: error.i18nKey })
         if (error?.finishReason) Object.assign(err, { finishReason: error.finishReason })

@@ -2,7 +2,6 @@ import { type RefObject, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { AgentSessionSidebarBadgeSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
-import { Button } from '@cherrystudio/ui'
 import type { SessionCustomGroupTarget } from '@renderer/components/chat/actions/sessionItemActions'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { useConversationListShortcuts } from '@renderer/components/chat/resourceList/useConversationListShortcuts'
@@ -14,7 +13,6 @@ import {
   type SessionListItem
 } from '@renderer/utils/chat/sessionListHelpers'
 import { type EffectiveSessionShow, resolveSessionDisplayModelLabel } from '@renderer/utils/chat/sessionShowHelpers'
-import { formatErrorMessage } from '@renderer/utils/error'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AssistantIconType, TopicTabPosition } from '@shared/data/preference/preferenceTypes'
@@ -202,20 +200,16 @@ export function SessionListBody({
       listRef={listRef}
       draggable={isDraggable}
       errorFallback={
-        <ResourceList.ErrorState>
-          <div className="flex flex-col gap-2">
-            <div className="font-medium text-destructive">{t('agent.session.get.error.failed')}</div>
-            <div className="text-muted-foreground">{formatErrorMessage(error)}</div>
-            <Button
-              size="sm"
-              variant="outline"
-              className="w-fit"
-              onClick={() => void onRetry()}
-              disabled={isValidating}>
-              {t('common.retry')}
-            </Button>
-          </div>
-        </ResourceList.ErrorState>
+        <ResourceList.ErrorState
+          message={t('agent.session.get.error.failed')}
+          action={{ label: t('common.retry'), onClick: () => void onRetry(), disabled: isValidating }}
+          detail={{
+            error,
+            message: t('agent.session.get.error.failed'),
+            source: 'agent.session',
+            operation: 'agent.session.list'
+          }}
+        />
       }
       emptyFallback={
         <div className="text-muted-foreground mx-auto flex h-full w-full max-w-sm items-center justify-center px-5 py-10 text-center text-xs break-words">
