@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.11.5
+
+### Patch Changes
+
+- [#29555](https://github.com/CherryHQ/cherry-studio/pull/29555) [`475e94d`](https://github.com/CherryHQ/cherry-studio/commit/475e94d51cd014a758ef2b5f33a27c6bfaf43df4) Thanks [@1lck](https://github.com/1lck)! - Normalize listing suffixes such as `:free` when matching reasoning-family controls, wire dialects, and toggle policies.
+
 ## 0.11.4
 
 ### Patch Changes
