@@ -153,6 +153,25 @@ export class NotificationService extends BaseService {
       if (focused && record && !conversation && (options.completion || result || input.category === 'usage')) {
         application.get('IpcApiService').send(focused.id, 'notification.present', record)
       }
+      if (conversation && focused && conversationTarget) {
+        const type = result?.status === 'failed' ? 'error' : result?.status === 'interrupted' ? 'warning' : 'success'
+        application.get('IpcApiService').send(focused.id, 'notification.conversation', {
+          id: input.eventKey,
+          kind: input.kind === 'task-completion' || input.kind === 'queue-completion' ? input.kind : 'task-result',
+          type,
+          title: input.title,
+          message: input.message,
+          conversationName: resolveNotificationConversationName(conversationTarget),
+          timestamp: input.createdAt,
+          actionKey: CONVERSATION_NOTIFICATION_ACTION_KEY,
+          meta: {
+            conversationType: conversationTarget.conversationType,
+            conversationId: conversationTarget.conversationId
+          },
+          ...(conversationTarget.messageId ? { messageId: conversationTarget.messageId } : {}),
+          source: options.source ?? 'assistant'
+        })
+      }
       const osKey =
         input.category === 'usage'
           ? 'app.notification.usage.os.enabled'
@@ -160,9 +179,7 @@ export class NotificationService extends BaseService {
             ? (`app.notification.${options.source}.enabled` as const)
             : undefined
       const deliverOs =
-        !!osKey &&
-        preferences.get(osKey) &&
-        (conversation || !focused || options.source === 'update' || options.source === 'backup')
+        !!osKey && preferences.get(osKey) && (!focused || options.source === 'update' || options.source === 'backup')
       if (!deliverOs) return true
       const notification = new ElectronNotification({
         title: record?.title ?? input.title,

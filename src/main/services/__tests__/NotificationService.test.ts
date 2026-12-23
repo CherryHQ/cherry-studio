@@ -965,7 +965,7 @@ describe('NotificationService', () => {
     }
   )
 
-  it('delivers a failed conversation result from another focused conversation as an OS notification without a toast or sound', async () => {
+  it('delivers a failed conversation result from another focused conversation as an error toast without sound', async () => {
     mocks.getWindowInfosByType.mockImplementation((type: WindowType) =>
       type === WindowType.Main ? [mainWindowInfo({ isFocused: true })] : []
     )
@@ -980,21 +980,20 @@ describe('NotificationService', () => {
     )
     expect(notificationRecordService.list({}).items).toEqual([])
     expect(notificationRecordService.unreadCount()).toBe(0)
-    expect(mocks.electronNotifications).toHaveLength(1)
-    expect(mocks.electronNotifications[0].options.body).not.toContain('secret-value')
+    expect(mocks.electronNotifications).toHaveLength(0)
     expect(mocks.send.mock.calls.filter(([, event]) => event === 'notification.present')).toEqual([])
     expect(mocks.send.mock.calls.some(([, event]) => event === 'notification.completion_sound')).toBe(false)
-
-    mocks.electronNotifications[0].click?.()
-    await vi.waitFor(() =>
-      expect(mocks.focusOrOpen).toHaveBeenLastCalledWith(
-        { conversationType: 'agent', conversationId: 'session-1' },
-        'Refactor project',
-        null,
-        undefined,
-        'message-1'
-      )
-    )
+    const toast = mocks.send.mock.calls.find(([, event]) => event === 'notification.conversation')?.[2]
+    expect(toast).toMatchObject({
+      kind: 'task-result',
+      type: 'error',
+      conversationName: 'Refactor project',
+      messageId: 'message-1',
+      actionKey: 'conversation.open',
+      meta: { conversationType: 'agent', conversationId: 'session-1' },
+      source: 'assistant'
+    })
+    expect(toast.message).not.toContain('secret-value')
   })
 
   it('consumes concurrent conversation results without center records or replay', async () => {
@@ -1190,8 +1189,11 @@ describe('NotificationService', () => {
       await publish.mock.results[1].value
       expect(notificationRecordService.unreadCount()).toBe(0)
       expect(notificationRecordService.list({}).items).toEqual([])
-      expect(mocks.electronNotifications).toHaveLength(1)
-      expect(mocks.send.mock.calls.map(([, event]) => event)).toEqual(['notification.completion_sound'])
+      expect(mocks.electronNotifications).toHaveLength(0)
+      expect(mocks.send.mock.calls.map(([, event]) => event)).toEqual([
+        'notification.completion_sound',
+        'notification.conversation'
+      ])
     }
   )
 
@@ -1737,7 +1739,7 @@ describe('NotificationService', () => {
     ])
   })
 
-  it('sends a focused-window conversation completion to the OS without an in-app toast', async () => {
+  it('shows a focused-window conversation completion as an in-app toast without a center record', async () => {
     mocks.getWindowInfosByType.mockImplementation((type: WindowType) =>
       type === WindowType.Main
         ? [mainWindowInfo()]
@@ -1754,21 +1756,25 @@ describe('NotificationService', () => {
 
     emitCompletion()
 
-    await vi.waitFor(() => expect(mocks.electronNotifications).toHaveLength(1))
-    expect(mocks.send).not.toHaveBeenCalled()
-    expect(notificationRecordService.list({}).items).toEqual([])
-    expect(mocks.electronNotifications[0].options).toMatchObject({
-      title: 'Assistant response complete',
-      body: 'Research notes\nHere is the final answer.'
-    })
-    mocks.electronNotifications[0].click?.()
-    expect(mocks.focusOrOpen).toHaveBeenLastCalledWith(
-      { conversationType: 'assistant', conversationId: 'topic-1' },
-      'Research notes',
-      null,
-      undefined,
-      undefined
+    await vi.waitFor(() =>
+      expect(mocks.send).toHaveBeenCalledWith(
+        'sub-1',
+        'notification.conversation',
+        expect.objectContaining({
+          id: 'task-completion:topic-1:turn-1',
+          kind: 'task-completion',
+          type: 'success',
+          title: 'Assistant response complete',
+          message: 'Research notes\nHere is the final answer.',
+          conversationName: 'Research notes',
+          actionKey: 'conversation.open',
+          meta: { conversationType: 'assistant', conversationId: 'topic-1' },
+          source: 'assistant'
+        })
+      )
     )
+    expect(notificationRecordService.list({}).items).toEqual([])
+    expect(mocks.electronNotifications).toHaveLength(0)
   })
 
   it('sends a presentation-ready approval event to the focused full-chrome window', () => {
