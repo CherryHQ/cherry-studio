@@ -152,6 +152,33 @@ describe('UsageEntriesTable', () => {
     expect(entryRow.getByText(/Cannot estimate|无法估算/)).toBeInTheDocument()
   })
 
+  it('exposes precision for abbreviated counts and skips the title for exact counts', () => {
+    const entries = [
+      { ...entry, id: 'small', totalTokens: 668 },
+      { ...entry, id: 'large', totalTokens: 12543 }
+    ]
+    render(
+      <UsageEntriesTable
+        entries={entries}
+        entryTotal={entries.length}
+        isLoading={false}
+        isRefreshing={false}
+        hasNextPage={false}
+        sortBy="createdAt"
+        sortOrder="desc"
+        onSort={vi.fn()}
+        onLoadNext={vi.fn()}
+        getProviderInfo={() => ({ id: 'minimax', name: 'MiniMax' })}
+        dateFormatter={formatter('Jul 28, 2026')}
+        timeFormatter={formatter('16:23')}
+      />
+    )
+
+    expect(screen.getByText('668')).toBeVisible()
+    expect(screen.queryByTitle('668')).not.toBeInTheDocument()
+    expect(screen.getByTitle('12,543')).toBeInTheDocument()
+  })
+
   it('uses the request modality as the display source for unattributed entries', () => {
     const entries = (
       [

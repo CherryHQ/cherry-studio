@@ -30,6 +30,7 @@ import { SettingDescription, SettingDivider, SettingsContentBody } from '@render
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useSkillMutationsById } from '@renderer/hooks/resourceCatalog'
 import { useSkillLauncher } from '@renderer/hooks/useSkillLauncher'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { ipcApi } from '@renderer/ipc'
 import { toastAppError } from '@renderer/services/AppErrorDetailService'
 import { toast } from '@renderer/services/toast'
@@ -54,6 +55,8 @@ export function SkillDetails({ skillId }: { skillId: string }) {
   // Received from the list route; handed back on return so the list restores the active tab.
   const { scope }: { scope?: 'all' | 'marketplace' | 'system' | 'builtin' } = useSearch({ strict: false })
   const { data: skill, isLoading, error, refetch } = useQuery('/skills/:skillId', { params: { skillId } })
+  const descriptionText = skill?.description || t('library.skill_detail.no_description')
+  const [descriptionRef, descriptionOverflows] = useTextOverflow<HTMLParagraphElement>(descriptionText)
   const { updateGlobalEnabled, setMirrorEnabled, uninstallSkill, isUpdating } = useSkillMutationsById(skillId)
   const [appExternalExportEnabled] = usePreference('agent.skills.external_export.enabled')
   const mirrorToggleId = useId()
@@ -269,8 +272,6 @@ export function SkillDetails({ skillId }: { skillId: string }) {
     )
   }
 
-  const descriptionText = skill.description || t('library.skill_detail.no_description')
-
   return (
     <SettingsContentBody
       width="wide"
@@ -304,8 +305,14 @@ export function SkillDetails({ skillId }: { skillId: string }) {
                   </Badge>
                 ) : null}
               </div>
-              <Tooltip title={descriptionText} placement="bottom" asChild>
-                <p className="mt-1 truncate text-[13px] text-muted-foreground leading-5">{descriptionText}</p>
+              <Tooltip
+                title={descriptionText}
+                placement="bottom"
+                isOpen={descriptionOverflows ? undefined : false}
+                asChild>
+                <p ref={descriptionRef} className="mt-1 truncate text-[13px] text-muted-foreground leading-5">
+                  {descriptionText}
+                </p>
               </Tooltip>
             </div>
           </div>
