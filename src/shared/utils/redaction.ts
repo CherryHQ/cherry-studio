@@ -316,11 +316,21 @@ export function redactLiteral(text: string, secret: string | undefined): string 
   return text.split(secret).join(REDACTED)
 }
 
+// A provider can echo a credential inside JSON (possibly `\uXXXX`-escaped or serialized twice) or a URL.
+function literalSpellings(secret: string): string[] {
+  const json = JSON.stringify(secret).slice(1, -1)
+  const asciiJson = json.replace(
+    /[<>&\u007f-\uffff]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+  )
+  return [...new Set([secret, json, asciiJson, JSON.stringify(json).slice(1, -1), encodeURIComponent(secret)])]
+}
+
 // Matches are found in the original text and overlapping spans merged, so masking one secret
 // never breaks the match of a longer or overlapping one and leaks its remainder.
 function maskLiteralSpans(text: string, secrets: readonly string[], replacement: string): string {
   const spans: Array<[number, number]> = []
-  for (const secret of secrets) {
+  for (const secret of secrets.flatMap((literal) => (literal ? literalSpellings(literal) : []))) {
     if (!secret) continue
     for (let at = text.indexOf(secret); at !== -1; at = text.indexOf(secret, at + 1)) {
       spans.push([at, at + secret.length])

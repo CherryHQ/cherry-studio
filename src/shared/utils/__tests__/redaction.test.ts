@@ -434,6 +434,25 @@ describe('redactSecretLiterals', () => {
     const result = redactSecretLiterals('token abcXYZdef end', ['abcXYZ', 'XYZdef'])
     expect(result).toBe(`token ${REDACTED} end`)
   })
+
+  // Providers echo a rejected key inside a JSON body, which escapes quotes, backslashes and non-ASCII.
+  it('masks a secret echoed in escaped JSON, doubly serialized JSON, ASCII-only JSON or a URL', () => {
+    const secret = 'gw7"Qx\\9<é>&Lm'
+    const body = JSON.stringify({ error: { message: `invalid key ${secret}` } })
+    const echoes = {
+      body,
+      nested: JSON.stringify({ responseBody: body }),
+      ascii: body.replace(/[<>&\u007f-\uffff]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`),
+      url: `https://api.example.com/v1?key=${encodeURIComponent(secret)}`
+    }
+
+    const redacted = redactSecretLiterals(echoes, [secret])
+
+    for (const text of Object.values(redacted)) {
+      expect(text).toContain(REDACTED)
+      expect(text).not.toMatch(/Qx/)
+    }
+  })
 })
 
 describe('maskSecretTokens', () => {
