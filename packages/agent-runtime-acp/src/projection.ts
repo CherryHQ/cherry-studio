@@ -33,7 +33,7 @@ import { type CanonicalToolCall, stripCanonicalToolOutput } from '@cherrystudio/
 import { updateAcpCompactionSummary } from './compactionSummary'
 import type { AcpSessionControls } from './configuration'
 import { unavailable } from './result'
-import { projectAcpToolCall, type AcpToolCallState } from './tools'
+import { previousAcpDiff, projectAcpToolCall, projectAcpToolInput, type AcpToolCallState } from './tools'
 import type { AcpNativeMessage, AcpSessionState, AcpSubagentState } from './types'
 
 type Chunk = Parameters<RuntimeMessageStream['append']>[0][number]
@@ -120,7 +120,7 @@ export class Projection {
   private sequence = 0
   private current?: { kind: string; id: string }
   private readonly messages = new Map<string, ContentSource>()
-  private readonly tools = new Map<string, ToolCallUpdate>()
+  private readonly tools = new Map<string, MergedToolCall>()
   private readonly emittedToolInputs = new Map<
     string,
     { toolName: string; input: unknown; canonicalFingerprint: CanonicalToolCall }
@@ -365,6 +365,7 @@ export class Projection {
         ...(tool.status !== undefined && { status: tool.status }),
         ...(tool.locations && { locations: tool.locations }),
         ...(tool.content && { content: tool.content }),
+        ...(tool.previousDiff && { previousDiff: tool.previousDiff }),
         ...(tool.rawInput !== undefined && { rawInput: tool.rawInput }),
         ...(tool.rawOutput !== undefined && { rawOutput: tool.rawOutput }),
         ...(tool._meta && { _meta: tool._meta })
@@ -372,7 +373,7 @@ export class Projection {
       const previousInput = this.emittedToolInputs.get(update.toolCallId)
       const previousOutput = this.emittedToolOutputs.get(update.toolCallId)
       const alreadyTerminal = previousOutput !== undefined
-      const inputCanonicalTool = stripCanonicalToolOutput(projectAcpToolCall(acpState))
+      const inputCanonicalTool = stripCanonicalToolOutput(projectAcpToolInput(acpState))
       const canonicalFingerprint = withoutCanonicalStatus(inputCanonicalTool)
       const inputChanged =
         !previousInput ||
@@ -508,15 +509,19 @@ export class Projection {
   }
 }
 
+type MergedToolCall = ToolCallUpdate & Pick<AcpToolCallState, 'previousDiff'>
+
 function mergeToolCall(
-  previous: ToolCallUpdate | undefined,
+  previous: MergedToolCall | undefined,
   update: SessionUpdate & { toolCallId: string }
-): ToolCallUpdate {
+): MergedToolCall {
   const next: Record<string, unknown> = { ...previous }
   for (const [key, value] of Object.entries(update)) {
     if (value !== undefined && value !== null) next[key] = value
   }
-  return next as ToolCallUpdate
+  if ('content' in update && Array.isArray(update.content) && previous?.content?.some((item) => item.type === 'diff'))
+    next.previousDiff = previousAcpDiff(previous.content)
+  return next as MergedToolCall
 }
 
 function resourceFilename(uri: string): string | undefined {

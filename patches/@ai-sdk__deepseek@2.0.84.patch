@@ -1,0 +1,278 @@
+diff --git a/dist/index.js b/dist/index.js
+index 2217ba7c62d8ab05346f45eaefe4473088f4d3b6..87c64301fcb290fcaa4265b0d749a2cf8cc5c966 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -608,13 +608,13 @@ var deepseekChatChunkSchema = (0, import_provider_utils4.lazySchema)(
+               reasoning_content: import_v43.z.string().nullish(),
+               tool_calls: import_v43.z.array(
+                 import_v43.z.object({
+-                  index: import_v43.z.number(),
++                  index: import_v43.z.number().nullish(),
+                   id: import_v43.z.string().nullish(),
+-                  type: import_v43.z.literal("function").nullish(),
++                  type: import_v43.z.string().nullish(),
+                   function: import_v43.z.object({
+                     name: import_v43.z.string().nullish(),
+                     arguments: import_v43.z.string().nullish()
+-                  })
++                  }).nullish()
+                 })
+               ).nullish()
+             }).nullish(),
+@@ -998,7 +998,8 @@ var DeepSeekChatLanguageModel = class {
+       abortSignal: options.abortSignal,
+       fetch: this.config.fetch
+     });
+-    const toolCalls = [];
++    let toolCallTracker;
++    let hasFinishReason = false;
+     let finishReason = {
+       unified: "other",
+       raw: void 0
+@@ -1019,6 +1020,9 @@ var DeepSeekChatLanguageModel = class {
+       stream: response.pipeThrough(
+         new TransformStream({
+           start(controller) {
++            toolCallTracker = new import_provider_utils5.StreamingToolCallTracker(controller, {
++              generateId: import_provider_utils5.generateId
++            });
+             controller.enqueue({ type: "stream-start", warnings });
+           },
+           transform(chunk, controller) {
+@@ -1058,6 +1062,7 @@ var DeepSeekChatLanguageModel = class {
+               choiceIndex = choice.index;
+             }
+             if ((choice == null ? void 0 : choice.finish_reason) != null) {
++              hasFinishReason = true;
+               finishReason = {
+                 unified: mapDeepSeekFinishReason(choice.finish_reason),
+                 raw: choice.finish_reason
+@@ -1118,61 +1123,10 @@ var DeepSeekChatLanguageModel = class {
+                 isActiveReasoning = false;
+               }
+               for (const toolCallDelta of delta.tool_calls) {
+-                if (toolCallDelta.type != null) {
++                if (toolCallDelta.type != null && toolCallDelta.index != null) {
+                   toolCallTypes.set(toolCallDelta.index, toolCallDelta.type);
+                 }
+-                const index = toolCallDelta.index;
+-                if (toolCalls[index] == null) {
+-                  if (toolCallDelta.id == null) {
+-                    throw new import_provider3.InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'id' to be a string.`
+-                    });
+-                  }
+-                  if (((_c = toolCallDelta.function) == null ? void 0 : _c.name) == null) {
+-                    throw new import_provider3.InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'function.name' to be a string.`
+-                    });
+-                  }
+-                  controller.enqueue({
+-                    type: "tool-input-start",
+-                    id: toolCallDelta.id,
+-                    toolName: toolCallDelta.function.name
+-                  });
+-                  toolCalls[index] = {
+-                    id: toolCallDelta.id,
+-                    type: "function",
+-                    function: {
+-                      name: toolCallDelta.function.name,
+-                      arguments: (_d = toolCallDelta.function.arguments) != null ? _d : ""
+-                    },
+-                    hasFinished: false
+-                  };
+-                  const toolCall2 = toolCalls[index];
+-                  if (((_e = toolCall2.function) == null ? void 0 : _e.name) != null && ((_f = toolCall2.function) == null ? void 0 : _f.arguments) != null) {
+-                    if (toolCall2.function.arguments.length > 0) {
+-                      controller.enqueue({
+-                        type: "tool-input-delta",
+-                        id: toolCall2.id,
+-                        delta: toolCall2.function.arguments
+-                      });
+-                    }
+-                  }
+-                  continue;
+-                }
+-                const toolCall = toolCalls[index];
+-                if (toolCall.hasFinished) {
+-                  continue;
+-                }
+-                if (((_g = toolCallDelta.function) == null ? void 0 : _g.arguments) != null) {
+-                  toolCall.function.arguments += (_i = (_h = toolCallDelta.function) == null ? void 0 : _h.arguments) != null ? _i : "";
+-                }
+-                controller.enqueue({
+-                  type: "tool-input-delta",
+-                  id: toolCall.id,
+-                  delta: (_j = toolCallDelta.function.arguments) != null ? _j : ""
+-                });
++                toolCallTracker.processDelta(toolCallDelta);
+               }
+             }
+           },
+@@ -1184,20 +1138,7 @@ var DeepSeekChatLanguageModel = class {
+             if (isActiveText) {
+               controller.enqueue({ type: "text-end", id: "txt-0" });
+             }
+-            for (const toolCall of toolCalls.filter(
+-              (toolCall2) => !toolCall2.hasFinished
+-            )) {
+-              controller.enqueue({
+-                type: "tool-input-end",
+-                id: toolCall.id
+-              });
+-              controller.enqueue({
+-                type: "tool-call",
+-                toolCallId: (_a = toolCall.id) != null ? _a : (0, import_provider_utils5.generateId)(),
+-                toolName: toolCall.function.name,
+-                input: toolCall.function.arguments
+-              });
+-            }
++            toolCallTracker.flush({ finishReason: hasFinishReason ? finishReason.unified : void 0 });
+             controller.enqueue({
+               type: "finish",
+               finishReason,
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 78b91d670465a610308a6cd77fa7530888dc723e..2266e4f98d25f52b11a1895a3d705fe427e78db7 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -13,6 +13,7 @@ import {
+   InvalidResponseDataError
+ } from "@ai-sdk/provider";
+ import {
++  StreamingToolCallTracker,
+   combineHeaders,
+   createEventSourceResponseHandler,
+   createJsonErrorResponseHandler,
+@@ -613,13 +614,13 @@ var deepseekChatChunkSchema = lazySchema3(
+               reasoning_content: z3.string().nullish(),
+               tool_calls: z3.array(
+                 z3.object({
+-                  index: z3.number(),
++                  index: z3.number().nullish(),
+                   id: z3.string().nullish(),
+-                  type: z3.literal("function").nullish(),
++                  type: z3.string().nullish(),
+                   function: z3.object({
+                     name: z3.string().nullish(),
+                     arguments: z3.string().nullish()
+-                  })
++                  }).nullish()
+                 })
+               ).nullish()
+             }).nullish(),
+@@ -1005,7 +1006,8 @@ var DeepSeekChatLanguageModel = class {
+       abortSignal: options.abortSignal,
+       fetch: this.config.fetch
+     });
+-    const toolCalls = [];
++    let toolCallTracker;
++    let hasFinishReason = false;
+     let finishReason = {
+       unified: "other",
+       raw: void 0
+@@ -1026,6 +1028,9 @@ var DeepSeekChatLanguageModel = class {
+       stream: response.pipeThrough(
+         new TransformStream({
+           start(controller) {
++            toolCallTracker = new StreamingToolCallTracker(controller, {
++              generateId
++            });
+             controller.enqueue({ type: "stream-start", warnings });
+           },
+           transform(chunk, controller) {
+@@ -1065,6 +1070,7 @@ var DeepSeekChatLanguageModel = class {
+               choiceIndex = choice.index;
+             }
+             if ((choice == null ? void 0 : choice.finish_reason) != null) {
++              hasFinishReason = true;
+               finishReason = {
+                 unified: mapDeepSeekFinishReason(choice.finish_reason),
+                 raw: choice.finish_reason
+@@ -1125,61 +1131,10 @@ var DeepSeekChatLanguageModel = class {
+                 isActiveReasoning = false;
+               }
+               for (const toolCallDelta of delta.tool_calls) {
+-                if (toolCallDelta.type != null) {
++                if (toolCallDelta.type != null && toolCallDelta.index != null) {
+                   toolCallTypes.set(toolCallDelta.index, toolCallDelta.type);
+                 }
+-                const index = toolCallDelta.index;
+-                if (toolCalls[index] == null) {
+-                  if (toolCallDelta.id == null) {
+-                    throw new InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'id' to be a string.`
+-                    });
+-                  }
+-                  if (((_c = toolCallDelta.function) == null ? void 0 : _c.name) == null) {
+-                    throw new InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'function.name' to be a string.`
+-                    });
+-                  }
+-                  controller.enqueue({
+-                    type: "tool-input-start",
+-                    id: toolCallDelta.id,
+-                    toolName: toolCallDelta.function.name
+-                  });
+-                  toolCalls[index] = {
+-                    id: toolCallDelta.id,
+-                    type: "function",
+-                    function: {
+-                      name: toolCallDelta.function.name,
+-                      arguments: (_d = toolCallDelta.function.arguments) != null ? _d : ""
+-                    },
+-                    hasFinished: false
+-                  };
+-                  const toolCall2 = toolCalls[index];
+-                  if (((_e = toolCall2.function) == null ? void 0 : _e.name) != null && ((_f = toolCall2.function) == null ? void 0 : _f.arguments) != null) {
+-                    if (toolCall2.function.arguments.length > 0) {
+-                      controller.enqueue({
+-                        type: "tool-input-delta",
+-                        id: toolCall2.id,
+-                        delta: toolCall2.function.arguments
+-                      });
+-                    }
+-                  }
+-                  continue;
+-                }
+-                const toolCall = toolCalls[index];
+-                if (toolCall.hasFinished) {
+-                  continue;
+-                }
+-                if (((_g = toolCallDelta.function) == null ? void 0 : _g.arguments) != null) {
+-                  toolCall.function.arguments += (_i = (_h = toolCallDelta.function) == null ? void 0 : _h.arguments) != null ? _i : "";
+-                }
+-                controller.enqueue({
+-                  type: "tool-input-delta",
+-                  id: toolCall.id,
+-                  delta: (_j = toolCallDelta.function.arguments) != null ? _j : ""
+-                });
++                toolCallTracker.processDelta(toolCallDelta);
+               }
+             }
+           },
+@@ -1191,20 +1146,7 @@ var DeepSeekChatLanguageModel = class {
+             if (isActiveText) {
+               controller.enqueue({ type: "text-end", id: "txt-0" });
+             }
+-            for (const toolCall of toolCalls.filter(
+-              (toolCall2) => !toolCall2.hasFinished
+-            )) {
+-              controller.enqueue({
+-                type: "tool-input-end",
+-                id: toolCall.id
+-              });
+-              controller.enqueue({
+-                type: "tool-call",
+-                toolCallId: (_a = toolCall.id) != null ? _a : generateId(),
+-                toolName: toolCall.function.name,
+-                input: toolCall.function.arguments
+-              });
+-            }
++            toolCallTracker.flush({ finishReason: hasFinishReason ? finishReason.unified : void 0 });
+             controller.enqueue({
+               type: "finish",
+               finishReason,

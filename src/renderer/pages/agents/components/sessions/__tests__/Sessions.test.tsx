@@ -1863,7 +1863,7 @@ describe('Sessions', () => {
     await vi.waitFor(() =>
       expect(onCreateSession).toHaveBeenCalledWith({
         agentId: 'agent-b',
-        workspace: { type: 'user', workspaceId: 'ws-c' }
+        workspace: { type: 'system' }
       })
     )
   })
@@ -2028,7 +2028,7 @@ describe('Sessions', () => {
     expect(sessionDataMocks.createSession).not.toHaveBeenCalled()
     expect(onCreateSession).toHaveBeenCalledWith({
       agentId: 'agent-b',
-      workspace: { type: 'user', workspaceId: 'ws-b' }
+      workspace: { type: 'system' }
     })
   })
 

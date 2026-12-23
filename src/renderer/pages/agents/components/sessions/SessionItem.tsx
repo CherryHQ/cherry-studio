@@ -407,6 +407,39 @@ const SessionItem = ({
     markSeen()
   }, [isActive, isStreamFulfilled, markSeen])
 
+  const showSlotStatus = !rowState.renaming && (showStreamIndicator || showBackgroundClock)
+  const slotBase = showSlotStatus ? (
+    <span className="flex items-center justify-center gap-1">
+      {showBackgroundClock && (
+        <Tooltip content={t('agent.composer.background_running', { count: backgroundTasks.length })} asChild>
+          <Clock3
+            role="img"
+            aria-label={t('agent.composer.background_running', { count: backgroundTasks.length })}
+            className="size-3.5 shrink-0 text-foreground-tertiary"
+          />
+        </Tooltip>
+      )}
+      {showStreamIndicator && (
+        <ConversationRowStatus
+          inline
+          status={conversationRowStatus}
+          testId={
+            conversationRowStatus === 'approval'
+              ? 'agent-session-awaiting-approval-badge'
+              : 'agent-session-stream-indicator'
+          }
+        />
+      )}
+    </span>
+  ) : agentIcon ? (
+    <span
+      data-testid="agent-session-agent-icon"
+      aria-hidden="true"
+      className="pointer-events-none inline-flex size-4 items-center justify-center [&_[data-slot=emoji-icon]]:p-0!">
+      {agentIcon}
+    </span>
+  ) : null
+
   const row = (
     <ResourceList.Item
       item={session}
@@ -470,63 +503,41 @@ const SessionItem = ({
             <TaskConversationStatus bindings={taskConversations} unread={conversationRowStatus === 'done'} />
           )}
 
-          {!rowState.renaming && shortcutHint && (
-            <Kbd className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-muted-foreground">{shortcutHint}</Kbd>
-          )}
-
-          {!rowState.renaming && agentIcon && (
-            <span
-              data-testid="agent-session-agent-icon"
-              aria-hidden="true"
-              className={cn(
-                'pointer-events-none inline-flex size-4 shrink-0 items-center justify-center [&_[data-slot=emoji-icon]]:p-0!',
-                showPinAction && HIDE_FOR_ROW_ACTIONS_CLASS
-              )}>
-              {agentIcon}
+          {!rowState.renaming && showAttention && (
+            <span className={cn('flex min-w-11 shrink-0 items-center justify-center', HIDE_FOR_ROW_ACTIONS_CLASS)}>
+              <ConversationRowStatus
+                inline
+                status={conversationRowStatus}
+                testId={
+                  conversationRowStatus === 'approval'
+                    ? 'agent-session-awaiting-approval-badge'
+                    : 'agent-session-stream-indicator'
+                }
+              />
             </span>
           )}
 
-          {!rowState.renaming && (showStreamIndicator || showAttention || showBackgroundClock) && (
-            <span
-              className={cn(
-                'flex min-w-11 shrink-0 items-center justify-center gap-1',
-                !showBackgroundClock && HIDE_FOR_ROW_ACTIONS_CLASS
-              )}>
-              {showBackgroundClock && (
-                <Tooltip content={t('agent.composer.background_running', { count: backgroundTasks.length })} asChild>
-                  <Clock3
-                    role="img"
-                    aria-label={t('agent.composer.background_running', { count: backgroundTasks.length })}
-                    className="size-3.5 shrink-0 text-foreground-tertiary"
-                  />
-                </Tooltip>
-              )}
-
-              {(showStreamIndicator || showAttention) && (
-                <ConversationRowStatus
-                  inline
-                  status={conversationRowStatus}
-                  testId={
-                    conversationRowStatus === 'approval'
-                      ? 'agent-session-awaiting-approval-badge'
-                      : 'agent-session-stream-indicator'
-                  }
-                />
-              )}
-            </span>
+          {!rowState.renaming && (
+            <ResourceList.ItemTrailingSlot
+              hint={
+                shortcutHint ? (
+                  <Kbd className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-muted-foreground">{shortcutHint}</Kbd>
+                ) : undefined
+              }
+              actions={
+                showPinAction ? (
+                  <ResourceList.ItemAction
+                    aria-label={pinned ? t('agent.session.unpin.title') : t('agent.session.pin.title')}
+                    aria-pressed={pinned}
+                    className={cn(pinned && 'text-foreground')}
+                    onClick={handleTogglePinClick}>
+                    <PinIcon size={14} className={cn('size-3.5!', pinned && 'fill-current')} />
+                  </ResourceList.ItemAction>
+                ) : undefined
+              }>
+              {slotBase}
+            </ResourceList.ItemTrailingSlot>
           )}
-
-          <ResourceList.ItemActions>
-            {showPinAction && (
-              <ResourceList.ItemAction
-                aria-label={pinned ? t('agent.session.unpin.title') : t('agent.session.pin.title')}
-                aria-pressed={pinned}
-                className={cn(pinned && 'text-foreground')}
-                onClick={handleTogglePinClick}>
-                <PinIcon size={14} className={cn('size-3.5!', pinned && 'fill-current')} />
-              </ResourceList.ItemAction>
-            )}
-          </ResourceList.ItemActions>
         </div>
 
         {shouldRenderMetaRow && (

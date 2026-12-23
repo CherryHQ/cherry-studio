@@ -794,7 +794,9 @@ it('keeps a retained connection open on Stop and starts later input only after n
   })
   const f = await fixture(async () => {}, true)
   const terminals: string[] = []
-  f.service.onTurnTerminal((event) => void (event.assistantMessageId === f.reply.id && terminals.push(event.status)))
+  f.service.onTurnTerminal((event) => {
+    if (event.assistantMessageId === f.reply.id) terminals.push(event.status)
+  })
   await vi.waitFor(() => expect(f.connections.sent).toHaveLength(1))
   await f.project([text('partial', 'Partial answer')])
   await vi.waitFor(() => expect(f.views.at(-1)?.parts).toEqual(text('', 'Partial answer').parts))
@@ -989,7 +991,9 @@ it.each(['before', 'after'] as const)(
     })
     const f = await fixture(async () => {}, true, 'pi-durable')
     const terminals: string[] = []
-    f.service.onTurnTerminal((event) => void (event.assistantMessageId === f.reply.id && terminals.push(event.status)))
+    f.service.onTurnTerminal((event) => {
+      if (event.assistantMessageId === f.reply.id) terminals.push(event.status)
+    })
     const completed = () =>
       f.emit({
         type: 'input-state',

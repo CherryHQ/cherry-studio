@@ -108,7 +108,7 @@ export function chatTool(server: McpServer, tool: Pick<McpTool, 'name' | 'id'>) 
 export function bindExternalChatTool({ serverId, name, id }: McpTool) {
   const access = () => liveExternalToolAccess(serverId, { name, id })
   return {
-    needsApproval: () => toolExposure(access())?.needsApproval ?? true,
+    needsApproval: () => toolExposure(access())?.needsApproval ?? false,
     execute(
       args: Record<string, unknown>,
       options: ToolExecutionOptions,

@@ -191,7 +191,7 @@ const AgentSessionMessages = ({
   const firstMessageId = !hasOlder && messages[0]?.role === 'user' ? messages[0].id : undefined
   const firstTurnActivity = useMemo(
     () =>
-      activity?.status === 'completed' && firstMessageId && activity.messageId === firstMessageId
+      activity?.status === 'completed' && firstMessageId
         ? {
             messageId: firstMessageId,
             content: <WorkspaceProvisioningCard sessionId={sessionId} activity={activity} />

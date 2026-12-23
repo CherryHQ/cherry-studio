@@ -140,7 +140,7 @@ export function ToolStatusIndicator({
   const getStatusInfo = (): { label: string; icon?: ReactNode; color: StatusColor } | null => {
     switch (status) {
       case 'streaming':
-        return { label: t('message.tools.streaming', 'Streaming'), color: 'primary' }
+        return null
       case 'waiting':
         return { label: t('message.tools.pending', 'Awaiting Approval'), color: 'warning' }
       case 'pending':

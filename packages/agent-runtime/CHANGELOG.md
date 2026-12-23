@@ -1,5 +1,11 @@
 # @cherrystudio/agent-runtime
 
+## 0.1.2
+
+### Patch Changes
+
+- [#29787](https://github.com/CherryHQ/cherry-studio/pull/29787) [`de09b40`](https://github.com/CherryHQ/cherry-studio/commit/de09b404e086efd2d424535d542098ded85dab75) Thanks [@DeJeune](https://github.com/DeJeune)! - Preserve creation and overwrite evidence from Claude Code and ACP harnesses so clients can show verified line counts for file writes. Locate ACP edits using recorded file snapshots when the harness supplies no coordinates.
+
 ## 0.1.1
 
 ### Patch Changes

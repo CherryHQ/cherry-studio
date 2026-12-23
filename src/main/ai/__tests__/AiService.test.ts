@@ -72,12 +72,10 @@ const mockProviderGetRotatedApiKey = vi.fn()
 const mockProviderResolveApiKey = vi.fn()
 const mockModelGetByKey = vi.fn()
 const mockCreateRetryableWrap = vi.fn<typeof createRetryableWrap>(() => undefined)
-const mockBuildFallbackModels = vi.fn((options?: unknown) => {
-  void options
+const mockBuildFallbackModels = vi.fn((_options?: unknown) => {
   return [] as unknown[]
 })
-const mockBuildApiKeyFallbackModels = vi.fn((options?: unknown) => {
-  void options
+const mockBuildApiKeyFallbackModels = vi.fn((_options?: unknown) => {
   return [] as unknown[]
 })
 const mockReadRetryPolicy = vi.fn<typeof readRetryPolicy>(() => ({
