@@ -678,6 +678,24 @@ describe('AgentExecutionTimeline', () => {
       expect(openArtifactFile).toHaveBeenCalledWith('/tmp/game.html')
     })
 
+    it('opens a completed OpenCode write when its receipt contains metadata only', () => {
+      const openArtifactFile = vi.fn()
+      mockMessageListActions.mockReturnValue({ openArtifactFile })
+      const filePath = '/repo/settings.ts'
+      const view = projectToolCall({
+        type: 'dynamic-tool',
+        toolCallId: 'oc-write',
+        toolName: 'write',
+        state: 'output-available',
+        input: { path: filePath, content: 'ok' },
+        output: { metadata: { truncated: false } },
+        callProviderMetadata: { cherry: { canonicalTool: { kind: 'write', status: 'completed', filePath } } }
+      })!
+      render(<AgentExecutionTimeline view={view} />)
+      fireEvent.click(screen.getByRole('link', { name: 'settings.ts' }))
+      expect(openArtifactFile).toHaveBeenCalledWith(filePath)
+    })
+
     it('keeps the Write target path non-interactive while the file is still being written', () => {
       const openArtifactFile = vi.fn()
       mockMessageListActions.mockReturnValue({ openArtifactFile })

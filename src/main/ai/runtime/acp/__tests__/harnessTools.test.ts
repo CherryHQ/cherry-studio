@@ -1089,3 +1089,51 @@ describe('ACP write results', () => {
     }
   })
 })
+
+describe('OpenCode ACP file receipts', () => {
+  const filePath = '/repo/src/settings.ts'
+  const output = { metadata: { truncated: false } }
+
+  it.each([
+    ['Created file successfully: src/settings.ts', true],
+    ['Wrote file successfully: src/settings.ts', false],
+    ['Created file successfully: other/settings.ts', false]
+  ] as const)('recognizes only an explicit matching creation receipt: %s', (text, created) => {
+    const call = openCodeAcpAdapter.projectToolCall?.(
+      {
+        title: 'write',
+        status: 'completed',
+        locations: [{ path: filePath }],
+        rawInput: { path: filePath, content: 'one\ntwo' },
+        rawOutput: output,
+        content: [{ type: 'content', content: { type: 'text', text } }]
+      },
+      output
+    )
+    expect(call).toMatchObject({ kind: 'write', filePath, content: 'one\ntwo', output })
+    if (created) expect(call).toHaveProperty('created', true)
+    else expect(call).not.toHaveProperty('created')
+  })
+
+  it('locates a single replacement inside the completed file snapshot without expanding the stored edit', () => {
+    const edit = { oldString: '960', newString: '1024' }
+    const tool: AcpToolCallState = {
+      title: 'edit',
+      status: 'completed',
+      rawInput: { path: filePath, ...edit },
+      content: [
+        { type: 'content', content: { type: 'text', text: 'Edited src/settings.ts (1 replacement)' } },
+        { type: 'diff', path: filePath, oldText: 'keep\r\nwidth = 960\r\nend', newText: 'keep\r\nwidth = 1024\r\nend' }
+      ]
+    }
+    expect(openCodeAcpAdapter.projectToolCall?.(tool, output)).toMatchObject({
+      kind: 'edit',
+      filePath,
+      ...edit,
+      oldStartLine: 2,
+      newStartLine: 2
+    })
+    const unrelated = { ...tool, rawInput: { path: filePath, oldString: 'keep', newString: 'different' } }
+    expect(openCodeAcpAdapter.projectToolCall?.(unrelated, output)).not.toHaveProperty('newStartLine')
+  })
+})

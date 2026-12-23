@@ -7,6 +7,7 @@ import {
   commonAcpToolFields,
   extractAcpAskUserQuestion,
   extractAcpFirstString,
+  extractAcpTextFromOutput,
   isPlainRecord,
   nonEmptyString,
   normalizeAcpTodoItems,
@@ -47,6 +48,31 @@ const OPENCODE_TOOL_NAMES = new Set<string>([
   'question'
 ] satisfies OpenCodeToolName[])
 
+function confirmsCreation(tool: AcpToolCallState, filePath: string | undefined): boolean {
+  // OpenCode 2.4 reports creation in content while rawOutput only carries metadata.
+  if (!filePath || tool.status !== 'completed' || tool.content?.length !== 1) return false
+  const receipt = extractAcpTextFromOutput(tool.content)
+  const target = /^Created file successfully: ([^\r\n]+)$/.exec(receipt ?? '')?.[1]
+  if (!target) return false
+  const path = filePath.replaceAll('\\', '/')
+  const name = target.replaceAll('\\', '/')
+  return path === name || (!name.startsWith('/') && path.endsWith('/' + name))
+}
+
+function getReplacementLine(tool: AcpToolCallState, filePath: string | undefined, before?: string, after?: string) {
+  if (tool.status !== 'completed' || !before || !after || before === after) return undefined
+  const diffs = tool.content?.filter((item) => item.type === 'diff')
+  if (diffs?.length !== 1 || diffs[0].path !== filePath) return undefined
+  const { oldText, newText } = diffs[0]
+  if (!oldText) return undefined
+  const offset = oldText.indexOf(before)
+  if (offset < 0 || oldText.lastIndexOf(before) !== offset) return undefined
+  // Only anchor a snippet when that replacement reproduces the complete recorded result.
+  const prefix = oldText.slice(0, offset)
+  if (prefix + after + oldText.slice(offset + before.length) !== newText) return undefined
+  return prefix.split('\n').length
+}
+
 export function projectOpenCodeToolCall(tool: AcpToolCallState, output?: unknown): CanonicalToolCall | undefined {
   const name = resolveAcpToolName(tool)?.toLowerCase()
   if (!name || !OPENCODE_TOOL_NAMES.has(name)) return undefined
@@ -81,6 +107,7 @@ export function projectOpenCodeToolCall(tool: AcpToolCallState, output?: unknown
     case 'write':
       return {
         kind: 'write',
+        ...(confirmsCreation(tool, filePath) && { created: true }),
         ...common,
         ...(filePath && { filePath }),
         ...(asString(args.content) !== undefined && { content: asString(args.content) }),
@@ -89,6 +116,8 @@ export function projectOpenCodeToolCall(tool: AcpToolCallState, output?: unknown
     case 'edit': {
       const oldString = asString(args.oldString ?? args.old_string)
       const newString = asString(args.newString ?? args.new_string)
+      const replaceAll = asBoolean(args.replaceAll ?? args.replace_all)
+      const line = replaceAll ? undefined : getReplacementLine(tool, filePath, oldString, newString)
       if (oldString === undefined && newString === undefined) {
         const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
         if (acpFallback) return acpFallback
@@ -99,9 +128,8 @@ export function projectOpenCodeToolCall(tool: AcpToolCallState, output?: unknown
         ...(filePath && { filePath }),
         ...(oldString !== undefined && { oldString }),
         ...(newString !== undefined && { newString }),
-        ...(asBoolean(args.replaceAll ?? args.replace_all) !== undefined && {
-          replaceAll: asBoolean(args.replaceAll ?? args.replace_all)
-        }),
+        ...(line !== undefined && { oldStartLine: line, newStartLine: line }),
+        ...(replaceAll !== undefined && { replaceAll }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
     }
