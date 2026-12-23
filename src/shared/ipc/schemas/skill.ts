@@ -6,6 +6,10 @@ import {
   type LocalSkill,
   RepositorySkillRegistrySchema,
   type SkillCatalogEntry,
+  SkillImportItemsSchema,
+  type SkillImportOutcome,
+  SkillImportPolicySchema,
+  type SkillImportPreview,
   SkillRemoteUpdateCheckSchema,
   type SkillResult,
   type SystemSkillCandidate
@@ -76,6 +80,18 @@ export const skillRequestSchemas = {
   'skill.marketplace.install': defineRoute({
     input: z.object({ id: z.string().min(1), memberPaths: z.array(z.string().min(1)).nonempty().optional() }),
     output: z.custom<MarketplaceInstallResult>()
+  }),
+  'skill.import.preview': defineRoute({
+    input: z.strictObject({ items: SkillImportItemsSchema, policy: SkillImportPolicySchema }),
+    output: z.custom<SkillImportPreview>()
+  }),
+  'skill.import.apply': defineRoute({
+    input: z.strictObject({
+      items: SkillImportItemsSchema,
+      policy: SkillImportPolicySchema,
+      revision: z.string().min(1)
+    }),
+    output: z.custom<SkillImportOutcome[]>()
   }),
   'skill.install': defineRoute({
     input: z.object({ installSource: z.string() }),
