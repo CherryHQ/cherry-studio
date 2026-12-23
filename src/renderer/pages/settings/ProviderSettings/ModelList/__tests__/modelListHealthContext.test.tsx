@@ -141,6 +141,42 @@ describe('ModelList health run coordination', () => {
     expect(latestRun.modelCheckOpen).toBe(false)
   })
 
+  it('leaves a single-model failure to the dialog only while the dialog is still open', async () => {
+    let settle!: (outcome: 'failed') => void
+    startSingleModelCheck.mockImplementation(() => new Promise((resolve) => (settle = resolve)))
+    render(
+      <ModelListHealthProvider providerId="openai">
+        <HealthRunObserver />
+      </ModelListHealthProvider>
+    )
+
+    act(() => latestRun.openModelCheck())
+    let run!: Promise<'passed' | 'failed'>
+    act(() => {
+      run = latestRun.startSingleModelCheck({
+        model: {
+          id: 'openai::gpt-4o',
+          providerId: 'openai',
+          name: 'GPT-4o',
+          capabilities: [],
+          supportsStreaming: true,
+          isEnabled: true,
+          isHidden: false
+        },
+        keySelection: { mode: 'all' }
+      })
+    })
+    const { isFailureShownInline } = startSingleModelCheck.mock.calls[0][0]
+    expect(isFailureShownInline()).toBe(true)
+
+    act(() => latestRun.closeModelCheck())
+    expect(isFailureShownInline()).toBe(false)
+    await act(async () => {
+      settle('failed')
+      await run
+    })
+  })
+
   it('clears a prior single-model result when reopening the dialog', () => {
     initialSingleModelResult = {
       kind: 'failed',

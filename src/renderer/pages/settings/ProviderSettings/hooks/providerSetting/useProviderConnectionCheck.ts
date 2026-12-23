@@ -66,11 +66,14 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
     async ({
       model,
       keySelection,
-      notify = true
+      notify = true,
+      isFailureShownInline
     }: {
       model: Model
       keySelection: ModelCheckKeySelection
       notify?: boolean
+      /** Read when the probe fails: true while an open surface renders the stored failed result itself. */
+      isFailureShownInline?: () => boolean
     }): Promise<'passed' | 'failed'> => {
       if (!provider) {
         return 'failed' as const
@@ -161,7 +164,8 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
         // Mixed failures use credential order; keep the aggregate for the results panel.
         const error = keyResults.find((keyResult) => keyResult.kind === 'failed')?.error ?? result.error
         if (!notify) throw error ?? new Error(i18n.t('settings.models.check.failed_to_start'))
-        reportFailure(error)
+        // One failure keeps one Details occurrence: the open dialog's inline notice already carries it.
+        if (!isFailureShownInline?.()) reportFailure(error)
         return 'failed' as const
       } catch (error) {
         if (runId !== runIdRef.current || controller.signal.aborted) return 'failed' as const

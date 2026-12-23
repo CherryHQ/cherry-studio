@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { createContext, use, useCallback, useMemo, useState } from 'react'
+import { createContext, use, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
@@ -62,8 +62,13 @@ export function ModelListHealthProvider({ providerId, children }: { providerId: 
   const resetSingleModelResult = single.resetSingleModelResult
   const { updateApiKey } = useProviderMutations(providerId)
   const [modelCheckOpen, setModelCheckOpen] = useState(false)
+  const modelCheckOpenRef = useRef(modelCheckOpen)
   const [savingKeyId, setSavingKeyId] = useState<string | null>(null)
   const isModelChecking = isSingleModelChecking || isHealthChecking
+
+  useLayoutEffect(() => {
+    modelCheckOpenRef.current = modelCheckOpen
+  }, [modelCheckOpen])
 
   const openModelCheck = useCallback(() => {
     resetSingleModelResult()
@@ -74,7 +79,8 @@ export function ModelListHealthProvider({ providerId, children }: { providerId: 
   const startSingleModelCheck = useCallback(
     async (config: { model: Model; keySelection: ModelCheckKeySelection }) => {
       if (isHealthChecking || isSingleModelChecking) return 'failed' as const
-      const outcome = await runSingleModel(config)
+      // The open dialog shows the failed result inline; a toast is only needed once it has been closed.
+      const outcome = await runSingleModel({ ...config, isFailureShownInline: () => modelCheckOpenRef.current })
       if (outcome === 'passed') setModelCheckOpen(false)
       return outcome
     },

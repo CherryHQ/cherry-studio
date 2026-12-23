@@ -206,6 +206,28 @@ describe('useProviderConnectionCheck', () => {
     expect(result.current.singleModelResult?.kind).toBe('failed')
   })
 
+  it.each([
+    { shownInline: true, toasts: 0 },
+    { shownInline: false, toasts: 1 }
+  ])('toasts a failed probe only when no surface shows it inline (inline: $shownInline)', async (scenario) => {
+    checkModelWithMultipleKeysMock.mockImplementation(async (_model, credentials: ModelCheckCredential[]) =>
+      credentials.map((credential) => failedResult(credential))
+    )
+    const { result } = renderHook(() => useProviderConnectionCheck('cherryin', getCredentialsState()))
+
+    await act(async () => {
+      const outcome = await result.current.startSingleModelCheck({
+        model,
+        keySelection: { mode: 'all' },
+        isFailureShownInline: () => scenario.shownInline
+      })
+      expect(outcome).toBe('failed')
+    })
+
+    expect(result.current.singleModelResult?.kind).toBe('failed')
+    expect(toast.getToastQueue().toasts).toHaveLength(scenario.toasts)
+  })
+
   it('retries a failed probe without producing a second completion notification', async () => {
     checkModelWithMultipleKeysMock.mockImplementationOnce(async (_model, credentials: ModelCheckCredential[]) =>
       credentials.map((credential) => failedResult(credential, 'fetch failed'))
