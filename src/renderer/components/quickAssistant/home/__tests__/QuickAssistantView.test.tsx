@@ -44,6 +44,7 @@ const state = vi.hoisted(() => ({
   isPending: false,
   sendMessage: vi.fn(),
   listSend: undefined as ((text: string) => Promise<boolean>) | undefined,
+  listMessages: [] as CherryUIMessage[],
   stopChat: vi.fn(),
   streamError: undefined as ((error: Error, cause: unknown, executionId?: string) => void) | undefined,
   openDetail: vi.fn(),
@@ -295,6 +296,7 @@ vi.mock('../../chat/components/Messages', () => ({
     sendMessage?: (text: string) => Promise<boolean>
   }) => {
     state.listSend = sendMessage
+    state.listMessages = messages
     return (
       <div data-testid="chat-window">
         {messages.map((message) => (
@@ -607,6 +609,46 @@ describe('QuickAssistantView', () => {
     expect(state.openDetail.mock.calls.at(-1)?.[0].context).toMatchObject({
       source: 'quickAssistant',
       operation: 'quick_assistant.send',
+      providerId: 'openai',
+      modelId: 'gpt-a',
+      recordId: 'reply-1'
+    })
+  })
+
+  it('attributes a reply that failed before its first chunk to the dispatched model', async () => {
+    // The assistant's model is still resolving at send time, so the send-time snapshot is empty.
+    state.quickAssistantId = 'helper'
+    state.assistant = { id: 'helper', name: 'Helper' }
+    state.openDetail.mockClear()
+    state.sendMessage.mockImplementation(() => undefined)
+    render(<QuickAssistantView draggable={false} />)
+    fireEvent.change(screen.getByTestId('quick-input'), { target: { value: 'hello' } })
+    fireEvent.keyDown(screen.getByTestId('quick-input'), { code: 'Enter', key: 'Enter' })
+
+    const error = { name: 'AI_APICallError', message: 'Service Unavailable', stack: null, statusCode: 503 }
+    act(() => {
+      state.overlayOnFinish?.('openai::gpt-a', {
+        attemptId: 1,
+        isAbort: false,
+        isError: true,
+        message: { id: 'reply-1', role: 'assistant', parts: [{ type: 'data-error', data: error }] }
+      })
+    })
+    await waitFor(() => expect(state.listMessages.some((message) => message.id === 'reply-1')).toBe(true))
+    const { toMessageListItem } = await vi.importActual<typeof MessageListItemModule>(
+      '@renderer/components/chat/messages/utils/messageListItem'
+    )
+    const reply = toMessageListItem(state.listMessages.find((message) => message.id === 'reply-1')!, {
+      assistantId: 'helper',
+      topicId: 'temp-topic'
+    })
+
+    act(() => {
+      void state.chatWindowProps?.openErrorDetail?.({ message: reply, partId: 'reply-1-error', error })
+    })
+
+    await waitFor(() => expect(state.openDetail).toHaveBeenCalled())
+    expect(state.openDetail.mock.calls.at(-1)?.[0].context).toMatchObject({
       providerId: 'openai',
       modelId: 'gpt-a',
       recordId: 'reply-1'

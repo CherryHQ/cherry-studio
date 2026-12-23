@@ -192,3 +192,22 @@ describe('renderer i18n plural forms', () => {
     }
   })
 })
+
+// Issue #29094: the preview panel and its refresh-failure prompt must name the same action with one term.
+describe('MCP resource preview terminology', () => {
+  afterAll(async () => {
+    await i18n.changeLanguage('zh-CN')
+  })
+
+  it.each(['th-TH', 'ru-RU'])(
+    'names the preview in the %s refresh failure with the preview button term',
+    async (language) => {
+      await i18n.changeLanguage(language)
+
+      const button = i18n.t('common.preview')
+      const prompt = i18n.t('settings.mcp.resources.refreshFailed')
+
+      expect(prompt.toLowerCase()).toContain(button.toLowerCase())
+    }
+  )
+})

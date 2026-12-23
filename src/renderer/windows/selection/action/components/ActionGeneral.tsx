@@ -88,9 +88,9 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId }) => {
     sendMessage,
     stop: stopChat,
     projection
-  } = useStreamCommands(temporaryTopicId ?? '', (err, cause) => {
+  } = useStreamCommands(temporaryTopicId ?? '', (_err, cause) => {
     setIsPreparing(false)
-    setCompletionError({ message: getSelectionActionErrorMessage(err, t), cause })
+    setCompletionError({ message: getSelectionActionErrorMessage(cause, t), cause })
   })
 
   // Temporary topics use the message identities assigned by Main.

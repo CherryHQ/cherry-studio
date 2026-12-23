@@ -30,6 +30,7 @@ import { getTextFromParts } from '@renderer/utils/message/partsHelpers'
 import { projectedReplies } from '@renderer/utils/message/projectedReplies'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
+import { type ExecutionId, getProviderModelId } from '@shared/ai/executionIdentity'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { parseUniqueModelId } from '@shared/data/types/model'
@@ -81,6 +82,13 @@ export function finalizeReply(msg: CherryUIMessage): CherryUIMessage {
     return withCherryMeta({ ...part, state: 'done' }, patch)
   })
   return changed ? { ...msg, parts: newParts } : msg
+}
+
+// A reply Main synthesized before its first chunk has no metadata; its execution still names the dispatched model.
+function withExecutionModel(message: CherryUIMessage, executionId: string): CherryUIMessage {
+  const modelId = getProviderModelId(executionId as ExecutionId)
+  if (message.metadata?.modelId || !modelId) return message
+  return { ...message, metadata: { ...message.metadata, modelId } }
 }
 
 interface QuickAssistantViewProps {
@@ -312,7 +320,10 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
       const saved = previous?.topicId === topicId ? previous.replies : undefined
       if ((saved?.get(event.message.id)?.attemptId ?? 0) >= event.attemptId) return previous
       const replies = new Map(saved)
-      replies.set(event.message.id, { attemptId: event.attemptId, message: finalizeReply(event.message) })
+      replies.set(event.message.id, {
+        attemptId: event.attemptId,
+        message: finalizeReply(withExecutionModel(event.message, executionId))
+      })
       return { topicId, replies }
     })
     handleExecutionFinish(executionId, event)
@@ -324,7 +335,10 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     for (const { execution, message } of projectedReplies(projection, activeExecutions)) {
       if (execution.attemptId <= clearedThrough || (replies.get(message.id)?.attemptId ?? 0) >= execution.attemptId)
         continue
-      replies.set(message.id, { attemptId: execution.attemptId, message })
+      replies.set(message.id, {
+        attemptId: execution.attemptId,
+        message: withExecutionModel(message, execution.executionId)
+      })
       if (execution.status === 'active') activeMessageId = message.id
     }
     return { allAssistants: Array.from(replies.values(), ({ message }) => message), activeMessageId }

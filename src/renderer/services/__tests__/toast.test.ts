@@ -1,11 +1,17 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
+import { act, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createElement } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ToastViewport } from '@cherrystudio/ui'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import esES from '@renderer/i18n/locales/es-es.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import i18n from '@renderer/i18n/resolver'
 import { LocalizedToastError } from '@renderer/utils/errorToast'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 vi.mock('@renderer/services/toast', (importOriginal) => importOriginal())
 vi.mock('@cherrystudio/ui', async () => import('@cherrystudio/ui/components/primitives/toast'))
@@ -32,7 +38,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
-  toast.closeAll()
+  act(() => toast.closeAll())
   await i18n.changeLanguage('en')
 })
 
@@ -91,7 +97,7 @@ required service tier.`
     expect(shown.cause).toBe(failure)
   })
 
-  it('titles an unclassified error with the caller summary but keeps classified diagnoses', () => {
+  it('titles a failure with the caller operation and moves a classified diagnosis to the description', () => {
     const failure = new Error('ipc handler threw')
     const summarized = toast.errorFromException(failure, { title: 'Failed to send message' })
     const classified = toast.errorFromException(
@@ -104,7 +110,10 @@ required service tier.`
       title: 'Failed to send message',
       cause: failure
     })
-    expect(toasts.find((item) => item.key === classified)?.title).toBe(enUS['error.diagnosis.network'])
+    expect(toasts.find((item) => item.key === classified)).toMatchObject({
+      title: 'Failed to send message',
+      description: enUS['error.diagnosis.network']
+    })
   })
 
   it('titles a recovery failure with its own localized summary and keeps the raw cause', async () => {
@@ -178,6 +187,31 @@ describe('error toast origin', () => {
   })
 })
 
+// Observed in 2.2.10: "对话命名失败: Cherry Cloud model is unavailable" mixed languages in one toast.
+describe('operation-titled error toasts', () => {
+  const providerFailure = (message: string) =>
+    new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message, { name: 'ModelUnavailableError', message, stack: null })
+
+  it.each([
+    ['Cherry Cloud model is unavailable', 'error.diagnosis.model'],
+    ['Cherry Cloud model availability could not be refreshed', 'error.diagnosis.unknown']
+  ] as const)(
+    'shows "%s" as the operation and a localized cause, raw text only in the cause',
+    async (message, cause) => {
+      await i18n.changeLanguage('zh')
+      const title = zhCN['message.error.fetchTopicName']
+      const failure = providerFailure(message)
+      const key = toast.errorFromException(failure, { title })
+
+      const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+      expect(shown.title).toBe(title)
+      expect(shown.description).toBe(zhCN[cause])
+      expect(`${shown.title} ${shown.description}`).not.toContain(message)
+      expect(shown.cause).toBe(failure)
+    }
+  )
+})
+
 describe('DSH runtime startup toasts', () => {
   it('renders the runtime-startup guidance and a retry action when the caller supplies one', () => {
     const bareKey = toast.errorFromException({
@@ -215,15 +249,20 @@ describe('provider sign-in toasts', () => {
 
   beforeEach(() => vi.mocked(openSettingsTab).mockClear())
 
-  it.each(['cherryai', 'cherryai-subscription'])('sends a %s sign-in refusal to Account settings', async (id) => {
-    const key = toast.errorFromException(signInRefusal(id), { provider: { id, name: 'CherryAI' } })
+  it.each(['cherryai', 'cherryai-subscription'])(
+    'offers Account settings without repeating the %s sign-in prompt',
+    async (id) => {
+      const user = userEvent.setup()
+      toast.errorFromException(signInRefusal(id), { provider: { id, name: 'CherryAI' }, modelName: 'Qwen' })
+      render(createElement(ToastViewport))
 
-    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
-    expect(shown.title).toBe(enUS['chat.input.quota_notice.sign_in_required'])
-    expect(shown.action?.label).toBe('Open Account settings')
-    await shown.action!.onClick()
-    expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
-  })
+      const shown = within(screen.getByRole('alert'))
+      expect(shown.getAllByText(enUS['chat.input.quota_notice.sign_in_required'])).toHaveLength(1)
+      expect(shown.getByText(enUS['chat.input.quota_notice.sign_in_required'])).toBeVisible()
+      await user.click(shown.getByRole('button', { name: 'Open Account settings' }))
+      expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
+    }
+  )
 
   it.each([
     ['es', esES['settings.profile.title']],

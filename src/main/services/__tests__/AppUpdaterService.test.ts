@@ -228,6 +228,21 @@ describe('AppUpdaterService', () => {
       expect(trackAppUpdateMock).not.toHaveBeenCalled()
     })
 
+    it('reports a newer feed release the updater withholds from this installation as withheld, not current', async () => {
+      // A staged rollout that excludes this client still returns the feed's newer updateInfo.
+      releaseNotesCheckMock.mockResolvedValue({ isUpdateAvailable: false, updateInfo: { version: '2.0.0' } })
+      await expect(appUpdater.queryAvailabilityUnlessBusy()).resolves.toEqual({
+        status: 'withheld',
+        currentVersion: '1.0.0',
+        version: '2.0.0'
+      })
+      releaseNotesCheckMock.mockResolvedValue({ isUpdateAvailable: false, updateInfo: { version: '1.0.0' } })
+      await expect(appUpdater.queryAvailabilityUnlessBusy()).resolves.toEqual({
+        status: 'current',
+        currentVersion: '1.0.0'
+      })
+    })
+
     it('does not add a feed request while a scheduled check or its download is still running', async () => {
       let finishLookup: (value: unknown) => void = () => undefined
       let finishDownload: () => void = () => undefined
@@ -888,6 +903,35 @@ describe('AppUpdaterService', () => {
         await expect(appUpdater.quitAndInstall('1.3.0')).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
         await appUpdater.quitAndInstall('1.3.1')
         expect(autoUpdater.quitAndInstall).toHaveBeenCalledTimes(2)
+      })
+
+      it('fails the install attempt and keeps the app open when the Windows installer launch fails late', async () => {
+        const ipc = application.get('IpcApiService')
+        const holds = new Set<{ id: string; dispose: () => void }>()
+        vi.mocked(application.preventQuit).mockImplementationOnce(() => {
+          const hold = { id: 'install', dispose: () => void holds.delete(hold) }
+          holds.add(hold)
+          return hold
+        })
+        let scheduledQuit: 'blocked' | 'quit' | null = null
+        // Like NsisUpdater: the installer spawn rejects after quitAndInstall returns, which already scheduled the quit.
+        vi.mocked(autoUpdater.quitAndInstall).mockImplementationOnce(() => {
+          process.nextTick(() => listeners.get('error')?.(Object.assign(new Error('spawn EPERM'), { code: 'EPERM' })))
+          setImmediate(() => {
+            nativeUpdater.emit('before-quit-for-update')
+            scheduledQuit = holds.size > 0 ? 'blocked' : 'quit'
+          })
+        })
+        vi.mocked(ipc.broadcastToType).mockClear()
+
+        await expect(appUpdater.quitAndInstall('1.3.0')).rejects.toMatchObject({ code: 'INTERNAL' })
+        expect(ipc.broadcastToType).not.toHaveBeenCalledWith('main', 'app.updater.error', expect.anything())
+        await vi.waitFor(() => expect(scheduledQuit).toBe('blocked'))
+        await vi.waitFor(() => expect(holds.size).toBe(0))
+
+        // BaseUpdater keeps that attempt claimed and silently ignores the next install, so a retry must fail.
+        await expect(appUpdater.quitAndInstall('1.3.0')).rejects.toMatchObject({ code: 'INTERNAL' })
+        expect(autoUpdater.quitAndInstall).toHaveBeenCalledOnce()
       })
 
       it('fails the install attempt when Squirrel.Mac reports an error after quitAndInstall returns', async () => {

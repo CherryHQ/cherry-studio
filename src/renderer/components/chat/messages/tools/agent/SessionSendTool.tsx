@@ -28,7 +28,6 @@ function SessionSendHeader({
 }: Pick<SessionSendProps, 'hasError' | 'isStreaming' | 'status'> & { result?: SessionSendResult; targetId?: string }) {
   const { t } = useTranslation()
   const receiver = result?.delivery?.receiverSnapshot
-  const target = [receiver?.agentName?.trim(), receiver?.sessionName?.trim() || targetId].filter(Boolean).join(' / ')
   const failed = hasError || status === 'error'
   const action =
     status === 'cancelled'
@@ -40,6 +39,11 @@ function SessionSendHeader({
           : t('message.tools.sessionSend.to')
   const available = !failed && status !== 'cancelled'
   const delivery = available ? result?.status : undefined
+  const sessionId = available ? result?.delivery?.receiver?.sessionId : undefined
+  const sessionName =
+    receiver?.sessionName?.trim() ||
+    (receiver && sessionId && delivery !== 'failed' ? t('message.tools.sessionCreate.untitled') : targetId)
+  const target = [receiver?.agentName?.trim(), sessionName].filter(Boolean).join(' / ')
   const problem = getSessionDeliveryProblem(delivery, result?.outcome, t)
   return (
     <span className="flex min-w-0 items-center gap-1.5">
@@ -55,9 +59,7 @@ function SessionSendHeader({
       ) : (
         <span className="shrink-0">{action}</span>
       )}
-      {target && (
-        <SessionTargetLink label={target} sessionId={available ? result?.delivery?.receiver?.sessionId : undefined} />
-      )}
+      {target && <SessionTargetLink label={target} sessionId={sessionId} />}
       {delivery && delivery !== 'failed' && (
         <span className="shrink-0 text-xs text-muted-foreground">{getSessionDeliveryStatus(delivery, t)}</span>
       )}

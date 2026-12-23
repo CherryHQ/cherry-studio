@@ -71,7 +71,11 @@ export interface CallOverrides {
  * party that knows its unit of work (a topic, an agent session, one probe).
  */
 export interface ConversationRef {
+  /** One-off probe with no subsequent turns to reuse a connection. */
+  singleShot?: boolean
   id: string
+  /** Latest chat clear boundary, independent of the provider selected for each attempt. */
+  clearContextMarkerId?: string
   /** The stream manager's topic key (a chat topic, or a prompt stream's own id); absent for probes. */
   topicId?: string
 }
