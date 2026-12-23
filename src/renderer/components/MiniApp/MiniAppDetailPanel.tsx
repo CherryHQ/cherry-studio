@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next'
 import { Info } from 'lucide-react'
 import type { FC } from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -22,6 +22,8 @@ import {
 import { useMutation } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { DefaultModelSelector } from '@renderer/components/DefaultModelSelector'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import MiniAppLogoAvatar from '@renderer/components/icons/MiniAppLogoAvatar'
 import { InstallConsentDialog } from '@renderer/components/MiniApp/InstallConsentDialog'
 import { PermissionChecklist } from '@renderer/components/MiniApp/PermissionChecklist'
@@ -30,7 +32,7 @@ import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useMiniAppAttentionFor } from '@renderer/hooks/useMiniAppAttention'
 import { useMiniAppInstallPreview } from '@renderer/hooks/useMiniAppInstallPreview'
-import { useMiniAppUpdate } from '@renderer/hooks/useMiniAppUpdate'
+import { type UpdateDecision, useMiniAppUpdate } from '@renderer/hooks/useMiniAppUpdate'
 import { useModelById } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
@@ -105,7 +107,11 @@ interface Props {
 
 const logger = loggerService.withContext('MiniAppDetailPanel')
 
-const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+interface PanelError {
+  message: string
+  cause: unknown
+  operation: string
+}
 
 const asUniqueModelId = (id: string | null | undefined): UniqueModelId | null => (id && isUniqueModelId(id) ? id : null)
 
@@ -150,7 +156,7 @@ const Usage: FC<{ label: string; usage: QuotaUsageWithLimits; testId: string }> 
 const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
   const { t, i18n } = useTranslation()
   const [detail, setDetail] = useState<MiniAppDetail | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<PanelError | null>(null)
   const [busy, setBusy] = useState(false)
   const [pendingAction, setPendingAction] = useState<DestructiveAction | null>(null)
   const { providers } = useProviders()
@@ -171,7 +177,11 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
       logger.error('Failed to load mini app activity', e as Error)
       // Not a silent empty list: this panel is where a user goes to find out what an app
       // did, and "nothing recorded" is the one answer a failed read must never give.
-      setError(t('miniApp.activity.load_error', { message: errorMessage(e) }))
+      setError({
+        message: t('miniApp.activity.load_error'),
+        cause: e,
+        operation: 'miniapp.activity'
+      })
     }
   }, [appId, deniedOnly, t])
   // Pulled on open, on the filter, and on the user's refresh — never pushed: a log that
@@ -200,7 +210,11 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
       setDetail(await ipcApi.request('mini_app.detail', { appId }))
     } catch (e) {
       logger.error('Failed to load mini app detail', e as Error)
-      setError(t('miniApp.detail.load_error', { message: errorMessage(e) }))
+      setError({
+        message: t('miniApp.detail.load_error'),
+        cause: e,
+        operation: 'miniapp.detail'
+      })
     }
   }, [appId, t])
 
@@ -209,7 +223,7 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
   }, [reload])
 
   /** Every write goes through here: one spinner, one error surface, one reload after. */
-  const run = async (action: () => Promise<unknown>, { reloadAfter = true } = {}) => {
+  const run = async (operation: string, action: () => Promise<unknown>, { reloadAfter = true } = {}) => {
     setBusy(true)
     setError(null)
     try {
@@ -218,7 +232,11 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
       return true
     } catch (e) {
       logger.error('Mini app action failed', e as Error)
-      setError(t('miniApp.detail.action_error', { message: errorMessage(e) }))
+      setError({
+        message: t('miniApp.detail.action_failed'),
+        cause: e,
+        operation
+      })
       return false
     } finally {
       setBusy(false)
@@ -228,11 +246,35 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
   // Live, from the same broadcast the tile draws its wedge from — not the one-shot detail read.
   const updating = useMiniAppAttentionFor(appId)?.updating ?? null
   // Check → review dialog → apply: the same three steps the tile's menu runs.
+  // Shown in the panel, not a toast: the modal traps focus, so a toast's Details is out of keyboard reach.
+  const [updateError, setUpdateError] = useState<PanelError | null>(null)
+  // Applying evicts the running app and closes the tab that owns this panel before the publish can fail,
+  // and a closed panel stays mounted through its exit animation: either way the toast must report it.
+  const shownRef = useRef(false)
+  useLayoutEffect(() => {
+    shownRef.current = open
+    return () => {
+      shownRef.current = false
+    }
+  }, [open])
   const update = useMiniAppUpdate(appId, {
     name: detail?.name ?? appId,
     onApplied: () => void reload(),
-    onChecked: () => void reload()
+    onChecked: () => void reload(),
+    onFailed: ({ cause, operation }) => {
+      if (!shownRef.current) return false
+      setUpdateError({ message: t('miniApp.detail.action_failed'), cause, operation })
+      return true
+    }
   })
+  const checkUpdate = () => {
+    setUpdateError(null)
+    void update.check()
+  }
+  const applyUpdate = (decision: UpdateDecision) => {
+    setUpdateError(null)
+    return update.apply(decision)
+  }
   /**
    * Nothing that changes the package may run while an update is landing — `update.busy`
    * included: a check is the one package operation on this screen that does NOT go through
@@ -245,18 +287,26 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
   const replace = useMiniAppInstallPreview(reload, { expectAppId: appId })
   const { value: updateOffer } = useExitPresence(update.offer)
   const { value: replacePreview } = useExitPresence(replace.preview)
-  const replaceError = replace.error
-  useEffect(() => {
-    if (replaceError) toast.error(t(replaceError.key, replaceError.params))
-  }, [replaceError, t])
+  // Shown in the panel, not a toast: the modal traps focus, so a toast's Details is out of keyboard reach.
+  const replaceError: PanelError | null = replace.error
+    ? {
+        message: t(replace.error.key, replace.error.params),
+        cause: replace.error.cause,
+        operation: replace.error.operation
+      }
+    : null
   const handlePickReplacement = () =>
-    replace.settle(() => ipcApi.request('mini_app.install.pick_and_preview'), 'miniApp.install.preview_error')
+    replace.settle(
+      () => ipcApi.request('mini_app.install.pick_and_preview'),
+      'miniApp.install.preview_error',
+      'miniapp.install.pick_and_preview'
+    )
 
   const handleConfirmDestructive = async () => {
     if (!pendingAction) return
     const action = pendingAction
     // Nothing to reload after an uninstall: the row is gone, and the panel closes with it.
-    const ok = await run(() => ipcApi.request(`mini_app.${action}`, { appId }), {
+    const ok = await run(`miniapp.${action}`, () => ipcApi.request(`mini_app.${action}`, { appId }), {
       reloadAfter: action !== 'uninstall'
     })
     if (ok && action === 'uninstall') {
@@ -275,6 +325,23 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
       description: t('miniApp.detail.uninstall_confirm', { name: detail?.name ?? appId })
     }
   }
+
+  const errorNotice = (shown: PanelError | null) =>
+    shown && (
+      <ErrorNotice
+        variant="inline"
+        title={shown.message}
+        detail={
+          <ErrorDetailAction
+            error={shown.cause}
+            message={shown.message}
+            source="miniapp"
+            operation={shown.operation}
+            recordId={appId}
+          />
+        }
+      />
+    )
 
   const sourceLine = (d: MiniAppDetail): string => {
     if (d.source === 'url') return t('miniApp.detail.source.url', { host: hostOf(d.sourceUrl ?? '') })
@@ -313,7 +380,9 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
               </div>
             </div>
             {/* In the pinned header, not the scrolling body: a refused action must stay in view. */}
-            {error && <Alert type="error" message={error} />}
+            {errorNotice(error)}
+            {errorNotice(replaceError)}
+            {errorNotice(updateError)}
           </DialogHeader>
 
           {detail && (
@@ -337,7 +406,7 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
                       <button
                         type="button"
                         disabled={locked}
-                        onClick={() => void update.check()}
+                        onClick={checkUpdate}
                         className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-warning-subtle px-2 py-0.5 text-warning-subtle-foreground hover:underline focus-visible:underline disabled:cursor-default">
                         <span className="size-1.5 rounded-full bg-warning" />
                         {t('miniApp.attention.update', { version: detail.updateVersion })}
@@ -369,13 +438,21 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
                         size="sm"
                         variant="ghost"
                         disabled={busy}
-                        onClick={() => run(() => ipcApi.request('mini_app.grant.snooze_pending', { appId }))}>
+                        onClick={() =>
+                          run('miniapp.grant.snooze_pending', () =>
+                            ipcApi.request('mini_app.grant.snooze_pending', { appId })
+                          )
+                        }>
                         {t('miniApp.detail.pending_snooze')}
                       </Button>
                       <Button
                         size="sm"
                         disabled={busy}
-                        onClick={() => run(() => ipcApi.request('mini_app.grant.approve_pending', { appId }))}>
+                        onClick={() =>
+                          run('miniapp.grant.approve_pending', () =>
+                            ipcApi.request('mini_app.grant.approve_pending', { appId })
+                          )
+                        }>
                         {t('miniApp.detail.grant_pending')}
                       </Button>
                     </div>
@@ -412,7 +489,7 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
                     hosts={detail.network}
                     disabled={busy}
                     onToggle={(key, on) =>
-                      run(() =>
+                      run(on ? 'miniapp.grant.approve' : 'miniapp.grant.revoke', () =>
                         ipcApi.request(on ? 'mini_app.grant.approve' : 'mini_app.grant.revoke', {
                           appId,
                           permission: key
@@ -468,7 +545,13 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
                         variant="outline"
                         disabled={busy}
                         onClick={() =>
-                          run(() => ipcApi.request('mini_app.activity.open_folder', { appId }), { reloadAfter: false })
+                          run(
+                            'miniapp.activity.open_folder',
+                            () => ipcApi.request('mini_app.activity.open_folder', { appId }),
+                            {
+                              reloadAfter: false
+                            }
+                          )
                         }>
                         {t('miniApp.activity.open_folder')}
                       </Button>
@@ -478,6 +561,7 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
                         disabled={busy || activity.entries.length === 0}
                         onClick={() =>
                           run(
+                            'miniapp.activity.clear',
                             async () => {
                               await ipcApi.request('mini_app.activity.clear', { appId })
                               await loadActivity()
@@ -541,10 +625,14 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
                           providers={providers}
                           filter={chatModelFilter}
                           placeholder={slot.placeholder}
-                          onSelect={(model) => run(() => slot.write(model?.id ?? null))}
+                          onSelect={(model) => run('miniapp.set_model', () => slot.write(model?.id ?? null))}
                         />
                         {slot.set && (
-                          <Button size="sm" variant="ghost" disabled={busy} onClick={() => run(() => slot.write(null))}>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => run('miniapp.set_model', () => slot.write(null))}>
                             {t('miniApp.detail.model_use_default')}
                           </Button>
                         )}
@@ -557,7 +645,7 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
                     <div className="flex flex-wrap items-center gap-2">
                       {/* A local package has no endpoint to check; every app can be handed a new package. */}
                       {detail.source !== 'file' && (
-                        <Button size="sm" variant="outline" disabled={locked} onClick={() => void update.check()}>
+                        <Button size="sm" variant="outline" disabled={locked} onClick={checkUpdate}>
                           {t('miniApp.detail.check_update')}
                         </Button>
                       )}
@@ -573,7 +661,9 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
                           size="sm"
                           variant="outline"
                           disabled={locked}
-                          onClick={() => run(() => ipcApi.request('mini_app.update.rollback', { appId }))}>
+                          onClick={() =>
+                            run('miniapp.update.rollback', () => ipcApi.request('mini_app.update.rollback', { appId }))
+                          }>
                           {t('miniApp.detail.rollback')}
                         </Button>
                       )}
@@ -601,7 +691,7 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
                   </Button>
                 ) : (
                   detail.updateVersion && (
-                    <Button disabled={locked} onClick={() => void update.check()}>
+                    <Button disabled={locked} onClick={checkUpdate}>
                       {t('miniApp.menu.update', { version: detail.updateVersion })}
                     </Button>
                   )
@@ -624,7 +714,7 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
           open={update.offer !== null}
           busy={update.busy}
           onCancel={update.dismiss}
-          onApply={update.apply}
+          onApply={applyUpdate}
         />
       )}
       {replacePreview && (

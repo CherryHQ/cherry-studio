@@ -281,6 +281,9 @@ export function useProviderEndpointActions({
       okText: t('common.reset'),
       cancelText: t('common.cancel'),
       danger: true,
+      failureTitle: t('settings.provider.save_failed'),
+      operation: 'provider.reset_api_host',
+      recordId: provider.id,
       action: async () => {
         debouncedPersistApiHost.cancel()
         const fresh = await dataApiService.get(`/providers/${provider.id}`).catch((error: unknown) => {

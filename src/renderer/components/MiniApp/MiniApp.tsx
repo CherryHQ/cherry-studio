@@ -1,6 +1,6 @@
 import { Download, EyeOff, Grid2X2Plus, Grid2X2X, Info, LoaderCircle, Pencil, ShieldCheck, Trash2 } from 'lucide-react'
 import type { FC, KeyboardEvent } from 'react'
-import { memo, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog, IndicatorLight, Tooltip } from '@cherrystudio/ui'
@@ -17,6 +17,7 @@ import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useMiniAppAttentionFor } from '@renderer/hooks/useMiniAppAttention'
 import { useMiniAppUpdate } from '@renderer/hooks/useMiniAppUpdate'
 import { ipcApi } from '@renderer/ipc'
+import { type InlineErrorDetailInput, toastAppError } from '@renderer/services/AppErrorDetailService'
 import { toast } from '@renderer/services/toast'
 import { ErrorCode, isDataApiError, toDataApiError } from '@shared/data/api/errors'
 import type { MiniApp, MiniAppStatus } from '@shared/data/types/miniApp'
@@ -94,6 +95,16 @@ const MiniApp: FC<Props> = ({
   const update = useMiniAppUpdate(app.appId, { name: app.name })
   const [pendingOpen, setPendingOpen] = useState(false)
   const [pendingBusy, setPendingBusy] = useState(false)
+  // In the dialog, not a toast: the dialog traps focus, so a toast's Details is out of keyboard reach.
+  const [pendingFailure, setPendingFailure] = useState<InlineErrorDetailInput | null>(null)
+  // Bumped on dismissal or unmount: Escape closes the dialog mid-request, and a late failure then needs the toast.
+  const pendingSessionRef = useRef(0)
+  useEffect(
+    () => () => {
+      pendingSessionRef.current++
+    },
+    []
+  )
   const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false)
   const [detailOpen, setDetailOpen] = useState(false)
   const [removingCustom, setRemovingCustom] = useState(false)
@@ -133,11 +144,20 @@ const MiniApp: FC<Props> = ({
     const e = toDataApiError(err)
     if (isDataApiError(e)) {
       logger.error('mutation failed', { code: e.code, message: e.message })
-      toast.error(e.message || t(fallbackKey))
     } else {
       logger.error('mutation failed', err as Error)
-      toast.error(t(fallbackKey))
     }
+    // A stale tile (deleted in another window) is not a validation slip: name it and keep Details.
+    const stale = e.code === ErrorCode.NOT_FOUND
+    if (e.isClientError && !stale) {
+      toast.error({ title: t(fallbackKey), description: e.message, data: { suppressDetail: true } })
+      return
+    }
+    toastAppError(t(stale ? 'miniApp.error.not_found' : fallbackKey), e, {
+      source: 'miniapp',
+      operation: 'miniapp.update_status',
+      recordId: app.appId
+    })
   }
 
   const togglePinLabel = isPinned ? t('miniApp.remove_from_launchpad') : t('miniApp.add_to_launchpad')
@@ -164,7 +184,11 @@ const MiniApp: FC<Props> = ({
       if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
         toast.warning(t('miniApp.error.not_found'))
       } else {
-        toast.error(t('settings.miniApps.custom.remove_error'))
+        toastAppError(t('settings.miniApps.custom.remove_error'), error, {
+          source: 'miniapp',
+          operation: 'miniapp.remove_custom',
+          recordId: app.appId
+        })
       }
       logger.error('Failed to remove custom mini app:', error as Error)
     } finally {
@@ -176,14 +200,23 @@ const MiniApp: FC<Props> = ({
   const hasBuiltinIcon = getMiniAppsLogoRef(app.logo || undefined) !== undefined
 
   const answerPending = async (route: 'mini_app.grant.approve_pending' | 'mini_app.grant.snooze_pending') => {
+    const session = pendingSessionRef.current
+    const operation =
+      route === 'mini_app.grant.approve_pending' ? 'miniapp.grant.approve_pending' : 'miniapp.grant.snooze_pending'
     setPendingBusy(true)
+    setPendingFailure(null)
     try {
       await ipcApi.request(route, { appId: app.appId })
-      setPendingOpen(false)
+      if (session === pendingSessionRef.current) setPendingOpen(false)
     } catch (error) {
-      toast.error(t('miniApp.detail.action_error', { message: error instanceof Error ? error.message : String(error) }))
+      const message = t('miniApp.detail.action_failed')
+      if (session === pendingSessionRef.current) {
+        setPendingFailure({ error, message, source: 'miniapp', operation, recordId: app.appId })
+      } else {
+        toastAppError(message, error, { source: 'miniapp', operation, recordId: app.appId })
+      }
     } finally {
-      setPendingBusy(false)
+      if (session === pendingSessionRef.current) setPendingBusy(false)
     }
   }
 
@@ -418,7 +451,13 @@ const MiniApp: FC<Props> = ({
           leaves={pendingLeaves}
           open={currentPendingLeaves !== null}
           busy={pendingBusy}
-          onCancel={() => setPendingOpen(false)}
+          failure={pendingFailure}
+          onCancel={() => {
+            pendingSessionRef.current++
+            setPendingOpen(false)
+            setPendingBusy(false)
+            setPendingFailure(null)
+          }}
           onGrant={() => void answerPending('mini_app.grant.approve_pending')}
           onSnooze={() => void answerPending('mini_app.grant.snooze_pending')}
         />

@@ -27,6 +27,7 @@ export interface InlineErrorDetailInput {
   readonly error: unknown
   readonly source: string
   readonly operation: string
+  /** Localized summary a surface may show; never raw exception text, which stays in `error`. */
   readonly message?: string
   readonly providerId?: string
   readonly modelId?: string

@@ -56,6 +56,18 @@ function baseOptions() {
   }
 }
 
+/** The visible summary stays generic; Details carry the thrown cause and the step that failed. */
+function expectApplyFailure(message: string, operation: string) {
+  expect(toast.error).toHaveBeenCalledWith(
+    expect.objectContaining({
+      title: 'code.apply_failed',
+      data: expect.objectContaining({
+        errorContext: expect.objectContaining({ message, operation, source: 'code.config' })
+      })
+    })
+  )
+}
+
 describe('useConfigPanelController', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -295,9 +307,32 @@ describe('useConfigPanelController', () => {
 
       expect(mocks.clearCliConfig).toHaveBeenCalled()
       expect(options.setCurrentProvider).not.toHaveBeenCalled()
-      expect(toast.error).toHaveBeenCalledWith('code.apply_failed')
+      expectApplyFailure('scrub failed', 'code_cli.clear_config')
     })
 
+    // The preference write follows the config write; Details must name the step that failed.
+    it('names the selection write in Details when the config wrote but the selection did not persist', async () => {
+      const options = {
+        ...baseOptions(),
+        currentProviderId: null,
+        setCurrentProvider: vi.fn().mockRejectedValue(new Error('preference write failed'))
+      }
+      mocks.resolveCliConfigApplyContext.mockReturnValue({ modelId: 'm1', writePrimaryModel: true })
+      mocks.writeCliConfigDraft.mockReset()
+      mocks.writeCliConfigDraft.mockResolvedValue(undefined)
+      const { result } = renderHook(() => useConfigPanelController(options))
+
+      await act(async () => {
+        result.current.onToggleCurrent({ id: 'p2' } as Provider)
+        await flushMicrotasks()
+      })
+
+      expect(mocks.writeCliConfigDraft).toHaveBeenCalled()
+      expectApplyFailure('preference write failed', 'code_cli.select_provider')
+    })
+
+    // Reviewer: a failed config injection on panel save must reject (not be swallowed) so the
+    // submitting dialog treats the save as failed, keeps the user's draft, and stays open.
     it('propagates a config-write failure and restores the previous provider preference', async () => {
       const previousConfig = { modelId: 'anthropic::claude-old', config: { permissionMode: 'default' } } as any
       const options = {
@@ -584,7 +619,7 @@ describe('useConfigPanelController', () => {
       // Never wrote a config against a dead port, never flipped the active selection.
       expect(mocks.writeCliConfigDraft).not.toHaveBeenCalled()
       expect(options.setCurrentProvider).not.toHaveBeenCalled()
-      expect(toast.error).toHaveBeenCalledWith('code.apply_failed')
+      expectApplyFailure('Unified Gateway failed to start', 'api_gateway.ensure_running')
     })
   })
 })
