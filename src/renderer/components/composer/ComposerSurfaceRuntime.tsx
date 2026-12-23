@@ -2511,16 +2511,14 @@ export default function ComposerSurfaceRuntime({
   const compactControls = renderCompactControls?.(inputAdapter, unifiedPanelControl)
   const ExpandIcon = hasCustomHeight ? Minimize2 : Maximize2
   const sendAction = showPauseButton ? (
-    <Tooltip content={t('chat.input.pause')} placement="top" asChild>
-      <button
-        data-ui="chat.composer.action.pause"
-        type="button"
-        className="text-error flex size-7.5 shrink-0 items-center justify-center rounded-full hover:bg-accent"
-        aria-label={t('chat.input.pause')}
-        onClick={() => void onPause()}>
-        <CirclePause size={20} />
-      </button>
-    </Tooltip>
+    <button
+      data-ui="chat.composer.action.pause"
+      type="button"
+      className="text-error flex size-7.5 shrink-0 items-center justify-center rounded-full hover:bg-accent"
+      aria-label={t('chat.input.pause')}
+      onClick={() => void onPause()}>
+      <CirclePause size={20} />
+    </button>
   ) : (
     <SendMessageButton
       sendMessage={sendDraft}
@@ -2556,30 +2554,26 @@ export default function ComposerSurfaceRuntime({
           </Tooltip>
         ) : null}
         {onSaveEditing ? (
-          <Tooltip content={t('common.save')}>
-            <Button
-              type="button"
-              onClick={saveEditingDraft}
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground! shrink-0 rounded-full hover:bg-accent hover:text-foreground!"
-              aria-label={t('common.save')}>
-              <Check size={14} />
-            </Button>
-          </Tooltip>
-        ) : null}
-        <Tooltip content={t('chat.input.cancel_editing')}>
           <Button
             type="button"
-            onClick={editingState.onCancel}
-            disabled={editingState.cancelDisabled}
+            onClick={saveEditingDraft}
             variant="ghost"
             size="icon-sm"
             className="text-muted-foreground! shrink-0 rounded-full hover:bg-accent hover:text-foreground!"
-            aria-label={t('chat.input.cancel_editing')}>
-            <X size={14} />
+            aria-label={t('common.save')}>
+            <Check size={14} />
           </Button>
-        </Tooltip>
+        ) : null}
+        <Button
+          type="button"
+          onClick={editingState.onCancel}
+          disabled={editingState.cancelDisabled}
+          variant="ghost"
+          size="icon-sm"
+          className="text-muted-foreground! shrink-0 rounded-full hover:bg-accent hover:text-foreground!"
+          aria-label={t('chat.input.cancel_editing')}>
+          <X size={14} />
+        </Button>
       </div>
     </div>
   ) : null
