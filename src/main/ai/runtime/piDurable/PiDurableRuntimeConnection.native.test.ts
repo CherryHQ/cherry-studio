@@ -4022,6 +4022,30 @@ describe('desktop Pi Durable connection', () => {
     expect(text(events)).toContain('recovered answer')
   })
 
+  // Durable-layer handling of a thrown provider error; the gateway stack logging is covered in gatewayModelBinding.test.ts.
+  it('reports a thrown provider TypeError and accepts the next input (#27853)', async () => {
+    let attempts = 0
+    script = respondingModel(() => {
+      if (++attempts === 1) throw new TypeError("Cannot read properties of undefined (reading 'replace')")
+      return assistantReply('recovered answer')
+    })
+    const { connection, events, nativeInputs } = await connect()
+    await connection.send({ message: message('first input') })
+    await done(events)
+    expect(attempts).toBe(1)
+    expect(nativeInputs.at(-1)).toMatchObject({
+      outcome: 'failed',
+      error: { code: 'model_error', message: expect.stringContaining("reading 'replace'") }
+    })
+    expect(events.some((event) => event.type === 'turn-complete')).toBe(true)
+    const boundary = events.length
+    await connection.send({ message: message('try again') })
+    await expect.poll(() => events.slice(boundary).some((event) => event.type === 'turn-complete')).toBe(true)
+    expect(attempts).toBe(2)
+    expect(nativeInputs.at(-1)).toMatchObject({ outcome: 'completed' })
+    expect(text(events)).toContain('recovered answer')
+  })
+
   it('reports a child provider failure without a native retry and archives the error', async () => {
     let root = ''
     let attempts = 0
