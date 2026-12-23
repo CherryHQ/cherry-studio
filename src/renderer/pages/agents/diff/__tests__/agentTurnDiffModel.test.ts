@@ -590,6 +590,22 @@ describe('buildAgentSessionTurnDiffModel', () => {
     expect(scopes.map((s) => s.badge)).toEqual(['Partial +1 -1', 'Partial +1 -1'])
   })
 
+  it('counts only changed lines for a Write with a recorded patch', () => {
+    const write = makeToolPart({
+      toolName: 'Write',
+      toolCallId: 'write',
+      input: {},
+      canonicalTool: {
+        kind: 'write',
+        filePath: 'a.ts',
+        content: 'keep\nnew',
+        hunks: [{ oldString: 'old', newString: 'new', oldStartLine: 2, newStartLine: 2 }]
+      }
+    })
+    const model = buildAgentSessionTurnDiffModel([makeMessage('one', 'assistant', [write])], {})
+    expect(model.turns).toMatchObject([{ partial: false, totalAdditions: 1, totalDeletions: 1 }])
+  })
+
   it('lists an overwrite with a missing baseline as partial', () => {
     const edit = makeToolPart({
       toolName: 'Edit',

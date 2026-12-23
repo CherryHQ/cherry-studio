@@ -49,7 +49,7 @@ export function ComposerTools({
       <div data-composer-fit-group="" className="flex min-w-0 flex-1 items-center overflow-hidden">
         {left}
       </div>
-      <div data-composer-fit-group="" className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
+      <div data-composer-fit-group="" className="flex min-w-0 shrink items-center overflow-hidden">
         {accessory}
       </div>
     </>,

@@ -3,7 +3,7 @@ import { PassThrough } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
-import { connectAcpStdio, type AcpBackgroundTask, type AcpDesktopEvents } from '@cherrystudio/agent-runtime-acp/v1'
+import { connectAcpStdio, type AcpBackgroundTask, type AcpSessionEvents } from '@cherrystudio/agent-runtime-acp/v1'
 import { codeBuddyPreset } from '@cherrystudio/agent-runtime-codebuddy-acp'
 
 describe('codeBuddyProtocol', () => {
@@ -32,7 +32,7 @@ describe('codeBuddyProtocol', () => {
     const nativeTurns: Array<{ state: string }> = []
     const chunks: string[] = []
     const bgSnapshots: Array<readonly AcpBackgroundTask[]> = []
-    const events: AcpDesktopEvents = {
+    const events: AcpSessionEvents = {
       opened() {},
       nativeTurn(event) {
         nativeTurns.push({ state: event.state })

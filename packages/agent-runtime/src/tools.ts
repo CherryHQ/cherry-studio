@@ -172,8 +172,10 @@ export const CanonicalCoreToolCallSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('write'),
-    /** Only set when the driver reports an explicit file creation. */
-    created: z.literal(true).optional(),
+    /** Omitted if the driver cannot distinguish creation from overwrite. */
+    created: z.boolean().optional(),
+    /** Recorded overwrite, when the driver provides a patch or both versions. */
+    hunks: z.array(ToolDiffHunkSchema).optional(),
     filePath: z.string().optional(),
     content: z.string().optional(),
     ...commonToolFields

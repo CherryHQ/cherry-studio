@@ -24,8 +24,34 @@ interface ChatBodyAttempt extends ChatRepair {
 const chatBodyAttempt = new AsyncLocalStorage<ChatBodyAttempt>()
 const failedChatBodies = new WeakMap<APICallError, ChatBodyAttempt>()
 
+const MAX_ERROR_LENGTH = 16 * 1024
+
 function positiveBudget(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function readErrorMessage(error: APICallError): string {
+  if (error.data != null) return error.message
+  const raw = error.responseBody?.slice(0, MAX_ERROR_LENGTH)
+  if (!raw) return error.message
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>
+      const nested =
+        record.error && typeof record.error === 'object' && !Array.isArray(record.error)
+          ? (record.error as Record<string, unknown>)
+          : undefined
+      const text =
+        (typeof nested?.message === 'string' && nested.message) ||
+        (typeof record.message === 'string' && record.message) ||
+        (typeof record.detail === 'string' && record.detail)
+      if (text) return text
+    }
+  } catch {
+    // Non-JSON 400 body: fall back to raw text.
+  }
+  return raw
 }
 
 export function applyChatBodyRetry(body: Record<string, unknown>): void {
@@ -86,7 +112,7 @@ export function chatBodyRetry(maxRetries: number): Retryable<LanguageModel> {
     const attempt = failedChatBodies.get(error)
     if (!attempt) return
 
-    const message = error.message.toLowerCase().replace(/['"`]/g, '')
+    const message = readErrorMessage(error).toLowerCase().replace(/['"`]/g, '')
     const requiresCompletion = /\bmax_tokens\b/.test(message) && /\buse max_completion_tokens instead\b/.test(message)
     const rejectsBoth = /\bmax_tokens and max_completion_tokens at the same time is not supported\b/.test(message)
     const previous: ChatProviderOptions = current.options.providerOptions ?? {}

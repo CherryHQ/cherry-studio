@@ -307,8 +307,6 @@ vi.mock('@renderer/utils/translate', async (importOriginal) => ({
 vi.mock('@renderer/components/translate/IconButton', () => ({
   default: (props: React.ComponentProps<'button'> & { active?: boolean; size?: string }) => {
     const { active, children, size, ...buttonProps } = props
-    void active
-    void size
     return (
       <button type="button" {...buttonProps}>
         {children}

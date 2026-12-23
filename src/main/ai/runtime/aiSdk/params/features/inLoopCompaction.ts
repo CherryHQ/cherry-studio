@@ -53,8 +53,13 @@ import { temporaryChatService } from '@main/data/services/TemporaryChatService'
 import { isAbortError } from '@main/utils/error'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { compactionAnchorChunkId } from '@shared/ai/compaction'
+import { isDeepSeekModel } from '@shared/utils/model'
 
-import { addAuxiliaryTokenUsage, readAuxiliaryTokens, ToolLoopTerminalError } from '../../loop/toolLoopTermination'
+import {
+  addAuxiliaryTokenUsage,
+  readAuxiliaryTokensBeyondBaseline,
+  ToolLoopTerminalError
+} from '../../loop/toolLoopTermination'
 import type { RequestFeature } from '../feature'
 import type { RequestScope } from '../scope'
 import {
@@ -192,7 +197,10 @@ function createInLoopBudgetGuard(scope: RequestScope, getStepsUsedTokens: () => 
   const priorUsedTokens = resolveTaskBudgetPriorUsedTokens(scope.request.messageId)
   return createTaskTokenBudgetAssert({
     budgetTokens,
-    getUsedTokens: () => priorUsedTokens + getStepsUsedTokens() + readAuxiliaryTokens(scope.taskAuxiliaryTokenUsage)
+    getUsedTokens: () =>
+      priorUsedTokens +
+      Math.max(0, getStepsUsedTokens() - (scope.taskBudgetStepsBaseline ?? 0)) +
+      readAuxiliaryTokensBeyondBaseline(scope.taskAuxiliaryTokenUsage, scope.taskAuxiliaryTokenBudgetBaseline)
   })
 }
 
@@ -219,7 +227,11 @@ export const inLoopCompactionFeature: RequestFeature = {
       messageId: scope.request.messageId,
       assistant: scope.assistant,
       onTotalTokens: (totalTokens) => addAuxiliaryTokenUsage(scope.taskAuxiliaryTokenUsage, totalTokens),
-      onBeforeGenerate: createInLoopBudgetGuard(scope, () => 0)
+      // Overflow recovery runs mid-step, where `prepareStep` has not fired for
+      // the failing call: read the shared live-step total (completed steps at
+      // the latest boundary) instead of assuming none, or a fold could bill
+      // chunks past a cap the completed steps already exhausted.
+      onBeforeGenerate: createInLoopBudgetGuard(scope, () => scope.taskBudgetLiveState?.stepsUsedTokens ?? 0)
     })
     const middleware = createOverflowRecoveryMiddleware(async (prompt, signal) => {
       const history = fromAISDK(prompt)
@@ -260,7 +272,9 @@ export const inLoopCompactionFeature: RequestFeature = {
           foldedCount: Math.max(0, history.length - compacted.length)
         })
         const replay = toAISDK(compacted)
-        return usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope) ? omitCompactedAnthropicThinking(replay) : replay
+        return usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope) && !isDeepSeekModel(scope.model, scope.provider)
+          ? omitCompactedAnthropicThinking(replay)
+          : replay
       } catch (error) {
         if (!(signal ?? scope.signal)?.aborted) {
           logger.warn('overflow recovery compaction failed', {
@@ -361,6 +375,10 @@ export const inLoopCompactionFeature: RequestFeature = {
     return {
       prepareStep: async ({ messages, steps }) => {
         stepsUsedTokens = sumStepUsageTokens(steps)
+        // Mirror into the shared live state so auxiliary guards that cannot
+        // see `prepareStep` (repair generations, overflow recovery, fallback
+        // builds sharing this task's auxiliary counter) charge completed steps.
+        if (scope.taskBudgetLiveState) scope.taskBudgetLiveState.stepsUsedTokens = stepsUsedTokens
         const candidate = foldCache
           ? [...foldCache.compactedPrefix, ...messages.slice(foldCache.consumedCount)]
           : messages
@@ -436,7 +454,7 @@ export const inLoopCompactionFeature: RequestFeature = {
           })
           return foldCache ? { messages: candidate } : undefined
         }
-        if (usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope)) {
+        if (usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope) && !isDeepSeekModel(scope.model, scope.provider)) {
           compacted = omitCompactedAnthropicThinking(compacted)
         }
         const completedAt = new Date().toISOString()

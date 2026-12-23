@@ -236,6 +236,127 @@ describe('createAiRepair', () => {
     expect(onAuxiliaryTokenUsage.mock.calls.map(([total]) => total)).toEqual([15])
   })
 
+  it('propagates the task token budget error instead of returning null when already exhausted', async () => {
+    const budgetError = Object.assign(new Error('task budget reached'), {
+      name: 'ToolLoopTerminalError',
+      i18nKey: 'task_token_budget_reached'
+    })
+    const trackedRepair = createAiRepair({
+      providerId: 'openai',
+      providerSettings: { apiKey: 'test' },
+      modelId: 'gpt-4o-mini',
+      retryInvalidOutput: true,
+      onAuxiliaryTokenUsage: vi.fn(),
+      isTokenBudgetExhausted: () => true,
+      assertCanGenerate: () => {
+        throw budgetError
+      }
+    })
+    let attempts = 0
+    generateText.mockImplementation(async (...args: unknown[]) => {
+      const wrapModel = args[1] as (model: unknown) => { doGenerate: (options: unknown) => Promise<unknown> }
+      const fakeModel = {
+        specificationVersion: 'v3',
+        provider: 'openai',
+        modelId: 'gpt-4o-mini',
+        supportedUrls: {},
+        doGenerate: async () => {
+          attempts++
+          return {
+            content: [{ type: 'text', text: '{}' }],
+            finishReason: { unified: 'stop', raw: 'stop' },
+            usage: {
+              inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 1, text: 1, reasoning: 0 }
+            },
+            warnings: []
+          }
+        },
+        doStream: vi.fn()
+      }
+      const model = wrapModel(fakeModel)
+      await model.doGenerate({})
+      return { output: { query: 'hello world' }, usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } }
+    })
+
+    // Returning null here would let the loop bill another main call past the
+    // cap; the budget error must surface as the repair's terminal outcome.
+    await expect(
+      trackedRepair({
+        system: undefined,
+        messages: [],
+        toolCall: makeToolCall(KB_SEARCH_TOOL_NAME, { q: 'hello world' }),
+        tools: { [KB_SEARCH_TOOL_NAME]: { inputSchema: querySchema } },
+        inputSchema: async () => ({ type: 'object', properties: { query: { type: 'string' } } }) as never,
+        error: inputErr
+      })
+    ).rejects.toBe(budgetError)
+    expect(attempts).toBe(0)
+  })
+
+  it('propagates the task token budget error when a charged invalid attempt exhausts the cap', async () => {
+    let charged = 0
+    const budgetError = Object.assign(new Error('task budget reached'), {
+      name: 'ToolLoopTerminalError',
+      i18nKey: 'task_token_budget_reached'
+    })
+    const assertCanGenerate = () => {
+      if (charged >= 15) throw budgetError
+    }
+    const trackedRepair = createAiRepair({
+      providerId: 'openai',
+      providerSettings: { apiKey: 'test' },
+      modelId: 'gpt-4o-mini',
+      retryInvalidOutput: true,
+      onAuxiliaryTokenUsage: (totalTokens: number) => {
+        charged += totalTokens
+      },
+      isTokenBudgetExhausted: () => charged >= 15,
+      assertCanGenerate
+    })
+    let attempts = 0
+    generateText.mockImplementation(async (...args: unknown[]) => {
+      const wrapModel = args[1] as (model: unknown) => { doGenerate: (options: unknown) => Promise<unknown> }
+      const fakeModel = {
+        specificationVersion: 'v3',
+        provider: 'openai',
+        modelId: 'gpt-4o-mini',
+        supportedUrls: {},
+        doGenerate: async () => {
+          attempts++
+          return {
+            content: [{ type: 'text', text: 'not json at all' }],
+            finishReason: { unified: 'stop', raw: 'stop' },
+            usage: {
+              inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 5, text: 5, reasoning: 0 }
+            },
+            warnings: []
+          }
+        },
+        doStream: vi.fn()
+      }
+      const model = wrapModel(fakeModel)
+      await model.doGenerate({})
+      // The executor's structured-output parsing rejects the invalid attempt
+      // (no retry: the charge exhausted the cap), so no output is produced.
+      return { output: undefined, usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } }
+    })
+
+    await expect(
+      trackedRepair({
+        system: undefined,
+        messages: [],
+        toolCall: makeToolCall(KB_SEARCH_TOOL_NAME, { q: 'hello world' }),
+        tools: { [KB_SEARCH_TOOL_NAME]: { inputSchema: querySchema } },
+        inputSchema: async () => ({ type: 'object', properties: { query: { type: 'string' } } }) as never,
+        error: inputErr
+      })
+    ).rejects.toBe(budgetError)
+    expect(attempts).toBe(1)
+    expect(charged).toBe(15)
+  })
+
   it('re-parses a double-encoded original call without asking the model', async () => {
     const doubleEncoded = JSON.stringify(JSON.stringify({ query: 'hello world' }))
     const repaired = await callRepair(makeToolCall(KB_SEARCH_TOOL_NAME, doubleEncoded))

@@ -25,7 +25,13 @@ type TrackedStopState = {
    * compression / repair calls made during the stream land there, never in
    * the SDK `steps` the classifier receives.
    */
-  tokenBudget?: { budgetTokens: number; priorUsedTokens: number; auxiliary?: TaskAuxiliaryTokenUsage }
+  tokenBudget?: {
+    budgetTokens: number
+    priorUsedTokens: number
+    auxiliary?: TaskAuxiliaryTokenUsage
+    /** Auxiliary snapshot already included in `priorUsedTokens` (fallback builds); live reads subtract it. */
+    auxiliaryBaseline?: number
+  }
 }
 
 /**
@@ -43,6 +49,47 @@ export interface TaskAuxiliaryTokenUsage {
 export function readAuxiliaryTokens(auxiliary: TaskAuxiliaryTokenUsage | undefined): number {
   const total = auxiliary?.totalTokens
   return typeof total === 'number' && Number.isFinite(total) && total > 0 ? Math.floor(total) : 0
+}
+
+/**
+ * Auxiliary tokens charged after a build-time snapshot. A lazily-built fallback
+ * seeds its budget from the persisted projection at activation time, which
+ * already includes every auxiliary charge persisted up to that moment, so its
+ * live guards must count only the shared counter's growth beyond the snapshot
+ * instead of double-counting the pre-activation charges.
+ */
+export function readAuxiliaryTokensBeyondBaseline(
+  auxiliary: TaskAuxiliaryTokenUsage | undefined,
+  baseline: number | undefined
+): number {
+  const total = readAuxiliaryTokens(auxiliary)
+  const base = typeof baseline === 'number' && Number.isFinite(baseline) && baseline > 0 ? Math.floor(baseline) : 0
+  return Math.max(0, total - base)
+}
+
+/**
+ * Completed-step usage for the live loop a set of params builds belongs to,
+ * shared across the primary build and its fallbacks (keyed by their shared
+ * auxiliary counter). `prepareStep` updates it at every step boundary so
+ * auxiliary-path guards (repair, overflow compaction) can charge completed
+ * main steps without waiting for the next `stopWhen` evaluation.
+ */
+export interface TaskBudgetLiveState {
+  stepsUsedTokens: number
+}
+
+const taskBudgetLiveStates = new WeakMap<TaskAuxiliaryTokenUsage, TaskBudgetLiveState>()
+
+export function getTaskBudgetLiveState(
+  auxiliary: TaskAuxiliaryTokenUsage | undefined
+): TaskBudgetLiveState | undefined {
+  if (!auxiliary) return undefined
+  let state = taskBudgetLiveStates.get(auxiliary)
+  if (!state) {
+    state = { stepsUsedTokens: 0 }
+    taskBudgetLiveStates.set(auxiliary, state)
+  }
+  return state
 }
 
 /** Add one auxiliary invocation's total tokens to the counter (invalid values ignored). */
@@ -112,13 +159,14 @@ function readStepTotalTokens(step: StepResult<ToolSet>): number {
 export function createTokenBudgetStopCondition(
   budgetTokens: number | undefined,
   priorUsedTokens: number = 0,
-  auxiliary?: TaskAuxiliaryTokenUsage
+  auxiliary?: TaskAuxiliaryTokenUsage,
+  auxiliaryBaseline?: number
 ): StopCondition<ToolSet> | undefined {
   if (budgetTokens === undefined || !Number.isFinite(budgetTokens) || budgetTokens <= 0) return undefined
   const budget = Math.floor(budgetTokens)
   const seed = Number.isFinite(priorUsedTokens) && priorUsedTokens > 0 ? Math.floor(priorUsedTokens) : 0
   const condition: StopCondition<ToolSet> = ({ steps }) => {
-    let total = seed + readAuxiliaryTokens(auxiliary)
+    let total = seed + readAuxiliaryTokensBeyondBaseline(auxiliary, auxiliaryBaseline)
     if (total >= budget) return true
     for (const step of steps) {
       total += readStepTotalTokens(step)
@@ -128,7 +176,7 @@ export function createTokenBudgetStopCondition(
   }
   const tracked = trackStopCondition('token-budget', condition)
   const state = trackedStopConditions.get(tracked)
-  if (state) state.tokenBudget = { budgetTokens: budget, priorUsedTokens: seed, auxiliary }
+  if (state) state.tokenBudget = { budgetTokens: budget, priorUsedTokens: seed, auxiliary, auxiliaryBaseline }
   return tracked
 }
 
@@ -214,7 +262,9 @@ export function resolveToolLoopTerminalError({
   // precedence (the tracked step is set in both cases).
   const pendingBudget = findUnfiredTokenBudget(stopWhen)
   if (pendingBudget) {
-    let total = pendingBudget.priorUsedTokens + readAuxiliaryTokens(pendingBudget.auxiliary)
+    let total =
+      pendingBudget.priorUsedTokens +
+      readAuxiliaryTokensBeyondBaseline(pendingBudget.auxiliary, pendingBudget.auxiliaryBaseline)
     for (const step of steps) total += readStepTotalTokens(step)
     if (total >= pendingBudget.budgetTokens) {
       return createTaskTokenBudgetReachedError()
@@ -225,9 +275,14 @@ export function resolveToolLoopTerminalError({
 }
 
 /** The configured cap when its stop predicate never evaluated to true on these steps. */
-function findUnfiredTokenBudget(
-  stopWhen: ToolLoopStopWhen
-): { budgetTokens: number; priorUsedTokens: number; auxiliary?: TaskAuxiliaryTokenUsage } | undefined {
+function findUnfiredTokenBudget(stopWhen: ToolLoopStopWhen):
+  | {
+      budgetTokens: number
+      priorUsedTokens: number
+      auxiliary?: TaskAuxiliaryTokenUsage
+      auxiliaryBaseline?: number
+    }
+  | undefined {
   if (!stopWhen) return undefined
   const conditions = Array.isArray(stopWhen) ? stopWhen : [stopWhen]
   for (const condition of conditions) {

@@ -59,12 +59,20 @@ export function resolveTaskTokenBudget(assistant: Assistant | undefined): number
  * scoped to the current attempt (a retry that pauses for approval must not
  * be pre-charged with the attempt that already failed).
  */
-export function resolveTaskBudgetPriorUsedTokens(messageId: string | undefined): number {
+export function resolveTaskBudgetPriorUsedTokens(messageId: string | undefined, baselineOverride?: number): number {
   if (!messageId) return 0
   try {
     const projection = aiUsageRecordService.getMessageUsageProjection({ kind: 'chat', id: messageId })
     const total = projection.totalTokens ?? (projection.inputTokens ?? 0) + (projection.outputTokens ?? 0)
-    const baseline = aiUsageRecordService.getMessageTaskTokenBudgetBaseline({ kind: 'chat', id: messageId })
+    // An override wins over the stamped baseline: the retry path captures the
+    // pre-retry total BEFORE its turn-start fold runs and only stamps it via
+    // `resetAssistantForRetry` afterwards, so a fold-time seed read from the
+    // row would still carry the previous attempt's baseline (or none) and
+    // pre-charge the failed attempt to the new one.
+    const baseline =
+      typeof baselineOverride === 'number' && Number.isFinite(baselineOverride) && baselineOverride >= 0
+        ? baselineOverride
+        : aiUsageRecordService.getMessageTaskTokenBudgetBaseline({ kind: 'chat', id: messageId })
     const attemptUsed = total - (Number.isFinite(baseline) && baseline > 0 ? baseline : 0)
     return Number.isFinite(attemptUsed) && attemptUsed > 0 ? Math.floor(attemptUsed) : 0
   } catch (error) {

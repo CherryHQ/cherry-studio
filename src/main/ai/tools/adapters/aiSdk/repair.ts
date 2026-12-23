@@ -111,6 +111,16 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
       }
     }
 
+    // When the charges reported so far already exhaust the task budget, the
+    // budget error must surface as this repair's terminal outcome: returning
+    // `null` instead would let the loop bill another main model call (which
+    // carries the invalid tool input) before `stopWhen` can trip. The assert
+    // throws the canonical budget error; without one wired, fall through to
+    // the historical null return.
+    const throwIfTokenBudgetExhausted = () => {
+      if (ctx.isTokenBudgetExhausted?.()) ctx.assertCanGenerate?.()
+    }
+
     const isGenUi = isGenUiToolName(toolCall.toolName)
     const validateCandidate = (candidate: unknown) =>
       validate(isGenUi ? (repairGenUiInput(candidate) ?? candidate) : candidate)
@@ -232,6 +242,10 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
       // middleware above: charge the reported usage once, as before.
       if (chargedAttemptTokens === 0) chargeAttempt(generated.usage)
     } catch (err) {
+      // A budget refusal thrown by the tracking middleware lands here too;
+      // re-assert so it propagates as the terminal budget error instead of
+      // being downgraded to a plain repair failure (`return null`).
+      throwIfTokenBudgetExhausted()
       logger.warn('AI repair generateText failed', err as Error, {
         toolName: toolCall.toolName,
         toolCallId: toolCall.toolCallId
@@ -240,6 +254,7 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
     }
 
     if (repaired === undefined || repaired === null) {
+      throwIfTokenBudgetExhausted()
       logger.warn('AI repair returned no structured output', {
         toolName: toolCall.toolName,
         toolCallId: toolCall.toolCallId
@@ -249,6 +264,7 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
 
     const validated = await canonicalize(repaired)
     if (validated === undefined) {
+      throwIfTokenBudgetExhausted()
       logger.warn('AI repair returned invalid structured output', {
         toolName: toolCall.toolName,
         toolCallId: toolCall.toolCallId

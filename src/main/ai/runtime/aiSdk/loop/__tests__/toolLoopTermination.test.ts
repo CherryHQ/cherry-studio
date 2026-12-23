@@ -242,6 +242,30 @@ describe('tool-loop termination', () => {
     })
   })
 
+  it('does not double-count auxiliary charges already included in a fallback seed', async () => {
+    const steps = [{ usage: { inputTokens: 40, outputTokens: 10, totalTokens: 50 }, toolResults: [] }] as never
+    // Fallback build at activation: the persisted projection (seed 600) already
+    // includes 200 auxiliary tokens billed by the primary; the shared counter
+    // reads 200 at build time and 250 after one more fallback repair.
+    const auxiliary = { totalTokens: 200 }
+    const stopWhen = createTokenBudgetStopCondition(1000, 600, auxiliary, 200)
+    expect(stopWhen).toBeDefined()
+    // 600 seed + 50 steps + (250 - 200) post-activation auxiliary = 700 < 1000.
+    auxiliary.totalTokens = 250
+    expect(await stopWhen!({ steps })).toBe(false)
+    expect(resolveToolLoopTerminalError({ steps, stopWhen })).toBeUndefined()
+
+    // Post-activation auxiliary growth of 300 more reaches the cap exactly:
+    // 600 + 50 + (550 - 200) = 1000. Without the baseline the pre-activation
+    // 200 would be counted twice and the condition would trip 200 tokens early.
+    auxiliary.totalTokens = 550
+    expect(await stopWhen!({ steps })).toBe(true)
+    expect(resolveToolLoopTerminalError({ steps, stopWhen })).toMatchObject({
+      name: 'ToolLoopTerminalError',
+      i18nKey: 'task_token_budget_reached'
+    })
+  })
+
   it('errors on an over-budget final response when only auxiliary tokens push it over', async () => {
     // No tool call: the predicate never evaluates on the final text step, so
     // the terminal classifier must add the live auxiliary counter itself.

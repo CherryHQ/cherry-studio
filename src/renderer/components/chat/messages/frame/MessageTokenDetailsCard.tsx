@@ -368,43 +368,44 @@ const MessageTokenDetailsCard = ({
   return (
     <div className="text-popover-foreground">
       {message.localTurnUsage && !nativeSummary ? <NativeTurnUsage summary={message.localTurnUsage} /> : null}
-      <header className="flex min-w-0 items-center gap-2.5 p-3">
-        {model ? (
-          <ModelAvatar
-            model={model}
-            size={32}
-            className="-outline-offset-1 shrink-0 outline outline-1 outline-border"
-          />
-        ) : null}
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-medium text-foreground text-sm leading-5" title={model?.name}>
-            {nativeSummary
-              ? (nativeSummary.model ?? t('settings.usage.local.turn'))
-              : (model?.name ?? model?.id ?? message.modelId)}
+      {/* A short window makes the card scroll; keep the model and primary metrics pinned above the details. */}
+      <div className="sticky top-0 z-10 bg-popover" data-testid="message-token-summary">
+        <header className="flex min-w-0 items-center gap-2.5 p-3">
+          {model ? (
+            <ModelAvatar
+              model={model}
+              size={32}
+              className="-outline-offset-1 shrink-0 outline outline-1 outline-border"
+            />
+          ) : null}
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-medium text-foreground text-sm leading-5" title={model?.name}>
+              {nativeSummary
+                ? (nativeSummary.model ?? t('settings.usage.local.turn'))
+                : (model?.name ?? model?.id ?? message.modelId)}
+            </div>
+            {nativeSummary ? (
+              nativeSummary.model ? (
+                <div className="truncate text-muted-foreground text-xs leading-5">{t('settings.usage.local.turn')}</div>
+              ) : null
+            ) : providerName ? (
+              <OverflowTitle title={providerName}>
+                <div className="truncate text-muted-foreground text-xs leading-5">{providerName}</div>
+              </OverflowTitle>
+            ) : null}
           </div>
-          {nativeSummary ? (
-            nativeSummary.model ? (
-              <div className="truncate text-muted-foreground text-xs leading-5">{t('settings.usage.local.turn')}</div>
-            ) : null
-          ) : providerName ? (
-            <OverflowTitle title={providerName}>
-              <div className="truncate text-muted-foreground text-xs leading-5">{providerName}</div>
+          {createdAtLabel ? (
+            <OverflowTitle title={createdAtLabel}>
+              <time
+                dateTime={message.createdAt}
+                className="max-w-40 shrink-0 truncate text-right text-[11px] text-foreground-tertiary leading-4">
+                {createdAtLabel}
+              </time>
             </OverflowTitle>
           ) : null}
-        </div>
-        {createdAtLabel ? (
-          <OverflowTitle title={createdAtLabel}>
-            <time
-              dateTime={message.createdAt}
-              className="max-w-40 shrink-0 truncate text-right text-[11px] text-foreground-tertiary leading-4">
-              {createdAtLabel}
-            </time>
-          </OverflowTitle>
-        ) : null}
-      </header>
+        </header>
 
-      <div className="space-y-3 border-border-subtle border-t p-3">
-        <dl className="grid grid-cols-3 gap-2" data-testid="message-primary-metrics">
+        <dl className="grid grid-cols-3 gap-2 border-border-subtle border-t p-3" data-testid="message-primary-metrics">
           <PrimaryMetric
             testId="message-metric-input"
             label={t('chat.message.token_details.input')}
@@ -429,7 +430,9 @@ const MessageTokenDetailsCard = ({
             />
           )}
         </dl>
+      </div>
 
+      <div className="space-y-3 px-3 pb-3 empty:hidden">
         {costLabel ? (
           <div
             data-testid="message-cost"

@@ -115,7 +115,9 @@ import {
   addAuxiliaryTokenUsage,
   createTokenBudgetStopCondition,
   createToolCallLimitStopCondition,
+  getTaskBudgetLiveState,
   readAuxiliaryTokens,
+  readAuxiliaryTokensBeyondBaseline,
   type TaskAuxiliaryTokenUsage
 } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
@@ -468,11 +470,23 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   // by features, tool-call repairs) accumulate here so the token-budget stop
   // can charge them live; the same calls are persisted as usage rows.
   const taskAuxiliaryTokenUsage: TaskAuxiliaryTokenUsage = input.taskAuxiliaryTokenUsage ?? { totalTokens: 0 }
+  // A fallback build shares the primary's counter (and live-step state): its
+  // budget seed is the persisted projection at activation time, which already
+  // includes both counters' charges up to that moment, so snapshot them here
+  // and let its live guards count only post-activation growth.
+  const taskBudgetLiveState = getTaskBudgetLiveState(taskAuxiliaryTokenUsage)
+  const taskAuxiliaryTokenBudgetBaseline = input.taskAuxiliaryTokenUsage
+    ? readAuxiliaryTokens(taskAuxiliaryTokenUsage)
+    : 0
+  const taskBudgetStepsBaseline = taskBudgetLiveState?.stepsUsedTokens ?? 0
   bindChatApprovals(requestContext, request.messages ?? [])
   const scope: RequestScope = {
     request,
     signal,
     taskAuxiliaryTokenUsage,
+    taskAuxiliaryTokenBudgetBaseline,
+    taskBudgetLiveState,
+    taskBudgetStepsBaseline,
     registry,
     assistant,
     model,
@@ -1105,7 +1119,8 @@ function buildAgentOptions(
   const effectiveBudgetTokens = resolveEffectiveThinkingBudget(
     effectiveProviderOptions,
     sdkConfig.providerOptionsKey,
-    reasoning.budgetTokens
+    reasoning.budgetTokens,
+    endpointType
   )
   const maxOutputTokens = adjustMaxOutputTokensForReasoning(requestedMaxOutputTokens, endpointType, {
     budgetTokens: effectiveBudgetTokens
@@ -1197,7 +1212,20 @@ function buildAgentOptions(
   const tokenBudgetStopWhen =
     tokenBudget === undefined
       ? undefined
-      : createTokenBudgetStopCondition(tokenBudget, priorUsedTokens, scope.taskAuxiliaryTokenUsage)
+      : createTokenBudgetStopCondition(
+          tokenBudget,
+          priorUsedTokens,
+          scope.taskAuxiliaryTokenUsage,
+          scope.taskAuxiliaryTokenBudgetBaseline
+        )
+  // Live total for auxiliary-path guards (repair generations): the seed plus
+  // completed main steps and auxiliary charges incurred since this build.
+  // Fallback builds seed from the activation-time projection, which already
+  // includes pre-activation steps/auxiliary charges, hence the baselines.
+  const readLiveTaskBudgetUsedTokens = () =>
+    priorUsedTokens +
+    Math.max(0, (scope.taskBudgetLiveState?.stepsUsedTokens ?? 0) - (scope.taskBudgetStepsBaseline ?? 0)) +
+    readAuxiliaryTokensBeyondBaseline(scope.taskAuxiliaryTokenUsage, scope.taskAuxiliaryTokenBudgetBaseline)
   const stopWhen =
     request.contextOwner === 'caller'
       ? undefined
@@ -1237,32 +1265,37 @@ function buildAgentOptions(
             isTokenBudgetExhausted:
               tokenBudget === undefined
                 ? undefined
-                : () =>
-                    shouldTripTokenBudget(
-                      priorUsedTokens + readAuxiliaryTokens(scope.taskAuxiliaryTokenUsage),
-                      tokenBudget
-                    ),
+                : () => shouldTripTokenBudget(readLiveTaskBudgetUsedTokens(), tokenBudget),
             assertCanGenerate: createTaskTokenBudgetAssert({
               budgetTokens: tokenBudget,
-              getUsedTokens: () => priorUsedTokens + readAuxiliaryTokens(scope.taskAuxiliaryTokenUsage)
+              getUsedTokens: readLiveTaskBudgetUsedTokens
             })
           })
   }
 }
 
+/**
+ * `@ai-sdk/anthropic` defaults `budget_tokens` to 1024 when `thinking.type === 'enabled'`
+ * omits `budgetTokens` and adds it onto `maxOutputTokens` (`max_tokens = maxOutputTokens + 1024`).
+ */
+const ANTHROPIC_DEFAULT_THINKING_BUDGET_TOKENS = 1024
+
 function resolveEffectiveThinkingBudget(
   providerOptions: ProviderOptions,
   providerOptionsKey: string,
-  fallbackBudgetTokens: number | undefined
+  fallbackBudgetTokens: number | undefined,
+  endpointType: EndpointType | undefined
 ): number | undefined {
   const thinking = providerOptions[providerOptionsKey]?.thinking
   if (thinking === undefined) return fallbackBudgetTokens
   if (thinking === null || typeof thinking !== 'object' || Array.isArray(thinking)) return undefined
 
   const thinkingOptions = thinking as Record<string, unknown>
-  return thinkingOptions.type === 'enabled' && typeof thinkingOptions.budgetTokens === 'number'
-    ? thinkingOptions.budgetTokens
-    : undefined
+  if (thinkingOptions.type !== 'enabled') return undefined
+  if (typeof thinkingOptions.budgetTokens === 'number' && Number.isFinite(thinkingOptions.budgetTokens)) {
+    return thinkingOptions.budgetTokens
+  }
+  return endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? ANTHROPIC_DEFAULT_THINKING_BUDGET_TOKENS : undefined
 }
 
 /**

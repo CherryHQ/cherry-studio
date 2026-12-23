@@ -15,6 +15,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: mockTranslate }) }
 vi.mock('@cherrystudio/ui', () => vi.importActual('@cherrystudio/ui'))
 vi.mock('../../../MessageListProvider', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  useOptionalMessageFileActions: () => mockMessageListActions(),
   useOptionalMessageListActions: () => mockMessageListActions()
 }))
 
