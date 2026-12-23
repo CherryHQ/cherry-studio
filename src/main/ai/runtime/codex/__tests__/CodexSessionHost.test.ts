@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { CodexSession } from '@cherrystudio/agent-runtime-codex'
 import type { ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
+import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { readCherryCallMeta } from '@shared/data/types/uiParts'
 
@@ -28,14 +29,20 @@ vi.mock('@application', async () => {
   return mockApplicationFactory()
 })
 
-vi.mock('../codexLaunch', () => ({
-  resolveCodexLaunch: async () => ({
+const resolveCodexLaunchMock = vi.hoisted(() =>
+  vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
     executable: 'codex',
     args: ['app-server'],
     env: {},
     hasExplicitOpenAiEnvOverride: false
-  })
+  }))
+)
+vi.mock('../codexLaunch', () => ({
+  resolveCodexLaunch: resolveCodexLaunchMock
 }))
+
+const isRunSession = vi.hoisted(() => vi.fn(() => false))
+vi.mock('@data/services/AgentTaskRunService', () => ({ agentTaskRunService: { isRunSession } }))
 
 vi.mock('../../../mcp/localAgentBrowserBridge', () => ({
   LOCAL_AGENT_AUTOMATION_SERVER_NAME: 'cherry-automation',
@@ -49,8 +56,10 @@ const DEFAULT_APPROVAL_OPTIONS: ToolApprovalOption[] = [
 
 async function startHostSession() {
   let capturedHost: CodexLaunchHost | undefined
-  vi.spyOn(CodexSession, 'launch').mockImplementation(async (_launch, _options, host) => {
+  let capturedOptions: Parameters<typeof CodexSession.launch>[1] | undefined
+  vi.spyOn(CodexSession, 'launch').mockImplementation(async (_launch, options, host) => {
     capturedHost = host
+    capturedOptions = options
     return {
       id: 'root-thread',
       info: {
@@ -89,6 +98,7 @@ async function startHostSession() {
 
   return {
     host: capturedHost,
+    options: capturedOptions,
     events,
     async waitForApprovalRequest(toolCallId: string) {
       return vi.waitFor(() => {
@@ -107,6 +117,26 @@ async function startHostSession() {
     }
   }
 }
+
+describe('CodexSessionHost task run result', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  // AC6: a task run session ends with a schema-checked result; other sessions keep free text.
+  it('launches a task run session with the result schema and other sessions without it', async () => {
+    for (const runSession of [true, false]) {
+      isRunSession.mockReturnValue(runSession)
+      const session = await startHostSession()
+      try {
+        expect(isRunSession).toHaveBeenCalledWith('session-1')
+        expect(session.options?.outputSchema).toEqual(runSession ? TASK_RUN_RESULT_JSON_SCHEMA : undefined)
+      } finally {
+        await session.cleanup()
+      }
+    }
+  })
+})
 
 describe('CodexSessionHost approval canonical tool projection', () => {
   afterEach(() => {
@@ -136,7 +166,7 @@ describe('CodexSessionHost approval canonical tool projection', () => {
       const approval = await session.waitForApprovalRequest('cmd-1')
       expect(approval.request.toolName).toBe('Codex: Command')
       expect(readCherryCallMeta({ callProviderMetadata: approval.request.providerMetadata })).toMatchObject({
-        approval: { options: DEFAULT_APPROVAL_OPTIONS },
+        approval: { options: DEFAULT_APPROVAL_OPTIONS, denialDelivery: 'steer' },
         canonicalTool: {
           kind: 'shell',
           rawName: 'commandExecution',
@@ -191,7 +221,7 @@ describe('CodexSessionHost approval canonical tool projection', () => {
       const approval = await session.waitForApprovalRequest('fc-1')
       expect(approval.request.toolName).toBe('Codex: File change')
       expect(readCherryCallMeta({ callProviderMetadata: approval.request.providerMetadata })).toMatchObject({
-        approval: { options: DEFAULT_APPROVAL_OPTIONS },
+        approval: { options: DEFAULT_APPROVAL_OPTIONS, denialDelivery: 'steer' },
         canonicalTool: {
           kind: 'edit',
           rawName: 'fileChange',
@@ -311,6 +341,56 @@ describe('CodexSessionHost approval canonical tool projection', () => {
         updatedInput: { localPermissionOption: 'accept' }
       })
       await expect(approvalPromise).resolves.toEqual({ approved: true, optionId: 'accept' })
+    } finally {
+      await session.cleanup()
+    }
+  })
+})
+
+describe('CodexSessionHost local-turn-usage correlation', () => {
+  afterEach(() => {
+    resolveCodexLaunchMock.mockReset()
+    resolveCodexLaunchMock.mockResolvedValue({
+      executable: 'codex',
+      args: ['app-server'],
+      env: {},
+      hasExplicitOpenAiEnvOverride: false
+    })
+    vi.restoreAllMocks()
+  })
+
+  it.each([
+    { bound: true, expected: 'gateway' },
+    { bound: false, expected: 'unknown' }
+  ])('reports correlation=$expected when modelBinding bound=$bound', async ({ bound, expected }) => {
+    resolveCodexLaunchMock.mockResolvedValue({
+      executable: 'codex',
+      args: ['app-server'],
+      env: {},
+      hasExplicitOpenAiEnvOverride: false,
+      ...(bound ? { modelBinding: { model: 'cherry-gateway:gpt-5', dispose: async () => {} } } : {})
+    })
+    const session = await startHostSession()
+    try {
+      session.host.emit({
+        type: 'usage',
+        threadId: 'thread-1',
+        model: 'gpt-5-codex',
+        usage: {
+          inputTokens: 100,
+          outputTokens: 20,
+          totalTokens: 120,
+          cacheReadTokens: 0,
+          noCacheTokens: 100,
+          reasoningTokens: 0
+        },
+        lastRequest: { turnId: 'turn-1', inputTokens: 100, modelContextWindow: 200_000 }
+      })
+      await vi.waitFor(() => expect(session.events.some((event) => event.type === 'local-turn-usage')).toBe(true))
+      const usageEvent = session.events.find(
+        (event): event is Extract<AgentRuntimeEvent, { type: 'local-turn-usage' }> => event.type === 'local-turn-usage'
+      )
+      expect(usageEvent?.summary.correlation).toBe(expected)
     } finally {
       await session.cleanup()
     }

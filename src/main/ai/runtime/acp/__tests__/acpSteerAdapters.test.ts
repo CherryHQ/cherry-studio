@@ -3,7 +3,7 @@ import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
-import { type AcpDesktopEvents, connectAcpStdio } from '@cherrystudio/agent-runtime-acp/v1'
+import { type AcpSessionEvents, connectAcpStdio } from '@cherrystudio/agent-runtime-acp/v1'
 import { antigravitySteersWithPrompt, createAntigravityAdapter } from '@cherrystudio/agent-runtime-antigravity-acp'
 import { codeBuddyPreset } from '@cherrystudio/agent-runtime-codebuddy-acp'
 import { kiroAcpAdapter } from '@cherrystudio/agent-runtime-kiro-acp'
@@ -254,7 +254,7 @@ describe('ACP private steer adapters', () => {
       }
     })
 
-    const events: AcpDesktopEvents = {
+    const events: AcpSessionEvents = {
       opened() {},
       content() {},
       tool() {},
@@ -395,7 +395,7 @@ describe('ACP private steer adapters', () => {
         }
       }
     })
-    const emptyEvents: AcpDesktopEvents = {
+    const emptyEvents: AcpSessionEvents = {
       opened() {},
       content() {},
       tool() {},
@@ -462,7 +462,7 @@ describe('ACP private steer adapters', () => {
       }
     })
 
-    const events: AcpDesktopEvents = {
+    const events: AcpSessionEvents = {
       ...emptyEvents,
       content(_kind, block) {
         if (block.type === 'text') chunks.push(block.text)

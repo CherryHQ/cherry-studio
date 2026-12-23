@@ -3,11 +3,12 @@ import { ChevronRight } from 'lucide-react'
 import { type KeyboardEvent, memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getPluginI18nNamespace, type UiPluginRegistry, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
+import { getPluginI18nNamespace, type PluginIconDescriptor } from '@cherrystudio/plugin-sdk/ui'
 import { Badge, Button, EmptyState, ScrollArea, Switch } from '@cherrystudio/ui'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
+import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
 import {
   SettingDivider,
@@ -19,13 +20,18 @@ import {
 } from '@renderer/components/SettingsPrimitives'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
-import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  uiPluginRegistry,
+  type UiPluginRegistry,
+  usePluginsI18nVersion,
+  useUiPluginRegistrySnapshot
+} from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isTruePlugin } from '@shared/utils/pluginClassification'
 
-import { usePluginCatalog } from './usePluginCatalog'
+import { getPluginDisplayName, getPluginSettingsIcon, usePluginCatalog } from './usePluginCatalog'
 
 interface PluginsSettingsProps {
   readonly registry?: UiPluginRegistry
@@ -35,6 +41,7 @@ interface PreparedPluginItem {
   readonly item: PluginCatalogItem
   readonly title: string
   readonly description?: string
+  readonly pluginIcon: PluginIconDescriptor
   readonly haystack: string
   readonly buttonLabel: string
 }
@@ -53,6 +60,7 @@ interface PluginCatalogRowProps {
   readonly item: PluginCatalogItem
   readonly title: string
   readonly description?: string
+  readonly pluginIcon: PluginIconDescriptor
   readonly buttonLabel: string
   readonly pending: boolean
   readonly builtinBadgeLabel: string
@@ -66,6 +74,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
   item,
   title,
   description,
+  pluginIcon,
   buttonLabel,
   pending,
   builtinBadgeLabel,
@@ -88,20 +97,29 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
         onClick={handleOpen}
         onKeyDown={(event) => activateRowOnKeyDown(event, handleOpen)}
         className="cursor-pointer bg-transparent py-1">
-        <SettingRow className="flex-nowrap gap-4">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            {logoDataUrl && (
+        <SettingRow>
+          {/* The basis keeps the badges readable: below it the controls wrap instead of squeezing this column. */}
+          <div className="flex min-w-0 grow basis-40 items-center gap-2.5">
+            {logoDataUrl ? (
               <img
                 src={logoDataUrl}
                 alt={title}
                 loading="lazy"
                 decoding="async"
-                className="size-5 shrink-0 rounded object-contain"
+                className="size-4 shrink-0 rounded object-contain"
+              />
+            ) : (
+              <PluginIcon
+                icon={pluginIcon.icon}
+                svgIcon={pluginIcon.svgIcon}
+                prefer="svgIcon"
+                size={16}
+                className="size-4 shrink-0 rounded object-contain text-muted-foreground"
               />
             )}
-            <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <SettingRowTitle className="font-medium">{title}</SettingRowTitle>
+                <SettingRowTitle className="font-medium wrap-anywhere">{title}</SettingRowTitle>
                 {!item.builtin && item.version && item.version !== '0.0.0' && (
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">v{item.version}</span>
                 )}
@@ -127,10 +145,12 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
                   </Badge>
                 )}
               </div>
-              {description && <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{description}</p>}
+              {description && (
+                <p className="min-w-0 flex-1 truncate text-xs leading-4 text-muted-foreground">{description}</p>
+              )}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
+          <div className="ml-auto flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
             <Switch
               size="sm"
               aria-label={title}
@@ -226,19 +246,23 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
   )
 
   const truePlugins = useMemo(() => catalog.filter(isTruePlugin), [catalog])
+  const pluginIds = useMemo(() => truePlugins.map((item) => item.id), [truePlugins])
+  const localeVersion = usePluginsI18nVersion(pluginIds)
   const builtinBadgeLabel = t('settings.plugins.builtinBadge')
 
   const preparedCatalog = useMemo<readonly PreparedPluginItem[]>(() => {
-    void uiSnapshot.version
+    localeVersion
+    uiSnapshot.version
     const configureLabel = t('settings.plugins.configure')
     const detailsLabel = t('settings.plugins.details')
 
     return truePlugins.map((item) => {
       const settingsEntry = registry.getSettingsPage(item.id)
       const pluginNs = [getPluginI18nNamespace(item.id), 'translation']
+      const displayName = getPluginDisplayName(item, t)
       const title = settingsEntry
-        ? String(t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: item.id }))
-        : (item.display?.displayName ?? item.id)
+        ? String(t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: displayName }))
+        : displayName
       const description = settingsEntry?.contribution.descriptionKey
         ? String(t(settingsEntry.contribution.descriptionKey, { ns: pluginNs, defaultValue: '' }))
         : (item.display?.shortDescription ?? item.display?.longDescription)
@@ -246,11 +270,13 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
         settingsEntry && ((settingsEntry.contribution.schema?.length ?? 0) > 0 || settingsEntry.contribution.component)
       )
       const buttonLabel = hasSettingsPage || item.builtin ? configureLabel : detailsLabel
-      const haystack = `${title} ${item.id} ${description ?? ''} ${item.display?.developerName ?? ''}`.toLowerCase()
+      const pluginIcon = getPluginSettingsIcon(item, registry.getPluginIcon(item.id))
+      const haystack =
+        `${title} ${item.display?.displayName ?? ''} ${item.id} ${description ?? ''} ${item.display?.developerName ?? ''}`.toLowerCase()
 
-      return { item, title, description, haystack, buttonLabel }
+      return { item, title, description, pluginIcon, haystack, buttonLabel }
     })
-  }, [registry, t, truePlugins, uiSnapshot.version])
+  }, [registry, t, truePlugins, uiSnapshot.version, localeVersion])
 
   const filteredCatalog = useMemo(() => {
     const keywords = deferredSearchText.trim().toLowerCase().split(/\s+/).filter(Boolean)
@@ -273,6 +299,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
             item={entry.item}
             title={entry.title}
             description={entry.description}
+            pluginIcon={entry.pluginIcon}
             buttonLabel={entry.buttonLabel}
             pending={pendingIds.has(entry.item.id)}
             builtinBadgeLabel={builtinBadgeLabel}
@@ -304,7 +331,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
               onSearch={setSearchText}
               value={searchText}
               placeholder={t('common.search')}
-              tooltip={t('common.search')}
+              label={t('common.search')}
               variant="settings"
             />
             {extensionsCtx && <ExtensionsAddMenu context="plugins" />}

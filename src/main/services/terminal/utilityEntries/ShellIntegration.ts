@@ -3,7 +3,7 @@ import { StringDecoder } from 'node:string_decoder'
 
 export type ShellIntegrationEvent =
   | { kind: 'program'; revision: number; command?: string }
-  | { kind: 'prompt'; revision: number; exitCode: number; cwd: string; acceptLine?: boolean }
+  | { kind: 'prompt'; revision: number; exitCode: number; cwd: string; acceptLine?: boolean; noJobs?: boolean }
   | { kind: 'ready'; revision: number; promptRevision: number }
   | { kind: 'unknown' }
 
@@ -46,6 +46,8 @@ export class ShellIntegration {
       }
       const fields = this.pending.slice(this.prefix.length, end).split(';')
       this.pending = this.pending.slice(end + 1)
+      const noJobs = fields[1] === 'P' && fields.at(-1) === 'no-jobs' && fields.length >= 5
+      if (noJobs) fields.pop()
       const revision = Number(fields[0])
       if (fields[1] === 'D' && fields.length === 3 && revision === this.revision && /^[a-f0-9]{32}$/.test(fields[2])) {
         this.drain?.(fields[2])
@@ -91,6 +93,7 @@ export class ShellIntegration {
             revision,
             cwd,
             exitCode: Number(fields[2]),
+            ...(noJobs && { noJobs: true }),
             ...(fields[4] && { acceptLine: true })
           })
         else this.event({ kind: 'unknown' })

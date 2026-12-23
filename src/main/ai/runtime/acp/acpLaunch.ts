@@ -1,6 +1,6 @@
 import { application } from '@application'
 import { acpGatewayPath } from '@cherrystudio/agent-runtime-acp/profile'
-import type { AcpLaunch, AcpModelSelection } from '@cherrystudio/agent-runtime-acp/profile'
+import type { AcpLaunch, AcpModelSelection, AcpModelSelectionContext } from '@cherrystudio/agent-runtime-acp/profile'
 import type { AgentPermissionMode } from '@cherrystudio/agent-runtime/cli'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
@@ -85,7 +85,9 @@ export async function prepareAcpChatLaunch(
   const leases = [prepared?.gateway, modelBinding].filter((lease) => lease !== undefined)
   const gateway: AcpChatGateway | undefined = leases.length
     ? {
-        dispose: async () => void (await Promise.all(leases.map((lease) => lease.dispose()))),
+        dispose: async () => {
+          await Promise.all(leases.map((lease) => lease.dispose()))
+        },
         modelSwitch: prepared?.gateway?.modelSwitch
       }
     : undefined
@@ -97,9 +99,13 @@ export async function prepareAcpChatLaunch(
   }
 }
 
-export function acpModelSelection(config: LocalAgentConfiguration, launch: AcpLaunch): AcpModelSelection {
+export function acpModelSelection(
+  config: LocalAgentConfiguration,
+  launch: AcpLaunch,
+  context?: AcpModelSelectionContext
+): AcpModelSelection {
   return (
-    acpPreset(config.presetId)?.selectModel?.(config.nativeModel, launch) ?? {
+    acpPreset(config.presetId)?.selectModel?.(config.nativeModel, launch, context) ?? {
       model: config.nativeModel ?? launch.nativeModel
     }
   )

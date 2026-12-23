@@ -14,7 +14,7 @@ const commandMock = vi.hoisted(() => ({
 vi.mock('@main/utils/binaryResolver', () => binaryMock)
 vi.mock('@main/utils/commandResolver', () => commandMock)
 
-const { resolveLaunchCommand } = await import('../mcpLaunch')
+const { buildStdioEnvironment, resolveLaunchCommand } = await import('../mcpLaunch')
 
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as any
 
@@ -434,4 +434,19 @@ describe('resolveLaunchCommand', () => {
       })
     }
   )
+})
+
+describe('buildStdioEnvironment', () => {
+  it('strips embedded NUL bytes from merged shell and server environment entries', () => {
+    const env = buildStdioEnvironment(
+      { PATH: '/usr/bin\0:/opt/bin', INHERITED: 'val\0ue' },
+      { SERVER_TOKEN: 'abc\0def', 'BAD\0KEY': 'drop' }
+    )
+
+    expect(env).toEqual({
+      PATH: '/usr/bin:/opt/bin',
+      INHERITED: 'value',
+      SERVER_TOKEN: 'abcdef'
+    })
+  })
 })

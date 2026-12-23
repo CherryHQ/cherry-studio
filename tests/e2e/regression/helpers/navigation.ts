@@ -149,6 +149,17 @@ export async function openLaunchpadApp(page: Page, name: string): Promise<void> 
   await page.locator('[data-ui~="app.content"]').getByRole('button', { name, exact: true }).last().click()
 }
 
+export async function openMarketplace(page: Page): Promise<Locator> {
+  await openLaunchpad(page)
+  const apps = page
+    .locator('[data-ui~="app.content"] section:visible')
+    .filter({ has: page.getByRole('heading', { name: 'Apps', exact: true }) })
+  await apps.getByRole('button', { name: 'Extensions', exact: true }).and(page.locator('button')).click()
+  const marketplace = page.getByTestId('marketplace-page').filter({ visible: true })
+  await expect(marketplace).toBeVisible()
+  return marketplace
+}
+
 async function openAccountMenu(page: Page): Promise<Locator> {
   const label = /^(Account menu|账户菜单)$/
   const accountMenu = page.getByRole('menu').and(page.locator('[aria-label="Account menu"], [aria-label="账户菜单"]'))
@@ -210,6 +221,18 @@ export async function selectSidebarApp(page: Page, name: string): Promise<void> 
     Work: '[data-ui~="agent.view"]:visible'
   }[name]
   await leaveSettings(page)
+  if (name === 'Files') {
+    const files = page.locator('[data-ui~="files.view"]:visible')
+    const activeTab = page
+      .locator('[data-ui~="app.tab-bar"]')
+      .getByRole('button', { name, exact: true })
+      .and(page.locator('[data-tab-id][data-active="true"]'))
+    // Launchpad replaces the current route, including any restored file preview.
+    if (await files.or(activeTab).first().isVisible()) {
+      await expect(files).toBeVisible({ timeout: 30_000 })
+      return
+    }
+  }
   const sidebarButton = globalSidebar(page)
     .getByRole('button', { name, exact: true })
     .and(page.locator('button'))

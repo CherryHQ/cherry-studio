@@ -4,7 +4,7 @@ import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
-import type { CommandContextMenuExtraItem } from '@renderer/components/command'
+import type { MenuAction } from '@renderer/components/command'
 import { loadOpenTargetMenuItems } from '@renderer/components/OpenTarget'
 import { FILE_EDIT_MAX_SIZE_BYTES as ARTIFACT_PREVIEW_MAX_SIZE_BYTES } from '@renderer/hooks/useFileEditSession'
 import { ipcApi } from '@renderer/ipc'
@@ -61,7 +61,7 @@ export function buildCopyMenu({
   relativePath: string | null
   fileName: string
   copyFile: { state: CopyFileState; onSelect: () => void }
-}): CommandContextMenuExtraItem {
+}): MenuAction {
   return {
     type: 'submenu',
     id: 'artifact-pane.file.copy',
@@ -71,37 +71,37 @@ export function buildCopyMenu({
       ...(onCopyContent
         ? [
             {
-              type: 'item' as const,
+              type: 'command' as const,
               id: 'artifact-pane.overlay.copy-content',
               label: t('agent.preview_pane.copy_menu.content'),
-              onSelect: onCopyContent
+              run: onCopyContent
             }
           ]
         : []),
       {
-        type: 'item',
+        type: 'command',
         id: 'artifact-pane.overlay.copy-path',
         label: t('agent.preview_pane.copy_menu.absolute_path'),
-        onSelect: () => copy(absolutePath)
+        run: () => copy(absolutePath)
       },
       ...(relativePath
         ? [
             {
-              type: 'item' as const,
+              type: 'command' as const,
               id: 'artifact-pane.overlay.copy-relative-path',
               label: t('agent.preview_pane.copy_menu.relative_path'),
-              onSelect: () => copy(relativePath)
+              run: () => copy(relativePath)
             }
           ]
         : []),
       {
-        type: 'item',
+        type: 'command',
         id: 'artifact-pane.overlay.copy-file-name',
         label: t('agent.preview_pane.copy_menu.file_name'),
-        onSelect: () => copy(fileName)
+        run: () => copy(fileName)
       },
       {
-        type: 'item',
+        type: 'command',
         id: 'artifact-pane.overlay.copy-file',
         label: t(
           copyFile.state === 'ready'
@@ -111,7 +111,7 @@ export function buildCopyMenu({
               : 'agent.preview_pane.copy_menu.file_unavailable'
         ),
         enabled: copyFile.state === 'ready',
-        onSelect: copyFile.onSelect
+        run: copyFile.onSelect
       }
     ]
   }
@@ -164,15 +164,15 @@ export function useArtifactPaneMenus({
   )
 
   const attachMenuItems = useCallback(
-    (path: string, kind: 'file' | 'directory', name?: string): CommandContextMenuExtraItem[] =>
+    (path: string, kind: 'file' | 'directory', name?: string): MenuAction[] =>
       onAttachPathToContext
         ? [
             {
-              type: 'item',
+              type: 'command',
               id: 'artifact-pane.file.attach',
               label: t('agent.preview_pane.attach_as_context'),
               icon: <AtSign size={14} />,
-              onSelect: () => onAttachPathToContext(path, kind, name)
+              run: () => onAttachPathToContext(path, kind, name)
             }
           ]
         : [],
@@ -182,10 +182,10 @@ export function useArtifactPaneMenus({
   const buildFileMenuItems = useCallback(
     (
       selection: ArtifactPaneFileSelection,
-      openItems: readonly CommandContextMenuExtraItem[],
+      openItems: readonly MenuAction[],
       copyState: CopyFileState,
       onCopyContent?: () => void
-    ): CommandContextMenuExtraItem[] => {
+    ): MenuAction[] => {
       const absolutePath = getArtifactPaneSelectionDisplayPath(selection)
       const relativePath = getArtifactPaneSelectionRelativePath(workspacePath, selection)
       return [
@@ -227,7 +227,7 @@ export function useArtifactPaneMenus({
   }: {
     selection: ArtifactPaneFileSelection
     active: boolean
-  }): Promise<readonly CommandContextMenuExtraItem[]> => {
+  }): Promise<readonly MenuAction[]> => {
     const path = getArtifactPaneSelectionPath(selection)
     const [openItems, copyState, metadata] = await Promise.all([
       loadOpenTargetMenuItems({ targetPath: path, pathKind: 'file', t }),

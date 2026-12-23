@@ -34,7 +34,7 @@ export function rowToAgentWorkspaceEnvironment(row: AgentWorkspaceEnvironmentRow
   }
 }
 
-function normalizeEnvironmentPath(rawPath: string): string {
+export function normalizeEnvironmentPath(rawPath: string): string {
   const trimmed = rawPath.trim()
   if (!trimmed) {
     throw DataApiErrorFactory.validation({ path: ['Workspace environment path is required'] })
@@ -85,9 +85,39 @@ export function containsResolvedPath(container: SafePathVariants, candidate: Saf
 
 export class AgentWorkspaceEnvironmentService {
   private readonly releasingIds = new Set<string>()
+  private readonly bindingCounts = new Map<string, number>()
+
+  /** Prevent release while a native fork prepares history against an existing environment. */
+  reserveBinding(id: string, workspaceId: string) {
+    const environment = this.assertBindableTx(application.get('DbService').getDb(), id, workspaceId, 'fork session')
+    this.bindingCounts.set(id, (this.bindingCounts.get(id) ?? 0) + 1)
+    let disposed = false
+    return {
+      environment,
+      dispose: () => {
+        if (disposed) return
+        disposed = true
+        const count = this.bindingCounts.get(id) ?? 0
+        if (count > 1) this.bindingCounts.set(id, count - 1)
+        else this.bindingCounts.delete(id)
+      }
+    }
+  }
+
+  hasTrackedPath(directory: string): boolean {
+    return Boolean(
+      application
+        .get('DbService')
+        .getDb()
+        .select({ id: agentWorkspaceEnvironmentTable.id })
+        .from(agentWorkspaceEnvironmentTable)
+        .where(eq(agentWorkspaceEnvironmentTable.path, normalizeEnvironmentPath(directory)))
+        .get()
+    )
+  }
 
   acquireReleaseReservation(id: string): (() => void) | null {
-    if (this.releasingIds.has(id)) return null
+    if (this.releasingIds.has(id) || this.bindingCounts.has(id)) return null
     this.releasingIds.add(id)
     let released = false
     return () => {
