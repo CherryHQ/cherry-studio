@@ -663,6 +663,28 @@ describe('fileHandlers', () => {
     expect((error as IpcError).code).toBe(fileErrorCodes.DIRECTORY_TREE_STOPPED)
   })
 
+  it('classifies file.tree.create EISDIR as an expected environment failure instead of file_operation_failed', async () => {
+    const eisdir = Object.assign(
+      new Error("EISDIR: illegal operation on a directory, watch '\\\\wsl.localhost\\Ubuntu-24.04\\repo'"),
+      { code: 'EISDIR' }
+    )
+    directoryTreeManager.create.mockRejectedValueOnce(eisdir)
+
+    await expect(
+      fileHandlers['file.tree.create']({ rootPath: '/tmp/ws' as AbsoluteFilePath, options: undefined }, windowCtx)
+    ).rejects.toBe(eisdir)
+
+    const entry = mockMainLoggerService.error.mock.calls.at(-1)![1]
+    expect(entry.operation).toBe('file.tree.create')
+    expect(entry.failure).toEqual({
+      source: 'environment',
+      kind: 'expected',
+      reason: 'eisdir',
+      outcome: 'failed'
+    })
+    expect(getSentryLogContext(entry)).toBeUndefined()
+  })
+
   it('delegates activate / dispose / rename with the caller as the claimed owner', async () => {
     directoryTreeManager.activateTree.mockReturnValueOnce(true)
     directoryTreeManager.rename.mockReturnValueOnce(true)

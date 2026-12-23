@@ -3256,4 +3256,56 @@ describe('toolSchemaCompatibilityFeature', () => {
     expect(isPortableSchemaPattern('trailing\\')).toBe(false)
     expect(isPortableSchemaPattern('^\\\\\\uD800$')).toBe(false)
   })
+
+  it('preserves own dependency names while stripping incompatible patterns', () => {
+    const schema = JSON.parse('{"dependencies":{"__proto__":["body"],"body":{"type":"string","pattern":"[unclosed"}}}')
+    const transformed = stripIncompatibleSchemaPatterns(schema)
+    expect(Object.keys(transformed.dependencies)).toEqual(['__proto__', 'body'])
+    expect(Object.hasOwn(transformed.dependencies, '__proto__')).toBe(true)
+    expect(transformed.dependencies.__proto__).toEqual(['body'])
+    expect(transformed.dependencies.body).toEqual({ type: 'string' })
+    expect(schema.dependencies.body.pattern).toBe('[unclosed')
+  })
+
+  it('strips non-portable regex patterns nested under dependencies schemas', async () => {
+    const schema: JSONSchema7 = {
+      type: 'object',
+      properties: {
+        body: { type: 'string' },
+        label: { type: 'string' }
+      },
+      dependencies: {
+        body: {
+          properties: {
+            label: { type: 'string', pattern: '^[^\\uD800-\\uDFFF]*$', description: 'label' }
+          }
+        },
+        label: ['body']
+      }
+    }
+
+    const result = await transform({
+      prompt: [],
+      tools: [{ type: 'function', name: 'lookup', inputSchema: schema }]
+    })
+    const transformed = result.tools?.[0]
+    expect(transformed?.type).toBe('function')
+    if (transformed?.type !== 'function') throw new Error('Expected function tool')
+
+    expect(transformed.inputSchema).toEqual({
+      type: 'object',
+      properties: {
+        body: { type: 'string' },
+        label: { type: 'string' }
+      },
+      dependencies: {
+        body: {
+          properties: {
+            label: { type: 'string', description: 'label' }
+          }
+        },
+        label: ['body']
+      }
+    })
+  })
 })

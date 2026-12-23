@@ -1,63 +1,8 @@
-diff --git a/dist/index.d.mts b/dist/index.d.mts
-index 5dec0971f726558dfa2e878b6b1a72e1e7387984..645973e2079e783aba22440c3511d6d8ea10043b 100644
---- a/dist/index.d.mts
-+++ b/dist/index.d.mts
-@@ -33,7 +33,9 @@ declare const googleLanguageModelOptions: _ai_sdk_provider_utils.LazySchema<{
-     mediaResolution?: "MEDIA_RESOLUTION_UNSPECIFIED" | "MEDIA_RESOLUTION_LOW" | "MEDIA_RESOLUTION_MEDIUM" | "MEDIA_RESOLUTION_HIGH" | undefined;
-     imageConfig?: {
-         aspectRatio?: "1:1" | "2:3" | "3:2" | "3:4" | "4:3" | "4:5" | "5:4" | "9:16" | "16:9" | "21:9" | "1:8" | "8:1" | "1:4" | "4:1" | undefined;
--        imageSize?: "1K" | "2K" | "4K" | "512" | undefined;
-+        imageSize?: "1K" | "2K" | "4K" | "8K" | "512" | undefined;
-+        background?: "BACKGROUND_UNSPECIFIED" | "AUTO" | "TRANSPARENT" | "OPAQUE" | undefined;
-+        task?: "TASK_UNSPECIFIED" | "UPSCALE" | "SVG_LAYERING" | undefined;
-         personGeneration?: "PERSON_GENERATION_UNSPECIFIED" | "ALLOW_ALL" | "ALLOW_ADULT" | "ALLOW_NONE" | undefined;
-         prominentPeople?: "PROMINENT_PEOPLE_UNSPECIFIED" | "ALLOW_PROMINENT_PEOPLE" | "BLOCK_PROMINENT_PEOPLE" | undefined;
-         imageOutputOptions?: {
-diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 5dec0971f726558dfa2e878b6b1a72e1e7387984..645973e2079e783aba22440c3511d6d8ea10043b 100644
---- a/dist/index.d.ts
-+++ b/dist/index.d.ts
-@@ -33,7 +33,9 @@ declare const googleLanguageModelOptions: _ai_sdk_provider_utils.LazySchema<{
-     mediaResolution?: "MEDIA_RESOLUTION_UNSPECIFIED" | "MEDIA_RESOLUTION_LOW" | "MEDIA_RESOLUTION_MEDIUM" | "MEDIA_RESOLUTION_HIGH" | undefined;
-     imageConfig?: {
-         aspectRatio?: "1:1" | "2:3" | "3:2" | "3:4" | "4:3" | "4:5" | "5:4" | "9:16" | "16:9" | "21:9" | "1:8" | "8:1" | "1:4" | "4:1" | undefined;
--        imageSize?: "1K" | "2K" | "4K" | "512" | undefined;
-+        imageSize?: "1K" | "2K" | "4K" | "8K" | "512" | undefined;
-+        background?: "BACKGROUND_UNSPECIFIED" | "AUTO" | "TRANSPARENT" | "OPAQUE" | undefined;
-+        task?: "TASK_UNSPECIFIED" | "UPSCALE" | "SVG_LAYERING" | undefined;
-         personGeneration?: "PERSON_GENERATION_UNSPECIFIED" | "ALLOW_ALL" | "ALLOW_ADULT" | "ALLOW_NONE" | undefined;
-         prominentPeople?: "PROMINENT_PEOPLE_UNSPECIFIED" | "ALLOW_PROMINENT_PEOPLE" | "BLOCK_PROMINENT_PEOPLE" | undefined;
-         imageOutputOptions?: {
 diff --git a/dist/index.js b/dist/index.js
-index 06b36c7486ee0236fcb861ad4d16e172c6554b4d..4da00a45b89a6662b24b3e175c13c1cf6860727b 100644
+index 1b052418bf5ff713a5eeb64088a5a6d69d4deba8..22de1513931d4945ad0db88fe6ba4fc5f2b707da 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -1208,19 +1208,22 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
-                 providerOptionsName
-               )) == null ? void 0 : _g.videoMetadata;
-               const videoMetadata = rawVideoMetadata == null ? void 0 : googleVideoMetadataSchema.parse(rawVideoMetadata);
-+              const imageMetadata = part.providerOptions?.google?.imageMetadata;
-               parts.push(
-                 part.data instanceof URL ? {
-                   fileData: {
-                     mimeType: mediaType,
-                     fileUri: part.data.protocol === "gs:" && part.originalUrl != null ? part.originalUrl : part.data.toString()
-                   },
--                  ...videoMetadata != null ? { videoMetadata } : {}
-+                  ...videoMetadata != null ? { videoMetadata } : {},
-+                  ...imageMetadata != null ? { imageMetadata } : {}
-                 } : {
-                   inlineData: {
-                     mimeType: mediaType,
-                     data: (0, import_provider_utils6.convertToBase64)(part.data)
-                   },
--                  ...videoMetadata != null ? { videoMetadata } : {}
-+                  ...videoMetadata != null ? { videoMetadata } : {},
-+                  ...imageMetadata != null ? { imageMetadata } : {}
-                 }
-               );
-               break;
-@@ -1281,7 +1284,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+@@ -1403,7 +1403,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
                    // model response legitimately have no signature.
                    !isServerToolCall && thoughtSignature == null && modelResponseHasSignedFunctionCall
                  );
@@ -67,7 +12,7 @@ index 06b36c7486ee0236fcb861ad4d16e172c6554b4d..4da00a45b89a6662b24b3e175c13c1cf
                  if (!isServerToolCall && thoughtSignature != null) {
                    modelResponseHasSignedFunctionCall = true;
                  }
-@@ -1490,7 +1494,7 @@ async function downloadToolResultFiles(prompt, {
+@@ -1649,7 +1650,7 @@ async function downloadToolResultFiles(prompt, {
  
  // src/get-model-path.ts
  function getModelPath(modelId) {
@@ -76,18 +21,7 @@ index 06b36c7486ee0236fcb861ad4d16e172c6554b4d..4da00a45b89a6662b24b3e175c13c1cf
  }
  
  // src/google-generative-ai-options.ts
-@@ -1597,7 +1601,9 @@ var googleLanguageModelOptions = (0, import_provider_utils8.lazySchema)(
-           "1:4",
-           "4:1"
-         ]).optional(),
--        imageSize: import_v47.z.enum(["1K", "2K", "4K", "512"]).optional(),
-+        imageSize: import_v47.z.enum(["1K", "2K", "4K", "8K", "512"]).optional(),
-+        background: import_v47.z.enum(["BACKGROUND_UNSPECIFIED", "AUTO", "TRANSPARENT", "OPAQUE"]).optional(),
-+        task: import_v47.z.enum(["TASK_UNSPECIFIED", "UPSCALE", "SVG_LAYERING"]).optional(),
-         /**
-          * Optional. Controls the generation of people in images.
-          * Vertex AI only.
-@@ -3807,7 +3813,7 @@ var GoogleGenerativeAIImageModel = class {
+@@ -3995,7 +3996,7 @@ var GoogleGenerativeAIImageModel = class {
        parameters
      };
      const { responseHeaders, value: response } = await (0, import_provider_utils17.postJsonToApi)({
@@ -96,7 +30,7 @@ index 06b36c7486ee0236fcb861ad4d16e172c6554b4d..4da00a45b89a6662b24b3e175c13c1cf
        headers: (0, import_provider_utils17.combineHeaders)(await (0, import_provider_utils17.resolve)(this.config.headers), headers),
        body,
        failedResponseHandler: googleFailedResponseHandler,
-@@ -3857,11 +3863,20 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4045,11 +4046,20 @@ var GoogleGenerativeAIImageModel = class {
        mask
      } = options;
      const warnings = [];
@@ -118,7 +52,7 @@ index 06b36c7486ee0236fcb861ad4d16e172c6554b4d..4da00a45b89a6662b24b3e175c13c1cf
      if (n != null && n > 1) {
        throw new Error(
          "Gemini image models do not support generating a set number of images per call. Use n=1 or omit the n parameter."
-@@ -3875,25 +3890,32 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4063,25 +4073,32 @@ var GoogleGenerativeAIImageModel = class {
        });
      }
      const userContent = [];
@@ -167,7 +101,7 @@ index 06b36c7486ee0236fcb861ad4d16e172c6554b4d..4da00a45b89a6662b24b3e175c13c1cf
      }
      const languageModelPrompt = [
        { role: "user", content: userContent }
-@@ -3904,6 +3926,10 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4092,6 +4109,10 @@ var GoogleGenerativeAIImageModel = class {
        schema: googleImageModelOptionsSchema
      });
      const { googleSearch: _strippedGoogleSearch, ...passthroughGoogleOptions } = (_a2 = providerOptions == null ? void 0 : providerOptions.google) != null ? _a2 : {};
@@ -178,7 +112,7 @@ index 06b36c7486ee0236fcb861ad4d16e172c6554b4d..4da00a45b89a6662b24b3e175c13c1cf
      const languageModel = new GoogleGenerativeAILanguageModel(this.modelId, {
        provider: this.config.provider,
        baseURL: this.config.baseURL,
-@@ -3916,8 +3942,8 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4104,8 +4125,8 @@ var GoogleGenerativeAIImageModel = class {
        seed,
        providerOptions: {
          google: {
@@ -189,7 +123,7 @@ index 06b36c7486ee0236fcb861ad4d16e172c6554b4d..4da00a45b89a6662b24b3e175c13c1cf
              aspectRatio
            } : void 0,
            ...passthroughGoogleOptions
-@@ -3941,6 +3967,15 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4129,6 +4150,15 @@ var GoogleGenerativeAIImageModel = class {
          images.push((0, import_provider_utils17.convertToBase64)(part.data));
        }
      }
@@ -205,7 +139,7 @@ index 06b36c7486ee0236fcb861ad4d16e172c6554b4d..4da00a45b89a6662b24b3e175c13c1cf
      const languageModelGoogleMetadata = (_h = (_g = result.providerMetadata) == null ? void 0 : _g.google) != null ? _h : {};
      return {
        images,
-@@ -3966,7 +4001,10 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4154,7 +4184,10 @@ var GoogleGenerativeAIImageModel = class {
    }
  };
  function isGeminiModel(modelId) {
@@ -218,35 +152,10 @@ index 06b36c7486ee0236fcb861ad4d16e172c6554b4d..4da00a45b89a6662b24b3e175c13c1cf
  var googleImageResponseSchema = (0, import_provider_utils17.lazySchema)(
    () => (0, import_provider_utils17.zodSchema)(
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 13e3fb42d9bdfbbca564a068740bff1faa5d3448..a530d876e84dae003981ba380fc5ddda6136b11a 100644
+index a864289aea3edfd771752c89abbe31b296f41447..98befe8e4ddee19ac1731988e278bf099181f60c 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -1237,19 +1237,22 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
-                 providerOptionsName
-               )) == null ? void 0 : _g.videoMetadata;
-               const videoMetadata = rawVideoMetadata == null ? void 0 : googleVideoMetadataSchema.parse(rawVideoMetadata);
-+              const imageMetadata = part.providerOptions?.google?.imageMetadata;
-               parts.push(
-                 part.data instanceof URL ? {
-                   fileData: {
-                     mimeType: mediaType,
-                     fileUri: part.data.protocol === "gs:" && part.originalUrl != null ? part.originalUrl : part.data.toString()
-                   },
--                  ...videoMetadata != null ? { videoMetadata } : {}
-+                  ...videoMetadata != null ? { videoMetadata } : {},
-+                  ...imageMetadata != null ? { imageMetadata } : {}
-                 } : {
-                   inlineData: {
-                     mimeType: mediaType,
-                     data: convertToBase642(part.data)
-                   },
--                  ...videoMetadata != null ? { videoMetadata } : {}
-+                  ...videoMetadata != null ? { videoMetadata } : {},
-+                  ...imageMetadata != null ? { imageMetadata } : {}
-                 }
-               );
-               break;
-@@ -1310,7 +1313,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+@@ -1433,7 +1433,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
                    // model response legitimately have no signature.
                    !isServerToolCall && thoughtSignature == null && modelResponseHasSignedFunctionCall
                  );
@@ -256,7 +165,7 @@ index 13e3fb42d9bdfbbca564a068740bff1faa5d3448..a530d876e84dae003981ba380fc5ddda
                  if (!isServerToolCall && thoughtSignature != null) {
                    modelResponseHasSignedFunctionCall = true;
                  }
-@@ -1523,7 +1527,7 @@ async function downloadToolResultFiles(prompt, {
+@@ -1686,7 +1687,7 @@ async function downloadToolResultFiles(prompt, {
  
  // src/get-model-path.ts
  function getModelPath(modelId) {
@@ -265,18 +174,7 @@ index 13e3fb42d9bdfbbca564a068740bff1faa5d3448..a530d876e84dae003981ba380fc5ddda
  }
  
  // src/google-generative-ai-options.ts
-@@ -1633,7 +1637,9 @@ var googleLanguageModelOptions = lazySchema6(
-           "1:4",
-           "4:1"
-         ]).optional(),
--        imageSize: z7.enum(["1K", "2K", "4K", "512"]).optional(),
-+        imageSize: z7.enum(["1K", "2K", "4K", "8K", "512"]).optional(),
-+        background: z7.enum(["BACKGROUND_UNSPECIFIED", "AUTO", "TRANSPARENT", "OPAQUE"]).optional(),
-+        task: z7.enum(["TASK_UNSPECIFIED", "UPSCALE", "SVG_LAYERING"]).optional(),
-         /**
-          * Optional. Controls the generation of people in images.
-          * Vertex AI only.
-@@ -3875,7 +3881,7 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4067,7 +4068,7 @@ var GoogleGenerativeAIImageModel = class {
        parameters
      };
      const { responseHeaders, value: response } = await postJsonToApi4({
@@ -285,7 +183,7 @@ index 13e3fb42d9bdfbbca564a068740bff1faa5d3448..a530d876e84dae003981ba380fc5ddda
        headers: combineHeaders4(await resolve4(this.config.headers), headers),
        body,
        failedResponseHandler: googleFailedResponseHandler,
-@@ -3925,11 +3931,20 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4117,11 +4118,20 @@ var GoogleGenerativeAIImageModel = class {
        mask
      } = options;
      const warnings = [];
@@ -307,7 +205,7 @@ index 13e3fb42d9bdfbbca564a068740bff1faa5d3448..a530d876e84dae003981ba380fc5ddda
      if (n != null && n > 1) {
        throw new Error(
          "Gemini image models do not support generating a set number of images per call. Use n=1 or omit the n parameter."
-@@ -3943,25 +3958,32 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4135,25 +4145,32 @@ var GoogleGenerativeAIImageModel = class {
        });
      }
      const userContent = [];
@@ -356,7 +254,7 @@ index 13e3fb42d9bdfbbca564a068740bff1faa5d3448..a530d876e84dae003981ba380fc5ddda
      }
      const languageModelPrompt = [
        { role: "user", content: userContent }
-@@ -3972,6 +3994,10 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4164,6 +4181,10 @@ var GoogleGenerativeAIImageModel = class {
        schema: googleImageModelOptionsSchema
      });
      const { googleSearch: _strippedGoogleSearch, ...passthroughGoogleOptions } = (_a2 = providerOptions == null ? void 0 : providerOptions.google) != null ? _a2 : {};
@@ -367,7 +265,7 @@ index 13e3fb42d9bdfbbca564a068740bff1faa5d3448..a530d876e84dae003981ba380fc5ddda
      const languageModel = new GoogleGenerativeAILanguageModel(this.modelId, {
        provider: this.config.provider,
        baseURL: this.config.baseURL,
-@@ -3984,8 +4010,8 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4176,8 +4197,8 @@ var GoogleGenerativeAIImageModel = class {
        seed,
        providerOptions: {
          google: {
@@ -378,7 +276,7 @@ index 13e3fb42d9bdfbbca564a068740bff1faa5d3448..a530d876e84dae003981ba380fc5ddda
              aspectRatio
            } : void 0,
            ...passthroughGoogleOptions
-@@ -4009,6 +4035,15 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4201,6 +4222,15 @@ var GoogleGenerativeAIImageModel = class {
          images.push(convertToBase643(part.data));
        }
      }
@@ -394,7 +292,7 @@ index 13e3fb42d9bdfbbca564a068740bff1faa5d3448..a530d876e84dae003981ba380fc5ddda
      const languageModelGoogleMetadata = (_h = (_g = result.providerMetadata) == null ? void 0 : _g.google) != null ? _h : {};
      return {
        images,
-@@ -4034,7 +4069,10 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4226,7 +4256,10 @@ var GoogleGenerativeAIImageModel = class {
    }
  };
  function isGeminiModel(modelId) {
@@ -407,35 +305,10 @@ index 13e3fb42d9bdfbbca564a068740bff1faa5d3448..a530d876e84dae003981ba380fc5ddda
  var googleImageResponseSchema = lazySchema13(
    () => zodSchema13(
 diff --git a/dist/internal/index.js b/dist/internal/index.js
-index 1dc5d421dcb3d1cab9e715e6d25744adfbd4a363..f245cdb1a5a56135d086ee54e2ce85cdbcbffdc8 100644
+index 4f07537748c1963caa7deb09c3938359de518c11..24bf97bad89d5e54ff0ae3fcac3f86f258929edb 100644
 --- a/dist/internal/index.js
 +++ b/dist/internal/index.js
-@@ -737,19 +737,22 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
-                 providerOptionsName
-               )) == null ? void 0 : _g.videoMetadata;
-               const videoMetadata = rawVideoMetadata == null ? void 0 : googleVideoMetadataSchema.parse(rawVideoMetadata);
-+              const imageMetadata = part.providerOptions?.google?.imageMetadata;
-               parts.push(
-                 part.data instanceof URL ? {
-                   fileData: {
-                     mimeType: mediaType,
-                     fileUri: part.data.protocol === "gs:" && part.originalUrl != null ? part.originalUrl : part.data.toString()
-                   },
--                  ...videoMetadata != null ? { videoMetadata } : {}
-+                  ...videoMetadata != null ? { videoMetadata } : {},
-+                  ...imageMetadata != null ? { imageMetadata } : {}
-                 } : {
-                   inlineData: {
-                     mimeType: mediaType,
-                     data: (0, import_provider_utils.convertToBase64)(part.data)
-                   },
--                  ...videoMetadata != null ? { videoMetadata } : {}
-+                  ...videoMetadata != null ? { videoMetadata } : {},
-+                  ...imageMetadata != null ? { imageMetadata } : {}
-                 }
-               );
-               break;
-@@ -810,7 +813,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+@@ -932,7 +932,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
                    // model response legitimately have no signature.
                    !isServerToolCall && thoughtSignature == null && modelResponseHasSignedFunctionCall
                  );
@@ -445,7 +318,7 @@ index 1dc5d421dcb3d1cab9e715e6d25744adfbd4a363..f245cdb1a5a56135d086ee54e2ce85cd
                  if (!isServerToolCall && thoughtSignature != null) {
                    modelResponseHasSignedFunctionCall = true;
                  }
-@@ -1019,7 +1023,7 @@ async function downloadToolResultFiles(prompt, {
+@@ -1178,7 +1179,7 @@ async function downloadToolResultFiles(prompt, {
  
  // src/get-model-path.ts
  function getModelPath(modelId) {
@@ -454,47 +327,11 @@ index 1dc5d421dcb3d1cab9e715e6d25744adfbd4a363..f245cdb1a5a56135d086ee54e2ce85cd
  }
  
  // src/google-error.ts
-@@ -1180,7 +1184,9 @@ var googleLanguageModelOptions = (0, import_provider_utils4.lazySchema)(
-           "1:4",
-           "4:1"
-         ]).optional(),
--        imageSize: import_v43.z.enum(["1K", "2K", "4K", "512"]).optional(),
-+        imageSize: import_v43.z.enum(["1K", "2K", "4K", "8K", "512"]).optional(),
-+        background: import_v43.z.enum(["BACKGROUND_UNSPECIFIED", "AUTO", "TRANSPARENT", "OPAQUE"]).optional(),
-+        task: import_v43.z.enum(["TASK_UNSPECIFIED", "UPSCALE", "SVG_LAYERING"]).optional(),
-         /**
-          * Optional. Controls the generation of people in images.
-          * Vertex AI only.
 diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
-index 2bc79ffb339a9f2961d80a868d46184a070cd727..297eb3719710a4d455e2ecdcfc36abf876d45390 100644
+index 449fa222274442ff5091dc8c1f44105b117c1082..0599400a1fe664badf661b64d634495f498b7a59 100644
 --- a/dist/internal/index.mjs
 +++ b/dist/internal/index.mjs
-@@ -728,19 +728,22 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
-                 providerOptionsName
-               )) == null ? void 0 : _g.videoMetadata;
-               const videoMetadata = rawVideoMetadata == null ? void 0 : googleVideoMetadataSchema.parse(rawVideoMetadata);
-+              const imageMetadata = part.providerOptions?.google?.imageMetadata;
-               parts.push(
-                 part.data instanceof URL ? {
-                   fileData: {
-                     mimeType: mediaType,
-                     fileUri: part.data.protocol === "gs:" && part.originalUrl != null ? part.originalUrl : part.data.toString()
-                   },
--                  ...videoMetadata != null ? { videoMetadata } : {}
-+                  ...videoMetadata != null ? { videoMetadata } : {},
-+                  ...imageMetadata != null ? { imageMetadata } : {}
-                 } : {
-                   inlineData: {
-                     mimeType: mediaType,
-                     data: convertToBase64(part.data)
-                   },
--                  ...videoMetadata != null ? { videoMetadata } : {}
-+                  ...videoMetadata != null ? { videoMetadata } : {},
-+                  ...imageMetadata != null ? { imageMetadata } : {}
-                 }
-               );
-               break;
-@@ -801,7 +804,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+@@ -924,7 +924,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
                    // model response legitimately have no signature.
                    !isServerToolCall && thoughtSignature == null && modelResponseHasSignedFunctionCall
                  );
@@ -504,7 +341,7 @@ index 2bc79ffb339a9f2961d80a868d46184a070cd727..297eb3719710a4d455e2ecdcfc36abf8
                  if (!isServerToolCall && thoughtSignature != null) {
                    modelResponseHasSignedFunctionCall = true;
                  }
-@@ -1014,7 +1018,7 @@ async function downloadToolResultFiles(prompt, {
+@@ -1177,7 +1178,7 @@ async function downloadToolResultFiles(prompt, {
  
  // src/get-model-path.ts
  function getModelPath(modelId) {
@@ -513,14 +350,3 @@ index 2bc79ffb339a9f2961d80a868d46184a070cd727..297eb3719710a4d455e2ecdcfc36abf8
  }
  
  // src/google-error.ts
-@@ -1182,7 +1186,9 @@ var googleLanguageModelOptions = lazySchema2(
-           "1:4",
-           "4:1"
-         ]).optional(),
--        imageSize: z3.enum(["1K", "2K", "4K", "512"]).optional(),
-+        imageSize: z3.enum(["1K", "2K", "4K", "8K", "512"]).optional(),
-+        background: z3.enum(["BACKGROUND_UNSPECIFIED", "AUTO", "TRANSPARENT", "OPAQUE"]).optional(),
-+        task: z3.enum(["TASK_UNSPECIFIED", "UPSCALE", "SVG_LAYERING"]).optional(),
-         /**
-          * Optional. Controls the generation of people in images.
-          * Vertex AI only.
