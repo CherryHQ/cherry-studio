@@ -195,22 +195,21 @@ export default function ScheduledTasksPage() {
 
   const pane = (
     <ConversationNavigationPane className="border-r-[0.5px] border-border text-foreground">
-      <ResourceList.Header className="px-3 pt-1.5">
+      <ResourceList.Header className="pt-1.5">
         <ResourceList.HeaderItem
           ref={triggerRef}
-          className="pl-0"
           type="button"
           icon={<Plus aria-hidden />}
           label={t('scheduledTasks.add')}
           onClick={() => setCreateOpen(true)}
         />
       </ResourceList.Header>
-      <ScrollArea className="flex-1" contentProps={{ className: 'px-3 pt-1 pb-3' }}>
+      <ScrollArea className="flex-1" contentProps={{ className: 'px-1.5 pt-1 pb-3' }}>
         <Button
           variant="ghost"
           aria-pressed={mode === 'recent'}
           className={cn(
-            'h-8 w-full justify-start gap-1.5 rounded-lg pr-2.5 pl-0 text-[13px] leading-5 font-normal shadow-none',
+            'h-8 w-full justify-start gap-1.5 rounded-lg pr-2.5 pl-1.5 text-[13px] leading-5 font-normal shadow-none',
             mode === 'recent'
               ? 'bg-resource-list-row-selected font-medium text-resource-list-row-selected-foreground hover:bg-resource-list-row-selected'
               : 'text-foreground hover:bg-resource-list-row-hover'
