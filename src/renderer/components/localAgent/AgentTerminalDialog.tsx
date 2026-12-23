@@ -23,7 +23,10 @@ export interface AgentTerminalDialogProps {
   onSelectTerminal: (terminal: string) => void
   onLaunch: () => void
   launching: boolean
-  /** The last launch failure, shown in the dialog while it stays open for a retry. */
+  /**
+   * The last launch failure, shown in the dialog while it stays open for a retry. Its localized
+   * `message` (e.g. a missing-runtime instruction) is the visible title; the raw cause stays in Details.
+   */
   failure?: InlineErrorDetailInput | null
 }
 
@@ -66,7 +69,11 @@ export const AgentTerminalDialog: FC<AgentTerminalDialogProps> = ({
         />
 
         {failure ? (
-          <ErrorNotice variant="inline" title={t('code.launch.error')} detail={<ErrorDetailAction {...failure} />} />
+          <ErrorNotice
+            variant="inline"
+            title={failure.message || t('code.launch.error')}
+            detail={<ErrorDetailAction {...failure} />}
+          />
         ) : null}
 
         <DialogFooter className="justify-end gap-2">

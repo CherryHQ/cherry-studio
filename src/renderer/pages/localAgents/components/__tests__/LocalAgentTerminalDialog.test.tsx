@@ -1,9 +1,10 @@
 import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ComponentProps, useState } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 
+import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import type * as Platform from '@renderer/utils/platform'
 import { LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
@@ -170,4 +171,40 @@ it('keeps a removed legacy folder out of other Agents’ recent directories', as
     codex: unrelated
   })
   expect(launch).not.toHaveBeenCalled()
+})
+
+it('titles a launch failure with the caller’s localized reason and keeps the raw cause out of the dialog', async () => {
+  mockPreferenceState.set('feature.code_cli.workspace', { directory: '/projects/app', directoryHistory: [] })
+  const reason = i18n.t('local_agents.install_error.missing_runtime', { manager: 'npm' })
+  const user = userEvent.setup()
+  const launch = vi
+    .fn()
+    .mockResolvedValueOnce({
+      ok: false,
+      failure: {
+        error: new Error('spawn npm ENOENT'),
+        message: reason,
+        source: 'local_agents',
+        operation: 'local_agent.install',
+        recordId: 'claude'
+      }
+    })
+    .mockResolvedValueOnce({
+      ok: false,
+      failure: {
+        error: new Error('osascript exited 1'),
+        source: 'local_agents',
+        operation: 'local_agent.open_terminal'
+      }
+    })
+  render(<Harness launch={launch} />)
+  await user.click(screen.getByRole('button', { name: '启动' }))
+  const alert = await within(screen.getByRole('dialog')).findByRole('alert')
+  expect(alert).toHaveTextContent(reason)
+  expect(alert).not.toHaveTextContent(i18n.t('code.launch.error'))
+  expect(screen.getByRole('dialog')).not.toHaveTextContent('spawn npm ENOENT')
+
+  await user.click(screen.getByRole('button', { name: '启动' }))
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('code.launch.error')))
+  expect(screen.getByRole('dialog')).not.toHaveTextContent('osascript exited 1')
 })
