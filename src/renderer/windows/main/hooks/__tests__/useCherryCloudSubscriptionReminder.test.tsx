@@ -299,3 +299,121 @@ describe('useCherryCloudSubscriptionReminder', () => {
     expect(toast.info).not.toHaveBeenCalled()
   })
 })
+
+describe('useCherryCloudSubscriptionReminder sign-in default model', () => {
+  const AUTO: UniqueModelId = 'cherryai-subscription::auto'
+  const adoptCalls = () => request.mock.calls.filter(([route]) => route === 'cherry_cloud.default_model.adopt')
+  const emit = (next: CherryCloudAccountReceipt) =>
+    act(() => {
+      listeners.forEach((listener) => listener(next))
+    })
+  // Main resets model facts at sign-in, so the signed-in receipt carries none until the first sync.
+  const withoutModels = (next: CherryCloudAccountReceipt): CherryCloudAccountReceipt => ({
+    ...next,
+    models: { freshness: 'unknown', error: null }
+  })
+
+  beforeEach(() => {
+    status = { phase: 'signed-out', accountId: null, displayName: null, scopeId: 'out', revision: 0 }
+    const fallback = request.getMockImplementation()!
+    request.mockImplementation(async (route, input) =>
+      route === 'cherry_cloud.default_model.adopt' ? { ok: true, data: true } : fallback(route, input)
+    )
+    vi.mocked(dataApiService.get).mockResolvedValue({ name: 'Auto Router' })
+    mockPreferenceState.set('chat.default_model_id', AUTO)
+    mockPreferenceState.set('feature.translate.model_id', AUTO)
+  })
+
+  async function mountSignedOut() {
+    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+    await waitFor(() => expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.get')).toBe(true))
+    await act(async () => Promise.resolve())
+  }
+  async function signIn(scopeId = 'login-1', authorize = true) {
+    if (authorize) {
+      status = { phase: 'authorizing', accountId: null, displayName: null, scopeId: 'out', revision: 0 }
+      emit(withoutModels(receipt('initial', false)))
+    }
+    status = { ...signedIn('account-1'), scopeId }
+    emit(withoutModels(receipt('initial', false)))
+    await waitFor(() =>
+      expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
+    )
+    await act(async () => Promise.resolve())
+  }
+
+  it('silently adopts the catalog default once the first fresh models arrive after a sign-in', async () => {
+    defaultModelId = AUTO
+    await mountSignedOut()
+    expect(adoptCalls()).toHaveLength(0)
+
+    await signIn()
+
+    await waitFor(() => expect(adoptCalls()).toEqual([['cherry_cloud.default_model.adopt', { modelId: AUTO }]]))
+    await returnFromBrowser()
+    await act(async () => Promise.resolve())
+    expect(adoptCalls()).toHaveLength(1)
+    expect(toast.info).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('does not adopt for a session that was already signed in when the window opened', async () => {
+    defaultModelId = AUTO
+    status = signedIn('account-1')
+    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+    await waitFor(() =>
+      expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
+    )
+    await returnFromBrowser()
+    await act(async () => Promise.resolve())
+    expect(adoptCalls()).toHaveLength(0)
+  })
+
+  it('does not adopt for a session restored after the window first saw it signed out', async () => {
+    defaultModelId = AUTO
+    await mountSignedOut()
+    await signIn('restored', false)
+    await returnFromBrowser()
+    await act(async () => Promise.resolve())
+    expect(adoptCalls()).toHaveLength(0)
+  })
+
+  it('skips the sign-in when its first fresh models report no default', async () => {
+    await mountSignedOut()
+    await signIn()
+    emit({
+      ...receipt('notification'),
+      models: {
+        freshness: 'fresh',
+        observedRevision: revision,
+        value: {
+          entitledModelIds: [],
+          freeModelIds: [],
+          defaultModelId: null,
+          availableModelIds: { agent: [], general: [] },
+          quotaExhaustedModelIds: [],
+          amdActivationRequiredModels: [],
+          signInRequiredModels: [],
+          catalogModelIds: [],
+          gatewayAvailableModelIds: []
+        }
+      }
+    })
+    defaultModelId = AUTO
+    await returnFromBrowser()
+    await act(async () => Promise.resolve())
+    expect(adoptCalls()).toHaveLength(0)
+  })
+
+  it('leaves a plan activation on the same receipt to the plan path and its notice', async () => {
+    await mountSignedOut()
+    await signIn()
+    defaultModelId = AUTO
+    plans = paid('Plus')
+    emit(receipt('notification'))
+
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('默认模型已切换为 Auto Router'))
+    expect(adoptCalls()).toHaveLength(1)
+    expect(toast.info).toHaveBeenCalledOnce()
+  })
+})

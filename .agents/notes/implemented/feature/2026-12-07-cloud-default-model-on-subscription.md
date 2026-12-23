@@ -20,7 +20,7 @@ The full Cloud catalog marks at most one model with `is_default`. Model sync rep
 
 ## Consequences
 
-The server decides which model new subscribers start on by setting `is_default`. An account that is already paid at sign-in, or a plan noticed only after a restart, keeps its defaults. A stale model fact at activation skips the switch rather than retrying.
+The server decides which model new subscribers start on by setting `is_default`. Plan activation does not switch defaults for an account that is already paid at sign-in, or for a plan noticed only after a restart. A browser sign-in, paid or not, adopts the catalog default silently on its own; see the [sign-in note](2026-12-22-cloud-default-model-on-sign-in.md). Cloud API #333 removed `is_default` from `/v1/models`; while the catalog omits it, `defaultModelId` is null and activation switches nothing. A stale model fact at activation skips the switch rather than retrying.
 
 ## Verification
 

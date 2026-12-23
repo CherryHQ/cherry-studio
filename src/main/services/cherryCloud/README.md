@@ -129,6 +129,11 @@ it, fills unset chat and translate defaults, and tells the user. Main checks and
 writes those defaults in one synchronous step, so a choice the user saves
 meanwhile is never overwritten. See the
 [default model note](../../../../.agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md).
+After a browser sign-in, the main window applies the same rule silently to the
+first fresh model facts of the new account, if they report a default; see the
+[sign-in note](../../../../.agents/notes/implemented/feature/2026-12-22-cloud-default-model-on-sign-in.md).
+Both need the catalog to return `is_default`, which Cloud API #333 removed from
+`/v1/models`; without it `defaultModelId` is null and neither switches anything.
 
 Each sync also reads `GET /v1/gateway/models`, the models the deployment opens
 to the API gateway, with the same signed-out or signed-in signing and an empty
