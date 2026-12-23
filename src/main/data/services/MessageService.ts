@@ -910,7 +910,7 @@ export class MessageService {
       },
       getRowCursor: (row) => ({ createdAt: Number(row.createdAt), id: row.id }),
       getSearchableText: (row) => row.searchableText,
-      buildSnippet: buildSearchSnippet,
+      buildSnippet: (text, terms, mode, row) => buildSearchSnippet(text, terms, mode, { role: row.role }),
       mapRow: (row, { snippet }) => ({
         item: {
           messageId: row.id,

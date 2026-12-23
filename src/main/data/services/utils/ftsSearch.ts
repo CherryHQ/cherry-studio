@@ -43,7 +43,7 @@ type CursorConfig = {
   errorMessage: string
 }
 
-type BuildSnippet = (text: string, terms: string[], matchMode: KeywordMatchMode) => string
+type BuildSnippet<Row> = (text: string, terms: string[], matchMode: KeywordMatchMode, row: Row) => string
 
 type SearchMappedItem<PublicItem> = {
   item: PublicItem
@@ -61,7 +61,7 @@ type SearchWithCursorOptions<Row, PublicItem> = {
   /** When supplied, advances the keyset cursor between chunks instead of re-running with growing OFFSET. */
   getRowCursor?: (row: Row) => SearchCursor
   getSearchableText: (row: Row) => string
-  buildSnippet: BuildSnippet
+  buildSnippet: BuildSnippet<Row>
   mapRow: (row: Row, context: SearchMapContext) => SearchMappedItem<PublicItem>
 }
 
@@ -199,7 +199,7 @@ export function searchWithCursor<Row, PublicItem>({
         mapRow(row, {
           terms,
           matchMode,
-          snippet: buildSnippet(searchableText, terms, matchMode)
+          snippet: buildSnippet(searchableText, terms, matchMode, row)
         })
       )
 

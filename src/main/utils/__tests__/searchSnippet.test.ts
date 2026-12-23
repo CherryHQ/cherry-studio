@@ -24,13 +24,15 @@ describe('searchSnippet', () => {
     expect(snippet).not.toContain('https://example.com')
   })
 
-  it.each(['score < 100 and limit > 10', '1<2 && 3>0', 'count <= 10 && total >= 5'])(
-    'keeps literal comparison text searchable: %s',
-    (text) => {
-      expect(stripMarkdownFormatting(text)).toBe(text)
-      expect(buildSearchSnippet(text, ['limit'], 'substring')).toBe(text)
-    }
-  )
+  it.each([
+    'score < 100 and limit > 10',
+    '1<2 && 3>0',
+    'count <= 10 && total >= 5',
+    'If x<y, print ">" and contact alice@example.invalid when z > 0.'
+  ])('keeps literal comparison text searchable: %s', (text) => {
+    expect(stripMarkdownFormatting(text)).toBe(text)
+    expect(buildSearchSnippet(text, ['limit'], 'substring')).toBe(text)
+  })
 
   it('still removes HTML tags, comments and declarations around searchable text', () => {
     const text = '<!DOCTYPE html><!-- note --><SPAN class="note">needle</SPAN><br/><?meta?>'
@@ -44,10 +46,27 @@ describe('searchSnippet', () => {
     expect(snippet).toBe('Contact 314qa@example.invalid if 41<42 and demand > 10.')
   })
 
-  it('keeps the keyword after a tag-like comparison followed by an email autolink', () => {
+  it('keeps both the comparison and the following email autolink', () => {
     const text = 'If x<y, email <314qa@example.invalid>. Demand > 10.'
 
-    expect(buildSearchSnippet(text, ['Demand'], 'substring')).toContain('Demand > 10.')
+    expect(buildSearchSnippet(text, ['314qa@example.invalid'], 'substring')).toBe(
+      'If x<y, email 314qa@example.invalid. Demand > 10.'
+    )
+  })
+
+  it('keeps addresses inside quoted HTML attributes out of search results', () => {
+    const text = `<span title="x < y > z and <hidden@example.invalid>" data-note='other > value'>Contact</span>`
+
+    expect(stripMarkdownFormatting(text)).toBe('Contact')
+    expect(buildSearchSnippet(text, ['Contact'], 'substring')).toBe('Contact')
+  })
+
+  it('preserves a bracketed address query alongside HTML and literal comparisons', () => {
+    const text = '<b>Contact</b> <alice@example.invalid> if 41<42 and demand > 10.'
+
+    expect(buildSearchSnippet(text, ['<alice@example.invalid>'], 'substring')).toBe(
+      'Contact <alice@example.invalid> if 41<42 and demand > 10.'
+    )
   })
 
   it('preserves email autolink brackets when the query includes them', () => {
@@ -62,6 +81,47 @@ describe('searchSnippet', () => {
       expect(buildSearchSnippet(line, ['Found'], 'substring')).toBe(line)
     }
   )
+
+  it.each([
+    ['`<alice@example.invalid>`', '<alice@example.invalid>'],
+    ['```text\n<alice@example.invalid>\n```', '<alice@example.invalid>'],
+    [String.raw`\<alice@example.invalid>`, '<alice@example.invalid>'],
+    [String.raw`\<alice@example.invalid\>`, '<alice@example.invalid>']
+  ])('keeps literal email brackets in %s', (text, expected) => {
+    expect(buildSearchSnippet(text, ['alice@example.invalid'], 'substring').trim()).toBe(expected)
+  })
+
+  it('distinguishes literal code and escaped brackets from autolinks on the same line', () => {
+    const text = 'Code `<alice@example.invalid>`, escaped \\<alice@example.invalid>, link <alice@example.invalid>.'
+
+    expect(buildSearchSnippet(text, ['alice@example.invalid'], 'substring')).toBe(
+      'Code <alice@example.invalid>, escaped <alice@example.invalid>, link alice@example.invalid.'
+    )
+  })
+
+  it('locates escaped addresses beyond the initial snippet window for plain and bracketed queries', () => {
+    const literal = String.raw`\<alice@example.invalid\>`
+    const text = `${'unrelated\n'.repeat(20)}${literal}\nend`
+
+    for (const query of ['alice@example.invalid', '<alice@example.invalid>']) {
+      expect(stripMarkdownFormatting(literal)).toBe('<alice@example.invalid>')
+      const snippet = buildSearchSnippet(text, [query], 'substring')
+      expect(snippet).toContain('<alice@example.invalid>')
+      expect(snippet).not.toContain('\\')
+    }
+  })
+
+  it('keeps snippet lines aligned when HTML attributes contain multiline Markdown', () => {
+    const text = `${'unrelated\n'.repeat(20)}<span title="\`\`\`text\nhidden@example.invalid\n\`\`\`">Contact</span> <alice@example.invalid>`
+
+    expect(buildSearchSnippet(text, ['alice@example.invalid'], 'substring')).toBe(
+      '...\nunrelated\nContact alice@example.invalid'
+    )
+    expect(buildSearchSnippet(text, ['<alice@example.invalid>'], 'substring')).toBe(
+      '...\nunrelated\nContact <alice@example.invalid>'
+    )
+    expect(stripMarkdownFormatting(text)).not.toContain('hidden@example.invalid')
+  })
 
   it('fragments long lines around search matches', () => {
     const line = `${'a'.repeat(90)}needle${'b'.repeat(90)}target${'c'.repeat(90)}`

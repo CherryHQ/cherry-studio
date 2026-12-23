@@ -1309,6 +1309,88 @@ describe('MessageService', () => {
       expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id, snippet: text }])
     })
 
+    it.each([
+      ['alice@example.invalid', 'Contact'],
+      ['alice@example.invalid', 'If x<y, contact'],
+      ['Alice_smith+work@example.invalid', 'If x<y, contact']
+    ])('finds the visible email autolink %s after "%s" without exposing HTML attributes', async (address, prefix) => {
+      const topicId = 'topic-email'
+      const plain = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText('Write to plain@example.invalid for details.'),
+        status: 'success'
+      })
+      const linked = messageService.create(topicId, {
+        parentId: plain.id,
+        role: 'assistant',
+        data: partsText(`${prefix} <${address}> or <a title="a > b" href="mailto:hidden@example.invalid">support</a>.`),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: address }).items).toMatchObject([
+        { messageId: linked.id, snippet: `${prefix} ${address} or support.` }
+      ])
+      expect(messageService.search({ q: 'plain@example.invalid' }).items).toMatchObject([{ messageId: plain.id }])
+      expect(messageService.search({ q: 'hidden@example.invalid' }).items).toEqual([])
+    })
+
+    it.each([
+      ['If x<y, print ">" and contact alice@example.invalid when z > 0.', 'alice@example.invalid'],
+      ['Enter <_ops@example.invalid> exactly.', '_ops@example.invalid'],
+      [String.raw`Enter \<alice@example.invalid\> literally.`, 'alice@example.invalid']
+    ])('retains visible addresses in plain user text: %s', async (text, q) => {
+      const topicId = 'topic-user-email'
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText(text),
+        status: 'success'
+      })
+      expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id, snippet: text }])
+    })
+
+    it('keeps literal email brackets beside autolinks in message search snippets', async () => {
+      const topicId = 'topic-literal-email'
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'assistant',
+        data: partsText(
+          'Code `<alice@example.invalid>`, escaped \\<alice@example.invalid>, link <alice@example.invalid>.'
+        ),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'alice@example.invalid' }).items).toMatchObject([
+        {
+          messageId: message.id,
+          snippet: 'Code <alice@example.invalid>, escaped <alice@example.invalid>, link alice@example.invalid.'
+        }
+      ])
+      expect(messageService.search({ q: '<alice@example.invalid>' }).items).toMatchObject([
+        {
+          messageId: message.id,
+          snippet: 'Code <alice@example.invalid>, escaped <alice@example.invalid>, link <alice@example.invalid>.'
+        }
+      ])
+    })
+
+    it('finds an email with both brackets escaped beyond the initial snippet window', async () => {
+      const topicId = 'topic-escaped-email'
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'assistant',
+        data: partsText(`${'unrelated\n'.repeat(20)}` + String.raw`\<alice@example.invalid\>`),
+        status: 'success'
+      })
+
+      const items = messageService.search({ q: 'alice@example.invalid' }).items
+      expect(items).toHaveLength(1)
+      expect(items[0].messageId).toBe(message.id)
+      expect(items[0].snippet).toContain('<alice@example.invalid>')
+      expect(items[0].snippet).not.toContain('\\')
+    })
+
     it('searches v2 parts text and returns message snippets', async () => {
       await dbh.db.insert(topicTable).values({ id: 'topic-search', activeNodeId: 'm-search-1', orderKey: 's0' })
       await dbh.db.insert(messageTable).values(

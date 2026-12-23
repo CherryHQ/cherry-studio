@@ -2168,7 +2168,7 @@ export class AgentSessionMessageService {
       },
       getRowCursor: (row) => ({ createdAt: Number(row.createdAt), id: row.rowId }),
       getSearchableText: (row) => row.searchableText,
-      buildSnippet: buildSearchSnippet,
+      buildSnippet: (text, terms, mode, row) => buildSearchSnippet(text, terms, mode, { role: row.role }),
       mapRow: (row, { snippet }) => ({
         item: mapSessionMessageSearchRow(row, snippet),
         sort: {
@@ -2322,7 +2322,10 @@ export class AgentSessionMessageService {
         LIMIT ${limit}
       `)
       return rows.map((row) =>
-        mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, terms, 'substring'))
+        mapSessionMessageSearchRow(
+          row,
+          buildSearchSnippet(row.searchableText, terms, 'substring', { role: row.role, query: query.q })
+        )
       )
     }
 
@@ -2332,7 +2335,10 @@ export class AgentSessionMessageService {
       rows = fetchDistinctMatchRows([])
     }
     return rows.map((row) =>
-      mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, snippetTerms, 'substring'))
+      mapSessionMessageSearchRow(
+        row,
+        buildSearchSnippet(row.searchableText, snippetTerms, 'substring', { role: row.role, query: query.q })
+      )
     )
   }
 
