@@ -135,14 +135,15 @@ describe('shared model capability helpers', () => {
       expect(isNonChatModel({ ...chat, inputModalities: ['audio'] })).toBe(true)
     })
 
-    it('excludes realtime audio imports without catalog family metadata from chat routing', () => {
-      const realtime = {
+    it('does not infer transport from a chat model’s family or wire ID', () => {
+      const chat = {
         ...multimodalChatModel,
-        apiModelId: 'openai/gpt-realtime-mini',
+        family: 'live-chat',
+        apiModelId: 'vendor/live-chat',
         capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.AUDIO_GENERATION]
       }
-      expect(isNonChatModel(realtime)).toBe(true)
-      expect(isGatewayRoutableModel(realtime)).toBe(false)
+      expect(isNonChatModel(chat)).toBe(false)
+      expect(isGatewayRoutableModel(chat)).toBe(true)
     })
 
     it('honors explicit chat support for an audio model without function calling', () => {

@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 
-import { mergeMeta, parseOrEntry, parseOrImageGeneration } from '../upstream'
+import { mergeMeta, parseMdEntry, parseOrEntry, parseOrImageGeneration } from '../upstream'
+
+describe('parseMdEntry', () => {
+  it('preserves realtime transport across sources that omit the model type', () => {
+    const realtime = parseMdEntry({ type: 'realtime', tool_call: true })!
+    const other = parseMdEntry({ family: 'voice' })!
+    expect(other.realtimeOnly).toBeUndefined()
+    expect(mergeMeta(other, realtime).realtimeOnly).toBe(true)
+    expect(mergeMeta(realtime, other).realtimeOnly).toBe(true)
+  })
+})
 
 describe('mergeMeta', () => {
   it('does not widen an earlier reasoning vocabulary with later source values', () => {

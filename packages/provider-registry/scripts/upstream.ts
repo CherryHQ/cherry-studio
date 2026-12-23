@@ -38,6 +38,7 @@ export type CherryMeta = Partial<
     ModelConfig,
     | 'name'
     | 'family'
+    | 'realtimeOnly'
     | 'openWeights'
     | 'capabilities'
     | 'inputModalities'
@@ -67,6 +68,7 @@ const MdEntry = z
   .object({
     name: z.string().optional(),
     family: z.string().optional(),
+    type: z.string().optional(),
     attachment: z.boolean().optional(),
     reasoning: z.boolean().optional(),
     tool_call: z.boolean().optional(),
@@ -156,6 +158,7 @@ export function parseMdEntry(raw: unknown): CherryMeta | null {
     reasoning: Object.keys(reasoning).length ? reasoning : undefined,
     openWeights: typeof m.open_weights === 'boolean' ? m.open_weights : undefined,
     family: m.family,
+    realtimeOnly: m.type === 'realtime' ? true : undefined,
     name: m.name
   }) as CherryMeta
 }
@@ -368,6 +371,7 @@ export function mergeMeta(a: CherryMeta, b: CherryMeta): CherryMeta {
     if (efforts?.length) out.reasoning.supportedEfforts = efforts
   }
   if (b.openWeights) out.openWeights = true
+  if (b.realtimeOnly) out.realtimeOnly = true
   if (b.family && !a.family) out.family = b.family
   if (b.name && !a.name) out.name = b.name
   return out
