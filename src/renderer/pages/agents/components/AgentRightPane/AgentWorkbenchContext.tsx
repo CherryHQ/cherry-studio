@@ -215,6 +215,7 @@ export interface WorkbenchTabDragState {
 
 export interface AgentWorkbenchContextValue {
   readonly sessionId: string | null | undefined
+  readonly agentAvatar?: string
   readonly browserAvailable: boolean
   readonly config: AgentWorkbenchConfig
   readonly hints: AgentWorkbenchHintsConfig
@@ -413,6 +414,7 @@ const AgentWorkbenchContext = createContext<AgentWorkbenchContextValue | null>(n
 
 export interface AgentWorkbenchProviderProps {
   sessionId: string | null | undefined
+  agentAvatar?: string
   workspaceKey?: string
   filesReadiness?: 'ready' | 'pending' | 'unavailable'
   browserEnabled?: boolean
@@ -436,6 +438,7 @@ export interface AgentWorkbenchProviderProps {
 
 export function AgentWorkbenchProvider({
   sessionId,
+  agentAvatar,
   workspaceKey,
   filesReadiness = 'ready',
   browserEnabled = true,
@@ -2424,6 +2427,7 @@ export function AgentWorkbenchProvider({
   const value = useMemo<AgentWorkbenchContextValue>(
     () => ({
       sessionId,
+      agentAvatar,
       browserAvailable: Boolean(effectiveBrowserEnabled && browserControlEnabled),
       config,
       hints,
@@ -2485,6 +2489,7 @@ export function AgentWorkbenchProvider({
     [
       activateTabInGroup,
       activeHint,
+      agentAvatar,
       availableTabs,
       bottomHeight,
       browserControlEnabled,

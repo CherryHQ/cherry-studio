@@ -44,7 +44,7 @@ const file = new File(['image'], 'avatar.png', { type: 'image/png' })
 const bytes = new Uint8Array([1, 2, 3])
 const framed = { x: 10, y: 20, width: 64, height: 64 }
 
-function Harness({ showQuickPresets = false }: { showQuickPresets?: boolean }) {
+function Harness() {
   const form = useForm<ResourceCreateWizardFormValues>({
     defaultValues: { avatar: '✨', avatarImage: null }
   })
@@ -52,7 +52,7 @@ function Harness({ showQuickPresets = false }: { showQuickPresets?: boolean }) {
   const { dirtyFields } = useFormState({ control: form.control })
   return (
     <>
-      <CreateAvatarPicker form={form} fallbackAvatar="✨" portalContainer={null} showQuickPresets={showQuickPresets} />
+      <CreateAvatarPicker form={form} fallbackAvatar="✨" portalContainer={null} />
       <output data-testid="avatar">{avatar}</output>
       <output data-testid="image-bytes">{avatarImage ? Array.from(avatarImage.data).join(',') : 'none'}</output>
       <output data-testid="image-dirty">{String(Boolean(dirtyFields.avatarImage))}</output>
@@ -111,29 +111,6 @@ describe('CreateAvatarPicker', () => {
     await user.click(screen.getByRole('button', { name: 'Graduation cap' }))
     expect(screen.getByTestId('image-bytes')).toHaveTextContent('none')
     expect(screen.getByTestId('avatar')).toHaveTextContent('🎓')
-  })
-
-  it('outlines unselected quick color swatches so dark palette entries stay visible', async () => {
-    const user = userEvent.setup()
-    render(<Harness showQuickPresets />)
-
-    const cobalt = screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.cobalt' })
-    await user.click(cobalt)
-    expect(screen.getByTestId('avatar')).toHaveTextContent('cherry-ip:sprout:cobalt')
-    expect(cobalt).toHaveAttribute('aria-pressed', 'true')
-    expect(cobalt).toHaveClass('ring-2', 'ring-foreground/65', 'ring-offset-2', 'ring-offset-background')
-
-    const unselectedSwatch = screen.getByRole('button', {
-      name: 'library.config.dialogs.create.avatar_colors.ink'
-    })
-    expect(unselectedSwatch).toHaveAttribute('aria-pressed', 'false')
-    expect(unselectedSwatch).toHaveClass(
-      'border',
-      'border-foreground/40',
-      'dark:border-foreground/65',
-      'focus-visible:border-ring',
-      'dark:focus-visible:border-ring'
-    )
   })
 
   it('keeps the emoji and reports why when the image cannot be prepared', async () => {

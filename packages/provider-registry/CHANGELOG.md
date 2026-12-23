@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.12.0
+
+### Minor Changes
+
+- [#29761](https://github.com/CherryHQ/cherry-studio/pull/29761) [`e9506bd`](https://github.com/CherryHQ/cherry-studio/commit/e9506bde77f6609bd3a3376feccf1043f6ec8a3e) Thanks [@1lck](https://github.com/1lck)! - Publish a separate local GGUF release catalog with offline lookup, validated download metadata and hardware recommendations. Export bundled embedding, OCR, ASR and TTS files through the data entry.
+
 ## 0.11.5
 
 ### Patch Changes

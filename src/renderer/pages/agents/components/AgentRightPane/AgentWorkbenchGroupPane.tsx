@@ -1,6 +1,5 @@
 import { Icon } from '@iconify/react'
 import {
-  Bot,
   FileDiff,
   FolderOpen,
   GitBranch,
@@ -18,6 +17,7 @@ import { Activity, type ReactNode, use, useEffect, useMemo, useRef, useState } f
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipSurface } from '@cherrystudio/ui'
+import { AgentAvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { getArtifactPaneSelectionPath } from '@renderer/components/chat/panes/ArtifactPane'
 import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePath'
 import { useArtifactPaneMenus } from '@renderer/components/chat/panes/useArtifactPaneMenus'
@@ -56,11 +56,21 @@ function retainWhenHidden(tab: WorkbenchOpenTab): boolean {
   return tab.kind === 'file-browser' || (tab.kind === 'plugin' && tab.whenHidden === 'keep')
 }
 
+function AgentControlStatus({ avatar, label }: { avatar?: string; label: string }) {
+  return (
+    <span role="status" className="flex shrink-0 items-center gap-1 text-xs text-primary">
+      <AgentAvatarGlyph avatar={avatar} size={14} />
+      {label}
+    </span>
+  )
+}
+
 function getTabIconAndStatus(
   tab: WorkbenchOpenTab,
   t: ReturnType<typeof useTranslation>['t'],
   terminal: ReturnType<typeof useTerminalResources>,
-  pluginIcons: ReadonlyMap<string, React.ComponentType<{ readonly className?: string }>>
+  pluginIcons: ReadonlyMap<string, React.ComponentType<{ readonly className?: string }>>,
+  agentAvatar?: string
 ): Pick<RightPaneTab, 'title' | 'path' | 'icon' | 'status' | 'dirty'> {
   switch (tab.kind) {
     case 'file-browser':
@@ -92,7 +102,7 @@ function getTabIconAndStatus(
           <Globe className="size-3.5 shrink-0" aria-hidden />
         ),
         status: tab.page.executing ? (
-          <Bot className="size-3.5 shrink-0 text-primary" aria-label={t('terminal.agent_active')} />
+          <AgentControlStatus avatar={agentAvatar} label={t('terminal.agent_active')} />
         ) : undefined
       }
     case 'terminal-empty':
@@ -115,15 +125,7 @@ function getTabIconAndStatus(
             {t('terminal.closing')}
           </span>
         ) : agent ? (
-          <span className="flex shrink-0 items-center gap-1 text-xs text-primary">
-            <Bot className="size-3" aria-hidden />
-            {t(
-              resource?.process?.kind === 'running' &&
-                (resource.kind === 'pipe' || resource.shellFacts?.kind === 'program')
-                ? 'terminal.agent_active'
-                : 'terminal.agent_control'
-            )}
-          </span>
+          <AgentControlStatus avatar={agentAvatar} label={t('terminal.agent_active')} />
         ) : resource?.kind === 'pipe' && resource.process?.kind === 'running' ? (
           <span className="text-xs text-muted-foreground">{t('terminal.background')}</span>
         ) : undefined
@@ -200,7 +202,7 @@ function WorkbenchGroupPaneInner({
   const pendingKeyboardFocusRef = useRef(false)
   const [closingBatch, setClosingBatch] = useState(false)
 
-  const { dockState, tabMap, feasibility, dockDrag } = workbench
+  const { dockState, tabMap, feasibility, dockDrag, agentAvatar } = workbench
   const isGroupOpen = dockState.openByGroup[group] && !covered
   const showingLauncher = isGroupShowingLauncher(dockState, group)
   const isCoveredByOtherMax = dockState.maximizedGroup !== null && dockState.maximizedGroup !== group
@@ -237,11 +239,11 @@ function WorkbenchGroupPaneInner({
       if (!tab) continue
       items.push({
         key: tab.key,
-        ...getTabIconAndStatus(tab, t, terminal, pluginIcons)
+        ...getTabIconAndStatus(tab, t, terminal, pluginIcons, agentAvatar)
       })
     }
     return items
-  }, [groupKeys, pluginIcons, t, tabMap, terminal])
+  }, [agentAvatar, groupKeys, pluginIcons, t, tabMap, terminal])
 
   const getBrowserMenuItems = useSessionBrowserTabMenu({
     runtime: browserRuntime,

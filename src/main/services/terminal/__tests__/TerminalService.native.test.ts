@@ -235,6 +235,82 @@ afterEach(async () => {
   await rm(home, { force: true, recursive: true })
 })
 
+describe('TerminalService start dispatch', () => {
+  it.each(['barrier', 'disconnect'])('releases only the unused reservation after a %s failure', async (failure) => {
+    const lease = await service.attachRuntime({ conversationId: 'pending', contextId: 'agent', bindingId: 'binding' })
+    const acquire = storage.acquireUsage.bind(storage)
+    const acquireSpy = vi.spyOn(storage, 'acquireUsage')
+    const release = vi.spyOn(storage, 'releaseUsage')
+    const ids: string[] = []
+    const mutations = vi.spyOn(TerminalHost.prototype, 'mutate')
+    try {
+      for (let i = 0; i < 5; i++) {
+        const entered = Promise.withResolvers<void>()
+        const proceed = Promise.withResolvers<void>()
+        acquireSpy.mockImplementationOnce(async (input) => {
+          const id = await acquire(input)
+          ids.push(id)
+          entered.resolve()
+          await proceed.promise
+          return id
+        })
+        const input = { lease, replayKey: String(i), turnId: 'turn', launch: launch('exit 0') }
+        const receipt = service.start(input)
+        try {
+          await entered.promise
+          if (failure === 'barrier') {
+            rejectNextAdmissionBarrier = true
+            await expect(service.changeWorkspace(lease.conversationId, () => {})).rejects.toThrow('transport failure')
+            rejectNextAdmissionBarrier = true
+          } else {
+            faults.get(lease.conversationId)!()
+            await expect.poll(() => stopRequests).toBe(i + 1)
+          }
+        } finally {
+          proceed.resolve()
+        }
+        const rejected = { kind: 'rejected', reason: 'admission_unavailable' }
+        expect(await receipt).toEqual(rejected)
+        expect(await service.start(input)).toEqual(rejected)
+        expect(service.list(lease.conversationId)).toEqual([])
+        expect(storage.cleanupStatus().count).toBe(0)
+      }
+      expect(release.mock.calls.map(([id]) => id)).toEqual(ids)
+      expect(mutations.mock.calls.some(([request]) => request.command.kind === 'start')).toBe(false)
+    } finally {
+      mutations.mockRestore()
+      acquireSpy.mockRestore()
+      release.mockRestore()
+    }
+  })
+
+  it('keeps the lease and does not replay when the start mutation may have reached the Host', async () => {
+    const lease = await service.attachRuntime({ conversationId: 'sent', contextId: 'agent', bindingId: 'binding' })
+    const input = { lease, replayKey: 'sent', turnId: 'turn', launch: launch('exit 0') }
+    const mutate = TerminalHost.prototype.mutate
+    const release = vi.spyOn(storage, 'releaseUsage')
+    let starts = 0
+    const mutations = vi
+      .spyOn(TerminalHost.prototype, 'mutate')
+      .mockImplementation(function (this: TerminalHost, request) {
+        if (request.command.kind !== 'start') return mutate.call(this, request)
+        starts++
+        return Promise.reject(new Error('Start transport failed'))
+      })
+    try {
+      const result = await service.start(input)
+      expect(result).toEqual({ kind: 'rejected', reason: 'outcome_unknown' })
+      expect(await service.start(input)).toEqual(result)
+      expect(starts).toBe(1)
+      expect(release).not.toHaveBeenCalled()
+      expect(service.hasActiveResources(lease.conversationId)).toBe(true)
+    } finally {
+      release.mockRestore()
+      mutations.mockRestore()
+    }
+  })
+})
+
 describe.skipIf(process.platform === 'win32')('TerminalService native Host', { tags: ['native/macos'] }, () => {
   it('does not consume terminal capacity for workspace-only conversations', async () => {
     for (let i = 0; i <= 1024; i++) {

@@ -1628,6 +1628,7 @@ function AgentRightPaneStateProvider({
                         ))}
                         <AgentWorkbenchProvider
                           sessionId={sessionId}
+                          agentAvatar={agentAvatar}
                           workspaceKey={workspaceKey}
                           filesReadiness={resolveAgentFilesReadiness(scope)}
                           browserEnabled={browserEnabled}
@@ -1687,7 +1688,13 @@ function AgentWorkbenchTerminalPane({
   ...props
 }: ComponentProps<typeof TerminalPane> & { group: WorkbenchDockGroup }) {
   const workbench = useAgentWorkbench()
-  return <TerminalPane {...props} onNewTerminal={() => workbench.openNewTerminalInGroup(group)} />
+  return (
+    <TerminalPane
+      {...props}
+      agentAvatar={props.agentAvatar ?? workbench.agentAvatar}
+      onNewTerminal={() => workbench.openNewTerminalInGroup(group)}
+    />
+  )
 }
 
 function AgentWorkbenchRenderBridge({
@@ -2016,6 +2023,7 @@ function AgentBrowserRightPanel({
       securityProfile={runtime.browserProfile}
       sessionId={sessionId}
       pageId={pageId}
+      agentAvatar={scope.meta.agentAvatar}
       target={target}
       isHostActive={active}
       onAnnotationSaved={handleAnnotationSaved}
@@ -2887,6 +2895,7 @@ const AGENT_RIGHT_PANEL_CAPABILITIES = [
         <Suspense fallback={null}>
           <TerminalPane
             sessionId={scope.meta.sessionId}
+            agentAvatar={scope.meta.agentAvatar}
             active={active}
             renderHeader={(controls) => (
               <AgentResourceHeaderControls panelId="terminal">{controls}</AgentResourceHeaderControls>

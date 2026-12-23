@@ -83,6 +83,21 @@ async function qwenUserText(scope: RequestScope): Promise<string> {
 }
 
 describe('INTERNAL_FEATURES — decision matrix', () => {
+  it('uses a single completed response when the assistant or the local model disables streaming', () => {
+    expect(activeNames(makeScope({ provider: { id: 'local-llm' }, model: { supportsStreaming: false } }))).toContain(
+      'simulate-streaming'
+    )
+    expect(activeNames(makeScope({ provider: { id: 'local-llm' }, model: { supportsStreaming: true } }))).not.toContain(
+      'simulate-streaming'
+    )
+    expect(activeNames(makeScope({ provider: {}, model: {}, capabilities: { streamOutput: false } }))).toContain(
+      'simulate-streaming'
+    )
+    expect(activeNames(makeScope({ provider: {}, model: {}, capabilities: { streamOutput: true } }))).not.toContain(
+      'simulate-streaming'
+    )
+  })
+
   it('gateway-anthropic-cache activates only for the Vercel AI Gateway with caching enabled', () => {
     const gatewayScope = (settings: Provider['settings'] = {}) =>
       makeScope({
