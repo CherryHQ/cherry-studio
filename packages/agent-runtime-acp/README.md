@@ -87,3 +87,14 @@ or `lease.resource.open(thread)` and release handles independently. The final
 prompt before releasing access. Authentication and callbacks apply to the entire pool.
 Create a separate pool per trust boundary. The default `auto` uses isolated runtimes
 and requires a fresh transport from each call to `connect()`.
+
+The optional CLI preset field `processSharing` describes compatibility for hosts
+that opt into pooling. Keep unmarked presets isolated. With `without-mcp`, share
+only sessions with no injected MCP servers. With `session-mcp`, supply each
+session's own servers and credentials. With `unique-session-mcp`, also give each
+server a unique name within the process. These hints do not change the pool default.
+
+For desktop stdio clients, pass `events: 'per-session'` to `connectAcpStdio` and
+call `client.initialize(events)` for each chat. Route host callbacks by native session
+ID. Releasing a scoped handle interrupts its pending prompt and detaches the session.
+Keep the client alive until every chat has released its handle, then call `client.shutdown()`.

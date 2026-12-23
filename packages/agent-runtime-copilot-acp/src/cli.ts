@@ -1,6 +1,7 @@
 import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 
 export const copilotCli = {
+  processSharing: 'session-mcp',
   id: 'copilot',
   legacyCliId: 'github-copilot-cli',
   modelConfig: {

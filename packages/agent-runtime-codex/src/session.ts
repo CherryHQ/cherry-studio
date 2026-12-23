@@ -260,7 +260,7 @@ export class CodexSession {
       void server.ready.catch(() => {})
       return {
         ownership: 'owned' as const,
-        resource: { server, sessions, owner, signal: transport.signal },
+        resource: { server, sessions, owner, signal: transport.signal, hasThreadMcp: false },
         close: () => server.close()
       }
     }
@@ -285,7 +285,8 @@ export class CodexSession {
         try {
           signal.throwIfAborted()
           const client = await Promise.race([server.ready, cancelled.promise])
-          const scope = { ...options, ...fixed, signal }
+          if (options.threadMcp) lease.resource.hasThreadMcp = true
+          const scope = { ...options, ...fixed, signal, checkLoadedThread: shared && lease.resource.hasThreadMcp }
           function assertAvailable(id: string) {
             const current = owner(id)
             if (current && current !== session) throw new Error('Codex thread already bound')
@@ -609,7 +610,7 @@ export class CodexSession {
           item.status === 'failed' ||
           item.status === 'declined' ||
           (item.type === 'dynamicToolCall' && item.success === false)
-        const mcp = this.options.mcp
+        const mcp = this.options.threadMcp ?? this.options.mcp
         if (
           mcp &&
           item.type === 'mcpToolCall' &&
@@ -1339,7 +1340,11 @@ export class CodexSession {
         try {
           await session.client.request(
             'thread/fork',
-            { threadId: session.id, ...(session.client.atLeast(145) && { excludeTurns: true }) },
+            {
+              threadId: session.id,
+              ...(session.options.threadMcp && { config: session.thread.params.config }),
+              ...(session.client.atLeast(145) && { excludeTurns: true })
+            },
             ({ thread }) => session.switchThread(turn, thread.id, `Forked into thread ${thread.id}.`)
           )
           void session.refreshControlsAfterSwitch()
@@ -1460,7 +1465,12 @@ function endedSteer(turn: ActiveTurn, inputId: InputId): SubmitResult {
 export const listCodexBuiltinCommands = CodexSession.listBuiltinCommands
 export type { CodexCommand } from './commands'
 
-export { CodexRestoreError, describeCodexModel, type CodexThreadRestore } from './configuration'
+export {
+  CodexThreadReloadRequired,
+  CodexRestoreError,
+  describeCodexModel,
+  type CodexThreadRestore
+} from './configuration'
 
 function toNativeInput(part: Content): CodexRequestParams['turn/start']['input'][number] {
   return part.type === 'image'

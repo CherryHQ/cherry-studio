@@ -1,6 +1,7 @@
 import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 
 export const vibeCli = {
+  processSharing: 'unique-session-mcp',
   id: 'mistral-vibe',
   account: { canReadAccount: true },
   loginArgs: ['--setup'],

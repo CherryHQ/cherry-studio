@@ -122,9 +122,23 @@ while retaining CLI installations and per-Agent skill choices.
   The Code CLI service uses the same installation discovery. Runtime packages
   declare the native command rules, and Main provides the installed components,
   resolved environment, and platform operations.
-- Desktop chat retains isolated ACP, Claude and Codex connections. The Codex
-  package offers explicit sharing within one launch configuration. Desktop sessions
-  keep browser access and callbacks separate. Cursor SDK objects and Pi Durable
+- Desktop Codex and verified ACP chats can share a live process for the same agent,
+  installation, working directory, arguments and environment. Gateway bindings,
+  executable overrides and unattended launches keep their own process.
+  Codex supplies each browser lease through the thread's HTTP MCP headers and URL.
+  When a server has used thread MCP, restore in place only if the server reports
+  the thread is unloaded. Otherwise the desktop starts a separate server to prevent
+  reuse of a previous browser credential.
+  OpenCode 2.4.5 shares a same-name MCP registration across chats in a directory,
+  so browser-enabled OpenCode chats still require isolation. Copilot, Goose, Kimi,
+  MiniMax and Qwen accept separate HTTP MCP servers per session. Each browser
+  lease gets a unique server name in Antigravity and Mistral Vibe. This prevents
+  automatic aliases in Antigravity and failed calls in Vibe. The ACP CLI
+  preset declares this capability in `processSharing`. Unmarked presets, Claude
+  Code and native Pi RPC stay isolated.
+  Native session IDs route events and approvals. Closing the last chat shuts down
+  the transport. A disconnected process is never reused.
+- Cursor SDK objects and Pi Durable
   Harness instances use in-process leases. A lease covers the native resource even
   when the host releases individual thread handles.
 - ACP chat and Settings use separate entries in `@cherrystudio/agent-runtime-acp/v1`.
