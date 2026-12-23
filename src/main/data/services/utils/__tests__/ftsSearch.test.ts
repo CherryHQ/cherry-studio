@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 
-import { searchWithCursor } from '../ftsSearch'
+import { type SearchFetchContext, searchWithCursor } from '../ftsSearch'
 
 type TestSearchRow = {
   id: string
@@ -133,12 +133,15 @@ describe('searchWithCursor', () => {
   it('continues scanning into a later chunk when the first candidates fail regex validation', async () => {
     const fetchRows = vi
       .fn()
-      .mockReturnValueOnce([{ id: 'rejected-1', createdAt: 300, searchableText: 'haystack only' }])
+      .mockReturnValueOnce([
+        { id: 'rejected-1', createdAt: 400, searchableText: 'haystack only' },
+        { id: 'rejected-2', createdAt: 300, searchableText: 'haystack again' }
+      ])
       .mockReturnValueOnce([{ id: 'accepted-1', createdAt: 200, searchableText: 'needle appears here' }])
-      .mockReturnValueOnce([])
 
     const result = searchWithCursor<TestSearchRow, TestSearchItem>({
       q: 'needle',
+      limit: 1,
       cursorConfig: {
         fieldMessage: 'must be a valid search cursor',
         errorMessage: 'Invalid search cursor'
@@ -160,7 +163,40 @@ describe('searchWithCursor', () => {
     })
 
     expect(result.items).toEqual([{ id: 'accepted-1', createdAt: 200, snippet: 'needle appears here' }])
+    expect(fetchRows.mock.calls.map(([context]) => context.chunkSize)).toEqual([2, 200])
   })
+
+  it.each([
+    { matchCount: 300, expectedIds: ['m-0', 'm-1', 'm-2', 'm-3', 'm-4'], expectedCursor: '996:m-4' },
+    { matchCount: 3, expectedIds: ['m-0', 'm-1', 'm-2'], expectedCursor: undefined }
+  ])(
+    'fills a page of five from $matchCount matches with one small query',
+    ({ matchCount, expectedIds, expectedCursor }) => {
+      const matches = Array.from({ length: matchCount }, (_, index) => ({
+        id: `m-${index}`,
+        createdAt: 1000 - index,
+        searchableText: 'needle'
+      }))
+      const fetchRows = vi.fn(({ offset, chunkSize }: SearchFetchContext) => matches.slice(offset, offset + chunkSize))
+
+      const result = searchWithCursor<TestSearchRow, TestSearchItem>({
+        q: 'needle',
+        limit: 5,
+        cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
+        fetchRows,
+        getSearchableText: (row) => row.searchableText,
+        buildSnippet: (text) => text,
+        mapRow: (row, { snippet }) => ({
+          item: { id: row.id, createdAt: row.createdAt, snippet },
+          sort: { createdAt: row.createdAt, id: row.id }
+        })
+      })
+
+      expect(result.items.map((item) => item.id)).toEqual(expectedIds)
+      expect(result.nextCursor).toBe(expectedCursor)
+      expect(fetchRows.mock.calls.map(([context]) => context.chunkSize)).toEqual([6])
+    }
+  )
 
   it('uses the last returned item as the next cursor boundary when limit plus one matches exist', async () => {
     const fetchRows = vi.fn().mockReturnValueOnce([

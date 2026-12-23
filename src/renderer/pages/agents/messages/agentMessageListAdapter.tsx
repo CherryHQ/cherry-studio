@@ -55,7 +55,7 @@ import { createFilePathHandle } from '@shared/utils/file'
 
 import type { ForkSource } from '../contributions/forkSession'
 import { useForkTargets } from '../contributions/forkTargets'
-import { buildAgentSessionTurnDiffModel } from '../diff/agentTurnDiffModel'
+import { useChangedTurnIds, useTurnChanges } from '../diff/useSessionChanges'
 import { AgentErrorUpgrade } from './AgentErrorUpgrade'
 import AgentSessionApiRetryStatus from './AgentSessionApiRetryStatus'
 import { agentSessionForkAvailability, agentSessionForkReasonLabel } from './agentSessionFork'
@@ -227,6 +227,17 @@ const requireWorkspaceFilePath = (workspacePath: string | undefined, rawPath: st
   const resolved = resolveWorkspaceFilePath(workspacePath, rawPath)
   if (!resolved) throw new Error(`Cannot resolve "${rawPath}" to an absolute path without a workspace root`)
   return resolved
+}
+
+function TurnChangesFooter({
+  id,
+  onReview
+}: {
+  id: string
+  onReview: NonNullable<MessageListActions['openDiffReview']>
+}) {
+  const summary = useTurnChanges(id)
+  return summary ? <AgentTurnDiffBar summary={summary} onReview={onReview} /> : null
 }
 
 export function useAgentMessageListProviderValue({
@@ -594,41 +605,11 @@ export function useAgentMessageListProviderValue({
     [renderConfig]
   )
 
-  const turnDiffModel = useMemo(
-    () =>
-      normalInteractionsEnabled && openDiffReview
-        ? buildAgentSessionTurnDiffModel(timelineMessages, displayPartsByMessageId, workspacePath)
-        : null,
-    [displayPartsByMessageId, normalInteractionsEnabled, openDiffReview, timelineMessages, workspacePath]
-  )
-
-  const turnDiffBarCacheRef = useRef(
-    new Map<
-      string,
-      {
-        fingerprint: string
-        onReview: MessageListActions['openDiffReview']
-        node: ReactNode
-      }
-    >()
-  )
-
+  const changedTurnIds = useChangedTurnIds(sessionId)
   const diffFooters = useMemo<ReadonlyMap<string, ReactNode> | undefined>(() => {
-    if (!normalInteractionsEnabled || !openDiffReview || !turnDiffModel || turnDiffModel.turns.length === 0) {
-      turnDiffBarCacheRef.current.clear()
-      return undefined
-    }
+    if (!normalInteractionsEnabled || !openDiffReview || !changedTurnIds?.size) return undefined
     const liveIds = new Set(displayStreamingLayers?.liveMessageIds ?? [])
     const nextMap = new Map<string, ReactNode>()
-    const nextCache = new Map<
-      string,
-      {
-        fingerprint: string
-        onReview: MessageListActions['openDiffReview']
-        node: ReactNode
-      }
-    >()
-
     for (const row of visibleRows) {
       if (row.message.role !== 'assistant' || row.kind === 'marker' || row.kind === 'interrupted') continue
       if (row.isRunBoundary === false) continue
@@ -636,24 +617,10 @@ export function useAgentMessageListProviderValue({
       if (status === 'pending' || liveIds.has(row.id)) continue
 
       const turnId = row.sourceMessageId ?? row.id
-      const summary = turnDiffModel.turnById.get(turnId)
-      if (!summary) continue
-
-      const cached = turnDiffBarCacheRef.current.get(row.id)
-      const node =
-        cached && cached.fingerprint === summary.fingerprint && cached.onReview === openDiffReview ? (
-          cached.node
-        ) : (
-          <AgentTurnDiffBar summary={summary} onReview={openDiffReview} />
-        )
-
-      nextMap.set(row.id, node)
-      nextCache.set(row.id, { fingerprint: summary.fingerprint, onReview: openDiffReview, node })
+      if (changedTurnIds.has(turnId)) nextMap.set(row.id, <TurnChangesFooter id={turnId} onReview={openDiffReview} />)
     }
-
-    turnDiffBarCacheRef.current = nextCache
-    return nextMap.size > 0 ? nextMap : undefined
-  }, [displayStreamingLayers?.liveMessageIds, normalInteractionsEnabled, openDiffReview, turnDiffModel, visibleRows])
+    return nextMap.size ? nextMap : undefined
+  }, [changedTurnIds, displayStreamingLayers?.liveMessageIds, normalInteractionsEnabled, openDiffReview, visibleRows])
 
   const messageFooters = useMemo(() => {
     if (!firstTurnActivity || !normalInteractionsEnabled) return diffFooters

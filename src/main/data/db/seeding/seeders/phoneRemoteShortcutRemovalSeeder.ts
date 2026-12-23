@@ -2,12 +2,11 @@ import { and, eq } from 'drizzle-orm'
 
 import { preferenceTable } from '@data/db/schemas/preference'
 import type { DbType, ISeeder } from '@data/db/types'
-import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 
-export class PhoneRemoteShortcutSeeder implements ISeeder {
-  readonly name = 'phone-remote-shortcut'
+export class PhoneRemoteShortcutRemovalSeeder implements ISeeder {
+  readonly name = 'phone-remote-shortcut-removal'
   readonly version = '1'
-  readonly description = 'Append the phone remote shortcut once without reordering existing shortcuts'
+  readonly description = 'Remove the phone remote shortcut that v2.2.10 appended to the sidebar, once'
 
   run(db: DbType): void {
     const scope = and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, 'ui.sidebar_shortcut'))
@@ -18,15 +17,8 @@ export class PhoneRemoteShortcutSeeder implements ISeeder {
         ?.locator
       return locator?.providerId === 'core.app' && locator.resourceId === 'phone_remote'
     }
-    if (row.value.some(isPhoneRemote)) return
-    const target: SidebarShortcutTarget = {
-      kind: 'resource',
-      locator: { providerId: 'core.app', resourceId: 'phone_remote' }
-    }
-    const shortcut = { type: 'shortcut', id: createSidebarShortcutId(target), target }
-    db.update(preferenceTable)
-      .set({ value: [...row.value, shortcut] })
-      .where(scope)
-      .run()
+    const items = row.value.filter((item) => !isPhoneRemote(item))
+    if (items.length === row.value.length) return
+    db.update(preferenceTable).set({ value: items }).where(scope).run()
   }
 }

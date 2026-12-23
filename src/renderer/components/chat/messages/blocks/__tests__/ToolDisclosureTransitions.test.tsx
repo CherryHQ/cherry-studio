@@ -149,7 +149,7 @@ it('keeps the terminal reading position and displayed output when a running comm
   await screen.findByText('pnpm test')
   fireEvent.click(trigger())
   expect(trigger()).toHaveAttribute('aria-expanded', 'true')
-  const viewport = () => row().querySelector<HTMLElement>('[data-stream-text] > div')!
+  const viewport = () => row().querySelector<HTMLElement>('[data-stream-text] [data-slot="scroll-area-viewport"]')!
   // Give both terminal mounts the same scroll range in jsdom.
   using height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
   height.mockReturnValue(240)

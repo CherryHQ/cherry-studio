@@ -7,11 +7,13 @@ export {
   type CherryIpOutfitId,
   DEFAULT_CHERRY_IP_COLOR,
   DEFAULT_CHERRY_IP_OUTFIT,
+  deriveCherryIpAvatar,
   isCherryIpAvatar,
   isCherryIpColorId,
   isCherryIpOutfitId,
   parseCherryIpAvatar,
   parseCherryIpAvatarColor,
   parseCherryIpAvatarSpec,
+  pickRandomCherryIpAvatar,
   tagCherryIpAvatar
 } from '@cherrystudio/cherry-avatar'
