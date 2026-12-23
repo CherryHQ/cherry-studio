@@ -59,7 +59,10 @@ describe('recoverCoordinatorInput', () => {
     const workspaceId = uuid()
     const agentId = uuid()
     const model = createUniqueModelId('pa-provider', 'model')
-    dbh.db.insert(userProviderTable).values({ providerId: 'pa-provider', name: 'PA', orderKey: 'a0' }).run()
+    dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'pa-provider', name: 'PA', orderKey: 'a0', isEnabled: true })
+      .run()
     dbh.db
       .insert(userModelTable)
       .values({
