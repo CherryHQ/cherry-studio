@@ -18,7 +18,7 @@ import {
 
 import { AcpSessionControls } from '../src/configuration'
 import { Projection } from '../src/projection'
-import type { AcpObservationFrame, AcpThreadHandle } from '../src/v1'
+import type { AcpObservationFrame, AcpSessionEvents, AcpThreadHandle } from '../src/v1'
 import { configuration, confirmed, deferred, fixture, input } from './fixture'
 
 expectTypeOf<InputDraft & { whenBusy: 'steer' }>().not.toExtend<Parameters<AcpThreadHandle['input']['submit']>[0]>()
@@ -1697,5 +1697,78 @@ describe('unified open, restore negotiation, refused options and live MCP resume
         error: { operation: 'open', code: 'fresh-process-required' }
       })
     }
+  })
+
+  it('delivers synchronous AcpSessionEvents and advertises sessionCapabilities directly through createAcpRuntime', async () => {
+    let initCapabilities: unknown
+    const texts: string[] = []
+    const compactions: unknown[] = []
+    const openedSessions: string[] = []
+    const events: AcpSessionEvents = {
+      opened: (handle) => openedSessions.push(handle.thread.id),
+      content: (_kind, block) => {
+        if (block.type === 'text') texts.push(block.text)
+      },
+      tool: () => {},
+      plan: () => {},
+      title: () => {},
+      notice: () => {},
+      usage: () => {},
+      commands: () => {},
+      options: () => {},
+      compaction: (event) => compactions.push(event)
+    }
+    const f = setup(
+      {
+        initialize: ({ params }) => {
+          initCapabilities = params.clientCapabilities
+          return { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+        },
+        'session/prompt': async ({ client, params }) => {
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: { sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'in_progress' }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'compaction_summary_chunk',
+              compactionId: 'c1',
+              content: { type: 'text', text: 'compact' }
+            }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: { sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'completed' }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'streamed via events' } }
+          })
+          return { stopReason: 'end_turn' }
+        }
+      },
+      { events: 'per-session' }
+    )
+    const handle = confirmed(await f.runtime.create({ cwd: '/ws', mcpServers: [] }, { events }))
+    expect(initCapabilities).toMatchObject({
+      session: { configOptions: { boolean: {} }, notices: {}, compaction: {} }
+    })
+    expect(openedSessions).toEqual([handle.thread.id])
+    const outcome = await handle.acp.runPrompt({
+      inputId: runtimeId<'input'>('ev-1'),
+      content: [{ type: 'text', text: 'hello' }]
+    })
+    expect(outcome.stopReason).toBe('end_turn')
+    expect(texts).toEqual(['streamed via events'])
+    expect(compactions).toEqual([
+      { type: 'compaction-start' },
+      { type: 'compaction-complete', compacted: true, summary: 'compact' }
+    ])
+    expect(await handle.observe(() => {})).toMatchObject({
+      status: 'unsupported',
+      error: { operation: 'observe', code: 'session-events-mode' }
+    })
+    await handle.release()
   })
 })

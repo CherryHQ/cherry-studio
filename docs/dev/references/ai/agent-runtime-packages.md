@@ -148,7 +148,8 @@ if (reopened.status === 'rejected' && reopened.error.code === 'fresh-process-req
 Key ACP behaviors:
 
 - Cold `open(thread, config?)` negotiates `session/resume` by default and falls back to `session/load` (or prefers `session/load` when `harness.preferredRestore === 'load'`). When `config` is omitted, `loadConfiguration(thread)` is consulted.
-- `AcpThreadHandle` is unified across external and desktop consumers: `observe`, `input.submit`, `acp.runPrompt`, `acp.executeCommand`, `acp.selectModel`, `acp.setMode`, `acp.setConfigOption`, `acp.state`, and `acp.observe` live on one handle interface.
+- `AcpThreadHandle` is unified across all consumers: `observe`, `input.submit`, `acp.runPrompt`, `acp.executeCommand`, `acp.selectModel`, `acp.setMode`, `acp.setConfigOption`, `acp.state`, and `acp.observe` live on one handle interface.
+- Callers that prefer synchronous incremental updates (including compaction, native-turn overlap buffering, background tasks, and post-settle continuation) can pass `events: AcpSessionEvents` or `events: 'per-session'` directly to `createAcpRuntime` (and per-call `{ events }` to `create`/`open`), or wrap a stdio stream with `connectAcpStdio`.
 - For multiplexed shared processes, wrap `createAcpRuntime` in `createAcpRuntimePool(options, 'shared')` scoped to one backend configuration and trust boundary.
 
 ### Claude Code runtime

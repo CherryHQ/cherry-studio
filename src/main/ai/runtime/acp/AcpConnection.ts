@@ -37,7 +37,7 @@ import {
   type AcpInputDraft,
   type AcpTurnUsage,
   type AcpBackgroundTask,
-  type AcpDesktopEvents,
+  type AcpSessionEvents,
   type AcpClientCallbacks,
   type AcpMcpServer,
   type AcpPromptCapabilities,
@@ -2315,7 +2315,7 @@ export class AcpConnection extends LocalConnection {
     if (!terminal) throw new Error('Unknown session terminal')
     return terminal
   }
-  private readonly liveEvents: AcpDesktopEvents = {
+  private readonly liveEvents: AcpSessionEvents = {
     opened: (session, configuration) => {
       this.session = session
       this.clearSubagentState()
