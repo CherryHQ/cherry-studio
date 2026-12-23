@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { app } from 'electron'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import { ToolApprovalPromptSchema, type ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
@@ -178,6 +178,145 @@ describe('local protocol processes', () => {
       expect(text()).toBe(expected)
     }
   )
+
+  async function sharedFixture(protocol: 'acp' | 'codex') {
+    const acp = await import('../acp/acpLaunch')
+    const { acpPreset } = await import('../acp/acpPresets')
+    const prepare = acp.prepareAcpChatLaunch
+    const resolve = codexLaunch.resolveCodexLaunch
+    const executableOverride = process.execPath
+    const skills = vi.spyOn(acpPreset('opencode')!, 'readSkills').mockResolvedValue([])
+    const chat = vi
+      .spyOn(acp, 'prepareAcpChatLaunch')
+      .mockImplementation((config, ...args) => prepare({ ...config, executableOverride }, ...args))
+    const appServer = vi.spyOn(codexLaunch, 'resolveCodexLaunch').mockImplementation(async (config, ...args) => ({
+      ...(await resolve({ ...config, executableOverride }, ...args)),
+      executableOverride: false
+    }))
+    function open(id: string, env = 'same') {
+      const base = fixtureConfig(protocol, 'shared')
+      const { config, target } = localLaunch({
+        ...base,
+        presetId: protocol === 'acp' ? 'opencode' : 'codex',
+        executableOverride: undefined,
+        args: [...base.args, ...(protocol === 'codex' ? ['app-server'] : [])],
+        env: { ...base.env, SCOPE: env }
+      })
+      const connection =
+        protocol === 'acp'
+          ? new AcpConnection(id, 'agent', config, target, false)
+          : new CodexSessionHost(id, 'agent', config, target, false)
+      connections.push(connection)
+      const events: AgentRuntimeEvent[] = []
+      void (async () => {
+        for await (const event of connection.events) events.push(event)
+      })()
+      return { connection, events }
+    }
+    const starts = async () => (await readWire()).filter((frame) => frame.method === 'initialize').length
+    onTestFinished(() => {
+      skills.mockRestore()
+      chat.mockRestore()
+      appServer.mockRestore()
+    })
+    return { open, starts }
+  }
+
+  it.each(['acp', 'codex'] as const)('shares compatible %s processes and releases the last chat', async (protocol) => {
+    const { open, starts } = await sharedFixture(protocol)
+    const a = open('a')
+    const b = open('b')
+    await Promise.all([a.connection.start(cwd), b.connection.start(cwd)])
+    expect(await starts()).toBe(1)
+    const other = open('other', 'different')
+    await other.connection.start(cwd)
+    expect(await starts()).toBe(2)
+    await other.connection.close()
+    await a.connection.close()
+    const c = open('c')
+    await c.connection.start(cwd)
+    expect(await starts()).toBe(2)
+    await Promise.all([b.connection.close(), c.connection.close()])
+    await open('fresh').connection.start(cwd)
+    expect(await starts()).toBe(3)
+  })
+
+  it('routes concurrent OpenCode approvals, replies and cancellation by native session', async () => {
+    const { open } = await sharedFixture('acp')
+    const a = open('a')
+    const b = open('b')
+    await a.connection.start(cwd)
+    await b.connection.start(cwd)
+    const first = a.connection.send(input)
+    const second = b.connection.send(input)
+    const [left, right] = await Promise.all([waitForApproval(a.events), waitForApproval(b.events)])
+    expect(left.request.approvalId).not.toBe(right.request.approvalId)
+    toolApprovalRegistry.dispatch(left.request.approvalId, { approved: false })
+    await first
+    await a.connection.close()
+    toolApprovalRegistry.dispatch(right.request.approvalId, {
+      approved: true,
+      updatedInput: { localPermissionOption: 'once' }
+    })
+    await second
+    const text = (events: AgentRuntimeEvent[]) =>
+      observedParts(events)
+        .flatMap((part) => (part.type === 'append' && part.kind === 'text' ? [part.text] : []))
+        .join('')
+    expect(text(b.events)).toMatch(/^chat-2-selected$/)
+    expect(text(a.events)).toMatch(/^chat-1-/)
+
+    const c = open('c')
+    await c.connection.start(cwd)
+    const sending = c.connection.send(input)
+    await waitForApproval(c.events)
+    await c.connection.close()
+    await sending
+    expect(
+      (await readWire()).filter((frame) => frame.method === 'session/cancel').map((frame) => frame.params.sessionId)
+    ).toEqual(['chat-3'])
+  })
+
+  it.each(['acp', 'codex'] as const)(
+    'replaces a disconnected %s process before old leases are released',
+    async (protocol) => {
+      const { open, starts } = await sharedFixture(protocol)
+      await open('first').connection.start(cwd)
+      await writeFile(path.join(cwd, 'disconnect'), '')
+      await expect(open('failed').connection.start(cwd)).rejects.toThrow()
+      await rm(path.join(cwd, 'disconnect'))
+      await open('replacement').connection.start(cwd)
+      expect(await starts()).toBe(2)
+    }
+  )
+
+  it.each(['acp', 'codex'] as const)('isolates %s sessions with browser credentials', async (protocol) => {
+    const { open, starts } = await sharedFixture(protocol)
+    const dispose = vi.fn(async () => {})
+    const bridge = vi.spyOn(application, 'getExisting').mockImplementation(((name: string) =>
+      name === 'LocalAgentMcpBridgeService'
+        ? {
+            issueBrowserLease: async ({ sessionId }: { sessionId: string }) => ({
+              url: 'http://127.0.0.1:45555/' + sessionId,
+              token: sessionId,
+              headers: { Authorization: 'Bearer ' + sessionId },
+              dispose
+            })
+          }
+        : undefined) as typeof application.getExisting)
+    try {
+      const x = open('x')
+      const y = open('y')
+      await Promise.all([x.connection.start(cwd), y.connection.start(cwd)])
+      expect(await starts()).toBe(2)
+      await x.connection.close()
+      expect(dispose).toHaveBeenCalledTimes(1)
+      await y.connection.close()
+      expect(dispose).toHaveBeenCalledTimes(2)
+    } finally {
+      bridge.mockRestore()
+    }
+  })
 
   it('joins OpenCode skill processes before releasing a failed ACP startup', async () => {
     const launch = await import('../acp/acpLaunch')

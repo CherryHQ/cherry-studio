@@ -122,9 +122,14 @@ while retaining CLI installations and per-Agent skill choices.
   The Code CLI service uses the same installation discovery. Runtime packages
   declare the native command rules, and Main provides the installed components,
   resolved environment, and platform operations.
-- Desktop chat retains isolated ACP, Claude and Codex connections. The Codex
-  package offers explicit sharing within one launch configuration. Desktop sessions
-  keep browser access and callbacks separate. Cursor SDK objects and Pi Durable
+- Desktop Codex and OpenCode ACP chats can share a live process for the same agent,
+  installation, working directory, arguments and environment. Browser leases, gateway
+  bindings, executable overrides and unattended launches keep their own process.
+  Browser control defaults to inherit for presets, so a running browser bridge normally
+  issues a dedicated credential. Other ACP agents and Claude stay isolated.
+  Native session IDs route events and approvals. Closing the last chat shuts down
+  the transport. A disconnected process is never reused.
+- Cursor SDK objects and Pi Durable
   Harness instances use in-process leases. A lease covers the native resource even
   when the host releases individual thread handles.
 - ACP chat and Settings use separate entries in `@cherrystudio/agent-runtime-acp/v1`.

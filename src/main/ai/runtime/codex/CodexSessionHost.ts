@@ -32,6 +32,7 @@ import { buildCherryProviderMetadata, type AgentTaskEventPartData } from '@share
 import { acquireLocalAgentBrowserLease, LOCAL_AGENT_AUTOMATION_SERVER_NAME } from '../../mcp/localAgentBrowserBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
 import { CODEX_PROVIDER } from '../cli/launchBinding'
+import { desktopRuntimePool } from '../desktopRuntimePool'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
 import { localContent } from '../localContent'
@@ -162,6 +163,8 @@ function buildDynamicToolPart(
   }
 }
 
+const acquireCodex = desktopRuntimePool<{ pool: ReturnType<typeof CodexSession.launchPool>; retire(): void }>()
+
 export class CodexSessionHost extends LocalConnection {
   private readonly textItems = new Map<
     string,
@@ -183,12 +186,48 @@ export class CodexSessionHost extends LocalConnection {
   private branchHead?: string
   private commandHead?: string
   private planPart?: number
+  private releasePool?: () => Promise<void>
   private session?: CodexSession
   private browser?: LocalAgentBrowserLease
   private modelBinding?: { dispose(): Promise<void> }
 
   override get localSessionInfo(): LocalAgentSessionInfo {
     return this.session?.info ?? super.localSessionInfo
+  }
+
+  private async launch(...[launch, options, host]: Parameters<typeof CodexSession.launch>) {
+    if (
+      this.headless ||
+      this.browser ||
+      this.modelBinding ||
+      this.config.executableOverride ||
+      launch.executableOverride
+    )
+      return CodexSession.launch(launch, options, host)
+    const lease = await acquireCodex({ agentId: this.agentId, launch }, async (retire) => ({
+      resource: {
+        pool: CodexSession.launchPool(launch, { headless: false, placement: 'shared' }, codexProcessHost),
+        retire
+      },
+      // Codex owns the server lease for each open thread.
+      close: async () => {}
+    }))
+    this.releasePool = lease.release
+    try {
+      return await lease.resource.pool.open(options, {
+        ...host,
+        emit: (event) => {
+          if (event.type === 'disconnected') {
+            lease.resource.retire()
+            void lease.release()
+          }
+          host.emit(event)
+        }
+      })
+    } catch (error) {
+      await lease.release()
+      throw error
+    }
   }
 
   async start(cwd: string, restore?: CodexThreadRestore | string, branchHead?: string): Promise<this> {
@@ -213,7 +252,7 @@ export class CodexSessionHost extends LocalConnection {
       }
       this.browser = browser
       if (this.browser) env[browserTokenEnv] = this.browser.token
-      this.session = await CodexSession.launch(
+      this.session = await this.launch(
         { ...launch, env },
         {
           restore: typeof restore === 'string' ? { threadId: restore, kind: 'required' } : restore,
@@ -1024,6 +1063,7 @@ export class CodexSessionHost extends LocalConnection {
     void this.session?.interrupt().catch(() => {})
     if (this.active) await this.waitForTurn()
     await this.session?.close()
+    await this.releasePool?.()
     this.clearSubagentState(true)
   }
   protected override dispose() {

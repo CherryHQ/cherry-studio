@@ -87,3 +87,8 @@ or `lease.resource.open(thread)` and release handles independently. The final
 prompt before releasing access. Authentication and callbacks apply to the entire pool.
 Create a separate pool per trust boundary. The default `auto` uses isolated runtimes
 and requires a fresh transport from each call to `connect()`.
+
+For desktop stdio clients, pass `events: 'per-session'` to `connectAcpStdio` and
+call `client.initialize(events)` for each chat. Route host callbacks by native session
+ID. Releasing a scoped handle interrupts its pending prompt and detaches the session.
+Keep the client alive until every chat has released its handle, then call `client.shutdown()`.

@@ -1,4 +1,4 @@
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -347,6 +347,8 @@ const finish = (turnId = 'turn') => {
     })
 }
 
+let sharedSession = 0
+const pendingChats = new Map()
 createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line)
   if (process.env.FIXTURE_LOG) appendFileSync(process.env.FIXTURE_LOG, `${line}\n`)
@@ -355,6 +357,46 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     callbacks.get(id)(message)
     callbacks.delete(id)
     return
+  }
+  if (scenario === 'shared') {
+    if ((method === 'session/new' || method === 'thread/start') && existsSync(join(process.cwd(), 'disconnect')))
+      process.exit(1)
+    if (method === 'session/cancel') {
+      const sessionId = message.params.sessionId
+      const prompt = pendingChats.get(sessionId)
+      pendingChats.delete(sessionId)
+      if (prompt !== undefined) reply(prompt, { stopReason: 'cancelled' })
+      return
+    }
+    if (method === 'session/new') return reply(id, { sessionId: 'chat-' + ++sharedSession })
+    if (method === 'thread/start')
+      return reply(id, { thread: { id: 'chat-' + ++sharedSession }, model: 'fixture-model', approvalsReviewer: 'user' })
+    if (method === 'session/prompt') {
+      const { sessionId } = message.params
+      pendingChats.set(sessionId, id)
+      void requestClient('session/request_permission', {
+        sessionId,
+        toolCall: { toolCallId: 'same-call', kind: 'execute', title: 'Run check' },
+        options: [
+          { optionId: 'once', name: 'Once', kind: 'allow_once' },
+          { optionId: 'deny', name: 'Deny', kind: 'reject_once' }
+        ]
+      }).then(({ result }) => {
+        if (!pendingChats.delete(sessionId)) return
+        emit({
+          method: 'session/update',
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: sessionId + '-' + result.outcome.outcome }
+            }
+          }
+        })
+        reply(id, { stopReason: 'end_turn' })
+      })
+      return
+    }
   }
   if (method === 'initialize') {
     if (scenario === 'startup-error') {
