@@ -2483,3 +2483,39 @@ describe('listModels — Command Code advertised routes', () => {
     expect(new Headers(request.headers).get('x-custom')).toBe('keep')
   })
 })
+
+describe('listModels — Malibu', () => {
+  const provider = makeProvider({
+    id: 'malibu',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.malibu.tech/v1' }
+    }
+  })
+
+  it('lists chat models with their served limits and leaves out image and video generators', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'gemini-4-neon', owned_by: 'google', context_length: 1000000, max_output_tokens: 65536 },
+          { id: 'text-and-image', output_modalities: ['text', 'image'] },
+          { id: 'deepseek-v4.1-flash-uncensored', capabilities: { tools: true, vision: true } },
+          { id: 'gpt-image-2', owned_by: 'malibu', output_modalities: ['image'] },
+          { id: 'wan-3-prime', owned_by: 'malibu', output_modalities: ['video'] }
+        ]
+      }
+    })
+
+    const { models, excludedModelIds } = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(models.map((m) => m.apiModelId)).toEqual([
+      'gemini-4-neon',
+      'text-and-image',
+      'deepseek-v4.1-flash-uncensored'
+    ])
+    expect(models[0]).toMatchObject({ ownedBy: 'google', contextWindow: 1000000, maxOutputTokens: 65536 })
+    expect(models[1].capabilities).toEqual([])
+    expect(models[2].capabilities).toEqual([MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION])
+    expect(excludedModelIds).toEqual(['gpt-image-2', 'wan-3-prime'])
+  })
+})

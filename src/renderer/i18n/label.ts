@@ -54,6 +54,7 @@ const providerKeyMap = {
   lanyun: 'provider.lanyun',
   litellm: 'provider.litellm',
   lmstudio: 'provider.lmstudio',
+  malibu: 'provider.malibu',
   minimax: 'provider.minimax',
   mistral: 'provider.mistral',
   modelscope: 'provider.modelscope',

@@ -74,6 +74,7 @@ import {
   CopilotModelsResponseSchema,
   GeminiModelsResponseSchema,
   LMStudioModelsResponseSchema,
+  MalibuModelsResponseSchema,
   NewApiModelsResponseSchema,
   OllamaShowResponseSchema,
   OllamaTagsResponseSchema,
@@ -1194,6 +1195,38 @@ const commandCodeFetcher: ModelFetcher = {
   }
 }
 
+const malibuFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.malibu),
+  fetch: async (provider, signal) => {
+    const response = await getFromApi({
+      url: `${formatApiHost(getBaseUrl(provider))}/models`,
+      headers: defaultHeaders(provider),
+      responseSchema: MalibuModelsResponseSchema,
+      abortSignal: signal
+    })
+    const entries = dedup(response.data, (m) => m.id)
+    // Image and video generators share this list but cannot serve chat requests.
+    const generatesMediaOnly = (m: (typeof entries)[number]) =>
+      !!m.output_modalities?.length && !m.output_modalities.includes('text')
+    return listing(
+      entries
+        .filter((m) => !generatesMediaOnly(m))
+        .map((m) =>
+          toModel(m.id, provider, {
+            ownedBy: m.owned_by,
+            capabilities: [
+              ...(m.capabilities?.tools ? [MODEL_CAPABILITY.FUNCTION_CALL] : []),
+              ...(m.capabilities?.vision ? [MODEL_CAPABILITY.IMAGE_RECOGNITION] : [])
+            ],
+            ...(m.context_length ? { contextWindow: m.context_length } : {}),
+            ...(m.max_output_tokens ? { maxOutputTokens: m.max_output_tokens } : {})
+          })
+        ),
+      new Set(entries.filter(generatesMediaOnly).map((m) => m.id.trim()))
+    )
+  }
+}
+
 const poeFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.poe),
   fetch: async (provider, signal) => {
@@ -1409,6 +1442,7 @@ const fetchers: ModelFetcher[] = [
   openAIFetcher,
   poeFetcher,
   commandCodeFetcher,
+  malibuFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 
