@@ -124,6 +124,59 @@ describe('buildDiagnosticReportDescription', () => {
     ).toBe(['Location: Agent conversation', 'Error message: failed'].join('\r\n'))
   })
 
+  it('avoids appending English sentinel text to localized app-owned errors and strips [ede_diagnostic]', () => {
+    expect(
+      diagnosticReportFields({
+        error: {
+          name: 'TurnTerminalError',
+          message: 'The assistant completed the turn without producing a response.',
+          stack: null,
+          i18nKey: 'turn.no_content',
+          errorSource: 'local'
+        },
+        localizedErrorMessage: '助手结束了本轮对话，但未生成任何回复。',
+        location: '工作对话'
+      })
+    ).toEqual([
+      { id: 'location', value: '工作对话' },
+      { id: 'errorMessage', value: '助手结束了本轮对话，但未生成任何回复。' }
+    ])
+
+    const legacyError = {
+      name: 'ClaudeCodeResultError',
+      message: '[ede_diagnostic] result_type=assistant last_content_type=none stop_reason=end_turn',
+      stack: null
+    } satisfies SerializedError
+    const fields = diagnosticReportFields({
+      error: legacyError,
+      localizedErrorMessage: '助手结束了本轮对话，但未生成任何回复。',
+      location: '工作对话'
+    })
+    expect(fields).toEqual([
+      { id: 'location', value: '工作对话' },
+      { id: 'errorMessage', value: '助手结束了本轮对话，但未生成任何回复。' }
+    ])
+    const localizedReport = buildDiagnosticReportDescription({
+      error: legacyError,
+      localizedErrorMessage: '助手结束了本轮对话，但未生成任何回复。',
+      labels,
+      location: '工作对话'
+    })
+    expect(localizedReport).toBe(
+      ['Location: 工作对话', 'Error message: 助手结束了本轮对话，但未生成任何回复。'].join('\r\n')
+    )
+    expect(localizedReport).not.toContain('[ede_diagnostic]')
+    expect(localizedReport).not.toContain(' (The assistant completed the turn without producing a response.)')
+
+    const report = buildDiagnosticReportDescription({
+      error: legacyError,
+      labels,
+      location: 'Work conversation'
+    })
+    expect(report).not.toContain('[ede_diagnostic]')
+    expect(report).toContain('The assistant completed the turn without producing a response.')
+  })
+
   it('prefills a provider summary without copying a response envelope into an unselected report', () => {
     const response = '400: {"error":{"message":"Model not available"},"access_token":"synthetic-secret"}'
     const description = buildDiagnosticReportDescription({

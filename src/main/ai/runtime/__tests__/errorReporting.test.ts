@@ -47,6 +47,28 @@ describe('runtime reporting decisions', () => {
     expect(shouldReportFailure(classifyClaudeFailure(crash, { cancelled: true }))).toBe(false)
   })
 
+  it('classifies empty [ede_diagnostic] as expected provider empty_response and keeps non-empty unknown', () => {
+    const emptyFailure = classifyClaudeFailure(
+      new ClaudeCodeResultError({
+        message: '[ede_diagnostic] result_type=assistant last_content_type=none stop_reason=end_turn',
+        subtype: 'error_during_execution',
+        errors: ['[ede_diagnostic] result_type=assistant last_content_type=none stop_reason=end_turn']
+      })
+    )
+    expect(emptyFailure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'empty_response' })
+    expect(shouldReportFailure(emptyFailure)).toBe(false)
+
+    const nonEmptyFailure = classifyClaudeFailure(
+      new ClaudeCodeResultError({
+        message: '[ede_diagnostic] result_type=assistant last_content_type=tool_use stop_reason=tool_use',
+        subtype: 'error_during_execution',
+        errors: ['[ede_diagnostic] result_type=assistant last_content_type=tool_use stop_reason=tool_use']
+      })
+    )
+    expect(nonEmptyFailure).toMatchObject({ source: 'sdk', kind: 'unknown', reason: 'error_during_execution' })
+    expect(shouldReportFailure(nonEmptyFailure)).toBe(true)
+  })
+
   it('preserves ownership across repeated logging and IPC without exposing provider payloads', () => {
     mockMainLoggerService.error.mockClear()
     const error = Object.assign(new Error('private conversation content'), {

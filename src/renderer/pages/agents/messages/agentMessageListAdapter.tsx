@@ -134,6 +134,7 @@ function withTerminalErrorFallback(
           message: isEmptySuccess ? fallbackMessages.noContent : fallbackMessages.interrupted,
           stack: null,
           i18nKey: isEmptySuccess ? 'turn.no_content' : 'turn.interrupted',
+          ...(isEmptySuccess ? { detailI18nKey: 'turn.no_content_detail' } : {}),
           errorSource: 'local'
         }
       }

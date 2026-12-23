@@ -5,6 +5,14 @@ import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
 import type { AgentRuntimeEvent } from '../types'
 import { claudeMessageStats } from './usage'
 
+export type ClaudeEdeDiagnosticKind = 'empty_response' | 'execution_error'
+
+const EDE_DIAGNOSTIC_MARKER = /\[ede_diagnostic\]/i
+const EDE_EMPTY_ASSISTANT_RESULT_TYPE = /\bresult_type=assistant\b/i
+const EDE_EMPTY_LAST_CONTENT = /\blast_content_type=none\b/i
+const EMPTY_MODEL_RESPONSE_MESSAGE = 'The assistant completed the turn without producing a response.'
+const CLAUDE_CODE_EXECUTION_FAILED_MESSAGE = 'Claude Code could not complete this turn.'
+
 function normalizeGatewayProxy413Failure(failure: ClaudeResultFailure): ClaudeResultFailure {
   if (failure.statusCode !== 400) return failure
   const message = stripClaudeCodeRejectionPrefix(failure.message)
@@ -15,6 +23,43 @@ function normalizeGatewayProxy413Failure(failure: ClaudeResultFailure): ClaudeRe
   return failure
 }
 
+function normalizeEdeDiagnosticFailure(failure: ClaudeResultFailure): {
+  failure: ClaudeResultFailure
+  i18nKey?: string
+  detailI18nKey?: string
+  edeDiagnosticKind?: ClaudeEdeDiagnosticKind
+  rawDiagnostic?: string
+} {
+  const errorDiagnostics = failure.errors.filter((entry) => EDE_DIAGNOSTIC_MARKER.test(entry))
+  const diagnostics = [
+    ...new Set(
+      errorDiagnostics.length > 0
+        ? errorDiagnostics
+        : EDE_DIAGNOSTIC_MARKER.test(failure.message)
+          ? [failure.message]
+          : []
+    )
+  ]
+  if (diagnostics.length === 0) return { failure }
+
+  const isEmptyResponse = diagnostics.some(
+    (entry) => EDE_EMPTY_ASSISTANT_RESULT_TYPE.test(entry) && EDE_EMPTY_LAST_CONTENT.test(entry)
+  )
+  const edeDiagnosticKind: ClaudeEdeDiagnosticKind = isEmptyResponse ? 'empty_response' : 'execution_error'
+  const message = isEmptyResponse ? EMPTY_MODEL_RESPONSE_MESSAGE : CLAUDE_CODE_EXECUTION_FAILED_MESSAGE
+  const i18nKey = isEmptyResponse ? 'turn.no_content' : 'claude_code_execution_failed'
+  const detailI18nKey = isEmptyResponse ? 'turn.no_content_detail' : 'claude_code_execution_failed_detail'
+  const sanitizedErrors = failure.errors.filter((entry) => !EDE_DIAGNOSTIC_MARKER.test(entry))
+
+  return {
+    failure: { ...failure, message, errors: sanitizedErrors },
+    i18nKey,
+    detailI18nKey,
+    edeDiagnosticKind,
+    rawDiagnostic: diagnostics.join('; ')
+  }
+}
+
 export class ClaudeCodeResultError extends Error {
   readonly exitCode = 1
   readonly startupReason: ClaudeResultFailure['startupReason']
@@ -23,17 +68,25 @@ export class ClaudeCodeResultError extends Error {
   readonly errors: readonly string[]
   readonly terminalReason: ClaudeResultFailure['terminalReason']
   readonly statusCode: ClaudeResultFailure['statusCode']
+  readonly i18nKey?: string
+  readonly detailI18nKey?: string
+  readonly edeDiagnosticKind?: ClaudeEdeDiagnosticKind
+  readonly rawDiagnostic?: string
 
   constructor(failure: ClaudeResultFailure) {
-    const normalized = normalizeGatewayProxy413Failure(failure)
-    super(normalized.message)
+    const normalized = normalizeEdeDiagnosticFailure(normalizeGatewayProxy413Failure(failure))
+    super(normalized.failure.message)
     this.name = 'ClaudeCodeResultError'
     this.startupReason = failure.startupReason
     this.unchecked = failure.unchecked
     this.subtype = failure.subtype
-    this.errors = normalized.errors
+    this.errors = normalized.failure.errors
     this.terminalReason = failure.terminalReason
-    this.statusCode = normalized.statusCode
+    this.statusCode = normalized.failure.statusCode
+    if (normalized.i18nKey) this.i18nKey = normalized.i18nKey
+    if (normalized.detailI18nKey) this.detailI18nKey = normalized.detailI18nKey
+    if (normalized.edeDiagnosticKind) this.edeDiagnosticKind = normalized.edeDiagnosticKind
+    if (normalized.rawDiagnostic) this.rawDiagnostic = normalized.rawDiagnostic
   }
 }
 

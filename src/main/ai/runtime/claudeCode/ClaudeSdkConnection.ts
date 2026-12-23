@@ -818,7 +818,14 @@ export abstract class ClaudeSdkConnection<
       if (failure) {
         this.pendingAdmissionContextId = undefined
         const error = new ClaudeCodeResultError(failure)
-        logAiFailure(logger, 'Claude Code result failed', error, 'agent.claude.prompt', classifyClaudeFailure(error))
+        logAiFailure(
+          logger,
+          'Claude Code result failed',
+          error,
+          'agent.claude.prompt',
+          classifyClaudeFailure(error),
+          error.rawDiagnostic ? { edeDiagnostic: error.rawDiagnostic } : {}
+        )
         return { type: 'error', error }
       }
       if (!control.terminal) return

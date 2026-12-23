@@ -2252,4 +2252,67 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       await runtime.shutdown()
     }
   })
+
+  it('closes both empty OpenAI-compatible SSE shapes consistently without regressing text or tool calls', async () => {
+    const modelId = 'empty-sse-regression'
+    addModel(modelId, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+
+    const sseResponse = (chunks: object[]) =>
+      new Response(
+        chunks
+          .map((choicesPayload) => `data: ${JSON.stringify(choicesPayload)}\n\n`)
+          .concat('data: [DONE]\n\n')
+          .join(''),
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    const makeChunk = (delta: object, finish_reason: string | null = null, usage?: object) => ({
+      id: 'chatcmpl-empty-regression',
+      object: 'chat.completion.chunk',
+      created: 1,
+      model: modelId,
+      choices: [{ index: 0, delta, finish_reason }],
+      ...(usage ? { usage } : {})
+    })
+    const zeroUsage = { prompt_tokens: 10, completion_tokens: 0, total_tokens: 10 }
+
+    const callGateway = (prompt: string) =>
+      request([{ role: 'user', content: prompt }], true, { model: `wire:${modelId}` })
+
+    mocks.transport
+      .mockResolvedValueOnce(sseResponse([makeChunk({ role: 'assistant' }), makeChunk({}, 'stop', zeroUsage)]))
+      .mockResolvedValueOnce(sseResponse([makeChunk({}, 'stop', zeroUsage)]))
+      .mockResolvedValueOnce(
+        sseResponse([
+          makeChunk({ role: 'assistant', content: '' }),
+          makeChunk({ content: 'Control reply OK' }),
+          makeChunk({}, 'stop', { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 })
+        ])
+      )
+      .mockResolvedValueOnce(
+        sseResponse([
+          makeChunk({
+            role: 'assistant',
+            tool_calls: [
+              { index: 0, id: 'call_echo_1', type: 'function', function: { name: 'echo', arguments: '{"value":7}' } }
+            ]
+          }),
+          makeChunk({}, 'tool_calls', { prompt_tokens: 10, completion_tokens: 6, total_tokens: 16 })
+        ])
+      )
+
+    const emptyRoleAndFinish = await callGateway('empty shape 1')
+    const emptyFinishOnly = await callGateway('empty shape 2')
+    const normalText = await callGateway('normal control')
+    const toolCall = await callGateway('tool call control')
+
+    for (const emptyResult of [emptyRoleAndFinish, emptyFinishOnly]) {
+      expect(emptyResult.content).toEqual([])
+      expect(emptyResult.stop_reason).toBe('end_turn')
+      expect(emptyResult.usage.output_tokens).toBe(0)
+    }
+    expect(normalText.content).toMatchObject([{ type: 'text', text: 'Control reply OK' }])
+    expect(normalText.stop_reason).toBe('end_turn')
+    expect(toolCall.content).toMatchObject([{ type: 'tool_use', id: 'call_echo_1', name: 'echo', input: { value: 7 } }])
+    expect(toolCall.stop_reason).toBe('tool_use')
+  })
 })

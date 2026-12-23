@@ -14,13 +14,19 @@ const TERMINAL_SENTINEL_MESSAGES: Record<TerminalSentinelKey, string> = {
   'turn.interrupted': 'This turn was interrupted before completing.'
 }
 
+const TERMINAL_SENTINEL_DETAIL_KEYS: Partial<Record<TerminalSentinelKey, string>> = {
+  'turn.no_content': 'turn.no_content_detail'
+}
+
 /** Build a localized, locally attributed error payload for a terminalized assistant row. */
 export function createTerminalSentinelError(key: TerminalSentinelKey): SerializedError {
+  const detailI18nKey = TERMINAL_SENTINEL_DETAIL_KEYS[key]
   return {
     name: 'TurnTerminalError',
     message: TERMINAL_SENTINEL_MESSAGES[key],
     stack: null,
     i18nKey: key,
+    ...(detailI18nKey ? { detailI18nKey } : {}),
     errorSource: 'local'
   }
 }

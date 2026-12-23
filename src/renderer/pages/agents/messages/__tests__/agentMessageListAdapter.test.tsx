@@ -1105,7 +1105,12 @@ describe('useAgentMessageListProviderValue', () => {
     expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-empty-success')).toEqual([
       expect.objectContaining({
         type: 'data-error',
-        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local', message: expect.any(String) })
+        data: expect.objectContaining({
+          i18nKey: 'turn.no_content',
+          detailI18nKey: 'turn.no_content_detail',
+          errorSource: 'local',
+          message: expect.any(String)
+        })
       })
     ])
     expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-pending')).toEqual([])
@@ -1113,7 +1118,12 @@ describe('useAgentMessageListProviderValue', () => {
       expect.objectContaining({ type: 'data-agent-task-event' }),
       expect.objectContaining({
         type: 'data-error',
-        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local', message: expect.any(String) })
+        data: expect.objectContaining({
+          i18nKey: 'turn.no_content',
+          detailI18nKey: 'turn.no_content_detail',
+          errorSource: 'local',
+          message: expect.any(String)
+        })
       })
     ])
     expect(messagePartsAt(value?.state.streamingLayers?.historyPartsByMessageId, 'assistant-error')).toEqual([
@@ -1130,7 +1140,12 @@ describe('useAgentMessageListProviderValue', () => {
       expect.objectContaining({ type: 'data-agent-task-event' }),
       expect.objectContaining({
         type: 'data-error',
-        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local', message: expect.any(String) })
+        data: expect.objectContaining({
+          i18nKey: 'turn.no_content',
+          detailI18nKey: 'turn.no_content_detail',
+          errorSource: 'local',
+          message: expect.any(String)
+        })
       })
     ])
     expect(value?.state.streamingLayers?.liveMessageIds).toEqual([])

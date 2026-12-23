@@ -2565,6 +2565,75 @@ it.each([
   }
 )
 
+it.each([
+  {
+    label: 'empty assistant',
+    diagnostic: '[ede_diagnostic] result_type=assistant last_content_type=none stop_reason=end_turn',
+    i18nKey: 'turn.no_content',
+    detailI18nKey: 'turn.no_content_detail',
+    eligible: false
+  },
+  {
+    label: 'non-empty execution error',
+    diagnostic: '[ede_diagnostic] result_type=assistant last_content_type=tool_use stop_reason=tool_use',
+    i18nKey: 'claude_code_execution_failed',
+    detailI18nKey: 'claude_code_execution_failed_detail',
+    eligible: true
+  }
+] as const)(
+  'normalizes [ede_diagnostic] $label while retaining the raw diagnostic only in logs',
+  async ({ diagnostic, i18nKey, detailI18nKey, eligible }) => {
+    const wire = wireProcess()
+    const test = await desktop({ spawnClaudeCodeProcess: () => wire.process })
+    const connection = await test.connect()
+    const context = sessionContexts(test.sessionId).find((context) => context.nativeThreadId)!
+    await connection.send(test.input('Triggers ede_diagnostic'))
+    await expect.poll(() => wire.inputs.length).toBe(1)
+    wire.send({
+      type: 'result',
+      subtype: 'error_during_execution',
+      uuid: randomUUID(),
+      session_id: context.nativeThreadId!,
+      user_message_uuid: wire.inputs[0].uuid,
+      duration_ms: 1,
+      duration_api_ms: 1,
+      is_error: true,
+      num_turns: 1,
+      stop_reason: 'end_turn',
+      total_cost_usd: 0,
+      errors: [diagnostic],
+      modelUsage: {},
+      permission_denials: [],
+      usage: {
+        input_tokens: 1,
+        output_tokens: 0,
+        output_tokens_details: { thinking_tokens: 0 },
+        fallback_credit: null,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+        cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
+        iterations: [],
+        server_tool_use: { web_search_requests: 0, web_fetch_requests: 0 },
+        service_tier: 'standard',
+        inference_geo: 'us',
+        speed: 'standard'
+      }
+    })
+    await expect.poll(() => test.events.find((event) => event.type === 'error')).toBeDefined()
+    const errorEvent = test.events.find((event) => event.type === 'error')!
+    const serialized = serializeError(errorEvent.error)
+    expect(serialized).toMatchObject({ i18nKey, detailI18nKey })
+    expect(JSON.stringify(serialized)).not.toContain('[ede_diagnostic]')
+    const records = mockMainLoggerService.error.mock.calls
+      .map((call) => call[1])
+      .filter((entry) => entry?.operation === 'agent.claude.prompt' && !entry.reportingHandled)
+    expect(records).toHaveLength(1)
+    expect(records[0]).toMatchObject({ edeDiagnostic: diagnostic })
+    expect(getSentryLogContext({ ...records[0], level: 'error' }) !== undefined).toBe(eligible)
+    wire.exit()
+  }
+)
+
 // Catches a task run that fails when structured-output retries run out; the run keeps its reply as the report.
 it('finishes the turn when Claude runs out of structured-output retries', async () => {
   const wire = wireProcess()

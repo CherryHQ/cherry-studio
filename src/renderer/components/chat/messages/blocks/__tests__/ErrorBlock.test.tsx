@@ -861,6 +861,171 @@ required service tier.`
     expect(screen.queryByText(enUS['error.diagnosis.unknown'])).not.toBeInTheDocument()
   })
 
+  it.each<{ label: string; error: SerializedError }>([
+    {
+      label: 'with detailI18nKey',
+      error: {
+        name: 'TurnTerminalError',
+        message: 'The assistant completed the turn without producing a response.',
+        stack: null,
+        errorSource: 'local',
+        i18nKey: 'turn.no_content',
+        detailI18nKey: 'turn.no_content_detail'
+      }
+    },
+    {
+      label: 'persisted without detailI18nKey',
+      error: {
+        name: 'TurnTerminalError',
+        message: 'The assistant completed the turn without producing a response.',
+        stack: null,
+        errorSource: 'local',
+        i18nKey: 'turn.no_content'
+      }
+    }
+  ])('renders actionable turn.no_content guidance and settings CTA for custom provider ($label)', ({ error }) => {
+    const navigateErrorTarget = vi.fn()
+    const diagnoseMessageError = vi.fn()
+    mocks.actions = { navigateErrorTarget, diagnoseMessageError }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys = new Set(mocks.translations.keys())
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        message={{ ...message, model: { id: 'gemini-4-carbon', name: 'Gemini', provider: 'qa-repro-29774' } }}
+        error={error}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.turn.no_content'])).toBeInTheDocument()
+    expect(screen.getByText(enUS['error.turn.no_content_detail'])).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.unknown'])).not.toBeInTheDocument()
+    expect(diagnoseMessageError).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=qa-repro-29774')
+  })
+
+  it('hides the settings CTA for turn.no_content on a managed Cherry provider', () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys = new Set(mocks.translations.keys())
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        message={{
+          ...message,
+          model: { id: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, name: 'Cherry', provider: CHERRYAI_PROVIDER_ID }
+        }}
+        error={{
+          name: 'TurnTerminalError',
+          message: 'The assistant completed the turn without producing a response.',
+          stack: null,
+          errorSource: 'local',
+          i18nKey: 'turn.no_content'
+        }}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.turn.no_content'])).toBeInTheDocument()
+    expect(screen.getByText(enUS['error.turn.no_content_detail'])).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+  })
+
+  it.each<{
+    label: string
+    error: SerializedError
+    expectedHeading: string
+    expectedDetail: string
+    showsSettings: boolean
+  }>([
+    {
+      label: 'legacy empty [ede_diagnostic]',
+      error: {
+        name: 'ClaudeCodeResultError',
+        message: '[ede_diagnostic] result_type=assistant last_content_type=none stop_reason=end_turn',
+        stack: null,
+        errors: ['[ede_diagnostic] result_type=assistant last_content_type=none stop_reason=end_turn']
+      },
+      expectedHeading: enUS['error.turn.no_content'],
+      expectedDetail: enUS['error.turn.no_content_detail'],
+      showsSettings: true
+    },
+    {
+      label: 'normalized empty [ede_diagnostic]',
+      error: {
+        name: 'ClaudeCodeResultError',
+        message: 'The assistant completed the turn without producing a response.',
+        stack: null,
+        i18nKey: 'turn.no_content',
+        detailI18nKey: 'turn.no_content_detail'
+      },
+      expectedHeading: enUS['error.turn.no_content'],
+      expectedDetail: enUS['error.turn.no_content_detail'],
+      showsSettings: true
+    },
+    {
+      label: 'legacy non-empty [ede_diagnostic]',
+      error: {
+        name: 'ClaudeCodeResultError',
+        message: '[ede_diagnostic] result_type=assistant last_content_type=tool_use stop_reason=tool_use',
+        stack: null,
+        errors: ['[ede_diagnostic] result_type=assistant last_content_type=tool_use stop_reason=tool_use']
+      },
+      expectedHeading: enUS['error.claude_code_execution_failed'],
+      expectedDetail: enUS['error.claude_code_execution_failed_detail'],
+      showsSettings: false
+    }
+  ])(
+    'never exposes raw [ede_diagnostic] tokens for $label',
+    ({ error, expectedHeading, expectedDetail, showsSettings }) => {
+      const navigateErrorTarget = vi.fn()
+      mocks.actions = { navigateErrorTarget, diagnoseMessageError: vi.fn() }
+      mocks.translations = new Map(Object.entries(enUS))
+      mocks.i18nKeys = new Set(mocks.translations.keys())
+
+      const { container } = render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          message={{ ...message, model: { id: 'gemini-4-carbon', name: 'Gemini', provider: 'qa-repro-29774' } }}
+          error={error}
+        />
+      )
+
+      expect(container).toHaveTextContent(expectedHeading)
+      expect(container).toHaveTextContent(expectedDetail)
+      expect(container.textContent).not.toContain('[ede_diagnostic]')
+      expect(screen.queryByText(enUS['error.diagnosis.unknown'])).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).not.toBeInTheDocument()
+      if (showsSettings) {
+        expect(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL })).toBeInTheDocument()
+      } else {
+        expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+      }
+    }
+  )
+
+  it('does not leak raw [ede_diagnostic] text even when locale keys are missing', () => {
+    mocks.actions = { diagnoseMessageError: vi.fn() }
+    const { container } = render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        message={message}
+        error={{
+          name: 'ClaudeCodeResultError',
+          message: '[ede_diagnostic] result_type=assistant last_content_type=none stop_reason=end_turn',
+          stack: null
+        }}
+      />
+    )
+    expect(container.textContent).not.toContain('[ede_diagnostic]')
+    expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).not.toBeInTheDocument()
+  })
+
   it('renders actionable Claude Code session-bus guidance without AI diagnosis', () => {
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
     mocks.actions = { diagnoseMessageError }

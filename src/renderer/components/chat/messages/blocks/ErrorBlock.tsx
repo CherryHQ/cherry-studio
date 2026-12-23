@@ -15,8 +15,10 @@ import { formatErrorMessageWithPrefix, providerErrorText } from '@renderer/utils
 import {
   classifyError,
   type ErrorCategory,
+  getAppErrorDefaultDetailKey,
   getClaudeCodeExitCategory,
   getClaudeCodeExitInfo,
+  getClaudeEdeDiagnosticInfo,
   getLocalModelResolutionFailure,
   getProviderAuthenticationFailure,
   isUnattributedClaudeCodeExit
@@ -76,7 +78,13 @@ const ErrorMessage: React.FC<{
   const claudeCodeExitMessage = getClaudeCodeExitMessage(error, t)
   if (claudeCodeExitMessage !== undefined) return claudeCodeExitMessage
 
-  const i18nKey = error && 'i18nKey' in error ? `error.${(error as Record<string, unknown>).i18nKey}` : ''
+  const errorI18nKey =
+    error && 'i18nKey' in error && typeof (error as Record<string, unknown>).i18nKey === 'string'
+      ? ((error as Record<string, unknown>).i18nKey as string)
+      : ''
+  const legacyEdeInfo = !errorI18nKey ? getClaudeEdeDiagnosticInfo(error) : undefined
+  const effectiveI18nKey = errorI18nKey || legacyEdeInfo?.i18nKey || ''
+  const i18nKey = effectiveI18nKey ? `error.${effectiveI18nKey}` : ''
   const errorKey = `error.${error?.message}`
   const localModelFailure = getLocalModelResolutionFailure(error)
   const errorStatus =
@@ -86,8 +94,10 @@ const ErrorMessage: React.FC<{
       : undefined
 
   if (i18n.exists(i18nKey)) {
-    const detailKey = (error as Record<string, unknown> | undefined)?.detailI18nKey
-    const detailFullKey = typeof detailKey === 'string' && detailKey ? `error.${detailKey}` : ''
+    const rawDetailKey = (error as Record<string, unknown> | undefined)?.detailI18nKey
+    const detailKey =
+      typeof rawDetailKey === 'string' && rawDetailKey ? rawDetailKey : getAppErrorDefaultDetailKey(effectiveI18nKey)
+    const detailFullKey = detailKey ? `error.${detailKey}` : ''
     const hasDetailKey = detailFullKey !== '' && i18n.exists(detailFullKey)
     const detailValues = hasDetailKey
       ? ((error as Record<string, unknown> | undefined)?.detailI18nValues as Record<string, string> | undefined)
@@ -133,6 +143,8 @@ const ErrorMessage: React.FC<{
     }
     return t(i18nKey)
   }
+
+  if (legacyEdeInfo) return null
 
   if (i18n.exists(errorKey)) {
     return t(errorKey)
@@ -182,21 +194,27 @@ const MessageErrorInfo: React.FC<{
   const errorMessage = error?.message ?? undefined
   const rawErrorProviderId = error?.providerId
   const errorProviderId = typeof rawErrorProviderId === 'string' && rawErrorProviderId ? rawErrorProviderId : undefined
-  const errorI18nKey = (error as Record<string, unknown> | undefined)?.i18nKey
+  const errorI18nKey =
+    typeof (error as Record<string, unknown> | undefined)?.i18nKey === 'string'
+      ? ((error as Record<string, unknown>).i18nKey as string)
+      : ''
+  const legacyEdeInfo = !errorI18nKey ? getClaudeEdeDiagnosticInfo(error) : undefined
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
   const isOutputTruncation =
     errorI18nKey === 'output_token_limit_reached' ||
     (!errorI18nKey &&
       (errorMessage === 'Durable response ended: length' ||
         (isAgentSessionTopic(message.topicId) && isIncompleteMaxOutputTokensError(error))))
-  const appOwnedErrorKey = isOutputTruncation
-    ? 'error.output_token_limit_reached'
-    : typeof errorI18nKey === 'string'
-      ? `error.${errorI18nKey}`
-      : ''
+  const resolvedErrorI18nKey = isOutputTruncation
+    ? 'output_token_limit_reached'
+    : errorI18nKey || legacyEdeInfo?.i18nKey || ''
+  const appOwnedErrorKey = resolvedErrorI18nKey ? `error.${resolvedErrorI18nKey}` : ''
   const hasAppOwnedI18nKey = appOwnedErrorKey !== '' && i18n.exists(appOwnedErrorKey)
   const useAppOwnedHeading =
-    hasAppOwnedI18nKey && (isOutputTruncation || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
+    hasAppOwnedI18nKey &&
+    (isOutputTruncation ||
+      legacyEdeInfo !== undefined ||
+      (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
 
   const authentication = getProviderAuthenticationFailure(error)
   const executionFailure = error?.executionFailure as { failure?: { context?: { providerId?: unknown } } } | undefined
@@ -278,6 +296,7 @@ const MessageErrorInfo: React.FC<{
     dataCollectionEnabled &&
     claudeCodeExitCategory === undefined &&
     !hasAppOwnedI18nKey &&
+    legacyEdeInfo === undefined &&
     classification.category === 'unknown' &&
     !!errorMessage &&
     !!diagnoseMessageError
@@ -329,17 +348,22 @@ const MessageErrorInfo: React.FC<{
     })
   }
 
+  const emptyResponseNavTarget =
+    resolvedErrorI18nKey === 'turn.no_content' && providerId && !isManagedCherryProviderId(providerId)
+      ? `/settings/provider?id=${encodeURIComponent(providerId)}`
+      : null
+  const navTarget = emptyResponseNavTarget ?? (!useAppOwnedHeading ? classification.navTarget : null)
+
   const onNavigate = (e: React.MouseEvent) => {
     e.stopPropagation()
-    if (classification.navTarget) {
-      void navigateErrorTarget?.(classification.navTarget)
+    if (navTarget) {
+      void navigateErrorTarget?.(navTarget)
     }
   }
 
   const canOpenDetail = !!openErrorDetail
   const canRemoveErrorPart = !!removeMessageErrorPart
-  const canNavigate =
-    !useAppOwnedHeading && !!classification.navTarget && !!navigateErrorTarget && !cherryCloudQuotaRejection
+  const canNavigate = !!navTarget && !!navigateErrorTarget && !cherryCloudQuotaRejection
 
   return (
     <div

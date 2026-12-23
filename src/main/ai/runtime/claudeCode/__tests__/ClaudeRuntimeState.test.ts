@@ -238,4 +238,55 @@ describe('Claude product control mapping', () => {
     })
     expect(toAgentRuntimeEvent({ type: 'compaction-complete' })).toEqual({ type: 'compaction-complete' })
   })
+
+  it.each([
+    '[ede_diagnostic] result_type=assistant last_content_type=none stop_reason=end_turn',
+    '[ede_diagnostic] stop_reason=end_turn last_content_type=none result_type=assistant'
+  ])('normalizes empty assistant [ede_diagnostic] failures without exposing the raw token: %s', (diagnostic) => {
+    const error = new ClaudeCodeResultError({
+      message: diagnostic,
+      errors: [diagnostic],
+      subtype: 'error_during_execution'
+    })
+
+    expect(error.edeDiagnosticKind).toBe('empty_response')
+    expect(error.rawDiagnostic).toBe(diagnostic)
+    expect(error.i18nKey).toBe('turn.no_content')
+    expect(error.detailI18nKey).toBe('turn.no_content_detail')
+    expect(error.message).not.toContain('[ede_diagnostic]')
+    expect(error.errors).toEqual([])
+    expect(error.stack).not.toContain('[ede_diagnostic]')
+
+    const serialized = serializeError(error)
+    expect(serialized).toMatchObject({
+      i18nKey: 'turn.no_content',
+      detailI18nKey: 'turn.no_content_detail'
+    })
+    expect(JSON.stringify(serialized)).not.toContain('[ede_diagnostic]')
+    expect('rawDiagnostic' in serialized).toBe(false)
+  })
+
+  it('sanitizes non-empty [ede_diagnostic] failures without misclassifying them as empty responses', () => {
+    const diagnostic = '[ede_diagnostic] result_type=assistant last_content_type=tool_use stop_reason=tool_use'
+    const error = new ClaudeCodeResultError({
+      message: [diagnostic, 'Tool host exited'].join('; '),
+      errors: [diagnostic, 'Tool host exited'],
+      subtype: 'error_during_execution'
+    })
+
+    expect(error.edeDiagnosticKind).toBe('execution_error')
+    expect(error.rawDiagnostic).toBe(diagnostic)
+    expect(error.i18nKey).toBe('claude_code_execution_failed')
+    expect(error.detailI18nKey).toBe('claude_code_execution_failed_detail')
+    expect(error.message).not.toContain('[ede_diagnostic]')
+    expect(error.errors).toEqual(['Tool host exited'])
+    expect(error.stack).not.toContain('[ede_diagnostic]')
+
+    const serialized = serializeError(error)
+    expect(serialized).toMatchObject({
+      i18nKey: 'claude_code_execution_failed',
+      detailI18nKey: 'claude_code_execution_failed_detail'
+    })
+    expect(JSON.stringify(serialized)).not.toContain('[ede_diagnostic]')
+  })
 })

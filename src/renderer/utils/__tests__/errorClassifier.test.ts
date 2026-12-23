@@ -3,11 +3,13 @@ import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '@renderer/types/error'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 
 import { serializeError } from '../../../main/ai/utils/serializeError'
 import { OAuthAuthenticationRequiredError } from '../../../main/services/oauth/errors'
 import {
   classifyError,
+  getClaudeEdeDiagnosticKind,
   getLocalModelResolutionFailure,
   getProviderAuthenticationFailure,
   isUnattributedClaudeCodeExit
@@ -1673,4 +1675,35 @@ it('does not classify local agent session message part invariant errors as strea
   )
   expect(result.category).toBe('unknown')
   expect(result.i18nKey).toBe('error.diagnosis.unknown')
+})
+
+describe('getClaudeEdeDiagnosticKind', () => {
+  it.each([
+    '[ede_diagnostic] result_type=assistant last_content_type=none stop_reason=end_turn',
+    '[ede_diagnostic] stop_reason=end_turn last_content_type=none result_type=assistant'
+  ])('classifies empty assistant [ede_diagnostic] rows with provider settings navigation: %s', (message) => {
+    const error = makeError({ name: 'ClaudeCodeResultError', message, errors: [message] })
+    expect(getClaudeEdeDiagnosticKind(error)).toBe('empty_response')
+    expect(classifyError(error, 'qa-repro-29774')).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.turn.no_content',
+      navTarget: '/settings/provider?id=qa-repro-29774'
+    })
+    expect(classifyError(error, CHERRYAI_PROVIDER_ID)).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.turn.no_content',
+      navTarget: null
+    })
+  })
+
+  it('classifies non-empty [ede_diagnostic] rows separately without provider settings navigation', () => {
+    const message = '[ede_diagnostic] result_type=assistant last_content_type=tool_use stop_reason=tool_use'
+    const error = makeError({ name: 'ClaudeCodeResultError', message, errors: [message] })
+    expect(getClaudeEdeDiagnosticKind(error)).toBe('execution_error')
+    expect(classifyError(error, 'qa-repro-29774')).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.claude_code_execution_failed',
+      navTarget: null
+    })
+  })
 })

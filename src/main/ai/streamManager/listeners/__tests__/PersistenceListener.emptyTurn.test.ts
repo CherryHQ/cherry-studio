@@ -160,6 +160,7 @@ describe('PersistenceListener empty-turn downgrade (P2)', () => {
     expect(afterPersist).not.toHaveBeenCalled()
     expect(result.downgradedError?.error).toMatchObject({
       i18nKey: 'turn.no_content',
+      detailI18nKey: 'turn.no_content_detail',
       errorSource: 'local'
     })
     expect(saveAgentMessageMock).toHaveBeenCalledWith(
@@ -173,7 +174,11 @@ describe('PersistenceListener empty-turn downgrade (P2)', () => {
     expect([...savedBody.parts()]).toEqual([
       expect.objectContaining({
         type: 'data-error',
-        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local' })
+        data: expect.objectContaining({
+          i18nKey: 'turn.no_content',
+          detailI18nKey: 'turn.no_content_detail',
+          errorSource: 'local'
+        })
       })
     ])
   })
@@ -252,13 +257,61 @@ describe('PersistenceListener empty-turn downgrade (P2)', () => {
           parts: expect.arrayContaining([
             expect.objectContaining({
               type: 'data-error',
-              data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local' })
+              data: expect.objectContaining({
+                i18nKey: 'turn.no_content',
+                detailI18nKey: 'turn.no_content_detail',
+                errorSource: 'local'
+              })
             })
           ])
         }
       }),
       undefined,
       'temp-msg-1'
+    )
+  })
+
+  it.each([
+    ['normal text', [{ type: 'text', text: 'Control reply OK' }] as CherryMessagePart[]],
+    [
+      'tool call',
+      [
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'call-1',
+          toolName: 'Read',
+          state: 'output-available',
+          input: {},
+          output: 'ok'
+        }
+      ] as CherryMessagePart[]
+    ]
+  ])('keeps %s AgentSession turns as status=success without error downgrade', async (_label, parts) => {
+    const listener = new PersistenceListener({
+      topicId: 'agent-session:session-1',
+      modelId: 'openai::gpt-4o',
+      backend: new AgentSessionMessageBackend({
+        sessionId: 'session-1',
+        assistantMessageId: 'assistant-1',
+        modelId: 'openai::gpt-4o'
+      }),
+      onPersistFailed: vi.fn()
+    })
+
+    const result: StreamDoneResult = {
+      status: 'success',
+      anchorMessageId: 'assistant-1',
+      modelId: 'openai::gpt-4o',
+      finalMessage: { id: 'assistant-1', role: 'assistant', parts }
+    }
+    await listener.onDone(result)
+
+    expect(result.downgradedError).toBeUndefined()
+    expect(saveAgentMessageMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.objectContaining({ id: 'assistant-1', status: 'success' })
+      }),
+      expect.anything()
     )
   })
 })

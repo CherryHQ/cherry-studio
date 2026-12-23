@@ -1,4 +1,5 @@
 import type { SerializedError } from '@renderer/types/error'
+import { sanitizeLegacyClaudeEdeError } from '@renderer/utils/errorClassifier'
 import type { DiagnosisContext } from '@renderer/utils/errorDiagnosis'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import { normalizeDiagnosticDescription } from '@shared/utils/diagnostics'
@@ -62,15 +63,30 @@ function diagnosticReportField(id: DiagnosticReportField['id'], value: unknown):
   return text ? { id, value: text } : undefined
 }
 
-function combineErrorParts(localized: unknown, name: unknown, message: unknown): string | undefined {
-  const errorName = nonEmptyText(name)
-  const errorMessage = nonEmptyText(message)
+const APP_OWNED_SENTINEL_KEYS = new Set([
+  'turn.no_content',
+  'turn.interrupted',
+  'turn.orphaned_by_restart',
+  'turn.persist_failed',
+  'claude_code_execution_failed'
+])
+
+function combineErrorParts(localized: unknown, error?: SerializedError): string | undefined {
+  const safeError = error ? sanitizeLegacyClaudeEdeError(error) : undefined
+  const errorName = nonEmptyText(safeError?.name)
+  const errorMessage = nonEmptyText(safeError?.message)
   const raw = errorName && errorMessage ? `${errorName}: ${errorMessage}` : (errorName ?? errorMessage)
   const localizedMessage = nonEmptyText(localized)
-  if (localizedMessage && errorMessage && localizedMessage !== errorMessage) {
-    return `${localizedMessage} (${errorMessage})`
+  if (localizedMessage) {
+    if (typeof safeError?.i18nKey === 'string' && APP_OWNED_SENTINEL_KEYS.has(safeError.i18nKey)) {
+      return localizedMessage
+    }
+    if (errorMessage && localizedMessage !== errorMessage) {
+      return `${localizedMessage} (${errorMessage})`
+    }
+    return localizedMessage
   }
-  return localizedMessage ?? raw
+  return raw
 }
 
 function combineModelParts(provider: unknown, model: unknown): string | undefined {
@@ -104,7 +120,7 @@ export function diagnosticReportFields({
   return [
     diagnosticReportField('location', location),
     diagnosticReportField('model', combineModelParts(diagnosisContext?.providerId, diagnosisContext?.modelId)),
-    diagnosticReportField('errorMessage', combineErrorParts(localizedErrorMessage, error?.name, error?.message))
+    diagnosticReportField('errorMessage', combineErrorParts(localizedErrorMessage, error))
   ].filter((field): field is DiagnosticReportField => field !== undefined)
 }
 
@@ -115,7 +131,13 @@ export function buildDiagnosticReportDescription({
   location,
   localizedErrorMessage
 }: BuildDiagnosticReportDescriptionInput): string {
-  const safeError = error ? { ...error, message: getSafeProviderErrorMessage({ message: error.message }) } : undefined
+  const sanitizedError = error ? sanitizeLegacyClaudeEdeError(error) : undefined
+  const safeError = sanitizedError
+    ? {
+        ...sanitizedError,
+        message: getSafeProviderErrorMessage({ message: sanitizedError.message })
+      }
+    : undefined
   const lines = diagnosticReportFields({
     diagnosisContext,
     error: safeError,

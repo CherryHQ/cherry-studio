@@ -109,8 +109,12 @@ const translations: Record<string, string> = {
   'common.close': 'Close',
   'common.copy': 'Copy',
   'common.cancel': 'Cancel',
+  'common.detail': 'Details',
   'common.none': 'None',
   'common.retry': 'Retry',
+  'error.claude_code_execution_failed': 'Claude Code could not complete this turn.',
+  'error.claude_code_execution_failed_detail':
+    'An internal runtime execution error occurred. Retry the turn, or check your provider and model settings if it persists.',
   'error.detail': 'Error Details',
   'error.diagnosis.view_details': 'View Details',
   'error.diagnostic_report.action': 'Report a problem',
@@ -133,6 +137,9 @@ const translations: Record<string, string> = {
   'error.provider': 'Provider',
   'error.stack': 'Stack',
   'error.statusCode': 'Status code',
+  'error.turn.no_content': 'The assistant completed the turn without producing a response.',
+  'error.turn.no_content_detail':
+    'The model returned an empty response with no text or tool calls. Retry the turn, switch to another model, or check your provider settings.',
   'message.copied': 'Copied',
   'message.tools.units.item_one': '{{count}} item',
   'message.tools.units.item_other': '{{count}} items',
@@ -931,4 +938,48 @@ describe('ErrorDetailContent diagnostics', () => {
     })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
+
+  it.each<{ label: string; error: SerializedError; expectedMessage: string; expectedDetail: string }>([
+    {
+      label: 'legacy empty [ede_diagnostic]',
+      error: {
+        name: 'ClaudeCodeResultError',
+        message: '[ede_diagnostic] result_type=assistant last_content_type=none stop_reason=end_turn',
+        stack:
+          'ClaudeCodeResultError: [ede_diagnostic] result_type=assistant last_content_type=none stop_reason=end_turn'
+      },
+      expectedMessage: 'The assistant completed the turn without producing a response.',
+      expectedDetail:
+        'The model returned an empty response with no text or tool calls. Retry the turn, switch to another model, or check your provider settings.'
+    },
+    {
+      label: 'normalized empty [ede_diagnostic]',
+      error: {
+        name: 'ClaudeCodeResultError',
+        message: 'The assistant completed the turn without producing a response.',
+        stack: null,
+        i18nKey: 'turn.no_content',
+        detailI18nKey: 'turn.no_content_detail'
+      },
+      expectedMessage: 'The assistant completed the turn without producing a response.',
+      expectedDetail:
+        'The model returned an empty response with no text or tool calls. Retry the turn, switch to another model, or check your provider settings.'
+    }
+  ])(
+    'hides raw [ede_diagnostic] and renders actionable detail for $label',
+    async ({ error, expectedMessage, expectedDetail }) => {
+      const user = userEvent.setup()
+      renderErrorDetailContent({
+        error,
+        localizedErrorMessage: expectedMessage
+      })
+
+      expect(document.body.textContent).not.toContain('[ede_diagnostic]')
+      await user.click(screen.getByRole('button', { name: 'View Details' }))
+
+      expect(document.body.textContent).not.toContain('[ede_diagnostic]')
+      expect(screen.getAllByText(expectedMessage)).toHaveLength(2)
+      expect(screen.getByText(expectedDetail)).toBeInTheDocument()
+    }
+  )
 })

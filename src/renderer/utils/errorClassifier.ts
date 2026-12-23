@@ -295,6 +295,85 @@ function isPiGatewayRelay(error: SerializedError, category: 'auth' | 'rate_limit
   return downstream !== -1 && classifyErrorCategory({ text: suffix.slice(downstream) }) === category
 }
 
+const CLAUDE_EDE_DIAGNOSTIC_PATTERN = /\[ede_diagnostic\]/i
+const CLAUDE_EDE_EMPTY_ASSISTANT_PATTERN = /\bresult_type=assistant\b/i
+const CLAUDE_EDE_NO_CONTENT_PATTERN = /\blast_content_type=none\b/i
+
+export type LegacyClaudeEdeDiagnosticKind = 'empty_response' | 'execution_error'
+
+export interface LegacyClaudeEdeDiagnosticInfo {
+  readonly kind: LegacyClaudeEdeDiagnosticKind
+  readonly i18nKey: 'turn.no_content' | 'claude_code_execution_failed'
+  readonly detailI18nKey: 'turn.no_content_detail' | 'claude_code_execution_failed_detail'
+  readonly fallbackMessage: string
+}
+
+const CLAUDE_EDE_DIAGNOSTIC_INFO: Readonly<Record<LegacyClaudeEdeDiagnosticKind, LegacyClaudeEdeDiagnosticInfo>> = {
+  empty_response: {
+    kind: 'empty_response',
+    i18nKey: 'turn.no_content',
+    detailI18nKey: 'turn.no_content_detail',
+    fallbackMessage: 'The assistant completed the turn without producing a response.'
+  },
+  execution_error: {
+    kind: 'execution_error',
+    i18nKey: 'claude_code_execution_failed',
+    detailI18nKey: 'claude_code_execution_failed_detail',
+    fallbackMessage: 'Claude Code could not complete this turn.'
+  }
+}
+
+const APP_ERROR_DEFAULT_DETAIL_KEYS: Readonly<Record<string, string>> = {
+  'turn.no_content': 'turn.no_content_detail',
+  claude_code_execution_failed: 'claude_code_execution_failed_detail'
+}
+
+export function getClaudeEdeDiagnosticKind(error?: SerializedError): LegacyClaudeEdeDiagnosticKind | undefined {
+  if (!error) return undefined
+  const texts: string[] = []
+  if (typeof error.message === 'string') texts.push(error.message)
+  if (Array.isArray(error.errors)) {
+    for (const entry of error.errors) {
+      if (typeof entry === 'string') texts.push(entry)
+    }
+  }
+  const diagnostics = texts.filter((text) => CLAUDE_EDE_DIAGNOSTIC_PATTERN.test(text))
+  if (diagnostics.length === 0) return undefined
+  return diagnostics.some(
+    (text) => CLAUDE_EDE_EMPTY_ASSISTANT_PATTERN.test(text) && CLAUDE_EDE_NO_CONTENT_PATTERN.test(text)
+  )
+    ? 'empty_response'
+    : 'execution_error'
+}
+
+export function getClaudeEdeDiagnosticInfo(error?: SerializedError): LegacyClaudeEdeDiagnosticInfo | undefined {
+  const kind = getClaudeEdeDiagnosticKind(error)
+  return kind ? CLAUDE_EDE_DIAGNOSTIC_INFO[kind] : undefined
+}
+
+export function getAppErrorDefaultDetailKey(i18nKey: string): string {
+  return APP_ERROR_DEFAULT_DETAIL_KEYS[i18nKey] ?? ''
+}
+
+export function sanitizeLegacyClaudeEdeError(error: SerializedError): SerializedError {
+  const edeInfo = getClaudeEdeDiagnosticInfo(error)
+  if (!edeInfo) return error
+  const sanitizedStack =
+    typeof error.stack === 'string' && CLAUDE_EDE_DIAGNOSTIC_PATTERN.test(error.stack) ? null : error.stack
+  const sanitizedErrors = Array.isArray(error.errors)
+    ? error.errors.filter((entry) => typeof entry !== 'string' || !CLAUDE_EDE_DIAGNOSTIC_PATTERN.test(entry))
+    : undefined
+  return {
+    ...error,
+    message: edeInfo.fallbackMessage,
+    i18nKey: typeof error.i18nKey === 'string' && error.i18nKey ? error.i18nKey : edeInfo.i18nKey,
+    detailI18nKey:
+      typeof error.detailI18nKey === 'string' && error.detailI18nKey ? error.detailI18nKey : edeInfo.detailI18nKey,
+    stack: sanitizedStack,
+    ...(sanitizedErrors !== undefined ? { errors: sanitizedErrors } : {})
+  }
+}
+
 export function classifyError(error?: SerializedError, providerId?: string): ErrorClassification {
   const authentication = getProviderAuthenticationFailure(error)
   if (authentication) {
@@ -315,6 +394,18 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   })
 
   if (!error || error.errorSource === 'local' || isPiGatewayRoutingRefusal(error)) return classify('unknown')
+
+  const claudeEdeInfo = getClaudeEdeDiagnosticInfo(error)
+  if (claudeEdeInfo) {
+    return {
+      category: 'unknown',
+      i18nKey: `error.${claudeEdeInfo.i18nKey}`,
+      navTarget:
+        claudeEdeInfo.kind === 'empty_response' && providerId && !isManagedCherryProviderId(providerId)
+          ? `/settings/provider?id=${encodeURIComponent(providerId)}`
+          : null
+    }
+  }
 
   const providerError = isSerializedAiSdkRetryError(error) ? unwrapNestedErrors(error)[0] : error
   if (

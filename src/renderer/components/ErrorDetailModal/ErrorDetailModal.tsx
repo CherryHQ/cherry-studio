@@ -39,6 +39,11 @@ import {
   isSerializedError
 } from '@renderer/types/error'
 import { formatAiSdkError, formatError, safeToString } from '@renderer/utils/error'
+import {
+  getAppErrorDefaultDetailKey,
+  getClaudeEdeDiagnosticInfo,
+  sanitizeLegacyClaudeEdeError
+} from '@renderer/utils/errorClassifier'
 import type { DiagnosisContext } from '@renderer/utils/errorDiagnosis'
 import type { DoctorNavigateTarget, DoctorSubjectRef } from '@shared/types/doctor'
 import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
@@ -156,12 +161,28 @@ const BuiltinError = memo(({ error }: { error: SerializedError }) => {
   const { t, i18n } = useTranslation()
   // An app-owned detail key carries the localized "why" (e.g. which OCR path failed);
   // the raw `message` alone would only repeat the generic headline.
-  const detailKey = (error as Record<string, unknown> | undefined)?.detailI18nKey
+  const errorI18nKey =
+    typeof (error as Record<string, unknown> | undefined)?.i18nKey === 'string'
+      ? ((error as Record<string, unknown>).i18nKey as string)
+      : ''
+  const legacyEdeInfo = !errorI18nKey ? getClaudeEdeDiagnosticInfo(error) : undefined
+  const sanitizedError = legacyEdeInfo ? sanitizeLegacyClaudeEdeError(error) : error
+  const effectiveI18nKey = errorI18nKey || legacyEdeInfo?.i18nKey || ''
+  const rawDetailKey = (sanitizedError as Record<string, unknown> | undefined)?.detailI18nKey
+  const detailKey =
+    typeof rawDetailKey === 'string' && rawDetailKey ? rawDetailKey : getAppErrorDefaultDetailKey(effectiveI18nKey)
   const detailValues = (error as Record<string, unknown> | undefined)?.detailI18nValues as
     | Record<string, string>
     | undefined
-  const detailFullKey = typeof detailKey === 'string' ? `error.${detailKey}` : ''
+  const detailFullKey = detailKey ? `error.${detailKey}` : ''
   const hasDetail = detailFullKey !== '' && i18n.exists(detailFullKey)
+  const legacyEdeMessageKey = legacyEdeInfo ? `error.${legacyEdeInfo.i18nKey}` : ''
+  const displayMessage = legacyEdeInfo
+    ? i18n.exists(legacyEdeMessageKey)
+      ? t(legacyEdeMessageKey)
+      : legacyEdeInfo.fallbackMessage
+    : error.message
+  const displayStack = sanitizedError.stack
   return (
     <>
       {error.name && (
@@ -170,10 +191,10 @@ const BuiltinError = memo(({ error }: { error: SerializedError }) => {
           <ErrorDetailValue className="selectable">{error.name}</ErrorDetailValue>
         </ErrorDetailItem>
       )}
-      {error.message && (
+      {displayMessage && (
         <ErrorDetailItem>
           <ErrorDetailLabel>{t('error.message')}:</ErrorDetailLabel>
-          <ErrorDetailValue className="selectable">{error.message}</ErrorDetailValue>
+          <ErrorDetailValue className="selectable">{displayMessage}</ErrorDetailValue>
         </ErrorDetailItem>
       )}
       {typeof error.statusCode === 'number' &&
@@ -191,11 +212,11 @@ const BuiltinError = memo(({ error }: { error: SerializedError }) => {
           <ErrorDetailValue className="selectable">{t(detailFullKey, detailValues)}</ErrorDetailValue>
         </ErrorDetailItem>
       )}
-      {error.stack && (
+      {displayStack && (
         <ErrorDetailItem>
           <ErrorDetailLabel>{t('error.stack')}:</ErrorDetailLabel>
           <StackTrace>
-            <pre>{error.stack}</pre>
+            <pre>{displayStack}</pre>
           </StackTrace>
         </ErrorDetailItem>
       )}
@@ -510,13 +531,15 @@ const ErrorDetailContent: React.FC<ErrorDetailContentInternalProps> = ({
       return
     }
 
+    const errorForCopy = sanitizeLegacyClaudeEdeError(error)
+
     let errorText: string
-    if (isSerializedAiSdkError(error)) {
-      errorText = formatAiSdkError(error)
-    } else if (isSerializedError(error)) {
-      errorText = formatError(error)
+    if (isSerializedAiSdkError(errorForCopy)) {
+      errorText = formatAiSdkError(errorForCopy)
+    } else if (isSerializedError(errorForCopy)) {
+      errorText = formatError(errorForCopy)
     } else {
-      errorText = safeToString(error)
+      errorText = safeToString(errorForCopy)
     }
 
     void navigator.clipboard.writeText(errorText)
