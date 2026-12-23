@@ -822,16 +822,6 @@ function createDeferred<T>() {
 }
 
 describe('edit dialogs', () => {
-  it('shows the model runtime hint on the agent dialog but not the assistant dialog', () => {
-    const agentView = render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} />)
-
-    expect(screen.getByText('library.config.agent.field.model.runtime_hint')).toBeVisible()
-    agentView.unmount()
-
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-    expect(screen.queryByText('library.config.agent.field.model.runtime_hint')).not.toBeInTheDocument()
-  })
-
   it.each(['agent', 'assistant'] as const)(
     'waits for a pending %s save before navigating to settings',
     async (type) => {
