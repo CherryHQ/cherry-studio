@@ -919,7 +919,8 @@ function buildAgentOptions(
   const effectiveBudgetTokens = resolveEffectiveThinkingBudget(
     effectiveProviderOptions,
     sdkConfig.providerOptionsKey,
-    reasoning.budgetTokens
+    reasoning.budgetTokens,
+    endpointType
   )
   const maxOutputTokens = adjustMaxOutputTokensForReasoning(requestedMaxOutputTokens, endpointType, {
     budgetTokens: effectiveBudgetTokens
@@ -1011,19 +1012,28 @@ function buildAgentOptions(
   }
 }
 
+/**
+ * `@ai-sdk/anthropic` defaults `budget_tokens` to 1024 when `thinking.type === 'enabled'`
+ * omits `budgetTokens` and adds it onto `maxOutputTokens` (`max_tokens = maxOutputTokens + 1024`).
+ */
+const ANTHROPIC_DEFAULT_THINKING_BUDGET_TOKENS = 1024
+
 function resolveEffectiveThinkingBudget(
   providerOptions: ProviderOptions,
   providerOptionsKey: string,
-  fallbackBudgetTokens: number | undefined
+  fallbackBudgetTokens: number | undefined,
+  endpointType: EndpointType | undefined
 ): number | undefined {
   const thinking = providerOptions[providerOptionsKey]?.thinking
   if (thinking === undefined) return fallbackBudgetTokens
   if (thinking === null || typeof thinking !== 'object' || Array.isArray(thinking)) return undefined
 
   const thinkingOptions = thinking as Record<string, unknown>
-  return thinkingOptions.type === 'enabled' && typeof thinkingOptions.budgetTokens === 'number'
-    ? thinkingOptions.budgetTokens
-    : undefined
+  if (thinkingOptions.type !== 'enabled') return undefined
+  if (typeof thinkingOptions.budgetTokens === 'number' && Number.isFinite(thinkingOptions.budgetTokens)) {
+    return thinkingOptions.budgetTokens
+  }
+  return endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? ANTHROPIC_DEFAULT_THINKING_BUDGET_TOKENS : undefined
 }
 
 /**
