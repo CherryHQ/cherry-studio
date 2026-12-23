@@ -6,7 +6,12 @@ import { dialog } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ExperimentTransport } from '@cherrystudio/analytics-client'
-import { experimentBucket, StagedExperiment } from '@cherrystudio/analytics-client/node'
+import {
+  type ExperimentDefinition,
+  ExperimentRegistry,
+  experimentBucket,
+  StagedExperiment
+} from '@cherrystudio/analytics-client/node'
 import { BaseService } from '@main/core/lifecycle'
 import { analyticsRequestSchemas } from '@shared/ipc/schemas/analytics'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
@@ -117,6 +122,15 @@ afterEach(() => {
   vi.unstubAllGlobals()
   rmSync(dir, { recursive: true, force: true })
 })
+it('accepts all shipped experiment definitions without runtime fallback', () => {
+  const definitions = import.meta.glob<ExperimentDefinition>('../analytics/experiments/*.experiment.ts', {
+    eager: true,
+    import: 'default'
+  })
+  expect(Object.values(definitions)).toContain(loginDefinition)
+  expect(() => new ExperimentRegistry(experimentHost, Object.values(definitions))).not.toThrow()
+})
+
 describe('login experiment', () => {
   it('keeps renderer events scoped to a known experiment and allowed provider', async () => {
     const input = analyticsRequestSchemas['analytics.experiments.track'].input

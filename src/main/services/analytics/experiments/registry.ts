@@ -17,10 +17,7 @@ export const experimentHost = {
 }
 
 export function createExperiments() {
-  try {
-    return new ExperimentRegistry(experimentHost, Object.values(definitions))
-  } catch {
-    loggerService.withContext('Experiments').warn('Invalid experiment configuration, using default variants')
-    return new ExperimentRegistry(experimentHost, [])
-  }
+  return new ExperimentRegistry(experimentHost, Object.values(definitions), () => {
+    loggerService.withContext('Experiments').warn('Ignoring invalid experiment definition')
+  })
 }

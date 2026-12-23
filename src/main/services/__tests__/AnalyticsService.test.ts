@@ -113,6 +113,7 @@ beforeEach(() => {
   for (const key of Object.keys(captured.prefHandlers)) {
     delete captured.prefHandlers[key]
   }
+  captured.preferenceValues['app.user.id'] = 'test-client-id'
   captured.preferenceValues['app.privacy.data_collection.enabled'] = true
   captured.preferenceValues['app.privacy.policy_version'] = LATEST_PRIVACY_POLICY_VERSION
   destroyResolvers = []

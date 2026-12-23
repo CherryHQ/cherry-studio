@@ -59,7 +59,14 @@ export class AnalyticsService extends BaseService implements Activatable {
     const enabled = hasAnalyticsConsent()
     const revoke = this.desiredEnabled && !enabled
     this.desiredEnabled = enabled
-    if (revoke) void this.experiments.revoke().catch(() => logger.warn('Experiment withdrawal failed'))
+    if (revoke) {
+      void this.experiments
+        .revoke()
+        .then((status) => {
+          if (status !== 'confirmed') logger.warn('Experiment withdrawal not confirmed', { status })
+        })
+        .catch(() => logger.warn('Experiment withdrawal failed'))
+    }
     this.reconciler.request()
   }
 

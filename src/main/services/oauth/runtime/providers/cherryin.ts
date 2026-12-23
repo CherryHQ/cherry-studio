@@ -1,9 +1,9 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 import { net } from 'electron'
 
 import { application } from '@application'
-import { bindAccount } from '@main/services/analytics/attribution'
+import { bindAccount, clearAccount } from '@main/services/analytics/attribution'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { ApiKeysResponseSchema, CHERRYIN_CONFIG, validateCherryInApiHost } from '../../CherryInOAuthConfig'
@@ -55,6 +55,7 @@ async function fetchCherryInApiKeys(accessToken: string, apiHost: string) {
 
 export const cherryInOAuthProvider = {
   providerId: SystemProviderIds.cherryin,
+  disposeSessionResources: () => clearAccount('cherryin'),
   clientId: CHERRYIN_CONFIG.CLIENT_ID,
   transport: {
     hosts: ['127.0.0.1'],
@@ -86,13 +87,15 @@ export const cherryInOAuthProvider = {
 
 function associate(apiHost: string, accessToken: string, identity: string, context?: CherryInOAuthContext) {
   if (apiHost === CHERRYIN_CONFIG.ALLOWED_HOSTS[0]) {
+    const fingerprint = createHash('sha256').update(accessToken).digest('hex')
     bindAccount('cherryin', identity, async (request) => {
       const current = await application
         .get('OAuthRuntimeService')
         .getValidAccessToken(SystemProviderIds.cherryin, context)
-      if (current?.accessToken !== accessToken) throw new Error('CherryIN session changed')
+      if (!current?.accessToken || createHash('sha256').update(current.accessToken).digest('hex') !== fingerprint)
+        throw new Error('CherryIN session changed')
       const headers = new Headers(request.headers)
-      headers.set('Authorization', 'Bearer ' + accessToken)
+      headers.set('Authorization', 'Bearer ' + current.accessToken)
       return net.fetch(apiHost + '/api/v1/oauth/experiments/bind', { ...request, headers })
     })
   }

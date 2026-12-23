@@ -10,3 +10,11 @@ export function bindAccount(
     .then(() => application.get('AnalyticsService').experiments.bindAccount(source, identity, send))
     .catch(() => undefined)
 }
+
+export function clearAccount(source: string) {
+  try {
+    application.get('AnalyticsService').experiments.clearAccount(source)
+  } catch {
+    // Session disposal also runs during shutdown, after analytics has stopped.
+  }
+}
