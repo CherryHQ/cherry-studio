@@ -412,41 +412,6 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
             />
           </SettingRow>
           <SettingDivider className={settingsFlatDividerClassName} />
-          <MessageProcessPreview
-            thoughtAutoCollapse={thoughtAutoCollapse}
-            keepIntermediateAssistantText={keepIntermediateAssistantText}
-            expandLiveProcess={expandLiveProcess}
-            view={processPreviewView}
-            onViewChange={setProcessPreviewView}
-          />
-          <SettingDivider className={settingsFlatDividerClassName} />
-          <SettingRow id="setting-appearance-thought-auto-collapse" className="scroll-mt-6">
-            <SettingSwitch
-              checked={thoughtAutoCollapse}
-              onCheckedChange={handleThoughtAutoCollapseChange}
-              label={t('chat.settings.thought_auto_collapse.label')}
-              hint={t('chat.settings.thought_auto_collapse.tip')}
-            />
-          </SettingRow>
-          <SettingDivider className={settingsFlatDividerClassName} />
-          <SettingRow id="setting-appearance-keep-intermediate-text" className="scroll-mt-6">
-            <SettingSwitch
-              checked={keepIntermediateAssistantText}
-              onCheckedChange={handleKeepIntermediateTextChange}
-              label={t('settings.messages.keep_intermediate_text.label')}
-              hint={t('settings.messages.keep_intermediate_text.hint')}
-            />
-          </SettingRow>
-          <SettingDivider className={settingsFlatDividerClassName} />
-          <SettingRow id="setting-appearance-expand-live-process" className="scroll-mt-6">
-            <SettingSwitch
-              checked={expandLiveProcess}
-              onCheckedChange={handleExpandLiveProcessChange}
-              label={t('settings.messages.expand_live_process.label')}
-              hint={t('settings.messages.expand_live_process.hint')}
-            />
-          </SettingRow>
-          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-user-message-default-expanded" className="scroll-mt-6">
             <SettingSwitch
               checked={userMessageDefaultExpanded}
@@ -546,6 +511,45 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               ]}
             />
           </div>
+        </>
+      )}
+      {renderSection(
+        t('settings.messages.process_preview.section_title'),
+        <>
+          <MessageProcessPreview
+            thoughtAutoCollapse={thoughtAutoCollapse}
+            keepIntermediateAssistantText={keepIntermediateAssistantText}
+            expandLiveProcess={expandLiveProcess}
+            view={processPreviewView}
+            onViewChange={setProcessPreviewView}
+          />
+          <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow id="setting-appearance-thought-auto-collapse" className="scroll-mt-6">
+            <SettingSwitch
+              checked={thoughtAutoCollapse}
+              onCheckedChange={handleThoughtAutoCollapseChange}
+              label={t('chat.settings.thought_auto_collapse.label')}
+              hint={t('chat.settings.thought_auto_collapse.tip')}
+            />
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow id="setting-appearance-keep-intermediate-text" className="scroll-mt-6">
+            <SettingSwitch
+              checked={keepIntermediateAssistantText}
+              onCheckedChange={handleKeepIntermediateTextChange}
+              label={t('settings.messages.keep_intermediate_text.label')}
+              hint={t('settings.messages.keep_intermediate_text.hint')}
+            />
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow id="setting-appearance-expand-live-process" className="scroll-mt-6">
+            <SettingSwitch
+              checked={expandLiveProcess}
+              onCheckedChange={handleExpandLiveProcessChange}
+              label={t('settings.messages.expand_live_process.label')}
+              hint={t('settings.messages.expand_live_process.hint')}
+            />
+          </SettingRow>
         </>
       )}
       {renderSection(
