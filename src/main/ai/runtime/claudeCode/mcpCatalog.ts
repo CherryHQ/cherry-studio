@@ -25,7 +25,7 @@ import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/dat
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { McpTool } from '@shared/types/mcp'
-import { mcpToolTitle } from '@shared/utils/mcp'
+import { isBrowserMcpServer, mcpToolTitle } from '@shared/utils/mcp'
 
 import type { McpToolDisplayMetadata } from './types'
 
@@ -203,12 +203,20 @@ export async function buildMcpToolMetadata(
       return []
     }
   })
+  // The legacy browser bridge registers nothing either, so it labels afterwards too and
+  // cannot make a `cherry-browser` namesake's plain aliases ambiguous by mount order.
+  const claimsName = (server: McpServer) => server.isActive !== false && !isBrowserMcpServer(server)
   for (const { mcpId, server } of [
-    ...resolved.filter(({ server }) => server.isActive !== false),
-    ...resolved.filter(({ server }) => server.isActive === false)
+    ...resolved.filter(({ server }) => claimsName(server)),
+    ...resolved.filter(({ server }) => !claimsName(server))
   ]) {
     try {
-      const claimedName = server.isActive === false ? null : claimMountedName(server.name || mcpId, server.id)
+      // Registration skips the legacy browser bridge unclaimed; label it like an inactive
+      // server so it cannot take `cherry-browser` from a server registering under that name.
+      const claimedName =
+        server.isActive === false || isBrowserMcpServer(server)
+          ? null
+          : claimMountedName(server.name || mcpId, server.id)
 
       const tools = mcpService.listTools(server.id, { audience: 'model' })
       for (const tool of tools) {
