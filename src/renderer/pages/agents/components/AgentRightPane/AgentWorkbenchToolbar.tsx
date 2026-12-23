@@ -32,7 +32,6 @@ import { useWorkbenchShortcutLabel } from './AgentWorkbenchShortcuts'
 const toolbarButtonClass = 'size-6.5 shrink-0 rounded-lg [corner-shape:superellipse(1.35)]'
 const TOPBAR_LEFT_RESERVED_WIDTH = 260
 const TOPBAR_FIXED_RIGHT_RESERVE = 124
-const DOCK_TOGGLES_WIDTH = 56
 
 function ToolbarPinButton({
   tool,
@@ -46,16 +45,15 @@ function ToolbarPinButton({
   onCustomize: () => void
 }) {
   const { t } = useTranslation()
-  const ariaLabel = tool.warningLabel ?? tool.label
 
   return (
     <ContextMenu>
-      <Tooltip content={ariaLabel} placement="bottom" delay={600} asChild>
+      <Tooltip content={tool.label} placement="bottom" delay={600} asChild>
         <ContextMenuTrigger asChild>
           <Button
             size="icon-sm"
             variant={tool.isActive ? 'secondary' : 'ghost'}
-            aria-label={ariaLabel}
+            aria-label={tool.label}
             aria-pressed={tool.isActive}
             data-testid={`workbench-pin-${tool.id}`}
             data-active={tool.isActive ? 'true' : undefined}
@@ -64,18 +62,10 @@ function ToolbarPinButton({
               'relative',
               tool.isActive
                 ? 'bg-accent text-foreground'
-                : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
-              tool.hasWarning && !tool.isActive && 'text-warning'
+                : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
             )}
             onClick={() => onSelect(tool)}>
             <WorkbenchToolIcon icon={tool.icon} pluginId={tool.descriptor.pluginId} className="size-3.5" />
-            {tool.hasWarning && (
-              <span
-                aria-hidden="true"
-                data-testid={`workbench-pin-${tool.id}-warning`}
-                className="absolute top-1 right-1 size-1.5 rounded-full bg-warning"
-              />
-            )}
           </Button>
         </ContextMenuTrigger>
       </Tooltip>
@@ -102,16 +92,8 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
   detailsContent: ReactNode
 }) {
   const { t } = useTranslation()
-  const {
-    dockState,
-    rightWorkbenchOpen,
-    pinnedTools,
-    openTool,
-    closeGroupAndRestoreFocus,
-    reorderPins,
-    togglePin,
-    setCustomizeOpen
-  } = useAgentWorkbench()
+  const { dockState, pinnedTools, openTool, closeGroupAndRestoreFocus, reorderPins, togglePin, setCustomizeOpen } =
+    useAgentWorkbench()
 
   const toolbarRef = useRef<HTMLDivElement>(null)
   const [availablePinWidth, setAvailablePinWidth] = useState<number | null>(null)
@@ -128,8 +110,7 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
         setAvailablePinWidth(null)
         return
       }
-      const reserve = TOPBAR_FIXED_RIGHT_RESERVE - (rightWorkbenchOpen ? DOCK_TOGGLES_WIDTH : 0)
-      setAvailablePinWidth(Math.max(0, topbarWidth - TOPBAR_LEFT_RESERVED_WIDTH - reserve))
+      setAvailablePinWidth(Math.max(0, topbarWidth - TOPBAR_LEFT_RESERVED_WIDTH - TOPBAR_FIXED_RIGHT_RESERVE))
     }
 
     updateAvailableWidth()
@@ -137,7 +118,7 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
     const observer = new ResizeObserver(updateAvailableWidth)
     observer.observe(topbarEl)
     return () => observer.disconnect()
-  }, [rightWorkbenchOpen])
+  }, [])
 
   const { visiblePins, overflowPins } = useMemo(
     () => computeToolbarPinOverflow(pinnedTools, availablePinWidth),
@@ -198,11 +179,7 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
                 key={tool.id}
                 data-testid={`workbench-pin-overflow-item-${tool.id}`}
                 onSelect={() => handlePinSelect(tool)}>
-                <WorkbenchToolIcon
-                  icon={tool.icon}
-                  pluginId={tool.descriptor.pluginId}
-                  className={cn('size-3.5', tool.hasWarning && 'text-warning')}
-                />
+                <WorkbenchToolIcon icon={tool.icon} pluginId={tool.descriptor.pluginId} className="size-3.5" />
                 <span className="min-w-0 flex-1 truncate">{tool.label}</span>
               </DropdownMenuItem>
             ))}
@@ -243,27 +220,16 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
         {detailsContent}
       </AgentSessionDetailsToggle>
 
-      {!rightWorkbenchOpen && <WorkbenchDockToggles />}
+      <WorkbenchDockToggles />
     </div>
   )
 })
 
 export function WorkbenchDockToggles() {
   const { t } = useTranslation()
-  const {
-    dockState,
-    isWorkbenchOpen,
-    hasCleanupWarning,
-    cleanupWarningLabel,
-    feasibility,
-    bottomToggleRef,
-    workbenchToggleRef,
-    toggleWorkbench
-  } = useAgentWorkbench()
-  const toggleLabel =
-    !isWorkbenchOpen && hasCleanupWarning && cleanupWarningLabel
-      ? cleanupWarningLabel
-      : t('agent.workbench.toggle_label')
+  const { dockState, rightWorkbenchOpen, feasibility, bottomToggleRef, workbenchToggleRef, toggleWorkbench } =
+    useAgentWorkbench()
+  const toggleLabel = t('agent.workbench.toggle_label')
   const bottomShortcut = useWorkbenchShortcutLabel('agent.workbench.toggle_bottom')
   const bottomDisabled = !dockState.openByGroup.bottom && !feasibility.bottom.feasible
   const bottomLabel = t('settings.shortcuts.workbench_toggle_bottom')
@@ -273,8 +239,7 @@ export function WorkbenchDockToggles() {
       {(['bottom', 'right'] as const).map((group) => {
         const bottom = group === 'bottom'
         const Icon = bottom ? PanelBottom : PanelRight
-        const open = dockState.openByGroup[group]
-        const warning = !bottom && !isWorkbenchOpen && hasCleanupWarning
+        const open = bottom ? dockState.openByGroup.bottom : rightWorkbenchOpen
         const label = bottom ? bottomLabel : open ? t('common.close_sidebar') : toggleLabel
         const tooltip =
           bottom && bottomDisabled ? (
@@ -297,18 +262,10 @@ export function WorkbenchDockToggles() {
               className={cn(
                 toolbarButtonClass,
                 'relative aria-disabled:opacity-50',
-                open ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
-                warning && 'text-warning'
+                open ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
               )}
               onClick={() => toggleWorkbench(group)}>
               <Icon className="size-3.5" />
-              {warning && (
-                <span
-                  aria-hidden="true"
-                  data-testid="agent-workbench-toggle-warning"
-                  className="absolute top-1 right-1 size-1.5 rounded-full bg-warning"
-                />
-              )}
             </Button>
           </Tooltip>
         )

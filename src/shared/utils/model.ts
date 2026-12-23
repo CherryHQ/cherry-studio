@@ -165,7 +165,7 @@ export const isSupportTopPModel = (model: Model): boolean =>
 export const isTemperatureTopPMutuallyExclusiveModel = (model: Model): boolean => {
   // Claude 4.5 reasoning models require this constraint
   const id = stripClaudeContextMarker(getRawModelId(model))
-  return /claude-(sonnet|opus|haiku)-4(-|.)5(?:-[\w-]+)?$/i.test(getLowerBaseModelName(id, '/'))
+  return /claude-(sonnet|opus|haiku)-4[.-]5(?:[@\-:][\w\-:]+)?$/i.test(getLowerBaseModelName(id, '/'))
 }
 
 /** Check if model has max temperature of 1 */
@@ -239,7 +239,7 @@ export const isGemini3Model = (model: Model): boolean => isGemini3ModelId(getRaw
 
 /** Gemini 4 uses level-based thinking and ignores sampling parameters. */
 export const isGemini4Model = (model: Model): boolean =>
-  /^gemini-4(?:[.-]|$)/.test(getLowerBaseModelName(getRawModelId(model)))
+  /^gemini-(?:4(?:[.-]|$)|helium(?:$|[ @:-]))/.test(getLowerBaseModelName(getRawModelId(model)))
 
 /** Check if model is a Grok model */
 export const isGrokModel = (model: Model): boolean =>

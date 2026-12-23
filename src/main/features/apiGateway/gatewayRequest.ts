@@ -15,7 +15,7 @@ import type { RetryPartData } from '@shared/data/types/uiParts'
 import { type ReasoningEffortOption, ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 
 import type { InputFormat, InputParamsMap, OutputFormat } from './adapters'
-import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
+import { assertGatewayModelAccess, type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
 
 const logger = loggerService.withContext('GatewayRequest')
 
@@ -24,6 +24,7 @@ type InputParams = InputParamsMap[InputFormat]
 
 /** Trusted object-call state; HTTP routes never populate this field. */
 export interface AgentGatewayContext {
+  cacheSessionId?: string
   agentSessionId: string
   replayRouteId?: string
   omitGeminiSignaturesFor?: ReadonlySet<number>
@@ -43,6 +44,14 @@ export interface MessageConfig {
   provider?: Provider
   /** Route-owned default when the caller did not supply internal reasoning options. */
   defaultReasoningEffort?: ReasoningEffortOption
+  /** Explicit caller override that takes precedence over internal reasoning headers. */
+  reasoningEffortOverride?: ReasoningEffortOption
+  /** Optional per-request idle timeout override (ms). */
+  idleTimeoutMs?: number
+  /** Optional per-request retry count override (defaults to 0 on gateway requests). */
+  maxRetries?: number
+  /** Opt-in to API-key failover and configured fallback models on caller-owned gateway requests. */
+  allowCallerFallbacks?: boolean
   modelId?: string
   /** Internal Agent-session hint carried by the Claude Code SDK gateway route. */
   fastMode?: boolean
@@ -102,11 +111,18 @@ export function readGatewayRequest(config: MessageConfig) {
   const isInternalRequest =
     config.agentContext !== undefined ||
     (config.requestHeaders ? application.get('ApiGatewayService').isInternalRequest(config.requestHeaders) : false)
-  const reasoningHeader = config.agentContext
-    ? config.agentContext.reasoningEffort
-    : isInternalRequest
-      ? config.requestHeaders?.get(CHERRY_REASONING_EFFORT_HEADER)
-      : null
+  const usesGatewayCatalog =
+    !isInternalRequest ||
+    (!config.agentContext &&
+      !!config.requestHeaders &&
+      !!application.get('ApiGatewayService').getCredentialScope(config.requestHeaders))
+  const reasoningHeader =
+    config.reasoningEffortOverride ??
+    (config.agentContext
+      ? config.agentContext.reasoningEffort
+      : isInternalRequest
+        ? config.requestHeaders?.get(CHERRY_REASONING_EFFORT_HEADER)
+        : null)
   const tierHeader = config.agentContext
     ? config.agentContext.serviceTier
     : isInternalRequest
@@ -135,6 +151,7 @@ export function readGatewayRequest(config: MessageConfig) {
     params,
     modelString,
     isInternalRequest,
+    usesGatewayCatalog,
     isInternalAnthropicAgentRequest,
     isStreaming,
     agentSessionId,
@@ -155,6 +172,8 @@ export async function resolveGatewayRequest(
   const modelAddress = continuation?.source.modelAddress ?? incoming.modelString
   const resolvedAddress =
     !continuation && resolvedTarget ? resolvedTarget : await resolveGatewayModelAddress(modelAddress, isInternalRequest)
+  // A continuation can select a different model from the one inspected before replay.
+  if (incoming.usesGatewayCatalog) await assertGatewayModelAccess(resolvedAddress, modelAddress)
   const { providerId, apiModelId: modelId, uniqueModelId, provider: resolvedProvider } = resolvedAddress
   const logContext = { providerId, modelId, ...(agentSessionId ? { agentSessionId } : {}) }
 

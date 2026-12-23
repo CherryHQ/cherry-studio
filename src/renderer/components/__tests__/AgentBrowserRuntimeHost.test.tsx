@@ -274,6 +274,35 @@ describe('AgentBrowserRuntimeHost', () => {
     expect(runtime.get('session-a')?.loading).toBe(false)
   })
 
+  it.each([
+    { scope: undefined, service: runtime, sessionId: 'session-a' },
+    { scope: 'topic', service: topicRuntime, sessionId: 'topic-a' }
+  ])('removes only the page that closed itself in $sessionId', async ({ scope, service, sessionId }) => {
+    if (scope) bridge.tabs = [{ id: 'tab-a', type: 'route', url: '/app/chat?topicId=topic-a', title: 'Chat' }]
+    const view = render(<AgentBrowserRuntimeHost />)
+    for (const pageId of ['page-a', 'page-b'])
+      act(() =>
+        bridge.listeners.get('browser.guest.ensure_requested')?.({
+          sessionId,
+          scope,
+          pageId,
+          url: `https://example.com/${pageId}`,
+          action: 'create',
+          activate: true
+        })
+      )
+    const [first, second] = view.getAllByTestId('webview-browser-guest')
+
+    act(() => {
+      second.dispatchEvent(new Event('close'))
+    })
+
+    expect(service.getPages(sessionId).map((page) => page.pageId)).toEqual(['page-a'])
+    expect(service.get(sessionId)?.pageId).toBe('page-a')
+    expect(view.getAllByTestId('webview-browser-guest')).toEqual([first])
+    await act(async () => {})
+  })
+
   it('clears only chat selections after an agent browser press, even behind a hidden Activity #messages', async () => {
     const outside = document.createElement('div')
     outside.textContent = 'Outside selection'

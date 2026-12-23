@@ -18,6 +18,7 @@ export const ReadToolSchema = z.object({
 
 // Tool definition with detailed description
 export const readToolDefinition = {
+  title: 'Read file',
   description: `Read a workspace file with line numbers, up to 2000 lines. Use offset and limit for long files.`,
   inputSchema: ReadToolSchema
 }

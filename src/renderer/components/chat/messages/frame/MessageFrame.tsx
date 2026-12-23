@@ -34,6 +34,7 @@ import {
 } from '../MessageListProvider'
 import { getSessionDeliveryProblem } from '../tools/agent/sessionDeliveryStatus'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
+import { highlightLocatedMessage, LOCATE_HIGHLIGHT_DELAY_MS } from '../utils/dispatchLocateMessage'
 import { getMessageListItemModel } from '../utils/messageListItem'
 import { getScheduledRunReport } from '../utils/scheduledRunReport'
 import MessageAttachments from './MessageAttachments'
@@ -115,7 +116,10 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const handleStartEditing = useCallback(
     (messageId: string) => {
       if (canStartEditing && messageId === message.id) {
-        actions.startEditing?.(message, messageParts, { lockedMentionedModels })
+        actions.startEditing?.(message, messageParts, {
+          // Consumers apply locking only when there are multiple direct models.
+          lockedMentionedModels
+        })
       }
     },
     [actions, canStartEditing, lockedMentionedModels, message, messageParts]
@@ -161,17 +165,9 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           setTimeoutTimer(
             'messageHighlightHandler',
             () => {
-              const classList = messageContainerRef.current?.classList
-              classList?.add('animation-locate-highlight')
-
-              const handleAnimationEnd = () => {
-                classList?.remove('animation-locate-highlight')
-                messageContainerRef.current?.removeEventListener('animationend', handleAnimationEnd)
-              }
-
-              messageContainerRef.current?.addEventListener('animationend', handleAnimationEnd)
+              if (messageContainerRef.current) highlightLocatedMessage(messageContainerRef.current)
             },
-            500
+            LOCATE_HIGHLIGHT_DELAY_MS
           )
         }
       }
@@ -645,7 +641,7 @@ const UserBubbleMessage = ({
         <UserMessageNotice message={message} />
       </MessageUserLayout>
       {!isEditing && (
-        <div className="MessageFooter relative mt-1 mr-[30px] flex min-h-6.5 w-[calc(100%-30px)] max-w-full items-center justify-end text-xs leading-none text-foreground-tertiary">
+        <div className="MessageFooter relative mt-1 flex min-h-6.5 w-full max-w-full items-center justify-end text-xs leading-none text-foreground-tertiary">
           <div className={cn(USER_MESSAGE_FOOTER_ACTIONS_CLASS, 'justify-end')}>
             <span className="shrink-0">{dayjs(message.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}</span>
             <MessageMenuBar

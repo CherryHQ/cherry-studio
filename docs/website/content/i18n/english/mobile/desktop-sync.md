@@ -11,7 +11,7 @@ Reuse supported model providers already configured in Cherry Studio on your comp
 ## Connect your computer
 
 1. Keep desktop running. Prefer the same local network for first setup; an already configured reachable domain, port, or secure connection follows its actual address.
-2. Open **Device connections** on desktop and display its pairing QR code.
+2. Open **Phone Remote** on desktop and display its pairing QR code.
 3. On mobile, open **Settings → Device connections → Scan QR code**. Allow camera and local-network permissions when requested.
 4. Complete pairing and configuration-sync authorization on both devices. After pairing from Settings, start synchronization from device details; onboarding continues through import and model selection.
 
@@ -70,6 +70,6 @@ On iPhone/iPad, enable Cherry Studio's local-network permission in system settin
 
 ## Does removing a device revoke both sides?
 
-**Remove device** on mobile removes only that phone's saved connection credentials. To revoke desktop authorization too, remove the mobile device in desktop's Device connections.
+**Remove device** on mobile removes only that phone's saved connection credentials. To revoke desktop authorization too, remove the mobile device in desktop's Phone Remote.
 
 Configuration import is not a full backup. Use [Backup and restore](backup-and-restore.md) before changing devices, or [export selected work](sharing-and-export.md).

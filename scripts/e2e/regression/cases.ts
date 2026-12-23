@@ -186,7 +186,7 @@ export const REGRESSION_CASES = [
   },
   {
     id: 'MP-139',
-    title: 'Tool settings (web search, file processing)',
+    title: 'Tool settings (file processing)',
     tasks: ['mcp-skills'],
     phase: 'integrations',
     capabilities: []

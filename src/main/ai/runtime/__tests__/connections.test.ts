@@ -1527,10 +1527,12 @@ describe('local protocol processes', () => {
     const models = [
       { id, name: 'K2.8 Preview', _meta: hint },
       { id: 'kimi-code/k3-256k', name: 'K3-256k' },
-      { id, name: 'Different release' }
+      { id, name: 'Different release' },
+      { id: 'kimi-code/k3.2-flash', name: 'K3.2 Flash' },
+      { id: 'kimi-code/k3.1-pro', name: 'K3.1 Pro' }
     ]
     try {
-      const [preview, restricted, unknown] = enrichLocalAgentModels(models, 'kimi')
+      const [preview, restricted, unknown, flash, pro] = enrichLocalAgentModels(models, 'kimi')
       expect(preview).toMatchObject({
         id,
         name: 'K2.8 Preview',
@@ -1542,6 +1544,19 @@ describe('local protocol processes', () => {
       })
       expect(restricted).toMatchObject({ id: 'kimi-code/k3-256k', registryModel: { id: 'kimi-k3' } })
       expect(unknown).toEqual(models[2])
+      expect(pro).toMatchObject({ id: 'kimi-code/k3.1-pro', registryModel: { id: 'kimi-k3-1-pro' } })
+      expect(flash).toMatchObject({
+        id: 'kimi-code/k3.2-flash',
+        registryModel: {
+          capabilities: expect.arrayContaining([
+            'function-call',
+            'reasoning',
+            'image-recognition',
+            'video-recognition'
+          ]),
+          inputModalities: ['text', 'image', 'video']
+        }
+      })
       const [oss, orchestrator] = enrichLocalAgentModels(
         [
           { id: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)' },
@@ -3964,6 +3979,9 @@ describe('local protocol processes', () => {
     const sending = connection.send(input)
 
     const writeApproval = await waitForApproval(events)
+    expect(
+      ToolApprovalPromptSchema.parse(writeApproval.request.providerMetadata?.cherry?.approval).denialDelivery
+    ).toBeUndefined()
     const writeSessionOpt = ToolApprovalPromptSchema.parse(
       writeApproval.request.providerMetadata?.cherry?.approval
     ).options.find((option) => option.decision === 'acceptForSession')
@@ -4194,6 +4212,9 @@ describe('local protocol processes', () => {
     await agyWarn.connection.start(cwd)
     const sending = agyWarn.connection.send(input)
     const approval = await waitForApproval(agyWarn.events)
+    expect(ToolApprovalPromptSchema.parse(approval.request.providerMetadata?.cherry?.approval).denialDelivery).toBe(
+      'followUp'
+    )
     const options = ToolApprovalPromptSchema.parse(approval.request.providerMetadata?.cherry?.approval).options
     expect(options).toContainEqual({
       optionId: 'always-native',
@@ -4333,7 +4354,7 @@ describe('local protocol processes', () => {
     await closeAndDrain()
   })
 
-  async function createInlineAcp(name: string, scriptBody: string) {
+  async function createInlineAcp(name: string, scriptBody: string, presetId?: string) {
     const scriptPath = path.join(cwd, `${name}.mjs`)
     await writeFile(
       scriptPath,
@@ -4367,6 +4388,7 @@ describe('local protocol processes', () => {
       ].join('\n')
     )
     const config: LocalAgentConfiguration = {
+      presetId,
       enabled: true,
       executableOverride: process.execPath,
       args: [scriptPath],
@@ -4388,6 +4410,104 @@ describe('local protocol processes', () => {
       }
     }
   }
+
+  it.each([
+    [
+      'deepagents',
+      { title: 'Writing file', kind: 'edit', input: { file_path: '/repo/a.ts', content: 'after' } },
+      { content: [{ type: 'content', content: { type: 'text', text: 'saved' } }] },
+      { kind: 'write', filePath: '/repo/a.ts', content: 'after' }
+    ],
+    [
+      'snow',
+      { title: 'filesystem-replaceedit' },
+      {
+        result: JSON.stringify({
+          filePath: '/repo/a.ts',
+          completeOldContent: 'keep\nold',
+          completeNewContent: 'keep\nnew'
+        })
+      },
+      { kind: 'edit', filePath: '/repo/a.ts', newStartLine: 1, newString: 'keep\nnew' }
+    ],
+    [
+      'qoder-global',
+      {
+        title: 'Edit a.ts',
+        kind: 'edit',
+        rawInput: { file_path: '/repo/a.ts', content: 'after' },
+        content: [{ type: 'diff', path: '/repo/a.ts', oldText: 'before', newText: 'after' }]
+      },
+      { content: [{ type: 'content', content: { type: 'text', text: 'saved' } }] },
+      { kind: 'write', filePath: '/repo/a.ts', hunks: [{ oldString: 'before', newString: 'after' }] }
+    ]
+  ] as const)(
+    'retains %s file evidence through SDK parsing and completion',
+    async (preset, initial, completed, expected) => {
+      const { connection, events, closeAndDrain } = await createInlineAcp(
+        'file-evidence',
+        `
+      function handleMessage({ id, method }) {
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's1' })
+        if (method !== 'session/prompt') return
+        update('s1', {sessionUpdate:'tool_call',toolCallId:'file',status:'pending',...${JSON.stringify(initial)}})
+        update('s1', {sessionUpdate:'tool_call_update',toolCallId:'file',status:'completed',...${JSON.stringify(completed)}})
+        reply(id, {stopReason:'end_turn'})
+      }
+      `,
+        preset
+      )
+      await connection.start(cwd)
+      await connection.send(input)
+      await closeAndDrain()
+      expect(
+        observedParts(events).find((part) => part.type === 'dynamic-tool' && part.state === 'output-available')
+      ).toMatchObject({ callProviderMetadata: { cherry: { canonicalTool: expected } } })
+    }
+  )
+
+  it.each(['opencode', 'kilo'])('keeps completed %s write diffs alongside the native receipt', async (preset) => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'write-evidence',
+      `
+      function handleMessage({ id, method }) {
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's1' })
+        if (method !== 'session/prompt') return
+        for (const [toolCallId, oldText] of [['create', null], ['overwrite', 'before']]) {
+          update('s1', {
+            sessionUpdate: 'tool_call', toolCallId, title: 'write', kind: 'edit', status: 'in_progress',
+            rawInput: { filePath: 'a.ts', content: 'requested' }
+          })
+          update('s1', {
+            sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', rawOutput: 'saved',
+            content: [{ type: 'diff', path: 'a.ts', oldText, newText: 'written' }]
+          })
+        }
+        reply(id, { stopReason: 'end_turn' })
+      }
+      `,
+      preset
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+    const parts = observedParts(events).filter(
+      (part) => part.type === 'dynamic-tool' && part.state === 'output-available'
+    )
+    for (const [toolCallId, evidence] of [
+      ['create', { created: true }],
+      ['overwrite', { hunks: [{ oldString: 'before', newString: 'written' }] }]
+    ] as const) {
+      expect(parts.find((part) => part.type === 'dynamic-tool' && part.toolCallId === toolCallId)).toMatchObject({
+        output: 'saved',
+        callProviderMetadata: {
+          cherry: { canonicalTool: { kind: 'write', filePath: 'a.ts', content: 'written', ...evidence } }
+        }
+      })
+    }
+  })
 
   it('merges permission toolCall into toolInputs/timeline and preserves content diffs alongside rawOutput', async () => {
     const { connection, events, closeAndDrain } = await createInlineAcp(
@@ -5553,6 +5673,30 @@ describe('local protocol processes', () => {
     await closeAndDrain()
   })
 
+  it('exposes an ACP child waiting for input in the background snapshot', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'subagent-needs-action',
+      `
+      function handleMessage({ id, method }) {
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-root' })
+        if (method === 'session/prompt') {
+          update('s-root', {
+            sessionUpdate: 'subagent_update', sessionId: 'child', state: { state: 'requires_action' }
+          })
+          return reply(id, { stopReason: 'end_turn' })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+    expect(events.filter((event) => event.type === 'background-tasks').flatMap((event) => event.tasks)).toContainEqual(
+      expect.objectContaining({ id: 'child', type: 'subagent', requiresAction: true })
+    )
+  })
+
   it('republishes background-task-event when a running subagent gains or loses cancel capability without a state update', async () => {
     const { connection, events, closeAndDrain } = await createInlineAcp(
       'subagent-capability-transition',
@@ -6317,7 +6461,7 @@ describe('local protocol processes', () => {
             sessionUpdate: 'tool_call',
             toolCallId: 'kb-mid-1',
             title: 'kb_search',
-            name: 'mcp__cherry-tools__kb_search',
+            name: 'mcp__knowledge__kb_search',
             kind: 'search',
             status: 'in_progress',
             rawInput: { query: 'canonical tools' }

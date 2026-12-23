@@ -319,8 +319,15 @@ export function extractProviderErrorFromValidationValue(value: unknown): Validat
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const payload = value as Record<string, unknown>
   const errorValue = payload.error
-  if (!errorValue || typeof errorValue !== 'object' || Array.isArray(errorValue)) return undefined
-  const errorRecord = errorValue as Record<string, unknown>
+  const isNestedError = errorValue !== null && typeof errorValue === 'object' && !Array.isArray(errorValue)
+  // Also unwrap flat provider error envelopes (`{ code, message }`, e.g. DashScope InvalidParameter).
+  const isFlatError =
+    !isNestedError &&
+    (typeof payload.type !== 'string' || !payload.type.startsWith('response.')) &&
+    (typeof payload.code === 'string' || (typeof payload.code === 'number' && Number.isInteger(payload.code))) &&
+    typeof payload.message === 'string'
+  if (!isNestedError && !isFlatError) return undefined
+  const errorRecord = (isNestedError ? errorValue : payload) as Record<string, unknown>
 
   const rawMessage = redactSecretTokens(providerPayloadText(errorRecord.message))
   if (!rawMessage) return undefined
@@ -357,7 +364,8 @@ export function extractProviderErrorFromValidationValue(value: unknown): Validat
   }
 
   const classified = classifyErrorCategory({
-    text: [rawMessage, type, typeof code === 'string' ? code : ''].filter(Boolean).join('\n'),
+    text: rawMessage,
+    codes: [type, typeof code === 'string' ? code : ''].filter(Boolean).join('\n'),
     status
   })
   // A structured provider error payload arrived over a completed HTTP exchange, never a local network error.

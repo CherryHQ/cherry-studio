@@ -54,7 +54,6 @@ vi.mock('@renderer/components/CopyButton', () => ({
     textToCopy: string
     successFeedback?: 'toast' | 'icon'
   }) => {
-    void successFeedback
     return <button type="button" data-copy-text={textToCopy} {...props} />
   }
 }))

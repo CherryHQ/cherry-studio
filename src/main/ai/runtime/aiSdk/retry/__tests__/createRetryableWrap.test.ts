@@ -14,7 +14,7 @@ import { getTerminalModelError } from '../../../../utils/retryError'
 import { serializeError } from '../../../../utils/serializeError'
 import { createCustomParamsFetch } from '../../params/customParamsFetch'
 import { providerErrorBoundaryMiddleware } from '../../params/features/providerErrorBoundary'
-import { applyChatTokenFieldRetry, observeChatBudgetPlugin } from '../chatTokenFieldRetry'
+import { applyChatBodyRetry, observeChatBodyPlugin } from '../chatBodyRetry'
 import type { FallbackResolver, RetryFallback } from '../createRetryableWrap'
 import type { RetryPolicy } from '../retryPolicy'
 
@@ -650,13 +650,103 @@ describe('createRetryableWrap', () => {
     expect(budgets).toEqual([8192])
   })
 
+  const toolRejection =
+    "Function tools with reasoning_effort are not supported for relay-alias in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'."
+  it.each([
+    { scenario: 'custom effort', effort: 'high', tools: true, message: toolRejection, expected: ['high', 'none'] },
+    { scenario: 'compatible host', effort: 'high', tools: true, message: '', expected: ['high'] },
+    {
+      scenario: 'unrelated error',
+      effort: 'high',
+      tools: true,
+      message: 'invalid reasoning_effort',
+      expected: ['high']
+    },
+    { scenario: 'no tools', effort: 'high', tools: false, message: toolRejection, expected: ['high'] },
+    { scenario: 'already off', effort: 'none', tools: true, message: toolRejection, expected: ['none'] },
+    {
+      scenario: 'repeated rejection',
+      effort: 'medium',
+      tools: true,
+      message: toolRejection,
+      expected: ['medium', 'none']
+    }
+  ])(
+    'repairs function tool reasoning only on explicit rejection ($scenario)',
+    async ({ scenario, effort, tools, message, expected }) => {
+      const requests: Record<string, unknown>[] = []
+      const providerFetch: typeof fetch = async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)))
+        if (message && (requests.length === 1 || scenario === 'repeated rejection')) {
+          return Response.json({ error: { message } }, { status: 400 })
+        }
+        return Response.json({
+          id: 'answer',
+          created: 0,
+          model: 'relay-alias',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+        })
+      }
+      const fetch = createCustomParamsFetch(providerFetch, { reasoning_effort: effort }, true)
+      const model = await resolveLanguageModel('openai-chat', { apiKey: 'fixture', fetch }, 'relay-alias', [
+        observeChatBodyPlugin
+      ])
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ enabled: false }),
+        requestRepairRetries: 3
+      })!
+      const result = wrap(model).doGenerate({
+        prompt: [],
+        tools: tools ? [{ type: 'function', name: 'lookup', inputSchema: { type: 'object' } }] : undefined
+      })
+      if (!message || scenario === 'custom effort') {
+        await expect(result).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+      } else {
+        await expect(Promise.resolve(result).catch(getTerminalModelError)).resolves.toMatchObject({
+          statusCode: 400,
+          message
+        })
+      }
+      expect(requests.map((body) => body.reasoning_effort)).toEqual(expected)
+      if (expected.length === 2) expect(requests[1]).toEqual({ ...requests[0], reasoning_effort: 'none' })
+    }
+  )
+
+  it('repairs SDK reasoning on a rejected stream without changing the next call', async () => {
+    const efforts: unknown[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      efforts.push(JSON.parse(String(init?.body)).reasoning_effort)
+      if (efforts.length === 1) return Response.json({ error: { message: toolRejection } }, { status: 400 })
+      return new Response('data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+    }
+    const fetch = createCustomParamsFetch(providerFetch, {}, true)
+    const model = await resolveLanguageModel('openai-chat', { apiKey: 'fixture', fetch }, 'gpt-5.6-luna', [
+      observeChatBodyPlugin
+    ])
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    const wrapped = wrap(model)
+    const options: LanguageModelV3CallOptions = {
+      prompt: [],
+      tools: [{ type: 'function', name: 'lookup', inputSchema: { type: 'object' } }],
+      providerOptions: { openai: { reasoningEffort: 'high' } }
+    }
+    await collectStream((await wrapped.doStream(options)).stream)
+    await collectStream((await wrapped.doStream(options)).stream)
+    expect(efforts).toEqual(['high', 'none', 'high'])
+  })
+
   it.each([true, false])('repairs a dual-field rejection only when both fields were sent (%s)', async (bothSent) => {
     const requests: Record<string, unknown>[] = []
     const dualFieldError = "Setting 'max_tokens' and 'max_completion_tokens' at the same time is not supported."
     const providerFetch: typeof fetch = async (_url, init) => {
       const body = JSON.parse(String(init?.body))
       if (!bothSent) delete body.max_tokens
-      applyChatTokenFieldRetry(body)
+      applyChatBodyRetry(body)
       requests.push(body)
       if (requests.length === 1) return Response.json({ error: { message: dualFieldError } }, { status: 400 })
       return Response.json({
@@ -667,7 +757,7 @@ describe('createRetryableWrap', () => {
       })
     }
     const model = await resolveLanguageModel('openai-chat', { apiKey: 'fixture', fetch: providerFetch }, 'gpt-4o', [
-      observeChatBudgetPlugin
+      observeChatBodyPlugin
     ])
     const wrap = createRetryableWrap({
       fallbacks: [],
@@ -1331,6 +1421,264 @@ describe('createRetryableWrap', () => {
         expect.objectContaining({ type: 'text-delta', delta: 'partial' }),
         { type: 'error', error: streamError }
       ])
+    }
+  )
+
+  it.each([
+    {
+      scenario: 'HTTP 400 enum list rejection',
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          code: 'invalid_parameter_error',
+          param: null,
+          message: "developer is not one of ['system', 'assistant', 'user', 'tool', 'function']",
+          type: 'invalid_request_error'
+        }
+      })
+    },
+    {
+      scenario: 'HTTP 422 serde unknown variant rejection',
+      status: 422,
+      body: JSON.stringify({
+        message:
+          'Failed to deserialize the JSON body into the target type: messages[0].role: unknown variant `developer`, expected one of `system`, `user`, `assistant`, `tool`, `latest_reminder` at line 1 column 60',
+        type: 'invalid_request_error',
+        param: '',
+        code: 'invalid_request_error'
+      })
+    },
+    {
+      scenario: 'HTTP 400 messages[0].role param rejection',
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          message: "Unsupported value: 'developer'.",
+          param: 'messages[0].role',
+          type: 'invalid_request_error'
+        }
+      })
+    },
+    {
+      scenario: 'HTTP 400 OpenAI unsupported_value model rejection (#5334)',
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          message: "Unsupported value: 'messages[0].role' does not support 'developer' with this model.",
+          type: 'invalid_request_error',
+          param: 'messages[0].role',
+          code: 'unsupported_value'
+        }
+      })
+    },
+    {
+      scenario: 'HTTP 400 do not support role developer rejection (#9097)',
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          message: 'do not support role developer for model gpt-oss-120b . support role: [system assistant user tool]'
+        }
+      })
+    },
+    {
+      scenario: 'HTTP 422 Azure AI Foundry / Pydantic details rejection (#12682)',
+      status: 422,
+      body: JSON.stringify({
+        error: {
+          code: 'Invalid input',
+          status: 422,
+          message: 'invalid input error',
+          details: [
+            {
+              type: 'enum',
+              loc: ['body', 'messages', 0, 'role'],
+              msg: "Input should be 'system', 'user', 'assistant' or 'tool'",
+              input: 'developer',
+              ctx: { expected: "'system', 'user', 'assistant' or 'tool'" }
+            }
+          ]
+        }
+      })
+    },
+    {
+      scenario: 'HTTP 400 developer role in messages.role rejection (#20255)',
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          message: 'developer role in messages.role is not supported'
+        }
+      })
+    }
+  ])('retries Chat Completions with role=system on $scenario', async ({ status, body }) => {
+    const requests: Array<{ messages: Array<{ role: string; content: unknown }> }> = []
+    const model = createOpenAI({
+      apiKey: 'fixture',
+      baseURL: 'https://relay.test/v1',
+      fetch: async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)))
+        if (requests.length === 1) {
+          return new Response(body, { status, headers: { 'Content-Type': 'application/json' } })
+        }
+        return Response.json({
+          id: 'chatcmpl-retry',
+          created: 0,
+          model: 'o3',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'Recovered' }, finish_reason: 'stop' }]
+        })
+      }
+    }).chat('o3')
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+
+    await expect(
+      wrap(model).doGenerate({
+        prompt: [
+          { role: 'system', content: 'Be terse.' },
+          { role: 'user', content: [{ type: 'text', text: 'Hi' }] }
+        ]
+      })
+    ).resolves.toMatchObject({ content: [{ type: 'text', text: 'Recovered' }] })
+    expect(requests.map((req) => req.messages[0].role)).toEqual(['developer', 'system'])
+  })
+
+  it('bounds Chat Completions developer-role repair to one retry and ignores unrelated 400/422 errors', async () => {
+    const requests: Array<{ messages: Array<{ role: string }> }> = []
+    const makeModel = (status: number, body: Record<string, unknown>) =>
+      createOpenAI({
+        apiKey: 'fixture',
+        baseURL: 'https://relay.test/v1',
+        fetch: async (_url, init) => {
+          requests.push(JSON.parse(String(init?.body)))
+          return Response.json(body, { status })
+        }
+      }).chat('o3')
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    const callOptions: LanguageModelV3CallOptions = {
+      prompt: [
+        { role: 'system', content: 'Be terse.' },
+        { role: 'user', content: [{ type: 'text', text: 'Hi' }] }
+      ]
+    }
+
+    await expect(
+      wrap(
+        makeModel(400, { error: { message: "developer is not one of ['system', 'user', 'assistant']" } })
+      ).doGenerate(callOptions)
+    ).rejects.toBeDefined()
+    expect(requests.map((req) => req.messages[0].role)).toEqual(['developer', 'system'])
+
+    for (const [status, body] of [
+      [422, { error: { message: 'temperature must be between 0 and 2' } }],
+      // #2005: rejecting 'system' must not trigger developer -> system fallback.
+      [
+        400,
+        {
+          error: {
+            message: "Unsupported value: 'messages[0].role' does not support 'system' with this model.",
+            param: 'messages[0].role',
+            code: 'unsupported_value'
+          }
+        }
+      ],
+      [
+        422,
+        {
+          error: {
+            message: 'invalid input error',
+            details: [{ type: 'enum', loc: ['body', 'messages', 0, 'role'], input: 'system' }]
+          }
+        }
+      ],
+      [
+        422,
+        {
+          error: {
+            message: 'invalid input error',
+            details: [{ type: 'string_type', loc: ['body', 'model'], input: 'developer' }]
+          }
+        }
+      ]
+    ] as const) {
+      requests.length = 0
+      await expect(wrap(makeModel(status, body)).doGenerate(callOptions)).rejects.toBeDefined()
+      expect(requests).toHaveLength(1)
+    }
+  })
+
+  it.each([false, true])(
+    'retries Responses 422 developer rejection with instructions and Claude label=%s',
+    async (labelClaudeCodeRuntimeContext) => {
+      const requests: Array<{ instructions?: string; input: Array<{ role?: string; content?: unknown }> }> = []
+      const model = createOpenAI({
+        apiKey: 'fixture',
+        baseURL: 'https://relay.test/v1',
+        fetch: async (_url, init) => {
+          requests.push(JSON.parse(String(init?.body)))
+          if (requests.length === 1) {
+            return Response.json(
+              {
+                message:
+                  'Failed to deserialize the JSON body into the target type: input[0].role: unknown variant `developer`, expected one of `system`, `user`, `assistant`'
+              },
+              { status: 422 }
+            )
+          }
+          return Response.json({
+            id: 'resp-retry',
+            object: 'response',
+            created_at: 0,
+            model: 'o3',
+            status: 'completed',
+            output: [
+              {
+                type: 'message',
+                id: 'msg_1',
+                role: 'assistant',
+                status: 'completed',
+                content: [{ type: 'output_text', text: 'Recovered', annotations: [] }]
+              }
+            ],
+            usage: { input_tokens: 10, output_tokens: 2 }
+          })
+        }
+      }).responses('o3')
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ enabled: false }),
+        requestRepairRetries: 3,
+        labelClaudeCodeRuntimeContext
+      })!
+
+      await expect(
+        wrap(model).doGenerate({
+          prompt: [
+            { role: 'system', content: 'Initial instructions.' },
+            { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
+            { role: 'assistant', content: [{ type: 'text', text: 'Working' }] },
+            { role: 'system', content: 'Task finished.' }
+          ]
+        })
+      ).resolves.toMatchObject({ content: [{ type: 'text', text: 'Recovered' }] })
+
+      expect(requests).toHaveLength(2)
+      expect(requests[0].input[0]).toMatchObject({ role: 'developer', content: 'Initial instructions.' })
+      expect(requests[1].instructions).toBe('Initial instructions.')
+      expect(requests[1].input.at(-1)).toMatchObject({
+        role: 'user',
+        content: [
+          {
+            type: 'input_text',
+            text: labelClaudeCodeRuntimeContext ? 'Context from Claude Code runtime:\nTask finished.' : 'Task finished.'
+          }
+        ]
+      })
     }
   )
 })

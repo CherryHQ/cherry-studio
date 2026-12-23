@@ -3,6 +3,30 @@ import { describe, expect, it } from 'vitest'
 import { lintSources } from './lint-fixture'
 
 describe('plugin isolation import boundaries', () => {
+  it('allows the Vite adapter only in build configuration and keeps sibling implementations private', () => {
+    const adapter = "import '@cherrystudio/plugin-cli/vite'"
+    const { diagnostics } = lintSources({
+      'plugins/demo/vite.config.ts': adapter,
+      'plugins/demo/src/server/index.ts': adapter,
+      'plugins/demo/src/ui/index.ts': "import '@cherrystudio/plugin-sdk/build'",
+      'plugins/bare/vite.config.ts': "import '@cherrystudio/plugin-demo'",
+      'plugins/other/vite.config.ts': "import '@cherrystudio/plugin-demo/server'",
+      'plugins/third/vite.config.ts': "import '@cherrystudio/plugin-cli/internal'"
+    })
+    expect(
+      diagnostics
+        .filter((d) => d.code === 'eslint(no-restricted-imports)')
+        .map((d) => d.filename)
+        .sort()
+    ).toEqual([
+      'plugins/bare/vite.config.ts',
+      'plugins/demo/src/server/index.ts',
+      'plugins/demo/src/ui/index.ts',
+      'plugins/other/vite.config.ts',
+      'plugins/third/vite.config.ts'
+    ])
+  })
+
   it('restricts the window command writer to the window plugin registry', () => {
     const source = "import { pluginCommandHost as writer } from '@renderer/services/command'\nexport const probe=writer"
     const files = {
