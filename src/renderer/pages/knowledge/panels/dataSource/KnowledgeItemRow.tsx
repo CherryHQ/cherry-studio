@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Checkbox, NormalTooltip, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import KnowledgeRowActionsMenu from '@renderer/pages/knowledge/components/KnowledgeRowActionsMenu'
 import { toast } from '@renderer/services/toast'
@@ -197,9 +198,9 @@ const DirectoryStatus = ({
   return (
     <div className="min-w-0">
       <KnowledgeItemStatusBadge status={status} failureReason={reason} statusText={t(status.labelKey)} />
-      <div className="line-clamp-1 text-xs text-error" title={reason}>
-        {reason}
-      </div>
+      <OverflowTitle title={reason}>
+        <div className="line-clamp-1 text-xs text-error">{reason}</div>
+      </OverflowTitle>
     </div>
   )
 }

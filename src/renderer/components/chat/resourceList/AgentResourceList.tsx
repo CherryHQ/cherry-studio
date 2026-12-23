@@ -2,7 +2,6 @@ import { Archive, Pin, PinOff, Plus, Smile, SquarePen, Trash2 } from 'lucide-rea
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
@@ -222,16 +221,14 @@ export function AgentResourceList({
           pinned: agentPinnedIdSet.has(agent.id),
           icon,
           trailingAction: (
-            <Tooltip title={t('agent.session.new')} delay={500}>
-              <ResourceList.GroupHeaderActionButton
-                type="button"
-                aria-label={t('agent.session.new')}
-                onClick={() => {
-                  void handleCreateSession(agent.id)
-                }}>
-                <NewConversationIcon className="block" />
-              </ResourceList.GroupHeaderActionButton>
-            </Tooltip>
+            <ResourceList.GroupHeaderActionButton
+              type="button"
+              aria-label={t('agent.session.new')}
+              onClick={() => {
+                void handleCreateSession(agent.id)
+              }}>
+              <NewConversationIcon className="block" />
+            </ResourceList.GroupHeaderActionButton>
           )
         }
       }),
