@@ -212,15 +212,21 @@ const NutstoreSettings: FC = () => {
   const renderSyncError = () => {
     if (!nutstoreToken || nutstoreSyncState.syncing || !nutstoreSyncState.lastSyncError) return null
 
+    // A failed cleanup still stored the backup, so it must not read as a failed backup.
+    const summary =
+      nutstoreSyncState.lastSyncOutcome === 'cleanup_failed'
+        ? t('message.backup.cleanup_failed')
+        : t('settings.data.webdav.syncError')
+
     return (
       <ErrorNotice
         variant="inline"
         className="mb-2"
-        title={t('settings.data.webdav.syncError')}
+        title={summary}
         detail={
           <ErrorDetailAction
-            error={nutstoreSyncState.lastSyncError}
-            message={t('settings.data.webdav.syncError')}
+            error={nutstoreSyncState.lastSyncCause ?? nutstoreSyncState.lastSyncError}
+            message={summary}
             source="settings.data.nutstore"
             operation="backup.sync"
           />

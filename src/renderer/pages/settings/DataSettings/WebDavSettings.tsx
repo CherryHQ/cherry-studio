@@ -95,15 +95,21 @@ const WebDavSettings: FC = () => {
   const renderSyncError = () => {
     if (!webdavHost || webdavSync.syncing || !webdavSync.lastSyncError) return null
 
+    // A failed cleanup still stored the backup, so it must not read as a failed backup.
+    const summary =
+      webdavSync.lastSyncOutcome === 'cleanup_failed'
+        ? t('message.backup.cleanup_failed')
+        : t('settings.data.webdav.syncError')
+
     return (
       <ErrorNotice
         variant="inline"
         className="mb-2"
-        title={t('settings.data.webdav.syncError')}
+        title={summary}
         detail={
           <ErrorDetailAction
-            error={webdavSync.lastSyncError}
-            message={t('settings.data.webdav.syncError')}
+            error={webdavSync.lastSyncCause ?? webdavSync.lastSyncError}
+            message={summary}
             source="settings.data.webdav"
             operation="backup.sync"
           />

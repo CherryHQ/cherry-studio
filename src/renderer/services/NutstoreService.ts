@@ -13,7 +13,12 @@ import { getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
 import type { WebDavConfig } from '@shared/types/backup'
 import { NUTSTORE_HOST } from '@shared/utils/nutstore'
 
-import { recordManualBackupCompletion, type RemoteSyncState, setBackupSyncState } from './BackupService'
+import {
+  recordManualBackupCompletion,
+  remoteSyncFailure,
+  type RemoteSyncState,
+  setBackupSyncState
+} from './BackupService'
 
 const logger = loggerService.withContext('NutstoreService')
 
@@ -103,19 +108,23 @@ export async function backupToNutstore({ customFileName = '' }: { customFileName
       await recordManualBackupCompletion('nutstore')
       if (cleanupFailed) {
         const message = i18n.t('message.backup.cleanup_failed')
-        setNutstoreSyncState({ lastSyncError: message })
+        setNutstoreSyncState(remoteSyncFailure('cleanup_failed', message))
         toast.warning(message)
       } else {
         setNutstoreSyncState({ lastSyncError: null })
         toast.success(i18n.t('message.backup.success'))
       }
     } else {
-      throw new Error(i18n.t('message.backup.failed'))
+      // No thrown error to report, so Details carry the outcome rather than a renderer-made stack.
+      const message = i18n.t('message.backup.failed')
+      logger.error('[Nutstore] Backup failed without an error')
+      setNutstoreSyncState(remoteSyncFailure('upload_failed', message))
+      toast.error(message)
     }
   } catch (error) {
     logger.error('[Nutstore] Backup failed:', error as Error)
     const message = getLocalizedBackupErrorMessage(error)
-    setNutstoreSyncState({ lastSyncError: message })
+    setNutstoreSyncState(remoteSyncFailure('upload_failed', message, error))
     toast.error(message)
   } finally {
     setNutstoreSyncState({ lastSyncTime: Date.now(), syncing: false })
