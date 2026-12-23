@@ -134,10 +134,12 @@ async function servePdf(pdf: PDFDocument) {
   }))
 }
 
-/** One page per entry, each filled by a 50x100 image that is drawn as `kind` says. */
-async function uploadPainted(pages: { kind: 'inline' | 'inline mask' | 'mask'; data: Uint8Array }[]) {
+/** One page per entry, each filled by a 50x100 image that is drawn as `kind` says. `size` applies to inline images. */
+async function uploadPainted(
+  pages: { kind: 'inline' | 'inline mask' | 'mask'; data: Uint8Array; size?: [width: string, height: string] }[]
+) {
   const pdf = await PDFDocument.create()
-  for (const { kind, data } of pages) {
+  for (const { kind, data, size = ['/W 50', '/H 100'] } of pages) {
     const page = pdf.addPage([150, 300])
     let paint: Uint8Array = Buffer.from('/Scan Do')
     if (kind === 'mask') {
@@ -145,7 +147,7 @@ async function uploadPainted(pages: { kind: 'inline' | 'inline mask' | 'mask'; d
       page.node.setXObject(PDFName.of('Scan'), pdf.context.register(pdf.context.stream(data, mask)))
     } else {
       const format = kind === 'inline' ? '/CS /RGB /BPC 8 /F /JPXDecode' : '/IM true /BPC 1 /F /JBIG2Decode'
-      paint = Buffer.concat([Buffer.from(`BI /W 50 /H 100 ${format} ID `), data, Buffer.from('\nEI')])
+      paint = Buffer.concat([Buffer.from(`BI ${size.join(' ')} ${format} ID `), data, Buffer.from('\nEI')])
     }
     const content = Buffer.concat([Buffer.from('q 150 0 0 300 0 0 cm '), paint, Buffer.from(' Q')])
     page.node.addContentStream(pdf.context.register(pdf.context.stream(content)))
@@ -286,6 +288,24 @@ describe('scanned PDF attachments', () => {
       '[PDF "bid.pdf" page 1]',
       'file',
       ...[2, 3, 4].map((page) => `Page ${page} of PDF "bid.pdf" could not be sent as an image.`)
+    ])
+  })
+
+  it('reports an image without a numeric size, which pdf.js drops without a trace', async () => {
+    const mask = Buffer.alloc(700)
+    await uploadPainted([
+      { kind: 'inline', data: JPEG2000, size: ['', ''] },
+      { kind: 'inline', data: JPEG2000, size: ['/W 50', '/H /Tall'] },
+      { kind: 'inline mask', data: mask, size: ['/W 50', ''] },
+      { kind: 'inline', data: JPEG2000 }
+    ])
+
+    const parts = await prepare()
+
+    expect(parts.slice(1).map((part) => (part.type === 'text' ? part.text : part.type))).toEqual([
+      ...[1, 2, 3].map((page) => `Page ${page} of PDF "bid.pdf" could not be sent as an image.`),
+      '[PDF "bid.pdf" page 4]',
+      'file'
     ])
   })
 

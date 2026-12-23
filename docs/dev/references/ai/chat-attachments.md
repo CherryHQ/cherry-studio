@@ -126,8 +126,9 @@ Decided per file part in `prepareChatMessages`
   512 KiB. When the model's window is known, the pages and their labels are
   priced with the dialect's media estimator and take their room before the
   inlined text does, newest message first. The request includes a note when a
-  page cannot be sent, when an image on it cannot be decoded, when the request
-  has no room for it, or when additional pages exceed the image count limit.
+  page cannot be sent, when an image on it cannot be decoded or has no valid
+  size, when the request has no room for it, or when additional pages exceed the
+  image count limit.
   Pages without room share one note per PDF, and all notes are priced before
   the first image.
   The internal `fileEntryId` is never written into the prompt.

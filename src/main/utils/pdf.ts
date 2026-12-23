@@ -66,7 +66,7 @@ export async function createPdfParser(options: LoadParameters) {
 
 /**
  * Render one page as PNG, scaled so its longest edge is `maxEdge`.
- * Returns `null` when pdf.js could not decode an image on the page: `getScreenshot()`
+ * Returns `null` when pdf.js could not decode or size an image on the page: `getScreenshot()`
  * hides that case and returns the page without the image.
  *
  * Render one page at a time, in a dedicated worker, with a parser that has pdf.js warnings
@@ -87,7 +87,7 @@ export async function renderPdfPage(
     destroy: (target: { canvas: Canvas; context: SKRSContext2D }) => void
   }
   const target = factory.create(viewport.width, viewport.height)
-  const warnings = watchDecodeWarnings()
+  const warnings = watchDroppedImageWarnings()
   try {
     await page.render({
       canvas: target.canvas as unknown as HTMLCanvasElement,
@@ -102,13 +102,15 @@ export async function renderPdfPage(
   }
 }
 
-const DECODE_WARNING = /Unable to decode inline image|(?:Jpx|Jbig2|Jpeg)(?:Error|Stream)|CCITTFax/
+const DROPPED_IMAGE_WARNING =
+  /Unable to decode inline image|Image dimensions are missing|(?:Jpx|Jbig2|Jpeg)(?:Error|Stream)|CCITTFax/
 
 /**
- * pdf.js drops a damaged small inline image, or a damaged image mask, and leaves nothing
- * on the page object. A console warning is the only sign of it.
+ * pdf.js drops a damaged small inline image, a damaged image mask, or an image without a
+ * numeric width and height, and leaves nothing on the page object. A console warning is
+ * the only sign of it.
  */
-function watchDecodeWarnings() {
+function watchDroppedImageWarnings() {
   const original = console.warn
   const watch = {
     failed: false,
@@ -117,7 +119,7 @@ function watchDecodeWarnings() {
     }
   }
   console.warn = (...args: unknown[]) => {
-    if (DECODE_WARNING.test(String(args[0]))) watch.failed = true
+    if (DROPPED_IMAGE_WARNING.test(String(args[0]))) watch.failed = true
     original(...args)
   }
   return watch
