@@ -221,9 +221,8 @@ or declare a local `vi.mock('node:fs', ...)` with the
 better-sqlite3 13 is an N-API module and ships prebuilt binaries for Linux,
 macOS, and Windows on x64 and arm64. Its loader prefers
 `prebuilds/<platform>-<arch>.node` over `build/Release`, and its `binding.gyp`
-skips compilation when that prebuild exists. Vitest under system Node and the
-Electron app load the same binary, so switching between DB tests and `pnpm dev`
-needs no rebuild.
+skips compilation when that prebuild exists. Tests, the Electron app, and system
+Node tools load the same binary, so switching between them needs no rebuild.
 
 ### FTS5 and NULL content
 
