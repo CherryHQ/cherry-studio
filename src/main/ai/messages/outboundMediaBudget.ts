@@ -14,6 +14,7 @@ import type { ModelMessage, UIMessage } from 'ai'
 
 import { application } from '@application'
 import { compactHistoricalImage, fitImageToWireBudget, reencodeImageSameDimensions } from '@main/utils/image'
+import { PRESERVE_IMAGE_GEOMETRY_OPTION } from '@shared/ai/toolMediaRef'
 import type { Provider } from '@shared/data/types/provider'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { parseDataUrl } from '@shared/utils/dataUrl'
@@ -831,7 +832,8 @@ function collectModelMessageImages(messages: readonly ModelMessage[]): {
             messageIndex,
             partIndex,
             ...extracted,
-            preserveGeometry: userHasObservation
+            preserveGeometry:
+              userHasObservation || part.providerOptions?.cherry?.[PRESERVE_IMAGE_GEOMETRY_OPTION] === true
           })
           nonMediaBytes += 128
           continue
@@ -844,7 +846,8 @@ function collectModelMessageImages(messages: readonly ModelMessage[]): {
             messageIndex,
             partIndex,
             ...extracted,
-            preserveGeometry: userHasObservation,
+            preserveGeometry:
+              userHasObservation || part.providerOptions?.cherry?.[PRESERVE_IMAGE_GEOMETRY_OPTION] === true,
             filename: part.filename
           })
           nonMediaBytes += 128

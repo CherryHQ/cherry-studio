@@ -1,5 +1,8 @@
 import * as z from 'zod'
 
+/** `providerOptions.cherry` flag for routed images whose pixel geometry must stay exact (automation coordinates). */
+export const PRESERVE_IMAGE_GEOMETRY_OPTION = 'preserveImageGeometry'
+
 export const persistedToolImageRefSchema = z.looseObject({
   type: z.literal('image_ref'),
   fileEntryId: z.string().min(1),

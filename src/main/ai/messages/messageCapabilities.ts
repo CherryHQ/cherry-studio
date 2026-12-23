@@ -25,7 +25,8 @@ import {
   persistedToolAudioRefSchema,
   persistedToolImageRefSchema,
   persistedToolResourceBlobSchema,
-  persistedToolVideoRefSchema
+  persistedToolVideoRefSchema,
+  PRESERVE_IMAGE_GEOMETRY_OPTION
 } from '@shared/ai/toolMediaRef'
 import type { Model } from '@shared/data/types/model'
 import { isAudioModel, isVideoModel, isVisionModel } from '@shared/utils/model'
@@ -249,6 +250,15 @@ export function normalizeUnformattedToolMediaOutputs(
   })
 }
 
+function withPreservedImageGeometry(
+  providerOptions: ImagePart['providerOptions']
+): NonNullable<ImagePart['providerOptions']> {
+  return {
+    ...providerOptions,
+    cherry: { ...providerOptions?.cherry, [PRESERVE_IMAGE_GEOMETRY_OPTION]: true }
+  }
+}
+
 /**
  * OpenAI-style tool messages have no image slot. When the model itself supports vision, move
  * base64 tool-result images into one synthetic user message after the complete contiguous tool
@@ -281,18 +291,25 @@ export function routeToolResultMedia(
     let messageChanged = false
     const content = message.content.map((part) => {
       if (part.type !== 'tool-result' || part.output.type !== 'content') return part
+      // Automation observation screenshots are coordinate-bearing; keep that provenance when relocating images.
+      const preservesImageGeometry = part.output.value.some(
+        (item) => item.type === 'text' && item.text.startsWith('OBSERVATION ')
+      )
       let partChanged = false
       let imageIndex = 0
       const value = part.output.value.map((item) => {
         if (item.type !== 'image-data') return item
         const anchor = `[tool-result attachment call_id=${JSON.stringify(part.toolCallId)} image=${++imageIndex}]`
+        const imageProviderOptions = preservesImageGeometry
+          ? withPreservedImageGeometry(item.providerOptions)
+          : item.providerOptions
         pendingParts.push(
           { type: 'text', text: anchor },
           {
             type: 'image',
             image: item.data,
             mediaType: item.mediaType,
-            ...(item.providerOptions && { providerOptions: item.providerOptions })
+            ...(imageProviderOptions && { providerOptions: imageProviderOptions })
           }
         )
         partChanged = true

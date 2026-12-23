@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import type { CherryUIMessage } from '@shared/data/types/message'
 
+import { routeToolResultMedia } from '../messageCapabilities'
 import {
   clearOutboundMediaVariantCacheForTest,
   compactOutboundMedia,
@@ -649,5 +650,56 @@ describe('fitModelMessagesToHardBodyLimit', () => {
     const meta = await sharp(Buffer.from(item.data!, 'base64')).metadata()
     expect(meta.width).toBe(1200)
     expect(meta.height).toBe(800)
+  })
+
+  it('preserves geometry for routed OpenAI-compatible automation screenshots wider than 2048px and rejects when fitting fails', async () => {
+    const pngUrl = await noisyPngDataUrl(2600, 1600)
+    const pngBase64 = pngUrl.slice(pngUrl.indexOf(',') + 1)
+    const hardCap = hardOutboundPayloadCapFor(RADEON_CLOUD_BODY_LIMIT)
+    expect(pngBase64.length).toBeGreaterThan(hardCap)
+    expect(pngBase64.length).toBeLessThanOrEqual(16_000_000)
+
+    // Production Radeon shape: OpenAI wire moves tool-result images into a synthetic user message.
+    const routed = routeToolResultMedia(
+      [
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'call-wide',
+              toolName: 'automation_repl',
+              output: {
+                type: 'content',
+                value: [
+                  { type: 'text', text: 'OBSERVATION obs-wide\n{"id":"obs-wide"}' },
+                  { type: 'image-data', data: pngBase64, mediaType: 'image/png' }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      { image: true, video: false, audio: false },
+      { image: false, video: false, audio: false }
+    )
+    expect(routed.map((message) => message.role)).toEqual(['tool', 'user'])
+
+    const result = await fitModelMessagesToHardBodyLimit(routed, RADEON_CLOUD_BODY_LIMIT)
+    const userParts = result[1].content as Array<{ type: string; image?: string; text?: string }>
+    const imagePart = userParts.find((part) => part.type === 'image')
+    const fittedData = typeof imagePart?.image === 'string' ? imagePart.image : ''
+    expect(fittedData.length).toBeLessThan(pngBase64.length)
+    expect(fittedData.length).toBeLessThanOrEqual(hardCap)
+    const meta = await sharp(Buffer.from(fittedData, 'base64')).metadata()
+    expect(meta.width).toBe(2600)
+    expect(meta.height).toBe(1600)
+
+    const rejected = await fitModelMessagesToHardBodyLimit(routed, 24 * KiB)
+    const rejectedParts = rejected[1].content as Array<{ type: string; text?: string; image?: string }>
+    expect(rejectedParts.some((part) => part.type === 'image')).toBe(false)
+    expect(
+      rejectedParts.some((part) => part.type === 'text' && part.text?.includes('exceeds provider payload limit'))
+    ).toBe(true)
   })
 })
