@@ -281,6 +281,152 @@ describe('toolExport', () => {
     })
     expect(markdown).toContain('document slice')
     expect(markdown).not.toContain('Output truncated by the tool')
+    expect(markdown).not.toContain('Output is a slice')
+  })
+
+  it('marks a paged kb_read final slice that reports truncated=false', () => {
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        toolPart({
+          type: 'tool-kb_read',
+          output: {
+            id: 'k1',
+            conceptId: 'doc-1',
+            title: 'Long Doc',
+            type: 'document',
+            totalChars: 30000,
+            charStart: 20000,
+            charEnd: 30000,
+            content: 'final slice',
+            truncated: false
+          }
+        })
+      ]
+    })
+    expect(markdown).toContain('final slice')
+    expect(markdown).toContain('Output is a slice — showing characters 20000–30000 of 30000')
+  })
+
+  it('marks capped kb_read grep matches', () => {
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        toolPart({
+          type: 'tool-kb_read',
+          output: {
+            id: 'k1',
+            conceptId: 'doc-1',
+            title: 'Long Doc',
+            type: 'document',
+            totalMatches: 120,
+            matches: [{ line: 1, charStart: 0, charEnd: 3, snippet: 'abc' }]
+          }
+        })
+      ]
+    })
+    expect(markdown).toContain('abc')
+    expect(markdown).toContain('showing 1 of 120 matches')
+  })
+
+  it('preserves non-envelope sibling fields of MCP content results', () => {
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        toolPart({
+          output: {
+            content: [{ type: 'text', text: 'hello' }],
+            customField: 'keep-me',
+            isError: false
+          }
+        })
+      ]
+    })
+    expect(markdown).toContain('hello')
+    expect(markdown).toContain('keep-me')
+  })
+
+  it('exports the persisted head/tail excerpt for single-blob outputs', () => {
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        toolPart({
+          output: {
+            $persistedToolOutput: {
+              shape: 'text',
+              fileEntryId: 'f1',
+              vfsFilename: 'vfs_x.txt',
+              head: 'head text',
+              tail: 'tail text',
+              totalChars: 5000,
+              totalLines: 10
+            }
+          }
+        })
+      ]
+    })
+    expect(markdown).toContain('head text')
+    expect(markdown).toContain('tail text')
+    expect(markdown).toContain('Persisted excerpt — showing head and tail of 5000 characters')
+    expect(markdown).not.toContain('stored externally (persisted blob)')
+  })
+
+  it('exports deferred excerpt and skeleton previews instead of a bare placeholder', () => {
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        toolPart({
+          output: {
+            $deferredToolResult: { topicId: 't1', messageId: 'm1', toolCallId: 'tc-1' },
+            excerpt: { head: 'deferred head', tail: 'deferred tail', totalChars: 9000, totalLines: 3 }
+          }
+        }),
+        toolPart({
+          toolCallId: 'tc-2',
+          output: {
+            $deferredToolResult: { topicId: 't1', messageId: 'm1', toolCallId: 'tc-2' },
+            skeleton: { content: 'skeleton text' }
+          }
+        })
+      ]
+    })
+    expect(markdown).toContain('deferred head')
+    expect(markdown).toContain('deferred tail')
+    expect(markdown).toContain('Deferred excerpt — showing head and tail of 9000 characters')
+    expect(markdown).toContain('skeleton text')
+    expect(markdown).toContain('Deferred excerpt — full output stored externally')
+  })
+
+  it('exports a metadata-carried deferred excerpt alongside the error text', () => {
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        toolPart({
+          state: 'output-error',
+          output: undefined,
+          errorText: 'kaboom',
+          resultProviderMetadata: {
+            cherry: {
+              deferredToolOutput: {
+                $deferredToolResult: { topicId: 't1', messageId: 'm1', toolCallId: 'tc-1' },
+                excerpt: { head: 'error head', tail: 'error tail', totalChars: 7000, totalLines: 2 }
+              }
+            }
+          }
+        })
+      ]
+    })
+    expect(markdown).toContain('**Status:** error')
+    expect(markdown).toContain('kaboom')
+    expect(markdown).toContain('error head')
+    expect(markdown).toContain('Deferred excerpt — showing head and tail of 7000 characters')
+  })
+
+  it('renders an empty result array instead of dropping it', () => {
+    const markdown = getToolTranscriptMarkdown({ parts: [toolPart({ output: [] })] })
+    expect(markdown).toContain('[]')
+  })
+
+  it('keeps tool identifiers from breaking out of the title line', () => {
+    const markdown = formatToolPartAsMarkdown(toolPart({ toolCallId: 'tc`1\n# injected', output: 'ok' }), 0)
+    const lines = (markdown ?? '').split('\n')
+    expect(lines[0]).toContain('#### 1.')
+    expect(lines.some((line) => line.startsWith('# injected'))).toBe(false)
+    expect(markdown).not.toContain('tc`1')
   })
 
   it('truncates very large outputs', () => {

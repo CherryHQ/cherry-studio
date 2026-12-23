@@ -1,7 +1,7 @@
 import { getToolName, isToolUIPart } from 'ai'
 import type { DynamicToolUIPart, ToolUIPart, UIMessagePart, UIDataTypes, UITools } from 'ai'
 
-import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
+import { envelopeDisplayExcerpt, isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { isMcpContentBlock } from '@shared/utils/mcp'
@@ -75,15 +75,32 @@ function getSelfTruncatedNote(value: unknown, depth = 0): string | undefined {
     return undefined
   }
   if (!isRecord(value)) return undefined
+  const totalChars = typeof value.totalChars === 'number' ? value.totalChars : undefined
+  const charStart = typeof value.charStart === 'number' ? value.charStart : undefined
+  const charEnd = typeof value.charEnd === 'number' ? value.charEnd : undefined
   if (value.truncated === true) {
-    const totalChars = typeof value.totalChars === 'number' ? value.totalChars : undefined
-    const charStart = typeof value.charStart === 'number' ? value.charStart : undefined
-    const charEnd = typeof value.charEnd === 'number' ? value.charEnd : undefined
     if (totalChars !== undefined && charStart !== undefined && charEnd !== undefined)
       return `_Output truncated by the tool — showing characters ${charStart}–${charEnd} of ${totalChars}._`
     if (totalChars !== undefined) return `_Output truncated by the tool — the full output is ${totalChars} characters._`
     return `_Output truncated by the tool._`
   }
+  // A paged read's final slice reports `truncated: false` yet still covers
+  // only part of the document — the range fields are the disclosure.
+  if (
+    totalChars !== undefined &&
+    charStart !== undefined &&
+    charEnd !== undefined &&
+    (charStart > 0 || charEnd < totalChars)
+  )
+    return `_Output is a slice — showing characters ${charStart}–${charEnd} of ${totalChars}._`
+  // Capped match lists (e.g. `kb_read` grep mode) report the full count
+  // alongside the returned subset.
+  if (
+    typeof value.totalMatches === 'number' &&
+    Array.isArray(value.matches) &&
+    value.matches.length < value.totalMatches
+  )
+    return `_Output truncated by the tool — showing ${value.matches.length} of ${value.totalMatches} matches._`
   for (const nested of Object.values(value)) {
     const note = getSelfTruncatedNote(nested, depth + 1)
     if (note) return note
@@ -111,21 +128,32 @@ function extractOutputText(output: unknown): { text: string; omittedBlocks: stri
   // Ordinary result arrays — e.g. `web_search`/`web_fetch` entities with
   // id/title/url/content — and mixed ACP lists (diff/terminal entries) fall
   // through to the JSON rendering below so nothing is silently dropped.
-  if (Array.isArray(content) && content.every(isRecognizableContentBlock)) {
+  if (Array.isArray(content) && content.length > 0 && content.every(isRecognizableContentBlock)) {
     const texts: string[] = []
     for (const item of content) {
       const text = contentBlockText(item)
       if (text !== undefined) texts.push(text)
     }
     let text = texts.join('\n\n')
-    // Preserve structured MCP payloads that live outside the content blocks.
-    if (isRecord(output) && output.structuredContent !== undefined) {
+    const appendJson = (value: unknown) => {
       try {
-        const json = JSON.stringify(output.structuredContent, null, 2)
+        const json = JSON.stringify(value, null, 2)
         if (json) text = text ? `${text}\n\n${json}` : json
       } catch {
-        // Keep the text blocks; the structured payload is not renderable.
+        // Keep the text blocks; this payload is not renderable.
       }
+    }
+    // Preserve structured MCP payloads that live outside the content blocks,
+    // plus any non-envelope sibling fields (e.g. a tool's own truncation
+    // range) that block extraction would otherwise drop silently.
+    if (isRecord(output) && output.structuredContent !== undefined) appendJson(output.structuredContent)
+    if (isRecord(output)) {
+      const siblings = Object.fromEntries(
+        Object.entries(output).filter(
+          ([key]) => key !== 'content' && key !== 'structuredContent' && key !== 'isError' && key !== 'metadata'
+        )
+      )
+      if (Object.keys(siblings).length > 0) appendJson(siblings)
     }
     return { text, omittedBlocks: omittedBlockLabels(content) }
   }
@@ -164,6 +192,20 @@ function fenceFor(text: string): string {
 function formatFencedBlock(text: string, language: string): string {
   const fence = fenceFor(text)
   return `${fence}${language}\n${text}\n${fence}`
+}
+
+/** Identifiers rendered inline (title line, status, approval reason) must not
+ *  be able to break out into new Markdown blocks via embedded backticks/newlines. */
+function inlineText(value: string): string {
+  return value
+    .replace(/[`\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Head/tail excerpt rendering, mirroring the renderer preview (`head … tail`). */
+function headTailText(excerpt: { head: string; tail: string }): string {
+  return [excerpt.head, '…', excerpt.tail].filter(Boolean).join('\n')
 }
 
 function getPartState(part: CherryMessagePart): string {
@@ -294,15 +336,17 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
 
   const status = getStatusLabel(part)
   const lines: string[] = []
-  const titleSuffix = desc.serverLabel ? ` · ${desc.serverLabel}` : ''
-  lines.push(`#### ${index + 1}. \`${desc.displayName}\`${titleSuffix} — \`${desc.toolCallId}\``)
-  lines.push(`**Status:** ${status}`)
+  const serverLabel = desc.serverLabel ? inlineText(desc.serverLabel) : ''
+  const titleSuffix = serverLabel ? ` · ${serverLabel}` : ''
+  lines.push(
+    `#### ${index + 1}. \`${inlineText(desc.displayName) || 'unknown'}\`${titleSuffix} — \`${inlineText(desc.toolCallId)}\``
+  )
+  lines.push(`**Status:** ${inlineText(status) || 'unknown'}`)
 
   const approval = (part as { approval?: { approved?: boolean; reason?: string } }).approval
   if (approval && typeof approval.approved === 'boolean') {
-    lines.push(
-      `**Approval:** ${approval.approved ? 'approved' : 'denied'}${approval.reason ? ` — ${approval.reason}` : ''}`
-    )
+    const reason = approval.reason ? inlineText(approval.reason) : ''
+    lines.push(`**Approval:** ${approval.approved ? 'approved' : 'denied'}${reason ? ` — ${reason}` : ''}`)
   }
 
   const inputText = formatInput(toolPart.input)
@@ -322,9 +366,11 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
   // before the missing-output return so failed calls keep diagnostics.
   const deferredMeta = (part as { resultProviderMetadata?: { cherry?: { deferredToolOutput?: unknown } } })
     .resultProviderMetadata?.cherry?.deferredToolOutput
+  // A metadata-carried deferred reference only stands in for a missing
+  // output; a real inline output always wins over the reference.
   const deferredOutput = isDeferredToolOutput(rawOutput)
     ? rawOutput
-    : isDeferredToolOutput(deferredMeta)
+    : rawOutput === undefined && isDeferredToolOutput(deferredMeta)
       ? deferredMeta
       : undefined
   const missingErrorText = getErrorText(part)
@@ -360,7 +406,41 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
         lines.push(`_Error truncated — showing ${text.length} of ${originalLength} characters._`)
       }
     }
-    lines.push(`**Output:** _stored externally (deferred) — see the app for full content._`)
+    // The deferred envelope carries a bounded preview (skeleton and/or
+    // head/tail excerpt — the same preview the renderer shows). Export it
+    // under an explicit excerpt marker instead of discarding it.
+    const skeleton = deferredOutput.skeleton
+    const { text: skeletonText, omittedBlocks: skeletonOmitted } =
+      skeleton !== undefined ? extractOutputText(skeleton) : { text: '', omittedBlocks: [] as string[] }
+    const excerpt = deferredOutput.excerpt
+    if (skeletonText.trim() || skeletonOmitted.length > 0) {
+      if (skeletonText.trim()) {
+        const { text, truncated, originalLength } = truncateText(skeletonText)
+        lines.push(`**Output:**`)
+        lines.push(formatFencedBlock(text, 'text'))
+        if (truncated) {
+          lines.push(`_Output truncated — showing ${text.length} of ${originalLength} characters._`)
+        }
+      } else {
+        lines.push(`**Output:**`)
+      }
+      if (skeletonOmitted.length > 0) {
+        lines.push(`_Non-text content omitted: ${skeletonOmitted.join(', ')}._`)
+      }
+      lines.push(`_Deferred excerpt — full output stored externally — see the app for full content._`)
+    } else if (excerpt && (excerpt.head || excerpt.tail)) {
+      const { text, truncated, originalLength } = truncateText(headTailText(excerpt))
+      lines.push(`**Output:**`)
+      lines.push(formatFencedBlock(text, 'text'))
+      if (truncated) {
+        lines.push(`_Output truncated — showing ${text.length} of ${originalLength} characters._`)
+      }
+      lines.push(
+        `_Deferred excerpt — showing head and tail of ${excerpt.totalChars} characters; full output stored externally._`
+      )
+    } else {
+      lines.push(`**Output:** _stored externally (deferred) — see the app for full content._`)
+    }
     return lines.join('\n')
   }
 
@@ -387,6 +467,23 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
         lines.push(`_Persisted excerpt — full output stored externally — see the app for full content._`)
         return lines.join('\n')
       }
+    }
+    // Single-blob shapes (`text` / `mcp-content`) carry a bounded head/tail
+    // excerpt in the envelope — export it (marked) instead of discarding it.
+    // `envelopeDisplayExcerpt` also covers an entities envelope whose
+    // skeleton rendered no text.
+    const excerpt = envelopeDisplayExcerpt(ref)
+    if (excerpt.head || excerpt.tail) {
+      const { text, truncated, originalLength } = truncateText(headTailText(excerpt))
+      lines.push(`**Output:**`)
+      lines.push(formatFencedBlock(text, 'text'))
+      if (truncated) {
+        lines.push(`_Output truncated — showing ${text.length} of ${originalLength} characters._`)
+      }
+      lines.push(
+        `_Persisted excerpt — showing head and tail of ${excerpt.totalChars} characters; full output stored externally — see the app for full content._`
+      )
+      return lines.join('\n')
     }
     lines.push(`**Output:** _stored externally (persisted blob) — see the app for full content._`)
     return lines.join('\n')
