@@ -218,12 +218,14 @@ describe('PluginManagerService (SQLite integration)', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true })
   })
 
-  async function officialInstall() {
-    const fixture = await officialFixture()
-    manager.configureOfficialPlugins(fixture.client(), async () => ({
+  async function officialInstall(
+    prepare: PrepareOfficialPlugin = async () => ({
       publish: vi.fn(),
       dispose: vi.fn(async () => {})
-    }))
+    })
+  ) {
+    const fixture = await officialFixture()
+    manager.configureOfficialPlugins(fixture.client(), prepare)
     await manager.refreshOfficialCatalog()
     const preview = await manager.previewOfficialInstall(fixture.id, '1.0.0', 'first')
     const confirm = () => manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
@@ -395,6 +397,26 @@ describe('PluginManagerService (SQLite integration)', () => {
     await expect(confirm()).rejects.toThrow('occupied')
     expect(pluginStorageService.listKv(id)).toHaveLength(1)
     expect(pluginInstallationService.getById(id)).toBeNull()
+  })
+
+  it('recovers enabled plugins after restarting the same manager with a fresh preparation signal', async () => {
+    await manager._doInit()
+    const publish = vi.fn()
+    const { id, confirm } = await officialInstall(async (_, signal) => {
+      signal.throwIfAborted()
+      return { publish, dispose: async () => {} }
+    })
+    await confirm()
+    await manager.setEnabled(id, true)
+    await manager._doStop()
+    await manager._doInit()
+    try {
+      expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('active')
+      expect(publish).toHaveBeenCalledTimes(2)
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
   })
 
   async function approvedUpdate(enabled = true) {

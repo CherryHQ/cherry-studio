@@ -468,7 +468,6 @@ export class PluginManagerService extends BaseService {
 
   protected async onStop(): Promise<void> {
     this.official?.close()
-    this.activation?.cancelPreparation()
     this.officialPreviews.clear()
     await Promise.all([...this.pluginLocks.values()].map((lock) => lock.waitForUnlock()))
     await this.activation?.stop()

@@ -62,7 +62,6 @@ async function finish(row: InstalledPlugin, change: Pending) {
 
 // The manager serializes calls per ID. Only candidates found at startup may enter trial in this process.
 export class OfficialActivation {
-  private readonly stopSignal = new AbortController()
   private readonly live = new Map<string, PreparedOfficialPlugin>()
   private readonly deferred = new Map<string, Pending>()
   private readonly restartRequired = new Set<string>()
@@ -145,7 +144,7 @@ export class OfficialActivation {
     try {
       const verified = await this.inspect(row, change, (pkg) => pkg)
       enteredTrial = !!change
-      prepared = await this.prepare(verified, this.stopSignal.signal)
+      prepared = await this.prepare(verified, this.client.signal)
       // Health checks may overlap revocation or local tampering. Re-read before publishing.
       committed = await this.inspect(row, change, (pkg) =>
         application.get('DbService').withWriteTx((tx) => {
@@ -201,10 +200,6 @@ export class OfficialActivation {
 
   forgetUninstalled(id: string) {
     this.deferred.delete(id)
-  }
-
-  cancelPreparation() {
-    this.stopSignal.abort()
   }
 
   async stop() {
