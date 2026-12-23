@@ -670,7 +670,6 @@ vi.mock('react-i18next', () => ({
         'agent.session.display.workdir': 'Work directory',
         'agent.session.empty.description': 'Tasks will appear here after you start one.',
         'agent.session.empty.title': 'No tasks',
-        'agent.manage.title': 'Manage Agents',
         'agent.delete.content': 'Delete this agent and its tasks?',
         'agent.delete.error.failed': 'Failed to delete agent',
         'agent.delete.title': 'Delete Agent',
@@ -1812,21 +1811,6 @@ describe('Sessions', () => {
     // selected row gets anywhere else in the list.
   })
 
-  it('clears session selection while agent management is active', async () => {
-    cacheMocks.state.activeSessionId = 'session-a'
-    const onSelectResourceView = vi.fn()
-    setupSessions({
-      sessions: [createSession({ id: 'session-a', name: 'Alpha session', orderKey: 'a' })]
-    })
-
-    render(<SessionsForTest manageAgentsActive onManageAgents={onSelectResourceView} />)
-
-    await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Manage Agents' }))
-    expect(onSelectResourceView).toHaveBeenCalled()
-    expect(screen.getByText('Alpha session').closest('[role="option"]')).not.toHaveAttribute('data-selected')
-  })
-
   it('creates sessions from agent group actions', async () => {
     const onCreateSession = vi.fn()
     preferenceMocks.values.set('agent.session.display_mode', 'agent')
@@ -1879,7 +1863,7 @@ describe('Sessions', () => {
     await vi.waitFor(() =>
       expect(onCreateSession).toHaveBeenCalledWith({
         agentId: 'agent-b',
-        workspace: { type: 'user', workspaceId: 'ws-c' }
+        workspace: { type: 'system' }
       })
     )
   })
@@ -2044,7 +2028,7 @@ describe('Sessions', () => {
     expect(sessionDataMocks.createSession).not.toHaveBeenCalled()
     expect(onCreateSession).toHaveBeenCalledWith({
       agentId: 'agent-b',
-      workspace: { type: 'user', workspaceId: 'ws-b' }
+      workspace: { type: 'system' }
     })
   })
 

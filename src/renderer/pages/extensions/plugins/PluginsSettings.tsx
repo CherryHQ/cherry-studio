@@ -329,7 +329,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
               onSearch={setSearchText}
               value={searchText}
               placeholder={t('common.search')}
-              tooltip={t('common.search')}
+              label={t('common.search')}
               variant="settings"
             />
             {extensionsCtx && <ExtensionsAddMenu context="plugins" />}

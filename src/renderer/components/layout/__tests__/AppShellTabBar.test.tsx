@@ -472,7 +472,7 @@ describe('AppShellTabBar', () => {
 
     renderTabBar({ tabs: [emojiTab], activeTabId: emojiTab.id })
 
-    expect(screen.getByRole('button', { name: 'Emoji' })).toHaveAttribute('title', 'Emoji')
+    expect(screen.getByRole('button', { name: 'Emoji' })).not.toHaveAccessibleDescription()
     expect(screen.getByText('🎉')).toHaveStyle({ fontSize: '14px' })
   })
 
