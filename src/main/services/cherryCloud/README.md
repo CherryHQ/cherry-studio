@@ -121,13 +121,14 @@ removed it. Under the business contract it is a free model any signed-in user
 can use, so a plan activation never adopts it.
 
 When a paid plan becomes active, the main window waits, for that account scope
-only, until the Auto policy for the new plan (the `plan_id` in its `version`)
-is published, then decides once. If that policy marks `auto_model.is_default`
-and offers Auto, it silently moves the chat, quick assistant and translate
-defaults that are still on a Cherry-provided model to
-`cherryai-subscription::auto` and fills unset chat and translate defaults.
-Otherwise it adopts nothing. Sign-out or a scope change drops the pending
-decision. Main checks and writes those defaults in one synchronous step, so a
+only, for the first Auto policy read that started with or after the account
+refresh that showed the plan, whether the policy is global or plan-scoped. That
+read decides once. If it marks `auto_model.is_default` and offers Auto, the
+main window silently moves the chat, quick assistant and translate defaults
+that are still on a Cherry-provided model to `cherryai-subscription::auto` and
+fills unset chat and translate defaults. Otherwise, including a disabled
+policy, it adopts nothing and stops waiting. Sign-out or a scope change drops
+the pending decision. Main checks and writes those defaults in one synchronous step, so a
 choice the user saves meanwhile is never overwritten. See the
 [default model note](../../../../.agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md)
 and the [Auto policy Spec](../../../../.agents/notes/proposed/feature/2026-12-16-cloud-auto-model-policy.md).
@@ -152,7 +153,11 @@ every full account refresh. Dropping the snapshot also aborts a pending read,
 so the next sync reads again instead of joining it. A failed read keeps that
 identity's last policy and waits out `Retry-After`; an older read that answers
 later does not cancel that wait. A read that a newer read or an entitlement
-change has overtaken never replaces the cache. See the
+change has overtaken never replaces the cache. The receipt's
+`autoPolicyFollowsPlans` is true once the cached policy comes from a read that
+started with or after the latest plans read. Main publishes a receipt when that
+read answers, even with an unchanged policy, so the renderer can tell a policy
+read after a plan change from an older one. See the
 [Auto policy Spec](../../../../.agents/notes/proposed/feature/2026-12-16-cloud-auto-model-policy.md).
 
 While the policy is enabled, the virtual `cherryai-subscription::auto` model

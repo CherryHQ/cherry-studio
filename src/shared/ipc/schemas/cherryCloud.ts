@@ -239,7 +239,12 @@ export const cherryCloudAccountReceiptSchema = z.strictObject({
     z.strictObject({ freshness: z.enum(['unknown', 'stale']), error: z.string().nullable() })
   ]),
   models: endpointFactSchema(cherryCloudModelSyncResultSchema),
-  plans: endpointFactSchema(cherryCloudAccountPlansSchema)
+  plans: endpointFactSchema(cherryCloudAccountPlansSchema),
+  /**
+   * Whether `models.value.autoPolicy` comes from a policy read that started with or after the latest plans
+   * read, so a plan change shown in `plans` is reflected in it. False while that read is pending or failed.
+   */
+  autoPolicyFollowsPlans: z.boolean()
 })
 export type CherryCloudAccountReceipt = z.infer<typeof cherryCloudAccountReceiptSchema>
 

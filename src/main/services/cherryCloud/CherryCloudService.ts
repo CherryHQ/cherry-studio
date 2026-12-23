@@ -317,6 +317,8 @@ export class CherryCloudService extends BaseService {
     fetchedAt: number
     refreshMs: number
     policy: CherryCloudAutoPolicy | null
+    /** The read that produced this policy. */
+    seq: number
   } | null = null
   private autoPolicyRetry: { generation: number; seq: number; until: number } | null = null
   private autoPolicyRead: { generation: number; controller: AbortController; promise: Promise<unknown> } | null = null
@@ -324,6 +326,8 @@ export class CherryCloudService extends BaseService {
   // Reads numbered at or below this never replace the cache: a newer read finished first, or entitlements changed.
   private autoPolicyCommittedSeq = 0
   private autoPolicyEpoch = 0
+  // The first policy read numbered at or above this started with or after the latest plans read.
+  private autoPolicyPlansFloor = 0
   private sessionGeneration = 0
   private quotaRefusalRefresh: { scopeId: string; promise: Promise<void> } | null = null
   private loopbackCallback: CherryCloudLoopbackCallback | null = null
@@ -827,7 +831,8 @@ export class CherryCloudService extends BaseService {
       reason: this.receiptReason,
       account: this.accountFact,
       models: this.modelFact,
-      plans: this.plansFact
+      plans: this.plansFact,
+      autoPolicyFollowsPlans: this.autoPolicyFollowsPlans()
     }
   }
 
@@ -882,6 +887,7 @@ export class CherryCloudService extends BaseService {
       const generation = this.sessionGeneration
       // A full refresh follows plan and AMD changes, so it reads the policy again; the answer is published on
       // its own, so a slow policy endpoint cannot hold model syncs queued behind this refresh.
+      this.autoPolicyPlansFloor = this.autoPolicySeq + 1
       void this.readAutoPolicy(true)
       const results = await abortable(
         Promise.allSettled([
@@ -1088,6 +1094,14 @@ export class CherryCloudService extends BaseService {
     return this.autoPolicyEpoch
   }
 
+  /** Whether the identity's cached policy comes from a read started with or after the latest plans read. */
+  private autoPolicyFollowsPlans(generation = this.sessionGeneration): boolean {
+    const cache = this.autoPolicyCache
+    return (
+      cache?.generation === generation && cache.origin === this.getApiOrigin() && cache.seq >= this.autoPolicyPlansFloor
+    )
+  }
+
   /** The current identity's last known Auto policy, without a network read. */
   private cachedAutoPolicy(generation = this.sessionGeneration): CherryCloudAutoPolicy | null {
     const cache = this.autoPolicyCache
@@ -1164,20 +1178,25 @@ export class CherryCloudService extends BaseService {
     if (isCurrent() && seq > this.autoPolicyCommittedSeq) {
       this.autoPolicyCommittedSeq = seq
       if (parsed.policy === null && this.cachedAutoPolicy(generation) !== null) this.autoPolicyEpoch += 1
-      this.autoPolicyCache = { generation, origin, fetchedAt: performance.now(), ...parsed }
+      const followedPlans = this.autoPolicyFollowsPlans(generation)
+      this.autoPolicyCache = { generation, origin, fetchedAt: performance.now(), seq, ...parsed }
       if (parsed.policy) this.reconcileAutoModel(parsed.policy)
       // An older read that answers late keeps the backoff a newer read was told to honour.
       if (this.autoPolicyRetry && this.autoPolicyRetry.seq < seq) this.autoPolicyRetry = null
-      this.publishAutoPolicy(generation)
+      // Only a receipt with plans needs to say that the policy has caught up with them.
+      const caughtUp =
+        !followedPlans && this.autoPolicyFollowsPlans(generation) && this.plansFact.freshness !== 'unknown'
+      this.publishAutoPolicy(generation, caughtUp)
     }
     return this.cachedAutoPolicy(generation)
   }
 
   /**
    * Carries a newly read policy into the model snapshot and the receipt without waiting for the next sync,
-   * including a receipt whose models are stale because their own read failed.
+   * including a receipt whose models are stale because their own read failed. `caughtUpWithPlans` publishes
+   * an unchanged policy too, so the receipt shows that it now follows the plans.
    */
-  private publishAutoPolicy(generation: number): void {
+  private publishAutoPolicy(generation: number, caughtUpWithPlans = false): void {
     const autoPolicy = this.cachedAutoPolicy(generation)
     if (this.modelSyncCache?.generation === generation) {
       this.modelSyncCache = {
@@ -1186,8 +1205,10 @@ export class CherryCloudService extends BaseService {
       }
     }
     const fact = this.modelFact
-    if (fact.freshness === 'unknown' || sameAutoPolicy(fact.value.autoPolicy, autoPolicy)) return
-    this.modelFact = { ...fact, value: withAutoModelEntry(fact.value, autoPolicy) }
+    if (fact.freshness === 'unknown') return
+    if (!sameAutoPolicy(fact.value.autoPolicy, autoPolicy)) {
+      this.modelFact = { ...fact, value: withAutoModelEntry(fact.value, autoPolicy) }
+    } else if (!caughtUpWithPlans) return
     this.publishAccountReceipt('models')
   }
 
