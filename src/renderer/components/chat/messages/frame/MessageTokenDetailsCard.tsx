@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { createDurationFormatter } from '@renderer/utils/time'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
@@ -49,13 +50,12 @@ function PrimaryMetric({ label, value, testId }: { label: string; value: string;
 
   return (
     <div data-testid={testId} className="min-w-0 rounded-md bg-background-subtle px-3 py-2.5">
-      <dt className="truncate text-[11px] text-muted-foreground leading-4" title={label}>
-        {label}
-      </dt>
+      <OverflowTitle title={label}>
+        <dt className="truncate text-[11px] text-muted-foreground leading-4">{label}</dt>
+      </OverflowTitle>
       <dd
         ref={valueRef}
-        className="mt-1 whitespace-nowrap font-semibold text-base text-foreground tabular-nums leading-5"
-        title={value}>
+        className="mt-1 whitespace-nowrap font-semibold text-base text-foreground tabular-nums leading-5">
         {value}
       </dd>
     </div>
@@ -66,9 +66,9 @@ function DetailMetric({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
       <dt className="truncate text-[11px] text-foreground-tertiary leading-4">{label}</dt>
-      <dd className="truncate text-muted-foreground text-xs tabular-nums leading-5" title={value}>
-        {value}
-      </dd>
+      <OverflowTitle title={value}>
+        <dd className="truncate text-muted-foreground text-xs tabular-nums leading-5">{value}</dd>
+      </OverflowTitle>
     </div>
   )
 }
@@ -379,18 +379,19 @@ const MessageTokenDetailsCard = ({
               <div className="truncate text-muted-foreground text-xs leading-5">{t('settings.usage.local.turn')}</div>
             ) : null
           ) : providerName ? (
-            <div className="truncate text-muted-foreground text-xs leading-5" title={providerName}>
-              {providerName}
-            </div>
+            <OverflowTitle title={providerName}>
+              <div className="truncate text-muted-foreground text-xs leading-5">{providerName}</div>
+            </OverflowTitle>
           ) : null}
         </div>
         {createdAtLabel ? (
-          <time
-            dateTime={message.createdAt}
-            className="max-w-40 shrink-0 truncate text-right text-[11px] text-foreground-tertiary leading-4"
-            title={createdAtLabel}>
-            {createdAtLabel}
-          </time>
+          <OverflowTitle title={createdAtLabel}>
+            <time
+              dateTime={message.createdAt}
+              className="max-w-40 shrink-0 truncate text-right text-[11px] text-foreground-tertiary leading-4">
+              {createdAtLabel}
+            </time>
+          </OverflowTitle>
         ) : null}
       </header>
 
