@@ -2918,6 +2918,7 @@
   "library.config.dialogs.create.avatar_colors.ink": "Tinta",
   "library.config.dialogs.create.avatar_colors.pink": "Rosa",
   "library.config.dialogs.create.avatar_colors.violet": "Violeta",
+  "library.config.dialogs.create.avatar_custom_color": "Color personalizado",
   "library.config.dialogs.create.avatar_emoji_tab": "Emoji",
   "library.config.dialogs.create.avatar_name_label": "Avatar y nombre",
   "library.config.dialogs.create.avatar_outfits.cloud": "Nube",

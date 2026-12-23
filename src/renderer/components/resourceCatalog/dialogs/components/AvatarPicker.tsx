@@ -1,5 +1,5 @@
 import { Dices, ImageUp, Loader2, Pencil, Smile, Sparkles, Trash2, Upload, X } from 'lucide-react'
-import { type DragEvent, type ReactNode, useRef, useState } from 'react'
+import { type DragEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -28,10 +28,12 @@ import { EmojiPicker } from '@renderer/components/EmojiPicker'
 import {
   CHERRY_IP_COLOR_IDS,
   CHERRY_IP_OUTFIT_IDS,
-  type CherryIpColorId,
+  type CherryIpColor,
   type CherryIpOutfitId,
   DEFAULT_CHERRY_IP_COLOR,
   DEFAULT_CHERRY_IP_OUTFIT,
+  isCherryIpCustomColor,
+  normalizeCherryIpCustomColor,
   parseCherryIpAvatarSpec
 } from '@shared/utils/cherryIpAvatar'
 
@@ -72,6 +74,10 @@ const RANDOM_AVATAR_EMOJIS = [
   '🎲'
 ]
 
+/** Shown in the custom swatch and color input before a custom color is picked. */
+const CUSTOM_COLOR_SEED = '#f59e0b'
+const CUSTOM_COLOR_COMMIT_DELAY_MS = 400
+
 const ACCEPTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 
 /** A random avatar emoji that differs from `current`. */
@@ -93,7 +99,7 @@ type AvatarPickerProps = {
   /** Currently selected Cherry IP outfit when the caller tracks preset selection. */
   selectedPreset?: CherryIpOutfitId
   /** Currently selected Cherry IP color when the caller tracks preset selection. */
-  selectedColor?: CherryIpColorId
+  selectedColor?: CherryIpColor
   /** Optional Morph animation state for the live Cherry IP avatar trigger preview. */
   previewState?: CherryIpState
   /** Eyes follow the mouse cursor on the trigger avatar (used in agent detail views). */
@@ -103,7 +109,7 @@ type AvatarPickerProps = {
   /** A picked or randomly rolled emoji. */
   onEmojiChange: (emoji: string) => void
   /** A picked or randomly rolled Cherry IP outfit + optional color. When provided, shows the Cherry IP tab. */
-  onPresetSelect?: (outfit: CherryIpOutfitId, keepOpen?: boolean, color?: CherryIpColorId) => void
+  onPresetSelect?: (outfit: CherryIpOutfitId, keepOpen?: boolean, color?: CherryIpColor) => void
   onUpload: (file: File) => void
   /** Removes the image; offered only while there is one. */
   onReset: () => void
@@ -169,7 +175,14 @@ export function AvatarPicker({
   const [activeTab, setActiveTab] = useState<PickerTab>(sourceTab)
 
   const resolvedPreset = selectedPreset ?? parsedSpec?.outfit
-  const resolvedColor: CherryIpColorId = selectedColor ?? parsedSpec?.color ?? DEFAULT_CHERRY_IP_COLOR
+  const committedColor: CherryIpColor = selectedColor ?? parsedSpec?.color ?? DEFAULT_CHERRY_IP_COLOR
+  // Previews a custom color while the system picker is dragged, before it is saved.
+  const [draftColor, setDraftColor] = useState<CherryIpColor>()
+  const resolvedColor = draftColor ?? committedColor
+  const customColor = isCherryIpCustomColor(resolvedColor) ? resolvedColor : undefined
+  const commitTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => setDraftColor(undefined), [committedColor])
+  useEffect(() => () => clearTimeout(commitTimerRef.current), [])
   // 'md' matches the h-8 Input the avatar sits beside in the edit dialogs.
   const avatarSize = size === 'lg' ? 84 : size === 'sm' ? 36 : 32
   const fontSize = avatarFontSize ?? (size === 'lg' ? 42 : size === 'sm' ? 18 : 16)
@@ -216,7 +229,20 @@ export function AvatarPicker({
 
   const handleOpenChange = (next: boolean) => {
     if (next) setActiveTab(sourceTab)
+    else setDraftColor(undefined)
     onOpenChange(next)
+  }
+
+  // The system picker reports every drag step; save once it settles, not on each step.
+  const handleCustomColorInput = (value: string) => {
+    const color = normalizeCherryIpCustomColor(value)
+    if (!color || !onPresetSelect) return
+    setDraftColor(color)
+    clearTimeout(commitTimerRef.current)
+    commitTimerRef.current = setTimeout(
+      () => onPresetSelect(resolvedPreset ?? DEFAULT_CHERRY_IP_OUTFIT, true, color),
+      CUSTOM_COLOR_COMMIT_DELAY_MS
+    )
   }
 
   const handleRandomClick = () => {
@@ -439,6 +465,28 @@ export function AvatarPicker({
                       </Tooltip>
                     )
                   })}
+                  <Tooltip content={t('library.config.dialogs.create.avatar_custom_color')}>
+                    <label
+                      style={{
+                        background:
+                          customColor ??
+                          'conic-gradient(#f43f5e, #f59e0b, #10b981, #06b6d4, #3b6ef6, #8b5cf6, #ec4899, #f43f5e)'
+                      }}
+                      className={cn(
+                        'relative size-6.5 shrink-0 cursor-pointer rounded-full transition-transform hover:scale-110 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+                        customColor
+                          ? 'ring-2 ring-foreground/65 ring-offset-2 ring-offset-background'
+                          : UNSELECTED_COLOR_SWATCH_CLASS
+                      )}>
+                      <input
+                        type="color"
+                        aria-label={t('library.config.dialogs.create.avatar_custom_color')}
+                        value={customColor ?? CUSTOM_COLOR_SEED}
+                        onChange={(event) => handleCustomColorInput(event.target.value)}
+                        className="absolute inset-0 size-full cursor-pointer opacity-0"
+                      />
+                    </label>
+                  </Tooltip>
                 </div>
               </TabsContent>
             ) : null}

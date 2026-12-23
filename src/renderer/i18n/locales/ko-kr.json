@@ -2918,6 +2918,7 @@
   "library.config.dialogs.create.avatar_colors.ink": "잉크",
   "library.config.dialogs.create.avatar_colors.pink": "핑크",
   "library.config.dialogs.create.avatar_colors.violet": "바이올렛",
+  "library.config.dialogs.create.avatar_custom_color": "사용자 지정 색상",
   "library.config.dialogs.create.avatar_emoji_tab": "이모지",
   "library.config.dialogs.create.avatar_name_label": "아바타 및 이름",
   "library.config.dialogs.create.avatar_outfits.cloud": "구름",

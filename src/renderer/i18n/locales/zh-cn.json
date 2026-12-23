@@ -2918,6 +2918,7 @@
   "library.config.dialogs.create.avatar_colors.ink": "极简黑",
   "library.config.dialogs.create.avatar_colors.pink": "蜜桃粉",
   "library.config.dialogs.create.avatar_colors.violet": "电光紫",
+  "library.config.dialogs.create.avatar_custom_color": "自定义颜色",
   "library.config.dialogs.create.avatar_emoji_tab": "表情",
   "library.config.dialogs.create.avatar_name_label": "头像和名称",
   "library.config.dialogs.create.avatar_outfits.cloud": "云朵精灵",

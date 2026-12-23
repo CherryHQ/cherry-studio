@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ComponentProps, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -18,7 +18,8 @@ vi.mock('react-i18next', () => ({
           'library.config.dialogs.create.avatar_upload_tab': 'Upload',
           'library.config.dialogs.create.avatar_replace_image': 'Replace image',
           'library.config.dialogs.create.avatar_remove_image': 'Remove image',
-          'library.config.dialogs.create.avatar_emoji_tab': 'Emoji'
+          'library.config.dialogs.create.avatar_emoji_tab': 'Emoji',
+          'library.config.dialogs.create.avatar_custom_color': 'Custom color'
         }) as Record<string, string>
       )[key] ?? key
   })
@@ -182,5 +183,30 @@ describe('AvatarPicker', () => {
     const panel = screen.getByRole('tabpanel', { name: 'Emoji' })
     expect(panel.closest('fieldset')).toHaveClass('min-w-0')
     expect(panel).toHaveClass('w-full', 'min-w-0')
+  })
+
+  it('saves a custom color once the system picker settles, with the last dragged value', async () => {
+    const onPresetSelect = vi.fn()
+    render(
+      <AvatarPicker
+        emoji="cherry-ip:whale"
+        open
+        onOpenChange={vi.fn()}
+        onEmojiChange={vi.fn()}
+        onPresetSelect={onPresetSelect}
+        onUpload={vi.fn()}
+        onReset={vi.fn()}
+        ariaLabel="Choose avatar"
+        portalContainer={null}
+      />
+    )
+
+    const input = screen.getByLabelText('Custom color')
+    fireEvent.change(input, { target: { value: '#3366ff' } })
+    fireEvent.change(input, { target: { value: '#FF8800' } })
+    expect(onPresetSelect).not.toHaveBeenCalled()
+    expect(input).toHaveValue('#ff8800')
+
+    await waitFor(() => expect(onPresetSelect).toHaveBeenCalledExactlyOnceWith('whale', true, '#ff8800'))
   })
 })

@@ -2918,6 +2918,7 @@
   "library.config.dialogs.create.avatar_colors.ink": "Ink",
   "library.config.dialogs.create.avatar_colors.pink": "Pink",
   "library.config.dialogs.create.avatar_colors.violet": "Violet",
+  "library.config.dialogs.create.avatar_custom_color": "Màu tùy chỉnh",
   "library.config.dialogs.create.avatar_emoji_tab": "Biểu tượng cảm xúc",
   "library.config.dialogs.create.avatar_name_label": "Ảnh đại diện và tên",
   "library.config.dialogs.create.avatar_outfits.cloud": "Cloud Puff",

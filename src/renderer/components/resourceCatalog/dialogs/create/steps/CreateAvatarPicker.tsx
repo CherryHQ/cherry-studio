@@ -8,7 +8,7 @@ import { toast } from '@renderer/services/toast'
 import { getErrorMessage } from '@renderer/utils/error'
 import { blobToDataUrl } from '@renderer/utils/image'
 import {
-  type CherryIpColorId,
+  type CherryIpColor,
   type CherryIpOutfitId,
   DEFAULT_CHERRY_IP_COLOR,
   parseCherryIpAvatarSpec,
@@ -38,7 +38,7 @@ export function CreateAvatarPicker({ form, fallbackAvatar, onPendingChange, ...d
   const mountedRef = useRef(true)
   const parsedSpec = parseCherryIpAvatarSpec(avatar)
   const selectedPreset = parsedSpec?.outfit
-  const selectedColor: CherryIpColorId = parsedSpec?.color ?? DEFAULT_CHERRY_IP_COLOR
+  const selectedColor: CherryIpColor = parsedSpec?.color ?? DEFAULT_CHERRY_IP_COLOR
 
   useEffect(() => {
     mountedRef.current = true
@@ -74,7 +74,7 @@ export function CreateAvatarPicker({ form, fallbackAvatar, onPendingChange, ...d
     form.setValue('avatarImage', null, { shouldDirty: true })
   }
 
-  const selectPreset = (outfit: CherryIpOutfitId, keepOpen = false, color: CherryIpColorId = selectedColor) => {
+  const selectPreset = (outfit: CherryIpOutfitId, keepOpen = false, color: CherryIpColor = selectedColor) => {
     selectAvatar(tagCherryIpAvatar(outfit, color))
     if (!keepOpen) setOpen(false)
   }

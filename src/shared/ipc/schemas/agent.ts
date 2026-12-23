@@ -8,7 +8,7 @@ import { AgentWorkspaceEnvironmentEntitySchema } from '@shared/data/api/schemas/
 import { UniqueModelIdSchema } from '@shared/data/types/model'
 
 import { defineRoute } from '../define'
-import { CherryIpColorIdSchema, CherryIpOutfitIdSchema, ImageBytesSchema } from './entityImage'
+import { CherryIpColorSchema, CherryIpOutfitIdSchema, ImageBytesSchema } from './entityImage'
 
 /**
  * Agent Filesystem IPC — read-only access to the identity/memory files that live
@@ -113,7 +113,7 @@ export const agentRequestSchemas = {
         z.strictObject({
           kind: z.literal('preset'),
           preset: CherryIpOutfitIdSchema,
-          color: CherryIpColorIdSchema.optional()
+          color: CherryIpColorSchema.optional()
         }),
         z.strictObject({ kind: z.literal('default') })
       ])

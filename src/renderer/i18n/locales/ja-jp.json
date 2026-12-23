@@ -2918,6 +2918,7 @@
   "library.config.dialogs.create.avatar_colors.ink": "インク",
   "library.config.dialogs.create.avatar_colors.pink": "ピンク",
   "library.config.dialogs.create.avatar_colors.violet": "バイオレット",
+  "library.config.dialogs.create.avatar_custom_color": "カスタムカラー",
   "library.config.dialogs.create.avatar_emoji_tab": "絵文字",
   "library.config.dialogs.create.avatar_name_label": "アバターと名前",
   "library.config.dialogs.create.avatar_outfits.cloud": "クラウド",
