@@ -9,7 +9,10 @@ import {
 } from '@agentclientprotocol/sdk'
 
 import {
+  canReuseProcessOnResume,
+  compareMcpServerSets,
   createResourcePool,
+  findRefusedRuntimeOption,
   type PlacementRequest,
   formatRuntimeCommand,
   runtimeId,
@@ -23,7 +26,7 @@ import {
 import { connectAcpClient, type AcpAgent, type AcpClient, type AcpClientOptions, type AcpSession } from './client'
 import { AcpControlError, AcpSessionControls } from './configuration'
 import { acpSetupUpdate, bindDesktopUpdates, type AcpDesktopEvents } from './desktopUpdates'
-import type { AcpNativeTurn } from './harness'
+import type { AcpHarnessSession, AcpNativeTurn } from './harness'
 import { Projection } from './projection'
 import { deadline, failure, unavailable, untilAborted } from './result'
 import type {
@@ -62,6 +65,8 @@ interface Owner {
   readonly observations: Set<Observation>
   work: Promise<void>
   session?: AcpSession
+  config?: NewSessionRequest
+  harness?: AcpHarnessSession
   desktop?: ReturnType<typeof bindDesktopUpdates>
   active?: Prompt
   lost: boolean
@@ -76,7 +81,7 @@ export type DesktopOptions = Pick<
   events: AcpDesktopEvents | 'per-session'
 }
 
-type Configure = (handle: AcpThreadHandle<true>) => Promise<void>
+type Configure = (handle: AcpThreadHandle) => Promise<void>
 
 const stopOutcomes = {
   end_turn: 'completed',
@@ -123,9 +128,10 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     transport.abort(reason)
     connection?.close(reason)
   }
+  const harnessAdapter = desktop?.harness ?? options.harness
   const owners = new Map<string, Owner>()
   const childToParent = new Map<string, string>()
-  const opening = new Map<string, Promise<{ owner: Owner; handle?: AcpThreadHandle<true> }>>()
+  const opening = new Map<string, Promise<{ owner: Owner; handle?: AcpThreadHandle }>>()
 
   function rootSessionId(sessionId: string): string {
     let current = sessionId
@@ -320,10 +326,10 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
             const owner = findOwner(sessionId)
             if (owner && !owner.lost) owner.desktop?.acceptBackgroundTasks(tasks)
           }),
-        harness: desktop?.harness,
+        harness: harnessAdapter,
         denyMutation:
           desktop?.denyMutation ??
-          (desktop?.harness?.hostMutations === 'disabled'
+          (harnessAdapter?.hostMutations === 'disabled'
             ? () => RequestError.invalidParams(undefined, 'Host writes and terminals are disabled')
             : undefined),
         authCapabilities: desktop ? desktop.authCapabilities : options.authCapabilities,
@@ -395,6 +401,16 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     return owner
   }
 
+  function checkRefusedOptions(op: 'create' | 'open', config: NewSessionRequest): void {
+    const refused = findRefusedRuntimeOption(options.capabilities, op, {
+      cwd: config.cwd,
+      mcpServers: config.mcpServers,
+      additionalDirectories: config.additionalDirectories,
+      systemPrompt: config.systemPrompt
+    })
+    if (refused) throw new AcpControlError('unsupported', refused.code, refused.message)
+  }
+
   function validateConfiguration(config: NewSessionRequest): void {
     if (config.additionalDirectories?.length && !capabilities?.sessionCapabilities?.additionalDirectories)
       throw new Error('Agent does not support additional directories')
@@ -418,7 +434,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
   function attachPrompt(owner: Owner, prompt: Prompt, seq: number, draft: AcpInputDraft): void {
     const { session, projection } = owner
     if (!session) return
-    const harness = owner.desktop?.harness
+    const harness = owner.desktop?.harness ?? owner.harness
     const complete = (outcome: OperationResult<void>) => {
       owner.desktop?.finish()
       prompt.permissions.abort()
@@ -628,12 +644,12 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       if ('completed' in result) void result.completed.catch(() => {})
       return result.receipt
     }
-    const handle: Omit<AcpThreadHandle<boolean>, 'acp'> = {
+    const handle: Omit<AcpThreadHandle, 'acp'> = {
       thread: owner.thread,
       input: { submit: (input) => send({ ...input, content: [{ type: 'text', text: input.text }] }) },
       contextUsage: async () =>
         available()
-          ? (owner.desktop?.harness?.inspectContextUsage?.() ??
+          ? ((owner.desktop?.harness ?? owner.harness)?.inspectContextUsage?.() ??
             projection?.contextUsage() ??
             unavailable('contextUsage', 'missing-native-context-or-model', 'unsupported'))
           : unavailable('contextUsage', 'access-closed', 'rejected'),
@@ -669,46 +685,13 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     }
   }
 
-  function archiveAccess(owner: Owner): AcpThreadHandle {
-    const { handle, acp, observe } = access(owner)
-    const projection = owner.projection!
-    return {
-      ...handle,
-      acp: {
-        get model() {
-          return acp.model
-        },
-        submit: acp.submit,
-        selectModel: acp.selectModel,
-        setMode: acp.setMode,
-        setConfigOption: acp.setConfigOption,
-        state: () => projection.state(),
-        observe: (sink) =>
-          observe(() =>
-            projection.feed.observeCaptured(sink, (event, delivery) => {
-              const update = event.type === 'gap' || event.type === 'closed' ? undefined : projection.publishing
-              return {
-                value: {
-                  revision: projection.revision,
-                  event,
-                  ...(update && { update }),
-                  ...((delivery !== 'update' || event.type === 'input.changed' || event.type === 'snapshot') && {
-                    state: projection.state()
-                  })
-                },
-                retain: !!update
-              }
-            })
-          )
-      }
-    }
-  }
-
-  function desktopAccess(owner: Owner, ownsObserver = false): AcpThreadHandle<true> {
-    const { handle, acp, startPrompt, available, runControl, commit } = access(owner)
+  function createHandle(owner: Owner, ownsObserver = false): AcpThreadHandle {
+    const { handle, acp, observe, startPrompt, available, runControl, commit } = access(owner)
     let detaching: Promise<void> | undefined
-    const updates = owner.desktop!
-    const compact = updates.compact
+    const updates = owner.desktop
+    const harness = updates?.harness ?? owner.harness
+    const projection = owner.projection
+    const compact = updates?.compact ?? harness?.compact
     const runPrompt = async (draft: AcpInputDraft): Promise<AcpPromptOutcome> => {
       const result = startPrompt(draft)
       if ('completed' in result) return result.completed
@@ -721,7 +704,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
         if (ownsObserver && desktop?.events === 'per-session') {
           detaching ??= (async () => {
             if (owners.get(owner.thread.id) !== owner) return
-            if (!owner.lost && (owner.active || updates.work)) {
+            if (!owner.lost && (owner.active || updates?.work)) {
               const result = await interrupt(owner)
               if (result.status !== 'confirmed') lose(owner, 'unconfirmed-cancellation')
             }
@@ -729,7 +712,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
           })()
           await detaching
         }
-        if (ownsObserver) updates.releaseObserver()
+        if (ownsObserver) updates?.releaseObserver()
         await handle.release()
       },
       acp: {
@@ -740,11 +723,43 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
         selectModel: acp.selectModel,
         setMode: acp.setMode,
         setConfigOption: acp.setConfigOption,
-        legacyEffort: updates.harness?.legacyEffort,
-        predictPrompt: updates.harness?.predictPrompt,
+        state: () =>
+          projection
+            ? projection.state()
+            : {
+                configuration: owner.controls.snapshot,
+                turns: [],
+                messages: [],
+                tools: [],
+                metadata: [],
+                plans: [],
+                subagents: [],
+                sessionMessages: []
+              },
+        observe: (sink) =>
+          projection
+            ? observe(() =>
+                projection.feed.observeCaptured(sink, (event, delivery) => {
+                  const update = event.type === 'gap' || event.type === 'closed' ? undefined : projection.publishing
+                  return {
+                    value: {
+                      revision: projection.revision,
+                      event,
+                      ...(update && { update }),
+                      ...((delivery !== 'update' || event.type === 'input.changed' || event.type === 'snapshot') && {
+                        state: projection.state()
+                      })
+                    },
+                    retain: !!update
+                  }
+                })
+              )
+            : Promise.resolve(unavailable('observe', 'desktop-native-events', 'unsupported')),
+        legacyEffort: harness?.legacyEffort,
+        predictPrompt: harness?.predictPrompt,
         steer:
-          updates.harness?.steer ??
-          (updates.harness?.steersWithPrompt
+          harness?.steer ??
+          (harness?.steersWithPrompt
             ? {
                 whenIdle: 'reject',
                 submit: async (draft) =>
@@ -758,9 +773,11 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
               }
             : undefined),
         get awaitingNativeTurn() {
-          return updates.awaitingNativeTurn
+          return updates?.awaitingNativeTurn ?? false
         },
-        drainNativeTurn: updates.drainNativeTurn,
+        drainNativeTurn() {
+          updates?.drainNativeTurn()
+        },
         runPrompt,
         executeCommand: (command) =>
           runPrompt({ inputId: command.inputId, content: [{ type: 'text', text: formatRuntimeCommand(command) }] }),
@@ -776,7 +793,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
             rootSessionId(childSessionId) !== owner.thread.id
           )
             return false
-          if (updates.harness?.cancelSubagent) return updates.harness.cancelSubagent(childSessionId)
+          if (harness?.cancelSubagent) return harness.cancelSubagent(childSessionId)
           await owner.session.cancelSession(childSessionId)
           return true
         }
@@ -788,22 +805,27 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     owner: Owner,
     { session, configuration }: { session: AcpSession; configuration: AcpSessionConfiguration },
     setup: Setup,
+    config: NewSessionRequest,
     configure?: Configure,
     events?: AcpDesktopEvents
   ) {
     owner.session = session
+    owner.config = config
     if (setup.overflow) throw new Error('ACP setup update buffer overflow')
     connection?.signal.throwIfAborted()
     owner.setup = undefined
     owner.controls.initialize(configuration, session.legacyModels)
     owner.projection?.publishConfiguration()
-    let handle: AcpThreadHandle<true> | undefined
+    let handle: AcpThreadHandle | undefined
     if (desktop) {
       const observer = events ?? desktop.events
       if (observer === 'per-session') throw new Error('Missing desktop session observer')
       owner.desktop = bindDesktopUpdates(session, owner.controls, observer, () => !!owner.active)
-      handle = desktopAccess(owner, true)
+      handle = createHandle(owner, true)
       observer.opened(handle, { ...configuration, configOptions: owner.controls.extraOptions })
+    } else if (harnessAdapter) {
+      owner.harness?.close?.()
+      owner.harness = session.bindHarness(() => owner.controls.model.activeModel?.id)
     }
     const replayed = setup.mode === 'load'
     for (const frame of setup.frames) {
@@ -827,6 +849,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
 
   function create(config: NewSessionRequest, configure?: Configure, events?: AcpDesktopEvents) {
     const work = creating.then(async () => {
+      checkRefusedOptions('create', config)
       const agent = await start()
       validateConfiguration(config)
       const setup: Setup = { mode: 'create', frames: [], bytes: 0, overflow: false }
@@ -837,7 +860,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
           throw new Error('Agent returned an already owned session')
         const owner = newOwner(opened.session.id)
         try {
-          return { owner, handle: await bind(owner, opened, setup, configure, events) }
+          return { owner, handle: await bind(owner, opened, setup, config, configure, events) }
         } catch (error) {
           await discard(owner)
           throw error
@@ -857,6 +880,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     if (desktop?.events !== 'per-session') owners.delete(owner.thread.id)
     clearChildren(owner.thread.id)
     owner.lost = true
+    owner.harness?.close?.()
     owner.desktop?.close()
     await owner.work
     await owner.projection?.close()
@@ -867,8 +891,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
   }
 
   function restoreMethod(agent: AcpAgent) {
-    if (!desktop) return agent.load ? { mode: 'load' as const, restore: agent.load } : undefined
-    return desktop.harness?.preferredRestore === 'load'
+    return harnessAdapter?.preferredRestore === 'load'
       ? agent.load
         ? { mode: 'load' as const, restore: agent.load }
         : agent.resume
@@ -885,41 +908,103 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     if (thread.backendId !== options.backendId)
       throw new AcpControlError('rejected', 'backend-mismatch', 'Invalid backend')
     if (state !== 'running') throw new AcpControlError('rejected', 'runtime-closed', 'Runtime is shutting down')
+    if (config) checkRefusedOptions('open', config)
     if (events && (opening.has(thread.id) || owners.has(thread.id)))
       throw new Error('ACP desktop session already bound')
     let pending = opening.get(thread.id)
     if (!pending) {
       const live = owners.get(thread.id)
-      if (live) return { owner: live, handle: live.desktop ? desktopAccess(live) : undefined }
-      pending = (async () => {
-        const agent = await start()
-        const selected = restoreMethod(agent)
-        const params = config ?? (await options.loadConfiguration?.(thread))
-        if (!selected || !params)
-          throw new AcpControlError('unsupported', 'native-load-unavailable', 'ACP session restoration is unavailable')
-        if (state !== 'running') throw new Error('Runtime is shutting down')
-        validateConfiguration(params)
-        clearChildren(thread.id)
-        const owner = newOwner(thread.id)
-        const setup: Setup = { mode: selected.mode, frames: [], bytes: 0, overflow: false }
-        owner.setup = setup
-        owner.projection?.publish({ type: 'gap', reason: 'mapping-reset' })
-        try {
+      if (live) {
+        if (!config || !live.config) {
+          return { owner: live, handle: live.desktop ? createHandle(live) : undefined }
+        }
+        if (config.cwd !== live.config.cwd) {
+          throw new AcpControlError(
+            'rejected',
+            'fresh-process-required',
+            'Live ACP session working directory differs; open in a fresh process'
+          )
+        }
+        const mcpDiff = compareMcpServerSets(live.config.mcpServers, config.mcpServers)
+        if (!mcpDiff.changed) {
+          return { owner: live, handle: live.desktop ? createHandle(live) : undefined }
+        }
+        if (!canReuseProcessOnResume(options.capabilities, live.config.mcpServers, config.mcpServers)) {
+          throw new AcpControlError(
+            'rejected',
+            'fresh-process-required',
+            'Live ACP session cannot safely apply MCP server changes in-process; open a fresh process'
+          )
+        }
+        pending = (async () => {
+          const agent = await start()
+          const selected = restoreMethod(agent)
+          if (!selected) {
+            throw new AcpControlError(
+              'rejected',
+              'fresh-process-required',
+              'ACP session restoration is unavailable for live configuration update'
+            )
+          }
+          validateConfiguration(config)
+          const setup: Setup = { mode: selected.mode, frames: [], bytes: 0, overflow: false }
+          live.setup = setup
+          live.projection?.publish({ type: 'gap', reason: 'mapping-reset' })
           const handle = await bind(
-            owner,
-            await selected.restore({ ...params, sessionId: thread.id }),
+            live,
+            await selected.restore({ ...config, sessionId: thread.id }),
             setup,
+            config,
             configure,
             events
           )
-          await owner.projection?.finish('complete')
-          return { owner, handle }
-        } catch (error) {
-          await discard(owner)
-          throw error
-        }
-      })()
-      opening.set(thread.id, pending)
+          await live.projection?.finish('complete')
+          return { owner: live, handle }
+        })()
+        opening.set(thread.id, pending)
+      } else {
+        pending = (async () => {
+          const params = config ?? (await options.loadConfiguration?.(thread))
+          if (!params)
+            throw new AcpControlError(
+              'unsupported',
+              'native-load-unavailable',
+              'ACP session restoration is unavailable'
+            )
+          checkRefusedOptions('open', params)
+          const agent = await start()
+          const selected = restoreMethod(agent)
+          if (!selected)
+            throw new AcpControlError(
+              'unsupported',
+              'native-load-unavailable',
+              'ACP session restoration is unavailable'
+            )
+          if (state !== 'running') throw new Error('Runtime is shutting down')
+          validateConfiguration(params)
+          clearChildren(thread.id)
+          const owner = newOwner(thread.id)
+          const setup: Setup = { mode: selected.mode, frames: [], bytes: 0, overflow: false }
+          owner.setup = setup
+          owner.projection?.publish({ type: 'gap', reason: 'mapping-reset' })
+          try {
+            const handle = await bind(
+              owner,
+              await selected.restore({ ...params, sessionId: thread.id }),
+              setup,
+              params,
+              configure,
+              events
+            )
+            await owner.projection?.finish('complete')
+            return { owner, handle }
+          } catch (error) {
+            await discard(owner)
+            throw error
+          }
+        })()
+        opening.set(thread.id, pending)
+      }
     }
     try {
       return await pending
@@ -929,6 +1014,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
   }
 
   const replay: AcpRuntime = {
+    capabilities: options.capabilities,
     // oxlint-disable-next-line no-restricted-globals -- Detach handshake metadata from the protocol connection.
     initialize: () => operation('initialize', async () => structuredClone((await start()).response)),
     authenticate: async (methodId) => {
@@ -946,8 +1032,8 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       if (!ready.value.logout) return unavailable('logout', 'unsupported-logout', 'unsupported')
       return operation('logout', ready.value.logout)
     },
-    create: (config) => operation('create', async () => archiveAccess((await create(config)).owner)),
-    open: (thread) => operation('open', async () => archiveAccess((await open(thread)).owner)),
+    create: (config) => operation('create', async () => createHandle((await create(config)).owner)),
+    open: (thread, config) => operation('open', async () => createHandle((await open(thread, config)).owner)),
     shutdown: () => {
       if (state === 'stopped') return Promise.resolve({ status: 'confirmed', value: undefined })
       if (shutdownAttempt) return shutdownAttempt
@@ -975,6 +1061,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
           await deadline(Promise.allSettled([creating, ...opening.values()]))
           for (const owner of owners.values()) {
             await owner.work
+            owner.harness?.close?.()
             await owner.projection?.close()
             owner.projection?.feed.close('shutdown')
           }

@@ -18,6 +18,7 @@ import type {
   InputDraft,
   RuntimeAccountAccess,
   RuntimeAccountResult,
+  RuntimeCapabilities,
   SubmitInput
 } from '@cherrystudio/agent-runtime'
 
@@ -26,6 +27,10 @@ import { cursorApiKeyMethod, cursorLoginMethod, type CursorPermissionMode } from
 
 export type { Run, SDKAgent, SDKUserMessage } from '@cursor/sdk'
 export { cursorCommandCatalog } from './commands'
+
+export const cursorRuntimeCapabilities: RuntimeCapabilities = {
+  mcpTransports: ['stdio', 'http']
+}
 
 export async function listCursorModels(
   env: CursorEnvironment,

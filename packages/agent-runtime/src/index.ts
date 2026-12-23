@@ -7,6 +7,24 @@ export type {
   SubscriptionUsageResult,
   SubscriptionUsageWindow
 } from './account'
+export {
+  canReuseProcessOnResume,
+  compareMcpServerSets,
+  findRefusedRuntimeOption,
+  hasMcpServerCredentials
+} from './capabilities'
+export type {
+  McpResumeBehavior,
+  McpServerSetDiff,
+  McpToolsListChanged,
+  McpTransport,
+  RefusedRuntimeOptions,
+  ResumedRuntimeOptions,
+  ResumeOptionSemantics,
+  RuntimeCapabilities,
+  RuntimeMcpServerLike,
+  RuntimeSessionOptionKey
+} from './capabilities'
 export { buildSkillCommandPrompt, formatRuntimeCommand, skillCommand } from './commands'
 export type { RuntimeCommand, RuntimeCommandCatalog, RuntimeCommandInvocation, RuntimeSkillCommand } from './commands'
 export type {

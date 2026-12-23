@@ -2,6 +2,7 @@ import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 
 export const minimaxCli = {
   processSharing: 'session-mcp',
+  capabilities: { mcpTransports: ['http', 'stdio'], resumeSemantics: { mcpServersMode: 'replace' } },
   legacyCliId: 'minimax-code',
   modelConfig: { tool: 'minimax-code', target: 'minimax-config', overrides: [] },
   modelSupport: { endpoints: ['anthropic-messages', 'openai-chat-completions', 'openai-responses'] },

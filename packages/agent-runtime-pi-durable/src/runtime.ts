@@ -38,6 +38,7 @@ import {
   immutable,
   runtimeId,
   type AgentRuntime,
+  type RuntimeCapabilities,
   type RuntimeMessage,
   leaseResource,
   resolvePlacement,
@@ -209,7 +210,10 @@ interface PiDurableArchive {
   /** Proven committed-to-live identities within this observation source. */
   readonly aliases: Readonly<Record<string, string>>
 }
-export interface PiDurableRuntime extends AgentRuntime {
+export const piDurableRuntimeCapabilities: RuntimeCapabilities = {}
+
+export interface PiDurableRuntime extends AgentRuntime<PiDurableSessionOptions, never, PiDurableThreadHandle> {
+  readonly capabilities: RuntimeCapabilities
   readonly lookupInput: LookupInput
   /** Native transactions and commit observations share this owner's mutation line and require retained backend access. */
   readonly durable: Pick<Harness, 'commit' | 'observeCommits'>
@@ -1347,6 +1351,7 @@ export async function createPiDurableRuntime(
     }
   }
   const runtime: PiDurableRuntime = {
+    capabilities: piDurableRuntimeCapabilities,
     durable: native,
     async lookupInput(thread, inputId, legacyId) {
       if (closing || thread.backendId !== options.backendId || nativeId(thread.id) === undefined) return undefined

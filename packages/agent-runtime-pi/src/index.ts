@@ -5,9 +5,13 @@ import type { RpcCommand } from '@earendil-works/pi-coding-agent'
 import * as z from 'zod'
 
 import {
+  findRefusedRuntimeOption,
   leaseResource,
   resolvePlacement,
+  type AgentRuntime,
+  type OperationResult,
   type PlacementRequest,
+  type RuntimeCapabilities,
   runtimeId,
   ThreadFeed,
   type BackendId,
@@ -134,7 +138,113 @@ export async function startPiRpc(
 export interface PiThreadHandle extends ThreadHandle {
   readonly input: { readonly submit: SubmitInput<InputDraft & { images?: PiImage[] }> }
 }
-export async function startPiSession(options: PiSessionOptions): Promise<PiThreadHandle> {
+
+export const piRuntimeCapabilities: RuntimeCapabilities = {
+  mcpTransports: ['http'],
+  resumeSemantics: { mcpServersMode: 'replace' }
+}
+
+export interface PiRuntimeOptions {
+  readonly backendId: BackendId
+  readonly launch: LaunchSpec
+  readonly placement?: PlacementRequest
+  readonly spawn?: SpawnStdio
+  readonly capabilities?: RuntimeCapabilities
+  readonly report: (error: unknown) => void
+}
+
+export interface PiSessionLaunchOptions {
+  readonly signal?: AbortSignal
+  readonly mcpServers?: PiSessionOptions['mcpServers']
+  readonly onEvent?: PiSessionOptions['onEvent']
+  /** Optional native session file path passed to `--session` when restoring. */
+  readonly sessionFile?: string
+}
+
+export interface PiRuntime extends AgentRuntime<PiSessionLaunchOptions, PiSessionLaunchOptions, PiThreadHandle> {
+  readonly capabilities: RuntimeCapabilities
+  create(options?: PiSessionLaunchOptions): Promise<OperationResult<PiThreadHandle>>
+  open(thread: Thread, options?: PiSessionLaunchOptions): Promise<OperationResult<PiThreadHandle>>
+}
+
+export function createPiRuntime(options: PiRuntimeOptions): PiRuntime {
+  resolvePlacement(options.placement, 'isolated', ['isolated'])
+  const capabilities = options.capabilities ?? piRuntimeCapabilities
+  const handles = new Set<PiThreadHandle>()
+  let closed = false
+
+  async function launchSession(
+    operation: 'create' | 'open',
+    launchOptions: PiSessionLaunchOptions | undefined,
+    extraArgs: readonly string[] = []
+  ): Promise<OperationResult<PiThreadHandle>> {
+    if (closed) return { status: 'rejected', error: { operation, code: 'closed', message: 'Pi runtime is closed' } }
+    const refused = findRefusedRuntimeOption(capabilities, operation, {
+      cwd: options.launch.cwd,
+      mcpServers: launchOptions?.mcpServers
+    })
+    if (refused) return { status: 'unsupported', error: refused }
+    try {
+      const handle = await startPiSessionHandle({
+        backendId: options.backendId,
+        launch: extraArgs.length ? { ...options.launch, args: [...options.launch.args, ...extraArgs] } : options.launch,
+        placement: options.placement,
+        spawn: options.spawn,
+        signal: launchOptions?.signal,
+        mcpServers: launchOptions?.mcpServers,
+        onEvent: launchOptions?.onEvent,
+        report: options.report
+      })
+      const tracked: PiThreadHandle = {
+        ...handle,
+        async release() {
+          handles.delete(tracked)
+          await handle.release()
+        }
+      }
+      if (closed) {
+        await tracked.release()
+        return { status: 'rejected', error: { operation, code: 'closed', message: 'Pi runtime is closed' } }
+      }
+      handles.add(tracked)
+      return { status: 'confirmed', value: tracked }
+    } catch (error) {
+      return failure(operation, error)
+    }
+  }
+
+  return {
+    capabilities,
+    create: (launchOptions) => launchSession('create', launchOptions),
+    open: (thread, launchOptions) => {
+      if (closed)
+        return Promise.resolve({
+          status: 'rejected',
+          error: { operation: 'open', code: 'closed', message: 'Pi runtime is closed' }
+        })
+      if (thread.backendId !== options.backendId) {
+        return Promise.resolve({
+          status: 'rejected',
+          error: { operation: 'open', code: 'backend-mismatch', message: 'Invalid backend' }
+        })
+      }
+      const target = launchOptions?.sessionFile ?? thread.id
+      return launchSession('open', launchOptions, ['--session', target])
+    },
+    async shutdown() {
+      closed = true
+      const active = [...handles]
+      handles.clear()
+      try {
+        await Promise.all(active.map((handle) => handle.release()))
+        return { status: 'confirmed', value: undefined }
+      } catch (error) {
+        return failure('shutdown', error)
+      }
+    }
+  }
+}
+async function startPiSessionHandle(options: PiSessionOptions): Promise<PiThreadHandle> {
   const { backendId, report } = options
   const feed = new ThreadFeed({ type: 'snapshot', messages: [], inputs: [], activity: { state: 'idle' } }, report)
   let released = false

@@ -2,6 +2,7 @@ import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 
 export const gooseCli = {
   processSharing: 'session-mcp',
+  capabilities: { mcpTransports: ['http', 'stdio'], resumeSemantics: { mcpServersMode: 'merge' } },
   id: 'goose',
   credentialScope: 'provider',
   permissionMode: {
