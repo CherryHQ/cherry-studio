@@ -30,6 +30,16 @@ import {
 
 export const MESSAGE_VIRTUAL_LIST_DEFAULT_TOP_PADDING_PX = 6
 export const MESSAGE_VIRTUAL_LIST_DEFAULT_BOTTOM_PADDING_PX = 12
+/**
+ * Extra pixel space rendered before/after the viewport by virtua.
+ * Virtua's own default is 200; chat items are tall (estimate ~400px, often
+ * much taller with markdown/code), so one average item of headroom each side
+ * avoids blank flashes on fast scroll without mounting whole extra turns.
+ * Previously this was derived as `overscan * estimateSize` (2400px with
+ * defaults), which kept several heavy message groups mounted offscreen and
+ * caused the long-topic scroll jank reported in #18356.
+ */
+export const MESSAGE_VIRTUAL_LIST_DEFAULT_BUFFER_SIZE_PX = 400
 const MESSAGE_SCROLL_TO_BOTTOM_BUTTON_DEFAULT_BOTTOM_OFFSET_PX = 24
 const KEYBOARD_SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'])
 const KEYBOARD_SCROLL_OWNER_SELECTOR =
@@ -88,8 +98,18 @@ export interface MessageVirtualListProps<T> {
   renderItem(item: T, index: number): ReactNode
   /** Initial pixel estimate per item; refined as items are measured. */
   estimateSize?: number
-  /** Items rendered off-screen on each side for smooth scroll. */
+  /**
+   * Item-count threshold for `onReachTop`: when the topmost rendered index
+   * falls within `overscan` of index 0 the caller prefetches older messages.
+   * This does NOT control the rendered pixel window (see `bufferSize`).
+   */
   overscan?: number
+  /**
+   * Extra pixel space rendered before/after the viewport. Smaller mounts
+   * fewer offscreen message groups (better scroll performance on long
+   * topics); larger avoids blank flashes on fast scroll.
+   */
+  bufferSize?: number
   /**
    * Triggered when the topmost rendered index falls within `overscan` of
    * index 0 — i.e. the user is approaching the start of the list.
@@ -128,6 +148,7 @@ export function MessageVirtualList<T>({
   renderItem,
   estimateSize,
   overscan = 6,
+  bufferSize = MESSAGE_VIRTUAL_LIST_DEFAULT_BUFFER_SIZE_PX,
   onReachTop,
   hasMoreTop = false,
   handleRef,
@@ -377,7 +398,7 @@ export function MessageVirtualList<T>({
                 scrollRef={runtime.scrollerRef}
                 data={runtime.wrappedItems}
                 itemSize={estimateSize}
-                bufferSize={Math.max(200, overscan * (estimateSize ?? 200))}
+                bufferSize={bufferSize}
                 shift={runtime.shift}
                 keepMounted={runtime.keepMounted}
                 startMargin={topPadding}
