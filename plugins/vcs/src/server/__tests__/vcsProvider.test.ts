@@ -328,6 +328,31 @@ describe('createGitVcsProvider', () => {
     })
   })
 
+  it('resolves the exact branch name when a tag shares the branch name', async () => {
+    sh(repo, 'checkout', '-b', 'release')
+    sh(repo, 'push', '-u', 'origin', 'release')
+    sh(repo, 'tag', 'release')
+
+    const status = await provider.getStatus(repo)
+    expect(status.head).toEqual({ kind: 'branch', name: 'release' })
+    expect(status.pushTarget).toEqual({ remote: 'origin', branch: 'release' })
+
+    const branches = await provider.listBranches(repo)
+    expect(branches.find((branch) => branch.isCurrent)?.name).toBe('release')
+
+    sh(repo, 'checkout', '-b', 'heads/release')
+    expect((await provider.getStatus(repo)).head).toEqual({ kind: 'branch', name: 'heads/release' })
+
+    const standalone = path.join(tmp, 'standalone-tag-collision')
+    await mkdir(standalone)
+    sh(standalone, 'init', '-b', 'release')
+    await writeFile(path.join(standalone, 'file.txt'), 'init\n')
+    sh(standalone, 'add', '.')
+    sh(standalone, 'commit', '-m', 'init')
+    sh(standalone, 'tag', 'release')
+    expect(await provider.resolveTargetBranch(standalone)).toMatchObject({ ref: 'release' })
+  })
+
   it('pushes a new branch with upstream, then fetches and pulls a peer commit', async () => {
     await provider.checkoutBranch(repo, { branch: 'feat/push', create: true })
     await writeFile(path.join(repo, 'a.txt'), 'a1\na2\na3\n')

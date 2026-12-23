@@ -1,0 +1,141 @@
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 0fa0db9..345eb5e 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -31,7 +31,11 @@ interface CreateWebSocketFetchOptions {
+  * });
+  * ```
+  */
+-declare function createWebSocketFetch(options?: CreateWebSocketFetchOptions): ((input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) & {
++declare function createWebSocketFetch(options?: CreateWebSocketFetchOptions): ((input: RequestInfo | URL, init?: RequestInit & {
++    createSocket?: (url: string) => import("ws").default;
++    onEvent?: (event: Record<string, any>, done: boolean) => void;
++    onError?: (error: Error) => Error;
++}) => Promise<Response>) & {
+     /** Close the underlying WebSocket connection. */
+     close(): void;
+ };
+diff --git a/dist/index.js b/dist/index.js
+index 168ffd0..9f491e8 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -5,13 +5,13 @@ function createWebSocketFetch(options) {
+   let ws = null;
+   let connecting = null;
+   let busy = false;
+-  function getConnection(authorization) {
++  function getConnection(authorization, createSocket) {
+     if (ws?.readyState === WebSocket.OPEN && !busy) {
+       return Promise.resolve(ws);
+     }
+     if (connecting && !busy) return connecting;
+     connecting = new Promise((resolve, reject) => {
+-      const socket = new WebSocket(wsUrl, {
++      const socket = createSocket ? createSocket(wsUrl) : new WebSocket(wsUrl, {
+         headers: {
+           Authorization: authorization,
+           "OpenAI-Beta": "responses_websockets=2026-02-06"
+@@ -36,7 +36,7 @@ function createWebSocketFetch(options) {
+   }
+   async function websocketFetch(input, init) {
+     const url = input instanceof URL ? input.toString() : typeof input === "string" ? input : input.url;
+-    if (init?.method !== "POST" || !url.endsWith("/responses")) {
++    if (init?.method !== "POST" || !new URL(url).pathname.endsWith("/responses")) {
+       return globalThis.fetch(input, init);
+     }
+     let body;
+@@ -50,72 +50,56 @@ function createWebSocketFetch(options) {
+     }
+     const headers = normalizeHeaders(init.headers);
+     const authorization = headers["authorization"] ?? "";
+-    const connection = await getConnection(authorization);
++    const connection = await getConnection(authorization, init.createSocket);
+     busy = true;
+     const { stream: _, ...requestBody } = body;
+     const encoder = new TextEncoder();
+     const responseStream = new ReadableStream({
++      cancel() { connection.terminate(); },
+       start(controller) {
+         function cleanup() {
+           connection.off("message", onMessage);
+           connection.off("error", onError);
+           connection.off("close", onClose);
++          init.signal?.removeEventListener("abort", onAbort);
+           busy = false;
+         }
+         function onMessage(data) {
+-          const text = data.toString();
+-          controller.enqueue(encoder.encode(`data: ${text}
+-
+-`));
+           try {
+-            const event = JSON.parse(text);
+-            if (event.type === "response.completed" || event.type === "error") {
++            const event = JSON.parse(data.toString());
++            if (event.type === "response.done") event.type = "response.completed";
++            const done = ["response.completed", "response.incomplete", "response.failed", "error"].includes(event.type);
++            init.onEvent?.(event, done);
++            controller.enqueue(encoder.encode("data: " + JSON.stringify(event) + "\n\n"));
++            if (done) {
+               controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+               cleanup();
+               controller.close();
+             }
+-          } catch {
++          } catch (err) {
++            onError(err);
+           }
+         }
+         function onError(err) {
+           cleanup();
+-          controller.error(err);
++          controller.error(init.onError?.(err) ?? err);
+         }
+         function onClose() {
++          onError(Object.assign(new Error("WebSocket closed before completion"), { code: "ECONNRESET" }));
++        }
++        function onAbort() {
+           cleanup();
+-          try {
+-            controller.close();
+-          } catch {
+-          }
++          controller.error(init.signal.reason);
++          connection.terminate();
+         }
+         connection.on("message", onMessage);
+         connection.on("error", onError);
+         connection.on("close", onClose);
+-        if (init?.signal) {
+-          if (init.signal.aborted) {
+-            cleanup();
+-            controller.error(
+-              init.signal.reason ?? new DOMException("Aborted", "AbortError")
+-            );
+-            return;
+-          }
+-          init.signal.addEventListener(
+-            "abort",
+-            () => {
+-              cleanup();
+-              try {
+-                controller.error(
+-                  init.signal.reason ?? new DOMException("Aborted", "AbortError")
+-                );
+-              } catch {
+-              }
+-            },
+-            { once: true }
+-          );
+-        }
+-        connection.send(
+-          JSON.stringify({ type: "response.create", ...requestBody })
+-        );
++        if (init.signal?.aborted) return onAbort();
++        init.signal?.addEventListener("abort", onAbort, { once: true });
++        connection.send(JSON.stringify({ ...requestBody, type: "response.create" }), err => {
++          if (err) onError(err);
++        });
+       }
+     });
+     return new Response(responseStream, {

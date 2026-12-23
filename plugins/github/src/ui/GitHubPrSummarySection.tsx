@@ -1,5 +1,5 @@
 import { GitPullRequest } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 
 import { usePersistCache, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
@@ -12,6 +12,7 @@ import {
   useVcsTargetBranchChanged
 } from './events'
 import {
+  countPullRequestChecksByState,
   dedupeSessionOverviewPrEntries,
   type SessionOverviewPrEntry,
   sessionOverviewPrKey,
@@ -24,6 +25,7 @@ import { MERGED_TEXT_CLASS } from './githubVisuals'
 
 export const GITHUB_PR_PANEL_ID = 'github-pr'
 const PREVIEW_ROW_LIMIT = 4
+const EMPTY_SESSIONS_BY_PR: Readonly<Record<string, readonly string[]>> = {}
 
 function getPrIconColor(entry: SessionOverviewPrEntry): string {
   if (entry.state === 'MERGED') return MERGED_TEXT_CLASS
@@ -38,11 +40,20 @@ function getPrIconColor(entry: SessionOverviewPrEntry): string {
  * workspace branch or PR-agent session bindings) using an SWR cache so toggling
  * Overview or switching sessions renders immediately without refetch flashes.
  */
-export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSessionScope }) {
+export function GitHubPrSummarySection({
+  scope,
+  renderSection
+}: {
+  readonly scope: AgentSessionScope
+  readonly renderSection?: (body: ReactNode, count?: number) => ReactNode
+}) {
   const { t } = usePluginTranslation()
   const client = usePluginRpcClient<GitHubRpcContract>()
   const { openRightPanel } = useAgentSessionActions()
-  const [sessionsByPr] = usePersistCache<Record<string, readonly string[]>>('pr_agent_sessions', {})
+  const [sessionsByPr] = usePersistCache<Readonly<Record<string, readonly string[]>>>(
+    'pr_agent_sessions',
+    EMPTY_SESSIONS_BY_PR
+  )
   const workspacePath = scope.workspacePath
   const cacheKey = sessionPrListCacheKey(scope.sessionId, workspacePath)
 
@@ -71,6 +82,7 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
         setEntries(cached.value)
         if (!force && !cached.isStale) return
       }
+      const startGeneration = sessionPrListCache.getGeneration()
 
       try {
         const merged: SessionOverviewPrEntry[] = []
@@ -93,6 +105,8 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
               state: status.pr.state,
               isDraft: status.pr.isDraft,
               checksFailed: status.pr.checksFailed,
+              checksPending: status.pr.checksPending,
+              checksPassed: status.pr.checksPassed,
               reviewDecision: status.pr.reviewDecision
             }
             seen.add(sessionOverviewPrKey(entry))
@@ -129,9 +143,6 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
             })
             if (seen.has(entryKey)) continue
             seen.add(entryKey)
-            const checksFailed = detail.checks.filter(
-              (c) => c.normalizedState === 'FAILURE' || c.normalizedState === 'CANCELLED'
-            ).length
             merged.push({
               host: entryHost,
               owner: detail.owner,
@@ -140,16 +151,18 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
               title: detail.title,
               state: detail.state,
               isDraft: detail.isDraft,
-              checksFailed,
+              ...countPullRequestChecksByState(detail.checks),
               reviewDecision: detail.reviewDecision
             })
           }
         }
 
+        if (sessionPrListCache.getGeneration() !== startGeneration) return
         const deduped = dedupeSessionOverviewPrEntries(merged)
         sessionPrListCache.set(cacheKey, deduped)
         setEntries(deduped)
       } catch {
+        if (sessionPrListCache.getGeneration() !== startGeneration) return
         if (!cached) setEntries([])
       }
     },
@@ -173,12 +186,8 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
   const visibleEntries = showAll ? entries : entries.slice(0, PREVIEW_ROW_LIMIT)
   const hasMore = entries.length > PREVIEW_ROW_LIMIT
 
-  return (
-    <section aria-label={t('details.pr.list_title')} className="border-t border-border-subtle px-3 py-2.5">
-      <div className="mb-1.5 flex items-center gap-1.5">
-        <span className="text-xs font-medium text-muted-foreground">{t('details.pr.list_title')}</span>
-        <span className="text-xs text-foreground-tertiary tabular-nums">{entries.length}</span>
-      </div>
+  const body = (
+    <>
       <div className="space-y-0.5">
         {visibleEntries.map((entry) => (
           <button
@@ -195,10 +204,10 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
               })
               openRightPanel(GITHUB_PR_PANEL_ID)
             }}
-            className="flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover focus-visible:outline-none">
-            <GitPullRequest className={`size-3.5 shrink-0 ${getPrIconColor(entry)}`} strokeWidth={1.75} />
-            <span className="shrink-0 font-medium text-foreground tabular-nums">#{entry.number}</span>
-            <span className="min-w-0 flex-1 truncate text-foreground">{entry.title}</span>
+            className="flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 text-left text-xs transition-colors hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover focus-visible:outline-none">
+            <GitPullRequest className={`size-3.5 shrink-0 ${getPrIconColor(entry)}`} strokeWidth={1.5} />
+            <span className="shrink-0 font-normal tabular-nums">#{entry.number}</span>
+            <span className="min-w-0 flex-1 truncate">{entry.title}</span>
           </button>
         ))}
       </div>
@@ -206,10 +215,11 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
         <button
           type="button"
           onClick={() => setShowAll((prev) => !prev)}
-          className="mt-1 px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:underline focus-visible:outline-none">
+          className="mt-1 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:underline focus-visible:outline-none">
           {t(showAll ? 'details.pr.show_less' : 'details.pr.show_all')}
         </button>
       )}
-    </section>
+    </>
   )
+  return renderSection ? renderSection(body, entries.length) : body
 }

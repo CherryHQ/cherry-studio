@@ -76,6 +76,16 @@ describe('Marketplace template copy labels', () => {
     }
   )
 
+  it('names the card action and tooltip for the instructions it copies', async () => {
+    const user = userEvent.setup()
+    await renderTemplate('en-US', '')
+    const copy = screen.getByRole('button', { name: 'Copy instructions: IELTS Writing Task 1' })
+    expect(copy).toHaveAttribute('title', 'Copy instructions')
+    await user.click(copy)
+    expect(await navigator.clipboard.readText()).toBe(prompt)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('keeps the description label and copies the original description when present', async () => {
     const user = userEvent.setup()
     const description = '  Summarize charts.\n  Keep this description.\n'

@@ -418,6 +418,7 @@
   "setup.login_hint": "GitHub CLI está instalado pero no autenticado. Ejecuta `gh auth login` en tu terminal y luego haz clic en Volver a comprobar.",
   "setup.login_title": "Iniciar sesión con GitHub CLI",
   "setup.open_docs": "Documentación de gh CLI",
+  "sidebar.badge.pr_status.label": "Estado del PR",
   "toast.action_failed": "La acción de GitHub falló",
   "toast.action_success": "Acción completada",
   "toast.agent_prompt_rejected": "No se pudo enviar la tarea al Agent",

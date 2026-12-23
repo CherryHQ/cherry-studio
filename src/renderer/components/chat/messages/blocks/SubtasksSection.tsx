@@ -1,4 +1,4 @@
-import { Check, ChevronDown } from 'lucide-react'
+import { ListChecks } from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -59,16 +59,11 @@ export function SubtasksSection({
   }, [viewingSubagent, setSubagentsExpanded])
 
   return (
-    <MessageDisclosure.Root expanded={showSubagents} onExpandedChange={setSubagentsExpanded} className="-mx-2 mb-3">
+    <MessageDisclosure.Root expanded={showSubagents} onExpandedChange={setSubagentsExpanded} className="mb-3">
       <MessageDisclosure.Header>
-        <MessageDisclosure.Trigger
-          chevron="none"
-          className="h-8 min-h-0 max-w-full justify-start gap-2 px-2 py-0 text-xs font-normal text-muted-foreground hover:bg-accent hover:text-accent-foreground">
-          <ChevronDown
-            className={showSubagents ? 'size-3.5 shrink-0' : 'size-3.5 shrink-0 -rotate-90'}
-            aria-hidden="true"
-          />
-          <span className="flex min-w-0 items-center gap-2">
+        <MessageDisclosure.Trigger chevron="none" className="h-8 px-0 py-0 text-xs font-normal text-muted-foreground">
+          <ListChecks className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="flex min-w-0 items-center gap-1.5">
             <span>{title ?? t('agent.right_pane.flow.subtasks')}</span>
             <span>
               {allSubagentsCompleted ? (
@@ -93,11 +88,6 @@ export function SubtasksSection({
               )}
             </span>
           </span>
-          {allSubagentsCompleted && (
-            <span className="shrink-0 text-success">
-              <Check className="size-3.5" aria-hidden="true" />
-            </span>
-          )}
         </MessageDisclosure.Trigger>
       </MessageDisclosure.Header>
       <MessageDisclosure.Content lazy className="mt-1 flex flex-col gap-1">

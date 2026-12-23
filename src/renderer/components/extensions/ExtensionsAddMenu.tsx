@@ -1,5 +1,5 @@
 import { ChevronDown, FileJson, Package, Plus, Rss, ScanSearch, Sparkles } from 'lucide-react'
-import { type Ref, useRef } from 'react'
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -14,20 +14,9 @@ import { McpLogo } from '@renderer/components/icons/SvgIcon'
 
 import { useExtensionsContext } from './ExtensionsContext'
 
-export type ExtensionsAddMenuContext = 'plugins' | 'skills' | 'agents' | 'mcp' | 'sources'
+export type ExtensionsAddMenuContext = 'plugins' | 'skills' | 'mcp' | 'sources'
 
-export function ExtensionsAddMenu({
-  context,
-  triggerRef,
-  onCreateAgent,
-  onImportAgent
-}: {
-  context?: ExtensionsAddMenuContext
-  triggerRef?: Ref<HTMLButtonElement>
-  /** Required by the `agents` context, whose dialogs live with the agent catalog. */
-  onCreateAgent?: () => void
-  onImportAgent?: () => void
-} = {}) {
+export function ExtensionsAddMenu({ context }: { context?: ExtensionsAddMenuContext } = {}) {
   const { t } = useTranslation()
   const { openInstallPackage, openAddCustomMcp, openCreateSkill, openLocalScan, openAddSource } = useExtensionsContext()
 
@@ -53,11 +42,11 @@ export function ExtensionsAddMenu({
         variant="default"
         size="sm"
         className="h-8 gap-1.5"
-        ref={triggerRef}
+        aria-label={t('marketplace.subscription.add')}
         onClick={(event) => openAddSource({ returnFocusTo: event.currentTarget })}
         data-testid="extensions-add-menu-trigger">
         <Plus className="size-3.5" aria-hidden />
-        <span>{t('marketplace.subscription.add')}</span>
+        <span>{t('common.add')}</span>
       </Button>
     )
   }
@@ -77,24 +66,7 @@ export function ExtensionsAddMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
-        {context === 'agents' ? (
-          <>
-            <DropdownMenuItem onSelect={onCreateAgent} data-testid="extensions-add-create-agent">
-              <Sparkles className="mt-0.5 size-4 shrink-0 self-start text-muted-foreground" aria-hidden />
-              <div className="min-w-0">
-                <div className="text-sm font-medium">{t('extensions.add_menu.create_agent')}</div>
-                <div className="text-xs text-muted-foreground">{t('extensions.add_menu.create_agent_desc')}</div>
-              </div>
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={onImportAgent} data-testid="extensions-add-import-agent">
-              <Package className="mt-0.5 size-4 shrink-0 self-start text-muted-foreground" aria-hidden />
-              <div className="min-w-0">
-                <div className="text-sm font-medium">{t('extensions.add_menu.import_deepseek')}</div>
-                <div className="text-xs text-muted-foreground">{t('extensions.add_menu.import_deepseek_desc')}</div>
-              </div>
-            </DropdownMenuItem>
-          </>
-        ) : context === 'skills' ? (
+        {context === 'skills' ? (
           <>
             <DropdownMenuItem onSelect={openCreateSkill} data-testid="extensions-add-create-skill">
               <Sparkles className="mt-0.5 size-4 shrink-0 self-start text-muted-foreground" aria-hidden />

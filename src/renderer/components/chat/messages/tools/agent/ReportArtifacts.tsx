@@ -17,7 +17,8 @@ import {
   CHERRY_CUSTOM_TOOL_TYPE,
   CHERRY_MCP_SERVER,
   isFileMutationToolName,
-  normalizeCherryMcpServerId,
+  LEGACY_CHERRY_MCP_SERVER,
+  matchesCherryServer,
   stripCherryBuiltinPrefixes
 } from '@shared/ai/tools/cherryToolIdentity'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -50,8 +51,8 @@ export function isReportArtifactsToolResponse(view: ToolCallView): boolean {
   const { wireName, mcp } = view.identity
   if (
     mcp &&
-    normalizeCherryMcpServerId(mcp.serverId) !== CHERRY_MCP_SERVER.CHERRY_TOOLS &&
-    normalizeCherryMcpServerId(mcp.serverName) !== CHERRY_MCP_SERVER.CHERRY_TOOLS
+    !matchesCherryServer(mcp.serverId, CHERRY_MCP_SERVER.FILES, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS]) &&
+    !matchesCherryServer(mcp.serverName, CHERRY_MCP_SERVER.FILES, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS])
   ) {
     return false
   }

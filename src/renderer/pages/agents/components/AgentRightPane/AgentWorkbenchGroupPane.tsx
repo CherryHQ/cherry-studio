@@ -6,6 +6,7 @@ import {
   GitBranch,
   Globe,
   LoaderCircle,
+  MessageSquare,
   PanelBottom,
   PanelRight,
   Plus,
@@ -213,7 +214,9 @@ function WorkbenchGroupPaneInner({
   const isGroupOpen = dockState.openByGroup[group] && !covered
   const showingLauncher = isGroupShowingLauncher(dockState, group)
   const isCoveredByOtherMax = dockState.maximizedGroup !== null && dockState.maximizedGroup !== group
-  const groupActive = isGroupOpen && !isCoveredByOtherMax
+  const maximized = dockState.maximizedGroup === group
+  const conversationSelected = maximized && Boolean(dockState.conversationSelected)
+  const groupActive = isGroupOpen && !isCoveredByOtherMax && !conversationSelected
 
   const groupKeys = dockState.orderByGroup[group]
   const activeKey = dockState.activeKeyByGroup[group]
@@ -279,7 +282,7 @@ function WorkbenchGroupPaneInner({
   useEffect(() => {
     if (!pendingKeyboardFocusRef.current) return
     pendingKeyboardFocusRef.current = false
-    if (!isGroupOpen || !activeKey || isNewTabKey(activeKey)) return
+    if (!isGroupOpen || !activeKey) return
     const targetId = `${prefix}-${activeKey}`
     const frame = requestAnimationFrame(() => {
       document.getElementById(targetId)?.focus()
@@ -310,6 +313,7 @@ function WorkbenchGroupPaneInner({
     <div
       data-testid={group === 'bottom' ? 'agent-workbench-bottom-group' : 'agent-workbench-right-group'}
       data-workbench-group={group}
+      inert={isCoveredByOtherMax}
       onPointerDownCapture={() => workbench.focusGroup(group)}
       onFocusCapture={() => workbench.focusGroup(group)}
       className={cn(
@@ -325,10 +329,34 @@ function WorkbenchGroupPaneInner({
           data-workbench-group-header={group}>
           {groupTabs.length > 0 ? (
             <>
+              <div
+                inert={!maximized}
+                aria-hidden={!maximized}
+                className={cn(
+                  'shrink-0 overflow-clip [interpolate-size:allow-keywords] motion-safe:transition-[width,opacity,translate,margin,visibility] motion-safe:duration-200 motion-safe:ease-out',
+                  maximized
+                    ? 'w-auto motion-safe:duration-300 motion-safe:delay-75'
+                    : 'invisible -mr-1 w-0 -translate-y-1 opacity-0'
+                )}>
+                <div className="w-max border-r border-border pr-1">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-pressed={conversationSelected}
+                    className={cn(
+                      'h-7 gap-1.5 text-xs',
+                      conversationSelected ? 'bg-accent font-medium' : 'font-normal text-muted-foreground'
+                    )}
+                    onClick={workbench.selectConversation}>
+                    <MessageSquare className="size-3.5" aria-hidden />
+                    {t('agent.session.group.conversation')}
+                  </Button>
+                </div>
+              </div>
               <RightPaneTabs
                 dockGroup={group}
                 tabs={groupTabs}
-                activeKey={activeKey}
+                activeKey={conversationSelected ? null : activeKey}
                 label={t('agent.resources.tabs')}
                 dirtyLabel={t('agent.preview_pane.edit.unsaved')}
                 closeLabel={t('common.close')}
@@ -477,7 +505,10 @@ function WorkbenchGroupPaneInner({
                 }}
               />
 
-              <div ref={slot?.setElement} className="flex shrink-0 items-center gap-1" />
+              <div
+                ref={slot?.setElement}
+                className={cn('flex shrink-0 items-center gap-1', conversationSelected && 'hidden')}
+              />
 
               <Tooltip content={newTabTooltip} placement="bottom" delay={600} asChild>
                 <Button
@@ -495,15 +526,22 @@ function WorkbenchGroupPaneInner({
             <div className="min-w-0 flex-1" />
           )}
 
-          <WorkbenchHeaderTrailing group={group} activeTabKey={activeKey} canMaximize={activeCanMaximize} />
+          <WorkbenchHeaderTrailing
+            group={group}
+            activeTabKey={conversationSelected ? null : activeKey}
+            canMaximize={activeCanMaximize}
+          />
         </div>
       )}
 
       <TooltipSurface active={groupActive}>
         <div
+          inert={conversationSelected}
           className={cn(
-            'relative min-h-0 flex-1 overflow-hidden',
-            group === 'bottom' ? 'flex flex-col' : 'flex flex-col'
+            'relative flex min-h-0 flex-1 flex-col overflow-hidden',
+            maximized && '[--chat-composer-inset:0px]',
+            maximized && 'motion-safe:transition-[opacity,translate] motion-safe:duration-200 motion-safe:ease-out',
+            conversationSelected && 'invisible translate-x-1 opacity-0'
           )}>
           {retainedTabs.map((retainedTab) => {
             const tabVisible = isGroupOpen && !showingLauncher && groupActive && retainedTab.key === activeKey

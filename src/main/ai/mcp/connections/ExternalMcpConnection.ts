@@ -75,9 +75,11 @@ export function supportsExternalMcpOAuth(
   return server.type !== 'inMemory' && Boolean(server.baseUrl) && prefersOAuth(server)
 }
 
-function isTransportFallbackError(error: unknown): boolean {
+function isTransportFallbackError(error: unknown, candidate?: McpServerType): boolean {
   if (error instanceof SseError) return error.code === 405
-  if (error instanceof SdkHttpError) return error.status === 404 || error.status === 405
+  if (error instanceof SdkHttpError) {
+    return candidate === 'sse' ? error.status === 405 : error.status === 404 || error.status === 405
+  }
   return false
 }
 
@@ -385,13 +387,63 @@ export async function createExternalMcpConnection({
         )
       }
       if (type === 'sse') {
-        return wrapOAuthTransport(
-          new SSEClientTransport(serverUrl, {
-            fetch: fetchUrl,
-            requestInit: { headers: requestHeaders },
-            ...(useOAuth ? { authProvider } : {})
+        const postResponse = new AsyncLocalStorage<{ status?: number; statusText?: string }>()
+        const sseFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+          const store = postResponse.getStore()
+          const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
+          const reqHeaders = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+          const isJsonPost =
+            Boolean(store) &&
+            method === 'POST' &&
+            (reqHeaders.get('content-type')?.toLowerCase().includes('application/json') ?? false)
+          if (isJsonPost && store) {
+            store.status = undefined
+            store.statusText = undefined
+          }
+          const response = await fetchUrl(input, init)
+          if (isJsonPost && store) {
+            // SSEClientTransport routes 401 through authProvider instead of throwing its plain POST Error.
+            if (response.status === 401 && useOAuth) {
+              store.status = undefined
+              store.statusText = undefined
+            } else {
+              store.status = response.status
+              store.statusText = response.statusText
+            }
+          }
+          return response
+        }
+        const transport = new SSEClientTransport(serverUrl, {
+          fetch: sseFetch,
+          requestInit: { headers: requestHeaders },
+          ...(useOAuth ? { authProvider } : {})
+        })
+        const wire: Transport = transport
+        const send = wire.send.bind(wire)
+        wire.send = (message, options) => {
+          const state: { status?: number; statusText?: string } = {}
+          return postResponse.run(state, async () => {
+            try {
+              return await send(message, options)
+            } catch (error) {
+              if (
+                error instanceof Error &&
+                error.constructor === Error &&
+                state.status !== undefined &&
+                (state.status < 200 || state.status >= 300)
+              ) {
+                throw new SdkHttpError(
+                  SdkErrorCode.SendFailed,
+                  error.message,
+                  { status: state.status, statusText: state.statusText ?? '' },
+                  { cause: error }
+                )
+              }
+              throw error
+            }
           })
-        )
+        }
+        return wrapOAuthTransport(transport)
       }
       throw new Error(`Unsupported URL transport: ${type}`)
     }
@@ -602,7 +654,7 @@ export async function createExternalMcpConnection({
             return finishConnection(connection)
           } catch (legacyError) {
             await releasePendingAuthorization(initialAuthorization, legacyError)
-            if (candidate && candidate !== candidates.at(-1) && isTransportFallbackError(legacyError)) {
+            if (candidate && candidate !== candidates.at(-1) && isTransportFallbackError(legacyError, candidate)) {
               lastError = legacyError
               log.warn('Transport mismatch; trying fallback', { candidate })
               continue
@@ -618,7 +670,7 @@ export async function createExternalMcpConnection({
             throw error
           }
         }
-        if (candidate && candidate !== candidates.at(-1) && isTransportFallbackError(error)) {
+        if (candidate && candidate !== candidates.at(-1) && isTransportFallbackError(error, candidate)) {
           log.warn('Transport mismatch; trying fallback', { candidate })
           continue
         }

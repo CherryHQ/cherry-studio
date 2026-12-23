@@ -47,7 +47,7 @@ export function ShellTabBarActions() {
     <div className="flex h-full shrink-0 items-stretch">
       <div className="flex items-center gap-1 pr-2 [-webkit-app-region:no-drag]">
         {sidebarLayout !== 'full' ? <AppUpdateButton /> : null}
-        <CommandTooltip command="app.search" label={t('globalSearch.open')} placement="bottom" delay={800}>
+        <CommandTooltip command="app.search" label={t('globalSearch.open')} placement="bottom" delay={800} shortcutOnly>
           <Button
             type="button"
             variant="ghost"

@@ -14,7 +14,15 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
-import { Button, SearchInput, Separator, Sortable, type SortableDragHandleProps, Tooltip } from '@cherrystudio/ui'
+import {
+  Button,
+  ScrollArea,
+  SearchInput,
+  Separator,
+  Sortable,
+  type SortableDragHandleProps,
+  Tooltip
+} from '@cherrystudio/ui'
 import { type SidebarActivationGateway, useSidebarActivationGateway } from '@renderer/components/app/sidebarShortcuts'
 import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
@@ -91,23 +99,73 @@ function LaunchpadTile({
 }) {
   const { labelRef, isOverflowing, remeasure } = useLabelOverflow(text)
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
+  const [restoredTooltipOpen, setRestoredTooltipOpen] = useState(false)
+  const buttonRef = useRef<HTMLButtonElement | null>(null)
+  const wasSuppressedRef = useRef(Boolean(suppressTooltip))
+  const lastInputPointerRef = useRef(false)
+  const setButtonRef = useCallback(
+    (button: HTMLButtonElement | null) => {
+      buttonRef.current = button
+      dragHandleRef?.(button)
+    },
+    [dragHandleRef]
+  )
   const canShowTooltip = isOverflowing && !suppressTooltip && !contextMenuOpen
+
+  // Dropping or canceling keeps focus on the handle, so Radix receives no new focus event.
+  useEffect(() => {
+    const wasSuppressed = wasSuppressedRef.current
+    wasSuppressedRef.current = Boolean(suppressTooltip)
+    if (!canShowTooltip) {
+      setRestoredTooltipOpen(false)
+    } else if (wasSuppressed && !lastInputPointerRef.current) {
+      const button = buttonRef.current
+      if (button && document.activeElement === button && button.matches(':focus-visible')) {
+        setRestoredTooltipOpen(true)
+      }
+    }
+  }, [canShowTooltip, suppressTooltip])
+
+  // Activity can hide the page without blurring the handle.
+  useEffect(() => {
+    if (!restoredTooltipOpen) return
+    return () => setRestoredTooltipOpen(false)
+  }, [restoredTooltipOpen])
 
   // Toggling isDisabled would remount the button and interrupt focus, menus or dragging.
   return (
     <div className={LAUNCHPAD_ITEM_CLASS}>
-      <Tooltip content={text} placement="top" delay={300} fullWidthTrigger isOpen={canShowTooltip ? undefined : false}>
+      <Tooltip
+        content={text}
+        placement="top"
+        delay={300}
+        fullWidthTrigger
+        isOpen={canShowTooltip ? restoredTooltipOpen || undefined : false}
+        onOpenChange={(open) => {
+          if (!open) setRestoredTooltipOpen(false)
+        }}>
         <CommandContextMenu
           location="resource.context"
           target={{ resourceId }}
           contributions={menuItems}
           onOpenChange={setContextMenuOpen}>
           <button
-            ref={dragHandleRef}
+            ref={setButtonRef}
             type="button"
             data-dnd-row-control={draggable ? '' : undefined}
             onPointerEnter={remeasure}
+            onPointerDown={() => {
+              lastInputPointerRef.current = true
+            }}
+            onKeyDownCapture={(event) => {
+              // The drag sensor stops Space before it can bubble to React.
+              if (!suppressTooltip && event.code === 'Space') lastInputPointerRef.current = false
+            }}
             onFocus={remeasure}
+            onBlur={() => {
+              lastInputPointerRef.current = false
+              setRestoredTooltipOpen(false)
+            }}
             onClick={onClick}
             className="group flex w-full min-w-0 cursor-pointer flex-col items-center gap-2 rounded-2xl px-1 py-2 text-center outline-none motion-safe:transition-transform motion-safe:duration-200 motion-safe:hover:scale-105 motion-safe:focus-visible:scale-105 motion-safe:active:scale-95">
             <span className="relative flex size-14 items-center justify-center">{icon}</span>
@@ -576,70 +634,75 @@ export function LaunchpadContent({
         )}
       </div>
       <div ref={gridAreaRef} className="flex min-h-0 w-full flex-1 flex-col items-center">
-        <div
-          role="region"
-          aria-label={t('launchpad.apps')}
-          className="grid min-h-0 w-full max-w-[900px] flex-1 content-start justify-items-center gap-x-2 overflow-y-auto"
-          style={{
-            gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))`,
-            gridTemplateRows: showDivider ? `repeat(${rowsBeforeDivider}, ${LAUNCHPAD_ROW_HEIGHT}px) 0px` : undefined,
-            gridAutoRows: `${LAUNCHPAD_ROW_HEIGHT}px`
-          }}
-          onPointerDown={handleGridPointerDown}
-          onPointerUp={handleGridPointerUp}
-          onLostPointerCapture={(event) => {
-            if (gridDragRef.current?.pointerId === event.pointerId) gridDragRef.current = null
-          }}
-          onClick={(event) => {
-            if (event.target !== event.currentTarget) return
-            if (!suppressGridClickRef.current) onDismiss?.()
-            suppressGridClickRef.current = false
-          }}>
-          {slotCount === 0 ? (
-            <p role="status" className="col-span-full self-center text-muted-foreground">
-              {t('common.no_results')}
-            </p>
-          ) : null}
-          {search ? (
-            visibleApps.map((item) => renderAppMenuItem(item))
-          ) : (
-            <Sortable
-              items={visibleApps}
-              dragHandle="button"
-              itemKey="id"
-              layout="grid"
-              listStyle={SORTABLE_CONTENTS_STYLE}
-              onDragStart={handleSortableDragStart}
-              onDragEnd={handleSortableDragSettled}
-              onDragCancel={handleSortableDragSettled}
-              onSortEnd={handleAppsSortEnd}
-              renderItem={renderAppMenuItem}
-            />
-          )}
-          {compact && visiblePlugins.map(renderPluginPageItem)}
-          {showDivider && (
-            <Separator
-              decorative={false}
-              className="pointer-events-none col-span-full max-w-[calc(100%-4.5rem)] -translate-y-3"
-            />
-          )}
-          {search ? (
-            visibleMiniApps.map(renderMiniAppItem)
-          ) : (
-            <Sortable
-              items={visibleMiniApps}
-              itemKey="appId"
-              layout="grid"
-              listStyle={SORTABLE_CONTENTS_STYLE}
-              onDragStart={handleSortableDragStart}
-              onDragEnd={handleSortableDragSettled}
-              onDragCancel={handleSortableDragSettled}
-              onSortEnd={handleMiniAppsSortEnd}
-              renderItem={(item) => renderMiniAppItem(item)}
-            />
-          )}
-          {!compact && visiblePlugins.map(renderPluginPageItem)}
-        </div>
+        <ScrollArea
+          className="w-full max-w-[900px] flex-1"
+          viewportProps={{ className: 'flex flex-col' }}
+          contentProps={{ className: 'flex flex-1 flex-col' }}>
+          <div
+            role="region"
+            aria-label={t('launchpad.apps')}
+            className="grid w-full flex-1 content-start justify-items-center gap-x-2"
+            style={{
+              gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))`,
+              gridTemplateRows: showDivider ? `repeat(${rowsBeforeDivider}, ${LAUNCHPAD_ROW_HEIGHT}px) 0px` : undefined,
+              gridAutoRows: `${LAUNCHPAD_ROW_HEIGHT}px`
+            }}
+            onPointerDown={handleGridPointerDown}
+            onPointerUp={handleGridPointerUp}
+            onLostPointerCapture={(event) => {
+              if (gridDragRef.current?.pointerId === event.pointerId) gridDragRef.current = null
+            }}
+            onClick={(event) => {
+              if (event.target !== event.currentTarget) return
+              if (!suppressGridClickRef.current) onDismiss?.()
+              suppressGridClickRef.current = false
+            }}>
+            {slotCount === 0 ? (
+              <p role="status" className="col-span-full self-center text-muted-foreground">
+                {t('common.no_results')}
+              </p>
+            ) : null}
+            {search ? (
+              visibleApps.map((item) => renderAppMenuItem(item))
+            ) : (
+              <Sortable
+                items={visibleApps}
+                dragHandle="button"
+                itemKey="id"
+                layout="grid"
+                listStyle={SORTABLE_CONTENTS_STYLE}
+                onDragStart={handleSortableDragStart}
+                onDragEnd={handleSortableDragSettled}
+                onDragCancel={handleSortableDragSettled}
+                onSortEnd={handleAppsSortEnd}
+                renderItem={renderAppMenuItem}
+              />
+            )}
+            {compact && visiblePlugins.map(renderPluginPageItem)}
+            {showDivider && (
+              <Separator
+                decorative={false}
+                className="pointer-events-none col-span-full max-w-[calc(100%-4.5rem)] -translate-y-3"
+              />
+            )}
+            {search ? (
+              visibleMiniApps.map(renderMiniAppItem)
+            ) : (
+              <Sortable
+                items={visibleMiniApps}
+                itemKey="appId"
+                layout="grid"
+                listStyle={SORTABLE_CONTENTS_STYLE}
+                onDragStart={handleSortableDragStart}
+                onDragEnd={handleSortableDragSettled}
+                onDragCancel={handleSortableDragSettled}
+                onSortEnd={handleMiniAppsSortEnd}
+                renderItem={(item) => renderMiniAppItem(item)}
+              />
+            )}
+            {!compact && visiblePlugins.map(renderPluginPageItem)}
+          </div>
+        </ScrollArea>
         {needsPagination && (
           <nav
             aria-label={t('title.launchpad')}

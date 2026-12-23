@@ -7,13 +7,18 @@ import { useTranslation } from 'react-i18next'
 import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
 import { useCommandView } from '@renderer/components/chat/actions/useCommandView'
 import type { MenuAction } from '@renderer/components/command'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import { bindSelectionContextMenuItems } from '@renderer/components/selection/selectionContextMenuItems'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { commandService } from '@renderer/services/command'
 import type { MessageExportView } from '@renderer/types/messageExport'
 import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
-import { canEditAssistantMessageParts, hasTextParts, hasTranslationParts } from '@renderer/utils/message/partsHelpers'
+import {
+  getAssistantMessageEditUnavailableReason,
+  hasTextParts,
+  hasTranslationParts
+} from '@renderer/utils/message/partsHelpers'
 import { classNames } from '@renderer/utils/style'
 import { isAgentSessionTopic, extractAgentSessionId } from '@shared/ai/agentSessionTopic'
 
@@ -93,9 +98,11 @@ const MessageMenuBar: FC<Props> = (props) => {
 
   const isTranslating = messageUi.isMessageTranslating?.(message.id) ?? false
 
+  const editUnavailableReason =
+    isAssistantMessage && !actions.canEditMessage ? getAssistantMessageEditUnavailableReason(messageParts) : undefined
   const isEditable =
     actions.canEditMessage?.(message) ??
-    (isAssistantMessage ? canEditAssistantMessageParts(messageParts) : hasTextParts(messageParts))
+    (isAssistantMessage ? editUnavailableReason === undefined : hasTextParts(messageParts))
 
   const hasTranslationBlocks = hasTranslationParts(messageParts)
   const isSelectedForContext = !!message.isActiveBranch
@@ -135,6 +142,7 @@ const MessageMenuBar: FC<Props> = (props) => {
       hasTranslationBlocks,
       isUserMessage,
       isSelectedForContext,
+      editUnavailableReason,
       isEditable,
       translateLanguages,
       translationLanguagesStatus: messageUi.translationLanguagesStatus,
@@ -148,6 +156,7 @@ const MessageMenuBar: FC<Props> = (props) => {
     copied,
     hasTranslationBlocks,
     isAssistantMessage,
+    editUnavailableReason,
     isEditable,
     isGrouped,
     isLastMessage,
@@ -374,9 +383,9 @@ const MessageMenuBar: FC<Props> = (props) => {
       <div className="@container/message-footer flex w-full min-w-0 items-center gap-1.5">
         {toolbar}
         <div className="@container/message-meta flex min-w-12 flex-1 items-center justify-end text-xs leading-5 whitespace-nowrap text-muted-foreground">
-          <span className="truncate" title={aiDisclaimer}>
-            {aiDisclaimer}
-          </span>
+          <OverflowTitle title={aiDisclaimer}>
+            <span className="truncate">{aiDisclaimer}</span>
+          </OverflowTitle>
           <span
             aria-hidden
             className="mx-1.5 h-3 w-px shrink-0 bg-border-strong last:hidden @[15rem]/message-meta:mx-2"

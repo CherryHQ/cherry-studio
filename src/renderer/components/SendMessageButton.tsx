@@ -78,7 +78,7 @@ const SendMessageButton: FC<Props> = ({ disabled, onDisabledClick, sendMessage, 
     // The send control owns tooltip focus and pointer handlers.
     <Tooltip
       asChild
-      isDisabled={disabled}
+      isDisabled={disabled || !shortcutLabel}
       content={<TooltipLabelWithShortcut label={sendLabel} shortcutLabel={shortcutLabel} />}>
       {minimalHome && !disabled ? (
         <Button

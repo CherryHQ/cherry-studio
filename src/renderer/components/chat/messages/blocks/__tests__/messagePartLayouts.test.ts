@@ -153,6 +153,19 @@ describe('inline result introductions', () => {
   })
 })
 
+it.each([true, false])('keeps an in-loop failure in the process before the reply (tool=%s)', (tool) => {
+  const parts = entries([
+    ...(tool ? [{ type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' }] : []),
+    { type: 'data-compaction-anchor', data: { phase: 'in-loop', status: 'failed' } },
+    { type: 'text', text: 'Answer' }
+  ])
+  for (const items of [projectLiveMessageParts(parts), projectCompletedMessageParts(parts).items]) {
+    expect(items.map((item) => item.kind)).toEqual(['process', 'part'])
+    expect(historyEntries(items)).toEqual(parts.slice(0, -1))
+    expect(inlineEntries(items)).toEqual(parts.slice(-1))
+  }
+})
+
 describe('projectLiveMessageParts', () => {
   it('keeps special parts on their existing side of live process boundaries when enabled', () => {
     const parts = entriesWithSpecialParts()
@@ -442,6 +455,21 @@ describe('projectCompletedMessageParts', () => {
         .filter((entry) => entry.part.type === 'text')
         .map((entry) => entry.index)
     ).toEqual([0, 16])
+  })
+
+  it('keeps truncation and the last answer outside trailing reasoning while folding ordinary errors', () => {
+    const tool = { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' }
+    const answer = { type: 'text', text: 'partial answer' }
+    const thought = { type: 'reasoning', text: 'Investigating', state: 'done' }
+    const limit = { type: 'data-error', data: { finishReason: 'length' } }
+    const failure = { type: 'data-error', data: { message: 'failed' } }
+    const visible = (...parts: Record<string, unknown>[]) =>
+      inlineEntries(projectCompletedMessageParts(entries(parts)).items).map(({ part }) => part)
+
+    expect(visible(thought, limit)).toEqual([limit])
+    expect(visible(answer, thought, limit)).toEqual([answer, limit])
+    expect(visible(tool, answer, thought, limit)).toEqual([answer, limit])
+    expect(visible(answer, thought, failure)).toEqual([])
   })
 
   it('keeps prose between successive tools in the response lane when enabled', () => {

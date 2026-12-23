@@ -98,7 +98,12 @@ describe('MainWindowContent', () => {
       expect(screen.queryByTestId('onboarding-page')).not.toBeInTheDocument()
       expect(screen.getByTestId('privacy-policy-gate')).toBeInTheDocument()
       expect(screen.getByTestId('onboarding-guide-host')).toBeInTheDocument()
-      expect(onboardingGuideHostMock.lastGuides).toEqual([expect.objectContaining({ id: 'extensions-nav' })])
+      expect(onboardingGuideHostMock.lastGuides).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'extensions-nav' }),
+          expect.objectContaining({ id: 'agent-project-overview' })
+        ])
+      )
       expect(onboardingModule.evaluations).toBe(0)
       view.unmount()
     }

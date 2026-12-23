@@ -136,7 +136,7 @@ const AgentSessionMessages = ({
             avatarIcon: activeAgent.localRuntime ? (
               <LocalAgentIcon presetId={activeAgent.localRuntime.presetId} size={30} />
             ) : undefined,
-            avatar: getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc)
+            avatar: getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc, activeAgent.id)
           }
         : undefined,
     [activeAgent]

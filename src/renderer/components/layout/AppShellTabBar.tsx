@@ -130,7 +130,6 @@ const PinnedTabButton = ({
         type="button"
         onPointerDown={drag.onPointerDown}
         onClick={onSelect}
-        title={tab.title}
         aria-label={tab.title}
         style={{
           ...rest.style,

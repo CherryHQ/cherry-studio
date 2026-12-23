@@ -52,6 +52,7 @@ import { useFileObservation } from '@renderer/hooks/useFileObservation'
 import { useFileSize } from '@renderer/hooks/useFileSize'
 import { useIsTextFile } from '@renderer/hooks/useIsTextFile'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { toast } from '@renderer/services/toast'
 import {
   type ComposerFileReference,
@@ -405,6 +406,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
                 ? { label: t('common.saved'), icon: Check, tone: 'text-muted-foreground', spinning: false }
                 : null
       : null
+  const [saveStatusRef, saveStatusOverflows] = useTextOverflow<HTMLSpanElement>(saveStatus?.label ?? '')
   const editorDraft = editMode === 'edit' && fileSession?.status === 'ready' ? fileSession.draft : ''
   const wordWrapUnavailable = useMemo(() => hasUnwrappableLine(editorDraft), [editorDraft])
 
@@ -898,7 +900,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
               </div>
             </div>
             {saveStatus && (
-              <Tooltip content={saveStatus.label} delay={800}>
+              <Tooltip content={saveStatus.label} delay={800} isOpen={saveStatusOverflows ? undefined : false}>
                 <span
                   role="status"
                   aria-live="polite"
@@ -909,7 +911,9 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
                     aria-hidden
                     className={saveStatus.spinning ? 'motion-safe:animate-spin' : undefined}
                   />
-                  <span className="max-w-28 truncate">{saveStatus.label}</span>
+                  <span ref={saveStatusRef} className="max-w-28 truncate">
+                    {saveStatus.label}
+                  </span>
                 </span>
               </Tooltip>
             )}

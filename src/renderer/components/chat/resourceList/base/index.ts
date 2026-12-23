@@ -57,6 +57,7 @@ export {
 } from './ResourceList'
 export { remapResourceListCollapsedGroupIds } from './resourceListExpansion'
 export {
+  estimateResourceListDefaultRowSize,
   RESOURCE_LIST_DEFAULT_ROW_LAYOUT,
   RESOURCE_LIST_INTERACTIVE_ROW_CLASS,
   RESOURCE_LIST_LABEL_CLASS,

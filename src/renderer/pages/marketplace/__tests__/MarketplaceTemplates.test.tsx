@@ -94,45 +94,59 @@ describe('MarketplaceTemplates create', () => {
   })
 
   it('keeps the virtualized grid mounted when search query or category changes', () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    )
     Element.prototype.scrollTo = vi.fn()
-    const items: MarketplaceTemplate[] = [
-      { ...template, id: 'pm', name: 'Product manager', groups: ['General'] },
-      { ...template, id: 'dev', name: 'Code reviewer', groups: ['Coding'] }
-    ]
-    const { rerender } = render(
-      <MarketplaceTemplates
-        items={items}
-        query=""
-        category=""
-        categories={['General', 'Coding']}
-        onCategoryChange={vi.fn()}
-        loading={false}
-        error={null}
-        retry={vi.fn()}
-        active
-      />
-    )
-    const gridBefore = screen.getByTestId('marketplace-virtual-grid')
+    try {
+      const items: MarketplaceTemplate[] = [
+        { ...template, id: 'pm', name: 'Product manager', groups: ['General'] },
+        { ...template, id: 'dev', name: 'Code reviewer', groups: ['Coding'] }
+      ]
+      const { rerender } = render(
+        <MarketplaceTemplates
+          items={items}
+          query=""
+          category=""
+          categories={['General', 'Coding']}
+          onCategoryChange={vi.fn()}
+          loading={false}
+          error={null}
+          retry={vi.fn()}
+          active
+        />
+      )
+      const gridBefore = screen.getByTestId('marketplace-virtual-grid')
 
-    rerender(
-      <MarketplaceTemplates
-        items={items}
-        query="Code"
-        category="Coding"
-        categories={['General', 'Coding']}
-        onCategoryChange={vi.fn()}
-        loading={false}
-        error={null}
-        retry={vi.fn()}
-        active
-      />
-    )
-    const gridAfter = screen.getByTestId('marketplace-virtual-grid')
-    expect(gridAfter).toBe(gridBefore)
+      rerender(
+        <MarketplaceTemplates
+          items={items}
+          query="Code"
+          category="Coding"
+          categories={['General', 'Coding']}
+          onCategoryChange={vi.fn()}
+          loading={false}
+          error={null}
+          retry={vi.fn()}
+          active
+        />
+      )
+      const gridAfter = screen.getByTestId('marketplace-virtual-grid')
+      expect(gridAfter).toBe(gridBefore)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 
 describe('MarketplaceTemplates description', () => {
+  const copyName = 'marketplace.copy_description: Product manager'
+
   it('leaves the description selectable outside the details button', async () => {
     const user = userEvent.setup()
     renderCard()
@@ -143,26 +157,16 @@ describe('MarketplaceTemplates description', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  async function openDetails(user: ReturnType<typeof userEvent.setup>, name = template.name) {
-    await user.click(screen.getByText(name))
-    return within(screen.getByRole('dialog'))
-  }
-
-  it('keeps the card to a single add action', () => {
-    renderCard()
-    expect(screen.getByRole('button', { name: 'common.add: Product manager' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: /copy_(description|instructions)/ })).not.toBeInTheDocument()
-  })
-
-  it('copies the full description from details with feedback without starting creation', async () => {
+  it('copies the full description with feedback without opening details or creation', async () => {
     const user = userEvent.setup()
     const description = 'Plan products and coordinate releases. '.repeat(12) + '\n  Include the final milestone.'
     renderCard({ ...template, description })
-    const dialog = await openDetails(user)
-    await user.click(dialog.getByRole('button', { name: 'marketplace.copy_description' }))
+    const copy = screen.getByRole('button', { name: copyName })
+    await user.click(copy)
     expect(await navigator.clipboard.readText()).toBe(description)
     expect(toast.success).toHaveBeenCalledWith('message.copy.success')
-    expect(dialog.getByRole('button', { name: 'common.copied' })).toBeVisible()
+    expect(copy).toHaveAttribute('title', 'common.copied')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.queryByTestId('create-wizard')).not.toBeInTheDocument()
   })
 
@@ -171,11 +175,11 @@ describe('MarketplaceTemplates description', () => {
     const write = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Denied'))
     try {
       renderCard()
-      const dialog = await openDetails(user)
-      await user.click(dialog.getByRole('button', { name: 'marketplace.copy_description' }))
+      const copy = screen.getByRole('button', { name: copyName })
+      await user.click(copy)
       expect(toast.error).toHaveBeenCalledWith('common.copy_failed')
       expect(toast.success).not.toHaveBeenCalled()
-      expect(dialog.getByRole('button', { name: 'marketplace.copy_description' })).toBeVisible()
+      expect(copy).toHaveAttribute('title', 'marketplace.copy_description')
     } finally {
       write.mockRestore()
     }
@@ -185,17 +189,14 @@ describe('MarketplaceTemplates description', () => {
     const user = userEvent.setup()
     const prompt = 'Plan products.\n\n  Review releases.'
     renderCard({ ...template, description, prompt })
-    const dialog = await openDetails(user)
-    await user.click(dialog.getByRole('button', { name: 'marketplace.copy_instructions' }))
+    await user.click(screen.getByRole('button', { name: 'marketplace.copy_instructions: Product manager' }))
     expect(await navigator.clipboard.readText()).toBe(prompt)
   })
 
-  it('omits copy when both fields are empty', async () => {
-    const user = userEvent.setup()
+  it('omits copy when both fields are empty', () => {
     renderCard({ ...template, description: '', prompt: '' })
-    const dialog = await openDetails(user)
-    expect(dialog.getByRole('button', { name: 'common.add' })).toBeEnabled()
-    expect(dialog.queryByRole('button', { name: /copy_(description|instructions)/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'common.add: Product manager' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: copyName })).not.toBeInTheDocument()
   })
 
   it('allows selection and copying in details and restores focus before adding', async () => {
