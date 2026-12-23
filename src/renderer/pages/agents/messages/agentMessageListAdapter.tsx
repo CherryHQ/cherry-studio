@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { type ReactNode, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { dataApiService } from '@data/DataApiService'
@@ -23,6 +23,7 @@ import {
   type MessageListState,
   type MessageRuntime,
   type MessageStreamingLayers,
+  type MessageTurnDiffStore,
   type MessageUserProfile
 } from '@renderer/components/chat/messages/types'
 import { dispatchLocateMessage } from '@renderer/components/chat/messages/utils/dispatchLocateMessage'
@@ -55,7 +56,7 @@ import { createFilePathHandle } from '@shared/utils/file'
 
 import type { ForkSource } from '../contributions/forkSession'
 import { useForkTargets } from '../contributions/forkTargets'
-import { useChangedTurnIds, useTurnChanges } from '../diff/useSessionChanges'
+import { SessionChangesContext, useChangedTurnIds } from '../diff/useSessionChanges'
 import { AgentErrorUpgrade } from './AgentErrorUpgrade'
 import AgentSessionApiRetryStatus from './AgentSessionApiRetryStatus'
 import { agentSessionForkAvailability, agentSessionForkReasonLabel } from './agentSessionFork'
@@ -65,7 +66,6 @@ import {
   settleAgentSessionImageActionRequest
 } from './agentSessionImageActionBus'
 import type { AgentTimelineRow } from './agentTimeline'
-import { AgentTurnDiffBar } from './AgentTurnDiffBar'
 import { useAgentTimeline } from './useAgentTimeline'
 
 const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
@@ -227,17 +227,6 @@ const requireWorkspaceFilePath = (workspacePath: string | undefined, rawPath: st
   const resolved = resolveWorkspaceFilePath(workspacePath, rawPath)
   if (!resolved) throw new Error(`Cannot resolve "${rawPath}" to an absolute path without a workspace root`)
   return resolved
-}
-
-function TurnChangesFooter({
-  id,
-  onReview
-}: {
-  id: string
-  onReview: NonNullable<MessageListActions['openDiffReview']>
-}) {
-  const summary = useTurnChanges(id)
-  return summary ? <AgentTurnDiffBar summary={summary} onReview={onReview} /> : null
 }
 
 export function useAgentMessageListProviderValue({
@@ -605,11 +594,14 @@ export function useAgentMessageListProviderValue({
     [renderConfig]
   )
 
+  const sessionChangesIndex = use(SessionChangesContext)
   const changedTurnIds = useChangedTurnIds(sessionId)
-  const diffFooters = useMemo<ReadonlyMap<string, ReactNode> | undefined>(() => {
-    if (!normalInteractionsEnabled || !openDiffReview || !changedTurnIds?.size) return undefined
+  const turnDiffStore = useMemo<MessageTurnDiffStore | undefined>(() => {
+    if (!normalInteractionsEnabled || !openDiffReview || !changedTurnIds?.size || !sessionChangesIndex) {
+      return undefined
+    }
     const liveIds = new Set(displayStreamingLayers?.liveMessageIds ?? [])
-    const nextMap = new Map<string, ReactNode>()
+    const turnIdByRowId = new Map<string, string>()
     for (const row of visibleRows) {
       if (row.message.role !== 'assistant' || row.kind === 'marker' || row.kind === 'interrupted') continue
       if (row.isRunBoundary === false) continue
@@ -617,15 +609,34 @@ export function useAgentMessageListProviderValue({
       if (status === 'pending' || liveIds.has(row.id)) continue
 
       const turnId = row.sourceMessageId ?? row.id
-      if (changedTurnIds.has(turnId)) nextMap.set(row.id, <TurnChangesFooter id={turnId} onReview={openDiffReview} />)
+      if (changedTurnIds.has(turnId)) turnIdByRowId.set(row.id, turnId)
     }
-    return nextMap.size ? nextMap : undefined
-  }, [changedTurnIds, displayStreamingLayers?.liveMessageIds, normalInteractionsEnabled, openDiffReview, visibleRows])
+    if (turnIdByRowId.size === 0) return undefined
+
+    return {
+      hasTurnDiff: (messageId) => turnIdByRowId.has(messageId),
+      subscribe: (messageId, listener) => {
+        const turnId = turnIdByRowId.get(messageId)
+        return turnId ? sessionChangesIndex.subscribeKey(`turn:${turnId}`, listener) : () => {}
+      },
+      getSnapshot: (messageId) => {
+        const turnId = turnIdByRowId.get(messageId)
+        return turnId ? sessionChangesIndex.getSnapshot()?.turnById.get(turnId) : undefined
+      }
+    }
+  }, [
+    changedTurnIds,
+    displayStreamingLayers?.liveMessageIds,
+    normalInteractionsEnabled,
+    openDiffReview,
+    sessionChangesIndex,
+    visibleRows
+  ])
 
   const messageFooters = useMemo(() => {
-    if (!firstTurnActivity || !normalInteractionsEnabled) return diffFooters
-    return new Map(diffFooters).set(firstTurnActivity.messageId, firstTurnActivity.content)
-  }, [firstTurnActivity, normalInteractionsEnabled, diffFooters])
+    if (!firstTurnActivity || !normalInteractionsEnabled) return undefined
+    return new Map<string, ReactNode>([[firstTurnActivity.messageId, firstTurnActivity.content]])
+  }, [firstTurnActivity, normalInteractionsEnabled])
 
   const state = useMemo<MessageListState>(
     () => ({
@@ -653,6 +664,7 @@ export function useAgentMessageListProviderValue({
           : undefined,
       afterMessages: normalInteractionsEnabled ? afterMessages : undefined,
       messageFooters,
+      turnDiffStore,
       isInitialLoading: isLoading && messageItems.length === 0,
       hasOlder,
       messageNavigation,
@@ -684,6 +696,7 @@ export function useAgentMessageListProviderValue({
       messageTail,
       afterMessages,
       messageFooters,
+      turnDiffStore,
       normalInteractionsEnabled,
       timeline.parts,
       renderActiveTurnStatus,

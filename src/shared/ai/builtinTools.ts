@@ -584,7 +584,7 @@ export const reportArtifactsInputSchema = z.object({
 })
 
 export const REPORT_ARTIFACTS_DESCRIPTION =
-  'Declare final deliverable files once, at the end of the task. Omit scratch files; skip if none were produced.'
+  'Declare standalone user-facing deliverable files (such as reports, documents, HTML pages, or exported media) once at the end of the task. Omit routine source code edits, patches, and scratch files; skip if none were produced.'
 
 export type ReportArtifactsInput = z.infer<typeof reportArtifactsInputSchema>
 

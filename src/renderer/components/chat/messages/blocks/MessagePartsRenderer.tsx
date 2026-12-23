@@ -69,7 +69,8 @@ import {
   useMessageListActiveTurnStatus,
   useMessageListItemActivityState,
   useMessagePriorCitationParts,
-  useMessageRenderConfig
+  useMessageRenderConfig,
+  useOptionalMessageTurnDiffStore
 } from '../MessageListProvider'
 import {
   getLocalWrittenFilePaths,
@@ -1740,6 +1741,8 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     useMessageRenderConfig()
   const { openAgentToolFlow, openDiffReview, openFile, previewFile, previewInputFile } = useMessageListActions()
   const hasHostDiffReview = Boolean(openDiffReview)
+  const turnDiffStore = useOptionalMessageTurnDiffStore()
+  const hasTurnDiff = Boolean(hasHostDiffReview && turnDiffStore?.hasTurnDiff(message.id))
   const hoistNonImageFiles = !!hoistAttachments && !!(previewInputFile || previewFile || openFile)
   const isUserMessage = message.role === 'user'
   const subscribeDisclosures = React.useCallback(
@@ -2013,7 +2016,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   const canRenderReportArtifacts =
     !isActiveTurnProcessing &&
     unsettledTextPlayoutPartIds.size === 0 &&
-    (reportArtifactToolResponses.length > 0 || (changedPaths.length > 0 && !hasHostDiffReview))
+    (reportArtifactToolResponses.length > 0 || (changedPaths.length > 0 && !hasHostDiffReview) || hasTurnDiff)
   const placeholder = isActiveTurnProcessing ? (
     <AnimatedBlockWrapper key="message-loading-placeholder" enableAnimation={true}>
       {activeRetry ? (
@@ -2105,7 +2108,11 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       )}
       {canRenderReportArtifacts && (
         <AnimatedBlockWrapper key={`report-artifacts-${message.id}`} enableAnimation={false} animation="fade">
-          <MessageReportArtifacts toolResponses={reportArtifactToolResponses} changedPaths={changedPaths} />
+          <MessageReportArtifacts
+            messageId={message.id}
+            toolResponses={reportArtifactToolResponses}
+            changedPaths={changedPaths}
+          />
         </AnimatedBlockWrapper>
       )}
       {subagentEntries.length > 0 && (
