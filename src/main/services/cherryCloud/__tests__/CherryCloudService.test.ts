@@ -806,7 +806,7 @@ describe('CherryCloudService', () => {
       router_mode: 'policy',
       auto_model: {
         id: 'auto',
-        display_name: '默认',
+        display_name: 'auto',
         description: '按当前任务自动选择模型',
         is_default: true,
         is_free: false,
@@ -870,7 +870,7 @@ describe('CherryCloudService', () => {
       expect(policy).toMatchObject({
         version: 'global//2',
         policyHash: '36e4fbf5f848abe2',
-        autoModel: { displayName: '默认', isDefault: true, availableFeatures: ['chat'] },
+        autoModel: { displayName: 'auto', isDefault: true, availableFeatures: ['chat'] },
         defaultProfile: 'chat',
         stickiness: { mode: 'upgrade_only', resetOnRevisionChange: false },
         fallback: { maxAttempts: 3, retryOnErrors: ['timeout', 'upstream_unavailable'] }
@@ -1173,6 +1173,7 @@ describe('CherryCloudService', () => {
     })
 
     const AUTO_ID = 'cherryai-subscription::auto'
+    const AUTO_NAME = 'chat.cherry_cloud.auto_model_name'
     const autoCreates = () =>
       mocks.modelCreate.mock.calls.filter(([items]) =>
         (items as Array<{ dto: { modelId: string } }>).some((item) => item.dto.modelId === 'auto')
@@ -1191,7 +1192,8 @@ describe('CherryCloudService', () => {
           dto: {
             providerId: 'cherryai-subscription',
             modelId: 'auto',
-            name: '默认',
+            // The mocked t() returns the key; users see the localized name, not the server's "auto".
+            name: AUTO_NAME,
             description: '按当前任务自动选择模型',
             group: 'Cherry Cloud',
             capabilities: ['function-call', 'reasoning'],
@@ -1261,18 +1263,21 @@ describe('CherryCloudService', () => {
       await publishedPolicy(service)
     }
 
-    it('renames the stored Auto row when the policy does', async () => {
-      await readGuestPolicyOver(storedAuto('Auto'))
+    it('renames a stored Auto row that still carries the server name', async () => {
+      await readGuestPolicyOver(storedAuto('auto'))
 
       expect(autoCreates()).toHaveLength(0)
       expect(mocks.modelBulkUpdate).toHaveBeenCalledTimes(1)
       expect(mocks.modelBulkUpdate).toHaveBeenCalledWith([
-        expect.objectContaining({ modelId: 'auto', patch: expect.objectContaining({ name: '默认', isEnabled: true }) })
+        expect.objectContaining({
+          modelId: 'auto',
+          patch: expect.objectContaining({ name: AUTO_NAME, isEnabled: true })
+        })
       ])
     })
 
     it('leaves an up-to-date Auto row alone', async () => {
-      await readGuestPolicyOver(storedAuto('默认'))
+      await readGuestPolicyOver(storedAuto(AUTO_NAME))
 
       expect(autoCreates()).toHaveLength(0)
       expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()

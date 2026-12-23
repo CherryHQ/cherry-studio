@@ -1446,7 +1446,13 @@ export class CherryCloudService extends BaseService {
 
   /** Keeps the Auto row in step with the policy; the row stays after a withdrawal, like a delisted model. */
   private reconcileAutoModel(policy: CherryCloudAutoPolicy): void {
-    const row = { ...autoModelRow(policy), group: CHERRY_CLOUD_MODEL_GROUP, supportsStreaming: true }
+    // The server names the entry "auto"; users see a localized name in the app language at the latest read.
+    const row = {
+      ...autoModelRow(policy),
+      name: t('chat.cherry_cloud.auto_model_name'),
+      group: CHERRY_CLOUD_MODEL_GROUP,
+      supportsStreaming: true
+    }
     const modelId = parseUniqueModelId(CHERRY_CLOUD_AUTO_MODEL_ID).modelId
     try {
       const current = modelService

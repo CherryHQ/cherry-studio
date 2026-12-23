@@ -148,7 +148,6 @@ export function autoModelRow(policy: CherryCloudAutoPolicy) {
     Object.values(policy.profiles).flatMap((profile) => profile?.candidates.map((model) => model.endpointType) ?? [])
   )
   return {
-    name: policy.autoModel.displayName,
     description: policy.autoModel.description ?? undefined,
     capabilities: knownModelCapabilities(policy.autoModel.capabilities),
     // Each attempt runs on a real model with its own endpoint; this only tells agent runtimes what Auto accepts.
