@@ -205,7 +205,7 @@ describe('regression execution plan', () => {
     ['knowledge-smoke', ['K-01']],
     ['mini-app-pinning', ['MP-103']],
     ['marketplace-smoke', ['MARKET-01']],
-    ['scheduled-tasks', ['MP-58', 'MP-145']],
+    ['scheduled-tasks', ['MP-58', 'MP-145', 'MP-189']],
     ['chat-error-recovery', ['MP-17']],
     ['chat-web-tools', ['MP-10', 'MP-35']],
     ['message-token-details', ['MP-39']],

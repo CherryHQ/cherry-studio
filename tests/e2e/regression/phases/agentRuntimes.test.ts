@@ -36,6 +36,7 @@ import { agentStopTaskCleanup } from '../scenarios/agentStopTaskCleanup'
 import { agentTaskPlanProjection } from '../scenarios/agentTaskPlanProjection'
 import { agentWorkbenchLauncherFocus } from '../scenarios/agentWorkbenchLauncherFocus'
 import { agentWorkspaceBinding } from '../scenarios/agentWorkspaceBinding'
+import { boundTaskNameDialogs } from '../scenarios/boundTaskNameDialogs'
 import { fileEditConflictRecovery } from '../scenarios/fileEditConflictRecovery'
 import { scheduledTasks } from '../scenarios/scheduledTasks'
 import { workspaceLifecycle } from '../scenarios/workspaceLifecycle'
@@ -184,4 +185,9 @@ test(...caseDefinition('MP-57'), async ({ app, mainWindow: page }, testInfo) => 
 test(...caseDefinition('MP-185'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(5 * 60_000)
   await agentWorkbenchLauncherFocus(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-189'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(5 * 60_000)
+  await boundTaskNameDialogs(app, page, testInfo)
 })
