@@ -151,4 +151,10 @@ describe('SubscriptionModelNotice', () => {
 
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
+
+  it('spans the full composer width without horizontal inset margins', () => {
+    renderNotice()
+
+    expect(screen.getByRole('status')).not.toHaveClass('mx-2')
+  })
 })

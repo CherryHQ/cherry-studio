@@ -11,6 +11,7 @@ import {
 import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
 import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
 import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
+import { isCodexProviderId } from '@shared/data/presets/codex'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { parseGatewayModelAddress } from '@shared/utils/apiGateway'
 
@@ -224,8 +225,11 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     const key = resolveEndpointProviderOptionsKey(provider, endpoint)
     extractedProviderOptions[key] = { ...extractedProviderOptions[key], instructions: responsesInstructions }
   }
-  const providerOptions = agentSessionId
-    ? applyAgentPromptCacheKey(provider, model, extractedProviderOptions, agentSessionId)
+  const conversationId = isCodexProviderId(provider.id)
+    ? (config.agentContext?.cacheSessionId ?? agentSessionId)
+    : agentSessionId
+  const providerOptions = conversationId
+    ? applyAgentPromptCacheKey(provider, model, extractedProviderOptions, conversationId)
     : extractedProviderOptions
 
   // 3. Assemble first-class per-request overrides (sampling / tools / provider options).
@@ -258,6 +262,7 @@ export async function prepareGatewayMessage(config: MessageConfig) {
   }
   return {
     ...request,
+    conversationId,
     messages,
     convertedMessages,
     callOverrides,
@@ -283,7 +288,7 @@ export function gatewayPromptOptions(
     ...(request.adapterOptions.captureReplay && { replayProviderState: true }),
     ...(request.internal && request.agentSessionId && { repairRejectedRequest: true }),
     ...(usageContext ? { usageContext } : {}),
-    ...(request.agentSessionId ? { conversationId: request.agentSessionId, tokenUsageSource: 'agent' as const } : {}),
+    ...(request.agentSessionId ? { conversationId: request.conversationId, tokenUsageSource: 'agent' as const } : {}),
     idleTimeoutMs,
     maxRetries: 0 as const
   }

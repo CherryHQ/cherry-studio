@@ -59,7 +59,7 @@ export interface PluginInstallReviewContentProps {
 /** Shared summary of skills, MCP servers, stdio command warnings, and diagnostics for a staged plugin preview. */
 export function PluginInstallReviewContent(props: PluginInstallReviewContentProps) {
   return (
-    <ScrollArea className="-mx-1 max-h-[55vh]" contentProps={{ className: 'flex flex-col gap-4 px-1 py-0.5' }}>
+    <ScrollArea className="-mx-1 max-h-[55vh] min-h-16" contentProps={{ className: 'flex flex-col gap-4 px-1 py-0.5' }}>
       <PluginInstallReviewBody {...props} />
     </ScrollArea>
   )
@@ -237,6 +237,7 @@ export function PluginInstallReviewDialog({
       {preview && (
         <DialogContent
           size="lg"
+          className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-y-auto"
           closeLabel={t('common.close')}
           closeOnOverlayClick={!confirming}
           data-testid="plugin-install-review-dialog">

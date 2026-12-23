@@ -316,12 +316,19 @@ test('a selected assistant keeps its name and actions reachable in a narrow deta
   await selection.check()
 
   await checkBatchToolbar(detached, 1)
+  // Leave room for window chrome to avoid the content-height clamp on macOS runners with a 720 DIP work area.
+  const workAreaHeight = await electronApp.evaluate(({ screen }) => screen.getPrimaryDisplay().workAreaSize.height)
+  const boundedHeight = Math.max(480, Math.min(700, workAreaHeight - 80))
+  const contentHeight = boundedHeight - (boundedHeight % 2)
   const resize = async (archiveWindow: Page, width: number) => {
-    await win.evaluate((window, width) => {
-      window.setContentSize(width * 2, 700)
-      window.webContents.setZoomFactor(2)
-    }, width)
-    await expect.poll(() => archiveWindow.evaluate(() => [innerWidth, innerHeight])).toEqual([width, 350])
+    await win.evaluate(
+      (window, { width, contentHeight }) => {
+        window.setContentSize(width * 2, contentHeight)
+        window.webContents.setZoomFactor(2)
+      },
+      { width, contentHeight }
+    )
+    await expect.poll(() => archiveWindow.evaluate(() => [innerWidth, innerHeight])).toEqual([width, contentHeight / 2])
   }
   for (const width of [200, 260, 360]) {
     await resize(detached, width)

@@ -418,7 +418,7 @@ export const ResourceGrid: FC<Props> = ({
       onSearch={onSearchChange}
       value={search}
       placeholder={t('common.search')}
-      tooltip={t('common.search')}
+      label={t('common.search')}
       variant="settings"
     />
   )

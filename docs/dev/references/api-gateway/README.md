@@ -502,10 +502,14 @@ applies to the `open-responses` adapter, which collects system text into
 top-level `instructions`. Native inline instruction roles are preserved on
 eligible adapters, including the OpenAI Responses adapter.
 
-If a Responses upstream explicitly rejects the `developer` role with HTTP
-400 before output, an authenticated Claude Code request retries once with the
-same route and credential. Startup instructions move to `instructions` and
-text reminders follow the corresponding tool results as user content.
+If an OpenAI Responses or Chat Completions upstream explicitly rejects the
+`developer` role with HTTP 400 or 422 before output, an authenticated internal
+request retries once with the same route and credential: Responses moves startup
+instructions to top-level `instructions` (`systemMessageMode: 'remove'`) and
+carries mid-turn text reminders as user content (labeled as Claude Code runtime
+context only for authenticated Claude Code sessions), and Chat Completions
+retries with `role: 'system'`. External gateway requests retain their no-retry
+policy.
 
 ## Adapter system
 

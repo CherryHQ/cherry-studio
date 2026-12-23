@@ -238,7 +238,10 @@ export class CodexSessionHost extends LocalConnection {
             const toolName = resolveCodexApprovalToolName(title, input, this.codexTools.get(itemId)?.name)
             const canonicalTool = buildCodexCanonicalTool(itemId, toolName, input)
             const decision = await this.approve(itemId, title, input, approvalSignal, {
-              approval: { options },
+              approval: {
+                options,
+                ...((title === 'Codex: Command' || title === 'Codex: File change') && { denialDelivery: 'steer' })
+              },
               ...(canonicalTool && { canonicalTool })
             })
             const optionId = decision.updatedInput?.localPermissionOption
@@ -487,7 +490,7 @@ export class CodexSessionHost extends LocalConnection {
           model: model || null,
           usage: event.usage,
           reportedAt: Date.now(),
-          correlation: 'unknown'
+          correlation: this.modelBinding ? 'gateway' : 'unknown'
         })
         if (summary.success) this.events.push({ type: 'local-turn-usage', summary: summary.data })
         const { modelContextWindow, turnId, inputTokens } = event.lastRequest

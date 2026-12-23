@@ -45,6 +45,7 @@ import { getBaseModelName, isFunctionCallingModel } from '@shared/utils/model'
 import {
   finalizeWebToolRoutes,
   isSupportFastMode,
+  isSystemProvider,
   matchesPreset,
   resolveEndpointDialect,
   resolveWebToolRoutes,
@@ -61,6 +62,7 @@ import {
   type ProviderExchangeAttempt,
   resolveHttpTraceAttempt
 } from '../../../observability'
+import { CODEX_SKIP_WEBSOCKET } from '../../../provider/codex'
 import { buildConversationHeaders } from '../../../provider/conversationHeader'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
@@ -436,7 +438,8 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
       providerId: sdkConfig.providerId,
       actualProviderId: provider.id,
       modelId: sdkConfig.modelId,
-      utilityTask: request.utilityTask
+      utilityTask: request.utilityTask,
+      developerRoleAllowed: !endpointDisablesDeveloperRole(provider, endpointType)
     })
   }
 
@@ -483,6 +486,7 @@ export interface ResponsesInstructionsTarget {
   actualProviderId?: string
   modelId?: string
   utilityTask?: boolean
+  developerRoleAllowed?: boolean
 }
 
 const OPENAI_RESPONSES_ADAPTER_PROVIDER_IDS: ReadonlySet<string> = new Set([
@@ -492,6 +496,28 @@ const OPENAI_RESPONSES_ADAPTER_PROVIDER_IDS: ReadonlySet<string> = new Set([
   'newapi',
   'aihubmix'
 ])
+
+const OPENAI_DEVELOPER_ROLE_PROVIDERS: ReadonlySet<string> = new Set([
+  'openai',
+  'openai-chat',
+  'azure',
+  'azure-responses',
+  'cherryin',
+  'newapi',
+  'aihubmix',
+  'dmxapi'
+])
+
+/**
+ * Explicit `dialect.developerRole` always wins. When absent, custom providers
+ * follow the UI switch default (`false`), while system providers keep their
+ * native adapter defaults unless the registry explicitly sets `false`.
+ */
+function endpointDisablesDeveloperRole(provider: Provider, endpointType: EndpointType | undefined): boolean {
+  const declared = endpointType ? provider.endpointConfigs?.[endpointType]?.dialect?.developerRole : undefined
+  if (declared !== undefined) return !declared
+  return !isSystemProvider(provider)
+}
 
 const GPT_VERSION_PATTERN = /^gpt-(\d+)(?:\.(\d+)(?=[.-]|$)|-(\d{1,2})(?=[.-]|$)|(?=-|$))/i
 
@@ -504,7 +530,7 @@ function isGpt62OrLaterModel(modelId: string): boolean {
 }
 
 function usesDeveloperMessageForResponsesInstructions(target: ResponsesInstructionsTarget | undefined): boolean {
-  if (!target || target.utilityTask) return false
+  if (!target || target.utilityTask || target.developerRoleAllowed === false) return false
   if (target.actualProviderId && isCodexProviderId(target.actualProviderId)) return false
   if (!target.providerId || !OPENAI_RESPONSES_ADAPTER_PROVIDER_IDS.has(target.providerId)) return false
   return Boolean(target.modelId && isGpt62OrLaterModel(target.modelId))
@@ -918,19 +944,40 @@ function buildAgentOptions(
     sdkConfig.providerSettings.fetch = createCustomParamsFetch(
       sdkConfig.providerSettings.fetch ?? globalThis.fetch,
       customBodyParams,
-      chatCompletions
+      chatCompletions,
+      endpointType
     )
   }
-  const finalProviderOptions =
+  if (request.conversation.singleShot && isCodexProviderId(provider.id) && sdkConfig.providerSettings.fetch) {
+    const fetch = sdkConfig.providerSettings.fetch
+    sdkConfig.providerSettings.fetch = (input, init) => {
+      const probeInit = { ...init, [CODEX_SKIP_WEBSOCKET]: true }
+      return fetch(input, probeInit)
+    }
+  }
+  const optionsAfterStreamDialect =
     chatCompletions && !resolveEndpointDialect(provider, endpointType).streamOptions
       ? withoutChatStreamUsage(sanitized.providerOptions)
       : sanitized.providerOptions
+  const disablesDeveloperRole =
+    (chatCompletions || endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) &&
+    OPENAI_DEVELOPER_ROLE_PROVIDERS.has(sdkConfig.providerId) &&
+    endpointDisablesDeveloperRole(provider, endpointType) &&
+    optionsAfterStreamDialect.openai?.systemMessageMode === undefined
+  const finalProviderOptions = disablesDeveloperRole
+    ? {
+        ...optionsAfterStreamDialect,
+        openai: { ...optionsAfterStreamDialect.openai, systemMessageMode: 'system' }
+      }
+    : optionsAfterStreamDialect
   const hasProviderOptions = Object.values(finalProviderOptions).some((ns) => Object.keys(ns ?? {}).length > 0)
 
   const { headers: callerHeaders, maxRetries } = request.requestOptions ?? {}
+  const { id, clearContextMarkerId } = request.conversation
+  const conversationId = clearContextMarkerId && isCodexProviderId(provider.id) ? `${id}:${clearContextMarkerId}` : id
   // A provider that keys on the conversation declared the header; the caller's own headers win.
   const headers = sdkConfig.conversationHeader
-    ? mergeHeaders(buildConversationHeaders(sdkConfig.conversationHeader, request.conversation.id), callerHeaders)
+    ? mergeHeaders(buildConversationHeaders(sdkConfig.conversationHeader, conversationId), callerHeaders)
     : callerHeaders
   const toolCallLimit = resolveToolCallLimit(assistant)
   const baseStopWhen = createToolCallLimitStopCondition(toolCallLimit)

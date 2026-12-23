@@ -256,6 +256,9 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     expect(within(nav).getByRole('button', { name: /^Skills\s+2$/ })).toBeVisible()
     expect(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ })).toBeVisible()
 
+    await user.click(within(nav).getByRole('button', { name: /^Agents\s+0$/ }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/agents' })
+
     // Non-builtin/non-plugin items appear in Recent Installs; builtins are filtered out.
     expect(within(nav).getByRole('button', { name: 'Recent Skill' })).toBeVisible()
     expect(within(nav).getByRole('button', { name: 'Recent MCP' })).toBeVisible()
@@ -705,6 +708,201 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
       requireSkills: true
     })
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('discards a late archive preview and retries only the ZIP under review', async () => {
+    const user = userEvent.setup()
+    const item = { ...mocks.pluginsCatalog[0], manifestSource: 'SKILL.md', skills: [previewSkill], mcpServers: [] }
+    const first = Promise.withResolvers<unknown>()
+    const second = Promise.withResolvers<unknown>()
+    mocks.ipcRequest.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    render(<InstallExtensionDialog open scope="skill" initialTab="zip" onOpenChange={vi.fn()} />)
+    const zone = screen.getByRole('button', { name: /Drop or choose a \.zip skill archive/ })
+    const drop = (name: string) => {
+      const file = Object.assign(new File([], name, { type: 'application/zip' }), {
+        arrayBuffer: async () => new ArrayBuffer(1)
+      })
+      fireEvent.drop(zone, {
+        dataTransfer: {
+          files: [file],
+          items: [{ kind: 'file', type: file.type, getAsFile: () => file }],
+          types: ['Files']
+        }
+      })
+    }
+    // Both drops can be queued before the first file has been extracted.
+    drop('a.zip')
+    drop('b.zip')
+    await waitFor(() => expect(mocks.ipcRequest).toHaveBeenCalledTimes(2))
+    expect.soft(screen.getByRole('button', { name: /b\.zip/ })).toBeDisabled()
+    for (const tab of screen.getAllByRole('tab')) expect.soft(tab).toBeDisabled()
+    await act(async () => second.resolve({ ...item, previewId: 'b', isUpgrade: true }))
+    const update = await screen.findByRole('button', { name: 'Update' })
+    await act(async () => first.resolve({ ...item, previewId: 'a', isUpgrade: false }))
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'a' })
+    expect(update).toBeEnabled()
+    mocks.ipcRequest.mockRejectedValueOnce(new Error('Expired'))
+    await user.click(update)
+    expect(mocks.ipcRequest).toHaveBeenLastCalledWith('plugin.install.confirm', { previewId: 'b', requireSkills: true })
+    mocks.ipcRequest.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ ...item, previewId: 'fresh' })
+    await user.click(await screen.findByRole('button', { name: 'Re-preview' }))
+    expect(mocks.ipcRequest).toHaveBeenLastCalledWith(
+      'plugin.install.preview_archive',
+      expect.objectContaining({ fileName: 'b.zip' })
+    )
+  })
+
+  it.each([
+    { source: 'drop', action: 'Install', message: 'Install preview has expired; please preview again' },
+    { source: 'drop', action: 'Update', message: 'Install preview was not found or has expired' },
+    {
+      source: 'path',
+      action: 'Install',
+      message: 'Plugin "demo-skill" was installed after preview; please preview again to confirm upgrade'
+    }
+  ])('shows $action failure before the review and re-previews the $source ZIP', async ({ source, action, message }) => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const item = {
+      ...mocks.pluginsCatalog[0],
+      manifestSource: 'SKILL.md',
+      skills: [previewSkill],
+      mcpServers: [],
+      isUpgrade: action === 'Update'
+    }
+    const retry = Promise.withResolvers<typeof item & { previewId: string; existingVersion?: string }>()
+    mocks.ipcRequest.mockResolvedValueOnce({ ...item, previewId: 'old' }).mockRejectedValueOnce(new Error(message))
+    render(<InstallExtensionDialog open scope="skill" initialTab="zip" onOpenChange={onOpenChange} />)
+    const buffer = new Uint8Array([80, 75]).buffer
+    if (source === 'drop') {
+      const file = Object.assign(new File([buffer], 'demo.zip', { type: 'application/zip' }), {
+        arrayBuffer: async () => buffer
+      })
+      fireEvent.drop(screen.getByRole('button', { name: /Drop or choose a \.zip skill archive/ }), {
+        dataTransfer: {
+          files: [file],
+          items: [{ kind: 'file', type: file.type, getAsFile: () => file }],
+          types: ['Files']
+        }
+      })
+    } else {
+      mocks.fileSelect.mockResolvedValueOnce([{ path: '/tmp/demo.zip' }])
+      await user.click(screen.getByRole('button', { name: 'Browse' }))
+      await user.click(screen.getByRole('button', { name: 'Preview' }))
+    }
+    const title = await screen.findByRole('heading', { name: 'Review skill' })
+    const viewport = title.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+    const footer = screen
+      .getByTestId('install-extension-dialog')
+      .querySelector<HTMLElement>('[data-slot="dialog-footer"]')!
+    expect.soft(viewport).not.toHaveClass('focus-visible:outline-none')
+    const actions = ['Back', 'Cancel', action].map((name) => within(footer).getByRole('button', { name }))
+    viewport.scrollTop = 120
+    await user.click(actions[2])
+    const reason = await screen.findByText(message)
+    expect(viewport.scrollTop).toBe(0)
+    const alert = within(viewport).getByRole('alert')
+    expect(alert.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(alert).toContainElement(reason)
+    expect(reason).toHaveClass('wrap-anywhere')
+    expect(viewport).not.toContainElement(footer)
+    expect(actions[0]).toBeEnabled()
+    expect(actions[1]).toBeEnabled()
+    expect(actions[2]).toBeDisabled()
+    const repreview = within(alert).getByRole('button', { name: 'Re-preview' })
+    mocks.ipcRequest.mockResolvedValueOnce(undefined).mockReturnValueOnce(retry.promise).mockResolvedValueOnce(item)
+    await user.click(repreview)
+    expect(repreview).toHaveAttribute('aria-busy', 'true')
+    for (const button of actions) expect(button).toBeDisabled()
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'old' })
+    if (source === 'drop') {
+      expect(mocks.ipcRequest).toHaveBeenLastCalledWith('plugin.install.preview_archive', {
+        buffer,
+        fileName: 'demo.zip'
+      })
+    } else {
+      expect(mocks.ipcRequest).toHaveBeenLastCalledWith('plugin.install.preview', {
+        kind: 'zip',
+        target: '/tmp/demo.zip'
+      })
+    }
+    viewport.scrollTop = 90
+    await act(async () =>
+      retry.resolve({
+        ...item,
+        previewId: 'new',
+        ...(source === 'path' && { isUpgrade: true, existingVersion: '1.0.0' })
+      })
+    )
+    expect(alert).not.toBeInTheDocument()
+    expect(viewport).toHaveFocus()
+    expect(viewport.scrollTop).toBe(0)
+    const confirm = within(footer).getByRole('button', { name: source === 'path' ? 'Update' : action })
+    expect(confirm).toBeEnabled()
+    await user.click(confirm)
+    expect(mocks.ipcRequest).toHaveBeenLastCalledWith('plugin.install.confirm', {
+      previewId: 'new',
+      requireSkills: true
+    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('keeps recovery available if the dropped ZIP can no longer be read', async () => {
+    const user = userEvent.setup()
+    const file = Object.assign(new File([], 'gone.zip'), {
+      arrayBuffer: vi.fn().mockResolvedValueOnce(new ArrayBuffer(1)).mockRejectedValueOnce(new Error('File removed'))
+    })
+    mocks.ipcRequest
+      .mockResolvedValueOnce({ ...mocks.pluginsCatalog[0], previewId: 'gone', skills: [previewSkill], mcpServers: [] })
+      .mockRejectedValueOnce(new Error('Install preview has expired; please preview again'))
+    render(<InstallExtensionDialog open initialFile={file} onOpenChange={vi.fn()} />)
+    await user.click(await screen.findByRole('button', { name: 'Install' }))
+    const retry = await screen.findByRole('button', { name: 'Re-preview' })
+    await user.click(retry)
+    expect(await screen.findByText('File removed')).toBeVisible()
+    expect(retry).not.toHaveAttribute('aria-busy')
+    expect(retry).toBeEnabled()
+    const install = screen.getByRole('button', { name: 'Install' })
+    expect(install).toBeDisabled()
+    await user.click(install)
+    expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'plugin.install.confirm')).toHaveLength(1)
+    expect(screen.getByText('File removed')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled()
+  })
+
+  it('resets repeated preview errors and lets Back retry the folder from the source step', async () => {
+    const user = userEvent.setup()
+    const item = { ...mocks.pluginsCatalog[0], previewId: 'folder', skills: [previewSkill], mcpServers: [] }
+    const error = new Error('Install preview was not found or has expired')
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.install.confirm') throw error
+      return route === 'plugin.install.preview' ? item : undefined
+    })
+    render(<InstallExtensionDialog open initialTab="local_dir" initialTarget="/skills/demo" onOpenChange={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+    await user.click(screen.getByRole('button', { name: 'Install' }))
+    const retry = await screen.findByRole('button', { name: 'Re-preview' })
+    const viewport = retry.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+    for (let attempt = 0; attempt < 2; attempt++) {
+      mocks.ipcRequest.mockResolvedValueOnce(undefined).mockRejectedValueOnce(error)
+      viewport.scrollTop = 100
+      await user.click(retry)
+      expect(await screen.findByText(error.message)).toBeVisible()
+      expect(viewport.scrollTop).toBe(0)
+    }
+    expect(mocks.ipcRequest).toHaveBeenLastCalledWith('plugin.install.preview', {
+      kind: 'local_dir',
+      target: '/skills/demo'
+    })
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.queryByText(error.message)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(mocks.ipcRequest).toHaveBeenLastCalledWith('plugin.install.preview', {
+      kind: 'local_dir',
+      target: '/skills/demo'
+    })
+    expect(await screen.findByRole('button', { name: 'Install' })).toBeEnabled()
   })
 
   it.each([
@@ -1259,6 +1457,63 @@ describe('ExtensionsSourcesPage', () => {
 })
 
 describe('ExtensionsScanPage', () => {
+  it('shows the global empty result only after every category finishes scanning', async () => {
+    mocks.systemSkillsState.skills = []
+    let finishPlugins!: (value: never[]) => void
+    const pendingPlugins = new Promise<never[]>((resolve) => {
+      finishPlugins = resolve
+    })
+    mocks.ipcRequest.mockImplementation(async (route: string) =>
+      route === 'plugin.discover_local' ? pendingPlugins : []
+    )
+    render(<ExtensionsScanPage />)
+
+    expect(screen.queryByText(i18next.t('extensions.scan.empty_title'))).not.toBeInTheDocument()
+    expect(screen.queryByText(i18next.t('extensions.scan.empty_description'))).not.toBeInTheDocument()
+    await act(async () => finishPlugins([]))
+    expect(await screen.findByText(i18next.t('extensions.scan.empty_title'))).toBeVisible()
+    expect(screen.getByText(i18next.t('extensions.scan.empty_description'))).toBeVisible()
+  })
+
+  it('shows a discovery error without claiming all categories were scanned empty', async () => {
+    mocks.systemSkillsState.skills = []
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.discover_local') throw new Error('Local directory is unreadable')
+      return []
+    })
+    render(<ExtensionsScanPage />)
+
+    expect(await screen.findByText('Local directory is unreadable')).toBeVisible()
+    expect(screen.queryByText(i18next.t('extensions.scan.empty_title'))).not.toBeInTheDocument()
+    expect(screen.queryByText(i18next.t('extensions.scan.empty_description'))).not.toBeInTheDocument()
+  })
+
+  it('limits the empty message to the selected category when a local skill exists', async () => {
+    const user = userEvent.setup()
+    mocks.systemSkillsState.skills = [
+      {
+        id: 'cursor-helper',
+        name: 'Cursor helper',
+        description: 'Local skill',
+        directoryPath: '/skills/cursor-helper',
+        status: 'available',
+        placements: [{ sourceName: 'Cursor', directoryPath: '/skills/cursor-helper' }]
+      }
+    ]
+    mocks.ipcRequest.mockResolvedValue([])
+    render(<ExtensionsScanPage />)
+
+    await user.click(screen.getByRole('tab', { name: `${i18next.t('settings.skills.title')} 1` }))
+    expect(await screen.findByText('Cursor helper')).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: `${i18next.t('settings.plugins.title')} 0` }))
+    expect(await screen.findByText(i18next.t('settings.plugins.emptyTitle'))).toBeVisible()
+    expect(screen.queryByText(i18next.t('extensions.scan.empty_description'))).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: `${i18next.t('settings.mcp.shortTitle')} 0` }))
+    expect(await screen.findByText(i18next.t('settings.mcp.sync.noServersAvailable'))).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: `${i18next.t('settings.skills.title')} 1` }))
+    expect(screen.getByText('Cursor helper')).toBeVisible()
+  })
+
   it('groups discovered items by category, caps source tool badges, imports Plugins/Skills/MCP, and refreshes', async () => {
     const user = userEvent.setup()
     mocks.importSystemSkill.mockResolvedValue({ id: 'installed-sys-1', name: 'claude-helper' })
