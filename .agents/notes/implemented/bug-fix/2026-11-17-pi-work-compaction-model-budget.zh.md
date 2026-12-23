@@ -24,12 +24,14 @@ Pi Work 通过 `compaction.summarize` 提供宿主摘要器 `src/main/ai/runtime
 
 ## Consequences
 
-- Pi Work 的压缩摘要改由宿主摘要器生成。其用量通过 `ApiGatewayService.captureAgentSessionUsage` 记到根智能体会话。子智能体会话的摘要使用根模型，并归属根会话。
+- Pi Work 的压缩摘要改由宿主摘要器生成。其用量通过 `ApiGatewayService.captureAgentSessionUsage` 记到所属的智能体会话。根会话的摘要使用根模型，并计入根会话。子智能体会话的摘要使用子智能体自己的模型绑定，并计入子智能体的产品会话（在其首次摘要开始时从用量归属方解析）；因此使用不同模型的子智能体会显示在它自己的会话下，而不是根会话下。
+- 宿主摘要文本自身携带确定性的 `<read-files>` 与 `<modified-files>` 列表，并与上一次摘要的列表合并。Pi 会跳过由 hook 生成的检查点的文件列表，因此若不这样做，摘要遗漏的路径会从之后的上下文中丢失。
 - 重试一次后仍溢出的摘要请求会使压缩失败；对话保持不变，并报告 provider 错误。
 - 没有声明 `contextWindow` 的模型，这些预算使用 `DEFAULT_AGENT_CONTEXT_WINDOW`（256K），与智能体运行时已有的回退相同。若真实窗口较小且未声明，仍可能溢出。
 
 ## Verification
 
+- Regression — `packages/agent-runtime-pi/tests/compaction.test.ts`（`keeps the file lists of a read through consecutive host checkpoints when the summary omits them`）：摘要遗漏的路径在第二次宿主检查点之后仍保留在摘要中。
 - Regression — `src/main/ai/runtime/pi/piCompactionSettings.test.ts`：49K 模型的输出预留与触发线之间保持至少输出预留的空间，保留尾部低于触发线；小窗口的触发线至少保留窗口的 20%。
 - Regression — `src/main/ai/runtime/pi/piCompactionSummarizer.test.ts`：超长转录保留初始消息与最新请求，并披露被省略的消息；真实溢出以更小的提示重试一次；非溢出失败不重试。
 - Regression — `src/main/ai/runtime/pi/PiRuntimeConnection.test.ts`（`compacts through the Pi facet without replaying history or creating a second user input`）：历史超过保留预算时，手动 `/compact` 完成且没有 error 事件。

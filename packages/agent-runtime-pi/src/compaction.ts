@@ -4,7 +4,8 @@ import {
   type AgentSession,
   type CompactionSettings,
   convertToLlm,
-  type ExtensionFactory
+  type ExtensionFactory,
+  type FileOperations
 } from '@earendil-works/pi-coding-agent'
 
 import type { CompactionReason } from './sessionEvents'
@@ -107,6 +108,26 @@ export function resolveSessionCompaction<S extends { reserveTokens: number; keep
 /** The request the extension builds from Pi's compaction event; the session wrapper adds the metered stream. */
 export type CompactionSummaryEventRequest = Omit<CompactionSummaryRequest, 'stream'>
 
+const FILE_SECTION = /<(read-files|modified-files)>\n([\s\S]*?)\n<\/\1>/g
+
+/**
+ * Pi skips the file lists of hook-generated checkpoints, so the host keeps them in the summary text
+ * and carries them forward from the previous summary.
+ */
+function withFileSections(summary: string, fileOps: FileOperations, previousSummary: string | undefined): string {
+  const carried = [...(previousSummary ?? '').matchAll(FILE_SECTION)]
+  const carriedPaths = (tag: string) =>
+    carried.filter((match) => match[1] === tag).flatMap((match) => match[2].split('\n').filter(Boolean))
+  const modified = new Set([...carriedPaths('modified-files'), ...fileOps.edited, ...fileOps.written])
+  const read = new Set([...carriedPaths('read-files'), ...fileOps.read].filter((path) => !modified.has(path)))
+  const sections = [
+    read.size ? `<read-files>\n${[...read].sort().join('\n')}\n</read-files>` : '',
+    modified.size ? `<modified-files>\n${[...modified].sort().join('\n')}\n</modified-files>` : ''
+  ].filter(Boolean)
+  const body = summary.replace(FILE_SECTION, '').trim()
+  return sections.length ? `${body}\n\n${sections.join('\n\n')}` : body
+}
+
 /** Routes Pi's `session_before_compact` to the host summarizer; `onFailure` gets the reason a summary failed. */
 export function compactionSummaryExtension(
   summarize: (request: CompactionSummaryEventRequest) => ReturnType<CompactionSummarizer>,
@@ -128,8 +149,9 @@ export function compactionSummaryExtension(
           ...(event.customInstructions === undefined ? {} : { instructions: event.customInstructions }),
           signal
         })
-        const summary = typeof result === 'string' ? result : result.summary
-        if (!summary.trim()) throw new Error('The summarizer returned an empty summary')
+        const generated = typeof result === 'string' ? result : result.summary
+        if (!generated.trim()) throw new Error('The summarizer returned an empty summary')
+        const summary = withFileSections(generated, preparation.fileOps, preparation.previousSummary)
         return {
           compaction: {
             summary,

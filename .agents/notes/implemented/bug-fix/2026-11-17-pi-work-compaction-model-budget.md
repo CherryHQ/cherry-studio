@@ -24,12 +24,14 @@ Pi Work supplies a host summarizer, `src/main/ai/runtime/pi/piCompactionSummariz
 
 ## Consequences
 
-- Pi Work compaction summaries now come from the host summarizer, not Pi's native summarizer. Their usage is captured on the root agent session through `ApiGatewayService.captureAgentSessionUsage`. Summaries for child agent sessions use the root model and are attributed to the root session.
+- Pi Work compaction summaries now come from the host summarizer, not Pi's native summarizer. Their usage is captured on the owning agent session through `ApiGatewayService.captureAgentSessionUsage`. A root session's summaries use the root model and bill the root session. A child session's summaries use the child's own model binding and bill the child's product session, resolved from its usage owner when its first summary starts; a child on a different model therefore appears under its own session, not the root's.
+- The host summary text carries the deterministic `<read-files>` and `<modified-files>` lists itself, merged with those of the previous summary. Pi skips the file lists of hook-generated checkpoints, so without this a summary that omits a path would lose it from later context.
 - A summary request that still overflows after one retry fails the compaction; the conversation is left unchanged and the provider error is reported.
 - A model that declares no `contextWindow` uses `DEFAULT_AGENT_CONTEXT_WINDOW` (256K) for these budgets, the same fallback the agent runtime already uses. A smaller real window without a declared size can still overflow.
 
 ## Verification
 
+- Regression — `packages/agent-runtime-pi/tests/compaction.test.ts` (`keeps the file lists of a read through consecutive host checkpoints when the summary omits them`): a path read before a host checkpoint stays in the summary after a second host checkpoint.
 - Regression — `src/main/ai/runtime/pi/piCompactionSettings.test.ts`: a 49K model keeps at least the output reservation below the trigger and keeps the recent tail below the trigger; a small window keeps the trigger at least 20% of the window.
 - Regression — `src/main/ai/runtime/pi/piCompactionSummarizer.test.ts`: an oversized transcript keeps the initial message and latest request and discloses omitted messages; a real overflow retries once with a smaller prompt; a non-overflow failure is not retried.
 - Regression — `src/main/ai/runtime/pi/PiRuntimeConnection.test.ts` (`compacts through the Pi facet without replaying history or creating a second user input`): a manual `/compact` over a history larger than the keep-recent budget completes without an error event.

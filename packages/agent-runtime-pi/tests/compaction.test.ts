@@ -276,6 +276,54 @@ describe('host summarizer', () => {
     expect(lastPrompt).not.toContain('My name is Li')
   })
 
+  it('keeps the file lists of a read through consecutive host checkpoints when the summary omits them', async () => {
+    const readFile = defineTool({
+      name: 'read',
+      label: 'Read file',
+      description: 'Read a file',
+      parameters: Type.Object({ path: Type.String() }),
+      async execute() {
+        return { content: [{ type: 'text', text: 'file body' }], details: undefined }
+      }
+    })
+    const requests: CompactionSummaryRequest[] = []
+    const { model, calls } = scriptedModel([
+      assistantReply(
+        [{ type: 'toolCall', id: 'call_read', name: 'read', arguments: { path: '/work/notes.md' } }],
+        'toolUse'
+      ),
+      assistantReply([{ type: 'text', text: 'Read it.' }]),
+      assistantReply([{ type: 'text', text: 'Still here.' }])
+    ])
+    const host = hostStore()
+    const { session } = await createTestSession({
+      stream: model,
+      tools: [readFile],
+      compaction: {
+        reserveTokens: 16_384,
+        keepRecentTokens: 1,
+        summarize: async (request) => {
+          requests.push(request)
+          return `HOST-SUMMARY-${requests.length}`
+        }
+      },
+      onEvent: host.onEvent
+    })
+    await session.prompt('Read the notes')
+    await session.compact()
+    await session.prompt('Anything else?')
+    await session.compact()
+    await session.prompt('What did I read?')
+
+    expect(requests[1].previousSummary).toMatch(/<read-files>\n\/work\/notes\.md\n<\/read-files>/)
+    const summaries = host.entries.flatMap((entry) => (entry.type === 'compaction' ? [entry.summary] : []))
+    expect(summaries).toHaveLength(2)
+    expect(summaries[0]).toMatch(/<read-files>\n\/work\/notes\.md\n<\/read-files>/)
+    expect(summaries[1]).toMatch(/HOST-SUMMARY-2/)
+    expect(summaries[1]).toMatch(/<read-files>\n\/work\/notes\.md\n<\/read-files>/)
+    expect(JSON.stringify(calls.at(-1)!.messages)).toMatch(/\/work\/notes\.md/)
+  })
+
   it('tells the summarizer which session is compacting', async () => {
     const sessionIds: string[] = []
     const { model } = scriptedModel([assistantReply([{ type: 'text', text: 'Noted.' }])])
