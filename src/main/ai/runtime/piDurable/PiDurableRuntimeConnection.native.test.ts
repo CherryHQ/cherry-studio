@@ -11,11 +11,14 @@ import { copyJson } from '@earendil-works/chord/json'
 import {
   createAssistantMessageEventStream,
   createModels,
+  fauxProvider,
+  fauxAssistantMessage,
   type AssistantMessage,
   type Usage
 } from '@earendil-works/pi-ai'
 import {
   AgentDoc,
+  type ToolExecutionApi,
   configure,
   createRegistry,
   createSession,
@@ -24,6 +27,7 @@ import {
   type ConversationId,
   type InboxState
 } from '@earendil-works/pi-durable'
+import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { trace } from '@opentelemetry/api'
 import { BasicTracerProvider } from '@opentelemetry/sdk-trace-base'
 import { childTimeline } from '@test-helpers/childTimeline'
@@ -32,8 +36,10 @@ import { seedCoordinatorReceipt } from '@test-helpers/db/coordinatorReceipt'
 import { observeCoordinatorDeliveries, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { sinkArgs, sinkTool, sinkToolDefinition, startOutboundSink } from '@test-helpers/http/outboundSink'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import { fixtureGate } from '@test-helpers/piMcpApproval'
 import {
   assistantReply,
+  callKeyOf,
   createTestBinding,
   gate,
   messageText,
@@ -94,14 +100,15 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
-import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
+import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { requireScheduledScopeTx } from '@main/ai/agents/paScheduleRuns'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
 import type { CoordinatorFact } from '@main/ai/agents/prompt/coordinatorPrompt'
 import { TASK_RUN_RESULT_CORRECTION } from '@main/ai/agents/taskRunResult'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
+import { AgentTaskNotificationService } from '@main/ai/agentSession/AgentTaskNotificationService'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import {
   createDurableBackend,
@@ -114,7 +121,6 @@ import { bindNativeInput, lookupNativeInput, prepareNativeSubmission } from '@ma
 import type * as PaAccess from '@main/ai/agentSession/paAccess'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
-import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import type * as CoordinatorTools from '@main/ai/mcp/servers/coordinatorTools'
 import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import { readPaPlanSourceTx } from '@main/ai/messages/coordinatorAttachments'
@@ -123,6 +129,7 @@ import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManag
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL } from '@main/ai/toolApproval/toolDecision'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { JobManager } from '@main/core/job/JobManager'
@@ -133,6 +140,7 @@ import { FileManager } from '@main/services/file/FileManager'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { getBuiltinServerPlugins } from '@main/services/plugins/registerBuiltinPlugins'
 import * as commandResolver from '@main/utils/commandResolver'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { getShellEnv } from '@main/utils/shellEnv'
 // oxlint-disable-next-line no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
 import { MessageProjectionService } from '@renderer/services/aiTransport/MessageProjectionService'
@@ -163,7 +171,6 @@ import { getLiveCoordinatorToolScope } from './durableCoordinatorToolScope'
 import * as DurableDesktopModule from './durableDesktop'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
 import type * as GatewayBinding from './gatewayModelBinding'
-import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL } from './piApprovalFacts'
 import { listPiSkillCommands } from './piCommandCatalog'
 import type * as PiConnectionSources from './piConnectionSignature'
 import type { PiConnectionSnapshot } from './piConnectionSignature'
@@ -257,7 +264,6 @@ vi.mock('@main/ai/agentSession/paAccess', async (importOriginal) => ({
 }))
 vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
   ...(await importOriginal<typeof AgentMcpServers>()),
-  warmAgentMcpToolCatalogs: async () => {},
   buildAgentMcpServers: mocks.mcpServers
 }))
 vi.mock('@main/ai/mcp/servers/coordinatorTools', async (importOriginal) => {
@@ -354,6 +360,13 @@ describe('desktop Pi Durable connection', () => {
       .values({ id: input.sessionId, agentId, workspaceId, name: 'Chat', orderKey: 'a0' })
       .run()
     snapshot = {
+      get builtinMcp() {
+        return builtinMcpContext(this.agent, [], {
+          sourceChannel: this.linkedChannel,
+          channels: [],
+          allowAnyOwnedChannel: false
+        })
+      },
       agent: { ...agentService.getAgent(agentId)!, model: modelId },
       session: agentSessionService.getById(input.sessionId),
       model: ModelSchema.parse({
@@ -429,7 +442,7 @@ describe('desktop Pi Durable connection', () => {
   }
 
   describe('coordinator tool authority', () => {
-    const dispatch = 'mcp__cherry_tools__dispatch_work'
+    const dispatch = 'mcp__workspace__dispatch_work'
 
     const call = (id: string) =>
       assistantReply([toolCallPart(id, dispatch, { message: 'Check the figures' })], 'toolUse')
@@ -585,10 +598,10 @@ describe('desktop Pi Durable connection', () => {
       await selectCoordinator()
       mocks.useActualCoordinatorTools = true
       await mountDesktopServers()
-      const create = 'mcp__assistant__create_agent'
-      const settings = 'mcp__assistant__apply_setting'
-      const send = 'mcp__cherry_tools__session_send'
-      const start = 'mcp__cherry_tools__session_create'
+      const create = 'mcp__workspace__create_agent'
+      const settings = 'mcp__app__apply_setting'
+      const send = 'mcp__workspace__session_send'
+      const start = 'mcp__workspace__session_create'
       setScript([
         assistantReply(
           [create, settings, send, start].map((name) =>
@@ -623,7 +636,7 @@ describe('desktop Pi Durable connection', () => {
         }
         mocks.useActualCoordinatorTools = true
         await mountDesktopServers()
-        const cron = 'mcp__cherry_tools__cron'
+        const cron = 'mcp__schedules__cron'
         setScript([
           assistantReply([toolCallPart('find-cron', 'tool_search', { query: cron, limit: 1 })], 'toolUse'),
           assistantReply('Checked the available schedules.')
@@ -654,8 +667,8 @@ describe('desktop Pi Durable connection', () => {
         mocks.useActualCoordinatorTools = true
         await mountDesktopServers()
         const user = message('Read the previous report.')
-        const search = 'mcp__cherry_tools__session_search'
-        const read = 'mcp__cherry_tools__session_read'
+        const search = 'mcp__workspace__session_search'
+        const read = 'mcp__workspace__session_read'
         const paInput: Record<string, string> =
           role === 'coordinator' ? { input_id: user.id, session_id: sessionId } : {}
         const readArgs = { ...paInput, session_id: sessionId, message_id: note.id }
@@ -733,8 +746,8 @@ describe('desktop Pi Durable connection', () => {
         }
       })
       await mountDesktopServers()
-      const read = 'mcp__assistant_files__read_file'
-      const save = 'mcp__assistant_files__save_attachment'
+      const read = 'mcp__files__read_file'
+      const save = 'mcp__files__save_attachment'
       const handles = uploads.map(({ id }) => createAssistantFileAttachmentHandle(id))
       const saveTo = (id: string, output_path: string) =>
         assistantReply([toolCallPart(id, save, { filename: handles[1], output_path })], 'toolUse')
@@ -859,9 +872,9 @@ describe('desktop Pi Durable connection', () => {
       runtimeDriverRegistry.clearForTest()
       const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
       mocks.mcpServers.mockImplementation((...args: Parameters<typeof buildAgentMcpServers>) => {
-        expect(args[2].has('assistant-files')).toBe(true)
+        expect(args[2].has('files')).toBe(true)
         const servers = buildAgentMcpServers(...args)
-        return { 'cherry-tools': servers['cherry-tools'], 'assistant-files': servers['assistant-files'] }
+        return { workspace: servers['workspace'], files: servers['files'] }
       })
       return {
         delivery: messages.getSessionMessage(input.sessionId, deliveryId),
@@ -911,6 +924,37 @@ describe('desktop Pi Durable connection', () => {
         }
       }
     }
+
+    it('executes a reviewed Agent creation through the PA approval and keeps the execution token out of the transcript', async () => {
+      await selectCoordinator()
+      await mountDesktopServers()
+      const desktop = await approvalDesktop()
+      const name = 'Release Reviewer'
+      const instructions = 'Check release notes.'
+      const tool = 'mcp__workspace__create_agent'
+      setScript([
+        assistantReply([toolCallPart('find-create', 'tool_search', { query: tool, limit: 1 })], 'toolUse'),
+        assistantReply([toolCallPart('create', tool, { name, instructions })], 'toolUse'),
+        assistantReply('Done')
+      ])
+      const { settled } = await mainTurn(message('Create a release reviewer.'), 'default')
+      enablePiCreationModel()
+      const { approvalId } = await desktop.pending('create')
+      const { previewAgentConfigChange } = await import('@main/ai/agents/agentConfigTool')
+      const agents = () => dbh.db.select().from(agentTable).where(eq(agentTable.name, name)).all()
+      expect(agents()).toEqual([])
+      expect(previewAgentConfigChange(approvalId)).toMatchObject({ ok: true, resource: { name } })
+      const dispatch = vi.spyOn(toolApprovalRegistry, 'dispatch')
+      await expect(desktop.respond(approvalId, true)).resolves.toEqual({ ok: true })
+      const execution = dispatch.mock.calls.find(([id]) => id === approvalId)?.[1].updatedInput?.cherryApprovalExecution
+      expect(execution).toEqual(expect.any(String))
+      const result = await settled
+      expect(result.threw).toBeUndefined()
+      expect(findToolOutput('create')).toMatchObject({ isError: false })
+      expect(agents()).toMatchObject([{ name, instructions, model: modelId }])
+      expect(JSON.stringify(result.finalMessage)).not.toContain('cherryApprovalExecution')
+      expect(JSON.stringify(script.calls)).not.toContain(execution)
+    })
 
     it.each(['approve', 'deny', 'stop', 'pause-resume'] as const)(
       'routes a delegated ordinary worker write to the idle Personal Assistant and accepts only a current decision (%s)',
@@ -1145,7 +1189,7 @@ describe('desktop Pi Durable connection', () => {
       const { delivery, files, workspace } = await setupManagedWorker(true)
       const base = join(directory, 'worker')
       writeFileSync(join(base, 'result.csv'), 'wrong checkout')
-      const report = 'mcp__cherry_tools__report_artifacts'
+      const report = 'mcp__files__report_artifacts'
       setScript([
         assistantReply(
           [toolCallPart('project-file', 'write', { path: 'result.csv', content: 'selected result' })],
@@ -1197,10 +1241,10 @@ describe('desktop Pi Durable connection', () => {
       writeFileSync(join(workspace, 'quote.csv'), 'metric,value\nwrong-workspace,99\n')
       writeFileSync(join(workspace, 'root.csv'), 'reported-result\n')
       writeFileSync(join(workspace, 'child.csv'), 'unapproved-child-result\n')
-      const markdown = 'mcp__cherry_tools__to_markdown'
-      const report = 'mcp__cherry_tools__report_artifacts'
-      const read = 'mcp__assistant_files__read_file'
-      const save = 'mcp__assistant_files__save_attachment'
+      const markdown = 'mcp__files__to_markdown'
+      const report = 'mcp__files__report_artifacts'
+      const read = 'mcp__files__read_file'
+      const save = 'mcp__files__save_attachment'
       const searchTools = () =>
         assistantReply(
           [markdown, report, read, save].map((name) =>
@@ -1292,7 +1336,7 @@ describe('desktop Pi Durable connection', () => {
       async (changed) => {
         const { delivery, files, workspace, coordinatorInputId } = await setupManagedWorker()
         writeFileSync(join(workspace, 'report.csv'), 'uncommitted-result\n')
-        const report = 'mcp__cherry_tools__report_artifacts'
+        const report = 'mcp__files__report_artifacts'
         const held = gate()
         const prepare = DurableDesktopModule.prepareDurableDesktop
         let desktop: Awaited<ReturnType<typeof prepare>> | undefined
@@ -1341,7 +1385,7 @@ describe('desktop Pi Durable connection', () => {
     it('rejects a claimed delivery that did not supply the running native input', async () => {
       const { delivery, workspace } = await setupManagedWorker()
       writeFileSync(join(workspace, 'forged.csv'), 'must not be recorded')
-      const report = 'mcp__cherry_tools__report_artifacts'
+      const report = 'mcp__files__report_artifacts'
       const held = gate()
       script = respondingModel((_request, index) => {
         if (index === 1)
@@ -1429,7 +1473,7 @@ describe('desktop Pi Durable connection', () => {
       const report = toolCallPart('report', dispatch, { item: 1, title: 'Report', message: 'Write the weekly report' })
       const remaining =
         next === 'answer'
-          ? toolCallPart('sum', 'mcp__cherry_tools__send_to_user', { message: '25' })
+          ? toolCallPart('sum', 'mcp__workspace__send_to_user', { message: '25' })
           : toolCallPart('bio', dispatch, { item: 2, title: 'Bio', message: 'Translate the bio' })
       setScript([assistantReply([report], 'toolUse'), assistantReply([remaining], 'toolUse'), assistantReply('')])
       const { settled } = await mainTurn(source, 'default')
@@ -1541,7 +1585,7 @@ describe('desktop Pi Durable connection', () => {
           assistantReply(
             [
               toolCallPart('dispatch-real-work', dispatch, args),
-              toolCallPart('inspect-mixed', 'mcp__cherry_tools__list_work')
+              toolCallPart('inspect-mixed', 'mcp__workspace__list_work')
             ],
             'toolUse'
           ),
@@ -1634,8 +1678,7 @@ describe('desktop Pi Durable connection', () => {
       const onDelivery = observeCoordinatorDeliveries()
       const user = message('Continue in the existing conversation')
       script = respondingModel((_request, index) => {
-        if (index === 1)
-          return assistantReply([toolCallPart('list-sessions', 'mcp__cherry_tools__list_work')], 'toolUse')
+        if (index === 1) return assistantReply([toolCallPart('list-sessions', 'mcp__workspace__list_work')], 'toolUse')
         if (index === 2) {
           const listed = findToolOutput('list-sessions')!
           expect(listed).toMatchObject({ isError: false })
@@ -1687,8 +1730,8 @@ describe('desktop Pi Durable connection', () => {
       expect(script.calls).toHaveLength(3)
     })
 
-    it.each(['approve', 'deny', 'stale'] as const)(
-      'requires a distinct approval in Auto for a new Git checkout (%s)',
+    it.each(['approve', 'deny', 'stale', 'unavailable'] as const)(
+      'requests approval in Auto only for an available new Git checkout (%s)',
       async (decision) => {
         const workspaceId = snapshot.session.workspaceId
         const repository = join(directory, 'repository')
@@ -1715,61 +1758,9 @@ describe('desktop Pi Durable connection', () => {
           .run()
         await selectCoordinator()
         const onDelivery = await useActualProjectTools()
-        const user = message('Create a separate checkout for the figures report.')
-        const checkout = {
-          workspace_id: workspaceId,
-          new_worktree: true,
-          item: 1,
-          title: 'Figures',
-          message: 'Check the figures'
-        }
-        script = respondingModel((_request, index) => {
-          if (index === 1)
-            return assistantReply([toolCallPart('find-workspace', 'mcp__cherry_tools__list_work')], 'toolUse')
-          if (index === 2) {
-            const listed = findToolOutput('find-workspace')!
-            expect(listed).toMatchObject({ isError: false })
-            const { workspaces } = JSON.parse(messageText(listed)) as {
-              workspaces: Array<{ name: string; workspace_id: string }>
-            }
-            expect(workspaces).toContainEqual(expect.objectContaining({ name: 'Work', workspace_id: workspaceId }))
-            return assistantReply(
-              [
-                toolCallPart('checkout', dispatch, checkout),
-                ...(decision === 'approve' ? [toolCallPart('inspect-checkout', 'mcp__cherry_tools__list_work')] : [])
-              ],
-              'toolUse'
-            )
-          }
-          if (index === 3 && decision === 'approve')
-            return assistantReply([toolCallPart('checkout-replay', dispatch, checkout)], 'toolUse')
-          return assistantReply('No further checkout was created.')
-        })
-        const { settled, service } = await mainTurn(user)
-        const provision = vi.spyOn(service, 'withDispatchWorktree')
-        const pending = () => toolApprovalRegistry.listForSession(input.sessionId)
-        await expect.poll(pending, APPROVAL_WAIT).toMatchObject([{ toolCallId: 'checkout' }])
-        const [{ approvalId }] = pending()
-        const approval = toolApprovalRegistry.peekCoordinatorApproval(approvalId)
-        expect(approval?.preview).toMatchObject({
-          kind: 'dispatch-work',
-          effect: 'new-worktree',
-          workingDirectory: repository
-        })
-        expect(approval?.canApprove()).toBe(true)
-        expect(provision).not.toHaveBeenCalled()
-        if (decision === 'stale') {
-          dbh.db
-            .update(agentSessionMessageTable)
-            .set({ replyId: null })
-            .where(eq(agentSessionMessageTable.id, user.id))
-            .run()
-          expect(approval?.canApprove()).toBe(false)
-        }
-        if (decision === 'approve') {
-          const registry = new PluginRegistryService()
-          MockApplicationUtils.setService('PluginRegistryService', registry)
-          MockApplicationUtils.setService('AgentWorkspaceStorageService', new AgentWorkspaceStorageService())
+        const registry = new PluginRegistryService()
+        MockApplicationUtils.setService('PluginRegistryService', registry)
+        if (decision !== 'unavailable') {
           const gitPath = execFileSync(process.platform === 'win32' ? 'where' : 'which', ['git'], { encoding: 'utf8' })
             .split(/\r?\n/)[0]
             .trim()
@@ -1795,6 +1786,71 @@ describe('desktop Pi Durable connection', () => {
             })
           )
           expect(registry.getRuntime(plugin.id).runtimeState).toBe('active')
+        }
+        const user = message('Create a separate checkout for the figures report.')
+        const checkout = {
+          workspace_id: workspaceId,
+          new_worktree: true,
+          item: 1,
+          title: 'Figures',
+          message: 'Check the figures'
+        }
+        script = respondingModel(async (_request, index) => {
+          if (index === 1)
+            return assistantReply([toolCallPart('find-workspace', 'mcp__workspace__list_work')], 'toolUse')
+          if (index === 2) {
+            const listed = findToolOutput('find-workspace')!
+            expect(listed).toMatchObject({ isError: false })
+            const { workspaces } = JSON.parse(messageText(listed)) as {
+              workspaces: Array<{ name: string; workspace_id: string }>
+            }
+            expect(workspaces).toContainEqual(expect.objectContaining({ name: 'Work', workspace_id: workspaceId }))
+            return assistantReply(
+              [
+                toolCallPart('checkout', dispatch, checkout),
+                ...(decision === 'approve' ? [toolCallPart('inspect-checkout', 'mcp__workspace__list_work')] : [])
+              ],
+              'toolUse'
+            )
+          }
+          if (index === 3 && decision === 'approve') {
+            await registry.deactivatePlugin('builtin.vcs')
+            return assistantReply([toolCallPart('checkout-replay', dispatch, checkout)], 'toolUse')
+          }
+          return assistantReply('No further checkout was created.')
+        })
+        const { settled, service } = await mainTurn(user)
+        const provision = vi.spyOn(service, 'withDispatchWorktree')
+        const pending = () => toolApprovalRegistry.listForSession(input.sessionId)
+        if (decision === 'unavailable') {
+          await expectDispatchWithoutApproval('checkout')
+          expect((await settled).threw).toBeUndefined()
+          const output = findToolOutput('checkout')!
+          expect(output).toMatchObject({ isError: true })
+          expect(messageText(output)).toMatch(/not dispatched/i)
+          expect(messageText(output)).toMatch(/VCS.*Extensions/i)
+          expect(provision).not.toHaveBeenCalled()
+          expect(onDelivery).not.toHaveBeenCalled()
+          expect(dbh.db.select().from(assistantWorkTable).all()).toEqual([])
+          return
+        }
+        await expect.poll(pending, APPROVAL_WAIT).toMatchObject([{ toolCallId: 'checkout' }])
+        const [{ approvalId }] = pending()
+        const approval = toolApprovalRegistry.peekCoordinatorApproval(approvalId)
+        expect(approval?.preview).toMatchObject({
+          kind: 'dispatch-work',
+          effect: 'new-worktree',
+          workingDirectory: repository
+        })
+        expect(approval?.canApprove()).toBe(true)
+        expect(provision).not.toHaveBeenCalled()
+        if (decision === 'stale') {
+          dbh.db
+            .update(agentSessionMessageTable)
+            .set({ replyId: null })
+            .where(eq(agentSessionMessageTable.id, user.id))
+            .run()
+          expect(approval?.canApprove()).toBe(false)
         }
         toolApprovalRegistry.dispatch(approvalId, { approved: decision !== 'deny' })
         const result = await settled
@@ -1892,7 +1948,7 @@ describe('desktop Pi Durable connection', () => {
         if (index === 1)
           return assistantReply(
             [
-              toolCallPart('batch-list', 'mcp__cherry_tools__list_work'),
+              toolCallPart('batch-list', 'mcp__workspace__list_work'),
               toolCallPart('bad-label', dispatch, job(0, 'f99')),
               toolCallPart('bad-schema', dispatch, { ...job(0, 'f1'), message: '   ' })
             ],
@@ -1980,13 +2036,11 @@ describe('desktop Pi Durable connection', () => {
       script = respondingModel((modelRequest, index) => {
         if (index === 1)
           return assistantReply(
-            [work('first-work', 'Figures report'), toolCallPart('inspect-first', 'mcp__cherry_tools__list_work')],
+            [work('first-work', 'Figures report'), toolCallPart('inspect-first', 'mcp__workspace__list_work')],
             'toolUse'
           )
         if (index === 2)
-          return held.wait(
-            assistantReply([toolCallPart('list-before-steer', 'mcp__cherry_tools__list_work')], 'toolUse')
-          )
+          return held.wait(assistantReply([toolCallPart('list-before-steer', 'mcp__workspace__list_work')], 'toolUse'))
         if (index === 3) {
           const steer = modelRequest.messages.find(
             (part) => part.role === 'user' && messageText(part).includes(steerText)
@@ -2000,12 +2054,12 @@ describe('desktop Pi Durable connection', () => {
           return assistantReply(
             [
               work('missing-ref', 'Unattributed report'),
-              toolCallPart('cancel-without-source', 'mcp__cherry_tools__cancel_work', {
+              toolCallPart('cancel-without-source', 'mcp__workspace__cancel_work', {
                 delivery_id: JSON.parse(messageText(accepted)).delivery_id
               }),
               work('unplaced-ref', 'Forged report', unrelated.id),
               work('steer-work', 'Labels report', request),
-              toolCallPart('list-current-inputs', 'mcp__cherry_tools__list_work', request ? { input_id: request } : {})
+              toolCallPart('list-current-inputs', 'mcp__workspace__list_work', request ? { input_id: request } : {})
             ],
             'toolUse'
           )
@@ -2091,10 +2145,11 @@ describe('desktop Pi Durable connection', () => {
         name: 'AC19 loopback',
         type: 'streamableHttp',
         baseUrl: sink.url.href,
-        disabledAutoApproveTools: [sinkTool],
+        toolSettings: { [sinkTool]: { autoApprove: false } },
         isActive: true
       })
-      snapshot.agent.mcps = [server.id]
+      expect(agentService.attachMcpServerForInstall(snapshot.agent.id, server.id)).toBe(true)
+      snapshot.agent.mcps = agentService.getAgent(snapshot.agent.id)!.mcps
       snapshot.mcpServerSnapshots = new Map([[server.id, server]])
       await mountDesktopServers()
       const [tool] = tools
@@ -2131,7 +2186,7 @@ describe('desktop Pi Durable connection', () => {
       const first = message('发出去')
       recordCoordinatorInput(first.id)
       const initial = gate()
-      const publish = 'mcp__cherry_tools__send_to_user'
+      const publish = 'mcp__workspace__send_to_user'
       const search = assistantReply([toolCallPart('lookup-sink', 'tool_search', { query: tool, limit: 1 })], 'toolUse')
       let correctionId: string | undefined
       let observedResult: { isError: boolean; text: string } | undefined
@@ -2389,7 +2444,7 @@ describe('desktop Pi Durable connection', () => {
           [
             { type: 'thinking', thinking: 'Private reasoning' },
             { type: 'text', text },
-            toolCallPart(id, 'mcp__cherry_tools__list_work')
+            toolCallPart(id, 'mcp__workspace__list_work')
           ],
           'toolUse'
         )
@@ -2399,7 +2454,7 @@ describe('desktop Pi Durable connection', () => {
         inspect('dates', '正在查看日期'),
         inspect('bad-label', 'Two\nlines'),
         inspect('status', 'Checking status'),
-        assistantReply([toolCallPart('answer', 'mcp__cherry_tools__send_to_user', { message: 'Ready' })], 'toolUse'),
+        assistantReply([toolCallPart('answer', 'mcp__workspace__send_to_user', { message: 'Ready' })], 'toolUse'),
         inspect('after-answer', 'Private closing text'),
         assistantReply('Private final answer')
       ]
@@ -2439,7 +2494,7 @@ describe('desktop Pi Durable connection', () => {
       const publicText = 'The report is two pages.'
       setScript([
         assistantReply(
-          [toolCallPart('publish-answer', 'mcp__cherry_tools__send_to_user', { message: publicText })],
+          [toolCallPart('publish-answer', 'mcp__workspace__send_to_user', { message: publicText })],
           'toolUse'
         ),
         assistantReply('Private final text after delivery')
@@ -2469,7 +2524,7 @@ describe('desktop Pi Durable connection', () => {
       recordCoordinatorInput(source.id)
       const elements = [{ id: 'size', type: 'Text', props: { text: 'Two pages' } }]
       setScript([
-        assistantReply([toolCallPart('panel', 'mcp__cherry_tools__render_ui', { elements })], 'toolUse'),
+        assistantReply([toolCallPart('panel', 'mcp__gen_ui__render_ui', { elements })], 'toolUse'),
         assistantReply('Private final text after the panel')
       ])
       const { settled } = await mainTurn(source, 'bypassPermissions')
@@ -2487,7 +2542,7 @@ describe('desktop Pi Durable connection', () => {
       addDefaultAssistant()
       mocks.useActualCoordinatorTools = true
       const { sessionId } = input
-      const send = 'mcp__cherry_tools__send_to_user'
+      const send = 'mcp__workspace__send_to_user'
       const first = message('Make the figures report')
       const unplaced = message('Check the inventory')
       recordCoordinatorInput(first.id)
@@ -2506,13 +2561,13 @@ describe('desktop Pi Durable connection', () => {
                 title: 'Figures',
                 item: 1
               }),
-              toolCallPart('inspect-assign-report', 'mcp__cherry_tools__list_work')
+              toolCallPart('inspect-assign-report', 'mcp__workspace__list_work')
             ],
             'toolUse'
           )
         if (index >= 2 && index <= 3)
           return gates[index - 2].wait(
-            assistantReply([toolCallPart(`inspect-work-${index}`, 'mcp__cherry_tools__list_work')], 'toolUse')
+            assistantReply([toolCallPart(`inspect-work-${index}`, 'mcp__workspace__list_work')], 'toolUse')
           )
         if (partial && index === 4)
           return assistantReply(
@@ -2672,7 +2727,7 @@ describe('desktop Pi Durable connection', () => {
           assistantReply(privateText),
           assistantReply(
             [
-              toolCallPart('deliver-figures', 'mcp__cherry_tools__send_to_user', {
+              toolCallPart('deliver-figures', 'mcp__workspace__send_to_user', {
                 input_id: request,
                 message: publicText
               })
@@ -2837,9 +2892,9 @@ console.log(JSON.stringify({ visible, denied }));`
       snapshot.session = agentSessionService.getById(input.sessionId)
       const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
       mocks.mcpServers.mockImplementation((...args: Parameters<typeof buildAgentMcpServers>) => ({
-        'cherry-tools': buildAgentMcpServers(...args)['cherry-tools']
+        workspace: buildAgentMcpServers(...args)['workspace']
       }))
-      const ordinaryCreate = 'mcp__cherry_tools__session_create'
+      const ordinaryCreate = 'mcp__workspace__session_create'
       setScript([
         assistantReply(
           [toolCallPart('find-session-create', 'tool_search', { query: ordinaryCreate, limit: 1 })],
@@ -2894,15 +2949,15 @@ console.log(JSON.stringify({ visible, denied }));`
       expect(onDelivery).not.toHaveBeenCalled()
     })
 
-    const coordinateProjectTool = 'mcp__cherry_tools__coordinate_project'
-    const parentReplyTool = 'mcp__cherry_tools__reply'
+    const coordinateProjectTool = 'mcp__workspace__coordinate_project'
+    const parentReplyTool = 'mcp__workspace__reply'
 
     async function useActualProjectTools() {
       mocks.useActualCoordinatorTools = true
       const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
       mocks.mcpServers.mockImplementation((...args: Parameters<typeof buildAgentMcpServers>) => {
         const servers = buildAgentMcpServers(...args)
-        return { 'cherry-tools': servers['cherry-tools'] }
+        return { workspace: servers['workspace'] }
       })
       return observeCoordinatorDeliveries()
     }
@@ -2914,8 +2969,7 @@ console.log(JSON.stringify({ visible, denied }));`
       const onDelivery = await useActualProjectTools()
       const group = { items: ['Report', 'Resume'] }
       script = respondingModel((_request, index) => {
-        if (index === 1)
-          return assistantReply([toolCallPart('group-targets', 'mcp__cherry_tools__list_work')], 'toolUse')
+        if (index === 1) return assistantReply([toolCallPart('group-targets', 'mcp__workspace__list_work')], 'toolUse')
         if (index === 2) {
           const listed = findToolOutput('group-targets')!
           const { workspaces } = JSON.parse(messageText(listed)) as {
@@ -2959,7 +3013,7 @@ console.log(JSON.stringify({ visible, denied }));`
       const user = message(text)
       script = respondingModel((request, index) => {
         if (index === 1)
-          return assistantReply([toolCallPart('find-project-for-handoff', 'mcp__cherry_tools__list_work')], 'toolUse')
+          return assistantReply([toolCallPart('find-project-for-handoff', 'mcp__workspace__list_work')], 'toolUse')
         if (index === 2) {
           const listed = request.messages.find(
             (part) => part.role === 'toolResult' && part.toolCallId === 'find-project-for-handoff'
@@ -3021,8 +3075,7 @@ console.log(JSON.stringify({ visible, denied }));`
       const acceptance = 'Return the sum and a calculation.'
       const user = message(text)
       script = respondingModel((_request, index) => {
-        if (index === 1)
-          return assistantReply([toolCallPart('find-project', 'mcp__cherry_tools__list_work')], 'toolUse')
+        if (index === 1) return assistantReply([toolCallPart('find-project', 'mcp__workspace__list_work')], 'toolUse')
         const listed = findToolOutput('find-project')
         if (!listed || listed.role !== 'toolResult' || listed.isError) throw new Error('Project discovery failed')
         const { workspaces } = JSON.parse(messageText(listed)) as {
@@ -3090,7 +3143,7 @@ console.log(JSON.stringify({ visible, denied }));`
         addDefaultAssistant()
         const user = message('Queue the report, then cancel it.')
         recordCoordinatorInput(user.id)
-        const cancel = 'mcp__cherry_tools__cancel_work'
+        const cancel = 'mcp__workspace__cancel_work'
         script = respondingModel((_request, index) => {
           if (index === 1)
             return assistantReply(
@@ -3175,7 +3228,7 @@ console.log(JSON.stringify({ visible, denied }));`
                 item: 1,
                 title: 'Figures'
               }),
-              toolCallPart('inspect-accepted-native-project-worker', 'mcp__cherry_tools__list_work')
+              toolCallPart('inspect-accepted-native-project-worker', 'mcp__workspace__list_work')
             ],
             'toolUse'
           )
@@ -3484,7 +3537,7 @@ console.log(JSON.stringify({ visible, denied }));`
         const offered = script.calls[0].tools.map(({ name }) => name)
         expect(offered).toContain(dispatch)
         expect(offered).toContain('tool_search')
-        expect(offered).not.toContain('mcp__cherry_tools__cron')
+        expect(offered).not.toContain('mcp__schedules__cron')
         expect(offered.includes('schedule_read_source')).toBe(upload)
         if (upload) {
           const read = findToolOutput('read-approved')!
@@ -3497,7 +3550,7 @@ console.log(JSON.stringify({ visible, denied }));`
           expect(run).toMatchObject({ observationRef: null, observedAt: null })
         }
         expect(offered.includes('schedule_request_delivery')).toBe(delivery === 'always')
-        expect(offered.includes('mcp__cherry_tools__send_to_user')).toBe(delivery === 'always')
+        expect(offered.includes('mcp__workspace__send_to_user')).toBe(delivery === 'always')
       }
     )
 
@@ -3714,7 +3767,7 @@ console.log(JSON.stringify({ visible, denied }));`
     expect(JSON.stringify(received.messages.slice(0, initial.messages.length))).toBe(JSON.stringify(initial.messages))
     expect(JSON.stringify(followup.messages.slice(0, received.messages.length))).toBe(JSON.stringify(received.messages))
     const tools = JSON.stringify(initial.tools)
-    expect(tools).toContain('mcp__cherry_tools__cron')
+    expect(tools).toContain('mcp__schedules__cron')
     expect(tools).not.toContain('schedule_run_status')
     expect(tools).not.toContain('schedule_request_delivery')
     expect(tools).not.toContain('schedule_read_source')
@@ -3897,6 +3950,96 @@ console.log(JSON.stringify({ visible, denied }));`
     expect(JSON.stringify(latest.messages)).toContain('Keep the user’s objective and the review decision.')
     expect(JSON.stringify(latest.messages)).not.toContain('<system-reminder>')
   })
+  it.skipIf(process.platform === 'win32')(
+    'keeps a retained Bash result across control changes and failed model requests',
+    { tags: ['native/macos'] },
+    async () => {
+      const notifications = new AgentTaskNotificationService()
+      MockApplicationUtils.setService('AgentTaskNotificationService', notifications)
+      onTestFinished(async () => {
+        await notifications._doStop()
+        MockApplicationUtils.resetServices()
+      })
+      await notifications._doInit()
+      const start = vi.spyOn(terminalService, 'start')
+      snapshot.agent.disabledTools = ['shell_task_stop']
+      const desktop = await DurableDesktopModule.prepareDurableDesktop(input)
+      const fake = fauxProvider({ tokensPerSecond: 100000 })
+      const requests: string[] = []
+      fake.setResponses(
+        [0, 1, 2].map((step) => (context) => {
+          requests.push(JSON.stringify(context.messages))
+          return step === 0
+            ? fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'Invalid model route' })
+            : fauxAssistantMessage('Done')
+        })
+      )
+      const models = createModels()
+      models.setProvider(fake.provider)
+      const native = await Harness.open(new MemoryStorage(), { registry: desktop.registry, models }, BACKGROUND_CONTEXT)
+      try {
+        const conversation = await native.createConversation(
+          {
+            ownership: { kind: 'ownerless' },
+            agent: { ...desktop.agentConfig, model: { provider: 'faux', modelId: 'faux-1' } }
+          },
+          BACKGROUND_CONTEXT
+        )
+        snapshot.agent.disabledTools = []
+        const previous = await DurableDesktopModule.prepareDurableDesktop(input)
+        const bash = previous.registry
+          .snapshot()
+          .installed()
+          .flatMap((extension) => extension.tools ?? [])
+          .find((tool) => tool.name === 'bash')!
+        const api = {
+          env: previous.environment,
+          conversationId: conversation.id,
+          taskId: 'tool-task',
+          callId: 'bg',
+          output: vi.fn(),
+          retainedOutput: () => ({ text: '', truncated: false }),
+          diagnostic: vi.fn()
+        } as unknown as ToolExecutionApi
+        try {
+          await bash.execute({ command: '/bin/sleep 0.5; exit 7', run_in_background: true }, api, BACKGROUND_CONTEXT)
+          expect(start.mock.calls[0][0].launch).not.toHaveProperty('deadlineAt')
+          snapshot.agent.disabledTools = ['shell_task_stop']
+          await previous.reconcile(input, true)
+          const now = Date.now()
+          await bash.execute({ command: 'true' }, { ...api, callId: 'after-disable' }, BACKGROUND_CONTEXT)
+          expect(start.mock.calls[1][0].launch).toMatchObject({ deadlineAt: expect.any(Number) })
+          expect((start.mock.calls[1][0].launch as { deadlineAt: number }).deadlineAt).toBeGreaterThanOrEqual(
+            now + 120000
+          )
+        } finally {
+          await previous.close()
+        }
+        const { lease } = start.mock.calls[0][0]
+        await vi.waitFor(() => expect(terminalService.list(lease.conversationId)[0].cleanup).toBe('confirmed'), {
+          timeout: 5000
+        })
+        const executionId = terminalService.list(lease.conversationId)[0].id
+        native.resume()
+        for (const requestId of ['failed', 'one', 'two']) {
+          const submission = await conversation.submit(
+            { type: 'input', content: 'Status?', requestId },
+            BACKGROUND_CONTEXT
+          )
+          await submission.wait(BACKGROUND_CONTEXT)
+        }
+        expect(requests).toHaveLength(3)
+        expect(requests[0]).toContain(executionId)
+        expect(requests[1]).toContain(executionId)
+        expect(requests[2]).not.toContain(executionId)
+        const entries = await conversation.entries({ order: 'ascending' }, 100, undefined, BACKGROUND_CONTEXT)
+        expect(JSON.stringify(entries.items)).not.toContain(executionId)
+      } finally {
+        await native.close(BACKGROUND_CONTEXT)
+        await desktop.close()
+      }
+    }
+  )
 
   function useDoctorAgent() {
     vi.mocked(application.getPath).mockReturnValueOnce(join('resources', 'builtin-agents'))
@@ -3942,8 +4085,8 @@ console.log(JSON.stringify({ visible, denied }));`
     })
     onTestFinished(() => MockApplicationUtils.resetServices())
     setScript([
-      assistantReply([toolCallPart('search', 'tool_search', { query: 'mcp__doctor__report', limit: 1 })], 'toolUse'),
-      assistantReply([toolCallPart('report', 'mcp__doctor__report', {})], 'toolUse'),
+      assistantReply([toolCallPart('search', 'tool_search', { query: 'mcp__app__report', limit: 1 })], 'toolUse'),
+      assistantReply([toolCallPart('report', 'mcp__app__report', {})], 'toolUse'),
       assistantReply('Diagnosis complete')
     ])
 
@@ -3972,11 +4115,11 @@ console.log(JSON.stringify({ visible, denied }));`
     ]) {
       expect(offeredTools).not.toContain(name)
     }
-    expect(script.calls[1].tools.map(({ name }) => name)).toContain('mcp__doctor__report')
+    expect(script.calls[1].tools.map(({ name }) => name)).toContain('mcp__app__report')
     expect(script.calls[2].messages).toContainEqual(
       expect.objectContaining({
         role: 'toolResult',
-        toolName: 'mcp__doctor__report',
+        toolName: 'mcp__app__report',
         isError: false,
         content: [expect.objectContaining({ text: expect.stringContaining('diagnostic-marker') })]
       })
@@ -4539,36 +4682,31 @@ console.log(JSON.stringify({ visible, denied }));`
       .set({ model: 'test::later-selection' })
       .where(eq(agentSessionTable.id, input.sessionId))
       .run()
-    // A created Agent runs on Pi Durable, so the captured model must be one it can route.
-    dbh.db
-      .update(userProviderTable)
-      .set({
-        isEnabled: true,
-        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://openai.test/v1' } },
-        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
-      })
-      .where(eq(userProviderTable.providerId, 'test'))
-      .run()
-    dbh.db
-      .update(userModelTable)
-      .set({ endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
-      .where(eq(userModelTable.id, modelId))
-      .run()
+    enablePiCreationModel()
     snapshot.agent.configuration = { ...snapshot.agent.configuration, builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT }
     input.headless = headless
     const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
     mocks.mcpServers.mockImplementation((...args: Parameters<typeof buildAgentMcpServers>) => {
       const servers = buildAgentMcpServers(...args)
-      return { assistant: servers.assistant }
+      return { workspace: servers.workspace }
     })
-    const desktop = await DurableDesktopModule.prepareDurableDesktop(input, () => {})
+    const desktop = await DurableDesktopModule.prepareDurableDesktop(input)
     try {
-      const tool = desktop.mcp.extension.tools!.find((tool) => tool.name === 'mcp__assistant__create_agent')!
-      const result = await tool.execute(
-        { name: 'Created Agent', instructions: 'Help with testing.' },
-        undefined as never,
-        BACKGROUND_CONTEXT
+      const tool = desktop.mcp.extension.tools!.find((tool) => tool.name === 'mcp__workspace__create_agent')!
+      const args = { name: 'Created Agent', instructions: 'Help with testing.' }
+      const thread = runtimeId<'thread'>('root')
+      const key = callKeyOf('agent-create')
+      const signal = new AbortController().signal
+      const grant = await fixtureGate(desktop.approval, thread).authorize(
+        { tool: tool.name, args, thread, key, nested: false, signal },
+        async () => false,
+        (ask) => ask()
       )
+      expect(grant).toEqual({ kind: 'granted' })
+      const result = await tool.execute(args, { conversationId: thread, taskId: key } as never, {
+        ...BACKGROUND_CONTEXT,
+        abortSignal: signal
+      })
       expect(result.isError).toBe(false)
       expect(result.details).toMatchObject({ ok: true, kind: 'agent', name: 'Created Agent' })
       const created = dbh.db
@@ -4674,6 +4812,24 @@ console.log(JSON.stringify({ visible, denied }));`
     }
     return () => finish()
   }
+  function enablePiCreationModel() {
+    // A created Agent runs on Pi Durable, so the captured model must be one it can route.
+    dbh.db
+      .update(userProviderTable)
+      .set({
+        isEnabled: true,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://openai.test/v1' } },
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      })
+      .where(eq(userProviderTable.providerId, 'test'))
+      .run()
+    dbh.db
+      .update(userModelTable)
+      .set({ endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
+      .where(eq(userModelTable.id, modelId))
+      .run()
+  }
+
   function sharedHosts(contextWindow = MODEL.contextWindow) {
     dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', isEnabled: true, orderKey: 'a0' }).run()
     dbh.db
@@ -4692,6 +4848,12 @@ console.log(JSON.stringify({ visible, denied }));`
     dbh.db.update(agentTable).set({ model: modelId }).where(eq(agentTable.id, input.agentId)).run()
     mocks.capture.mockImplementation(async (nextSession: string) => ({
       ...snapshot,
+      // Object spread materializes the getter. Recompute after role and automation changes.
+      builtinMcp: builtinMcpContext(snapshot.agent, [], {
+        sourceChannel: snapshot.linkedChannel,
+        channels: [],
+        allowAnyOwnedChannel: false
+      }),
       session: agentSessionService.getById(nextSession)
     }))
     mocks.binding.mockImplementation(async (next: AgentRuntimeConnectInput, _provider, _model, _usage, shared) => {
@@ -6162,6 +6324,9 @@ console.log(JSON.stringify({ visible, denied }));`
       .find((part) => part.type === 'dynamic-tool' && part.toolName === 'update_goal')
     expect(completion).toMatchObject({ state: 'output-available' })
     expect(messages.inputTarget(input.sessionId, command.id)?.locallyHandled).toBeTruthy()
+    expect(events.find((event) => event.type === 'autonomous-turn-state' && event.state === 'started')).toMatchObject({
+      origin: { kind: 'goal-round', round: 1 }
+    })
     if (withHistory) {
       const firstRound = script.calls.find((call) => !call.systemPrompt.startsWith('Evaluate whether the objective'))!
       expect(JSON.stringify(firstRound.messages)).toContain('Remember mango from the imported conversation')
@@ -6311,7 +6476,7 @@ console.log(JSON.stringify({ visible, denied }));`
       const server = mcpServerService.create({
         name: 'Approval Fixture',
         isActive: true,
-        disabledAutoApproveTools: [restricted]
+        toolSettings: { [restricted]: { autoApprove: false } }
       })
       snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'auto' }
       snapshot.agent.mcps = [server.id]
@@ -6356,6 +6521,24 @@ console.log(JSON.stringify({ visible, denied }));`
 
     const callTool = (id: string, name: string, args = {}) => assistantReply([toolCallPart(id, name, args)], 'toolUse')
 
+    it('exposes configuration arguments to the model when tool_search loads the deferred tool', async () => {
+      snapshot.agent.disabledTools = ['codemode']
+      const name = 'mcp__workspace__config_update'
+      setScript([callTool('search', 'tool_search', { query: name, limit: 1 }), assistantReply('Found settings')])
+      const { connection, events } = await connect()
+      await connection.send({ message: message('Find the settings tool') })
+      await done(events, 5000)
+      expect(script.calls[0].tools.some((tool) => tool.name === name)).toBe(false)
+      const loaded = script.calls[1].tools.find((tool) => tool.name === name)
+      expect(loaded?.parameters).toMatchObject({
+        properties: {
+          permissionMode: expect.any(Object),
+          instructions: expect.any(Object),
+          language: expect.any(Object)
+        }
+      })
+    })
+
     it('denies a cron update from an adopted secondary root without a grant while the foreground is interactive', async () => {
       const { user, sibling, root, connection, service } = await recoveredSecondaryRoot()
       const { sessionId, agentId } = input
@@ -6377,7 +6560,7 @@ console.log(JSON.stringify({ visible, denied }));`
           trigger: { kind: 'interval', ms: 3_600_000 },
           workspace: { type: 'system' }
         })
-        const cron = 'mcp__cherry_tools__cron'
+        const cron = 'mcp__schedules__cron'
         const search = () => callTool('search', 'tool_search', { query: cron, limit: 1 })
         const update = (message: string) => callTool('update', cron, { action: 'update', id: task.id, message })
         const held = gate()
@@ -6426,7 +6609,7 @@ console.log(JSON.stringify({ visible, denied }));`
               isError: true,
               content: [
                 expect.objectContaining({
-                  text: expect.stringContaining('cannot create, update, pause, resume, or remove scheduled tasks')
+                  text: expect.stringContaining('no active turn')
                 })
               ]
             })
@@ -6448,6 +6631,49 @@ console.log(JSON.stringify({ visible, denied }));`
         MockApplicationUtils.resetServices()
         BaseService.resetInstances()
       }
+    })
+
+    it('never dispatches a nested MCP call after its server is deactivated while awaiting consent', async () => {
+      const { server, counts, restrictedPiName, search } = mountApprovalTools()
+      setScript([
+        search,
+        callTool('nested', 'codemode', { code: `await tools.${restrictedPiName}({})` }),
+        assistantReply('Finished')
+      ])
+      const { connection, events } = await connect()
+      const requests = () => events.filter((event) => event.type === 'tool-approval-request')
+      await connection.send({ message: message('Call the restricted tool from codemode') })
+      await expect
+        .poll(() => requests().map((event) => event.request.toolName), APPROVAL_WAIT)
+        .toEqual([restrictedPiName])
+      mcpServerService.update(server.id, { isActive: false })
+      toolApprovalRegistry.dispatch(requests()[0].request.approvalId, { approved: true })
+      await done(events, APPROVAL_WAIT.timeout)
+      expect(events.filter((event) => event.type === 'error')).toEqual([])
+      expect(requests()).toHaveLength(1)
+      expect(toolApprovalRegistry.size()).toBe(0)
+      expect(counts.restricted).toBe(0)
+    })
+
+    it('preserves the nested parent and revokes consent across server disable and re-enable', async () => {
+      const { server, counts, restrictedPiName, search } = mountApprovalTools()
+      setScript([
+        search,
+        callTool('nested', 'codemode', { code: `await tools.${restrictedPiName}({})` }),
+        assistantReply('Finished')
+      ])
+      const { connection, events } = await connect()
+      const requests = () => events.filter((event) => event.type === 'tool-approval-request')
+      await connection.send({ message: message('Call the restricted tool from codemode') })
+      await expect.poll(() => requests().length, APPROVAL_WAIT).toBe(1)
+      const request = requests()[0].request
+      expect.soft(request.providerMetadata?.cherry?.parentToolCallId).toBe('nested')
+      mcpServerService.update(server.id, { isActive: false })
+      mcpServerService.update(server.id, { isActive: true })
+      toolApprovalRegistry.dispatch(request.approvalId, { approved: true })
+      await done(events, APPROVAL_WAIT.timeout)
+      expect(counts.restricted).toBe(0)
+      expect(toolApprovalRegistry.size()).toBe(0)
     })
 
     it('executes only approved MCP calls and applies saved policy changes on the same connection', async () => {
@@ -6494,7 +6720,7 @@ console.log(JSON.stringify({ visible, denied }));`
       expect(approvalEvents()).toHaveLength(2)
 
       events.length = 0
-      mcpServerService.update(server.id, { disabledAutoApproveTools: [] })
+      mcpServerService.update(server.id, { toolSettings: {} })
       await connection.send({ message: message('Use the newly allowed tool') })
       await done(events, APPROVAL_WAIT.timeout)
       expect(events.filter((event) => event.type === 'error')).toEqual([])
@@ -6502,7 +6728,7 @@ console.log(JSON.stringify({ visible, denied }));`
       expect(counts.restricted).toBe(2)
 
       events.length = 0
-      mcpServerService.update(server.id, { disabledAutoApproveTools: [allowed] })
+      mcpServerService.update(server.id, { toolSettings: { [allowed]: { autoApprove: false } } })
       await connection.send({ message: message('Use the newly restricted tool') })
       await expect.poll(() => approvalEvents().length, APPROVAL_WAIT).toBe(1)
       expect(approvalEvents()[0].request).toMatchObject({
@@ -6516,6 +6742,34 @@ console.log(JSON.stringify({ visible, denied }));`
       expect(approvalEvents()).toHaveLength(1)
       expect(counts).toEqual({ allowed: 2, restricted: 2 })
     })
+
+    it.each(['default', 'acceptEdits'] as const)(
+      'uses automatic MCP access in %s only within the current turn scope',
+      async (mode) => {
+        const { counts, allowedPiName, search } = mountApprovalTools()
+        snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: mode }
+        setScript([
+          search,
+          callTool('interactive', allowedPiName),
+          assistantReply('Done'),
+          callTool('headless', allowedPiName),
+          assistantReply('Done')
+        ])
+        const { connection, events } = await connect()
+        await connection.send({ message: message('Use the tool') })
+        await done(events, APPROVAL_WAIT.timeout)
+        expect(counts.allowed).toBe(1)
+        events.length = 0
+        mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+        await connection.send({ message: message('Use it unattended') })
+        await done(events, APPROVAL_WAIT.timeout)
+        expect(script.calls.at(-1)!.messages).toContainEqual(
+          expect.objectContaining({ role: 'toolResult', toolCallId: 'headless', isError: true })
+        )
+        expect(counts.allowed).toBe(1)
+        expect(events.filter((event) => event.type === 'error' || event.type === 'tool-approval-request')).toEqual([])
+      }
+    )
 
     it.each(['default', 'acceptEdits', 'auto'] as const)(
       'executes authorized headless MCP and file calls in %s',
@@ -6561,7 +6815,7 @@ console.log(JSON.stringify({ visible, denied }));`
           )
         }
         expect(readFileSync(join(directory, path), 'utf8')).toBe('edited')
-        expect(mcpServerService.getById(server.id).disabledAutoApproveTools).toEqual(['restricted_tool'])
+        expect(mcpServerService.getById(server.id).toolSettings?.restricted_tool.autoApprove).toBe(false)
       }
     )
 
@@ -6814,7 +7068,7 @@ console.log(JSON.stringify({ visible, denied }));`
     expect(script.calls[0].systemPrompt).toContain('Current branch: feat/branch-a')
     expect(script.calls[0].systemPrompt).toContain(initialTime.toLocaleTimeString())
     expect(script.calls[0].systemPrompt).toContain('## Inline UI')
-    expect(script.calls[0].systemPrompt).toContain('`mcp__cherry_tools__render_ui`')
+    expect(script.calls[0].systemPrompt).toContain('`mcp__gen_ui__render_ui`')
     expect(script.calls[0].systemPrompt).not.toContain('<plugin_context>\n## Workspace Context from Plugins')
 
     vi.setSystemTime(laterTime)
@@ -6828,7 +7082,7 @@ console.log(JSON.stringify({ visible, denied }));`
     expect(script.calls[1].systemPrompt).toContain(initialTime.toLocaleTimeString())
     expect(script.calls[1].systemPrompt).not.toContain(laterTime.toLocaleTimeString())
     expect(script.calls[1].systemPrompt).toContain('## Inline UI')
-    expect(script.calls[1].systemPrompt).toContain('`mcp__cherry_tools__render_ui`')
+    expect(script.calls[1].systemPrompt).toContain('`mcp__gen_ui__render_ui`')
 
     branch = null
     events.length = 0
@@ -7190,12 +7444,15 @@ console.log(JSON.stringify({ visible, denied }));`
       value: { found: true, input: { inputId: continuedInput.id, outcome: 'completed' } }
     })
     setScript([assistantReply('child answer after reopen')])
+    const attach = vi.spyOn(ChildThreadProjection.prototype, 'attach')
     const reopened = await connect()
+    expect(attach).not.toHaveBeenCalled()
     const restored = childTimeline(input.sessionId, 'spawn')
     expect(restored?.snapshot().contextId).toBe(contextId)
     expect(JSON.stringify(restored?.snapshot().messages)).toContain('child continued answer')
     expect(text(reopened.events)).toBe('')
     await reopened.connection.messageChild(contextId, 'continue after reopen')
+    expect(attach).toHaveBeenCalledTimes(1)
     await expect
       .poll(() => JSON.stringify(restored!.snapshot().messages), CHILD_WAIT)
       .toContain('child answer after reopen')
@@ -7704,10 +7961,10 @@ console.log(JSON.stringify({ visible, denied }));`
     try {
       connection = await finishedChild(reply)
       const [child] = await connection['childResources']()
-      const facts = child.handle.durable.facts.bind(child.handle.durable)
-      vi.spyOn(child.handle.durable, 'facts').mockImplementation(async () => {
-        const result = await facts()
-        return result.live.idle && result.live.runEnd ? terminal.wait(result) : result
+      const runState = child.handle.durable.runState.bind(child.handle.durable)
+      vi.spyOn(child.handle.durable, 'runState').mockImplementation(async () => {
+        const state = await runState()
+        return state === 'running' || state === 'idle' ? state : terminal.wait(state)
       })
       const owner = connection['access']!.owner
       const acknowledgeChild = owner.acknowledgeChild.bind(owner)
@@ -8602,7 +8859,7 @@ console.log(JSON.stringify({ visible, denied }));`
     expect(script.calls[1].systemPrompt).toContain(initialTime.toLocaleTimeString())
     expect(script.calls[1].systemPrompt).not.toContain(laterTime.toLocaleTimeString())
     expect(script.calls[1].systemPrompt).toContain('## Inline UI')
-    expect(script.calls[1].systemPrompt).toContain('`mcp__cherry_tools__render_ui`')
+    expect(script.calls[1].systemPrompt).toContain('`mcp__gen_ui__render_ui`')
   })
 
   it('never collects or delivers plugin_context for sealed Agents across tool continuations and queued follow-ups', async () => {
@@ -8741,6 +8998,59 @@ console.log(JSON.stringify({ visible, denied }));`
     expect(nativeInputs.some((state) => state.inputId === queued.id && state.outcome === 'completed')).toBe(true)
   })
 
+  it('reconciles omitted durable defaults without rebuilding', async () => {
+    const { connection } = await connect()
+    expect(
+      await connection.reconcile({ modelId: input.modelId, reasoningEffort: 'default', serviceTier: 'standard' })
+    ).toBe('current')
+  })
+
+  it.each(['followUp', 'steer'] as const)(
+    'opens the new model once after quota failure with queued %s',
+    async (kind) => {
+      const held = gate()
+      script = respondingModel(() => held.wait({ ...assistantReply('', 'error'), errorMessage: '429 QUOTA_EXHAUSTED' }))
+      const { connection, events, nativeInputs } = await connect()
+      const first = message('first')
+      await connection.send({ message: first })
+      await held.reached
+      try {
+        await expect(submitBusy(connection, kind, message('queued'))).resolves.toMatchObject({
+          status: 'acknowledged'
+        })
+      } finally {
+        held.open()
+      }
+      await done(events)
+      expect(script.calls).toHaveLength(1)
+      expect(nativeInputs.findLast((state) => state.inputId === first.id)).toMatchObject({
+        outcome: 'failed',
+        error: { message: '429 QUOTA_EXHAUSTED' }
+      })
+      const terminal = events.filter((event) => event.type === 'turn-complete' || event.type === 'error')
+      expect(terminal).toMatchObject([
+        { type: 'turn-complete', nativeRun: { inputs: [{ inputId: first.id, outcome: 'failed' }] } }
+      ])
+      expect(terminal[0]).not.toHaveProperty('status', 'paused')
+      await connection.close()
+
+      const replacement = 'test::replacement'
+      input = { ...input, modelId: replacement, reasoningEffort: 'default', serviceTier: 'standard' }
+      snapshot = { ...snapshot, model: { ...snapshot.model, id: replacement }, signature: 'replacement' }
+      mocks.prompt.mockClear()
+      mocks.mcpServers.mockClear()
+      setScript([assistantReply('recovered answer'), assistantReply('queued answer')])
+      const reopened = await connect()
+      expect(reopened.connection.preparedFor?.(input)).toBe(true)
+      await reopened.connection.send({ message: message('try again') })
+      await done(reopened.events)
+      expect(text(reopened.events)).toContain('recovered answer')
+      expect(mocks.prompt).toHaveBeenCalledTimes(1)
+      expect(mocks.mcpServers).toHaveBeenCalledTimes(1)
+      expect(mocks.binding.mock.calls.at(-1)?.[0].modelId).toBe(replacement)
+    }
+  )
+
   it('reports a failed run while its follow-up stays queued', async () => {
     const held = gate()
     script = respondingModel(() =>
@@ -8769,8 +9079,14 @@ console.log(JSON.stringify({ visible, denied }));`
       facts: ['accepted', 'queued']
     })
     expect(events.some((event) => event.type === 'run-started')).toBe(false)
+    expect(await drainOutcome(connection.drainChildWrites())).toBe('drained')
     await connection.close()
 
+    const storeId = contexts.context(connection.contextId!).durableStoreId!
+    contexts.markDurableStoreRecoveryCheck(storeId, true)
+    mocks.capture.mockClear()
+    await driver.recoverBackend(contexts.durableStore(storeId), new Set(), () => true)
+    expect(mocks.capture).not.toHaveBeenCalled()
     const reopened = await connect()
     await expect(reopened.connection.lookupInput(reopened.connection.contextId!, second.id)).resolves.toMatchObject({
       status: 'confirmed',
@@ -9337,7 +9653,7 @@ Instructions.
     }
   })
 
-  it('waits for an ordinary queued follow-up despite a paused queue in the same Durable owner', async () => {
+  it('drains writes with both failed and paused queues in the same Durable owner', async () => {
     sharedHosts()
     const sessionId = input.sessionId
     const paused = await connect()
@@ -9398,12 +9714,11 @@ Instructions.
         ])
       })
 
-    const draining = running.connection.drainChildWrites()
-    const outcome = await drainOutcome(draining)
+    expect(await drainOutcome(running.connection.drainChildWrites())).toBe('drained')
+    expect(await nativeInbox(running.connection)).toEqual(ordinaryInbox)
     setScript([assistantReply('queued answer')])
     await running.connection.send({ message: message('continue the fork') })
-    expect(await drainOutcome(draining)).toBe('drained')
-    expect(outcome).toBe('still waiting for native writes')
+    await running.connection.drainChildWrites()
     expect(running.nativeInputs.findLast(({ inputId }) => inputId === queued.id)?.outcome).toBe('completed')
     expect(await nativeInbox(paused.connection)).toEqual(pausedInbox)
   }, 20_000)
@@ -9760,7 +10075,7 @@ Instructions.
     await expect.poll(() => connection['releasedChildren'].size, CHILD_WAIT).toBe(1)
     expect(await connection['childResources']()).toEqual([])
     const [released] = connection['releasedChildren'].values()
-    expect(JSON.stringify(savedChildView(contexts.context(released.contextId)).messages)).toContain(
+    expect(JSON.stringify(savedChildView(contexts.context(released.contextId!)).messages)).toContain(
       'child final answer'
     )
   })
@@ -10088,6 +10403,10 @@ Instructions.
         await expect
           .poll(() => cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId)))
           .toMatchObject({ status: { objective: 'Track empty session goal' } })
+        await expect
+          .poll(() => cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId)))
+          .toMatchObject({ status: { lastStop: { code: 'no_progress' } } })
+        await expect.poll(() => service.getSessionBusyState(input.sessionId, { scope: 'idle' }).busy).toBe(false)
 
         await expect(service.runSlashCommand(input.sessionId, '/clear')).resolves.toMatchObject({ accepted: true })
         await expect.poll(() => cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId)) ?? null).toBeNull()

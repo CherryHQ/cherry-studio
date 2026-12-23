@@ -6,13 +6,13 @@ import * as z from 'zod'
 import { type MockChatRequest, startMockChatServer } from '../../../helpers/http/mockChatServer'
 
 export const paTools = {
-  list: 'mcp__cherry_tools__list_work',
-  dispatch: 'mcp__cherry_tools__dispatch_work',
-  publish: 'mcp__cherry_tools__send_to_user',
-  render: 'mcp__cherry_tools__render_ui',
-  read: 'mcp__assistant_files__read_file',
+  list: 'mcp__workspace__list_work',
+  dispatch: 'mcp__workspace__dispatch_work',
+  publish: 'mcp__workspace__send_to_user',
+  render: 'mcp__gen_ui__render_ui',
+  read: 'mcp__files__read_file',
   write: 'write',
-  report: 'mcp__cherry_tools__report_artifacts',
+  report: 'mcp__files__report_artifacts',
   search: 'tool_search'
 } as const
 

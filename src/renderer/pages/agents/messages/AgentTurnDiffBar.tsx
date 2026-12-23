@@ -10,7 +10,7 @@ import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePat
 const MAX_VISIBLE_FILE_CHIPS = 3
 
 export interface AgentTurnDiffBarProps {
-  summary: AgentTurnDiffSummary
+  summary: Pick<AgentTurnDiffSummary, 'turnId' | 'files' | 'partial' | 'totalAdditions' | 'totalDeletions'>
   onReview: (target: DiffReviewTarget) => void
 }
 
@@ -33,7 +33,9 @@ export const AgentTurnDiffBar = memo(function AgentTurnDiffBar({ summary, onRevi
           </span>
         </span>
         {(!summary.partial || summary.totalAdditions > 0 || summary.totalDeletions > 0) && (
-          <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
+          <span
+            title={t('agent.diff.cumulative')}
+            className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
             <span className="text-success">+{summary.totalAdditions}</span>
             <span className="text-destructive">-{summary.totalDeletions}</span>
           </span>

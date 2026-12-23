@@ -9,6 +9,7 @@ import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { createToolSearchExtension } from '@earendil-works/pi-durable/tool-search'
 import { setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { piMcpApproval } from '@test-helpers/piMcpApproval'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -89,8 +90,8 @@ describe('Coordinator declarations', () => {
     return origin
   }
 
-  const report = 'mcp__cherry_tools__report_artifacts'
-  const navigate = 'mcp__assistant__navigate'
+  const report = 'mcp__files__report_artifacts'
+  const navigate = 'mcp__app__navigate'
 
   async function nativeCalls(origin: ReturnType<typeof request>, calls: ReturnType<typeof fauxToolCall>[]) {
     const { sessionId, agentId, contextId, sourceRef } = origin
@@ -99,13 +100,19 @@ describe('Coordinator declarations', () => {
     const servers = buildAgentMcpServers(
       agentSessionService.getById(sessionId),
       agentService.getAgent(agentId)!,
-      new Set(['assistant']),
+      new Set(['app', 'files']),
       undefined,
       null,
       workspace,
       [],
       { sourceChannel: null, channels: [], allowAnyOwnedChannel: false }
     )
+    const policy = {
+      getInteractionState: () =>
+        application.get('AgentSessionRuntimeService').getInteractionState(sessionId, contextId),
+      getPermissionMode: () => 'default' as const,
+      isDisabled: () => false
+    }
     const bridge = await createDurableMcp(servers, {
       coordinator: {
         coordinatorRoot: true,
@@ -116,17 +123,23 @@ describe('Coordinator declarations', () => {
           getNativeRootThreadId: () => nativeRoot,
           readSubmission: (id, context) => storage.submission(id, context)
         },
-        policy: {
-          getInteractionState: () =>
-            application.get('AgentSessionRuntimeService').getInteractionState(sessionId, contextId),
-          getPermissionMode: () => 'default',
-          isDisabled: () => false
-        }
+        policy
       }
     })
     const registry = createRegistry()
     registry.install(createToolSearchExtension())
     registry.install(bridge.extension)
+    registry.install(
+      piMcpApproval({
+        ...policy,
+        sessionId,
+        workspacePath: workspace,
+        agentDataPath: workspace,
+        additionalReadOnlyRoots: [],
+        mcp: bridge.metadata,
+        mountedServers: new Set(Object.keys(servers))
+      })
+    )
     const provider = fauxProvider({ tokensPerSecond: 1000000 })
     provider.setResponses([
       fauxAssistantMessage(

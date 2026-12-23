@@ -1,5 +1,4 @@
 import type { Context } from '@earendil-works/chord/context'
-import type { JsonValue } from '@earendil-works/chord/json'
 import type * as PiDurableNative from '@earendil-works/pi-durable'
 import type { Cursor, HookApi, LiveState } from '@earendil-works/pi-durable'
 
@@ -16,18 +15,18 @@ import {
   type createCoordinatorTools,
   DispatchInputCorrection
 } from '@main/ai/mcp/servers/coordinatorTools'
-import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import {
   durableToolPolicySnapshot,
   matchesDurableRootCall,
   readDurableRootToolTurn,
   selectRootToolInput,
+  type DurableToolPolicy,
   type DurableNativeRead,
   type DurableToolRoot
 } from './durableRootToolAuthority'
-import { readPiApprovalFacts, type PiApprovalContext } from './piApprovalFacts'
 import { buildPiMcpToolName } from './piMcpExtension'
 
 const logger = loggerService.withContext('DurableCoordinatorTools')
@@ -41,13 +40,15 @@ export type CoordinatorWorkApproval = {
   canApprove: () => boolean
 }
 export const COORDINATOR_TOOLS_EXTENSION = 'cherry.coordinator-tools'
-export const coordinatorToolRuntimeName = (name: string) => buildPiMcpToolName(CHERRY_MCP_SERVER.CHERRY_TOOLS, name)
+export const coordinatorToolServer = (name: string) =>
+  name === CRON_TOOL_NAME ? CHERRY_MCP_SERVER.SCHEDULES : CHERRY_MCP_SERVER.WORKSPACE
+export const coordinatorToolRuntimeName = (name: string) => buildPiMcpToolName(coordinatorToolServer(name), name)
 
 /** The live native run supplies the exact set of placed product inputs eligible for coordinator tools. */
 export function createDurableCoordinatorTools(
   native: typeof PiDurableNative,
   root: DurableToolRoot,
-  approval: PiApprovalContext,
+  approval: DurableToolPolicy,
   tools: ReturnType<typeof createCoordinatorTools>,
   workApprovals: Map<string, CoordinatorWorkApproval> = new Map()
 ) {
@@ -158,7 +159,7 @@ export function createDurableCoordinatorTools(
         name,
         description: tool.description,
         parameters: tool.parameters,
-        contextSource: { kind: 'mcp-tools', source: CHERRY_MCP_SERVER.CHERRY_TOOLS },
+        contextSource: { kind: 'mcp-tools', source: coordinatorToolServer(tool.name) },
         callers: ['model'],
         replay: 'unsafe',
         // Receipts for one request commit in call order. Each admitted worker still runs independently.
@@ -170,8 +171,7 @@ export function createDurableCoordinatorTools(
             root.getNativeRootThreadId() === String(api.conversationId) &&
             approvedPolicy === durableToolPolicySnapshot(approval, name)
           if (!checkPermission()) throw new Error(POLICY_CHANGED)
-          const facts = await readPiApprovalFacts(approval, name, args as Record<string, JsonValue>)
-          const permission = Object.freeze({ ...facts, callId: api.callId })
+          const permission = Object.freeze({ callId: api.callId })
           const origin = await trustedTurn(
             api,
             context,
@@ -184,7 +184,8 @@ export function createDurableCoordinatorTools(
             }
           )
           if (!checkPermission()) throw new Error(POLICY_CHANGED)
-          if (!origin || facts.disabled || facts.mandatoryBlock) throw new Error(UNAVAILABLE)
+          if (!origin || approval.isDisabled(name) || approval.getInteractionState().readonlyEventTurn)
+            throw new Error(UNAVAILABLE)
           if (typeof origin === 'string') throw new Error(origin)
           if (!mayUseTool(origin, tool, args.action)) throw new Error(UNAVAILABLE)
           const approvedWork = await api.memo<string>(APPROVED_WORK_MEMO, context)

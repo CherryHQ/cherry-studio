@@ -1,20 +1,16 @@
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { loadBuiltinAgentDefinition, provisionBuiltinAgent } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
-import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
-import { buildGenUiGuidance } from '@main/ai/tools/genUi'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
-import { PICTURE_INSTRUCTIONS } from '@main/ai/utils/pictureInstructions'
+import { builtinMcpGuidanceWithServers, enabledRoleSkills } from '@main/services/plugins/builtinAgentPlugins'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { type AgentPromptOverrides, isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
-import { CONFIG_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
+import { CONFIG_TOOL_NAME } from '@shared/ai/builtinTools'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 
-import { buildAgentConfigInstructions } from './agentConfigInstructions'
-import { buildArtifactReportingInstructions } from './artifactReportingInstructions'
-import { buildCitationInstructions } from './citationInstructions'
 import { collectAgentPluginContext } from './pluginContext'
 import { type AgentPromptBase, PromptBuilder } from './promptContext'
 
@@ -22,8 +18,17 @@ const logger = loggerService.withContext('AgentPrompt')
 const MINIMAL_CHERRY_ASSISTANT_INSTRUCTIONS =
   'Within Cherry Studio, serve as Cherry Assistant, its built-in general-purpose Agent and onboarding guide. Help the user complete any request using the available tools.'
 
-const CHERRY_ASSISTANCE_GUIDANCE =
-  'For Cherry Studio product questions and troubleshooting, follow the `cherry-assistant-guide` skill for verified product facts. Use `cherry-studio-feedback` for product feedback unless the user explicitly asks for a GitHub Issue.'
+function coordinatorSkillGuidance() {
+  const available = enabledRoleSkills(loadBuiltinAgentDefinition(BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT)?.skills)
+  return [
+    available.includes('cherry-assistant-guide') &&
+      'For Cherry Studio product questions and troubleshooting, follow the `cherry-assistant-guide` skill for verified product facts.',
+    available.includes('cherry-studio-feedback') &&
+      'Use `cherry-studio-feedback` for product feedback unless the user explicitly asks for a GitHub Issue.'
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
 
 const AGENT_INSTRUCTION_PRECEDENCE_PROMPT = `## Instruction Precedence
 
@@ -48,7 +53,10 @@ export interface AgentPromptBlock {
 export interface AgentRuntimePrompt {
   base: AgentPromptBase
   append: string
-  /** The generated blocks `append` is made of, in order, before any override. */
+  mcpInstructions: string
+  /** Editable guidance grouped by the domain MCP server that carries it. */
+  mcpInstructionsByServer: Record<string, string>
+  /** Generated blocks before overrides, including those delivered through MCP initialization. */
   blocks: AgentPromptBlock[]
 }
 
@@ -63,6 +71,11 @@ export interface BuildAgentPromptOptions {
   /** Formats a model-facing call reference when the session can reach the tool. */
   referenceTool?: (server: string, tool: string) => string | undefined
   toolCallHint?: string
+  /** Script callers do not see the tool schemas alongside the prompt. */
+  includeToolSignatures?: boolean
+  /** A native MCP client receives editable guidance on initialize instead of in the system prompt. */
+  nativeMcpInstructions?: boolean
+  memoryAvailable?: boolean
   /** How the session names `render_ui` when it can call it directly; omitted when the tool is not offered. */
   genUiTool?: string
   includeKnowledgeCitations?: boolean
@@ -95,6 +108,9 @@ export async function buildAgentPrompt({
   agent,
   referenceTool,
   toolCallHint,
+  includeToolSignatures,
+  nativeMcpInstructions,
+  memoryAvailable,
   genUiTool,
   includeKnowledgeCitations = false,
   channelLinked = false,
@@ -108,7 +124,7 @@ export async function buildAgentPrompt({
 }: BuildAgentPromptOptions): Promise<AgentRuntimePrompt> {
   const builtinRole = agent.configuration?.builtin_role
   const isAssistant = builtinRole === BUILTIN_AGENT_ROLE.ASSISTANT
-  const cherryAssistance = isAssistant || builtinRole === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT
+  const skillGuidance = builtinRole === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT ? coordinatorSkillGuidance() : undefined
   const sealed = resolveAgentCapabilities(agent).environment === 'sealed'
   // System sessions are private sandboxes, not user projects; skip project plugin context collection.
   const skipPluginContext = sealed || workspaceType === AGENT_WORKSPACE_TYPE.SYSTEM
@@ -133,9 +149,9 @@ export async function buildAgentPrompt({
     hasAgentInstructions,
     agentDataPath,
     agent.name,
-    // The call form differs per runtime (Pi spells the server `cherry_tools`), so name the tool the way
-    // this session can reach it. Without a runtime reference the default spelling is kept.
-    referenceTool ? (referenceTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CONFIG_TOOL_NAME) ?? '`config`') : undefined,
+    // A runtime that cannot call config cannot complete onboarding. Omitted resolvers keep the default spelling.
+    referenceTool ? (referenceTool(CHERRY_MCP_SERVER.WORKSPACE, CONFIG_TOOL_NAME) ?? null) : undefined,
+    memoryAvailable,
     workspaceSystemPromptEnabled
   )
 
@@ -149,38 +165,31 @@ export async function buildAgentPrompt({
         ? parts.base
         : { kind: 'custom', content: '' }
 
-  const canLookUpPictures =
-    !channelLinked &&
-    [WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME].some((tool) => referenceTool?.(CHERRY_MCP_SERVER.CHERRY_TOOLS, tool))
+  const guidanceEntries = builtinMcpGuidanceWithServers({
+    bootstrap: parts.bootstrap,
+    includeKnowledgeCitations,
+    referenceTool,
+    toolCallHint,
+    includeToolSignatures,
+    overrides,
+    channelLinked,
+    genUiTool,
+    askTool: coordinatorRoot ? undefined : 'AskUserQuestion'
+  })
+  const guidance = guidanceEntries.map(([key, kind, text]) => [key, kind, text] as const)
 
   // Stable prefix first for prompt-cache sharing; deferential language stays last so persona/workspace win.
   const blocks: AgentPromptBlock[] = (
     [
       ['instruction_precedence', 'guidance', hasAgentInstructions ? AGENT_INSTRUCTION_PRECEDENCE_PROMPT : undefined],
-      [
-        'report_artifacts',
-        'guidance',
-        referenceTool && buildArtifactReportingInstructions(referenceTool, toolCallHint)
-      ],
-      [
-        'config_tools',
-        'guidance',
-        referenceTool && buildAgentConfigInstructions(referenceTool, toolCallHint, coordinatorRoot)
-      ],
-      ['pictures', 'guidance', canLookUpPictures ? PICTURE_INSTRUCTIONS : undefined],
-      [
-        'gen_ui',
-        'guidance',
-        genUiTool && buildGenUiGuidance(genUiTool, coordinatorRoot ? undefined : 'AskUserQuestion')
-      ],
+      ...guidance,
       [
         'instructions',
         'instructions',
         hasAgentInstructions
-          ? buildAgentInstructionsSection(instructionsSlot ?? resolvedInstructions, cherryAssistance)
+          ? buildAgentInstructionsSection(instructionsSlot ?? resolvedInstructions, skillGuidance)
           : instructionsSlot
       ],
-      ['bootstrap', 'guidance', parts.bootstrap],
       ['memories', 'guidance', parts.memories],
       ['cwd', 'live', base.kind === 'custom' ? customBaseContext : undefined],
       [
@@ -192,11 +201,23 @@ export async function buildAgentPrompt({
             ? (pluginContext ?? undefined)
             : await collectAgentPluginContext(workspacePath)
       ],
-      ['citations', 'guidance', referenceTool && buildCitationInstructions(referenceTool, includeKnowledgeCitations)],
       ['language', 'setting', getLanguageInstruction(agent, effectiveLanguage)]
-    ] satisfies [string, AgentPromptBlockKind, string | undefined][]
+    ] satisfies (readonly [string, AgentPromptBlockKind, string | undefined])[]
   ).flatMap(([key, kind, text]) => (text ? [{ key, kind, text }] : []))
+  const mcpInstructions = guidance
+    .map(([key, , text]) => overrides?.[key] ?? text)
+    .filter(Boolean)
+    .join('\n\n')
+  const mcpInstructionsByServer: Record<string, string> = {}
+  for (const [key, , text, server] of guidanceEntries) {
+    const resolved = overrides?.[key] ?? text
+    if (!resolved) continue
+    mcpInstructionsByServer[server] = mcpInstructionsByServer[server]
+      ? `${mcpInstructionsByServer[server]}\n\n${resolved}`
+      : resolved
+  }
   const append = blocks
+    .filter(({ key }) => !nativeMcpInstructions || (key !== 'memories' && !guidance.some(([id]) => key === id)))
     .map(({ key, text }) => (isEditablePromptSection(key) ? (overrides?.[key] ?? text) : text))
     .filter(Boolean)
     .join('\n\n')
@@ -204,10 +225,10 @@ export async function buildAgentPrompt({
   if (parts.base.kind === 'custom' && parts.base.content) {
     blocks.unshift({ key: 'workspace_system', kind: 'live', text: parts.base.content })
   }
-  return { base, append, blocks }
+  return { base, append, blocks, mcpInstructions, mcpInstructionsByServer }
 }
 
-function buildAgentInstructionsSection(instructions: string, cherryAssistance: boolean): string {
+function buildAgentInstructionsSection(instructions: string, skillGuidance?: string): string {
   return (
     `## Agent System Prompt
 
@@ -215,7 +236,7 @@ The following Agent System Prompt is the authoritative user-configured definitio
 
 <agent_instructions>
 ${instructions}
-</agent_instructions>` + (cherryAssistance ? `\n\n${CHERRY_ASSISTANCE_GUIDANCE}` : '')
+</agent_instructions>` + (skillGuidance ? `\n\n${skillGuidance}` : '')
   )
 }
 

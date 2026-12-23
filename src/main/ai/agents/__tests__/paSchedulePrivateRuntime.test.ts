@@ -285,6 +285,18 @@ describe('private scheduled execution and work-owner wake', () => {
             })
             return { status: 'acknowledged', inputId, facts: ['accepted', 'queued'] }
           }
+          if (result === 'completed') {
+            connection.events.push({
+              type: 'message-projection',
+              projection: {
+                contextId: root.id,
+                messages: [{ id: 'answer', role: 'assistant', parts: [{ type: 'text', text: 'Checked.' }] }],
+                live: ['answer'],
+                replaces: {},
+                removed: []
+              }
+            })
+          }
           if (result === 'failed' || result === 'completed') {
             connection.events.push({
               type: 'turn-complete',

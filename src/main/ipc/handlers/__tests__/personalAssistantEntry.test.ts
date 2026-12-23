@@ -6,14 +6,15 @@ import { text as readStreamText } from 'node:stream/consumers'
 
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { createTestFileServer } from '@test-helpers/mcp/assistantFiles'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import { callKeyOf } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { dialog } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
-import { callKeyOf } from '@cherrystudio/agent-behavior'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -30,7 +31,6 @@ import { coordinateProject } from '@main/ai/agentSession/coordinatorAssignments'
 import { dispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
 import { type CoordinatorAdmission, coordinatorService } from '@main/ai/agentSession/CoordinatorService'
 import { persistToolOutputText } from '@main/ai/contextBuild/toolOutputStore'
-import { createAssistantFileToolsServer } from '@main/ai/mcp/servers/AssistantFileToolsServer'
 import {
   liveCoordinatedAttachments,
   readLiveCoordinatorMaterial,
@@ -38,9 +38,9 @@ import {
   readPaWorkspaceFileTx
 } from '@main/ai/messages/coordinatorAttachments'
 import { runWithCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableCoordinatorToolScope'
-import { createPiInteractionPorts } from '@main/ai/runtime/piDurable/piBehaviorHost'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AiStreamManager, MainDispatchRequest, StreamListener } from '@main/ai/streamManager'
+import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { WindowType } from '@main/core/window/types'
@@ -90,6 +90,7 @@ describe('Personal Assistant command and approval boundaries', () => {
     directory = await mkdtemp(join(tmpdir(), 'pa-entry-'))
     const locations = {
       'app.userdata': join(directory, 'managed'),
+      'app.database.file': dbh.sqlite.name,
       'feature.personal_assistant.project_workspaces': join(directory, 'projects'),
       'feature.files.data': join(directory, 'managed', 'files'),
       'feature.files.tempcopy.temp': join(directory, 'staging', 'files-tempcopy'),
@@ -581,7 +582,7 @@ describe('Personal Assistant command and approval boundaries', () => {
     const work = await pickerWork('handoff', uploadId)
     const { scope, workspacePath } = work
     const client = await connectMcpTestClient(() =>
-      createAssistantFileToolsServer({ sessionId: scope.sessionId, workspacePath, workspaceType: 'user' })
+      createTestFileServer({ sessionId: scope.sessionId, workspacePath, workspaceType: 'user' })
     )
     onTestFinished(() => client.close())
     const call = (name: string, args: Record<string, unknown>) =>
@@ -761,7 +762,7 @@ describe('Personal Assistant command and approval boundaries', () => {
     expect(fakeDispatch).not.toHaveBeenCalled()
   })
 
-  function prepareApproval() {
+  function prepareApproval(mode: 'auto' | 'default' = 'auto') {
     const call = { thread: runtimeId<'thread'>('pa-root'), key: callKeyOf('approval-call') }
     const ready = Promise.withResolvers<string>()
     const signal = new AbortController()
@@ -776,13 +777,9 @@ describe('Personal Assistant command and approval boundaries', () => {
         agentDataPath: directory,
         additionalReadOnlyRoots: [],
         sandboxed: true,
-        getPermissionMode: () => 'default',
+        getPermissionMode: () => mode,
         getInteractionState: () => runtime.getInteractionState(binding.mainSessionId, 'context'),
-        isDisabled: () => false,
-        autoApprovedTools: new Set(),
-        approvalRequiredTools: new Set(),
-        nonBypassableApprovalTools: new Set(),
-        delegationTools: new Set()
+        isDisabled: () => false
       },
       toolCallIdentity: async () => ({ toolCallId: 'private-call-id' }),
       emit: (event) => {
@@ -790,9 +787,10 @@ describe('Personal Assistant command and approval boundaries', () => {
       }
     })
     const ask = (name: string, args: Record<string, string>) =>
-      ports.approvals.ask(
-        { call, tool: { callId: 'native-call', callKey: call.key, name, args }, presentation: 'stream' },
-        signal.signal
+      ports.approvals.authorize(
+        { ...call, tool: name, args, nested: false, signal: signal.signal },
+        async () => false,
+        (request) => request()
       )
     return { ask, ready: ready.promise, signal, ports, call }
   }
@@ -804,8 +802,13 @@ describe('Personal Assistant command and approval boundaries', () => {
     const { ask, ready } = prepareApproval()
     const registeredAt = Date.now()
     const clock = vi.spyOn(Date, 'now').mockReturnValue(registeredAt)
-    const result = ask('bash', { command: 'printf ready > report.txt' })
-    const approvalId = await ready
+    const result = ask('bash', { command: 'git reset --hard' })
+    const approvalId = await Promise.race([
+      ready,
+      result.then((decision) => {
+        throw new Error('Expected approval card, got ' + decision.kind)
+      })
+    ])
     clock.mockReturnValue(registeredAt + 1000)
     await expect(list()).resolves.toEqual([
       {
@@ -814,7 +817,7 @@ describe('Personal Assistant command and approval boundaries', () => {
         preview: {
           kind: 'shell',
           shell: 'bash',
-          command: 'printf ready > report.txt',
+          command: 'git reset --hard',
           cwd: directory,
           scope: 'sandbox',
           timeoutSeconds: 120,
@@ -921,8 +924,13 @@ describe('Personal Assistant command and approval boundaries', () => {
     binding = personalAssistantService.ensureProjectCoordinator(a)
     personalAssistantService.ensureProjectCoordinator(b)
     const { ask, ready } = prepareApproval()
-    const result = ask('bash', { command: 'printf scoped' })
-    const approvalId = await ready
+    const result = ask('bash', { command: 'git reset --hard' })
+    const approvalId = await Promise.race([
+      ready,
+      result.then((decision) => {
+        throw new Error('Expected approval card, got ' + decision.kind)
+      })
+    ])
     const listProject = (coordinatorWorkspaceId: string) =>
       router.dispatch('ai.personal_assistant.approvals.list', { coordinatorWorkspaceId }, window)
     await expect(list()).resolves.toEqual([])
@@ -946,7 +954,7 @@ describe('Personal Assistant command and approval boundaries', () => {
   })
 
   it('blocks an unreviewable call without publishing an approval or its private arguments', async () => {
-    const { ask } = prepareApproval()
+    const { ask } = prepareApproval('default')
     const result = await ask('unrecognized-tool', { privateArgument: 'private provider input' })
     expect(result).toMatchObject({ kind: 'unavailable', reason: expect.stringMatching(/\S/) })
     expect(JSON.stringify(result)).not.toContain('private provider input')
@@ -960,7 +968,10 @@ describe('Personal Assistant command and approval boundaries', () => {
       status: 'unavailable'
     })
     currentTurn = 'headless'
-    await expect(ask('bash', { command: 'printf ready' })).resolves.toEqual({ kind: 'unavailable' })
+    await expect(ask('bash', { command: 'git reset --hard' })).resolves.toMatchObject({
+      kind: 'block',
+      reason: expect.stringContaining('approval')
+    })
     await expect(list()).resolves.toEqual([])
     expect(invalidate).not.toHaveBeenCalled()
   })

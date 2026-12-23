@@ -12,6 +12,7 @@ import { assistantPublicationService as publications } from '@data/services/Assi
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
+import { canonicalizeCherryMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { type PaPlan, readPaPlan } from '@shared/data/api/schemas/paSchedules'
 
@@ -27,7 +28,7 @@ import { readManagedScheduleTx, readScheduledTurnTx } from './paScheduleRuns'
 const logger = loggerService.withContext('paScheduleSettlement')
 const MAX_CONSECUTIVE_FAILURES = 3
 export const PA_SCHEDULE_DELIVERY_TOOL = 'schedule_request_delivery'
-const coordinatorDeliveryTools = new Set(['send_to_user', 'mcp__cherry_tools__send_to_user'])
+const coordinatorDeliveryTools = new Set(['send_to_user', 'mcp__workspace__send_to_user'])
 
 function unavailable(): never {
   throw DataApiErrorFactory.notFound('Schedule delivery')
@@ -95,7 +96,7 @@ function provenDecisionTx(tx: DbOrTx, run: AgentTaskRunRow, decision: ManagedPla
     (part) => isToolUIPart(part) && part.toolCallId === decision.callId && part.state === 'output-available'
   )
   if (!proof || !isToolUIPart(proof)) return false
-  const tool = getToolName(proof)
+  const tool = canonicalizeCherryMcpToolName(getToolName(proof))
   if (tool !== PA_SCHEDULE_DELIVERY_TOOL && !coordinatorDeliveryTools.has(tool)) return false
   const input = proof.input
   if (!input || typeof input !== 'object') return false

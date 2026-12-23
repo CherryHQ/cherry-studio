@@ -4,10 +4,12 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
+import { callKeyOf } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentSessionMessagePartTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { fileEntryTable } from '@data/db/schemas/file'
@@ -20,7 +22,7 @@ import { readMaterialPartsTx } from '@data/services/assistantMaterials'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
-import { readPiApprovalFacts } from '@main/ai/runtime/piDurable/piApprovalFacts'
+import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
 import { PA_OBSERVATION_RECORD_TOOL } from '@main/ai/toolApproval/readonlyEventPolicy'
 import { JobManager } from '@main/core/job/JobManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -63,28 +65,38 @@ describe('PA scheduled observations', () => {
       }),
       getPermissionMode: () => 'bypassPermissions' as const,
       isDisabled: () => false,
-      autoApprovedTools: new Set<string>(),
-      approvalRequiredTools: new Set<string>(),
-      nonBypassableApprovalTools: new Set<string>(),
-      delegationTools: new Set<string>(),
       managedScheduleInitialization: true
     }
+    const thread = runtimeId<'thread'>('observation')
+    const { approvals } = createPiInteractionPorts({
+      root: () => thread,
+      approval: ctx,
+      toolCallIdentity: async (call) => ({ toolCallId: call.key }),
+      emit: vi.fn()
+    })
+    const authorize = (tool: string) =>
+      approvals.authorize(
+        { thread, key: callKeyOf(randomUUID()), tool, args: {}, nested: false, signal: new AbortController().signal },
+        async () => false,
+        (ask) => ask()
+      )
+    const notifications = ['mcp__schedules__notify', 'mcp__cherry-tools__notify']
     const names = [
-      'mcp__cherry-tools__notify',
+      ...notifications,
       'tool_search',
       'codemode',
       'bash',
       'read',
       'write',
       'subagent',
+      'mcp__files__read_file',
       'mcp__assistant-files__read_file',
       'mcp__untrusted__schedule_read_source'
     ]
-    for (const name of names) expect((await readPiApprovalFacts(ctx, name, {})).mandatoryBlock).toBeDefined()
-    expect((await readPiApprovalFacts(ctx, 'schedule_read_source', {})).mandatoryBlock).toBeUndefined()
-    expect(
-      (await readPiApprovalFacts({ ...ctx, managedScheduleInitialization: false }, names[0], {})).mandatoryBlock
-    ).toBeUndefined()
+    for (const name of names) await expect(authorize(name), name).resolves.toMatchObject({ kind: 'block' })
+    await expect(authorize('schedule_read_source')).resolves.toMatchObject({ kind: 'granted' })
+    ctx.managedScheduleInitialization = false
+    for (const name of notifications) await expect(authorize(name), name).resolves.toMatchObject({ kind: 'granted' })
   })
 
   async function seedMonitor(workspaceId?: string) {

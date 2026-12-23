@@ -13,13 +13,13 @@ import {
 import { createTrustedTurn } from '@main/ai/agentSession/paAccess'
 
 import {
+  type DurableToolPolicy,
   type DurableNativeRead,
   type DurableToolRoot,
   durableToolPolicySnapshot,
   matchesDurableRootCall,
   readDurableRootToolTurn
 } from './durableRootToolAuthority'
-import { type PiApprovalContext, readPiApprovalFacts } from './piApprovalFacts'
 
 export const PA_SCHEDULE_DELIVERY_EXTENSION = 'cherry.schedule-delivery'
 type NoticeScope = 'work' | 'project' | 'global'
@@ -52,7 +52,7 @@ export function currentPaScheduleNoticeAllowed(scope: NoticeScope, sessionId: st
 export function createPaScheduleDeliveryTools(
   native: typeof Pi,
   root: DurableToolRoot,
-  approval: PiApprovalContext,
+  approval: DurableToolPolicy,
   scope: NoticeScope
 ) {
   async function origin(
@@ -100,18 +100,17 @@ export function createPaScheduleDeliveryTools(
             currentPolicy === durableToolPolicySnapshot(approval, name) &&
             currentPaScheduleNoticeAllowed(scope, root.sessionId)
           if (!checkPermission()) throw new Error(UNAVAILABLE)
-          const facts = await readPiApprovalFacts(approval, name, args)
           const trusted = await origin(
             api,
             context,
             matchesDurableRootCall(api, api.callId, name, 'running'),
-            Object.freeze({ ...facts, callId: api.callId }),
+            Object.freeze({ callId: api.callId }),
             checkPermission
           )
           if (
             !trusted?.scheduledRun ||
-            facts.disabled ||
-            facts.mandatoryBlock ||
+            approval.isDisabled(name) ||
+            approval.getInteractionState().readonlyEventTurn ||
             !checkPermission() ||
             accepted !== JSON.stringify([trusted.scheduledRun.id, currentPolicy])
           )

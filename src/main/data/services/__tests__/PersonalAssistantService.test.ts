@@ -288,9 +288,9 @@ describe('Personal Assistant global identity', () => {
 })
 
 describe('migration of existing sessions', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0064_personal_assistant_identity' })
+  const dbh = setupTestDatabase({ beforeMigration: '0066_personal_assistant_identity' })
 
-  it('preserves old session IDs and treats existing sessions as ordinary', () => {
+  it('preserves existing session IDs and completion markers without adopting sessions', () => {
     dbh.sqlite
       .prepare(
         "INSERT INTO agent_workspace (id, name, type, path, order_key, created_at, updated_at) VALUES ('docs', 'Docs', 'user', '/tmp/docs', 'a0', 1, 1)"
@@ -298,7 +298,7 @@ describe('migration of existing sessions', () => {
       .run()
     dbh.sqlite
       .prepare(
-        "INSERT INTO agent_session (id, workspace_id, name, order_key, last_activity_at, created_at, updated_at) VALUES ('existing', 'docs', 'Existing', 'a0', 1, 1, 1)"
+        "INSERT INTO agent_session (id, workspace_id, name, order_key, last_activity_at, completed_at, created_at, updated_at) VALUES ('existing', 'docs', 'Existing', 'a0', 1, 2, 1, 2)"
       )
       .run()
 
@@ -306,7 +306,7 @@ describe('migration of existing sessions', () => {
 
     expect(personalAssistantService.getPurpose('existing')).toBe('ordinary')
     expect(dbh.db.select().from(agentSessionTable).all()).toMatchObject([
-      { id: 'existing', name: 'Existing', workspaceId: 'docs' }
+      { id: 'existing', name: 'Existing', workspaceId: 'docs', completedAt: 2 }
     ])
   })
 })

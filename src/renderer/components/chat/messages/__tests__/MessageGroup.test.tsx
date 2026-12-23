@@ -1249,6 +1249,51 @@ describe('MessageGroup', () => {
     expect(startEditing.mock.calls[0][2].lockedMentionedModels).toHaveLength(count)
   })
 
+  // Catches a single direct assistant model being dropped from the editing snapshot.
+  it('passes a single direct assistant model into the editing snapshot', async () => {
+    const startEditing = vi.fn()
+    let runtime: { startEditing: () => void } | undefined
+    mocks.messageListActions.mockReturnValue({
+      setActiveBranch: vi.fn(),
+      deleteMessageGroup: vi.fn(),
+      editMessage: vi.fn(),
+      startEditing,
+      regenerateMessage: vi.fn(),
+      updateMessageUiState: vi.fn(),
+      bindMessageRuntime: vi.fn((_id, nextRuntime) => {
+        runtime = nextRuntime as { startEditing: () => void }
+        return vi.fn()
+      })
+    })
+    const userMessage = {
+      ...createMessage('user-1', 0, 'vertical'),
+      parentId: 'root',
+      role: 'user'
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+    const directModel = {
+      id: 'provider-a::model-a',
+      name: 'Model A',
+      providerId: 'provider-a',
+      apiModelId: 'model-a',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } satisfies Model
+
+    render(
+      <MessageGroup directAssistantModelsByUserId={new Map([['user-1', [directModel]]])} messages={[userMessage]} />
+    )
+    await waitFor(() => expect(runtime).toBeDefined())
+    act(() => runtime?.startEditing())
+
+    expect(startEditing).toHaveBeenCalledWith(
+      userMessage,
+      expect.any(Array),
+      expect.objectContaining({ lockedMentionedModels: [directModel] })
+    )
+  })
+
   it('does not start editing an assistant reply while its translation is active', async () => {
     const startEditing = vi.fn()
     let runtime: { startEditing: () => void } | undefined
@@ -1482,7 +1527,11 @@ describe('MessageGroup', () => {
     expect(screen.getByTestId('scheduled-run-report-content')).toHaveTextContent('PR #12 needs your review.')
   })
 
-  it('starts failed delivered agent messages expanded with failed badge', () => {
+  it.each([
+    ['failed', 'failed', 'agent.session_delivery.status.failed'],
+    ['consumed', 'failed', 'agent.session_delivery.execution_failed'],
+    ['consumed', 'interrupted', 'agent.session_delivery.execution_interrupted']
+  ] as const)('distinguishes %s delivery from %s execution in the expanded message', (status, outcome, label) => {
     mocks.settings.mockReturnValue({
       multiModelMessageStyle: 'vertical',
       gridColumns: 2,
@@ -1504,10 +1553,10 @@ describe('MessageGroup', () => {
         replyPolicy: 'none',
         turnRef: null,
         sourceMessageId: null,
-        outcome: 'failed',
+        outcome,
         error: { message: 'Delivery timed out' },
         statusAt: new Date().toISOString(),
-        status: 'failed',
+        status,
         inReplyTo: null
       }
     } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
@@ -1520,7 +1569,7 @@ describe('MessageGroup', () => {
 
     const card = screen.getByTestId('delivered-agent-message')
     const trigger = within(card).getByRole('button', { expanded: true })
-    expect(within(trigger).getByText('agent.session_delivery.status.failed')).toBeVisible()
+    expect(within(trigger).getByText(label)).toBeVisible()
     expect(screen.getByTestId('message-parts-content')).toBeVisible()
   })
 

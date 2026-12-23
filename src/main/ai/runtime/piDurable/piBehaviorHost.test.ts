@@ -1,18 +1,23 @@
+import { dirname, join } from 'node:path'
+
 import { setupTestDatabase } from '@test-helpers/db'
-import { createTestBinding, scriptedModel } from '@test-helpers/piTestSupport'
+import { callKeyOf, createTestBinding, scriptedModel } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { callKeyOf } from '@cherrystudio/agent-behavior'
+import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
+import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { initializeBuiltinPlugins } from '@main/services/plugins/builtinAgentPlugins'
+import { builtinPluginState } from '@main/services/plugins/builtinPluginState'
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 
 import type { AgentRuntimeEvent } from '../types'
-import { createPiBehaviorHost, createPiInteractionPorts } from './piBehaviorHost'
+import { createPiBehaviorHost } from './piBehaviorHost'
 
 const root = runtimeId<'thread'>('root')
 const child = { backendId: runtimeId<'backend'>('pi'), id: runtimeId<'thread'>('restored-child') }
@@ -113,11 +118,7 @@ describe('Pi behavior host model lookup', () => {
         additionalReadOnlyRoots: [],
         getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
         getPermissionMode: () => 'default',
-        isDisabled: () => false,
-        autoApprovedTools: new Set(),
-        approvalRequiredTools: new Set(),
-        nonBypassableApprovalTools: new Set(),
-        delegationTools: new Set()
+        isDisabled: () => false
       },
       usageSessionId: async () => 'usage',
       toolCallIdentity: async () => ({ toolCallId: 'call' }),
@@ -177,6 +178,16 @@ describe('Pi behavior host model lookup', () => {
 })
 
 describe('Personal Assistant approvals', () => {
+  const dbh = setupTestDatabase()
+  beforeEach(() => {
+    const original = vi.mocked(application.getPath).getMockImplementation()!
+    const paths = vi.spyOn(application, 'getPath').mockImplementation((key, file) => {
+      if (key === 'app.userdata') return dirname(dbh.sqlite.name)
+      if (key === 'app.database.file') return dbh.sqlite.name
+      return original(key, file)
+    })
+    return () => paths.mockRestore()
+  })
   async function request(name: string, args: Record<string, string>, thread = root) {
     const call = { thread, key: callKeyOf('request') }
     const sessionId = 'coordinator'
@@ -190,16 +201,12 @@ describe('Personal Assistant approvals', () => {
         contextId: 'context',
         approval: {
           sessionId,
-          workspacePath: '/workspace',
+          workspacePath: dirname(dbh.sqlite.name),
           agentDataPath: '/agent',
           additionalReadOnlyRoots: [],
           getPermissionMode: () => 'default',
           getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
-          isDisabled: () => false,
-          autoApprovedTools: new Set(),
-          approvalRequiredTools: new Set(),
-          nonBypassableApprovalTools: new Set(),
-          delegationTools: new Set()
+          isDisabled: () => false
         },
         toolCallIdentity: async () => ({ toolCallId: 'request' }),
         emit(event) {
@@ -210,9 +217,10 @@ describe('Personal Assistant approvals', () => {
           toolApprovalRegistry.dispatch(id, { approved: pending.canApprove() })
         }
       })
-      const result = await ports.approvals.ask(
-        { call, tool: { callId: 'request', callKey: call.key, name, args }, presentation: 'stream' },
-        new AbortController().signal
+      const result = await ports.approvals.authorize(
+        { ...call, tool: name, args, nested: false, signal: new AbortController().signal },
+        async () => false,
+        (ask) => ask()
       )
       return { previews, result }
     } finally {
@@ -221,7 +229,7 @@ describe('Personal Assistant approvals', () => {
   }
 
   it('uses the shared tool preview with the submitted path and complete write contents', async () => {
-    const input = { path: '/workspace/report.csv', content: 'item,price' }
+    const input = { path: join(dirname(dbh.sqlite.name), 'report.csv'), content: 'item,price' }
     const { previews, result } = await request('write', input)
     expect(previews).toMatchObject([
       {
@@ -236,7 +244,7 @@ describe('Personal Assistant approvals', () => {
 
   it('blocks a missing review target, unsafe command preview or child without a denial-only card', async () => {
     for (const { previews, result } of [
-      await request('read', { path: '' }),
+      await request('write', { path: '', content: 'draft' }),
       await request('bash', { command: 'echo \u202Ehidden' }),
       await request('write', { path: 'report.csv', content: 'item,price' }, child.id)
     ]) {
@@ -253,7 +261,6 @@ describe('Pi approval identity', () => {
     const requests: { sessionId: string; approvalId: string }[] = []
     const ask = (sessionId: string) =>
       createPiInteractionPorts({
-        input: { sessionId, agentId: 'agent', modelId: 'test::model' },
         root: () => call.thread,
         approval: {
           sessionId,
@@ -262,23 +269,16 @@ describe('Pi approval identity', () => {
           additionalReadOnlyRoots: [],
           getPermissionMode: () => 'default',
           getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
-          isDisabled: () => false,
-          autoApprovedTools: new Set(),
-          approvalRequiredTools: new Set(),
-          nonBypassableApprovalTools: new Set(),
-          delegationTools: new Set()
+          isDisabled: () => false
         },
         toolCallIdentity: async () => ({ toolCallId: `${sessionId}-call` }),
         emit: (event: AgentRuntimeEvent) => {
           if (event.type === 'tool-approval-request') requests.push({ sessionId, approvalId: event.request.approvalId })
         }
-      }).approvals.ask(
-        {
-          call,
-          tool: { callId: 'c1', callKey: call.key, name: 'Bash', args: { command: 'ls' } },
-          presentation: 'stream'
-        },
-        new AbortController().signal
+      }).approvals.authorize(
+        { ...call, tool: 'Bash', args: { command: 'ls' }, nested: false, signal: new AbortController().signal },
+        async () => false,
+        (ask) => ask()
       )
 
     const first = ask('s1')
@@ -298,7 +298,6 @@ describe('Pi approval identity', () => {
     const call = { thread: runtimeId<'thread'>('1'), key: callKeyOf('1') }
     const ids: string[] = []
     const ports = createPiInteractionPorts({
-      input: { sessionId: 's1', agentId: 'agent', modelId: 'test::model' },
       root: () => call.thread,
       approval: {
         sessionId: 's1',
@@ -307,11 +306,7 @@ describe('Pi approval identity', () => {
         additionalReadOnlyRoots: [],
         getPermissionMode: () => 'default',
         getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
-        isDisabled: () => false,
-        autoApprovedTools: new Set(),
-        approvalRequiredTools: new Set(),
-        nonBypassableApprovalTools: new Set(),
-        delegationTools: new Set()
+        isDisabled: () => false
       },
       toolCallIdentity: async () => ({ toolCallId: 'call' }),
       emit: (event: AgentRuntimeEvent) => {
@@ -319,13 +314,10 @@ describe('Pi approval identity', () => {
       }
     })
     const askOnce = async () => {
-      const answer = ports.approvals.ask(
-        {
-          call,
-          tool: { callId: 'c1', callKey: call.key, name: 'Bash', args: { command: 'ls' } },
-          presentation: 'stream'
-        },
-        new AbortController().signal
+      const answer = ports.approvals.authorize(
+        { ...call, tool: 'Bash', args: { command: 'ls' }, nested: false, signal: new AbortController().signal },
+        async () => false,
+        (ask) => ask()
       )
       await vi.waitFor(() => expect(toolApprovalRegistry.peek(ids.at(-1) ?? '')).toBeDefined())
       toolApprovalRegistry.dispatch(ids.at(-1)!, { approved: true })
@@ -337,5 +329,74 @@ describe('Pi approval identity', () => {
 
     expect(ids).toHaveLength(2)
     expect(ids[0]).not.toBe(ids[1])
+  })
+})
+
+describe('Pi MCP consent lifecycle', () => {
+  setupTestDatabase()
+  const id = 'builtin.knowledge'
+  const tool = 'mcp__knowledge__kb_manage'
+  const target = { name: 'kb_manage', serverId: 'knowledge', serverName: 'knowledge' }
+  const call = {
+    thread: root,
+    key: callKeyOf('parent-task'),
+    tool,
+    args: { id: 'one' },
+    nested: true,
+    parentToolCallId: 'outer'
+  }
+  function ports(onRequest: () => void) {
+    initializeBuiltinPlugins([id])
+    return createPiInteractionPorts({
+      root: () => root,
+      approval: {
+        sessionId: 's1',
+        workspacePath: '/workspace',
+        agentDataPath: '/agent',
+        additionalReadOnlyRoots: [],
+        getPermissionMode: () => 'default',
+        getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+        isDisabled: () => false,
+        mcp: new Map([[tool, target]]),
+        mountedServers: new Set([target.serverId])
+      },
+      toolCallIdentity: async () => ({ toolCallId: 'inner' }),
+      emit(event) {
+        if (event.type !== 'tool-approval-request') return
+        onRequest()
+        toolApprovalRegistry.dispatch(event.request.approvalId, { approved: true })
+      }
+    }).approvals
+  }
+
+  it('revokes a pending call when a built-in plugin is disabled and enabled again', async () => {
+    const gate = ports(() => {
+      builtinPluginState.update(id, { kind: 'plugin', enabled: false })
+      builtinPluginState.update(id, { kind: 'plugin', enabled: true })
+    })
+    const result = await gate.authorize(
+      { ...call, signal: new AbortController().signal },
+      async () => false,
+      (ask) => ask()
+    )
+    expect(result.kind).toBe('block')
+  })
+
+  it('rejects a restored answer for a different input or parent under the same task key', async () => {
+    const card = vi.fn()
+    const gate = ports(card)
+    let memo: string | undefined
+    const remember: Parameters<typeof gate.authorize>[2] = async (produce) => {
+      memo ??= JSON.stringify(await produce())
+      return JSON.parse(memo)
+    }
+    const run = (invocation: typeof call) =>
+      gate.authorize({ ...invocation, signal: new AbortController().signal }, async () => false, remember)
+    expect((await run(call)).kind).toBe('granted')
+    expect((await run(call)).kind).toBe('granted')
+    expect((await run({ ...call, args: { id: 'two' } })).kind).toBe('block')
+    expect((await run({ ...call, parentToolCallId: 'other' })).kind).toBe('block')
+    expect((await run({ ...call, nested: false })).kind).toBe('block')
+    expect(card).toHaveBeenCalledTimes(1)
   })
 })

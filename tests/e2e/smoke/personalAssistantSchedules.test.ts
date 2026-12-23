@@ -38,7 +38,7 @@ import {
 import { uiLocator } from './utils/uiLocator'
 
 const tools = {
-  cron: 'mcp__cherry_tools__cron',
+  cron: 'mcp__schedules__cron',
   read: 'schedule_read_source',
   previous: 'schedule_previous_observation',
   record: 'schedule_record_observation',

@@ -171,7 +171,7 @@ export async function validateRepositorySkillDirectory(
 export async function listNamedSkillDirectories(repoDir: string) {
   const candidates = await findAllSkillDirectories(repoDir, repoDir, 8)
 
-  const matches: Array<{ name: string; folderPath: string }> = []
+  const matches: Array<{ name: string; folderPath: string; description?: string }> = []
   for (const candidate of candidates) {
     try {
       const metadata = await parseSkillMetadata(
@@ -180,7 +180,7 @@ export async function listNamedSkillDirectories(repoDir: string) {
         'skills',
         { calculateSize: false }
       )
-      matches.push({ folderPath: candidate.folderPath, name: metadata.name })
+      matches.push({ folderPath: candidate.folderPath, name: metadata.name, description: metadata.description })
     } catch (error) {
       logger.warn('Failed to parse repository skill candidate', {
         folderPath: candidate.folderPath,

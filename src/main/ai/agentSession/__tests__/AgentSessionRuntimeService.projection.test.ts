@@ -29,6 +29,7 @@ import { BaseService } from '@main/core/lifecycle/BaseService'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY } from '@shared/ai/agentSessionApiRetry'
 import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
+import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import {
   AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY,
   type AgentSessionSlashCommand
@@ -325,6 +326,20 @@ it('delivers a native suffix under the same part ID and saves it once on stop', 
     { type: 'text', text: 'Earlier', state: 'done' },
     { type: 'text', text: 'Partial answer', state: 'done' }
   ])
+})
+
+it('replaces the queued notice when a follow-up becomes a steer and clears it on placement', async () => {
+  const f = await fixture()
+  const cache = application.get('CacheService')
+  const key = AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('root')
+  const controls = cache.getShared(key)!
+  const inputId = runtimeId<'input'>('followup')
+  cache.setShared(key, { ...controls, delivery: { inputId, status: 'queued' } })
+  await f.emit({ type: 'followup-queue', queue: [], steerIds: [inputId] })
+  expect(cache.getShared(key)?.pendingSteerIds).toEqual([inputId])
+  expect(cache.getShared(key)?.delivery).toBeUndefined()
+  await f.emit({ type: 'steer-boundary', inputIds: [inputId] })
+  expect(cache.getShared(key)?.pendingSteerIds).toEqual([])
 })
 
 it('keeps SDK backoff through an empty projection and clears it when the reply resumes', async () => {

@@ -4,40 +4,39 @@ import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { readCoordinatedMaterialDeliveryTx } from '@data/services/assistantMaterials'
-import { mcpServerService } from '@data/services/McpServerService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
-import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { assertScheduledReservationTx } from '@main/ai/agents/paScheduleAdmission'
 import { PA_SCHEDULE_DELIVERY_TOOL } from '@main/ai/agents/paScheduleSettlement'
 import { createTrustedTurn, mayDispatchScheduledWork } from '@main/ai/agentSession/paAccess'
-import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
+import { formatShellTaskCompletionNotice, type ShellClaimToken } from '@main/ai/agentSession/shellCompletion'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { outboundMediaBudgetFor, upstreamBodyLimit } from '@main/ai/messages/outboundMediaBudget'
-import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { assertOutsideManagedStorageMutation } from '@main/services/file'
+import { terminalConversationId } from '@main/services/terminal/contracts'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
-import { isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { getRawModelId } from '@shared/utils/model'
 
-import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '../agentMcpServers'
+import { buildAgentMcpServers } from '../agentMcpServers'
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { TerminalTools, terminalToolSchemas } from '../terminal/TerminalTools'
-import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
+import type { AgentRuntimeConnectInput } from '../types'
 import { coordinatorReminderHooks } from './coordinatorReminderHooks'
 import { createDurableCoordinatorMcpAuthority } from './durableCoordinatorMcp'
 import {
   COORDINATOR_TOOLS_EXTENSION,
   coordinatorToolRuntimeName,
+  coordinatorToolServer,
   createDurableCoordinatorTools,
   type CoordinatorWorkApproval
 } from './durableCoordinatorTools'
@@ -60,17 +59,18 @@ import {
   PA_SCHEDULE_DELIVERY_EXTENSION
 } from './paScheduleDeliveryTools'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
-import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
+import { isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
 import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
+import { PI_SHELL_TIMEOUT_SECONDS } from './piShellTimeout'
 import { taskRunResultHooks } from './taskRunResultHooks'
 
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
-  emit: (event: AgentRuntimeEvent) => void,
   root?: {
     contextId: string
     namespace: string
+    getRootThreadId?: () => string | undefined
     getNativeRootThreadId?: () => string | undefined
     readSubmission?: Storage['submission']
   }
@@ -80,18 +80,12 @@ export async function prepareDurableDesktop(
   const waking = input.managedScheduleWake === true
   const restricted = initializing || waking
   if (!isUniqueModelId(input.modelId)) throw new Error('Provider model required')
-  const discovery = await capturePiConnectionSnapshot(
-    input.sessionId,
-    input.agentId,
-    input.modelId,
-    input.knowledgeBaseIds
-  )
-  if (!restricted) await warmAgentMcpToolCatalogs(discovery.agent.mcps ?? [])
   const snapshot = await capturePiConnectionSnapshot(
     input.sessionId,
     input.agentId,
     input.modelId,
-    input.knowledgeBaseIds
+    input.knowledgeBaseIds,
+    !restricted
   )
   const { session, agent } = snapshot
   const getCoordinatorRootThreadId =
@@ -111,11 +105,8 @@ export async function prepareDurableDesktop(
   const agentDataPath = restricted
     ? cwd
     : await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
-  const mountedServers = resolveMountedMcpServers(agent, {
-    browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-    computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
-    channelLinked: snapshot.linkedChannel !== null
-  })
+  const builtin = snapshot.builtinMcp
+  const mountedServers = builtin.mounted
   const projectRoot =
     getCoordinatorRootThreadId && personalAssistantService.getCoordinatorBinding(session.id)?.workspaceId
   const coordinatorTools = createCoordinatorTools(Boolean(projectRoot))
@@ -128,14 +119,6 @@ export async function prepareDurableDesktop(
       )
       .map(({ name }) => coordinatorToolRuntimeName(name))
   )
-  const mountedPolicies = listBuiltinToolPolicies({ mountedServers })
-  const policies = (approval: string, enforce = false) =>
-    new Set(
-      mountedPolicies
-        .filter((policy) => policy.approval === approval && (!enforce || policy.bypassApproval === 'enforce'))
-        .map((policy) => buildPiMcpToolName(policy.serverName, policy.toolName))
-        .filter((name) => getCoordinatorRootThreadId || !coordinatorToolNames.has(name))
-    )
   const [
     native,
     tools,
@@ -160,7 +143,15 @@ export async function prepareDurableDesktop(
     getShellEnv()
   ])
   const prompt = restricted
-    ? { sections: [], childSections: [], skillPaths: [], instructions: null, inheritedInstructions: null }
+    ? {
+        sections: [],
+        childSections: [],
+        skillPaths: [],
+        instructions: null,
+        inheritedInstructions: null,
+        mcpGuidance: undefined,
+        mcpGuidanceByServer: undefined
+      }
     : await buildDurablePrompt(pi, {
         agent,
         coordinatorRoot: Boolean(getCoordinatorRootThreadId),
@@ -170,17 +161,24 @@ export async function prepareDurableDesktop(
         effectiveLanguage: snapshot.effectiveLanguage,
         modelName: snapshot.model.name ?? snapshot.model.id,
         channelLinked: snapshot.linkedChannel !== null,
-        genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
+        builtin,
+        genUiEnabled: builtin.exposure.genUiEnabled,
         disabledTools: disabled,
         knowledgeBaseScope: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, input.knowledgeBaseIds),
         skillPaths: snapshot.additionalSkillPaths,
         mcpInstructions: snapshot.mcpInstructions
       })
+  const coordinatorMetadata = new Map(
+    coordinatorTools.map(({ name }) => [
+      coordinatorToolRuntimeName(name),
+      { name, serverName: coordinatorToolServer(name) }
+    ])
+  )
   const toolPolicy: DurableToolPolicy = {
     getInteractionState: () =>
       application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId),
     getPermissionMode: () => permissionMode,
-    isDisabled: (name) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
+    isDisabled: (name) => isPiToolDisabled(disabled, name, mcp.metadata.get(name) ?? coordinatorMetadata.get(name))
   }
   const durableRoot =
     root?.getNativeRootThreadId && root.readSubmission
@@ -192,19 +190,24 @@ export async function prepareDurableDesktop(
           readSubmission: root.readSubmission
         }
       : undefined
-  const servers = buildAgentMcpServers(
-    session,
-    agent,
-    mountedServers,
-    snapshot.mcpServerSnapshots,
-    snapshot.linkedChannel,
-    agentDataPath,
-    input.knowledgeBaseIds,
-    undefined,
-    input.modelId,
-    root?.contextId,
-    restricted
-  )
+  const servers = restricted
+    ? {}
+    : buildAgentMcpServers(
+        session,
+        agent,
+        mountedServers,
+        snapshot.mcpServerSnapshots,
+        snapshot.linkedChannel,
+        agentDataPath,
+        input.knowledgeBaseIds,
+        builtin.notification,
+        input.modelId,
+        root?.contextId,
+        prompt.mcpGuidance,
+        builtin,
+        undefined,
+        prompt.mcpGuidanceByServer
+      )
   const mcp = await createDurableMcp(servers, {
     reservedToolNames: coordinatorToolNames,
     coordinator: durableRoot && {
@@ -232,52 +235,36 @@ export async function prepareDurableDesktop(
         shellEnv
       })
     const { isDisabled } = toolPolicy
-    const getExternalMcpApproval = (toolName: string): 'auto' | 'prompt' | undefined => {
-      const meta = mcp.metadata.get(toolName)
-      if (!meta) return undefined
-      const snapshotServer = snapshot.mcpServerSnapshots.get(meta.serverName)
-      if (!snapshotServer || snapshotServer.id !== meta.serverId) return undefined
-      let server = snapshotServer
-      try {
-        server = mcpServerService.getById(snapshotServer.id)
-      } catch {
-        // Last-known policy: keep the snapshot's rule if the row is missing or unreadable mid-turn.
-        server = snapshotServer
-      }
-      return isMcpToolForcePromptBySource(server, {
-        id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: meta.name }),
-        name: meta.name
-      })
-        ? 'prompt'
-        : 'auto'
-    }
     const scheduledNoticeScope = projectRoot ? 'project' : getCoordinatorRootThreadId ? 'global' : 'work'
     const managed = input.managedSchedule
     const plan =
       managed && !restricted
         ? assertScheduledReservationTx(application.get('DbService').getDb(), session.id, managed.runId, managed).plan
         : undefined
+    const canManage = () =>
+      !sandbox &&
+      !resolveAgentCapabilities(agent).hostTools?.doctor &&
+      !['shell_task_list', 'shell_task_read', 'shell_task_stop'].some(isDisabled)
     const approval = {
+      canManageShell: canManage,
       sessionId: input.sessionId,
       workspacePath: cwd,
       agentDataPath,
-      emit,
       ...toolPolicy,
       builtinRole: agent.configuration?.builtin_role,
       sandboxed: sandbox !== undefined,
       managedScheduleInitialization: initializing,
       managedScheduleWake: waking,
-      getExternalMcpApproval,
+      mcp: mcp.metadata,
+      servers: snapshot.mcpServerSnapshots,
+      mountedServers,
+      coordinatorTools: getCoordinatorRootThreadId ? coordinatorToolNames : undefined,
       isBuiltinMcpTool(name: string) {
         const meta = mcp.metadata.get(name)
         const server = meta && servers[meta.serverName]
         return !!server && server.id === undefined && mountedServers.has(server.name)
       },
       additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
-      autoApprovedTools: policies('auto'),
-      approvalRequiredTools: policies('required'),
-      nonBypassableApprovalTools: policies('required', true),
-      delegationTools: policies('delegation'),
       ...(!restricted &&
         durableRoot && {
           canUseScheduleObservation: () => currentPaScheduleObservationAllowed(durableRoot),
@@ -345,11 +332,34 @@ export async function prepareDurableDesktop(
       const loginPath = getPathFromEnvironment(env)
       // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
       const commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
+      const resolveShellWakeup = (call: { thread: string; toolCallId?: string }) => {
+        if (!canManage() || !root?.contextId || !call.toolCallId) return undefined
+        const rootThreadId = root.getRootThreadId?.()
+        if (!rootThreadId || call.thread !== rootThreadId) return undefined
+        const replyId = application
+          .get('AgentSessionRuntimeService')
+          .resolveOriginatingReplyId?.(input.sessionId, root.contextId, call.toolCallId)
+        if (!replyId) return undefined
+        return {
+          sessionId: terminalConversationId.parse(input.sessionId),
+          contextId: root.contextId,
+          nativeThreadId: call.thread,
+          replyId,
+          toolCallId: call.toolCallId
+        }
+      }
       const bash = sandbox
         ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool({ commandPrefix })))
         : terminalTools.bindDurable(
             withDurableShellTimeout(
-              tools.createBashTool({ commandPrefix, background: terminalTools.durableBackground() })
+              tools.createBashTool({
+                commandPrefix,
+                background: terminalTools.durableBackground(
+                  () => (canManage() ? PI_SHELL_TIMEOUT_SECONDS : undefined),
+                  resolveShellWakeup
+                )
+              }),
+              canManage
             )
           )
       registry.install(
@@ -451,6 +461,58 @@ export async function prepareDurableDesktop(
         }
       })
     )
+    // A replacement desktop still owes notifications for work retained by the previous connection.
+    const claims = new Map<number, { active?: ShellClaimToken; idle?: ShellClaimToken; cleanupAbort: () => void }>()
+    const settle = (taskId: number, accepted = false) => {
+      const claim = claims.get(taskId)
+      if (!claim) return
+      claims.delete(taskId)
+      claim.cleanupAbort()
+      if (claim.active) {
+        if (accepted) terminalTools.acknowledgeClaim(claim.active)
+        else terminalTools.releaseActiveClaim(claim.active, { consumeBudget: true })
+      }
+      if (accepted && claim.idle) terminalTools.acknowledgeClaim(claim.idle)
+    }
+    registry.install(
+      native.defineExtension({
+        name: 'cherry.shell-completions',
+        hooks: [
+          native.hook(native.GenerationTask, {
+            async beforeRequest(request, api, context) {
+              settle(api.taskId)
+              const live = await api.snapshot(native.LiveDoc, api.conversationId, context)
+              const first = live?.run?.turns === 0 ? live.run.notification : undefined
+              const marker = first === undefined ? undefined : await api.entry(first, context)
+              const data = marker?.kind === 'cherry.shell-task-notification' ? marker.data : undefined
+              const idle =
+                data && typeof data === 'object' && !Array.isArray(data) && typeof data.submissionId === 'string'
+                  ? terminalTools.findIdleClaimBySubmission(data.submissionId)
+                  : undefined
+              const active = terminalTools.claimActiveCompletions(String(api.conversationId))
+              if (!idle && !active) return
+              const onAbort = () => settle(api.taskId)
+              context.abortSignal?.addEventListener('abort', onAbort, { once: true })
+              claims.set(api.taskId, {
+                active: active?.token,
+                idle: idle?.token,
+                cleanupAbort: () => context.abortSignal?.removeEventListener('abort', onAbort)
+              })
+              const items = [...(idle?.tasks ?? []), ...(active?.tasks ?? [])]
+              return {
+                messages: [
+                  ...request.messages,
+                  { role: 'system' as const, content: formatShellTaskCompletionNotice(items), timestamp: Date.now() }
+                ]
+              }
+            },
+            afterResponse(message, api) {
+              settle(api.taskId, ['stop', 'length', 'toolUse'].includes(message.stopReason))
+            }
+          })
+        ]
+      })
+    )
     if (!initializing) {
       registry.install(
         native.defineExtension({
@@ -544,7 +606,7 @@ export async function prepareDurableDesktop(
       return tool !== undefined && isGenUiToolName(tool.name, tool.serverId)
     }
     // An isolated child task's parent reads only its final text and never sees a drawn UI. A child that inherits
-    // the parent's config keeps the tool, and piApprovalFacts denies its call instead.
+    // the parent's config keeps the tool, and Main denies its call instead.
     const childAgentConfig: AgentChange = {
       extensions: installed.filter(
         (extension) => extension.name !== rootDesktopName && !rootOnlyExtensions.has(extension.name)

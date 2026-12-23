@@ -418,6 +418,7 @@
   "setup.login_hint": "ติดตั้ง GitHub CLI แล้วแต่ยังไม่ได้ยืนยันตัวตน เรียกใช้ `gh auth login` ในเทอร์มินัล แล้วคลิกตรวจสอบอีกครั้ง",
   "setup.login_title": "ลงชื่อเข้าใช้ด้วย GitHub CLI",
   "setup.open_docs": "เอกสาร gh CLI",
+  "sidebar.badge.pr_status.label": "สถานะ PR",
   "toast.action_failed": "การทำงาน GitHub ล้มเหลว",
   "toast.action_success": "ดำเนินการเสร็จสิ้น",
   "toast.agent_prompt_rejected": "ไม่สามารถส่งงานไปยัง Agent ได้",

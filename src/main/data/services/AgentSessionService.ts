@@ -23,6 +23,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable as agentsTable } from '@data/db/schemas/agent'
+import { agentChannelSessionTable } from '@data/db/schemas/agentChannel'
 import {
   type AgentSessionPurpose,
   type AgentSessionRow as SessionRow,
@@ -115,7 +116,11 @@ const MAX_LIMIT = 200
 const SQLITE_INARRAY_CHUNK = 500
 type SessionEntitySearchItem = Extract<EntitySearchItem, { type: 'session' }>
 // agentId is main-only: reassignment must go through AgentLifecycleService, which settles the live runtime first.
-type AgentSessionPatch = UpdateAgentSessionDto & { agentId?: string }
+type AgentSessionPatch = Omit<UpdateAgentSessionDto, 'completed'> & {
+  agentId?: string
+  completed?: boolean
+  completedAt?: number | null
+}
 /** Main-only: `shared` puts a task run session in a workspace another session owns, without a copy. */
 export type CreateAgentSessionInput = Omit<CreateAgentSessionDto, 'workspace'> & {
   workspace: AgentSessionWorkspaceSource | { type: 'shared'; workspaceId: string }
@@ -145,6 +150,7 @@ function publishTaskReadModelChanges(taskIds: readonly string[]): void {
 
 type JoinedSessionRow = {
   session: SessionRow
+  linkedSource?: AgentSessionEntity['linkedSource'] | null
   importMetadata?: AgentSessionImportMetadata | null
   workspace: AgentWorkspaceRow
   environment?: AgentWorkspaceEnvironmentRow | null
@@ -196,9 +202,11 @@ function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
     ...(row.session.environmentId != null ? { environmentId: row.session.environmentId } : {}),
     ...(row.environment ? { environment: rowToAgentWorkspaceEnvironment(row.environment) } : {}),
     traceId: clean.traceId,
+    ...(row.linkedSource && { linkedSource: row.linkedSource }),
     ...(row.importMetadata ? { importMetadata: row.importMetadata } : {}),
     orderKey: clean.orderKey,
     lastActivityAt: timestampToISO(row.session.lastActivityAt),
+    completedAt: row.session.completedAt != null ? timestampToISO(row.session.completedAt) : null,
     createdAt: timestampToISO(row.session.createdAt),
     updatedAt: timestampToISO(row.session.updatedAt),
     deletedAt: row.session.deletedAt != null ? timestampToISO(row.session.deletedAt) : undefined
@@ -613,7 +621,9 @@ export class AgentSessionService {
       .update(sessionsTable)
       .set({
         lastActivityAt: sql`max(${sessionsTable.lastActivityAt}, ${timestamp})`,
-        updatedAt: sql`max(${sessionsTable.updatedAt}, ${timestamp})`
+        updatedAt: sql`max(${sessionsTable.updatedAt}, ${timestamp})`,
+        // Reopen only when activity strictly advances past both lastActivityAt and completedAt.
+        completedAt: sql`case when ${timestamp} > ${sessionsTable.lastActivityAt} and (${sessionsTable.completedAt} is null or ${timestamp} > ${sessionsTable.completedAt}) then null else ${sessionsTable.completedAt} end`
       })
       .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
       .returning({ id: sessionsTable.id })
@@ -1081,7 +1091,7 @@ export class AgentSessionService {
             )
           })()
 
-          const reusableQuery = tx
+          const [reusable] = tx
             .select({
               session: sessionsTable,
               workspace: agentWorkspaceTable
@@ -1097,6 +1107,7 @@ export class AgentSessionService {
                 dto.excludeSessionId ? notInArray(sessionsTable.id, [dto.excludeSessionId]) : undefined,
                 isNull(sessionsTable.model),
                 isNull(sessionsTable.localModel),
+                isNull(sessionsTable.completedAt),
                 eq(sessionsTable.isNameManuallyEdited, false),
                 sql`trim(${sessionsTable.name}) = ''`,
                 sql`NOT EXISTS (
@@ -1108,11 +1119,8 @@ export class AgentSessionService {
               )
             )
             .orderBy(desc(sessionsTable.updatedAt), asc(sessionsTable.id))
-
-          const reusableRows =
-            dto.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM ? reusableQuery.all() : reusableQuery.limit(1).all()
-
-          const reusable = reusableRows[0]
+            .limit(1)
+            .all()
           if (reusable) {
             const now = Date.now()
             this.advanceLastActivityAtTx(tx, reusable.session.id, now)
@@ -1133,18 +1141,7 @@ export class AgentSessionService {
               .limit(1)
               .all()
             if (!updatedSession.length) throw DataApiErrorFactory.notFound('Session', reusable.session.id)
-            const duplicateDeletion =
-              dto.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM
-                ? this.cascadeDeleteSessionRowsTx(tx, reusableRows.slice(1))
-                : { deletedIds: [], taskScheduleIds: [], deliveryResults: [], touchedRunReports: false }
-            return {
-              session: rowToSession(updatedSession[0]),
-              created: false,
-              deletedDuplicateSessionIds: duplicateDeletion.deletedIds,
-              taskScheduleIds: duplicateDeletion.taskScheduleIds,
-              deliveryResults: duplicateDeletion.deliveryResults,
-              touchedRunReports: duplicateDeletion.touchedRunReports
-            }
+            return { session: rowToSession(updatedSession[0]), created: false }
           }
 
           this.createTx(tx, reservedId, {
@@ -1170,14 +1167,7 @@ export class AgentSessionService {
             .all()
           if (!created) throw DataApiErrorFactory.notFound('Session', reservedId)
 
-          return {
-            session: rowToSession(created),
-            created: true,
-            deletedDuplicateSessionIds: [],
-            taskScheduleIds: [],
-            deliveryResults: [],
-            touchedRunReports: false
-          }
+          return { session: rowToSession(created), created: true }
         }),
       {
         ...defaultHandlersFor('Session', reservedId),
@@ -1185,23 +1175,12 @@ export class AgentSessionService {
       }
     )
 
-    publishTaskReadModelChanges(result.taskScheduleIds)
-    this.notifyReadModelChange(
-      [...(result.created ? [result.session.id] : []), ...result.deletedDuplicateSessionIds],
-      'membership',
-      undefined,
-      { touchedRunReports: result.touchedRunReports }
-    )
-    getDataService('AgentSessionMessageService').publishDeliveryChanges(result.deliveryResults)
-    if (result.deletedDuplicateSessionIds.length > 0) {
-      evictAgentWorkbenchTabGroups(result.deletedDuplicateSessionIds)
-      pinService.notifyPurged()
-    }
+    this.notifyReadModelChange([result.session.id], result.created ? 'membership' : 'projection')
     return {
       session: result.session,
       created: result.created,
-      deletedDuplicateSessionIds: result.deletedDuplicateSessionIds,
-      deliveryResults: result.deliveryResults
+      deletedDuplicateSessionIds: [],
+      deliveryResults: []
     }
   }
 
@@ -1253,6 +1232,10 @@ export class AgentSessionService {
     const agentFilter = query.agentId ? eq(sessionsTable.agentId, query.agentId) : undefined
     const workspaceFilter = query.workspaceId ? eq(sessionsTable.workspaceId, query.workspaceId) : undefined
     const idFilter = query.ids ? inArray(sessionsTable.id, query.ids) : undefined
+    const linkedSource = sql<'scheduled' | 'channel' | null>`CASE
+      WHEN EXISTS (SELECT 1 FROM ${agentTaskConversationTable} WHERE ${agentTaskConversationTable.sessionId} = ${sessionsTable.id}) THEN 'scheduled'
+      WHEN EXISTS (SELECT 1 FROM ${agentChannelSessionTable} WHERE ${agentChannelSessionTable.sessionId} = ${sessionsTable.id}) THEN 'channel'
+    END`
     const taskIdFilter = query.taskId
       ? inArray(sessionsTable.id, agentTaskConversationService.linkedSessionIdsQuery(db, query.taskId))
       : undefined
@@ -1271,6 +1254,7 @@ export class AgentSessionService {
       const pinRows = db
         .select({
           session: sessionsTable,
+          linkedSource,
           importMetadata: importedMetadataSql(sessionsTable.id),
           workspace: agentWorkspaceTable,
           environment: agentWorkspaceEnvironmentTable,
@@ -1355,6 +1339,7 @@ export class AgentSessionService {
     const sessionRows = db
       .select({
         session: sessionsTable,
+        linkedSource,
         importMetadata: importedMetadataSql(sessionsTable.id),
         workspace: agentWorkspaceTable,
         environment: agentWorkspaceEnvironmentTable
@@ -1471,6 +1456,11 @@ export class AgentSessionService {
     if (dto.agentId !== undefined) patch.agentId = dto.agentId
     if (dto.groupId !== undefined) patch.groupId = dto.groupId
     if (dto.model !== undefined) patch.model = dto.model
+    if (dto.completedAt !== undefined) {
+      patch.completedAt = dto.completedAt
+    } else if (dto.completed !== undefined) {
+      patch.completedAt = dto.completed ? Date.now() : null
+    }
     if (Object.keys(patch).length === 0) return this.getById(id)
 
     const result = withSqliteErrors(
@@ -1566,9 +1556,17 @@ export class AgentSessionService {
     // The previous Agent's tasks can no longer run in it; their links stay as history.
     const clearedTaskScheduleIds = reassigned ? this.getTaskScheduleIdsForSessionIdsTx(tx, [id]) : []
     if (reassigned) agentTaskConversationService.unbindSessionsTx(tx, [id])
+    const completionOnly = Object.keys(patch).length === 1 && Object.prototype.hasOwnProperty.call(patch, 'completedAt')
     const [row] = tx
       .update(sessionsTable)
-      .set(reassigned ? { ...patch, localModel: null } : patch)
+      .set(
+        reassigned
+          ? { ...patch, localModel: null }
+          : completionOnly
+            ? // Keep completion toggles from bumping updatedAt ahead of newer empty placeholders.
+              { ...patch, updatedAt: sessionsTable.updatedAt }
+            : patch
+      )
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
       .returning()
       .all()

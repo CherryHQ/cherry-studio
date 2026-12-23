@@ -21,7 +21,7 @@ import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 import { coordinatorReminderHooks } from './coordinatorReminderHooks'
 import { createDurableCoordinatorTools } from './durableCoordinatorTools'
 
-const cron = 'mcp__cherry_tools__cron'
+const cron = 'mcp__schedules__cron'
 
 const context = BACKGROUND_CONTEXT
 const statusCall = (id: string, args: Record<string, string> = {}) =>
@@ -113,17 +113,9 @@ describe('cron runs through the native coordinator tool', () => {
           readSubmission: storage.submission.bind(storage)
         },
         {
-          sessionId: owner.sessionId,
-          workspacePath: '/tmp',
-          agentDataPath: '/tmp',
-          additionalReadOnlyRoots: [],
           getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
           getPermissionMode: () => 'default',
-          isDisabled: () => false,
-          autoApprovedTools: new Set([cron]),
-          approvalRequiredTools: new Set(),
-          nonBypassableApprovalTools: new Set(),
-          delegationTools: new Set()
+          isDisabled: () => false
         },
         createCoordinatorTools()
       )
@@ -183,9 +175,9 @@ describe('cron runs through the native coordinator tool', () => {
     const results = [
       cron,
       'schedule_run_status',
-      'mcp__cherry_tools__list_schedule_plans',
-      'mcp__cherry_tools__create_schedule_plan',
-      'mcp__cherry_tools__change_schedule_plan'
+      'mcp__workspace__list_schedule_plans',
+      'mcp__workspace__create_schedule_plan',
+      'mcp__workspace__change_schedule_plan'
     ].map((toolName) => ({
       role: 'toolResult' as const,
       toolName,

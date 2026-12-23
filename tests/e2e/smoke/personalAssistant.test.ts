@@ -73,7 +73,7 @@ test('creates an Agent only after the user approves its configuration in Persona
   await send(page, prompt)
   const turn = await model.user('receive the setup request', prompt)
   const request = modelInputId(inspectRequest(turn).currentUserText)
-  const create = 'mcp__assistant__create_agent'
+  const create = 'mcp__workspace__create_agent'
   const found = await callTool(model, turn, 'discover the Assistant tool', paTools.search, { query: create, limit: 1 })
   expect(toolText(found.request, found.call)).toContain(create)
   const instructions = 'Check the release notes for missing changes.'
@@ -84,7 +84,7 @@ test('creates an Agent only after the user approves its configuration in Persona
   expect(agents()).toEqual([])
   await approval.getByRole('button', { name: 'Approve', exact: true }).click()
   const created = await model.follow('receive the reviewed creation', call)
-  expect(agents()).toEqual([{ instructions }])
+  expect(agents(), toolText(created, call)).toEqual([{ instructions }])
   await expect(approval).toHaveCount(0)
   const message = 'The new reviewer is ready.'
   const published = await callTool(model, created, 'confirm the creation', paTools.publish, {
@@ -690,7 +690,7 @@ test('publishes one revisable result across two Personal Assistant windows and r
   await expect(activeProcess.getByText('Delivered', { exact: true })).toBeVisible()
   await expect(activeProcess).not.toContainText(privateText)
   await firstPage.screenshot({ path: testInfo.outputPath('updated-activity.png') })
-  await activeProcess.getByText('Mcp assistant files read file', { exact: true }).click()
+  await activeProcess.getByRole('button', { name: 'Read files', exact: true }).click()
   await expect(activeProcess).toContainText('filename')
   await expect(activeProcess).toContainText(independent.marker)
   await expect(activeProcess).not.toContainText(template.marker)

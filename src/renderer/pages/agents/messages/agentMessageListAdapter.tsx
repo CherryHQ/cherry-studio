@@ -10,7 +10,7 @@ import {
   pickMessageLeafActions,
   pickMessageLeafState
 } from '@renderer/components/chat/messages/messageListProviderBuilder'
-import { buildAgentSessionTurnDiffModel } from '@renderer/components/chat/messages/tools/model/agentTurnDiffModel'
+import { useChangedTurnIds, useTurnChanges } from '@renderer/components/chat/messages/tools/model/useSessionChanges'
 import { hasPartParentToolCallId } from '@renderer/components/chat/messages/tools/toolParentMetadata'
 import {
   DEFAULT_MESSAGE_LIST_CONFIG,
@@ -90,10 +90,16 @@ export function scrollAgentMessageListToEnd(topicId: string): void {
   agentMessageListRuntimes.get(topicId)?.scrollToBottom()
 }
 
+function isVisibleFallbackPart(part: CherryMessagePart): boolean {
+  if (isHiddenPart(part)) return false
+  if (part.type === 'text' || part.type === 'reasoning') return part.text.trim().length > 0
+  return true
+}
+
 function withTerminalErrorFallback(
   messages: CherryUIMessage[],
   partsByMessageId: MessagePartRows,
-  noResponseMessage: string
+  fallbackMessages: { noContent: string; interrupted: string }
 ): MessagePartRows {
   const replacements = new Map<string, CherryMessagePart[]>()
 
@@ -104,7 +110,7 @@ function withTerminalErrorFallback(
     const resolvedParts = messageProjectionService.ownsRowParts(parts)
       ? messageProjectionService.readParts(parts)
       : parts
-    const hasVisiblePart = resolvedParts.some((part) => !isHiddenPart(part))
+    const hasVisiblePart = resolvedParts.some((part) => isVisibleFallbackPart(part))
     if (message.metadata?.provenance && hasVisiblePart) continue
     if (message.metadata?.importedHistory) {
       if (status === 'error' || !hasVisiblePart) {
@@ -115,16 +121,21 @@ function withTerminalErrorFallback(
       }
       continue
     }
-    const needsFallback =
-      (status === 'error' && !resolvedParts.some((part) => part.type === 'data-error')) ||
-      (status === 'success' && !hasVisiblePart)
-    if (!needsFallback) continue
+    const isEmptySuccess = status === 'success' && !hasVisiblePart
+    const isMissingErrorPart = status === 'error' && !resolvedParts.some((part) => part.type === 'data-error')
+    if (!isEmptySuccess && !isMissingErrorPart) continue
 
     replacements.set(message.id, [
       ...resolvedParts,
       {
         type: 'data-error',
-        data: { name: 'AgentRuntimeError', message: noResponseMessage, stack: null }
+        data: {
+          name: 'AgentRuntimeError',
+          message: isEmptySuccess ? fallbackMessages.noContent : fallbackMessages.interrupted,
+          stack: null,
+          i18nKey: isEmptySuccess ? 'turn.no_content' : 'turn.interrupted',
+          errorSource: 'local'
+        }
       }
     ])
   }
@@ -218,6 +229,17 @@ const requireWorkspaceFilePath = (workspacePath: string | undefined, rawPath: st
   return resolved
 }
 
+function TurnChangesFooter({
+  id,
+  onReview
+}: {
+  id: string
+  onReview: NonNullable<MessageListActions['openDiffReview']>
+}) {
+  const summary = useTurnChanges(id)
+  return summary ? <AgentTurnDiffBar summary={summary} onReview={onReview} /> : null
+}
+
 export function useAgentMessageListProviderValue({
   topic,
   forkSource,
@@ -279,7 +301,11 @@ export function useAgentMessageListProviderValue({
     >()
   )
   const displayPartsByMessageId = useMemo(
-    () => withTerminalErrorFallback(messages, partsByMessageId, t('error.no_response')),
+    () =>
+      withTerminalErrorFallback(messages, partsByMessageId, {
+        noContent: t('error.turn.no_content'),
+        interrupted: t('error.turn.interrupted')
+      }),
     [messages, partsByMessageId, t]
   )
   const visibleMessages = useMemo(() => {
@@ -574,46 +600,16 @@ export function useAgentMessageListProviderValue({
       ...renderConfig,
       keepIntermediateAssistantText: true,
       expandToolSteps: false,
-      expandLiveToolSteps: true
+      expandLiveToolSteps: false
     }),
     [renderConfig]
   )
 
-  const turnDiffModel = useMemo(
-    () =>
-      normalInteractionsEnabled && openDiffReview
-        ? buildAgentSessionTurnDiffModel(timelineMessages, displayPartsByMessageId, workspacePath)
-        : null,
-    [displayPartsByMessageId, normalInteractionsEnabled, openDiffReview, timelineMessages, workspacePath]
-  )
-
-  const turnDiffBarCacheRef = useRef(
-    new Map<
-      string,
-      {
-        fingerprint: string
-        onReview: MessageListActions['openDiffReview']
-        node: ReactNode
-      }
-    >()
-  )
-
+  const changedTurnIds = useChangedTurnIds(sessionId)
   const diffFooters = useMemo<ReadonlyMap<string, ReactNode> | undefined>(() => {
-    if (!normalInteractionsEnabled || !openDiffReview || !turnDiffModel || turnDiffModel.turns.length === 0) {
-      turnDiffBarCacheRef.current.clear()
-      return undefined
-    }
+    if (!normalInteractionsEnabled || !openDiffReview || !changedTurnIds?.size) return undefined
     const liveIds = new Set(displayStreamingLayers?.liveMessageIds ?? [])
     const nextMap = new Map<string, ReactNode>()
-    const nextCache = new Map<
-      string,
-      {
-        fingerprint: string
-        onReview: MessageListActions['openDiffReview']
-        node: ReactNode
-      }
-    >()
-
     for (const row of visibleRows) {
       if (row.message.role !== 'assistant' || row.kind === 'marker' || row.kind === 'interrupted') continue
       if (row.isRunBoundary === false) continue
@@ -621,24 +617,10 @@ export function useAgentMessageListProviderValue({
       if (status === 'pending' || liveIds.has(row.id)) continue
 
       const turnId = row.sourceMessageId ?? row.id
-      const summary = turnDiffModel.turnById.get(turnId)
-      if (!summary) continue
-
-      const cached = turnDiffBarCacheRef.current.get(row.id)
-      const node =
-        cached && cached.fingerprint === summary.fingerprint && cached.onReview === openDiffReview ? (
-          cached.node
-        ) : (
-          <AgentTurnDiffBar summary={summary} onReview={openDiffReview} />
-        )
-
-      nextMap.set(row.id, node)
-      nextCache.set(row.id, { fingerprint: summary.fingerprint, onReview: openDiffReview, node })
+      if (changedTurnIds.has(turnId)) nextMap.set(row.id, <TurnChangesFooter id={turnId} onReview={openDiffReview} />)
     }
-
-    turnDiffBarCacheRef.current = nextCache
-    return nextMap.size > 0 ? nextMap : undefined
-  }, [displayStreamingLayers?.liveMessageIds, normalInteractionsEnabled, openDiffReview, turnDiffModel, visibleRows])
+    return nextMap.size ? nextMap : undefined
+  }, [changedTurnIds, displayStreamingLayers?.liveMessageIds, normalInteractionsEnabled, openDiffReview, visibleRows])
 
   const messageFooters = useMemo(() => {
     if (!firstTurnActivity || !normalInteractionsEnabled) return diffFooters

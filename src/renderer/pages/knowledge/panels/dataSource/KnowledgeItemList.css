@@ -1,0 +1,6 @@
+@layer app {
+  /* The positioning wrapper also overlaps nearby headers. Its content inherits this rule. */
+  [data-radix-popper-content-wrapper]:has(> .knowledge-sort-tooltip) {
+    pointer-events: none;
+  }
+}

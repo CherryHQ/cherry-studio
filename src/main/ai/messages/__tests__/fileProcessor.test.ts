@@ -36,6 +36,7 @@ vi.mock('@application', async () => {
   return mockApplicationFactory(overrides)
 })
 
+import { makeWhiteLetterPng } from '../../__tests__/fixtures/transparentPng'
 import { CompressedImageCache, compressImagePayload, materializeNativeFilePart } from '../fileProcessor'
 
 const filePart = (p: Partial<FileUIPart>): FileUIPart => ({
@@ -486,6 +487,55 @@ describe('compressImagePayload — CherryIN image compression', () => {
     expect(png.length).toBeLessThan(128 * 1024)
     const out = await compressImagePayload(png, 'image/png', 'full', { filename: 'icon.png' })
     expect(out).toBeNull()
+  })
+
+  it.each(['full', 'preserve-geometry'] as const)(
+    'preserves white lettering and transparency in %s mode',
+    async (mode) => {
+      const png = await makeWhiteLetterPng()
+      expect(png.length).toBeGreaterThanOrEqual(128 * 1024)
+      const out = await compressImagePayload(png, 'image/png', mode)
+      expect(out?.mediaType).toBe('image/png')
+      expect(out!.base64.length).toBeLessThan(png.toString('base64').length)
+      const decoded = sharp(Buffer.from(out!.base64, 'base64'))
+      expect((await decoded.stats()).isOpaque).toBe(false)
+      const pixels = await decoded.raw().toBuffer()
+      expect(pixels[3]).toBe(0)
+      const center = (140 * 420 + 210) * 4
+      expect([...pixels.subarray(center, center + 4)]).toEqual([255, 255, 255, 255])
+    }
+  )
+
+  it('keeps a transparent PNG when lossless recompression saves no bytes', async () => {
+    const textured = await makeTexturedPng(420, 280, { transparentCorner: true })
+    const png = await sharp(textured).png({ compressionLevel: 9 }).toBuffer()
+    expect(png.length).toBeGreaterThanOrEqual(128 * 1024)
+    expect(await compressImagePayload(png, 'image/png', 'full')).toBeNull()
+  })
+
+  it('retains transparency when the resized PNG still exceeds 128 KiB', async () => {
+    const texture = await makeTexturedPng(1980, 480)
+    const png = await sharp(texture)
+      .extend({ left: 420, background: 'transparent' })
+      .composite([{ input: await makeWhiteLetterPng(), left: 0, top: 100 }])
+      .png({ compressionLevel: 0 })
+      .toBuffer()
+    const out = await compressImagePayload(png, 'image/png', 'full')
+    expect(out?.mediaType).toBe('image/png')
+    const bytes = Buffer.from(out!.base64, 'base64')
+    expect(bytes.length).toBeGreaterThan(128 * 1024)
+    expect(await sharp(bytes).metadata()).toMatchObject({ format: 'png', width: 2000, height: 400 })
+    const pixels = await sharp(bytes).raw().toBuffer()
+    expect(pixels[3]).toBe(0)
+    const center = (200 * 2000 + 175) * 4
+    expect([...pixels.subarray(center, center + 4)]).toEqual([255, 255, 255, 255])
+  })
+
+  it('keeps large transparent WebP bytes when no resize is needed', async () => {
+    const png = await makeTexturedPng(640, 480, { transparentCorner: true })
+    const webp = await sharp(png).webp({ lossless: true }).toBuffer()
+    expect(webp.length).toBeGreaterThanOrEqual(128 * 1024)
+    expect(await compressImagePayload(webp, 'image/webp', 'full')).toBeNull()
   })
 
   it('isolates cache entries by compression mode and preserves mediaType on cache hits', async () => {

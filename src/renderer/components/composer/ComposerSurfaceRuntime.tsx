@@ -88,7 +88,7 @@ import {
 } from './composerPaste'
 import { createComposerEditorPreset } from './composerPreset'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
-import { ComposerSurfaceFrame } from './ComposerSurfaceFrame'
+import { ComposerSurfaceFrame, ComposerTools } from './ComposerSurfaceFrame'
 import { createComposerTokenContent } from './composerTokenMarkers'
 import { COMPOSER_TOKEN_NODE_NAME, type ComposerTokenRenderer } from './ComposerTokenNode'
 import {
@@ -270,6 +270,7 @@ export interface ComposerSurfaceEditingState {
   description?: string
   sendLabel?: string
   cancelDisabled?: boolean
+  saveDisabled?: boolean
   messageId: string
   highlightKey?: number
   onCancel: () => void
@@ -2287,16 +2288,18 @@ export default function ComposerSurfaceRuntime({
     }
 
     const currentQuickPanel = getQuickPanel()
-    const nextList = createUnifiedPanelOptions({
+    const nextOptions = createUnifiedPanelOptions({
       inputAdapter,
       initialSearchText: rootQuickPanelInitialSearchText,
       queryAnchor: rootQuickPanelQueryAnchor,
       triggerInfo: rootQuickPanelTriggerInfo
-    }).list
+    })
+    const nextList = nextOptions.list
+    const nextIsLoading = Boolean(nextOptions.isLoading)
     // Fold the launcher registry version into the dedup key so a launcher that re-registers with an
     // identical display signature but a different action payload (e.g. the MCP status launcher after a
     // status/scope change) still refreshes the open root panel instead of keeping its stale action closure.
-    const nextListSignature = `${toolLaunchersVersion}${getQuickPanelItemsSignature(nextList)}`
+    const nextListSignature = `${toolLaunchersVersion}${nextIsLoading ? '1' : '0'}${getQuickPanelItemsSignature(nextList)}`
     const previous = unifiedPanelListRefreshKeyRef.current
     // Display-only signatures cannot see a static root item (e.g. an agent skill row) that is rebuilt with
     // an unchanged display but a new action closure capturing fresh state (selectedSkills, active topic, ...).
@@ -2314,7 +2317,8 @@ export default function ComposerSurfaceRuntime({
       leadingItems: rootPanelLeadingItems,
       additionalItems: rootPanelAdditionalItems
     }
-    currentQuickPanel.updateList(nextList)
+    if (nextIsLoading) currentQuickPanel.updateList(nextList, { isLoading: true })
+    else currentQuickPanel.updateList(nextList)
   }, [
     createUnifiedPanelOptions,
     getQuickPanel,
@@ -2358,12 +2362,12 @@ export default function ComposerSurfaceRuntime({
   const onSaveEditing = editingState?.onSave
   const saveEditingDraft = useCallback(() => {
     if (!editor || !onSaveEditing) return
-    if (sendDisabled) {
+    if (editingState?.saveDisabled ?? sendDisabled) {
       showBlockedSendReason()
       return
     }
     void onSaveEditing(serializeComposerDocument(editor))
-  }, [editor, onSaveEditing, sendDisabled, showBlockedSendReason])
+  }, [editor, onSaveEditing, editingState?.saveDisabled, sendDisabled, showBlockedSendReason])
 
   const handleExpandControlClick = useCallback(() => {
     if (hasCustomHeight) {
@@ -2510,16 +2514,14 @@ export default function ComposerSurfaceRuntime({
   const compactControls = renderCompactControls?.(inputAdapter, unifiedPanelControl)
   const ExpandIcon = hasCustomHeight ? Minimize2 : Maximize2
   const sendAction = showPauseButton ? (
-    <Tooltip content={t('chat.input.pause')} placement="top" asChild>
-      <button
-        data-ui="chat.composer.action.pause"
-        type="button"
-        className="text-error flex size-7.5 shrink-0 items-center justify-center rounded-full hover:bg-accent"
-        aria-label={t('chat.input.pause')}
-        onClick={() => void onPause()}>
-        <CirclePause size={20} />
-      </button>
-    </Tooltip>
+    <button
+      data-ui="chat.composer.action.pause"
+      type="button"
+      className="text-error flex size-7.5 shrink-0 items-center justify-center rounded-full hover:bg-accent"
+      aria-label={t('chat.input.pause')}
+      onClick={() => void onPause()}>
+      <CirclePause size={20} />
+    </button>
   ) : (
     <SendMessageButton
       sendMessage={sendDraft}
@@ -2555,30 +2557,26 @@ export default function ComposerSurfaceRuntime({
           </Tooltip>
         ) : null}
         {onSaveEditing ? (
-          <Tooltip content={t('common.save')}>
-            <Button
-              type="button"
-              onClick={saveEditingDraft}
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground! shrink-0 rounded-full hover:bg-accent hover:text-foreground!"
-              aria-label={t('common.save')}>
-              <Check size={14} />
-            </Button>
-          </Tooltip>
-        ) : null}
-        <Tooltip content={t('chat.input.cancel_editing')}>
           <Button
             type="button"
-            onClick={editingState.onCancel}
-            disabled={editingState.cancelDisabled}
+            onClick={saveEditingDraft}
             variant="ghost"
             size="icon-sm"
             className="text-muted-foreground! shrink-0 rounded-full hover:bg-accent hover:text-foreground!"
-            aria-label={t('chat.input.cancel_editing')}>
-            <X size={14} />
+            aria-label={t('common.save')}>
+            <Check size={14} />
           </Button>
-        </Tooltip>
+        ) : null}
+        <Button
+          type="button"
+          onClick={editingState.onCancel}
+          disabled={editingState.cancelDisabled}
+          variant="ghost"
+          size="icon-sm"
+          className="text-muted-foreground! shrink-0 rounded-full hover:bg-accent hover:text-foreground!"
+          aria-label={t('chat.input.cancel_editing')}>
+          <X size={14} />
+        </Button>
       </div>
     </div>
   ) : null
@@ -2649,7 +2647,7 @@ export default function ComposerSurfaceRuntime({
           data-ui="part:composer-input"
           data-composer-editor-frame=""
           className={cn(
-            'group/composer-editor relative flex min-w-0 flex-1 overflow-hidden transition-[height] ease-out',
+            'relative flex min-w-0 flex-1 overflow-hidden transition-[height] ease-out',
             editingState && 'mt-2'
           )}
           onTransitionEnd={handleTransitionEnd}
@@ -2692,6 +2690,7 @@ export default function ComposerSurfaceRuntime({
         </div>
         {/* Keep the trailing actions container mounted at one child index across compact transitions so
             stateful composer controls (e.g. model pickers) preserve open popovers instead of remounting. */}
+
         <div
           data-ui="part:composer-actions"
           data-composer-actions=""
@@ -2701,25 +2700,27 @@ export default function ComposerSurfaceRuntime({
               ? 'flex shrink-0 flex-row items-center gap-1'
               : 'relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25'
           }>
-          {isCompact ? null : (
-            <div
-              data-composer-fit-group=""
-              className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
-              {leftControls}
+          <ComposerTools left={leftControls} accessory={sendAccessoryElement}>
+            {isCompact ? null : (
+              <div
+                data-composer-fit-group=""
+                className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
+                {leftControls}
+              </div>
+            )}
+            <div className={cn('flex flex-row items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
+              {isCompact ? compactControls : null}
+              <div
+                data-composer-fit-group=""
+                className={cn(
+                  'flex items-center gap-1',
+                  isCompact ? 'shrink-0' : '-m-[3px] min-w-0 shrink overflow-hidden p-[3px]'
+                )}>
+                {sendAccessoryElement}
+              </div>
+              <div className="flex shrink-0 items-center">{sendAction}</div>
             </div>
-          )}
-          <div className={cn('flex flex-row items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
-            {isCompact ? compactControls : null}
-            <div
-              data-composer-fit-group=""
-              className={cn(
-                'flex items-center gap-1',
-                isCompact ? 'shrink-0' : '-m-[3px] min-w-0 shrink overflow-hidden p-[3px]'
-              )}>
-              {sendAccessoryElement}
-            </div>
-            <div className="flex shrink-0 items-center">{sendAction}</div>
-          </div>
+          </ComposerTools>
         </div>
       </div>
     </ComposerSurfaceFrame>
@@ -2759,20 +2760,22 @@ export default function ComposerSurfaceRuntime({
           onDragLeave={handleDragLeave}
           onDragOver={handleDragOver}
           onDrop={handleDrop}>
+          {/* The tray tucks under the input bar, so notices go above it rather than between. */}
+          {aboveControls ? queueContent : null}
           {aboveControls ? (
-            <div className="relative z-0 mx-6 -mb-2.5 min-w-0 rounded-t-[14px] bg-muted/65 px-2.5 pt-1 pb-3.5 dark:bg-muted/35">
+            <div className="relative z-0 -mb-4 min-w-0 rounded-t-2xl bg-muted/65 px-2.5 pt-1 pb-5 dark:bg-muted/35">
               {aboveControls}
             </div>
           ) : null}
           {belowControls ? (
             <div className="mb-6 rounded-[20px] bg-muted/45 pb-1.5 dark:bg-muted/25">
-              {queueContent}
+              {aboveControls ? null : queueContent}
               {inputbarStack}
               <div className="min-w-0 px-2 pt-0.5">{belowControls}</div>
             </div>
           ) : (
             <>
-              {queueContent}
+              {aboveControls ? null : queueContent}
               {inputbarStack}
             </>
           )}

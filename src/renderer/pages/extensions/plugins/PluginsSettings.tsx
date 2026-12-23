@@ -23,6 +23,7 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
   uiPluginRegistry,
   type UiPluginRegistry,
+  usePluginsI18nVersion,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
@@ -96,8 +97,9 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
         onClick={handleOpen}
         onKeyDown={(event) => activateRowOnKeyDown(event, handleOpen)}
         className="cursor-pointer bg-transparent py-1">
-        <SettingRow className="flex-nowrap gap-4">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+        <SettingRow>
+          {/* The basis keeps the badges readable: below it the controls wrap instead of squeezing this column. */}
+          <div className="flex min-w-0 grow basis-40 items-center gap-3">
             {logoDataUrl ? (
               <img
                 src={logoDataUrl}
@@ -146,7 +148,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
               {description && <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{description}</p>}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
+          <div className="ml-auto flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
             <Switch
               size="sm"
               aria-label={title}
@@ -242,9 +244,12 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
   )
 
   const truePlugins = useMemo(() => catalog.filter(isTruePlugin), [catalog])
+  const pluginIds = useMemo(() => truePlugins.map((item) => item.id), [truePlugins])
+  const localeVersion = usePluginsI18nVersion(pluginIds)
   const builtinBadgeLabel = t('settings.plugins.builtinBadge')
 
   const preparedCatalog = useMemo<readonly PreparedPluginItem[]>(() => {
+    void localeVersion
     void uiSnapshot.version
     const configureLabel = t('settings.plugins.configure')
     const detailsLabel = t('settings.plugins.details')
@@ -253,7 +258,9 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
       const settingsEntry = registry.getSettingsPage(item.id)
       const pluginNs = [getPluginI18nNamespace(item.id), 'translation']
       const title = settingsEntry
-        ? String(t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: item.id }))
+        ? String(
+            t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: item.display?.displayName ?? item.id })
+          )
         : (item.display?.displayName ?? item.id)
       const description = settingsEntry?.contribution.descriptionKey
         ? String(t(settingsEntry.contribution.descriptionKey, { ns: pluginNs, defaultValue: '' }))
@@ -267,7 +274,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
 
       return { item, title, description, pluginIcon, haystack, buttonLabel }
     })
-  }, [registry, t, truePlugins, uiSnapshot.version])
+  }, [registry, t, truePlugins, uiSnapshot.version, localeVersion])
 
   const filteredCatalog = useMemo(() => {
     const keywords = deferredSearchText.trim().toLowerCase().split(/\s+/).filter(Boolean)
@@ -322,7 +329,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
               onSearch={setSearchText}
               value={searchText}
               placeholder={t('common.search')}
-              tooltip={t('common.search')}
+              label={t('common.search')}
               variant="settings"
             />
             {extensionsCtx && <ExtensionsAddMenu context="plugins" />}

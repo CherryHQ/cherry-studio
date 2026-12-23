@@ -12,7 +12,6 @@ import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 
 const agentPageMocks = vi.hoisted(() => ({
-  openRoute: vi.fn(),
   historyOnActiveRecordChange: undefined as ((sessionId: string | null) => void) | undefined,
   historyOnPending: undefined as ((id: string | null) => void) | undefined,
   workspace: {
@@ -78,7 +77,7 @@ const agentPageMocks = vi.hoisted(() => ({
   setClassicLayoutRightPaneOpenOverride: vi.fn(),
   setShowSidebar: vi.fn(),
   closeConversationTabs: vi.fn(),
-  sessionDisplayMode: 'time' as 'time' | 'workdir' | 'agent',
+  sessionDisplayMode: 'time' as 'time' | 'workdir' | 'agent' | 'status',
   sessionPanePosition: 'right' as 'left' | 'right',
   isActiveTab: false,
   showSidebar: false,
@@ -176,7 +175,7 @@ vi.mock('@data/hooks/usePreference', async () => {
           agentPageMocks.showSidebar = Boolean(nextValue)
           agentPageMocks.setShowSidebar(nextValue)
         } else if (key === 'agent.session.display_mode') {
-          agentPageMocks.sessionDisplayMode = nextValue as 'time' | 'workdir' | 'agent'
+          agentPageMocks.sessionDisplayMode = nextValue as 'time' | 'workdir' | 'agent' | 'status'
         } else if (key === 'agent.session.position') {
           agentPageMocks.sessionPanePosition = nextValue as 'left' | 'right'
         }
@@ -187,6 +186,10 @@ vi.mock('@data/hooks/usePreference', async () => {
     }
   }
 })
+
+vi.mock('@renderer/hooks/agent/useAgentSessionStreamStatuses', () => ({
+  useAgentSessionStreamStatuses: () => new Map()
+}))
 
 vi.mock('@renderer/data/hooks/useCache', async () => {
   const React = await import('react')
@@ -317,10 +320,6 @@ vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
   )
 }))
 
-vi.mock('@renderer/services/mainWindowNavigation', () => ({
-  openRoute: agentPageMocks.openRoute
-}))
-
 vi.mock('@renderer/hooks/tab', () => {
   const updateTab = (_id: string, updates: { metadata: Record<string, unknown> }) => {
     agentPageMocks.tabMetadata = updates.metadata
@@ -357,7 +356,6 @@ vi.mock('@renderer/services/EventService', () => ({
 vi.mock('react-i18next', () => {
   const t = (key: string, options?: { name?: string }) =>
     ({
-      'agent.manage.title': '管理智能体',
       'agent.session.list.title': '任务',
       'common.back': '返回',
       'settings.about.feedback.agent.description': '使用内置的问题反馈 Agent 获取使用帮助或提交反馈。',
@@ -531,7 +529,6 @@ vi.mock('../AgentSidePanel', () => ({
     historyRecordsActive,
     agentSessionsSource,
     onAddAgent,
-    onManageAgents,
     onOpenHistoryRecords,
     onSetPanePosition,
     onCreateSession,
@@ -598,11 +595,6 @@ vi.mock('../AgentSidePanel', () => ({
           }>
           Create workspace session without agent
         </button>
-        {onManageAgents && (
-          <button type="button" onClick={() => void onManageAgents()}>
-            agent.manage.title
-          </button>
-        )}
       </div>
     )
   }
@@ -616,7 +608,6 @@ vi.mock('@renderer/components/chat/resourceList/AgentResourceList', () => ({
     agentSessionsSource,
     onAddAgent,
     onActiveAgentDeleted,
-    onManageAgents,
     onOpenHistoryRecords,
     onSelectedAgentClick
   }: {
@@ -626,7 +617,6 @@ vi.mock('@renderer/components/chat/resourceList/AgentResourceList', () => ({
     agentSessionsSource?: unknown
     onAddAgent?: () => void | Promise<void>
     onActiveAgentDeleted?: (agentId: string) => void | Promise<void>
-    onManageAgents?: () => void | Promise<void>
     onOpenHistoryRecords?: () => void | Promise<void>
     onSelectedAgentClick?: () => void | Promise<void>
   }) => {
@@ -650,11 +640,6 @@ vi.mock('@renderer/components/chat/resourceList/AgentResourceList', () => ({
         <button type="button" onClick={() => void onSelectedAgentClick?.()}>
           Toggle selected agent pane
         </button>
-        {onManageAgents && (
-          <button type="button" onClick={() => void onManageAgents()}>
-            agent.manage.title
-          </button>
-        )}
       </div>
     )
   }
@@ -820,10 +805,7 @@ describe('AgentPage', () => {
           return {
             session: reusable,
             created: false,
-            deletedDuplicateSessionIds:
-              workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM
-                ? reusableSessions.slice(1).map((session) => session.id)
-                : []
+            deletedDuplicateSessionIds: []
           }
         }
 
@@ -1036,19 +1018,6 @@ describe('AgentPage', () => {
     })
   })
 
-  it('opens agent management in Extensions from the entity rail when sessions are on the right', () => {
-    agentPageMocks.sessionDisplayMode = 'agent'
-    agentPageMocks.sessionPanePosition = 'right'
-    activeSessionMocks.session = { ...agentPageMocks.persistedSession, agentId: 'agent-a' }
-    activeSessionMocks.sessionSource = 'query'
-
-    render(<AgentPage />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'agent.manage.title' }))
-
-    expect(agentPageMocks.openRoute).toHaveBeenCalledWith('/app/marketplace/agents')
-  })
-
   it('records a user open intent when the rail header opens the classic session pane', () => {
     agentPageMocks.sessionDisplayMode = 'agent'
     agentPageMocks.classicLayoutRightPaneOpenOverride = false
@@ -1104,6 +1073,57 @@ describe('AgentPage', () => {
       expect(agentPageMocks.setShowSidebar).not.toHaveBeenCalled()
     }
   )
+
+  it('activates the created agent session when it is ready', async () => {
+    agentPageMocks.sessionDisplayMode = 'agent'
+    agentPageMocks.sessionPanePosition = 'left'
+    agentPageMocks.routeSearch = { sessionId: 'session-created' }
+    agentPageMocks.agents = [
+      { id: 'agent-a', model: 'model-a', name: 'Agent A' },
+      { id: 'agent-b', model: 'model-b', name: 'Agent B' }
+    ]
+    activeSessionMocks.session = { ...agentPageMocks.persistedSession, agentId: 'agent-a' }
+    activeSessionMocks.sessionSource = 'query'
+    let resolveSession!: (session: unknown) => void
+    agentPageMocks.dataApiPost.mockReturnValue(
+      new Promise<unknown>((resolve) => {
+        resolveSession = resolve
+      })
+    )
+
+    render(<AgentPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open agent picker' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create resource agent' }))
+
+    await waitFor(() =>
+      expect(agentPageMocks.dataApiPost).toHaveBeenCalledWith('/agent-sessions', {
+        body: {
+          agentId: 'agent-b',
+          name: '',
+          workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+        }
+      })
+    )
+    expect(screen.queryByTestId('agent-create-dialog')).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveSession({
+        ...agentPageMocks.persistedSession,
+        id: 'session-picker',
+        agentId: 'agent-b',
+        workspaceId: undefined,
+        workspace: {
+          type: 'system',
+          name: 'No project',
+          path: ''
+        }
+      })
+      await Promise.resolve()
+    })
+
+    await waitFor(() => expect(screen.getByTestId('active-session')).toHaveTextContent('session-picker'))
+  })
 
   it('prevents duplicate empty session creation from rapid classic-layout agent creation callback', async () => {
     agentPageMocks.sessionDisplayMode = 'agent'
@@ -1597,7 +1617,7 @@ describe('AgentPage', () => {
     expect(agentPageMocks.dataApiPost).not.toHaveBeenCalled()
   })
 
-  it('reuses the latest empty system session and deletes duplicate empty system sessions from the classic-layout agent create dialog', async () => {
+  it('reuses the latest empty system session without closing older sessions from the classic-layout agent create dialog', async () => {
     agentPageMocks.sessionDisplayMode = 'agent'
     agentPageMocks.routeSearch = { sessionId: 'session-existing' }
     agentPageMocks.agents = [
@@ -1645,7 +1665,9 @@ describe('AgentPage', () => {
     )
     expect(agentPageMocks.dataApiPost).not.toHaveBeenCalled()
     expect(agentPageMocks.dataApiDelete).not.toHaveBeenCalled()
-    expect(agentPageMocks.closeConversationTabs).toHaveBeenCalledWith('agents', ['session-empty-system-old'])
+    expect(agentPageMocks.closeConversationTabs.mock.calls.flatMap(([, ids]) => ids)).not.toContain(
+      'session-empty-system-old'
+    )
   })
 
   it('reuses the latest empty session when an older candidate has an invalid timestamp', async () => {
@@ -1720,7 +1742,7 @@ describe('AgentPage', () => {
     )
   })
 
-  it('reuses the latest empty system session and deletes duplicate empty system sessions from the composer button', async () => {
+  it('reuses the latest empty system session without closing older sessions from the composer button', async () => {
     agentPageMocks.sessionDisplayMode = 'agent'
     activeSessionMocks.session = {
       ...agentPageMocks.persistedSession,
@@ -1770,10 +1792,12 @@ describe('AgentPage', () => {
     await waitFor(() => expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-active'))
     expect(agentPageMocks.dataApiPost).not.toHaveBeenCalled()
     expect(agentPageMocks.dataApiDelete).not.toHaveBeenCalled()
-    expect(agentPageMocks.closeConversationTabs).toHaveBeenCalledWith('agents', [
-      'session-empty-system-middle',
+    expect(agentPageMocks.closeConversationTabs.mock.calls.flatMap(([, ids]) => ids)).not.toContain(
+      'session-empty-system-middle'
+    )
+    expect(agentPageMocks.closeConversationTabs.mock.calls.flatMap(([, ids]) => ids)).not.toContain(
       'session-empty-system-oldest'
-    ])
+    )
   })
 
   it('does not reuse an empty session from a different workspace from the classic-layout composer button', async () => {
@@ -2518,10 +2542,13 @@ describe('AgentPage', () => {
     )
 
     const { rerender } = render(<AgentPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open history records' }))
+    expect(screen.getByTestId('history-records-view')).toBeInTheDocument()
 
     agentPageMocks.routeSearch = { agentId: 'agent-a' }
     agentPageMocks.tabMetadata = { agentPinPending: true, retained: true }
     rerender(<AgentPage />)
+    expect(screen.queryByTestId('history-records-view')).not.toBeInTheDocument()
     expect(agentPageMocks.tabMetadata).toEqual({ retained: true })
     expect(screen.getByTestId('active-session')).toBeEmptyDOMElement()
 
@@ -2538,7 +2565,7 @@ describe('AgentPage', () => {
     await waitFor(() => expect(screen.getByTestId('active-session')).toHaveTextContent('session-pinned-agent'))
   })
 
-  it('consumes metadata-only Agent pin delivery on every activation', async () => {
+  it('does not close history when leftover agentId is only in the bound route', async () => {
     agentPageMocks.routeSearch = { sessionId: 'session-pinned-agent' }
     agentPageMocks.tabUrl = '/app/agents?sessionId=session-pinned-agent'
     agentPageMocks.agents = [
@@ -2563,16 +2590,96 @@ describe('AgentPage', () => {
 
     const { rerender } = render(<AgentPage />)
 
+    fireEvent.click(screen.getByRole('button', { name: 'Open history records' }))
+    expect(screen.getByTestId('history-records-view')).toBeInTheDocument()
+
+    agentPageMocks.routeSearch = { agentId: 'agent-a', sessionId: 'session-pinned-agent' }
+    agentPageMocks.tabUrl = '/app/agents?sessionId=session-pinned-agent'
+    rerender(<AgentPage />)
+
+    expect(screen.getByTestId('history-records-view')).toBeInTheDocument()
+    expect(screen.getByTestId('active-session')).toHaveTextContent('session-pinned-agent')
+  })
+
+  it('keeps history open when leftover agentId is on the tab URL of a bound session', async () => {
+    agentPageMocks.routeSearch = { sessionId: 'session-pinned-agent' }
+    agentPageMocks.tabUrl = '/app/agents?sessionId=session-pinned-agent'
+    agentPageMocks.agents = [
+      { id: 'agent-a', model: 'model-a', name: 'Agent A' },
+      { id: 'agent-b', model: 'model-b', name: 'Agent B' }
+    ]
+    agentPageMocks.classicLayoutSessions = [
+      {
+        ...agentPageMocks.persistedSession,
+        id: 'session-pinned-agent',
+        agentId: 'agent-a',
+        name: 'Pinned session'
+      }
+    ]
+    activeSessionMocks.session = {
+      ...agentPageMocks.persistedSession,
+      id: 'session-pinned-agent',
+      agentId: 'agent-a',
+      name: 'Pinned session'
+    }
+    activeSessionMocks.sessionSource = 'query'
+
+    const { rerender } = render(<AgentPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open history records' }))
+    expect(screen.getByTestId('history-records-view')).toBeInTheDocument()
+
+    agentPageMocks.routeSearch = { sessionId: 'session-pinned-agent' }
+    agentPageMocks.tabUrl = '/app/agents?sessionId=session-pinned-agent&agentId=agent-a'
+    rerender(<AgentPage />)
+
+    expect(screen.getByTestId('history-records-view')).toBeInTheDocument()
+    expect(screen.getByTestId('active-session')).toHaveTextContent('session-pinned-agent')
+  })
+
+  it('consumes metadata-only Agent pin delivery and closes again on a second activation', async () => {
+    agentPageMocks.routeSearch = { sessionId: 'session-pinned-agent' }
+    agentPageMocks.tabUrl = '/app/agents?sessionId=session-pinned-agent'
+    agentPageMocks.agents = [
+      { id: 'agent-a', model: 'model-a', name: 'Agent A' },
+      { id: 'agent-b', model: 'model-b', name: 'Agent B' }
+    ]
+    agentPageMocks.classicLayoutSessions = [
+      {
+        ...agentPageMocks.persistedSession,
+        id: 'session-pinned-agent',
+        agentId: 'agent-a',
+        name: 'Pinned session'
+      }
+    ]
+    activeSessionMocks.session = {
+      ...agentPageMocks.persistedSession,
+      id: 'session-pinned-agent',
+      agentId: 'agent-a',
+      name: 'Pinned session'
+    }
+    activeSessionMocks.sessionSource = 'query'
+
+    const { rerender } = render(<AgentPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open history records' }))
+    expect(screen.getByTestId('history-records-view')).toBeInTheDocument()
+
     const originalMetadata = { agentPinPending: true, retained: 'value' }
     agentPageMocks.tabMetadata = originalMetadata
     rerender(<AgentPage />)
 
+    expect(screen.queryByTestId('history-records-view')).not.toBeInTheDocument()
     expect(screen.getByTestId('active-session')).toHaveTextContent('session-pinned-agent')
     expect(agentPageMocks.tabMetadata).toEqual({ retained: 'value' })
     expect(originalMetadata).toEqual({ agentPinPending: true, retained: 'value' })
 
+    rerender(<AgentPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open history records' }))
+    expect(screen.getByTestId('history-records-view')).toBeInTheDocument()
     agentPageMocks.tabMetadata = { ...agentPageMocks.tabMetadata, agentPinPending: true }
     rerender(<AgentPage />)
+    expect(screen.queryByTestId('history-records-view')).not.toBeInTheDocument()
     expect(agentPageMocks.tabMetadata).toEqual({ retained: 'value' })
   })
 

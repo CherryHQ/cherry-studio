@@ -12,7 +12,7 @@ import { findPersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 
-import { searchSessionEvidence } from './cherryAutonomyTools'
+import { searchSessionEvidence } from './agentCollaboration'
 import type { tool } from './coordinatorTools'
 
 const id = z.string().min(1).max(256)

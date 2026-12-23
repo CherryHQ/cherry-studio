@@ -606,6 +606,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
   }
 
   createAgentObjectTransports(input: {
+    cacheSessionId?: string
     sessionId: string
     privateDiagnostics?: true
     replayRouteId?: string
@@ -630,6 +631,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
       agentContext: {
         agentSessionId: sessionId,
         privateDiagnostics: input.privateDiagnostics,
+        cacheSessionId: input.cacheSessionId,
         replayRouteId: input.replayRouteId,
         omitGeminiSignaturesFor: input.omitGeminiSignaturesFor,
         onRetryEvent: input.onRetryEvent,

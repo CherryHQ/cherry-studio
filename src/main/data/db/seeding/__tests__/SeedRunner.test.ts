@@ -190,6 +190,72 @@ describe('SeedRunner', () => {
     expect(assistants).toHaveLength(1)
   })
 
+  describe('sidebar shortcuts', () => {
+    const appShortcut = (resourceId: string) => ({
+      type: 'shortcut',
+      id: `sidebar-shortcut:core.app:${resourceId}`,
+      target: { kind: 'resource', locator: { providerId: 'core.app', resourceId } }
+    })
+    const readSidebar = () =>
+      dbh.db.select().from(preferenceTable).where(eq(preferenceTable.key, 'ui.sidebar_shortcut')).get()?.value
+
+    it('keeps the core app order and pins Personal Assistant once on a fresh installation', () => {
+      new SeedRunner(dbh.db).runAll(seeders)
+      new SeedRunner(dbh.db).runAll(seeders)
+
+      expect(readSidebar()).toEqual(
+        ['agents', 'assistants', 'translate', 'paintings', 'marketplace', 'personal_assistant'].map(appShortcut)
+      )
+    })
+
+    it('removes only Phone Remote from an upgraded sidebar, once', () => {
+      const kept = ['notes', 'scheduled_tasks', 'personal_assistant', 'knowledge', 'marketplace', 'agents'].map(
+        appShortcut
+      )
+      dbh.db
+        .insert(appStateTable)
+        .values({ key: BOOTSTRAP_MARKER_KEY, value: { completedAt: 1 } })
+        .run()
+      dbh.db
+        .insert(preferenceTable)
+        .values({
+          scope: 'default',
+          key: 'ui.sidebar_shortcut',
+          value: [...kept.slice(0, 2), appShortcut('phone_remote'), ...kept.slice(2)]
+        })
+        .run()
+
+      new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual(kept)
+
+      // A later re-pin survives restarts because the removal is journaled.
+      const repinned = [...kept, appShortcut('phone_remote')]
+      dbh.db
+        .update(preferenceTable)
+        .set({ value: repinned })
+        .where(eq(preferenceTable.key, 'ui.sidebar_shortcut'))
+        .run()
+      new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual(repinned)
+    })
+
+    it('appends Extensions and Personal Assistant once and respects later unpins', () => {
+      const stored = [appShortcut('notes'), appShortcut('agents')]
+      dbh.db
+        .insert(appStateTable)
+        .values({ key: BOOTSTRAP_MARKER_KEY, value: { completedAt: 1 } })
+        .run()
+      dbh.db.insert(preferenceTable).values({ scope: 'default', key: 'ui.sidebar_shortcut', value: stored }).run()
+
+      new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual([...stored, appShortcut('marketplace'), appShortcut('personal_assistant')])
+
+      dbh.db.update(preferenceTable).set({ value: stored }).where(eq(preferenceTable.key, 'ui.sidebar_shortcut')).run()
+      new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual(stored)
+    })
+  })
+
   it('seeds a fresh database before DbService is available', () => {
     const get = vi.mocked(application.get).getMockImplementation()!
     vi.mocked(application.get).withImplementation(

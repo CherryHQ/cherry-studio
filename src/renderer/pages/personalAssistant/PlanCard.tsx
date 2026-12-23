@@ -17,6 +17,7 @@ import {
   FieldError,
   FieldLabel,
   Input,
+  ScrollArea,
   Select,
   SelectContent,
   SelectItem,
@@ -314,12 +315,11 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
         </h3>
         <span className="text-xs text-muted-foreground">{t(states[plan.state])}</span>
       </div>
-      <p
-        id={instructionId}
-        dir="auto"
-        className="max-h-40 overflow-auto text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
-        {plan.instruction}
-      </p>
+      <ScrollArea className="max-h-40">
+        <p id={instructionId} dir="auto" className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+          {plan.instruction}
+        </p>
+      </ScrollArea>
       <dl
         aria-live="polite"
         className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm [&_dd]:break-words [&_dt]:break-words [&_dt]:text-muted-foreground">
@@ -468,57 +468,64 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
               <DialogTitle>{t('personal_assistant.plan.edit')}</DialogTitle>
               <DialogDescription className="sr-only">{plan.instruction}</DialogDescription>
             </DialogHeader>
-            <form className="-m-1 flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain p-1" onSubmit={save}>
-              <PlanEditFields
-                draft={draft}
-                disabled={busy}
-                invalid={invalid}
-                onChange={(next) => {
-                  setDraft(next)
-                  setInvalid(undefined)
-                }}
-              />
-              {staleDraft ? (
-                <Alert type="error">
-                  <p>{t('personal_assistant.plan.conflict')}</p>
-                  {canReview ? (
-                    <>
-                      <p
-                        dir="auto"
-                        className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
-                        {plan.instruction}
-                      </p>
-                      <p>{t(delivery[plan.delivery])}</p>
-                      {plan.delivery === 'conditional' && plan.condition ? (
-                        <p dir="auto" className="max-h-24 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
-                          {plan.condition}
+            <ScrollArea className="-m-1 min-h-0" viewportProps={{ className: 'overscroll-contain' }}>
+              <form className="flex flex-col gap-4 p-1" onSubmit={save}>
+                <PlanEditFields
+                  draft={draft}
+                  disabled={busy}
+                  invalid={invalid}
+                  onChange={(next) => {
+                    setDraft(next)
+                    setInvalid(undefined)
+                  }}
+                />
+                {staleDraft ? (
+                  <Alert type="error">
+                    <p>{t('personal_assistant.plan.conflict')}</p>
+                    {canReview ? (
+                      <>
+                        <ScrollArea className="mt-2 max-h-24">
+                          <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                            {plan.instruction}
+                          </p>
+                        </ScrollArea>
+                        <p>{t(delivery[plan.delivery])}</p>
+                        {plan.delivery === 'conditional' && plan.condition ? (
+                          <ScrollArea className="max-h-24">
+                            <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                              {plan.condition}
+                            </p>
+                          </ScrollArea>
+                        ) : null}
+                        <p>
+                          {summary} · {plan.timezone}
                         </p>
-                      ) : null}
-                      <p>
-                        {summary} · {plan.timezone}
-                      </p>
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        <Button type="button" size="sm" variant="outline" onClick={() => review(true)}>
-                          {t('personal_assistant.project.keep_edits')}
-                        </Button>
-                        <Button type="button" size="sm" variant="ghost" onClick={() => review(false)}>
-                          {t('personal_assistant.project.use_latest')}
-                        </Button>
-                      </div>
-                    </>
-                  ) : (
-                    <Button type="button" size="sm" variant="ghost" onClick={() => void refresh()}>
-                      {t('common.retry')}
-                    </Button>
-                  )}
-                </Alert>
-              ) : issue ? (
-                <Alert type="error" message={issueText} />
-              ) : null}
-              <Button type="submit" className="self-end" disabled={busy || staleDraft || !planActions.includes('edit')}>
-                {t('common.save')}
-              </Button>
-            </form>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          <Button type="button" size="sm" variant="outline" onClick={() => review(true)}>
+                            {t('personal_assistant.project.keep_edits')}
+                          </Button>
+                          <Button type="button" size="sm" variant="ghost" onClick={() => review(false)}>
+                            {t('personal_assistant.project.use_latest')}
+                          </Button>
+                        </div>
+                      </>
+                    ) : (
+                      <Button type="button" size="sm" variant="ghost" onClick={() => void refresh()}>
+                        {t('common.retry')}
+                      </Button>
+                    )}
+                  </Alert>
+                ) : issue ? (
+                  <Alert type="error" message={issueText} />
+                ) : null}
+                <Button
+                  type="submit"
+                  className="self-end"
+                  disabled={busy || staleDraft || !planActions.includes('edit')}>
+                  {t('common.save')}
+                </Button>
+              </form>
+            </ScrollArea>
           </DialogContent>
         </Dialog>
       ) : null}

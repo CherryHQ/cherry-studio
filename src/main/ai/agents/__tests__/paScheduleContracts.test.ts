@@ -23,8 +23,8 @@ import {
   coordinatorToolRuntimeName,
   createDurableCoordinatorTools
 } from '@main/ai/runtime/piDurable/durableCoordinatorTools'
-import type { PiApprovalContext } from '@main/ai/runtime/piDurable/piApprovalFacts'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import type { PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
 import { WindowType } from '@main/core/window/types'
 import { aiHandlers } from '@main/ipc/handlers/ai'
 import type { CreateJobScheduleDto, UpdateJobScheduleDto } from '@shared/data/api/schemas/jobs'
@@ -857,11 +857,7 @@ describe('PA schedule contracts', () => {
       additionalReadOnlyRoots: [],
       getInteractionState: () => ({ currentTurn: interactive ? 'interactive' : 'headless', userResponse: 'stream' }),
       getPermissionMode: () => 'default',
-      isDisabled: () => false,
-      autoApprovedTools: new Set(),
-      approvalRequiredTools: new Set(),
-      nonBypassableApprovalTools: new Set(),
-      delegationTools: new Set()
+      isDisabled: () => false
     }
     const registration = createCoordinatorTools(scope === 'project')
     createDurableCoordinatorTools(

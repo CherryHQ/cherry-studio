@@ -9,8 +9,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ScrollArea } from '@cherrystudio/ui'
 import { ipcApi } from '@renderer/ipc'
 
-import { RegistrySkillsCatalog, type SkillRegistrySource } from '../RegistrySkillsCatalog'
-import { SkillSubscriptionBar } from '../SkillSubscriptionBar'
+import type { SkillRegistrySource } from '../registrySkills'
+import { RegistrySkillsCatalog } from '../RegistrySkillsCatalog'
+import { SkillSourceMenu } from '../SkillSourceMenu'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() } }))
@@ -29,7 +30,7 @@ function Catalog() {
   const [query, setQuery] = useState('')
   return (
     <>
-      <SkillSubscriptionBar
+      <SkillSourceMenu
         sourceId={source}
         onSelect={(id) => setSource(id as SkillRegistrySource)}
         active
@@ -85,7 +86,9 @@ it('switches registries, browses subsequent raw offsets, searches and installs t
     </SWRConfig>
   )
   expect(await screen.findByText('React patterns')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'claude-plugins' }))
+  await user.click(screen.getByRole('button', { name: 'Skill source: skills.sh' }))
+  await user.click(screen.getByRole('menuitemradio', { name: 'claude-plugins' }))
+  expect(screen.getByRole('button', { name: 'Skill source: claude-plugins' })).toBeVisible()
   expect(await screen.findByText('PDF tools')).toBeVisible()
   expect(screen.queryByText('React patterns')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /remove subscription/i })).not.toBeInTheDocument()
@@ -165,7 +168,16 @@ it('reveals more skills at the scroll sentinel and returns keyboard focus after 
   })
   expect(await screen.findByText('Skill 30')).toBeVisible()
   const opener = screen.getByRole('button', { name: /^Skill 30 / })
+  vi.mocked(ipcApi.request).mockResolvedValueOnce([
+    { name: 'skill-30', installSource: 'skills.sh:owner/repo-30/skill-30', description: 'From the descriptor' }
+  ])
   await user.click(opener)
+  await waitFor(() => expect(screen.getByRole('dialog')).toHaveAccessibleDescription('From the descriptor'))
+  vi.mocked(ipcApi.request).mockResolvedValueOnce([])
+  await user.click(screen.getByRole('button', { name: 'Install now' }))
+  expect(ipcApi.request).toHaveBeenCalledWith('skill.marketplace.install_repo', {
+    installSources: ['skills.sh:owner/repo-30/skill-30']
+  })
   expect(screen.getByRole('dialog')).toBeVisible()
   await user.keyboard('{Escape}')
   await waitFor(() => expect(opener).toHaveFocus())
@@ -205,7 +217,9 @@ it('merges repositories across pages, skips sites and installs a discovered memb
   const group = await screen.findByRole('button', { name: /owner\/repo.*second/ })
   expect(screen.queryByText('lark-doc')).toBeNull()
   expect(ipcApi.request).not.toHaveBeenCalledWith('skill.marketplace.scan_repo', expect.anything())
-  vi.mocked(ipcApi.request).mockResolvedValueOnce(['first', 'third']).mockResolvedValueOnce([])
+  vi.mocked(ipcApi.request)
+    .mockResolvedValueOnce(['first', 'third'].map((name) => ({ name, installSource: 'skills.sh:owner/repo/' + name })))
+    .mockResolvedValueOnce([])
   await user.click(group)
   await user.click(await screen.findByRole('checkbox', { name: 'third' }))
   await user.click(screen.getByRole('button', { name: /Install now/ }))
@@ -237,7 +251,9 @@ it('keeps search matches on scan failure, retries discovery and reuses the succe
   expect(screen.getByRole('status')).toBeVisible()
   const opener = await screen.findByRole('button', { name: /org\/tools/ })
   const request = vi.mocked(ipcApi.request)
-  request.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(['gamma'])
+  request
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce([{ name: 'gamma', installSource: 'skills.sh:org/tools/gamma' }])
   await user.click(opener)
   await screen.findByRole('alert')
   expect(screen.getByRole('checkbox', { name: 'alpha' })).toBeVisible()
@@ -263,4 +279,56 @@ it('keeps search matches on scan failure, retries discovery and reuses the succe
     { installSources: ['skills.sh:org/tools/alpha', 'skills.sh:org/tools/beta', 'skills.sh:org/tools/gamma'] },
     { installSources: ['skills.sh:org/tools/beta'] }
   ])
+})
+
+it('groups claude-plugins by repo and preserves distinct paths for matching names', async () => {
+  const user = userEvent.setup()
+  const skill = (path: string) => ({
+    ...pdf,
+    id: path,
+    sourceUrl: 'https://github.com/anthropics/skills/tree/main/' + path,
+    metadata: { ...pdf.metadata, directoryPath: path }
+  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ skills: [skill('one/pdf'), skill('two/pdf')], offset: 0, limit: 20, total: 2 })
+    }))
+  )
+  render(
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <RegistrySkillsCatalog source="claude-plugins.dev" query="" active />
+    </SWRConfig>
+  )
+  const opener = await screen.findByRole('button', { name: /anthropics\/skills/ })
+  vi.mocked(ipcApi.request)
+    .mockResolvedValueOnce(
+      ['one/pdf', 'two/pdf', 'extra/pdf'].map((path) => ({
+        name: 'PDF tools',
+        description: 'Tools in ' + path,
+        installSource: 'claude-plugins:anthropics/skills/' + path
+      }))
+    )
+    .mockResolvedValueOnce([])
+  await user.click(opener)
+  expect(await screen.findByText('extra/pdf')).toBeVisible()
+  expect(screen.getAllByRole('checkbox')).toHaveLength(3)
+  await user.click(screen.getByText('two/pdf'))
+  expect(await screen.findByText('Tools in two/pdf')).toBeVisible()
+  const second = screen.getByRole('checkbox', { name: 'PDF tools · two/pdf' })
+  expect(second).not.toBeChecked()
+  await user.click(second)
+  await user.click(screen.getByText('extra/pdf'))
+  expect(screen.getByText('Tools in extra/pdf')).toBeVisible()
+  expect(screen.queryByText('Tools in two/pdf')).toBeNull()
+  expect(second).toBeChecked()
+  expect(vi.mocked(ipcApi.request).mock.calls.filter(([key]) => key === 'skill.marketplace.scan_repo')).toHaveLength(1)
+  await user.click(screen.getByRole('checkbox', { name: 'PDF tools · extra/pdf' }))
+  await user.click(screen.getByRole('button', { name: /Install now/ }))
+  await waitFor(() =>
+    expect(ipcApi.request).toHaveBeenCalledWith('skill.marketplace.install_repo', {
+      installSources: ['claude-plugins:anthropics/skills/two/pdf', 'claude-plugins:anthropics/skills/extra/pdf']
+    })
+  )
 })

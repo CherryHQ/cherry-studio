@@ -12,6 +12,7 @@ import {
   DialogTrigger,
   Input,
   Label,
+  ScrollArea,
   Select,
   SelectContent,
   SelectItem,
@@ -169,7 +170,10 @@ export function ProjectSettings({ workspaceId, onSaved, trigger, open, onOpenCha
           <DialogTitle>{t('personal_assistant.project.settings')}</DialogTitle>
           <DialogDescription>{t('personal_assistant.project.settings_help')}</DialogDescription>
         </DialogHeader>
-        <div className="-m-1 flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain p-1">
+        <ScrollArea
+          className="-m-1 min-h-0"
+          viewportProps={{ className: 'overscroll-contain' }}
+          contentProps={{ className: 'flex flex-col gap-4 p-1' }}>
           {!workspaceId && activeView.kind !== 'list' ? (
             <Button
               variant="ghost"
@@ -278,7 +282,7 @@ export function ProjectSettings({ workspaceId, onSaved, trigger, open, onOpenCha
           {activeView.kind === 'edit' && !editing && !error && !isLoading ? (
             <Alert type="error" message={t('personal_assistant.project.unavailable')} />
           ) : null}
-        </div>
+        </ScrollArea>
       </DialogContent>
     </Dialog>
   )
@@ -532,8 +536,10 @@ function EditProject({
                 <dt className="font-medium">{t('personal_assistant.project.latest_name')}</dt>
                 <dd>{latest.name}</dd>
                 <dt className="font-medium">{t('personal_assistant.project.latest_instructions')}</dt>
-                <dd className="max-h-32 overflow-y-auto whitespace-pre-wrap">
-                  {latest.instructions || t('personal_assistant.project.no_instructions')}
+                <dd>
+                  <ScrollArea className="max-h-32" contentProps={{ className: 'whitespace-pre-wrap' }}>
+                    {latest.instructions || t('personal_assistant.project.no_instructions')}
+                  </ScrollArea>
                 </dd>
               </dl>
               <div className="flex flex-wrap gap-2">

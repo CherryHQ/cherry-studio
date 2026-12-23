@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Alert, Button } from '@cherrystudio/ui'
+import { Alert, Button, ScrollArea } from '@cherrystudio/ui'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import type { WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 import type { InputFor } from '@shared/ipc/types'
@@ -74,7 +74,7 @@ export function ProjectOverview({
       artifactScope={workspaceId}
       onContinue={authorizedContinuation ? onContinue : undefined}
       onClose={() => onPreview()}>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <ScrollArea className="min-h-0 flex-1">
         <div
           className={
             schedulingEnabled ? 'mx-auto grid max-w-5xl gap-6 px-4 py-5 xl:grid-cols-2' : 'mx-auto max-w-3xl px-4 py-5'
@@ -123,7 +123,7 @@ export function ProjectOverview({
             </section>
           ) : null}
         </div>
-      </div>
+      </ScrollArea>
     </WorkDetailsPanel>
   )
 }

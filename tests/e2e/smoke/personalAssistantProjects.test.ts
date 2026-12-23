@@ -153,7 +153,7 @@ reviewTest('routes selected material via a project and approves the worker write
     model,
     feedback.request,
     'report once to the global coordinator',
-    'mcp__cherry_tools__reply',
+    'mcp__workspace__reply',
     {
       assignment_id: modelAssignmentId(projectUser.currentUserText),
       message: 'Verified and returned.',
@@ -277,8 +277,8 @@ test('asks once for missing project evidence and keeps the unanswered review blo
 })
 
 const projectTools = {
-  coordinate: 'mcp__cherry_tools__coordinate_project',
-  reply: 'mcp__cherry_tools__reply'
+  coordinate: 'mcp__workspace__coordinate_project',
+  reply: 'mcp__workspace__reply'
 }
 const projectCatalog = workListShape.extend({
   work: z.array(
@@ -676,6 +676,11 @@ test('recovers a promised joint item after crashing immediately after the first 
 test('opens a worktree with consent and preserves an intervening edit at its original path', async ({ desktop }) => {
   const { first, model, record } = desktop
   const page = first.page
+  const plugin = await page.evaluate(() =>
+    window.api.ipcApi.request('plugin.set_enabled', { pluginId: 'builtin.vcs', enabled: true })
+  )
+  expect(plugin).toMatchObject({ ok: true })
+  await page.reload()
   await openAssistant(page)
   const binding = await assistantBinding(page)
   expect(

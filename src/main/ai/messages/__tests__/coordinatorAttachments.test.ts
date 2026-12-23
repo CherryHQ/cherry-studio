@@ -9,6 +9,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
 import { publishToUser } from '@test-helpers/db/coordinatorPublication'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { createTestFileServer } from '@test-helpers/mcp/assistantFiles'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
@@ -42,7 +43,6 @@ import {
 import { claimMissingResponses } from '@main/ai/agentSession/coordinatorPublication'
 import { replyToParent } from '@main/ai/agentSession/coordinatorReply'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
-import { createAssistantFileToolsServer } from '@main/ai/mcp/servers/AssistantFileToolsServer'
 import { registerDocumentTools } from '@main/ai/mcp/servers/cherryDocumentTools'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { buildAgentUserContent } from '@main/ai/runtime/agentUserContent'
@@ -328,7 +328,7 @@ describe('coordinator attachment delivery', () => {
     expect(prompt).toContain('read_file')
     expect(prompt.match(/file_[a-f0-9]{16}/g)).toEqual([firstId, secondId].map(createAssistantFileAttachmentHandle))
     const client = await connectMcpTestClient(() =>
-      createAssistantFileToolsServer({
+      createTestFileServer({
         sessionId: turn.sessionId,
         workspacePath: source,
         workspaceType: 'system',
@@ -698,7 +698,7 @@ describe('coordinator attachment delivery', () => {
     const originalTurn = claim(original.deliveryId, [{ type: 'text', text: 'Checked the figures.' }])
     owner.setWorkerTurn(originalTurn)
     const client = await connectMcpTestClient(() =>
-      createAssistantFileToolsServer({ sessionId: targetId, workspacePath: target, workspaceType: 'user' })
+      createTestFileServer({ sessionId: targetId, workspacePath: target, workspaceType: 'user' })
     )
     const handle = createAssistantFileAttachmentHandle(fileId)
     const copy = (deliveryId: string, output_path: string) =>
@@ -1037,7 +1037,7 @@ describe('coordinator attachment delivery', () => {
     const agentDataPath = path.join(root, 'agent')
     await mkdir(agentDataPath)
     const client = await connectMcpTestClient(() => {
-      const server = createAssistantFileToolsServer({
+      const server = createTestFileServer({
         sessionId: targetId,
         workspacePath: target,
         workspaceType: 'user'
@@ -1147,7 +1147,7 @@ describe('coordinator attachment delivery', () => {
     const delivery = accept(turn, await prepareMaterials(turn, { message: 'Review the file.', attachments: ['f1'] }))
     claim(delivery.id)
     const client = await connectMcpTestClient(() =>
-      createAssistantFileToolsServer({ sessionId: targetId, workspacePath: target, workspaceType: 'user' })
+      createTestFileServer({ sessionId: targetId, workspacePath: target, workspaceType: 'user' })
     )
     const scope = { sessionId: targetId, deliveryId: delivery.id, isCurrent: () => true }
     const copy = (id: string, output_path: string) =>
@@ -1335,7 +1335,7 @@ describe('coordinator attachment delivery', () => {
     await symlink(unauthorized, physical)
 
     const client = await connectMcpTestClient(() => {
-      const server = createAssistantFileToolsServer({
+      const server = createTestFileServer({
         sessionId: targetId,
         workspacePath: target,
         workspaceType: 'user'
@@ -1420,7 +1420,7 @@ describe('coordinator attachment delivery', () => {
     await rm(physical)
 
     const client = await connectMcpTestClient(() => {
-      const server = createAssistantFileToolsServer({
+      const server = createTestFileServer({
         sessionId: turn.sessionId,
         workspacePath: source,
         workspaceType: 'system'

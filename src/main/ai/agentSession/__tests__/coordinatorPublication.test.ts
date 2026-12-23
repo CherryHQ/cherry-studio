@@ -142,42 +142,45 @@ describe('Personal Assistant public conversation', () => {
     ])
     expect(JSON.stringify(answers)).not.toContain(second.turnRef)
   })
-  it('resolves archived declarations by their exact part and displays the committed result once', () => {
-    const origin = input('archived')
-    const message = 'Complete'
-    const declaration = declareUserText(origin, { message })
-    const update = {
-      order: ['part'],
-      parts: new Map([
-        [
-          'part',
-          {
-            type: 'dynamic-tool' as const,
-            state: 'output-available' as const,
-            toolName: 'mcp__cherry_tools__send_to_user',
-            toolCallId: 'call',
-            input: { message },
-            output: { ...declaration, detail: 'x'.repeat(33 * 1024) }
-          }
-        ]
-      ])
+  it.each(['mcp__workspace__send_to_user', 'mcp__cherry_tools__send_to_user'])(
+    'resolves archived declarations from %s by their exact part and displays the committed result once',
+    (toolName) => {
+      const origin = input('archived')
+      const message = 'Complete'
+      const declaration = declareUserText(origin, { message })
+      const update = {
+        order: ['part'],
+        parts: new Map([
+          [
+            'part',
+            {
+              type: 'dynamic-tool' as const,
+              state: 'output-available' as const,
+              toolName,
+              toolCallId: 'call',
+              input: { message },
+              output: { ...declaration, detail: 'x'.repeat(33 * 1024) }
+            }
+          ]
+        ])
+      }
+      expect(publications.conversation().entries.map((e) => e.kind)).toEqual(['input'])
+      for (let replay = 0; replay < 2; replay++) {
+        messages.saveCompletedMessageParts(origin.sessionId, origin.turnRef, update)
+        expect(
+          dbh.sqlite
+            .prepare('SELECT count(*) FROM agent_session_tool_output WHERE message_id = ?')
+            .pluck()
+            .get(origin.turnRef)
+        ).toBe(1)
+        expect(publications.conversation().entries).toMatchObject([
+          { kind: 'input' },
+          { id: declaration.message_id, text: message }
+        ])
+        expect(claimMissingResponses([origin])).toEqual([])
+      }
     }
-    expect(publications.conversation().entries.map((e) => e.kind)).toEqual(['input'])
-    for (let replay = 0; replay < 2; replay++) {
-      messages.saveCompletedMessageParts(origin.sessionId, origin.turnRef, update)
-      expect(
-        dbh.sqlite
-          .prepare('SELECT count(*) FROM agent_session_tool_output WHERE message_id = ?')
-          .pluck()
-          .get(origin.turnRef)
-      ).toBe(1)
-      expect(publications.conversation().entries).toMatchObject([
-        { kind: 'input' },
-        { id: declaration.message_id, text: message }
-      ])
-      expect(claimMissingResponses([origin])).toEqual([])
-    }
-  })
+  )
   it('does not publish a half answer if the transaction aborts', async () => {
     const turn = input('source')
     dbh.sqlite.exec(

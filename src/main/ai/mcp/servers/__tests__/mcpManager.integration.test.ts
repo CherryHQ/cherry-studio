@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 
 import type { Client } from '@modelcontextprotocol/client'
+import { McpServer } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { and, eq } from 'drizzle-orm'
@@ -17,11 +18,18 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import { ErrorCode } from '@shared/data/api/errors'
 
-import { createMcpManagerServer } from '../mcpManager'
+import { registerMcpManager } from '../mcpManager'
 
 describe('mcp manager integration', () => {
+  const makeServer = (agentId: string) => {
+    const server = new McpServer({ name: CHERRY_MCP_SERVER.EXTENSIONS, version: '1.0.0' })
+    registerMcpManager(server, agentId)
+    return withComponentPreferences(server, CHERRY_MCP_SERVER.EXTENSIONS)
+  }
   const dbh = setupTestDatabase()
   const clients: Client[] = []
   beforeEach(() => {
@@ -63,7 +71,7 @@ describe('mcp manager integration', () => {
         model: 'anthropic::claude-3-5-sonnet',
         mcps: [existing.id]
       })
-      const client = await connectMcpTestClient(() => createMcpManagerServer(current.agentId))
+      const client = await connectMcpTestClient(() => makeServer(current.agentId))
       clients.push(client)
       const events = vi.fn()
       const subscription = agentService.onAgentUpdated(events)
@@ -150,8 +158,8 @@ describe('mcp manager integration', () => {
       model: 'anthropic::claude-3-5-sonnet',
       mcps: [other.id]
     })
-    const clientA = await connectMcpTestClient(() => createMcpManagerServer(a.id))
-    const clientB = await connectMcpTestClient(() => createMcpManagerServer(b.id))
+    const clientA = await connectMcpTestClient(() => makeServer(a.id))
+    const clientB = await connectMcpTestClient(() => makeServer(b.id))
     clients.push(clientA, clientB)
     const args = {
       name: 'shared',

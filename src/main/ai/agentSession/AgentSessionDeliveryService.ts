@@ -87,6 +87,11 @@ export type CreateSessionDeliveryInput = {
   scheduledRun?: AgentSessionScheduledRun
 } & DeliveryPayload
 
+interface SessionIdleWork {
+  pendingSessions(): readonly string[]
+  dispatch(sessionId: string): Promise<'idle' | 'blocked' | 'started' | 'continue'>
+}
+
 @Injectable('AgentSessionDeliveryService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['AgentSessionRuntimeService', 'AiStreamManager'])
@@ -96,21 +101,40 @@ export class AgentSessionDeliveryService extends BaseService {
   private readonly pendingKicks = new Set<string>()
   private readonly inFlight = new Map<Promise<void>, string>()
   private readonly suppressedSessionIds = new Set<string>()
+  private idleWork?: SessionIdleWork
+  private readonly shutdownUnsubscribers: Disposable[] = []
   private isShuttingDown = false
   private recoveryReady = false
+
+  registerIdleWork(work: SessionIdleWork): Disposable {
+    if (this.idleWork) throw new Error('Session idle work already registered')
+    this.idleWork = work
+    for (const id of work.pendingSessions()) this.kick(id)
+    return {
+      dispose: () => {
+        if (this.idleWork === work) this.idleWork = undefined
+      }
+    }
+  }
 
   protected override onInit(): void {
     this.isShuttingDown = false
     this.recoveryReady = false
     const runtime = application.get('AgentSessionRuntimeService')
-    this.registerDisposable(
+    const trackSubscription = (disposable: Disposable | undefined) => {
+      if (!disposable) return
+      this.shutdownUnsubscribers.push(disposable)
+      this.registerDisposable(disposable)
+    }
+    trackSubscription(
       runtime.onTurnTerminal((event) => {
         if (event.boundary === 'row-roll') return
         if (finishManagedScheduleTurn(event)) return
         this.track(`terminal:${event.assistantMessageId}`, this.handleTurnTerminal(event))
+        if (!event.userCancelled) this.kick(event.sessionId)
       })
     )
-    this.registerDisposable(
+    trackSubscription(
       onCoordinatorEvent((event) => {
         if (event.kind === 'resumed') {
           this.kick()
@@ -120,12 +144,12 @@ export class AgentSessionDeliveryService extends BaseService {
         this.kick(event.sessionId)
       })
     )
-    this.registerDisposable(
+    trackSubscription(
       personalAssistantService.onWorkAccessChanged(({ resumed }) => {
         if (resumed) publishCoordinatorEvent({ kind: 'resumed' })
       })
     )
-    this.registerDisposable(
+    trackSubscription(
       runtime.onRuntimeIdle(({ sessionId }) => {
         if (personalAssistantService.getCoordinatorBinding(sessionId))
           publishCoordinatorEvent({ kind: 'idle', sessionId })
@@ -168,6 +192,7 @@ export class AgentSessionDeliveryService extends BaseService {
 
   protected override async onStop(): Promise<void> {
     this.isShuttingDown = true
+    for (const disposable of this.shutdownUnsubscribers.splice(0)) disposable.dispose()
     await this.waitForInFlight()
   }
 
@@ -204,20 +229,26 @@ export class AgentSessionDeliveryService extends BaseService {
         }
         for (const coordinator of personalAssistantService.listCoordinatorSessionIds())
           this.suppressedSessionIds.add(coordinator)
+        for (const pendingId of this.idleWork?.pendingSessions() ?? []) {
+          this.suppressedSessionIds.add(pendingId)
+        }
       }
       return
     }
 
     if (!sessionId) {
-      const targets = new Set(
-        agentSessionMessageService.listRecoverableSessionDeliveries().map((message) => message.sessionId)
-      )
+      const targets = new Set<string>([
+        ...agentSessionMessageService.listRecoverableSessionDeliveries().map((message) => message.sessionId),
+        ...(this.idleWork?.pendingSessions() ?? [])
+      ])
       for (const coordinator of personalAssistantService.listCoordinatorSessionIds()) targets.add(coordinator)
       const db = application.get('DbService').getDb()
       for (const target of agentTaskRunService.listManagedRunTargetsTx(db)) targets.add(target)
       for (const target of agentTaskRunService.pendingManagedReportTargetsTx(db)) targets.add(target)
       for (const target of ownerScheduleWakeTargetsTx(db)) targets.add(target)
-      for (const targetSessionId of targets) this.kick(targetSessionId)
+      for (const targetSessionId of targets) {
+        this.kick(targetSessionId)
+      }
       return
     }
     if (this.kicks.has(sessionId)) {
@@ -253,9 +284,9 @@ export class AgentSessionDeliveryService extends BaseService {
           holds: this.pauseHolds.size
         })
         if (this.pauseHolds.size > 0 || this.isShuttingDown) return
-        const sessionIds = [...this.suppressedSessionIds]
+        const sessionIds = new Set<string>([...this.suppressedSessionIds, ...(this.idleWork?.pendingSessions() ?? [])])
         this.suppressedSessionIds.clear()
-        if (sessionIds.length === 0) this.kick()
+        if (sessionIds.size === 0) this.kick()
         else sessionIds.forEach((sessionId) => this.kick(sessionId))
       }
     }
@@ -358,7 +389,12 @@ export class AgentSessionDeliveryService extends BaseService {
         })
         return
       }
-      if (!next || choice?.source === 'user') return
+      if (choice?.source === 'user') return
+      if (!next) {
+        const idleOutcome = await this.idleWork?.dispatch(sessionId)
+        if (idleOutcome === 'continue') continue
+        return
+      }
       const outcome = await this.dispatchOne(next)
       if (outcome === 'settled') {
         revalidatedRequestId = undefined
@@ -569,7 +605,8 @@ export class AgentSessionDeliveryService extends BaseService {
               }
             }
           ],
-          [current.sessionId]
+          [],
+          'turn.interrupted'
         )
         const result = agentSessionMessageService.finalizeSessionDelivery({
           requestSessionId: current.sessionId,

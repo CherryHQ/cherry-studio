@@ -30,12 +30,12 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { TOOL_LINK_CLASS } from './toolActionStyles'
 import { ToolInspectionContext } from './ToolInspectionContext'
 
 interface ClickableFilePathProps {
   path: string
   line?: number | null
-  compact?: boolean
   displayName?: string
   interactive?: boolean
   preserveWrappingPunctuation?: boolean
@@ -44,7 +44,6 @@ interface ClickableFilePathProps {
 export const ClickableFilePath = memo(function ClickableFilePath({
   path,
   line,
-  compact = false,
   displayName,
   interactive: enabled = true,
   preserveWrappingPunctuation = false
@@ -197,14 +196,15 @@ export const ClickableFilePath = memo(function ClickableFilePath({
             tabIndex={canOpen ? 0 : undefined}
             onClick={canOpen ? handleOpen : undefined}
             onKeyDown={canOpen ? handleKeyDown : undefined}
-            className={`${compact ? 'font-mono text-xs underline decoration-current/30 underline-offset-3' : ''} break-all [table_&]:break-normal ${
-              canOpen
-                ? 'cursor-pointer font-normal text-link hover:underline focus-visible:underline focus-visible:outline-hidden'
-                : 'cursor-default text-muted-foreground'
+            className={`box-decoration-clone break-all [table_&]:break-normal ${
+              canOpen ? TOOL_LINK_CLASS : 'cursor-default text-muted-foreground'
             }`}>
-            {!compact && (
-              <FileIcon path={displayPath} className="mr-1 inline-block align-text-top" style={{ fontSize: '1.1em' }} />
-            )}
+            <FileIcon
+              aria-hidden="true"
+              path={displayPath}
+              className="mr-1 inline-block align-text-top"
+              style={{ fontSize: '1.1em' }}
+            />
             {displayName ?? displayPath}
             {line != null && !target.location && <span className="text-muted-foreground">:{line}</span>}
           </span>

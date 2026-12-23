@@ -309,7 +309,6 @@ it('keeps pending worker decisions in conversation order as later messages arriv
       command: 'pwd',
       cwd: '/tmp',
       scope: 'sandbox',
-      timeoutSeconds: 60,
       risks: []
     }
   }
@@ -343,6 +342,8 @@ it('keeps pending worker decisions in conversation order as later messages arriv
   const questionCard = await screen.findByRole('region', { name: en['agent.askUserQuestion.title'] })
   const log = screen.getByRole('log')
   expect(log).toContainElement(approvalCard)
+  expect(within(approvalCard).getByText('pwd')).toBeVisible()
+  expect(approvalCard).not.toHaveTextContent(/seconds/)
   expect(log).toContainElement(questionCard)
   expect(log).toHaveTextContent(/Make the reports.*Draft export.*Weekly report.*Choose format/)
 

@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react'
-import type { FC } from 'react'
+import type { FC, MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, CircularProgress } from '@cherrystudio/ui'
@@ -70,12 +70,12 @@ const MessageAttachments: FC<Props> = ({
     })
   }
 
-  const handlePreview = () => {
+  const handlePreview = (event: MouseEvent<HTMLButtonElement>) => {
     if (onPreview) return onPreview()
     if (previewInputFile && inputFilePreview) {
       void previewInputFile({ ...inputFilePreview, displayName: fileName })
     } else if (target) {
-      void previewFile?.(target)
+      void previewFile?.(target, event.currentTarget)
     }
   }
 

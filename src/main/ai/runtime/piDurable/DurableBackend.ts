@@ -1,15 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { writeFile } from 'node:fs/promises'
 
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 import type { ConversationId, EntryId, ModelRef, Registry, Storage, TaskId } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
-import type { HostPorts, BehaviorEvent, CallRef } from '@cherrystudio/agent-behavior'
 import { runtimeId, type Thread, type ThreadId } from '@cherrystudio/agent-runtime'
 import type {
+  BehaviorEvent,
+  CallRef,
   DurableFollowup,
-  DurableRecoveryWork,
   PiDurableAgentChange,
+  DurableRecoveryWork,
   PiDurableRuntime
 } from '@cherrystudio/agent-runtime-pi-durable'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
@@ -42,7 +44,7 @@ import { createPiBehaviorHost } from './piBehaviorHost'
 import { projectFollowupEdit } from './recoverDurableReplies'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
-type Behavior = Awaited<ReturnType<typeof createPiBehaviorHost>>
+type Behavior = ReturnType<typeof createPiBehaviorHost>
 function privateRootDiagnostics(input: AgentRuntimeConnectInput, context: AgentSessionContextRow): boolean {
   if (input.managedSchedule) return true
   try {
@@ -132,7 +134,7 @@ export class DurableBackend {
 
   static async readWork(backendId: string, storage: Storage) {
     const { readDurableWork } = await import('@cherrystudio/agent-runtime-pi-durable')
-    return readDurableWork(storage, (root) => !!contexts.rootForThread(backendId, root))
+    return readDurableWork(storage, (root) => !!contexts.rootForThread(backendId, root), 'resume')
   }
 
   static async open(
@@ -231,7 +233,22 @@ export class DurableBackend {
           }
         },
         behavior: {
-          host: owner.host(),
+          host: {
+            forThread: (thread) => owner.forThread(thread).behavior.host,
+            settings: {
+              goalDefaults: { maxGoalRounds: 100, maxGoalRoundsCeiling: 1000, blockedAfter: 3 },
+              autonomy: 'auto',
+              maxBackground: 20,
+              offloadThreshold: 20_000
+            },
+            outputStore: {
+              async save(file) {
+                const path = application.getPath('feature.agents.outputs', file.name)
+                await writeFile(path, file.content, 'utf8')
+                return path
+              }
+            }
+          },
           recovery,
           owns: (thread) => owner.nativeRoots.has(thread),
           configureRoot: (thread) => owner.forThread(thread).agent,
@@ -349,9 +366,14 @@ export class DurableBackend {
     const previous = this.roots.get(context.id)
     if (previous?.input === input) return previous
     let host: DurableRoot
-    const desktop = await prepareDurableDesktop(input, (event) => this.roots.get(context.id)?.sink?.event(event), {
+    const desktop = await prepareDurableDesktop(input, {
       contextId: context.id,
       namespace: randomUUID(),
+      getRootThreadId: () =>
+        this.roots.get(context.id)?.context.nativeThreadId ??
+        contexts.context(context.id)?.nativeThreadId ??
+        context.nativeThreadId ??
+        undefined,
       ...(context.parentContextId === null &&
         context.sessionId === input.sessionId && {
           getNativeRootThreadId: () =>
@@ -387,7 +409,7 @@ export class DurableBackend {
       }
       const binding = await bindModel(desktop.snapshot.model, desktop.snapshot.provider)
       this.models = binding.modelRuntime
-      const behavior = await createPiBehaviorHost({
+      const behavior = createPiBehaviorHost({
         contextId: context.id,
         coordinatorRoot: desktop.coordinatorRoot,
         workApprovals: desktop.workApprovals,
@@ -522,6 +544,8 @@ export class DurableBackend {
 
   registerRootThread(thread: ThreadId, contextId: string): void {
     this.nativeRoots.set(thread, contextId)
+    const root = this.roots.get(contextId)
+    if (root && !root.context.nativeThreadId) root.context = { ...root.context, nativeThreadId: thread }
   }
 
   retireRoot(root: DurableRoot): Promise<void> {
@@ -580,33 +604,6 @@ export class DurableBackend {
       return { toolCallId: id, parentToolCallId: (await opened.value.durable.relation())?.origin?.toolCallId }
     } finally {
       await opened.value.release()
-    }
-  }
-
-  private host(): HostPorts {
-    const host = (thread: ThreadId) => this.forThread(thread).behavior.host
-    const global = () => this.roots.values().next().value!.behavior.host
-    return {
-      approvals: {
-        facts: (call, tool) => host(call.thread).approvals.facts(call, tool),
-        ask: (request, signal) => host(request.call.thread).approvals.ask(request, signal)
-      },
-      questions: { ask: (request, signal) => host(request.call.thread).questions.ask(request, signal) },
-      models: {
-        find: (query, thread) => host(thread).models.find(query, thread),
-        current: (thread) => host(thread).models.current(thread)
-      },
-      verifier: { verify: (request, signal) => host(request.thread).verifier.verify(request, signal) },
-      outputStore: { save: (file) => global().outputStore.save(file) },
-      observation: { emit: (event) => host(event.thread).observation.emit(event) },
-      settings: {
-        permissionMode: (thread) => host(thread).settings.permissionMode(thread),
-        attendance: (thread) => host(thread).settings.attendance(thread),
-        goalDefaults: () => global().settings.goalDefaults(),
-        autonomy: () => global().settings.autonomy(),
-        maxBackground: () => global().settings.maxBackground(),
-        offloadThreshold: () => global().settings.offloadThreshold()
-      }
     }
   }
 

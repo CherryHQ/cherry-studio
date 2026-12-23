@@ -26,7 +26,7 @@ export async function publishToUser(
   const part: CherryMessagePart = {
     type: 'dynamic-tool',
     state: 'output-available',
-    toolName: attachments ? 'mcp__cherry_tools__report_artifacts' : 'mcp__cherry_tools__send_to_user',
+    toolName: attachments ? 'mcp__files__report_artifacts' : 'mcp__workspace__send_to_user',
     toolCallId: uuidv7(),
     input,
     output

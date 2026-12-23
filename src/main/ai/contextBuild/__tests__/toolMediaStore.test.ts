@@ -1,15 +1,17 @@
 import '@data/services/TopicService'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
-import { tool, type UIMessage } from 'ai'
+import { convertToModelMessages, generateText, type ModelMessage, tool, type UIMessage } from 'ai'
 import { eq } from 'drizzle-orm'
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -24,16 +26,17 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { fileEntryService } from '@data/services/FileEntryService'
 import { messageService } from '@data/services/MessageService'
 import { registerMcpToolResources } from '@main/ai/messages/mcpToolResources'
-import { resolveToolResultMediaCapabilities } from '@main/ai/messages/messageCapabilities'
+import { resolveToolResultMediaCapabilities, routeToolResultMedia } from '@main/ai/messages/messageCapabilities'
 import { toModelMessages } from '@main/ai/messages/messageRules'
 import { DEFAULT_UPSTREAM_BODY_LIMIT, outboundMediaBudgetFor } from '@main/ai/messages/outboundMediaBudget'
 import { readToolResultImage } from '@main/ai/messages/toolResultImageResources'
+import { trimOversizedToolOutputs } from '@main/ai/streamManager/persistence/trimToolOutputs'
 import { readScopedMcpResource } from '@main/ai/tools/adapters/aiSdk/mcp/scopedResources'
 import { mcpResultToModelOutput } from '@main/ai/tools/adapters/aiSdk/mcp/utils'
 import { BaseService } from '@main/core/lifecycle'
 import { ENTRY_CLEANUP_GRACE_MS } from '@main/services/file/internal/entryCleanup'
 import { asMessagePartId, MessagePartBody } from '@main/utils/MessagePartBody'
-import type { CherryMessagePart } from '@shared/data/types/message'
+import { type CherryMessagePart, toContentRole } from '@shared/data/types/message'
 import type { McpResource } from '@shared/types/mcp'
 
 const electronMocks = vi.hoisted(() => ({
@@ -753,6 +756,96 @@ describe('toolMediaStore', () => {
     expect(serializedTight).toContain(`"data":"${b64}"`)
   })
 
+  it('replays the original MCP PNG on OpenAI-compatible Chat Completions after reloading chat history', async () => {
+    const png = await sharp({ create: { width: 180, height: 130, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer()
+    const toolCallId = 'call_shot'
+    const shot = {
+      type: 'tool-mcp_shot',
+      toolCallId,
+      state: 'output-available',
+      input: {},
+      output: { content: [{ type: 'image', mimeType: 'image/png', data: png.toString('base64') }] }
+    } satisfies CherryMessagePart
+    const tools = {
+      mcp_shot: tool({ inputSchema: z.object({}), toModelOutput: ({ output }) => mcpResultToModelOutput(output) })
+    }
+    const caps = { image: true, audio: false, video: false }
+    const toolCaps = resolveToolResultMediaCapabilities(caps, 'openai')
+    const send = async (messages: ModelMessage[], prompt: string) => {
+      const model = createOpenAICompatible({
+        name: 'test',
+        baseURL: 'https://example.test/v1',
+        apiKey: 'test',
+        fetch: async (url, init) => {
+          expect(String(url)).toBe('https://example.test/v1/chat/completions')
+          const body = String(init?.body)
+          expect(body).toContain(prompt)
+          const { messages: wire } = JSON.parse(body) as {
+            messages: { role: string; content: string | { type: string; image_url?: { url: string } }[] | null }[]
+          }
+          const images = wire.flatMap(({ role, content }) =>
+            role === 'user' && Array.isArray(content) ? content.filter((part) => part.type === 'image_url') : []
+          )
+          expect.soft(body).not.toContain('the model cannot see this content')
+          expect(images).toHaveLength(1)
+          const urlData = images[0].image_url?.url ?? ''
+          expect(urlData).toMatch(/^data:image\/png;base64,/)
+          const bytes = Buffer.from(urlData.split(',')[1], 'base64')
+          expect(bytes).toEqual(png)
+          expect(await sharp(bytes).metadata()).toMatchObject({ format: 'png', width: 180, height: 130 })
+          return Response.json({
+            choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+          })
+        }
+      }).chatModel('vision')
+      await generateText({ model, messages, maxRetries: 0 })
+    }
+
+    const topicId = 'topic-shot'
+    dbh.db.insert(topicTable).values({ id: topicId, activeNodeId: null, orderKey: 'a0' }).run()
+    messageService.createRootMessageTx(dbh.db, topicId)
+    const question = { type: 'text', text: 'Take a screenshot' } as const
+    messageService.create(topicId, { role: 'user', data: { parts: [question] }, status: 'success' })
+    const assistant = messageService.create(topicId, { role: 'assistant', data: { parts: [] }, status: 'pending' })
+    const live = await convertToModelMessages(
+      [
+        { role: 'user', parts: [question] },
+        { role: 'assistant', parts: [shot] }
+      ],
+      { tools }
+    )
+    await send(routeToolResultMedia(live, caps, toolCaps), question.text)
+
+    const parts = await trimOversizedToolOutputs([shot, { type: 'text', text: 'OK' }])
+    messageService.finalizeAssistantMessage(assistant.id, { data: { parts }, status: 'success' })
+    const followUp = 'What color was it?'
+    const next = messageService.create(topicId, {
+      role: 'user',
+      data: { parts: [{ type: 'text', text: followUp }] },
+      status: 'success'
+    })
+    const history = messageService.getPathToNode(next.id).map(({ id, role, data }) => ({
+      id,
+      role: toContentRole(role),
+      parts: data.parts ?? []
+    }))
+    const refs = dbh.db
+      .select()
+      .from(chatMessageFileRefTable)
+      .where(eq(chatMessageFileRefTable.sourceId, assistant.id))
+      .all()
+    expect(refs).toMatchObject([{ role: 'tool_output', fileEntryId: expect.any(String) }])
+    expect(history[1].parts[0]).toMatchObject({
+      output: { content: [{ type: 'image_ref', fileEntryId: refs[0].fileEntryId }] }
+    })
+    const messages = await toModelMessages(history, caps, tools, toolCaps)
+    await send(messages, followUp)
+    const preview = await readToolResultImage({ topicId, messageId: assistant.id, toolCallId }, 0)
+    expect(preview).toEqual({ data: png, mimeType: 'image/png' })
+  })
+
   it('hydrates persisted image_ref for OpenAI/Ollama vision models while keeping tool-unsupported audio_ref unhydrated', async () => {
     const b64 = PNG_BYTES.toString('base64')
     const audioB64 = Buffer.from('ID3mock-audio').toString('base64')
@@ -904,7 +997,8 @@ describe('toolMediaStore', () => {
       video: false
     })
     expect(JSON.stringify(nonVisionMessages)).not.toContain(b64)
-    expect(JSON.stringify(nonVisionMessages)).toContain('"type":"image_ref"')
+    expect(JSON.stringify(nonVisionMessages)).toContain('[Image: image/png — the model cannot see this content]')
+    expect(JSON.stringify(nonVisionMessages)).not.toMatch(/image_ref|fileEntryId/)
 
     const inlineNonVisionMessages = await toModelMessages(
       [
@@ -929,5 +1023,340 @@ describe('toolMediaStore', () => {
     )
     expect(JSON.stringify(inlineNonVisionMessages)).not.toContain(b64)
     expect(JSON.stringify(inlineNonVisionMessages)).toContain('image attachment omitted')
+  })
+
+  function inventoryTool(bound: boolean) {
+    const data = PNG_BYTES.toString('base64')
+    const structuredContent = { inventoryId: 'INV-123' }
+    const part: CherryMessagePart = {
+      type: 'tool-mcp_inventory',
+      toolCallId: 'lookup',
+      state: 'output-available',
+      input: {},
+      output: {
+        content: [{ type: 'image', mimeType: 'image/png', data }],
+        structuredContent,
+        _meta: { viewOnly: 'private' },
+        metadata: { type: 'mcp', serverId: 'internal' },
+        isError: false
+      }
+    }
+    const tools = bound
+      ? {
+          mcp_inventory: tool({
+            inputSchema: z.object({}),
+            toModelOutput: ({ output }) => mcpResultToModelOutput(output)
+          })
+        }
+      : undefined
+
+    return { data, structuredContent, part, tools }
+  }
+
+  it.each([
+    { wire: 'openai', bound: false, scenario: 'saved' },
+    { wire: 'native', bound: false, scenario: 'saved' },
+    { wire: 'openai', bound: true, scenario: 'saved' },
+    { wire: 'native', bound: true, scenario: 'saved' },
+    { wire: 'openai', bound: false, scenario: 'inline' },
+    { wire: 'openai', bound: false, scenario: 'budget' },
+    { wire: 'native', bound: false, scenario: 'missing' }
+  ])(
+    'omits the image and private envelope but keeps inventory ($scenario, bound=$bound, wire=$wire)',
+    async ({ wire, bound, scenario }) => {
+      const { data, part, tools } = inventoryTool(bound)
+      const [result] = scenario === 'inline' ? [part] : await externalizeToolOutputMediaInParts([part])
+      if (scenario === 'missing') {
+        const [id] = collectToolOutputMediaRefIds(result)
+        await rm(fm.getPhysicalPath(id))
+      }
+      const history: UIMessage[] = [
+        { id: 'u0', role: 'user', parts: [{ type: 'text', text: 'show item' }] },
+        { id: 'a0', role: 'assistant', parts: [JSON.parse(JSON.stringify(result))] },
+        { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'which ID?' }] }
+      ]
+      const caps = { image: scenario === 'budget' || scenario === 'missing', audio: false, video: false }
+      const toolCaps = wire === 'openai' ? resolveToolResultMediaCapabilities(caps, 'openai') : caps
+      const bodyLimit = DEFAULT_UPSTREAM_BODY_LIMIT
+      const mediaBudget =
+        scenario === 'budget'
+          ? {
+              bodyLimit,
+              budget: { ...outboundMediaBudgetFor(bodyLimit), highImages: 0, targetImages: 0, stepImages: 1 }
+            }
+          : undefined
+      const messages = await toModelMessages(history, caps, tools, toolCaps, { mediaBudget })
+      let body = JSON.stringify(messages)
+      if (wire === 'openai') {
+        body = ''
+        const model = createOpenAICompatible({
+          name: 'test',
+          baseURL: 'https://example.test/v1',
+          apiKey: 'test',
+          fetch: async (_url, init) => {
+            body = String(init?.body)
+            return Response.json({
+              choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+            })
+          }
+        }).chatModel('inventory')
+        await generateText({ model, messages, maxRetries: 0 })
+      }
+      expect(body).not.toMatch(/_meta|viewOnly|private|metadata|internal|isError|image_ref|fileEntryId|sourcePath/)
+      expect(body).not.toMatch(/"type":"image(-data|_url)?"/)
+      expect(body).not.toContain(data)
+      expect(body.match(/inventoryId/g)).toHaveLength(1)
+      expect(body.match(/INV-123/g)).toHaveLength(1)
+      if (scenario === 'budget') expect(body).toContain('media omitted from this request to fit budget')
+      if (scenario === 'missing') expect(body).toContain('image attachment unavailable')
+    }
+  )
+
+  it.each([
+    { bound: false, wire: 'openai' },
+    { bound: false, wire: 'native' },
+    { bound: true, wire: 'native' },
+    { bound: true, wire: 'openai' }
+  ])('replays the original MCP image and inventory ID once (bound=$bound, wire=$wire)', async ({ bound, wire }) => {
+    const { data, structuredContent, part, tools } = inventoryTool(bound)
+    const caps = { image: true, audio: false, video: false }
+    const toolCaps = wire === 'openai' ? resolveToolResultMediaCapabilities(caps, 'openai') : caps
+
+    async function checkReplay(result: CherryMessagePart, followUp: boolean) {
+      const history: UIMessage[] = [
+        { id: 'u0', role: 'user', parts: [{ type: 'text', text: 'show item' }] },
+        { id: 'a0', role: 'assistant', parts: [result] }
+      ]
+      if (followUp) history.push({ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'which ID?' }] })
+      const messages = await toModelMessages(history, caps, tools, toolCaps)
+      if (wire === 'openai') {
+        expect(messages).toContainEqual(
+          expect.objectContaining({
+            role: 'user',
+            providerOptions: { cherry: { toolResultMedia: true } },
+            content: expect.arrayContaining([{ type: 'image', image: data, mediaType: 'image/png' }])
+          })
+        )
+      }
+      const serialized = JSON.stringify(messages)
+      expect(serialized).not.toMatch(/cannot see this content|viewOnly|private|internal|isError|_meta|metadata/)
+      expect(serialized.split(data)).toHaveLength(2)
+      const resultPart = messages.find((m) => m.role === 'tool')?.content[0]
+      expect(resultPart).toMatchObject({
+        type: 'tool-result',
+        output: {
+          type: 'content',
+          value: [
+            wire === 'openai'
+              ? { type: 'text', text: expect.stringContaining('attached in the following user message') }
+              : { type: 'image-data', data, mediaType: 'image/png' },
+            { type: 'text', text: JSON.stringify(structuredContent) }
+          ]
+        }
+      })
+      expect(serialized.match(/INV-123/g)).toHaveLength(1)
+    }
+
+    if (bound) await checkReplay(part, false)
+    const [stored] = await externalizeToolOutputMediaInParts([part])
+    expect(stored).toMatchObject({ output: { content: [{ type: 'image_ref' }], structuredContent } })
+    await checkReplay(JSON.parse(JSON.stringify(stored)), true)
+  })
+
+  it('emits an unavailable notice when a persisted MCP tool image file is moved away, and replays after restoring it', async () => {
+    const png = await sharp({ create: { width: 120, height: 80, channels: 3, background: 'green' } })
+      .png()
+      .toBuffer()
+    const summaryText = 'Chart summary: Q4 revenue up 12%'
+    const shot = {
+      type: 'tool-mcp_shot',
+      toolCallId: 'call_moved_shot',
+      state: 'output-available',
+      input: {},
+      output: {
+        content: [
+          { type: 'text', text: summaryText },
+          { type: 'image', mimeType: 'image/png', data: png.toString('base64') }
+        ]
+      }
+    } satisfies CherryMessagePart
+    const tools = {
+      mcp_shot: tool({ inputSchema: z.object({}), toModelOutput: ({ output }) => mcpResultToModelOutput(output) })
+    }
+    const caps = { image: true, audio: false, video: false }
+    const toolCaps = resolveToolResultMediaCapabilities(caps, 'openai')
+
+    const topicId = 'topic-moved-shot'
+    dbh.db.insert(topicTable).values({ id: topicId, activeNodeId: null, orderKey: 'a0' }).run()
+    messageService.createRootMessageTx(dbh.db, topicId)
+    messageService.create(topicId, {
+      role: 'user',
+      data: { parts: [{ type: 'text', text: 'Inspect chart' }] },
+      status: 'success'
+    })
+    const assistant = messageService.create(topicId, { role: 'assistant', data: { parts: [] }, status: 'pending' })
+    const parts = await trimOversizedToolOutputs([shot, { type: 'text', text: 'Done' }])
+    messageService.finalizeAssistantMessage(assistant.id, { data: { parts }, status: 'success' })
+    const next = messageService.create(topicId, {
+      role: 'user',
+      data: { parts: [{ type: 'text', text: 'Explain the chart again' }] },
+      status: 'success'
+    })
+    const history = messageService.getPathToNode(next.id).map(({ id, role, data }) => ({
+      id,
+      role: toContentRole(role),
+      parts: data.parts ?? []
+    }))
+    const [{ fileEntryId }] = dbh.db
+      .select()
+      .from(chatMessageFileRefTable)
+      .where(eq(chatMessageFileRefTable.sourceId, assistant.id))
+      .all()
+    const physicalPath = fm.getPhysicalPath(fileEntryId)
+    const movedPath = path.join(tmp, 'moved-away.png')
+
+    await rename(physicalPath, movedPath)
+    let capturedBody = ''
+    const boundMessages = await toModelMessages(history, caps, tools, toolCaps)
+    const model = createOpenAICompatible({
+      name: 'test',
+      baseURL: 'https://example.test/v1',
+      apiKey: 'test',
+      fetch: async (_url, init) => {
+        capturedBody = String(init?.body)
+        return Response.json({
+          choices: [{ index: 0, message: { role: 'assistant', content: 'Image unavailable' }, finish_reason: 'stop' }]
+        })
+      }
+    }).chatModel('vision')
+    await generateText({ model, messages: boundMessages, maxRetries: 0 })
+
+    const { messages: wire } = JSON.parse(capturedBody) as {
+      messages: { role: string; content: string | { type: string; text?: string }[] | null }[]
+    }
+    const wireImages = wire.flatMap(({ content }) =>
+      Array.isArray(content) ? content.filter((part) => part.type === 'image_url') : []
+    )
+    expect(wireImages).toHaveLength(0)
+    const toolWireText = JSON.stringify(wire.filter((message) => message.role === 'tool'))
+    expect(toolWireText).toContain(summaryText)
+    expect(toolWireText).toMatch(/image attachment unavailable.*could not be read/i)
+    expect(toolWireText).toContain('image/png')
+    expect(capturedBody).not.toContain('the model cannot see this content')
+    expect(capturedBody).not.toContain('"image_ref"')
+    expect(capturedBody).not.toContain(fileEntryId)
+
+    const unboundSerialized = JSON.stringify(await toModelMessages(history, caps, undefined, toolCaps))
+    expect(unboundSerialized).toContain(summaryText)
+    expect(unboundSerialized).toMatch(/image attachment unavailable.*could not be read/i)
+    expect(unboundSerialized).toContain('image/png')
+    expect(unboundSerialized).not.toContain('"image_ref"')
+    expect(unboundSerialized).not.toContain(fileEntryId)
+    expect(unboundSerialized).not.toContain('the model cannot see this content')
+
+    const nonVisionSerialized = JSON.stringify(
+      await toModelMessages(history, { image: false, audio: false, video: false }, tools, {
+        image: false,
+        audio: false,
+        video: false
+      })
+    )
+    expect(nonVisionSerialized).toContain('[Image: image/png — the model cannot see this content]')
+    expect(nonVisionSerialized).not.toMatch(/could not be read/i)
+
+    await rename(movedPath, physicalPath)
+    const restoredMessages = await toModelMessages(history, caps, tools, toolCaps)
+    expect(restoredMessages).toContainEqual(
+      expect.objectContaining({
+        role: 'user',
+        providerOptions: { cherry: { toolResultMedia: true } },
+        content: expect.arrayContaining([{ type: 'image', image: png.toString('base64'), mediaType: 'image/png' }])
+      })
+    )
+  })
+
+  it('keeps sibling readable tool images while reporting unreadable ones with sourcePath on OpenAI and native wires', async () => {
+    const readablePng = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer()
+    const missingPng = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'blue' } })
+      .png()
+      .toBuffer()
+    const readableB64 = readablePng.toString('base64')
+    const missingSourcePath = '/tmp/missing.png'
+
+    const [readablePart] = await externalizeToolOutputMediaInParts([
+      {
+        type: 'tool-mcp_shot',
+        toolCallId: 'call_readable',
+        state: 'output-available',
+        input: { path: '/tmp/readable.png' },
+        output: { content: [{ type: 'image', mimeType: 'image/png', data: readableB64 }] }
+      }
+    ])
+    const [missingPart] = await externalizeToolOutputMediaInParts([
+      {
+        type: 'tool-mcp_shot',
+        toolCallId: 'call_missing',
+        state: 'output-available',
+        input: { path: missingSourcePath },
+        output: { content: [{ type: 'image', mimeType: 'image/png', data: missingPng.toString('base64') }] }
+      }
+    ])
+    const readableRef = (readablePart as { output: { content: Array<{ fileEntryId: string }> } }).output.content[0]
+    const missingRef = (missingPart as { output: { content: Array<{ fileEntryId: string }> } }).output.content[0]
+    await rm(fm.getPhysicalPath(missingRef.fileEntryId))
+
+    const mixedHistory: UIMessage[] = [
+      { id: 'u0', role: 'user', parts: [{ type: 'text', text: 'Compare both' }] },
+      {
+        id: 'a0',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-mcp_shot',
+            toolCallId: 'call_mixed',
+            state: 'output-available',
+            input: {},
+            output: { content: [{ type: 'text', text: 'Comparison notes' }, readableRef, missingRef] }
+          }
+        ]
+      },
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Follow up' }] }
+    ]
+    const tools = {
+      mcp_shot: tool({ inputSchema: z.object({}), toModelOutput: ({ output }) => mcpResultToModelOutput(output) })
+    }
+    const caps = { image: true, audio: false, video: false }
+
+    for (const wire of ['openai', 'native'] as const) {
+      const toolCaps = wire === 'openai' ? resolveToolResultMediaCapabilities(caps, 'openai') : caps
+      const messages = await toModelMessages(mixedHistory, caps, tools, toolCaps)
+      const serialized = JSON.stringify(messages)
+      const toolResult = messages.find((message) => message.role === 'tool')?.content[0]
+      const toolText =
+        toolResult?.type === 'tool-result' && toolResult.output.type === 'content'
+          ? toolResult.output.value
+              .filter((item): item is { type: 'text'; text: string } => item.type === 'text')
+              .map((item) => item.text)
+              .join('\n')
+          : ''
+      expect(toolText).toContain('Comparison notes')
+      expect(serialized).toContain(readableB64)
+      expect(toolText).toMatch(/image attachment unavailable.*could not be read/i)
+      expect(toolText).toContain('"missing.png"')
+      expect(toolText).toContain(`Original path: ${JSON.stringify(missingSourcePath)}`)
+      expect(serialized).not.toContain(missingRef.fileEntryId)
+      expect(serialized).not.toContain('the model cannot see this content')
+      if (wire === 'openai') {
+        expect(messages).toContainEqual(
+          expect.objectContaining({
+            role: 'user',
+            providerOptions: { cherry: { toolResultMedia: true } },
+            content: expect.arrayContaining([{ type: 'image', image: readableB64, mediaType: 'image/png' }])
+          })
+        )
+      }
+    }
   })
 })

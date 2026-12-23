@@ -13,8 +13,7 @@ import {
   setupTestDatabase
 } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { eq, getTableColumns, sql } from 'drizzle-orm'
-import { omit } from 'es-toolkit'
+import { eq, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
@@ -79,12 +78,12 @@ function seedPreviousRelease(db: DbType) {
       }
     ])
     .run()
+  // Pre-0058 agent_session lacks later columns such as completed_at.
   db.run(sql`
-    INSERT INTO agent_session
-      (id, agent_id, workspace_id, name, task_id, is_task_reuse_target, order_key, last_activity_at, created_at, updated_at)
+    INSERT INTO agent_session (id, agent_id, workspace_id, name, task_id, order_key, is_task_reuse_target, created_at, updated_at, last_activity_at)
     VALUES
-      ('bound', ${AGENT_ID}, 'ws-bound', 'Inbox check', 'task-reuse', 1, 'a0', 1, 1, 1),
-      ('per-run', ${AGENT_ID}, 'ws-per-run', 'Digest', 'task-fresh', 0, 'a1', 1, 1, 1)
+      ('bound', ${AGENT_ID}, 'ws-bound', 'Inbox check', 'task-reuse', 'a0', 1, 1, 1, 1),
+      ('per-run', ${AGENT_ID}, 'ws-per-run', 'Digest', 'task-fresh', 'a1', 0, 1, 1, 1)
   `)
   for (const sessionId of ['bound', 'per-run']) {
     insertAgentSessionMessages(db, {
@@ -152,10 +151,8 @@ describe('upgrading task conversations (AC16)', () => {
 
   it('keeps the bound conversation bound and lists historical per-run conversations as links of their task', () => {
     seedPreviousRelease(dbh.db)
-    const perRunBefore = dbh.db
-      .select(omit(getTableColumns(agentSessionTable), ['purpose']))
-      .from(agentSessionTable)
-      .where(eq(agentSessionTable.id, 'per-run'))
+    const perRunBefore = dbh.sqlite
+      .prepare<[], Record<string, unknown>>("SELECT * FROM agent_session WHERE id = 'per-run'")
       .get()
     const perRunMessages = messageIds(dbh.db, 'per-run')
 
@@ -172,11 +169,14 @@ describe('upgrading task conversations (AC16)', () => {
     expect(agentTaskService.listBoundTasks().map((task) => [task.id, task.reuseSessionId])).toEqual([
       ['task-reuse', 'bound']
     ])
-    expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'per-run')).get()).toEqual({
+    const expectedPerRun: Record<string, unknown> = {
       ...perRunBefore,
-      purpose: 'ordinary',
-      taskId: null
-    })
+      task_id: null,
+      completed_at: null,
+      purpose: 'ordinary'
+    }
+    delete expectedPerRun.is_task_reuse_target
+    expect(dbh.sqlite.prepare("SELECT * FROM agent_session WHERE id = 'per-run'").get()).toEqual(expectedPerRun)
     expect(messageIds(dbh.db, 'per-run')).toEqual(perRunMessages)
     // Catches an upgrade that keeps the rows but leaves a conversation showing none of them.
     expect(shownTexts('per-run')).toEqual(['per-run result'])

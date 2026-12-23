@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "2ce93f31-bdc0-4146-a5dd-abe7d2eb5dc4",
-  "prevId": "2c44ef01-9e83-488b-9d11-256d599cb25a",
+  "id": "413e3459-03ff-4d41-a0de-dd4ed7b07bbb",
+  "prevId": "2bf90a47-ff31-4c09-be32-721a43fb9109",
   "tables": {
     "agent": {
       "name": "agent",
@@ -630,13 +630,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "source_plugin_id": {
-          "name": "source_plugin_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "namespace": {
           "name": "namespace",
           "type": "text",
@@ -716,13 +709,6 @@
           "name": "agent_global_skill_source_idx",
           "columns": [
             "source"
-          ],
-          "isUnique": false
-        },
-        "agent_global_skill_source_plugin_id_idx": {
-          "name": "agent_global_skill_source_plugin_id_idx",
-          "columns": [
-            "source_plugin_id"
           ],
           "isUnique": false
         },
@@ -1036,6 +1022,13 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "completed_at": {
+          "name": "completed_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         },
         "created_at": {
@@ -6464,20 +6457,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "disabled_tools": {
-          "name": "disabled_tools",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "disabled_auto_approve_tools": {
-          "name": "disabled_auto_approve_tools",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "skill_permissions": {
           "name": "skill_permissions",
           "type": "text",
@@ -6500,6 +6479,14 @@
           "autoincrement": false,
           "default": 0
         },
+        "is_session": {
+          "name": "is_session",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
         "is_active": {
           "name": "is_active",
           "type": "integer",
@@ -6510,13 +6497,6 @@
         },
         "install_source": {
           "name": "install_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "source_plugin_id": {
-          "name": "source_plugin_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -6579,13 +6559,6 @@
             "sort_order"
           ],
           "isUnique": false
-        },
-        "mcp_server_source_plugin_id_idx": {
-          "name": "mcp_server_source_plugin_id_idx",
-          "columns": [
-            "source_plugin_id"
-          ],
-          "isUnique": false
         }
       },
       "foreignKeys": {},
@@ -6601,6 +6574,66 @@
           "value": "\"mcp_server\".\"install_source\" IS NULL OR \"mcp_server\".\"install_source\" IN ('builtin', 'manual', 'ai_assisted', 'protocol', 'plugin', 'unknown')"
         }
       }
+    },
+    "mcp_tool": {
+      "name": "mcp_tool",
+      "columns": {
+        "server_id": {
+          "name": "server_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tool_name": {
+          "name": "tool_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "auto_approve": {
+          "name": "auto_approve",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "mcp_tool_server_id_mcp_server_id_fk": {
+          "name": "mcp_tool_server_id_mcp_server_id_fk",
+          "tableFrom": "mcp_tool",
+          "tableTo": "mcp_server",
+          "columnsFrom": [
+            "server_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "mcp_tool_server_id_tool_name_pk": {
+          "columns": [
+            "server_id",
+            "tool_name"
+          ],
+          "name": "mcp_tool_server_id_tool_name_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
     },
     "message": {
       "name": "message",
@@ -7612,299 +7645,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "assistant_project": {
-      "name": "assistant_project",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "instructions": {
-          "name": "instructions",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'active'"
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 1
-        },
-        "managed": {
-          "name": "managed",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
-        "operation_key": {
-          "name": "operation_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_name": {
-          "name": "created_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "agent_id": {
-          "name": "agent_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "main_session_id": {
-          "name": "main_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "assistant_project_operationKey_unique": {
-          "name": "assistant_project_operationKey_unique",
-          "columns": [
-            "operation_key"
-          ],
-          "isUnique": true
-        },
-        "assistant_project_agentId_unique": {
-          "name": "assistant_project_agentId_unique",
-          "columns": [
-            "agent_id"
-          ],
-          "isUnique": true
-        },
-        "assistant_project_mainSessionId_unique": {
-          "name": "assistant_project_mainSessionId_unique",
-          "columns": [
-            "main_session_id"
-          ],
-          "isUnique": true
-        }
-      },
-      "foreignKeys": {
-        "assistant_project_workspace_id_agent_workspace_id_fk": {
-          "name": "assistant_project_workspace_id_agent_workspace_id_fk",
-          "tableFrom": "assistant_project",
-          "tableTo": "agent_workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "assistant_project_agent_id_agent_id_fk": {
-          "name": "assistant_project_agent_id_agent_id_fk",
-          "tableFrom": "assistant_project",
-          "tableTo": "agent",
-          "columnsFrom": [
-            "agent_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "assistant_project_main_session_id_agent_session_id_fk": {
-          "name": "assistant_project_main_session_id_agent_session_id_fk",
-          "tableFrom": "assistant_project",
-          "tableTo": "agent_session",
-          "columnsFrom": [
-            "main_session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "assistant_project_binding_check": {
-          "name": "assistant_project_binding_check",
-          "value": "(\"assistant_project\".\"agent_id\" IS NULL) = (\"assistant_project\".\"main_session_id\" IS NULL)"
-        },
-        "assistant_project_state_check": {
-          "name": "assistant_project_state_check",
-          "value": "\"assistant_project\".\"state\" IN ('active','paused','archived') AND \"assistant_project\".\"revision\" > 0"
-        },
-        "assistant_project_managed_check": {
-          "name": "assistant_project_managed_check",
-          "value": "(\"assistant_project\".\"managed\" = 1 AND \"assistant_project\".\"operation_key\" IS NOT NULL AND \"assistant_project\".\"created_name\" IS NOT NULL)\n      OR (\"assistant_project\".\"managed\" = 0 AND \"assistant_project\".\"operation_key\" IS NULL AND \"assistant_project\".\"created_name\" IS NULL)"
-        }
-      }
-    },
-    "assistant_publication": {
-      "name": "assistant_publication",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "source_id": {
-          "name": "source_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "intent": {
-          "name": "intent",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "work_ref": {
-          "name": "work_ref",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "text": {
-          "name": "text",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "files": {
-          "name": "files",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "assistant_publication_origin_intent_uq": {
-          "name": "assistant_publication_origin_intent_uq",
-          "columns": [
-            "session_id",
-            "source_id",
-            "intent"
-          ],
-          "isUnique": true
-        },
-        "assistant_publication_order_idx": {
-          "name": "assistant_publication_order_idx",
-          "columns": [
-            "session_id",
-            "id"
-          ],
-          "isUnique": false
-        },
-        "assistant_publication_source_idx": {
-          "name": "assistant_publication_source_idx",
-          "columns": [
-            "source_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "assistant_publication_session_id_agent_session_id_fk": {
-          "name": "assistant_publication_session_id_agent_session_id_fk",
-          "tableFrom": "assistant_publication",
-          "tableTo": "agent_session",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "assistant_publication_source_id_agent_session_message_id_fk": {
-          "name": "assistant_publication_source_id_agent_session_message_id_fk",
-          "tableFrom": "assistant_publication",
-          "tableTo": "agent_session_message",
-          "columnsFrom": [
-            "source_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "assistant_work": {
       "name": "assistant_work",
       "columns": {
@@ -8197,6 +7937,52 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "plugin": {
+      "name": "plugin",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "plugin_component": {
       "name": "plugin_component",
       "columns": {
@@ -8221,6 +8007,14 @@
           "notNull": true,
           "autoincrement": false
         },
+        "enabled": {
+          "name": "enabled",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": true
+        },
         "component_key": {
           "name": "component_key",
           "type": "text",
@@ -8232,7 +8026,7 @@
           "name": "target_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         },
         "relative_path": {
@@ -8277,10 +8071,10 @@
         }
       },
       "foreignKeys": {
-        "plugin_component_plugin_id_plugin_installation_id_fk": {
-          "name": "plugin_component_plugin_id_plugin_installation_id_fk",
+        "plugin_component_plugin_id_plugin_id_fk": {
+          "name": "plugin_component_plugin_id_plugin_id_fk",
           "tableFrom": "plugin_component",
-          "tableTo": "plugin_installation",
+          "tableTo": "plugin",
           "columnsFrom": [
             "plugin_id"
           ],
@@ -8307,13 +8101,6 @@
           "name": "id",
           "type": "text",
           "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
@@ -8345,14 +8132,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "install_state": {
-          "name": "install_state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'installed-enabled'"
-        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -8368,16 +8147,22 @@
           "autoincrement": false
         }
       },
-      "indexes": {
-        "plugin_installation_install_state_idx": {
-          "name": "plugin_installation_install_state_idx",
-          "columns": [
-            "install_state"
+      "indexes": {},
+      "foreignKeys": {
+        "plugin_installation_id_plugin_id_fk": {
+          "name": "plugin_installation_id_plugin_id_fk",
+          "tableFrom": "plugin_installation",
+          "tableTo": "plugin",
+          "columnsFrom": [
+            "id"
           ],
-          "isUnique": false
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
-      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
@@ -8470,7 +8255,21 @@
           "isUnique": false
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "plugin_entity_state_plugin_id_plugin_id_fk": {
+          "name": "plugin_entity_state_plugin_id_plugin_id_fk",
+          "tableFrom": "plugin_entity_state",
+          "tableTo": "plugin",
+          "columnsFrom": [
+            "plugin_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {
         "plugin_entity_state_plugin_id_entity_type_entity_id_namespace_key_pk": {
           "columns": [
@@ -8534,7 +8333,21 @@
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "plugin_kv_plugin_id_plugin_id_fk": {
+          "name": "plugin_kv_plugin_id_plugin_id_fk",
+          "tableFrom": "plugin_kv",
+          "tableTo": "plugin",
+          "columnsFrom": [
+            "plugin_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {
         "plugin_kv_plugin_id_key_pk": {
           "columns": [
@@ -8587,7 +8400,21 @@
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "plugin_secret_plugin_id_plugin_id_fk": {
+          "name": "plugin_secret_plugin_id_plugin_id_fk",
+          "tableFrom": "plugin_secret",
+          "tableTo": "plugin",
+          "columnsFrom": [
+            "plugin_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {
         "plugin_secret_plugin_id_key_pk": {
           "columns": [

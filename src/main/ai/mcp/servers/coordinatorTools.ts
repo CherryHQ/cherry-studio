@@ -2,6 +2,8 @@ import type { Schema } from '@earendil-works/pi-schema'
 import { omit } from 'es-toolkit'
 import * as z from 'zod'
 
+import { application } from '@application'
+import { agentWorkspaceProvisionerToken } from '@cherrystudio/plugin-sdk/server/agent'
 import { MAX_WORK_ITEMS } from '@data/services/assistantAssignments'
 import { coordinateProject, describeProjectAssignment } from '@main/ai/agentSession/coordinatorAssignments'
 import {
@@ -25,8 +27,8 @@ import { InvalidWorkMaterialError } from '@main/ai/messages/coordinatorAttachmen
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
 import { PlanChangeActionSchema, PlanEditPatchSchema, PlanInputSchema } from '@shared/data/api/schemas/paSchedules'
 
-import { CRON_ACTIONS } from './cherryAutonomyTools'
 import { createCoordinatorHistoryTools } from './coordinatorHistoryTools'
+import { CRON_ACTIONS } from './schedules'
 
 export class DispatchInputCorrection extends Error {}
 
@@ -256,7 +258,19 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
 
   function preview(origin: TrustedTurn, input: Input) {
     try {
-      return describe(origin, input)
+      const view = describe(origin, input)
+      if (view.preview.kind === 'dispatch-work' && view.preview.effect === 'new-worktree') {
+        const registry = application.get('PluginRegistryService')
+        if (
+          registry.getRuntime('builtin.vcs').runtimeState !== 'active' ||
+          !registry.getProvider(agentWorkspaceProvisionerToken, 'worktree', 'builtin.vcs')
+        ) {
+          throw new DispatchInputCorrection(
+            'Work was not dispatched. The Git worktree provider is unavailable. Ask the user to enable VCS in Extensions before retrying.'
+          )
+        }
+      }
+      return view
     } catch (error) {
       if (!(error instanceof InvalidWorkMaterialError)) throw error
       throw new DispatchInputCorrection(
@@ -271,7 +285,7 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
     delegation: true,
     description:
       description +
-      ' Finish other actions first. Use items for multiple deliverables. A fully accepted dispatch ends the turn. Results arrive automatically. Correct only failed items.',
+      ' Use items for multiple deliverables. Results arrive automatically. Correct only failed items. You may finish other requests in this turn.',
     parameters: z.toJSONSchema(parameters, { target: 'draft-7' }) as Schema<Record<string, unknown>>,
     describeApproval(origin, args) {
       if (!('items' in args)) return preview(origin, resolve(listWorkTargets(origin), parse(args)))
@@ -293,7 +307,10 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
           try {
             // A prior item may have created this project's coordinator or the default worker.
             const target = resolve(listWorkTargets(origin), input)
-            const identity = many ? preview(origin, target).identity : approvedIdentity
+            const identity =
+              many || (!approvedIdentity && args.new_worktree === true)
+                ? preview(origin, target).identity
+                : approvedIdentity
             const row = await submit(origin, target, signal, identity)
             items.push({
               item: input.item,

@@ -7,6 +7,7 @@ import {
   agentSessionMessagePartTable as parts
 } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
+import { canonicalizeCherryMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { AssistantEntry } from '@shared/data/api/schemas/personalAssistant'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -30,7 +31,10 @@ export type AssistantDeclaration = z.infer<typeof declaration>
 export function readDeclaration(output: unknown): AssistantDeclaration | undefined {
   if (output && typeof output === 'object' && 'details' in output) {
     const details = output.details
-    if (details && typeof details === 'object' && 'structuredContent' in details) output = details.structuredContent
+    if (details && typeof details === 'object') {
+      if ('structuredContent' in details) output = details.structuredContent
+      else if ('pa' in details) output = details
+    }
   }
   const blocks = Array.isArray(output)
     ? output
@@ -54,11 +58,16 @@ export function readDeclaration(output: unknown): AssistantDeclaration | undefin
   return parsed.success ? parsed.data : undefined
 }
 
-const textTool = 'mcp__cherry_tools__send_to_user'
-const fileTool = 'mcp__cherry_tools__report_artifacts'
-const panelTool = 'mcp__cherry_tools__render_ui'
-const navigationTool = 'mcp__assistant__navigate'
-export const assistantDeclarationTools = [textTool, fileTool, panelTool, navigationTool]
+// Query the exact wire names already persisted by Pi, including pre-Extensions replies.
+const previousTools = [
+  'mcp__cherry_tools__send_to_user',
+  'mcp__cherry_tools__report_artifacts',
+  'mcp__cherry_tools__render_ui',
+  'mcp__assistant__navigate'
+]
+const currentTools = previousTools.map(canonicalizeCherryMcpToolName)
+const [textTool, fileTool, panelTool, navigationTool] = currentTools
+export const assistantDeclarationTools = [...previousTools, ...currentTools.map((name) => name.replaceAll('-', '_'))]
 const navigation = z.object({ path: z.string(), query: z.record(z.string(), z.string()).optional() })
 
 type Presented = AssistantDeclaration &
@@ -72,7 +81,7 @@ function content(part: CherryMessagePart) {
   const result = readDeclaration(part.output)
   if (!result || !part.input || typeof part.input !== 'object') return
   const args = part.input as Record<string, unknown>
-  switch (part.toolName) {
+  switch (canonicalizeCherryMcpToolName(part.toolName)) {
     case textTool:
       if (typeof args.message === 'string') return { ...result, text: args.message.trim() }
       return

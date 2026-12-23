@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ScrollArea } from '@cherrystudio/ui'
 import {
   RightPanel,
   type RightPanelCapability,
@@ -38,9 +39,10 @@ function WorkDetails({ scope }: RightPanelComponentProps<Scope>) {
   }
   const available = work.blocker !== 'unavailable'
   return (
-    <div
+    <ScrollArea
       key={JSON.stringify([artifactScope, work.workspaceId, work.workRef, work.revision])}
-      className="flex h-full min-w-0 flex-col gap-3 overflow-y-auto p-4">
+      className="h-full min-w-0"
+      contentProps={{ className: 'flex flex-col gap-3 p-4' }}>
       <div className="space-y-1">
         <h2 dir="auto" className="text-sm font-medium [overflow-wrap:anywhere]">
           {work.title || t('personal_assistant.work.placeholder')}
@@ -54,7 +56,7 @@ function WorkDetails({ scope }: RightPanelComponentProps<Scope>) {
         {available && <WorkProcess work={work} workspaceId={artifactScope} />}
       </WorkContent>
       {available && <WorkModelPanel work={work} workspaceId={artifactScope} />}
-    </div>
+    </ScrollArea>
   )
 }
 

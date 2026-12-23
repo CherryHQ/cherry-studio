@@ -27,6 +27,7 @@ vi.mock('@data/dataApiDataChange', () => ({
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { CreateMessageSchema } from '@shared/data/api/schemas/messages'
 import {
+  type CherryMessagePart,
   type MessageData,
   type MessageRole,
   toContentRole,
@@ -930,6 +931,39 @@ describe('MessageService', () => {
       expect(await statusOf('m-b')).toBe('error')
       expect(await statusOf('m-keep')).toBe('success')
       expect(topicService.getById('topic-e').lastActivityAt).toBe('1970-01-01T00:00:00.120Z')
+
+      expect(messageService.getById('m-a').data.parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'data-error',
+            data: expect.objectContaining({ i18nKey: 'turn.orphaned_by_restart', errorSource: 'local' })
+          })
+        ])
+      )
+      // Calling again must not append a duplicate sentinel.
+      messageService.markMessagesError(['m-a'])
+      expect(messageService.getById('m-a').data.parts?.filter((p) => p.type === 'data-error')).toHaveLength(1)
+    })
+
+    it('attaches turn.persist_failed sentinel in markAssistantMessageTerminalError and allows retry reset', async () => {
+      await seedStatuses()
+
+      messageService.markAssistantMessageTerminalError('m-a')
+
+      const marked = messageService.getById('m-a')
+      expect(marked.status).toBe('error')
+      expect(marked.data.parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'data-error',
+            data: expect.objectContaining({ i18nKey: 'turn.persist_failed', errorSource: 'local' })
+          })
+        ])
+      )
+      // A downgraded/terminalized error row remains eligible for in-place retry.
+      const reset = messageService.resetAssistantForRetry('m-a')
+      expect(reset.status).toBe('pending')
+      expect(reset.data.parts).toEqual([])
     })
 
     it('is a no-op for an empty id list', async () => {
@@ -2639,6 +2673,41 @@ describe('MessageService', () => {
       expect(copiedLeaf[0].data.parts?.[0]).toEqual({ type: 'text', text: 'child' })
       expect(copiedLeaf[0].stats).toEqual({ timeCompletionMs: 250 })
     })
+
+    it('attaches turn.interrupted sentinel when terminalizing a copied pending row', async () => {
+      await dbh.db.insert(topicTable).values([
+        { id: 'source-pending', orderKey: 'a2' },
+        { id: 'target-pending', orderKey: 'a3' }
+      ])
+      await dbh.db.insert(messageTable).values(
+        withRoot('source-pending', [
+          {
+            id: 'pending-assistant',
+            parentId: null,
+            topicId: 'source-pending',
+            role: 'assistant',
+            data: { parts: [] },
+            status: 'pending',
+            siblingsGroupId: 0
+          }
+        ])
+      )
+      messageService.createRootMessageTx(dbh.db, 'target-pending')
+      const pathRows = messageService.getPathRowsToNodeTx(dbh.db, 'pending-assistant', { topicId: 'source-pending' })
+
+      const { copiedActiveNodeId } = dbh.db.transaction((tx) =>
+        messageService.copyPathRowsTx(tx, pathRows, { topicId: 'target-pending' })
+      )
+
+      const copied = messageService.getById(copiedActiveNodeId)
+      expect(copied.status).toBe('error')
+      expect(copied.data.parts).toEqual([
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.interrupted', errorSource: 'local' })
+        })
+      ])
+    })
   })
 
   describe('virtual root — single-root invariant', () => {
@@ -4252,6 +4321,36 @@ describe('MessageService', () => {
       expect(path[path.length - 1].id).toBe('m-deep')
     })
 
+    it('keeps a shared ancestor on the selected older branch across persisted navigation', async () => {
+      await seedPathTree()
+      topicService.setActiveNode('topic-1', 'm-b1')
+      const before = dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-1')).get()
+      const path = messageService.getPathThrough('topic-1', 'm-q1')
+      expect(path.map((message) => message.id)).toEqual(['m-root', 'm-a1', 'm-q1', 'm-b1'])
+      expect(dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-1')).get()).toEqual(before)
+      topicService.setActiveNode('topic-1', path.at(-1)!.id)
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-b1')
+      expect(messageService.getBranchMessages('topic-1').items.map((item) => item.message.id)).toContain('m-b1')
+      expect(messageService.getById('m-deep').data).toEqual(mainText('deep'))
+    })
+
+    it('still locates an exclusive message on another branch and preserves explicit switching', async () => {
+      await seedPathTree()
+      topicService.setActiveNode('topic-1', 'm-b1')
+      const path = messageService.getPathThrough('topic-1', 'm-b2')
+      expect(path.at(-1)?.id).toBe('m-deep')
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-b1')
+      topicService.setActiveNode('topic-1', 'm-deep')
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-deep')
+    })
+
+    it('uses the newest live path when no branch is selected', async () => {
+      await seedPathTree()
+      dbh.db.update(topicTable).set({ activeNodeId: null }).where(eq(topicTable.id, 'topic-1')).run()
+      expect(messageService.getPathThrough('topic-1', 'm-root').at(-1)?.id).toBe('m-deep')
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBeNull()
+    })
+
     it('throws NOT_FOUND for unknown nodeId', async () => {
       await seedPathTree()
       expect(() => messageService.getPathThrough('topic-1', 'm-nope')).toThrow(DataApiError)
@@ -4538,6 +4637,53 @@ describe('MessageService', () => {
       searchable_text: string
     }
     expect(row.searchable_text).toBe('alpha omega code123')
+  })
+
+  it.each([
+    'QA BEFORE\u0000QA AFTER visible text',
+    '\n  \u0000QA AFTER visible text \u3000',
+    'a'.repeat(49) + '\u0000',
+    'a'.repeat(50) + '\u0000after',
+    '\u0000' + '中'.repeat(70),
+    'a\u0000' + '😀'.repeat(52)
+  ])('preserves NUL and applies the tree preview limit to %j', async (text) => {
+    const topicId = 'tree-nul'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, { role: 'user', data: mainText(text) })
+
+    const trimmed = text.trim()
+    expect(messageService.getTree(topicId).nodes[0].preview).toBe(
+      trimmed.length > 50 ? trimmed.slice(0, 50) + '...' : trimmed
+    )
+  })
+
+  it.each<CherryMessagePart>([
+    { type: 'text', text: 'first\u0000visible' },
+    { type: 'data-code', data: { content: 'first\u0000visible', language: 'ts' } },
+    { type: 'data-translation', data: { content: 'first\u0000visible', targetLanguage: 'en' } },
+    { type: 'data-compact', data: { content: 'first\u0000visible', compactedContent: 'secondary' } },
+    { type: 'data-compact', data: { compactedContent: 'first\u0000visible' } } as CherryMessagePart,
+    { type: 'data-error', data: { message: 'first\u0000visible' } }
+  ])('preserves NUL in the first nonblank $type preview ($#)', async (part) => {
+    const topicId = 'tree-fallback'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, {
+      role: 'assistant',
+      data: { parts: [{ type: 'text', text: '\n\t' }, part, { type: 'text', text: 'later' }] }
+    })
+
+    expect(messageService.getTree(topicId).nodes[0].preview).toBe('first\u0000visible')
+  })
+
+  it.each([
+    { data: mainText(' \t\n'), awaiting: undefined },
+    { data: { parts: [] }, awaiting: true }
+  ])('keeps empty previews with awaiting input set to $awaiting', async ({ data, awaiting }) => {
+    const topicId = 'tree-empty'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, { role: 'user', status: 'success', data })
+
+    expect(messageService.getTree(topicId).nodes[0]).toMatchObject({ preview: '', isAwaitingInput: awaiting })
   })
 
   it('skips JS whitespace-only parts when computing getTree previews', async () => {

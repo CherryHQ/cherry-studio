@@ -58,11 +58,11 @@
 
 **可以开工。** 两级总管的[共享配置](2026-12-16-personal-assistant-technical-design.md#pa-shared-settings)和[固定主会话恢复](2026-12-16-personal-assistant-technical-design.md#pa-fixed-session-recovery)已定。PA 保持桌面一级入口，Extensions 管理可选能力。先证明现有 PA 在主线上仍能完成一次交办，再补共享设置和恢复入口。
 
-本次在 `integration/pa-main` 上以 PA `fbae5d7e0f` 和 [main `65ab824258`](https://github.com/CherryHQ/cherry-studio/commit/65ab824258c70c70aa3002263c06622ac3b27849) 做只读合并预演，共同祖先为 `c80cb33b71`。Git 报告 73 个冲突文件，包含生成文件和已废弃的包。尚未合并。保留原 PR 链及评审记录。主线前移时重跑预演，分别记录 PA、主线和集成提交，避免把旧验证当成新结果。
+独立分支 `integration/pa-main` 在 PA `fbae5d7e0f` 上合入 [main `f302386e44`](https://github.com/CherryHQ/cherry-studio/commit/f302386e440ba0d44f4ca117e60cf3908ac39988)，共同祖先为 `c80cb33b71`。实际合并涉及 74 个冲突文件，包含生成文件和已废弃的包。保留原 PR 链及评审记录。主线前移时重跑预演，分别记录 PA、主线和集成提交。
 
 ### 1. 先确认集成前的基线
 
-原 PA 提交上，五个服务与恢复测试文件通过 89/90，Pi 原生上下文连续性定向测试通过 7/7。[恢复用例](../../../src/main/ai/agentSession/__tests__/recoverCoordinatorInput.test.ts#L62)没有启用测试提供商。[模型选择](../../../src/main/data/services/coordinatorModel.ts#L20-L27)按现有规则拒绝它，导致恢复已完成输入后下一条用户消息无法启动。首个独立改动只启用该用例所用的提供商，保留禁用提供商时的拒绝用例和生产校验。重跑以下检查，确认旧输入没有重放，下一条输入只启动一次。
+原 PA 提交上，五个服务与恢复测试文件通过 89/90，Pi 原生上下文连续性定向测试通过 7/7。[恢复用例](../../../src/main/ai/agentSession/__tests__/recoverCoordinatorInput.test.ts#L62)没有启用测试提供商。[模型选择](../../../src/main/data/services/coordinatorModel.ts#L20-L27)按现有规则拒绝它，导致恢复已完成输入后下一条用户消息无法启动。本地提交 `5e07c9b60c` 启用测试提供商，保留禁用提供商时的拒绝用例和生产校验。合并前按下列命令验证，服务测试 90/90、原生定向测试 7/7，旧输入没有重放，下一条输入只启动一次。
 
 ```sh
 CHERRY_RELEASE_JS_ONLY=true pnpm test:main src/main/data/services/__tests__/PersonalAssistantService.test.ts src/main/ai/agentSession/__tests__/{coordinatorProjects,recoverCoordinatorInput,coordinatorAdmission,coordinatorRecovery}.test.ts --no-cache
@@ -80,7 +80,9 @@ CHERRY_RELEASE_JS_ONLY=true pnpm test:main src/main/ai/runtime/piDurable/PiDurab
 
 每个共享文件由一人合入。迁移、偏好、路由和文档索引按主线工具生成。合流后用同一构建从桌面发起一次带附件的交办，先直派 Worker，再经项目总管转派。两条路径都要能追问、处理工具请求、收到一次结果，重启后能查回原记录。失败时先对照原 PA 和主线基线，定位在哪个环节发生变化。
 
-### 3. 在稳定的集成版本上并行补齐两项能力
+**迁移验证。** 主线 `0000–0065` 保持原样，PA 的十个未发布迁移按工具重生为 `0066–0075`，SQL 正文逐一与原 PA 一致。空库和带数据的主线库可以升级。使用旧 PA 分叉迁移日志的开发库不能直接打开，隔离验证中会因表已存在而回滚。使用新的隔离资料库验收，保留旧分支和原资料库，勿手工改写迁移日志。
+
+### 3. 两项新增能力与验证
 
 - **配置共享（AC8）。** 模型已有共享来源。设置入口和安装工具统一读写全局 PA 的外部 MCP、技能选择、禁用工具和默认权限模式。执行仍使用实际总管身份，沿用受管保护和当前授权。覆盖先开项目、后改设置、新旧连接、撤权及重启。项目记忆、本地技能、普通会话和 Worker 各自独立。
 - **固定主会话恢复（AC7）。** 普通续聊复用 Pi 的原生上下文重建。受管绑定异常时只阻塞受影响范围。全局和项目入口共用原身份核验，无法核实时展示诊断与兼容备份入口，说明恢复范围。覆盖软删除、记录缺失、归属冲突和执行结果未知。不得自动换主会话或重放状态未知的操作。

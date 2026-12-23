@@ -5,12 +5,15 @@ import { join, resolve } from 'node:path'
 
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { createTestFileServer } from '@test-helpers/mcp/assistantFiles'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import type { JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
@@ -30,12 +33,12 @@ import { personalAssistantService as pa } from '@data/services/PersonalAssistant
 import { eligibleScheduledRunTx, finishManagedScheduleTurn } from '@main/ai/agents/paScheduleAdmission'
 import { readManagedScheduleTx, requireScheduledScopeTx } from '@main/ai/agents/paScheduleRuns'
 import { flushScheduledPublications } from '@main/ai/agents/paScheduleSettlement'
-import { createAssistantFileToolsServer } from '@main/ai/mcp/servers/AssistantFileToolsServer'
 import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import { readPaPlanSourceTx } from '@main/ai/messages/coordinatorAttachments'
+import { coordinatorToolRuntimeName } from '@main/ai/runtime/piDurable/durableCoordinatorTools'
 import { runWithCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableCoordinatorToolScope'
-import { readPiApprovalFacts, type PiApprovalContext } from '@main/ai/runtime/piDurable/piApprovalFacts'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
 import { BaseService } from '@main/core/lifecycle'
 import { FileManager } from '@main/services/file'
 import { PA_PLAN_METADATA_KEY, type PaPlan } from '@shared/data/api/schemas/paSchedules'
@@ -271,7 +274,7 @@ describe('scheduled coordinator work delivery', () => {
     const { workspace } = agentSessionService.getById(sessionId)
     await mkdir(workspace.path, { recursive: true })
     const client = await connectMcpTestClient(() =>
-      createAssistantFileToolsServer({ sessionId, workspacePath: workspace.path, workspaceType: workspace.type })
+      createTestFileServer({ sessionId, workspacePath: workspace.path, workspaceType: workspace.type })
     )
     const save = (output_path: string) =>
       runWithCoordinatorToolScope({ sessionId, deliveryId, isCurrent: () => true }, () =>
@@ -575,34 +578,48 @@ describe('scheduled coordinator work delivery', () => {
 
   it('grants unattended approval only to the authorized coordinator call shape', async () => {
     const { origin } = await scheduled()
-    const ctx: PiApprovalContext = {
-      sessionId: origin.sessionId,
-      workspacePath: dir,
-      agentDataPath: dir,
-      additionalReadOnlyRoots: [],
-      getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' }),
-      getPermissionMode: () => 'default',
-      isDisabled: () => false,
-      autoApprovedTools: new Set(),
-      approvalRequiredTools: new Set(),
-      nonBypassableApprovalTools: new Set(),
-      delegationTools: new Set(['dispatch_work', 'coordinate_project']),
-      canDispatchScheduledWork: (name) => mayDispatchScheduledWork(fixture.db, origin, name)
-    }
+    const dispatch = coordinatorToolRuntimeName('dispatch_work')
+    const coordinate = coordinatorToolRuntimeName('coordinate_project')
+    const { fake, gate } = createPiTestGate(
+      createPiInteractionPorts({
+        root: () => root,
+        coordinatorRoot: true,
+        approval: {
+          sessionId: origin.sessionId,
+          workspacePath: dir,
+          agentDataPath: dir,
+          additionalReadOnlyRoots: [],
+          getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' }),
+          getPermissionMode: () => 'default',
+          isDisabled: () => false,
+          coordinatorTools: new Set([dispatch, coordinate]),
+          canDispatchScheduledWork: (name) =>
+            mayDispatchScheduledWork(fixture.db, origin, name === dispatch ? 'dispatch_work' : 'coordinate_project')
+        },
+        toolCallIdentity: async (call) => ({ toolCallId: call.key }),
+        emit: vi.fn()
+      })
+    )
+    const root: ThreadId = await fake.createThread()
+    const child = await fake.createThread()
+    const attempt = (tool: string, args: Record<string, JsonValue>, thread = root) =>
+      fake.withCall(thread, ({ memory }) =>
+        gate.before(
+          { thread, key: callKeyOf(randomUUID()), tool, args, nested: false, signal: new AbortController().signal },
+          { goalRound: false, callWindow: [] },
+          { memory, readPlan: async () => false }
+        )
+      )
     const shape = { message: 'Verify risks.' }
-    await expect(readPiApprovalFacts(ctx, 'dispatch_work', shape)).resolves.toMatchObject({ allowUnattended: true })
-    for (const args of [
+    expect((await attempt(dispatch, shape)).block).toBeUndefined()
+    const disallowed: Record<string, JsonValue>[] = [
       { ...shape, work_id: 'old', expected_revision: 1 },
       { ...shape, session_id: 'ordinary' },
-      { ...shape, new_worktree: true }
-    ]) {
-      await expect(readPiApprovalFacts(ctx, 'dispatch_work', args)).resolves.toMatchObject({ delegation: 'unattended' })
-    }
-    await expect(readPiApprovalFacts(ctx, 'dispatch_work', shape, { fromSubagent: true })).resolves.toMatchObject({
-      delegation: 'unattended'
-    })
-    await expect(readPiApprovalFacts(ctx, 'coordinate_project', shape)).resolves.toMatchObject({
-      delegation: 'unattended'
-    })
+      { ...shape, new_worktree: true },
+      { items: [shape, { ...shape, session_id: 'ordinary' }] }
+    ]
+    for (const args of disallowed) expect((await attempt(dispatch, args)).block).toBeTruthy()
+    expect((await attempt(dispatch, shape, child)).block).toBeTruthy()
+    expect((await attempt(coordinate, shape)).block).toBeTruthy()
   })
 })

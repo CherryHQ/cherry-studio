@@ -5,7 +5,7 @@ import useSWR from 'swr'
 import useSWRImmutable from 'swr/immutable'
 import * as z from 'zod'
 
-import { Button } from '@cherrystudio/ui'
+import { Button, ScrollArea } from '@cherrystudio/ui'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import { ToolArgsTable } from '@renderer/components/chat/messages/tools/shared/ArgsTable'
@@ -55,12 +55,14 @@ function Preview({ preview, toolCall, configPreview, onPreviewWork }: PreviewPro
   if (preview.kind === 'shell')
     return (
       <>
-        <p>
-          {t(shellScopeKeys[preview.scope], {
-            shell: preview.shell,
-            timeout: preview.timeoutSeconds
-          })}
-        </p>
+        {preview.timeoutSeconds !== undefined && (
+          <p>
+            {t(shellScopeKeys[preview.scope], {
+              shell: preview.shell,
+              timeout: preview.timeoutSeconds
+            })}
+          </p>
+        )}
         <ShellCommandPreview command={preview.command} cwd={preview.cwd} />
         <PermissionRiskSummary effects={preview.risks} />
       </>
@@ -173,14 +175,14 @@ function PermissionDecision({
   const cannotApprove = pending || Boolean(configKind && (!toolCall || configPreviewError || !configPreview?.ok))
   return (
     <>
-      <div className="max-h-40 space-y-1.5 overflow-auto p-0.5">
+      <ScrollArea className="max-h-40" contentProps={{ className: 'space-y-1.5 p-[3px]' }}>
         <Preview
           preview={preview}
           toolCall={toolCall}
           configPreview={configKind ? { data: configPreview, failed: Boolean(configPreviewError) } : null}
           onPreviewWork={onPreviewWork}
         />
-      </div>
+      </ScrollArea>
       <div className="mt-3 flex justify-end gap-2">
         <Button variant="outline" disabled={pending} onClick={() => void decide(false)}>
           {t('agent.toolPermission.button.deny')}

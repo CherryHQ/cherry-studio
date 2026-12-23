@@ -1,5 +1,5 @@
 import { ArrowLeft } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Button } from '@cherrystudio/ui'
@@ -10,17 +10,16 @@ import { ToolBlockGroupContent } from '@renderer/components/chat/messages/blocks
 import { MessageContentProvider } from '@renderer/components/chat/messages/MessageContentProvider'
 import { AgentFileDiffView } from '@renderer/components/chat/messages/tools/agent/AgentFileDiffView'
 import { buildAgentRightPaneStatus } from '@renderer/components/chat/messages/tools/model/agentTaskStatus'
-import {
-  buildAgentSessionTurnDiffModel,
-  type AgentTurnDiffSummary
-} from '@renderer/components/chat/messages/tools/model/agentTurnDiffModel'
+import type { AgentTurnDiffSummary } from '@renderer/components/chat/messages/tools/model/agentTurnDiffModel'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
+import { useSessionChangeIndex } from '@renderer/components/chat/messages/tools/model/useSessionChanges'
 import { canRenderToolCall } from '@renderer/components/chat/messages/tools/registry/resolveToolRoute'
 import { TaskStatusIcon } from '@renderer/components/chat/messages/tools/shared/TaskStatusIcon'
 import { ToolInspectionContext } from '@renderer/components/chat/messages/tools/shared/ToolInspectionContext'
 import { isSubagentToolCall } from '@renderer/components/chat/messages/tools/toolResponse'
 import type { OpenAgentToolFlowInput } from '@renderer/components/chat/messages/types'
 import { getMessageListPartId, toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
+import { ToolChangesContext } from '@renderer/hooks/agent/useToolChanges'
 import type { WorkCardData, WorkProcessRun } from '@shared/data/api/schemas/personalAssistant'
 
 import { useWorkProcess } from './useWorkProcess'
@@ -66,24 +65,19 @@ function projectRun(run: WorkProcessRun) {
       liveBackgroundTaskIds: new Set()
     }
   )
-  const { turnById } = buildAgentSessionTurnDiffModel(run.messages, rows)
   const subagents = new Set<string>()
-  const turns = run.messages
-    .map((message) => {
-      const tools = message.parts.flatMap((part, index) => {
-        if (isHiddenPart(part)) return []
-        const id = getMessageListPartId(message, index)
-        const view = projectToolCall(part, id)
-        if (!view || view.execution.phase === 'awaiting-approval' || !canRenderToolCall(view)) return []
-        if (isSubagentToolCall(view)) subagents.add(view.identity.toolCallId)
-        return [{ id, part, view }]
-      })
-      const plans = message.parts
-        .filter((part) => part.type === 'data-agent-plan')
-        .filter((part) => !isHiddenPart(part))
-      return { message, tools, plans, diff: turnById.get(message.id) }
+  const turns = run.messages.map((message) => {
+    const tools = message.parts.flatMap((part, index) => {
+      if (isHiddenPart(part)) return []
+      const id = getMessageListPartId(message, index)
+      const view = projectToolCall(part, id)
+      if (!view || view.execution.phase === 'awaiting-approval' || !canRenderToolCall(view)) return []
+      if (isSubagentToolCall(view)) subagents.add(view.identity.toolCallId)
+      return [{ id, part, view }]
     })
-    .filter((turn) => turn.tools.length > 0 || turn.plans.length > 0 || turn.diff)
+    const plans = message.parts.filter((part) => part.type === 'data-agent-plan').filter((part) => !isHiddenPart(part))
+    return { message, tools, plans }
+  })
   const otherTasks = runTasks.filter((task) => !task.toolUseId || !subagents.has(task.toolUseId))
   return { rows, messages, turns, tasks, otherTasks }
 }
@@ -97,39 +91,49 @@ function RunActivity({
 }) {
   const { t } = useTranslation()
   const { rows, messages, turns, tasks, otherTasks } = useMemo(() => projectRun(run), [run])
+  const index = useSessionChangeIndex(run.topicId, undefined, run.messages, rows)
+  const changes = useSyncExternalStore(index.subscribe, index.getSnapshot)
+  const visible = turns.filter(
+    ({ message, tools, plans }) => tools.length || plans.length || changes?.turnById.has(message.id)
+  )
   return (
-    <MessageContentProvider messages={messages} partsByMessageId={rows} actions={{ openAgentToolFlow: onOpenFlow }}>
-      {[[t('agent.right_pane.info.plan'), tasks] as const, [t('agent.session.group.tasks'), otherTasks] as const].map(
-        ([label, items]) =>
-          items.length > 0 && (
-            <section key={label} aria-label={label}>
-              <h5 className="text-xs font-medium text-muted-foreground">{label}</h5>
-              <ul className="space-y-1 pt-1">
-                {items.map((item) => (
-                  <li key={item.id} className="flex items-start gap-1 text-sm">
-                    <TaskStatusIcon status={item.status} />
-                    <span dir="auto" className="min-w-0 [overflow-wrap:anywhere]">
-                      {(item.status === 'in_progress' && item.activeText) || item.title}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </section>
+    <ToolChangesContext value={index}>
+      <MessageContentProvider messages={messages} partsByMessageId={rows} actions={{ openAgentToolFlow: onOpenFlow }}>
+        {[[t('agent.right_pane.info.plan'), tasks] as const, [t('agent.session.group.tasks'), otherTasks] as const].map(
+          ([label, items]) =>
+            items.length > 0 && (
+              <section key={label} aria-label={label}>
+                <h5 className="text-xs font-medium text-muted-foreground">{label}</h5>
+                <ul className="space-y-1 pt-1">
+                  {items.map((item) => (
+                    <li key={item.id} className="flex items-start gap-1 text-sm">
+                      <TaskStatusIcon status={item.status} />
+                      <span dir="auto" className="min-w-0 [overflow-wrap:anywhere]">
+                        {(item.status === 'in_progress' && item.activeText) || item.title}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )
+        )}
+        {visible.map(({ message, tools, plans }) => {
+          const diff = changes?.turnById.get(message.id)
+          return (
+            <MessagePartsScopeProvider key={message.id} messageId={message.id} parts={message.parts}>
+              {plans.map((plan, index) => (
+                <AgentPlanBlock key={plan.id ?? index} data={plan.data} />
+              ))}
+              {tools.length > 0 && <ToolBlockGroupContent items={tools} />}
+              {diff && <TurnChanges turn={diff} />}
+            </MessagePartsScopeProvider>
           )
-      )}
-      {turns.map(({ message, tools, plans, diff }) => (
-        <MessagePartsScopeProvider key={message.id} messageId={message.id} parts={message.parts}>
-          {plans.map((plan, index) => (
-            <AgentPlanBlock key={plan.id ?? index} data={plan.data} />
-          ))}
-          {tools.length > 0 && <ToolBlockGroupContent items={tools} />}
-          {diff && <TurnChanges turn={diff} />}
-        </MessagePartsScopeProvider>
-      ))}
-      {!turns.length && !tasks.length && !otherTasks.length && (
-        <p className="text-xs text-muted-foreground">{t('personal_assistant.work.no_activity')}</p>
-      )}
-    </MessageContentProvider>
+        })}
+        {!visible.length && !tasks.length && !otherTasks.length && (
+          <p className="text-xs text-muted-foreground">{t('personal_assistant.work.no_activity')}</p>
+        )}
+      </MessageContentProvider>
+    </ToolChangesContext>
   )
 }
 

@@ -1,5 +1,5 @@
 import { agentService } from '@data/services/AgentService'
-import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveAgentMcpToolExposure, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { resolveLinkedNotifyChannel } from '@main/ai/runtime/linkedNotifyChannel'
 import { buildPiMcpToolName, isPiToolDisabled } from '@main/ai/runtime/piDurable/piMcpExtension'
 import { READ_FILE_TOOL_NAME, TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
@@ -16,15 +16,13 @@ export class AttachmentCapabilityError extends Error {
 export function assertMaterialReader(sessionId: string, agentId: string) {
   const agent = agentService.getAgent(agentId)
   if (agent?.type !== 'pi-durable') throw new AttachmentCapabilityError()
-  const mounted = resolveMountedMcpServers(agent, {
-    channelLinked: resolveLinkedNotifyChannel(sessionId, agentId) !== null
-  })
+  const options = { channelLinked: resolveLinkedNotifyChannel(sessionId, agentId) !== null }
+  const serverName = CHERRY_MCP_SERVER.FILES
+  if (!resolveMountedMcpServers(agent, options).has(serverName)) throw new AttachmentCapabilityError()
+  const exposure = resolveAgentMcpToolExposure(agent, options)
   const disabled = new Set((agent.disabledTools ?? []).map(normalizePiDisabledToolId))
-  const available = (serverName: string, name: string) =>
-    mounted.has(serverName) && !isPiToolDisabled(disabled, buildPiMcpToolName(serverName, name), { serverName, name })
-  if (
-    !available(CHERRY_MCP_SERVER.CHERRY_TOOLS, TO_MARKDOWN_TOOL_NAME) &&
-    !available(CHERRY_MCP_SERVER.ASSISTANT_FILES, READ_FILE_TOOL_NAME)
-  )
-    throw new AttachmentCapabilityError()
+  const available = (name: string) =>
+    exposure.allowsTool(serverName, name) &&
+    !isPiToolDisabled(disabled, buildPiMcpToolName(serverName, name), { serverName, name })
+  if (!available(TO_MARKDOWN_TOOL_NAME) && !available(READ_FILE_TOOL_NAME)) throw new AttachmentCapabilityError()
 }

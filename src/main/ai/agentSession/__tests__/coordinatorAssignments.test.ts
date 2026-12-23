@@ -368,7 +368,7 @@ describe('project assignment admission', () => {
 })
 
 describe('upgrading existing coordinator work', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0069_pa_project_assignments' })
+  const dbh = setupTestDatabase({ beforeMigration: '0071_pa_project_assignments' })
   it('preserves existing revisions without assigning a project or a joint manifest', () => {
     dbh.sqlite.exec(`
     INSERT INTO agent_workspace (id,name,type,path,order_key,created_at,updated_at) VALUES('legacy','Old','user','/old','a0',1,1);

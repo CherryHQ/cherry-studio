@@ -16,7 +16,7 @@ import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { AsInProcess } from '../../AiService'
 import type { AiStreamRequest } from '../../types'
 import type { StreamLifecycle } from '../lifecycle/StreamLifecycle'
-import type { StreamListener } from '../types'
+import type { CompactionAnchor, StreamListener } from '../types'
 import type { MainDispatchRequest } from './dispatch'
 
 type PreparedLiveExecutionChange =
@@ -35,6 +35,7 @@ export interface PreparedDispatch {
   models: ReadonlyArray<{
     modelId: ExecutionId
     request: AsInProcess<AiStreamRequest>
+    compactionAnchors?: readonly CompactionAnchor[]
     runtimeTimingSeed?: MessageRuntimeTiming
     /** Renderer readers must not seed this execution from cached anchor parts. */
     seedFromEmpty?: boolean

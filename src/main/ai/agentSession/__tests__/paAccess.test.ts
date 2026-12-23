@@ -1,12 +1,13 @@
+import { dirname } from 'node:path'
+
 import { insertAgentSessionMessages, seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
-import { callKeyOf, install, type GateHandlers } from '@cherrystudio/agent-behavior'
-import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
@@ -19,8 +20,8 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { assistantPublicationService } from '@data/services/AssistantPublicationService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
-import { createPiInteractionPorts } from '@main/ai/runtime/piDurable/piBehaviorHost'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
 import type { AgentSessionDeliveryEnvelope } from '@shared/ai/agentSessionDelivery'
 import { ErrorCode } from '@shared/data/api/errors'
 
@@ -452,41 +453,12 @@ describe('PA Main access', () => {
         additionalReadOnlyRoots: [],
         getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' }),
         getPermissionMode: () => 'default',
-        isDisabled: (name) => name === 'disabled',
-        autoApprovedTools: new Set(['safe']),
-        approvalRequiredTools: new Set(['bash']),
-        nonBypassableApprovalTools: new Set(),
-        delegationTools: new Set()
+        isDisabled: (name) => name === 'disabled'
       },
       toolCallIdentity: async () => ({ toolCallId: 'worker-bash' }),
       emit
     })
-    const host = createScriptedHost({
-      settings: {
-        goalDefaults: { maxGoalRounds: 1, maxGoalRoundsCeiling: 50, blockedAfter: 3 },
-        autonomy: 'auto',
-        permissionMode: 'default',
-        attendance: resolveWorkerApprovalRoute(live) ? 'stream' : 'unavailable',
-        maxBackground: 4,
-        offloadThreshold: 20000
-      }
-    })
-    let gate: GateHandlers
-    const fake = createFakeHarness({
-      install: (ports) =>
-        install(
-          {
-            ...ports,
-            lifecycle: { register: () => {} },
-            toolGate: {
-              register: (handlers) => {
-                gate = handlers
-              }
-            }
-          },
-          { ...host, ...interactions }
-        )
-    })
+    const { fake, gate } = createPiTestGate(interactions)
     const thread = await fake.createThread()
     const attempt = (id: string, tool = 'bash') =>
       fake.withCall(thread, (ports) =>
@@ -499,8 +471,8 @@ describe('PA Main access', () => {
             nested: false,
             signal: new AbortController().signal
           },
-          { goalRound: false, callWindow: [], plan: undefined },
-          ports
+          { goalRound: false, callWindow: [] },
+          { memory: ports.memory, readPlan: async () => false }
         )
       )
     return { attempt, emit }
@@ -517,7 +489,7 @@ describe('PA Main access', () => {
       expect(card().status).toBe('running')
       const notify = vi.spyOn(assistantPublicationService, 'notify')
       onTestFinished(() => notify.mockRestore())
-      expect((await attempt('safe-call', 'safe')).block).toBeUndefined()
+      expect((await attempt('safe-call', 'get_goal')).block).toBeUndefined()
       expect((await attempt('disabled-call', 'disabled')).block).toBeTruthy()
       expect(card().status).toBe('running')
       expect((await attempt('call-1')).block).toBeTruthy()
@@ -566,6 +538,13 @@ describe('PA Main access', () => {
     const { live } = await claimWorker('ordinary')
     const thread = runtimeId<'thread'>(live.nativeRoot)
     const key = callKeyOf('worker-call')
+    const original = vi.mocked(application.getPath).getMockImplementation()!
+    const paths = vi.spyOn(application, 'getPath').mockImplementation((key, file) => {
+      if (key === 'app.userdata') return dirname(dbh.sqlite.name)
+      if (key === 'app.database.file') return dbh.sqlite.name
+      return original(key, file)
+    })
+    onTestFinished(() => paths.mockRestore())
     let mode: 'default' | 'acceptEdits' = 'default'
     const { approvals } = createPiInteractionPorts({
       input: { agentId: live.agentId, sessionId: live.sessionId, modelId: 'test::model' },
@@ -573,16 +552,12 @@ describe('PA Main access', () => {
       contextId: live.contextId,
       approval: {
         sessionId: live.sessionId,
-        workspacePath: '/tmp/reports',
+        workspacePath: dirname(dbh.sqlite.name),
         agentDataPath: '/tmp/data',
         additionalReadOnlyRoots: [],
         getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' }),
         getPermissionMode: () => mode,
-        isDisabled: () => false,
-        autoApprovedTools: new Set(),
-        approvalRequiredTools: new Set(),
-        nonBypassableApprovalTools: new Set(),
-        delegationTools: new Set()
+        isDisabled: () => false
       },
       toolCallIdentity: async () => {
         db.update(agentSessionTable)
@@ -594,13 +569,17 @@ describe('PA Main access', () => {
       },
       emit: () => {}
     })
-    const result = await approvals.ask(
+    const result = await approvals.authorize(
       {
-        call: { thread, key },
-        tool: { callId: 'worker-write', callKey: key, name: 'write', args: { path: 'report.md', content: 'draft' } },
-        presentation: 'stream'
+        thread,
+        key,
+        tool: 'write',
+        args: { path: 'report.md', content: 'draft' },
+        nested: false,
+        signal: new AbortController().signal
       },
-      new AbortController().signal
+      async () => false,
+      (ask) => ask()
     )
     expect(result.kind).toBe('unavailable')
   })

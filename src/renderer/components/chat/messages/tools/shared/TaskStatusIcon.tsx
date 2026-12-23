@@ -1,11 +1,17 @@
-import { CheckCircle, Circle, CircleStop, Loader2 } from 'lucide-react'
+import { CheckCircle, Circle, CircleStop, Loader2, TriangleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@renderer/utils/style'
 
 import type { AgentStatusTask, AgentRunTask } from '../model/agentTaskStatus'
 
-export function TaskStatusIcon({ status }: { status: AgentStatusTask['status'] | AgentRunTask['status'] }) {
+export function TaskStatusIcon({
+  status,
+  compact
+}: {
+  compact?: boolean
+  status: AgentStatusTask['status'] | AgentRunTask['status']
+}) {
   const { t } = useTranslation()
   const label = {
     pending: t('message.tools.pending'),
@@ -24,7 +30,7 @@ export function TaskStatusIcon({ status }: { status: AgentStatusTask['status'] |
       icon = <Loader2 className="size-3.5 animate-spin" />
       break
     case 'error':
-      icon = <Circle className="size-3.5" />
+      icon = compact ? <TriangleAlert className="size-3.5 text-error" /> : <Circle className="size-3.5" />
       break
     case 'stopped':
       icon = <CircleStop className="size-3.5" />
@@ -40,6 +46,7 @@ export function TaskStatusIcon({ status }: { status: AgentStatusTask['status'] |
       aria-label={label}
       className={cn(
         'flex size-5 shrink-0 items-center justify-center',
+        compact && 'w-3.5',
         {
           completed: 'text-success',
           in_progress: 'text-info',

@@ -9,12 +9,14 @@ import { Harness } from '@earendil-works/pi-durable'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { callKeyOf } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { runtimeId } from '@cherrystudio/agent-runtime'
 import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
 import { agentWorkspaceEnvironmentTable as environments } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
@@ -28,8 +30,9 @@ import { artifactService } from '@data/services/ArtifactService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { prepareDurableDesktop } from '@main/ai/runtime/piDurable/durableDesktop'
-import { readPiApprovalFacts } from '@main/ai/runtime/piDurable/piApprovalFacts'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { getBuiltinServerPlugins } from '@main/services/plugins/registerBuiltinPlugins'
@@ -64,6 +67,8 @@ describe('Personal Assistant work environment', () => {
     await Promise.all([mkdir(workingCopy), mkdir(checkout), mkdir(recent)])
     const getPath = vi.mocked(application.getPath).getMockImplementation()!
     vi.spyOn(application, 'getPath').mockImplementation((key, file) => {
+      if (key === 'app.userdata') return path.dirname(dbh.sqlite.name)
+      if (key === 'app.database.file') return dbh.sqlite.name
       if (key === 'feature.agents.command_parser_assets') return getPath(key, file)
       if (key.startsWith('feature.agents.') || key.startsWith('feature.plugins.user_assets.'))
         return path.join(root, key, file ?? '')
@@ -184,10 +189,12 @@ describe('Personal Assistant work environment', () => {
       getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
       getTurnTrustedNotifyChannels: () => undefined
     })
-    const desktop = await prepareDurableDesktop(
-      { sessionId: session.id, agentId: executor.id, modelId: MODEL },
-      () => {}
-    )
+    const desktop = await prepareDurableDesktop({
+      sessionId: session.id,
+      agentId: executor.id,
+      modelId: MODEL,
+      permissionModeOverride: 'acceptEdits'
+    })
     const model = fauxProvider({ tokensPerSecond: 100_000 })
     model.setResponses([
       fauxAssistantMessage(fauxToolCall('write', { path: 'agent-output.md', content: 'only checkout A' }), {
@@ -225,15 +232,35 @@ describe('Personal Assistant work environment', () => {
       runtime.resume()
       await submission.wait(BACKGROUND_CONTEXT)
       await expect(readFile(path.join(checkout, 'agent-output.md'), 'utf8')).resolves.toBe('only checkout A')
+      const thread = runtimeId<'thread'>(String(conversation.id))
+      const { approvals } = createPiInteractionPorts({
+        root: () => thread,
+        approval: desktop.approval,
+        toolCallIdentity: async (call) => ({ toolCallId: call.key }),
+        emit(event) {
+          if (event.type === 'tool-approval-request') {
+            toolApprovalRegistry.dispatch(event.request.approvalId, { approved: false })
+          }
+        }
+      })
+      const edit = (file: string) =>
+        approvals.authorize(
+          {
+            thread,
+            key: callKeyOf(file),
+            tool: 'edit',
+            args: { path: file },
+            nested: false,
+            signal: new AbortController().signal
+          },
+          async () => false,
+          (ask) => ask()
+        )
       for (const directory of [recent, workingCopy]) {
         await expect(readFile(path.join(directory, 'agent-output.md'))).rejects.toMatchObject({ code: 'ENOENT' })
-        expect(
-          await readPiApprovalFacts(desktop.approval, 'edit', { path: path.join(directory, 'report.md') })
-        ).toMatchObject({ withinAllowedRoots: false })
+        await expect(edit(path.join(directory, 'report.md'))).resolves.toMatchObject({ kind: 'denied' })
       }
-      await expect(readPiApprovalFacts(desktop.approval, 'edit', { path: 'agent-output.md' })).resolves.toMatchObject({
-        withinAllowedRoots: true
-      })
+      await expect(edit('agent-output.md')).resolves.toMatchObject({ kind: 'granted' })
 
       expect(artifactService.list({ agentId: executor.id }).items).toEqual([])
     } finally {

@@ -14,6 +14,7 @@ import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { assistantProjectTable } from '@data/db/schemas/personalAssistant'
 import { agentService } from '@data/services/AgentService'
+import { loggerService } from '@logger'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentSessionRuntimeDriver } from '@main/ai/runtime/types'
@@ -313,6 +314,27 @@ describe('sweepAgentOrphans', () => {
 
       expect(failedDrivers).toEqual(['failing-runtime'])
       expect(removed).toContain('/tmp/claude.jsonl')
+    })
+
+    it('logs removed paths alongside counts for post-hoc auditability', async () => {
+      const infoSpy = vi.spyOn(loggerService, 'info')
+      const reclaimedPaths = Array.from({ length: 55 }, (_, i) => `/tmp/reclaimed-${i}.jsonl`)
+      registerDriver('claude-code', async () => ({ removed: reclaimedPaths }))
+
+      try {
+        await sweepAgentOrphans()
+        const sweepCall = infoSpy.mock.calls.find((call) => call[0] === 'agent-orphan-sweep')
+        expect(sweepCall).toBeDefined()
+        expect(sweepCall?.[1]).toMatchObject({
+          event: 'agent-orphan-sweep',
+          runtimeSessions: { 'claude-code': 55 },
+          removedCount: 55,
+          removed: reclaimedPaths.slice(0, 50),
+          removedTruncated: true
+        })
+      } finally {
+        infoSpy.mockRestore()
+      }
     })
   })
 })

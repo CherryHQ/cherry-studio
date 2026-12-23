@@ -13,6 +13,7 @@ import { Route as AppRouteImport } from './routes/app'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as AppAgentsRouteImport } from './routes/app/agents'
 import { Route as AppApiGatewayRouteImport } from './routes/app/api-gateway'
+import { Route as AppArchiveRouteImport } from './routes/app/archive'
 import { Route as AppBrowserRouteImport } from './routes/app/browser'
 import { Route as AppChatRouteImport } from './routes/app/chat'
 import { Route as AppCodeRouteImport } from './routes/app/code'
@@ -24,6 +25,7 @@ import { Route as AppLocalAgentsRouteImport } from './routes/app/local-agents'
 import { Route as AppMarketplaceRouteImport } from './routes/app/marketplace'
 import { Route as AppNotesRouteImport } from './routes/app/notes'
 import { Route as AppPersonalAssistantRouteImport } from './routes/app/personal-assistant'
+import { Route as AppPhoneRemoteRouteImport } from './routes/app/phone-remote'
 import { Route as AppProjectsRouteImport } from './routes/app/projects'
 import { Route as AppReleaseNotesRouteImport } from './routes/app/release-notes'
 import { Route as AppScheduledTasksRouteImport } from './routes/app/scheduled-tasks'
@@ -117,6 +119,11 @@ const AppApiGatewayRoute = AppApiGatewayRouteImport.update({
   path: '/api-gateway',
   getParentRoute: () => AppRoute,
 } as any)
+const AppArchiveRoute = AppArchiveRouteImport.update({
+  id: '/archive',
+  path: '/archive',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppBrowserRoute = AppBrowserRouteImport.update({
   id: '/browser',
   path: '/browser',
@@ -170,6 +177,11 @@ const AppNotesRoute = AppNotesRouteImport.update({
 const AppPersonalAssistantRoute = AppPersonalAssistantRouteImport.update({
   id: '/personal-assistant',
   path: '/personal-assistant',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPhoneRemoteRoute = AppPhoneRemoteRouteImport.update({
+  id: '/phone-remote',
+  path: '/phone-remote',
   getParentRoute: () => AppRoute,
 } as any)
 const AppProjectsRoute = AppProjectsRouteImport.update({
@@ -549,6 +561,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRouteWithChildren
   '/app/agents': typeof AppAgentsRoute
   '/app/api-gateway': typeof AppApiGatewayRoute
+  '/app/archive': typeof AppArchiveRoute
   '/app/browser': typeof AppBrowserRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
@@ -560,6 +573,7 @@ export interface FileRoutesByFullPath {
   '/app/marketplace': typeof AppMarketplaceRouteWithChildren
   '/app/notes': typeof AppNotesRoute
   '/app/personal-assistant': typeof AppPersonalAssistantRoute
+  '/app/phone-remote': typeof AppPhoneRemoteRoute
   '/app/projects': typeof AppProjectsRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
@@ -637,6 +651,7 @@ export interface FileRoutesByTo {
   '/app': typeof AppRouteWithChildren
   '/app/agents': typeof AppAgentsRoute
   '/app/api-gateway': typeof AppApiGatewayRoute
+  '/app/archive': typeof AppArchiveRoute
   '/app/browser': typeof AppBrowserRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
@@ -647,6 +662,7 @@ export interface FileRoutesByTo {
   '/app/local-agents': typeof AppLocalAgentsRoute
   '/app/notes': typeof AppNotesRoute
   '/app/personal-assistant': typeof AppPersonalAssistantRoute
+  '/app/phone-remote': typeof AppPhoneRemoteRoute
   '/app/projects': typeof AppProjectsRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
@@ -722,6 +738,7 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRouteWithChildren
   '/app/agents': typeof AppAgentsRoute
   '/app/api-gateway': typeof AppApiGatewayRoute
+  '/app/archive': typeof AppArchiveRoute
   '/app/browser': typeof AppBrowserRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
@@ -733,6 +750,7 @@ export interface FileRoutesById {
   '/app/marketplace': typeof AppMarketplaceRouteWithChildren
   '/app/notes': typeof AppNotesRoute
   '/app/personal-assistant': typeof AppPersonalAssistantRoute
+  '/app/phone-remote': typeof AppPhoneRemoteRoute
   '/app/projects': typeof AppProjectsRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
@@ -813,6 +831,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/app/agents'
     | '/app/api-gateway'
+    | '/app/archive'
     | '/app/browser'
     | '/app/chat'
     | '/app/code'
@@ -824,6 +843,7 @@ export interface FileRouteTypes {
     | '/app/marketplace'
     | '/app/notes'
     | '/app/personal-assistant'
+    | '/app/phone-remote'
     | '/app/projects'
     | '/app/release-notes'
     | '/app/scheduled-tasks'
@@ -901,6 +921,7 @@ export interface FileRouteTypes {
     | '/app'
     | '/app/agents'
     | '/app/api-gateway'
+    | '/app/archive'
     | '/app/browser'
     | '/app/chat'
     | '/app/code'
@@ -911,6 +932,7 @@ export interface FileRouteTypes {
     | '/app/local-agents'
     | '/app/notes'
     | '/app/personal-assistant'
+    | '/app/phone-remote'
     | '/app/projects'
     | '/app/release-notes'
     | '/app/scheduled-tasks'
@@ -985,6 +1007,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/app/agents'
     | '/app/api-gateway'
+    | '/app/archive'
     | '/app/browser'
     | '/app/chat'
     | '/app/code'
@@ -996,6 +1019,7 @@ export interface FileRouteTypes {
     | '/app/marketplace'
     | '/app/notes'
     | '/app/personal-assistant'
+    | '/app/phone-remote'
     | '/app/projects'
     | '/app/release-notes'
     | '/app/scheduled-tasks'
@@ -1105,6 +1129,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppApiGatewayRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/archive': {
+      id: '/app/archive'
+      path: '/archive'
+      fullPath: '/app/archive'
+      preLoaderRoute: typeof AppArchiveRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/browser': {
       id: '/app/browser'
       path: '/browser'
@@ -1180,6 +1211,13 @@ declare module '@tanstack/react-router' {
       path: '/personal-assistant'
       fullPath: '/app/personal-assistant'
       preLoaderRoute: typeof AppPersonalAssistantRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/phone-remote': {
+      id: '/app/phone-remote'
+      path: '/phone-remote'
+      fullPath: '/app/phone-remote'
+      preLoaderRoute: typeof AppPhoneRemoteRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/projects': {
@@ -1722,6 +1760,7 @@ const AppMarketplaceRouteWithChildren = AppMarketplaceRoute._addFileChildren(
 interface AppRouteChildren {
   AppAgentsRoute: typeof AppAgentsRoute
   AppApiGatewayRoute: typeof AppApiGatewayRoute
+  AppArchiveRoute: typeof AppArchiveRoute
   AppBrowserRoute: typeof AppBrowserRoute
   AppChatRoute: typeof AppChatRoute
   AppCodeRoute: typeof AppCodeRoute
@@ -1733,6 +1772,7 @@ interface AppRouteChildren {
   AppMarketplaceRoute: typeof AppMarketplaceRouteWithChildren
   AppNotesRoute: typeof AppNotesRoute
   AppPersonalAssistantRoute: typeof AppPersonalAssistantRoute
+  AppPhoneRemoteRoute: typeof AppPhoneRemoteRoute
   AppProjectsRoute: typeof AppProjectsRoute
   AppReleaseNotesRoute: typeof AppReleaseNotesRoute
   AppScheduledTasksRoute: typeof AppScheduledTasksRoute
@@ -1748,6 +1788,7 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppAgentsRoute: AppAgentsRoute,
   AppApiGatewayRoute: AppApiGatewayRoute,
+  AppArchiveRoute: AppArchiveRoute,
   AppBrowserRoute: AppBrowserRoute,
   AppChatRoute: AppChatRoute,
   AppCodeRoute: AppCodeRoute,
@@ -1759,6 +1800,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppMarketplaceRoute: AppMarketplaceRouteWithChildren,
   AppNotesRoute: AppNotesRoute,
   AppPersonalAssistantRoute: AppPersonalAssistantRoute,
+  AppPhoneRemoteRoute: AppPhoneRemoteRoute,
   AppProjectsRoute: AppProjectsRoute,
   AppReleaseNotesRoute: AppReleaseNotesRoute,
   AppScheduledTasksRoute: AppScheduledTasksRoute,

@@ -746,6 +746,7 @@ describe('AgentSessionRuntimeService', () => {
           close: mocks.closeWarmSession
         }
       if (name === 'AnalyticsService') return { trackTokenUsage: mocks.trackTokenUsage }
+      if (name === 'AgentTaskNotificationService') return defaultServiceInstances.AgentTaskNotificationService
       if (name === 'PluginRegistryService') return defaultServiceInstances.PluginRegistryService
       if (name === 'WindowManager') return { ...defaultServiceInstances.WindowManager, getWindow: mocks.getWindow }
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast, send: vi.fn(), broadcastToType: vi.fn() }
@@ -1339,6 +1340,90 @@ describe('AgentSessionRuntimeService', () => {
         commands: () => ({ liveCatalog: 'query' })
       })
     }
+
+    it('delegates /context to Claude before the model capacity is known', async () => {
+      useLiveCatalog()
+      connection.getSupportedCommands.mockResolvedValue([{ ...goal, name: 'context' }])
+      Object.assign(connection, {
+        getContextUsage: vi.fn().mockResolvedValue({
+          status: 'confirmed',
+          value: {
+            model: 'model',
+            revision: 'r',
+            basis: 'current-context',
+            used: { tokens: 123, precision: 'estimated' }
+          }
+        })
+      })
+      const notice = { severity: 'info', title: 'Native context' } as const
+      connection.executeCommand.mockResolvedValue(notice)
+      expect(await service.runSlashCommand('session-1', '/context')).toMatchObject({ accepted: true, notice })
+      expect(connection.executeCommand).toHaveBeenCalledOnce()
+    })
+
+    it('serializes /context with a hover and publishes only the current reading', async () => {
+      useLiveCatalog()
+      connection.getSupportedCommands.mockResolvedValue([{ ...goal, name: 'context' }])
+      const gate = Promise.withResolvers<void>()
+      const result = {
+        status: 'confirmed',
+        value: {
+          model: 'model',
+          revision: 'new',
+          basis: 'current-context',
+          contextWindow: 262144,
+          used: { tokens: 96000, precision: 'estimated' }
+        }
+      }
+      let reads = 0
+      const getContextUsage = vi.fn(async () => {
+        const read = ++reads
+        await gate.promise
+        return reads === read ? result : { status: 'unknown', error: { code: 'context-changed' } }
+      })
+      Object.assign(connection, { getContextUsage })
+      const command = service.runSlashCommand('session-1', '/context')
+      await vi.waitFor(() => expect(getContextUsage).toHaveBeenCalledOnce())
+      service.refreshContextUsageOnDemand('session-1')
+      expect.soft(reads).toBe(1)
+      gate.resolve()
+      expect((await command).notice?.description).toMatch(/96000.*262144.*37%/)
+      expect(mocks.cacheSetShared).toHaveBeenCalledWith(
+        'agent.session.context_usage.session-1',
+        expect.objectContaining({ result })
+      )
+      expect(mocks.cacheSetShared).not.toHaveBeenCalledWith(
+        'agent.session.context_usage.session-1',
+        expect.objectContaining({ result: expect.objectContaining({ status: 'unknown' }) })
+      )
+    })
+
+    it('answers Claude /context from the same full-window reading it publishes', async () => {
+      useLiveCatalog()
+      connection.getSupportedCommands.mockResolvedValue([{ ...goal, name: 'context' }])
+      const result = {
+        status: 'confirmed',
+        value: {
+          model: 'model',
+          revision: 'r',
+          basis: 'current-context',
+          contextWindow: 262144,
+          used: { tokens: 96000, precision: 'estimated' },
+          outputReservation: { tokens: 32000, precision: 'reported' },
+          reserved: { tokens: 33000, precision: 'estimated' },
+          free: { tokens: 101144, precision: 'estimated' }
+        }
+      }
+      Object.assign(connection, { getContextUsage: vi.fn().mockResolvedValue(result) })
+      const response = await service.runSlashCommand('session-1', '/context')
+      expect(connection.executeCommand).not.toHaveBeenCalled()
+      expect(response.accepted).toBe(true)
+      expect(response.notice?.description).toMatch(/96000.*262144.*37%.*32000.*33000.*101144/s)
+      expect(mocks.cacheSetShared).toHaveBeenCalledWith(
+        'agent.session.context_usage.session-1',
+        expect.objectContaining({ result })
+      )
+    })
 
     function startTurn() {
       service.beginTurn({ ...baseTurnInput, agentType: 'claude-code', assistantMessageId: 'assistant-2' })
@@ -3641,6 +3726,69 @@ describe('AgentSessionRuntimeService', () => {
   })
 
   describe('connection reconcile — pull path (fresh-turn staleness check)', () => {
+    it('fails the turn after three attempts when a restored connection keeps requesting rebuild', async () => {
+      let attempts = 0
+      const send = vi.fn()
+      runtimeDriverRegistry.register({
+        type: 'test-runtime',
+        validateSession: vi.fn(),
+        connect: async () => {
+          if (++attempts > 3) throw new Error('Unexpected fourth connection')
+          return { ...createAsyncQueue<never>(), preparedFor: () => false, reconcile: async () => 'rebuild', send }
+        }
+      })
+      const service = new AgentSessionRuntimeService()
+      const handle = service.beginTurn({ ...baseTurnInput, userMessage: userMessage('new-input') })
+      const reader = openChunkStream(service, {
+        sessionId: baseTurnInput.sessionId,
+        turnId: handle.turnId,
+        signal: handle.abortController.signal
+      }).getReader()
+      try {
+        await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' } })
+        await expect(reader.read()).rejects.toThrow('Agent runtime connection failed to converge')
+        expect(attempts).toBe(3)
+        expect(send).not.toHaveBeenCalled()
+      } finally {
+        await service.closeSession(baseTurnInput.sessionId)
+      }
+    })
+
+    it('allows a new model to connect when the previous target used all three attempts', async () => {
+      const service = new AgentSessionRuntimeService()
+      const models: string[] = []
+      runtimeDriverRegistry.register({
+        type: 'test-runtime',
+        validateSession: vi.fn(),
+        connect: async ({ modelId }) => {
+          models.push(modelId)
+          if (models.length === 3) {
+            await (service as any).handleAgentUpdated(
+              'agent-1',
+              { model: switchedModelId },
+              { id: 'agent-1', model: switchedModelId }
+            )
+          }
+          if (models.length > 4) throw new Error('Unexpected fifth connection')
+          return {
+            ...createAsyncQueue<never>(),
+            preparedFor: () => modelId === switchedModelId,
+            reconcile: async () => 'rebuild',
+            send: vi.fn()
+          }
+        }
+      })
+      service.beginTurn({ ...baseTurnInput, userMessage: userMessage('warm') })
+      const entry = getEntry(service)
+      entry.currentTurn = undefined
+      try {
+        await expect((service as any).ensureConnection(entry)).resolves.toBe(true)
+        expect(models).toEqual([baseTurnInput.modelId, baseTurnInput.modelId, baseTurnInput.modelId, switchedModelId])
+      } finally {
+        await service.closeSession(baseTurnInput.sessionId)
+      }
+    })
+
     it('admits the first input on its requested configuration after attaching a restored root', async () => {
       const sent: Array<{ inputId: string; modelId: string; knowledgeBaseIds?: readonly string[] }> = []
       let restored = true
@@ -9286,7 +9434,7 @@ describe('AgentSessionRuntimeService', () => {
     const result: StreamDoneResult = {
       status: 'success',
       isTopicDone: true,
-      finalMessage: { id: 'assistant-1', role: 'assistant', parts: [] }
+      finalMessage: { id: 'assistant-1', role: 'assistant', parts: [{ type: 'text', text: 'done' }] }
     }
     await persistenceListener(handle).onDone(result)
 
@@ -9314,7 +9462,64 @@ describe('AgentSessionRuntimeService', () => {
       }),
       { publishDataChange: true }
     )
-    expect([...(mocks.saveMessage.mock.lastCall![0].partBody as MessagePartBody).parts()]).toEqual([])
+    expect([...(mocks.saveMessage.mock.lastCall![0].partBody as MessagePartBody).parts()]).toEqual([
+      { type: 'text', text: 'done' }
+    ])
+  })
+
+  it('exempts explicit /compact turns from empty-turn downgrade but downgrades normal and headless empty turns', async () => {
+    const service = new AgentSessionRuntimeService()
+    const compactHandle = service.beginTurn({
+      ...baseTurnInput,
+      userMessage: {
+        ...userMessage('user-compact'),
+        data: { parts: [{ type: 'text', text: '/compact focus on tests' }] }
+      }
+    })
+    const compactResult: StreamDoneResult = { status: 'success', isTopicDone: true, anchorMessageId: 'assistant-1' }
+    await persistenceListener(compactHandle).onDone(compactResult)
+    expect(compactResult.downgradedError).toBeUndefined()
+    expect(mocks.saveMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        message: expect.objectContaining({ status: 'success' })
+      }),
+      expect.anything()
+    )
+
+    const headlessHandle = service.beginTurn({
+      ...baseTurnInput,
+      sessionId: 'session-2',
+      topicId: 'agent-session:session-2',
+      assistantMessageId: 'assistant-2',
+      headless: true,
+      userMessage: {
+        ...userMessage('user-headless'),
+        data: { parts: [{ type: 'text', text: '/compact' }] }
+      }
+    })
+    const headlessResult: StreamDoneResult = { status: 'success', isTopicDone: true, anchorMessageId: 'assistant-2' }
+    await persistenceListener(headlessHandle).onDone(headlessResult)
+    expect(headlessResult.downgradedError?.error).toMatchObject({ i18nKey: 'turn.no_content', errorSource: 'local' })
+    expect(mocks.saveMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        message: expect.objectContaining({ status: 'error' })
+      }),
+      expect.anything()
+    )
+  })
+
+  it('advances markTurnTerminal on onError even when isTopicDone is false during chained handoff', () => {
+    const service = new AgentSessionRuntimeService()
+    const markTurnTerminalSpy = vi.spyOn(service, 'markTurnTerminal')
+    const handle = service.beginTurn({ ...baseTurnInput, userMessage: userMessage('user-1') })
+
+    void terminalListener(handle).onError({
+      status: 'error',
+      error: { name: 'TurnTerminalError', message: 'empty', stack: null, i18nKey: 'turn.no_content' },
+      isTopicDone: false
+    })
+
+    expect(markTurnTerminalSpy).toHaveBeenCalledWith('session-1', 'error', handle.turnId)
   })
 
   it('starts queued turns with runtime request metadata and assistant seed', async () => {

@@ -1227,7 +1227,7 @@ flowchart LR
 - 有有效审批入口时沿用原卡和原调用。暂时关闭窗口不改变响应资格。确实没有合格响应者时阻止该操作，通过已有工作状态给出一次可恢复的阻塞说明。刷新、重启或重复回执不重复打扰用户。静默计划仍遵守原通知策略。无需新建审批队列或额外调用模型。
 - 受管计划只将实际执行后确认的失败计入连续三次暂停。明确拒收不计，接纳结果未知时按原输入核实，不能自动重派或先计失败。已执行的成功空结果清零，取消、暂停与交接不计。
 
-**提问与审批。** 只有已绑定的全局总管和项目总管根会话从工具集中排除 `AskUserQuestion`。该工具依赖当前回合等待用户作答，总管的[交互宿主](../../../src/main/ai/runtime/piDurable/piBehaviorHost.ts)无法接收这种回答。按根会话在配置时排除它，重开时沿用相同规则，保留普通会话的原生问答。用户发来新消息、定时事件到达或下级汇报时，工具列表无需切换。
+**提问与审批。** 只有已绑定的全局总管和项目总管根会话从工具集中排除 `AskUserQuestion`。该工具依赖当前回合等待用户作答，总管的[交互宿主](../../../src/main/ai/toolApproval/piToolGate.ts)无法接收这种回答。按根会话在配置时排除它，重开时沿用相同规则，保留普通会话的原生问答。用户发来新消息、定时事件到达或下级汇报时，工具列表无需切换。
 
 例如，用户要求把周报发到团队群，但有两个同名群。直接接到请求的总管用 `send_to_user` 提问，或用可用的 `render_ui` 展示选项，随后自然结束本轮。选择作为新输入回到原入口。等待期间可处理其他工作。受托项目用 `reply` 向上级汇报缺失信息。选择收件人只补充任务信息，发送消息仍走既有权限检查。Worker 和子代理的真实工具审批继续在原用户入口处理。
 
@@ -1241,7 +1241,7 @@ flowchart LR
 
 ### 分支实现 · 内部派工与 Worker 工具审批
 
-- **派工。** 对已校验的 `dispatch_work`、`coordinate_project`，建工作会话、续接、向已关联目标交办和重试都不要求用户再次确认。目标过期、附件无效时直接返回工具错误。选择**新建 Git 工作树**还会修改实际仓库，保留原审批策略。见[原生工具门禁](../../../src/main/ai/runtime/piDurable/piBehaviorHost.ts#L346)。
+- **派工。** 对已校验的 `dispatch_work`、`coordinate_project`，建工作会话、续接、向已关联目标交办和重试都不要求用户再次确认。目标过期、附件无效时直接返回工具错误。选择**新建 Git 工作树**还会修改实际仓库，保留原审批策略。见[原生工具门禁](../../../src/main/ai/toolApproval/piCoordinatorApproval.ts)。
 - **工具。** 由现有 Pi 策略决定允许、阻断或请求用户决定。Worker 和前台子代理的可审批调用沿[当前工作及父交付](../../../src/main/ai/agentSession/paAccess.ts#L266)找到原始用户入口。全局经项目委派时只在全局展示。用户从项目开始时只在该项目展示。沿途无需暂停或唤醒总管模型。
 - **展示和响应。** [ToolApprovalRegistry](../../../src/main/ai/toolApproval/ToolApprovalRegistry.ts#L143)保留原来的 Worker 会话、上下文和调用标识，另记录哪个入口可以展示。[PA 卡片](../../../src/renderer/pages/personalAssistant/PersonalAssistantApprovals.tsx#L60)复用工具预览，显示工作名、执行者和实际操作。用户决定经[原有 IPC](../../../src/main/ipc/handlers/ai.ts#L453)回到原调用。普通聊天入口不能代答。取消、解绑或项目暂停撤回相关请求。失效决定不会以用户拒绝的名义传递。
 - **边界。** 保持后台执行身份。定时任务、普通后台和未关联的执行不获得新的交互权限。无法可靠展示的操作在执行前阻断，向调用者返回原因和恢复建议，不展示只能拒绝的卡片。总管可通过已有 `read_file` 工具使用本轮上传文件的句柄，无需获得上传目录的路径权限。没有新增持久审批表或模型判断。
@@ -1311,7 +1311,7 @@ sequenceDiagram
 
 **验收场景。** 用户正在用中文输入法选词时，连续到达一条 Worker 提问和一项权限审批。两张卡片在对话中展开，按回车仍能确认候选词。用户向上翻阅历史时，卡片随内容滚出视口，输入框仍可使用。用户收起问题卡后，另一个任务的结果出现在两张卡之后。另一窗口处理完审批后，审批卡消失，问题卡保持折叠。
 
-**已确认 · 沿用 Cherry 的等待和恢复机制。** Worker 提问和权限审批沿用同一条[受托工作路由](../../../src/main/ai/runtime/piDurable/piBehaviorHost.ts)与[主进程待答登记](../../../src/main/ai/toolApproval/ToolApprovalRegistry.ts)。[PA 响应接口](../../../src/shared/ipc/schemas/ai.ts)按原调用区分结构化问答和权限决定。复用[普通问答表单](../../../src/renderer/components/composer/variants/AskUserQuestionComposer.tsx)与按当前请求 ID 缓存的未提交草稿。PA 不另建等待表、超时器或重启队列。保留 Delivery 终态与项目 `partial` 语义。
+**已确认 · 沿用 Cherry 的等待和恢复机制。** Worker 提问和权限审批沿用同一条[受托工作路由](../../../src/main/ai/toolApproval/piCoordinatorApproval.ts)与[主进程待答登记](../../../src/main/ai/toolApproval/ToolApprovalRegistry.ts)。[PA 响应接口](../../../src/shared/ipc/schemas/ai.ts)按原调用区分结构化问答和权限决定。复用[普通问答表单](../../../src/renderer/components/composer/variants/AskUserQuestionComposer.tsx)与按当前请求 ID 缓存的未提交草稿。PA 不另建等待表、超时器或重启队列。保留 Delivery 终态与项目 `partial` 语义。
 
 窗口关闭或页面重载后，主进程仍在时重新查询当前可处理的请求。重启由 Pi Durable 恢复未结束的调用，按新登记的请求作答。旧请求失效后刷新列表，不将答案转发给其他会话。草稿不承诺跨重启恢复。空闲超时沿用原执行流规则，已结束的调用不自动重开。Worker 中断时按已有工作状态和回执继续处理，单凭 `cancelled` 不能断定用户主动取消或拒绝。
 
@@ -1474,7 +1474,7 @@ Main 根据当前授权提供可核实的记录。总管优先使用已有上下
 
 例如，撰写周报并翻译成英文可以交给一个工作会话，由它决定如何收集进度和风险。用户要求独立复核当前讨论是否遗漏约束时，总管可直接请 Subagent 复核，避免先由自己筛选一遍待核对的内容。
 
-**执行边界。** 前台调用等待子代理返回，后台调用由 Pi 通知父线程。总管保持可响应，避免为等待结果而轮询。Subagent 沿用[原生生命周期](../../../packages/agent-behavior/src/orchestration/tools/subagents.ts#L86)，不另建 PA 工作卡、版本或交付机制。总管仍负责向用户交付或向上级汇报。保留[子线程的工具边界](../../../src/main/ai/runtime/piDurable/durableDesktop.ts#L496)和[受管定时运行的限制](../../../src/main/ai/runtime/piDurable/DurableBackend.ts#L241)。
+**执行边界。** 前台调用等待子代理返回，后台调用由 Pi 通知父线程。总管保持可响应，避免为等待结果而轮询。Subagent 沿用[原生生命周期](../../../packages/agent-runtime-pi-durable/src/behavior/orchestration/tools/subagents.ts#L86)，不另建 PA 工作卡、版本或交付机制。总管仍负责向用户交付或向上级汇报。保留[子线程的工具边界](../../../src/main/ai/runtime/piDurable/durableDesktop.ts#L496)和[受管定时运行的限制](../../../src/main/ai/runtime/piDurable/DurableBackend.ts#L241)。
 
 **验收。** 对照一份双语周报、两项独立工作、一次对话复核和工作期间的用户追问，检查负责人、可续改性、回报去向和首个有效答复的延迟。先用真实模型验证指引。只有反复出现误用且调整指引后仍不能解决，才评估新的工程约束。派工后按[自然收尾规则](#pa-dispatch-release)验证。
 
@@ -1521,7 +1521,7 @@ Use vcc_recall for earlier discussions and list_work for current work facts.
 A draft or an attempted tool call alone does not establish delivery.
 ```
 
-**Fork 沿用现有机制。** [Pi 的上下文选择](../../../src/main/ai/runtime/piDurable/DurableBackend.ts#L241)和[子代理任务说明](../../../packages/agent-behavior/src/core/subagents/subagentText.ts#L15)已经区分角色上下文与向父级回报的职责。PA 只需守住[总管专属工具](../../../src/main/ai/runtime/piDurable/durableDesktop.ts#L496)与[总管输入提醒](../../../src/main/ai/runtime/piDurable/coordinatorReminderHooks.ts#L17)的边界。暂不新增 Fork 专用 SP、SR 或权限模式。若实际模型反复尝试使用父级工具，优先核对协调指令的适用范围。
+**Fork 沿用现有机制。** [Pi 的上下文选择](../../../src/main/ai/runtime/piDurable/DurableBackend.ts#L241)和[子代理任务说明](../../../packages/agent-runtime-pi-durable/src/behavior/core/subagents/subagentText.ts#L15)已经区分角色上下文与向父级回报的职责。PA 只需守住[总管专属工具](../../../src/main/ai/runtime/piDurable/durableDesktop.ts#L496)与[总管输入提醒](../../../src/main/ai/runtime/piDurable/coordinatorReminderHooks.ts#L17)的边界。暂不新增 Fork 专用 SP、SR 或权限模式。若实际模型反复尝试使用父级工具，优先核对协调指令的适用范围。
 
 **人格边界，供讨论。** 默认身份可由角色模板给出。跨重启保留自定义称呼或风格需要持久来源。现有 Agent 目录支持独立的 `SOUL.md`、`USER.md` 和 `memory/FACT.md`。如果两级总管需要共用同一份昵称和风格，可沿用应用偏好机制单独保存，范围和入口另行评审。此项不要求新增项目记忆或跨 Agent 同步。
 
@@ -1574,7 +1574,7 @@ A draft or an attempted tool call alone does not establish delivery.
 
 1. **顺序。** 沿用 Pi [按声明位置创建消息块](../../../packages/agent-runtime-pi-durable/src/content.ts#L109)和[将结果填回原位](../../../packages/agent-runtime-pi-durable/src/content.ts#L153)的机制。跨步按原消息先后、消息内按原始位置展示。区分同一答复内部的顺序和不同公开答复的发布顺序。恢复后应与现场一致。
 2. **范围。** Main 在现有入口核实输入归属、角色和出口，不为每个消息块新增审批。多条输入同轮执行时不能猜测收件人。项目承接上级委派时沿用 `reply`，静默计划沿用通知策略。推理、普通工具参数、读图结果、截图和中间文件默认留在私有会话。Renderer 只接收获准的内容。
-3. **展示。** 复用 [GenUI 输入校验](../../../src/main/ai/mcp/servers/cherryBuiltinTools.ts#L155)和[渲染组件](../../../src/renderer/components/chat/messages/tools/genUi/MessageGenUi.tsx#L31)。按钮点击沿原公开入口提交新输入。导航和文件沿用现有工具及访问规则。文件的可交付身份、保留和回读仍须核验，不能只凭工作目录路径展示。未来图片、音频优先沿用来源消息中明确交付的媒体。[当前 MCP 转换](../../../src/main/ai/runtime/piDurable/durableMcp.ts#L210)尚未保留独立音频块。
+3. **展示。** 复用 [GenUI 输入校验](../../../src/main/ai/mcp/servers/registerGenUiTools.ts)和[渲染组件](../../../src/renderer/components/chat/messages/tools/genUi/MessageGenUi.tsx#L31)。按钮点击沿原公开入口提交新输入。导航和文件沿用现有工具及访问规则。文件的可交付身份、保留和回读仍须核验，不能只凭工作目录路径展示。未来图片、音频优先沿用来源消息中明确交付的媒体。[当前 MCP 转换](../../../src/main/ai/runtime/piDurable/durableMcp.ts#L210)尚未保留独立音频块。
 4. **完成。** 只有已向正确入口发布且足以独立回答请求的界面才算有效答复。工具参数通过校验、临时动画、普通进度或生成中间素材均不代表已交付。单独交付完整图表时无需额外发送一句空泛的确认消息。
 
 **顺序回归。** 在[桌面用例](../../../tests/e2e/smoke/personalAssistant.test.ts)中，同一句话可以出现在按钮两侧。重启后顺序和数量保持不变，点击按钮回到原入口，作为新输入提交。并发工具的完成先后不会改变同一回复里的原始位置。
@@ -1600,7 +1600,7 @@ A draft or an attempted tool call alone does not establish delivery.
 | 纠正 | [来源消息](../../../src/main/data/services/AgentSessionMessageService.ts)的私有 `paCorrected` 原子领取一次。Pi 内部续写不会切断[原输入的回复历史](../../../packages/agent-runtime-pi-durable/src/replyHistory.ts)。补答仍失败时显示可重试状态 |
 | 计划通知 | 沿用运行记录的本地交付 ID、已结算的通知内容和出口。未结算、静默、其他入口的运行不会成为此处的答复 |
 
-**数据库升级。** [0072](../../../migrations/sqlite-drizzle/0072_pa_retain_history.sql) 将原有输入选择、纠正和计划通知归还各自的来源。只有旧版本缺少 Pi 声明的答复，才作为来源消息的只读历史保留，随来源删除，不插入会话分支。新请求不写这份历史。[0073](../../../migrations/sqlite-drizzle/0073_pa_use_session_history.sql) 删除 `assistant_publication`。升级用例核对已有工作修订、待补答、计划通知、会话当前节点和外键完整性。
+**数据库升级。** [0074](../../../migrations/sqlite-drizzle/0074_pa_retain_history.sql) 将原有输入选择、纠正和计划通知归还各自的来源。只有旧版本缺少 Pi 声明的答复，才作为来源消息的只读历史保留，随来源删除，不插入会话分支。新请求不写这份历史。[0075](../../../migrations/sqlite-drizzle/0075_pa_use_session_history.sql) 删除 `assistant_publication`。升级用例核对已有工作修订、待补答、计划通知、会话当前节点和外键完整性。
 
 ### 定时任务的边界
 
@@ -1637,7 +1637,7 @@ A draft or an attempted tool call alone does not establish delivery.
 
 | 阶段 | 本轮建议 | 需要保留的行为 |
 | --- | --- | --- |
-| M1 总管与会话 | 保持现有结构。[普通派工自动放行](../../../src/main/ai/runtime/piDurable/piBehaviorHost.ts#L351)后，[旧审批文案](../../../src/renderer/pages/personalAssistant/PersonalAssistantApprovals.tsx#L89)仅作为清理候选。先通过生产入口确认哪些预览仍会出现 | 固定主会话、追加输入、后台回执与恢复。保留新工作树审批、Worker 工具审批冒泡、实际执行前的目标与内容复核 |
+| M1 总管与会话 | 保持现有结构。[普通派工自动放行](../../../src/main/ai/toolApproval/piCoordinatorApproval.ts)后，[旧审批文案](../../../src/renderer/pages/personalAssistant/PersonalAssistantApprovals.tsx#L89)仅作为清理候选。先通过生产入口确认哪些预览仍会出现 | 固定主会话、追加输入、后台回执与恢复。保留新工作树审批、Worker 工具审批冒泡、实际执行前的目标与内容复核 |
 | M2 递归委派 | 保持现有结构。[项目摘要查询](../../../src/main/ai/agentSession/coordinatorProjects.ts#L23)目前只找到测试调用。先核对[模型可查的工作](../../../src/main/ai/agentSession/coordinatorDispatch.ts#L575)与界面可见结果的范围，再决定是否移除这个辅助函数 | 直派与项目转派、项目固定会话、修订及跨轮责任。下级受理后上级可以结束本轮，[最终回执](../../../src/main/ai/agentSession/coordinatorReply.ts#L236)仍能返回原交办方 |
 | M3 定时工作 | 核对计划写入入口、文件观察、工具声明和结果交付。具体取舍见下文 | 按约定处理到期和错过的触发，不重复执行，投递到正确会话，区分已受理、已完成、无法判断与已通知 |
 | M4A 项目界面 | [项目概览](../../../src/renderer/pages/personalAssistant/ProjectOverview.tsx#L116)和[全局计划列表](../../../src/renderer/pages/personalAssistant/PlanCard.tsx)共用卡片、加载、空态和重试展示。工作详情显示完整工作 ID 与版本。同名计划[显示末八位](../../../src/renderer/pages/personalAssistant/workReference.ts)，碰撞时展示完整 ID | 保留项目过滤、工作聚合、详情跳转、续接目标、失效提示和手动执行重试标识。两处订阅是否引发重复请求需要实测 |
@@ -1734,7 +1734,7 @@ A draft or an attempted tool call alone does not establish delivery.
 - **采用方案 C，取消手动关联。** 用户不需要先管理关联列表。全局总管在交互回合按 Cherry 普通会话的可见性及本次请求范围发现、读取并选择已有 Agent 会话。项目总管受本项目范围约束。只有处理用户输入时可以通过 `session_search`、`session_read` 查询其他会话。普通 Chat 话题、其他总管、私有 Worker 和专用任务会话均不能充当任意派工目标。查询不产生长期授权，也不自动交接历史附件。
 - **复用现有执行路径。** 通过 `dispatch_work` 提交 `session_id`，沿用 Delivery 的队列、目标分支和完成回执。首次受理时记录合法目标，续改校验已有工作版本，指定历史分支时核实锚点。工作和计划分别保留执行依据与撤销途径。取消工作、暂停或移除计划后，旧审批和迟到回执不能借后续请求重新生效。无需后台自动创建长期会话关联。
 - **总管默认使用 Auto。** 新建的全局与项目总管跟随 Cherry Assistant 的 `auto` 默认值。合法的交互派工免额外确认。后台仍仅执行已有范围内的受管操作。创建 Git 工作树保留独立审批，真实工具操作遵守 Cherry 现有策略。普通会话及 Worker 沿用各自权限，审批仍回到委派入口。
-- **升级范围。** 本功能尚处开发阶段，不为开发期创建的总管增加权限配置迁移，不覆盖已保存设置。验证新默认值使用全新配置或新建项目。[数据库迁移 0071](../../../migrations/sqlite-drizzle/0071_pa_retire_session_links.sql) 只清理已废弃的关联表和工作记录上的授权字段，保留会话、工作版本、委派和 Agent 配置。
+- **升级范围。** 本功能尚处开发阶段，不为开发期创建的总管增加权限配置迁移，不覆盖已保存设置。验证新默认值使用全新配置或新建项目。[数据库迁移 0073](../../../migrations/sqlite-drizzle/0073_pa_retire_session_links.sql) 只清理已废弃的关联表和工作记录上的授权字段，保留会话、工作版本、委派和 Agent 配置。
 
 #### 工具参数与返回值
 
@@ -1769,10 +1769,10 @@ A draft or an attempted tool call alone does not establish delivery.
 
 | 想确认的事 | 首选依据 | 使用边界 |
 | --- | --- | --- |
-| 用户最初怎么说，之前讨论过什么 | [`vcc_recall`](../../../packages/agent-behavior/src/orchestration/tools/recall.ts#L42) 支持关键词、区间和展开原文 | 只查当前原生会话沿袭的历史。`#N` 是回查条目序号，不能充当稳定消息 ID。清空、换分支或换原生根后不能假定原条目仍可见 |
+| 用户最初怎么说，之前讨论过什么 | [`vcc_recall`](../../../packages/agent-runtime-pi-durable/src/behavior/orchestration/tools/recall.ts#L42) 支持关键词、区间和展开原文 | 只查当前原生会话沿袭的历史。`#N` 是回查条目序号，不能充当稳定消息 ID。清空、换分支或换原生根后不能假定原条目仍可见 |
 | 当前由谁执行、哪一版有效、是否已完成 | [`list_work`](../../../src/main/ai/agentSession/coordinatorDispatch.ts#L640) 和当前回执 | 最新可核实的记录优先于旧摘要或工具结果。旧记录不能恢复执行权限 |
 | 其他会话里有哪些依据 | `session_search`、`session_read` | 按当前授权和派工分支读取。保留原有接口，无需增加 `scope: "current"` |
-| 哪些内容已向用户发布 | [公开会话投影](../../../src/main/data/services/AssistantPublicationService.ts) | [原生历史](../../../packages/agent-behavior/src/core/context/recall.ts#L14)还会返回内部草稿、工具参数和结果。发起工具调用不能证明发布成功。桌面可查询公开记录，当前未为模型单设公开历史接口 |
+| 哪些内容已向用户发布 | [公开会话投影](../../../src/main/data/services/AssistantPublicationService.ts) | [原生历史](../../../packages/agent-runtime-pi-durable/src/behavior/core/context/recall.ts#L14)还会返回内部草稿、工具参数和结果。发起工具调用不能证明发布成功。桌面可查询公开记录，当前未为模型单设公开历史接口 |
 
 **验证范围。** 在隔离的 Pi Durable 总管连接中，用脚本模型刻意省略旧细节。连续两次手动压缩，关闭并重建驱动后，新请求中已无原文，实际注册的 `vcc_recall` 仍能检索到原输入与回答。另一次验证中，原生回查同时命中草稿与 `send_to_user` 参数，公开入口只出现已发布的回答。两项均为临时探针，未验证真实模型是否会主动查询，也未覆盖跨分支和整机重启。
 

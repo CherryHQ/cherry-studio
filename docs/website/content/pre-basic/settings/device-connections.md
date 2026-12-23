@@ -2,11 +2,11 @@
 icon: monitor-smartphone
 ---
 
-# 设备互联
+# 手机遥控电脑
 
-**设备互联** 用来把手机上的 Cherry Studio 和这台电脑配对。配对后，手机可以[使用电脑上的智能体](../../mobile/remote-chat.md)（查看会话、发任务、处理审批），也可以[导入电脑上的模型配置](../../mobile/desktop-sync.md)。任务始终在电脑上执行，手机只是操作入口。
+**手机遥控电脑** 用来把手机上的 Cherry Studio 和这台电脑配对。配对后，手机可以[使用电脑上的智能体](../../mobile/remote-chat.md)（查看会话、发任务、处理审批），也可以[导入电脑上的模型配置](../../mobile/desktop-sync.md)。任务始终在电脑上执行，手机只是操作入口。
 
-打开 `设置 → 设备互联`，页面分为两块：上面的 **连接设置** 决定手机通过哪条路连到电脑，下面的 **已配对设备** 管理已经连上的手机。
+在左侧边栏或启动台打开 **手机遥控电脑**（也可以打开 `设置 → 手机遥控电脑`），页面分为两块：上面的 **连接设置** 决定手机通过哪条路连到电脑，下面的 **已配对设备** 管理已经连上的手机。
 
 {% hint style="info" %}
 「连接方式」选项从 **v2.2.7** 开始提供。旧版本只能在局域网 / VPN 下直连；跨网络连接需要桌面端 v2.2.7 及以上、移动端 v0.7.0 及以上。
@@ -66,7 +66,7 @@ icon: monitor-smartphone
 
 二维码会过期，过期后点 **刷新二维码** 重新生成。通过 Relay 配对后，支持的手机客户端在能直连时会自动切换到直连，速度更快。
 
-<figure><img src="../../assets/0dac245eeee278eb81ff424b.webp" alt="设置 → 设备互联：连接方式选择 Cherry Relay，状态显示已通过 Relay 连接，下方已配对设备中有一台 iPhone"><figcaption><p>连接方式选择 Cherry Relay 后，状态显示「已通过 Relay 连接」；下方是已配对设备</p></figcaption></figure>
+<figure><img src="../../assets/0dac245eeee278eb81ff424b.webp" alt="手机遥控电脑：连接方式选择 Cherry Relay，状态显示已通过 Relay 连接，下方已配对设备中有一台 iPhone"><figcaption><p>连接方式选择 Cherry Relay 后，状态显示「已通过 Relay 连接」；下方是已配对设备</p></figcaption></figure>
 
 ## 管理已配对设备
 

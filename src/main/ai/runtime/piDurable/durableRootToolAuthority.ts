@@ -3,8 +3,8 @@ import type * as PiDurableNative from '@earendil-works/pi-durable'
 import type { LiveState, Storage, ToolExecutionApi } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
-
-import type { PiApprovalContext } from './piApprovalFacts'
+import type { AgentSessionInteractionState } from '@main/ai/agentSession/AgentSessionRuntimeService'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 export interface DurableToolRoot {
   agentId: string
@@ -14,7 +14,11 @@ export interface DurableToolRoot {
   readSubmission: Storage['submission']
 }
 
-export type DurableToolPolicy = Pick<PiApprovalContext, 'getInteractionState' | 'getPermissionMode' | 'isDisabled'>
+export interface DurableToolPolicy {
+  getInteractionState(): AgentSessionInteractionState
+  getPermissionMode(): AgentPermissionMode | undefined
+  isDisabled(toolName: string): boolean
+}
 
 export type DurableNativeRead = Pick<ToolExecutionApi, 'conversationId' | 'snapshot' | 'taskId'>
 

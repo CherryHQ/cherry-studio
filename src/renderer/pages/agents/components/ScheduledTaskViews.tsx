@@ -8,15 +8,14 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  SegmentedControl,
-  Tooltip
+  SegmentedControl
 } from '@cherrystudio/ui'
 import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import { useDeleteTask, useRunTask, useSetTaskEnabled, useUpdateTask } from '@renderer/hooks/agent/useTasks'
 import type { AgentTaskRunListItem, ScheduledTaskDetail, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 import type { AgentTaskRunFilter } from '@shared/data/api/schemas/agentTaskRuns'
 
-import { formatRunWhen, TaskRunList } from './ScheduledTaskRuns'
+import { formatRunWhen, TaskRunList, useMinuteTick } from './ScheduledTaskRuns'
 
 const SelectableTaskFormDialog = lazy(() =>
   import('@renderer/components/ScheduledTask/SelectableTaskFormDialog').then((module) => ({
@@ -67,6 +66,7 @@ export function RecentRunsView({
   ...listProps
 }: RunListProps & { runs: AgentTaskRunListItem[]; upcoming: ScheduledTaskListItem[] }) {
   const { t } = useTranslation()
+  useMinuteTick(upcoming.length > 0)
   return (
     <div className="h-full min-h-0 overflow-y-auto">
       <div className="mx-auto flex max-w-3xl flex-col gap-1 px-6 py-5">
@@ -151,13 +151,11 @@ export function TaskDetailActions({
         </Button>
       )}
       <DropdownMenu>
-        <Tooltip title={t('common.more')}>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t('common.more')}>
-              <MoreHorizontal aria-hidden />
-            </Button>
-          </DropdownMenuTrigger>
-        </Tooltip>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t('common.more')}>
+            <MoreHorizontal aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem variant="destructive" disabled={busy} onSelect={() => setDeleteOpen(true)}>
             <Trash2 />
@@ -229,6 +227,7 @@ export function TaskDetailView({
   onOpenConversation: (conversationId: string) => void
 }) {
   const { t } = useTranslation()
+  useMinuteTick(Boolean(task.nextRun))
   const { recentOutcomes } = task
   const counts = [
     [recentOutcomes.completed, 'scheduledTasks.detail.count.completed'],

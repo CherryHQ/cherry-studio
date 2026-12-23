@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWRMutation from 'swr/mutation'
 
-import { Alert, Button } from '@cherrystudio/ui'
+import { Alert, Button, ScrollArea } from '@cherrystudio/ui'
 import { NavbarHeader } from '@renderer/components/Navbar'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
@@ -151,53 +151,53 @@ export default function ProjectsPage() {
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground" data-ui="projects.view">
       <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[13rem_minmax(0,1fr)] md:grid-rows-1">
-        <nav
-          aria-label={t('title.projects')}
-          className="max-h-48 overflow-y-auto border-b px-2 pb-2 md:max-h-none md:border-r md:border-b-0">
-          <NavbarHeader className="gap-2 px-1">
-            <h1 className="truncate text-sm font-medium">{t('title.projects')}</h1>
-            <ProjectSettings
-              open={manageOpen}
-              onOpenChange={setManageOpen}
-              trigger={
-                <Button variant="ghost" size="icon-navbar" aria-label={t('personal_assistant.projects.manage')}>
-                  <FolderCog aria-hidden />
-                </Button>
-              }
-            />
-          </NavbarHeader>
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-pressed={showArchived}
-            onClick={() => {
-              setArchived(!showArchived)
-              if (project && (project.state === 'archived') === showArchived)
-                void navigate({ to: '/app/projects', search: {} })
-            }}>
-            {t('personal_assistant.projects.archived')}
-          </Button>
-          <ul className="mt-1 flex flex-col gap-0.5">
-            {visible.map((item) => (
-              <li key={item.workspaceId}>
-                <Button
-                  asChild
-                  size="sm"
-                  variant={item.workspaceId === project?.workspaceId ? 'secondary' : 'ghost'}
-                  className="w-full justify-start">
-                  <Link
-                    to="/app/projects"
-                    search={{
-                      workspaceId: item.workspaceId,
-                      view: item.state === 'active' && item.binding !== 'needs_repair' ? 'conversation' : 'overview'
-                    }}
-                    aria-current={item.workspaceId === project?.workspaceId ? 'page' : undefined}>
-                    <span className="truncate">{workspaceLabel(item, projects)}</span>
-                  </Link>
-                </Button>
-              </li>
-            ))}
-          </ul>
+        <nav aria-label={t('title.projects')} className="min-h-0 border-b md:border-r md:border-b-0">
+          <ScrollArea className="max-h-48 md:h-full md:max-h-none" contentProps={{ className: 'px-2 pb-2' }}>
+            <NavbarHeader className="gap-2 px-1">
+              <h1 className="truncate text-sm font-medium">{t('title.projects')}</h1>
+              <ProjectSettings
+                open={manageOpen}
+                onOpenChange={setManageOpen}
+                trigger={
+                  <Button variant="ghost" size="icon-navbar" aria-label={t('personal_assistant.projects.manage')}>
+                    <FolderCog aria-hidden />
+                  </Button>
+                }
+              />
+            </NavbarHeader>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-pressed={showArchived}
+              onClick={() => {
+                setArchived(!showArchived)
+                if (project && (project.state === 'archived') === showArchived)
+                  void navigate({ to: '/app/projects', search: {} })
+              }}>
+              {t('personal_assistant.projects.archived')}
+            </Button>
+            <ul className="mt-1 flex flex-col gap-0.5">
+              {visible.map((item) => (
+                <li key={item.workspaceId}>
+                  <Button
+                    asChild
+                    size="sm"
+                    variant={item.workspaceId === project?.workspaceId ? 'secondary' : 'ghost'}
+                    className="w-full justify-start">
+                    <Link
+                      to="/app/projects"
+                      search={{
+                        workspaceId: item.workspaceId,
+                        view: item.state === 'active' && item.binding !== 'needs_repair' ? 'conversation' : 'overview'
+                      }}
+                      aria-current={item.workspaceId === project?.workspaceId ? 'page' : undefined}>
+                      <span className="truncate">{workspaceLabel(item, projects)}</span>
+                    </Link>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </ScrollArea>
         </nav>
         <div className="flex min-h-0 min-w-0 flex-col">
           {error ? (

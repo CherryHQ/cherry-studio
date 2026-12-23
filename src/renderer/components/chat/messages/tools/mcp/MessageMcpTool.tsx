@@ -7,6 +7,7 @@ import { Button, CircularProgress, Flex, Tooltip } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
+import { McpComposerContext } from '@renderer/components/mcp/McpComposerContext'
 import { McpTaskRespondDialog } from '@renderer/components/mcp/McpTaskRespondDialog'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
@@ -29,6 +30,7 @@ import {
   MAX_ARG_VALUE_LENGTH,
   parsePartialToolInput
 } from '../model/textBudget'
+import { toolDisplayTitle } from '../model/toolCallView'
 import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, ResponseSection } from '../shared/ArgsTable'
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
@@ -75,6 +77,8 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
   useDataChange('/mcp-tasks/:id', () => void refetch(), {
     routeParams: { id: initial.taskId }
   })
+  const host = use(McpComposerContext)
+  const topicId = useOptionalMessageListTopicId()
   const [reviewDetail, setReviewDetail] = useState<McpTaskDetail | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -86,7 +90,12 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
     setBusy(true)
     try {
       const fresh = await dataApiService.get(`/mcp-tasks/${initial.taskId}`)
-      if (fresh && fresh.status === 'input_required') setReviewDetail(fresh)
+      if (!fresh || fresh.status !== 'input_required' || fresh.id !== initial.taskId) return
+      if (host && fresh.topicId && fresh.questionDigest) {
+        if (fresh.topicId === topicId) host.requestTask(fresh)
+        return
+      }
+      setReviewDetail(fresh)
     } catch (error) {
       logger.warn('Failed to inspect detached MCP task', error as Error)
     } finally {
@@ -243,7 +252,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
           <MessageTitleLabel>
             <TitleContent>
               <ToolName className="min-w-0 items-center gap-1">
-                <ToolIdentity identity={identity} />
+                <ToolIdentity identity={identity} label={toolDisplayTitle(identity, t)} />
                 {!isDone && !isError && taskStatusMessage && (
                   <span className="truncate text-xs font-normal text-muted-foreground">· {taskStatusMessage}</span>
                 )}
@@ -272,14 +281,12 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
         actions={
           (isDone || isError) &&
           copyText && (
-            <Tooltip content={t('common.copy')} delay={500}>
-              <ActionButton
-                className="message-action-button opacity-0 transition-opacity duration-150 group-hover/tool:visible group-hover/tool:opacity-100 focus-visible:visible focus-visible:opacity-100"
-                onClick={() => void copyContent(id)}
-                aria-label={t('common.copy')}>
-                {copiedMap[id] ? t('common.copied') : t('common.copy')}
-              </ActionButton>
-            </Tooltip>
+            <ActionButton
+              className="message-action-button opacity-0 transition-opacity duration-150 group-hover/tool:visible group-hover/tool:opacity-100 focus-visible:visible focus-visible:opacity-100"
+              onClick={() => void copyContent(id)}
+              aria-label={t('common.copy')}>
+              {copiedMap[id] ? t('common.copied') : t('common.copy')}
+            </ActionButton>
           )
         }
         renderBody={() => (
