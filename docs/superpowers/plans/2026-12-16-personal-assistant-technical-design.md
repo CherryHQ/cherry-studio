@@ -1,10 +1,12 @@
 # Cherry Studio Personal Assistant 技术方案
 
-**评审范围**　Cherry Studio 桌面端，Pi Durable。2026 年 12 月 16 日起草，12 月 21 日更新。本文与同分支的[中文提案](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.zh.md)、[英文提案](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.md)和[开发路线图](2026-12-17-personal-assistant-roadmap.md)配合阅读。
+**评审范围**　Cherry Studio 桌面端，Pi Durable。2026 年 12 月 16 日起草，12 月 23 日更新。本文与同分支的[中文提案](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.zh.md)、[英文提案](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.md)和[开发路线图](2026-12-17-personal-assistant-roadmap.md)配合阅读。
 
 ## 如何评审这个分支
 
-本轮先读[临时进度文案](#pa-loading)、[文本交付与消息顺序](#pa-direct-delivery)和[声明式答复](#pa-declarative-result)，再看[SR 的生命周期与前缀缓存](#pa-sr-history)、[SP 的增量继承](#pa-sp-inheritance)、[总管与工作会话的分工](#pa-coordinator-subagents)、[压缩与历史回查](#pa-native-recall)、[稳定 ID 的已确认决定](#pa-stable-ids)和[工具契约](#pa-id-contract)。整体架构见[第 10 节的职责边界](#pa-responsibility)、[M1–M4 审查范围](#pa-responsibility-review)和[M3 取舍](#pa-m3-review)。核对当前实现时，从第 9 节的[协作规则](#pa-unified-flow)、[派工后让出](#pa-dispatch-release)和[审批流程](#pa-approval-runtime)入手，再按下表复核实现。第 1–8 节保留设计演进、候选契约、历史源码对照和验收目标。文中的“首版”指 M1–M3 的范围。当前分支还包含 [M4A 的 Projects 入口](../../../src/renderer/routes/app/projects.tsx)，M4B 多目录仍单独规划。
+本轮开发从[主线集成计划](HANDOFF.md#pa-integration-plan)开始。重点核对[共享配置](#pa-shared-settings)与[固定主会话恢复](#pa-fixed-session-recovery)。
+
+评审交付路径时，先读[临时进度文案](#pa-loading)、[文本交付与消息顺序](#pa-direct-delivery)和[声明式答复](#pa-declarative-result)，再看[SR 的生命周期与前缀缓存](#pa-sr-history)、[SP 的增量继承](#pa-sp-inheritance)、[总管与工作会话的分工](#pa-coordinator-subagents)、[压缩与历史回查](#pa-native-recall)、[稳定 ID 的已确认决定](#pa-stable-ids)和[工具契约](#pa-id-contract)。整体架构见[第 10 节的职责边界](#pa-responsibility)、[M1–M4 审查范围](#pa-responsibility-review)和[M3 取舍](#pa-m3-review)。核对当前实现时，从第 9 节的[协作规则](#pa-unified-flow)、[派工后让出](#pa-dispatch-release)和[审批流程](#pa-approval-runtime)入手，再按下表复核实现。第 1–8 节保留设计演进、候选契约、历史源码对照和验收目标。文中的“首版”指 M1–M3 的范围。当前分支还包含 [M4A 的 Projects 入口](../../../src/renderer/routes/app/projects.tsx)，M4B 多目录仍单独规划。
 
 | 评审问题 | 当前分支的行为与证据 |
 | --- | --- |
@@ -12,7 +14,8 @@
 | 谁决定要交付的内容？ | [总管之间传递当前输入的全文](#pa-coordinator-input)，Worker 收到总管编写的工作指令和已选附件。交接遵循[附件流转规则](#pa-session-attachments)和[工具契约](#pa-worker-instructions)。[附件测试](../../../src/main/ai/messages/__tests__/coordinatorAttachments.test.ts)覆盖同名文件、续接和撤权 |
 | 哪些动作需要用户介入？ | 普通派工不弹确认框。实际操作仍由 Cherry 权限策略判定。Worker 的审批回到原入口，创建 Git 工作树沿用既有策略。见[工具审批参考](../../dev/references/ai/tool-approval.md#personal-assistant-approvals) |
 | 定时计划如何履行？ | 总管可以整理指令和通知条件。Main 验证来源、目标和修订，执行 Agent 判断条件。[定时任务桌面场景](../../../tests/e2e/smoke/personalAssistantSchedules.test.ts)核对通知和恢复 |
-| 哪些内容仍需讨论？ | [工具契约中的三项决定](#pa-id-decisions)已确认。[普通会话接入与 Auto 权限](#pa-session-reuse)按本轮决定实施。第 6 节的候选 SP、工具示例和第 8 节的候选 IPC 说明设计意图。实际字段和行为以同分支的 [Coordinator 工具](../../../src/main/ai/mcp/servers/coordinatorTools.ts)、[IPC schema](../../../src/shared/ipc/schemas/ai.ts)和[运行时参考](../../dev/references/ai/agent-session-runtime.md#personal-assistant-work-requests)为准 |
+| 总管配置由谁维护？ | [方案 B](#pa-shared-settings)已确定。模型已经共用。外部 MCP、技能选择、禁用工具和默认权限模式仍需按下文接入 |
+| 如何核对已定契约？ | [工具契约中的三项决定](#pa-id-decisions)已确认。[普通会话接入与 Auto 权限](#pa-session-reuse)按本轮决定实施。第 6 节的候选 SP、工具示例和第 8 节的候选 IPC 说明设计意图。实际字段和行为以同分支的 [Coordinator 工具](../../../src/main/ai/mcp/servers/coordinatorTools.ts)、[IPC schema](../../../src/shared/ipc/schemas/ai.ts)和[运行时参考](../../dev/references/ai/agent-session-runtime.md#personal-assistant-work-requests)为准 |
 
 ### 设计与实施基线
 
@@ -945,6 +948,20 @@ stateDiagram-v2
 - **遗忘终局。** 每次退出、真实空闲、恢复与到期补查时，若无终局、子项、未读回执、用户阻塞或明确后续触发，标记 Review。仅在收到新证据或尚未尝试该版本的补救时允许一次有界收尾。仍无有效结果则显示“需核对”，停止自动重试。到达明确截止时间后按已有证据返回部分或失败。没有期限的长任务不因短暂无响应而伪造超时或成功。
 - **超时。** [现有 agent_delegate](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/main/ai/agentSession/AgentDelegationService.ts#L14-L41)对标记为 delegation 的请求从创建起约十分钟，含排队。普通 Session 投递、项目责任与计划可有各自的期限。超时只处理仍持有原执行的请求，保留可用部分。计划超时不应误杀已被同一会话接管的下一项工作。
 
+<a id="pa-fixed-session-recovery"></a>
+
+### 固定主会话的恢复边界
+
+**已确认。** 首版保留全局及各项目的原主会话，不自动轮换、迁移或改绑到最近会话。原生上下文可以重建，主会话身份不能由模型或最近活动推断。全局与项目共用同一套处置规则。
+
+| 可核实的状态 | 使用已有机制 | PA 还需处理的边界 |
+| --- | --- | --- |
+| 原会话、消息和绑定完好，Pi 上下文丢失或损坏 | 沿用 [Pi Durable 的重连与重建](../../../src/main/ai/runtime/piDurable/PiDurableRuntimeDriver.ts#L282-L313)。常规执行在原 `sessionId` 下按需建立新上下文，按选中分支读取[参考历史](../../../src/main/ai/agentSession/sessionHistory.ts#L31-L103) | 空闲重开和受管计划的专用执行入口不能直接套用此回退。临时不可访问时保留绑定，允许重试 |
+| 一项输入是否已经执行无法确定 | 按[原线程与输入凭据](../../../src/main/ai/agentSession/recoverCoordinatorInput.ts#L11-L47)核对。已结算则沿用结果，能证明未接收时才允许重投 | 参考历史不能证明外部动作是否发生。保留待核实状态，不能因重建上下文就再次执行 |
+| 主会话或 Agent 被软删除、原记录缺失、归属不符 | [普通恢复](../../../src/main/ai/agents/AgentLifecycleService.ts#L359-L379)有锁和工作区恢复步骤，但明确排除受管会话。沿用[原绑定校验](../../../src/main/data/services/PersonalAssistantService.ts#L257-L295)和现有兼容备份恢复流程 | 受影响范围保持阻塞。原身份可核实时仅恢复原对象，无法核实时提供诊断和备份入口。不得把普通恢复接口直接开放给受管会话 |
+
+**实施缺口。** [全局入口](../../../src/renderer/pages/personalAssistant/PersonalAssistantPage.tsx#L45)目前只提供重试，[项目入口](../../../src/renderer/pages/personalAssistant/ProjectsPage.tsx#L274)会提示绑定失效。两处仍需接入可操作的核验与恢复路径。恢复备份可能影响整份资料库，不能作为单个 Session 的自动修复。精简备份和外部项目文件的覆盖范围需要分别说明。
+
 ### 故障恢复表
 
 | 故障点 | 恢复行为与用户可见结果 |
@@ -1042,7 +1059,7 @@ stateDiagram-v2
 
 **建议的工程顺序。** 按已同步的正式双语 Spec 和 AC，将实现按 M1 入口与数据、M1 单跳和文件、M2 跨轮受权、M3 计划与恢复分层。每层先验证真实路径再扩范围。数据库改动按[仓库迁移规则](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/migrations/README.md)追加生成，先在有历史数据的库验证。旧数据不按标题或最近会话自动认领为总管。产品配置走 Preference，SQLite 业务状态走 DataApi，命令走 IpcApi，服务纳入生命周期。日志使用带上下文的 logger。复用现有 UI 语义、国际化和两种侧栏布局。
 
-**上线和回退。** 首先仅在显式启用的本地资料库开放。关闭功能后停止接新 PA 委派与到期执行，暂停绑定计划，保留只读记录、已有文件与在途结算。公开消息仍可查。旧版客户端或缺少对应能力的恢复路径不能把内部消息当普通正文或继续运行 PA 的 Job。版本不兼容时阻止降级写入，回退依赖兼容版本或迁移前备份。备份恢复后重验目录、原生线程、计划和来源。无效引用保留可诊断状态。
+**上线和回退。** 首版沿用项目和计划各自的暂停与恢复操作。隐藏入口不暂停计划。保留已有记录、文件与在途结算，公开消息仍可查。旧版客户端或缺少对应能力的恢复路径不能把内部消息当普通正文或继续运行 PA 的 Job。版本不兼容时阻止降级写入，回退依赖兼容版本或迁移前备份。备份恢复后重验目录、原生线程、计划和来源。无效引用保留可诊断状态。
 
 <a id="checks"></a>
 
@@ -1102,7 +1119,7 @@ stateDiagram-v2
 
 ### 已确认的产品与架构规则
 
-**独立身份，共用能力。** 全局总管和项目总管各自绑定固定主会话，使用 [Pi Durable](../../../src/main/ai/runtime/piDurable/durablePrompt.ts#L59)。总管与 Cherry Assistant 复用[通用能力定义](../../../src/main/ai/agents/builtin/builtinAgentCapabilities.ts#L68)、内置技能、工具权限策略和审批组件。总管额外装配协调指令、协调工具和入口路由。项目指令按 Pi 规则加载，已绑定的总管根会话不使用工作区 `system.md` 替换基础提示。两级总管与 Cherry Assistant 默认使用 `auto`，各自保留技能选择和 MCP 绑定。创建或修改智能体时复用已有配置预览，附件读取和保存只接受当前有效的材料授权。新建 Worker [默认使用 Cherry Assistant](../../../src/main/ai/agentSession/coordinatorDispatch.ts#L376)，已有会话沿用自己的 Agent 与运行时。
+**独立身份，共用能力。** 全局总管和项目总管各自绑定固定主会话，使用 [Pi Durable](../../../src/main/ai/runtime/piDurable/durablePrompt.ts#L59)。总管与 Cherry Assistant 复用[通用能力定义](../../../src/main/ai/agents/builtin/builtinAgentCapabilities.ts#L68)、内置技能、工具权限策略和审批组件。总管额外装配协调指令、协调工具和入口路由。项目指令按 Pi 规则加载，已绑定的总管根会话不使用工作区 `system.md` 替换基础提示。两级总管和 Cherry Assistant 新建时均默认使用 `auto`。两级总管采用[一份 PA 配置](#pa-shared-settings)，普通 Cherry Assistant 保留用户为它设置的技能、MCP 和权限模式。创建或修改智能体时复用已有配置预览，附件读取和保存只接受当前有效的材料授权。新建 Worker [默认使用 Cherry Assistant](../../../src/main/ai/agentSession/coordinatorDispatch.ts#L376)，已有会话沿用自己的 Agent 与运行时。
 
 **用户委托一次，内部可以分工多次。只有一个具体动作需要用户做决定时，才在负责这次交办的主界面询问。** 总管判断做什么、怎么分、什么时候汇报。Main 和 Pi Durable 负责确定性路由、授权校验、执行和恢复。
 
@@ -1460,6 +1477,25 @@ Main 根据当前授权提供可核实的记录。总管优先使用已有上下
 **执行边界。** 前台调用等待子代理返回，后台调用由 Pi 通知父线程。总管保持可响应，避免为等待结果而轮询。Subagent 沿用[原生生命周期](../../../packages/agent-behavior/src/orchestration/tools/subagents.ts#L86)，不另建 PA 工作卡、版本或交付机制。总管仍负责向用户交付或向上级汇报。保留[子线程的工具边界](../../../src/main/ai/runtime/piDurable/durableDesktop.ts#L496)和[受管定时运行的限制](../../../src/main/ai/runtime/piDurable/DurableBackend.ts#L241)。
 
 **验收。** 对照一份双语周报、两项独立工作、一次对话复核和工作期间的用户追问，检查负责人、可续改性、回报去向和首个有效答复的延迟。先用真实模型验证指引。只有反复出现误用且调整指引后仍不能解决，才评估新的工程约束。派工后按[自然收尾规则](#pa-dispatch-release)验证。
+
+<a id="pa-shared-settings"></a>
+
+### 方案 B · 两级总管共享配置，各自保留身份
+
+**已定的产品行为。** 用户只配置一次 PA。全局总管和按需创建的项目总管各有一个受保护的 `agentId`、一个固定主 Session 和独立的 Agent 数据目录。这里的独立只要求保留现有的身份和存储边界，用户无需再创建或配置一个助手。两级总管复用 Cherry Assistant 的[通用能力](../../../src/main/ai/agents/builtin/builtinAgentCapabilities.ts#L69-L109)和[默认内置技能](../../../src/main/ai/agents/builtin/builtinAgentDefinition.ts#L57-L100)，另加协调指令和工具。默认新建的普通 Worker 直接复用 Cherry Assistant，续接已有工作仍由原执行者处理。
+
+**为何保留独立身份。** 递归派工只要求有各自的主会话和责任范围。Pi 按 [Session 解析工作目录，按 Agent 解析记忆目录](../../../src/main/ai/runtime/piDurable/durableDesktop.ts#L96-L121)。共用一个 Agent 时，项目指令文件仍按目录加载，但多个总管会读写同一份 `memory/FACT.md` 和 `memory/JOURNAL.jsonl`。保留不同 ID 可直接沿用现有记忆分隔，无需靠 SP 识别哪些事实可以落盘。项目约定优先放在项目指令、工作区文件和本项目会话中。共享配置不复制人格、用户档案、事实或日志，也不承诺隔离显式交接的内容、共享 Worker 或第三方账号可访问的资源。
+
+| 配置 | 只维护一份的位置 | 使用时保留的边界 |
+| --- | --- | --- |
+| 模型 | 已有 [PA 模型偏好](../../../src/main/data/services/coordinatorModel.ts#L55-L78) | 仅对已验证的总管主会话生效，普通助手与 Worker 沿用自身设置 |
+| 外部 MCP | 全局 PA 的 `agent_mcp_server` 关系 | 只共享所选服务。连接仍使用实际项目 Agent、会话、工作目录和渠道，调用时复核绑定、插件与工具状态 |
+| 用户技能 | 全局 PA 的 `agent_skill` 选择 | 继续应用 Extensions 开关和角色限制。项目本地技能随当前工作目录加载，不跨项目复制路径 |
+| 禁用工具与默认权限模式 | 全局 PA 的 `disabledTools` 和 `configuration.permission_mode` | 使用受支持的 Pi 模式。保留当前项目、计划和交互限制。单次审批、材料授权、可响应入口和 Worker 的执行权限不共享 |
+
+**接入建议，尚未实施。** Main 核验当前主会话绑定后，只解析表中的共享字段，保留执行者的真实身份。设置界面与安装工具必须读写同一配置来源。继续使用已有关系表和运行时更新通知，避免逐项目复制或新增同步服务。当前[安装测试](../../../src/main/ai/mcp/servers/__tests__/mcpManager.integration.test.ts#L50-L133)仍要求 MCP 只绑定当前总管，普通 Agent 更新接口也会拒绝修改总管。调整时保留受管保护，限制 PA 设置入口可写的字段。涉及全 PA 的变更明确说明影响范围，已有项目独有的权限不自动并入共享选择。
+
+**生效与验收。** 项目可能先于全局入口打开。全局配置从未建立时可使用内置默认值，首次保存时按需初始化。绑定已损坏时沿用原有阻断规则。已有连接按实际执行身份重新核对配置，撤权后下一次执行不能复用旧绑定，待处理审批按原调用重判。工具或技能集合变化沿用 Pi 新回合的连接重建机制，单纯权限变化不改写历史提示。用全局、先开的项目 A、后开的项目 B 和重启后的会话验证共享选择一致。再验证 A 的本地技能和记忆没有进入 B、普通会话和 Worker 设置未变。
 
 <a id="pa-sp-inheritance"></a>
 

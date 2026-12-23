@@ -2,7 +2,7 @@
 
 **目标是让用户在一个地方交办、追问、纠正和收取成果。** Cherry 已经能在会话间通信。PA 负责在用户离开或切换项目后，仍能定位负责这件工作的会话、保存未完责任、把结果送回原入口。用户不需要自己跟踪每条会话。详见[原始方向评审](https://github.com/CherryHQ/cherry-studio/pull/28345#pullrequestreview-6393469564)和[产品答复](https://github.com/CherryHQ/cherry-studio/pull/28345#issuecomment-7841836712)。
 
-这份交接覆盖整组变更。实现快照为 `25b3dde9bf`，首次交接为 `22c78421da`。**首要集成风险是迁移链和审批宿主。** 产品上仍需核实最终交付、故障恢复及普通 Session 的可见交互。下文将当前实现、待验收行为、扩展选项分开。
+开发从[主线集成与开发顺序](#pa-integration-plan)开始。当前 PA 代码基准为 `fbae5d7e0f`。下文单列的历史 UI 和测试数据来自 `25b3dde9bf`，首次交接为 `22c78421da`。
 
 ## 从哪里开始
 
@@ -43,7 +43,7 @@
 | 提示词和事件 | 固定英文 SP、增量英文 SR，回复使用用户语言。保留历史 SR 的位置和内容，同配置下不按当前事件动态删改工具集。模型判断语义，工程校验事实。沿用[现有调度与投递](2026-12-16-personal-assistant-technical-design.md#pa-m3-review)，状态可查、下轮提示、唤醒检查与真正发起协调各有不同语义。仅显式观察计划保留必要比较。 |
 | 数据 | 0071 退役手动关联，0072 迁回历史、纠正标记和计划通知，0073 删除 `assistant_publication` 表。[声明投影](../../../src/main/data/services/assistantDeclarations.ts) 复用源消息和已确认工具结果。旧服务名仍在，勿据此推断存在独立发布表。升级验证见[已有会话](../../../src/main/data/db/__tests__/personalAssistantSessionMigration.test.ts)及[历史回填](../../../src/main/ai/agentSession/__tests__/coordinatorProjects.test.ts)。 |
 
-### 影响下一步设计的取舍
+### 已确认的设计取舍
 
 - **总管和模型。** [协调模型](../../../src/main/data/services/coordinatorModel.ts)统一配置，聊天默认模型独立。[工作详情](../../../src/renderer/pages/personalAssistant/WorkModelPanel.tsx)可调整支持的直派私有 Pi 会话后续模型，当前运行不重启。普通会话沿用原配置，外部运行时管理的模型与项目转派子项在此只读。无须复制 Cherry Assistant 的私人会话或授权。
 - **只有一个用户输入负责人。** 固定双 Agent 和忙时自动 Query Fork 都引入连续输入的归属、状态同步及交接竞态。当前按需委派，保留原生 Subagent 能力，不另建全局 Goal 台账。总管自然收尾允许继续回答同一条消息中的即时问题，代价是纯派工可能多一次推理。见[收尾对照](2026-12-16-personal-assistant-technical-design.md#pa-round-release-review)。
@@ -52,19 +52,49 @@
 - **计划。** 归属、执行、知情和交付各自独立。Job 负责可靠登记和交接，运行结束再结算。自然到期按计划、修订与预定时点防重。`lookup` 供查询，`next_turn` 在下轮知情，`wake` 立即重查队列，无实质工作就不触发额外推理。需要模型协调时使用 `coordinate`。普通路径可直接按授权读取。显式 `observeOnCreate` 仍保留只读初始化与可比较的上次成功结果。
 - **已做与可扩展。** [总管 cron](../../../src/main/ai/mcp/servers/coordinatorTools.ts)通过 `runs` 查询状态、交付和原因码。工作挂载计划由接收报告的总管知情，执行会话只获取本次任务所需材料。[计划编辑](../../../src/main/ai/agents/paScheduleManagement.ts)支持指令、条件、交付、时间及其时区。更改执行者、归属或材料，增加计划卡的明细、任意文件自动唤醒以及新渠道都要单独判断需求。
 
-## 如何继续推进
+<a id="pa-integration-plan"></a>
 
-1. **集成先行，保留评审入口。** 在隔离分支验证主线兼容性，先处理迁移、审批和 Pi/MCP 接口，再验收同一集成版本。即使顶层对直接基线无冲突，也不能证明整组可以合入最新 main。不要为改名重开整条链。
-2. **以实际交付核实 AC。** 在已通过定向回归的版本，用固定输入验证报价翻转与来源冲突（AC13）、项目接手与乱序回报（AC4/18/25）、忙时追问与改口（AC16/19/22）、两次压缩加应用进程重启、撤权及前缀（AC20/21/24）。分别保留工具受理、正在执行、最终用户可见结果和是否重复执行的证据。记录模型路由及缓存用量，不用模拟请求数替代供应商统计。
-3. **产品工作可独立评审。** 补失效绑定的修复路径（AC7/8）。对照普通 Agent Session 评审消息分组、身份、操作、附件与输入。观察长历史和多窗口订阅开销。项目对话式管理、更多计划字段和新的交付渠道仍需明确范围。
-4. **发布前核对。** 用当前提交更新 AC 覆盖、PR 描述和验收证据，检查 CI、迁移与跨平台结果。历史评审、分层开发计划和单次绿色日志不等于发布结论。
+## 主线集成与开发顺序
 
-### 与上游的分工
+**可以开工。** 两级总管的[共享配置](2026-12-16-personal-assistant-technical-design.md#pa-shared-settings)和[固定主会话恢复](2026-12-16-personal-assistant-technical-design.md#pa-fixed-session-recovery)已定。PA 保持桌面一级入口，Extensions 管理可选能力。先证明现有 PA 在主线上仍能完成一次交办，再补共享设置和恢复入口。
+
+本次在 `integration/pa-main` 上以 PA `fbae5d7e0f` 和 [main `65ab824258`](https://github.com/CherryHQ/cherry-studio/commit/65ab824258c70c70aa3002263c06622ac3b27849) 做只读合并预演，共同祖先为 `c80cb33b71`。Git 报告 73 个冲突文件，包含生成文件和已废弃的包。尚未合并。保留原 PR 链及评审记录。主线前移时重跑预演，分别记录 PA、主线和集成提交，避免把旧验证当成新结果。
+
+### 1. 先确认集成前的基线
+
+原 PA 提交上，五个服务与恢复测试文件通过 89/90，Pi 原生上下文连续性定向测试通过 7/7。[恢复用例](../../../src/main/ai/agentSession/__tests__/recoverCoordinatorInput.test.ts#L62)没有启用测试提供商。[模型选择](../../../src/main/data/services/coordinatorModel.ts#L20-L27)按现有规则拒绝它，导致恢复已完成输入后下一条用户消息无法启动。首个独立改动只启用该用例所用的提供商，保留禁用提供商时的拒绝用例和生产校验。重跑以下检查，确认旧输入没有重放，下一条输入只启动一次。
+
+```sh
+CHERRY_RELEASE_JS_ONLY=true pnpm test:main src/main/data/services/__tests__/PersonalAssistantService.test.ts src/main/ai/agentSession/__tests__/{coordinatorProjects,recoverCoordinatorInput,coordinatorAdmission,coordinatorRecovery}.test.ts --no-cache
+CHERRY_RELEASE_JS_ONLY=true pnpm test:main src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.native.test.ts -t 'continues from product history after losing the native|does not detach or rebuild a healthy durable context' --no-cache
+```
+
+### 2. 按模块并行接入主线
+
+| 负责范围 | 接入方式 | 合流前验证 |
+| --- | --- | --- |
+| 数据与迁移 | 主线已占用 `0064` 和 `0065`。按[冲突流程](../../dev/references/data/database-construction.md#regenerate-never-rename)重生成 PA 未发布迁移，逐条核对原 `0064` 至 `0073`。保留 `0072` 回填先于移除旧表的顺序 | 空库、带数据的主线库和隔离的 PA 历史样本分别验证。核对绑定、来源、纠正标记和定时交付，不改用户库 |
+| Pi、审批与工具 | 沿用 [Main 审批](https://github.com/CherryHQ/cherry-studio/pull/29029)，不恢复 `agent-behavior`。按 [Extensions](https://github.com/CherryHQ/cherry-studio/pull/28717) 注册能力，核对工具名、角色、SP 与 SR，避免重复注册 | 普通会话行为不变。内部派工免审批。工作会话的提问和真实工具审批仅出现在原入口，拒绝、撤权和过期响应均生效 |
+| 会话与定时交付 | 复用 [后台 Bash 完成后续接原会话](https://github.com/CherryHQ/cherry-studio/pull/29631)、Delivery 和 JobManager。比对 [独立修复](https://github.com/CherryHQ/cherry-studio/pull/29693) 与分支兼容提交 `fa08f1b411`，上游覆盖同一行为后再移除重复部分 | 冷启动、重复事件和乱序回报下，已完成操作不重做，定时触发只结算一次。静默计划不唤醒无关会话 |
+| 消息与桌面 UI | 在普通 Session 组件上保留 PA 增量，核对新旧工具结果中 `send_to_user` 和 `report_artifacts` 的数据、顺序与历史兼容性 | 普通会话、全局与项目入口对照。文本、文件和 GenUI 按原顺序出现，问题和审批在消息流内独立响应，不抢输入焦点 |
+
+每个共享文件由一人合入。迁移、偏好、路由和文档索引按主线工具生成。合流后用同一构建从桌面发起一次带附件的交办，先直派 Worker，再经项目总管转派。两条路径都要能追问、处理工具请求、收到一次结果，重启后能查回原记录。失败时先对照原 PA 和主线基线，定位在哪个环节发生变化。
+
+### 3. 在稳定的集成版本上并行补齐两项能力
+
+- **配置共享（AC8）。** 模型已有共享来源。设置入口和安装工具统一读写全局 PA 的外部 MCP、技能选择、禁用工具和默认权限模式。执行仍使用实际总管身份，沿用受管保护和当前授权。覆盖先开项目、后改设置、新旧连接、撤权及重启。项目记忆、本地技能、普通会话和 Worker 各自独立。
+- **固定主会话恢复（AC7）。** 普通续聊复用 Pi 的原生上下文重建。受管绑定异常时只阻塞受影响范围。全局和项目入口共用原身份核验，无法核实时展示诊断与兼容备份入口，说明恢复范围。覆盖软删除、记录缺失、归属冲突和执行结果未知。不得自动换主会话或重放状态未知的操作。
+
+### 4. 验收与范围
+
+按双语 Spec 核对 AC1–26。桌面回归包含证据冲突、忙时改口、跨项目接手、多窗口响应、两次压缩后重启、前缀和撤权。真实模型用 DeepSeek 验证批量派工、按需递归、历史回查和自然收尾，单独记录供应商缓存统计。分别保留工具受理、执行、最终用户可见结果和防重复证据。发布前同步底层提案、PR 描述、CI 和跨平台结果。
+
+首轮沿用已有项目管理界面。对话式项目管理、M4B 多目录和新增交付渠道单独排期，不阻塞主线集成。不引入 PA 总停用开关、自动轮换主会话或第二份权限与记忆系统。
+
+### 其他上游跟踪项
 
 | 领域 | 集成时保护什么 |
 | --- | --- |
-| 数据库 | 在交接提交 `22c78421da` 与 main `0059576fd2` 的预演中，主线的 `0064_agent_session_completed_at` 与 PA 的 `0064_personal_assistant_identity` 序号冲突。依[迁移冲突流程](../../dev/references/data/database-construction.md#regenerate-never-rename)重新生成未发布的 PA 序列，核实手写的数据回填和升级顺序。保留已发布迁移与用户库。 |
-| 审批与 Pi | [#29029](https://github.com/CherryHQ/cherry-studio/pull/29029) 已把工具审批移到 Main。分支仍有旧 [Pi 宿主](../../../src/main/ai/runtime/piDurable/piBehaviorHost.ts)依赖。接入主线审批与 MCP 任务接口时保留调用身份、原入口路由和后台限制。回归普通会话、前台 Subagent、拒绝、撤权、静默任务和失效回答。 |
 | 计划与会话 | 已有 [运行审计](https://github.com/CherryHQ/cherry-studio/pull/27956)、[交付](https://github.com/CherryHQ/cherry-studio/pull/27961)和[会话关系](https://github.com/CherryHQ/cherry-studio/pull/28234)。确保有且仅有一次报告。跨会话 Steer [#24545](https://github.com/CherryHQ/cherry-studio/pull/24545) 和会话统一 [#27166](https://github.com/CherryHQ/cherry-studio/pull/27166) 单独跟进。 |
 | 记忆和目录 | [共享记忆提案](https://github.com/CherryHQ/cherry-studio/pull/23035)与实现分开核对。先用现有机制。M4B 跟踪 [#21520](https://github.com/CherryHQ/cherry-studio/pull/21520) 与 [#28727](https://github.com/CherryHQ/cherry-studio/pull/28727)，附加资料目录要能撤权，仍只用一个执行目录。 |
 
@@ -80,7 +110,7 @@
 
 **保留的数据边界。** PA 使用 [公开投影](../../../src/main/data/services/AssistantPublicationService.ts) 和 PA 的发送、作答及审批接口。受管会话的原始记录继续遵循[会话可见性](../../../src/main/data/services/__tests__/AgentSessionVisibility.test.ts)。工作卡、问题和审批随对话滚动。多个请求默认展开、各自折叠、保留草稿、不抢焦点。底部输入只发给当前总管，失效请求不能复用。
 
-## 本次交接核验
+## 历史交接核验
 
 代码基准为 `25b3dde9bf`。从 `a9a2d71116` 起依次核对总管能力、稳定 ID、历史投影、Worker 交互和 Session UI 五组改动。macOS 上定向测试通过 1,967 项 Main、407 项 Renderer、40 项 Pi Durable。另有一项 Windows 专用 PowerShell 用例按平台跳过。隔离 Electron 开发构建使用本机脚本模型，11 项通过。迁移一致性、Node、Web 和 E2E 类型检查通过。未运行完整 CI、真实供应商或其他操作系统。
 
@@ -88,4 +118,4 @@
 
 1. 用同一开发构建、同一窗口宽度、主题、用户输入和脚本回答并排看普通 Session、全局 PA、项目 PA。记录消息身份、正文、可用操作、输入和附件。上次 1440 × 900 比较中，改造后 PA 与普通 Session 输入框上沿均为 787 px，普通 Session 另有侧栏。只看输入框位置无法证明消息行复用。
 2. 通过[桌面场景](../../../tests/e2e/smoke/personalAssistant.test.ts)复测两个 Worker 提问和一次审批并发、跨窗口响应、离屏与回底、焦点和草稿、文本与 GenUI 顺序、重启恢复。复测[项目续接](../../../tests/e2e/smoke/personalAssistantProjects.test.ts)与普通 Session。回底截图在点击前后分别采集，并校验实际滚动位置。
-3. 分开记录脚本模型与真实供应商的结果。当前只证明定向场景。极长历史仍需量化，列表虚拟化未解决全量取回。真实模型的批量派工、按需递归、历史回查、自然收尾以及供应商缓存命中率仍需独立验证。固定会话失效时应阻塞，修复入口另行确认，不自动替换主会话。
+3. 分开记录脚本模型与真实供应商的结果。当前只证明定向场景。极长历史仍需量化，列表虚拟化未解决全量取回。真实模型的批量派工、按需递归、历史回查、自然收尾以及供应商缓存命中率仍需独立验证。固定主会话失效时阻塞相关派工，不自动替换。核验原身份或恢复兼容备份的入口仍待接入，见[已确认的恢复边界](2026-12-16-personal-assistant-technical-design.md#pa-fixed-session-recovery)。
