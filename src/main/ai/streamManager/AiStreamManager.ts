@@ -2655,7 +2655,7 @@ export class AiStreamManager extends BaseService {
           ? errorFromStreamChunk(result.streamErrorText)
           : fromThrow
       if (fromThrow.reportingHandled === true) serialized.reportingHandled = true
-if (typeof fromThrow.providerId === 'string' && !serialized.providerId)
+      if (typeof fromThrow.providerId === 'string' && !serialized.providerId)
         serialized.providerId = fromThrow.providerId
       if (typeof fromThrow.modelId === 'string' && !serialized.modelId) serialized.modelId = fromThrow.modelId
       // Busy rejections are session-state errors, not transport interruptions:

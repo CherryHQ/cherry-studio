@@ -1433,6 +1433,29 @@ describe('AgentSessionRuntimeService', () => {
       }
     )
 
+    it('accepts idle /clear after a failed delivery terminalizes instead of rejecting busy (#28140)', async () => {
+      startTurn()
+      const turn = entry.currentTurn
+      const apply = (
+        service as unknown as { applyRuntimeStateEvent(entry: unknown, event: unknown): void }
+      ).applyRuntimeStateEvent.bind(service)
+      apply(entry, { type: 'turn-admitted', turn })
+      apply(entry, {
+        type: 'reply-delivery-failed',
+        turn,
+        error: { name: 'Error', message: 'terminal write rejected', stack: null }
+      })
+      expect(service.isSessionBusy('session-1')).toBe(true)
+
+      service.markTurnTerminal('session-1', 'error', turn.turnId)
+
+      expect(service.isSessionBusy('session-1')).toBe(false)
+      await expect(service.runSlashCommand('session-1', '/clear')).resolves.toMatchObject({ accepted: true })
+      expect(connection.executeCommand).toHaveBeenCalledWith(
+        expect.objectContaining({ command: expect.objectContaining({ name: 'clear' }) })
+      )
+    })
+
     it.each([
       ['foreground', 'common.agent_command_busy_foreground'],
       ['background', 'common.agent_command_busy_background'],
@@ -2095,6 +2118,47 @@ describe('AgentSessionRuntimeService', () => {
       service.markTurnTerminal('session-1', 'success')
       expect(service.isSessionBusy('session-1')).toBe(false)
       expect(service.hasBusySessions()).toBe(false)
+    })
+
+    it('releases busy when a failed delivery terminalizes so stop and delete are accepted (#28140)', async () => {
+      const service = new AgentSessionRuntimeService()
+      const listener = vi.fn()
+      service.onTurnTerminal(listener)
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      const turn = entry.currentTurn
+      // Terminal persistence failed after admission (the delivery-failure path
+      // behind the reported permanent "busy" wedge).
+      const apply = (
+        service as unknown as { applyRuntimeStateEvent(entry: unknown, event: unknown): void }
+      ).applyRuntimeStateEvent.bind(service)
+      apply(entry, { type: 'turn-admitted', turn })
+      apply(entry, {
+        type: 'reply-delivery-failed',
+        turn,
+        error: { name: 'Error', message: 'terminal write rejected', stack: null }
+      })
+      expect(service.isSessionBusy('session-1')).toBe(true)
+      expect(service.isSessionBusyForArchive('session-1')).toBe(true)
+
+      service.markTurnTerminal('session-1', 'error', turn.turnId)
+
+      expect(listener).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 'session-1', assistantMessageId: turn.runId, status: 'error' })
+      )
+      expect(service.isSessionBusy('session-1')).toBe(false)
+      expect(service.isSessionBusyForArchive('session-1')).toBe(false)
+      expect(service.getSessionBusyState('session-1')).toEqual({ busy: false })
+      expect(() => service.assertSessionWritable('session-1')).not.toThrow()
+      // The failed reply is retained so an explicit close can retry its final
+      // persistence with the same reply ID instead of dropping it.
+      expect(entry.retainedFailedTurns?.has(turn.turnId)).toBe(true)
+
+      await expect(service.stopSession('session-1', 'user-requested')).resolves.toBeUndefined()
+      expect(mocks.saveMessage.mock.calls[0]?.[0]).toMatchObject({
+        sessionId: 'session-1',
+        message: { id: turn.runId, role: 'assistant', status: 'error' }
+      })
     })
 
     it('emits a generic terminal event without owning delivery persistence', () => {
