@@ -440,6 +440,29 @@ describe('MiniAppDetailPanel', () => {
     )
   })
 
+  // Hosts keep a closed panel mounted for its exit animation, where an inline error would never be seen.
+  it('reports an update check that fails while the closed panel is still mounted through a window toast', async () => {
+    answerWith(detail)
+    const view = render(<MiniAppDetailPanel appId={detail.appId} open />)
+    await waitFor(() => screen.getByRole('heading', { name: 'My Game' }))
+    vi.mocked(toast.error).mockClear()
+    const check = Promise.withResolvers<never>()
+    request.mockReturnValueOnce(check.promise)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /check for update/i }))
+    await waitFor(() => expect(request).toHaveBeenCalledWith('mini_app.update.check', { appId: detail.appId }))
+
+    view.rerender(<MiniAppDetailPanel appId={detail.appId} open={false} />)
+    const failure = new Error('ETIMEDOUT: update feed')
+    await act(async () => check.reject(failure))
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.objectContaining({ title: i18n.t('miniApp.detail.action_failed'), cause: failure })
+      )
+    )
+  })
+
   it('offers replacing the package on a local app and never an update check', async () => {
     // §10.1: a local package has no origin to pin, so it moves only by being handed a
     // new file. Without this entry its version is frozen and the way out loses every save.

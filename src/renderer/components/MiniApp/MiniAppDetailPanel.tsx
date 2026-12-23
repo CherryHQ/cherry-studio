@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next'
 import { Info } from 'lucide-react'
 import type { FC } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -248,20 +248,21 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
   // Check → review dialog → apply: the same three steps the tile's menu runs.
   // Shown in the panel, not a toast: the modal traps focus, so a toast's Details is out of keyboard reach.
   const [updateError, setUpdateError] = useState<PanelError | null>(null)
-  // Applying evicts the running app and closes the tab that owns this panel before the publish can fail.
-  const mountedRef = useRef(false)
-  useEffect(() => {
-    mountedRef.current = true
+  // Applying evicts the running app and closes the tab that owns this panel before the publish can fail,
+  // and a closed panel stays mounted through its exit animation: either way the toast must report it.
+  const shownRef = useRef(false)
+  useLayoutEffect(() => {
+    shownRef.current = open
     return () => {
-      mountedRef.current = false
+      shownRef.current = false
     }
-  }, [])
+  }, [open])
   const update = useMiniAppUpdate(appId, {
     name: detail?.name ?? appId,
     onApplied: () => void reload(),
     onChecked: () => void reload(),
     onFailed: ({ cause, operation }) => {
-      if (!mountedRef.current) return false
+      if (!shownRef.current) return false
       setUpdateError({ message: t('miniApp.detail.action_failed'), cause, operation })
       return true
     }
