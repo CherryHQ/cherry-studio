@@ -1,10 +1,13 @@
-import { createDeepSeek } from '@ai-sdk/deepseek'
 import { generateText, type ModelMessage } from 'ai'
 import { describe, expect, it } from 'vitest'
 
+import { coreExtensions, ExtensionRegistry } from '@cherrystudio/ai-core/provider'
+
 async function captureRequestBody(modelId: string, messages: ModelMessage[]) {
   let body: { messages: Array<Record<string, unknown>> } | undefined
-  const model = createDeepSeek({
+  const registry = new ExtensionRegistry()
+  registry.registerAll(coreExtensions)
+  const provider = await registry.createProvider('deepseek', {
     apiKey: 'test',
     fetch: async (_url, init) => {
       body = JSON.parse(String(init?.body))
@@ -23,9 +26,9 @@ async function captureRequestBody(modelId: string, messages: ModelMessage[]) {
         usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }
       })
     }
-  })(modelId)
+  })
 
-  await generateText({ model, messages, maxRetries: 0 })
+  await generateText({ model: provider.languageModel(modelId), messages, maxRetries: 0 })
   return body!.messages
 }
 
