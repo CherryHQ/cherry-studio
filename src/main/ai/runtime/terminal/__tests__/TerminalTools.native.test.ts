@@ -7,9 +7,11 @@ import type { ToolExecutionApi } from '@earendil-works/pi-durable'
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
 import { createBashTool } from '@earendil-works/pi-durable/tools'
 import { createTestTerminalService } from '@test-helpers/terminal'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { AgentTaskNotificationService } from '@main/ai/agentSession/AgentTaskNotificationService'
 import { TerminalHost } from '@main/services/terminal/utilityEntries/TerminalHost'
 
 import { withDurableShellTimeout } from '../../piDurable/durableShellTimeout'
@@ -27,10 +29,14 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
       return file ? path.join(dir, file) : dir
     })
     service = await createTestTerminalService()
+    const tasks = new AgentTaskNotificationService()
+    MockApplicationUtils.setService('AgentTaskNotificationService', tasks)
+    await tasks._doInit()
     tools = new TerminalTools('product-conversation', root, { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root })
   })
   afterEach(async () => {
     await tools.close()
+    await application.get('AgentTaskNotificationService')._doStop()
     await service._doStop()
     await application.get('AgentWorkspaceStorageService')._doStop()
     vi.restoreAllMocks()

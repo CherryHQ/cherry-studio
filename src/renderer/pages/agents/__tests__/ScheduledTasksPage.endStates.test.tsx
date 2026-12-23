@@ -279,7 +279,7 @@ it('keeps the open session title in sync across name-only edits and reopening', 
   })
 
   await user.click(await screen.findByRole('button', { name: /active task 0 Owner/ }))
-  await user.click(await screen.findByRole('button', { name: 'Open session' }))
+  await user.click(await screen.findByRole('button', { name: en['scheduledTasks.detail.openConversation'] }))
   const session = await screen.findByText('bound-session')
   expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(bound.name)
   for (const name of ['Report A', 'Report B']) {
@@ -301,6 +301,6 @@ it('keeps the open session title in sync across name-only edits and reopening', 
   }
 
   await user.click(screen.getByRole('button', { name: 'Back' }))
-  await user.click(await screen.findByRole('button', { name: 'Open session' }))
+  await user.click(await screen.findByRole('button', { name: en['scheduledTasks.detail.openConversation'] }))
   expect(await screen.findByRole('heading', { level: 1, name: 'Report B' })).toBeVisible()
 })

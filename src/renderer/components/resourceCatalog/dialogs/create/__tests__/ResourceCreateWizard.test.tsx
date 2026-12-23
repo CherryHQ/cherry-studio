@@ -214,6 +214,7 @@ vi.mock('@renderer/components/resourceCatalog/dialogs/components/ReplyLanguageSe
 }))
 
 import { buildCreateAgentCommand } from '@shared/ai/agentCreateCommand'
+import { pickRandomCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 import { AgentEditDialog } from '../../edit/AgentEditDialog'
 import { ResourceCreateWizard } from '../ResourceCreateWizard'
@@ -263,12 +264,19 @@ const draft = {
 ${'Keep every instruction across tab switches.\n'.repeat(40)}DRAFT_END  `
 }
 
-function StepHarness({ form }: { form: ReactHookForm.UseFormReturn<ResourceCreateWizardFormValues> }) {
+function StepHarness({
+  form,
+  fallbackAvatar
+}: {
+  form: ReactHookForm.UseFormReturn<ResourceCreateWizardFormValues>
+  fallbackAvatar?: string
+}) {
   const modelId = useWatch({ control: form.control, name: 'modelId' })
   const name = useWatch({ control: form.control, name: 'name' })
 
   return (
     <>
+      <div data-testid="fallback-avatar">{fallbackAvatar}</div>
       <div data-testid="model-id">{modelId ?? 'empty'}</div>
       <div data-testid="name">{name || 'empty'}</div>
       <DraftValues form={form} />
@@ -1085,7 +1093,8 @@ describe('ResourceCreateWizard agent steps', () => {
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     const command = submittedCommand(onSubmit)
-    expect(command.configuration).toEqual({ avatar: 'cherry-ip:sprout', permission_mode: 'auto' })
+    expect(command.configuration).toEqual({ avatar: expect.stringMatching(/^cherry-ip:/), permission_mode: 'auto' })
+    expect(command.configuration?.avatar).not.toBe('cherry-ip:sprout')
     expect(command).not.toHaveProperty('disabledTools')
     expect(command).not.toHaveProperty('mcps')
     expect(command).not.toHaveProperty('channels')
@@ -1261,15 +1270,42 @@ describe('ResourceCreateWizard auto create', () => {
     }
   )
 
-  it.each([
-    ['assistant', '💬'],
-    ['agent', 'cherry-ip:sprout']
-  ] as const)('starts a new %s with the %s avatar', (kind, avatar) => {
+  it('starts a new assistant with the 💬 avatar', () => {
     render(
-      <ResourceCreateWizard kind={kind} open onOpenChange={vi.fn()} onStartConversation={vi.fn()} onSubmit={vi.fn()} />
+      <ResourceCreateWizard
+        kind="assistant"
+        open
+        onOpenChange={vi.fn()}
+        onStartConversation={vi.fn()}
+        onSubmit={vi.fn()}
+      />
     )
 
-    expect(screen.getByTestId('draft-avatar')).toHaveTextContent(avatar)
+    expect(screen.getByTestId('draft-avatar')).toHaveTextContent('💬')
+  })
+
+  it('gives each opened Agent wizard one random avatar that re-renders keep until it reopens', async () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const first = pickRandomCherryIpAvatar()
+    const wizard = (open: boolean) => (
+      <ResourceCreateWizard kind="agent" open={open} onOpenChange={vi.fn()} onSubmit={vi.fn()} />
+    )
+    const { rerender } = render(wizard(true))
+    expect(screen.getByTestId('draft-avatar')).toHaveTextContent(first)
+    expect(screen.getByTestId('fallback-avatar')).toHaveTextContent(first)
+
+    random.mockReturnValue(0.1)
+    const second = pickRandomCherryIpAvatar()
+    rerender(wizard(true))
+    expect(screen.getByTestId('draft-avatar')).toHaveTextContent(first)
+    expect(screen.getByTestId('fallback-avatar')).toHaveTextContent(first)
+
+    rerender(wizard(false))
+    rerender(wizard(true))
+    await waitFor(() => expect(screen.getByTestId('draft-avatar')).toHaveTextContent(second))
+    expect(screen.getByTestId('fallback-avatar')).toHaveTextContent(second)
+    expect(second).not.toBe(first)
+    random.mockRestore()
   })
 
   it('keeps Auto create disabled until the installed catalogs have loaded', async () => {

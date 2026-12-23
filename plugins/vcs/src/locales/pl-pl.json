@@ -96,7 +96,7 @@
   "workspace.source.git_clone.error.branch_not_found": "Nie znaleziono zdalnej gałęzi „{{branch}}”.",
   "workspace.source.git_clone.error.tag_not_branch": "„{{branch}}” to tag Git, a nie gałąź. Wpisz nazwę zdalnej gałęzi.",
   "workspace.source.git_clone.invalid_branch": "Wpisz poprawną nazwę gałęzi Git.",
-  "workspace.source.git_clone.invalid_url": "Wpisz poprawny zdalny URL Git (https://, ssh://, git:// lub SCP host:owner/repo).",
+  "workspace.source.git_clone.invalid_url": "Wpisz poprawny zdalny URL Git (https://, http://, ssh://, git:// lub SCP host:owner/repo).",
   "workspace.source.git_clone.label": "Git",
   "workspace.source.git_clone.url_label": "URL repozytorium",
   "workspace.source.git_clone.url_placeholder": "https://github.com/owner/repo.git",

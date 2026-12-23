@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 import { defaultServiceInstances } from '@test-mocks/main/application'
 import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
 import type { BrowserWindow } from 'electron'
+import type { HttpError as GrammyHttpError } from 'grammy'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -42,9 +43,17 @@ class TestFileManager {
 @Injectable('PowerService')
 class TestPowerService {}
 
+const loggerMocks = vi.hoisted(() => ({
+  info: vi.fn(),
+  error: vi.fn(),
+  warn: vi.fn(),
+  debug: vi.fn(),
+  silly: vi.fn()
+}))
+
 vi.mock('@logger', () => ({
   loggerService: {
-    withContext: () => ({ info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn(), silly: vi.fn() })
+    withContext: () => loggerMocks
   }
 }))
 
@@ -304,5 +313,43 @@ describe('ChannelManager', () => {
 
     qrOnConnect = 'https://example.com/qr'
     await expect(manager.waitForQrAndReconcile('agent-1', 'ch-1')).resolves.toBe('https://example.com/qr')
+  })
+
+  it('logs structured error code, errno, syscall, and redacted cause when runtime reconciliation fails', async () => {
+    const { HttpError } = await vi.importActual<{ HttpError: typeof GrammyHttpError }>('grammy')
+    const socketErr = Object.assign(
+      new Error('request to https://api.telegram.org/bot123456:SECRET_TOKEN/setMyCommands failed'),
+      { code: 'ECONNRESET', errno: -54, syscall: 'read' }
+    )
+    const httpError = new HttpError("Network request for 'setMyCommands' failed!", socketErr)
+
+    await manager.start()
+    rows = [makeChannel()]
+    vi.mocked(loadChannelAdapter).mockImplementationOnce(async (channel, agentId) => {
+      const adapter = new MockAdapter({
+        channelId: channel.id,
+        channelType: channel.type,
+        agentId,
+        channelConfig: channel.config
+      })
+      adapter.connect.mockRejectedValueOnce(httpError)
+      adapters.push(adapter)
+      return adapter
+    })
+
+    await expect(manager.reconcileChannel('ch-1')).rejects.toBe(httpError)
+
+    const call = loggerMocks.error.mock.calls.find(([msg]) => msg === 'Channel runtime reconciliation failed')
+    expect(call).toBeDefined()
+    const meta = call![1] as Record<string, unknown>
+    expect(meta.channelId).toBe('ch-1')
+    expect(meta.errorCode).toBe('ECONNRESET')
+    expect(meta.errno).toBe(-54)
+    expect(meta.syscall).toBe('read')
+    expect(meta.cause).toBeDefined()
+
+    const serialized = JSON.stringify(meta)
+    expect(serialized).toContain('/bot<redacted>')
+    expect(serialized).not.toContain('SECRET_TOKEN')
   })
 })
