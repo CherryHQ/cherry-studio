@@ -17,7 +17,9 @@ const CONFIG = {
   POLLING: {
     MAX_ATTEMPTS: 8,
     INITIAL_DELAY_MS: 1000,
-    MAX_DELAY_MS: 16000 // 最大延迟16秒
+    SLOW_DOWN_INCREMENT_MS: 5000,
+    MAX_DELAY_MS: 16000, // 最大延迟16秒
+    MAX_SERVER_INTERVAL_MS: 60000
   },
   DEFAULT_HEADERS: {
     accept: 'application/json',
@@ -64,6 +66,13 @@ interface AuthResponse {
 
 interface TokenResponse {
   access_token: string
+}
+
+interface DeviceTokenPollResponse {
+  access_token?: string
+  error?: string
+  error_description?: string
+  interval?: number
 }
 
 interface CopilotTokenResponse {
@@ -214,12 +223,31 @@ class CopilotService {
           throw new Error(`HTTP ${response.status}: ${response.statusText}`)
         }
 
-        const data = (await response.json()) as TokenResponse
-        const { access_token } = data
-        if (access_token) {
-          return { access_token }
+        const data = (await response.json()) as DeviceTokenPollResponse
+        if (data.access_token) {
+          return { access_token: data.access_token }
+        }
+
+        if (data.error === 'slow_down') {
+          const serverIntervalMs =
+            typeof data.interval === 'number' && Number.isFinite(data.interval) && data.interval > 0
+              ? Math.min(data.interval * 1000, CONFIG.POLLING.MAX_SERVER_INTERVAL_MS)
+              : null
+          currentDelay =
+            serverIntervalMs !== null
+              ? Math.max(serverIntervalMs, currentDelay)
+              : Math.min(currentDelay + CONFIG.POLLING.SLOW_DOWN_INCREMENT_MS, CONFIG.POLLING.MAX_SERVER_INTERVAL_MS)
+          continue
+        }
+
+        if (data.error && data.error !== 'authorization_pending') {
+          throw new CopilotServiceError(data.error_description || `GitHub authorization failed: ${data.error}`, data)
         }
       } catch (error) {
+        if (error instanceof CopilotServiceError) {
+          throw error
+        }
+
         // 指数退避策略
         currentDelay = Math.min(currentDelay * 2, CONFIG.POLLING.MAX_DELAY_MS)
 
@@ -286,14 +314,18 @@ class CopilotService {
    */
   public logout = async (): Promise<void> => {
     try {
+      const tokenPath = this.tokenFilePath
       try {
-        await fs.promises.access(this.tokenFilePath)
-        await fs.promises.unlink(this.tokenFilePath)
+        await fs.promises.unlink(tokenPath)
         logger.debug('Successfully logged out from Copilot')
       } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+          throw error
+        }
         // 文件不存在不是错误，只是记录一下
         logger.debug('Token file not found, nothing to delete')
       }
+      this._tokenFilePath = undefined
     } catch (error) {
       logger.error('Failed to logout:', error as Error)
       throw new CopilotServiceError('无法完成退出登录操作', error)
