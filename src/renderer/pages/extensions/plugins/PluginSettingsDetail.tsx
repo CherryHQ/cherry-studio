@@ -676,22 +676,24 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   }
 
   return (
-    <SettingsContentColumn width="wide">
+    <SettingsContentColumn
+      width="wide"
+      contentProps={{ className: '@lg/settings:px-2 @lg/settings:py-4 @2xl/settings:px-2 @2xl/settings:py-4' }}>
       <div className="px-4">
-        <div className="mb-5 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <Button
               variant="ghost"
               size="icon-sm"
-              className="-ml-1.5 mt-0.5 size-8 shrink-0 text-muted-foreground hover:text-foreground"
+              className="-ml-1.5 size-8 shrink-0 text-muted-foreground hover:text-foreground"
               aria-label={t('settings.plugins.back')}
               title={t('settings.plugins.back')}
               onClick={() => void navigate({ to: '/app/marketplace/plugins' })}>
               <ArrowLeft className="size-4" />
             </Button>
             <div className="min-w-0 flex-1">
-              <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2">
-                <h1 className="wrap-anywhere text-[22px] leading-7 font-semibold tracking-tight text-foreground">
+              <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-2">
+                <h1 className="wrap-anywhere text-xl leading-7 font-semibold tracking-tight text-foreground">
                   {title}
                 </h1>
                 {catalogItem?.version && catalogItem.version !== '0.0.0' && (
@@ -711,15 +713,10 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                   </span>
                 )}
               </div>
-              {subtitleText && (
-                <p className="mt-1 text-[13px] leading-5 wrap-anywhere whitespace-pre-wrap text-muted-foreground select-text">
-                  {subtitleText}
-                </p>
-              )}
             </div>
           </div>
 
-          <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-2">
+          <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-2">
             {hasContent && (
               <Switch
                 size="sm"
@@ -764,6 +761,11 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
         </div>
 
         <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
+        {subtitleText && (
+          <p className="mt-4 text-[13px] leading-5 wrap-anywhere whitespace-pre-wrap text-muted-foreground select-text">
+            {subtitleText}
+          </p>
+        )}
       </div>
 
       {notFound ? (
@@ -886,9 +888,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                   return (
                     <div key={server.name} className="space-y-2">
                       <SettingRow>
-                        <SettingRowTitle className={cn(componentLocked && 'opacity-50')}>
-                          {title} <span className="ml-2 font-mono text-xs text-muted-foreground">{server.name}</span>
-                        </SettingRowTitle>
+                        <SettingRowTitle className={cn(componentLocked && 'opacity-50')}>{title}</SettingRowTitle>
                         <Switch
                           size="sm"
                           aria-label={title + ' · ' + server.name}
@@ -900,6 +900,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                         />
                       </SettingRow>
                       <McpPermissionTable
+                        hideResetTooltip
                         data={server.tools.map((name) => ({
                           id: name,
                           name,
