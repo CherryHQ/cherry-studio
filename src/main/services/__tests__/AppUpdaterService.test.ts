@@ -228,6 +228,21 @@ describe('AppUpdaterService', () => {
       expect(trackAppUpdateMock).not.toHaveBeenCalled()
     })
 
+    it('reports a newer feed release the updater withholds from this installation as withheld, not current', async () => {
+      // A staged rollout that excludes this client still returns the feed's newer updateInfo.
+      releaseNotesCheckMock.mockResolvedValue({ isUpdateAvailable: false, updateInfo: { version: '2.0.0' } })
+      await expect(appUpdater.queryAvailabilityUnlessBusy()).resolves.toEqual({
+        status: 'withheld',
+        currentVersion: '1.0.0',
+        version: '2.0.0'
+      })
+      releaseNotesCheckMock.mockResolvedValue({ isUpdateAvailable: false, updateInfo: { version: '1.0.0' } })
+      await expect(appUpdater.queryAvailabilityUnlessBusy()).resolves.toEqual({
+        status: 'current',
+        currentVersion: '1.0.0'
+      })
+    })
+
     it('does not add a feed request while a scheduled check or its download is still running', async () => {
       let finishLookup: (value: unknown) => void = () => undefined
       let finishDownload: () => void = () => undefined

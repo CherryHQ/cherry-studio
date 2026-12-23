@@ -495,9 +495,11 @@ export class AppUpdaterService extends BaseService {
     updater.allowDowngrade = false
     const result = await updater.checkForUpdates()
     if (!result) throw new Error('Update query did not produce a result')
-    return result.isUpdateAvailable
-      ? { status: 'available', currentVersion, version: result.updateInfo.version }
-      : { status: 'current', currentVersion }
+    if (result.isUpdateAvailable) return { status: 'available', currentVersion, version: result.updateInfo.version }
+    const { feedVersion, isCurrent } = this.resolveNotAvailableResult(result.updateInfo)
+    return isCurrent || !feedVersion
+      ? { status: 'current', currentVersion }
+      : { status: 'withheld', currentVersion, version: feedVersion }
   }
 
   public async getLatestReleaseNotes(): Promise<ReleaseNotesEntry | null> {
