@@ -2540,6 +2540,7 @@
   "knowledge.context.move_to": "Přesunout do",
   "knowledge.context.rename": "Přejmenovat",
   "knowledge.data_source.actions.delete": "Smazat",
+  "knowledge.data_source.actions.force_reindex": "Vynutit nové indexování",
   "knowledge.data_source.actions.preview_source": "Zobrazit původní text",
   "knowledge.data_source.actions.reindex": "Znovu indexovat",
   "knowledge.data_source.actions.view_chunks": "Zobrazit segmenty",

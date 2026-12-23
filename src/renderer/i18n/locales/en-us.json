@@ -2537,6 +2537,7 @@
   "knowledge.context.move_to": "Move to",
   "knowledge.context.rename": "Rename",
   "knowledge.data_source.actions.delete": "Delete",
+  "knowledge.data_source.actions.force_reindex": "Force Reindex",
   "knowledge.data_source.actions.preview_source": "Preview Source",
   "knowledge.data_source.actions.reindex": "Reindex",
   "knowledge.data_source.actions.view_chunks": "View Chunks",

@@ -2537,6 +2537,7 @@
   "knowledge.context.move_to": "Şuraya taşı",
   "knowledge.context.rename": "Yeniden adlandır",
   "knowledge.data_source.actions.delete": "Sil",
+  "knowledge.data_source.actions.force_reindex": "Yeniden Dizine Eklemeyi Zorla",
   "knowledge.data_source.actions.preview_source": "Kaynağı Önizle",
   "knowledge.data_source.actions.reindex": "Yeniden Dizine Ekle",
   "knowledge.data_source.actions.view_chunks": "Parçaları Görüntüle",

@@ -2537,6 +2537,7 @@
   "knowledge.context.move_to": "Μετακινήσου σε",
   "knowledge.context.rename": "Μετονομασία",
   "knowledge.data_source.actions.delete": "Διαγραφή",
+  "knowledge.data_source.actions.force_reindex": "Αναγκαστική επανευρετηρίαση",
   "knowledge.data_source.actions.preview_source": "Προεπισκόπηση Πηγής",
   "knowledge.data_source.actions.reindex": "Επανευρετηρίαση",
   "knowledge.data_source.actions.view_chunks": "Προβολή Κομματιών",
