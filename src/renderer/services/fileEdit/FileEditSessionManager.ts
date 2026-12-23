@@ -91,7 +91,9 @@ class AcquisitionInterruptedError extends Error {}
 function targetUnavailable(error: unknown): boolean {
   return (
     error instanceof IpcError &&
-    (error.code === fileErrorCodes.EDIT_MISSING || error.code === fileErrorCodes.EDIT_TARGET_CHANGED)
+    (error.code === fileErrorCodes.EDIT_MISSING ||
+      error.code === fileErrorCodes.EDIT_TARGET_CHANGED ||
+      error.code === fileErrorCodes.EDIT_UNSUPPORTED)
   )
 }
 

@@ -611,6 +611,36 @@ describe('file editing lifetime', () => {
     expect(new TextDecoder().decode(disk.data)).toBe('c')
     await prepared.finish()
   })
+
+  it('retires an open session when revalidation hits EDIT_UNSUPPORTED and stops watcher re-reads', async () => {
+    const lease = await manager.acquire('notes', handle)
+    const original = vi.mocked(ipcApi.request).getMockImplementation()!
+    let readsAfterOversize = 0
+    vi.mocked(ipcApi.request).mockImplementation((route, ...args) => {
+      if (route === 'file.edit.read') {
+        readsAfterOversize++
+        return Promise.reject(
+          new IpcError(fileErrorCodes.EDIT_UNSUPPORTED, 'File cannot be edited', { reason: 'size' })
+        )
+      }
+      return original(route, ...args)
+    })
+
+    mockFileObservationService.get(handle).invalidate()
+    await vi.waitFor(() => expect(lease.getSnapshot().target).toBe('retired'))
+    expect(lease.getSnapshot().readError).toMatchObject({
+      code: fileErrorCodes.EDIT_UNSUPPORTED,
+      data: { reason: 'size' }
+    })
+    expect(lease.writable).toBe(false)
+    expect(mockFileObservationService.get(handle).subscriberCount).toBe(0)
+    expect(readsAfterOversize).toBe(1)
+
+    mockFileObservationService.get(handle).invalidate()
+    await Promise.resolve()
+    expect(readsAfterOversize).toBe(1)
+    vi.mocked(ipcApi.request).mockImplementation(original)
+  })
 })
 
 vi.mock('@renderer/services/fileObservation', async () => {

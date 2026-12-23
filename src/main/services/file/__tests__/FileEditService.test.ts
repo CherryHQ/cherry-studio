@@ -8,10 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { fileEntryService } from '@data/services/FileEntryService'
+import { loggerService } from '@logger'
 import { BaseService } from '@main/core/lifecycle'
 import { hashContent } from '@main/utils/file'
 import type { FileHandle } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
+import { FILE_EDIT_MAX_SIZE_BYTES } from '@shared/ipc/schemas/fileEdit'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { FileEditService } from '../FileEditService'
@@ -353,4 +355,56 @@ describe('FileEditService persistence contract', () => {
     await writeFile(resource.path, Buffer.alloc(8 * 1024 * 1024 + 1))
     await expect(service.read(owner, resource.editId)).rejects.toMatchObject({ code: fileErrorCodes.EDIT_UNSUPPORTED })
   })
+
+  it.each(['path', 'entry'] as const)(
+    'rejects oversized %s writes before touching disk and logs expected unsupported failures at warn level',
+    async (kind) => {
+      const target = AbsoluteFilePathSchema.parse(path.join(root, `${kind}-capped.md`))
+      await writeFile(target, 'original')
+      const entry =
+        kind === 'entry'
+          ? await files.ensureExternalEntry({ externalPath: target, cleanupPolicy: 'manual' })
+          : undefined
+      const handle: FileHandle = entry ? { kind: 'entry', entryId: entry.id } : { kind: 'path', path: target }
+      const { resource, snapshot } = await open(handle)
+      const errorSpy = vi.spyOn(loggerService, 'error')
+      const warnSpy = vi.spyOn(loggerService, 'warn')
+
+      await expect(
+        service.write(owner, {
+          editId: resource.editId,
+          expected: snapshot.baseline,
+          data: Buffer.alloc(FILE_EDIT_MAX_SIZE_BYTES + 1, 0x61)
+        })
+      ).rejects.toMatchObject({ code: fileErrorCodes.EDIT_UNSUPPORTED, data: { reason: 'size' } })
+
+      expect(await readFile(target, 'utf8')).toBe('original')
+      expect(await service.read(owner, resource.editId)).toMatchObject({ baseline: snapshot.baseline })
+      expect(errorSpy).not.toHaveBeenCalled()
+      expect(warnSpy).toHaveBeenCalledWith(
+        'File editing failed',
+        expect.objectContaining({
+          operation: 'file.edit.write',
+          errorMessage: 'file_edit_unsupported',
+          failure: expect.objectContaining({ kind: 'expected', reason: 'file_edit_unsupported' })
+        })
+      )
+
+      warnSpy.mockClear()
+      await writeFile(target, Buffer.alloc(FILE_EDIT_MAX_SIZE_BYTES + 1, 0x62))
+      await expect(service.read(owner, resource.editId)).rejects.toMatchObject({
+        code: fileErrorCodes.EDIT_UNSUPPORTED,
+        data: { reason: 'size' }
+      })
+      expect(errorSpy).not.toHaveBeenCalled()
+      expect(warnSpy).toHaveBeenCalledWith(
+        'File editing failed',
+        expect.objectContaining({
+          operation: 'file.edit.read',
+          errorMessage: 'file_edit_unsupported',
+          failure: expect.objectContaining({ kind: 'expected', reason: 'file_edit_unsupported' })
+        })
+      )
+    }
+  )
 })
