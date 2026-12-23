@@ -95,7 +95,7 @@ The guide session pins its own per-session model, **M**, so the hand-off runs on
 3. Otherwise use the first ID in `availableModelIds.agent` that is not in `quotaExhaustedModelIds`. This is the model onboarding just assigned.
 4. If none exists, the guide does not start. This case cannot follow a successful onboarding sign-in unless quotas changed in between.
 
-Deployment dependency: Cloud API #333 removed `is_default` from `/v1/models` on server main. While the flag is absent, `defaultModelId` is `null` and steps 2 and 3 apply. 「（免费）」 / "(free)" is shown only when M is in `freeModelIds`, including for the `is_default` model.
+Deployment dependency: Cloud API #333 removed `is_default` from `/v1/models`, and Cloud API #392 restored it on server main. Its production rollout is unverified. While the flag is missing or its model is not usable, `defaultModelId` is `null` and steps 2 and 3 apply. 「（免费）」 / "(free)" is shown only when M is in `freeModelIds`, including for the `is_default` model.
 
 ### Session lifecycle and state
 
@@ -160,7 +160,7 @@ Further rules for the script:
 ## Risks
 
 - While `ENABLE_CHERRY_ACCOUNT_LOGIN` stays `false`, and in the global edition, onboarding has no Cherry Cloud sign-in, so the guide never starts.
-- The `is_default` rule depends on the server returning `is_default` per the business contract. Until the server follow-up to #333 restores it, server order decides which free model leads, and a catalog reorder changes the guide's model.
+- The `is_default` rule depends on the server returning `is_default` per the business contract. Cloud API #392 restored it on server main, but its production rollout is unverified. While it is missing or not usable, server order decides which free model leads, and a catalog reorder changes the guide's model.
 - Users who skip sign-in in onboarding, or sign in later, never see the guide.
 - The fixed summary can still mislead the model about which option the user meant.
 - Text written in one language stays in that language after the app language changes.

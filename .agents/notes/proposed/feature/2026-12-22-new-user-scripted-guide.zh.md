@@ -95,7 +95,7 @@ Cherry Assistant 应当打开一个会话，用按钮给出几个具体的首个
 3. 否则取 `availableModelIds.agent` 中第一个不在 `quotaExhaustedModelIds` 中的 ID，也就是引导页刚刚分配的模型。
 4. 以上都不存在时，引导不会开始。除非额度在这期间变化，否则引导页登录成功之后不会出现这种情况。
 
-部署依赖：Cloud API #333 已在服务端 main 上从 `/v1/models` 中移除 `is_default`。该标记缺失期间，`defaultModelId` 为 `null`，按第 2、3 步选择。只有当 M 在 `freeModelIds` 中时才显示「（免费）」/ "(free)"，`is_default` 模型也一样。
+部署依赖：Cloud API #333 曾从 `/v1/models` 中移除 `is_default`，Cloud API #392 已在服务端 main 上恢复它。生产环境是否已上线尚未验证。该标记缺失或其模型不可用期间，`defaultModelId` 为 `null`，按第 2、3 步选择。只有当 M 在 `freeModelIds` 中时才显示「（免费）」/ "(free)"，`is_default` 模型也一样。
 
 ### 会话生命周期与状态
 
@@ -160,7 +160,7 @@ Cherry Assistant 应当打开一个会话，用按钮给出几个具体的首个
 ## 风险
 
 - 在 `ENABLE_CHERRY_ACCOUNT_LOGIN` 保持 `false` 期间，以及在海外版中，引导页没有 Cherry Cloud 登录，因此引导永远不会开始。
-- `is_default` 规则依赖服务端按业务约定继续返回 `is_default`。在服务端针对 #333 的后续修复恢复它之前，哪个免费模型排在前面由服务端顺序决定，目录顺序变化会改变引导使用的模型。
+- `is_default` 规则依赖服务端按业务约定继续返回 `is_default`。Cloud API #392 已在服务端 main 上恢复它，但生产环境是否已上线尚未验证。它缺失或不可用期间，哪个免费模型排在前面由服务端顺序决定，目录顺序变化会改变引导使用的模型。
 - 在引导页跳过登录或之后才登录的用户，永远不会看到这个引导。
 - 固定摘要仍可能让模型误解用户指的是哪个选项。
 - 以某种语言写入的文字在应用语言改变后仍保持原语言。
