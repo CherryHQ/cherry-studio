@@ -185,6 +185,7 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
 
   const sourceViewRef = useRef<CodeEditorHandles>(null)
   const specialViewRef = useRef<BasicPreviewHandles>(null)
+  const [previewFailed, setPreviewFailed] = useState(false)
   const latestActionContextRef = useRef({ source, stateRef: document.stateRef, language, t })
 
   useLayoutEffect(() => {
@@ -294,11 +295,13 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
       })
   }, [codeExecutionTimeoutMinutes])
 
-  const showPreviewTools =
+  const previewModeHasTools =
     Boolean(specialViewDefinition?.supportsImageActions) && (viewMode === 'special' || viewMode === 'split')
+  const showPreviewTools = previewModeHasTools && !previewFailed
 
+  // Keep previewFailed out of the key: a new callback restarts PlantUML's render and clears the failure.
   const { previewImageReady, onImageReadyChange: handleImageReadyChange } = usePreviewImageReady(
-    JSON.stringify([language, source, isStreaming, showPreviewTools]),
+    JSON.stringify([language, source, isStreaming, previewModeHasTools]),
     language === 'plantuml'
   )
 
@@ -440,6 +443,7 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
           ref={specialViewDefinition.supportsImageActions ? specialViewRef : undefined}
           enableToolbar={codeImageTools}
           isStreaming={isStreaming}
+          onErrorChange={specialViewDefinition.supportsImageActions ? setPreviewFailed : undefined}
           onImageReadyChange={handleImageReadyChange}>
           {source}
         </SpecialView>

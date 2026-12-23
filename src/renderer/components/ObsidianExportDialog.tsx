@@ -3,7 +3,6 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { parse, stringify } from 'yaml'
 
 import {
-  Alert,
   Button,
   Dialog,
   DialogContent,
@@ -25,6 +24,8 @@ import {
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import {
@@ -217,17 +218,24 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
   const [selection, setSelection] = useState<{ entry: FileInfo; note?: NoteDraft }>()
   const note = selection?.note ?? newNote
   const [vaults, setVaults] = useState<ObsidianVaultOption[] | null>()
+  const [vaultsFault, setVaultsFault] = useState<unknown>()
   const [chosenVault, setChosenVault] = useState<string>()
   const selectedVault =
     chosenVault ?? findPreferredObsidianVault(vaults ?? [], defaultObsidianVault)?.id ?? vaults?.[0]?.id
-  const [directory, setDirectory] = useState<{ vault: string; files: FileInfo[] | null }>()
+  const [directory, setDirectory] = useState<{ vault: string; files: FileInfo[] | null; fault?: unknown }>()
   const currentDirectory = directory?.vault === selectedVault ? directory : undefined
   const fileTreeData = useMemo(() => convertToTreeData(currentDirectory?.files ?? []), [currentDirectory])
   const loading = vaults === undefined || Boolean(selectedVault && !currentDirectory)
   const error =
     vaults === null
-      ? i18n.t('chat.topics.export.obsidian_fetch_error')
-      : currentDirectory?.files === null && i18n.t('chat.topics.export.obsidian_fetch_folders_error')
+      ? { message: i18n.t('chat.topics.export.obsidian_fetch_error'), cause: vaultsFault, operation: 'obsidian.vaults' }
+      : currentDirectory?.files === null
+        ? {
+            message: i18n.t('chat.topics.export.obsidian_fetch_folders_error'),
+            cause: currentDirectory.fault,
+            operation: 'obsidian.folders'
+          }
+        : null
   const [submitting, setSubmitting] = useState(false)
   const [exportReasoning, setExportReasoning] = useState(false)
 
@@ -237,6 +245,7 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
       .then((vaults) => setVaults(getObsidianVaultOptions(vaults)))
       .catch((error) => {
         logger.error('获取Obsidian Vault失败:', error as Error)
+        setVaultsFault(error)
         setVaults(null)
       })
   }, [])
@@ -253,7 +262,7 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
       .catch((error) => {
         if (active) {
           logger.error('获取Obsidian文件失败:', error as Error)
-          setDirectory({ vault: selectedVault, files: null })
+          setDirectory({ vault: selectedVault, files: null, fault: error })
         }
       })
     return () => {
@@ -424,7 +433,23 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
         <DialogHeader className="shrink-0">
           <DialogTitle>{i18n.t('chat.topics.export.obsidian_atributes')}</DialogTitle>
         </DialogHeader>
-        {error && <Alert className="mb-1 shrink-0" message={error} type="error" showIcon />}
+        {error && (
+          <ErrorNotice
+            variant="inline"
+            className="mb-1 shrink-0"
+            title={error.message}
+            detail={
+              error.cause ? (
+                <ErrorDetailAction
+                  error={error.cause}
+                  message={error.message}
+                  source="export.obsidian"
+                  operation={error.operation}
+                />
+              ) : undefined
+            }
+          />
+        )}
         <div className="min-h-0 space-y-4 overflow-y-auto">
           <FormRow label={i18n.t('chat.topics.export.obsidian_title')}>
             <Input

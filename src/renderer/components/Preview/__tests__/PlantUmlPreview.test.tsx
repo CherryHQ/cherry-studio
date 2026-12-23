@@ -1,5 +1,5 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
-import i18next from 'i18next'
+import i18n from 'i18next'
 import { Activity } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -88,7 +88,7 @@ describe('PlantUmlPreview', () => {
     await reply({ svgs: missingSvg === undefined ? [] : [missingSvg] })
     expect(getHost(container).shadowRoot?.querySelector('svg')).toBeFalsy()
     expect(onImageReadyChange).not.toHaveBeenCalledWith(true)
-    expect(screen.getByText(i18next.t('error.render.block'))).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('preview.render.failed'))).toBeInTheDocument()
   })
 
   it('keeps the attached diagram and render job stable across preview layout switches', async () => {
@@ -134,12 +134,13 @@ describe('PlantUmlPreview', () => {
     expect(diagram?.querySelector('text')).toHaveAttribute('fill', '#FFF')
   })
 
-  it('shows the reported PlantUML error and line when the source cannot render', async () => {
+  it('reports a source that cannot render with the localized title and keeps the PlantUML reason for Details', async () => {
     render(<PlantUmlPreview>{source}</PlantUmlPreview>)
     await advance()
     await reply({ error: 'Cannot include diagram', line: 2 })
 
-    expect(screen.getByText('2: Cannot include diagram')).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('preview.render.failed'))).toBeInTheDocument()
+    expect(screen.queryByText('2: Cannot include diagram')).not.toBeInTheDocument()
   })
 
   it('lets the user page through every page of a multi-page diagram', async () => {
@@ -226,7 +227,7 @@ describe('PlantUmlPreview', () => {
     await advance()
     const firstWorker = FakeWorker.current
     await reply({ error: 'cannot include <C4/C4_Context>', line: 2 })
-    expect(screen.getByText('2: cannot include <C4/C4_Context>')).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('preview.render.failed'))).toBeInTheDocument()
 
     rerender(
       <Activity mode="hidden">
@@ -241,6 +242,6 @@ describe('PlantUmlPreview', () => {
     await advance()
     expect(FakeWorker.current).toBe(firstWorker)
     await reply({ error: 'cannot include <C4/C4_Context>', line: 2 })
-    expect(screen.getByText('2: cannot include <C4/C4_Context>')).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('preview.render.failed'))).toBeInTheDocument()
   })
 })
