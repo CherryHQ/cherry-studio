@@ -18,7 +18,8 @@ import {
   modelMessageSchema,
   NoImageGeneratedError,
   RetryError,
-  streamText
+  streamText,
+  type UIMessageChunk
 } from 'ai'
 import { net } from 'electron'
 import sharp from 'sharp'
@@ -477,6 +478,77 @@ describe('AiService', () => {
       expect(options.shouldSwitchModel).toBe(route.shouldSwitchModel)
     }
   )
+
+  it.each([
+    ['records the model that answered', 'cherryai-subscription::reserve'],
+    ['records nothing when every attempt failed', null]
+  ] as const)('an Auto chat turn %s in the reply metadata', async (_case, answeredModelId) => {
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'flash' },
+      credentialReceipt: { attribution: 'unknown' },
+      provider: makeProvider(),
+      model: makeModel(),
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      plugins: [],
+      options: {},
+      hookParts: [],
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+      fileAttachments: []
+    })
+    let answered: string | null = null
+    mockRouteAutoTurn.mockResolvedValueOnce({
+      uniqueModelId: 'cherryai-subscription::flash',
+      fallbackModelIds: ['cherryai-subscription::reserve'],
+      shouldSwitchModel: vi.fn(() => true),
+      answeredModelId: () => answered,
+      wrapAttempt: vi.fn((model: unknown) => model)
+    })
+    mockModelGetByKey.mockReturnValue({ name: 'Reserve Pro' })
+    const content: UIMessageChunk[] = [
+      { type: 'start' },
+      { type: 'text-start', id: 't1' },
+      { type: 'text-delta', id: 't1', delta: 'hi' },
+      { type: 'text-end', id: 't1' }
+    ]
+    const stream = vi.spyOn(Agent.prototype, 'stream').mockReturnValueOnce(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(content[0])
+          // The first model failed before content; the attempt that answers locks the turn.
+          answered = answeredModelId
+          for (const chunk of content.slice(1)) controller.enqueue(chunk)
+          controller.close()
+        }
+      })
+    )
+
+    const source = await service.streamText({
+      uniqueModelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      conversation: { id: 'conversation-1', topicId: 'topic-1' },
+      requestOptions: { signal: new AbortController().signal },
+      trigger: 'submit-message',
+      messages: []
+    })
+    stream.mockRestore()
+    if (source.kind !== 'chunks') throw new Error('expected a chunk stream')
+    const chunks: UIMessageChunk[] = []
+    for await (const chunk of source.stream) chunks.push(chunk)
+
+    expect(chunks.filter((chunk) => chunk.type !== 'message-metadata')).toEqual(content)
+    expect(chunks.filter((chunk) => chunk.type === 'message-metadata')).toEqual(
+      answeredModelId
+        ? [
+            {
+              type: 'message-metadata',
+              messageMetadata: {
+                answeredModel: { id: 'reserve', name: 'Reserve Pro', provider: 'cherryai-subscription' }
+              }
+            }
+          ]
+        : []
+    )
+  })
 
   it('routes an Auto turn with the assistant prompt and the servers automatic MCP mode offers', async () => {
     const service = createService()

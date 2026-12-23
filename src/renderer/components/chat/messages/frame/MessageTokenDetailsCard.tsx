@@ -219,6 +219,7 @@ const MessageTokenDetailsCard = ({
   const moreDetailsId = useId()
   const stats = message.stats ?? {}
   const model = getMessageListItemModel(message)
+  const assignedBy = message.model?.assignedBy
   const providerName = useProviderDisplayName(model?.provider)
   const locale = i18n.resolvedLanguage
   const numberFormatter = useMemo(() => new Intl.NumberFormat(locale), [locale])
@@ -381,6 +382,11 @@ const MessageTokenDetailsCard = ({
           ) : providerName ? (
             <div className="truncate text-muted-foreground text-xs leading-5" title={providerName}>
               {providerName}
+            </div>
+          ) : null}
+          {!nativeSummary && assignedBy ? (
+            <div className="truncate text-muted-foreground text-xs leading-5">
+              {t('chat.message.token_details.assigned_by', { model: assignedBy.name })}
             </div>
           ) : null}
         </div>

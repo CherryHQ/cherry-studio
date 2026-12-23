@@ -40,6 +40,7 @@ import { t } from '@main/i18n'
 import type { AgentSessionFollowupChange } from '@shared/ai/agentSessionFollowups'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import type { LocalAgentNotice } from '@shared/ai/localAgent'
+import type { ModelSnapshot } from '@shared/data/types/message'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import { AsyncEventQueue } from '@shared/utils/async'
@@ -235,10 +236,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return {
       event: (event) => (event.type === 'error' ? this.fail(event.error) : this.events.push(event)),
       behavior: (event) => this.onBehavior(event),
-      usage: (usage, sessionId, responseId) => {
+      usage: (usage, sessionId, responseId, answeredModel) => {
         if (sessionId === this.providerSessionId) {
           if (responseId) this.events.push({ type: 'response-start', responseId })
-          this.recordUsage(usage)
+          this.recordUsage(usage, answeredModel)
         }
       },
       retry: (event, sessionId) => this.onModelRetry(event, sessionId),
@@ -1322,8 +1323,11 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return work
   }
 
-  private recordUsage(usage: Usage) {
-    this.events.push({ type: 'message-metadata', messageMetadata: this.turnUsage.record(usage) })
+  private recordUsage(usage: Usage, answeredModel: ModelSnapshot | undefined) {
+    this.events.push({
+      type: 'message-metadata',
+      messageMetadata: { ...this.turnUsage.record(usage), ...(answeredModel && { answeredModel }) }
+    })
   }
 
   private fail(error: unknown) {
