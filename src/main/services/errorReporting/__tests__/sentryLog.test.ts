@@ -99,6 +99,11 @@ const reportableFailure = {
   failure: { source: 'application', kind: 'defect', reason: 'execution_failed', outcome: 'failed' }
 } as const
 const drainLogs = () => new Promise((resolve) => setImmediate(resolve))
+// Electron's fs errors can lack stack frames; those failures are reported as events, not exceptions.
+const reportedFailures = () => [
+  ...captureExceptionMock.mock.calls.map(([error, context]) => ({ message: error.message, ...context })),
+  ...captureEventMock.mock.calls.map(([event]) => event)
+]
 const sentryRequire = createRequire(createRequire(import.meta.url).resolve('@sentry/electron/main'))
 const { defaultStackParser } = sentryRequire('@sentry/node')
 const { exceptionFromError } = sentryRequire('@sentry/core')
@@ -811,9 +816,8 @@ describe('file reporting through IPC', () => {
           )
     await expect(result).rejects.toMatchObject({ code: 'ENOENT', reportingHandled: true })
     await drainLogs()
-    expect(captureExceptionMock.mock.calls).toHaveLength(origin === 'internal' ? 1 : 0)
-    expect(captureEventMock.mock.calls).toHaveLength(0)
-    if (origin === 'internal') expect(captureExceptionMock.mock.calls[0][1].tags['failure.kind']).toBe('reliability')
+    expect(reportedFailures()).toHaveLength(origin === 'internal' ? 1 : 0)
+    if (origin === 'internal') expect(reportedFailures()[0].tags['failure.kind']).toBe('reliability')
   })
 
   it('keeps a rename collision local and preserves both files', async () => {
@@ -953,11 +957,10 @@ describe('file reporting through IPC', () => {
       ).resolves.toMatchObject({ missing: null, healthy: { size: 4 } })
     }
     await drainLogs()
-    expect(captureExceptionMock.mock.calls).toHaveLength(origin === 'internal' ? 1 : 0)
-    expect(captureEventMock.mock.calls).toHaveLength(0)
+    expect(reportedFailures()).toHaveLength(origin === 'internal' ? 1 : 0)
     if (origin === 'internal') {
-      const [reported, sentryContext] = captureExceptionMock.mock.calls[0]
-      expect(reported.message).toBe('enoent')
+      const [sentryContext] = reportedFailures()
+      expect(sentryContext.tags['failure.reason']).toBe('enoent')
       expect(sentryContext.tags['failure.kind']).toBe('reliability')
       expect(JSON.stringify(sentryContext)).not.toContain(target)
     }
@@ -1002,10 +1005,9 @@ describe('file reporting through IPC', () => {
     })
     await drainLogs()
     const reports = !['path', 'external'].includes(origin) || code === 'EIO' || code === 'EMFILE' ? 1 : 0
-    expect(captureExceptionMock.mock.calls).toHaveLength(reports)
-    expect(captureEventMock.mock.calls).toHaveLength(0)
+    expect(reportedFailures()).toHaveLength(reports)
     if (reports) {
-      const [, sentryContext] = captureExceptionMock.mock.calls[0]
+      const [sentryContext] = reportedFailures()
       expect(sentryContext.tags.operation).toBe('file.copy_to_clipboard')
       expect(sentryContext.tags['failure.kind']).not.toBe('expected')
       expect(JSON.stringify(sentryContext)).not.toContain(target)
@@ -1104,10 +1106,9 @@ describe('file reporting through IPC', () => {
             )
     await expect(result).rejects.toMatchObject({ code: fileErrorCodes.EDIT_MISSING, reportingHandled: true })
     await drainLogs()
-    expect(captureExceptionMock.mock.calls).toHaveLength(origin === 'internal' ? 1 : 0)
-    expect(captureEventMock.mock.calls).toHaveLength(0)
+    expect(reportedFailures()).toHaveLength(origin === 'internal' ? 1 : 0)
     if (origin === 'internal') {
-      const [, sentryContext] = captureExceptionMock.mock.calls[0]
+      const [sentryContext] = reportedFailures()
       expect(sentryContext.tags['failure.kind']).toBe('reliability')
       expect(JSON.stringify(sentryContext)).not.toContain(target)
     }

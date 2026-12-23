@@ -69,7 +69,7 @@ describe('WebDav TLS verification', () => {
 
     // The raw chain-trust message must survive the client layer: the renderer
     // matcher classifies on this text to surface the opt-in guidance.
-    await expect(webdav.checkConnection()).rejects.toThrow(/self-signed certificate/i)
+    await expect(webdav.checkConnection()).rejects.toThrow(/self[- ]signed certificate/i)
   })
 
   it('keeps HTTP authentication failures local without swallowing the caller error', async () => {
@@ -127,7 +127,7 @@ describe('WebDav TLS verification', () => {
       allowSelfSignedTls: false
     })
 
-    await expect(webdav.checkConnection()).rejects.toThrow(/self-signed certificate/i)
+    await expect(webdav.checkConnection()).rejects.toThrow(/self[- ]signed certificate/i)
   })
 })
 

@@ -300,6 +300,8 @@ export default defineConfig({
         test: {
           name,
           environment: 'node' as const,
+          // These tests stand in for the mobile client, whose native ChaCha20-Poly1305 Electron lacks.
+          ...(name === 'remote-transport' && { pool: 'threads' as const }),
           include: [`packages/${name}/${directory}/**/*.{test,spec}.{ts,tsx}`]
         }
       }))

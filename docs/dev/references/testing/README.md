@@ -24,7 +24,8 @@ worker process on Electron's bundled Node for each product test file, through
 APIs, V8, and `Intl` output as the app. The usual commands work unchanged, and a missing Electron binary is
 downloaded on the first run.
 
-- The `scripts` project tests development tools, so it stays on the system Node.
+- The `scripts` project tests development tools, so it stays on the system Node. So does `remote-transport`,
+  whose tests stand in for the mobile client's native crypto.
 - `process.execPath` in a worker points at the system Node. Child processes that a test starts through it
   are not on Electron's Node. Electron itself would open as an app when `ELECTRON_RUN_AS_NODE` is missing.
 - Package-level `vitest.config.ts` files, used by `pnpm --filter <package> test`, do not use this pool.
