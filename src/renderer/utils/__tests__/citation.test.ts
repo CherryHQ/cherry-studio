@@ -685,6 +685,12 @@ Numbered list:
       expect(findMarkdownCodeRanges(text)).toEqual([])
     })
 
+    it('does not treat a comment-like opener inside a textarea as an unfinished comment', () => {
+      const text = '<!-- note --> <textarea><!-- example</textarea> Visible claim [cite:1].'
+      const visible = text.indexOf('Visible claim')
+      expect(findMarkdownCodeRanges(text).some(({ start, end }) => start <= visible && visible < end)).toBe(false)
+    })
+
     it('treats a backtick fence closed with bare CR line endings as code', () => {
       const text = '```\r[cite:1]\r```'
       expect(findMarkdownCodeRanges(text)).toEqual([{ start: 0, end: text.length }])

@@ -86,19 +86,16 @@ export function findMarkdownCodeRanges(content: string, protectAllCodeBlocks = f
           const raw = content.slice(start.offset, end.offset)
           const offset = start.offset
           const boundary = end.offset
-          const parser = new HtmlParser(
-            {
-              oncomment() {
-                const range = {
-                  start: offset + parser.startIndex,
-                  end: Math.min(boundary, offset + parser.endIndex + 1)
-                }
-                ranges.push(range)
-                allCodeRanges.push(range)
+          const parser = new HtmlParser({
+            oncomment() {
+              const range = {
+                start: offset + parser.startIndex,
+                end: Math.min(boundary, offset + parser.endIndex + 1)
               }
-            },
-            { xmlMode: true }
-          )
+              ranges.push(range)
+              allCodeRanges.push(range)
+            }
+          })
           parser.end(raw)
           continue
         }
