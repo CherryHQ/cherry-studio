@@ -18,7 +18,8 @@ import { isMcpToolVisibleTo, type McpToolAudience } from './mcpAppTool'
 const logger = loggerService.withContext('McpCatalogService')
 const mcpToolsCacheKey = (serverId: string): SharedCacheKey => `mcp.tools.${serverId}`
 const failedToolsBackoffKey = (serverId: string) => `mcp:tools-failed-backoff:${serverId}`
-const PREWARM_CONCURRENCY = 3
+const DEFAULT_PREWARM_CONCURRENCY = 3
+const MAX_PREWARM_CONCURRENCY = 16
 const FAILED_TOOLS_RETRY_MS = 30 * 1000
 
 type ListToolsOptions = {
@@ -283,22 +284,30 @@ export class McpCatalogService extends BaseService {
   private async prewarmActiveServerTools(): Promise<void> {
     try {
       const { items: servers } = mcpServerService.list({ isActive: true })
-      for (let index = 0; index < servers.length; index += PREWARM_CONCURRENCY) {
-        if (this.prewarmCancelled || this.isStopped || this.isDestroyed) return
-        const batch = servers.slice(index, index + PREWARM_CONCURRENCY)
-        const results = await Promise.allSettled(
-          batch.map((server) => this.listToolsForServer(server, { includeDisabled: true }))
-        )
-        results.forEach((result, resultIndex) => {
-          if (result.status === 'fulfilled') return
-          const server = batch[resultIndex]
-          logger.warn('Failed to prewarm MCP tools catalog', {
-            serverId: server.id,
-            serverName: server.name,
-            error: result.reason
-          })
-        })
+      const configured = Number(process.env.CHERRY_MCP_PREWARM_CONCURRENCY)
+      const concurrency =
+        Number.isSafeInteger(configured) && configured > 0
+          ? Math.min(configured, MAX_PREWARM_CONCURRENCY)
+          : DEFAULT_PREWARM_CONCURRENCY
+
+      // Claim a server before awaiting so a slow connection occupies only its own slot.
+      let next = 0
+      const worker = async () => {
+        while (next < servers.length) {
+          if (this.prewarmCancelled || this.isStopped || this.isDestroyed) return
+          const server = servers[next++]
+          try {
+            await this.listToolsForServer(server, { includeDisabled: true })
+          } catch (error) {
+            logger.warn('Failed to prewarm MCP tools catalog', {
+              serverId: server.id,
+              serverName: server.name,
+              error
+            })
+          }
+        }
       }
+      await Promise.all(Array.from({ length: Math.min(concurrency, servers.length) }, worker))
     } catch (error) {
       logger.warn('Failed to load active MCP servers for tools prewarm', { error })
     }
