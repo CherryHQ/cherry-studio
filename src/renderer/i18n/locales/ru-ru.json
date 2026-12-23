@@ -7151,7 +7151,6 @@
   "settings.provider.doubao.ark_model_console": "Консоль моделей Ark",
   "settings.provider.doubao.setup_guide": "Модели Doubao в Cherry Studio предоставляются через Volcengine Ark. Отдельного API Doubao нет — используйте API-ключ Ark и ID конечных точек моделей из консоли Ark.",
   "settings.provider.doubao.setup_guide_detail": "Войдите в Volcengine Ark, создайте API-ключ и включите нужные модели Doubao. В Cherry Studio указывайте ID конечной точки инференса каждой модели как имя модели (добавляйте вручную, если список пуст). Cherry Studio отправляет запросы на https://ark.cn-beijing.volces.com/api/v3/ через Chat Completions или Responses в зависимости от модели.",
-  "settings.provider.duplicate.add_another": "Добавить экземпляр {{name}}",
   "settings.provider.duplicate.drawer_title": "Добавить экземпляр {{name}}",
   "settings.provider.duplicate.fill_after_create": "Поля аутентификации можно заполнить после создания",
   "settings.provider.duplicate.menu_label": "Добавить экземпляр",

@@ -7049,7 +7049,6 @@
   "settings.provider.doubao.ark_model_console": "คอนโซลโมเดล Ark",
   "settings.provider.doubao.setup_guide": "โมเดล Doubao ใน Cherry Studio ให้บริการผ่าน Volcengine Ark ไม่มี API ของ Doubao แยกต่างหาก — ใช้ Ark API key และ Model Endpoint ID ของคุณจากคอนโซล Ark",
   "settings.provider.doubao.setup_guide_detail": "ลงชื่อเข้าใช้ Volcengine Ark สร้าง API key แล้วเปิดใช้โมเดล Doubao ที่ต้องการ ใช้ Inference Endpoint ID ของแต่ละโมเดลเป็นชื่อโมเดลใน Cherry Studio (เพิ่มโมเดลด้วยตัวเองเมื่อรายการแคตตาล็อกว่าง) Cherry Studio ส่งคำขอไปที่ https://ark.cn-beijing.volces.com/api/v3/ ด้วย Chat Completions หรือ Responses ตามโมเดล",
-  "settings.provider.duplicate.add_another": "เพิ่มอินสแตนซ์ {{name}}",
   "settings.provider.duplicate.drawer_title": "เพิ่มอินสแตนซ์ {{name}}",
   "settings.provider.duplicate.fill_after_create": "ฟิลด์การยืนยันตัวตนสามารถกรอกหลังสร้างได้",
   "settings.provider.duplicate.menu_label": "เพิ่มอินสแตนซ์",

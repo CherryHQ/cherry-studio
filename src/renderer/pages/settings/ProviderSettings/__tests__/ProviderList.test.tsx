@@ -237,6 +237,20 @@ describe('ProviderList', () => {
     expect(screen.getByTestId('provider-editor-drawer')).toHaveAttribute('data-open', 'false')
   })
 
+  it('keeps providers sharing a preset independently selectable in saved order', async () => {
+    const user = userEvent.setup()
+    const onSelectProvider = vi.fn()
+    const first = { ...providers[0], presetProviderId: 'openai' }
+    useProvidersMock.mockReturnValue({ providers: [first, providers[1], { ...first, id: 'second', name: 'OpenAI 2' }] })
+
+    render(<ProviderList selectedProviderId="anthropic" onSelectProvider={onSelectProvider} />)
+
+    const rows = screen.getAllByRole('button', { name: /^(OpenAI( 2)?|Anthropic)$/ })
+    expect(rows.map((row) => row.textContent)).toEqual(['OpenAI', 'Anthropic', 'OpenAI 2'])
+    for (const row of rows) await user.click(row)
+    expect(onSelectProvider.mock.calls).toEqual([['openai'], ['anthropic'], ['second']])
+  })
+
   it('filters providers by search text and forwards selection', () => {
     const onSelectProvider = vi.fn()
 

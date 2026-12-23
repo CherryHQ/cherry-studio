@@ -7049,7 +7049,6 @@
   "settings.provider.doubao.ark_model_console": "Ark model konsolu",
   "settings.provider.doubao.setup_guide": "Cherry Studio’daki Doubao modelleri Volcengine Ark üzerinden sunulur. Ayrı bir Doubao API’si yoktur — Ark API anahtarı ve Ark konsolundaki model uç nokta kimliklerini kullanın.",
   "settings.provider.doubao.setup_guide_detail": "Volcengine Ark’a giriş yapın, bir API anahtarı oluşturun ve ihtiyacınız olan Doubao modellerini etkinleştirin. Cherry Studio’da her modelin çıkarım uç nokta kimliğini model adı olarak kullanın (liste boşsa manuel ekleyin). Cherry Studio, modele bağlı olarak Chat Completions veya Responses ile https://ark.cn-beijing.volces.com/api/v3/ adresine istek gönderir.",
-  "settings.provider.duplicate.add_another": "{{name}} örneği ekle",
   "settings.provider.duplicate.drawer_title": "{{name}} örneği ekle",
   "settings.provider.duplicate.fill_after_create": "Kimlik doğrulama alanları oluşturma sonrasında doldurulabilir",
   "settings.provider.duplicate.menu_label": "Örnek ekle",
