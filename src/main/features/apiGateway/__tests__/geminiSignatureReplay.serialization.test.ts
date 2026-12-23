@@ -87,3 +87,74 @@ it.each([
     }
   }
 )
+
+const thoughtImage = {
+  inlineData: { mimeType: 'image/png', data: 'AQID' },
+  thought: true,
+  thoughtSignature: 'c2lnLXByZXZpZXc='
+}
+const generatedImage = {
+  inlineData: { mimeType: 'image/png', data: 'BAUG' },
+  thoughtSignature: 'c2lnLWZpbmFs'
+}
+
+it.each([
+  { sourceRoute: undefined, replaysMetadata: true },
+  { sourceRoute: 'fixture-route', replaysMetadata: true },
+  { sourceRoute: 'other-route', replaysMetadata: false }
+] as const)(
+  'replays inlineData thought and thoughtSignature only on compatible Gemini routes (source $sourceRoute)',
+  async ({ sourceRoute, replaysMetadata }) => {
+    const history = new GeminiMessageConverter().toUIMessages({
+      contents: [
+        { role: 'user', parts: [{ text: 'Draw a red apple.' }] },
+        { role: 'model', parts: [thoughtImage, generatedImage] },
+        { role: 'user', parts: [{ text: 'Make it green.' }] }
+      ]
+    })
+    if (sourceRoute) {
+      for (const part of history[1]?.parts ?? []) {
+        if (part.type === 'file') {
+          part.providerMetadata = { ...part.providerMetadata, cherry: { replayRouteId: sourceRoute } }
+        }
+      }
+    }
+    const modelId = 'fixture'
+    const scope = {
+      replayRouteId: 'fixture-route',
+      request: { contextOwner: sourceRoute ? undefined : 'caller', messages: history },
+      model: makeModel({ apiModelId: modelId }),
+      endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      sdkConfig: { providerId: 'google', modelId }
+    } as RequestScope
+    const middlewares: LanguageModelMiddleware[] = []
+    const features = INTERNAL_FEATURES.filter((feature) => feature.name === 'conversation-state-replay')
+    for (const plugin of collectFromFeatures(scope, features).modelAdapters) {
+      await plugin.configureContext?.({ middlewares } as AiRequestContext)
+    }
+
+    const messages = await toModelMessages(history)
+    const { body } = await captureWithFetch((fetch) =>
+      generateText({
+        model: wrapLanguageModel({
+          model: createGoogleGenerativeAI({ baseURL: 'https://fixture.invalid', apiKey: 'test', fetch })(modelId),
+          middleware: middlewares
+        }),
+        messages,
+        maxRetries: 0
+      })
+    )
+
+    const expectedParts = replaysMetadata
+      ? [thoughtImage, generatedImage]
+      : [{ inlineData: thoughtImage.inlineData }, { inlineData: generatedImage.inlineData }]
+    expect(body).toMatchObject({ contents: [{}, { role: 'model', parts: expectedParts }, {}] })
+    if (!replaysMetadata) {
+      const modelParts = (body as { contents: Array<{ parts: Array<Record<string, unknown>> }> }).contents[1].parts
+      for (const part of modelParts) {
+        expect(part).not.toHaveProperty('thoughtSignature')
+        expect(part).not.toHaveProperty('thought')
+      }
+    }
+  }
+)

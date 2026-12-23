@@ -153,9 +153,11 @@ export class AiSdkToGeminiSse extends BaseStreamAdapter<GeminiGenerateContentRes
       case 'file': {
         const data = parseDataUrl(chunk.url)
         if (!data?.isBase64) throw new Error('Generated Gemini file must contain base64 data')
-        const signature = (chunk.providerMetadata?.google ?? chunk.providerMetadata?.vertex)?.thoughtSignature
+        const providerMeta = chunk.providerMetadata?.google ?? chunk.providerMetadata?.vertex
+        const signature = providerMeta?.thoughtSignature
         const part: GeminiResponsePart = {
           inlineData: { mimeType: chunk.mediaType, data: data.data },
+          ...(providerMeta?.thought === true && { thought: true }),
           ...(typeof signature === 'string' && { thoughtSignature: signature })
         }
         this.accumulatedParts.push(part)

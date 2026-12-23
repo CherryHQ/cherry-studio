@@ -66,17 +66,17 @@ export function legacyGeminiHistory(messages: UIMessage[], targetModelId: string
         const key = `tool:${part.toolCallId}`
         // Reused call IDs cannot identify a unique source.
         foreign.set(key, isForeign && !foreign.has(key))
-      } else if (part.type === 'text') {
+      } else if (part.type === 'text' || part.type === 'file') {
         for (const [, signature] of geminiSignatures(part.providerMetadata)) {
-          const key = `text:${signature}`
+          const key = `${part.type}:${signature}`
           foreign.set(key, isForeign && foreign.get(key) !== false)
         }
       }
     }
   }
   return (part) => {
-    if (part.type === 'text') {
-      return geminiSignatures(part.providerOptions).some(([, signature]) => foreign.get(`text:${signature}`))
+    if (part.type === 'text' || part.type === 'file') {
+      return geminiSignatures(part.providerOptions).some(([, signature]) => foreign.get(`${part.type}:${signature}`))
     }
     return part.type === 'tool-call' && foreign.get(`tool:${part.toolCallId}`) === true
   }
@@ -89,6 +89,14 @@ export function omitGeminiSignature(part: Exclude<AssistantPart, { type: 'reason
     const options = { ...providerOptions[key] }
     delete options.thoughtSignature
     providerOptions[key] = options
+  }
+  if (part.type === 'file') {
+    for (const [key, value] of Object.entries(providerOptions)) {
+      if (value?.thought !== true) continue
+      const options = { ...value }
+      delete options.thought
+      providerOptions[key] = options
+    }
   }
   const { extraContent, google } = compatibleGeminiContent(providerOptions)
   if ('thought_signature' in google) {
