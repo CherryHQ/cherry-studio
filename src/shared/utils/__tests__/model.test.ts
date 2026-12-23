@@ -123,16 +123,22 @@ describe('shared model capability helpers', () => {
       expect(isNonChatModel(multimodalChatModel)).toBe(false)
     })
 
-    it.each(['qwencloud', 'dashscope'])('keeps %s Qwen Omni selectable unless chat is disabled', (providerId) => {
-      const omni = {
+    it('keeps text chat with audio generation selectable unless the provider vetoes chat', () => {
+      const chat = {
         ...multimodalChatModel,
-        id: `${providerId}::qwen3-omni-flash` as const,
-        providerId,
-        apiModelId: 'qwen3-omni-flash',
-        capabilities: [MODEL_CAPABILITY.AUDIO_GENERATION]
+        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.AUDIO_GENERATION]
       }
-      expect(isNonChatModel(omni)).toBe(false)
-      expect(isNonChatModel({ ...omni, supportsChat: false })).toBe(true)
+      expect(isNonChatModel(chat)).toBe(false)
+      expect(isNonChatModel({ ...chat, supportsChat: false })).toBe(true)
+      expect(isNonChatModel({ ...chat, endpointTypes: [ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH] })).toBe(true)
+      expect(isNonChatModel({ ...chat, outputModalities: ['audio'] })).toBe(true)
+      expect(isNonChatModel({ ...chat, inputModalities: ['audio'] })).toBe(true)
+    })
+
+    it('honors explicit chat support for an audio model without function calling', () => {
+      const model = { ...multimodalChatModel, capabilities: [MODEL_CAPABILITY.AUDIO_GENERATION] }
+      expect(isNonChatModel(model)).toBe(true)
+      expect(isNonChatModel({ ...model, supportsChat: true })).toBe(false)
     })
 
     it('classifies dedicated speech-to-text / text-to-speech by explicit capability', () => {

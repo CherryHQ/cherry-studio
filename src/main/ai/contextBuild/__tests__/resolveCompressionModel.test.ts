@@ -1,7 +1,11 @@
-import { generateText } from 'ai'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fileURLToPath } from 'node:url'
 
-import { ENDPOINT_TYPE, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { generateText } from 'ai'
+import { assert, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { RegistryLoader } from '@cherrystudio/provider-registry/node'
+import { mergePresetModel } from '@data/services/ProviderRegistryService'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { makeModel, makeProvider } from '../../__tests__/fixtures'
 import { resolveCompressionModel } from '../resolveCompressionModel'
@@ -78,35 +82,29 @@ describe('resolveCompressionModel', () => {
     expect((await resolveCompressionModel('opencode::small', CONVERSATION))?.contextWindow).toBe(8_000)
   })
 
-  it('accepts a multimodal chat compressor that can also generate audio', async () => {
-    providerLookup.mockReturnValue(makeProvider({ id: 'qwencloud' }))
-    modelLookup.mockReturnValue(
-      makeModel({
-        id: 'qwencloud::qwen3-omni-flash',
-        providerId: 'qwencloud',
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
-        capabilities: [MODEL_CAPABILITY.AUDIO_GENERATION],
-        inputModalities: [MODALITY.TEXT, MODALITY.AUDIO],
-        outputModalities: [MODALITY.TEXT, MODALITY.AUDIO]
-      })
-    )
-    expect(await resolveCompressionModel('qwencloud::qwen3-omni-flash', CONVERSATION)).not.toBeNull()
+  const catalog = new URL('../../../../../packages/provider-registry/data/', import.meta.url)
+  const registry = new RegistryLoader({
+    models: fileURLToPath(new URL('models.json', catalog)),
+    providers: fileURLToPath(new URL('providers.json', catalog)),
+    providerModels: fileURLToPath(new URL('provider-models.json', catalog))
   })
 
-  it('rejects a music generator even when its catalog lists text input and output', async () => {
-    providerLookup.mockReturnValue(makeProvider({ id: 'openrouter' }))
-    modelLookup.mockReturnValue(
-      makeModel({
-        id: 'openrouter::lyria-3-pro-preview',
-        providerId: 'openrouter',
-        apiModelId: 'google/lyria-3-pro-preview',
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
-        capabilities: [MODEL_CAPABILITY.AUDIO_GENERATION],
-        inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
-        outputModalities: [MODALITY.TEXT, MODALITY.AUDIO]
-      })
-    )
-    expect(await resolveCompressionModel('openrouter::lyria-3-pro-preview', CONVERSATION)).toBeNull()
+  it.each([
+    ['qwencloud', 'qwen3-omni-flash', true],
+    ['qwencloud', 'qwen-omni-turbo', true],
+    ['openrouter', 'openai/gpt-audio', true],
+    ['openrouter', 'google/lyria-3-pro-preview', false]
+  ] as const)('resolves %s %s for compression only when it supports chat', async (providerId, apiModelId, chat) => {
+    const offer = registry.findOverride(providerId, apiModelId)
+    assert.isNotNull(offer)
+    const preset = registry.findModel(offer.modelId)
+    assert.isNotNull(preset)
+    const model = mergePresetModel(preset, offer, providerId)
+    providerLookup.mockReturnValue(makeProvider({ id: providerId }))
+    modelLookup.mockReturnValue(model)
+    const descriptor = await resolveCompressionModel(model.id, CONVERSATION)
+    if (chat) expect(descriptor?.languageModel.modelId).toBe(apiModelId)
+    else expect(descriptor).toBeNull()
   })
 
   it.each([MODEL_CAPABILITY.EMBEDDING, MODEL_CAPABILITY.RERANK, MODEL_CAPABILITY.AUDIO_GENERATION])(

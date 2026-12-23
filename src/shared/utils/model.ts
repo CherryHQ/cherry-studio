@@ -85,9 +85,12 @@ export const isTextToImageModel = (model: Model): boolean =>
   model.capabilities.includes(MODEL_CAPABILITY.IMAGE_GENERATION) &&
   !model.capabilities.includes(MODEL_CAPABILITY.REASONING)
 
-// These providers explicitly offer Omni Flash on Chat Completions despite its audio-generation capability.
-const isOmniChatModel = (model: Model): boolean =>
-  (model.providerId === 'qwencloud' || model.providerId === 'dashscope') && getRawModelId(model) === 'qwen3-omni-flash'
+// Music generators can also list text input and output. Require a chat signal before admitting audio models.
+const isAudioChatModel = (model: Model): boolean =>
+  model.supportsChat === true ||
+  (isFunctionCallingModel(model) &&
+    model.inputModalities?.includes(MODALITY.TEXT) === true &&
+    model.outputModalities?.includes(MODALITY.TEXT) === true)
 
 export const isNonChatModel = (model: Model): boolean =>
   model.supportsChat === false ||
@@ -96,7 +99,7 @@ export const isNonChatModel = (model: Model): boolean =>
   isRerankModel(model) ||
   isGenerateImageModel(model) ||
   isGenerateVideoModel(model) ||
-  (isGenerateAudioModel(model) && !isOmniChatModel(model)) ||
+  (isGenerateAudioModel(model) && !isAudioChatModel(model)) ||
   isSpeechToTextModel(model)
 
 /**
