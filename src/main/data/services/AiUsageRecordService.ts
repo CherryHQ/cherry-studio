@@ -2054,7 +2054,13 @@ export function mergeMessageUsageProjection(
   const normalizedMessageOwned: MessageOwnedStats = messageOwned.runtimeTiming
     ? {
         runtimeTiming: messageOwned.runtimeTiming,
-        ...(messageOwned.contextTokens !== undefined ? { contextTokens: messageOwned.contextTokens } : {})
+        ...(messageOwned.contextTokens !== undefined ? { contextTokens: messageOwned.contextTokens } : {}),
+        // The retry baseline must survive every projection rebuild during
+        // the retried attempt, or an approval continuation later in that
+        // attempt would re-charge the failed attempt's usage.
+        ...(messageOwned.taskTokenBudgetBaselineTokens !== undefined
+          ? { taskTokenBudgetBaselineTokens: messageOwned.taskTokenBudgetBaselineTokens }
+          : {})
       }
     : messageOwned
   return { ...normalizedMessageOwned, ...projection }
@@ -2548,6 +2554,26 @@ export class AiUsageRecordService {
 
   getMessageUsageProjection(ref: MessageRef): MessageUsageProjection {
     return getMessageUsageProjectionTx(application.get('DbService').getDb(), ref)
+  }
+
+  /**
+   * Tokens recorded by earlier attempts of the same message row before its
+   * latest in-place retry reset (`resetAssistantForRetry` stamps the
+   * baseline into message stats). Task-token-budget seeding on an approval
+   * continuation subtracts this baseline so a retry's fresh budget is not
+   * pre-charged with the failed attempt's usage, while the failed
+   * attempt's billing history stays intact. Absent baseline = 0.
+   */
+  getMessageTaskTokenBudgetBaseline(ref: MessageRef): number {
+    const row = application
+      .get('DbService')
+      .getDb()
+      .select({ stats: messageTable.stats })
+      .from(messageTable)
+      .where(eq(messageTable.id, ref.id))
+      .get()
+    const baseline = row?.stats?.taskTokenBudgetBaselineTokens
+    return typeof baseline === 'number' && Number.isFinite(baseline) && baseline > 0 ? Math.floor(baseline) : 0
   }
 
   refreshMessageProjection(ref: MessageRef, { publishDataChange = true } = {}): void {

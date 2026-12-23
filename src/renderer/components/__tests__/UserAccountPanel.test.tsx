@@ -535,6 +535,13 @@ describe('UserAccountPanel', () => {
       )
     )
     expect(request).not.toHaveBeenCalledWith('navigation.open_route_in_main', { path: '/settings/profile' })
+
+    // Settle the hover card before ending the test: leaving the pointer over
+    // the content leaves Radix's close timer pending, and a timer that fires
+    // after jsdom teardown surfaces as an unhandled `window is not defined`
+    // error that fails the whole shard even though every assertion passed.
+    await user.unhover(screen.getByRole('button', { name: '查看用量详情' }))
+    await waitFor(() => expect(screen.queryByRole('progressbar', { name: '30 天额度' })).not.toBeInTheDocument())
   })
 
   it('does not label a failed plan lookup as unsubscribed and lets the user retry', async () => {

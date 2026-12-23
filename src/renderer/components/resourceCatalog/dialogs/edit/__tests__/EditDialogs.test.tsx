@@ -13,6 +13,7 @@ import type * as ReactI18next from 'react-i18next'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import type * as UsePreferenceModule from '@data/hooks/usePreference'
 import type * as UseModelModule from '@renderer/hooks/useModel'
 import { toast } from '@renderer/services/toast'
 import type { AgentDetail } from '@renderer/types/resourceCatalog'
@@ -35,6 +36,23 @@ vi.mock('@renderer/components/EmojiPicker', () => ({
     </button>
   )
 }))
+
+// Task-budget hint follows the global cap; other preference keys delegate to
+// the real hook so the remaining dialog tests keep their defaults.
+const globalTaskBudgetState = vi.hoisted(() => ({ value: 0 }))
+
+vi.mock('@data/hooks/usePreference', async (importOriginal) => {
+  const actual = await importOriginal<typeof UsePreferenceModule>()
+  return {
+    ...actual,
+    usePreference: ((...args: [key: string, options?: unknown]) => {
+      if (args[0] === 'chat.task.token_budget') {
+        return [globalTaskBudgetState.value, vi.fn()]
+      }
+      return (actual.usePreference as (...a: unknown[]) => unknown)(...args)
+    }) as unknown as typeof actual.usePreference
+  }
+})
 
 const {
   applyReorderedListMock,
@@ -452,6 +470,10 @@ vi.mock('react-i18next', async (importOriginal) => {
           'library.config.basic.tag_empty': 'No tags',
           'library.config.basic.tag_placeholder': 'Select tag',
           'library.config.basic.tag_search': 'Search tags',
+          'library.config.basic.task_confirm': 'Confirm before running tools',
+          'library.config.basic.task_token_budget': 'Task token budget',
+          'library.config.basic.task_token_budget_inherit_global': 'Global budget (50000 tokens)',
+          'library.config.basic.task_token_budget_unlimited': 'Unlimited',
           'library.config.basic.temperature': 'Temperature',
           'library.config.basic.top_p': 'Top-P',
           'library.config.dialogs.edit.advanced_tab': 'Advanced',
@@ -638,7 +660,8 @@ beforeAll(() => {
 
 beforeEach(() => {
   promptProcessorMock.mockReset().mockImplementation(({ prompt }: { prompt: string }) => prompt)
-  // IPC always answers with a promise.
+  globalTaskBudgetState.value = 0
+  // The settings page reads the heartbeat document on open; IPC always answers with a promise.
   ipcRequestMock
     .mockReset()
     .mockImplementation(async (route: string) =>
@@ -1893,6 +1916,112 @@ describe('edit dialogs', () => {
         })
       })
     )
+  })
+
+  it('saves the task confirm opt-out and a per-task token budget', async () => {
+    render(
+      <AssistantEditDialog
+        open
+        resource={{
+          ...ASSISTANT,
+          settings: {
+            ...ASSISTANT.settings,
+            enableTaskConfirm: false,
+            enableTaskTokenBudget: false
+          }
+        }}
+        onOpenChange={vi.fn()}
+      />
+    )
+
+    const taskConfirmSwitch = await screen.findByRole('switch', { name: 'Confirm before running tools' })
+    expect(taskConfirmSwitch).not.toBeChecked()
+    fireEvent.click(taskConfirmSwitch)
+
+    const budgetSwitch = await screen.findByRole('switch', { name: 'Task token budget' })
+    expect(budgetSwitch).not.toBeChecked()
+    fireEvent.click(budgetSwitch)
+
+    const budgetInput = await screen.findByDisplayValue('0')
+    // 0 is the explicit-unlimited value: merely focusing and blurring the
+    // field must not clamp it up to the 1,000 minimum for positive caps.
+    fireEvent.focus(budgetInput)
+    fireEvent.blur(budgetInput)
+    expect(budgetInput).toHaveValue('0')
+
+    fireEvent.focus(budgetInput)
+    fireEvent.change(budgetInput, { target: { value: '50000' } })
+    fireEvent.blur(budgetInput)
+    expect(budgetInput).toHaveValue('50000')
+
+    await waitFor(() =>
+      expect(updateAssistantMock).toHaveBeenCalledWith({
+        body: expect.objectContaining({
+          settings: expect.objectContaining({
+            enableTaskConfirm: true,
+            enableTaskTokenBudget: true,
+            taskTokenBudget: 50000
+          })
+        })
+      })
+    )
+
+    // Typing 0 back also commits unlimited, not the 1,000 positive minimum.
+    fireEvent.focus(budgetInput)
+    fireEvent.change(budgetInput, { target: { value: '0' } })
+    fireEvent.blur(budgetInput)
+    expect(budgetInput).toHaveValue('0')
+
+    // Autosave sends only dirty fields, so the switches (unchanged since
+    // the previous save) are absent from this payload.
+    await waitFor(() =>
+      expect(updateAssistantMock).toHaveBeenCalledWith({
+        body: expect.objectContaining({
+          settings: expect.objectContaining({
+            taskTokenBudget: 0
+          })
+        })
+      })
+    )
+  })
+
+  it('labels the task budget as inherited when the assistant override is off', async () => {
+    globalTaskBudgetState.value = 50000
+    render(
+      <AssistantEditDialog
+        open
+        resource={{
+          ...ASSISTANT,
+          settings: {
+            ...ASSISTANT.settings,
+            enableTaskTokenBudget: false
+          }
+        }}
+        onOpenChange={vi.fn()}
+      />
+    )
+
+    // A positive global cap applies, so the editor shows the inherited value
+    // instead of "Unlimited".
+    expect(await screen.findByText('Global budget (50000 tokens)')).toBeInTheDocument()
+  })
+
+  it('labels the task budget as unlimited when no global cap applies', async () => {
+    render(
+      <AssistantEditDialog
+        open
+        resource={{
+          ...ASSISTANT,
+          settings: {
+            ...ASSISTANT.settings,
+            enableTaskTokenBudget: false
+          }
+        }}
+        onOpenChange={vi.fn()}
+      />
+    )
+
+    expect(await screen.findByText('Unlimited')).toBeInTheDocument()
   })
 
   it('finishes polishing off-page and restores the Assistant prompt when returning', async () => {

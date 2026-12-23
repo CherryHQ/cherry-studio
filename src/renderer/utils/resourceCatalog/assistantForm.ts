@@ -42,6 +42,11 @@ export interface AssistantFormState {
   streamOutput: boolean
   maxToolCalls: number
   enableMaxToolCalls: boolean
+  /** Task pre-flight confirm: ask before auto-running web / MCP / subtask tools. */
+  enableTaskConfirm: boolean
+  /** Per-task total-token budget. 0 = unlimited. */
+  taskTokenBudget: number
+  enableTaskTokenBudget: boolean
   enableBrowser: boolean
   mcpMode: AssistantSettings['mcpMode']
   /** `settings.replyLanguage` in the Agent form's shape, so both share the reply language select. */
@@ -94,6 +99,9 @@ export function initialAssistantFormState(assistant: Assistant): AssistantFormSt
     streamOutput: settings.streamOutput ?? true,
     maxToolCalls: settings.maxToolCalls ?? DEFAULT_ASSISTANT_SETTINGS.maxToolCalls,
     enableMaxToolCalls: settings.enableMaxToolCalls ?? true,
+    enableTaskConfirm: settings.enableTaskConfirm ?? true,
+    taskTokenBudget: settings.taskTokenBudget ?? 0,
+    enableTaskTokenBudget: settings.enableTaskTokenBudget ?? false,
     enableBrowser: settings.enableBrowser ?? true,
     mcpMode: mcpMode.success ? mcpMode.data : DEFAULT_ASSISTANT_SETTINGS.mcpMode,
     languageMode: settings.replyLanguage?.mode ?? 'off',
@@ -175,6 +183,11 @@ export function diffAssistantUpdate(
     ...(baseline.streamOutput !== form.streamOutput ? { streamOutput: form.streamOutput } : {}),
     ...(baseline.maxToolCalls !== form.maxToolCalls ? { maxToolCalls: form.maxToolCalls } : {}),
     ...(baseline.enableMaxToolCalls !== form.enableMaxToolCalls ? { enableMaxToolCalls: form.enableMaxToolCalls } : {}),
+    ...(baseline.enableTaskConfirm !== form.enableTaskConfirm ? { enableTaskConfirm: form.enableTaskConfirm } : {}),
+    ...(baseline.taskTokenBudget !== form.taskTokenBudget ? { taskTokenBudget: form.taskTokenBudget } : {}),
+    ...(baseline.enableTaskTokenBudget !== form.enableTaskTokenBudget
+      ? { enableTaskTokenBudget: form.enableTaskTokenBudget }
+      : {}),
     ...(baseline.enableBrowser !== form.enableBrowser ? { enableBrowser: form.enableBrowser } : {}),
     ...(baseline.mcpMode !== form.mcpMode ? { mcpMode: form.mcpMode } : {}),
     ...(replyLanguage ? { replyLanguage } : {}),

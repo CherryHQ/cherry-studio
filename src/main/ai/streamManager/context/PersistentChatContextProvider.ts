@@ -40,12 +40,21 @@ import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model
 import { getKnowledgeBaseIdsFromParts, hasClearContextPart } from '@shared/data/types/uiParts'
 import { applyMaxMessagesWindow } from '@shared/utils/contextSettings'
 
+import { wrapCompressionModelForUsageTracking } from '../../contextBuild/compressionUsage'
 import { resolveMinContextWindow } from '../../contextBuild/resolveContextWindow'
 import { resolveInputRoom } from '../../contextBuild/resolveInputRoom'
 import { resolveOutputReservation } from '../../contextBuild/resolveOutputReservation'
 import { resolveRequestContextSettings } from '../../contextBuild/resolveRequestContextSettings'
 import { toModelMessages } from '../../messages/messageRules'
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
+// oxlint-disable-next-line barrel/closed -- Leaf budget helpers only; the aiSdk barrel would pull Agent/buildAgentParams into this provider.
+import { ToolLoopTerminalError } from '../../runtime/aiSdk/loop/toolLoopTermination'
+// oxlint-disable-next-line barrel/closed -- Leaf budget helpers only; the aiSdk barrel would pull Agent/buildAgentParams into this provider.
+import {
+  createTaskTokenBudgetAssert,
+  resolveTaskBudgetPriorUsedTokens,
+  resolveTaskTokenBudget
+} from '../../runtime/aiSdk/params/taskTokenBudget'
 import { wrapSteerReminder } from '../../steerReminder'
 import { resolveModelTokenDialect, type TokenDialect } from '../../tokens/dialect'
 import type { AiStreamRequest } from '../../types'
@@ -108,6 +117,16 @@ function resolveAssistantContextOverride(assistantId: string | undefined): Conte
   if (!assistantId) return undefined
   try {
     return assistantDataService.getById(assistantId).settings.contextSettings
+  } catch {
+    return undefined
+  }
+}
+
+/** Assistant row for resolving the per-task token budget at turn-start; missing/deleted → uncapped, mirroring `buildAgentParams`. */
+function resolveAssistantForTokenBudget(assistantId: string | undefined) {
+  if (!assistantId) return undefined
+  try {
+    return assistantDataService.getById(assistantId)
   } catch {
     return undefined
   }
@@ -484,7 +503,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         toCompactionSink(
           assistantPlaceholders.map(({ placeholder }) => placeholder.id),
           subscriber
-        )
+        ),
+        assistantPlaceholders[0]?.placeholder.id
       )
       const knowledgeBaseIds = getKnowledgeBaseIdsFromParts(userMessage.data.parts ?? [])
       const models_ = assistantPlaceholders.map(({ model, placeholder, rootSpan }) => ({
@@ -573,6 +593,14 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     const [{ span: rootSpan }] = turnRootSpans
 
     try {
+      // Capture the pre-retry usage total BEFORE turn-start compaction runs:
+      // its summarize usage is recorded against the reused retry row, and the
+      // retry reset below must stamp the baseline without it — otherwise the
+      // new attempt's compaction cost is subtracted away as if it belonged to
+      // the failed attempt.
+      const preRetryStats = messageService.getById(target.id).stats
+      const taskTokenBudgetBaselineTokens =
+        preRetryStats?.totalTokens ?? (preRetryStats?.inputTokens ?? 0) + (preRetryStats?.outputTokens ?? 0)
       const {
         messages: history,
         retainedContext,
@@ -584,7 +612,9 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         [model],
         assistantId,
         contextSettingsOverride,
-        toCompactionSink([target.id], subscriber)
+        toCompactionSink([target.id], subscriber),
+        target.id,
+        taskTokenBudgetBaselineTokens
       )
       const request = this.buildStreamRequest(
         req.topicId,
@@ -620,7 +650,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       // Reset only after all async context preparation and the final admission succeed. This atomic
       // update deliberately does not write topic.activeNodeId, so retrying an off-path branch cannot
       // activate it.
-      const resetMessage = messageService.resetAssistantForRetry(target.id)
+      const resetMessage = messageService.resetAssistantForRetry(target.id, { taskTokenBudgetBaselineTokens })
       const listeners: StreamListener[] = [
         subscriber,
         new PersistenceListener({
@@ -736,7 +766,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         [model],
         assistantId,
         contextSettingsOverride,
-        toCompactionSink([anchor.id], subscriber)
+        toCompactionSink([anchor.id], subscriber),
+        anchor.id
       )
       return {
         topicId: req.topicId,
@@ -844,7 +875,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         [model],
         assistantId,
         contextSettingsOverride,
-        toCompactionSink([placeholder.id], subscriber)
+        toCompactionSink([placeholder.id], subscriber),
+        placeholder.id
       )
       const history = withSteerReminder(compactedHistory)
       return {
@@ -942,7 +974,20 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     assistantId: string | undefined,
     assistantContextOverride?: ContextSettingsOverride | null,
     /** Reports the turn-start fold to the UI; absent when there is no subscriber. */
-    notify?: CompactionSink
+    notify?: CompactionSink,
+    /**
+     * The assistant message this turn will stream into (first sink id for
+     * multi-model turns). The fold's summarize call is charged to it, so the
+     * turn's token budget seed and per-call breakdown include the fold.
+     */
+    assistantMessageId?: string,
+    /**
+     * Pre-retry usage total captured before this fold (retry path only). The
+     * retry reset stamps it as the budget baseline only after the fold, so
+     * the fold's own budget seed must subtract it explicitly instead of the
+     * not-yet-updated baseline on the reused row.
+     */
+    taskTokenBudgetBaselineTokens?: number
   ): Promise<{
     messages: CherryUIMessage[]
     retainedContext: RetainedContext
@@ -1080,14 +1125,46 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       // otherwise be handed a 128k-derived budget and overflow immediately.
       const compressionWindow = compressionModel.contextWindow ?? minContextWindow
       const maxOutputTokens = resolveCompressionOutputTokens(compressionWindow)
-      compactionSink(anchorId, { status: 'compacting', phase: 'turn-start', startedAt })
-      const summary = await summarizeModelMessages(modelMessages, compressionModel.languageModel, {
-        maxOutputTokens,
-        maxInputTokens: Math.max(
-          COMPACTION_MIN_INPUT_BUDGET,
-          Math.floor((compressionWindow - maxOutputTokens) * COMPACTION_INPUT_SAFETY_RATIO)
-        )
+      // #25333: a multi-chunk fold bills several summarize calls before
+      // `buildAgentParams` can seed (and refuse) the stream, so charge each
+      // chunk to this fold's running task usage and refuse the NEXT chunk
+      // once the cap is reached. The seed is the persisted projection minus
+      // the retry baseline — the same seed the stream-start guard uses. On
+      // the retry path the baseline is not stamped yet (the reset runs after
+      // this fold), so the caller-passed pre-retry total stands in for it;
+      // without it the fold would pre-charge the failed attempt's usage to
+      // the new attempt and refuse chunks the fresh budget still affords.
+      // Assistant-less turns stay uncapped, mirroring `buildAgentParams`.
+      const foldAssistant = resolveAssistantForTokenBudget(assistantId)
+      const foldBudgetTokens = foldAssistant ? resolveTaskTokenBudget(foldAssistant) : undefined
+      let foldUsedTokens =
+        foldBudgetTokens !== undefined
+          ? resolveTaskBudgetPriorUsedTokens(assistantMessageId, taskTokenBudgetBaselineTokens)
+          : 0
+      const assertFoldWithinBudget = createTaskTokenBudgetAssert({
+        budgetTokens: foldBudgetTokens,
+        getUsedTokens: () => foldUsedTokens
       })
+      compactionSink(anchorId, { status: 'compacting', phase: 'turn-start', startedAt })
+      const summary = await summarizeModelMessages(
+        modelMessages,
+        wrapCompressionModelForUsageTracking({
+          descriptor: compressionModel,
+          messageId: assistantMessageId,
+          sourceAssistantId: assistantId,
+          onTotalTokens: (totalTokens) => {
+            foldUsedTokens += totalTokens
+          },
+          onBeforeGenerate: assertFoldWithinBudget
+        }),
+        {
+          maxOutputTokens,
+          maxInputTokens: Math.max(
+            COMPACTION_MIN_INPUT_BUDGET,
+            Math.floor((compressionWindow - maxOutputTokens) * COMPACTION_INPUT_SAFETY_RATIO)
+          )
+        }
+      )
       // Every exit below clears the spinner — a fold that produced nothing and a
       // fold that threw both continue with un-compacted history, so leaving
       // "compacting…" on screen would misreport a turn that is really running.
@@ -1128,6 +1205,21 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       return serve(served)
     } catch (error) {
       const reason = compactionFailureReason(error)
+      // A task-budget refusal is terminal, not a compaction failure to degrade
+      // from: serving the un-compacted history would let the stream open a
+      // billed main call past the cap (the stream-start guard is only a
+      // backstop when the refusal happened after billed chunks). Settle the
+      // anchor as failed, then propagate the canonical budget error.
+      if (error instanceof ToolLoopTerminalError && error.i18nKey === 'task_token_budget_reached') {
+        compactionSink(anchorId, {
+          status: 'failed',
+          reason,
+          phase: 'turn-start',
+          startedAt,
+          completedAt: new Date().toISOString()
+        })
+        throw error
+      }
       logger.warn('durable compaction failed; serving marker-applied history', { topicId, reason })
       compactionSink(anchorId, {
         status: 'failed',
