@@ -35,7 +35,7 @@ import {
   parseCherryIpAvatarSpec
 } from '@shared/utils/cherryIpAvatar'
 
-export const UNSELECTED_COLOR_SWATCH_CLASS =
+const UNSELECTED_COLOR_SWATCH_CLASS =
   'border border-foreground/40 dark:border-foreground/65 focus-visible:border-ring dark:focus-visible:border-ring'
 
 const RANDOM_AVATAR_EMOJIS = [
