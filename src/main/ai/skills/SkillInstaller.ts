@@ -738,6 +738,30 @@ export class SkillInstaller {
   }
 
   /**
+   * Compute the baseline hash and report nested `.git` metadata in the SAME traversal.
+   * Callers that validate a managed tree against concurrent external edits need both
+   * facts from one pass: a separate `.git` scan after hashing opens a window where a
+   * save (or a new repository) lands between the hash and the scan and is missed.
+   */
+  async computeContentHashInspection(
+    skillDir: string,
+    options: { ignoredRelativePaths?: readonly string[] } = {}
+  ): Promise<{ contentHash: string; hasGitMetadata: boolean }> {
+    const skillMdPath = await findSkillMdPath(skillDir)
+    if (!skillMdPath) {
+      throw new SkillImportError('SKILL_DIRECTORY_NOT_FOUND', `SKILL.md not found in ${skillDir}`)
+    }
+    const hash = createHash('sha256')
+    const ignored = new Set(options.ignoredRelativePaths ?? [])
+    const state = { hasGitMetadata: false }
+    await this.updateDirectoryHash(hash, skillDir, '', ignored, state)
+    return {
+      contentHash: `${SKILL_DIRECTORY_CONTENT_HASH_PREFIX_V2}${hash.digest('hex')}`,
+      hasGitMetadata: state.hasGitMetadata
+    }
+  }
+
+  /**
    * Compute the pre-executability, pre-canonicalization baseline for skills installed
    * before mode bits entered the fingerprint. The released format sorted by raw name,
    * hashed the on-disk relative path (so `skill.md` stayed lowercase) and ignored
@@ -832,7 +856,8 @@ export class SkillInstaller {
     hash: ReturnType<typeof createHash>,
     directory: string,
     relativeDirectory: string,
-    ignored: ReadonlySet<string>
+    ignored: ReadonlySet<string>,
+    state?: { hasGitMetadata: boolean }
   ): Promise<void> {
     const entries = await fs.promises.readdir(directory, { withFileTypes: true })
     // Sort by the canonical hash path so a top-level `skill.md` and its normalized
@@ -853,7 +878,10 @@ export class SkillInstaller {
 
     for (const entry of entries) {
       const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name
-      if (this.isGitMetadataPath(relativePath)) continue
+      if (this.isGitMetadataPath(relativePath)) {
+        if (state) state.hasGitMetadata = true
+        continue
+      }
       if (ignored.has(relativePath)) continue
 
       const fullPath = path.join(directory, entry.name)
@@ -862,7 +890,7 @@ export class SkillInstaller {
 
       if (stats.isDirectory()) {
         hash.update(`D:${Buffer.byteLength(relativePath)}:`).update(relativePath)
-        await this.updateDirectoryHash(hash, fullPath, relativePath, ignored)
+        await this.updateDirectoryHash(hash, fullPath, relativePath, ignored, state)
       } else if (stats.isFile()) {
         // Canonicalize the top-level descriptor for hashing so `skill.md` and `SKILL.md`
         // with identical bytes share a baseline. The copy still preserves the on-disk

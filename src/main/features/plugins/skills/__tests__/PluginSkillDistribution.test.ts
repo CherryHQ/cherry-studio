@@ -757,6 +757,99 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
         installSpy.mockRestore()
       }
     })
+
+    it('rejects an edit saved between the final guard and the package swap, restoring it from the backup', async () => {
+      const codexSkill = path.join(tempRoot, 'home', '.codex', 'skills', 'during-swap-skill')
+      await fs.promises.mkdir(path.join(codexSkill, 'scripts'), { recursive: true })
+      await fs.promises.writeFile(
+        path.join(codexSkill, 'SKILL.md'),
+        '---\nname: During Swap Skill\ndescription: CLI skill\nversion: 1.0.0\n---\n# v1\n'
+      )
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v1\n')
+      const installed = await importSystemSkill(manager, { directoryPath: codexSkill })
+      const installedDir = skillService.getInstalledSkillDirectory(installed)
+
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v2\n')
+      const check = await checkLegacySkillRemoteUpdate(installed.id)
+      expect(check).toMatchObject({ state: 'available', localChanges: false })
+      if (check.state !== 'available') throw new Error('Expected an available system update')
+
+      // Save an external edit immediately after the before-swap guard has read the
+      // installed tree, simulating a save that lands while the guard hashes later
+      // files. The swap must abort and restore the quarantined tree with the edit.
+      const originalInstall = manager.installStagedDirectoryDirect.bind(manager)
+      const installSpy = vi.spyOn(manager, 'installStagedDirectoryDirect').mockImplementationOnce(async (options) => {
+        const originalGuard = options.beforeSwapGuard
+        return originalInstall({
+          ...options,
+          beforeSwapGuard: async () => {
+            await originalGuard?.()
+            await fs.promises.writeFile(path.join(installedDir, 'scripts', 'run.sh'), 'echo during-swap\n')
+          }
+        })
+      })
+      try {
+        await expect(
+          applyLegacySkillRemoteUpdate({
+            skillId: installed.id,
+            revision: check.revision,
+            overwriteLocalChanges: false
+          })
+        ).rejects.toMatchObject({ code: skillErrorCodes.REMOTE_STALE })
+
+        await expect(fs.promises.readFile(path.join(installedDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe(
+          'echo during-swap\n'
+        )
+        expect(agentGlobalSkillService.getById(installed.id)?.contentHash).toBe(installed.contentHash)
+      } finally {
+        installSpy.mockRestore()
+      }
+    })
+
+    it('does not adopt a post-publication edit as the new baseline', async () => {
+      const codexSkill = path.join(tempRoot, 'home', '.codex', 'skills', 'post-publish-skill')
+      await fs.promises.mkdir(path.join(codexSkill, 'scripts'), { recursive: true })
+      await fs.promises.writeFile(
+        path.join(codexSkill, 'SKILL.md'),
+        '---\nname: Post Publish Skill\ndescription: CLI skill\nversion: 1.0.0\n---\n# v1\n'
+      )
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v1\n')
+      const installed = await importSystemSkill(manager, { directoryPath: codexSkill })
+      const installedDir = skillService.getInstalledSkillDirectory(installed)
+
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v2\n')
+      const expectedBaseline = await new SkillInstaller().computeContentHash(codexSkill)
+      const check = await checkLegacySkillRemoteUpdate(installed.id)
+      expect(check).toMatchObject({ state: 'available', localChanges: false })
+      if (check.state !== 'available') throw new Error('Expected an available system update')
+
+      // Save an external edit after the plugin commit has published the new tree
+      // (projection already persisted its digest) but before Apply returns.
+      const originalInstall = manager.installStagedDirectoryDirect.bind(manager)
+      const installSpy = vi.spyOn(manager, 'installStagedDirectoryDirect').mockImplementationOnce(async (options) => {
+        const result = await originalInstall(options)
+        await fs.promises.writeFile(path.join(installedDir, 'scripts', 'run.sh'), 'echo after-publish\n')
+        return result
+      })
+      try {
+        const updated = await applyLegacySkillRemoteUpdate({
+          skillId: installed.id,
+          revision: check.revision,
+          overwriteLocalChanges: false
+        })
+        expect(updated.id).toBe(installed.id)
+        await expect(fs.promises.readFile(path.join(installedDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe(
+          'echo after-publish\n'
+        )
+        // The baseline stays the checked snapshot digest, so the edit is visible as
+        // a local change instead of being adopted invisibly.
+        expect(agentGlobalSkillService.getById(installed.id)?.contentHash).toBe(expectedBaseline)
+        const recheck = await checkLegacySkillRemoteUpdate(installed.id)
+        expect(recheck).toMatchObject({ state: 'up_to_date', localChanges: true })
+      } finally {
+        installSpy.mockRestore()
+      }
+    })
   })
 
   describe('CherryIN marketplace and subscription distribution', () => {

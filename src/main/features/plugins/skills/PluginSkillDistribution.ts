@@ -278,6 +278,86 @@ async function hasNestedGitMetadata(rootDir: string): Promise<boolean> {
   return false
 }
 
+interface ManagedTreeInspection {
+  readonly contentHash: string
+  readonly hasGitMetadata: boolean
+}
+
+/**
+ * Inspect a managed tree in one traversal: baseline hash and nested `.git` presence
+ * from the same reads, so a save landing between a hash pass and a separate `.git`
+ * scan cannot slip past either check.
+ */
+async function inspectManagedTreeOnce(installedDir: string): Promise<ManagedTreeInspection> {
+  return systemSkillInstaller.computeContentHashInspection(installedDir)
+}
+
+/**
+ * Inspect a managed tree twice and require both passes to agree. A single sequential
+ * hash reads each file once, so an external save that lands after its file was read
+ * (while later files — or a trailing scan — are still being read) is invisible to that
+ * pass and would be discarded by the swap that follows. Two agreeing passes prove the
+ * observed tree was stable while it was read; any intervening save changes the second
+ * pass and aborts as stale instead of being silently overwritten.
+ */
+async function inspectManagedTreeStable(installedDir: string): Promise<ManagedTreeInspection> {
+  const first = await inspectManagedTreeOnce(installedDir)
+  const second = await inspectManagedTreeOnce(installedDir)
+  if (first.contentHash !== second.contentHash || first.hasGitMetadata !== second.hasGitMetadata) {
+    throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update check is stale')
+  }
+  return second
+}
+
+async function inspectionHasLocalChanges(
+  installedDir: string,
+  inspection: ManagedTreeInspection,
+  baselineHash: string
+): Promise<boolean> {
+  if (inspection.hasGitMetadata) return true
+  if (inspection.contentHash === baselineHash) return false
+  if (!isLegacyContentBaseline(baselineHash)) return true
+  try {
+    const legacyCurrentHash = await systemSkillInstaller.computeLegacyContentHash(installedDir)
+    return legacyCurrentHash !== baselineHash
+  } catch (error) {
+    logger.warn('Failed to compute legacy skill baseline for local-change check', {
+      error: error instanceof Error ? error.message : String(error)
+    })
+    return true
+  }
+}
+
+/**
+ * Pin the persisted baseline after a plugin-backed publication to the hash of the
+ * bytes that were checked and installed (`expectedContentHash`), never to a digest
+ * recomputed from whatever is on disk after publication. Projection already persists
+ * that digest for a clean install; an external save landing after projection computed
+ * its digest (during plugin finalization or afterwards) must surface as a local
+ * change on the next Check, not be adopted as the new baseline — adopting the
+ * on-disk digest would make that edit invisible and let a later Apply discard it
+ * without overwrite consent. The snapshot/staged/install hashes agree for a clean
+ * install (`.git` and symlinks are stripped and excluded from the hash, descriptor
+ * casing is canonicalized, and copies preserve exec bits), so pinning the expected
+ * hash is a no-op in the clean case and corrective only when a post-publication
+ * edit raced the projection digest.
+ */
+async function pinPublishedBaseline(skillId: string, expectedContentHash: string): Promise<void> {
+  try {
+    await skillService.runSkillMutationExclusive(async () => {
+      const row = agentGlobalSkillService.getById(skillId)
+      if (row && row.contentHash !== expectedContentHash) {
+        agentGlobalSkillService.update(skillId, { contentHash: expectedContentHash })
+      }
+    })
+  } catch (error) {
+    logger.warn('Failed to pin published skill baseline to the installed digest', {
+      skillId,
+      error: error instanceof Error ? error.message : String(error)
+    })
+  }
+}
+
 async function hasManagedLocalChanges(
   installedDir: string,
   currentHash: string,
@@ -701,20 +781,11 @@ async function resyncSystemSkill(
       if (!updated) {
         throw new Error(`Plugin "${pluginId}" did not project re-synced system skill: ${skill.folderName}`)
       }
-      // Persist the verified installed-tree digest (projection excludes `.git`
-      // recursively) instead of the snapshot digest so nested Git metadata cannot
-      // poison the baseline.
-      try {
-        const installedDir = skillService.getInstalledSkillDirectory(updated)
-        const verifiedHash = await systemSkillInstaller.computeContentHash(installedDir)
-        if (updated.contentHash !== verifiedHash) {
-          agentGlobalSkillService.update(updated.id, { contentHash: verifiedHash })
-        }
-      } catch {
-        if (updated.contentHash !== contentHash) {
-          agentGlobalSkillService.update(updated.id, { contentHash })
-        }
-      }
+      // Pin the baseline to the snapshot digest of the bytes just installed. Never
+      // adopt a digest recomputed from the on-disk tree here: an edit saved after
+      // projection computed its digest would become the baseline and disappear from
+      // the next Check's local-change detection.
+      await pinPublishedBaseline(updated.id, contentHash)
       return agentGlobalSkillService.getById(updated.id) ?? updated
     } finally {
       await safeRemoveDirectory(stagingRoot)
@@ -1453,7 +1524,8 @@ async function applySystemFileSkillUpdate(
       }
       await assertLocalUpdateSourceInBounds(fetched.canonicalPath)
       const lockedDir = skillService.getInstalledSkillDirectory(lockedSkill)
-      const lockedCurrentHash = await systemSkillInstaller.computeContentHash(lockedDir)
+      const lockedInspection = await inspectManagedTreeOnce(lockedDir)
+      const lockedCurrentHash = lockedInspection.contentHash
       const lockedRevision = createRemoteRevision({
         skillId: options.skillId,
         sourceUrl: lockedSkill.sourceUrl,
@@ -1464,7 +1536,7 @@ async function applySystemFileSkillUpdate(
       if (lockedRevision !== options.revision || remoteHash === lockedSkill.contentHash) {
         throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update check is stale')
       }
-      const lockedLocalChanges = await hasManagedLocalChanges(lockedDir, lockedCurrentHash, lockedSkill.contentHash)
+      const lockedLocalChanges = await inspectionHasLocalChanges(lockedDir, lockedInspection, lockedSkill.contentHash)
       if (lockedLocalChanges && !options.overwriteLocalChanges) {
         throw new SkillRemoteUpdateError(
           skillErrorCodes.REMOTE_LOCAL_CHANGES,
@@ -1490,40 +1562,10 @@ async function applySystemFileSkillUpdate(
     const stagingRoot = path.join(application.getPath('feature.plugins.staging'), `system-update-${randomUUID()}`)
     try {
       const packageRoot = await stageSingleSkillTree(fetched.snapshotDir, stagingRoot)
-      // Re-validate after staging so an editor save during the copy is rejected
-      // before the package swap instead of being silently overwritten.
-      await skillService.runSkillMutationExclusive(async () => {
-        const fresh = agentGlobalSkillService.getById(options.skillId)
-        if (
-          !fresh ||
-          fresh.id !== validated.skillId ||
-          !fresh.sourcePluginId ||
-          fresh.sourcePluginId !== validated.sourcePluginId ||
-          fresh.sourceUrl !== expectedSourceUrl ||
-          fresh.contentHash !== expectedBaseline
-        ) {
-          throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update provenance changed')
-        }
-        const freshDir = skillService.getInstalledSkillDirectory(fresh)
-        const freshCurrentHash = await systemSkillInstaller.computeContentHash(freshDir)
-        const freshRevision = createRemoteRevision({
-          skillId: options.skillId,
-          sourceUrl: fresh.sourceUrl,
-          baselineHash: fresh.contentHash,
-          currentHash: freshCurrentHash,
-          remoteHash
-        })
-        if (freshRevision !== options.revision || remoteHash === fresh.contentHash) {
-          throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update check is stale')
-        }
-        const freshLocalChanges = await hasManagedLocalChanges(freshDir, freshCurrentHash, fresh.contentHash)
-        if (freshLocalChanges && !options.overwriteLocalChanges) {
-          throw new SkillRemoteUpdateError(
-            skillErrorCodes.REMOTE_LOCAL_CHANGES,
-            'Skill has local changes that require explicit overwrite'
-          )
-        }
-      })
+      // No post-staging re-validation pass here: it repeated the early locked check
+      // without adding a guarantee the final guards (inside the plugin commit lock,
+      // immediately before and immediately after the swap) do not already provide.
+      // An editor save during staging is caught by those stable guards instead.
       const overrides = new Map<string, PluginSkillProjectionOverride>([
         [
           validated.sourcePluginSkillPath,
@@ -1535,6 +1577,7 @@ async function applySystemFileSkillUpdate(
           }
         ]
       ])
+      let swapGuardInspection: ManagedTreeInspection | null = null
       const { projectedSkills } = await manager.installStagedDirectoryDirect({
         fetched: {
           sourceKind: 'local',
@@ -1553,9 +1596,11 @@ async function applySystemFileSkillUpdate(
         expectedSkillIds: [validated.skillId],
         expectedSkillContentHashes: new Map([[validated.skillId, validated.contentHash]]),
         // Re-validate the managed tree inside the plugin commit lock, immediately before
-        // the package swap: an external-editor save that landed while the package was
-        // parsed/copied (after the post-staging check above released the skill lock)
-        // changes the tree hash and revision, so abort instead of silently discarding it.
+        // the package swap, with a STABLE inspection: two agreeing hash+`.git` passes.
+        // A single pass reads each file once, so an external save landing after its
+        // file was read (while later files are hashed) would pass the revision check
+        // on the stale digest and then be discarded by the swap. The double pass
+        // changes digest if the tree moved during the guard, aborting as stale.
         // No skill lock is taken here: this already runs under the plugin lock, and the
         // projection below re-acquires the skill lock in the same plugin->skill order.
         beforeSwapGuard: async () => {
@@ -1571,19 +1616,72 @@ async function applySystemFileSkillUpdate(
             throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update provenance changed')
           }
           const freshDir = skillService.getInstalledSkillDirectory(fresh)
-          const freshCurrentHash = await systemSkillInstaller.computeContentHash(freshDir)
+          const freshInspection = await inspectManagedTreeStable(freshDir)
+          swapGuardInspection = freshInspection
           const freshRevision = createRemoteRevision({
             skillId: options.skillId,
             sourceUrl: fresh.sourceUrl,
             baselineHash: fresh.contentHash,
-            currentHash: freshCurrentHash,
+            currentHash: freshInspection.contentHash,
             remoteHash
           })
           if (freshRevision !== options.revision || remoteHash === fresh.contentHash) {
             throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update check is stale')
           }
-          const freshLocalChanges = await hasManagedLocalChanges(freshDir, freshCurrentHash, fresh.contentHash)
+          const freshLocalChanges = await inspectionHasLocalChanges(freshDir, freshInspection, fresh.contentHash)
           if (freshLocalChanges && !options.overwriteLocalChanges) {
+            throw new SkillRemoteUpdateError(
+              skillErrorCodes.REMOTE_LOCAL_CHANGES,
+              'Skill has local changes that require explicit overwrite'
+            )
+          }
+        },
+        // Validate the quarantined previous tree after the rename-aside, still inside
+        // the plugin commit lock and before any DB commit: this closes the remaining
+        // window between the before-swap guard's last read and the rename. An edit
+        // that landed in that window travelled with the old tree into the backup, so
+        // its stable digest (or a newly appeared `.git`) differs from the guard's
+        // inspection and aborts here — the manager then restores the backup, edit
+        // included, instead of deleting it after commit. Path-based writers can no
+        // longer reach the backup path after the rename, and the double pass also
+        // catches a writer still holding the old tree open during this inspection.
+        afterSwapGuard: async (previousPackageDir) => {
+          const fresh = agentGlobalSkillService.getById(options.skillId)
+          if (
+            !fresh ||
+            fresh.id !== validated.skillId ||
+            !fresh.sourcePluginId ||
+            fresh.sourcePluginId !== validated.sourcePluginId ||
+            fresh.sourceUrl !== expectedSourceUrl ||
+            fresh.contentHash !== expectedBaseline
+          ) {
+            throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update provenance changed')
+          }
+          const backupSkillDir =
+            validated.sourcePluginSkillPath === '.'
+              ? previousPackageDir
+              : path.join(previousPackageDir, validated.sourcePluginSkillPath)
+          const backupInspection = await inspectManagedTreeStable(backupSkillDir)
+          const backupRevision = createRemoteRevision({
+            skillId: options.skillId,
+            sourceUrl: fresh.sourceUrl,
+            baselineHash: fresh.contentHash,
+            currentHash: backupInspection.contentHash,
+            remoteHash
+          })
+          if (
+            backupRevision !== options.revision ||
+            remoteHash === fresh.contentHash ||
+            (swapGuardInspection !== null && backupInspection.hasGitMetadata !== swapGuardInspection.hasGitMetadata)
+          ) {
+            throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update check is stale')
+          }
+          const backupLocalChanges = await inspectionHasLocalChanges(
+            backupSkillDir,
+            backupInspection,
+            fresh.contentHash
+          )
+          if (backupLocalChanges && !options.overwriteLocalChanges) {
             throw new SkillRemoteUpdateError(
               skillErrorCodes.REMOTE_LOCAL_CHANGES,
               'Skill has local changes that require explicit overwrite'
@@ -1597,18 +1695,12 @@ async function applySystemFileSkillUpdate(
           `Plugin "${validated.sourcePluginId}" did not project updated system skill: ${validated.folderName}`
         )
       }
-      // Persist the verified installed-tree digest instead of the snapshot digest so a
-      // submodule `.git` that survived snapshotting cannot poison the baseline. The
-      // projection already excludes `.git` recursively; verify the installed tree.
-      try {
-        const installedDir = skillService.getInstalledSkillDirectory(updated)
-        const verifiedHash = await systemSkillInstaller.computeContentHash(installedDir)
-        if (updated.contentHash !== verifiedHash) {
-          agentGlobalSkillService.update(updated.id, { contentHash: verifiedHash })
-        }
-      } catch {
-        // If the installed tree cannot be hashed, keep the projection digest.
-      }
+      // Pin the baseline to the checked snapshot digest of the bytes just installed.
+      // Never adopt a digest recomputed from the on-disk tree here: an edit saved
+      // after projection computed its digest (during plugin finalization or after)
+      // would become the baseline and disappear from local-change detection, letting
+      // a later Apply discard it without overwrite consent.
+      await pinPublishedBaseline(updated.id, remoteHash)
       const applied = agentGlobalSkillService.getById(updated.id)
       if (!applied) throw new Error(`Skill disappeared after remote update: ${options.skillId}`)
       return applied

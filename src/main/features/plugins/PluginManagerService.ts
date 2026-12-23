@@ -765,6 +765,14 @@ export class PluginManagerService extends BaseService {
      * with the installed package untouched.
      */
     readonly beforeSwapGuard?: () => Promise<void>
+    /**
+     * Re-validate the previous package tree after it has been renamed aside (but before
+     * any DB commit) inside the plugin commit lock. Throwing aborts the commit and
+     * restores the previous package, so an external edit that landed after
+     * `beforeSwapGuard` read that tree (but before the rename) is preserved instead of
+     * being deleted with the backup.
+     */
+    readonly afterSwapGuard?: (previousPackageDir: string) => Promise<void>
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const parsed = await parsePluginPackage(options.fetched.packageRoot, {
       fallbackName: options.fetched.fallbackName,
@@ -795,7 +803,8 @@ export class PluginManagerService extends BaseService {
       expectExistingInstallation: options.expectExistingInstallation,
       expectedSkillIds: options.expectedSkillIds,
       expectedSkillContentHashes: options.expectedSkillContentHashes,
-      beforeSwapGuard: options.beforeSwapGuard
+      beforeSwapGuard: options.beforeSwapGuard,
+      afterSwapGuard: options.afterSwapGuard
     })
   }
 
@@ -823,6 +832,14 @@ export class PluginManagerService extends BaseService {
      * with the installed package untouched.
      */
     readonly beforeSwapGuard?: () => Promise<void>
+    /**
+     * Re-validate the previous package tree after it has been renamed aside (but before
+     * any DB commit) inside the plugin commit lock. Throwing aborts the commit and
+     * restores the previous package, so an external edit that landed after
+     * `beforeSwapGuard` read that tree (but before the rename) is preserved instead of
+     * being deleted with the backup.
+     */
+    readonly afterSwapGuard?: (previousPackageDir: string) => Promise<void>
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const pluginId = params.parsed.id
     return this.getPluginLock(pluginId).runExclusive(async () => {
@@ -914,6 +931,15 @@ export class PluginManagerService extends BaseService {
         }
         await fs.promises.rename(tmpDest, finalPackageDir)
         swapped = true
+
+        // The previous tree is now quarantined in `backupDir`: path-based external
+        // writers can no longer reach it, so re-validating it here closes the window
+        // between `beforeSwapGuard` finishing its reads and the rename above. A throw
+        // lands in the catch below, which removes the new package and restores the
+        // backup (with any intervening edit) to the installed path.
+        if (hasBackup) {
+          await params.afterSwapGuard?.(backupDir)
+        }
 
         // Re-parse against the final installed packagePath and pluginDataDir
         finalParsed = await parsePluginPackage(finalPackageDir, {
