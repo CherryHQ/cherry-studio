@@ -812,6 +812,38 @@ describe('createGhCliGitHubAdapter', () => {
     ])
   })
 
+  it('passes --admin only when a workspace merge explicitly bypasses branch protection', async () => {
+    const { provider } = createMockVcs()
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === 'api' && args.includes('graphql')) {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                pullRequest: {
+                  state: 'MERGED',
+                  headRefName: 'feat/admin',
+                  headRefOid: 'oid-80',
+                  isCrossRepository: false,
+                  headRepository: { name: 'cherry-studio' },
+                  headRepositoryOwner: { login: 'CherryHQ' },
+                  autoMergeRequest: null
+                }
+              }
+            }
+          })
+        }
+      }
+      return { stdout: '' }
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    await adapter.mergePullRequest('/repo', 80, 'squash', false, undefined, undefined, true)
+
+    const mergeCall = calls.find((args) => args[0] === 'pr' && args[1] === 'merge')
+    expect(mergeCall).toEqual(['pr', 'merge', '80', '-R', 'github.com/CherryHQ/cherry-studio', '--squash', '--admin'])
+  })
+
   it('rejects unresolved conflicts before branch creation, staging, or committing', async () => {
     const vcs = createMockVcs({ branch: 'main', dirtyCount: 1, hasConflicts: true })
     const { runner } = createMockGh(() => ({ stdout: '' }))
@@ -1441,6 +1473,7 @@ describe('createGhCliGitHubAdapter', () => {
           stdout: JSON.stringify({
             data: {
               repository: {
+                viewerPermission: 'ADMIN',
                 mergeCommitAllowed: false,
                 squashMergeAllowed: true,
                 rebaseMergeAllowed: true,
@@ -1474,6 +1507,7 @@ describe('createGhCliGitHubAdapter', () => {
     const detail = await pagedAdapter.getPullRequestDetail('/repo', 90)
     expect(gqlPageCalls).toBe(2)
     expect(detail?.allowedMergeMethods).toEqual(['squash', 'rebase'])
+    expect(detail?.viewerIsAdmin).toBe(true)
     expect(detail?.reviewThreads.map((t) => t.id)).toEqual(['PRRT_1', 'PRRT_2'])
     expect(detail?.reviewThreads[0].commentsTruncated).toBe(true)
     expect(detail?.reviewThreads[1].commentsTruncated).toBeUndefined()
@@ -3062,6 +3096,7 @@ describe('review workflow mutations', () => {
       id: 'PR_kwDOnode',
       viewerLogin: '1lck',
       viewerCanWrite: true,
+      viewerIsAdmin: false,
       viewerCanUpdateBranch: true,
       headRefExists: false,
       allowedMergeMethods: ['squash', 'rebase'],
@@ -3075,6 +3110,40 @@ describe('review workflow mutations', () => {
     expect(detail?.reviewThreads[0]).toMatchObject({ side: 'LEFT' })
     expect(detail?.reviewThreads[0]?.comments[0]).toMatchObject({ isBot: false, viewerCanUpdate: true })
     expect(detail?.files[0]?.viewerViewedState).toBe('VIEWED')
+  })
+
+  it('maps admin permission and passes --admin for repo merge bypass', async () => {
+    const { provider } = createMockVcs()
+    const adminPayload = {
+      data: {
+        ...reviewDetailPayload.data,
+        repository: { ...reviewDetailPayload.data.repository, viewerPermission: 'ADMIN' }
+      }
+    }
+    const { runner, calls } = createMockGh((args) => {
+      if (isDetailQuery(args)) return { stdout: JSON.stringify(adminPayload) }
+      return { stdout: JSON.stringify({ data: { repository: { pullRequest: { state: 'MERGED' } } } }) }
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    const detail = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 300)
+    expect(detail).toMatchObject({ viewerCanWrite: true, viewerIsAdmin: true })
+
+    calls.length = 0
+    await adapter.mergeRepoPullRequest(
+      'CherryHQ',
+      'cherry-studio',
+      300,
+      'squash',
+      false,
+      'feat/review',
+      undefined,
+      undefined,
+      undefined,
+      true
+    )
+    const mergeCall = calls.find((args) => args[0] === 'pr' && args[1] === 'merge')
+    expect(mergeCall).toEqual(['pr', 'merge', '300', '-R', 'github.com/CherryHQ/cherry-studio', '--squash', '--admin'])
   })
 
   it('submits pending line comments as one review over stdin, reusing the node id from the detail read', async () => {
