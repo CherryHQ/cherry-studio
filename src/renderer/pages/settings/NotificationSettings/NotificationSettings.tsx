@@ -28,6 +28,7 @@ const logger = loggerService.withContext('NotificationSettings')
 const NotificationSettings: FC = () => {
   const { t } = useTranslation()
   const categoryLabels = {
+    chat: t('notification.center.chat'),
     system: t('notification.center.system'),
     usage: t('notification.center.usage'),
     official: t('notification.center.official')
@@ -40,6 +41,7 @@ const NotificationSettings: FC = () => {
     knowledge: 'app.notification.knowledge.enabled',
     update: 'app.notification.update.enabled',
     'mini-app': 'app.notification.mini_app.enabled',
+    chat: 'app.notification.center.chat.enabled',
     system: 'app.notification.center.system.enabled',
     usage: 'app.notification.center.usage.enabled',
     official: 'app.notification.center.official.enabled',
@@ -73,7 +75,7 @@ const NotificationSettings: FC = () => {
           {t('settings.notification.center')}
         </SettingTitle>
         <SettingDivider className={settingsFlatDividerClassName} />
-        {(['system', 'usage', 'official'] as const).map((category) => (
+        {(['chat', 'system', 'usage', 'official'] as const).map((category) => (
           <Fragment key={category}>
             <SettingRow id={`setting-notifications-${category}-center`} className="scroll-mt-6">
               <SettingRowTitle>{categoryLabels[category]}</SettingRowTitle>

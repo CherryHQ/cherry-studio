@@ -21,6 +21,8 @@ Open `Settings → Notifications`, where you will find these independent toggles
 These notifications use the operating system's notification center. If you do not receive any alerts, check whether your system allows Cherry Studio to send notifications (macOS "Notifications", Windows "Notifications and Actions").
 {% endhint %}
 
+Besides system popups, the **Notification center** group under `Settings → Notifications` controls whether chat, system, usage and official notices appear in the notification center. **Chat** is off by default to reduce noise from conversation completions; while it is off, chat completions and task results stay out of the notification center and do not count toward the unread badge, while system popups remain independently controlled by the switches above.
+
 ***
 
 ### Get Help and Submit Feedback

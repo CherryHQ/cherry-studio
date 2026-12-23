@@ -21,9 +21,15 @@ export type CreateNotificationRecordInput = Pick<
   'eventKey' | 'category' | 'kind' | 'title' | 'message' | 'createdAt'
 > & { target?: NotificationTarget | null; readAt?: number | null }
 
+type NotificationListOptions = {
+  /** Chat records remain stored for popups and activation, but stay out of the center while chat is off. */
+  excludeConversationTargets?: boolean
+}
+
 /** How long a notification stays visible; older records wait for the daily sweep. */
 export const NOTIFICATION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 const visible = () => and(isNull(table.dismissedAt), gt(table.createdAt, Date.now() - NOTIFICATION_RETENTION_MS))
+const excludeConversationTargets = () => sql`json_extract(${table.target}, '$.kind') IS NOT 'conversation'`
 const notifyChanged = () =>
   notifyDataApiDataChange([
     { endpoint: '/notifications', kind: 'membership' },
@@ -90,7 +96,7 @@ class NotificationRecordService {
     )
   }
 
-  list(query: Partial<ListNotificationsQuery> = {}): NotificationPage {
+  list(query: Partial<ListNotificationsQuery> = {}, options: NotificationListOptions = {}): NotificationPage {
     const { category, cursor: rawCursor, limit } = ListNotificationsQuerySchema.parse(query)
     const ordering = keysetOrdering(table.createdAt, table.id, { major: 'desc', tie: 'desc' })
     const cursor = decodeListCursor(rawCursor, asNumericKey, 'notifications')
@@ -98,7 +104,12 @@ class NotificationRecordService {
       .select()
       .from(table)
       .where(
-        and(visible(), category ? eq(table.category, category) : undefined, cursor ? ordering.where(cursor) : undefined)
+        and(
+          visible(),
+          category ? eq(table.category, category) : undefined,
+          options.excludeConversationTargets ? excludeConversationTargets() : undefined,
+          cursor ? ordering.where(cursor) : undefined
+        )
       )
       .orderBy(...ordering.orderBy)
       .limit(limit + 1)
@@ -108,11 +119,17 @@ class NotificationRecordService {
     return { items, nextCursor: rows.length > limit && last ? encodeCursor(last.createdAt, last.id) : undefined }
   }
 
-  unreadCount(): number {
+  unreadCount(options: NotificationListOptions = {}): number {
     return this.db
       .select({ count: count() })
       .from(table)
-      .where(and(visible(), isNull(table.readAt)))
+      .where(
+        and(
+          visible(),
+          isNull(table.readAt),
+          options.excludeConversationTargets ? excludeConversationTargets() : undefined
+        )
+      )
       .get()!.count
   }
 

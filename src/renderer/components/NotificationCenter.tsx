@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Drawer, DrawerContent, DrawerTitle, DropdownMenuItem, ScrollArea } from '@cherrystudio/ui'
 import { useDataChange, useInfiniteFlatItems, useInfiniteQuery, useMutation, useQuery } from '@data/hooks/useDataApi'
+import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { useOptionalTabsContext } from '@renderer/hooks/tab'
 import { useAppUpdateState } from '@renderer/hooks/useAppUpdateState'
@@ -350,6 +351,10 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
   const returnFocus = useRef(false)
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null)
   const { data: unread, refetch } = useQuery('/notifications/unread-count')
+  const [chatNotificationsEnabled] = usePreference('app.notification.center.chat.enabled')
+  useEffect(() => {
+    void refetch()
+  }, [chatNotificationsEnabled, refetch])
   const { trigger: markAllRead, isLoading: markingAllRead } = useMutation('POST', '/notifications/read-all', {
     refresh: ['/notifications', '/notifications/unread-count']
   })

@@ -1498,6 +1498,13 @@
       "description": "Agent file pane: tab width in columns, one of 2, 4, or 8 (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "app.notification.center.chat.enabled",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Show chat completion and task result notifications in the notification center"
+    },
+    {
       "targetKey": "app.notification.center.system.enabled",
       "type": "boolean",
       "defaultValue": true,

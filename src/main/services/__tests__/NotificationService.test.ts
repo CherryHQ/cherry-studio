@@ -15,6 +15,7 @@ import { BaseService } from '@main/core/lifecycle'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
 import { type WindowInfo, WindowType } from '@main/core/window/types'
 import { t } from '@main/i18n'
+import type { NotificationPage } from '@shared/data/api/schemas/notifications'
 import { NotificationRecordSchema, type TaskResultNotificationInput } from '@shared/data/types/notification'
 
 const originalPlatform = process.platform
@@ -896,6 +897,31 @@ describe('NotificationService', () => {
     emitCompletion()
     expect(notificationRecordService.list({}).items).toEqual([])
     expect(notificationRecordService.unreadCount()).toBe(0)
+  })
+
+  it('keeps chat notifications out of the notification center by default while popups still deliver', async () => {
+    mocks.preferenceValues['app.notification.center.chat.enabled'] = false
+    mocks.preferenceValues['app.notification.assistant.enabled'] = true
+    emitCompletion()
+    notificationRecordService.create({
+      eventKey: 'backup-visible',
+      category: 'system',
+      kind: 'backup-success',
+      title: 'Backup complete',
+      message: '',
+      createdAt: Date.now(),
+      target: null
+    })
+    expect(mocks.electronNotifications).toHaveLength(1)
+    expect(notificationRecordService.unreadCount()).toBe(2)
+    const center = async () =>
+      (await notificationHandlers['/notifications'].GET({ query: {} })) as unknown as NotificationPage
+    expect((await center()).items.map((record) => record.eventKey)).toEqual(['backup-visible'])
+    expect(await notificationHandlers['/notifications/unread-count'].GET({})).toEqual({ count: 1 })
+
+    mocks.preferenceValues['app.notification.center.chat.enabled'] = true
+    expect((await center()).items).toHaveLength(2)
+    expect(await notificationHandlers['/notifications/unread-count'].GET({})).toEqual({ count: 2 })
   })
 
   const taskResult = (overrides: Partial<TaskResultNotificationInput> = {}): TaskResultNotificationInput => ({
