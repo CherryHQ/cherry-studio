@@ -10,6 +10,7 @@ import { application } from '@application'
 import { formatPrivateKey, hasProviderConfig, type StringKeys } from '@cherrystudio/ai-core/provider'
 import type { CherryInProviderSettings } from '@cherrystudio/ai-sdk-provider'
 import { providerService, type ResolvedProviderApiKey } from '@main/data/services/ProviderService'
+import { t } from '@main/i18n'
 import { copilotService } from '@main/services/CopilotService'
 import { mergeHeaders } from '@main/utils/http'
 import { CHERRYAI_PROVIDER_ID, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
@@ -48,18 +49,23 @@ import {
   headersWithoutCredentials,
   routeToEndpoint
 } from '../utils/provider'
+import { withReasoningParamFallback } from '../utils/reasoningParamFallback'
+import { withSseKeepaliveFilter } from '../utils/sseKeepaliveFilter'
 import { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './ark'
 import { generateSignature } from './cherryai'
-import { buildCherryCloudProviderConfig } from './cherryCloud'
+import { buildCherryCloudProviderConfig, ModelUnavailableError } from './cherryCloud'
 import { buildCodexRequestHeaders, coerceCodexRequestBody } from './codex'
+import { getCodexClientVersion } from './codexClientVersion'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
+import { COMMAND_CODE_SESSION_HEADER } from './conversationHeader'
 import type { ServingAuthMethod, ServingCredentialReceipt } from './credential'
 import { normalizeComfyuiBaseUrl } from './custom/comfyui/comfyuiHttp'
+import { normalizeDashScopeResponsesCallIds } from './custom/dashscope/dashscopeResponsesCallIds'
 import { appendDashScopeWebExtractor } from './custom/dashscope/dashscopeWebExtractor'
 import { dmxapiUsesCustomTransport } from './custom/dmxapi/dmxapiImageRouting'
 import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint } from './endpoint'
 import { buildGrokCliRequestHeaders, rewriteGrokCliResponsesBody } from './grokCli'
-import { transformLmStudioRequestBody } from './lmstudio'
+import { createLmStudioAnthropicFetch, transformLmStudioRequestBody } from './lmstudio'
 import { isVertexMaasModelId, normalizeVertexCredentials } from './vertex'
 import { transformZhipuRequestBody } from './zhipuWebSearch'
 
@@ -74,6 +80,8 @@ interface BuilderContext {
   baseConfig: BaseConfig
   resolvedBaseUrl: string
   apiKeyOverride?: string
+  utilityTask?: boolean
+  routeOnly?: boolean
   endpointType?: EndpointType
   endpoint?: string
   aiSdkProviderId: StringKeys<AppProviderSettingsMap>
@@ -85,6 +93,8 @@ type ApiKeyBuilderContext = BuilderContext & {
 
 interface ProviderToAiSdkConfigOptions {
   apiKeyOverride?: string
+  utilityTask?: boolean
+  routeOnly?: boolean
   resolvedEndpoint?: ResolvedEndpoint
 }
 
@@ -112,6 +122,14 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
   }
   if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
     return formatApiHost(baseURL, appendApiVersion, 'v1beta')
+  }
+
+  // Google serves OpenAI-compatible chat under a separate prefix from native Gemini.
+  if (
+    endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    withoutTrailingSlash(baseURL.trim()) === 'https://generativelanguage.googleapis.com/v1beta'
+  ) {
+    return 'https://generativelanguage.googleapis.com/v1beta/openai'
   }
 
   // Provider-driven formatting (for providers without endpoint type info)
@@ -169,6 +187,7 @@ type ConfigBuilderEntry = {
 }
 
 function selectApiKey(ctx: BuilderContext): ApiKeyBuilderContext {
+  if (ctx.routeOnly) return { ...ctx, apiKeySelection: { attribution: 'unknown' } }
   const resolved = providerService.resolveApiKey(ctx.actualProvider.id, ctx.apiKeyOverride)
   return {
     ...ctx,
@@ -233,16 +252,22 @@ export async function resolveProviderAiSdkConfig(
     // for a key they never serve with.
     baseConfig: { baseURL, apiKey: '' },
     apiKeyOverride: options?.apiKeyOverride,
+    utilityTask: options?.utilityTask,
+    routeOnly: options?.routeOnly,
     endpointType,
     endpoint,
     aiSdkProviderId
   }
 
   const builders: ConfigBuilderEntry[] = [
-    { match: (p) => p.id === SystemProviderIds.copilot, build: withProviderAuth('oauth', buildCopilotConfig) },
+    { match: (p) => matchesPreset(p, SystemProviderIds.copilot), build: withProviderAuth('oauth', buildCopilotConfig) },
     {
       match: (p) => matchesPreset(p, SystemProviderIds.opencode),
       build: withSelectedApiKey(buildOpenCodeGoConfig)
+    },
+    {
+      match: (p) => matchesPreset(p, SystemProviderIds.commandcode),
+      build: withSelectedApiKey(buildCommandCodeConfig)
     },
     { match: (p) => p.id === OPENAI_CODEX_PROVIDER_ID, build: withProviderAuth('oauth', buildCodexConfig) },
     { match: (p) => p.id === GROK_CLI_PROVIDER_ID, build: withProviderAuth('oauth', buildGrokCliConfig) },
@@ -276,9 +301,13 @@ export async function resolveProviderAiSdkConfig(
     },
     // Zhipu chat is OpenAI-compatible, but BigModel's built-in web search rides the
     // tools array, which providerOptions cannot reach — the body transform moves the
-    // web_search marker into `tools` (see zhipuWebSearch.ts).
+    // web_search marker into `tools` (see zhipuWebSearch.ts). Z.AI global (zai)
+    // shares the same tool shape with its own `search_pro_jina` engine
+    // (see getWebSearchParams), so it rides the same transform via its
+    // `presetProviderId: zhipu` link — the explicit zai match keeps delivery
+    // if that grouping ever changes.
     {
-      match: (p, id) => id === 'openai-compatible' && matchesPreset(p, 'zhipu'),
+      match: (p, id) => id === 'openai-compatible' && (matchesPreset(p, 'zhipu') || matchesPreset(p, 'zai')),
       build: withSelectedApiKey((ctx) => {
         const config = buildOpenAICompatibleConfig(ctx)
         config.providerSettings.transformRequestBody = transformZhipuRequestBody
@@ -287,12 +316,30 @@ export async function resolveProviderAiSdkConfig(
     },
     // LM Studio's OpenAI-compatible endpoint expects bare base64 for images when
     // a message contains multiple image blocks. Keep single-image requests on
-    // the unchanged OpenAI data-URI format (lmstudio.ts).
+    // the unchanged OpenAI data-URI format (lmstudio/).
     {
       match: (p, id) => id === 'openai-compatible' && matchesPreset(p, SystemProviderIds.lmstudio),
       build: withSelectedApiKey((ctx) => {
         const config = buildOpenAICompatibleConfig(ctx)
         config.providerSettings.transformRequestBody = transformLmStudioRequestBody
+        return config
+      })
+    },
+    // LM Studio's Anthropic-compatible `/v1/messages` rejects requests without `max_tokens`.
+    // When a request omits `max_tokens`, resolve the active context window from `/api/v1/models`
+    // and inject an 80% output budget inside the LM Studio transport (lmstudio/).
+    {
+      match: (p, id) => id === 'anthropic' && matchesPreset(p, SystemProviderIds.lmstudio),
+      build: withSelectedApiKey((ctx) => {
+        const config = buildGenericProviderConfig(ctx)
+        if (!ctx.routeOnly) {
+          config.providerSettings.fetch = createLmStudioAnthropicFetch({
+            baseUrl: ctx.resolvedBaseUrl,
+            apiKey: ctx.baseConfig.apiKey,
+            extraHeaders: getExtraHeaders(ctx.actualProvider),
+            fallbackContextWindow: ctx.model.contextWindow
+          })
+        }
         return config
       })
     },
@@ -346,8 +393,13 @@ export async function resolveProviderAiSdkConfig(
             imageBaseURL: deriveImageBaseURL(ctx.actualProvider)
           }
         }
-        config.providerSettings.fetch = (input: RequestInfo | URL, init?: RequestInit) =>
-          customFetch(input, { ...init, body: appendDashScopeWebExtractor(init?.body) })
+        config.providerSettings.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+          const body = appendDashScopeWebExtractor(init?.body)
+          return customFetch(input, {
+            ...init,
+            body: ctx.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES ? normalizeDashScopeResponsesCallIds(body) : body
+          })
+        }
         return config
       })
     },
@@ -377,7 +429,11 @@ export async function resolveProviderAiSdkConfig(
     // Native image transports take precedence over the selected text adapter.
     { match: (_, id) => id === 'open-responses', build: withSelectedApiKey(buildOpenResponsesConfig) },
     {
-      match: (p, id) => id === 'openai-compatible' && isGenerateImageModel(model) && matchesPreset(p, 'minimax'),
+      match: (p, id) =>
+        id === 'openai-compatible' &&
+        isGenerateImageModel(model) &&
+        matchesPreset(p, 'minimax') &&
+        !model.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION),
       build: withSelectedApiKey((ctx) => ({
         providerId: 'minimax',
         endpoint: ctx.endpoint,
@@ -415,11 +471,13 @@ export async function resolveProviderAiSdkConfig(
   }
 
   const { config } = resolved
-  // Default every provider to the proxy-aware net.fetch base so the app proxy
-  // (ProxyService → session.setProxy) applies to provider HTTP traffic. Builders
-  // that install their own fetch wrapper (e.g. CherryAI request signing) compose
-  // on top of customFetch; `??=` preserves them rather than clobbering them.
-  config.providerSettings.fetch ??= customFetch
+  // Preserve provider-specific wrappers and the one-shot reasoning fallback (#24593).
+  const baseFetch = withReasoningParamFallback(config.providerSettings.fetch ?? customFetch)
+  // Other adapters can silently finish empty streams after removing heartbeats.
+  const isOpenAICompatibleChat =
+    config.providerId === 'openai-compatible' &&
+    (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpointType === undefined)
+  config.providerSettings.fetch = isOpenAICompatibleChat ? withSseKeepaliveFilter(baseFetch) : baseFetch
 
   return {
     config,
@@ -432,7 +490,7 @@ export async function resolveProviderAiSdkConfig(
 async function buildCopilotConfig(ctx: BuilderContext): Promise<ProviderConfig<'github-copilot-openai-compatible'>> {
   const storedHeaders = {} // TODO: read from PreferenceService if copilot headers are persisted
   const headers = mergeHeaders(COPILOT_DEFAULT_HEADERS, storedHeaders)
-  const { token } = await copilotService.getToken(null as any, headers)
+  const token = ctx.routeOnly ? '' : (await copilotService.getToken(headers)).token
 
   return {
     providerId: 'github-copilot-openai-compatible',
@@ -456,6 +514,23 @@ function buildOpenCodeGoConfig(ctx: BuilderContext): ProviderConfig {
   const headers = (config.providerSettings as { headers?: Record<string, string | undefined> }).headers
   const hasExplicitSession = Object.keys(headers ?? {}).some((name) => name.toLowerCase() === 'x-opencode-session')
   return hasExplicitSession ? config : { ...config, conversationHeader: 'x-opencode-session' }
+}
+
+function buildCommandCodeConfig(ctx: BuilderContext): ProviderConfig {
+  const config =
+    ctx.aiSdkProviderId === 'open-responses'
+      ? buildOpenResponsesConfig(ctx)
+      : ctx.aiSdkProviderId === 'openai-compatible'
+        ? buildOpenAICompatibleConfig(ctx)
+        : buildGenericProviderConfig(ctx)
+  const headers = (config.providerSettings as { headers?: Record<string, string | undefined> }).headers
+  const hasExplicitSession = Object.entries(headers ?? {}).some(
+    ([name, value]) =>
+      name.toLowerCase() === COMMAND_CODE_SESSION_HEADER.toLowerCase() &&
+      typeof value === 'string' &&
+      value.trim().length > 0
+  )
+  return hasExplicitSession ? config : { ...config, conversationHeader: COMMAND_CODE_SESSION_HEADER }
 }
 
 /**
@@ -489,7 +564,7 @@ function buildCodexConfig(ctx: BuilderContext): ProviderConfig<'openai'> {
   }
 }
 
-function buildCodexFetch() {
+export function buildCodexFetch() {
   // Token fetch + not-signed-in guard + 401 force-refresh retry live in
   // OAuthRuntimeService.authenticatedFetch; this wrapper only shapes the codex
   // request (headers + body coercion), re-applied with the fresh token on retry.
@@ -500,10 +575,11 @@ function buildCodexFetch() {
         input,
         init: {
           ...init,
-          headers: buildCodexRequestHeaders(init?.headers, {
-            accessToken: creds.accessToken,
-            accountId: creds.accountId ?? null
-          }),
+          headers: buildCodexRequestHeaders(
+            init?.headers,
+            { accessToken: creds.accessToken, accountId: creds.accountId ?? null },
+            getCodexClientVersion()
+          ),
           body: coerceCodexRequestBody(init?.body)
         }
       }),
@@ -584,6 +660,17 @@ async function buildCherryAIConfig(ctx: BuilderContext): Promise<ProviderConfig<
       includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions,
       headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) },
       fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        // The built-in free model needs a Cherry AI sign-in for conversations; utility tasks run signed out.
+        if (!ctx.utilityTask) {
+          const { phase } = await application.get('CherryCloudService').getStatus()
+          if (phase !== 'signed-in') {
+            // Same identity as OAuthAuthenticationRequiredError; the renderer routes managed Cherry providers to Account settings.
+            throw Object.assign(new ModelUnavailableError(t('chat.cherryai.sign_in_required')), {
+              i18nKey: 'chat.provider_sign_in_required',
+              providerId: CHERRYAI_PROVIDER_ID
+            })
+          }
+        }
         const signature = generateSignature({
           method: 'POST',
           path: '/chat/completions',
@@ -859,8 +946,32 @@ function buildAzureConfig(
   }
 }
 
+function stripGroqReasoningHistory(body: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(body.messages)) return body
+
+  const messages = body.messages.map((message: unknown) => {
+    if (
+      !message ||
+      typeof message !== 'object' ||
+      !('role' in message) ||
+      message.role !== 'assistant' ||
+      !('reasoning_content' in message)
+    ) {
+      return message
+    }
+    const stripped: Record<string, unknown> = { ...message }
+    delete stripped.reasoning_content
+    return stripped
+  })
+  return { ...body, messages }
+}
+
 function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'openai-compatible'> {
   const commonOptions = buildCommonOptions(ctx)
+  const isDirectGroqChat =
+    (ctx.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
+      (ctx.endpointType === undefined && ctx.aiSdkProviderId === 'openai-compatible')) &&
+    URL.parse(ctx.baseConfig.baseURL)?.origin === 'https://api.groq.com'
 
   return {
     providerId: 'openai-compatible',
@@ -869,7 +980,8 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
       ...ctx.baseConfig,
       ...commonOptions,
       name: ctx.actualProvider.id,
-      includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions
+      includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions,
+      ...(isDirectGroqChat && { transformRequestBody: stripGroqReasoningHistory })
     }
   }
 }

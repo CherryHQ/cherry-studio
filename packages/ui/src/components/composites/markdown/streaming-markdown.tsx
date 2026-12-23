@@ -1,5 +1,5 @@
-import { type ReactElement, useMemo } from 'react'
-import type { AnimateOptions, Components, PluginConfig } from 'streamdown'
+import { type ComponentType, type ReactElement, useMemo } from 'react'
+import type { AnimateOptions, BlockProps, Components, PluginConfig } from 'streamdown'
 import type { Pluggable } from 'unified'
 
 import { MarkdownCore } from './internal'
@@ -18,6 +18,8 @@ export interface StreamingMarkdownProps {
   footnoteLabel?: string
   animated?: false | AnimateOptions
   parseIncompleteMarkdown?: boolean
+  /** Override block rendering and provide the block source context for custom controls. */
+  BlockComponent?: ComponentType<BlockProps>
   /** Keep custom syntax intact when splitting the stream into renderable blocks. */
   parseMarkdownIntoBlocksFn?: (source: string) => string[]
   /** Preserve local file hrefs for a custom anchor while retaining URL hardening. */
@@ -48,6 +50,7 @@ export function StreamingMarkdown({
   footnoteLabel,
   animated,
   parseIncompleteMarkdown = true,
+  BlockComponent,
   parseMarkdownIntoBlocksFn,
   preserveFileLinkHrefs,
   additionalLinkProtocols,
@@ -64,6 +67,7 @@ export function StreamingMarkdown({
     <MarkdownCore
       id={id}
       mode="streaming"
+      BlockComponent={BlockComponent}
       parseIncompleteMarkdown={parseIncompleteMarkdown}
       parseMarkdownIntoBlocksFn={parseMarkdownIntoBlocksFn}
       components={components}

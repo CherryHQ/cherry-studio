@@ -1,3 +1,4 @@
+import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import type { UIMessageChunk } from 'ai'
 import { describe, expect, it } from 'vitest'
 
@@ -8,9 +9,9 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 
 import {
   DEFER_TOOL_OUTPUT_BYTES,
+  projectAgentNonTextPart,
   projectMessagePartForRenderer,
-  projectStreamChunkForRenderer,
-  shouldDeferToolOutput
+  projectStreamChunkForRenderer
 } from '../messageOutputProjection'
 
 const TOPIC_ID = 'agent-session:session-1'
@@ -19,10 +20,31 @@ const TOOL_CALL_ID = 'call-1'
 
 const small = { content: 'x'.repeat(16) }
 const large = { content: 'x'.repeat(DEFER_TOOL_OUTPUT_BYTES + 1) }
+it('publishes and invalidates the same archive address for an already-deferred result', () => {
+  const { patch, ref } = projectAgentNonTextPart(TOPIC_ID, {
+    type: 'part-put',
+    archiveMessageId: MESSAGE_ID,
+    partId: 'part',
+    part: {
+      type: 'dynamic-tool',
+      state: 'output-available',
+      toolName: 'read',
+      toolCallId: TOOL_CALL_ID,
+      input: {},
+      output: {
+        $deferredToolResult: { topicId: 'old-topic', toolCallId: 'old-call', messageId: MESSAGE_ID, partId: 'part' }
+      }
+    }
+  })
+  expect(ref).toEqual({ topicId: TOPIC_ID, toolCallId: TOOL_CALL_ID, messageId: MESSAGE_ID, partId: 'part' })
+  expect(patch.part).toMatchObject({ output: { $deferredToolResult: ref } })
+})
+
 const largeAgentWebSearch = {
   content: [
     {
       id: '70536f0b-1',
+      webProviderId: 'tavily',
       title: 'Entertainment news',
       url: 'https://example.com/news',
       content: 'x'.repeat(DEFER_TOOL_OUTPUT_BYTES + 1)
@@ -70,21 +92,59 @@ const blob = (key: string, n: number) => ({
 })
 
 describe('message tool-output projection', () => {
-  it('delivers a large replacement on the same call with a fresh cache identity', () => {
+  it('retains the App affordance without sending the full input or result for deferred tool output', () => {
+    const text = 'result'.repeat(10_000)
+    const metadata = {
+      type: 'mcp',
+      app: { serverId: 'server', serverKey: 'key', toolName: 'tool', resourceUri: 'ui://example/view' },
+      appInput: { privateInput: 'do not project this' }
+    }
+    const outputs = [
+      { metadata, content: [{ type: 'text', text }] },
+      {
+        $persistedToolOutput: {
+          fileEntryId: 'entry-1',
+          vfsFilename: 'vfs_1234.txt',
+          head: text.slice(0, 10),
+          tail: text.slice(-10),
+          totalChars: text.length,
+          totalLines: 1,
+          shape: 'mcp-content',
+          metadata
+        }
+      }
+    ]
+    for (const output of outputs) {
+      const projected = projectMessagePartForRenderer(partWith(output), TOPIC_ID, MESSAGE_ID)
+      if (!('output' in projected) || !isDeferredToolOutput(projected.output))
+        throw new Error('Expected deferred output')
+      expect(projected.output.hasMcpApp).toBe(true)
+      const bytes = JSON.stringify(projected.output)
+      expect(bytes).not.toContain(metadata.appInput.privateInput)
+      expect(Buffer.byteLength(bytes)).toBeLessThan(DEFER_TOOL_OUTPUT_BYTES)
+    }
+  })
+
+  it('keeps latest-value references stable and invalidates details on replacement', () => {
     const parts = (value: string) => [projectMessagePartForRenderer(partWith(value), TOPIC_ID, MESSAGE_ID)]
     const first = { id: MESSAGE_ID, role: 'assistant' as const, parts: parts('a'.repeat(64 * 1024)) }
     const state: TopicProjectionState = { kind: 'topic', topicId: TOPIC_ID, executions: [] }
     const projection = new MessageProjection({ ...state, messages: [first] })
     let view = projection.snapshot()
     projection.subscribe((update) => {
+      if (update.type === 'parts') throw new Error('Expected a structural update')
       view = applyMessageProjectionUpdate(view, update)!
     })
     const replacement = { ...first, parts: parts('b'.repeat(64 * 1024)) }
-    projection.update({ ...state, messages: [replacement] }, true)
+    const revision = view.revision
+    projection.updateAccepted({ ...state, messages: [replacement] }, true, [
+      { topicId: TOPIC_ID, messageId: MESSAGE_ID, toolCallId: TOOL_CALL_ID }
+    ])
+    expect(view.revision).toBe(revision + 1)
+    expect(view.messages[0]).toEqual(first)
     expect(view.messages[0]).toEqual(replacement)
-    expect(view.messages[0]).not.toEqual(first)
     expect(parts('b'.repeat(64 * 1024))).toEqual(replacement.parts)
-    projection.update({ ...state, messages: [{ ...first, parts: [] }] }, true)
+    projection.updateAccepted({ ...state, messages: [{ ...first, parts: [] }] }, true)
     expect(view.messages[0].parts).toEqual([])
     projection.dispose()
   })
@@ -106,13 +166,12 @@ describe('message tool-output projection', () => {
       $deferredToolResult: {
         topicId: TOPIC_ID,
         messageId: MESSAGE_ID,
-        toolCallId: TOOL_CALL_ID,
-        revision: expect.any(String)
+        toolCallId: TOOL_CALL_ID
       }
     })
   })
 
-  it.each(['stored', 'live'])('serializes an oversized %s output once for its reference revision', (source) => {
+  it.each(['stored', 'live'])('serializes an oversized %s output once for its deferred reference', (source) => {
     let serialized = false
     const output = {
       toJSON() {
@@ -131,8 +190,7 @@ describe('message tool-output projection', () => {
         $deferredToolResult: {
           topicId: TOPIC_ID,
           messageId: MESSAGE_ID,
-          toolCallId: TOOL_CALL_ID,
-          revision: 'f99105333335ffd61379190d826704fc729bff3bff5108aace70af36fe80d670'
+          toolCallId: TOOL_CALL_ID
         }
       }
     })
@@ -149,6 +207,15 @@ describe('message tool-output projection', () => {
     if (!deferred) expect(projected.output).toBe(output)
   })
 
+  it('keeps a redirected page associated with its input in a deferred fetch preview', () => {
+    const fetch = {
+      metadata: { ...largeAgentWebSearch.metadata, name: 'web_fetch' },
+      content: [{ ...largeAgentWebSearch.content[0], sourceUrlIndex: 1 }]
+    }
+    const projected = projectMessagePartForRenderer(partWith(fetch), TOPIC_ID, MESSAGE_ID)
+    expect(projected).toMatchObject({ output: { skeleton: { content: [{ sourceUrlIndex: 1 }] } } })
+  })
+
   it('keeps a bounded citation skeleton for an oversized agent lookup', () => {
     const projected = projectMessagePartForRenderer(partWith(largeAgentWebSearch), TOPIC_ID, MESSAGE_ID) as unknown as {
       output: {
@@ -159,7 +226,7 @@ describe('message tool-output projection', () => {
       }
     }
 
-    expect(projected.output.skeleton?.content[0]).toMatchObject({ id: '70536f0b-1' })
+    expect(projected.output.skeleton?.content[0]).toMatchObject({ id: '70536f0b-1', webProviderId: 'tavily' })
     expect(projected.output.skeleton?.content[0].content.length).toBeLessThan(
       largeAgentWebSearch.content[0].content.length
     )
@@ -270,7 +337,6 @@ describe('message tool-output projection', () => {
       output: unknown
     }
     expect(projected.output).toBe(deep)
-    expect(shouldDeferToolOutput(deep)).toBe(false)
   })
 
   it('does nothing without a message id to address the result by', () => {
@@ -305,8 +371,7 @@ describe('message tool-output projection', () => {
       $deferredToolResult: {
         topicId: TOPIC_ID,
         messageId: MESSAGE_ID,
-        toolCallId: TOOL_CALL_ID,
-        revision: expect.any(String)
+        toolCallId: TOOL_CALL_ID
       },
       excerpt: { head: 'first lines', tail: 'last lines', totalChars: 200_000, totalLines: 5_000 }
     })
@@ -329,8 +394,7 @@ describe('message tool-output projection', () => {
       $deferredToolResult: {
         topicId: TOPIC_ID,
         messageId: MESSAGE_ID,
-        toolCallId: TOOL_CALL_ID,
-        revision: expect.any(String)
+        toolCallId: TOOL_CALL_ID
       },
       excerpt: { head: 'head-1', tail: 'tail-1', totalChars: 1000, totalLines: 10 }
     })
@@ -358,5 +422,155 @@ describe('message tool-output projection', () => {
     expect(new TextEncoder().encode(JSON.stringify(projected.output)).length).toBeLessThanOrEqual(
       DEFER_TOOL_OUTPUT_BYTES
     )
+  })
+
+  it('strips redundant canonicalTool.output from callProviderMetadata and resultProviderMetadata when projecting tool results', () => {
+    const oversizedText = 'x'.repeat(64 * 1024)
+    const canonicalWithOutput = {
+      kind: 'read',
+      filePath: '/repo/large.txt',
+      output: oversizedText
+    }
+    const storedPart = {
+      type: 'dynamic-tool',
+      state: 'output-available',
+      toolName: 'Read',
+      toolCallId: TOOL_CALL_ID,
+      input: { file_path: '/repo/large.txt' },
+      output: oversizedText,
+      callProviderMetadata: { cherry: { canonicalTool: canonicalWithOutput } },
+      resultProviderMetadata: { cherry: { canonicalTool: canonicalWithOutput } }
+    } as unknown as CherryMessagePart
+
+    const projected = projectMessagePartForRenderer(storedPart, TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: unknown
+      callProviderMetadata?: { cherry?: { canonicalTool?: Record<string, unknown> } }
+      resultProviderMetadata?: { cherry?: { canonicalTool?: Record<string, unknown> } }
+    }
+
+    expect(isDeferredToolOutput(projected.output)).toBe(true)
+    expect(projected.callProviderMetadata?.cherry?.canonicalTool).toEqual({
+      kind: 'read',
+      filePath: '/repo/large.txt'
+    })
+    expect(projected.resultProviderMetadata?.cherry?.canonicalTool).toEqual({
+      kind: 'read',
+      filePath: '/repo/large.txt'
+    })
+    expect(JSON.stringify(projected).length).toBeLessThan(2048)
+  })
+})
+
+describe('deferred plan outcomes', () => {
+  const longText = 'x'.repeat(33 * 1024)
+  const base = {
+    type: 'dynamic-tool',
+    toolCallId: TOOL_CALL_ID,
+    state: 'output-available',
+    input: { todos: [{ content: 'Step', status: 'pending' }] }
+  } as const
+  it.each([
+    { toolName: 'TodoWrite', output: { isError: true, content: [{ type: 'text', text: longText }] } },
+    { toolName: 'todo_write', output: { isError: true, content: longText } },
+    {
+      toolName: 'TaskUpdate',
+      input: { taskId: '1', status: 'completed' },
+      output: { success: false, error: longText }
+    },
+    { toolName: 'TaskGet', input: { taskId: '1' }, output: { content: { isError: true, error: longText } } },
+    { toolName: 'TaskList', output: { isError: true }, resultProviderMetadata: { provider: { text: longText } } }
+  ])('retains $toolName failure metadata for history and live updates', (fields) => {
+    const part = { ...base, ...fields }
+    const history = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID)
+    const live = projectAgentNonTextPart(TOPIC_ID, {
+      type: 'part-put',
+      archiveMessageId: MESSAGE_ID,
+      partId: 'part',
+      part
+    }).patch.part
+    for (const projected of [history, live]) {
+      expect(projected).toMatchObject({
+        output: { $deferredToolResult: { toolCallId: TOOL_CALL_ID } },
+        callProviderMetadata: { cherry: { canonicalTool: { status: 'failed' } } }
+      })
+      expect(projected).not.toHaveProperty('callProviderMetadata.cherry.canonicalTool.output')
+      expect(JSON.stringify(projected)).not.toContain(longText)
+    }
+  })
+  it('retains builtin todo_write failure metadata without transport metadata', () => {
+    const projected = projectMessagePartForRenderer(
+      { ...base, type: 'tool-todo_write', output: { isError: true, content: longText } },
+      TOPIC_ID,
+      MESSAGE_ID
+    )
+    expect(projected).toHaveProperty('output.$deferredToolResult')
+    expect(projected).toHaveProperty('callProviderMetadata.cherry.canonicalTool', {
+      kind: 'todo_write',
+      rawName: 'todo_write',
+      todos: [],
+      status: 'failed'
+    })
+  })
+  it.each([
+    { toolName: 'TodoWrite', preliminary: false },
+    { toolName: 'TodoWrite', preliminary: true },
+    { toolName: 'todo_write', preliminary: false },
+    { toolName: 'todo_write', preliminary: true }
+  ])(
+    'does not stamp $toolName success or preliminary results (preliminary $preliminary)',
+    ({ toolName, preliminary }) => {
+      const projected = projectMessagePartForRenderer(
+        { ...base, toolName, preliminary, output: { isError: preliminary, content: longText } },
+        TOPIC_ID,
+        MESSAGE_ID
+      )
+      expect(projected).toHaveProperty('output.$deferredToolResult')
+      expect(projected).not.toHaveProperty('callProviderMetadata.cherry.canonicalTool.status', 'failed')
+    }
+  )
+
+  it('projects ordinary saved MCP media markers to valid preview resources while preserving structuredContent (Findings #2 & #6)', () => {
+    const structuredSentinel = { type: 'image', mimeType: 'image/png', data: 'keep-me' }
+    const part = {
+      type: 'dynamic-tool',
+      state: 'output-available',
+      toolName: 'mcp_shot',
+      toolCallId: TOOL_CALL_ID,
+      input: {},
+      output: {
+        content: [
+          { type: 'image_ref', fileEntryId: 'fe-img', mimeType: 'image/png', bytes: 64 },
+          {
+            type: 'resource',
+            resource: {
+              uri: 'memory://report.pdf',
+              mimeType: 'application/pdf',
+              blobRef: { fileEntryId: 'fe-pdf', mimeType: 'application/pdf', bytes: 128 }
+            }
+          }
+        ],
+        structuredContent: structuredSentinel
+      }
+    } as unknown as CherryMessagePart
+
+    const projected = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: Record<string, unknown>
+    }
+    expect(CallToolResultSchema.safeParse(projected.output).success).toBe(true)
+    expect(projected.output).toMatchObject({
+      content: [
+        {
+          type: 'resource_link',
+          uri: `cherry-media://tool-result/${encodeURIComponent(TOPIC_ID)}/${MESSAGE_ID}/${TOOL_CALL_ID}/0`,
+          name: 'image',
+          mimeType: 'image/png'
+        },
+        {
+          type: 'resource',
+          resource: { uri: 'memory://report.pdf', mimeType: 'application/pdf', text: '' }
+        }
+      ],
+      structuredContent: structuredSentinel
+    })
   })
 })

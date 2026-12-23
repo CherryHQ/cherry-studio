@@ -10,6 +10,7 @@ export async function openSettings(page: Page): Promise<void> {
     .click()
   const menu = page.locator('[aria-label="Account menu"], [aria-label="账户菜单"]')
   await expect(menu).toBeVisible()
-  await menu.getByRole('button', { name: /^(Settings|设置)$/ }).click()
+  // 账户面板入口改成 DropdownMenuItem（role=menuitem，标签后带快捷键），按标签前缀匹配
+  await menu.getByRole('menuitem', { name: /^(Settings|设置)/ }).click()
   await expect(settings).toBeVisible()
 }

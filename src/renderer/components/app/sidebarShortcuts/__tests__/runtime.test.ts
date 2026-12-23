@@ -113,6 +113,17 @@ async function activateShortcut(context: TabsContextValue, providerId: string, r
 }
 
 describe('sidebar conversation navigation', () => {
+  it.each([false, true])('opens Launchpad without overwriting a pinned tab (pinned=%s)', async (isPinned) => {
+    const initial: Tab = { id: 'current', type: 'route', url: '/app/files', title: 'Files', isPinned }
+    const { context, state } = statefulTabContext([initial])
+
+    await activateShortcut(context, 'core.launchpad', 'launchpad')
+
+    expect(context.activeTab?.url).toBe('/app/launchpad')
+    expect(state.tabs).toHaveLength(isPinned ? 2 : 1)
+    if (isPinned) expect(state.tabs[0]).toEqual(initial)
+  })
+
   it('does not reset an already active app detail route', async () => {
     const { context: tabs, state } = statefulTabContext([
       { id: 'files', type: 'route', url: '/app/files?entryId=file-1', title: 'File' }
@@ -227,7 +238,7 @@ describe('sidebar conversation navigation', () => {
       await act(async () =>
         provider.activate(target, {
           ...result.current,
-          openWorkspace: (destination) => result.current.openWorkspace(destination, { inNewTab: true })
+          openWorkspace: (destination) => result.current.openWorkspace(destination, 'new-tab')
         })
       )
       expect(state.tabs).toHaveLength(3)
@@ -237,6 +248,42 @@ describe('sidebar conversation navigation', () => {
       MockDataApiUtils.resetMocks()
     }
   )
+
+  it.each([
+    ['core.knowledge-base', 'base-1', 'Handbook', '/app/knowledge?baseId=base-1'],
+    ['core.code-cli', 'pi', 'Pi', '/app/local-agents?tool=pi'],
+    ['core.local-agent', 'cursor', 'Cursor', '/app/local-agents?id=cursor']
+  ])('opens %s in a standalone window without changing its source tab', async (providerId, resourceId, title, url) => {
+    const initial: Tab = { id: 'current', type: 'route', url: '/app/files', title: 'Files' }
+    const { context: tabs, state } = statefulTabContext([initial])
+    const wrapper = ({ children }: PropsWithChildren) => createElement(TabsContext, { value: tabs }, children)
+    const { result } = renderHook(() => useSidebarShortcutActivation(), { wrapper })
+    const provider = CORE_SIDEBAR_SHORTCUT_PROVIDERS.find((candidate) => candidate.id === providerId)!
+    const request = vi.spyOn(window.api.ipcApi, 'request').mockResolvedValue({ ok: true, data: undefined })
+    try {
+      await act(async () =>
+        result.current(
+          provider,
+          createSidebarShortcutTarget(providerId, resourceId),
+          { label: title, renderIcon: () => null },
+          'new-window'
+        )
+      )
+      expect(request).toHaveBeenCalledExactlyOnceWith(
+        'tab.detach',
+        expect.objectContaining({
+          id: expect.not.stringMatching(/^current$/),
+          type: 'route',
+          url,
+          title
+        })
+      )
+      expect(state.tabs).toEqual([initial])
+      expect(state.activeTabId).toBe('current')
+    } finally {
+      request.mockRestore()
+    }
+  })
 
   it('repurposes the active tab for an app shortcut instead of focusing another tab of that app', async () => {
     const { context, state } = statefulTabContext([
@@ -342,16 +389,53 @@ describe('sidebar conversation navigation', () => {
     MockDataApiUtils.resetMocks()
   })
 
-  it('focuses an open code tool tab matched by param rather than by string equality', async () => {
+  it.each([
+    ['core.code-cli', 'pi', '/settings/local-agents?tool=pi'],
+    ['core.local-agent', 'cursor', '/settings/local-agents?id=cursor']
+  ])('opens %s in settings without replacing the current workspace', async (providerId, resourceId, expectedUrl) => {
+    const { context, state } = statefulTabContext([{ id: 'current', type: 'route', url: '/app/files', title: 'Files' }])
+    const routes: string[] = []
+    const onRoute = (event: Event) => {
+      event.preventDefault()
+      routes.push((event as CustomEvent<{ path: string }>).detail.path)
+    }
+    window.addEventListener('cherry:open-main-route', onRoute)
+    try {
+      await activateShortcut(context, providerId, resourceId)
+      expect(routes).toEqual([expectedUrl])
+      expect(state.activeTabId).toBe('current')
+      expect(state.tabs).toEqual([{ id: 'current', type: 'route', url: '/app/files', title: 'Files' }])
+    } finally {
+      window.removeEventListener('cherry:open-main-route', onRoute)
+    }
+  })
+
+  it.each([
+    ['core.code-cli', 'pi', '/app/local-agents?tool=pi'],
+    ['core.local-agent', 'cursor', '/app/local-agents?id=cursor']
+  ])('opens %s in a standalone tab without duplicating Settings', async (providerId, resourceId, expectedUrl) => {
+    const settings = { id: 'settings', type: 'route', url: '/settings/appearance', title: 'Settings' } as const
     const { context, state } = statefulTabContext([
       { id: 'current', type: 'route', url: '/app/files', title: 'Files' },
-      { id: 'code', type: 'route', url: '/app/code?foo=1&tool=pi', title: 'Code' }
+      settings
     ])
+    const wrapper = ({ children }: PropsWithChildren) => createElement(TabsContext, { value: context }, children)
+    const { result } = renderHook(() => useSidebarShortcutActivation(), { wrapper })
+    const provider = CORE_SIDEBAR_SHORTCUT_PROVIDERS.find((candidate) => candidate.id === providerId)!
+    await act(async () =>
+      result.current(
+        provider,
+        createSidebarShortcutTarget(providerId, resourceId),
+        {
+          label: resourceId,
+          renderIcon: () => null
+        },
+        'new-tab'
+      )
+    )
 
-    await activateShortcut(context, 'core.code-cli', 'pi')
-
-    expect(state.activeTabId).toBe('code')
-    expect(state.tabs).toHaveLength(2)
+    expect(context.activeTab?.url).toBe(expectedUrl)
+    expect(state.tabs.filter((tab) => tab.url.startsWith('/settings/'))).toEqual([settings])
   })
 
   it.each([

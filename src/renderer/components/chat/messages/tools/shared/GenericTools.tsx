@@ -1,27 +1,25 @@
-// 通用工具组件 - 减少重复代码
-
 import { Ellipsis, TriangleAlert } from 'lucide-react'
+// 通用工具组件 - 减少重复代码
 import { createContext, type ReactNode, use } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
 import { SkeletonSpan } from '@renderer/components/Skeleton/InlineSkeleton'
-import type { McpToolResponseStatus } from '@renderer/types/mcpTool'
+import { technical, StreamText } from '@renderer/components/StreamText'
 import { formatFileSize } from '@renderer/utils/file'
 
-export {
-  getReadableToolActivity,
-  getReadableToolDescription,
-  type ToolActivity,
-  default as ToolHeader,
-  type ToolHeaderProps
-} from '../ToolHeader'
+import type { ToolExecutionState } from '../model/toolCallView'
 
 // Streaming context - 用于传递流式状态给子组件
 export const StreamingContext = createContext<boolean>(false)
 export const useIsStreaming = () => use(StreamingContext)
 
 export { SkeletonSpan }
+
+export function ToolText({ text, live }: { text: string; live?: boolean }) {
+  const streaming = useIsStreaming()
+  return <StreamText source={text} live={live ?? streaming} settings={technical} />
+}
 
 /**
  * SkeletonValue - 流式时显示 skeleton，否则显示值
@@ -61,36 +59,8 @@ export function StringInputTool({
   return (
     <div className={className}>
       <div>{label}:</div>
-      <div>{input}</div>
-    </div>
-  )
-}
-
-// 单字段输入工具 (pattern, query, file_path 等)
-export function SimpleFieldInputTool({
-  input,
-  label,
-  fieldName,
-  className = ''
-}: {
-  input: Record<string, any>
-  label: string
-  fieldName: string
-  className?: string
-}) {
-  return (
-    <div className={className}>
-      <div>{label}:</div>
       <div>
-        <div>{input[fieldName]}</div>
-        {/* 显示其他字段（如 Grep 的 output_mode） */}
-        {Object.entries(input)
-          .filter(([key]) => key !== fieldName)
-          .map(([key, value]) => (
-            <span key={key}>
-              {key}: {String(value)}
-            </span>
-          ))}
+        <ToolText text={input} />
       </div>
     </div>
   )
@@ -111,22 +81,44 @@ export function StringOutputTool({
   return (
     <div className={className}>
       <div className={textColor}>{label}:</div>
-      <div>{output}</div>
+      <div>
+        <ToolText text={output} />
+      </div>
     </div>
   )
 }
 
-// ToolStatus extends McpToolResponseStatus with UI-derived statuses
+export type RawToolStatus = 'pending' | 'streaming' | 'cancelled' | 'invoking' | 'done' | 'error'
+
+// ToolStatus extends RawToolStatus with UI-derived statuses
 // 'waiting' is a UI status derived from 'pending' + needs approval
-export type ToolStatus = McpToolResponseStatus | 'waiting'
+export type ToolStatus = RawToolStatus | 'waiting'
+
+export function toolPhaseToStatus(phase: ToolExecutionState['phase']): ToolStatus {
+  switch (phase) {
+    case 'streaming-input':
+      return 'streaming'
+    case 'running':
+      return 'invoking'
+    case 'awaiting-approval':
+      return 'waiting'
+    case 'done':
+      return 'done'
+    case 'error':
+      return 'error'
+    case 'denied':
+    case 'aborted':
+      return 'cancelled'
+  }
+}
 
 /**
  * Convert raw data layer status to UI display status
- * @param status - Raw status from McpToolResponseStatus
+ * @param status - Raw status from RawToolStatus
  * @param isWaiting - Whether the tool is waiting for user approval
  * @returns The effective UI status
  */
-export function getEffectiveStatus(status: McpToolResponseStatus | undefined, isWaiting: boolean): ToolStatus {
+export function getEffectiveStatus(status: RawToolStatus | undefined, isWaiting: boolean): ToolStatus {
   if (status === 'pending') {
     return isWaiting ? 'waiting' : 'invoking'
   }
@@ -163,7 +155,7 @@ export function ToolStatusIndicator({
         return hasError
           ? {
               label: t('message.tools.error'),
-              icon: <TriangleAlert size={13} className="lucide-custom" />,
+              icon: <TriangleAlert size={13} className="lucide-custom shrink-0" />,
               color: 'error'
             }
           : {
@@ -173,7 +165,7 @@ export function ToolStatusIndicator({
       case 'error':
         return {
           label: t('message.tools.error'),
-          icon: <TriangleAlert size={13} className="lucide-custom" />,
+          icon: <TriangleAlert size={13} className="lucide-custom shrink-0" />,
           color: 'error'
         }
       default:
@@ -197,7 +189,7 @@ export function ToolStatusIndicator({
     <Tooltip
       content={<div className="max-w-96 break-words whitespace-pre-wrap">{errorText}</div>}
       delay={300}
-      classNames={{ placeholder: 'inline-flex' }}>
+      classNames={{ placeholder: 'inline-flex shrink-0' }}>
       <span>{indicator}</span>
     </Tooltip>
   )
@@ -228,7 +220,7 @@ export function StatusIndicatorContainer({
 }: React.ComponentPropsWithoutRef<'span'> & { $color: StatusColor }) {
   return (
     <span
-      className="inline-flex items-center gap-1 text-xs opacity-85"
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs opacity-85"
       style={{ color: getStatusColor($color), ...style }}
       {...props}
     />

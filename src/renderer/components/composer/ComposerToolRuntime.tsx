@@ -23,7 +23,7 @@ import type {
   ToolStateKey
 } from '@renderer/components/composer/tools/types'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
-import { useQuickPanel } from '@renderer/components/QuickPanel'
+import { useQuickPanel, useQuickPanelSession } from '@renderer/components/QuickPanel'
 import type { Assistant } from '@renderer/types/assistant'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
@@ -164,7 +164,10 @@ export const ComposerToolRuntimeHost = ({ scope, assistant, model, session }: Co
   )
 
   const availableTools = useMemo(() => {
-    return getToolsForScope(scope, { assistant, model, session }).filter((tool) => model || tool.availableWithoutModel)
+    const hasRuntimeModel = Boolean(model || session?.agentType === 'local')
+    return getToolsForScope(scope, { assistant, model, session }).filter(
+      (tool) => hasRuntimeModel || tool.availableWithoutModel
+    )
   }, [assistant, model, scope, session])
 
   const getLauncherApiForTool = useCallback(
@@ -210,19 +213,13 @@ export { ComposerToolDerivedStateProvider }
 
 export const ComposerToolFooterActionsSync = () => {
   const { getFooterActions, version } = useComposerToolProviderLaunchers()
-  const quickPanel = useQuickPanel()
-  const { symbol, updateFooterActions } = quickPanel
+  const { symbol, updateFooterActions } = useQuickPanel()
 
   useLayoutEffect(() => {
-    if (!symbol) {
-      updateFooterActions([])
-      return
-    }
-
-    updateFooterActions(getFooterActions(symbol))
-
-    return () => updateFooterActions([])
+    updateFooterActions(symbol ? getFooterActions(symbol) : [])
   }, [getFooterActions, symbol, updateFooterActions, version])
+
+  useLayoutEffect(() => () => updateFooterActions([]), [updateFooterActions])
 
   return null
 }
@@ -322,7 +319,7 @@ const getSortedLaunchers = (
 
 export function useComposerToolLauncherController() {
   const triggers = useComposerToolProviderLaunchers()
-  const quickPanel = useQuickPanel()
+  const { getSnapshot } = useQuickPanelSession()
 
   const getLaunchers = useCallback(
     (source?: ComposerToolLauncherActionOptions['source']) => getSortedLaunchers(triggers, source),
@@ -337,7 +334,7 @@ export function useComposerToolLauncherController() {
       }
     ) => {
       launcher.action?.({
-        quickPanel: options.quickPanel ?? quickPanel,
+        quickPanel: options.quickPanel ?? getSnapshot(),
         inputAdapter: options.inputAdapter,
         triggerInfo: options.triggerInfo,
         parentPanel: options.parentPanel,
@@ -346,7 +343,7 @@ export function useComposerToolLauncherController() {
         source: options.source
       })
     },
-    [quickPanel]
+    [getSnapshot]
   )
 
   return { getLaunchers, dispatchLauncher }
@@ -412,7 +409,7 @@ export const ComposerActiveToolControls = ({ inputAdapter }: ComposerToolMenuPro
         <button
           key={launcher.id}
           type="button"
-          className="flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 font-medium text-muted-foreground text-xs transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground [&_svg]:size-4"
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 font-medium text-muted-foreground text-xs transition-[color] hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground [&_svg]:size-4"
           data-active
           disabled={launcher.disabled}
           aria-label={typeof launcher.label === 'string' ? launcher.label : undefined}
@@ -432,10 +429,14 @@ export const ComposerToolMenu = ({ unifiedPanelControl }: ComposerToolMenuProps)
   return (
     <button
       type="button"
-      className="flex size-[30px] shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground dark:text-foreground"
+      className="flex size-[30px] shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground"
       aria-label={t('settings.quickPanel.title')}
+      onMouseDown={(event) => {
+        // The editor owns panel navigation. Keep its selection and avoid a blur/refocus round trip.
+        if (event.button === 0) event.preventDefault()
+      }}
       onClick={() => unifiedPanelControl.open()}>
-      <Plus size={18} className="dark:text-current!" />
+      <Plus size={18} className="text-current" />
     </button>
   )
 }

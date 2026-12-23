@@ -10,7 +10,7 @@ vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
   ...(await importOriginal<typeof AiCore>()),
   compactModelMessages: (...args: unknown[]) => compactModelMessages(...args)
 }))
-vi.mock('@main/ai/agentSession/topic', () => ({
+vi.mock('@shared/ai/agentSessionTopic', () => ({
   isAgentSessionTopic: (id: string) => id.startsWith('agent-session:')
 }))
 vi.mock('@main/data/services/TemporaryChatService', () => ({
@@ -34,6 +34,7 @@ vi.mock('@main/ai/tokens/textTokenizer', async (importOriginal) => {
 })
 
 import { computeKeepRecentTurns, inLoopCompactionFeature } from '../inLoopCompaction'
+import { providerErrorBoundaryMiddleware } from '../providerErrorBoundary'
 
 const CONTEXT_WINDOW = 100_000
 const COMPRESSION_LANGUAGE_MODEL = { id: 'compression-model' } as any
@@ -220,7 +221,10 @@ describe('inLoopCompactionFeature', () => {
     const context: any = { middlewares: [] }
     const plugin = inLoopCompactionFeature.contributeModelAdapters!(featureScope)[0]
     await plugin.configureContext!(context)
-    const model = wrapLanguageModel({ model: providerModel, middleware: context.middlewares })
+    const model = wrapLanguageModel({
+      model: providerModel,
+      middleware: [...context.middlewares, providerErrorBoundaryMiddleware]
+    })
     await model.doStream({
       prompt: [
         { role: 'system', content: 'system' },
@@ -385,13 +389,23 @@ describe('inLoopCompactionFeature', () => {
       expect(events.every((e) => e.phase === 'in-loop')).toBe(true)
     })
 
-    it('settles even when the compressor fails (no stuck spinner, no false marker)', async () => {
-      compactModelMessages.mockClear()
-      compactModelMessages.mockRejectedValue(new Error('429 rate limited'))
+    it.each([
+      [429, 'Too Many Requests', 'rate-limited'],
+      [429, 'Request refused', 'rate-limited'],
+      [404, 'Not Found', 'model-unavailable'],
+      [undefined, 'Too many requests', 'rate-limited'],
+      [undefined, '429 rate limited', 'rate-limited']
+    ] as const)('settles a failed fold with a safe reason for %s %s', async (statusCode, message, reason) => {
+      const error = statusCode
+        ? new APICallError({ statusCode, message, url: 'test', requestBodyValues: {} })
+        : new Error(message)
+      compactModelMessages.mockRejectedValueOnce(error)
       const { events, prepareStep } = withSink()
-      await prepareStep({ messages: [userMessage(90_000)] } as any)
-      // Nothing was folded, so the spinner clears as `skipped` rather than claiming a compaction.
-      expect(events.map((e) => e.status)).toEqual(['compacting', 'skipped'])
+      const messages = [userMessage(45000), assistantMessage(45000), userMessage(20)]
+      await prepareStep({ messages } as any)
+      expect(events.map((e) => e.status)).toEqual(['compacting', 'failed'])
+      expect(events[1]).toMatchObject({ reason })
+      expect(JSON.stringify(events)).not.toContain(message)
     })
 
     // #17837's second half: the `done` anchor was emitted BEFORE the `compacted === candidate`

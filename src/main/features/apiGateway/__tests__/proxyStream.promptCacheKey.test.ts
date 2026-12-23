@@ -30,7 +30,8 @@ vi.mock('@application', () => ({
         return {
           isInternalRequest: vi.fn(() => mockGetAgentSessionId() !== undefined),
           resolveAgentSessionUsage: vi.fn(() => undefined),
-          getAgentSessionId: mockGetAgentSessionId
+          getAgentSessionId: mockGetAgentSessionId,
+          getCredentialScope: () => undefined
         }
       return undefined
     })
@@ -59,6 +60,7 @@ vi.mock('../adapters', () => ({
     createAdapter: () => ({
       getMessageId: () => 'test-response',
       transformChunk: () => [],
+      transformChunkWithOpening: () => ({ opening: [], events: [] }),
       finalizeEvents: () => [],
       buildNonStreamingResponse: () => ({ ok: true })
     }),

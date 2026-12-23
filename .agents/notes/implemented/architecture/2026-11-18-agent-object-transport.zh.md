@@ -14,7 +14,7 @@ Pi 和 Pi Durable 在主进程运行，却通过 Cherry 内部 HTTP 网关调用
 
 扩展现有固定版本 Pi AI 补丁，为 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini 增加可选的对象 transport。原生 provider 继续构建既有协议请求、消费既有协议事件；transport 交换这些对象，不将 Pi 上下文翻译为 AI SDK 消息。默认原生 HTTP 执行保持可用。
 
-HTTP 与对象交付共享网关准备和协议适配器。HTTP 路由保留鉴权、JSON 解析、响应提交与 SSE 格式化。桌面绑定传入带类型的可信上下文，携带会话归属、trace 父级和请求选择，不再伪造 bearer 鉴权。root 绑定发起脱离父调用的请求时，显式 child capture 保留自身归属和 trace 父级。两条路径共享模型准入、转换器、AI SDK 执行、凭据、provider 兼容、tracing 和唯一计费写入者。客户端工具在网关内没有执行器；原生 runtime 保留重试归属。
+HTTP 与对象交付共享网关准备和协议适配器。HTTP 路由保留鉴权、JSON 解析、响应提交与 SSE 格式化。桌面绑定传入带类型的可信上下文，携带会话归属、trace 父级和请求选择，不再伪造 bearer 鉴权。root 绑定发起脱离父调用的请求时，显式 child capture 保留自身归属和 trace 父级。两条路径共享模型准入、转换器、AI SDK 执行、凭据、provider 兼容、tracing 和唯一计费写入者。客户端工具在网关内没有执行器。[子任务重试决策](../bug-fix/2026-11-19-subagent-retry-error-projection.md)将桌面对象调用的重试交给共享模型包装器，并关闭原生重试；原生执行归属不变。
 
 对象交付与 HTTP 使用相同的启动提交 chunk。取消、提前关闭迭代器和失败须中止上游执行。原生 `timeoutMs` 限制启动和上游空闲等待。原生 provider 在 `finally` 中释放对象响应，包括迭代前 hook 抛错的路径。未读协议事件不单独设上限：stream manager 已累积同一响应，队列不会超过它。保留 provider 错误和终止结果；不得将部分消费的调用通过 HTTP 重试。
 
@@ -34,7 +34,7 @@ HTTP 与对象交付共享网关准备和协议适配器。HTTP 路由保留鉴�
 
 ## Consequences
 
-Provider SDK 隐式处理整形、校验和错误分类。对象路径提供原生事件形状，包括 Anthropic SDK 默认字段和按需加载的 Gemini 响应对象。Gemini 配置遵循固定 Google language provider 支持的子集。未支持的本地客户端行为返回 SDK 能力错误，不伪造 HTTP 状态。接受禁用客户端自动函数调用；执行权仍归原生 runtime。因此需要随已有依赖补丁维护固定版本的原生 transport hook。默认原生 HTTP 仍然可用；桌面绑定不会在对象调用失败后回退到 HTTP。
+Provider SDK 隐式处理整形、校验和错误分类。对象路径提供原生事件形状，包括 Anthropic SDK 默认字段和按需加载的 Gemini 响应对象。Gemini 配置遵循固定 Google language provider 支持的子集。未支持的本地客户端行为返回 SDK 能力错误，不伪造 HTTP 状态。网关接受客户端禁用自动函数调用和自动续发的标志。执行权仍归原生 runtime。因此需要随已有依赖补丁维护固定版本的原生 transport hook。默认原生 HTTP 仍然可用；桌面绑定不会在对象调用失败后回退到 HTTP。
 
 网关继续唯一拥有 provider 配置、上游凭据、AI SDK 执行及计费。HTTP 监听器重启不再使 Pi 连接失效。现有 UIMessage 转换、工具参数 JSON 片段、持久化和上游网络编解码继续保留。尚未测量 CPU 或延迟改善。原生消费者落后时，未读事件最多与响应等长，并与累积消息同时存在。移除原生载荷额度后的峰值内存尚未测量。
 

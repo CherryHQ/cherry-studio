@@ -56,20 +56,17 @@ export class TrayService extends BaseService implements Activatable {
 
   onActivate(): void {
     const iconPath = isMac ? (nativeTheme.shouldUseDarkColors ? iconLight : iconDark) : icon
-    const tray = isWin && shouldUseWindowsTrayGuid() ? new Tray(iconPath, getWindowsTrayGuid()) : new Tray(iconPath)
+    let trayIcon: string | Electron.NativeImage = iconPath
 
-    if (isWin) {
-      tray.setImage(iconPath)
-    } else if (isMac) {
-      const image = nativeImage.createFromPath(iconPath)
-      const resizedImage = image.resize({ width: 16, height: 16 })
+    if (isMac) {
+      const resizedImage = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 })
       resizedImage.setTemplateImage(true)
-      tray.setImage(resizedImage)
+      trayIcon = resizedImage
     } else if (isLinux) {
-      const image = nativeImage.createFromPath(iconPath)
-      const resizedImage = image.resize({ width: 16, height: 16 })
-      tray.setImage(resizedImage)
+      trayIcon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 })
     }
+
+    const tray = isWin && shouldUseWindowsTrayGuid() ? new Tray(trayIcon, getWindowsTrayGuid()) : new Tray(trayIcon)
 
     this.tray = tray
 
@@ -156,8 +153,9 @@ export class TrayService extends BaseService implements Activatable {
       {
         label: t('tray.computer_use.title'),
         submenu: [
-          ...controls.map(
-            (control): MenuItemConstructorOptions => ({
+          ...controls.map((control): MenuItemConstructorOptions => {
+            const canAllow = control.status === 'stopped' || (control.status === 'unconfirmed' && !control.appId)
+            return {
               label: t('tray.computer_use.entry', {
                 app: (control.appName ?? t('tray.computer_use.all_apps')).replaceAll('&', '&&'),
                 task: control.label.replaceAll('&', '&&'),
@@ -165,16 +163,16 @@ export class TrayService extends BaseService implements Activatable {
               }),
               submenu: [
                 {
-                  label: control.status === 'stopped' ? t('tray.computer_use.allow') : t('tray.computer_use.stop'),
-                  enabled: ['opening', 'active', 'stopped'].includes(control.status),
+                  label: canAllow ? t('tray.computer_use.allow') : t('tray.computer_use.stop'),
+                  enabled: canAllow || control.status === 'opening' || control.status === 'active',
                   click: () => {
-                    if (control.status === 'stopped') service.allowControl(control.ownerId, control.appId)
+                    if (canAllow) service.allowControl(control.ownerId, control.appId)
                     else if (control.appId) void service.stopApp(control.ownerId, control.appId)
                   }
                 }
               ]
-            })
-          ),
+            }
+          }),
           { type: 'separator' },
           {
             label: t('tray.computer_use.stop_all'),

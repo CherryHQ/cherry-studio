@@ -12,5 +12,5 @@ export const exportHandlers: IpcHandlersFor<typeof exportRequestSchemas> = {
     return exportService.exportToWord(markdown, fileName, ctx.senderId)
   },
   'export.obsidian.get_vaults': async () => obsidianVaultService.getVaults(),
-  'export.obsidian.get_files': async ({ vaultName }) => obsidianVaultService.getFilesByVaultName(vaultName)
+  'export.obsidian.get_files': async ({ vaultId }) => obsidianVaultService.getFilesByVaultId(vaultId)
 }

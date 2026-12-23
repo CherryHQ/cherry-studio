@@ -1,14 +1,20 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ImgHTMLAttributes } from 'react'
+import { useEffect, useRef } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { TabIdContext } from '@renderer/hooks/tab'
+import type { EndpointType } from '@shared/data/types/model'
 
 import type * as ArtboardModule from '../components/Artboard'
 import type { ArtboardProps } from '../components/Artboard'
+import { usePaintingGenerationSubmit } from '../hooks/usePaintingGenerationSubmit'
 import type { PaintingData } from '../model/types/paintingData'
 
 const mocks = vi.hoisted(() => ({
   cancel: vi.fn(),
+  activeTab: false,
   files: [] as PaintingData['files'],
   generate: vi.fn(),
   generating: false,
@@ -16,11 +22,17 @@ const mocks = vi.hoisted(() => ({
   historyIsLoading: false,
   draftModelId: undefined as string | undefined,
   draftProviderId: 'provider-1',
+  endpoint: 'google-generate-content' as EndpointType,
   modelOptions: [{ value: 'model-1', isEnabled: true }] as { value: string; isEnabled?: boolean }[],
   persistedAt: undefined as string | undefined,
   saveCurrent: vi.fn(),
   submitting: false,
   templates: [] as { id: string; imageUrl: string; label: string; prompt: string }[]
+}))
+
+vi.mock('@renderer/hooks/tab/useTabsContext', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useOptionalTabsContext: () => ({ activeTabId: mocks.activeTab ? 'paintings-tab' : 'other-tab', tabs: [] })
 }))
 
 vi.mock('react-i18next', () => ({
@@ -57,8 +69,13 @@ vi.mock('@renderer/components/ImageViewer', () => ({
 }))
 
 vi.mock('@renderer/hooks/useModel', () => ({
-  useModels: () => ({
+  useModels: (query?: { providerId?: string }) => ({
     models: [
+      {
+        providerId: 'vertexai',
+        apiModelId: 'gemini-nano-banana-3',
+        endpointTypes: [query?.providerId ? 'google-generate-content' : mocks.endpoint]
+      },
       { providerId: 'provider-a', apiModelId: 'model-a', name: 'Flux Schnell' },
       { providerId: 'provider-1', apiModelId: 'model-b', name: 'Composer Model B' },
       { providerId: 'provider-1', apiModelId: 'model-1', name: 'Default Composer Model' }
@@ -95,31 +112,46 @@ vi.mock('../components/PaintingTemplateShowcase', () => ({
 }))
 
 vi.mock('../components/PaintingComposer', () => ({
-  default: ({
+  default: function MockPaintingComposer({
     painting,
     submitting,
     onGenerate,
-    onModelSelect
+    onModelSelect,
+    onFocusTargetChange
   }: {
     painting: { model?: string; prompt?: string; providerId: string }
     submitting: boolean
     onGenerate: () => void
     onModelSelect: (selection: { providerId: string; modelId: string }) => void
-  }) => (
-    <div
-      data-testid="painting-composer"
-      data-model-id={painting.model}
-      data-provider-id={painting.providerId}
-      style={{ height: painting.prompt ? 180 : 64 }}>
-      <textarea aria-label="painting prompt" value={painting.prompt ?? ''} readOnly />
-      <button type="button" disabled={submitting} onClick={onGenerate}>
-        generate
-      </button>
-      <button type="button" onClick={() => onModelSelect({ providerId: 'provider-1', modelId: 'model-b' })}>
-        select model B
-      </button>
-    </div>
-  )
+    onFocusTargetChange?: (focus: (() => boolean) | undefined) => void
+  }) {
+    const promptRef = useRef<HTMLTextAreaElement>(null)
+    useEffect(() => {
+      const prompt = promptRef.current
+      if (!onFocusTargetChange || !prompt) return
+      onFocusTargetChange(() => {
+        prompt.focus()
+        return document.activeElement === prompt
+      })
+      return () => onFocusTargetChange(undefined)
+    }, [onFocusTargetChange])
+
+    return (
+      <div
+        data-testid="painting-composer"
+        data-model-id={painting.model}
+        data-provider-id={painting.providerId}
+        style={{ height: painting.prompt ? 180 : 64 }}>
+        <textarea ref={promptRef} aria-label="painting prompt" value={painting.prompt ?? ''} readOnly />
+        <button type="button" disabled={submitting} onClick={onGenerate}>
+          generate
+        </button>
+        <button type="button" onClick={() => onModelSelect({ providerId: 'provider-1', modelId: 'model-b' })}>
+          select model B
+        </button>
+      </div>
+    )
+  }
 }))
 
 vi.mock('../components/PaintingStrip', () => ({
@@ -127,12 +159,12 @@ vi.mock('../components/PaintingStrip', () => ({
 }))
 
 vi.mock('../hooks/usePaintingGenerationSubmit', () => ({
-  usePaintingGenerationSubmit: () => ({
+  usePaintingGenerationSubmit: vi.fn(() => ({
     generating: mocks.generating,
     submitting: mocks.submitting,
     submit: mocks.generate,
     cancel: mocks.cancel
-  })
+  }))
 }))
 
 vi.mock('../hooks/usePaintingHistory', () => ({
@@ -228,13 +260,20 @@ function loadDisplayedImage(width: number, height: number) {
 }
 
 describe('PaintingPage showcase', () => {
+  const hasExactText =
+    (expected: string) =>
+    (_content: string, element: Element | null): boolean =>
+      element?.textContent === expected && Array.from(element.children).every((child) => child.textContent !== expected)
+
   beforeEach(() => {
+    mocks.activeTab = false
     mocks.cancel.mockReset()
     mocks.files = []
     mocks.generate.mockReset()
     mocks.generating = false
     mocks.historyItems = []
     mocks.historyIsLoading = false
+    mocks.endpoint = 'google-generate-content'
     mocks.draftModelId = undefined
     mocks.draftProviderId = 'provider-1'
     mocks.modelOptions = [{ value: 'model-1', isEnabled: true }]
@@ -257,6 +296,18 @@ describe('PaintingPage showcase', () => {
 
     expect(screen.getByTestId('painting-composer')).toHaveAttribute('data-provider-id', 'openai')
     expect(screen.getByTestId('painting-composer')).toHaveAttribute('data-model-id', 'dall-e-3')
+  })
+
+  it('passes the refreshed mask-compatible endpoint to generation without a catalog option', () => {
+    mocks.draftProviderId = 'vertexai'
+    mocks.draftModelId = 'gemini-nano-banana-3'
+    const { rerender } = render(<PaintingPage />)
+    const generationModel = () => vi.mocked(usePaintingGenerationSubmit).mock.lastCall?.[0].model
+    expect.soft(generationModel()).toMatchObject({ endpointTypes: ['google-generate-content'] })
+
+    mocks.endpoint = 'openai-image-generation'
+    rerender(<PaintingPage />)
+    expect(generationModel()).toMatchObject({ endpointTypes: ['openai-image-generation'] })
   })
 
   it('falls back to the first enabled model when the configured model is unavailable', () => {
@@ -294,13 +345,13 @@ describe('PaintingPage showcase', () => {
     ]
     render(<PaintingPage />)
     loadDisplayedImage(4096, 2048)
-    expect(screen.getByText('Flux Schnell · 4096×2048')).toBeVisible()
+    expect(screen.getByText(hasExactText('Flux Schnell · 4096×2048'))).toBeVisible()
 
     await user.click(screen.getByRole('button', { name: 'paintings.prompt_dock.expand' }))
     await user.click(screen.getByRole('button', { name: 'select model B' }))
 
     expect(screen.getByTestId('painting-composer')).toHaveAttribute('data-model-id', 'model-b')
-    expect(screen.getByText('Flux Schnell · 4096×2048')).toBeVisible()
+    expect(screen.getByText(hasExactText('Flux Schnell · 4096×2048'))).toBeVisible()
     expect(screen.queryByText(/Composer Model B/)).not.toBeInTheDocument()
   })
 
@@ -348,6 +399,24 @@ describe('PaintingPage showcase', () => {
 
     expect(screen.getByTestId('painting-prompt-dock-collapsed')).toBeInTheDocument()
     expect(screen.queryByTestId('painting-composer')).not.toBeInTheDocument()
+  })
+
+  it('restores and focuses the prompt dock when returning to the paintings tab', () => {
+    mocks.files = [generatedFile]
+    const page = () => (
+      <TabIdContext value="paintings-tab">
+        <PaintingPage />
+      </TabIdContext>
+    )
+    const view = render(page())
+    expect(screen.getByRole('button', { name: 'paintings.prompt_dock.expand' })).toBeVisible()
+
+    mocks.activeTab = true
+    view.rerender(page())
+    expect(screen.getByRole('textbox', { name: 'painting prompt' })).toHaveFocus()
+
+    fireEvent.click(screen.getByRole('button', { name: 'paintings.prompt_dock.minimize' }))
+    expect(screen.getByRole('button', { name: 'paintings.prompt_dock.expand' })).toBeVisible()
   })
 
   it('keeps the prompt dock expanded on a blank draft without generated images', () => {

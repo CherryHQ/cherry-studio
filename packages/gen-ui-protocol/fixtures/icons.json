@@ -1,0 +1,1650 @@
+{
+  "elements": [
+    {
+      "id": "icons",
+      "type": "Card",
+      "props": {
+        "title": "Icon set",
+        "description": "Every icon name, then each size and tone."
+      },
+      "children": ["names", "legend"]
+    },
+    {
+      "id": "names",
+      "type": "Grid",
+      "props": {
+        "columns": 4,
+        "gap": "sm"
+      },
+      "children": [
+        "item-success",
+        "item-warning",
+        "item-error",
+        "item-info",
+        "item-help",
+        "item-check",
+        "item-cross",
+        "item-plus",
+        "item-minus",
+        "item-star",
+        "item-heart",
+        "item-flag",
+        "item-bookmark",
+        "item-bell",
+        "item-arrow-up",
+        "item-arrow-down",
+        "item-arrow-left",
+        "item-arrow-right",
+        "item-trend-up",
+        "item-trend-down",
+        "item-calendar",
+        "item-clock",
+        "item-location",
+        "item-globe",
+        "item-home",
+        "item-flight",
+        "item-car",
+        "item-train",
+        "item-hotel",
+        "item-food",
+        "item-person",
+        "item-people",
+        "item-mail",
+        "item-phone",
+        "item-chat",
+        "item-money",
+        "item-cart",
+        "item-tag",
+        "item-gift",
+        "item-file",
+        "item-folder",
+        "item-image",
+        "item-link",
+        "item-code",
+        "item-book",
+        "item-search",
+        "item-settings",
+        "item-lock",
+        "item-sun",
+        "item-moon",
+        "item-cloud",
+        "item-rain",
+        "item-snow",
+        "item-wind",
+        "item-temperature",
+        "item-idea",
+        "item-lightning",
+        "item-trophy",
+        "item-target"
+      ]
+    },
+    {
+      "id": "item-success",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-success", "name-success"]
+    },
+    {
+      "id": "icon-success",
+      "type": "Icon",
+      "props": {
+        "name": "success"
+      }
+    },
+    {
+      "id": "name-success",
+      "type": "Text",
+      "props": {
+        "text": "success",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-warning",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-warning", "name-warning"]
+    },
+    {
+      "id": "icon-warning",
+      "type": "Icon",
+      "props": {
+        "name": "warning"
+      }
+    },
+    {
+      "id": "name-warning",
+      "type": "Text",
+      "props": {
+        "text": "warning",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-error",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-error", "name-error"]
+    },
+    {
+      "id": "icon-error",
+      "type": "Icon",
+      "props": {
+        "name": "error"
+      }
+    },
+    {
+      "id": "name-error",
+      "type": "Text",
+      "props": {
+        "text": "error",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-info",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-info", "name-info"]
+    },
+    {
+      "id": "icon-info",
+      "type": "Icon",
+      "props": {
+        "name": "info"
+      }
+    },
+    {
+      "id": "name-info",
+      "type": "Text",
+      "props": {
+        "text": "info",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-help",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-help", "name-help"]
+    },
+    {
+      "id": "icon-help",
+      "type": "Icon",
+      "props": {
+        "name": "help"
+      }
+    },
+    {
+      "id": "name-help",
+      "type": "Text",
+      "props": {
+        "text": "help",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-check",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-check", "name-check"]
+    },
+    {
+      "id": "icon-check",
+      "type": "Icon",
+      "props": {
+        "name": "check"
+      }
+    },
+    {
+      "id": "name-check",
+      "type": "Text",
+      "props": {
+        "text": "check",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-cross",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-cross", "name-cross"]
+    },
+    {
+      "id": "icon-cross",
+      "type": "Icon",
+      "props": {
+        "name": "cross"
+      }
+    },
+    {
+      "id": "name-cross",
+      "type": "Text",
+      "props": {
+        "text": "cross",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-plus",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-plus", "name-plus"]
+    },
+    {
+      "id": "icon-plus",
+      "type": "Icon",
+      "props": {
+        "name": "plus"
+      }
+    },
+    {
+      "id": "name-plus",
+      "type": "Text",
+      "props": {
+        "text": "plus",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-minus",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-minus", "name-minus"]
+    },
+    {
+      "id": "icon-minus",
+      "type": "Icon",
+      "props": {
+        "name": "minus"
+      }
+    },
+    {
+      "id": "name-minus",
+      "type": "Text",
+      "props": {
+        "text": "minus",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-star",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-star", "name-star"]
+    },
+    {
+      "id": "icon-star",
+      "type": "Icon",
+      "props": {
+        "name": "star"
+      }
+    },
+    {
+      "id": "name-star",
+      "type": "Text",
+      "props": {
+        "text": "star",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-heart",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-heart", "name-heart"]
+    },
+    {
+      "id": "icon-heart",
+      "type": "Icon",
+      "props": {
+        "name": "heart"
+      }
+    },
+    {
+      "id": "name-heart",
+      "type": "Text",
+      "props": {
+        "text": "heart",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-flag",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-flag", "name-flag"]
+    },
+    {
+      "id": "icon-flag",
+      "type": "Icon",
+      "props": {
+        "name": "flag"
+      }
+    },
+    {
+      "id": "name-flag",
+      "type": "Text",
+      "props": {
+        "text": "flag",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-bookmark",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-bookmark", "name-bookmark"]
+    },
+    {
+      "id": "icon-bookmark",
+      "type": "Icon",
+      "props": {
+        "name": "bookmark"
+      }
+    },
+    {
+      "id": "name-bookmark",
+      "type": "Text",
+      "props": {
+        "text": "bookmark",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-bell",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-bell", "name-bell"]
+    },
+    {
+      "id": "icon-bell",
+      "type": "Icon",
+      "props": {
+        "name": "bell"
+      }
+    },
+    {
+      "id": "name-bell",
+      "type": "Text",
+      "props": {
+        "text": "bell",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-arrow-up",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-arrow-up", "name-arrow-up"]
+    },
+    {
+      "id": "icon-arrow-up",
+      "type": "Icon",
+      "props": {
+        "name": "arrow-up"
+      }
+    },
+    {
+      "id": "name-arrow-up",
+      "type": "Text",
+      "props": {
+        "text": "arrow-up",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-arrow-down",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-arrow-down", "name-arrow-down"]
+    },
+    {
+      "id": "icon-arrow-down",
+      "type": "Icon",
+      "props": {
+        "name": "arrow-down"
+      }
+    },
+    {
+      "id": "name-arrow-down",
+      "type": "Text",
+      "props": {
+        "text": "arrow-down",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-arrow-left",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-arrow-left", "name-arrow-left"]
+    },
+    {
+      "id": "icon-arrow-left",
+      "type": "Icon",
+      "props": {
+        "name": "arrow-left"
+      }
+    },
+    {
+      "id": "name-arrow-left",
+      "type": "Text",
+      "props": {
+        "text": "arrow-left",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-arrow-right",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-arrow-right", "name-arrow-right"]
+    },
+    {
+      "id": "icon-arrow-right",
+      "type": "Icon",
+      "props": {
+        "name": "arrow-right"
+      }
+    },
+    {
+      "id": "name-arrow-right",
+      "type": "Text",
+      "props": {
+        "text": "arrow-right",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-trend-up",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-trend-up", "name-trend-up"]
+    },
+    {
+      "id": "icon-trend-up",
+      "type": "Icon",
+      "props": {
+        "name": "trend-up"
+      }
+    },
+    {
+      "id": "name-trend-up",
+      "type": "Text",
+      "props": {
+        "text": "trend-up",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-trend-down",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-trend-down", "name-trend-down"]
+    },
+    {
+      "id": "icon-trend-down",
+      "type": "Icon",
+      "props": {
+        "name": "trend-down"
+      }
+    },
+    {
+      "id": "name-trend-down",
+      "type": "Text",
+      "props": {
+        "text": "trend-down",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-calendar",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-calendar", "name-calendar"]
+    },
+    {
+      "id": "icon-calendar",
+      "type": "Icon",
+      "props": {
+        "name": "calendar"
+      }
+    },
+    {
+      "id": "name-calendar",
+      "type": "Text",
+      "props": {
+        "text": "calendar",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-clock",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-clock", "name-clock"]
+    },
+    {
+      "id": "icon-clock",
+      "type": "Icon",
+      "props": {
+        "name": "clock"
+      }
+    },
+    {
+      "id": "name-clock",
+      "type": "Text",
+      "props": {
+        "text": "clock",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-location",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-location", "name-location"]
+    },
+    {
+      "id": "icon-location",
+      "type": "Icon",
+      "props": {
+        "name": "location"
+      }
+    },
+    {
+      "id": "name-location",
+      "type": "Text",
+      "props": {
+        "text": "location",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-globe",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-globe", "name-globe"]
+    },
+    {
+      "id": "icon-globe",
+      "type": "Icon",
+      "props": {
+        "name": "globe"
+      }
+    },
+    {
+      "id": "name-globe",
+      "type": "Text",
+      "props": {
+        "text": "globe",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-home",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-home", "name-home"]
+    },
+    {
+      "id": "icon-home",
+      "type": "Icon",
+      "props": {
+        "name": "home"
+      }
+    },
+    {
+      "id": "name-home",
+      "type": "Text",
+      "props": {
+        "text": "home",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-flight",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-flight", "name-flight"]
+    },
+    {
+      "id": "icon-flight",
+      "type": "Icon",
+      "props": {
+        "name": "flight"
+      }
+    },
+    {
+      "id": "name-flight",
+      "type": "Text",
+      "props": {
+        "text": "flight",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-car",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-car", "name-car"]
+    },
+    {
+      "id": "icon-car",
+      "type": "Icon",
+      "props": {
+        "name": "car"
+      }
+    },
+    {
+      "id": "name-car",
+      "type": "Text",
+      "props": {
+        "text": "car",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-train",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-train", "name-train"]
+    },
+    {
+      "id": "icon-train",
+      "type": "Icon",
+      "props": {
+        "name": "train"
+      }
+    },
+    {
+      "id": "name-train",
+      "type": "Text",
+      "props": {
+        "text": "train",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-hotel",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-hotel", "name-hotel"]
+    },
+    {
+      "id": "icon-hotel",
+      "type": "Icon",
+      "props": {
+        "name": "hotel"
+      }
+    },
+    {
+      "id": "name-hotel",
+      "type": "Text",
+      "props": {
+        "text": "hotel",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-food",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-food", "name-food"]
+    },
+    {
+      "id": "icon-food",
+      "type": "Icon",
+      "props": {
+        "name": "food"
+      }
+    },
+    {
+      "id": "name-food",
+      "type": "Text",
+      "props": {
+        "text": "food",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-person",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-person", "name-person"]
+    },
+    {
+      "id": "icon-person",
+      "type": "Icon",
+      "props": {
+        "name": "person"
+      }
+    },
+    {
+      "id": "name-person",
+      "type": "Text",
+      "props": {
+        "text": "person",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-people",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-people", "name-people"]
+    },
+    {
+      "id": "icon-people",
+      "type": "Icon",
+      "props": {
+        "name": "people"
+      }
+    },
+    {
+      "id": "name-people",
+      "type": "Text",
+      "props": {
+        "text": "people",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-mail",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-mail", "name-mail"]
+    },
+    {
+      "id": "icon-mail",
+      "type": "Icon",
+      "props": {
+        "name": "mail"
+      }
+    },
+    {
+      "id": "name-mail",
+      "type": "Text",
+      "props": {
+        "text": "mail",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-phone",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-phone", "name-phone"]
+    },
+    {
+      "id": "icon-phone",
+      "type": "Icon",
+      "props": {
+        "name": "phone"
+      }
+    },
+    {
+      "id": "name-phone",
+      "type": "Text",
+      "props": {
+        "text": "phone",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-chat",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-chat", "name-chat"]
+    },
+    {
+      "id": "icon-chat",
+      "type": "Icon",
+      "props": {
+        "name": "chat"
+      }
+    },
+    {
+      "id": "name-chat",
+      "type": "Text",
+      "props": {
+        "text": "chat",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-money",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-money", "name-money"]
+    },
+    {
+      "id": "icon-money",
+      "type": "Icon",
+      "props": {
+        "name": "money"
+      }
+    },
+    {
+      "id": "name-money",
+      "type": "Text",
+      "props": {
+        "text": "money",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-cart",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-cart", "name-cart"]
+    },
+    {
+      "id": "icon-cart",
+      "type": "Icon",
+      "props": {
+        "name": "cart"
+      }
+    },
+    {
+      "id": "name-cart",
+      "type": "Text",
+      "props": {
+        "text": "cart",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-tag",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-tag", "name-tag"]
+    },
+    {
+      "id": "icon-tag",
+      "type": "Icon",
+      "props": {
+        "name": "tag"
+      }
+    },
+    {
+      "id": "name-tag",
+      "type": "Text",
+      "props": {
+        "text": "tag",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-gift",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-gift", "name-gift"]
+    },
+    {
+      "id": "icon-gift",
+      "type": "Icon",
+      "props": {
+        "name": "gift"
+      }
+    },
+    {
+      "id": "name-gift",
+      "type": "Text",
+      "props": {
+        "text": "gift",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-file",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-file", "name-file"]
+    },
+    {
+      "id": "icon-file",
+      "type": "Icon",
+      "props": {
+        "name": "file"
+      }
+    },
+    {
+      "id": "name-file",
+      "type": "Text",
+      "props": {
+        "text": "file",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-folder",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-folder", "name-folder"]
+    },
+    {
+      "id": "icon-folder",
+      "type": "Icon",
+      "props": {
+        "name": "folder"
+      }
+    },
+    {
+      "id": "name-folder",
+      "type": "Text",
+      "props": {
+        "text": "folder",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-image",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-image", "name-image"]
+    },
+    {
+      "id": "icon-image",
+      "type": "Icon",
+      "props": {
+        "name": "image"
+      }
+    },
+    {
+      "id": "name-image",
+      "type": "Text",
+      "props": {
+        "text": "image",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-link",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-link", "name-link"]
+    },
+    {
+      "id": "icon-link",
+      "type": "Icon",
+      "props": {
+        "name": "link"
+      }
+    },
+    {
+      "id": "name-link",
+      "type": "Text",
+      "props": {
+        "text": "link",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-code",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-code", "name-code"]
+    },
+    {
+      "id": "icon-code",
+      "type": "Icon",
+      "props": {
+        "name": "code"
+      }
+    },
+    {
+      "id": "name-code",
+      "type": "Text",
+      "props": {
+        "text": "code",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-book",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-book", "name-book"]
+    },
+    {
+      "id": "icon-book",
+      "type": "Icon",
+      "props": {
+        "name": "book"
+      }
+    },
+    {
+      "id": "name-book",
+      "type": "Text",
+      "props": {
+        "text": "book",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-search",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-search", "name-search"]
+    },
+    {
+      "id": "icon-search",
+      "type": "Icon",
+      "props": {
+        "name": "search"
+      }
+    },
+    {
+      "id": "name-search",
+      "type": "Text",
+      "props": {
+        "text": "search",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-settings",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-settings", "name-settings"]
+    },
+    {
+      "id": "icon-settings",
+      "type": "Icon",
+      "props": {
+        "name": "settings"
+      }
+    },
+    {
+      "id": "name-settings",
+      "type": "Text",
+      "props": {
+        "text": "settings",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-lock",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-lock", "name-lock"]
+    },
+    {
+      "id": "icon-lock",
+      "type": "Icon",
+      "props": {
+        "name": "lock"
+      }
+    },
+    {
+      "id": "name-lock",
+      "type": "Text",
+      "props": {
+        "text": "lock",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-sun",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-sun", "name-sun"]
+    },
+    {
+      "id": "icon-sun",
+      "type": "Icon",
+      "props": {
+        "name": "sun"
+      }
+    },
+    {
+      "id": "name-sun",
+      "type": "Text",
+      "props": {
+        "text": "sun",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-moon",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-moon", "name-moon"]
+    },
+    {
+      "id": "icon-moon",
+      "type": "Icon",
+      "props": {
+        "name": "moon"
+      }
+    },
+    {
+      "id": "name-moon",
+      "type": "Text",
+      "props": {
+        "text": "moon",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-cloud",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-cloud", "name-cloud"]
+    },
+    {
+      "id": "icon-cloud",
+      "type": "Icon",
+      "props": {
+        "name": "cloud"
+      }
+    },
+    {
+      "id": "name-cloud",
+      "type": "Text",
+      "props": {
+        "text": "cloud",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-rain",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-rain", "name-rain"]
+    },
+    {
+      "id": "icon-rain",
+      "type": "Icon",
+      "props": {
+        "name": "rain"
+      }
+    },
+    {
+      "id": "name-rain",
+      "type": "Text",
+      "props": {
+        "text": "rain",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-snow",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-snow", "name-snow"]
+    },
+    {
+      "id": "icon-snow",
+      "type": "Icon",
+      "props": {
+        "name": "snow"
+      }
+    },
+    {
+      "id": "name-snow",
+      "type": "Text",
+      "props": {
+        "text": "snow",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-wind",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-wind", "name-wind"]
+    },
+    {
+      "id": "icon-wind",
+      "type": "Icon",
+      "props": {
+        "name": "wind"
+      }
+    },
+    {
+      "id": "name-wind",
+      "type": "Text",
+      "props": {
+        "text": "wind",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-temperature",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-temperature", "name-temperature"]
+    },
+    {
+      "id": "icon-temperature",
+      "type": "Icon",
+      "props": {
+        "name": "temperature"
+      }
+    },
+    {
+      "id": "name-temperature",
+      "type": "Text",
+      "props": {
+        "text": "temperature",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-idea",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-idea", "name-idea"]
+    },
+    {
+      "id": "icon-idea",
+      "type": "Icon",
+      "props": {
+        "name": "idea"
+      }
+    },
+    {
+      "id": "name-idea",
+      "type": "Text",
+      "props": {
+        "text": "idea",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-lightning",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-lightning", "name-lightning"]
+    },
+    {
+      "id": "icon-lightning",
+      "type": "Icon",
+      "props": {
+        "name": "lightning"
+      }
+    },
+    {
+      "id": "name-lightning",
+      "type": "Text",
+      "props": {
+        "text": "lightning",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-trophy",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-trophy", "name-trophy"]
+    },
+    {
+      "id": "icon-trophy",
+      "type": "Icon",
+      "props": {
+        "name": "trophy"
+      }
+    },
+    {
+      "id": "name-trophy",
+      "type": "Text",
+      "props": {
+        "text": "trophy",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "item-target",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "center"
+      },
+      "children": ["icon-target", "name-target"]
+    },
+    {
+      "id": "icon-target",
+      "type": "Icon",
+      "props": {
+        "name": "target"
+      }
+    },
+    {
+      "id": "name-target",
+      "type": "Text",
+      "props": {
+        "text": "target",
+        "variant": "caption"
+      }
+    },
+    {
+      "id": "legend",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "md",
+        "align": "center",
+        "wrap": true
+      },
+      "children": [
+        "size-sm",
+        "size-md",
+        "size-lg",
+        "tone-default",
+        "tone-muted",
+        "tone-info",
+        "tone-success",
+        "tone-warning",
+        "tone-error"
+      ]
+    },
+    {
+      "id": "size-sm",
+      "type": "Icon",
+      "props": {
+        "name": "star",
+        "size": "sm"
+      }
+    },
+    {
+      "id": "size-md",
+      "type": "Icon",
+      "props": {
+        "name": "star",
+        "size": "md"
+      }
+    },
+    {
+      "id": "size-lg",
+      "type": "Icon",
+      "props": {
+        "name": "star",
+        "size": "lg"
+      }
+    },
+    {
+      "id": "tone-default",
+      "type": "Icon",
+      "props": {
+        "name": "info",
+        "tone": "default"
+      }
+    },
+    {
+      "id": "tone-muted",
+      "type": "Icon",
+      "props": {
+        "name": "help",
+        "tone": "muted"
+      }
+    },
+    {
+      "id": "tone-info",
+      "type": "Icon",
+      "props": {
+        "name": "info",
+        "tone": "info"
+      }
+    },
+    {
+      "id": "tone-success",
+      "type": "Icon",
+      "props": {
+        "name": "success",
+        "tone": "success"
+      }
+    },
+    {
+      "id": "tone-warning",
+      "type": "Icon",
+      "props": {
+        "name": "warning",
+        "tone": "warning"
+      }
+    },
+    {
+      "id": "tone-error",
+      "type": "Icon",
+      "props": {
+        "name": "error",
+        "tone": "error"
+      }
+    }
+  ]
+}

@@ -29,7 +29,6 @@ import { copilotService } from '../CopilotService'
 const GITHUB_DEVICE_CODE_URL = 'https://github.com/login/device/code'
 const GITHUB_ACCESS_TOKEN_URL = 'https://github.com/login/oauth/access_token'
 const COPILOT_TOKEN_URL = 'https://api.github.com/copilot_internal/v2/token'
-const IPC_EVENT = undefined as unknown as Electron.IpcMainInvokeEvent
 
 const fetchResponse = (body: unknown) => ({
   ok: true,
@@ -71,7 +70,7 @@ describe('CopilotService headers', () => {
       })
     )
 
-    await copilotService.getAuthMessage(IPC_EVENT, {
+    await copilotService.getAuthMessage({
       Accept: 'application/xml',
       'Content-Type': 'text/plain',
       'User-Agent': 'custom-agent',
@@ -90,7 +89,7 @@ describe('CopilotService headers', () => {
     expect(countHeaderKeys(customHeaders, 'user-agent')).toBe(1)
 
     netFetchMock.mockClear()
-    await copilotService.getAuthMessage(IPC_EVENT)
+    await copilotService.getAuthMessage()
 
     const defaultHeaders = new Headers(getRequestHeaders(GITHUB_DEVICE_CODE_URL))
     expect(defaultHeaders.get('accept')).toBe('application/json')
@@ -103,7 +102,7 @@ describe('CopilotService headers', () => {
     vi.useFakeTimers()
     netFetchMock.mockResolvedValue(fetchResponse({ access_token: 'github-access-token' }))
 
-    const tokenPromise = copilotService.getCopilotToken(IPC_EVENT, 'device-code', {
+    const tokenPromise = copilotService.getCopilotToken('device-code', {
       'CONTENT-TYPE': 'text/plain',
       'Editor-Version': 'custom-editor'
     })
@@ -124,7 +123,7 @@ describe('CopilotService headers', () => {
     netFetchMock.mockResolvedValue(fetchResponse({ token: 'copilot-token' }))
 
     await expect(
-      copilotService.getToken(IPC_EVENT, {
+      copilotService.getToken({
         'USER-AGENT': 'custom-agent'
       })
     ).resolves.toEqual({ token: 'copilot-token' })
@@ -146,10 +145,10 @@ describe('CopilotService headers', () => {
       )
     )
 
-    const pollingPromise = copilotService.getCopilotToken(IPC_EVENT, 'device-code', {
+    const pollingPromise = copilotService.getCopilotToken('device-code', {
       'X-Request': 'polling'
     })
-    const copilotTokenPromise = copilotService.getToken(IPC_EVENT, {
+    const copilotTokenPromise = copilotService.getToken({
       'X-Request': 'copilot-token'
     })
 

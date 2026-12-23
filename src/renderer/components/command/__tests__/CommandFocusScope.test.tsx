@@ -3,6 +3,7 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import { type ReactNode, use, useLayoutEffect, useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { Dialog, DialogContent, DialogTitle } from '@cherrystudio/ui'
 import {
   CommandFocusScopeContext,
   type CommandFocusScopeState,
@@ -11,6 +12,7 @@ import {
   useCommandHandler
 } from '@renderer/hooks/command'
 import type { RendererCommandContextKey } from '@renderer/hooks/command'
+import { fixture } from '@renderer/services/command/__tests__/fixtures'
 import type { ContextValue } from '@shared/types/command'
 import type { CommandId } from '@shared/utils/command'
 import { evaluateContextExpr, parseContextExpr } from '@shared/utils/command'
@@ -19,6 +21,7 @@ import { CommandContextKeyProvider } from '../CommandContextKeyProvider'
 import { CommandFocusScope } from '../CommandFocusScope'
 import { CommandProvider } from '../CommandProvider'
 
+vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 vi.mock('@renderer/utils/platform', () => ({ platform: 'win32' }))
 
 function CommandCounter({
@@ -97,6 +100,77 @@ describe('CommandFocusScope', () => {
   })
 
   afterEach(cleanup)
+
+  it('does not leak contributed shortcuts across a dialog boundary or into an inactive scope', () => {
+    const command = 'plugin.fixture.dialog'
+    const run = vi.fn()
+    const unregister = fixture.command(command, run)
+    const release = fixture.binding({ command, key: 'CommandOrControl+U' })
+    const tree = (open: boolean) => (
+      <Providers>
+        <Surface name="background" active={false} />
+        <button type="button">Host</button>
+        {open && (
+          <Dialog open>
+            <DialogContent aria-describedby={undefined}>
+              <DialogTitle>New draft</DialogTitle>
+              <input aria-label="Draft" />
+            </DialogContent>
+          </Dialog>
+        )}
+      </Providers>
+    )
+    try {
+      const { rerender } = render(tree(true))
+      expect(pressShortcut(screen.getByLabelText('Draft'), 'u', 'KeyU')).toBe(false)
+      rerender(tree(false))
+      expect(pressShortcut(screen.getByText('Focus background'), 'u', 'KeyU')).toBe(false)
+      expect(run).not.toHaveBeenCalled()
+      expect(pressShortcut(screen.getByText('Host'), 'u', 'KeyU')).toBe(true)
+      expect(run).toHaveBeenCalledOnce()
+    } finally {
+      release()
+      unregister()
+    }
+  })
+
+  it('keeps the host tab open while a guarded dialog or its nested dialog has focus', () => {
+    function HostTab() {
+      const [open, setOpen] = useState(true)
+      useCommandHandler('tab.close', () => setOpen(false), { allowInKeyboardLayer: true })
+      return open ? <span>Host tab</span> : null
+    }
+    const tree = (guarded: boolean, nested: boolean) => (
+      <Providers>
+        <HostTab />
+        <Dialog open>
+          <DialogContent guardDismiss={guarded} aria-describedby={undefined}>
+            <DialogTitle>Draft dialog</DialogTitle>
+            <input aria-label="Draft" />
+            {nested && (
+              <Dialog open>
+                <DialogContent aria-describedby={undefined}>
+                  <DialogTitle>Nested dialog</DialogTitle>
+                  <input aria-label="Nested field" />
+                </DialogContent>
+              </Dialog>
+            )}
+          </DialogContent>
+        </Dialog>
+      </Providers>
+    )
+    const { rerender } = render(tree(true, false))
+    expect(pressShortcut(screen.getByLabelText('Draft'), 'w', 'KeyW')).toBe(true)
+    expect(screen.getByText('Host tab')).toBeInTheDocument()
+
+    rerender(tree(true, true))
+    expect(pressShortcut(screen.getByLabelText('Nested field'), 'w', 'KeyW')).toBe(true)
+    expect(screen.getByText('Host tab')).toBeInTheDocument()
+
+    rerender(tree(false, false))
+    expect(pressShortcut(screen.getByLabelText('Draft'), 'w', 'KeyW')).toBe(true)
+    expect(screen.queryByText('Host tab')).not.toBeInTheDocument()
+  })
 
   it('keeps local command routing attached during descendant layout effects on rerender', () => {
     function LayoutShortcut({ revision }: { revision: number }) {

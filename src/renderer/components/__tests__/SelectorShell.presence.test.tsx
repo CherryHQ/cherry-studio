@@ -62,4 +62,29 @@ describe('SelectorShell close animation', () => {
     expect(screen.getByRole('button', { name: 'An option' })).toBeVisible()
     expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'open')
   })
+
+  it('keeps the outer positioning shell bare and renders the shared FloatingSurface on the inner panel', () => {
+    render(
+      <SelectorShell trigger={<button type="button">Choose</button>} open onOpenChange={vi.fn()}>
+        <div>Body</div>
+      </SelectorShell>
+    )
+
+    const content = document.querySelector('[data-selector-shell-content="true"]')
+    const panel = document.querySelector('[data-selector-shell-panel="true"]')
+
+    expect(content).not.toBeNull()
+    expect(panel).not.toBeNull()
+    expect(content).not.toHaveClass(
+      'ring-1',
+      'ring-border/80',
+      'rounded-none',
+      'border-0',
+      'bg-popover',
+      'shadow-lg',
+      'dark:shadow-2xl'
+    )
+    expect(panel).toHaveAttribute('data-slot', 'floating-surface')
+    expect(panel).toHaveClass('rounded-lg', 'ring-1', 'ring-border/80', 'bg-popover')
+  })
 })

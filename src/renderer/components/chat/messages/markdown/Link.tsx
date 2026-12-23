@@ -2,7 +2,7 @@ import { omit } from 'es-toolkit/compat'
 import type { Element } from 'hast'
 import React, { useMemo } from 'react'
 
-import { isKnownNavigationPath, NavigateToolInline } from '@renderer/components/chat/messages/tools/agent'
+import { isKnownNavigationPath, NavigateToolInline } from '@renderer/components/chat/messages/tools/NavigateTool'
 import { MarkdownLinkRenderer } from '@renderer/components/markdown'
 import type { FileLocation } from '@renderer/types/fileLocation'
 import type { Citation } from '@renderer/types/message'
@@ -55,9 +55,11 @@ const Link: React.FC<LinkProps> = (props) => {
   }
 
   if (props.href && isKnownNavigationPath(props.href)) {
-    const [path, search] = props.href.split('?', 2)
+    const index = props.href.indexOf('?')
+    const path = index === -1 ? props.href : props.href.slice(0, index)
+    const search = index === -1 ? '' : props.href.slice(index + 1)
     const query = search ? Object.fromEntries(new URLSearchParams(search)) : undefined
-    return <NavigateToolInline input={{ path, query }} />
+    return <NavigateToolInline input={{ path, query }}>{props.children}</NavigateToolInline>
   }
 
   // 包含<sup>标签表示是一个引用链接。

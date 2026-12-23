@@ -1,34 +1,46 @@
 import { useCallback, useMemo } from 'react'
 
 import { useSharedCacheSelector } from '@renderer/data/hooks/useCache'
-import { buildAgentSessionTopicId } from '@renderer/utils/agentSession'
+import {
+  AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY,
+  getAgentBackgroundActivity,
+  type AgentBackgroundActivity
+} from '@shared/ai/agentSessionBackgroundTasks'
+import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { classifyTurn, type TopicStatusSnapshotEntry } from '@shared/ai/transport'
 
 export type AgentSessionStreamState = {
   isPending: boolean
-  status: TopicStatusSnapshotEntry['status']
+  isStreaming: boolean
+  isAwaitingApproval: boolean
+  status: TopicStatusSnapshotEntry['status'] | undefined
+  background?: AgentBackgroundActivity
 }
 
-const getAgentSessionStreamStatusCacheKey = (sessionId: string) =>
-  `topic.stream.statuses.${buildAgentSessionTopicId(sessionId)}` as const
 const SESSION_ID_SEPARATOR = '\u0000'
 const EMPTY_AGENT_SESSION_STREAM_STATUSES = new Map<string, AgentSessionStreamState>()
 
 function toAgentSessionStreamState(
-  entry: TopicStatusSnapshotEntry | null | undefined
+  entry: TopicStatusSnapshotEntry | null | undefined,
+  background?: AgentBackgroundActivity
 ): AgentSessionStreamState | undefined {
-  if (!entry) return undefined
+  if (!entry && !background) return undefined
 
+  const flags = classifyTurn(entry?.status)
   return {
-    isPending: classifyTurn(entry.status).isTurnActive,
-    status: entry.status
+    isPending: flags.isTurnActive,
+    isStreaming: flags.isStreamLive,
+    isAwaitingApproval: (entry?.awaitingApprovalAnchors?.length ?? 0) > 0 || flags.isAwaitingApproval,
+    status: entry?.status,
+    background
   }
 }
 
 /**
  * Selection comparator: the Map and its entry objects are rebuilt on every
  * selector run, so identity comparison never holds — compare by the fields
- * consumers derive from (session id, status, isPending).
+ * consumers derive from the stream and its background activity.
  */
 function areAgentSessionStreamStatusesEqual(
   a: ReadonlyMap<string, AgentSessionStreamState>,
@@ -38,7 +50,15 @@ function areAgentSessionStreamStatusesEqual(
   if (a.size !== b.size) return false
   for (const [sessionId, state] of a) {
     const other = b.get(sessionId)
-    if (!other || other.status !== state.status || other.isPending !== state.isPending) return false
+    if (
+      !other ||
+      other.status !== state.status ||
+      other.background !== state.background ||
+      other.isPending !== state.isPending ||
+      other.isStreaming !== state.isStreaming ||
+      other.isAwaitingApproval !== state.isAwaitingApproval
+    )
+      return false
   }
   return true
 }
@@ -51,23 +71,28 @@ export function useAgentSessionStreamStatuses(
     () => (sessionIdsKey ? sessionIdsKey.split(SESSION_ID_SEPARATOR) : []),
     [sessionIdsKey]
   )
+  const background = useSharedCacheSelector(uniqueSessionIds.map(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY), (values) =>
+    values.map(getAgentBackgroundActivity)
+  )
   const selector = useCallback(
     (values: readonly (TopicStatusSnapshotEntry | null | undefined)[]) => {
       const entries: Array<[string, AgentSessionStreamState]> = []
       uniqueSessionIds.forEach((sessionId, index) => {
-        const state = toAgentSessionStreamState(values[index])
+        const state = toAgentSessionStreamState(values[index], background[index])
         if (state) entries.push([sessionId, state])
       })
 
       if (entries.length === 0) return EMPTY_AGENT_SESSION_STREAM_STATUSES
       return new Map(entries)
     },
-    [uniqueSessionIds]
+    [uniqueSessionIds, background]
   )
 
-  // Keys and the zip source both derive from `uniqueSessionIds` (zip-source coherence).
+  const topics = useSharedCacheSelector(uniqueSessionIds.map(AGENT_SESSION_STREAM_TOPIC_CACHE_KEY), (values) => values)
   return useSharedCacheSelector(
-    uniqueSessionIds.map(getAgentSessionStreamStatusCacheKey),
+    uniqueSessionIds.map(
+      (id, index) => `topic.stream.statuses.${topics[index] ?? buildAgentSessionTopicId(id)}` as const
+    ),
     selector,
     areAgentSessionStreamStatusesEqual
   )

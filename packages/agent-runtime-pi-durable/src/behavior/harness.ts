@@ -15,43 +15,37 @@ import {
   ToolTask,
   ProviderDoc,
   type AgentChange,
+  type ConversationId,
   type EntryRecord,
   type Extension,
   type Harness,
   type TaskId,
+  pauseFollowUpsForStop,
   type Tx,
   type HookApi,
   CompactionTask
 } from '@earendil-works/pi-durable'
 
-import {
-  callKeyOf,
-  encodeEntry,
-  goalForRequest,
-  TOOL_INTENT_GUIDE,
-  createToolIntent,
-  offersToolIntent,
-  type BoundPorts,
-  type HarnessPorts,
-  type JobHandler,
-  type JobKind,
-  type JobSpec,
-  type Key,
-  type LifecycleHandlers,
-  type SubagentOrigin,
-  type ToolDefinition,
-  FORK_PLACEHOLDER_RESULT,
-  INTERRUPTED_CALL_RESULT
-} from '@cherrystudio/agent-behavior'
 import { type JsonValue, type InputId, type ThreadId } from '@cherrystudio/agent-runtime'
 
+import { childInputRoute } from '../inputLookup'
+import { recoveryIndex, type DurableRecoveryWork } from '../recovery'
+import type { JobSpec } from './core/decisions'
+import { needsReopen } from './core/driver/lifecycle'
+import { encodeEntry } from './core/entryCodec'
+import { callKeyOf, type SubagentOrigin } from './core/facts'
+import { goalForRequest } from './core/goal/goalHistory'
+import { subagentMessageKey, type Key } from './core/keys'
+import { FORK_PLACEHOLDER_RESULT, INTERRUPTED_CALL_RESULT } from './core/subagents/subagentText'
 import { conversationId, nativeSummaryUsage, pages, readFacts, threadId, type DurableFolds } from './history'
+import { createLegacyIntentFilter } from './orchestration/toolIntent'
+import type { BoundPorts, BehaviorHandlers } from './ports/harness'
 
 export interface PiDurableBehaviorOptions {
   /** Shared with the runtime that owns the storage. */
   readonly folds: DurableFolds
   readonly onError?: (error: unknown) => void
-  readonly install: (ports: HarnessPorts) => void
+  readonly handlers: BehaviorHandlers
   readonly owns?: (thread: ThreadId) => boolean
   readonly configureRoot?: (thread: ThreadId) => AgentChange | Promise<AgentChange>
   readonly configureChild: (
@@ -73,11 +67,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
   let harness: Harness
   let closed = false
   let recovering = true
-  let lifecycle: LifecycleHandlers | undefined
-  let meter: Parameters<HarnessPorts['requestMeter']['register']>[0] | undefined
-  let gate: Parameters<HarnessPorts['toolGate']['register']>[0] | undefined
-  const tools: ToolDefinition[] = []
-  const jobs = new Map<JobKind, JobHandler>()
+  const { tools, jobs, lifecycle, meter, gate } = options.handlers
   const context = BACKGROUND_CONTEXT
   const meterDoc = defineDoc({
     kind: 'cherry.request-meter',
@@ -108,7 +98,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
       count.counts ??= count.run ? { [String(count.run)]: count.count } : {}
       const counts = count.counts
       const requests = counts[String(run)] ?? 0
-      const allowance = meter?.allow(thread, requests, record?.owner ? 'child' : 'root') ?? { ok: true as const }
+      const allowance = meter.allow(requests, record?.owner ? 'child' : 'root')
       if (!allowance.ok) return allowance
       if (run) counts[String(run)] = requests + 1
       count.run = run
@@ -129,8 +119,19 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
     if (!found) throw new Error('Unknown Durable provider session')
     return found
   }
-  const gatePorts = (api: HookApi, callContext: Context) => ({
-    clock: { now: () => Date.now() },
+  const gatePorts = (api: HookApi, callContext: Context, initialPlan: boolean | undefined) => ({
+    async readPlan() {
+      // Reuse the call window's snapshot once. Retries and pending approvals need the live plan.
+      if (initialPlan !== undefined) {
+        const active = initialPlan
+        initialPlan = undefined
+        return active
+      }
+      return harness.commit(
+        async (tx) => (await folds.advance(tx, api.conversationId)).plan?.active === true,
+        callContext
+      )
+    },
     memory: {
       async remember<T extends JsonValue>(name: string, produce: () => Promise<T>): Promise<T> {
         return ((await api.memo(name, callContext)) ??
@@ -166,7 +167,8 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
     const inbox = await harness.snapshot(InboxDoc, id, context)
     if (live?.run) await harness.abortTask(live.run.taskId, context)
     for (const item of inbox?.items ?? [])
-      if (item.mode !== 'write') await harness.abortSubmission(item.id, context, id)
+      if (item.mode !== 'write' && !(inbox?.followUpsPaused && item.mode === 'followUp'))
+        await harness.abortSubmission(item.id, context, id)
   }
   function admit<T>(thread: ThreadId, operation: () => Promise<T>): Promise<T> {
     const work = (admissions.get(thread) ?? Promise.resolve()).then(operation)
@@ -328,6 +330,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
             scope.commit(async (tx) => {
               const id = conversationId(thread)
               const facts = await readFacts(tx, folds, id, abandoned)
+              // The behavior step filters replayed keys before both validation and writes.
               const step = decide(facts)
               for (const op of step.ops) {
                 if (op.type === 'append-record' || op.type === 'append-quiet') {
@@ -352,20 +355,39 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
               for (const op of step.ops)
                 if (op.type === 'spawn-child' && op.spec.fork)
                   forkPoints.set(op.key, await tx.entry(Number(op.spec.fork.at) as never))
+              if (
+                facts.lineage.kind !== 'subagent' &&
+                step.ops.some(
+                  (op) =>
+                    op.type === 'append-record' && op.record.type === 'turn-stop' && op.record.value.cause === 'user'
+                ) &&
+                step.effects.some((effect) => effect.type === 'stop-turn' && effect.thread === thread)
+              )
+                await pauseFollowUpsForStop(tx, id)
               const spawned: { key: Key; child: ThreadId }[] = []
-              const seen = new Set(facts.keysSeen)
               for (const op of step.ops) {
-                if (seen.has(op.key)) continue
-                seen.add(op.key)
-                if (op.type === 'append-record')
+                if (op.type === 'append-record') {
                   await tx.appendEntry(conversationId(op.thread), nativeValue(encodeEntry(op.record, op.key)))
+                  if (op.record.type === 'goal' || op.record.type === 'subagent-run') {
+                    const index = await tx.doc(recoveryIndex)
+                    index.behavior[op.thread] = true
+                    if (op.record.type === 'subagent-run') index.archives[op.record.value.sessionId] = true
+                  }
+                  if (scope.input && (op.record.type === 'subagent-steer' || op.record.type === 'subagent-run')) {
+                    const { sessionId: child, run } = op.record.value
+                    if (scope.input.thread === child) {
+                      const requestId = op.record.type === 'subagent-steer' ? op.key : subagentMessageKey(child, run)
+                      await tx.doc(childInputRoute, id, scope.input.id, { child, requestId })
+                    }
+                  }
+                }
                 if (op.type === 'append-quiet')
                   await tx.appendEntry(conversationId(op.thread), {
                     kind: op.input.kind,
                     data: { ...(op.input.data as Record<string, JsonValue>), key: op.key },
                     model: [{ role: 'user', content: op.input.text, timestamp: Date.now() }]
                   })
-                if (op.type === 'ensure-job' && !facts.keysSeen.has(op.key))
+                if (op.type === 'ensure-job')
                   await tx.createTask(
                     jobTask,
                     { key: op.key, job: op.job, ...(scope.input && { input: scope.input }) },
@@ -438,6 +460,9 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
                       )
                     )
                   )
+                  const index = await tx.doc(recoveryIndex)
+                  index.behavior[thread] = true
+                  index.archives[threadId(child.id)] = true
                   spawned.push({ key: op.key, child: threadId(child.id) })
                 }
               }
@@ -445,9 +470,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
             })
           ),
         modelContext: (thread) =>
-          enter(scope, async () =>
-            JSON.parse(JSON.stringify((await (await native(thread)).context(scope.context)).messages))
-          )
+          enter(scope, async () => (await (await native(thread)).context(scope.context)).messages)
       },
       turns: {
         start: (thread, input, key) =>
@@ -666,50 +689,10 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
       clock: { now: () => Date.now() }
     }
   }
-  options.install({
-    ...bound({
-      ended: false,
-      context,
-      commit: (run) => harness.commit(run, context),
-      memo: async () => {
-        throw new Error('Memory requires a call')
-      }
-    }),
-    tools: { register: (tool) => tools.push(tool) },
-    jobs: {
-      register: (kind, handler) => {
-        jobs.set(kind, handler)
-      }
-    },
-    lifecycle: {
-      register: (handlers) => {
-        lifecycle = handlers
-      }
-    },
-    toolGate: {
-      register: (handlers) => {
-        gate = handlers
-      }
-    },
-    contextFilter: { register() {} },
-    requestMeter: {
-      register(handler) {
-        meter = handler
-      }
-    }
-  })
-  const intent = createToolIntent()
   const extension: Extension = defineExtension({
     name: 'cherry.behavior',
     tasks: [jobTask, backgroundOwner],
-    // A DeepSeek agent's tools offer `intent`; every call drops it before the tool's own repair, validation, hooks and run.
-    wrapTools: (tool, model) => intent(tool, offersToolIntent(model?.modelId)),
-    sections: [
-      {
-        key: 'tool_intent',
-        render: ({ agent }) => (offersToolIntent(agent.model?.modelId) ? TOOL_INTENT_GUIDE : undefined)
-      }
-    ],
+    wrapTools: createLegacyIntentFilter(),
     tools: tools.map((tool) =>
       defineTool({
         name: tool.name,
@@ -754,13 +737,11 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
     hooks: [
       hook(ToolTask, {
         async beforeTool(call, api, callContext) {
-          if (!gate) return
-          const view = await harness.commit(async (tx) => {
+          const { planning, ...view } = await harness.commit(async (tx) => {
             const fold = await folds.advance(tx, api.conversationId)
-            const turn = fold.history[fold.turn]
-            const goalRound = turn?.kind === 'marker' && turn.marker.type === 'goal-round'
+            const goalRound = fold.currentGoalRound !== undefined
             return {
-              plan: fold.plan,
+              planning: fold.plan?.active === true,
               goalRound,
               callWindow: goalRound
                 ? fold.history.slice(fold.turn).flatMap((item) => (item.kind === 'assistant' ? item.toolCalls : []))
@@ -773,19 +754,19 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
               thread: threadId(api.conversationId),
               tool: call.name,
               args: call.arguments,
+              ...(call.parent && { parentToolCallId: call.parent.callId }),
               nested: !!call.parent,
               signal: callContext.abortSignal ?? new AbortController().signal
             },
             view,
-            gatePorts(api, callContext)
+            gatePorts(api, callContext, planning)
           )
           return {
             block: result.block,
             arguments: result.args === undefined ? undefined : (nativeValue(result.args) as Record<string, NativeJson>)
           }
         },
-        async afterTool(call, result, api, callContext) {
-          if (!gate) return
+        async afterTool(call, result, api) {
           const output: NonNullable<typeof result.output> = []
           let isError = result.isError
           let details = result.details
@@ -811,10 +792,10 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
                 thread: threadId(api.conversationId),
                 tool: call.name,
                 args: call.arguments,
+                ...(call.parent && { parentToolCallId: call.parent.callId }),
                 nested: !!call.parent
               },
-              { text, isError: isError ?? false, details },
-              gatePorts(api, callContext)
+              { text, isError: isError ?? false, details }
             )
             output.push(...(replaced ? [{ type: 'text' as const, text: replaced.text }] : blocks.slice(start, index)))
             if (replaced) {
@@ -827,7 +808,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
       }),
       hook(CompactionTask, {
         async beforeCompact(request, api, callContext) {
-          if (request.ownerAt === undefined) return { decline: true }
+          if (request.ownerAt === undefined) return { kind: 'decline' }
           const facts = await harness.commit(
             (tx) => readFacts(tx, folds, api.conversationId, abandoned, request.ownerAt),
             callContext
@@ -874,60 +855,74 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
     withCall,
     consumeRequest,
     providerThread,
-    async bind(value: Harness) {
+    async bind(value: Harness, work: DurableRecoveryWork) {
       harness = value
       unsubscribeClose = harness.subscribeClose(() => {
         closed = true
         stopWaiting.abort()
       })
       recovering = true
-      const tasks = await harness.commit((tx) => pages((cursor) => tx.scanTasks({}, 256, cursor)), context)
-      for (const task of tasks) if (task.abandonOnRestart && task.state.status !== 'terminal') abandoned.add(task.id)
-      const conversations = await harness.commit(
-        (tx) => pages((cursor) => tx.scanConversations({}, 256, cursor)),
-        context
-      )
-      for (const conversation of conversations) {
-        const thread = threadId(conversation.id)
+      for (const task of work.abandoned) abandoned.add(task)
+      const threads = [...work.roots.keys()]
+      for (const thread of threads) {
+        const id = conversationId(thread)
         if (options.owns && !options.owns(thread)) continue
         const facts = await read(thread)
         if (facts.lineage.kind === 'subagent') {
           const change = await options.configureChild(thread, facts.lineage.parent, facts.lineage.origin)
-          await harness.commit((tx) => configure(tx, conversation.id, change), context)
+          await harness.commit((tx) => configure(tx, id, change), context)
         } else if (options.configureRoot) {
           const change = await options.configureRoot(thread)
-          await harness.commit((tx) => configure(tx, conversation.id, change), context)
+          await harness.commit((tx) => configure(tx, id, change), context)
         }
-        await withCall(thread, (ports) => lifecycle?.onOpen(thread, { reopened: true }, ports) ?? Promise.resolve())
+        await withCall(thread, (ports) => lifecycle.onOpen(thread, { reopened: true }, ports))
       }
+      if (work.needsInventory)
+        await harness.commit(async (tx) => {
+          const index = await tx.doc(recoveryIndex)
+          if (!index.initialized) {
+            for (const thread of work.legacyBehavior) index.behavior[thread] = true
+            for (const thread of threads) if (work.roots.get(thread) !== thread) index.archives[thread] = true
+            index.initialized = true
+          }
+        }, context)
       recovering = false
       unsubscribe = harness.observeCommits({
         advance(publication) {
           for (const change of publication.changes) {
+            if (
+              change.type === 'document' &&
+              change.kind === 'change' &&
+              change.record.kind === ProviderDoc.definition.kind &&
+              change.record.key === undefined &&
+              change.conversationId !== undefined
+            ) {
+              const sessionId = change.value.sessionId
+              if (typeof sessionId === 'string' && sessionId) {
+                providers.set(sessionId, threadId(change.conversationId))
+              }
+              continue
+            }
             if (change.type !== 'entry' || !CompactionEntry.is(change.value)) continue
             const thread = threadId(change.value.conversationId)
-            void withCall(thread, (ports) => lifecycle?.onCompacted(thread, ports) ?? Promise.resolve()).catch(
-              options.onError ?? (() => {})
-            )
+            void withCall(thread, (ports) => lifecycle.onCompacted(thread, ports)).catch(options.onError ?? (() => {}))
           }
         },
         end() {}
       }).detach
     },
     async open(thread: ThreadId) {
-      await withCall(thread, (ports) => lifecycle?.onOpen(thread, { reopened: false }, ports) ?? Promise.resolve())
+      await withCall(thread, (ports) => lifecycle.onOpen(thread, { reopened: false }, ports))
     },
     async close() {
       unsubscribe?.()
-      const conversations = await harness.commit(
-        (tx) => pages((cursor) => tx.scanConversations({}, 256, cursor)),
-        context
-      )
-      for (const conversation of conversations) {
-        const thread = threadId(conversation.id)
-        if (options.owns && !options.owns(thread)) continue
-        await withCall(thread, (ports) => lifecycle?.onClose(thread, ports) ?? Promise.resolve())
-      }
+      await harness.commit(async (tx) => {
+        const index = await tx.doc(recoveryIndex)
+        const touched = Object.keys(index.behavior).map((id) => threadId(Number(id) as ConversationId))
+        for (const thread of touched) {
+          if (!needsReopen((await folds.advance(tx, conversationId(thread))).history)) delete index.behavior[thread]
+        }
+      }, context)
       closed = true
       await Promise.all([...admissions.values()])
       stopWaiting.abort()

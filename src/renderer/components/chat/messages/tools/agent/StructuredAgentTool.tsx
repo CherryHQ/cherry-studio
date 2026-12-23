@@ -1,8 +1,13 @@
 import type { ReactNode } from 'react'
 
-import type { AgentToolsType, ToolInput, ToolOutput, ToolRendererFn } from '../shared/agentToolTypes'
-import { ToolHeader } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
+import type {
+  AgentToolPresenterFn,
+  AgentToolsType,
+  ResolvedAgentToolPresentation,
+  ToolInput,
+  ToolOutput
+} from '../shared/agentToolTypes'
+import ToolHeader from '../ToolHeader'
 
 type StructuredAgentToolProps = {
   toolName: AgentToolsType
@@ -24,21 +29,25 @@ function getPrimaryParam(value: unknown): ReactNode {
   return undefined
 }
 
-function StructuredAgentTool({ toolName, input }: StructuredAgentToolProps): ToolDisclosureItem {
+function StructuredAgentToolHeader({ toolName, input }: StructuredAgentToolProps) {
+  return (
+    <ToolHeader
+      toolName={toolName}
+      args={input}
+      params={getPrimaryParam(input)}
+      variant="collapse-label"
+      showStatus={false}
+    />
+  )
+}
+
+function StructuredAgentTool({ toolName, input }: StructuredAgentToolProps): ResolvedAgentToolPresentation {
   return {
     key: toolName,
-    label: (
-      <ToolHeader
-        toolName={toolName}
-        args={input}
-        params={getPrimaryParam(input)}
-        variant="collapse-label"
-        showStatus={false}
-      />
-    )
+    header: <StructuredAgentToolHeader toolName={toolName} input={input} />
   }
 }
 
-export function createStructuredAgentTool(toolName: AgentToolsType): ToolRendererFn {
+export function createStructuredAgentTool(toolName: AgentToolsType): AgentToolPresenterFn {
   return ({ input, output }) => StructuredAgentTool({ toolName, input, output })
 }

@@ -1,10 +1,22 @@
 import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { dragRow, dropRow, hoverRow, startRowDrag } from '@test-mocks/dndDriver'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useMemo, useState } from 'react'
 import type * as ReactI18next from 'react-i18next'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import type * as CherryStudioUi from '@cherrystudio/ui'
+
+await vi.hoisted(async () => {
+  const mockedUi = await import('@cherrystudio/ui')
+  const actual = await vi.importActual<typeof CherryStudioUi>('@cherrystudio/ui')
+
+  vi.doMock('@cherrystudio/ui', () => ({
+    ...mockedUi,
+    Tooltip: actual.Tooltip
+  }))
+})
 
 type VirtualizerOptionsMock = {
   count: number
@@ -52,7 +64,8 @@ vi.mock('@renderer/components/command', async (importActual) => ({
   CommandHint: () => null
 }))
 
-import type { ResolvedAction } from '../../../actions/actionTypes'
+import { actionCommandIds, type ActionMenu, useActionMenu } from '../../../actions/bindMenu'
+import type { ResolvedAction } from '../../../actions/menuPresentation'
 import { ResourceListActionContextMenu } from '../../../actions/ResourceListActionContextMenu'
 import {
   ResourceList,
@@ -89,6 +102,80 @@ const ITEMS: TestItem[] = [
   { id: 'beta', name: 'Beta', kind: 'session', pinned: true, updatedAt: 3 },
   { id: 'gamma', name: 'Gamma', kind: 'topic', pinned: true, updatedAt: 2 }
 ]
+
+const CLIPPED_GROUP_PREFIX = 'qa_custom_group_prefix_0123456789abcdef0123456789abcdef0123456_'
+
+function withGroupLabelWidths(test: (scrollWidths: Map<string, number>, resize: () => void) => void) {
+  const ResizeObserverStub = globalThis.ResizeObserver
+  const measurements = new Set<() => void>()
+  const scrollWidths = new Map<string, number>()
+  const widthProperties = ['clientWidth', 'scrollWidth'] as const
+  const descriptors = widthProperties.map((name) => Object.getOwnPropertyDescriptor(HTMLElement.prototype, name))
+
+  globalThis.ResizeObserver = class extends ResizeObserverStub {
+    private measure: () => void
+
+    constructor(callback: ResizeObserverCallback) {
+      super(callback)
+      this.measure = () => callback([], this)
+    }
+
+    override observe(target: Element) {
+      if (target.matches('span') && scrollWidths.has(target.textContent ?? '')) measurements.add(this.measure)
+    }
+
+    override disconnect() {
+      measurements.delete(this.measure)
+    }
+  }
+
+  // The label span is replaced when it gains a tooltip, so both nodes need the same layout.
+  Object.defineProperties(HTMLElement.prototype, {
+    clientWidth: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.tagName === 'SPAN' && scrollWidths.has(this.textContent ?? '') ? 100 : 0
+      }
+    },
+    scrollWidth: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.tagName === 'SPAN' ? (scrollWidths.get(this.textContent ?? '') ?? 0) : 0
+      }
+    }
+  })
+
+  vi.useFakeTimers()
+  try {
+    test(scrollWidths, () => act(() => measurements.forEach((measure) => measure())))
+  } finally {
+    globalThis.ResizeObserver = ResizeObserverStub
+    widthProperties.forEach((name, index) => {
+      const descriptor = descriptors[index]
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, name, descriptor)
+      else Reflect.deleteProperty(HTMLElement.prototype, name)
+    })
+    vi.useRealTimers()
+  }
+}
+
+function hoverGroupLabel(label: string, delay = 500) {
+  const trigger = screen.getByText(label, { selector: 'span' })
+  fireEvent.pointerMove(trigger, { pointerType: 'mouse' })
+  act(() => {
+    vi.advanceTimersByTime(delay)
+  })
+  return trigger
+}
+
+function leaveGroupLabel(trigger: Element) {
+  fireEvent.pointerLeave(trigger, { pointerType: 'mouse', relatedTarget: document.body })
+  // Moving outside the trigger and popup clears Radix's pointer grace area.
+  fireEvent.pointerMove(document.body, { pointerType: 'mouse', clientX: 300, clientY: 300 })
+  act(() => {
+    vi.advanceTimersByTime(150)
+  })
+}
 
 /**
  * On a header that switches away when clicked, the fold control is its own button beside the label,
@@ -330,6 +417,108 @@ describe('ResourceList', () => {
     expect(screen.queryByText('No conversations')).not.toBeInTheDocument()
   })
 
+  it('reveals the full clipped group name on hover in toggle and non-collapsible headers', () => {
+    withGroupLabelWidths((scrollWidths, resize) => {
+      const labelA = `${CLIPPED_GROUP_PREFIX}A`
+      const labelB = `${CLIPPED_GROUP_PREFIX}B`
+      const edgeLabel = 'Edge Group'
+      const groupSeeds = [
+        { id: 'a', label: labelA },
+        { id: 'b', label: labelB },
+        { id: 'edge', label: edgeLabel }
+      ]
+      for (const { label } of groupSeeds) scrollWidths.set(label, 100)
+
+      const Provider = ResourceList.Provider<TestItem>
+      render(
+        <Provider
+          items={[]}
+          groupSeeds={groupSeeds}
+          groupBy={() => null}
+          groupHeaderClickBehavior={(group) => (group.id === 'b' ? 'none' : 'toggle')}>
+          <ResourceList.Frame>
+            <ResourceList.Body<TestItem> renderItem={() => null} />
+          </ResourceList.Frame>
+        </Provider>
+      )
+
+      const toggleButton = screen.getByRole('button', { name: labelA })
+      scrollWidths.set(labelA, 300).set(labelB, 300).set(edgeLabel, 102)
+      resize()
+      expect(screen.getByRole('button', { name: labelA })).toBe(toggleButton)
+      expect(screen.queryByRole('button', { name: labelB })).not.toBeInTheDocument()
+
+      for (const label of [labelA, labelB, edgeLabel]) {
+        const trigger = hoverGroupLabel(label)
+        expect(screen.getByRole('tooltip').textContent).toBe(label)
+        leaveGroupLabel(trigger)
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      }
+
+      expect(toggleButton).toHaveAttribute('aria-expanded', 'true')
+      const trigger = hoverGroupLabel(labelA)
+      expect(screen.getByRole('tooltip').textContent).toBe(labelA)
+      fireEvent.click(trigger)
+      act(() => {
+        vi.advanceTimersByTime(150)
+      })
+      expect(toggleButton).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    })
+  })
+
+  it('keeps fitting labels quiet and preserves an explicit group header tooltip', () => {
+    withGroupLabelWidths((scrollWidths) => {
+      const shortLabel = 'Short Group'
+      const nearFitLabel = 'A longer group name that still fits'
+      const explicitLabel = 'Unlinked Group'
+      const explanation = 'Historical sessions without an agent'
+      const labelA = `${CLIPPED_GROUP_PREFIX}A`
+      const renamedLabel = `${CLIPPED_GROUP_PREFIX}B`
+      scrollWidths.set(shortLabel, 100).set(nearFitLabel, 101).set(explicitLabel, 300)
+      scrollWidths.set(labelA, 300).set(renamedLabel, 300)
+
+      const Provider = ResourceList.Provider<TestItem>
+      const renderGroups = (label: string) => (
+        <Provider
+          items={[]}
+          groupBy={() => null}
+          groupSeeds={[
+            { id: 'short', label: shortLabel },
+            { id: 'near-fit', label: nearFitLabel },
+            { id: 'explicit', label: explicitLabel },
+            { id: 'rename', label }
+          ]}
+          getGroupHeaderTooltip={(group) => (group.id === 'explicit' ? explanation : undefined)}>
+          <ResourceList.Frame>
+            <ResourceList.Body<TestItem> renderItem={() => null} />
+          </ResourceList.Frame>
+        </Provider>
+      )
+      const { rerender } = render(renderGroups(labelA))
+
+      for (const label of [shortLabel, nearFitLabel]) {
+        const trigger = hoverGroupLabel(label, 600)
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+        leaveGroupLabel(trigger)
+      }
+
+      hoverGroupLabel(explicitLabel)
+      const explicitTooltip = screen.getByRole('tooltip')
+      expect(explicitTooltip.textContent).toBe(explanation)
+      leaveGroupLabel(screen.getByRole('button', { name: explicitLabel }).closest('[aria-describedby]')!)
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+      const originalTrigger = hoverGroupLabel(labelA)
+      expect(screen.getByRole('tooltip').textContent).toBe(labelA)
+      leaveGroupLabel(originalTrigger)
+
+      rerender(renderGroups(renamedLabel))
+      hoverGroupLabel(renamedLabel)
+      expect(screen.getByRole('tooltip').textContent).toBe(renamedLabel)
+    })
+  })
+
   it('keeps seeded groups before item-derived groups and toggles empty select-first groups', () => {
     const Provider = ResourceList.Provider<TestItem>
     const onGroupHeaderSelectItem = vi.fn()
@@ -544,6 +733,47 @@ describe('ResourceList', () => {
     expect(screen.getByTestId('alpha-controlled-state')).toHaveTextContent('idle')
     expect(screen.getByTestId('beta-controlled-state')).toHaveTextContent('idle')
   })
+
+  it.each(['VirtualItems', 'VirtualDraggableItems'] as const)(
+    'reveals the active row without changing selection when tabbing back into %s',
+    async (kind) => {
+      const user = userEvent.setup()
+      const Provider = ResourceList.Provider<TestItem>
+      const onSelectItem = vi.fn()
+      const List = ResourceList[kind]
+      render(
+        <Provider items={ITEMS} selectedId="alpha" onSelectItem={onSelectItem}>
+          <button type="button">Before list</button>
+          <ResourceList.Frame>
+            <List<TestItem>
+              renderItem={(item) => (
+                <ResourceList.Item item={item}>
+                  <button type="button">{item.id}</button>
+                </ResourceList.Item>
+              )}
+            />
+          </ResourceList.Frame>
+        </Provider>
+      )
+
+      const listbox = screen.getByRole('listbox')
+      listbox.focus()
+      await user.keyboard('{End}')
+      virtualMocks.scrollToIndex.mockClear()
+      within(screen.getByRole('option', { name: 'alpha' }))
+        .getByRole('button', { name: 'alpha' })
+        .focus()
+      expect(virtualMocks.scrollToIndex).not.toHaveBeenCalled()
+
+      screen.getByRole('button', { name: 'Before list' }).focus()
+      await user.tab()
+      expect(listbox).toHaveFocus()
+      expect(onSelectItem).not.toHaveBeenCalled()
+      expect(listbox).toHaveAttribute('aria-activedescendant', 'resource-list-option-gamma')
+      expect(screen.getByRole('option', { selected: true })).toHaveTextContent('alpha')
+      expect(virtualMocks.scrollToIndex).toHaveBeenCalledWith(2, { align: 'auto' })
+    }
+  )
 
   it('moves listbox active descendant with keyboard before selecting on Enter', () => {
     const onSelectItem = vi.fn()
@@ -773,6 +1003,7 @@ describe('ResourceList', () => {
 
   it('keeps inline rename open while an IME is composing so the pinyin buffer is never committed', () => {
     const onRenameItem = vi.fn()
+    const onBubbledKeyDown = vi.fn()
     const Provider = ResourceList.Provider<TestItem>
 
     function Row({ item }: { item: TestItem }) {
@@ -793,31 +1024,96 @@ describe('ResourceList', () => {
     }
 
     render(
-      <Provider items={ITEMS} onRenameItem={onRenameItem}>
-        <ResourceList.Frame>
-          <ResourceList.VirtualItems<TestItem> renderItem={(item) => <Row item={item} />} />
-        </ResourceList.Frame>
-      </Provider>
+      <div onKeyDown={onBubbledKeyDown}>
+        <Provider items={ITEMS} onRenameItem={onRenameItem}>
+          <ResourceList.Frame>
+            <ResourceList.VirtualItems<TestItem> renderItem={(item) => <Row item={item} />} />
+          </ResourceList.Frame>
+        </Provider>
+      </div>
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'Rename Alpha' }))
     const input = screen.getByLabelText('Rename Alpha')
+    onBubbledKeyDown.mockClear()
 
     // Confirming a CJK candidate types Enter while the input still holds the raw pinyin.
     fireEvent.change(input, { target: { value: "dui'bi" } })
     expect(fireEvent.keyDown(input, { key: 'Enter', isComposing: true })).toBe(true)
     expect(onRenameItem).not.toHaveBeenCalled()
+    // A composing Space picks the IME candidate; it must not bubble to the
+    // sortable keyboard sensor either, or it starts a stuck keyboard drag (#18700).
+    expect(fireEvent.keyDown(input, { key: ' ', isComposing: true })).toBe(true)
+    expect(onRenameItem).not.toHaveBeenCalled()
+    expect(onBubbledKeyDown).not.toHaveBeenCalled()
     // Legacy fallback: browsers that don't expose isComposing report keyCode 229.
     expect(fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })).toBe(true)
     expect(onRenameItem).not.toHaveBeenCalled()
+    expect(onBubbledKeyDown).not.toHaveBeenCalled()
     // Escape only dismisses the candidate window mid-composition; the rename stays open.
     fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
     expect(screen.getByLabelText('Rename Alpha')).toBeInTheDocument()
+    expect(onBubbledKeyDown).not.toHaveBeenCalled()
 
     // Composition ends, the composed text lands in the input, and Enter commits it.
     fireEvent.change(input, { target: { value: '对比' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(onRenameItem).toHaveBeenCalledWith('alpha', '对比')
+  })
+
+  it('disables sortable drags while a row is being renamed', async () => {
+    const onReorder = vi.fn()
+    const canDragItem = vi.fn(() => true)
+    const Provider = ResourceList.Provider<TestItem>
+
+    function RenameProbe() {
+      const { actions } = useResourceList<TestItem>()
+      return (
+        <button type="button" onClick={() => actions.startRename('alpha')}>
+          Start rename
+        </button>
+      )
+    }
+
+    function Row({ item }: { item: TestItem }) {
+      return (
+        <ResourceList.Item item={item}>
+          <ResourceList.RenameField item={item} aria-label={`Rename ${item.name}`} />
+          <span>{item.name}</span>
+        </ResourceList.Item>
+      )
+    }
+
+    render(
+      <Provider
+        items={ITEMS}
+        canDragItem={canDragItem}
+        dragCapabilities={{ items: true, itemCrossGroup: true, itemSameGroup: true }}
+        onReorder={onReorder}>
+        <ResourceList.Frame>
+          <RenameProbe />
+          <ResourceList.VirtualDraggableItems<TestItem> renderItem={(item) => <Row item={item} />} />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    // Baseline: rows drag before the rename starts.
+    await dragRow({ source: 'item:beta', target: 'item:alpha', side: 'before' })
+    expect(onReorder).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start rename' }))
+    expect(screen.getByLabelText('Rename Alpha')).toBeInTheDocument()
+
+    // Neither the renaming row nor a sibling may start a drag (#18700).
+    await expect(startRowDrag('item:alpha')).rejects.toThrow()
+    await expect(startRowDrag('item:beta')).rejects.toThrow()
+    expect(onReorder).toHaveBeenCalledTimes(1)
+
+    // Once the rename ends the rows drag again.
+    fireEvent.keyDown(screen.getByLabelText('Rename Alpha'), { key: 'Escape' })
+    expect(screen.queryByLabelText('Rename Alpha')).not.toBeInTheDocument()
+    await dragRow({ source: 'item:beta', target: 'item:alpha', side: 'before' })
+    expect(onReorder).toHaveBeenCalledTimes(2)
   })
 
   it('cancels inline rename with Escape without committing the draft name', () => {
@@ -875,13 +1171,17 @@ describe('ResourceList', () => {
 
     function Row({ item }: { item: TestItem }) {
       const { actions } = useResourceList<TestItem>()
+      const binding = useActionMenu({
+        location: 'resource.context',
+        target: { resourceId: item.id },
+        ids: actionCommandIds(menuActions),
+        read: () => menuActions,
+        run: (action) => {
+          if (action.id === 'rename') actions.startRename(item.id)
+        }
+      })
       return (
-        <ResourceListActionContextMenu
-          item={item}
-          actions={menuActions}
-          onAction={(action) => {
-            if (action.id === 'rename') actions.startRename(item.id)
-          }}>
+        <ResourceListActionContextMenu item={item} binding={binding}>
           <ResourceList.Item item={item}>
             <ResourceList.RenameField item={item} aria-label={`Rename ${item.name}`} />
             <span>{item.name}</span>
@@ -933,8 +1233,15 @@ describe('ResourceList', () => {
     ]
 
     function Row({ item }: { item: TestItem }) {
+      const binding = useActionMenu({
+        location: 'resource.context',
+        target: { resourceId: item.id },
+        ids: actionCommandIds(actions),
+        read: () => actions,
+        run: onAction
+      })
       return (
-        <ResourceListActionContextMenu item={item} actions={actions} onAction={onAction}>
+        <ResourceListActionContextMenu item={item} binding={binding}>
           <ResourceList.Item item={item}>
             <span>{item.name}</span>
           </ResourceList.Item>
@@ -1095,6 +1402,7 @@ describe('ResourceList', () => {
     )
     await waitFor(() => expect(draggableRowOf(screen.getByText('session'))).not.toBeNull())
     const header = draggableRowOf(screen.getByText('session'))!
+    vi.useFakeTimers()
     const startsDrag = async (target: Element) => {
       const dispatch = (node: Element | Document, type: string, clientY: number) =>
         act(() => {
@@ -1112,10 +1420,10 @@ describe('ResourceList', () => {
         })
       dispatch(target, 'pointerdown', 10)
       dispatch(document, 'pointermove', 40)
-      await act(() => new Promise((resolve) => setTimeout(resolve, 10)))
+      await act(() => vi.advanceTimersByTimeAsync(10))
       const dragging = header.hasAttribute('data-dragging')
       dispatch(document, 'pointerup', 40)
-      await act(() => new Promise((resolve) => setTimeout(resolve, 10)))
+      await act(() => vi.advanceTimersByTimeAsync(10))
       return dragging
     }
 
@@ -1554,6 +1862,24 @@ describe('ResourceList', () => {
     expect(sessionGroupButton).toHaveAttribute('aria-current', 'true')
   })
 
+  function groupMenu(group: { id: string }, label: () => string, run = () => {}): ActionMenu {
+    return {
+      location: 'resource.context',
+      target: { resourceId: group.id },
+      ids: ['group-menu'],
+      read: () => [
+        {
+          id: 'group-menu',
+          label: label(),
+          availability: { visible: true, enabled: true },
+          danger: false,
+          children: []
+        }
+      ],
+      run
+    }
+  }
+
   it('opens group header context menus from the group header trigger', () => {
     const Provider = ResourceList.Provider<TestItem>
 
@@ -1561,9 +1887,7 @@ describe('ResourceList', () => {
       <Provider
         items={ITEMS}
         groupBy={(item) => ({ id: item.kind, label: item.kind })}
-        getGroupHeaderContextMenu={() => [
-          { type: 'item', id: 'group-menu', label: 'Group Context Menu', onSelect: () => {} }
-        ]}>
+        getGroupHeaderMenu={(group) => groupMenu(group, () => 'Group Context Menu')}>
         <ResourceList.Frame>
           <ResourceList.VirtualItems<TestItem>
             renderItem={(item) => (
@@ -1589,9 +1913,7 @@ describe('ResourceList', () => {
         items={ITEMS}
         groupBy={(item) => ({ id: item.kind, label: item.kind })}
         getGroupHeaderAction={() => <ResourceList.GroupHeaderActionButton aria-label="Group more" />}
-        getGroupHeaderContextMenu={() => [
-          { type: 'item', id: 'group-menu', label: 'Group Context Menu', onSelect: () => {} }
-        ]}>
+        getGroupHeaderMenu={(group) => groupMenu(group, () => 'Group Context Menu')}>
         <ResourceList.Frame>
           <ResourceList.VirtualItems<TestItem>
             renderItem={(item) => (
@@ -1617,9 +1939,13 @@ describe('ResourceList', () => {
       <Provider
         items={ITEMS}
         groupBy={(item) => ({ id: item.kind, label: item.kind })}
-        getGroupHeaderContextMenu={(group) => [
-          { type: 'item', id: 'run', label: `Run ${group.label}`, onSelect: () => onAction(group.id) }
-        ]}>
+        getGroupHeaderMenu={(group) =>
+          groupMenu(
+            group,
+            () => `Run ${group.label}`,
+            () => onAction(group.id)
+          )
+        }>
         <ResourceList.Frame>
           <ResourceList.VirtualItems<TestItem>
             renderItem={(item) => (
@@ -1638,6 +1964,70 @@ describe('ResourceList', () => {
     fireEvent.contextMenu(screen.getByRole('button', { name: 'topic' }))
     fireEvent.click(screen.getByRole('button', { name: 'Run topic' }))
     await waitFor(() => expect(onAction).toHaveBeenCalledWith('topic'))
+  })
+
+  it('defers group menu evaluation until a group header is right-clicked', () => {
+    const readGroupLabel = vi.fn<(group: { id: string }) => string>().mockReturnValue('Lazy Group Menu')
+    const Provider = ResourceList.Provider<TestItem>
+
+    render(
+      <Provider
+        items={ITEMS}
+        groupBy={(item) => ({ id: item.kind, label: item.kind })}
+        getGroupHeaderMenu={(group) => groupMenu(group, () => readGroupLabel(group))}>
+        <ResourceList.Frame>
+          <ResourceList.VirtualItems<TestItem>
+            renderItem={(item) => (
+              <ResourceList.Item item={item}>
+                <span>{item.name}</span>
+              </ResourceList.Item>
+            )}
+          />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    expect(readGroupLabel).not.toHaveBeenCalled()
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'session' }))
+    expect(readGroupLabel).toHaveBeenCalledWith(expect.objectContaining({ id: 'session' }))
+    expect(screen.getByText('Lazy Group Menu')).toBeInTheDocument()
+  })
+
+  it('skips wrapping non-menu group headers when hasGroupHeaderContextMenu returns false', () => {
+    const outerContextMenu = vi.fn()
+    const readGroupLabel = vi.fn((group: { id: string; label: string }) => `Manage ${group.label}`)
+    const Provider = ResourceList.Provider<TestItem>
+
+    render(
+      <div onContextMenu={outerContextMenu}>
+        <Provider
+          items={ITEMS}
+          groupBy={(item) => ({ id: item.kind, label: item.kind })}
+          hasGroupHeaderContextMenu={(group) => group.id === 'session'}
+          getGroupHeaderMenu={(group) => groupMenu(group, () => readGroupLabel(group))}>
+          <ResourceList.Frame>
+            <ResourceList.VirtualItems<TestItem>
+              renderItem={(item) => (
+                <ResourceList.Item item={item}>
+                  <span>{item.name}</span>
+                </ResourceList.Item>
+              )}
+            />
+          </ResourceList.Frame>
+        </Provider>
+      </div>
+    )
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'topic' }))
+    expect(readGroupLabel).not.toHaveBeenCalled()
+    expect(outerContextMenu).toHaveBeenCalledOnce()
+
+    outerContextMenu.mockClear()
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'session' }))
+    expect(readGroupLabel).toHaveBeenCalledWith(expect.objectContaining({ id: 'session' }))
+    expect(outerContextMenu).not.toHaveBeenCalled()
+    expect(screen.getByText('Manage session')).toBeInTheDocument()
   })
 
   it('loads each group in configured increments and collapses it to the default count', () => {
@@ -2232,4 +2622,87 @@ describe('ResourceList', () => {
     expect(unpinButton).toHaveClass('aria-pressed:opacity-100')
     expect(unpinButton).toHaveClass('aria-pressed:pointer-events-auto')
   })
+
+  it.each([false, true])(
+    'clears the scroll fade after collapsing a scrolled list (draggable=%s)',
+    async (draggable) => {
+      const user = userEvent.setup()
+      const Provider = ResourceList.Provider<TestItem>
+
+      render(
+        <Provider
+          items={ITEMS}
+          groupBy={() => ({ id: 'cherry', label: 'Cherie' })}
+          sectionBy={() => ({ id: 'assistants', label: 'Assistants' })}>
+          <ResourceList.Frame>
+            <ResourceList.Header
+              actions={
+                <ResourceList.SectionToggleMenuItem
+                  sectionIds={['assistants']}
+                  expandLabel="Expand all"
+                  collapseLabel="Collapse all"
+                />
+              }
+            />
+            <ResourceList.Body<TestItem>
+              draggable={draggable}
+              renderItem={(item) => <ResourceList.Item item={item}>{item.name}</ResourceList.Item>}
+            />
+          </ResourceList.Frame>
+        </Provider>
+      )
+
+      const listbox = screen.getByRole('listbox')
+      fireEvent.scroll(listbox, { target: { scrollTop: 48 } })
+
+      await user.click(screen.getByRole('button', { name: 'Collapse all' }))
+      expect(screen.getByRole('button', { name: 'Cherie' })).toBeVisible()
+      expect(screen.queryByText('Alpha')).not.toBeInTheDocument()
+
+      // Simulate the browser clamping scrollTop when the collapsed list fits.
+      fireEvent.scroll(listbox, { target: { scrollTop: 0 } })
+      expect(listbox).toHaveAttribute('data-resource-list-at-top')
+
+      await user.click(screen.getByRole('button', { name: 'Expand all' }))
+      fireEvent.scroll(listbox, { target: { scrollTop: 48 } })
+      expect(listbox).not.toHaveAttribute('data-resource-list-at-top')
+    }
+  )
+
+  it.each([false, true])(
+    'keeps the scroll area below the header without a background fade overlay (draggable=%s)',
+    (draggable) => {
+      const Provider = ResourceList.Provider<TestItem>
+
+      render(
+        <Provider items={[ITEMS[0]]}>
+          <ResourceList.Frame>
+            <ResourceList.Header data-testid="resource-list-header">
+              <ResourceList.HeaderItem label="Add Agent" />
+            </ResourceList.Header>
+            <ResourceList.Body<TestItem>
+              draggable={draggable}
+              renderItem={(item) => (
+                <ResourceList.Item item={item}>
+                  <ResourceList.ItemTitle>{item.name}</ResourceList.ItemTitle>
+                </ResourceList.Item>
+              )}
+            />
+          </ResourceList.Frame>
+        </Provider>
+      )
+
+      const header = screen.getByTestId('resource-list-header')
+      expect(header.className).not.toContain('--list-overlap')
+
+      const listbox = screen.getByRole('listbox')
+      expect(listbox).toHaveClass('resource-list-top-fade')
+      expect(listbox.className).not.toContain('--list-overlap')
+      expect(listbox.querySelector('.from-background')).toBeNull()
+
+      const scrollArea = listbox.closest('[data-slot="scroll-area"]')
+      expect(scrollArea).not.toBeNull()
+      expect(scrollArea?.className).not.toContain('--list-overlap')
+    }
+  )
 })

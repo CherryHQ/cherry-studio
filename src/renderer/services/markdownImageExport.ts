@@ -36,7 +36,12 @@ export type ImageExportMode = 'embed' | 'folder' | 'none'
 /** Base64 inline payloads beyond this size bloat the .md past ~13 MiB of text. */
 const MAX_EMBED_IMAGE_BYTES = 10 * 1024 * 1024
 
-const AGENT_GENERATE_IMAGE_TOOL_NAME = `mcp__cherry-tools__${GENERATE_IMAGE_TOOL_NAME}`
+const AGENT_GENERATE_IMAGE_TOOL_NAMES = new Set([
+  `mcp__image-generation__${GENERATE_IMAGE_TOOL_NAME}`,
+  `mcp__image_generation__${GENERATE_IMAGE_TOOL_NAME}`,
+  `mcp__cherry-tools__${GENERATE_IMAGE_TOOL_NAME}`,
+  `mcp__cherry_tools__${GENERATE_IMAGE_TOOL_NAME}`
+])
 
 export type ExportableImageRef = {
   /** Dedup key: fileEntryId when known, else the part url. */
@@ -94,8 +99,8 @@ export async function hydrateDeferredImageOutputs(
       const output = (part as { output?: unknown }).output
       if (!isDeferredToolOutput(output)) continue
       try {
-        const response = await ipcApi.request('ai.tool.get_result', output.$deferredToolResult)
-        if (!response.found) {
+        const response = await ipcApi.request('ai.tool.get_result', { ...output.$deferredToolResult, purpose: 'full' })
+        if (response.status !== 'ready' || response.purpose !== 'full') {
           throw new Error(`Tool result is no longer available: ${output.$deferredToolResult.toolCallId}`)
         }
         messageParts ??= [...parts]
@@ -128,7 +133,7 @@ function isGenerateImageToolPart(part: unknown): boolean {
   const toolPart = part as { state?: string }
   if (toolPart.state !== 'output-available') return false
   const toolName = getToolName(part as never).trim()
-  return toolName === GENERATE_IMAGE_TOOL_NAME || toolName === AGENT_GENERATE_IMAGE_TOOL_NAME
+  return toolName === GENERATE_IMAGE_TOOL_NAME || AGENT_GENERATE_IMAGE_TOOL_NAMES.has(toolName)
 }
 
 /**

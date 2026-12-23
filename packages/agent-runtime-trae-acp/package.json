@@ -1,0 +1,39 @@
+{
+  "name": "@cherrystudio/agent-runtime-trae-acp",
+  "version": "0.1.0",
+  "description": "trae ACP integration for Cherry Studio.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/agent-runtime-trae-acp"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./installer": {
+      "types": "./dist/installer.d.mts",
+      "default": "./dist/installer.mjs"
+    },
+    "./cli": {
+      "types": "./dist/cli.d.mts",
+      "default": "./dist/cli.mjs"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown src/installer.ts src/cli.ts --format esm --dts --clean",
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/agent-runtime-trae-acp/tsconfig.json"
+  },
+  "devDependencies": {
+    "@cherrystudio/agent-runtime-acp": "workspace:*",
+    "@types/node": "^24.10.4",
+    "tsdown": "0.23.8",
+    "typescript": "7.1.1-rc"
+  }
+}

@@ -10,6 +10,7 @@
  */
 import { assistantDataService } from '@data/services/AssistantService'
 import { loggerService } from '@logger'
+import { MIN_INPUT_ROOM_RATIO } from '@main/ai/constants'
 import { providerService } from '@main/data/services/ProviderService'
 import type { Assistant } from '@shared/data/types/assistant'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
@@ -20,10 +21,28 @@ import { resolveEffectiveEndpoint } from '../provider/endpoint'
 const logger = loggerService.withContext('ai:outputReservation')
 
 /**
+ * Clamp a window-sized Anthropic default so the reservation leaves input room.
+ * Catalogue rows where `maxOutputTokens` meets or exceeds `contextWindow` are
+ * common; sending the raw ceiling then reserves the whole window for the reply
+ * (and, on metered gateways such as OpenRouter, pre-authorises more credit
+ * than the balance holds — #25536). Explicit user limits bypass this bound.
+ */
+export function boundAnthropicDefaultMaxOutputTokens(model: Model): number | undefined {
+  const ceiling = model.maxOutputTokens
+  if (ceiling === undefined) return undefined
+  const contextWindow = model.contextWindow
+  if (!contextWindow || !Number.isFinite(contextWindow) || contextWindow <= 0) return ceiling
+  if (ceiling < contextWindow) return ceiling
+  return Math.max(1, Math.floor(contextWindow * (1 - MIN_INPUT_ROOM_RATIO)))
+}
+
+/**
  * The `max_tokens` this request will put on the wire, or `undefined` when it
  * will send none. Precedence: explicit call override → custom parameter →
  * the assistant's own limit when enabled → the model's ceiling, but only on the
- * Anthropic endpoint, whose API requires the field.
+ * Anthropic endpoint, whose API requires the field. The Anthropic default is
+ * window-bounded so a window-sized catalogue ceiling does not reserve the whole
+ * window (or, on OpenRouter, more credit than the balance holds).
  */
 export function resolveRequestedMaxOutputTokens(
   requestMaxOutputTokens: number | undefined,
@@ -38,7 +57,8 @@ export function resolveRequestedMaxOutputTokens(
   const enableMaxTokens = assistant?.settings.enableMaxTokens ?? DEFAULT_ASSISTANT_SETTINGS.enableMaxTokens
   if (enableMaxTokens) return assistant?.settings.maxTokens ?? DEFAULT_ASSISTANT_SETTINGS.maxTokens
 
-  return endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? model.maxOutputTokens : undefined
+  if (endpointType !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return undefined
+  return boundAnthropicDefaultMaxOutputTokens(model)
 }
 
 /**
