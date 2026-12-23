@@ -533,29 +533,22 @@ export function RightPanelHeaderControls({
 
   const maximizeButton =
     canMaximize || state.presentationMaximized ? (
-      <Tooltip content={maximizeLabel} delay={800}>
-        <NavbarIcon
-          tone="conversation"
-          className="shrink-0 [&>svg]:!size-3.5"
-          aria-label={maximizeLabel}
-          aria-pressed={state.presentationMaximized}
-          onClick={actions.toggleMaximized}>
-          <MaximizeIcon />
-        </NavbarIcon>
-      </Tooltip>
+      <NavbarIcon
+        tone="conversation"
+        className="shrink-0 [&>svg]:!size-3.5"
+        aria-label={maximizeLabel}
+        aria-pressed={state.presentationMaximized}
+        onClick={actions.toggleMaximized}>
+        <MaximizeIcon />
+      </NavbarIcon>
     ) : null
 
   return (
     <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
       {maximizeButton}
-      {/* Closing hides the pane subtree via Activity (display:none), which zeroes the
-          trigger's rect; Radix then parks the still-exiting tooltip at the viewport
-          origin. Unmounting the tooltip as the panel closes removes that window. */}
-      <Tooltip content={closeLabel} delay={800} isDisabled={!state.presentationOpen}>
-        <NavbarIcon tone="conversation" aria-label={closeLabel} onClick={onClose ?? actions.close}>
-          <RightSidebarCollapseIcon />
-        </NavbarIcon>
-      </Tooltip>
+      <NavbarIcon tone="conversation" aria-label={closeLabel} onClick={onClose ?? actions.close}>
+        <RightSidebarCollapseIcon />
+      </NavbarIcon>
     </div>
   )
 }

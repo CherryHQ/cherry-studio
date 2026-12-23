@@ -17,6 +17,7 @@ import {
 import { loggerService } from '@logger'
 import { FinderIcon } from '@renderer/components/icons/SvgIcon'
 import { getFileManagerName } from '@renderer/components/OpenTarget'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { WorkspaceIconPicker } from '@renderer/components/resourceCatalog/WorkspaceIconPicker'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -224,11 +225,11 @@ export function WorkspaceEditDialog({
               <Label className="text-[13px] leading-5">{t('agent.workspace.create.source.local_folder')}</Label>
               <div className="flex min-w-0 items-center gap-2 rounded-lg border border-border/70 bg-muted/40 py-1.5 pr-1.5 pl-2.5">
                 <Folder className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span
-                  className="min-w-0 flex-1 select-all truncate font-mono text-xs text-muted-foreground"
-                  title={trimmedPath}>
-                  {trimmedPath}
-                </span>
+                <OverflowTitle title={trimmedPath}>
+                  <span className="min-w-0 flex-1 select-all truncate font-mono text-xs text-muted-foreground">
+                    {trimmedPath}
+                  </span>
+                </OverflowTitle>
                 <div className="flex shrink-0 items-center gap-0.5">
                   <Tooltip title={copyPathLabel} delay={500}>
                     <Button

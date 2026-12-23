@@ -61341,24 +61341,6 @@
       "providerId": "vertexai"
     },
     {
-      "modelId": "gemini-helium",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.075
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 1.5
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 7.5
-        }
-      },
-      "providerId": "vertexai"
-    },
-    {
       "apiModelId": "gemini-nano-banana-2.1",
       "limits": {
         "contextWindow": 131072,
@@ -62274,5 +62256,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "5ec15877ac0dbbe3"
+  "version": "282e37cd6fcd0d84"
 }

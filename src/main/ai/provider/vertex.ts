@@ -4,12 +4,6 @@ export function isVertexMaasModelId(modelId: string): boolean {
   return VERTEX_MAAS_MODEL_ID_PATTERN.test(modelId)
 }
 
-export function isVertexModelAvailableInLocation(modelId: string | undefined, location: string | undefined): boolean {
-  const bareModelId = modelId?.split('/').pop()?.trim().toLowerCase()
-  // Keep Helium global-only until the US host and pricing are supported.
-  return bareModelId !== 'gemini-helium' || location?.trim() === 'global'
-}
-
 /**
  * Vertex service-account credentials may arrive with either camelCase
  * (`privateKey`/`clientEmail`) or snake_case (`private_key`/`client_email`)

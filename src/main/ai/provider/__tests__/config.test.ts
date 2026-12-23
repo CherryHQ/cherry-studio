@@ -782,31 +782,6 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(config.providerId).toBe('google-vertex')
     })
 
-    it.each(['global', 'us', 'europe-west4'])(
-      'configures saved Vertex Helium only at global (%s)',
-      async (location) => {
-        getAuthConfigMock.mockReturnValue({ ...vertexAuth, location })
-        const provider = makeProvider({
-          id: 'vertex',
-          authType: 'iam-gcp',
-          defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
-          endpointConfigs: {
-            [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { adapterFamily: 'google-vertex' }
-          }
-        })
-        const model = makeModel({ id: 'vertex::gemini-helium', apiModelId: 'gemini-helium' })
-
-        if (location === 'global') {
-          await expect(providerToAiSdkConfig(provider, model)).resolves.toMatchObject({
-            providerId: 'google-vertex',
-            providerSettings: { location: 'global' }
-          })
-        } else {
-          await expect(providerToAiSdkConfig(provider, model)).rejects.toThrow('requires the global location')
-        }
-      }
-    )
-
     it('throws when a Vertex-resolved provider lacks iam-gcp auth config', async () => {
       getAuthConfigMock.mockReturnValue(null)
       const provider = makeProvider({

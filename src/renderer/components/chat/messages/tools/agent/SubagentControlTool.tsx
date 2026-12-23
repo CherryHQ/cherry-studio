@@ -2,6 +2,7 @@ import { ArrowUpRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import type { SubagentControlToolCall } from '@cherrystudio/agent-runtime/tools'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { cn } from '@renderer/utils/style'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
@@ -218,15 +219,16 @@ function SubagentEntryList({ entries }: { entries: SubagentEntry[] }) {
         return (
           <div key={entry.id} className="flex items-center justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
             <div className="flex min-w-0 flex-1 items-center gap-2">
-              <span
-                className={cn('truncate font-mono text-xs', working ? 'text-muted-foreground' : 'text-foreground')}
-                title={entry.id}>
-                {entry.id}
-              </span>
-              {entry.message && (
-                <span className="truncate text-xs text-muted-foreground" title={entry.message}>
-                  {entry.message}
+              <OverflowTitle title={entry.id}>
+                <span
+                  className={cn('truncate font-mono text-xs', working ? 'text-muted-foreground' : 'text-foreground')}>
+                  {entry.id}
                 </span>
+              </OverflowTitle>
+              {entry.message && (
+                <OverflowTitle title={entry.message}>
+                  <span className="truncate text-xs text-muted-foreground">{entry.message}</span>
+                </OverflowTitle>
               )}
             </div>
             {entry.status && (

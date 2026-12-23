@@ -1723,6 +1723,7 @@
   "code.tool_parameters": "Impostazioni dei parametri",
   "code.update_manually": "Aggiorna usando il metodo di installazione originale.",
   "code.update_to": "Aggiorna alla versione {{version}}",
+  "code.update_with_command": "Aggiorna con: {{command}}",
   "code.upgrade_success": "Aggiornamento riuscito",
   "code.upgrade_to": "Aggiorna a {{version}}",
   "code.upgrading_to": "Aggiornamento a {{version}}…",

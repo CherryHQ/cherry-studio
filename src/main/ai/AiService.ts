@@ -82,7 +82,7 @@ import {
   isNonChatModel,
   isRerankModel
 } from '@shared/utils/model'
-import { isExternalCliProvider, isOllamaProvider, isVertexProvider } from '@shared/utils/provider'
+import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
 import { CHERRYIN_GEMINI_MODALITY_VERSION, getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 
 import { createAnalyticsHook } from './hooks/analyticsHook'
@@ -106,7 +106,6 @@ import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from './provider/custom
 import { resolveEffectiveEndpoint, resolveEmbeddingEndpoint, resolveWireModelId } from './provider/endpoint'
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
 import { resolveSdkConfig } from './provider/sdkConfig'
-import { isVertexModelAvailableInLocation } from './provider/vertex'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from './replay/routePolicy'
 import type {
   AgentLoopHooks,
@@ -1940,23 +1939,15 @@ export class AiService extends BaseService {
       throw new Error('Cannot resolve providerId: not in request and assistant has no model')
     }
     const provider = providerService.getByProviderId(providerId)
-    const filterVertexHelium = <T extends Partial<Model>>(models: T[]): T[] => {
-      if (!isVertexProvider(provider)) return models
-      const authConfig = providerService.getAuthConfig(provider.id)
-      const location = authConfig?.type === 'iam-gcp' ? authConfig.location : undefined
-      return models.filter((model) => isVertexModelAvailableInLocation(model.apiModelId, location))
-    }
     // Registry-sourced providers (login-based, no API model list) return their
     // shipped catalog instead of calling the upstream API. The rest of the pull
     // flow (enrich → reconcile → enable) is unchanged.
     if (provider.modelListSource === 'registry') {
       return {
-        models: filterVertexHelium(
-          providerRegistryService.listProviderRegistryModels({
-            providerId,
-            presetProviderId: provider.presetProviderId ?? null
-          })
-        )
+        models: providerRegistryService.listProviderRegistryModels({
+          providerId,
+          presetProviderId: provider.presetProviderId ?? null
+        })
       }
     }
     const remote = await listModelsFromProvider(provider, undefined, { throwOnError: request.throwOnError })
@@ -1968,7 +1959,6 @@ export class AiService extends BaseService {
       })
       models = mergeProviderModelsWithRegistry(remote.models, registryModels, remote.excludedModelIds)
     }
-    models = filterVertexHelium(models)
     return remote.skippedModels ? { models, skippedModels: remote.skippedModels } : { models }
   }
 

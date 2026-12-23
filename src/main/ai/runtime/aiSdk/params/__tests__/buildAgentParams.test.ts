@@ -3438,8 +3438,22 @@ describe('buildAgentParams Gemini 4 requests', () => {
     ['gemini-4-hydrogen', 'medium'],
     ['gemini-4-hydrogen', 'high'],
     ['gemini-4-hydrogen', 'xhigh'],
-    ['gemini-4-hydrogen', undefined]
+    ['gemini-4-hydrogen', undefined],
+    ['gemini-helium', 'minimal'],
+    ['gemini-helium', 'low'],
+    ['gemini-helium', 'medium'],
+    ['gemini-helium', 'high'],
+    ['gemini-helium', undefined]
   ] as const)('serializes %s thinking=%s without sampling, budget, or explicit cache fields', async (id, effort) => {
+    const isHelium = id === 'gemini-helium'
+    const isHydrogen = id === 'gemini-4-hydrogen'
+    const selectableEfforts = [
+      ...(isHelium ? (['minimal'] as const) : []),
+      ...(['low', 'medium', 'high'] as const),
+      ...(isHydrogen ? (['xhigh'] as const) : [])
+    ]
+    const defaultEffort = isHelium || isHydrogen ? 'high' : 'medium'
+    const maxOutputTokens = isHelium ? 65_536 : 131_072
     let body: Record<string, any> | undefined
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: {
@@ -3465,7 +3479,7 @@ describe('buildAgentParams Gemini 4 requests', () => {
           temperature: 0.7,
           topP: 0.9,
           topK: 40,
-          maxOutputTokens: 131_072,
+          maxOutputTokens,
           providerOptions: { google: { cachedContent: 'cachedContents/old' } }
         }
       },
@@ -3477,15 +3491,9 @@ describe('buildAgentParams Gemini 4 requests', () => {
         apiModelId: id,
         capabilities: [MODEL_CAPABILITY.REASONING],
         reasoning: {
-          controls: [
-            {
-              kind: 'effort',
-              values: id === 'gemini-4-hydrogen' ? ['low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high'],
-              default: id === 'gemini-4-hydrogen' ? 'high' : 'medium'
-            }
-          ],
-          defaultEffort: id === 'gemini-4-hydrogen' ? 'high' : 'medium',
-          selectableEfforts: id === 'gemini-4-hydrogen' ? ['low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high']
+          controls: [{ kind: 'effort', values: selectableEfforts, default: defaultEffort }],
+          defaultEffort,
+          selectableEfforts
         }
       }),
       assistant: makeAssistant({ settings: { reasoning_effort: effort } })
@@ -3505,7 +3513,7 @@ describe('buildAgentParams Gemini 4 requests', () => {
         providerOptions: result.options.providerOptions
       })
     ).rejects.toThrow('request captured')
-    expect(body?.generationConfig).toMatchObject({ maxOutputTokens: 131_072 })
+    expect(body?.generationConfig).toMatchObject({ maxOutputTokens })
     if (effort) expect(body?.generationConfig.thinkingConfig).toMatchObject({ thinkingLevel: effort })
     else expect(body?.generationConfig).not.toHaveProperty('thinkingConfig')
     for (const name of ['temperature', 'topP', 'topK']) expect(body?.generationConfig).not.toHaveProperty(name)

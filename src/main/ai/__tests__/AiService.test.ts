@@ -68,7 +68,6 @@ const mockMessageGetById = vi.fn()
 const mockMessageUpdate = vi.fn()
 const mockMessageApplyApproval = vi.fn()
 const mockProviderGetByProviderId = vi.fn()
-const mockProviderGetAuthConfig = vi.fn()
 const mockProviderGetRotatedApiKey = vi.fn()
 const mockProviderResolveApiKey = vi.fn()
 const mockModelGetByKey = vi.fn()
@@ -161,7 +160,6 @@ vi.mock('../utils/customFetch', async (importOriginal) => ({
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: {
     getByProviderId: (...args: unknown[]) => mockProviderGetByProviderId(...args),
-    getAuthConfig: (...args: unknown[]) => mockProviderGetAuthConfig(...args),
     getRotatedApiKey: (...args: unknown[]) => mockProviderGetRotatedApiKey(...args),
     resolveApiKey: (...args: unknown[]) => mockProviderResolveApiKey(...args)
   }
@@ -5172,36 +5170,6 @@ describe('AiService.listModels', () => {
   afterEach(() => {
     vi.useRealTimers()
   })
-
-  it.each([
-    { authType: 'iam-gcp', location: 'europe-west4', discovered: false, showHelium: false },
-    { authType: 'iam-gcp', location: 'europe-west4', discovered: true, showHelium: false },
-    { authType: 'iam-gcp', location: undefined, discovered: true, showHelium: false },
-    { authType: 'iam-gcp', location: 'global', discovered: false, showHelium: true },
-    { authType: 'iam-gcp', location: 'us', discovered: true, showHelium: false },
-    { authType: 'api-key', location: undefined, discovered: true, showHelium: true }
-  ])(
-    'lists Helium for $authType / $location (discovered: $discovered) only when supported',
-    async ({ authType, location, discovered, showHelium }) => {
-      const providerId = 'custom-provider'
-      const other = { apiModelId: 'gemini-4-neon' }
-      const helium = { apiModelId: 'gemini-helium' }
-      // Native discovery returns a bare ID; keep a qualified ID in the rejection cases.
-      const discoveredHelium = { apiModelId: showHelium ? helium.apiModelId : 'google/gemini-helium' }
-      mockProviderGetByProviderId.mockReturnValueOnce({
-        id: providerId,
-        authType,
-        supplementModelsFromRegistry: true
-      })
-      mockProviderGetAuthConfig.mockReturnValue(location ? { type: 'iam-gcp', location } : null)
-      mockListModelsFromProvider.mockResolvedValueOnce({ models: discovered ? [other, discoveredHelium] : [other] })
-      mockListProviderRegistryModels.mockReturnValueOnce([helium])
-
-      expect(await createService().listModels({ providerId })).toEqual({
-        models: showHelium ? [other, discovered ? discoveredHelium : helium] : [other]
-      })
-    }
-  )
 
   it('returns the shipped registry catalog for a registry-sourced provider without calling the API', async () => {
     const service = createService()
