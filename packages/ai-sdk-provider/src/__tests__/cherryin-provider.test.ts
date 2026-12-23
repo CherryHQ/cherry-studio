@@ -358,7 +358,7 @@ describe('CherryIN Anthropic tool input examples', () => {
       {
         name: 'lookup',
         description: 'Look up a value',
-        input_schema: tool.inputSchema,
+        input_schema: { ...tool.inputSchema, additionalProperties: false },
         cache_control: { type: 'ephemeral' },
         defer_loading: true,
         allowed_callers: ['direct']
@@ -394,7 +394,7 @@ describe('CherryIN Anthropic tool input examples', () => {
       {
         name: 'lookup',
         description: 'Look up a value',
-        input_schema: tool.inputSchema
+        input_schema: { ...tool.inputSchema, additionalProperties: false }
       }
     ])
     expect(requests[0].headers.get('anthropic-beta') ?? '').not.toContain(advancedBeta)
@@ -545,7 +545,7 @@ describe('CherryIN Anthropic tool input examples', () => {
         callOptions(tool)
       )
     ).rejects.toMatchObject({ statusCode: 400 })
-    expect(requests[0].body.tools[0].input_schema).toEqual(tool.inputSchema)
+    expect(requests[0].body.tools[0].input_schema).toEqual({ ...tool.inputSchema, additionalProperties: false })
     expect(requests[0].body.tools[0]).not.toHaveProperty('input_examples')
   })
 

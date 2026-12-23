@@ -233,7 +233,7 @@ packageExtensionsChecksum: sha256-mo+d6pxdfK7ebemgu3wi0QIFlrRkJoR63ue+i81Z014=
 
 patchedDependencies:
   '@ai-sdk/amazon-bedrock@4.0.96': 7f2fa5c38067d9e6a9f575a279b30ca54ee5bfc4984d97ad2f13a7c2662d85ee
-  '@ai-sdk/anthropic@3.0.150': 70e111f3fd35239d8d00e17f9e01cf07502911bd7835365b900b2a3d869e5cc0
+  '@ai-sdk/anthropic@3.0.150': 01d1bc58b54ed50d884e307ed37914122cc48f93378fb26fc718db610742debd
   '@ai-sdk/deepseek@2.0.84': 675fc3bb08df3bb0b1eea31feac596dfcf3366e5fa0b24639ba02c5424bd5410
   '@ai-sdk/google@3.0.156': 83bd5b80f3840c645983dcc879654f7edc141b217a9b310d66d86a36fa35c58b
   '@ai-sdk/groq@3.0.86': bc060f72f0f1b780f2217963258e7201454a0fc0a1a1a5c7cd50b7b51a743f5a
@@ -448,7 +448,7 @@ importers:
         version: 4.0.96(patch_hash=7f2fa5c38067d9e6a9f575a279b30ca54ee5bfc4984d97ad2f13a7c2662d85ee)(zod@4.6.6)
       '@ai-sdk/anthropic':
         specifier: 3.0.150
-        version: 3.0.150(patch_hash=70e111f3fd35239d8d00e17f9e01cf07502911bd7835365b900b2a3d869e5cc0)(zod@4.6.6)
+        version: 3.0.150(patch_hash=01d1bc58b54ed50d884e307ed37914122cc48f93378fb26fc718db610742debd)(zod@4.6.6)
       '@ai-sdk/azure':
         specifier: ^3.0.162
         version: 3.0.162(zod@4.6.6)
@@ -2538,7 +2538,7 @@ importers:
     dependencies:
       '@ai-sdk/anthropic':
         specifier: 3.0.150
-        version: 3.0.150(patch_hash=70e111f3fd35239d8d00e17f9e01cf07502911bd7835365b900b2a3d869e5cc0)(zod@4.6.6)
+        version: 3.0.150(patch_hash=01d1bc58b54ed50d884e307ed37914122cc48f93378fb26fc718db610742debd)(zod@4.6.6)
       '@ai-sdk/google':
         specifier: 3.0.156
         version: 3.0.156(patch_hash=83bd5b80f3840c645983dcc879654f7edc141b217a9b310d66d86a36fa35c58b)(zod@4.6.6)
@@ -2569,7 +2569,7 @@ importers:
     dependencies:
       '@ai-sdk/anthropic':
         specifier: 3.0.150
-        version: 3.0.150(patch_hash=70e111f3fd35239d8d00e17f9e01cf07502911bd7835365b900b2a3d869e5cc0)(zod@4.6.6)
+        version: 3.0.150(patch_hash=01d1bc58b54ed50d884e307ed37914122cc48f93378fb26fc718db610742debd)(zod@4.6.6)
       '@ai-sdk/azure':
         specifier: ^3.0.162
         version: 3.0.162(zod@4.6.6)
@@ -17536,7 +17536,7 @@ snapshots:
 
   '@ai-sdk/amazon-bedrock@4.0.96(patch_hash=7f2fa5c38067d9e6a9f575a279b30ca54ee5bfc4984d97ad2f13a7c2662d85ee)(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/anthropic': 3.0.150(patch_hash=70e111f3fd35239d8d00e17f9e01cf07502911bd7835365b900b2a3d869e5cc0)(zod@4.6.6)
+      '@ai-sdk/anthropic': 3.0.150(patch_hash=01d1bc58b54ed50d884e307ed37914122cc48f93378fb26fc718db610742debd)(zod@4.6.6)
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(patch_hash=d5b2c3a9b4543e62d900ae46e57ebd88cf8aa84af8a1cd55a304e01bb1922308)(zod@4.6.6)
       '@smithy/eventstream-codec': 4.2.14
@@ -17544,7 +17544,7 @@ snapshots:
       aws4fetch: 1.0.20
       zod: 4.6.6
 
-  '@ai-sdk/anthropic@3.0.150(patch_hash=70e111f3fd35239d8d00e17f9e01cf07502911bd7835365b900b2a3d869e5cc0)(zod@4.6.6)':
+  '@ai-sdk/anthropic@3.0.150(patch_hash=01d1bc58b54ed50d884e307ed37914122cc48f93378fb26fc718db610742debd)(zod@4.6.6)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(patch_hash=d5b2c3a9b4543e62d900ae46e57ebd88cf8aa84af8a1cd55a304e01bb1922308)(zod@4.6.6)
@@ -17598,7 +17598,7 @@ snapshots:
 
   '@ai-sdk/google-vertex@4.0.249(supports-color@8.1.1)(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/anthropic': 3.0.150(patch_hash=70e111f3fd35239d8d00e17f9e01cf07502911bd7835365b900b2a3d869e5cc0)(zod@4.6.6)
+      '@ai-sdk/anthropic': 3.0.150(patch_hash=01d1bc58b54ed50d884e307ed37914122cc48f93378fb26fc718db610742debd)(zod@4.6.6)
       '@ai-sdk/google': 3.0.156(patch_hash=83bd5b80f3840c645983dcc879654f7edc141b217a9b310d66d86a36fa35c58b)(zod@4.6.6)
       '@ai-sdk/openai-compatible': 2.0.96(patch_hash=634eb3673046f2746a70be5c1c17f5372e110862ffc84237d67d48e18ba4b026)(zod@4.6.6)
       '@ai-sdk/provider': 3.0.19
@@ -20660,7 +20660,7 @@ snapshots:
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
       express: 5.2.1(supports-color@10.2.2)
-      express-rate-limit: 8.2.2(express@5.2.1(supports-color@10.2.2))
+      express-rate-limit: 8.2.2(express@5.2.1(supports-color@8.1.1))
       hono: 4.12.25
       jose: 6.1.3
       json-schema-typed: 8.0.2
@@ -27543,11 +27543,6 @@ snapshots:
   expect-type@1.4.0: {}
 
   exponential-backoff@3.1.3: {}
-
-  express-rate-limit@8.2.2(express@5.2.1(supports-color@10.2.2)):
-    dependencies:
-      express: 5.2.1(supports-color@10.2.2)
-      ip-address: 10.3.1
 
   express-rate-limit@8.2.2(express@5.2.1(supports-color@8.1.1)):
     dependencies:

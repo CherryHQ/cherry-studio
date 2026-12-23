@@ -1,5 +1,5 @@
 diff --git a/dist/index.d.mts b/dist/index.d.mts
-index 34f6a238ccfba532a77238437a4d3bd2c0e8b119..73731ea95aad31ab72712650568efd8d91829b28 100644
+index 34f6a23..73731ea 100644
 --- a/dist/index.d.mts
 +++ b/dist/index.d.mts
 @@ -42,11 +42,11 @@ type AnthropicUsageIteration = {
@@ -17,7 +17,7 @@ index 34f6a238ccfba532a77238437a4d3bd2c0e8b119..73731ea95aad31ab72712650568efd8d
       * Number of cache-creation input tokens consumed in this iteration.
       */
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 34f6a238ccfba532a77238437a4d3bd2c0e8b119..73731ea95aad31ab72712650568efd8d91829b28 100644
+index 34f6a23..73731ea 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -42,11 +42,11 @@ type AnthropicUsageIteration = {
@@ -35,7 +35,7 @@ index 34f6a238ccfba532a77238437a4d3bd2c0e8b119..73731ea95aad31ab72712650568efd8d
       * Number of cache-creation input tokens consumed in this iteration.
       */
 diff --git a/dist/index.js b/dist/index.js
-index 7f7e5f688c5fc9f04e0bec46d6f0b9cec58c523a..64a3c145a8dad4539bb1b3160be5b5caa3924c82 100644
+index 7f7e5f6..64a3c14 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -106,8 +106,8 @@ var anthropicUsageIterationSchema = () => import_v42.z.object({
@@ -203,7 +203,7 @@ index 7f7e5f688c5fc9f04e0bec46d6f0b9cec58c523a..64a3c145a8dad4539bb1b3160be5b5ca
            message: error.message,
            url,
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 78820d6136f32609a3252d3823a23049bb294c17..de5aeb4f6b440ad6d9ca8e42024807b7cc217f77 100644
+index 78820d6..de5aeb4 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
 @@ -18,7 +18,8 @@ var VERSION = true ? "3.0.150" : "0.0.0-test";
@@ -381,7 +381,7 @@ index 78820d6136f32609a3252d3823a23049bb294c17..de5aeb4f6b440ad6d9ca8e42024807b7
            message: error.message,
            url,
 diff --git a/dist/internal/index.js b/dist/internal/index.js
-index 9b40594934f1bd7fd3cd0b624ac98ef6d39a9bd6..9e2efd5ccf25e211b4dc0a85a663957aa34f20cd 100644
+index 9b40594..161feac 100644
 --- a/dist/internal/index.js
 +++ b/dist/internal/index.js
 @@ -102,8 +102,8 @@ var anthropicUsageIterationSchema = () => import_v42.z.object({
@@ -453,6 +453,24 @@ index 9b40594934f1bd7fd3cd0b624ac98ef6d39a9bd6..9e2efd5ccf25e211b4dc0a85a663957a
          input_transformations: import_v42.z.array(anthropicInputTransformationSchema()).nullish(),
          context_management: import_v42.z.object({
            applied_edits: import_v42.z.array(
+@@ -1539,7 +1539,7 @@ function sanitizeSchema(schema, strictTool) {
+     if (strictTool && schema.additionalProperties !== false) {
+       strictTool.openObjects.push([schema, result]);
+     } else {
+-      result.additionalProperties = false;
++      result.additionalProperties = schema.additionalProperties === true ? true : false;
+     }
+   }
+   if ((isObject || strictTool) && schema.required != null) {
+@@ -2059,7 +2059,7 @@ async function prepareTools({
+         anthropicTools2.push({
+           name: tool.name,
+           description: tool.description,
+-          input_schema: strictSchemaEnforcement && supportsStrictTools && tool.strict ? prepareStrictToolSchema(tool, toolWarnings) : tool.inputSchema,
++          input_schema: strictSchemaEnforcement && supportsStrictTools && tool.strict ? prepareStrictToolSchema(tool, toolWarnings) : sanitizeJsonSchema(tool.inputSchema),
+           cache_control: cacheControl,
+           ...eagerInputStreaming ? { eager_input_streaming: true } : {},
+           ...supportsStrictTools === true && tool.strict != null ? { strict: tool.strict } : {},
 @@ -2475,8 +2475,8 @@ function convertAnthropicMessagesUsage({
      if (executorIterations.length > 0) {
        const totals = executorIterations.reduce(
@@ -549,7 +567,7 @@ index 9b40594934f1bd7fd3cd0b624ac98ef6d39a9bd6..9e2efd5ccf25e211b4dc0a85a663957a
            message: error.message,
            url,
 diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
-index c2f84304cfaa2037660432bd5d04055c773a7eb3..2cefbf19447f80926bff71846b7402222cb57031 100644
+index c2f8430..99459a1 100644
 --- a/dist/internal/index.mjs
 +++ b/dist/internal/index.mjs
 @@ -2,7 +2,8 @@
@@ -631,6 +649,24 @@ index c2f84304cfaa2037660432bd5d04055c773a7eb3..2cefbf19447f80926bff71846b740222
          input_transformations: z2.array(anthropicInputTransformationSchema()).nullish(),
          context_management: z2.object({
            applied_edits: z2.array(
+@@ -1533,7 +1534,7 @@ function sanitizeSchema(schema, strictTool) {
+     if (strictTool && schema.additionalProperties !== false) {
+       strictTool.openObjects.push([schema, result]);
+     } else {
+-      result.additionalProperties = false;
++      result.additionalProperties = schema.additionalProperties === true ? true : false;
+     }
+   }
+   if ((isObject || strictTool) && schema.required != null) {
+@@ -2081,7 +2082,7 @@ async function prepareTools({
+         anthropicTools2.push({
+           name: tool.name,
+           description: tool.description,
+-          input_schema: strictSchemaEnforcement && supportsStrictTools && tool.strict ? prepareStrictToolSchema(tool, toolWarnings) : tool.inputSchema,
++          input_schema: strictSchemaEnforcement && supportsStrictTools && tool.strict ? prepareStrictToolSchema(tool, toolWarnings) : sanitizeJsonSchema(tool.inputSchema),
+           cache_control: cacheControl,
+           ...eagerInputStreaming ? { eager_input_streaming: true } : {},
+           ...supportsStrictTools === true && tool.strict != null ? { strict: tool.strict } : {},
 @@ -2497,8 +2498,8 @@ function convertAnthropicMessagesUsage({
      if (executorIterations.length > 0) {
        const totals = executorIterations.reduce(
