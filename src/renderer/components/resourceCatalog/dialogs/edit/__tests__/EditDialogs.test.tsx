@@ -1476,6 +1476,44 @@ describe('edit dialogs', () => {
     expect(screen.getByRole('button', { name: 'Sonnet model' })).toHaveTextContent('Old Model')
   })
 
+  it('restores a tier whose in-flight save lands during a cross-route primary detour', async () => {
+    let resolveTierSave: (() => void) | undefined
+    updateAgentMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTierSave = () => resolve({ ...AGENT, planModel: 'provider::old-model' })
+        })
+    )
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    // Re-select the Sonnet tier to a compatible gateway model and let its
+    // autosave begin, but hold the request in flight.
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[1])
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledTimes(1))
+    expect(updateAgentMock).toHaveBeenCalledWith({ body: { planModel: 'provider::old-model' } })
+
+    // Suspend further saves, detour the primary across credential routes
+    // (auto-clears the tier and stashes it against the pre-save baseline),
+    // then let the in-flight tier save land: the baseline advances to the
+    // stashed tier itself, which must not be mistaken for a flushed clear.
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
+    await act(async () => {
+      resolveTierSave?.()
+    })
+
+    // Switching back to a compatible primary restores the saved tier, so the
+    // resumed save carries only the name — never an unintended planModel: null.
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[0])
+    await user.type(name, 'Renamed Agent')
+
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledTimes(2))
+    expect(updateAgentMock).toHaveBeenLastCalledWith({ body: { name: 'Renamed Agent' } })
+    expect(screen.getByRole('button', { name: 'Sonnet model' })).toHaveTextContent('Old Model')
+  })
+
   it('drops the cached tier label when a cross-route primary switch auto-clears the tier', async () => {
     const user = userEvent.setup()
     render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)

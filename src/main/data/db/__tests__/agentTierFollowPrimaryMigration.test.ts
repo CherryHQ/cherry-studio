@@ -6,6 +6,8 @@ import { resolveMigrationsPath } from '@test-helpers/db/internal/migrationsPath'
 import { describe, expect, it } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
@@ -17,7 +19,9 @@ import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
  * from the primary model. Now that a non-empty tier is an explicit pin surviving primary
  * changes, those copies would keep resolving Sonnet/Haiku to the old primary. The migration
  * clears only tiers still equal to the primary — current resolution is unchanged (empty
- * follows the primary) — and leaves deliberate overrides untouched.
+ * follows the primary) — and leaves deliberate overrides untouched. Agents with a session
+ * overriding the primary model are exempt: that session resolves a non-empty tier to the
+ * agent default, so clearing would silently move its aliases to the session model.
  */
 function readBackfillStatements(): string[] {
   const dir = resolveMigrationsPath()
@@ -96,6 +100,46 @@ describe('agent tier follow-primary normalization (migration 0066)', () => {
     seedAgent('agent-copied', PRIMARY, PRIMARY)
     seedAgent('agent-mixed', PRIMARY, OTHER)
     seedAgent('agent-override', OTHER, null)
+    seedAgent('agent-session-override', PRIMARY, PRIMARY)
+    seedAgent('agent-session-same-model', PRIMARY, PRIMARY)
+    seedAgent('agent-session-follows', PRIMARY, PRIMARY)
+
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-1', name: 'ws-1', path: '/tmp/ws-tier-migration', type: 'user', orderKey: 'w0' })
+      .run()
+    // A session on its own model resolves non-empty tiers to the agent default (PRIMARY);
+    // clearing them would repoint its aliases at OTHER. Sessions following the agent
+    // default (null or the same model) resolve an empty tier to the same PRIMARY.
+    dbh.db
+      .insert(agentSessionTable)
+      .values([
+        {
+          id: 'session-override',
+          agentId: 'agent-session-override',
+          workspaceId: 'ws-1',
+          name: 'session-override',
+          orderKey: 's0',
+          model: OTHER
+        },
+        {
+          id: 'session-same-model',
+          agentId: 'agent-session-same-model',
+          workspaceId: 'ws-1',
+          name: 'session-same-model',
+          orderKey: 's1',
+          model: PRIMARY
+        },
+        {
+          id: 'session-follows',
+          agentId: 'agent-session-follows',
+          workspaceId: 'ws-1',
+          name: 'session-follows',
+          orderKey: 's2',
+          model: null
+        }
+      ])
+      .run()
 
     // Pre-condition: the copied defaults are stored as explicit-looking pins.
     expect(tiersOf('agent-copied')).toEqual({ planModel: PRIMARY, smallModel: PRIMARY })
@@ -105,5 +149,8 @@ describe('agent tier follow-primary normalization (migration 0066)', () => {
     expect(tiersOf('agent-copied')).toEqual({ planModel: null, smallModel: null })
     expect(tiersOf('agent-mixed')).toEqual({ planModel: null, smallModel: OTHER })
     expect(tiersOf('agent-override')).toEqual({ planModel: OTHER, smallModel: null })
+    expect(tiersOf('agent-session-override')).toEqual({ planModel: PRIMARY, smallModel: PRIMARY })
+    expect(tiersOf('agent-session-same-model')).toEqual({ planModel: null, smallModel: null })
+    expect(tiersOf('agent-session-follows')).toEqual({ planModel: null, smallModel: null })
   })
 })

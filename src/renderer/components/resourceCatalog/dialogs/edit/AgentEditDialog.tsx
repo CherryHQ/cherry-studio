@@ -272,9 +272,11 @@ function AgentEditDialogContent({
   // switching back to a compatible primary before the autosave flushes
   // restores the tier instead of persisting an unintended clear. `baselineId`
   // is the saved tier when the stash was taken: restoring is only valid while
-  // the baseline still holds that value (i.e. the clear was never flushed).
-  // This also covers a tier the user had just re-selected but not yet saved,
-  // whose id differs from the saved pin.
+  // the baseline still holds that value (i.e. the clear was never flushed), or
+  // has advanced to the stashed id itself (a tier save already in flight when
+  // the detour stashed it completed in the meantime). This also covers a tier
+  // the user had just re-selected but not yet saved, whose id differs from the
+  // saved pin.
   const autoClearedTiersRef = useRef<
     Partial<
       Record<'planModel' | 'smallModel', { id: UniqueModelId; label: string | null; baselineId: UniqueModelId | '' }>
@@ -323,9 +325,11 @@ function AgentEditDialogContent({
       // Valid gateway-to-gateway and same-provider subscription combinations stay.
       // An auto-cleared tier is stashed and restored when a later primary is
       // compatible again — but only while the baseline still holds the tier it
-      // held when the stash was taken, so a clear the autosave already flushed
-      // (which advances the baseline) stays cleared, while a not-yet-saved
-      // tier selection stashed by the detour is restored.
+      // held when the stash was taken, or has advanced to the stashed tier
+      // itself because its in-flight save landed during the detour. A clear
+      // the autosave already flushed (which moves the baseline to empty)
+      // stays cleared, while a not-yet-saved tier selection stashed by the
+      // detour is restored.
       if (patch.model !== undefined && patch.model !== current.model) {
         const newPrimary = next.model
         if (newPrimary && isUniqueModelId(newPrimary)) {
@@ -356,7 +360,10 @@ function AgentEditDialogContent({
               }
               const stashed = autoClearedTiersRef.current[field]
               if (!stashed) return
-              if (baseline[field] !== stashed.baselineId) {
+              // An in-flight tier save that completes during the detour advances
+              // the baseline to the stashed id itself; that is not a flushed
+              // clear, so the stash stays valid.
+              if (baseline[field] !== stashed.baselineId && baseline[field] !== stashed.id) {
                 delete autoClearedTiersRef.current[field]
                 return
               }
