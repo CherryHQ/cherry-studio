@@ -2,7 +2,7 @@
 
 **目标是让用户在一个地方交办、追问、纠正和收取成果。** Cherry 已经能在会话间通信。PA 负责在用户离开或切换项目后，仍能定位负责这件工作的会话、保存未完责任、把结果送回原入口。用户不需要自己跟踪每条会话。详见[原始方向评审](https://github.com/CherryHQ/cherry-studio/pull/28345#pullrequestreview-6393469564)和[产品答复](https://github.com/CherryHQ/cherry-studio/pull/28345#issuecomment-7841836712)。
 
-开发从[主线集成与开发顺序](#pa-integration-plan)开始。当前 PA 代码基准为 `fbae5d7e0f`。下文单列的历史 UI 和测试数据来自 `25b3dde9bf`，首次交接为 `22c78421da`。
+当前状态见[主线集成与开发顺序](#pa-integration-plan)。集成基于 PA `fbae5d7e0f` 和主线 `f302386e44`。下文的历史 UI 和测试数据来自 `25b3dde9bf`，首次交接为 `22c78421da`。
 
 ## 从哪里开始
 
@@ -56,7 +56,7 @@
 
 ## 主线集成与开发顺序
 
-**可以开工。** 两级总管的[共享配置](2026-12-16-personal-assistant-technical-design.md#pa-shared-settings)和[固定主会话恢复](2026-12-16-personal-assistant-technical-design.md#pa-fixed-session-recovery)已定。PA 保持桌面一级入口，Extensions 管理可选能力。先证明现有 PA 在主线上仍能完成一次交办，再补共享设置和恢复入口。
+**已在独立分支完成主线合并（`09bc91edae`）。** 两级总管的[共享配置](2026-12-16-personal-assistant-technical-design.md#pa-shared-settings)和[固定主会话恢复](2026-12-16-personal-assistant-technical-design.md#pa-fixed-session-recovery)已接入。PA 保持桌面一级入口，Extensions 管理可选能力。原有 PR 仍指向此前的开发链。
 
 独立分支 `integration/pa-main` 在 PA `fbae5d7e0f` 上合入 [main `f302386e44`](https://github.com/CherryHQ/cherry-studio/commit/f302386e440ba0d44f4ca117e60cf3908ac39988)，共同祖先为 `c80cb33b71`。实际合并涉及 74 个冲突文件，包含生成文件和已废弃的包。保留原 PR 链及评审记录。主线前移时重跑预演，分别记录 PA、主线和集成提交。
 
@@ -87,7 +87,15 @@ CHERRY_RELEASE_JS_ONLY=true pnpm test:main src/main/ai/runtime/piDurable/PiDurab
 - **配置共享（AC8）。** 模型已有共享来源。设置入口和安装工具统一读写全局 PA 的外部 MCP、技能选择、禁用工具和默认权限模式。执行仍使用实际总管身份，沿用受管保护和当前授权。覆盖先开项目、后改设置、新旧连接、撤权及重启。项目记忆、本地技能、普通会话和 Worker 各自独立。
 - **固定主会话恢复（AC7）。** 普通续聊复用 Pi 的原生上下文重建。受管绑定异常时只阻塞受影响范围。全局和项目入口共用原身份核验，无法核实时展示诊断与兼容备份入口，说明恢复范围。覆盖软删除、记录缺失、归属冲突和执行结果未知。不得自动换主会话或重放状态未知的操作。
 
-### 4. 验收与范围
+### 4. 集成验收与范围
+
+本轮在 macOS 独立资料库用本地脚本模型完成 19 项 Electron 验收。三组入口分别覆盖[全局会话、审批与重启](../../../tests/e2e/smoke/personalAssistant.test.ts)、[项目、工作树及配置共享](../../../tests/e2e/smoke/personalAssistantProjects.test.ts)和[定时任务](../../../tests/e2e/smoke/personalAssistantSchedules.test.ts)。工作树用例显式启用 VCS 插件。共享设置用例保留原项目的会话 ID，重启前后均实际调用本地 MCP。服务测试与渲染测试另行验证原会话软删除、归属变化和备份提示，未在桌面资料库中制造损坏或执行整库还原。
+
+```sh
+pnpm playwright test tests/e2e/smoke/personalAssistant.test.ts tests/e2e/smoke/personalAssistantProjects.test.ts tests/e2e/smoke/personalAssistantSchedules.test.ts --workers=1
+```
+
+**发布前继续验证。**
 
 按双语 Spec 核对 AC1–26。桌面回归包含证据冲突、忙时改口、跨项目接手、多窗口响应、两次压缩后重启、前缀和撤权。真实模型用 DeepSeek 验证批量派工、按需递归、历史回查和自然收尾，单独记录供应商缓存统计。分别保留工具受理、执行、最终用户可见结果和防重复证据。发布前同步底层提案、PR 描述、CI 和跨平台结果。
 
