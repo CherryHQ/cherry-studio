@@ -58,6 +58,7 @@ const mocks = vi.hoisted(() => ({
   // has not yet re-rendered the deferred lane.
   holdDeferredValue: false,
   recentItems: [] as GlobalSearchRecentEntry[],
+  archivedTopicId: undefined as string | undefined,
   pinnedMiniApps: [] as any[],
   openedMiniApps: [] as any[],
   tabs: [] as Tab[],
@@ -634,6 +635,7 @@ describe('GlobalSearchPanel', () => {
         lastAccessTime: 20
       }
     ]
+    mocks.archivedTopicId = undefined
     mocks.pinnedMiniApps = []
     mocks.openedMiniApps = []
     mocks.tabs = []
@@ -669,10 +671,15 @@ describe('GlobalSearchPanel', () => {
       (
         path: string,
         options?: {
-          query?: { q?: string; sources?: string[] }
+          query?: { q?: string; sources?: string[]; ids?: string[] }
           swrOptions?: { keepPreviousData?: boolean }
         }
       ) => {
+        if (path === '/topics') {
+          const ids = options?.query?.ids ?? []
+          return { data: { items: ids.filter((id) => id !== mocks.archivedTopicId).map((id) => ({ id })) } }
+        }
+
         if (path === '/search/entities') {
           return {
             data: mocks.queryResult,
@@ -2446,6 +2453,24 @@ describe('GlobalSearchPanel', () => {
       expect(mocks.eventEmit).toHaveBeenCalledWith('GLOBAL_SEARCH_SELECT_KNOWLEDGE_BASE', 'knowledge-1')
     })
     expect(mocks.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides an archived topic from persisted Recent entries until it is restored', () => {
+    const title = 'Operations archive — Lantern dispatch checklist'
+    const topicId = 'lantern-dispatch'
+    mocks.recentItems.push({ kind: 'topic', topicId, title, lastAccessTime: 30 })
+    mocks.archivedTopicId = topicId
+
+    const { unmount } = render(<GlobalSearchPanel onClose={mocks.onClose} />)
+
+    expect(screen.getByRole('option', { name: 'Topic recent' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: title })).not.toBeInTheDocument()
+
+    unmount()
+    mocks.archivedTopicId = undefined
+    render(<GlobalSearchPanel onClose={mocks.onClose} />)
+
+    expect(screen.getByRole('option', { name: title })).toBeInTheDocument()
   })
 
   it('refreshes recent topic titles from /topics/:id on open', async () => {
