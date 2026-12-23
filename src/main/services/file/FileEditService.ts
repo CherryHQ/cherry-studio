@@ -10,7 +10,6 @@ import type { FileHandle } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import {
-  FILE_EDIT_MAX_SIZE_BYTES,
   type FileEditRead,
   type FileEditResource,
   type FileEditWrite,
@@ -122,12 +121,9 @@ export class FileEditService extends BaseService {
     const lease = this.require(owner, input.editId)
     const data = new Uint8Array(input.data)
     const { expected } = input
+    const contentHash = hashContent(data)
     const task = (async (): Promise<FileEditWriteResult> => {
       try {
-        if (data.byteLength > FILE_EDIT_MAX_SIZE_BYTES) {
-          throw new IpcError(fileErrorCodes.EDIT_UNSUPPORTED, 'File cannot be edited', { reason: 'size' })
-        }
-        const contentHash = hashContent(data)
         const version =
           lease.handle.kind === 'entry'
             ? await application
@@ -140,7 +136,7 @@ export class FileEditService extends BaseService {
         return { baseline: { version, contentHash }, metadataRecoveryPending: false }
       } catch (error) {
         if (error instanceof ContentCommittedMetadataPendingError) {
-          return { baseline: { version: error.version, contentHash: hashContent(data) }, metadataRecoveryPending: true }
+          return { baseline: { version: error.version, contentHash }, metadataRecoveryPending: true }
         }
         const failure = this.reportFailure(error, 'file.edit.write', lease.externalPath)
         logger.warn('File edit write did not commit', { editId: input.editId, code: failure.code })

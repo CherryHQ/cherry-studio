@@ -357,9 +357,9 @@ describe('FileEditService persistence contract', () => {
   })
 
   it.each(['path', 'entry'] as const)(
-    'rejects oversized %s writes before touching disk and logs expected unsupported failures at warn level',
+    'allows an open %s session to grow past 8 MiB on write and logs subsequent unsupported reads at warn level',
     async (kind) => {
-      const target = AbsoluteFilePathSchema.parse(path.join(root, `${kind}-capped.md`))
+      const target = AbsoluteFilePathSchema.parse(path.join(root, `${kind}-grown.md`))
       await writeFile(target, 'original')
       const entry =
         kind === 'entry'
@@ -369,29 +369,16 @@ describe('FileEditService persistence contract', () => {
       const { resource, snapshot } = await open(handle)
       const errorSpy = vi.spyOn(loggerService, 'error')
       const warnSpy = vi.spyOn(loggerService, 'warn')
+      const oversized = Buffer.alloc(FILE_EDIT_MAX_SIZE_BYTES + 1, 0x61)
 
-      await expect(
-        service.write(owner, {
-          editId: resource.editId,
-          expected: snapshot.baseline,
-          data: Buffer.alloc(FILE_EDIT_MAX_SIZE_BYTES + 1, 0x61)
-        })
-      ).rejects.toMatchObject({ code: fileErrorCodes.EDIT_UNSUPPORTED, data: { reason: 'size' } })
+      const written = await service.write(owner, {
+        editId: resource.editId,
+        expected: snapshot.baseline,
+        data: oversized
+      })
+      expect(written).toMatchObject({ baseline: { contentHash: hashContent(oversized) } })
+      expect((await readFile(target)).equals(oversized)).toBe(true)
 
-      expect(await readFile(target, 'utf8')).toBe('original')
-      expect(await service.read(owner, resource.editId)).toMatchObject({ baseline: snapshot.baseline })
-      expect(errorSpy).not.toHaveBeenCalled()
-      expect(warnSpy).toHaveBeenCalledWith(
-        'File editing failed',
-        expect.objectContaining({
-          operation: 'file.edit.write',
-          errorMessage: 'file_edit_unsupported',
-          failure: expect.objectContaining({ kind: 'expected', reason: 'file_edit_unsupported' })
-        })
-      )
-
-      warnSpy.mockClear()
-      await writeFile(target, Buffer.alloc(FILE_EDIT_MAX_SIZE_BYTES + 1, 0x62))
       await expect(service.read(owner, resource.editId)).rejects.toMatchObject({
         code: fileErrorCodes.EDIT_UNSUPPORTED,
         data: { reason: 'size' }
