@@ -8,6 +8,7 @@ import type { UnifiedPreferenceKeyType } from '@shared/data/preference/preferenc
 interface PrepareWindowOptions {
   /** Preference keys the first frame reads — 'all' warms the entire cache. */
   preference: 'all' | UnifiedPreferenceKeyType[]
+  /** Wait for main's edition before the first render. Other windows load it without waiting. */
   appEdition?: true
 }
 
@@ -30,5 +31,8 @@ export async function prepareWindow(options: PrepareWindowOptions): Promise<void
   const preferencesWarm =
     options.preference === 'all' ? preferenceService.preloadAll() : preferenceService.preload(options.preference)
 
-  await Promise.all([initI18n(), preferencesWarm, options.appEdition ? appEditionService.initialize() : undefined])
+  // Error surfaces in every window link to the edition's download page, so light windows load it too.
+  const editionReady = appEditionService.initialize()
+
+  await Promise.all([initI18n(), preferencesWarm, options.appEdition ? editionReady : undefined])
 }
