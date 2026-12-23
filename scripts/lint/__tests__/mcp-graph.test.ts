@@ -259,6 +259,7 @@ it('reviews new and missing approval, dispatch and response edges together', () 
   ).map(local)
   // Each entry records a reviewed capability. A missing edge can mean a skipped gate.
   expect(inventory(files)).toEqual({
+    'packages/agent-runtime-pi/src/extension.ts': 'callTool',
     'src/main/ai/AiService.ts': 'applyToolApprovalDecisions respondToolApproval',
     'src/main/ai/agentSession/AgentDelegationService.ts': 'respondToolApproval',
     'src/main/ai/agentSession/AgentSessionRuntimeService.ts': 'registry.dispatch',
