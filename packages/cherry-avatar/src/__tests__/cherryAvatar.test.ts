@@ -99,7 +99,7 @@ describe('@cherrystudio/cherry-avatar (platform-independent)', () => {
   })
 
   it('tags a custom body color as a slug that older clients read as the default color', () => {
-    expect(tagCherryIpAvatar('whale', '#FF8800' as `#${string}`)).toBe('cherry-ip:whale:hex-ff8800')
+    expect(tagCherryIpAvatar('whale', '#FF8800')).toBe('cherry-ip:whale:hex-ff8800')
     expect(parseCherryIpAvatarSpec('cherry-ip:whale:hex-ff8800')).toEqual({ outfit: 'whale', color: '#ff8800' })
     expect(isCherryIpCustomColor('#ff8800')).toBe(true)
     expect(isCherryIpCustomColor('#ff88')).toBe(false)
