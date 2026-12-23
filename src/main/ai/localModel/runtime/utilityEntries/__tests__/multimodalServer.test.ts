@@ -63,7 +63,9 @@ const REQUEST: LlamaServerGenerationRequest = {
 
 beforeEach(async () => {
   await stopMultimodalServer()
-  vi.clearAllMocks()
+  spawnMock.mockReset()
+  agentRequestMock.mockReset()
+  agentDestroyMock.mockClear()
 })
 
 describe('multimodalServer', () => {
@@ -168,5 +170,137 @@ describe('multimodalServer', () => {
     expect(oomDiagnostic).toContain('ErrorOutOfDeviceMemory')
     expect(oomDiagnostic).toContain('failed to allocate buffer for kv cache')
     expect(classifyErrorCategory({ text: `Local llama-server exited (1): ${oomDiagnostic}` })).toBe('prefill_memory')
+  })
+
+  it('restarts resident llama-server when projector, ffmpegDir, or executable changes for the same model and context', async () => {
+    const firstChild = makeChildProcess()
+    const secondChild = makeChildProcess()
+    spawnMock.mockReturnValueOnce(firstChild).mockReturnValueOnce(secondChild)
+    agentRequestMock.mockImplementation(async ({ path: reqPath }: { path: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      const sse =
+        'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\ndata: [DONE]\n\n'
+      return { statusCode: 200, body: Readable.from([Buffer.from(sse)]) }
+    })
+
+    const firstRun = generateMultimodal(
+      { ...REQUEST, projector: undefined, ffmpegDir: undefined },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    firstChild.stderr.write('server is listening on http://127.0.0.1:22351\n')
+    await firstRun
+
+    const secondRun = generateMultimodal(REQUEST, new AbortController().signal, vi.fn())
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2))
+    secondChild.stderr.write('server is listening on http://127.0.0.1:22352\n')
+    await secondRun
+
+    expect(firstChild.kill).toHaveBeenCalled()
+    const secondArgs = spawnMock.mock.calls[1][1] as string[]
+    expect(secondArgs).toContain('--mmproj')
+    expect(secondArgs).toContain('--video-ffmpeg-dir')
+  })
+
+  it('stops child and does not cache resident when aborted during the /props probe', async () => {
+    const firstChild = makeChildProcess()
+    const secondChild = makeChildProcess()
+    spawnMock.mockReturnValueOnce(firstChild).mockReturnValueOnce(secondChild)
+    const controller = new AbortController()
+    let propsCalls = 0
+    agentRequestMock.mockImplementation(async ({ path: reqPath }: { path: string }) => {
+      if (reqPath === '/props') {
+        propsCalls += 1
+        if (propsCalls === 1) {
+          controller.abort(new Error('cancelled during props'))
+          throw controller.signal.reason
+        }
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 4096 } }), dump: async () => undefined }
+        }
+      }
+      const sse =
+        'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\ndata: [DONE]\n\n'
+      return { statusCode: 200, body: Readable.from([Buffer.from(sse)]) }
+    })
+
+    const firstRun = generateMultimodal(REQUEST, controller.signal, vi.fn())
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    firstChild.stderr.write('server is listening on http://127.0.0.1:22361\n')
+    await expect(firstRun).rejects.toThrow('cancelled during props')
+    expect(firstChild.kill).toHaveBeenCalled()
+    expect(agentDestroyMock).toHaveBeenCalled()
+
+    const secondRun = generateMultimodal(REQUEST, new AbortController().signal, vi.fn())
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2))
+    secondChild.stderr.write('server is listening on http://127.0.0.1:22362\n')
+    const result = await secondRun
+    expect(result.effectiveContextSize).toBe(4096)
+  })
+
+  it('surfaces non-JSON HTTP error responses without throwing SyntaxError', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    agentRequestMock.mockImplementation(async ({ path: reqPath }: { path: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      return {
+        statusCode: 503,
+        body: {
+          text: async () => 'Loading model',
+          json: async () => {
+            throw new SyntaxError('Unexpected token L in JSON')
+          }
+        }
+      }
+    })
+
+    const run = generateMultimodal(REQUEST, new AbortController().signal, vi.fn())
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22371\n')
+    await expect(run).rejects.toThrow('Loading model')
+  })
+
+  it('handles usage-only SSE chunks without choices and orders tool calls by index', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    agentRequestMock.mockImplementation(async ({ path: reqPath }: { path: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      const sse = [
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"name":"second","arguments":"{\\"b\\":2}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"first","arguments":"{\\"a\\":1}"}}]},"finish_reason":"tool_calls"}]}',
+        'data: {"usage":{"prompt_tokens":10,"completion_tokens":5}}',
+        'data: [DONE]'
+      ].join('\n\n')
+      return { statusCode: 200, body: Readable.from([Buffer.from(`${sse}\n\n`)]) }
+    })
+
+    const run = generateMultimodal(REQUEST, new AbortController().signal, vi.fn())
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22381\n')
+    const result = await run
+
+    expect(result.finishReason).toBe('tool-calls')
+    expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 5 })
+    expect(result.toolCalls).toEqual([
+      { name: 'first', params: { a: 1 } },
+      { name: 'second', params: { b: 2 } }
+    ])
   })
 })

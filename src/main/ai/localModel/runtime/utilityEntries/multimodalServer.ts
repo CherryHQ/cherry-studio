@@ -16,7 +16,10 @@ import {
 } from '../../capabilities/llm/protocol'
 
 interface ResidentServer {
+  executable: string
   model: string
+  projector?: string
+  ffmpegDir?: string
   context: number
   effectiveContextSize?: number
   url: string
@@ -62,7 +65,15 @@ export function formatLlamaServerExitDiagnostic(lines: string[]): string {
 }
 
 async function loadServer(input: LlamaServerGenerationRequest, signal: AbortSignal) {
-  if (resident?.model === input.modelPath && resident.context === input.runtime.maxContextSize) return resident
+  if (
+    resident?.model === input.modelPath &&
+    resident.context === input.runtime.maxContextSize &&
+    resident.executable === input.executable &&
+    resident.projector === input.projector &&
+    resident.ffmpegDir === input.ffmpegDir
+  ) {
+    return resident
+  }
   await stopMultimodalServer()
   signal.throwIfAborted()
   const { executable, projector, ffmpegDir } = input
@@ -162,12 +173,20 @@ async function loadServer(input: LlamaServerGenerationRequest, signal: AbortSign
   } catch {
     // Best-effort probe; keep effectiveContextSize undefined when /props is unavailable.
   }
+  if (signal.aborted) {
+    void connection.destroy()
+    await stop()
+    signal.throwIfAborted()
+  }
   if (exited || child.exitCode !== null || child.signalCode !== null) {
     void connection.destroy()
     throw new Error('Local multimodal runtime exited before initialization completed')
   }
   resident = {
+    executable,
     model: input.modelPath,
+    projector,
+    ffmpegDir,
     context: input.runtime.maxContextSize,
     effectiveContextSize,
     url,
@@ -210,7 +229,7 @@ function chatMessages(history: LlmChatMessage[]) {
 }
 
 interface ChatChunk {
-  choices: Array<{
+  choices?: Array<{
     finish_reason?: string
     delta: {
       content?: string
@@ -250,10 +269,17 @@ export async function generateMultimodal(
       body: JSON.stringify(body)
     })
     if (response.statusCode !== 200) {
-      const error = (await response.body.json()) as { error?: { type?: string; message?: string } }
+      const raw = await response.body.text()
+      let error: { error?: { type?: string; message?: string } } | undefined
+      try {
+        error = JSON.parse(raw) as { error?: { type?: string; message?: string } }
+      } catch {
+        // Non-JSON error response (e.g. plain text or empty body from llama-server).
+      }
+      const fallbackMessage = raw.trim() || `Local inference failed (HTTP ${response.statusCode})`
       throw Object.assign(
-        new Error(error.error?.message ?? `Local inference failed (HTTP ${response.statusCode})`),
-        error.error?.type === 'exceed_context_size_error' ? { code: LLM_CONTEXT_OVERFLOW } : {}
+        new Error(error?.error?.message ?? fallbackMessage),
+        error?.error?.type === 'exceed_context_size_error' ? { code: LLM_CONTEXT_OVERFLOW } : {}
       )
     }
     return response
@@ -289,17 +315,19 @@ export async function generateMultimodal(
   for await (const { data } of events) {
     if (data === '[DONE]') {
       if (calls.size)
-        result.toolCalls = Array.from(calls.values(), (call) => ({
-          name: call.name,
-          params: JSON.parse(call.args || '{}')
-        }))
+        result.toolCalls = [...calls.entries()]
+          .sort(([a], [b]) => a - b)
+          .map(([, call]) => ({
+            name: call.name,
+            params: JSON.parse(call.args || '{}')
+          }))
       return result
     }
     const chunk: ChatChunk = JSON.parse(data)
     if (chunk.error) throw new Error(chunk.error.message)
     if (chunk.usage)
       result.usage = { inputTokens: chunk.usage.prompt_tokens, outputTokens: chunk.usage.completion_tokens }
-    const choice = chunk.choices[0]
+    const choice = chunk.choices?.[0]
     if (!choice) continue
     const { content, reasoning_content, tool_calls } = choice.delta
     if (reasoning_content && input.thinking) emit({ type: 'reasoning', delta: reasoning_content })
