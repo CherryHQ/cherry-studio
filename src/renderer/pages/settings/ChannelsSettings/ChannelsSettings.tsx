@@ -34,6 +34,7 @@ import {
   type ChannelUpdates
 } from '@renderer/components/channel/channelTypes'
 import CopyButton from '@renderer/components/CopyButton'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
 import {
@@ -348,12 +349,12 @@ const ChannelInstanceRow: FC<{
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <ChannelPlatformIcon type={channel.type} className="size-6" />
         <div className="min-w-0">
-          <div className="truncate text-sm font-medium" title={channel.name}>
-            {channel.name}
-          </div>
-          <div className="truncate text-xs text-muted-foreground" title={metadata}>
-            {metadata}
-          </div>
+          <OverflowTitle title={channel.name}>
+            <div className="truncate text-sm font-medium">{channel.name}</div>
+          </OverflowTitle>
+          <OverflowTitle title={metadata}>
+            <div className="truncate text-xs text-muted-foreground">{metadata}</div>
+          </OverflowTitle>
         </div>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-3">
@@ -376,17 +377,15 @@ const ChannelInstanceRow: FC<{
         )}
         <Switch aria-label={actionName} checked={channel.isActive} onCheckedChange={onToggle} />
         <DropdownMenu modal={false}>
-          <Tooltip content={t('common.more')} asChild>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`${t('common.more')} ${actionName}`}
-                className="size-8 text-muted-foreground hover:text-foreground">
-                <Ellipsis className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-          </Tooltip>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`${t('common.more')} ${actionName}`}
+              className="size-8 text-muted-foreground hover:text-foreground">
+              <Ellipsis className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={onEdit}>
               <Pencil />

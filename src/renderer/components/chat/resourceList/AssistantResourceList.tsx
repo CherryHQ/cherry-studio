@@ -2,7 +2,6 @@ import { Archive, BrushCleaning, Edit3, PinIcon, PinOffIcon, Plus, Smile, Tags, 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Tooltip } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
@@ -255,16 +254,14 @@ export function AssistantResourceList({
           groupOrderKey: group?.orderKey,
           icon,
           trailingAction: (
-            <Tooltip title={t('chat.conversation.new')} delay={500}>
-              <ResourceList.GroupHeaderActionButton
-                type="button"
-                aria-label={t('chat.conversation.new')}
-                onClick={() => {
-                  void handleCreateTopic(assistant.id)
-                }}>
-                <NewConversationIcon className="block" />
-              </ResourceList.GroupHeaderActionButton>
-            </Tooltip>
+            <ResourceList.GroupHeaderActionButton
+              type="button"
+              aria-label={t('chat.conversation.new')}
+              onClick={() => {
+                void handleCreateTopic(assistant.id)
+              }}>
+              <NewConversationIcon className="block" />
+            </ResourceList.GroupHeaderActionButton>
           )
         }
       }),
