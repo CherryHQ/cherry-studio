@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 2f8eb21d6d73297b1a7516bc6181f23a96aaaf82..e6e857c0eec558fd2ba2093f3644bee01ef9218d 100644
+index 2f8eb21..9c9343f 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -695,6 +695,8 @@ var XaiChatLanguageModel = class {
@@ -87,8 +87,62 @@ index 2f8eb21d6d73297b1a7516bc6181f23a96aaaf82..e6e857c0eec558fd2ba2093f3644bee0
                })
              ).nullish()
            }),
+@@ -1473,7 +1463,7 @@ var mcpCallSchema = () => import_v47.z.object({
+   status: import_v47.z.string(),
+   server_label: import_v47.z.string().optional()
+ });
+-var outputItemSchema = () => import_v47.z.discriminatedUnion("type", [
++var outputItemSchema = () => import_v47.z.union([
+   import_v47.z.object({
+     type: import_v47.z.literal("web_search_call"),
+     ...toolCallSchema().shape
+@@ -1537,11 +1527,12 @@ var outputItemSchema = () => import_v47.z.discriminatedUnion("type", [
+   import_v47.z.object({
+     type: import_v47.z.literal("reasoning"),
+     id: import_v47.z.string(),
+-    summary: import_v47.z.array(reasoningSummaryPartSchema()),
++    summary: import_v47.z.array(reasoningSummaryPartSchema()).nullish().transform((v) => v ?? []),
+     content: import_v47.z.array(import_v47.z.object({ type: import_v47.z.string(), text: import_v47.z.string() })).nullish(),
+-    status: import_v47.z.string(),
++    status: import_v47.z.string().nullish(),
+     encrypted_content: import_v47.z.string().nullish()
+-  })
++  }),
++  import_v47.z.object({ type: import_v47.z.string() }).loose()
+ ]);
+ var xaiResponsesUsageSchema = () => import_v47.z.object({
+   input_tokens: import_v47.z.number(),
+@@ -1863,9 +1854,15 @@ var xaiResponsesChunkSchema = (0, import_provider_utils9.lazySchema)(
+       }),
+       import_v47.z.object({
+         type: import_v47.z.literal("error"),
+-        code: import_v47.z.string().nullish(),
+-        message: import_v47.z.string(),
+-        param: import_v47.z.string().nullish()
++        code: import_v47.z.union([import_v47.z.string(), import_v47.z.number()]).nullish(),
++        message: import_v47.z.string().optional(),
++        param: import_v47.z.any().nullish(),
++        error: import_v47.z.object({
++          type: import_v47.z.string().nullish(),
++          code: import_v47.z.union([import_v47.z.string(), import_v47.z.number()]).nullish(),
++          message: import_v47.z.string(),
++          param: import_v47.z.any().nullish()
++        }).optional()
+       }),
+       import_v47.z.object({
+         type: import_v47.z.literal("response.done"),
+@@ -1874,7 +1871,8 @@ var xaiResponsesChunkSchema = (0, import_provider_utils9.lazySchema)(
+       import_v47.z.object({
+         type: import_v47.z.literal("response.completed"),
+         response: xaiResponsesResponseSchema()
+-      })
++      }),
++      import_v47.z.object({ type: import_v47.z.string() }).loose()
+     ])
+   )
+ );
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 5f46d680a25689eaf94562e069238775d71c4ae9..6a0422a22e9d57c72ae556e27c7bfd89e36ed489 100644
+index 5f46d68..6ea3c73 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
 @@ -22,7 +22,8 @@ import {
@@ -186,3 +240,57 @@ index 5f46d680a25689eaf94562e069238775d71c4ae9..6a0422a22e9d57c72ae556e27c7bfd89
                })
              ).nullish()
            }),
+@@ -1496,7 +1487,7 @@ var mcpCallSchema = () => z7.object({
+   status: z7.string(),
+   server_label: z7.string().optional()
+ });
+-var outputItemSchema = () => z7.discriminatedUnion("type", [
++var outputItemSchema = () => z7.union([
+   z7.object({
+     type: z7.literal("web_search_call"),
+     ...toolCallSchema().shape
+@@ -1560,11 +1551,12 @@ var outputItemSchema = () => z7.discriminatedUnion("type", [
+   z7.object({
+     type: z7.literal("reasoning"),
+     id: z7.string(),
+-    summary: z7.array(reasoningSummaryPartSchema()),
++    summary: z7.array(reasoningSummaryPartSchema()).nullish().transform((v) => v ?? []),
+     content: z7.array(z7.object({ type: z7.string(), text: z7.string() })).nullish(),
+-    status: z7.string(),
++    status: z7.string().nullish(),
+     encrypted_content: z7.string().nullish()
+-  })
++  }),
++  z7.object({ type: z7.string() }).loose()
+ ]);
+ var xaiResponsesUsageSchema = () => z7.object({
+   input_tokens: z7.number(),
+@@ -1886,9 +1878,15 @@ var xaiResponsesChunkSchema = lazySchema7(
+       }),
+       z7.object({
+         type: z7.literal("error"),
+-        code: z7.string().nullish(),
+-        message: z7.string(),
+-        param: z7.string().nullish()
++        code: z7.union([z7.string(), z7.number()]).nullish(),
++        message: z7.string().optional(),
++        param: z7.any().nullish(),
++        error: z7.object({
++          type: z7.string().nullish(),
++          code: z7.union([z7.string(), z7.number()]).nullish(),
++          message: z7.string(),
++          param: z7.any().nullish()
++        }).optional()
+       }),
+       z7.object({
+         type: z7.literal("response.done"),
+@@ -1897,7 +1895,8 @@ var xaiResponsesChunkSchema = lazySchema7(
+       z7.object({
+         type: z7.literal("response.completed"),
+         response: xaiResponsesResponseSchema()
+-      })
++      }),
++      z7.object({ type: z7.string() }).loose()
+     ])
+   )
+ );

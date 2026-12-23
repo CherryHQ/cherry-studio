@@ -1,5 +1,12 @@
 # @cherrystudio/agent-runtime-openclaw-acp
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @cherrystudio/agent-runtime-acp@0.1.1
+
 ## 0.1.1
 
 ### Patch Changes

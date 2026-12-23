@@ -6,13 +6,6 @@ packages:
 engineStrict: true
 
 packageExtensions:
-  # Both generators run with 7.1.1-rc, whose prerelease tuple falls outside their published peer ranges.
-  "tsdown@0.23.8":
-    peerDependencies:
-      typescript: "^5.0.0 || ^6.0.0 || ^7.0.0 || 7.1.1-rc"
-  "rolldown-plugin-dts@0.30.4":
-    peerDependencies:
-      typescript: "^5.0.0 || ^6.0.0 || ~7.0.0 || ~7.1.0-0 || 7.1.1-rc"
   # Langium imports JSON-RPC 8 internals without declaring it; sandbox uses JSON-RPC 9.
   "langium@4.2.1":
     dependencies:
@@ -184,6 +177,7 @@ patchedDependencies:
   # Remove when the SDK handles those paths without releaseTaskOutputCheck.
   "@modelcontextprotocol/client@2.6.0": patches/@modelcontextprotocol__client@2.6.0.patch
   # Tolerate non-standard streaming tool_calls deltas (blank/late function.name, ID swap, cumulative args, truncated streams; #12397).
+  # @ai-sdk/xai@3.0.156 and @ai-sdk/openai@3.0.150 also tolerate unknown Responses output items/chunks and non-standard error frames (#20940).
   "@ai-sdk/provider-utils@4.0.69": patches/@ai-sdk__provider-utils@4.0.69.patch
   "@ai-sdk/openai-compatible@2.0.96": patches/@ai-sdk__openai-compatible@2.0.96.patch
   "@ai-sdk/deepseek@2.0.84": patches/@ai-sdk__deepseek@2.0.84.patch
@@ -254,13 +248,13 @@ minimumReleaseAgeExclude:
   - "@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.355"
   - "@anthropic-ai/claude-agent-sdk-win32-x64@0.3.355"
   - "@anthropic-ai/claude-agent-sdk@0.3.355"
-  - "@cherrystudio/computer-use-darwin-arm64@0.4.1"
-  - "@cherrystudio/computer-use-darwin-x64@0.4.1"
-  - "@cherrystudio/computer-use-win32-arm64@0.4.1"
-  - "@cherrystudio/computer-use@0.4.1"
-  - "@cherrystudio/computer-use-linux-arm64@0.4.1"
-  - "@cherrystudio/computer-use-linux-x64@0.4.1"
-  - "@cherrystudio/computer-use-win32-x64@0.4.1"
+  - "@cherrystudio/computer-use-darwin-arm64@0.4.2"
+  - "@cherrystudio/computer-use-darwin-x64@0.4.2"
+  - "@cherrystudio/computer-use-win32-arm64@0.4.2"
+  - "@cherrystudio/computer-use@0.4.2"
+  - "@cherrystudio/computer-use-linux-arm64@0.4.2"
+  - "@cherrystudio/computer-use-linux-x64@0.4.2"
+  - "@cherrystudio/computer-use-win32-x64@0.4.2"
   - "mediabunny@1.58.0"
   - electron@45.8.2
   - "@pierre/diffs@1.6.1"
@@ -277,28 +271,6 @@ minimumReleaseAgeExclude:
   - "@earendil-works/pi-tui@1.7.0"
   - "@cherrystudio/relay-client@0.1.0"
   - "@cherrystudio/relay-protocol@0.1.0"
-  - "@typescript/typescript-aix-ppc64@7.1.1-rc"
-  - "@typescript/typescript-android-arm64@7.1.1-rc"
-  - "@typescript/typescript-darwin-arm64@7.1.1-rc"
-  - "@typescript/typescript-darwin-x64@7.1.1-rc"
-  - "@typescript/typescript-freebsd-arm64@7.1.1-rc"
-  - "@typescript/typescript-freebsd-x64@7.1.1-rc"
-  - "@typescript/typescript-linux-arm64@7.1.1-rc"
-  - "@typescript/typescript-linux-arm@7.1.1-rc"
-  - "@typescript/typescript-linux-loong64@7.1.1-rc"
-  - "@typescript/typescript-linux-mips64el@7.1.1-rc"
-  - "@typescript/typescript-linux-ppc64@7.1.1-rc"
-  - "@typescript/typescript-linux-riscv64@7.1.1-rc"
-  - "@typescript/typescript-linux-s390x@7.1.1-rc"
-  - "@typescript/typescript-linux-x64@7.1.1-rc"
-  - "@typescript/typescript-netbsd-arm64@7.1.1-rc"
-  - "@typescript/typescript-netbsd-x64@7.1.1-rc"
-  - "@typescript/typescript-openbsd-arm64@7.1.1-rc"
-  - "@typescript/typescript-openbsd-x64@7.1.1-rc"
-  - "@typescript/typescript-sunos-x64@7.1.1-rc"
-  - "@typescript/typescript-win32-arm64@7.1.1-rc"
-  - "@typescript/typescript-win32-x64@7.1.1-rc"
-  - typescript@7.1.1-rc
   - "@cherryinternal/accounts-portal@0.3.1"
   - "@modelcontextprotocol/client@2.6.0"
   - "@modelcontextprotocol/core@2.6.0"

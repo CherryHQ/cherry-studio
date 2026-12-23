@@ -70,7 +70,7 @@
     "prepublishOnly": "pnpm build",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/aiCore/tsconfig.json --composite false"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/aiCore/tsconfig.json --composite false"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.150",
@@ -89,7 +89,7 @@
     "@types/node": "^24.10.4",
     "oxlint": "1.76.0",
     "tsdown": "0.23.8",
-    "typescript": "7.1.1-rc",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {

@@ -1,4 +1,4 @@
-import { Bot, FolderPlus, History, Funnel, RotateCcw } from 'lucide-react'
+import { FolderPlus, History, Funnel, RotateCcw } from 'lucide-react'
 import { Fragment, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -125,11 +125,9 @@ type SessionListOptionsMenuProps = {
   placement?: 'sidebar' | 'agent-rail' | 'right-panel'
   hasAgentFilter?: boolean
   historyRecordsActive?: boolean
-  manageAgentsActive?: boolean
   mode: AgentSessionDisplayMode
   onChange?: (mode: AgentSessionDisplayMode) => void
   onCreateGroup?: () => void
-  onManageAgents?: () => void | Promise<void>
   onOpenHistoryRecords?: () => void
   sectionIds?: readonly string[]
 }
@@ -138,11 +136,9 @@ export function SessionListOptionsMenu({
   placement = 'sidebar',
   hasAgentFilter = false,
   historyRecordsActive,
-  manageAgentsActive,
   mode,
   onChange,
   onCreateGroup,
-  onManageAgents,
   onOpenHistoryRecords,
   sectionIds
 }: SessionListOptionsMenuProps) {
@@ -309,16 +305,6 @@ export function SessionListOptionsMenu({
               icon: <History size={16} />,
               label: t('history.records.shortTitle'),
               onSelect: onOpenHistoryRecords
-            }
-          : undefined
-      }
-      manageAction={
-        onManageAgents
-          ? {
-              active: manageAgentsActive,
-              icon: <Bot size={16} />,
-              label: t('agent.manage.title'),
-              onSelect: onManageAgents
             }
           : undefined
       }

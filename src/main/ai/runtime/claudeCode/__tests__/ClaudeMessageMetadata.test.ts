@@ -489,3 +489,51 @@ it('populates canonicalTool line offsets from native user tool_use_result.struct
   })
   expect(callCanonical).not.toHaveProperty('output')
 })
+
+it.each(['create', 'update'])(
+  'carries a native Write %s through to the timeline without retaining originalFile',
+  (type) => {
+    const metadata = new ClaudeMessageMetadata()
+    metadata.accept({
+      events: [],
+      retracted: [],
+      native: [
+        {
+          source: 'live',
+          message: {
+            type: 'user',
+            uuid: randomUUID(),
+            session_id: 'session',
+            parent_tool_use_id: null,
+            tool_use_result: {
+              type,
+              filePath: '/repo/a.ts',
+              content: 'written',
+              originalFile: null,
+              structuredPatch: type === 'create' ? [] : [{ oldStart: 1, newStart: 1, lines: ['-old', '+written'] }]
+            },
+            message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'write', content: 'ok' }] }
+          }
+        }
+      ]
+    })
+    const part: Extract<CherryMessagePart, { type: 'dynamic-tool' }> = {
+      type: 'dynamic-tool',
+      toolName: 'Write',
+      toolCallId: 'write',
+      state: 'output-available',
+      input: { file_path: '/repo/a.ts', content: 'requested' },
+      output: 'ok'
+    }
+    const decorated = metadata.decorateTool(part)
+    const write = decorated.callProviderMetadata?.cherry?.canonicalTool
+    expect(write).toMatchObject({ kind: 'write', content: 'written' })
+    if (type === 'create') expect(write).toHaveProperty('created', true)
+    else {
+      expect(write).not.toHaveProperty('created')
+      expect(write).toMatchObject({ hunks: [{ oldString: 'old', newString: 'written' }] })
+    }
+    expect(write).not.toHaveProperty('output')
+    expect(decorated.output).toBe('ok')
+  }
+)

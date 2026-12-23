@@ -3438,8 +3438,22 @@ describe('buildAgentParams Gemini 4 requests', () => {
     ['gemini-4-hydrogen', 'medium'],
     ['gemini-4-hydrogen', 'high'],
     ['gemini-4-hydrogen', 'xhigh'],
-    ['gemini-4-hydrogen', undefined]
+    ['gemini-4-hydrogen', undefined],
+    ['gemini-helium', 'minimal'],
+    ['gemini-helium', 'low'],
+    ['gemini-helium', 'medium'],
+    ['gemini-helium', 'high'],
+    ['gemini-helium', undefined]
   ] as const)('serializes %s thinking=%s without sampling, budget, or explicit cache fields', async (id, effort) => {
+    const isHelium = id === 'gemini-helium'
+    const isHydrogen = id === 'gemini-4-hydrogen'
+    const selectableEfforts = [
+      ...(isHelium ? (['minimal'] as const) : []),
+      ...(['low', 'medium', 'high'] as const),
+      ...(isHydrogen ? (['xhigh'] as const) : [])
+    ]
+    const defaultEffort = isHelium || isHydrogen ? 'high' : 'medium'
+    const maxOutputTokens = isHelium ? 65_536 : 131_072
     let body: Record<string, any> | undefined
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: {
@@ -3465,7 +3479,7 @@ describe('buildAgentParams Gemini 4 requests', () => {
           temperature: 0.7,
           topP: 0.9,
           topK: 40,
-          maxOutputTokens: 131_072,
+          maxOutputTokens,
           providerOptions: { google: { cachedContent: 'cachedContents/old' } }
         }
       },
@@ -3477,15 +3491,9 @@ describe('buildAgentParams Gemini 4 requests', () => {
         apiModelId: id,
         capabilities: [MODEL_CAPABILITY.REASONING],
         reasoning: {
-          controls: [
-            {
-              kind: 'effort',
-              values: id === 'gemini-4-hydrogen' ? ['low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high'],
-              default: id === 'gemini-4-hydrogen' ? 'high' : 'medium'
-            }
-          ],
-          defaultEffort: id === 'gemini-4-hydrogen' ? 'high' : 'medium',
-          selectableEfforts: id === 'gemini-4-hydrogen' ? ['low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high']
+          controls: [{ kind: 'effort', values: selectableEfforts, default: defaultEffort }],
+          defaultEffort,
+          selectableEfforts
         }
       }),
       assistant: makeAssistant({ settings: { reasoning_effort: effort } })
@@ -3505,7 +3513,7 @@ describe('buildAgentParams Gemini 4 requests', () => {
         providerOptions: result.options.providerOptions
       })
     ).rejects.toThrow('request captured')
-    expect(body?.generationConfig).toMatchObject({ maxOutputTokens: 131_072 })
+    expect(body?.generationConfig).toMatchObject({ maxOutputTokens })
     if (effort) expect(body?.generationConfig.thinkingConfig).toMatchObject({ thinkingLevel: effort })
     else expect(body?.generationConfig).not.toHaveProperty('thinkingConfig')
     for (const name of ['temperature', 'topP', 'topK']) expect(body?.generationConfig).not.toHaveProperty(name)
@@ -3610,6 +3618,7 @@ describe('buildAgentParams — caller-owned context', () => {
         credentialReceipt: { attribution: 'unknown' }
       })
       const provider = makeProvider({
+        presetProviderId: 'openai',
         defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
         endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { adapterFamily: 'openai' } }
       })
@@ -3733,6 +3742,7 @@ describe('buildAgentParams — Responses instructions delivery', () => {
   const sendPrompt = async ({
     modelId = 'gpt-6.2-sol',
     providerId = 'openai',
+    providerOverrides,
     request = {},
     messages = firstTurn,
     assistantPrompt = 'STABLE',
@@ -3740,6 +3750,7 @@ describe('buildAgentParams — Responses instructions delivery', () => {
   }: {
     modelId?: string
     providerId?: 'openai' | 'azure-responses' | 'open-responses' | 'openai-chat'
+    providerOverrides?: Partial<ReturnType<typeof makeProvider>>
     request?: Partial<AiChatRequest> & { system?: string }
     messages?: ModelMessage[]
     assistantPrompt?: string
@@ -3753,6 +3764,8 @@ describe('buildAgentParams — Responses instructions delivery', () => {
       'open-responses': 'open-responses',
       'openai-chat': 'openai'
     } as const
+    const presetProviderId =
+      providerId === 'azure-responses' ? 'azure-openai' : providerId === 'open-responses' ? undefined : 'openai'
     let rawBody = ''
     const fetch: typeof globalThis.fetch = async (_url, init) => {
       rawBody = String(init?.body)
@@ -3776,8 +3789,10 @@ describe('buildAgentParams — Responses instructions delivery', () => {
       request: { conversation: CONVERSATION, ...request },
       signal: undefined,
       provider: makeProvider({
+        presetProviderId,
         defaultChatEndpoint: endpointType,
-        endpointConfigs: { [endpointType]: { adapterFamily: adapterFamily[providerId] } }
+        endpointConfigs: { [endpointType]: { adapterFamily: adapterFamily[providerId] } },
+        ...providerOverrides
       }),
       model: makeModel({ apiModelId: modelId, customParameters }),
       assistant: makeAssistant({ prompt: assistantPrompt })
@@ -3839,6 +3854,7 @@ describe('buildAgentParams — Responses instructions delivery', () => {
   ])('preserves model prompts and tool-free text on %s → %s retry', async (primaryId, fallbackId) => {
     const provider = makeProvider({
       id: 'openai',
+      presetProviderId: 'openai',
       isEnabled: true,
       defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
       endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { adapterFamily: 'openai' } }
@@ -4100,6 +4116,60 @@ describe('buildAgentParams — Responses instructions delivery', () => {
       '{"model":"gpt-6.2-sol","store":false,"messages":[{"role":"developer","content":"STABLE"},{"role":"user","content":"Hi"}]}'
     )
     expect(providerOptions).toEqual({ openai: { store: false } })
+  })
+
+  it('uses system role on OpenAI Chat Completions when a custom provider leaves developerRole off or sets it false', async () => {
+    const defaultCustom = await sendPrompt({
+      providerId: 'openai-chat',
+      providerOverrides: { presetProviderId: undefined }
+    })
+    expect(JSON.parse(defaultCustom.rawBody).messages[0]).toEqual({ role: 'system', content: 'STABLE' })
+
+    const explicitFalse = await sendPrompt({
+      providerId: 'openai-chat',
+      providerOverrides: {
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openai', dialect: { developerRole: false } }
+        }
+      }
+    })
+    expect(JSON.parse(explicitFalse.rawBody).messages[0]).toEqual({ role: 'system', content: 'STABLE' })
+
+    const enabledCustom = await sendPrompt({
+      providerId: 'openai-chat',
+      providerOverrides: {
+        presetProviderId: undefined,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openai', dialect: { developerRole: true } }
+        }
+      }
+    })
+    expect(JSON.parse(enabledCustom.rawBody).messages[0]).toEqual({ role: 'developer', content: 'STABLE' })
+  })
+
+  it('avoids developer role on Responses when dialect.developerRole is disabled (chat and caller-owned)', async () => {
+    const chatCustom = await sendPrompt({
+      providerId: 'openai',
+      providerOverrides: { presetProviderId: undefined }
+    })
+    const chatBody = JSON.parse(chatCustom.rawBody)
+    expect(chatBody.instructions).toBe('STABLE')
+    expect(chatBody.input).toEqual([firstUserInput])
+
+    const callerCustom = await sendPrompt({
+      providerId: 'openai',
+      providerOverrides: { presetProviderId: undefined },
+      request: { contextOwner: 'caller' },
+      messages: callerTurns
+    })
+    const callerBody = JSON.parse(callerCustom.rawBody)
+    expect(callerBody.input.map((item: { role?: string }) => item.role)).toEqual([
+      'system',
+      'user',
+      'assistant',
+      'system',
+      'user'
+    ])
   })
 
   it.each([

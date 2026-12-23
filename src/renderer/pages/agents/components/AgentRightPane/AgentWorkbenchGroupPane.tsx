@@ -12,7 +12,6 @@ import {
   Plus,
   Puzzle,
   TerminalSquare,
-  TriangleAlert,
   Waypoints
 } from 'lucide-react'
 import { Activity, type ReactNode, use, useEffect, useMemo, useRef, useState } from 'react'
@@ -104,7 +103,6 @@ function getTabIconAndStatus(
       }
     case 'terminal': {
       const resource = terminal.resources.find((item) => item.id === tab.id)
-      const unconfirmed = resource?.cleanup === 'unconfirmed' || resource?.process?.kind === 'lost'
       const agent = resource?.control?.kind === 'agent' && resource.process.kind === 'running'
       const closing = terminal.closingIds.includes(tab.id)
       return {
@@ -116,8 +114,6 @@ function getTabIconAndStatus(
             <LoaderCircle className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />
             {t('terminal.closing')}
           </span>
-        ) : unconfirmed ? (
-          <TriangleAlert className="size-3.5 shrink-0 text-warning" aria-label={t('terminal.cleanup.unconfirmed')} />
         ) : agent ? (
           <span className="flex shrink-0 items-center gap-1 text-xs text-primary">
             <Bot className="size-3" aria-hidden />
@@ -133,12 +129,6 @@ function getTabIconAndStatus(
         ) : undefined
       }
     }
-    case 'cleanup':
-      return {
-        title: t('terminal.cleanup.unconfirmed'),
-        path: tab.record.cwd,
-        icon: <TriangleAlert className="size-3.5 shrink-0 text-warning" aria-hidden />
-      }
     case 'changes':
       return {
         title: tab.label,
