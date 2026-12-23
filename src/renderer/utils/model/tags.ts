@@ -1,4 +1,3 @@
-import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import {
   MODALITY,
   type Modality,
@@ -11,6 +10,8 @@ import {
 import type { Provider } from '@shared/data/types/provider'
 import { isFreeModel } from '@shared/utils/model'
 import { isBuiltinWebSearchAvailable } from '@shared/utils/provider'
+
+import { getModelPresentationOverride } from './presentation'
 
 export type ModelDisplayTagSource = Pick<Model, 'id' | 'name' | 'providerId' | 'capabilities' | 'inputModalities'>
 
@@ -99,7 +100,9 @@ export function getModelDisplayTags(
   options?: ModelTagVisibilityOptions,
   provider?: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools'>
 ) {
-  // Auto answers each turn on a different real model, so no capability chip describes it.
-  const tags: readonly ModelDisplayTag[] = model.id === CHERRY_CLOUD_AUTO_MODEL_ID ? ['free'] : MODEL_DISPLAY_TAGS
-  return tags.filter((tag) => isModelTagVisible(tag, options) && modelMatchesDisplayTag(model, tag, provider))
+  const override = getModelPresentationOverride(model.id)
+  if (override?.displayTags) return override.displayTags(model, options, provider)
+  return MODEL_DISPLAY_TAGS.filter(
+    (tag) => isModelTagVisible(tag, options) && modelMatchesDisplayTag(model, tag, provider)
+  )
 }

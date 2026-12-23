@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 
 import { CherryCloudModelSelector } from '../CherryCloudModelSelector'
+import { registerCherryCloudModelPresentation } from '../modelPresentation'
 
 vi.unmock('@cherrystudio/ui')
 vi.mock('@renderer/components/VirtualList', () => ({
@@ -576,6 +577,7 @@ describe('Cherry Cloud Auto', () => {
     quota_pools: []
   })
   const renderWithAuto = (activePaid: unknown = flash(['claude'])) => {
+    registerCherryCloudModelPresentation()
     plans.phase = 'signed-in'
     plans.activePaid = activePaid
     availability.hidesEveryModel = false

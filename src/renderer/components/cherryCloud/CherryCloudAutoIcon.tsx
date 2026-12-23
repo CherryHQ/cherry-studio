@@ -1,7 +1,7 @@
 import type { CompoundIcon, CompoundIconProps } from '@cherrystudio/ui/icons'
 import appLogo from '@renderer/assets/images/logo.png'
 
-import LogoAvatar from './LogoAvatar'
+import LogoAvatar from '../icons/LogoAvatar'
 
 const CherryCloudAutoMark = ({ 'aria-label': label, className, style }: CompoundIconProps) => (
   <img src={appLogo} alt={label ?? ''} className={className} style={style} draggable={false} />
