@@ -418,6 +418,7 @@
   "setup.login_hint": "GitHub CLI kurulu ancak kimliği doğrulanmamış. Terminalinizde `gh auth login` çalıştırın, ardından Yeniden kontrol et'e tıklayın.",
   "setup.login_title": "GitHub CLI ile oturum açın",
   "setup.open_docs": "gh CLI belgeleri",
+  "sidebar.badge.pr_status.label": "PR durumu",
   "toast.action_failed": "GitHub işlemi başarısız oldu",
   "toast.action_success": "İşlem tamamlandı",
   "toast.agent_prompt_rejected": "Görev Agent'a gönderilemedi",

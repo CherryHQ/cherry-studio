@@ -135,7 +135,7 @@ const MODEL_ICON_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   [/command-r|command-a|c4ai-|cohere|north-/i, 'cohere'],
   [/nemotron|nvidia/i, 'nvidia'],
   [/voyage/i, 'voyage'],
-  [/solar/i, 'upstage'],
+  [/(?:^|\/)solar/i, 'upstage'],
   [/bge/i, 'baai'],
   [/cogito/i, 'deepcogito'],
   [/mercury/i, 'inception'],

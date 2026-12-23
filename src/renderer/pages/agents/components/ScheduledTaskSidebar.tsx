@@ -9,8 +9,7 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  Tooltip
+  DropdownMenuTrigger
 } from '@cherrystudio/ui'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
@@ -122,16 +121,14 @@ function TaskRow({
           </span>
         )}
         <DropdownMenu>
-          <Tooltip title={t('common.more')}>
-            <DropdownMenuTrigger asChild>
-              <ResourceList.HeaderActionButton
-                className="bg-transparent opacity-0 shadow-none hover:bg-transparent focus-visible:bg-transparent data-[state=open]:bg-transparent data-[state=open]:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 no-hover:opacity-100"
-                disabled={busy}
-                aria-label={`${t('common.more')} ${task.name}`}>
-                <MoreHorizontal className="size-4" />
-              </ResourceList.HeaderActionButton>
-            </DropdownMenuTrigger>
-          </Tooltip>
+          <DropdownMenuTrigger asChild>
+            <ResourceList.HeaderActionButton
+              className="bg-transparent opacity-0 shadow-none hover:bg-transparent focus-visible:bg-transparent data-[state=open]:bg-transparent data-[state=open]:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 no-hover:opacity-100"
+              disabled={busy}
+              aria-label={`${t('common.more')} ${task.name}`}>
+              <MoreHorizontal className="size-4" />
+            </ResourceList.HeaderActionButton>
+          </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {task.status !== 'completed' && (
               <>

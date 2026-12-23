@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { SerializedError } from '../../types/error'
 import { toExecutionFailure } from '../executionFailure'
 import {
+  extractProviderErrorFromValidationValue,
   getSafeProviderErrorMessage,
   PROXY_413_ERROR_MESSAGE,
   serializeNestedProviderError,
@@ -957,5 +958,156 @@ describe('compaction summarization 400 issues diagnostics (#26256)', () => {
     expect(container).not.toContain('private')
     const plainText = 'Compaction failed: Summarization failed: 400 Bad Request'
     expect(getSafeProviderErrorMessage({ message: plainText })).toBe(plainText)
+  })
+})
+
+describe('TypeValidationError carrying a provider error object (#27974)', () => {
+  const timeoutText =
+    'We were unable to start processing your request within the 900-second timeout limit. Please try again later.'
+
+  it('unwraps the provider error message and classifies completed-HTTP timeout text as server, not network or parse', () => {
+    const error = new TypeValidationError({
+      value: { error: { message: timeoutText } },
+      cause: new Error('Invalid discriminator value')
+    })
+    expect(serializeNestedProviderError(error)).toMatchObject({
+      name: 'AI_TypeValidationError',
+      message: timeoutText,
+      providerErrorCategory: 'server',
+      stack: null,
+      cause: null
+    })
+  })
+
+  it('preserves specific provider error categories (e.g. rate_limit) and redacts labeled and bare secrets', () => {
+    const bareKey = 'sk-proj-secretvalue1234567890123'
+    const rateLimited = new TypeValidationError({
+      value: {
+        error: {
+          type: 'rate_limit_error',
+          status: 429,
+          message: `Rate limit exceeded for Bearer secret-token and ${bareKey}`
+        }
+      },
+      cause: new Error('Invalid discriminator value')
+    })
+    const serialized = serializeNestedProviderError(rateLimited) as Record<string, unknown>
+    expect(serialized).toMatchObject({
+      statusCode: 429,
+      providerErrorCategory: 'rate_limit'
+    })
+    expect(String(serialized.message)).toContain('<redacted>')
+    expect(String(serialized.message)).not.toContain('secret-token')
+    expect(String(serialized.message)).not.toContain(bareKey)
+  })
+
+  it('classifies using the full pre-truncation message so long context-overflow errors stay context_length', () => {
+    const longOverflow = `${'a'.repeat(550)} context_length_exceeded`
+    const error = new TypeValidationError({
+      value: { error: { status: 400, message: longOverflow } },
+      cause: new Error('Invalid discriminator value')
+    })
+    const serialized = serializeNestedProviderError(error) as Record<string, unknown>
+    expect(serialized).toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'context_length'
+    })
+    expect(String(serialized.message).length).toBeLessThanOrEqual(501)
+  })
+
+  it('keeps non-error TypeValidationError payloads redacted behind the generic structure diagnostic', () => {
+    const error = new TypeValidationError({
+      value: { content: 'PRIVATE_MODEL_OUTPUT' },
+      cause: new Error('Invalid structure')
+    })
+    const serialized = serializeNestedProviderError(error) as Record<string, unknown>
+    expect(serialized).toMatchObject({
+      message: 'Type validation failed: unexpected data structure. Check the provider endpoint and model.',
+      providerErrorCategory: 'parse'
+    })
+    expect(JSON.stringify(serialized)).not.toContain('PRIVATE_MODEL_OUTPUT')
+  })
+
+  it.each([
+    {
+      label: 'standalone data_inspection_failed line under invalid_parameter',
+      payload: {
+        error: {
+          code: 'invalid_parameter',
+          type: 'invalid_request_error',
+          status: 400,
+          message: 'Invalid parameter: response_format\nReceived:\ndata_inspection_failed'
+        }
+      }
+    },
+    {
+      label: 'quoted security rejection under invalid_parameter',
+      payload: {
+        error: {
+          code: 'invalid_parameter',
+          type: 'invalid_request_error',
+          status: 400,
+          message: 'response_format: "Inappropriate input/output rejected for security reasons"'
+        }
+      }
+    },
+    {
+      label: 'quoted moderation phrase under invalid_value',
+      payload: {
+        error: {
+          code: 'invalid_value',
+          status: 400,
+          message: 'Received: "Input text data may contain inappropriate content."'
+        }
+      }
+    },
+    {
+      label: 'quoted safety token under invalid_parameter',
+      payload: {
+        error: {
+          code: 'invalid_parameter',
+          status: 400,
+          message: 'response_format: "safety"'
+        }
+      }
+    }
+  ])('passes structured codes separately so $label stays bad_request', ({ payload }) => {
+    expect(extractProviderErrorFromValidationValue(payload)).toMatchObject({
+      status: 400,
+      category: 'bad_request'
+    })
+
+    const error = new TypeValidationError({
+      value: payload,
+      cause: new Error('Invalid discriminator value')
+    })
+    expect(serializeNestedProviderError(error)).toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'bad_request'
+    })
+  })
+
+  it('keeps genuine structured moderation codes classified as content', () => {
+    const payload = {
+      error: {
+        code: 'data_inspection_failed',
+        type: 'invalid_request_error',
+        status: 400,
+        message: 'Input data may contain inappropriate content.'
+      }
+    }
+    expect(extractProviderErrorFromValidationValue(payload)).toMatchObject({
+      status: 400,
+      category: 'content'
+    })
+
+    const error = new TypeValidationError({
+      value: payload,
+      cause: new Error('Invalid discriminator value')
+    })
+    expect(serializeNestedProviderError(error)).toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'content'
+    })
   })
 })

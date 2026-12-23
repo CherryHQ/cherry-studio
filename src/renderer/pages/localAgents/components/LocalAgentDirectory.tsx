@@ -92,10 +92,12 @@ const installErrorKeys = {
   unsupported: 'local_agents.install_error.unsupported',
   missing_runtime: 'local_agents.install_error.missing_runtime',
   managed_runtime: 'local_agents.install_error.managed_runtime',
+  incompatible_runtime: 'local_agents.install_error.incompatible_runtime',
+  package_resolution: 'local_agents.install_error.package_resolution',
   failed: 'local_agents.install_error.failed',
   not_detected: 'local_agents.install_error.not_detected',
   stopping: 'local_agents.install_error.stopping'
-} as const
+} as const satisfies Record<Extract<LocalAgentInstallResult, { ok: false }>['reason'], string>
 
 const uninstallErrorKeys = {
   busy: 'local_agents.uninstall_error.busy',
@@ -362,15 +364,13 @@ export function LocalAgentDirectory({
             />
             <InputGroupAddon align="inline-end" className="gap-0 pr-1">
               {query && (
-                <Tooltip content={t('common.clear')}>
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={t('common.clear')}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => setQuery('')}>
-                    <X className="lucide-custom size-3 text-muted-foreground" />
-                  </InputGroupButton>
-                </Tooltip>
+                <InputGroupButton
+                  size="icon-xs"
+                  aria-label={t('common.clear')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setQuery('')}>
+                  <X className="lucide-custom size-3 text-muted-foreground" />
+                </InputGroupButton>
               )}
               <Tooltip content={t('local_agents.detect')}>
                 <InputGroupButton

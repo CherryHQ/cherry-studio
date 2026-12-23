@@ -82,7 +82,10 @@ function wireDeps({
     isLoading: isModelsLoading,
     refetch: vi.fn()
   })
+  const reorderPin = vi.fn()
   mockUsePins.mockReturnValue({
+    reorderPin,
+    pinIdByEntityId: new Map(pinnedIds.map((id) => [id, 'pin-' + id])),
     isLoading: isPinsLoading,
     isRefreshing: isPinsRefreshing,
     isMutating: isPinsMutating,
@@ -91,6 +94,7 @@ function wireDeps({
     refetch: vi.fn(),
     togglePin: vi.fn()
   })
+  return reorderPin
 }
 
 beforeEach(() => {
@@ -101,6 +105,99 @@ beforeEach(() => {
 })
 
 describe('useModelSelectorData', () => {
+  it('reorders visible tag matches against the pin row and accepts a refreshed order', async () => {
+    const models = ['a', 'hidden', 'b'].map((id) => makeModel(id, 'p'))
+    const [a, hidden, b] = models.map((model) => model.id)
+    const providers = [makeProvider('p')]
+    const write = wireDeps({ providers, models, pinnedIds: [a, hidden, b] })
+    const { result, rerender } = renderHook(
+      ({ searchText }) =>
+        useModelSelectorData({
+          searchText,
+          composition: {
+            getModelPresentation: (model) => ({ tags: model.id === hidden ? ['reasoning'] : ['free'] })
+          }
+        }),
+      { initialProps: { searchText: '' } }
+    )
+    act(() => result.current.toggleTag('free'))
+    expect(result.current.canReorderPinned).toBe(true)
+    const pending = Promise.withResolvers<void>()
+    write.mockReturnValueOnce(pending.promise)
+    let move!: Promise<boolean>
+    act(() => {
+      move = result.current.reorderPinnedModel(a, b, 'after')
+    })
+    expect(write).toHaveBeenCalledExactlyOnceWith(a, { after: 'pin-' + b })
+    expect(result.current.modelItems.map((row) => row.modelId)).toEqual([b, a])
+    act(() => result.current.resetTags())
+    expect(result.current.modelItems.map((row) => row.modelId)).toEqual([hidden, b, a])
+    wireDeps({ providers, models, pinnedIds: [b, hidden, a] })
+    await act(async () => {
+      pending.resolve()
+      expect(await move).toBe(true)
+    })
+    rerender({ searchText: '' })
+    expect(result.current.modelItems.map((row) => row.modelId)).toEqual([b, hidden, a])
+    act(() => result.current.toggleTag('reasoning'))
+    expect(result.current.canReorderPinned).toBe(false)
+    act(() => result.current.resetTags())
+    rerender({ searchText: 'a' })
+    expect(result.current.canReorderPinned).toBe(false)
+  })
+
+  it('accepts the original server order when another window undoes the move before refresh', async () => {
+    const models = ['a', 'b', 'c'].map((id) => makeModel(id, 'p'))
+    const pinnedIds = models.map((model) => model.id)
+    const [a, b, c] = pinnedIds
+    const pending = Promise.withResolvers<void>()
+    const write = wireDeps({ providers: [makeProvider('p')], models, pinnedIds })
+    write.mockReturnValueOnce(pending.promise)
+    const { result, rerender } = renderHook(() => useModelSelectorData({ searchText: '' }))
+    let move!: Promise<boolean>
+    act(() => {
+      move = result.current.reorderPinnedModel(c, a, 'before')
+    })
+    expect(result.current.modelItems.map((row) => row.modelId)).toEqual([c, a, b])
+    await act(async () => {
+      pending.resolve()
+      expect(await move).toBe(true)
+    })
+    rerender()
+    expect(result.current.modelItems.map((row) => row.modelId)).toEqual(pinnedIds)
+  })
+
+  it.each(['isPinsRefreshing', 'isPinsMutating'] as const)('blocks a reorder during %s', async (flag) => {
+    const models = ['a', 'b'].map((id) => makeModel(id, 'p'))
+    const [a, b] = models.map((model) => model.id)
+    const write = wireDeps({ providers: [makeProvider('p')], models, pinnedIds: [a, b], [flag]: true })
+    const { result } = renderHook(() => useModelSelectorData({ searchText: '' }))
+    expect(result.current.canReorderPinned).toBe(true)
+    expect(await result.current.reorderPinnedModel(b, a, 'before')).toBe(false)
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('skips redundant writes and rolls back an optimistic move on rejection', async () => {
+    const models = ['a', 'b'].map((id) => makeModel(id, 'p'))
+    const [a, b] = models.map((model) => model.id)
+    const write = wireDeps({ providers: [makeProvider('p')], models, pinnedIds: [a, b] })
+    const pending = Promise.withResolvers<void>()
+    write.mockReturnValue(pending.promise)
+    const { result } = renderHook(() => useModelSelectorData({ searchText: '' }))
+    expect(await result.current.reorderPinnedModel(a, b, 'before')).toBe(false)
+    expect(write).not.toHaveBeenCalled()
+    let move!: Promise<boolean>
+    act(() => {
+      move = result.current.reorderPinnedModel(b, a, 'before')
+    })
+    expect(result.current.modelItems.map((row) => row.modelId)).toEqual([b, a])
+    await act(async () => {
+      pending.reject(new Error('failed'))
+      await expect(move).rejects.toThrow('failed')
+    })
+    expect(result.current.modelItems.map((row) => row.modelId)).toEqual([a, b])
+  })
+
   it('uses projected tags for available filters and tag matching', () => {
     const model = makeModel('gpt-5', 'provider')
     wireDeps({ providers: [makeProvider('provider')], models: [model] })

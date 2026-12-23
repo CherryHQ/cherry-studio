@@ -365,6 +365,35 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     expect(Object.keys(headers).filter((name) => name.toLowerCase() === 'user-agent')).toHaveLength(1)
   })
 
+  it('routes copied Copilot providers (uuid id + presetProviderId) through the Copilot OAuth builder', async () => {
+    const provider = makeProvider({
+      id: 'c1a2b3c4-d5e6-4f80-9012-3456789abcde',
+      presetProviderId: 'copilot',
+      authType: 'oauth',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://api.githubcopilot.com',
+          adapterFamily: 'github-copilot-openai-compatible'
+        }
+      }
+    })
+    const model = makeModel({
+      id: `${provider.id}::gpt-4o`,
+      apiModelId: 'gpt-4o',
+      providerId: provider.id,
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+
+    const config = await providerToAiSdkConfig(provider, model)
+    const settings = config.providerSettings as { apiKey?: string; headers?: Record<string, string> }
+
+    expect(getCopilotTokenMock).toHaveBeenCalledTimes(1)
+    expect(config.providerId).toBe('github-copilot-openai-compatible')
+    expect(settings.apiKey).toBe('copilot-token')
+    expect(new Headers(settings.headers).get('copilot-integration-id')).toBe('vscode-chat')
+  })
+
   describe('Command Code session header', () => {
     const baseUrl = 'https://api.commandcode.ai/provider/v1'
     it.each([
@@ -1349,6 +1378,31 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         expect(JSON.parse(String(request?.body)).model).toBe('qwen-image-3.0')
       }
     )
+
+    it('uses the Qwen Cloud image transport with the Token Plan origin and credential', async () => {
+      const preset = readProviderRegistry('packages/provider-registry/data/providers.json').providers.find(
+        (provider) => provider.id === 'qwen-token-plan'
+      )
+      assert(preset)
+      const provider = makeProvider({
+        id: preset.id,
+        presetProviderId: preset.presetProviderId,
+        defaultChatEndpoint: preset.defaultChatEndpoint ?? undefined,
+        endpointConfigs: preset.endpointConfigs
+      })
+      const model = makeModel({
+        id: 'qwen-token-plan::qwen-image-3.0-pro',
+        providerId: provider.id,
+        apiModelId: 'qwen-image-3.0-pro',
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+
+      expect(config.providerId).toBe('qwencloud')
+      expect(config.providerSettings).toMatchObject({ imageBaseURL: 'https://token-plan.cn-beijing.maas.aliyuncs.com' })
+      expect(resolveApiKeyMock).toHaveBeenCalledWith('qwen-token-plan', undefined)
+    })
 
     it.each(textEndpoints)('preserves the proxy AIGC path with a %s text default', async (defaultChatEndpoint) => {
       const provider = makeProvider({

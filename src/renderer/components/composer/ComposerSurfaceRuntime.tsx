@@ -270,6 +270,7 @@ export interface ComposerSurfaceEditingState {
   description?: string
   sendLabel?: string
   cancelDisabled?: boolean
+  saveDisabled?: boolean
   messageId: string
   highlightKey?: number
   onCancel: () => void
@@ -2284,16 +2285,18 @@ export default function ComposerSurfaceRuntime({
     }
 
     const currentQuickPanel = getQuickPanel()
-    const nextList = createUnifiedPanelOptions({
+    const nextOptions = createUnifiedPanelOptions({
       inputAdapter,
       initialSearchText: rootQuickPanelInitialSearchText,
       queryAnchor: rootQuickPanelQueryAnchor,
       triggerInfo: rootQuickPanelTriggerInfo
-    }).list
+    })
+    const nextList = nextOptions.list
+    const nextIsLoading = Boolean(nextOptions.isLoading)
     // Fold the launcher registry version into the dedup key so a launcher that re-registers with an
     // identical display signature but a different action payload (e.g. the MCP status launcher after a
     // status/scope change) still refreshes the open root panel instead of keeping its stale action closure.
-    const nextListSignature = `${toolLaunchersVersion}${getQuickPanelItemsSignature(nextList)}`
+    const nextListSignature = `${toolLaunchersVersion}${nextIsLoading ? '1' : '0'}${getQuickPanelItemsSignature(nextList)}`
     const previous = unifiedPanelListRefreshKeyRef.current
     // Display-only signatures cannot see a static root item (e.g. an agent skill row) that is rebuilt with
     // an unchanged display but a new action closure capturing fresh state (selectedSkills, active topic, ...).
@@ -2311,7 +2314,8 @@ export default function ComposerSurfaceRuntime({
       leadingItems: rootPanelLeadingItems,
       additionalItems: rootPanelAdditionalItems
     }
-    currentQuickPanel.updateList(nextList)
+    if (nextIsLoading) currentQuickPanel.updateList(nextList, { isLoading: true })
+    else currentQuickPanel.updateList(nextList)
   }, [
     createUnifiedPanelOptions,
     getQuickPanel,
@@ -2355,12 +2359,12 @@ export default function ComposerSurfaceRuntime({
   const onSaveEditing = editingState?.onSave
   const saveEditingDraft = useCallback(() => {
     if (!editor || !onSaveEditing) return
-    if (sendDisabled) {
+    if (editingState?.saveDisabled ?? sendDisabled) {
       showBlockedSendReason()
       return
     }
     void onSaveEditing(serializeComposerDocument(editor))
-  }, [editor, onSaveEditing, sendDisabled, showBlockedSendReason])
+  }, [editor, onSaveEditing, editingState?.saveDisabled, sendDisabled, showBlockedSendReason])
 
   const handleExpandControlClick = useCallback(() => {
     if (hasCustomHeight) {
@@ -2646,7 +2650,7 @@ export default function ComposerSurfaceRuntime({
           data-ui="part:composer-input"
           data-composer-editor-frame=""
           className={cn(
-            'group/composer-editor relative flex min-w-0 flex-1 overflow-hidden transition-[height] ease-out',
+            'relative flex min-w-0 flex-1 overflow-hidden transition-[height] ease-out',
             editingState && 'mt-2'
           )}
           onTransitionEnd={handleTransitionEnd}
@@ -2759,20 +2763,22 @@ export default function ComposerSurfaceRuntime({
           onDragLeave={handleDragLeave}
           onDragOver={handleDragOver}
           onDrop={handleDrop}>
+          {/* The tray tucks under the input bar, so notices go above it rather than between. */}
+          {aboveControls ? queueContent : null}
           {aboveControls ? (
-            <div className="relative z-0 mx-6 -mb-2.5 min-w-0 rounded-t-[14px] bg-muted/65 px-2.5 pt-1 pb-3.5 dark:bg-muted/35">
+            <div className="relative z-0 -mb-4 min-w-0 rounded-t-2xl bg-muted/65 px-2.5 pt-1 pb-5 dark:bg-muted/35">
               {aboveControls}
             </div>
           ) : null}
           {belowControls ? (
             <div className="mb-6 rounded-[20px] bg-muted/45 pb-1.5 dark:bg-muted/25">
-              {queueContent}
+              {aboveControls ? null : queueContent}
               {inputbarStack}
               <div className="min-w-0 px-2 pt-0.5">{belowControls}</div>
             </div>
           ) : (
             <>
-              {queueContent}
+              {aboveControls ? null : queueContent}
               {inputbarStack}
             </>
           )}

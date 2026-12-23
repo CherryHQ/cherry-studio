@@ -1,11 +1,13 @@
 # Pi Durable desktop integration
 
 `PiDurableRuntimeDriver` registers the `pi-durable` Agent type. Its driver owns one `agent-runtime-pi-durable` backend per native store. Connections borrow root accesses and own their observations and child projections.
-The package implements native execution; `agent-behavior` owns product rules.
+Main uses the Pi Durable adapter for native execution, behavior events and thread state.
+`DurableBackend` provides shared settings and output storage. Each thread resolves its current root for
+models, permission mode, approvals, questions, verification and observations.
 
 ## Host services
 
-The connection reuses Pi's gateway model binding, behavior host, approval facts,
+The connection reuses Pi's gateway model binding, behavior host, Main approval gate,
 shell configuration and tool rendering. Each native provider call passes protocol request/event objects to Cherry's
 gateway in process, which owns upstream credentials and billing without an internal HTTP/JSON/SSE round trip. Root and child bindings share
 the backend model registry and are restored before native execution resumes. Each binding uses its own native provider registration, preserving other models' routes,
@@ -33,8 +35,9 @@ overlay, `durableSandbox.ts` runs `bash` calls through the MXC shell sandbox whe
 `durableMcp.ts` connects Cherry-selected MCP servers through
 linked transports. Ordinary MCP tools start deferred; `tool_search` can find and load them
 for direct model calls. Scripts can discover and call them through native codemode before
-and after loading. `automation` stays offered upfront, and nested calls still pass the shared approval gate. Replay safety follows the server's explicit
-read-only annotation; other MCP operations use native unsafe replay semantics.
+and after loading. `automation` stays offered upfront, and nested calls still pass the shared approval gate. The server's explicit read-only annotation controls native replay eligibility.
+Both MCP paths require a matching check from the Main gate. A restart that resumes directly at
+execution without that check requires a fresh call.
 
 Every later turn replays tool images, so their size is bounded across layers. The gateway binding registers each model with
 `inputLimits.images.resize` (`PI_TOOL_IMAGE_RESIZE`: 1 MiB raw bytes / ~1.33 MiB base64, 2000 px edges), which `read` fits file images to

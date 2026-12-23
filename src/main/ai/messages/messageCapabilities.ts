@@ -14,8 +14,10 @@
 
 import type { ImagePart, ModelMessage, ToolResultPart, UIMessage } from 'ai'
 
+import { mcpModelContent } from '@main/ai/mcp/toolResult'
 import {
   hasInlineToolMedia,
+  hasPersistedToolMediaRef,
   inlineToolAudioSchema,
   inlineToolImageSchema,
   inlineToolResourceBlobSchema,
@@ -196,26 +198,47 @@ function toContentItemFromUnformattedBlock(rawItem: unknown): ToolResultContentI
   return { type: 'text', text: typeof rawItem === 'string' ? rawItem : JSON.stringify(rawItem) }
 }
 
+const IGNORED_UNFORMATTED_ENVELOPE_KEYS = new Set(['content', 'structuredContent', 'isError', '_meta', 'metadata'])
+
+function unformattedMediaContent(raw: unknown): ToolResultContentItem[] {
+  if (!isObjectRecord(raw) || !Array.isArray(raw.content)) {
+    return (Array.isArray(raw) ? raw : [raw]).map(toContentItemFromUnformattedBlock)
+  }
+
+  const content = mcpModelContent({
+    content: raw.content.map(toContentItemFromUnformattedBlock),
+    structuredContent: raw.structuredContent
+  })
+  // Non-standard tool results can carry business fields alongside the MCP envelope.
+  const extraFields = Object.entries(raw).filter(
+    ([key, value]) => !IGNORED_UNFORMATTED_ENVELOPE_KEYS.has(key) && value !== undefined
+  )
+  return extraFields.length ? mcpModelContent({ content, structuredContent: Object.fromEntries(extraFields) }) : content
+}
+
 /**
- * When a historical tool is absent from the current `tools` set, AI SDK emits `output: { type: 'json' }`
- * without running `toModelOutput`. Convert recognized inline media into `{ type: 'content' }` so
- * downstream routing/gating handles it instead of leaking raw base64 JSON text.
+ * Absent tools skip toModelOutput. Convert inline media, persisted references and
+ * hydration placeholders to text or content without exposing the tool envelope.
  */
-export function normalizeUnformattedToolMediaOutputs(messages: ModelMessage[]): ModelMessage[] {
+export function normalizeUnformattedToolMediaOutputs(
+  messages: ModelMessage[],
+  normalizedMediaToolCallIds?: ReadonlySet<string>
+): ModelMessage[] {
   return messages.map((message) => {
     if (message.role !== 'tool') return message
     let messageChanged = false
     const content = message.content.map((part) => {
       if (part.type !== 'tool-result' || part.output.type !== 'json') return part
       const rawValue = part.output.value
-      if (!hasInlineToolMedia(rawValue)) return part
+      if (
+        !hasInlineToolMedia(rawValue) &&
+        !hasPersistedToolMediaRef(rawValue) &&
+        !normalizedMediaToolCallIds?.has(part.toolCallId)
+      ) {
+        return part
+      }
 
-      const rawItems = Array.isArray(rawValue)
-        ? rawValue
-        : isObjectRecord(rawValue) && Array.isArray(rawValue.content)
-          ? rawValue.content
-          : [rawValue]
-      const value = rawItems.map(toContentItemFromUnformattedBlock)
+      const value = unformattedMediaContent(rawValue)
       messageChanged = true
       if (value.every((item) => item.type === 'text')) {
         return { ...part, output: { type: 'text' as const, value: value.map((item) => item.text).join('\n') } }

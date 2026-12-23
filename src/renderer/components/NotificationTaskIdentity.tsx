@@ -49,7 +49,7 @@ function AgentNotificationLabel({
       name={current?.name?.trim() || snapshot?.name || t('agent.session.display.agent')}
       emoji={
         current
-          ? getAgentAvatarFromConfiguration(current.configuration)
+          ? getAgentAvatarFromConfiguration(current.configuration, undefined, current.id)
           : snapshot?.emoji || getAgentAvatarFromConfiguration()
       }
     />

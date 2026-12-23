@@ -100,7 +100,11 @@ export function ModelSelectorRow({
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">{children}</div>
         {trailing}
       </div>
-      {actions ? <div className="ml-0 flex shrink-0 items-center gap-1">{actions}</div> : null}
+      {actions ? (
+        <div data-no-dnd="true" className="ml-0 flex shrink-0 items-center gap-1">
+          {actions}
+        </div>
+      ) : null}
     </div>
   )
 }

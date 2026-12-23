@@ -73,7 +73,8 @@ const AgentSessionImageCaptureHost = ({ activeAgent, modelFallback, session }: A
           ) : undefined,
           avatar: getAgentAvatarFromConfiguration(
             captureTarget.activeAgent.configuration,
-            captureTarget.activeAgent.avatarSrc
+            captureTarget.activeAgent.avatarSrc,
+            captureTarget.activeAgent.id
           )
         }
       : undefined,

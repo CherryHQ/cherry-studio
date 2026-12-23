@@ -8,6 +8,7 @@ import {
   compactOutboundMedia,
   currentTurnMaxImageBytesFor,
   DEFAULT_UPSTREAM_BODY_LIMIT,
+  formatUnavailableMediaPlaceholder,
   HISTORICAL_IMAGE_COMPACT_THRESHOLD,
   inlineMediaWireBytes,
   outboundMediaBudgetFor,
@@ -295,5 +296,29 @@ describe('pruneOutboundMedia', () => {
     expect(pdfPlaceholder).toContain('Use the read_file tool')
     expect(audioPlaceholder).not.toContain('read_file')
     expect(unmanagedPlaceholder).not.toContain('read_file')
+  })
+
+  it('formats unavailable media placeholders with optional name, dimensions, and sourcePath', () => {
+    expect(formatUnavailableMediaPlaceholder({ modality: 'image', mimeType: 'image/png' })).toBe(
+      '[image attachment unavailable: the stored image file could not be read; "media" (image/png).]'
+    )
+    expect(
+      formatUnavailableMediaPlaceholder({
+        modality: 'image',
+        name: 'chart.png',
+        mimeType: 'image/png',
+        width: 800,
+        height: 600,
+        sourcePath: '/tmp/chart.png'
+      })
+    ).toBe(
+      '[image attachment unavailable: the stored image file could not be read; "chart.png" (image/png, 800x600px). Original path: "/tmp/chart.png".]'
+    )
+    expect(formatUnavailableMediaPlaceholder({ modality: 'audio', mimeType: 'audio/mpeg' })).toBe(
+      '[audio attachment unavailable: the stored audio file could not be read; "media" (audio/mpeg).]'
+    )
+    expect(formatUnavailableMediaPlaceholder({ modality: 'video', mimeType: 'video/mp4' })).toBe(
+      '[video attachment unavailable: the stored video file could not be read; "media" (video/mp4).]'
+    )
   })
 })
