@@ -2533,10 +2533,10 @@ export class AcpConnection extends LocalConnection {
 
   private projectTool(tool: AcpToolCallState, output?: unknown): CanonicalToolCall {
     const wireName = resolveAcpToolName(tool)
-    const rawProjected =
+    const specialized =
       this.harness?.projectToolCall?.(tool, output) ??
-      (wireName ? projectBuiltinToolCall(wireName, tool.rawInput, output) : undefined) ??
-      projectAcpToolCall(tool, output)
+      (wireName ? projectBuiltinToolCall(wireName, tool.rawInput, output) : undefined)
+    const rawProjected = projectAcpToolCall(tool, output, specialized)
     const projected: CanonicalToolCall = {
       ...rawProjected,
       ...(rawProjected.status === undefined && tool.status && { status: tool.status }),

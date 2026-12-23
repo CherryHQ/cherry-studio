@@ -4354,7 +4354,7 @@ describe('local protocol processes', () => {
     await closeAndDrain()
   })
 
-  async function createInlineAcp(name: string, scriptBody: string) {
+  async function createInlineAcp(name: string, scriptBody: string, presetId?: string) {
     const scriptPath = path.join(cwd, `${name}.mjs`)
     await writeFile(
       scriptPath,
@@ -4388,6 +4388,7 @@ describe('local protocol processes', () => {
       ].join('\n')
     )
     const config: LocalAgentConfiguration = {
+      presetId,
       enabled: true,
       executableOverride: process.execPath,
       args: [scriptPath],
@@ -4409,6 +4410,48 @@ describe('local protocol processes', () => {
       }
     }
   }
+
+  it.each(['opencode', 'kilo'])('keeps completed %s write diffs alongside the native receipt', async (preset) => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'write-evidence',
+      `
+      function handleMessage({ id, method }) {
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's1' })
+        if (method !== 'session/prompt') return
+        for (const [toolCallId, oldText] of [['create', null], ['overwrite', 'before']]) {
+          update('s1', {
+            sessionUpdate: 'tool_call', toolCallId, title: 'write', kind: 'edit', status: 'in_progress',
+            rawInput: { filePath: 'a.ts', content: 'requested' }
+          })
+          update('s1', {
+            sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', rawOutput: 'saved',
+            content: [{ type: 'diff', path: 'a.ts', oldText, newText: 'written' }]
+          })
+        }
+        reply(id, { stopReason: 'end_turn' })
+      }
+      `,
+      preset
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+    const parts = observedParts(events).filter(
+      (part) => part.type === 'dynamic-tool' && part.state === 'output-available'
+    )
+    for (const [toolCallId, evidence] of [
+      ['create', { created: true }],
+      ['overwrite', { hunks: [{ oldString: 'before', newString: 'written' }] }]
+    ] as const) {
+      expect(parts.find((part) => part.type === 'dynamic-tool' && part.toolCallId === toolCallId)).toMatchObject({
+        output: 'saved',
+        callProviderMetadata: {
+          cherry: { canonicalTool: { kind: 'write', filePath: 'a.ts', content: 'written', ...evidence } }
+        }
+      })
+    }
+  })
 
   it('merges permission toolCall into toolInputs/timeline and preserves content diffs alongside rawOutput', async () => {
     const { connection, events, closeAndDrain } = await createInlineAcp(

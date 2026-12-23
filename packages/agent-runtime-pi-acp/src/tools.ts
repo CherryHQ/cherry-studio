@@ -65,22 +65,14 @@ export function projectPiAcpToolCall(tool: AcpToolCallState, output?: unknown): 
         ...(asNumber(args.limit) !== undefined && { limit: asNumber(args.limit) }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
-    case 'write': {
-      // Pi reports an absolute location but keeps the original argument path in the diff.
-      const diffs = tool.content?.filter((block) => block.type === 'diff')
-      const diff =
-        diffs?.length === 1 && (diffs[0].path === filePath || diffs[0].path === args.path) ? diffs[0] : undefined
-      const content = diff?.newText ?? asString(args.content)
+    case 'write':
       return {
         kind: 'write',
         ...common,
         ...(filePath && { filePath }),
-        ...(content !== undefined && { content }),
-        ...(diff?.oldText === null && { created: true }),
-        ...(typeof diff?.oldText === 'string' && { hunks: [{ oldString: diff.oldText, newString: diff.newText }] }),
+        ...(asString(args.content) !== undefined && { content: asString(args.content) }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
-    }
     case 'edit': {
       if (Array.isArray(args.edits)) {
         const edits = args.edits.flatMap((entry) => {

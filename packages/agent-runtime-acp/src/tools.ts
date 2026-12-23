@@ -550,7 +550,37 @@ function isTextContentToolBlock(block: ToolContentBlock): boolean {
   )
 }
 
-export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): CanonicalToolCall {
+function withWriteDiff(tool: AcpToolCallState, projected: CanonicalToolCall): CanonicalToolCall {
+  if (projected.kind !== 'write' || tool.status !== 'completed' || projected.created || projected.hunks?.length)
+    return projected
+
+  const diffs = tool.content?.filter((item) => item.type === 'diff')
+  if (diffs?.length !== 1) return projected
+  const [diff] = diffs
+  // Pi can send a relative argument path in the diff and an absolute path in locations.
+  if (projected.filePath && diff.path !== projected.filePath) {
+    const paths = extractAcpToolPaths(tool.rawInput)
+    const relative = diff.path.replaceAll('\\', '/').replace(/^\.\//, '')
+    if (
+      paths.length !== 1 ||
+      paths[0] !== diff.path ||
+      !projected.filePath.replaceAll('\\', '/').endsWith('/' + relative)
+    )
+      return projected
+  }
+  const write = { ...projected, filePath: projected.filePath ?? diff.path, content: diff.newText }
+  return diff.oldText == null
+    ? { ...write, created: true }
+    : { ...write, hunks: [{ oldString: diff.oldText, newString: diff.newText }] }
+}
+
+export function projectAcpToolCall(
+  tool: AcpToolCallState,
+  output?: unknown,
+  specialized?: CanonicalToolCall
+): CanonicalToolCall {
+  // Harnesses identify the operation. The protocol can carry its final diff separately from rawOutput.
+  if (specialized) return withWriteDiff(tool, specialized)
   const resolvedOutput = output ?? tool.rawOutput ?? tool.content
   const rawArgs = isPlainRecord(tool.rawInput) ? tool.rawInput : undefined
   const common = commonAcpToolFields(tool)

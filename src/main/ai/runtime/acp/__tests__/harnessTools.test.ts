@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { projectAcpToolCall, type AcpToolCallState } from '@cherrystudio/agent-runtime-acp/tools'
 import { ampAcpAdapter } from '@cherrystudio/agent-runtime-amp-acp'
 import { antigravityPreset } from '@cherrystudio/agent-runtime-antigravity-acp'
 import { clinePreset } from '@cherrystudio/agent-runtime-cline-acp'
@@ -1013,31 +1014,78 @@ describe('ACP harness-specific tool projections', () => {
   })
 })
 
-it.each([null, '', 'old'])('keeps the Pi write baseline %j with an absolute location', (oldText) => {
-  const call = piAcpAdapter.projectToolCall?.({
-    title: 'Write file',
-    name: 'write',
-    locations: [{ path: '/repo/a.ts' }],
-    rawInput: { path: 'a.ts', content: 'requested' },
-    content: [{ type: 'diff', path: 'a.ts', oldText, newText: 'written' }]
+describe('ACP write results', () => {
+  const grok = createGrokAcpAdapter({
+    ask: async () => ({ outcome: 'cancelled' }),
+    reviewPlan: async () => ({ approved: true })
   })
-  const write = CanonicalToolCallSchema.parse(call)
-  expect(write).toMatchObject({ kind: 'write', filePath: '/repo/a.ts', content: 'written' })
-  if (oldText === null) expect(write).toHaveProperty('created', true)
-  else {
-    expect(write).not.toHaveProperty('created')
-    expect(write).toHaveProperty('hunks', [{ oldString: oldText, newString: 'written' }])
-  }
-})
 
-it('does not count a Pi write from an unrelated snapshot', () => {
-  const write = piAcpAdapter.projectToolCall?.({
-    title: 'Write file',
-    name: 'write',
-    rawInput: { path: 'a.ts', content: 'requested' },
-    content: [{ type: 'diff', path: 'b.ts', oldText: null, newText: 'unrelated' }]
+  it.each([
+    ['OpenCode', openCodeAcpAdapter, 'write'],
+    ['Kilo', kiloAcpAdapter, 'write'],
+    ['Pi', piAcpAdapter, 'write'],
+    ['Amp', ampAcpAdapter, 'create_file'],
+    ['Antigravity', antigravityPreset.protocol, 'write_file'],
+    ['Cline', clinePreset.protocol, 'write_to_file'],
+    ['CodeBuddy', codeBuddyPreset.protocol, 'Write'],
+    ['Copilot', copilotAcpAdapter, 'create'],
+    ['DeepSeek', dshAcpAdapter, 'write'],
+    ['Factory', factoryAcpAdapter, 'Create'],
+    ['Grok', grok, 'write_file'],
+    ['Hermes', hermesPreset.protocol, 'write_file'],
+    ['Kimi', kimiAcpAdapter, 'Write'],
+    ['Kiro', kiroAcpAdapter, 'fs_write'],
+    ['OMP', ompAcpAdapter, 'write'],
+    ['Qwen', createQwenAcpAdapter(), 'write_file']
+  ] as const)('keeps creation and overwrite evidence for %s', (_, adapter, name) => {
+    for (const oldText of [null, '', 'old']) {
+      const tool: AcpToolCallState = {
+        title: name,
+        name,
+        status: 'completed',
+        locations: [{ path: '/repo/a.ts' }],
+        rawInput: { path: 'a.ts', content: 'requested' },
+        content: [{ type: 'diff', path: 'a.ts', oldText, newText: 'written' }]
+      }
+      const call = projectAcpToolCall(tool, 'saved', adapter.projectToolCall?.(tool, 'saved'))
+      const write = CanonicalToolCallSchema.parse(call)
+      expect(write).toMatchObject({ kind: 'write', filePath: '/repo/a.ts', content: 'written' })
+      if (oldText === null) expect(write).toHaveProperty('created', true)
+      else {
+        expect(write).not.toHaveProperty('created')
+        expect(write).toHaveProperty('hunks', [{ oldString: oldText, newString: 'written' }])
+      }
+    }
   })
-  expect(write).toMatchObject({ kind: 'write', filePath: 'a.ts', content: 'requested' })
-  expect(write).not.toHaveProperty('created')
-  expect(write).not.toHaveProperty('hunks')
+
+  it('uses the sole diff as the target when the harness only supplies the operation', () => {
+    const tool: AcpToolCallState = {
+      title: 'write',
+      status: 'completed',
+      content: [{ type: 'diff', path: '/repo/new.ts', newText: 'new' }]
+    }
+    expect(projectAcpToolCall(tool, undefined, openCodeAcpAdapter.projectToolCall?.(tool))).toMatchObject({
+      kind: 'write',
+      filePath: '/repo/new.ts',
+      created: true,
+      content: 'new'
+    })
+  })
+
+  it('does not count an unrelated or ambiguous snapshot', () => {
+    const diff = { type: 'diff' as const, path: 'a.ts', oldText: null, newText: 'written' }
+    const other = { ...diff, path: 'b.ts' }
+    for (const content of [[other], [diff, other], []]) {
+      const tool: AcpToolCallState = {
+        title: 'write',
+        status: 'completed',
+        rawInput: { path: 'a.ts', content: 'requested' },
+        content
+      }
+      const write = projectAcpToolCall(tool, undefined, piAcpAdapter.projectToolCall?.(tool))
+      expect(write).toMatchObject({ kind: 'write', filePath: 'a.ts', content: 'requested' })
+      expect(write).not.toHaveProperty('created')
+      expect(write).not.toHaveProperty('hunks')
+    }
+  })
 })
