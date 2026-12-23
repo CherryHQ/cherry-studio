@@ -291,7 +291,7 @@ describe('ErrorDiagnosisPanel contextual diagnosis', () => {
     expect(screen.getByText(description)).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Run checks again' }))
 
-    expect(controller.run).toHaveBeenCalledWith('contextual')
+    expect(controller.run).toHaveBeenCalledWith('contextual', { rerun: true })
   })
 
   it('shows a cancel failure while a global diagnosis is still running', () => {

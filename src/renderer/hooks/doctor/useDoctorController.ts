@@ -125,7 +125,7 @@ export function useDoctorController({
   const canChangePanel = !isCloseBlocked && session.interaction.kind !== 'confirm-evidence'
 
   const run = useCallback(
-    async (mode: DoctorRunTier | 'contextual') => {
+    async (mode: DoctorRunTier | 'contextual', options: { readonly rerun?: boolean } = {}) => {
       const tier = mode === 'contextual' ? 'live' : mode
       setActionError(null)
       dispatch({
@@ -134,7 +134,10 @@ export function useDoctorController({
       })
       try {
         if (mode === 'contextual' && subject.kind !== 'global') {
-          await ipcApi.request('diagnostics.doctor.run_contextual', { subject })
+          await ipcApi.request(
+            'diagnostics.doctor.run_contextual',
+            options.rerun ? { subject, rerun: true } : { subject }
+          )
         } else {
           await ipcApi.request('diagnostics.doctor.run', { tier, subject })
         }
