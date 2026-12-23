@@ -6460,6 +6460,8 @@
   "settings.menuGroups.other": "其他",
   "settings.menuGroups.personal": "偏好",
   "settings.menuGroups.quickAccess": "快捷入口",
+  "settings.messages.expand_live_process.hint": "运行中展开过程组的全部步骤，而非仅显示最新一条。",
+  "settings.messages.expand_live_process.label": "处理中自动展开步骤",
   "settings.messages.grid_popover_trigger.click": "点击显示",
   "settings.messages.grid_popover_trigger.hover": "悬停显示",
   "settings.messages.grid_popover_trigger.label": "网格详情触发",

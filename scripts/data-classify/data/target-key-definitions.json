@@ -293,6 +293,13 @@
       "description": "Keep intermediate assistant text in the response lane while tools and reasoning remain folded (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "chat.message.expand_live_process",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Expand active process groups to show every live step instead of collapsing to the latest single row (v2 new feature, no v1 source)"
+    },
+    {
       "targetKey": "chat.web_search.default_search_keywords_provider",
       "type": "PreferenceTypes.WebSearchProviderId",
       "defaultValue": "exa-mcp",

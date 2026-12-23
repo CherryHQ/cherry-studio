@@ -1490,6 +1490,8 @@ function ProcessHistory({
   const digest = useMemo(() => (running ? undefined : digestCompletedTools(toolItems)), [running, toolItems])
   const last = entries.at(-1)
   const reasoning = entries.some((entry) => isReasoningMessagePart(entry.part))
+  // Only pure-reasoning stretches inherit thoughtAutoCollapse; mixed tool groups own their own folding lifecycle.
+  const reasoningOnly = reasoning && toolItems.length === 0
   const childIds = useMemo(() => {
     const ids = new Set<string>()
     for (const entry of entries) {
@@ -1520,19 +1522,32 @@ function ProcessHistory({
     : []
   // A separate result such as an output-limit notice must not reopen the preceding process.
   const error = entries.some((entry) => entry.part.type === 'data-error')
+  const latestEntry =
+    running && !retry
+      ? entries.findLast(
+          (entry) => isPotentiallyVisibleEntry(entry, message.id) && !isReportArtifactEntry(entry, message.id)
+        )
+      : undefined
+  const livePreview = latestEntry
+    ? renderNestedHistory([latestEntry], message, {
+        ...options,
+        settleStreamingReasoning: !live,
+        settleActiveTools: !running
+      })
+    : null
   return (
     <MessageProcessGroup
       groupId={groupId}
       containsChild={containsChild}
-      syncReasoning={!running && reasoning ? !thoughtAutoCollapse : undefined}
+      syncReasoning={!running && reasoningOnly ? !thoughtAutoCollapse : undefined}
       waitingForInput={latest && running && options.waitingForInput}
       phase={running ? 'active' : 'completed'}
-      collapsedContent={shortcuts.length ? <SessionResultCards toolCalls={shortcuts} /> : null}
+      collapsedContent={running ? livePreview : shortcuts.length ? <SessionResultCards toolCalls={shortcuts} /> : null}
       digest={digest}
       outcome={error ? 'error' : 'success'}
       showElapsed={latest && !message.isBeforeLatestRunInput}
       defaultExpanded={
-        (reasoning && !thoughtAutoCollapse) ||
+        (reasoningOnly && !thoughtAutoCollapse) ||
         (running
           ? options.expandLiveToolGroups
           : (expandToolSteps || (message.status !== 'paused' && error && !hasTrailingAnswer)) &&
@@ -2184,6 +2199,82 @@ const AddressedHistoryRun = React.memo(function AddressedHistoryRun({
   return <PartRange range={run.entries} render={renderEntry} />
 })
 
+type ProcessHistorySection = Extract<HistorySection, { kind: 'process' }>
+
+const AddressedProcessSection = React.memo(function AddressedProcessSection({
+  section,
+  last,
+  hasTail,
+  collapseHistory,
+  isStreamLive,
+  message,
+  retry,
+  options,
+  renderHistory
+}: {
+  section: ProcessHistorySection
+  last: boolean
+  hasTail: boolean
+  collapseHistory: boolean
+  isStreamLive: boolean
+  message: MessageListItem
+  retry?: ActiveRetryData
+  options: RenderGroupedEntryOptions
+  renderHistory: (run: HistoryRun) => React.ReactNode
+}) {
+  const { expandToolSteps } = useMessageRenderConfig()
+  const completed = (!last || message.isBeforeLatestRunInput) && !section.hasUnsettledPart
+  const reasoningOnly = section.hasReasoning && !section.hasTools
+  const render = () => (
+    <PartRuns runs={section.runs} render={renderHistory} last={last && isStreamLive && !hasTail && !completed} />
+  )
+  if (completed && !collapseHistory) return render()
+  // Only materialize a settled projection when an error needs retry reconciliation.
+  let digest = section.digest
+  if (completed && digest?.errorCount) {
+    const { first, middle, last: end } = section.runs
+    const entries = [first, ...collect(middle), ...(end ? [end] : [])]
+      .flatMap((run) => collect(run.entries))
+      .map(({ key, part }, index) => ({ partId: key, part, index }))
+    digest = digestCompletedTools(buildToolRenderItems(entries, message.id, true))
+  }
+  const thinkingPart =
+    last && isStreamLive && !hasTail && section.lastThinkingEntry
+      ? { partId: section.lastThinkingEntry.key, part: section.lastThinkingEntry.part }
+      : undefined
+  return (
+    <MessageProcessGroup
+      phase={completed ? 'completed' : 'active'}
+      syncReasoning={completed && reasoningOnly ? !options.thoughtAutoCollapse : undefined}
+      waitingForInput={!completed && last && options.waitingForInput}
+      collapsedContent={
+        completed ? (
+          section.shortcuts ? (
+            <SessionResultCards toolCalls={collect(section.shortcuts)} />
+          ) : null
+        ) : !retry && section.lastRun ? (
+          renderHistory(section.lastRun)
+        ) : null
+      }
+      outcome={section.hasError ? 'error' : 'success'}
+      defaultExpanded={
+        (reasoningOnly && !options.thoughtAutoCollapse) ||
+        (!completed
+          ? options.expandLiveToolGroups
+          : expandToolSteps || (message.status !== 'paused' && section.hasError && !hasTail))
+      }
+      digest={digest}
+      groupId={section.key}
+      message={message}
+      retry={!completed && last ? retry : undefined}
+      showElapsed={last && !message.isBeforeLatestRunInput}
+      thinkingPart={thinkingPart}
+      toolItems={NO_TOOLS}>
+      {render}
+    </MessageProcessGroup>
+  )
+})
+
 function AddressedProcessHistory({
   layout,
   collapseHistory,
@@ -2221,44 +2312,18 @@ function AddressedProcessHistory({
           />
         )
       }
-      const completed = (!last || message.isBeforeLatestRunInput) && !section.hasUnsettledPart
-      const render = () => (
-        <PartRuns runs={section.runs} render={renderHistory} last={last && isStreamLive && !hasTail && !completed} />
-      )
-      if (completed && !collapseHistory) return render()
-      // Only materialize a settled projection when an error needs retry reconciliation.
-      let digest = section.digest
-      if (completed && digest?.errorCount) {
-        const { first, middle, last: end } = section.runs
-        const entries = [first, ...collect(middle), ...(end ? [end] : [])]
-          .flatMap((run) => collect(run.entries))
-          .map(({ key, part }, index) => ({ partId: key, part, index }))
-        digest = digestCompletedTools(buildToolRenderItems(entries, message.id, true))
-      }
-      const thinkingPart =
-        last && isStreamLive && !hasTail && section.lastThinkingEntry
-          ? { partId: section.lastThinkingEntry.key, part: section.lastThinkingEntry.part }
-          : undefined
       return (
-        <MessageProcessGroup
-          phase={completed ? 'completed' : 'active'}
-          syncReasoning={completed && section.hasReasoning ? !options.thoughtAutoCollapse : undefined}
-          waitingForInput={!completed && last && options.waitingForInput}
-          collapsedContent={
-            completed && section.shortcuts ? <SessionResultCards toolCalls={collect(section.shortcuts)} /> : null
-          }
-          defaultExpanded={
-            (!completed && options.expandLiveToolGroups) || (section.hasReasoning && !options.thoughtAutoCollapse)
-          }
-          digest={digest}
-          groupId={section.key}
+        <AddressedProcessSection
+          section={section}
+          last={last}
+          hasTail={hasTail}
+          collapseHistory={collapseHistory}
+          isStreamLive={isStreamLive}
           message={message}
-          retry={!completed && last ? retry : undefined}
-          showElapsed={last && !message.isBeforeLatestRunInput}
-          thinkingPart={thinkingPart}
-          toolItems={NO_TOOLS}>
-          {render}
-        </MessageProcessGroup>
+          retry={retry}
+          options={options}
+          renderHistory={renderHistory}
+        />
       )
     },
     [collapseHistory, hasTail, isStreamLive, message, options, renderHistory, retry]
@@ -2431,7 +2496,15 @@ function useAddressedMessageParts(
         const role = classifyMessagePart(part, { keepIntermediateAssistantText })
         const isSubagentMsg = role === 'subagent-message'
         const kind = getPartHistoryKind(part, report)
-        const result = layoutPart(entry, kind, !report && role === 'inline', tool, isSubagentMsg)
+        const visible = !blank && !report && visiblePart(part, partId)
+        const result = layoutPart(
+          entry,
+          kind,
+          !report && role === 'inline',
+          tool,
+          isSubagentMsg,
+          visible && kind !== 'barrier'
+        )
         if (isAskUserQuestionPart(part) && isWaitingQuestion(tool)) result.waitingForInput = true
         if (
           source ||
@@ -2449,7 +2522,7 @@ function useAddressedMessageParts(
                 ? 'generating'
                 : undefined
         if (blank) result.pending = single(partId, partId)
-        else result.visible = !report && visiblePart(part, partId)
+        else result.visible = visible
         const ellipsis = isEllipsisOnlyTextPart(part)
         if (ellipsis || blank)
           return {

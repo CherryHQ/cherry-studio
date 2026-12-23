@@ -6552,6 +6552,8 @@
   "settings.menuGroups.other": "Inne",
   "settings.menuGroups.personal": "Preferencje",
   "settings.menuGroups.quickAccess": "Szybki dostęp",
+  "settings.messages.expand_live_process.hint": "Wyświetlaj wszystkie kroki w aktywnej grupie przetwarzania zamiast tylko ostatniego kroku.",
+  "settings.messages.expand_live_process.label": "Rozwijaj kroki podczas przetwarzania",
   "settings.messages.grid_popover_trigger.click": "Kliknięcie, aby wyświetlić",
   "settings.messages.grid_popover_trigger.hover": "Najechanie kursorem, aby wyświetlić",
   "settings.messages.grid_popover_trigger.label": "Wyzwalacz szczegółów siatki",

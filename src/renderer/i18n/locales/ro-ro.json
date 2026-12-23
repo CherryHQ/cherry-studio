@@ -6465,6 +6465,8 @@
   "settings.menuGroups.other": "Altele",
   "settings.menuGroups.personal": "Preferințe",
   "settings.menuGroups.quickAccess": "Acces Rapid",
+  "settings.messages.expand_live_process.hint": "Afișează toți pașii din grupul activ de procesare în timpul rulării, în loc de doar cel mai recent pas.",
+  "settings.messages.expand_live_process.label": "Extinde pașii în timpul procesării",
   "settings.messages.grid_popover_trigger.click": "Fă clic pentru a afișa",
   "settings.messages.grid_popover_trigger.hover": "Plasează cursorul pentru a afișa",
   "settings.messages.grid_popover_trigger.label": "Declanșator detaliu grilă",

@@ -6460,6 +6460,8 @@
   "settings.menuGroups.other": "Altro",
   "settings.menuGroups.personal": "Preferenze",
   "settings.menuGroups.quickAccess": "Accesso rapido",
+  "settings.messages.expand_live_process.hint": "Mostra tutti i passaggi del gruppo di processo attivo durante l’esecuzione anziché solo l’ultimo passaggio.",
+  "settings.messages.expand_live_process.label": "Espandi i passaggi durante l’elaborazione",
   "settings.messages.grid_popover_trigger.click": "Mostra al clic",
   "settings.messages.grid_popover_trigger.hover": "Mostra al passaggio del puntatore",
   "settings.messages.grid_popover_trigger.label": "Attivazione dei dettagli della griglia",

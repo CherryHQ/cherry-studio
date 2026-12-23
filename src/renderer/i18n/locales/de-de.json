@@ -6460,6 +6460,8 @@
   "settings.menuGroups.other": "Sonstiges",
   "settings.menuGroups.personal": "Präferenzen",
   "settings.menuGroups.quickAccess": "Schneller Zugriff",
+  "settings.messages.expand_live_process.hint": "Alle Schritte der aktiven Prozessgruppe während der Ausführung anzeigen statt nur des letzten Schritts.",
+  "settings.messages.expand_live_process.label": "Schritte während der Verarbeitung ausklappen",
   "settings.messages.grid_popover_trigger.click": "Klicken zum Anzeigen",
   "settings.messages.grid_popover_trigger.hover": "Bei Hover anzeigen",
   "settings.messages.grid_popover_trigger.label": "Raster-Details-Trigger",

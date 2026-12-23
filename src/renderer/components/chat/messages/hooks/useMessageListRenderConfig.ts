@@ -14,6 +14,7 @@ export function useMessageListRenderConfig() {
   const [codeFancyBlock] = usePreference('chat.code.fancy_block')
   const [thoughtAutoCollapse] = usePreference('chat.message.thought.auto_collapse')
   const [keepIntermediateAssistantText] = usePreference('chat.message.keep_intermediate_text')
+  const [expandLiveToolSteps] = usePreference('chat.message.expand_live_process')
   const [mathEnableSingleDollar] = usePreference('chat.message.math.single_dollar')
   const [showMessageOutline] = usePreference('chat.message.show_outline')
   const [showEstimatedTokens] = usePreference('chat.input.show_estimated_tokens')
@@ -39,7 +40,7 @@ export function useMessageListRenderConfig() {
       thoughtAutoCollapse,
       collapseCompletedToolHistory: true,
       expandToolSteps: false,
-      expandLiveToolSteps: false,
+      expandLiveToolSteps,
       keepIntermediateAssistantText,
       mathEnableSingleDollar,
       showMessageOutline,
@@ -52,6 +53,7 @@ export function useMessageListRenderConfig() {
     [
       fontSize,
       codeFancyBlock,
+      expandLiveToolSteps,
       keepIntermediateAssistantText,
       mathEnableSingleDollar,
       messageFont,

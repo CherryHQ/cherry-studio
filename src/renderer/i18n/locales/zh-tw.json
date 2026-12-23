@@ -6460,6 +6460,8 @@
   "settings.menuGroups.other": "其他",
   "settings.menuGroups.personal": "偏好",
   "settings.menuGroups.quickAccess": "快速入口",
+  "settings.messages.expand_live_process.hint": "執行中展開過程組的全部步驟，而非僅顯示最新一筆。",
+  "settings.messages.expand_live_process.label": "處理中自動展開步驟",
   "settings.messages.grid_popover_trigger.click": "點選顯示",
   "settings.messages.grid_popover_trigger.hover": "停留顯示",
   "settings.messages.grid_popover_trigger.label": "網格詳細資訊觸發",

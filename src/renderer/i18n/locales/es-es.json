@@ -6460,6 +6460,8 @@
   "settings.menuGroups.other": "Otros",
   "settings.menuGroups.personal": "Preferencias",
   "settings.menuGroups.quickAccess": "Acceso rápido",
+  "settings.messages.expand_live_process.hint": "Mostrar todos los pasos del grupo de proceso activo durante la ejecución en lugar de solo el último paso.",
+  "settings.messages.expand_live_process.label": "Expandir pasos durante el procesamiento",
   "settings.messages.grid_popover_trigger.click": "Mostrar al hacer clic",
   "settings.messages.grid_popover_trigger.hover": "Mostrar al pasar el ratón",
   "settings.messages.grid_popover_trigger.label": "Desencadenante de detalles de cuadrícula",

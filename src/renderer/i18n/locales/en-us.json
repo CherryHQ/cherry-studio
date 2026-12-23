@@ -6460,6 +6460,8 @@
   "settings.menuGroups.other": "Other",
   "settings.menuGroups.personal": "Preferences",
   "settings.menuGroups.quickAccess": "Quick Access",
+  "settings.messages.expand_live_process.hint": "Show all steps in the active process group while running instead of only the latest step.",
+  "settings.messages.expand_live_process.label": "Expand steps while processing",
   "settings.messages.grid_popover_trigger.click": "Click to display",
   "settings.messages.grid_popover_trigger.hover": "Hover to display",
   "settings.messages.grid_popover_trigger.label": "Grid detail trigger",

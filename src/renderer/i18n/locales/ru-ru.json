@@ -6552,6 +6552,8 @@
   "settings.menuGroups.other": "Прочее",
   "settings.menuGroups.personal": "Предпочтения",
   "settings.menuGroups.quickAccess": "Быстрый доступ",
+  "settings.messages.expand_live_process.hint": "Показывать все шаги активной группы обработки во время выполнения вместо только последнего шага.",
+  "settings.messages.expand_live_process.label": "Разворачивать шаги во время обработки",
   "settings.messages.grid_popover_trigger.click": "Нажатие для отображения",
   "settings.messages.grid_popover_trigger.hover": "Наведение для отображения",
   "settings.messages.grid_popover_trigger.label": "Триггер для отображения подробной информации в сетке",

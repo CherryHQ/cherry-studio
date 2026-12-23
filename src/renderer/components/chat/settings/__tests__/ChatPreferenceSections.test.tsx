@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
     'chat.narrow_mode.resizable': false,
     'chat.message.thought.auto_collapse': true,
     'chat.message.keep_intermediate_text': false,
+    'chat.message.expand_live_process': false,
     'chat.message.user_content.default_expanded': false,
     'chat.message.multi_model.style': 'horizontal',
     'chat.message.math.single_dollar': true,
@@ -160,6 +161,7 @@ describe('ChatPreferenceSections', () => {
     mocks.preferenceValues['chat.input.paste_long_text_as_file'] = false
     mocks.preferenceValues['chat.input.paste_long_text_threshold'] = 1500
     mocks.preferenceValues['chat.message.keep_intermediate_text'] = false
+    mocks.preferenceValues['chat.message.expand_live_process'] = false
     mocks.preferenceValues['chat.code.fancy_block'] = true
     mocks.preferenceValues['chat.code.html_artifact.default_view'] = getDefaultValue(
       'chat.code.html_artifact.default_view'
@@ -318,6 +320,17 @@ describe('ChatPreferenceSections', () => {
     await user.click(toggle)
 
     expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.keep_intermediate_text', true)
+  })
+
+  it('lets the user toggle expanding live process steps from message settings', async () => {
+    const user = userEvent.setup()
+    render(<ChatPreferenceSections />)
+
+    const toggle = screen.getByRole('button', { name: 'settings.messages.expand_live_process.label' })
+    expect(toggle).toHaveAttribute('data-checked', 'false')
+    await user.click(toggle)
+
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.expand_live_process', true)
   })
 
   it('syncs the font-size slider draft when the preference changes externally', async () => {

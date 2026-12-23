@@ -132,6 +132,13 @@ export const entries: SettingsSearchEntry[] = [
     aliases: ['thinking', '思维链']
   },
   {
+    anchorId: 'expand-live-process',
+    titleKey: 'settings.messages.expand_live_process.label',
+    descriptionKey: 'settings.messages.expand_live_process.hint',
+    groupKey: messagesGroup,
+    aliases: ['tool calls', 'process group', '工具调用', '过程组', '实时展开']
+  },
+  {
     anchorId: 'user-message-default-expanded',
     titleKey: 'settings.messages.user_content.default_expanded.label',
     descriptionKey: 'settings.messages.user_content.default_expanded.hint',

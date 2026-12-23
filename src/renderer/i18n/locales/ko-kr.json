@@ -6460,6 +6460,8 @@
   "settings.menuGroups.other": "기타",
   "settings.menuGroups.personal": "환경설정",
   "settings.menuGroups.quickAccess": "빠른 접근",
+  "settings.messages.expand_live_process.hint": "실행 중인 처리 그룹에서 최신 단계만 표시하는 대신 모든 단계를 표시합니다.",
+  "settings.messages.expand_live_process.label": "처리 중 단계 펼치기",
   "settings.messages.grid_popover_trigger.click": "클릭하여 표시",
   "settings.messages.grid_popover_trigger.hover": "마우스를 올려 표시",
   "settings.messages.grid_popover_trigger.label": "그리드 세부 정보 표시 방식",
