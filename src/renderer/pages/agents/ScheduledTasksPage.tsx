@@ -195,9 +195,10 @@ export default function ScheduledTasksPage() {
 
   const pane = (
     <ConversationNavigationPane className="border-r-[0.5px] border-border text-foreground">
-      <ResourceList.Header className="pt-1.5">
+      <ResourceList.Header className="px-3 pt-1.5">
         <ResourceList.HeaderItem
           ref={triggerRef}
+          className="pl-0"
           type="button"
           icon={<Plus aria-hidden />}
           label={t('scheduledTasks.add')}

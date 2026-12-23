@@ -198,6 +198,10 @@ function TaskRunRow({
       ? { label: t('scheduledTasks.run.viewProcess'), run: () => onViewProcess(run) }
       : null
   const duration = running ? status.elapsed : run.durationMs !== null ? formatDuration(run.durationMs, t) : null
+  const resultFirst =
+    !showTask &&
+    !!detail?.trim() &&
+    (run.status === 'failed' || (run.status === 'completed' && status.tone !== 'warning'))
   const content = (
     <>
       <span className="w-10 shrink-0 text-[13px] leading-5 text-muted-foreground tabular-nums">
@@ -217,7 +221,8 @@ function TaskRunRow({
       <span
         className={cn(
           'min-w-0 flex-1',
-          joinsNext &&
+          showTask &&
+            joinsNext &&
             'relative after:absolute after:inset-x-0 after:-bottom-3.5 after:border-b after:border-border-subtle'
         )}>
         <span
@@ -242,12 +247,26 @@ function TaskRunRow({
               )}
             </>
           )}
-          <span className={showTask ? 'sr-only' : 'text-sm font-medium text-foreground'}>{status.label}</span>
+          <span className={showTask || resultFirst ? 'sr-only' : 'text-sm font-medium text-foreground'}>
+            {status.label}
+          </span>
+          {resultFirst && (
+            <span ref={detailRef} className="line-clamp-2 self-start text-[13px] wrap-anywhere text-foreground">
+              {detail}
+            </span>
+          )}
           {duration && (
-            <span className={cn('col-start-2 text-right tabular-nums', showTask && '@lg:col-start-3')}>{duration}</span>
+            <span
+              className={cn(
+                'col-start-2 text-right tabular-nums',
+                resultFirst && 'self-start',
+                showTask && '@lg:col-start-3'
+              )}>
+              {duration}
+            </span>
           )}
         </span>
-        {detail && (
+        {!resultFirst && detail && (
           <span ref={detailRef} className="mt-1 line-clamp-2 text-[13px] leading-5 wrap-anywhere text-muted-foreground">
             {detail}
           </span>

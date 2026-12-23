@@ -1,7 +1,6 @@
 import {
   AlarmClock,
   ArrowUpRight,
-  History,
   CalendarClock,
   CirclePlay,
   MoreHorizontal,
@@ -285,24 +284,11 @@ export function TaskDetailView({
   return (
     <RunHistory>
       <section>
-        <h2 className={sectionTitleClass}>
-          <History aria-hidden className="size-4" />
-          {t('scheduledTasks.detail.runs')}
-        </h2>
-        <div className={`${summaryCardClass} flex-wrap`}>
-          <div className="flex min-w-0 flex-[1_1_14rem] items-center gap-3">
-            <ScheduledTaskIcon trigger={task.trigger} />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium">{agentLabel}</p>
-              <div className="mt-1 flex flex-wrap items-baseline gap-x-4 text-[13px] leading-5 text-muted-foreground">
-                <span>{taskStateLine(task, t)}</span>
-                {summary && <span>{t('scheduledTasks.detail.recent', { summary })}</span>}
-              </div>
-              {task.reuseSession && !task.reuseSessionId && (
-                <p className="mt-1 text-xs text-muted-foreground">{t('agent.tasks.reuseSession.pending')}</p>
-              )}
-            </div>
-          </div>
+        <h2 className="sr-only">{t('scheduledTasks.detail.runs')}</h2>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5 text-muted-foreground">
+          <span className="truncate font-medium text-foreground">{agentLabel}</span>
+          <span>{taskStateLine(task, t)}</span>
+          {summary && <span>{t('scheduledTasks.detail.recent', { summary })}</span>}
           {task.reuseSession && task.reuseSessionId && (
             <Button
               variant="outline"
@@ -314,6 +300,9 @@ export function TaskDetailView({
             </Button>
           )}
         </div>
+        {task.reuseSession && !task.reuseSessionId && (
+          <p className="mt-1 text-xs text-muted-foreground">{t('agent.tasks.reuseSession.pending')}</p>
+        )}
       </section>
       <TaskRunList runs={runs} showTask={false} focusRunId={focusRunId} {...listProps} />
     </RunHistory>
