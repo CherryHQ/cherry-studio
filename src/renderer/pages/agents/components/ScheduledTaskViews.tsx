@@ -1,4 +1,15 @@
-import { AlarmClock, ArrowUpRight, CirclePlay, MoreHorizontal, Pause, PencilLine, Play, Trash2 } from 'lucide-react'
+import {
+  AlarmClock,
+  ArrowUpRight,
+  History,
+  CalendarClock,
+  CirclePlay,
+  MoreHorizontal,
+  Pause,
+  PencilLine,
+  Play,
+  Trash2
+} from 'lucide-react'
 import { lazy, type ReactNode, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -8,13 +19,16 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  ScrollArea,
   SegmentedControl
 } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import { useDeleteTask, useRunTask, useSetTaskEnabled, useUpdateTask } from '@renderer/hooks/agent/useTasks'
 import type { AgentTaskRunListItem, ScheduledTaskDetail, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 import type { AgentTaskRunFilter } from '@shared/data/api/schemas/agentTaskRuns'
 
+import { ScheduledTaskIcon } from './ScheduledTaskIcon'
 import { formatRunWhen, TaskRunList, useMinuteTick } from './ScheduledTaskRuns'
 
 const SelectableTaskFormDialog = lazy(() =>
@@ -59,6 +73,17 @@ export function RecentRunsFilter({
   )
 }
 
+function RunHistory({ children }: { children: ReactNode }) {
+  return (
+    <ScrollArea className="h-full" contentProps={{ className: 'px-5' }}>
+      <div className="mx-auto flex max-w-[844px] flex-col gap-8 pt-3.5 pb-6">{children}</div>
+    </ScrollArea>
+  )
+}
+
+const sectionTitleClass = 'mb-3 flex items-center gap-2 text-[13px] leading-5 font-medium text-muted-foreground'
+const summaryCardClass = 'flex items-center gap-3 rounded-xl border border-border-subtle bg-muted/35 p-4'
+
 /** Runs across every task, with the next few scheduled runs above them. */
 export function RecentRunsView({
   runs,
@@ -68,28 +93,34 @@ export function RecentRunsView({
   const { t } = useTranslation()
   useMinuteTick(upcoming.length > 0)
   return (
-    <div className="h-full min-h-0 overflow-y-auto">
-      <div className="mx-auto flex max-w-3xl flex-col gap-1 px-6 py-5">
-        {upcoming.length > 0 && (
-          <section aria-labelledby="scheduled-tasks-upcoming" className="mb-2">
-            <h2 id="scheduled-tasks-upcoming" className="px-2.5 pb-1 text-xs font-medium text-foreground-tertiary">
-              {t('scheduledTasks.recent.upcoming')}
-            </h2>
+    <RunHistory>
+      {upcoming.length > 0 && (
+        <section aria-labelledby="scheduled-tasks-upcoming">
+          <h2 id="scheduled-tasks-upcoming" className={sectionTitleClass}>
+            <CalendarClock aria-hidden className="size-4" />
+            {t('scheduledTasks.recent.upcoming')}
+          </h2>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3.5">
             {upcoming.map((task) => (
-              <div key={task.id} className="flex items-center gap-2.5 px-2.5 py-1.5 text-[13px]">
+              <div key={task.id} title={listProps.agentLabels.get(task.agentId)} className={summaryCardClass}>
+                <ScheduledTaskIcon trigger={task.trigger} />
+                <div className="min-w-0 flex-1">
+                  <OverflowTitle title={task.name}>
+                    <p className="truncate text-sm font-medium">{task.name}</p>
+                  </OverflowTitle>
+                  <span className="sr-only">{listProps.agentLabels.get(task.agentId)}</span>
+                  <p className="mt-1 text-[13px] leading-5 text-muted-foreground tabular-nums">
+                    {formatRunWhen(task.nextRun!, t)}
+                  </p>
+                </div>
                 <AlarmClock aria-hidden className="size-4 shrink-0 text-foreground-tertiary" />
-                <span className="w-28 shrink-0 tabular-nums">{formatRunWhen(task.nextRun!, t)}</span>
-                <span className="min-w-0 truncate">{task.name}</span>
-                <span className="min-w-0 truncate text-muted-foreground">
-                  {listProps.agentLabels.get(task.agentId)}
-                </span>
               </div>
             ))}
-          </section>
-        )}
-        <TaskRunList runs={runs} showTask {...listProps} />
-      </div>
-    </div>
+          </div>
+        </section>
+      )}
+      <TaskRunList runs={runs} showTask {...listProps} />
+    </RunHistory>
   )
 }
 
@@ -128,6 +159,7 @@ export function TaskDetailActions({
         <Button
           variant="ghost"
           size="sm"
+          className="text-muted-foreground"
           disabled={busy}
           onClick={() => void perform(() => runTask(task.agentId, task.id))}>
           <Play aria-hidden />
@@ -138,6 +170,7 @@ export function TaskDetailActions({
         <Button
           variant="ghost"
           size="sm"
+          className="text-muted-foreground"
           disabled={busy}
           onClick={() => void perform(() => setTaskEnabled(task.agentId, task.id, paused))}>
           {paused ? <CirclePlay aria-hidden /> : <Pause aria-hidden />}
@@ -145,14 +178,24 @@ export function TaskDetailActions({
         </Button>
       )}
       {task.status !== 'completed' && (
-        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditOpen(true)}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground"
+          disabled={busy}
+          onClick={() => setEditOpen(true)}>
           <PencilLine aria-hidden />
           {t('common.edit')}
         </Button>
       )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t('common.more')}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="text-muted-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
+            disabled={busy}
+            aria-label={t('common.more')}>
             <MoreHorizontal aria-hidden />
           </Button>
         </DropdownMenuTrigger>
@@ -240,35 +283,39 @@ export function TaskDetailView({
     .join(' · ')
 
   return (
-    <div className="h-full min-h-0 overflow-y-auto">
-      <div className="mx-auto flex max-w-3xl flex-col gap-1 px-6 py-5">
-        <section className="mb-3 flex items-start gap-4 rounded-xl border border-border px-4 py-3 text-[13px]">
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="min-w-0 truncate">{agentLabel}</span>
+    <RunHistory>
+      <section>
+        <h2 className={sectionTitleClass}>
+          <History aria-hidden className="size-4" />
+          {t('scheduledTasks.detail.runs')}
+        </h2>
+        <div className={`${summaryCardClass} flex-wrap`}>
+          <div className="flex min-w-0 flex-[1_1_14rem] items-center gap-3">
+            <ScheduledTaskIcon trigger={task.trigger} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{agentLabel}</p>
+              <div className="mt-1 flex flex-wrap items-baseline gap-x-4 text-[13px] leading-5 text-muted-foreground">
+                <span>{taskStateLine(task, t)}</span>
+                {summary && <span>{t('scheduledTasks.detail.recent', { summary })}</span>}
+              </div>
+              {task.reuseSession && !task.reuseSessionId && (
+                <p className="mt-1 text-xs text-muted-foreground">{t('agent.tasks.reuseSession.pending')}</p>
+              )}
             </div>
-            <div>{taskStateLine(task, t)}</div>
-            {task.reuseSession && !task.reuseSessionId && (
-              <p className="text-xs text-foreground-tertiary">{t('agent.tasks.reuseSession.pending')}</p>
-            )}
-            {summary && (
-              <p className="text-xs text-foreground-tertiary">{t('scheduledTasks.detail.recent', { summary })}</p>
-            )}
           </div>
           {task.reuseSession && task.reuseSessionId && (
             <Button
               variant="outline"
               size="sm"
-              className="shrink-0"
+              className="ml-auto text-muted-foreground hover:text-accent-foreground focus-visible:text-accent-foreground"
               onClick={() => onOpenConversation(task.reuseSessionId!)}>
               {t('scheduledTasks.detail.openConversation')}
               <ArrowUpRight aria-hidden />
             </Button>
           )}
-        </section>
-        <h2 className="px-2.5 text-xs font-medium text-foreground-tertiary">{t('scheduledTasks.detail.runs')}</h2>
-        <TaskRunList runs={runs} showTask={false} focusRunId={focusRunId} {...listProps} />
-      </div>
-    </div>
+        </div>
+      </section>
+      <TaskRunList runs={runs} showTask={false} focusRunId={focusRunId} {...listProps} />
+    </RunHistory>
   )
 }

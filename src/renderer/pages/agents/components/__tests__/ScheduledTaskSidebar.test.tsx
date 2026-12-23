@@ -81,7 +81,7 @@ it('selects by keyboard and pauses without invoking a run or cancel command', as
 })
 
 it('keeps the other group usable when one fails and exposes group-specific retry', async () => {
-  const failed = source({ error: new Error('offline') })
+  const failed = source({ tasks: [], total: 0, error: new Error('offline') })
   const ready = source({ tasks: [], total: 0, hasNext: false })
   render(
     <>
@@ -90,6 +90,10 @@ it('keeps the other group usable when one fails and exposes group-specific retry
     </>
   )
   const paused = screen.getByRole('region', { name: 'Paused' })
+  const toggle = within(paused).getByRole('button', { name: 'Paused 0' })
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(within(paused).getByText('No tasks in this group.')).not.toBeVisible()
+  await userEvent.click(toggle)
   expect(within(paused).getByText('No tasks in this group.')).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
   expect(failed.refetch).toHaveBeenCalledTimes(1)
@@ -118,6 +122,7 @@ it('collapses each group independently and restores the selected task with the k
   )
   const active = screen.getByRole('region', { name: 'Active' })
   const paused = screen.getByRole('region', { name: 'Paused' })
+  await user.click(within(paused).getByRole('button', { name: 'Paused 0' }))
   const toggle = within(active).getByRole('button', { name: 'Active 51' })
   await user.click(toggle)
   expect(toggle).toHaveAttribute('aria-expanded', 'false')

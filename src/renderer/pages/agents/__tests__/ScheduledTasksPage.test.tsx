@@ -523,6 +523,7 @@ it('queries globally earliest upcoming active tasks when active tasks exceed one
         agentId: 'agent-1',
         name: 'Later task',
         status: 'active',
+        trigger: { kind: 'cron', expr: '0 * * * *' },
         nextRun: '2099-01-02T09:00:00.000Z'
       }
     ],
@@ -535,6 +536,7 @@ it('queries globally earliest upcoming active tasks when active tasks exceed one
         agentId: 'agent-2',
         name: 'Earliest page-2 task',
         status: 'active',
+        trigger: { kind: 'cron', expr: '0 * * * *' },
         nextRun: '2099-01-01T08:00:00.000Z'
       }
     ],
