@@ -4,6 +4,7 @@ import { type DragEvent, useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, CircularProgress, ConfirmDialog } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useDrag } from '@renderer/hooks/useDrag'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
@@ -390,9 +391,9 @@ const DataSourcePanelContent = ({
               <ChevronLeft className="size-4" />
               {t('knowledge.data_source.back_to_parent')}
             </Button>
-            <span className="min-w-0 truncate text-muted-foreground text-sm" title={getItemTitle(currentDirectory)}>
-              {getItemTitle(currentDirectory)}
-            </span>
+            <OverflowTitle title={getItemTitle(currentDirectory)}>
+              <span className="min-w-0 truncate text-muted-foreground text-sm">{getItemTitle(currentDirectory)}</span>
+            </OverflowTitle>
           </div>
         )}
         {localEmbeddingState && items.length === 0 && !currentDirectory ? (

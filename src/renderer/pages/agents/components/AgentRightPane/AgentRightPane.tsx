@@ -32,8 +32,7 @@ import {
   HoverCard,
   HoverCardContent,
   HoverCardTrigger,
-  ScrollArea,
-  Tooltip
+  ScrollArea
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { AgentContextUsageSummary } from '@renderer/components/chat/agent/AgentContextUsageSummary'
@@ -84,6 +83,7 @@ import { type DiffReviewTargetRequest, LazyDiffReviewPanel } from '@renderer/com
 import type { DiffLineComment } from '@renderer/components/diff/StyledDiffView'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import type { PluginRightPanelCapability } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { usePluginRightPanelCapabilities } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { letters, StreamStyleContext } from '@renderer/components/StreamText'
@@ -2365,15 +2365,17 @@ function AgentFlowRightPanel({
           <span className="flex size-5 shrink-0 items-center justify-center">
             <Bot size={16} aria-hidden="true" />
           </span>
-          <Tooltip content={pathLabel} asChild>
-            <Breadcrumb className="min-w-0" aria-label={t('agent.right_pane.flow.main_task')}>
-              <BreadcrumbList className="min-w-0 flex-nowrap">
-                <BreadcrumbItem className="min-w-0">
-                  <BreadcrumbPage className="truncate font-normal text-muted-foreground">{pathLabel}</BreadcrumbPage>
-                </BreadcrumbItem>
-              </BreadcrumbList>
-            </Breadcrumb>
-          </Tooltip>
+          <Breadcrumb className="min-w-0" aria-label={t('agent.right_pane.flow.main_task')}>
+            <BreadcrumbList className="min-w-0 flex-nowrap">
+              <BreadcrumbItem className="min-w-0">
+                <OverflowTooltip content={pathLabel} asChild>
+                  <BreadcrumbPage className="block truncate font-normal text-muted-foreground">
+                    {pathLabel}
+                  </BreadcrumbPage>
+                </OverflowTooltip>
+              </BreadcrumbItem>
+            </BreadcrumbList>
+          </Breadcrumb>
         </div>
         {taskStatus && (
           <Badge variant="outline" className="gap-1 border-border-subtle font-normal" role="status">
