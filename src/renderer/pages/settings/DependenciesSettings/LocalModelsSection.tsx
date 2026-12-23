@@ -504,6 +504,7 @@ const ModelRow: FC<ModelRowProps> = ({
     source,
     bytesPerSecond,
     etaSeconds,
+    errorDetail,
     notice,
     download,
     cancel,
@@ -655,7 +656,17 @@ const ModelRow: FC<ModelRowProps> = ({
               </div>
             </div>
           ) : (
-            statusLine && <div className="text-xs leading-5 tabular-nums">{statusLine}</div>
+            statusLine && (
+              <div className="text-xs leading-5 tabular-nums">
+                {statusLine}
+                {notice === 'downloadFailed' &&
+                  errorDetail?.attempts.map(({ url, reason }) => (
+                    <span key={url} className="block font-mono break-all text-muted-foreground">
+                      {reason} · {url}
+                    </span>
+                  ))}
+              </div>
+            )
           )}
         </div>
 

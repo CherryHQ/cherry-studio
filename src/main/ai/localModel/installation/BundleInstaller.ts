@@ -5,14 +5,12 @@ import { loggerService } from '@logger'
 import type {
   LocalModelDownloadResult,
   LocalModelDownloadStage,
-  LocalModelErrorCode,
   LocalModelStatus,
-  LocalModelStatusHintCode,
   LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
 
 import { downloadBundleFiles } from '../acquisition/bundleDownload'
-import { resumablePartialBytesSync } from '../acquisition/downloadEngine'
+import { LocalModelDownloadError, resumablePartialBytesSync } from '../acquisition/downloadEngine'
 import { detectLlamaAcceleration } from '../acquisition/llamaAcceleration'
 import { type DownloadSourcePreference, type ModelSourceId, modelSourceOrder } from '../acquisition/modelSource'
 import { type ArtifactRegistryId, artifactRegistryOrder } from '../acquisition/tarballArtifact'
@@ -76,7 +74,7 @@ export interface CapabilityHooks {
 export class BundleInstaller {
   private attempt: DownloadAttempt | null = null
   private removalInFlight: Promise<{ removed: boolean }> | null = null
-  private lastDownloadError?: LocalModelErrorCode
+  private lastDownloadError: Pick<LocalModelStatusSnapshot, 'errorCode' | 'errorDetail'> | null = null
   private pausedByCancel = false
   private incompleteLogged = false
 
@@ -117,10 +115,10 @@ export class BundleInstaller {
   }
 
   /** {@link getStatus} plus why an `error` status arose, for the cards' notice text. */
-  getStatusInfo(): { status: LocalModelStatus; errorCode?: LocalModelErrorCode; hintCode?: LocalModelStatusHintCode } {
+  getStatusInfo(): Omit<LocalModelStatusSnapshot, 'percent'> {
     if (!localModelStorageService.isBundleSupported(this.bundle)) return { status: 'unsupported' }
     if (this.attempt) return { status: 'downloading' }
-    if (this.lastDownloadError) return { status: 'error', errorCode: this.lastDownloadError }
+    if (this.lastDownloadError) return { status: 'error', ...this.lastDownloadError }
 
     const state = localModelStorageService.scanBundleFiles(this.bundle)
     switch (state.status) {
@@ -172,7 +170,7 @@ export class BundleInstaller {
       return this.download(resolvePreference)
     }
 
-    this.lastDownloadError = undefined
+    this.lastDownloadError = null
     this.pausedByCancel = false
     const controller = new AbortController()
     const promise = Promise.resolve().then(() => this.runDownloadAttempt(controller, resolvePreference))
@@ -224,14 +222,18 @@ export class BundleInstaller {
         terminal: {
           status: 'error',
           percent: 0,
-          errorCode: (error as NodeJS.ErrnoException)?.code === 'ENOSPC' ? 'insufficient_disk' : 'download_failed'
+          errorCode: (error as NodeJS.ErrnoException)?.code === 'ENOSPC' ? 'insufficient_disk' : 'download_failed',
+          ...(error instanceof LocalModelDownloadError && { errorDetail: error.toDetail() })
         }
       }
     }
 
     if (this.attempt?.controller === controller) this.attempt.phase = 'draining'
     releaseReservations?.()
-    this.lastDownloadError = outcome.kind === 'error' ? outcome.terminal.errorCode : undefined
+    this.lastDownloadError =
+      outcome.kind === 'error'
+        ? { errorCode: outcome.terminal.errorCode, errorDetail: outcome.terminal.errorDetail }
+        : null
     this.pausedByCancel = outcome.kind === 'result' && outcome.result === 'cancelled'
     if (outcome.kind === 'error' || outcome.result === 'cancelled') {
       await this.runSharedArtifactFinalizer()
@@ -472,6 +474,7 @@ export class BundleInstaller {
       await this.waitForStartupSweep?.(new AbortController().signal)
       const root = localModelStorageService.bundleRootDir(this.bundle)
       await this.hooks.terminateRuntimeThen(() => fs.promises.rm(root, { recursive: true, force: true }))
+      this.lastDownloadError = null
       await this.hooks.afterRemove?.()
       await this.syncInstallState(false)
       await this.runSharedArtifactFinalizer()

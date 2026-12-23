@@ -31,6 +31,11 @@ export type LocalModelHardwareVendor = (typeof LOCAL_MODEL_HARDWARE_VENDORS)[num
 export const LOCAL_MODEL_DOWNLOAD_STAGES = ['preparing', 'runtime', 'weights', 'verifying'] as const
 export type LocalModelDownloadStage = (typeof LOCAL_MODEL_DOWNLOAD_STAGES)[number]
 
+export interface LocalModelDownloadFailureDetail {
+  target: string
+  attempts: { url: string; status?: number; reason: string }[]
+}
+
 /** Main-owned status projected to every renderer window through Shared Cache. */
 export interface LocalModelStatusSnapshot {
   status: LocalModelStatus
@@ -47,6 +52,7 @@ export interface LocalModelStatusSnapshot {
   /** Estimated remaining seconds while transferring model weights. */
   etaSeconds?: number
   errorCode?: LocalModelErrorCode
+  errorDetail?: LocalModelDownloadFailureDetail
   hintCode?: LocalModelStatusHintCode
 }
 

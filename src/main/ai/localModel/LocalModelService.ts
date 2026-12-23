@@ -302,6 +302,7 @@ export class LocalModelService extends BaseService {
     return {
       status: snapshot.status,
       ...(snapshot.errorCode && { errorCode: snapshot.errorCode }),
+      ...(snapshot.errorDetail && { errorDetail: snapshot.errorDetail }),
       ...(snapshot.hintCode && { hintCode: snapshot.hintCode })
     }
   }

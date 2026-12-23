@@ -117,7 +117,7 @@ describe('fetchRemoteText', () => {
 
     const result = fetchRemoteFile('https://example.com/file', destination, { maxBytes })
     if (maxBytes < body.length) {
-      await expect(result).rejects.toThrow(/too large/)
+      await expect(result).rejects.toThrow('Remote response too large: received 5 bytes, exceeding the 4-byte limit')
       expect((await readFile(destination)).length).toBeLessThanOrEqual(maxBytes)
     } else {
       await result
@@ -488,7 +488,7 @@ describe('fetchRemoteText', () => {
     })
 
     await expect(fetchRemoteText('https://example.com/stream', { maxBytes: 8 })).rejects.toThrow(
-      /Remote response too large/
+      'Remote response too large: received 10 bytes, exceeding the 8-byte limit'
     )
 
     expect(response.destroy).toHaveBeenCalledOnce()

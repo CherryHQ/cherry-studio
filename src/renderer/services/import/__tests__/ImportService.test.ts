@@ -97,11 +97,16 @@ describe('importService.importConversations', () => {
     const topicCalls = calls.filter((c) => c.path === '/topics')
     expect(topicCalls).toHaveLength(2)
     expect(topicCalls.every((c) => c.body.assistantId === 'asst_1')).toBe(true)
+    expect(topicCalls[0].body).toMatchObject({
+      createdAt: '2023-11-14T22:13:20.000Z',
+      lastActivityAt: '2023-11-14T22:15:00.000Z'
+    })
 
     // Messages chain under their topic: first message has parentId null, each
     // subsequent message's parentId equals the previous message's returned id.
     const messageCalls = calls.filter((c) => c.path.includes('/messages'))
     expect(messageCalls).toHaveLength(3)
+    expect(messageCalls[1].body.createdAt).toBe('2023-11-14T22:13:21.000Z')
     expect(messageCalls.map((c) => c.body.parentId)).toEqual([null, messageCalls[0].returnedId, null])
 
     // Text content is folded into a single AI SDK text part.
@@ -163,7 +168,7 @@ describe('importService.importConversations', () => {
               { type: 'tool_result', tool_use_id: null, content: [{ type: 'text', text: 'Result' }] },
               { type: 'text', text: 'Answer' }
             ],
-            created_at: '2026-01-01T00:00:01.000Z',
+            created_at: '2026-01-01T08:00:01.125+08:00',
             updated_at: '2026-01-01T00:00:04.000Z'
           }
         ]
@@ -174,6 +179,10 @@ describe('importService.importConversations', () => {
     const assistantParts = messageBodies.find((body) => body.role === 'assistant').data.parts
 
     expect(response).toMatchObject({ success: true, topicsCount: 1, messagesCount: 2 })
+    expect(messageBodies[1]).toMatchObject({
+      createdAt: '2026-01-01T00:00:01.125Z',
+      updatedAt: '2026-01-01T00:00:04.000Z'
+    })
     expect(assistantParts).toEqual([
       {
         type: 'reasoning',
@@ -210,12 +219,15 @@ describe('importService.importConversations', () => {
     const fileContent = JSON.stringify([
       {
         title: 'Branched chat',
-        create_time: 1,
+        create_time: null,
         current_node: 'assistant-2b',
         mapping: {
           root: { children: ['user-1'] },
           'user-1': { parent: 'root', message: sourceMessage('user', 'question') },
-          'assistant-1': { parent: 'user-1', message: sourceMessage('assistant', 'answer') },
+          'assistant-1': {
+            parent: 'user-1',
+            message: { ...sourceMessage('assistant', 'answer'), create_time: 1700000000 }
+          },
           'user-2a': { parent: 'assistant-1', message: sourceMessage('user', 'first follow-up') },
           'assistant-2a': { parent: 'user-2a', message: sourceMessage('assistant', 'first reply') },
           'user-2b': { parent: 'assistant-1', message: sourceMessage('user', 'edited follow-up') },
@@ -227,6 +239,10 @@ describe('importService.importConversations', () => {
     const response = await importService.importConversations(fileContent, 'chatgpt')
 
     expect(response).toMatchObject({ success: true, topicsCount: 1, messagesCount: 6 })
+    expect(dataApiService.post).toHaveBeenCalledWith('/topics', {
+      body: expect.objectContaining({ createdAt: '2023-11-14T22:13:20.000Z' })
+    })
+    expect(messageCalls[0].body.createdAt).toBe('2023-11-14T22:13:20.000Z')
     expect(messageCalls.map(({ body }) => body.parentId)).toEqual([null, 'db-1', 'db-2', 'db-3', 'db-2', 'db-5'])
     expect(messageCalls[2].body.siblingsGroupId).toBe(messageCalls[4].body.siblingsGroupId)
     expect(messageCalls[2].body.siblingsGroupId).toBeGreaterThan(0)

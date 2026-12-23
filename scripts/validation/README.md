@@ -52,8 +52,11 @@ cancelled, missing, or unexpectedly skipped jobs selected by the plan.
 ## CI
 
 PRs compare the checked-out merge commit with its first parent, so earlier commits
-remain covered. When the plan selects lint, `basic-checks` reuses the same install to
-run `pnpm exec vitest run --changed HEAD^1` after the static checks. Pushes to `main`
+remain covered. When the plan selects lint, affected Vitest tests run alongside the
+static checks. The PR diff's inserted and deleted lines determine the matrix size.
+Changes below 500 lines use one shard, changes from 500 through 1,999 lines use two,
+and changes of 2,000 lines or more use three. `general-test` requires the matrix to
+succeed when selected. Pushes to `main`
 compare the event's before/after range and run the planned static checks and
 repository guards. Release pushes, Nightly CI (02:17 Beijing time), and manual
 dispatch run the complete Linux plan. The release gate checks the exact branch
@@ -121,7 +124,7 @@ initializes or falls back to Tier 3. This leg remains part of the required
 See the [Windows CI decision](../../.agents/notes/implemented/testing/2026-10-19-sandbox-windows-ci.md).
 
 The required `basic-checks`, `general-test`, and `render-test` names remain stable.
-On PRs and `main` pushes, the latter two verify planning with the full-suite jobs skipped.
+On PRs and `main` pushes, the full-suite jobs are skipped and both test gates still verify planning.
 Their verifier requires classification to succeed, checks every planned job, and
 accepts a skipped dependency only when the plan explicitly excludes it. The basic
 gate also checks all four group outcomes in the same job, rejecting missing or

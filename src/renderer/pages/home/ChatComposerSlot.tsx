@@ -20,6 +20,8 @@ import type { AddNewTopicPayload } from './types'
 interface ChatComposerSlotBaseProps {
   topic: Topic
   contextUsage: ChatContextUsageSource | null
+  lastUsedModelId?: UniqueModelId | null
+  lastUsedModelPending?: boolean
   providerQuotaExhausted: boolean
   onSend: (
     text: string,
@@ -36,6 +38,7 @@ interface ChatComposerSlotBaseProps {
   assistantContext?: ChatComposerResolvedContext
   providers?: Provider[]
   onConversationControlsChange?: ChatConversationControlsChangeHandler
+  suggestSubscriptionModel?: boolean
 }
 
 type ChatComposerSlotProps =
@@ -46,6 +49,8 @@ function ChatComposerSlot({
   placement,
   topic,
   contextUsage,
+  lastUsedModelId,
+  lastUsedModelPending,
   providerQuotaExhausted,
   onSend,
   chatTarget,
@@ -55,7 +60,8 @@ function ChatComposerSlot({
   composerContext,
   assistantContext,
   providers,
-  onConversationControlsChange
+  onConversationControlsChange,
+  suggestSubscriptionModel
 }: ChatComposerSlotProps) {
   const compactWhenSingleLine = useRightPanelPresentationMaximized()
   const fallback =
@@ -65,6 +71,8 @@ function ChatComposerSlot({
         scopeKey={topic.id}
         topicId={topic.id}
         contextUsage={contextUsage}
+        lastUsedModelId={lastUsedModelId}
+        lastUsedModelPending={lastUsedModelPending}
         providerQuotaExhausted={providerQuotaExhausted}
         assistantId={topic.assistantId}
         onSend={onSend}
@@ -76,6 +84,7 @@ function ChatComposerSlot({
         externalContextControls
         compactWhenSingleLine={compactWhenSingleLine}
         onConversationControlsChange={onConversationControlsChange}
+        suggestSubscriptionModel={suggestSubscriptionModel}
       />
     ) : (
       <ChatPlacementComposer
@@ -83,6 +92,8 @@ function ChatComposerSlot({
         scopeKey={topic.id}
         topicId={topic.id}
         contextUsage={contextUsage}
+        lastUsedModelId={lastUsedModelId}
+        lastUsedModelPending={lastUsedModelPending}
         providerQuotaExhausted={providerQuotaExhausted}
         assistantId={topic.assistantId}
         onSend={onSend}
@@ -95,10 +106,11 @@ function ChatComposerSlot({
         externalContextControls
         compactWhenSingleLine={compactWhenSingleLine}
         onConversationControlsChange={onConversationControlsChange}
+        suggestSubscriptionModel={suggestSubscriptionModel}
       />
     )
 
-  return <ConversationComposerSlot composerContext={composerContext} fallback={fallback} />
+  return <ConversationComposerSlot topicId={topic.id} composerContext={composerContext} fallback={fallback} />
 }
 
 export default memo(ChatComposerSlot)

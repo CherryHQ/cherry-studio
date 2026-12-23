@@ -2,11 +2,13 @@
 
 import { randomUUID } from 'node:crypto'
 
+import { isAbortError } from '@ai-sdk/provider-utils'
 import { UriTemplate } from '@modelcontextprotocol/client'
 
 import { application } from '@application'
+import { fileEntryService } from '@data/services/FileEntryService'
 import { loggerService } from '@logger'
-import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnection'
+import { isToolOutputMediaEntry } from '@main/ai/contextBuild/toolMediaStore'
 import { mcpToolResourceKey } from '@main/ai/messages/mcpToolResources'
 import { atomicWriteFile, decodeTextBufferIfText, mimeToExt } from '@main/utils/file'
 import type {
@@ -28,7 +30,7 @@ export interface ReadScopedMcpResourceOptions {
   /** Max characters this page may return; the caller passes the request's tool-output cap. */
   charCap: number
   signal?: AbortSignal
-  interactionContext?: McpInteractionContext
+  read?: () => Promise<McpResource[]>
   embeddedResources?: ReadonlyMap<string, McpResource>
 }
 
@@ -43,20 +45,26 @@ function toResourceEntry(resource: McpResource): McpResourceEntry {
   }
 }
 
-/** Every resource the given servers publish. A server that fails to list is logged and skipped. */
-export async function listScopedMcpResources(servers: readonly McpServer[]): Promise<McpResourceListOutput> {
+/** Every resource the given servers publish. A server that fails to list is logged and skipped; cancellations rethrow. */
+export async function listScopedMcpResources(
+  servers: readonly McpServer[],
+  signal?: AbortSignal
+): Promise<McpResourceListOutput> {
+  signal?.throwIfAborted()
   const catalog = application.get('McpCatalogService')
   const results = await Promise.allSettled(
     servers.map(async (server) => {
       const [resources, resourceTemplates] = await Promise.all([
-        catalog.listResources(server.id),
-        catalog.listResourceTemplates(server.id)
+        signal ? catalog.listResources(server.id, signal) : catalog.listResources(server.id),
+        signal ? catalog.listResourceTemplates(server.id, signal) : catalog.listResourceTemplates(server.id)
       ])
       return { resources: resources.map(toResourceEntry), resourceTemplates }
     })
   )
+  signal?.throwIfAborted()
   const listings = results.flatMap((result, index) => {
     if (result.status === 'fulfilled') return [result.value]
+    if (isAbortError(result.reason)) throw result.reason
     logger.warn('Failed to list resources for an MCP server', {
       serverId: servers[index].id,
       error: result.reason
@@ -67,6 +75,18 @@ export async function listScopedMcpResources(servers: readonly McpServer[]): Pro
     resources: listings.flatMap((listing) => listing.resources),
     resourceTemplates: listings.flatMap((listing) => listing.resourceTemplates)
   }
+}
+
+async function hydrateResourceBlobRef(content: McpResource): Promise<McpResource> {
+  if (content.blob !== undefined || !content.blobRef) return content
+  const entry = fileEntryService.findById(content.blobRef.fileEntryId)
+  if (!entry || !isToolOutputMediaEntry(entry)) {
+    throw new Error(`Persisted resource blob ${content.uri} is unavailable.`)
+  }
+  const { content: bytes } = await application
+    .get('FileManager')
+    .read(content.blobRef.fileEntryId, { encoding: 'binary' })
+  return { ...content, blob: Buffer.from(bytes).toString('base64') }
 }
 
 async function persistResourceBlob(content: McpResource & { blob: string }): Promise<McpResourceSavedBlob> {
@@ -87,8 +107,9 @@ async function persistResourceBlob(content: McpResource & { blob: string }): Pro
 
 export async function readScopedMcpResource(
   servers: readonly McpServer[],
-  { serverId, uri, offset = 0, charCap, signal, interactionContext, embeddedResources }: ReadScopedMcpResourceOptions
+  { serverId, uri, offset = 0, charCap, signal, embeddedResources, read }: ReadScopedMcpResourceOptions
 ): Promise<McpResourceReadResult> {
+  signal?.throwIfAborted()
   const embedded = embeddedResources?.get(mcpToolResourceKey(serverId, uri))
   const server =
     servers.find((candidate) => candidate.id === serverId) ??
@@ -102,10 +123,14 @@ export async function readScopedMcpResource(
     let published = false
     try {
       const catalog = application.get('McpCatalogService')
-      const resources = await catalog.listResources(server.id)
+      const resources = await (signal ? catalog.listResources(server.id, signal) : catalog.listResources(server.id))
+      signal?.throwIfAborted()
       published = resources.some((resource) => resource.uri === uri)
       if (!published) {
-        const templates = await catalog.listResourceTemplates(server.id)
+        const templates = await (signal
+          ? catalog.listResourceTemplates(server.id, signal)
+          : catalog.listResourceTemplates(server.id))
+        signal?.throwIfAborted()
         published = templates.some(({ uriTemplate }) => {
           try {
             return new UriTemplate(uriTemplate).match(uri) !== null
@@ -115,6 +140,7 @@ export async function readScopedMcpResource(
         })
       }
     } catch (error) {
+      if (signal?.aborted || isAbortError(error)) throw error
       logger.warn('Failed to list resources while validating a read', { serverId: server.id, error })
       return { error: `Could not reach ${server.name} to verify ${uri}.` }
     }
@@ -124,13 +150,11 @@ export async function readScopedMcpResource(
   }
 
   try {
-    const contents = embedded
-      ? [embedded]
-      : (
-          await application
-            .get('McpRuntimeService')
-            .getResource({ serverId: server.id, uri, signal, interactionContext })
-        ).contents
+    signal?.throwIfAborted()
+    const rawContents = embedded ? [embedded] : await read?.()
+    if (!rawContents) throw new Error('No authorized MCP resource reader')
+    signal?.throwIfAborted()
+    const contents = await Promise.all(rawContents.map(hydrateResourceBlobRef))
     const full = contents
       .map(
         (content: McpResource) =>
@@ -157,6 +181,7 @@ export async function readScopedMcpResource(
       ...(blobs.length > 0 && { blobs })
     }
   } catch (error) {
+    if (signal?.aborted || isAbortError(error)) throw error
     logger.warn('Failed to read or persist an MCP resource', { serverId: server.id, uri, error })
     return { error: `Failed to read ${uri} from ${server.name}: ${(error as Error).message}` }
   }

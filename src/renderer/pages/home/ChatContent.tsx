@@ -1,7 +1,7 @@
+import { ContactRound } from 'lucide-react'
 import type { ComponentProps, FC } from 'react'
 import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import useSWR from 'swr'
 
 import {
   MessageEditingProvider,
@@ -9,8 +9,12 @@ import {
 } from '@renderer/components/chat/editing/MessageEditingContext'
 import type { TopicMessageFlowLiveState } from '@renderer/components/chat/flow'
 import type { MessageListActions, MessageListSelectAllPagination } from '@renderer/components/chat/messages/types'
+import { PROFILE_PANE_ID } from '@renderer/components/chat/panes/profile'
+import { RightPanelShortcut } from '@renderer/components/chat/panes/Shell'
 import { ConversationGreeting } from '@renderer/components/chat/shell/ConversationGreeting'
 import ConversationStageCenter from '@renderer/components/chat/shell/ConversationStageCenter'
+import { ConversationTopBarPortal } from '@renderer/components/chat/shell/ConversationTopBarPortal'
+import { shouldSuggestSubscriptionModel } from '@renderer/components/composer/subscriptionModelSuggestion'
 import type {
   ChatComposerResolvedContext,
   ChatContextUsageSource,
@@ -23,13 +27,12 @@ import { usePreference } from '@renderer/data/hooks/usePreference'
 import { type ChatWriteActions, ChatWriteProvider } from '@renderer/hooks/chat/ChatWriteContext'
 import { SiblingsProvider } from '@renderer/hooks/SiblingsContext'
 import { useTopicMessages } from '@renderer/hooks/useTopicMessages'
-import { ipcApi } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { Topic } from '@renderer/types/topic'
 import { endsWithProviderQuotaError } from '@renderer/utils/message/providerQuotaError'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { CherryUIMessage, Message as SharedMessage } from '@shared/data/types/message'
-import type { UniqueModelId } from '@shared/data/types/model'
+import { isUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { hasClearContextPart } from '@shared/data/types/uiParts'
 import { normalizeMaxMessages, resolveMaxMessages } from '@shared/utils/contextSettings'
@@ -222,12 +225,23 @@ const ChatContentInner: FC<InnerProps> = ({
     onBranchLiveStateChange
   })
   const locateRuntimeMessage = runtime.locateMessage
+  const composerModelIdsRef = useRef<UniqueModelId[]>([])
   const handleConversationControlsChange = useCallback<ChatConversationControlsChangeHandler>(
     (snapshot) => {
       setSupportsImageInput(snapshot?.supportsImageInput ?? false)
+      composerModelIdsRef.current = snapshot?.submittedMentionedModels.map((model) => model.id) ?? []
       onConversationControlsChange?.(snapshot)
     },
     [onConversationControlsChange]
+  )
+  // An inline UI Button sends with the models the top bar has selected, like a typed message.
+  const sendRuntimeMessage = runtime.sendMessage
+  const sendListMessage = useCallback<NonNullable<MessageListActions['sendMessage']>>(
+    (text) => {
+      const mentionedModels = composerModelIdsRef.current
+      return sendRuntimeMessage(text, mentionedModels.length > 0 ? { mentionedModels } : undefined)
+    },
+    [sendRuntimeMessage]
   )
   const addGeneratedImageToComposer = useCallback<NonNullable<MessageListActions['addGeneratedImageToComposer']>>(
     (image) =>
@@ -273,10 +287,6 @@ const ChatContentInner: FC<InnerProps> = ({
       : { afterMessages: divider }
   }, [boundary, maxMessages, pageEdgeHasEarlierHistory, pageEdgeMessageId])
   const siblingsContextValue = useMemo(() => ({ siblingsMap, activeNodeId }), [siblingsMap, activeNodeId])
-  const contextRevision = useMemo(
-    () => pathMessages?.map((message) => [message.id, message.updatedAt, message.compactionSummary]),
-    [pathMessages]
-  )
   const [warmTopicIds, setWarmTopicIds] = useState<string[]>(() => [topic.id])
   const lruOrderRef = useRef<string[]>([topic.id])
   const warmSlotsRef = useRef(new Map<string, WarmTopicSlotSnapshot>())
@@ -293,42 +303,34 @@ const ChatContentInner: FC<InnerProps> = ({
     }
   })
 
-  const { parentAnchorId } = runtime.composerChatTarget
-  const { data: estimatedContextTokens, mutate: mutateContextEstimate } = useSWR(
-    canPreviewContextWindow && parentAnchorId && composerModelId
-      ? ([
-          'ai.topic.estimate_context',
-          {
-            topicId: topic.id,
-            anchorId: parentAnchorId,
-            modelId: composerModelId,
-            fillsAnchor: nextTurnFillsActiveNode
-          },
-          maxMessages,
-          assistant?.updatedAt,
-          contextRevision
-        ] as const)
-      : null,
-    ([route, input]) => ipcApi.request(route, input),
-    { shouldRetryOnError: false, keepPreviousData: false }
+  const contextUsage = useMemo<ChatContextUsageSource | null>(() => {
+    if (isHistoryStale) return null
+
+    const activeMessage = uiMessages.find((message) => message.id === activeNodeId)
+    const contextTokens = activeMessage?.metadata?.stats?.contextTokens
+    const modelId = activeMessage?.metadata?.modelId
+    if (activeMessage?.role !== 'assistant' || typeof contextTokens !== 'number' || !isUniqueModelId(modelId)) {
+      return null
+    }
+    return { contextTokens, modelId }
+  }, [activeNodeId, isHistoryStale, uiMessages])
+  const suggestSubscriptionModel = useMemo(
+    () => !isHistoryStale && shouldSuggestSubscriptionModel(runtime.messages, runtime.partsByMessageId),
+    [isHistoryStale, runtime.messages, runtime.partsByMessageId]
   )
-  useDataChange(
-    '/topics/:topicId/messages',
-    () => {
-      if (canPreviewContextWindow && parentAnchorId && composerModelId) {
-        void mutateContextEstimate(undefined, { revalidate: true }).catch(() => undefined)
-      }
-    },
-    { routeParams: { topicId: topic.id } }
-  )
-  const contextUsage: ChatContextUsageSource | null =
-    canPreviewContextWindow && composerModelId && typeof estimatedContextTokens === 'number'
-      ? { contextTokens: estimatedContextTokens, modelId: composerModelId }
-      : null
   const providerQuotaExhausted = useMemo(
     () => !isHistoryStale && endsWithProviderQuotaError(uiMessages, activeNodeId),
     [activeNodeId, isHistoryStale, uiMessages]
   )
+
+  const lastUsedModelId = useMemo<UniqueModelId | null>(() => {
+    for (let index = uiMessages.length - 1; index >= 0; index--) {
+      const message = uiMessages[index]
+      const modelId = message.metadata?.modelId
+      if (message.role === 'assistant' && message.parts.length > 0 && isUniqueModelId(modelId)) return modelId
+    }
+    return null
+  }, [uiMessages])
 
   useEffect(() => {
     if (!locateMessageId && !locateToEnd) {
@@ -391,6 +393,7 @@ const ChatContentInner: FC<InnerProps> = ({
     selectAllPagination,
     openCitationsPanel: onOpenCitationsPanel,
     addGeneratedImageToComposer: supportsImageInput ? addGeneratedImageToComposer : undefined,
+    sendMessage: sendListMessage,
     onStartBranchDraft: reserveBranch,
     messageHead: pagesBelongToTopic ? contextWindowSlots.messageHead : undefined,
     afterMessages: pagesBelongToTopic ? contextWindowSlots.afterMessages : undefined
@@ -429,13 +432,26 @@ const ChatContentInner: FC<InnerProps> = ({
 
   const activeDisplayMessages = activeSlotSnapshot.chatMainProps.messages
   const isEmptyConversation = !activeSlotSnapshot.chatMainProps.isInitialLoading && activeDisplayMessages.length === 0
+  // Deleting the last reply leaves a prompt with neither a greeting nor a reply avatar.
+  const needsProfileShortcut =
+    activeDisplayMessages.length > 0 && !activeDisplayMessages.some((message) => message.role === 'assistant')
   const main = (
     <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+      {needsProfileShortcut && assistant?.name && (
+        <ConversationTopBarPortal>
+          <RightPanelShortcut
+            tab={PROFILE_PANE_ID}
+            label={t('chat.profile_pane.open', { name: assistant.name })}
+            icon={<ContactRound />}
+          />
+        </ConversationTopBarPortal>
+      )}
       {isEmptyConversation && (
         <div className="pointer-events-none absolute inset-0 z-10">
           <ConversationGreeting
             avatar={assistant?.avatarSrc ?? assistant?.emoji}
             fallbackEmoji={assistant?.emoji}
+            profileName={assistant?.name}
             title={t('chat.home.welcome_title')}
           />
         </div>
@@ -463,6 +479,8 @@ const ChatContentInner: FC<InnerProps> = ({
       placement="home"
       topic={topic}
       contextUsage={contextUsage}
+      lastUsedModelId={lastUsedModelId}
+      lastUsedModelPending={isHistoryLoading || isHistoryStale}
       providerQuotaExhausted={providerQuotaExhausted}
       onSend={runtime.sendMessage}
       chatTarget={runtime.composerChatTarget}
@@ -471,12 +489,15 @@ const ChatContentInner: FC<InnerProps> = ({
       assistantContext={assistantContext}
       providers={providers}
       onConversationControlsChange={handleConversationControlsChange}
+      suggestSubscriptionModel={suggestSubscriptionModel}
     />
   ) : (
     <ChatComposerSlot
       placement="docked"
       topic={topic}
       contextUsage={contextUsage}
+      lastUsedModelId={lastUsedModelId}
+      lastUsedModelPending={isHistoryLoading || isHistoryStale}
       providerQuotaExhausted={providerQuotaExhausted}
       onSend={runtime.sendMessage}
       chatTarget={runtime.composerChatTarget}
@@ -487,6 +508,7 @@ const ChatContentInner: FC<InnerProps> = ({
       assistantContext={assistantContext}
       providers={providers}
       onConversationControlsChange={handleConversationControlsChange}
+      suggestSubscriptionModel={suggestSubscriptionModel}
     />
   )
   const placement = runtime.shouldRenderHomeComposer ? 'home' : 'docked'

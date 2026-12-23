@@ -86,7 +86,10 @@ export const MessageStatsSchema = z.strictObject({
   inputTokens: z.number().optional(),
   outputTokens: z.number().optional(),
   totalTokens: z.number().optional(),
-  /** @deprecated Legacy context count retained for reading stored messages. */
+  /**
+   * Real end-of-turn context size: the last step's total tokens, rather than
+   * the cumulative per-invocation sum. Message-owned durable-compaction anchor.
+   */
   contextTokens: z.number().optional(),
 
   /** Input token breakdown (cache accounting). Mirrors v6 `inputTokenDetails`. */
@@ -171,6 +174,8 @@ export interface MessageData {
   localTurnUsage?: LocalAgentTurnUsage
   /** Main-authored cumulative native-session cost, independent of per-message usage statistics. */
   localSessionCost?: AgentSessionCostSnapshot
+  /** Main-authored trusted wakeup marker for non-delivery (standing) autonomous triggers. */
+  wakeupKind?: 'mcp-task' | 'mcp-events'
 }
 
 // ── Cherry-specific UI message types ────────────────────────────────
@@ -236,6 +241,8 @@ export interface CherryUIMessageMetadata {
   stats?: MessageStats
   /** Trusted cross-session sender attribution and durable delivery lifecycle. */
   delivery?: AgentSessionDelivery
+  /** Trusted wakeup marker mirrored from delivery or standing-trigger user data. */
+  wakeupKind?: 'mcp-task' | 'mcp-events'
   /** Why a runtime opened this assistant turn with no user message (goal round, background work). */
   turnOrigin?: AutonomousTurnOrigin
 }
@@ -433,6 +440,7 @@ export const MessageDataSchema = z.custom<MessageData>((value) => {
   if (v.localSessionCost !== undefined && !AgentSessionCostSnapshotSchema.safeParse(v.localSessionCost).success)
     return false
   if (v.localTurnUsage !== undefined && !LocalAgentTurnUsageSchema.safeParse(v.localTurnUsage).success) return false
+  if (v.wakeupKind !== undefined && v.wakeupKind !== 'mcp-task' && v.wakeupKind !== 'mcp-events') return false
   if (v.modelSelection !== undefined && v.modelSelection !== 'default' && v.modelSelection !== 'explicit') return false
   if (v.turnOptions !== undefined) {
     if (typeof v.turnOptions !== 'object' || v.turnOptions === null || Array.isArray(v.turnOptions)) return false

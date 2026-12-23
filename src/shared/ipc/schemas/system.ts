@@ -25,6 +25,7 @@ const screenCapturePermissionStatusSchema = z.enum(['authorized', 'not-determine
  */
 export const systemRequestSchemas = {
   'system.get_device_type': defineRoute({ input: z.void(), output: z.string() }),
+  'system.get_hostname': defineRoute({ input: z.void(), output: z.string() }),
   'system.get_native_theme': defineRoute({
     input: z.void(),
     output: z.enum([ThemeMode.light, ThemeMode.dark])

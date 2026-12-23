@@ -145,7 +145,9 @@ One path is then used by model files and runtime tarballs alike:
 
 1. **Speed probe** (`rankMirrorsBySpeed`) — multi-source files (`>= 4 MiB`) probe initial chunk
    throughput concurrently across mirrors before starting the full download.
-2. **Mirror fallback** (`withMirrorFallback`) — try each mirror in ranked/region order.
+2. **Mirror fallback** (`withMirrorFallback`) — try each mirror in ranked/region order; for files
+   with paired China and global URLs, keep the last verified region/host first for the rest of this
+   bundle download while preserving the other source as a fallback.
 3. **Stream and verify** (`streamToFileVerified`) — single-stream downloads use a 30s stall timeout
    so hung connections trigger mirror fallback, and write `${dest}.tmp-<uuid>` atomically after the
    digest matches; large files (`>= 16 MiB`) use concurrent HTTP `Range` downloads into deterministic
@@ -190,7 +192,7 @@ the older Hugging Face decoder is not a fallback for it.
 
 Bundle files and shared artifacts are scanned separately, and callers compose them. A
 bundle whose weights are complete but whose runtime is missing keeps the `not_downloaded`
-status and includes a `missing_shared_runtime` hint so the model card can explain why it is
+status and includes a `missing_shared_runtime` hint so the model row can explain why it is
 unavailable. Download installs only the missing runtime rather than re-fetching the model files.
 
 ### Superseded layouts
@@ -210,6 +212,21 @@ disk would then read as incomplete and be fetched again. `resolveInstalledDir` r
 directories afterwards rather than trusting the attempt's own verdict, so the one case that
 cannot be repaired reports "nothing installed" instead of handing out a path that has since
 lost files.
+
+### Offline copies
+
+A machine without network access can be seeded by copying files from a connected one, but both
+parts are required. The bundle's files alone leave its shared runtime missing, so the bundle
+still reports not-installed.
+
+- Model files: `{userData}/Runtime/models/pp-ocrv6/` (for the OCR bundle; the files sit directly
+  in that directory, with the names from its `files` list).
+- Shared runtime: `{userData}/Toolchain/onnxruntime/<installSubdir>/` for the platform in
+  `catalog.ts`, such as `napi-v6/linux/x64`. This part is platform- and architecture-specific,
+  so copy it from a machine that matches the target.
+
+Model files are platform-independent and can come from any machine. The `Toolchain` contents
+must match the target's OS and architecture.
 
 ## Installing and removing
 
@@ -338,7 +355,11 @@ Commands use one generic IPC surface (`local_model.*`), addressed by bundle id:
 
 Live state is not a second command response or a custom event. `LocalModelService` is the
 only writer of the session-only Shared Cache map `local_model.statuses`; each entry contains
-`status`, `percent` and an optional `errorCode`. While downloading it also carries the
+`status`, `percent` and optional `errorCode`, `errorDetail` and `hintCode` fields.
+When all mirrors fail, the snapshot and `get_status` include the target and up to four
+attempts in `errorDetail`. The Local Models card shows each source's origin and path
+with its HTTP status or diagnostic code. Retrying clears the previous failure.
+While downloading it also carries the
 `stage` (`preparing`, `runtime`, `weights`) and the mirror host serving the model files; a chat
 model that is not ready carries the bytes still to fetch and the model bytes already kept on
 disk, which the card offers to resume. `BundleInstaller` publishes lifecycle
@@ -373,8 +394,8 @@ described below.
 4. Add its id — and, for a new capability, that capability and its bundle mapping — to
    `src/shared/data/presets/localModel.ts`.
 5. Add its removal hooks in `capabilities/capabilityHooks.ts`.
-6. For a new capability, add its card icon in `LocalModelsSection` and its `name`/`subtitle`
-   i18n keys.
+6. Add the model's name key and source links in `LocalModelsSection`. Add an icon for a new
+   capability.
 7. For a new capability, add a directory under `capabilities/` containing its request/result
    maps and facade service, plus a typed utility-process entry and handlers.
 

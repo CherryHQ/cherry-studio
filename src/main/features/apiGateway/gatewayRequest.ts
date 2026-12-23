@@ -15,7 +15,7 @@ import type { RetryPartData } from '@shared/data/types/uiParts'
 import { type ReasoningEffortOption, ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 
 import type { InputFormat, InputParamsMap, OutputFormat } from './adapters'
-import { resolveGatewayModelAddress } from './utils/models'
+import { assertGatewayModelAccess, type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
 
 const logger = loggerService.withContext('GatewayRequest')
 
@@ -24,6 +24,7 @@ type InputParams = InputParamsMap[InputFormat]
 
 /** Trusted object-call state; HTTP routes never populate this field. */
 export interface AgentGatewayContext {
+  cacheSessionId?: string
   agentSessionId: string
   replayRouteId?: string
   omitGeminiSignaturesFor?: ReadonlySet<number>
@@ -102,6 +103,11 @@ export function readGatewayRequest(config: MessageConfig) {
   const isInternalRequest =
     config.agentContext !== undefined ||
     (config.requestHeaders ? application.get('ApiGatewayService').isInternalRequest(config.requestHeaders) : false)
+  const usesGatewayCatalog =
+    !isInternalRequest ||
+    (!config.agentContext &&
+      !!config.requestHeaders &&
+      !!application.get('ApiGatewayService').getCredentialScope(config.requestHeaders))
   const reasoningHeader = config.agentContext
     ? config.agentContext.reasoningEffort
     : isInternalRequest
@@ -135,6 +141,7 @@ export function readGatewayRequest(config: MessageConfig) {
     params,
     modelString,
     isInternalRequest,
+    usesGatewayCatalog,
     isInternalAnthropicAgentRequest,
     isStreaming,
     agentSessionId,
@@ -147,12 +154,16 @@ export function readGatewayRequest(config: MessageConfig) {
 export async function resolveGatewayRequest(
   config: MessageConfig,
   incoming: ReturnType<typeof readGatewayRequest>,
-  continuation?: { source: { modelAddress: string; endpointType?: EndpointType }; routeId: string }
+  continuation?: { source: { modelAddress: string; endpointType?: EndpointType }; routeId: string },
+  resolvedTarget?: ResolvedGatewayModelAddress
 ) {
   const { inputFormat, outputFormat, isInternalRequest, isInternalAnthropicAgentRequest, isStreaming, agentSessionId } =
     incoming
   const modelAddress = continuation?.source.modelAddress ?? incoming.modelString
-  const resolvedAddress = await resolveGatewayModelAddress(modelAddress, isInternalRequest)
+  const resolvedAddress =
+    !continuation && resolvedTarget ? resolvedTarget : await resolveGatewayModelAddress(modelAddress, isInternalRequest)
+  // A continuation can select a different model from the one inspected before replay.
+  if (incoming.usesGatewayCatalog) await assertGatewayModelAccess(resolvedAddress, modelAddress)
   const { providerId, apiModelId: modelId, uniqueModelId, provider: resolvedProvider } = resolvedAddress
   const logContext = { providerId, modelId, ...(agentSessionId ? { agentSessionId } : {}) }
 

@@ -24,9 +24,10 @@ import { isSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 import MarkdownHyperlink from './MarkdownHyperlink'
 import MarkdownSvgRenderer from './MarkdownSvgRenderer'
 import MarkdownTable from './MarkdownTable'
+import { StreamingTableBody } from './StreamingBlock'
 import { INLINE_CODE_CLASS, useMarkdownCode } from './useMarkdownCode'
 import { useMarkdownHost, type MarkdownHost } from './useMarkdownHost'
-import { useMarkdownStreaming } from './useMarkdownStreaming'
+import { useBlockTail, useMarkdownStreaming } from './useMarkdownStreaming'
 
 type MarkdownRendererProps<Tag extends keyof JSX.IntrinsicElements> = JSX.IntrinsicElements[Tag] & ExtraProps
 
@@ -329,16 +330,23 @@ function MarkdownPreRenderer({ node: _node, ...props }: MarkdownRendererProps<'p
   return <pre style={PRE_STYLE} {...props} />
 }
 
-function MarkdownParagraphRenderer({ node, ...props }: MarkdownRendererProps<'p'>) {
+function MarkdownParagraphRenderer({ node, children, ...props }: MarkdownRendererProps<'p'>) {
   const hasImage = node?.children.some((child) => child.type === 'element' && child.tagName === 'img')
-  if (hasImage) return <div {...props} />
-  return <p {...props} />
+  const { text } = useBlockTail()
+  const Tag = hasImage ? 'div' : 'p'
+  return (
+    <Tag {...props}>
+      {children}
+      {text}
+    </Tag>
+  )
 }
 
 const MARKDOWN_COMPONENTS = {
   a: MarkdownLinkRenderer,
   code: MarkdownCodeRenderer,
   table: MarkdownTable,
+  tbody: StreamingTableBody,
   img: MarkdownImageRenderer,
   pre: MarkdownPreRenderer,
   p: MarkdownParagraphRenderer,

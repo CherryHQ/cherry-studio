@@ -5,6 +5,7 @@ import { t } from 'i18next'
 import type * as z from 'zod'
 import { ZodError } from 'zod'
 
+import { formatErrorDetails } from '@cherrystudio/ui/utils'
 import { type AgentServerError, AgentServerErrorSchema } from '@renderer/types/agent'
 import type {
   AiSdkErrorUnion,
@@ -15,15 +16,12 @@ import type {
 } from '@renderer/types/error'
 import { isSerializedAiSdkApiCallError, isSerializedAiSdkRetryError } from '@renderer/types/error'
 import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
+import { CliConfigError } from '@shared/cliConfig'
 import { aiErrorDetail, aiStreamAdmissionReason, isAgentSessionArchiveBusyError } from '@shared/ipc/errors/ai'
-import { CliConfigError } from '@shared/utils/cliConfig'
 import { getSafeLocalErrorMessage } from '@shared/utils/localError'
 import { safeSerialize } from '@shared/utils/serialize'
 
-import { formatErrorDetails } from './errorDetails'
 import { parseJSON } from './json'
-
-export { getErrorDetails } from './errorDetails'
 
 export function formatErrorMessage(error: unknown): string {
   if (error instanceof CliConfigError) return t(error.key, error.params)
@@ -51,11 +49,21 @@ export function getErrorMessage(error: unknown): string {
   }
 }
 
-export function formatErrorMessageWithPrefix(error: unknown, prefix: string): string {
+export function formatErrorMessageWithPrefix(
+  error: unknown,
+  prefix: string,
+  { preservePrefix = false }: { preservePrefix?: boolean } = {}
+): string {
   const actionableMessage = getActionableAiErrorMessage(error)
   if (actionableMessage) return actionableMessage
   const msg = getErrorMessage(error)
-  return `${prefix}: ${msg}`
+  const displayPrefix = preservePrefix
+    ? prefix
+    : prefix
+        .trimEnd()
+        .replace(/(?<!\.)\.$/, '')
+        .replace(/。$/, '')
+  return `${displayPrefix}: ${msg}`
 }
 
 function getActionableAiErrorMessage(error: unknown): string | undefined {
@@ -210,7 +218,7 @@ export const serializeError = (error: AiSdkErrorUnion): SerializedError => {
   if ('availableTools' in error) serializedError.availableTools = error.availableTools ?? null
   if ('reason' in error) serializedError.reason = error.reason
   if ('lastError' in error) serializedError.lastError = serializeNestedProviderError(error.lastError)
-  if ('errors' in error) serializedError.errors = error.errors.map(serializeNestedProviderError)
+  if ('errors' in error) serializedError.errors = error.errors.map((nested) => serializeNestedProviderError(nested))
   if ('originalError' in error)
     serializedError.originalError = InvalidToolInputError.isInstance(error.originalError)
       ? serializeInvalidToolInputError(error.originalError)
@@ -227,7 +235,11 @@ export const serializeError = (error: AiSdkErrorUnion): SerializedError => {
  * @returns 格式化后的错误信息字符串。
  */
 export const formatZodError = (error: z.ZodError, title?: string) => {
-  const readableErrors = error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+  // A root-level issue has an empty path; prefixing the separator would make it the first
+  // character the user sees (": Invalid input: expected object, received null").
+  const readableErrors = error.issues.map((issue) =>
+    issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message
+  )
   const errorMessage = readableErrors.join('\n')
   return title ? `${title}: \n${errorMessage}` : errorMessage
 }

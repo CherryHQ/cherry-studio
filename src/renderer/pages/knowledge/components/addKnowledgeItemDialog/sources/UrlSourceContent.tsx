@@ -17,7 +17,8 @@ const UrlSourceContent = ({ value, onValueChange, urlValid, urlErrors, disabled 
   const showValidPreview = urlValid.length > 0 && urlValid.length + urlErrors.length > 1
 
   return (
-    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+    // The cancelled 3px side padding keeps the textarea halo inside this scroller's clip.
+    <div className="-mx-[3px] min-h-0 min-w-0 flex-1 overflow-y-auto px-[3px]">
       <label htmlFor="knowledge-source-url-input" className="mb-1.5 block text-xs leading-4 text-muted-foreground">
         {t('knowledge.data_source.add_dialog.url.description')}
       </label>

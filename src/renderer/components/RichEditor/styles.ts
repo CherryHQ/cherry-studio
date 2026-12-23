@@ -70,7 +70,7 @@ const STYLE_CONTENT = `
   align-items: center;
   gap: 4px;
   padding: 4px 8px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0.5px solid var(--border);
   background: var(--background-subtle);
   overflow-x: auto;
   overflow-y: hidden;
@@ -187,7 +187,8 @@ const STYLE_CONTENT = `
   min-height: 100%;
 }
 
-.RichEditorContent .ProseMirror:not([contenteditable='true']) {
+.RichEditorContent .ProseMirror:not([contenteditable='true']),
+.RichEditorContent [data-front-matter-host][data-readonly='true'] {
   user-select: text;
   -webkit-user-select: text;
   -moz-user-select: text;
@@ -195,7 +196,8 @@ const STYLE_CONTENT = `
   cursor: text;
 }
 
-.RichEditorContent .ProseMirror:not([contenteditable='true']) * {
+.RichEditorContent .ProseMirror:not([contenteditable='true']) *,
+.RichEditorContent [data-front-matter-host][data-readonly='true'] * {
   user-select: text;
   -webkit-user-select: text;
   -moz-user-select: text;

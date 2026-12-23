@@ -47,7 +47,12 @@
  */
 
 export { createContentHasher, hashContent, parseContentHash } from './contentHash'
-export { createPathOverlapCheck, nearestExistingRealPathSync, type PathNameBehavior } from './pathIdentity'
+export {
+  createPathContainmentCheck,
+  createPathOverlapCheck,
+  nearestExistingRealPathSync,
+  type PathNameBehavior
+} from './pathIdentity'
 export {
   assertPathVersionUnchanged,
   atomicWriteFile,
@@ -79,6 +84,7 @@ export {
   read,
   type ReadableFileSnapshot,
   readChunk,
+  readTailLines,
   realpath,
   remove,
   removeDir,

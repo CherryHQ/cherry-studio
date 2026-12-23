@@ -12,6 +12,7 @@ import {
 } from './downloadEngine'
 import {
   applyGithubMirror,
+  type DownloadSourcePreference,
   type ModelSourceId,
   orderDownloadUrls,
   readInstallMirrorSettings,
@@ -48,6 +49,8 @@ function prioritizeHost(urls: readonly string[], host: string): string[] {
 /**
  * Download `files` (a subset of `bundle`'s, normally the ones missing from disk) into
  * `installDir`.
+ *
+ * Keep the last verified host/region first within this run.
  */
 export async function downloadBundleFiles(
   bundle: ModelBundle,
@@ -59,10 +62,11 @@ export async function downloadBundleFiles(
   const totalWeight = files.reduce((sum, file) => sum + file.weight, 0)
   let doneWeight = 0
   let preferredHost: string | undefined
+  let region: DownloadSourcePreference = sourceOrder[0] === 'modelscope' ? 'china-first' : 'global-first'
 
   for (const file of files) {
     const baseUrls = file.urls
-      ? orderDownloadUrls(file.urls, sourceOrder[0] === 'modelscope' ? 'china-first' : 'global-first')
+      ? orderDownloadUrls(file.urls, region)
       : file.sources
         ? sourceOrder.flatMap((id) =>
             file.sources
@@ -92,6 +96,9 @@ export async function downloadBundleFiles(
         onDiscardPartial
       )
       preferredHost = host
+      if (file.urls && 'china' in file.urls) {
+        region = url === applyGithubMirror([file.urls.china], githubMirror)[0] ? 'china-first' : 'global-first'
+      }
     })
     doneWeight += file.weight
     onProgress?.(doneWeight / totalWeight)

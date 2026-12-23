@@ -9,7 +9,11 @@ import { net } from 'electron'
 
 import { loggerService } from '@logger'
 import { atomicWriteFile, createPreparedAtomicWriteStream, ensureDir } from '@main/utils/file'
+import type { LocalModelDownloadFailureDetail } from '@shared/data/presets/localModel'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
+
+/** Maximum silence (headers or body chunks) before one mirror attempt times out. */
+export const DOWNLOAD_IDLE_TIMEOUT_MS = 30_000
 
 const logger = loggerService.withContext('localModelDownloadEngine')
 
@@ -49,6 +53,96 @@ export interface MirrorRaceOptions {
   graceMs?: number
 }
 
+type DownloadAttemptFailure = LocalModelDownloadFailureDetail['attempts'][number]
+
+export class LocalModelDownloadError extends Error {
+  constructor(
+    readonly target: string,
+    readonly attempts: DownloadAttemptFailure[]
+  ) {
+    super(`Failed to download ${target}: ${attempts.map(({ reason, url }) => `${reason} for ${url}`).join(', ')}`)
+  }
+
+  toDetail(): LocalModelDownloadFailureDetail {
+    return { target: this.target.slice(0, 256), attempts: this.attempts.slice(0, 4) }
+  }
+}
+
+class HttpError extends Error {
+  constructor(readonly status: number) {
+    super(`HTTP ${status}`)
+  }
+}
+
+function describeFailure(url: string, error: unknown): DownloadAttemptFailure {
+  const parsed = URL.parse(url)
+  const source =
+    parsed && ['https:', 'http:'].includes(parsed.protocol) ? (parsed.origin + parsed.pathname).slice(0, 1024) : ''
+  if (error instanceof HttpError) return { url: source, status: error.status, reason: error.message }
+
+  // Native errors can include signed redirects and local paths. Only forward diagnostic codes.
+  const message = error instanceof Error ? error.message : ''
+  const httpMatch = message.match(/^HTTP (\d{3})\b/)
+  if (httpMatch) return { url: source, status: Number(httpMatch[1]), reason: `HTTP ${httpMatch[1]}` }
+  const reason = message.match(/^(?:net::ERR_[A-Z0-9_]+|sha256 mismatch|E[A-Z0-9_]+)\b/)?.[0] ?? 'ERR_FAILED'
+  return { url: source, reason: reason.slice(0, 96) }
+}
+
+/**
+ * Per-attempt idle watchdog layered on the caller's signal so a stalled mirror
+ * times out only the current attempt and lets {@link withMirrorFallback} try the next.
+ */
+function createAttemptWatchdog(signal: AbortSignal, timeoutMs = DOWNLOAD_IDLE_TIMEOUT_MS) {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let timedOut = false
+
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+  }
+  const onCallerAbort = () => {
+    clearTimer()
+    controller.abort(signal.reason)
+  }
+  const disarm = () => {
+    clearTimer()
+  }
+  const touch = () => {
+    clearTimer()
+    if (timeoutMs <= 0 || controller.signal.aborted) return
+    timer = setTimeout(() => {
+      timedOut = true
+      controller.abort(new Error('net::ERR_TIMED_OUT'))
+    }, timeoutMs)
+  }
+
+  if (signal.aborted) {
+    controller.abort(signal.reason)
+  } else {
+    signal.addEventListener('abort', onCallerAbort, { once: true })
+    touch()
+  }
+
+  return {
+    signal: controller.signal,
+    touch,
+    disarm,
+    toError(error: unknown): unknown {
+      return timedOut && !signal.aborted ? new Error('net::ERR_TIMED_OUT') : error
+    },
+    dispose(abortIfActive = false) {
+      clearTimer()
+      signal.removeEventListener('abort', onCallerAbort)
+      if (abortIfActive && !controller.signal.aborted) {
+        controller.abort()
+      }
+    }
+  }
+}
+
 /**
  * The one way bytes enter the local-model directories: try each mirror in turn,
  * verify digests before landing, and only rename into place once complete.
@@ -59,17 +153,19 @@ export async function withMirrorFallback<T>(
   label: string,
   attempt: (url: string) => Promise<T>
 ): Promise<T> {
-  let lastError: unknown
+  const attempts: DownloadAttemptFailure[] = []
   for (const url of urls) {
+    signal.throwIfAborted()
     try {
       return await attempt(url)
     } catch (error) {
       if (signal.aborted || (error as NodeJS.ErrnoException)?.code === 'ENOSPC') throw error
-      lastError = error
-      logger.warn(`mirror failed for ${label}, trying next`, { url, error: String(error) })
+      const failure = describeFailure(url, error)
+      attempts.push(failure)
+      logger.warn(`mirror failed for ${label}`, failure)
     }
   }
-  throw lastError instanceof Error ? lastError : new Error(`failed to download ${label} from every mirror`)
+  throw new LocalModelDownloadError(label, attempts)
 }
 
 /**
@@ -176,7 +272,7 @@ async function fetchWithHeaderTimeout(
   const onParentOrRequestAbort = () => headerController.abort(signal.reason)
   signal.addEventListener('abort', onParentOrRequestAbort, { once: true })
   const timer = setTimeout(() => {
-    const err = new Error(`request headers stalled for ${timeoutMs}ms for ${url}`)
+    const err = new Error('net::ERR_TIMED_OUT')
     headerController.abort(err)
     requestController.abort(err)
   }, timeoutMs)
@@ -209,7 +305,8 @@ export async function streamToFileVerified(url: string, dest: string, options: S
     const response = await fetchWithHeaderTimeout(url, {}, signal, stallTimeoutMs, requestController)
     if (!response.ok || !response.body) {
       requestController.abort()
-      throw new Error(`HTTP ${response.status} for ${url}`)
+      void response.body?.cancel().catch(() => {})
+      throw new HttpError(response.status)
     }
     await streamResponseToFileVerified(
       response,
@@ -387,35 +484,30 @@ async function streamResponseToFileVerified(
   const total = Number(response.headers.get('content-length')) || 0
   const hash = crypto.createHash('sha256')
   let received = 0
+  let completed = false
 
-  const streamController = new AbortController()
-  const onCallerAbort = () => streamController.abort(signal.reason)
-  if (signal.aborted) {
-    requestController?.abort(signal.reason)
+  const watchdog = createAttemptWatchdog(signal, stallTimeoutMs)
+  const onWatchdogAbort = () => requestController?.abort(watchdog.signal.reason)
+  if (watchdog.signal.aborted) {
+    requestController?.abort(watchdog.signal.reason)
     await response.body?.cancel().catch(() => {})
-    throw signal.reason
+    throw watchdog.toError(watchdog.signal.reason)
   }
-  signal.addEventListener('abort', onCallerAbort, { once: true })
-
-  let stallTimer: ReturnType<typeof setTimeout> | undefined
-  const armStall = () => {
-    if (stallTimer) clearTimeout(stallTimer)
-    if (stallTimeoutMs <= 0) return
-    stallTimer = setTimeout(() => {
-      const stallError = new Error(`download stalled for ${stallTimeoutMs}ms for ${url}`)
-      requestController?.abort(stallError)
-      streamController.abort(stallError)
-    }, stallTimeoutMs)
-  }
+  watchdog.signal.addEventListener('abort', onWatchdogAbort, { once: true })
 
   const meter = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
-      armStall()
+      watchdog.touch()
       received += chunk.length
       hash.update(chunk)
       onBytes?.(chunk.length, chunk.length)
       if (total > 0) onProgress?.(received / total)
       callback(null, chunk)
+    },
+    flush(callback) {
+      // Stop the network idle timer before local fsync/rename so slow disk commits cannot trip ERR_TIMED_OUT.
+      watchdog.disarm()
+      callback()
     }
   })
 
@@ -430,16 +522,17 @@ async function streamResponseToFileVerified(
   })
 
   try {
-    armStall()
+    watchdog.touch()
     const webStream = response.body as unknown as NodeWebReadableStream<Uint8Array>
-    await pipeline(Readable.fromWeb(webStream), meter, writer, { signal: streamController.signal })
+    await pipeline(Readable.fromWeb(webStream), meter, writer, { signal: watchdog.signal })
     onProgress?.(1)
+    completed = true
   } catch (error) {
     if (received > 0) onBytes?.(0, -received)
-    throw error
+    throw watchdog.toError(error)
   } finally {
-    if (stallTimer) clearTimeout(stallTimer)
-    signal.removeEventListener('abort', onCallerAbort)
+    watchdog.signal.removeEventListener('abort', onWatchdogAbort)
+    watchdog.dispose(!completed)
   }
 }
 
@@ -903,35 +996,46 @@ export async function fetchTextVerified(
   options: { sha256: string; signal: AbortSignal; stallTimeoutMs?: number }
 ): Promise<string> {
   const timeoutMs = options.stallTimeoutMs ?? RANGE_STALL_TIMEOUT_MS
-  const requestController = new AbortController()
-  const response = await fetchWithHeaderTimeout(url, {}, options.signal, timeoutMs, requestController)
-  if (!response.ok) {
-    requestController.abort()
-    throw new Error(`HTTP ${response.status} for ${url}`)
-  }
-  const timer =
-    timeoutMs > 0
-      ? setTimeout(() => {
-          requestController.abort(new Error(`download stalled for ${timeoutMs}ms for ${url}`))
-        }, timeoutMs)
-      : undefined
-  let arrayBuffer: ArrayBuffer
+  const watchdog = createAttemptWatchdog(options.signal, timeoutMs)
+  let completed = false
   try {
-    arrayBuffer = await response.arrayBuffer()
-  } catch (error) {
-    if (requestController.signal.aborted && !options.signal.aborted) {
-      throw requestController.signal.reason
+    const response = await net.fetch(url, { signal: watchdog.signal })
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {})
+      throw new HttpError(response.status)
     }
-    throw error
+    watchdog.touch()
+    let body: Buffer
+    if (response.body) {
+      const reader = response.body.getReader()
+      const chunks: Uint8Array[] = []
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          watchdog.touch()
+          chunks.push(value)
+        }
+        watchdog.disarm()
+      } finally {
+        reader.releaseLock()
+      }
+      body = Buffer.concat(chunks)
+    } else {
+      body = Buffer.from(await response.arrayBuffer())
+      watchdog.disarm()
+    }
+    const digest = crypto.createHash('sha256').update(body).digest('hex')
+    if (digest !== options.sha256) {
+      throw new Error(`sha256 mismatch for ${url}: expected ${options.sha256}, got ${digest}`)
+    }
+    completed = true
+    return body.toString('utf8')
+  } catch (error) {
+    throw watchdog.toError(error)
   } finally {
-    if (timer) clearTimeout(timer)
+    watchdog.dispose(!completed)
   }
-  const body = Buffer.from(arrayBuffer)
-  const digest = crypto.createHash('sha256').update(body).digest('hex')
-  if (digest !== options.sha256) {
-    throw new Error(`sha256 mismatch for ${url}: expected ${options.sha256}, got ${digest}`)
-  }
-  return body.toString('utf8')
 }
 
 /** Write `text` to `dest` through a temp file, so a crash mid-write cannot leave a

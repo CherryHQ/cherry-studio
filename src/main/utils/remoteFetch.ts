@@ -190,7 +190,9 @@ async function fetchRemoteResponse(
       const checkChunk = (buffer: Buffer): Error | undefined => {
         totalBytes += buffer.length
         if (totalBytes > maxBytes) {
-          return new Error(`Remote response too large: exceeded ${maxBytes} bytes`)
+          return new Error(
+            `Remote response too large: received ${totalBytes} bytes, exceeding the ${maxBytes}-byte limit`
+          )
         }
         if (options.byteBudget) {
           if (buffer.length > options.byteBudget.remaining) {

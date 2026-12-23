@@ -6,6 +6,30 @@
 
 - Declare the MIT license and include a package-local license file.
 
+## 0.14.1
+
+### Patch Changes
+
+- [`273d46e`](https://github.com/CherryHQ/cherry-studio/commit/273d46e3842dc9a9749c9cabb6b9373f980a0a74) Thanks [@DeJeune](https://github.com/DeJeune)! - Document that a cancelled scheduled task run's `finishedAt` timestamp records when its stop was requested, since job recovery may settle the Job only at the next launch.
+
+## 0.14.0
+
+### Minor Changes
+
+- [#27214](https://github.com/CherryHQ/cherry-studio/pull/27214) [`1ea723c`](https://github.com/CherryHQ/cherry-studio/commit/1ea723c336c983f2ccc064f1841b4077272194d7) Thanks [@zhangjiadi225](https://github.com/zhangjiadi225)! - Advertise content-addressed Local Agent avatars and return exact user turn counts on the first page of remote session history.
+
+## 0.13.0
+
+### Minor Changes
+
+- [#26196](https://github.com/CherryHQ/cherry-studio/pull/26196) [`70201cf`](https://github.com/CherryHQ/cherry-studio/commit/70201cfe2febb611d3c5fa70017d10e2b24fb9c0) Thanks [@DeJeune](https://github.com/DeJeune)! - Add Relay endpoint metadata and QR v4 while preserving direct invitations and endpoint capability version 1.
+
+## 0.12.0
+
+### Minor Changes
+
+- [#26139](https://github.com/CherryHQ/cherry-studio/pull/26139) [`7fe4093`](https://github.com/CherryHQ/cherry-studio/commit/7fe40937fbf12a3412975e19f9c7d58540129f5e) Thanks [@zhangjiadi225](https://github.com/zhangjiadi225)! - Advertise Desktop-driven interaction forms and support typed, action-based Agent submissions over remote access.
+
 ## 0.10.0
 
 ### Minor Changes

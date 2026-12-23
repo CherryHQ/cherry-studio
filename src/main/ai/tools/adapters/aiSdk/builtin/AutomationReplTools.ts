@@ -5,6 +5,8 @@ import { tool } from 'ai'
 import { loggerService } from '@logger'
 import {
   automationReplDescription,
+  AUTOMATION_REPL_TITLE,
+  AUTOMATION_RESET_TITLE,
   automationReplInput,
   automationReplResetInput,
   buildAutomationReplDescription
@@ -49,6 +51,7 @@ export function createAutomationReplToolEntries(): ToolEntry[] {
   return [false, true].map((reset) => {
     const name = reset ? 'automation_repl_reset' : 'automation_repl'
     const fallbackTool = tool<Record<string, unknown>, CallToolResult>({
+      title: reset ? AUTOMATION_RESET_TITLE : AUTOMATION_REPL_TITLE,
       description: reset
         ? 'Reset automation JS state and release control leases; user-stopped control remains stopped.'
         : automationReplDescription,
