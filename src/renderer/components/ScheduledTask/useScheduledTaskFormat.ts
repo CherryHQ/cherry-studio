@@ -6,10 +6,14 @@ import type { TimeTrigger } from '@shared/data/api/schemas/jobs'
 
 import { getTriggerSummary } from './scheduleForm'
 
-export const startOfDay = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime()
-const dayOffset = (iso: string) => Math.round((startOfDay(new Date(iso)) - startOfDay(new Date())) / 86_400_000)
+/** The calendar day an instant falls on in the system time zone. */
+export const localDay = (iso: string) =>
+  Temporal.Instant.from(iso).toZonedDateTimeISO(Temporal.Now.timeZoneId()).toPlainDate()
+
+const dayOffset = (iso: string) => Temporal.Now.plainDateISO().until(localDay(iso)).days
 
 export function createScheduledTaskFormat(t: TFunction, language: string | undefined) {
+  // Format through Date: Temporal's toLocaleString drops patterns such as "12月22日" on Node 26, where tests run.
   const clock = (iso: string) =>
     new Date(iso).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit', hour12: false })
 
@@ -29,7 +33,7 @@ export function createScheduledTaskFormat(t: TFunction, language: string | undef
     dateTimeWithZone(iso: string): string {
       // Some locales place an inline zone name mid-date ("10/16 GMT+8 21:00"); append it instead.
       const zone = new Intl.DateTimeFormat(language, { timeZoneName: 'short' })
-        .formatToParts(new Date(iso))
+        .formatToParts(Date.parse(iso))
         .find((part) => part.type === 'timeZoneName')?.value
       return zone ? `${dateTime(iso)} (${zone})` : dateTime(iso)
     },

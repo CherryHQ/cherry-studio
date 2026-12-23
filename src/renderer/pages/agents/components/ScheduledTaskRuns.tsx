@@ -27,7 +27,7 @@ import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
 import {
   type ScheduledTaskFormat,
-  startOfDay,
+  localDay,
   useScheduledTaskFormat
 } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
@@ -304,15 +304,11 @@ function TaskRunRow({
 }
 
 function groupRunsByDay(runs: AgentTaskRunListItem[], format: ScheduledTaskFormat) {
-  const entries = runs.map((run) => ({ run, timestamp: Date.parse(run.startedAt) }))
-  const days = Map.groupBy(entries, ({ timestamp }) =>
-    Number.isFinite(timestamp) ? startOfDay(new Date(timestamp)) : Number.NEGATIVE_INFINITY
+  const newestFirst = runs.toSorted((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
+  return Array.from(
+    Map.groupBy(newestFirst, (run) => localDay(run.startedAt).toString()),
+    ([date, dayRuns]) => ({ date, ...format.day(dayRuns[0].startedAt), runs: dayRuns })
   )
-  return Array.from(days, ([dayStart, items]) => ({
-    dayStart,
-    ...format.day(items[0].run.startedAt),
-    runs: items.sort((a, b) => b.timestamp - a.timestamp).map(({ run }) => run)
-  })).sort((a, b) => b.dayStart - a.dayStart)
 }
 
 /** Runs grouped by day, newest first. */
@@ -372,7 +368,7 @@ export function TaskRunList({
     <div className="flex flex-col gap-1">
       <RovingFocusGroup.Root orientation="vertical" className="@container -mx-2.5 flex flex-col gap-5 outline-none">
         {days.map((day) => (
-          <section key={day.dayStart} aria-label={day.label}>
+          <section key={day.date} aria-label={day.label}>
             <h3 className="flex items-center gap-3 px-2.5 pb-2 text-sm font-semibold">
               {day.label}
               {day.shortDate && <span className="text-xs font-normal text-muted-foreground">{day.shortDate}</span>}
