@@ -308,7 +308,9 @@ export function TaskRunList({
   }
   if (!runs.length) {
     return (
-      <p className="px-2.5 py-3 text-sm text-muted-foreground" role="status">
+      <p
+        className={cn('px-2.5 py-3 text-muted-foreground', showTask || loading ? 'text-sm' : 'text-center text-xs')}
+        role="status">
         {t(loading ? 'common.loading' : 'scheduledTasks.recent.empty')}
       </p>
     )
