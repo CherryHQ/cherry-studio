@@ -18,6 +18,7 @@ import { useCherryCloudAmdStatus } from '@renderer/hooks/useCherryCloudAmdStatus
 import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
+import { getCherryInSelectorPresentation } from '@renderer/services/cherryInModelPresentation'
 import { getModelLogoRef } from '@renderer/utils/model'
 import {
   CHERRY_CLOUD_PROVIDER_ID,
@@ -136,6 +137,14 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
   const presentModel = useCallback(
     (model: Model, modelProvider: Provider) => {
       const presentation = getModelPresentation(model, modelProvider)
+      const cherryInUnavailable = getCherryInSelectorPresentation(model, modelProvider, t)
+      if (cherryInUnavailable) {
+        return {
+          ...presentation,
+          disabled: true,
+          description: cherryInUnavailable.description
+        }
+      }
       // Main refuses conversations on the built-in CherryAI models while signed out, so they act like the sign-in rows.
       if (signedOut && !forUtilityTask && isManagedCherryAiProviderId(model.providerId)) {
         return {

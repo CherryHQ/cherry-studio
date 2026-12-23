@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { loggerService } from '@logger'
 import { useModels } from '@renderer/hooks/useModel'
@@ -8,7 +8,6 @@ import {
   ModelCheckCredentialsSaveError,
   type ModelCheckCredentialsState
 } from '@renderer/pages/settings/ProviderSettings/hooks/providerSetting/useModelCheckCredentials'
-import { useProviderEndpoints } from '@renderer/pages/settings/ProviderSettings/hooks/providerSetting/useProviderEndpoints'
 import type {
   ModelCheckCredential,
   ModelCheckKeySelection,
@@ -20,24 +19,35 @@ import {
   ModelCheckCredentialsError,
   summarizeHealthResults
 } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
+import { cherryInAvailabilityService } from '@renderer/services/cherryInAvailabilityService'
 import { toast } from '@renderer/services/toast'
 import type { Model } from '@shared/data/types/model'
 
 import { PROVIDER_SETTINGS_MODEL_SWR_OPTIONS } from '../hooks/providerSetting/constants'
+import { syncCherryInAvailability } from '../utils/cherryInAvailabilitySync'
 import { checkModelsHealth } from './checkModelsHealth'
 import { clearModelHealthStatus, writeModelHealthStatus } from './modelHealthStatusCache'
 
 const logger = loggerService.withContext('ProviderSettings:ModelCheck')
 
 function createModelCheckFingerprint(model: Model) {
-  return JSON.stringify({
-    providerId: model.providerId,
-    apiModelId: model.apiModelId ?? '',
-    capabilities: model.capabilities.toSorted(),
-    inputModalities: model.inputModalities?.toSorted() ?? [],
-    outputModalities: model.outputModalities?.toSorted() ?? [],
-    endpointTypes: model.endpointTypes ?? []
-  })
+  return cherryInAvailabilityService.createModelFingerprint(model)
+}
+
+function withCoverage(result: ModelWithStatus, allEnabledCredentialsChecked: boolean): ModelWithStatus {
+  if (result.kind === 'ok' || result.kind === 'failed') {
+    return { ...result, allEnabledCredentialsChecked }
+  }
+  return result
+}
+
+function publishCherryInSummary(
+  provider: { id: string; presetProviderId?: string } | undefined,
+  status: ModelWithStatus,
+  allEnabledCredentialsChecked: boolean,
+  credentialFingerprint?: string
+): void {
+  syncCherryInAvailability(status, provider ?? undefined, { allEnabledCredentialsChecked, credentialFingerprint })
 }
 
 function reconcileModelStatuses(statuses: ModelWithStatus[], models: readonly Model[]) {
@@ -89,8 +99,12 @@ function createInitialStatuses(models: readonly Model[]) {
 export function useHealthCheck(providerId: string, credentialsState: ModelCheckCredentialsState) {
   const { provider } = useProviderById(providerId)
   const { models } = useModels({ providerId }, { swrOptions: PROVIDER_SETTINGS_MODEL_SWR_OPTIONS })
-  const { apiHost, anthropicApiHost } = useProviderEndpoints(provider)
-  const { credentialChangeVersion, prepareCredentials } = credentialsState
+  const { canSelectApiKey, credentialChangeVersion, credentialDiscoveryVersion, prepareCredentials } = credentialsState
+  // Effective connection identity: any endpoint/header/auth change invalidates evidence.
+  const connectionFingerprint = useMemo(
+    () => cherryInAvailabilityService.createConnectionFingerprint(provider),
+    [provider]
+  )
   const [isChecking, setIsChecking] = useState(false)
   const [completedModelStatuses, setCompletedModelStatuses] = useState<ModelWithStatus[]>([])
   const isCheckingRef = useRef(false)
@@ -106,6 +120,8 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
   /**
    * Publishes the run's rows and drops every other row's result — including results a
    * previous mount left in the cache. The cache itself skips writes whose value is unchanged.
+   * Persistent CherryIN summaries are synced separately per completed probe (never for
+   * `checking`/`skipped` rows) so an interrupted recheck retains completed evidence.
    */
   const publishStatuses = useCallback((statuses: ModelWithStatus[]) => {
     const nextIds = new Set(statuses.map((status) => status.model.id))
@@ -114,7 +130,9 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
       if (!nextIds.has(modelId)) clearModelHealthStatus(modelId)
     }
     statusesRef.current = statuses
-    statuses.forEach(writeModelHealthStatus)
+    statuses.forEach((status) => {
+      writeModelHealthStatus(status)
+    })
   }, [])
 
   const abortInFlightCheck = useCallback(() => {
@@ -134,7 +152,9 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
       originalIndexes,
       credentials,
       isConcurrent,
-      timeout
+      timeout,
+      allEnabledCredentialsChecked,
+      credentialFingerprint
     }: {
       runId: number
       controller: AbortController
@@ -144,6 +164,8 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
       credentials: ModelCheckCredential[]
       isConcurrent: boolean
       timeout: number
+      allEnabledCredentialsChecked: boolean
+      credentialFingerprint?: string
     }) => {
       let finalStatuses = initialStatuses
 
@@ -161,8 +183,10 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
             const originalIndex = originalIndexes[index]
             if (originalIndex == null) return
 
-            statusesRef.current = statusesRef.current.with(originalIndex, checkResult)
-            writeModelHealthStatus(checkResult)
+            const covered = withCoverage(checkResult, allEnabledCredentialsChecked)
+            statusesRef.current = statusesRef.current.with(originalIndex, covered)
+            writeModelHealthStatus(covered)
+            publishCherryInSummary(provider, covered, allEnabledCredentialsChecked, credentialFingerprint)
           }
         )
         if (runIdRef.current !== runId || controller.signal.aborted) return
@@ -170,7 +194,7 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
         finalStatuses = [...initialStatuses]
         checkedResults.forEach((result, index) => {
           const originalIndex = originalIndexes[index]
-          if (originalIndex != null) finalStatuses[originalIndex] = result
+          if (originalIndex != null) finalStatuses[originalIndex] = withCoverage(result, allEnabledCredentialsChecked)
         })
         finalStatuses = reconcileModelStatuses(finalStatuses, modelsRef.current)
         publishStatuses(finalStatuses)
@@ -188,7 +212,7 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
         }
       }
     },
-    [provider?.name, providerId, publishStatuses]
+    [provider, providerId, publishStatuses]
   )
 
   const startHealthCheck = useCallback(
@@ -212,8 +236,10 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
       let backgroundStarted = false
 
       try {
-        const credentials = await prepareCredentials(keySelection, controller.signal)
+        const prepared = await prepareCredentials(keySelection, controller.signal)
         if (runIdRef.current !== runId || controller.signal.aborted) return false
+
+        const credentials = prepared.credentials
 
         const runModels = modelsRef.current
 
@@ -221,6 +247,12 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
           toast.error({ timeout: 5000, title: i18n.t('settings.provider.no_models_for_check') })
           return false
         }
+
+        // A failure only proves unavailability when every enabled credential was
+        // checked: ordinary requests fall back across enabled keys. Coverage comes
+        // from the refreshed snapshot used for the probe, not the render-time list.
+        const allEnabledCredentialsChecked =
+          keySelection.mode === 'all' || !canSelectApiKey || prepared.totalEnabledKeyCount <= 1
 
         const initialStatuses = createInitialStatuses(runModels)
         const originalIndexes = initialStatuses.flatMap((status, index) => (status.kind === 'skipped' ? [] : [index]))
@@ -248,7 +280,9 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
           originalIndexes,
           credentials,
           isConcurrent,
-          timeout
+          timeout,
+          allEnabledCredentialsChecked,
+          credentialFingerprint: prepared.credentialFingerprint
         })
         return true
       } catch (error) {
@@ -256,6 +290,15 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
         if (error instanceof ModelCheckCredentialsSaveError) {
           logger.error('Failed to save API keys before all-model check', { providerId, error: error.cause })
         } else if (error instanceof ModelCheckCredentialsError) {
+          if (error.credentialSetChanged) {
+            // Preparation failed under a newly discovered credential set:
+            // prior batch rows were collected under the old set (persistent
+            // summaries were already cleared by preparation). Drop them
+            // synchronously; no credential version bump is involved, so this
+            // does not abort anything or dismiss the error toast below.
+            publishStatuses([])
+            setCompletedModelStatuses([])
+          }
           toast.error(i18n.t('message.error.enter.api.label'))
         } else {
           logger.error('Failed to prepare all-model check', { providerId, error })
@@ -270,11 +313,14 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
         }
       }
     },
-    [abortInFlightCheck, prepareCredentials, provider, providerId, publishStatuses, runHealthCheck]
+    [abortInFlightCheck, canSelectApiKey, prepareCredentials, provider, providerId, publishStatuses, runHealthCheck]
   )
 
-  // Any change to what is being checked (provider, endpoint, credentials) invalidates the run and
-  // its results; the cleanup also covers unmount.
+  // Any change to what is being checked (provider, connection config, credentials)
+  // invalidates the run and its results; the cleanup also covers unmount.
+  // Volatile rows are dropped, but the persistent CherryIN summary survives:
+  // only a completed probe under the new config (or an explicit config change
+  // below) supersedes it.
   useEffect(() => {
     publishStatuses([])
     setCompletedModelStatuses([])
@@ -282,7 +328,38 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
       abortInFlightCheck()
       publishStatuses([])
     }
-  }, [abortInFlightCheck, anthropicApiHost, apiHost, credentialChangeVersion, providerId, publishStatuses])
+  }, [abortInFlightCheck, connectionFingerprint, credentialChangeVersion, providerId, publishStatuses])
+
+  // The persistent CherryIN summary survives provider switching (different model ids),
+  // but connection edits (any endpoint override, custom headers, API version, auth
+  // type) or credential changes for the same provider invalidate prior evidence.
+  // Track the last config so a fresh mount restores prior summaries instead of clearing them.
+  const lastInvalidationConfigRef = useRef({
+    connectionFingerprint,
+    credentialChangeVersion
+  })
+  useEffect(() => {
+    const last = lastInvalidationConfigRef.current
+    if (
+      last.connectionFingerprint !== connectionFingerprint ||
+      last.credentialChangeVersion !== credentialChangeVersion
+    ) {
+      cherryInAvailabilityService.clearForProvider(providerId)
+    }
+    lastInvalidationConfigRef.current = { connectionFingerprint, credentialChangeVersion }
+  }, [connectionFingerprint, credentialChangeVersion, providerId])
+
+  // A preparation (batch or single) that discovers a credential set different
+  // from the rendered one bumps the discovery version instead of the change
+  // version, so no run is aborted. Completed batch rows from the old set are
+  // stale and dropped here; the discovering run repopulates rows through its
+  // own publication (batch initial statuses / single volatile write).
+  const lastDiscoveryVersionRef = useRef(credentialDiscoveryVersion)
+  useEffect(() => {
+    if (lastDiscoveryVersionRef.current === credentialDiscoveryVersion) return
+    lastDiscoveryVersionRef.current = credentialDiscoveryVersion
+    setCompletedModelStatuses([])
+  }, [credentialDiscoveryVersion])
 
   useEffect(() => {
     if (isChecking) return
