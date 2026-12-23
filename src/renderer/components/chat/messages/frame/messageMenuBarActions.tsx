@@ -62,7 +62,6 @@ import type { MessageListActions, MessageListItem, MessageListSelectionState } f
 import type { MessageMenuConfig } from '../types'
 import { getMessageListItemModelName } from '../utils/messageListItem'
 import {
-  renderDeleteToolbarAction,
   renderModelPickerToolbarAction,
   renderMoreMenuToolbarAction,
   renderTranslateToolbarAction
@@ -529,7 +528,6 @@ const items: ActionDescriptor<MessageMenuState>[] = [
   }),
   toolbarItem({
     id: 'delete',
-    renderToolbar: renderDeleteToolbarAction,
     commandId: 'message.delete',
     label: ({ t }) => t('common.delete'),
     icon: <DeleteIcon size={15} />,

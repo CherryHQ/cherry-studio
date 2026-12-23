@@ -12,6 +12,7 @@ import type {
 } from '@cherrystudio/agent-runtime'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, ScrollArea } from '@cherrystudio/ui'
 import { ContextUsageSummary } from '@renderer/components/chat/contextUsage'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { cn } from '@renderer/utils/style'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
@@ -234,9 +235,9 @@ function AgentContextUsageDetails({
                   <th scope="row" className="w-1/2 pr-2 text-left font-normal">
                     <span className="flex min-w-0 items-center gap-2">
                       <span className="size-2 shrink-0 rounded-xs" style={{ background: category.color }} />
-                      <span className="truncate" title={category.label}>
-                        {category.label}
-                      </span>
+                      <OverflowTitle title={category.label}>
+                        <span className="truncate">{category.label}</span>
+                      </OverflowTitle>
                     </span>
                   </th>
                   <td
@@ -313,9 +314,9 @@ function AgentContextResourceRows({
             key={resource.id}
             role="listitem"
             className="flex min-w-0 items-center justify-between gap-3 py-1 text-muted-foreground">
-            <span className="min-w-0 truncate" title={name}>
-              {name}
-            </span>
+            <OverflowTitle title={name}>
+              <span className="min-w-0 truncate">{name}</span>
+            </OverflowTitle>
             <span
               className="shrink-0 text-muted-foreground tabular-nums"
               title={[

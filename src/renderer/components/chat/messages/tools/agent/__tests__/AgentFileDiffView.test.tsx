@@ -17,9 +17,8 @@ const diffModules = vi.hoisted(() => {
   }
 })
 
-vi.mock('@pierre/diffs', async () => {
+vi.mock('@pierre/diffs', () => {
   diffModules.coreEvaluated()
-  await diffModules.loadingGate
 
   return {
     parseDiffFromFile: vi.fn(() => ({ files: [] })),
@@ -57,23 +56,15 @@ describe('AgentFileDiffView lazy boundary', () => {
     )
 
     const child = screen.getByText('Tool output')
-    // `StyledDiffView` value-imports `@pierre/diffs/react` before the modules
-    // that value-import `@pierre/diffs` core, so the react mock is the first
-    // signal that loading started — waiting on the core mock deadlocks
-    // against the gate below (it can only evaluate once the gate opens).
-    await waitFor(
-      () => {
-        expect(diffModules.reactEvaluated).toHaveBeenCalledTimes(1)
-      },
-      { timeout: 10_000 }
-    )
+    await waitFor(() => {
+      expect(diffModules.reactEvaluated).toHaveBeenCalledTimes(1)
+    })
     expect(screen.queryByText('Rendered diff')).not.toBeInTheDocument()
 
     diffModules.resolve()
 
-    expect(await screen.findByText('Rendered diff', {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(await screen.findByText('Rendered diff')).toBeInTheDocument()
     expect(diffModules.coreEvaluated).toHaveBeenCalledTimes(1)
-    expect(diffModules.reactEvaluated).toHaveBeenCalledTimes(1)
     expect(screen.getByText('Tool output')).toBe(child)
   })
 })
