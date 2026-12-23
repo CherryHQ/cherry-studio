@@ -8,7 +8,6 @@ import { loggerService } from '@logger'
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { type BuiltinMcpServerName, BuiltinMcpServerNames } from '@shared/utils/mcp'
-import { isSystemProviderId } from '@shared/utils/systemProviderId'
 
 const logger = loggerService.withContext('i18n:label')
 
@@ -112,9 +111,6 @@ const providerKeyMap = {
   opencode: 'provider.opencode',
   comfyui: 'provider.comfyui'
 } as const
-
-export const isCanonicalLocalizedProviderId = (id: string): boolean =>
-  isSystemProviderId(id) || Object.hasOwn(localBuiltinProviderKeyMap, id)
 
 /**
  * 获取内置供应商的本地化标签
