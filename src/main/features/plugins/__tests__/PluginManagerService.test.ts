@@ -831,7 +831,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     async (reason) => {
       const { id, root, restart, fetch, publish, preview, releases } = await approvedUpdate()
       if (reason === 'tampered archive') {
-        fs.appendFileSync(path.join(root, preview.digest, 'package.tgz'), 'changed')
+        fs.appendFileSync(path.join(root, `${preview.digest}.tgz`), 'changed')
       } else if (reason === 'tampered signature') {
         const file = application.getPath('feature.plugins.packages', '.official-catalog.json')
         const checkpoint = JSON.parse(fs.readFileSync(file, 'utf8'))
