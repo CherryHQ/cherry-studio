@@ -33,7 +33,7 @@ describe('RouteErrorFallback', () => {
     vi.restoreAllMocks()
   })
 
-  it('contains a route render error inside the router instead of bubbling it up', async () => {
+  it('contains a route render error inside the router with a localized message and no raw error text', async () => {
     const router = buildRouter(() => {
       throw new Error('route exploded')
     })
@@ -41,8 +41,8 @@ describe('RouteErrorFallback', () => {
     render(<RouterProvider router={router} />)
 
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(i18n.t('error.boundary.default.message'))
-    expect(alert).toHaveTextContent('route exploded')
+    expect(alert).toHaveTextContent(i18n.t('error.boundary.default.title'))
+    expect(alert).not.toHaveTextContent('route exploded')
   })
 
   it('re-renders the route when retry is clicked after the cause clears', async () => {
@@ -65,6 +65,8 @@ describe('RouteErrorFallback', () => {
   // B6: wired as defaultErrorComponent for every tab router, so it must not
   // statically reach the heavy error bucket.
   it('does not statically reach zod/ai/axios through its import graph', async () => {
+    // Earlier renders preload the detail service; let that lazy import settle so it is not counted here.
+    await import('@renderer/services/AppErrorDetailService')
     vi.resetModules()
     const loaded = vi.fn()
     const heavyDeps = ['zod', 'ai', 'axios']

@@ -1,7 +1,9 @@
 import { app } from 'electron'
 
 import { application } from '@application'
+import { setDownloadPageResolver } from '@main/core/preboot/nativeErrorDialog'
 import type { AppEdition } from '@shared/types/appEdition'
+import { officialDownloadUrl } from '@shared/utils/officialLinks'
 
 import { type CherryAccountCredentials, cherryAccountCredentialStore } from './cherryCloud/CherryAccountCredentialStore'
 import { getAccountEdition, getTrustedStoredCloudOrigin } from './cherryCloud/cloudOrigin'
@@ -74,3 +76,6 @@ export class DesktopRegionService {
 }
 
 export const desktopRegionService = new DesktopRegionService()
+
+// Native support dialogs live in core/preboot and cannot import this service, so it registers itself.
+setDownloadPageResolver(() => officialDownloadUrl(desktopRegionService.getEdition()))

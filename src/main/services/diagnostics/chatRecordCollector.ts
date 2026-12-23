@@ -12,7 +12,7 @@ import { createAtomicWriteStream, remove } from '@main/utils/file'
 import { buildAgentSessionTopicId, extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { MessageData } from '@shared/data/types/message'
-import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
+import type { DoctorMessageIncident } from '@shared/types/doctorAgent'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { redactSecretText, redactSecretTokens } from '@shared/utils/redaction'
 
@@ -261,7 +261,9 @@ export function collectChatRecords(range: DiagnosticTimeRange, topicId?: string)
   return { candidates, warnings }
 }
 
-export function collectIncidentChatRecords(incident: DoctorAgentIncident): ChatRecordCollection & { topicId?: string } {
+export function collectIncidentChatRecords(
+  incident: DoctorMessageIncident
+): ChatRecordCollection & { topicId?: string } {
   const warnings = new Set<DiagnosticWarning>()
   const agent = isAgentSessionTopic(incident.topicId)
   const contextId = agent ? extractAgentSessionId(incident.topicId) : incident.topicId
