@@ -8,6 +8,7 @@ export const route = '/settings/appearance'
 
 const inputGroup = 'settings.messages.input.title'
 const messagesGroup = 'settings.messages.title'
+const processGroup = 'settings.messages.process_preview.section_title'
 
 export const entries: SettingsSearchEntry[] = [
   {
@@ -128,14 +129,21 @@ export const entries: SettingsSearchEntry[] = [
   {
     anchorId: 'thought-auto-collapse',
     titleKey: 'chat.settings.thought_auto_collapse.label',
-    groupKey: messagesGroup,
+    groupKey: processGroup,
     aliases: ['thinking', '思维链']
+  },
+  {
+    anchorId: 'keep-intermediate-text',
+    titleKey: 'settings.messages.keep_intermediate_text.label',
+    descriptionKey: 'settings.messages.keep_intermediate_text.hint',
+    groupKey: processGroup,
+    aliases: ['intermediate text', '中间文字', '过程说明']
   },
   {
     anchorId: 'expand-live-process',
     titleKey: 'settings.messages.expand_live_process.label',
     descriptionKey: 'settings.messages.expand_live_process.hint',
-    groupKey: messagesGroup,
+    groupKey: processGroup,
     aliases: ['tool calls', 'process group', '工具调用', '过程组', '实时展开']
   },
   {
