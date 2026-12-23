@@ -4,15 +4,15 @@ import { useTranslation } from 'react-i18next'
 
 import {
   Button,
-  ConfirmDialog,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  NormalTooltip
+  DropdownMenuTrigger
 } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
+import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import { TaskRunSummaryLine } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
@@ -58,9 +58,9 @@ export function ScheduledTaskToolInline({ result }: { result: ScheduledTaskResul
     <div className="my-2 flex w-full max-w-lg items-start gap-2.5 rounded-lg border border-border-subtle bg-card p-3">
       <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
       <div className="min-w-0 flex-1">
-        <div className="truncate font-medium text-foreground text-sm" title={result.name}>
-          {result.name}
-        </div>
+        <OverflowTitle title={result.name}>
+          <div className="truncate font-medium text-foreground text-sm">{result.name}</div>
+        </OverflowTitle>
         <div className="mt-1 text-muted-foreground text-xs" role="status">
           {isDeleted ? t('agent.tasks.card.deleted') : error ? t('agent.tasks.card.loadFailed') : t('common.loading')}
         </div>
@@ -89,7 +89,10 @@ function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  const agents = useMemo(() => [{ id: task.agentId, name: agent?.name ?? task.agentId }], [agent?.name, task])
+  const agents = useMemo(
+    () => [{ id: task.agentId, name: agent?.name ?? task.agentId, type: agent?.type }],
+    [agent?.name, agent?.type, task]
+  )
   const channelNames = (task.channelIds ?? []).map(
     (channelId) => channels.find((channel) => channel.id === channelId)?.name || channelId
   )
@@ -112,10 +115,10 @@ function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
       : getTriggerSummary(trigger, t)
   const nextRun = !isOnce && task.status === 'active' && task.nextRun ? formatNextRun(task.nextRun) : undefined
 
-  const runExclusive = async (operation: () => Promise<unknown>) => {
+  const runExclusive = async <T,>(operation: () => Promise<T>): Promise<T> => {
     setBusy(true)
     try {
-      await operation()
+      return await operation()
     } finally {
       setBusy(false)
     }
@@ -127,18 +130,16 @@ function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
     <div className="my-2 w-full max-w-lg rounded-lg border border-border-subtle bg-card p-3">
       <div className="flex items-center gap-2.5">
         <CalendarClock aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
-        <div className="min-w-0 flex-1 truncate font-medium text-foreground text-sm" title={task.name}>
-          {task.name}
-        </div>
+        <OverflowTitle title={task.name}>
+          <div className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">{task.name}</div>
+        </OverflowTitle>
         <span className="shrink-0 text-muted-foreground text-xs">{statusLabel}</span>
         <DropdownMenu>
-          <NormalTooltip content={t('common.more')}>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon-sm" disabled={busy} aria-label={t('common.more')}>
-                <MoreHorizontal aria-hidden="true" size={16} />
-              </Button>
-            </DropdownMenuTrigger>
-          </NormalTooltip>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="icon-sm" disabled={busy} aria-label={t('common.more')}>
+              <MoreHorizontal aria-hidden="true" size={16} />
+            </Button>
+          </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {!isCompleted ? (
               <DropdownMenuItem
@@ -218,14 +219,14 @@ function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
           />
         </Suspense>
       ) : null}
-      <ConfirmDialog
+      <TaskDeleteConfirmDialog
         open={deleteConfirmOpen}
         onOpenChange={setDeleteConfirmOpen}
-        title={t('agent.tasks.delete.confirm')}
-        confirmText={t('agent.tasks.delete.label')}
-        cancelText={t('agent.tasks.cancel')}
-        destructive
-        onConfirm={() => runExclusive(() => deleteTask(task.agentId, task.id))}
+        taskId={task.id}
+        busy={busy}
+        onConfirm={({ deleteConversations }) =>
+          runExclusive(() => deleteTask(task.agentId, task.id, { deleteConversations }))
+        }
       />
     </div>
   )

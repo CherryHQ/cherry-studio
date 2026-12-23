@@ -149,6 +149,16 @@ export const mcpRequestSchemas = {
     output: z.boolean()
   }),
   'mcp.request.cancel': defineRoute({ input: z.object({ requestId: z.uuid() }), output: z.void() }),
+  'mcp.package.get_resolved_config': defineRoute({
+    input: serverIdNonEmpty,
+    output: z
+      .object({
+        command: z.string(),
+        args: z.array(z.string()),
+        env: z.record(z.string(), z.string())
+      })
+      .nullable()
+  }),
   // Background MCP task control & input_required verification (persisted reads live on DataApi `/mcp-tasks`).
   'mcp.task.cancel': defineRoute({
     input: z.object({ taskId: z.string().min(1) }),

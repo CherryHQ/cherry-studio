@@ -107,6 +107,9 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
   'mcp.request.cancel': async ({ requestId }, { senderId }) => {
     if (senderId) application.get('McpRuntimeService').cancelDesktopRequest(senderId, requestId)
   },
+  // Legacy package launch preview resolution for trust confirmation.
+  'mcp.package.get_resolved_config': async ({ serverId }) =>
+    application.get('McpRuntimeService').getEffectivePackageLaunchConfig(serverId),
   // Background MCP task control & input_required verification.
   'mcp.task.cancel': async ({ taskId }) => application.get('McpTaskService').cancelTask(taskId),
   'mcp.task.respond_input': async (input) => application.get('McpTaskService').respondToTaskInput(input),

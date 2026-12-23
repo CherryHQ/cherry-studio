@@ -1,18 +1,18 @@
 import { useCallback, useMemo } from 'react'
 
-import { useInvalidateCache, useMutation, useQuery } from '@data/hooks/useDataApi'
+import { useDataChange, useInvalidateCache, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
-import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { CreateMcpServerDto, ListMcpServersQuery } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpTool } from '@shared/types/mcp'
 
 /**
  * MCP servers list hook — data fetching with optional filters and create mutation.
  */
 export const useMcpServers = (query?: ListMcpServersQuery, options: { enabled?: boolean } = {}) => {
-  const { data, isLoading, error, mutate } = useQuery('/mcp-servers', { query, enabled: options.enabled })
+  const { data, isLoading, error, mutate, refetch } = useQuery('/mcp-servers', { query, enabled: options.enabled })
+
+  useDataChange(options.enabled === false ? [] : '/mcp-servers', () => void refetch())
 
   const mcpServers = useMemo(() => data?.items ?? [], [data])
 
@@ -90,9 +90,13 @@ export const useScopedMcpServers = (
  * use refresh: ['/mcp-servers'] to auto-invalidate all /mcp-servers caches.
  */
 export const useMcpServer = (id: string) => {
-  const { data, isLoading } = useQuery('/mcp-servers', {
+  const { data, isLoading, refetch } = useQuery('/mcp-servers', {
     query: { id },
     enabled: !!id
+  })
+
+  useDataChange(id ? '/mcp-servers/:id' : [], (effects) => {
+    if (effects.some((effect) => !effect.entityIds || effect.entityIds.includes(id))) void refetch()
   })
 
   const { updateMcpServer } = useMcpServerMutations(id)
@@ -100,19 +104,6 @@ export const useMcpServer = (id: string) => {
   const server = useMemo(() => data?.items?.[0], [data])
 
   return { server, isLoading, updateMcpServer }
-}
-
-/**
- * Resolve auto-approval for a tool without plumbing the server prop through
- * every renderer. Reads the server list from the shared `/mcp-servers` SWR
- * query.
- */
-export const useIsToolAutoApproved = (tool: McpTool): boolean => {
-  const { mcpServers } = useMcpServers()
-  return useMemo(() => {
-    const server = mcpServers.find((s) => s.id === tool.serverId)
-    return server ? resolveMcpSourceToolAccess(server, tool).approval === 'auto' : false
-  }, [mcpServers, tool])
 }
 
 /**

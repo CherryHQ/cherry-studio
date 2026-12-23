@@ -38,7 +38,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePersistCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { EmptyState, LoadingState } from '@renderer/components/chat/primitives'
-import type { CommandContextMenuExtraItem } from '@renderer/components/command'
+import type { MenuAction } from '@renderer/components/command'
 import FileCommentBox from '@renderer/components/FileCommentBox'
 import type { LineComment } from '@renderer/components/FileEditor'
 import { canProduceSelectionReference, FilePreview, hasRenderedFilePreview } from '@renderer/components/FilePreview'
@@ -51,6 +51,7 @@ import { useFileObservation } from '@renderer/hooks/useFileObservation'
 import { useFileSize } from '@renderer/hooks/useFileSize'
 import { useIsTextFile } from '@renderer/hooks/useIsTextFile'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { toast } from '@renderer/services/toast'
 import {
   type ComposerFileReference,
@@ -402,6 +403,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
                 ? { label: t('common.saved'), icon: Check, tone: 'text-muted-foreground', spinning: false }
                 : null
       : null
+  const [saveStatusRef, saveStatusOverflows] = useTextOverflow<HTMLSpanElement>(saveStatus?.label ?? '')
   const editorDraft = editMode === 'edit' && fileSession?.status === 'ready' ? fileSession.draft : ''
   const wordWrapUnavailable = useMemo(() => hasUnwrappableLine(editorDraft), [editorDraft])
 
@@ -525,7 +527,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   }, [copyFileContent])
 
   const getFileTreeMenuItems = useCallback(
-    async (node: FileTreeNode): Promise<readonly CommandContextMenuExtraItem[]> => {
+    async (node: FileTreeNode): Promise<readonly MenuAction[]> => {
       const targetPath = getFileTreeNodeTargetPath(workspacePath, node)
       if (!targetPath) return []
 
@@ -663,14 +665,14 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     if (key === activeTabKey) onPreviewClose()
     else onCloseFileTab?.(tab)
   }
-  const getTabMenuItems = async (key: string): Promise<readonly CommandContextMenuExtraItem[]> => {
+  const getTabMenuItems = async (key: string): Promise<readonly MenuAction[]> => {
     const tab = findTab(key)
     if (!tab) return []
-    const closeItem = (id: string, label: string, onSelect: () => void): CommandContextMenuExtraItem => ({
-      type: 'item',
+    const closeItem = (id: string, label: string, onSelect: () => void): MenuAction => ({
+      type: 'command',
       id: `artifact-pane.tab.${id}`,
       label,
-      onSelect
+      run: onSelect
     })
     return [
       ...(await fileMenus.getTabMenuItems({ selection: tab, active: key === activeTabKey })),
@@ -891,7 +893,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
               </div>
             </div>
             {saveStatus && (
-              <Tooltip content={saveStatus.label} delay={800}>
+              <Tooltip content={saveStatus.label} delay={800} isOpen={saveStatusOverflows ? undefined : false}>
                 <span
                   role="status"
                   aria-live="polite"
@@ -902,7 +904,9 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
                     aria-hidden
                     className={saveStatus.spinning ? 'motion-safe:animate-spin' : undefined}
                   />
-                  <span className="max-w-28 truncate">{saveStatus.label}</span>
+                  <span ref={saveStatusRef} className="max-w-28 truncate">
+                    {saveStatus.label}
+                  </span>
                 </span>
               </Tooltip>
             )}

@@ -35,7 +35,11 @@ import {
 } from '@renderer/utils/input'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
-import type { ComposerShortcut, ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
+import type {
+  ComposerShortcut,
+  ContextUsageDisplayFormat,
+  HtmlArtifactDefaultView
+} from '@shared/data/preference/preferenceTypes'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
 import { SettingRowTitleSmall, SettingSwitch } from './settingsPanelPrimitives'
@@ -74,7 +78,6 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   const resolvedSendShortcut = resolveSendShortcut(storedSendShortcut)
   const resolvedNewlineShortcut = resolveNewlineShortcut(newlineShortcut, resolvedSendShortcut)
   const resolvedSteerShortcut = resolveSteerShortcut(steerShortcut, resolvedSendShortcut, resolvedNewlineShortcut)
-  const [promptSuggestions, setPromptSuggestions] = usePreference('agent.input.suggestions.enabled')
   const [enableSpellCheck, setEnableSpellCheck] = usePreference('app.spell_check.enabled')
   const [spellCheckLanguages, setSpellCheckLanguages] = usePreference('app.spell_check.languages')
   const [messageFont, setMessageFont] = usePreference('chat.message.font')
@@ -86,6 +89,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   const [keepIntermediateAssistantText, setKeepIntermediateAssistantText] = usePreference(
     'chat.message.keep_intermediate_text'
   )
+  const [expandLiveProcess, setExpandLiveProcess] = usePreference('chat.message.expand_live_process')
   const [userMessageDefaultExpanded, setUserMessageDefaultExpanded] = usePreference(
     'chat.message.user_content.default_expanded'
   )
@@ -116,6 +120,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
     themeLight: 'chat.code.viewer.theme_light',
     themeDark: 'chat.code.viewer.theme_dark'
   })
+  const [htmlDefaultView, setHtmlDefaultView] = usePreference('chat.code.html_artifact.default_view')
   const [codeFancyBlock, setCodeFancyBlock] = usePreference('chat.code.fancy_block')
   const wideMode = !narrowMode
   const setWideMode = (checked: boolean) => setNarrowMode(!checked)
@@ -254,17 +259,6 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
                 ))}
               </SelectContent>
             </Select>
-          </SettingRow>
-          <SettingDivider className={settingsFlatDividerClassName} />
-          <SettingRow id="setting-agent-prompt-suggestions" className="scroll-mt-6">
-            <SettingRowTitleSmall hint={t('agent.input.suggestions.hint')}>
-              {t('agent.input.suggestions.label')}
-            </SettingRowTitleSmall>
-            <Switch
-              aria-label={t('agent.input.suggestions.label')}
-              checked={promptSuggestions}
-              onCheckedChange={(checked) => void setPromptSuggestions(checked)}
-            />
           </SettingRow>
           <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-spell-check" className="scroll-mt-6">
@@ -407,6 +401,15 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               onCheckedChange={setKeepIntermediateAssistantText}
               label={t('settings.messages.keep_intermediate_text.label')}
               hint={t('settings.messages.keep_intermediate_text.hint')}
+            />
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow id="setting-appearance-expand-live-process" className="scroll-mt-6">
+            <SettingSwitch
+              checked={expandLiveProcess}
+              onCheckedChange={setExpandLiveProcess}
+              label={t('settings.messages.expand_live_process.label')}
+              hint={t('settings.messages.expand_live_process.hint')}
             />
           </SettingRow>
           <SettingDivider className={settingsFlatDividerClassName} />
@@ -576,6 +579,29 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               label={t('chat.settings.code_fancy_block.label')}
               hint={t('chat.settings.code_fancy_block.tip')}
             />
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow id="setting-appearance-html-artifact-default-view" className="scroll-mt-6">
+            <SettingRowTitleSmall
+              className={codeFancyBlock ? undefined : 'text-muted-foreground'}
+              hint={t('chat.settings.html_artifact_default_view.tip')}>
+              {t('chat.settings.html_artifact_default_view.label')}
+            </SettingRowTitleSmall>
+            <Select
+              value={htmlDefaultView}
+              onValueChange={(value) => void setHtmlDefaultView(value as HtmlArtifactDefaultView)}>
+              <SelectTrigger
+                disabled={!codeFancyBlock}
+                aria-label={t('chat.settings.html_artifact_default_view.label')}
+                size="sm"
+                className={settingsFlatFieldClassName}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="text-sm">
+                <SelectItem value="preview">{t('html_artifacts.preview')}</SelectItem>
+                <SelectItem value="code">{t('html_artifacts.code')}</SelectItem>
+              </SelectContent>
+            </Select>
           </SettingRow>
           <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-code-editor-enabled" className="scroll-mt-6">

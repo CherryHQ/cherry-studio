@@ -1,13 +1,15 @@
 import { application } from '@application'
 import { antigravityInstaller } from '@cherrystudio/agent-runtime-antigravity-acp/cli'
+import { claudeSelfUpgrade } from '@cherrystudio/agent-runtime-claude-code/cli'
 import { codeBuddyCli } from '@cherrystudio/agent-runtime-codebuddy-acp/cli'
 import { dshCli } from '@cherrystudio/agent-runtime-deepseek-harness-acp/cli'
 import { hermesCli, hermesInstaller } from '@cherrystudio/agent-runtime-hermes-acp/cli'
 import { kiroCli, kiroInstaller } from '@cherrystudio/agent-runtime-kiro-acp/cli'
 import { openClawCli } from '@cherrystudio/agent-runtime-openclaw-acp/cli'
+import { openCodeSelfUpgrade } from '@cherrystudio/agent-runtime-opencode-acp/cli'
 import { traeCli, traeInstall } from '@cherrystudio/agent-runtime-trae-acp/cli'
 import { vibeCli, vibeInstall } from '@cherrystudio/agent-runtime-vibe-acp/cli'
-import type { CliInstaller, CliInstallPlan } from '@cherrystudio/agent-runtime/cli'
+import type { CliInstaller, CliInstallPlan, CliSelfUpgrade } from '@cherrystudio/agent-runtime/cli'
 
 export const presetInstallRecipe: ReadonlyMap<string, (platform: string) => CliInstallPlan | undefined> = new Map<
   string,
@@ -31,6 +33,15 @@ export const cliInstallers: ReadonlyMap<string, CliInstaller & { file?: () => st
     { ...antigravityInstaller, file: () => application.getPath('external.antigravity.cli.file') }
   ],
   [hermesInstaller.executable, hermesInstaller]
+])
+
+export const cliSelfUpgraders: ReadonlyMap<string, CliSelfUpgrade> = new Map<string, CliSelfUpgrade>([
+  [claudeSelfUpgrade.executable, claudeSelfUpgrade],
+  [openCodeSelfUpgrade.executable, openCodeSelfUpgrade],
+  ...[...cliInstallers.values()].flatMap(
+    (installer): Array<[string, CliSelfUpgrade]> =>
+      installer.upgrade ? [[installer.executable, { executable: installer.executable, ...installer.upgrade }]] : []
+  )
 ])
 
 export async function stopAgentHostForUninstall(presetId: string): Promise<boolean> {

@@ -1,13 +1,14 @@
 import dayjs from 'dayjs'
-import { ArrowUpRight, MousePointerClick, Sparkle, Target, Terminal } from 'lucide-react'
+import { ArrowUpRight, MessagesSquare, Sparkle, Target, Terminal } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Checkbox, Tooltip } from '@cherrystudio/ui'
+import { Checkbox, Tooltip } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
 import { deriveCherryIpStateFromMessage } from '@renderer/components/Avatar/deriveCherryIpState'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { useTheme } from '@renderer/hooks/useTheme'
 import type { Model } from '@renderer/types/model'
 import { getModelLogoRef } from '@renderer/utils/model'
@@ -23,6 +24,7 @@ import {
   useOptionalMessageListActions,
   useOptionalMessageListItemActivityState
 } from '../MessageListProvider'
+import { getSessionDeliveryProblem } from '../tools/agent/sessionDeliveryStatus'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
 import MessageAvatar, { MESSAGE_MODEL_AVATAR_ICON_CLASS, MessageAvatarFrame } from './MessageAvatar'
@@ -42,11 +44,14 @@ interface Props {
 const GoalRoundBadge: FC<{ round: number }> = ({ round }) => {
   const { t } = useTranslation()
   const label = t('agent.session_turn_origin.goal_round', { round })
+  const [labelRef, labelOverflows] = useTextOverflow<HTMLSpanElement>(label)
   return (
-    <Tooltip content={label}>
+    <Tooltip content={label} isOpen={labelOverflows ? undefined : false}>
       <span className="text-foreground-tertiary flex h-5 max-w-[min(18rem,45vw)] min-w-0 items-center gap-1 text-xs">
         <Target aria-hidden="true" className="size-3.5 shrink-0" />
-        <span className="min-w-0 truncate">{label}</span>
+        <span ref={labelRef} className="min-w-0 truncate">
+          {label}
+        </span>
       </span>
     </Tooltip>
   )
@@ -63,21 +68,17 @@ export const AgentSessionDeliveryBadge: FC<{
     agent: senderAgentLabel,
     session: senderSessionLabel
   })
-  const failed = delivery.status === 'failed' || delivery.outcome === 'failed'
-  const failureLabel = failed ? t('agent.session_delivery.status.failed') : undefined
-  const failureReason = failed ? delivery.error?.message : undefined
+  const [senderRef, senderOverflows] = useTextOverflow<HTMLSpanElement>(senderLabel)
+  const failureLabel = getSessionDeliveryProblem(delivery.status, delivery.outcome, t)
+  const failureReason = failureLabel ? delivery.error?.message : undefined
   const label = failureLabel ? `${senderLabel} · ${failureLabel}` : senderLabel
   const content = (
     <>
-      <MousePointerClick aria-hidden="true" className="size-3.5 shrink-0" />
-      <span className="min-w-0 truncate">{senderLabel}</span>
-      {failureLabel && (
-        <Badge
-          variant="outline"
-          className="h-5 shrink-0 border-error-border bg-error-subtle px-1.5 text-error-subtle-foreground">
-          {failureLabel}
-        </Badge>
-      )}
+      <MessagesSquare aria-hidden="true" className="size-3.5 shrink-0" />
+      <span ref={senderRef} className="min-w-0 truncate">
+        {senderLabel}
+      </span>
+      {failureLabel && <span className="shrink-0 text-xs text-error">{failureLabel}</span>}
       {actions?.navigateToRoute ? <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" /> : null}
     </>
   )
@@ -88,7 +89,9 @@ export const AgentSessionDeliveryBadge: FC<{
   }
 
   return (
-    <Tooltip content={failureReason ? `${label} · ${failureReason}` : label}>
+    <Tooltip
+      content={failureReason ? `${label} · ${failureReason}` : label}
+      isOpen={senderOverflows || failureReason ? undefined : false}>
       {actions?.navigateToRoute ? (
         <button
           type="button"

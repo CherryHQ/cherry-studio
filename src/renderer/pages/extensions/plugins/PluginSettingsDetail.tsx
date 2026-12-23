@@ -1,16 +1,20 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowLeft, ChevronRight, ExternalLink, MoreHorizontal, Trash2 } from 'lucide-react'
+import {
+  AlertCircle,
+  FolderOpen,
+  RotateCcw,
+  ArrowLeft,
+  ChevronRight,
+  ExternalLink,
+  MoreHorizontal,
+  Trash2
+} from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
-import {
-  getPluginI18nNamespace,
-  PluginScopeProvider,
-  type SettingsFieldSchema,
-  type UiPluginRegistry,
-  useUiPluginRegistrySnapshot
-} from '@cherrystudio/plugin-sdk/ui'
+import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
+import { getPluginI18nNamespace, type SettingsFieldSchema } from '@cherrystudio/plugin-sdk/ui'
 import {
   Badge,
   Button,
@@ -22,14 +26,20 @@ import {
   DropdownMenuTrigger,
   EmptyState,
   Input,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Switch
+  Switch,
+  Tooltip
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
 import {
   settingsControlClasses,
   settingsFlatDividerClassName,
@@ -43,25 +53,58 @@ import {
   SettingsContentColumn,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
+import { usePluginAccess } from '@renderer/hooks/usePluginAccess'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
   clearPluginUiPersistCache,
   uiPluginRegistry,
-  usePluginNamespaceTranslation
+  usePluginNamespaceTranslation,
+  type UiPluginRegistry,
+  useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
+import { builtinToolLabelKey } from '@shared/ai/tools/cherryToolIdentity'
+import type { ComponentChange } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { OutputFor } from '@shared/ipc/types'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
+import McpPermissionTable from '../mcp/McpPermissionTable'
 import { usePluginCatalogCacheActions } from './usePluginCatalog'
 
 const INITIAL_VISIBLE_SKILLS = 6
 const SUBTITLE_OVERFLOW_TOLERANCE_PX = 1
 
-function isSubtitleTruncated(element: Pick<HTMLElement, 'scrollHeight' | 'clientHeight'>): boolean {
-  return element.scrollHeight - element.clientHeight > SUBTITLE_OVERFLOW_TOLERANCE_PX
+function isSubtitleTruncated(
+  element: Pick<HTMLElement, 'scrollHeight' | 'clientHeight' | 'scrollWidth' | 'clientWidth'>
+): boolean {
+  return (
+    element.scrollHeight - element.clientHeight > SUBTITLE_OVERFLOW_TOLERANCE_PX ||
+    element.scrollWidth - element.clientWidth > SUBTITLE_OVERFLOW_TOLERANCE_PX
+  )
+}
+
+interface SchemaSection {
+  readonly sectionKey: string
+  readonly fields: readonly SettingsFieldSchema[]
+}
+
+function groupSchemaFields(schema: readonly SettingsFieldSchema[]): readonly SchemaSection[] {
+  const sections: { sectionKey: string; fields: SettingsFieldSchema[] }[] = []
+  const byKey = new Map<string, { sectionKey: string; fields: SettingsFieldSchema[] }>()
+  for (const field of schema) {
+    const key = field.sectionKey ?? ''
+    let section = byKey.get(key)
+    if (!section) {
+      section = { sectionKey: key, fields: [] }
+      byKey.set(key, section)
+      sections.push(section)
+    }
+    section.fields.push(field)
+  }
+  return sections
 }
 
 interface PluginSchemaFieldRowProps {
@@ -84,6 +127,7 @@ function PluginSchemaFieldRow({
   onChange
 }: PluginSchemaFieldRowProps) {
   const { t } = usePluginNamespaceTranslation(pluginId)
+  const { t: tApp } = useTranslation()
   const resolvedValue = value !== undefined ? value : field.defaultValue
   const stringValue = typeof resolvedValue === 'string' ? resolvedValue : ''
   const textValue =
@@ -131,6 +175,51 @@ function PluginSchemaFieldRow({
     }, 250)
   }
 
+  const handleReset = () => {
+    if (pendingTimerRef.current !== null) {
+      window.clearTimeout(pendingTimerRef.current)
+      pendingTimerRef.current = null
+    }
+    if (field.type === 'number') {
+      setDraft(typeof field.defaultValue === 'number' ? String(field.defaultValue) : '')
+    } else if (field.type === 'string') {
+      setDraft(typeof field.defaultValue === 'string' ? field.defaultValue : '')
+    }
+    onEdit(field.key, generation, false)
+    onChange(field.defaultValue)
+  }
+
+  const handlePickDirectory = async () => {
+    try {
+      const parsedPath = AbsoluteFilePathSchema.safeParse(draft.trim())
+      const selected = await ipcApi.request(
+        'file.select_folder',
+        parsedPath.success ? { defaultPath: parsedPath.data } : {}
+      )
+      if (selected) {
+        if (pendingTimerRef.current !== null) {
+          window.clearTimeout(pendingTimerRef.current)
+          pendingTimerRef.current = null
+        }
+        setDraft(selected)
+        onEdit(field.key, generation, false)
+        if (selected !== resolvedValue) onChange(selected)
+      }
+    } catch {
+      // Ignore native folder dialog errors or cancellations.
+    }
+  }
+
+  const isDefault =
+    field.type === 'number'
+      ? Number(resolvedValue) === Number(field.defaultValue)
+      : field.type === 'string'
+        ? (typeof resolvedValue === 'string' ? resolvedValue : '') ===
+          (typeof field.defaultValue === 'string' ? field.defaultValue : '')
+        : resolvedValue === field.defaultValue
+  const canReset = field.type !== 'boolean' && !isDefault
+  const isMono = field.inputKind === 'code' || field.inputKind === 'path'
+
   return (
     <SettingRow>
       <div className="min-w-0 flex-1">
@@ -140,18 +229,53 @@ function PluginSchemaFieldRow({
         )}
       </div>
       <div className="shrink-0">
+        {canReset && (
+          <Tooltip content={tApp('settings.plugins.resetField')} asChild>
+            <Button
+              disabled={disabled}
+              variant="ghost"
+              size="sm"
+              aria-label={tApp('settings.plugins.resetField')}
+              onClick={handleReset}>
+              <RotateCcw className="size-3.5" />
+            </Button>
+          </Tooltip>
+        )}
         {field.type === 'boolean' && (
           <Switch
             size="sm"
-            disabled={disabled}
             checked={Boolean(resolvedValue)}
+            disabled={disabled}
             onCheckedChange={(checked) => onChange(checked)}
           />
         )}
-        {field.type === 'string' && (
+        {field.type === 'string' && field.inputKind === 'directory' && (
+          <InputGroup className={cn('h-8 bg-transparent dark:bg-input/30', settingsControlClasses.field)}>
+            <InputGroupInput
+              className="font-mono text-xs"
+              placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
+              value={draft}
+              disabled={disabled}
+              onChange={(event) => scheduleCommitText(event.target.value)}
+              onBlur={() => commitText(draft)}
+            />
+            <InputGroupAddon align="inline-end">
+              <Tooltip content={tApp('settings.plugins.chooseDirectory')} asChild>
+                <InputGroupButton
+                  size="icon-xs"
+                  aria-label={tApp('settings.plugins.chooseDirectory')}
+                  disabled={disabled}
+                  onClick={() => void handlePickDirectory()}>
+                  <FolderOpen className="size-3.5" />
+                </InputGroupButton>
+              </Tooltip>
+            </InputGroupAddon>
+          </InputGroup>
+        )}
+        {field.type === 'string' && field.inputKind !== 'directory' && (
           <Input
             disabled={disabled}
-            className={cn('h-8 text-sm', settingsControlClasses.field)}
+            className={cn('h-8 text-sm', isMono && 'font-mono', settingsControlClasses.field)}
             placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
             value={draft}
             onChange={(event) => scheduleCommitText(event.target.value)}
@@ -190,13 +314,15 @@ function PluginSchemaFieldRow({
   )
 }
 
-function getTransportLabel(type: 'stdio' | 'sse' | 'streamableHttp'): string {
+type PluginTransport = PluginCatalogItem['mcpServers'][number]['type']
+
+function getTransportLabel(type: Exclude<PluginTransport, 'inMemory'>): string {
   if (type === 'streamableHttp') return 'Streamable HTTP'
   if (type === 'sse') return 'SSE'
   return 'stdio'
 }
 
-function getTransportBadgeClass(type: 'stdio' | 'sse' | 'streamableHttp'): string {
+function getTransportBadgeClass(type: PluginTransport): string {
   if (type === 'sse') return 'border border-success-border bg-success-subtle text-success-subtle-foreground'
   if (type === 'streamableHttp') return 'border border-info-border bg-info-subtle text-info-subtle-foreground'
   return 'border-0 bg-muted text-muted-foreground'
@@ -213,9 +339,10 @@ export function PluginSettingsDetail(props: PluginSettingsDetailProps) {
 
 function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: PluginSettingsDetailProps) {
   const { t } = useTranslation()
+  const { t: tPlugin } = usePluginNamespaceTranslation(pluginId)
   const navigate = useNavigate()
   const snapshot = useUiPluginRegistrySnapshot(registry)
-  void snapshot.version
+  snapshot.version
   const { getCachedPlugin, syncCachedPlugin, patchCachedPlugin } = usePluginCatalogCacheActions()
   const getCachedPluginRef = useRef(getCachedPlugin)
   getCachedPluginRef.current = getCachedPlugin
@@ -229,11 +356,12 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const [uninstalling, setUninstalling] = useState(false)
   const [toggling, setToggling] = useState(false)
   const [confirmClearDataOpen, setConfirmClearDataOpen] = useState(false)
-  const [confirmUninstallOpen, setConfirmUninstallOpen] = useState(false)
+  const [uninstallDialog, setUninstallDialog] = useState<'confirm' | 'cleanup' | null>(null)
   const [showAllSkills, setShowAllSkills] = useState(false)
   const subtitleRef = useRef<HTMLParagraphElement>(null)
   const [subtitleOverflowing, setSubtitleOverflowing] = useState(false)
   const [subtitleExpanded, setSubtitleExpanded] = useState(false)
+  const [settingsRevision, setSettingsRevision] = useState(0)
   const [settings, setSettings] = useState<OutputFor<'plugin.settings.get'> | null>(null)
   const currentSettings = useRef(settings)
   const [settingsReady, setSettingsReady] = useState(false)
@@ -268,12 +396,13 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   }, [])
 
   const entry = registry.getSettingsPage(pluginId)
+  const pluginIcon = registry.getPluginIcon(pluginId)
   const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
   const title = entry
     ? String(
         t(entry.contribution.titleKey, {
           ns: pluginNs,
-          defaultValue: pluginId
+          defaultValue: catalogItem?.display?.displayName ?? pluginId
         })
       )
     : (catalogItem?.display?.displayName ?? pluginId)
@@ -286,9 +415,10 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       )
     : undefined
   const CustomComponent = entry?.contribution.component
+  const componentPlacement = entry?.contribution.componentPlacement ?? 'bottom'
+  const schemaSections = entry?.contribution.schema ? groupSchemaFields(entry.contribution.schema) : []
   const hasContent = Boolean(entry || catalogItem)
   const notFound = !loading && !hasContent
-  const hasSchema = Boolean(entry?.contribution.schema && entry.contribution.schema.length > 0)
 
   const reloadCatalogItem = useCallback(async () => {
     try {
@@ -296,8 +426,10 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       const nextItem = item ?? null
       setCatalogItem(nextItem)
       syncCachedPlugin(pluginId, nextItem)
+      return nextItem
     } catch {
       // Preserve current catalog item on transient read failure.
+      return undefined
     }
   }, [pluginId, syncCachedPlugin])
 
@@ -349,7 +481,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   useIpcOn('plugin.storage_cleared', (event) => {
     if (event.pluginId !== pluginId || event.scope !== 'data') return
     if (currentSettings.current && event.generation <= currentSettings.current.generation) return
-    clearPluginUiPersistCache(pluginId)
+    clearPluginUiPersistCache(pluginId, 'data')
     updateSettings({ generation: event.generation, values: {} })
     markSettingsReady()
     void reloadSettings()
@@ -368,6 +500,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       return
     }
     const current = catalogItemRef.current
+    if (!current) setUninstallDialog(null)
     setCatalogItem((prev) => (prev ? { ...prev, ...summary } : prev))
     patchCachedPlugin(pluginId, summary)
     if (!current || summary.version !== current.version) {
@@ -402,6 +535,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     updateSettings({ generation, values: { ...current.values, [key]: nextValue } })
     try {
       await ipcApi.request('plugin.settings.set', { pluginId, key, value: nextValue, generation })
+      setSettingsRevision((rev) => rev + 1)
     } catch {
       const latest = currentSettings.current
       if (latest?.generation !== generation) return
@@ -448,8 +582,9 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     setClearingData(true)
     try {
       await ipcApi.request('plugin.clear_data', { pluginId })
-      clearPluginUiPersistCache(pluginId)
+      clearPluginUiPersistCache(pluginId, 'data')
       await reloadSettings()
+      setSettingsRevision((rev) => rev + 1)
       setConfirmClearDataOpen(false)
       toast.success({ title: t('settings.plugins.clearDataSuccess', { name: title }) })
     } catch {
@@ -463,16 +598,43 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const handleConfirmUninstall = async () => {
     setUninstalling(true)
     try {
-      await ipcApi.request('plugin.uninstall', { pluginId })
+      await ipcApi.request(
+        'plugin.uninstall',
+        uninstallDialog === 'cleanup' ? { pluginId, cleanupOnly: true } : { pluginId }
+      )
       clearPluginUiPersistCache(pluginId)
       syncCachedPlugin(pluginId, null)
-      setConfirmUninstallOpen(false)
+      setUninstallDialog(null)
       toast.success({ title: t('settings.plugins.uninstallSuccess', { name: title }) })
       void navigate({ to: '/app/marketplace/plugins' })
+      return true
     } catch {
       toast.error({ title: t('settings.plugins.uninstallFailed', { name: title }) })
+      const installed = await reloadCatalogItem()
+      setUninstallDialog(installed ? null : 'cleanup')
+      return Boolean(installed)
     } finally {
       setUninstalling(false)
+    }
+  }
+
+  const hasBuiltinComponents = Boolean(
+    catalogItem?.builtin && (catalogItem.skills.length || catalogItem.mcpServers.length)
+  )
+  const {
+    data: access,
+    isLoading: loadingAccess,
+    mutate: mutateAccess
+  } = usePluginAccess(pluginId, hasBuiltinComponents)
+  const [savingComponent, setSavingComponent] = useState(false)
+  const toggleComponent = async (body: ComponentChange) => {
+    setSavingComponent(true)
+    try {
+      await mutateAccess(await ipcApi.request('plugin.access.patch', { pluginId, change: body }), false)
+    } catch {
+      toast.error({ title: t('common.save_failed') })
+    } finally {
+      setSavingComponent(false)
     }
   }
 
@@ -483,7 +645,22 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const isExternalPackage = Boolean(catalogItem && !catalogItem.builtin)
   const isBusy = clearingCache || clearingData || uninstalling
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
+  const componentLocked = !access || !isEnabled || savingComponent || isBusy || toggling
   const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
+  const customCard = CustomComponent ? (
+    <section className="mt-8 px-4 first:mt-6">
+      {entry?.contribution.componentTitleKey && (
+        <div className="mb-2.5">
+          <SettingTitle>{tPlugin(entry.contribution.componentTitleKey)}</SettingTitle>
+        </div>
+      )}
+      <ErrorBoundary>
+        <PluginScopeProvider pluginId={pluginId}>
+          <CustomComponent pluginId={pluginId} enabled={isEnabled} settingsRevision={settingsRevision} />
+        </PluginScopeProvider>
+      </ErrorBoundary>
+    </section>
+  ) : null
 
   const lastSubtitleTextRef = useRef(subtitleText)
 
@@ -499,7 +676,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       setSubtitleOverflowing(false)
       return
     }
-    // Only the clamped paragraph exposes the difference between visible and full height.
+    // Measure the collapsed preview because it can clip text vertically or horizontally.
     if (subtitleExpanded) return
 
     let cancelled = false
@@ -567,13 +744,23 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
               onClick={() => void navigate({ to: '/app/marketplace/plugins' })}>
               <ArrowLeft className="size-4" />
             </Button>
-            {display?.logoDataUrl && (
+            {display?.logoDataUrl ? (
               <img
                 src={display.logoDataUrl}
                 alt={display.displayName}
                 className="size-9 shrink-0 rounded-lg border border-border-subtle object-contain p-1"
               />
-            )}
+            ) : pluginIcon ? (
+              <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border-subtle p-1">
+                <PluginIcon
+                  icon={pluginIcon.icon}
+                  svgIcon={pluginIcon.svgIcon}
+                  prefer="svgIcon"
+                  size={22}
+                  className="size-full object-contain"
+                />
+              </span>
+            ) : null}
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <h1 className="truncate text-[22px] leading-7 font-semibold tracking-tight text-foreground">{title}</h1>
@@ -598,7 +785,10 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                 <div className="mt-1">
                   <p
                     ref={subtitleRef}
-                    className={cn('text-[13px] leading-5 text-muted-foreground', !subtitleExpanded && 'line-clamp-3')}>
+                    className={cn(
+                      'text-[13px] leading-5 wrap-anywhere text-muted-foreground select-text',
+                      !subtitleExpanded && 'line-clamp-3'
+                    )}>
                     {subtitleText}
                   </p>
                   {(subtitleExpanded || subtitleOverflowing) && (
@@ -650,7 +840,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                     <DropdownMenuItem
                       disabled={isBusy}
                       className="text-destructive focus:text-destructive"
-                      onSelect={() => setConfirmUninstallOpen(true)}>
+                      onSelect={() => setUninstallDialog('confirm')}>
                       <Trash2 className="lucide-custom size-3.5" />
                       <span>{t('settings.plugins.uninstall')}</span>
                     </DropdownMenuItem>
@@ -668,6 +858,15 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
         <EmptyState compact title={t('settings.plugins.notFound')} className="py-16" />
       ) : (
         <div>
+          {catalogItem?.runtimeState === 'faulted' && catalogItem.lastError && (
+            <div className="mt-6 flex items-start gap-2.5 px-4 text-xs text-error">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <div className="min-w-0 break-all">{catalogItem.lastError}</div>
+            </div>
+          )}
+
+          {componentPlacement === 'top' && customCard}
+
           {display?.starterPrompts && display.starterPrompts.length > 0 && (
             <SettingGroup variant="plain" className="mt-6 border-t-0 px-4 pt-0">
               <SettingTitle>{t('settings.plugins.starterPrompts')}</SettingTitle>
@@ -693,42 +892,60 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                 const targetSkillId = skill.installedSkillId
                 return (
                   <div key={skill.id}>
-                    <SettingRow
-                      role={targetSkillId ? 'button' : undefined}
-                      tabIndex={targetSkillId ? 0 : undefined}
-                      onClick={
-                        targetSkillId
-                          ? () =>
-                              void navigate({
-                                to: '/app/marketplace/skills/$skillId',
-                                params: { skillId: targetSkillId }
-                              })
-                          : undefined
-                      }
-                      onKeyDown={
-                        targetSkillId
-                          ? (event) => {
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                event.preventDefault()
+                    <div className="flex items-center gap-3">
+                      <SettingRow
+                        role={targetSkillId ? 'button' : undefined}
+                        tabIndex={targetSkillId ? 0 : undefined}
+                        onClick={
+                          targetSkillId
+                            ? () =>
                                 void navigate({
                                   to: '/app/marketplace/skills/$skillId',
                                   params: { skillId: targetSkillId }
                                 })
+                            : undefined
+                        }
+                        onKeyDown={
+                          targetSkillId
+                            ? (event) => {
+                                if (event.key === 'Enter' || event.key === ' ') {
+                                  event.preventDefault()
+                                  void navigate({
+                                    to: '/app/marketplace/skills/$skillId',
+                                    params: { skillId: targetSkillId }
+                                  })
+                                }
                               }
-                            }
-                          : undefined
-                      }
-                      className={cn('py-1.5', targetSkillId && 'cursor-pointer rounded-md hover:bg-muted/40')}>
-                      <div className="min-w-0 flex-1">
-                        <SettingRowTitle className="truncate font-medium">{skill.name}</SettingRowTitle>
-                        {skill.description && (
-                          <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
-                            {skill.description}
-                          </p>
+                            : undefined
+                        }
+                        className={cn(
+                          'min-w-0 flex-1 py-1.5',
+                          targetSkillId && 'cursor-pointer rounded-md hover:bg-muted/40'
+                        )}>
+                        <div className="min-w-0 flex-1">
+                          <SettingRowTitle className="truncate font-medium">{skill.name}</SettingRowTitle>
+                          {skill.description && (
+                            <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
+                              {skill.description}
+                            </p>
+                          )}
+                        </div>
+                        {targetSkillId && (
+                          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                         )}
-                      </div>
-                      {targetSkillId && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
-                    </SettingRow>
+                      </SettingRow>
+                      {catalogItem?.builtin && (
+                        <Switch
+                          size="xs"
+                          aria-label={skill.name}
+                          checked={!access?.disabledSkills.includes(skill.id)}
+                          disabled={componentLocked}
+                          onCheckedChange={(next) =>
+                            void toggleComponent({ kind: 'skill', name: skill.id, enabled: next })
+                          }
+                        />
+                      )}
+                    </div>
                     <SettingDivider className={settingsFlatDividerClassName} />
                   </div>
                 )
@@ -754,6 +971,53 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
               <SettingTitle>{t('settings.plugins.mcpServersSection', { count: mcpServers.length })}</SettingTitle>
               <SettingDivider className={settingsFlatDividerClassName} />
               {mcpServers.map((server) => {
+                if (catalogItem?.builtin && server.tools) {
+                  const settings = access?.servers[server.name]
+                  if (!settings) {
+                    return (
+                      <div key={server.name} role="status" className="text-sm text-muted-foreground">
+                        {loadingAccess ? t('common.loading') : t('settings.mcp.runtimeStatus.unavailable')}
+                      </div>
+                    )
+                  }
+                  const locked = componentLocked || !settings.enabled
+                  const changeTool = (name: string, field: 'enabled' | 'autoApprove', value: boolean | null) =>
+                    void toggleComponent({ kind: 'tool', server: server.name, name, field, value })
+                  return (
+                    <div key={server.name} className="pb-3">
+                      <SettingRow>
+                        <SettingRowTitle>
+                          {title} <span className="ml-2 font-mono text-xs text-muted-foreground">{server.name}</span>
+                        </SettingRowTitle>
+                        <Switch
+                          size="sm"
+                          aria-label={title + ' · ' + server.name}
+                          checked={settings.enabled}
+                          disabled={componentLocked}
+                          onCheckedChange={(next) =>
+                            void toggleComponent({ kind: 'server', server: server.name, enabled: next })
+                          }
+                        />
+                      </SettingRow>
+                      <McpPermissionTable
+                        data={server.tools.map((name) => ({
+                          id: name,
+                          name,
+                          title: t(builtinToolLabelKey(name), { defaultValue: name })
+                        }))}
+                        nameLabel={t('settings.mcp.tools.availableTools')}
+                        enableLabel={t('settings.mcp.tools.enable')}
+                        getSettings={({ name }) => ({
+                          enabled: settings.toolSettings[name]?.enabled !== false,
+                          autoApprove: settings.toolSettings[name]?.autoApprove !== false
+                        })}
+                        disabled={locked}
+                        onChange={(tool, field, value) => changeTool(tool.name, field, value)}
+                        onReset={(tool, field) => changeTool(tool.name, field, null)}
+                      />
+                    </div>
+                  )
+                }
                 const targetServerId = server.installedServerId
                 return (
                   <div key={server.key}>
@@ -798,7 +1062,9 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                           'shrink-0 px-1.5 py-px text-xs font-normal',
                           getTransportBadgeClass(server.type)
                         )}>
-                        {getTransportLabel(server.type)}
+                        {server.type === 'inMemory'
+                          ? t('settings.plugins.builtinBadge')
+                          : getTransportLabel(server.type)}
                       </Badge>
                       {targetServerId && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
                     </SettingRow>
@@ -836,34 +1102,31 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             </SettingGroup>
           )}
 
-          {hasSchema && entry?.contribution.schema && settings && (
-            <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
-              {entry.contribution.schema.map((field) => (
-                <div key={field.key}>
-                  <PluginSchemaFieldRow
-                    pluginId={pluginId}
-                    field={field}
-                    value={Object.hasOwn(settings.values, field.key) ? settings.values[field.key] : undefined}
-                    generation={settings.generation}
-                    disabled={!settingsReady}
-                    onEdit={handleSettingEdit}
-                    onChange={(nextValue) => void handleSettingChange(field.key, nextValue, settings.generation)}
-                  />
-                  <SettingDivider className={settingsFlatDividerClassName} />
-                </div>
-              ))}
-            </SettingGroup>
-          )}
+          {settings &&
+            schemaSections.map((section) => (
+              <SettingGroup
+                key={section.sectionKey || '__default'}
+                variant="plain"
+                className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
+                {section.sectionKey && <SettingTitle>{tPlugin(section.sectionKey)}</SettingTitle>}
+                {section.fields.map((field) => (
+                  <div key={field.key}>
+                    <PluginSchemaFieldRow
+                      pluginId={pluginId}
+                      field={field}
+                      value={Object.hasOwn(settings.values, field.key) ? settings.values[field.key] : undefined}
+                      generation={settings.generation}
+                      disabled={!settingsReady}
+                      onEdit={handleSettingEdit}
+                      onChange={(nextValue) => void handleSettingChange(field.key, nextValue, settings.generation)}
+                    />
+                    <SettingDivider className={settingsFlatDividerClassName} />
+                  </div>
+                ))}
+              </SettingGroup>
+            ))}
 
-          {CustomComponent && (
-            <div className="mt-8 px-4 first:mt-6">
-              <ErrorBoundary>
-                <PluginScopeProvider pluginId={pluginId}>
-                  <CustomComponent pluginId={pluginId} />
-                </PluginScopeProvider>
-              </ErrorBoundary>
-            </div>
-          )}
+          {componentPlacement === 'bottom' && customCard}
         </div>
       )}
 
@@ -881,16 +1144,16 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       />
 
       <ConfirmDialog
-        open={confirmUninstallOpen}
+        open={uninstallDialog !== null}
         onOpenChange={(open) => {
-          if (!open && !uninstalling) setConfirmUninstallOpen(false)
+          if (!open && !uninstalling) setUninstallDialog(null)
         }}
         destructive
         title={t('settings.plugins.uninstallConfirmTitle', { name: title })}
         description={t('settings.plugins.uninstallConfirmDescription', { name: title })}
-        confirmText={t('settings.plugins.uninstall')}
+        confirmText={uninstallDialog === 'cleanup' ? t('common.retry') : t('settings.plugins.uninstall')}
         confirmLoading={uninstalling}
-        onConfirm={() => void handleConfirmUninstall()}
+        onConfirm={handleConfirmUninstall}
       />
     </SettingsContentColumn>
   )

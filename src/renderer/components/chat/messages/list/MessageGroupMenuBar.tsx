@@ -205,10 +205,11 @@ const MessageGroupMenuBar: FC<Props> = ({
           </Tooltip>
         )}
         {actions.deleteMessageGroupWithConfirm && (
-          <Tooltip content={deleteDisabledReason ?? t('common.delete')}>
+          <Tooltip content={deleteDisabledReason}>
             <Button
               variant="ghost"
               size="sm"
+              aria-label={t('common.delete')}
               disabled={isDeleteDisabled}
               onClick={handleDeleteGroup}
               className="size-7 min-w-7 p-0 text-muted-foreground hover:text-destructive focus-visible:text-destructive">
@@ -226,7 +227,6 @@ const GroupMenuBar = ({
   $layout,
   ...props
 }: React.ComponentPropsWithoutRef<'div'> & { $layout: MultiModelMessageStyle }) => {
-  void $layout
   return (
     <div
       className={[

@@ -24,8 +24,11 @@ interface ToolRowFrameProps {
   chevron?: 'always' | 'none'
   deferMount?: boolean
   header: ReactNode
+  /** A header with its own controls must sit beside the disclosure button. */
+  interactiveHeader?: boolean
   headerLink?: ReactNode
   headerTrailing?: ReactNode
+  preview?: ReactNode
   actions?: ReactNode
   errorText?: string
   approval?: ToolApprovalOutcomeValue
@@ -56,8 +59,10 @@ export function ToolRowFrame({
   chevron,
   deferMount = false,
   header,
+  interactiveHeader,
   headerLink,
   headerTrailing,
+  preview,
   actions,
   errorText,
   approval,
@@ -71,10 +76,15 @@ export function ToolRowFrame({
   children
 }: ToolRowFrameProps) {
   const headerId = useId()
-  const hasSeparateHeaderControls = Boolean(headerLink)
-  const hasBody = renderBody !== undefined || (children !== undefined && children !== null)
-  const canExpand = (expandable ?? hasBody) && hasBody
+  const hasSeparateHeaderControls = Boolean(headerLink || interactiveHeader)
+  // Let the header and link share space without either one's natural width crowding out the other.
+  const linkedHeaderClassName = Boolean(headerLink) && 'max-w-max flex-1'
   const showErrorBanner = phase === 'error' && Boolean(errorText?.trim())
+  const hasBody =
+    (variant === 'agent' && showErrorBanner) ||
+    renderBody !== undefined ||
+    (children !== undefined && children !== null)
+  const canExpand = (expandable ?? hasBody) && hasBody
   const resolvedChevron = chevron ?? (canExpand && variant === 'agent' ? 'always' : 'none')
 
   const rootClassName =
@@ -111,27 +121,41 @@ export function ToolRowFrame({
         id={hasSeparateHeaderControls ? headerId : undefined}
         className={cn(
           hasSeparateHeaderControls && 'relative',
+          interactiveHeader && 'w-fit',
           variant === 'agent'
             ? 'min-h-7 px-0 py-0.5 font-normal text-[13px] leading-5 text-muted-foreground'
             : 'w-fit gap-0',
           headerClassName
         )}>
-        <MessageDisclosure.Trigger
-          expandable={canExpand}
-          chevron={resolvedChevron}
-          aria-labelledby={hasSeparateHeaderControls ? headerId : undefined}
-          className={cn(
-            hasSeparateHeaderControls && canExpand && "after:absolute after:inset-0 after:content-['']",
-            resolvedTriggerClassName,
-            triggerClassName
-          )}>
-          {header}
-        </MessageDisclosure.Trigger>
-        {headerLink ? <div className="relative z-10 min-w-0 shrink">{headerLink}</div> : null}
+        {interactiveHeader ? (
+          <>
+            <div className="min-w-0">{header}</div>
+            {canExpand && (
+              <MessageDisclosure.Trigger
+                aria-labelledby={headerId}
+                chevron={resolvedChevron}
+                className="shrink-0 after:absolute after:inset-0">
+                {null}
+              </MessageDisclosure.Trigger>
+            )}
+          </>
+        ) : !canExpand && (hasSeparateHeaderControls || variant === 'agent') ? (
+          <div className={cn('flex min-w-0 items-center', linkedHeaderClassName)}>{header}</div>
+        ) : (
+          <MessageDisclosure.Trigger
+            expandable={canExpand}
+            chevron={resolvedChevron}
+            aria-labelledby={hasSeparateHeaderControls ? headerId : undefined}
+            className={cn(resolvedTriggerClassName, linkedHeaderClassName, triggerClassName)}>
+            {header}
+          </MessageDisclosure.Trigger>
+        )}
+        {headerLink ? <div className="relative z-10 min-w-0 max-w-max grow basis-0 truncate">{headerLink}</div> : null}
         {headerTrailing ? <div className="min-w-0 shrink-0">{headerTrailing}</div> : null}
         {actions ? <div className={cn(hasSeparateHeaderControls && 'relative z-10', 'shrink-0')}>{actions}</div> : null}
       </MessageDisclosure.Header>
 
+      {preview}
       {phase === 'denied' && approval ? <ToolApprovalOutcome approval={approval} /> : null}
 
       {showErrorBanner && !canExpand ? (
