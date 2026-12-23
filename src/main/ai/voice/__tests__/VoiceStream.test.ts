@@ -137,4 +137,159 @@ describe('PCM playback credits', () => {
       await failure
     }
   })
+
+  it('closes the producer iterator on invalid audio, abort, and timeout without calling return after normal completion', async () => {
+    let invalidClosed = false
+    const invalidStream = new VoiceStream(
+      identity,
+      format,
+      new AbortController().signal,
+      () => {},
+      () => {}
+    )
+    invalidStream.attach()
+    try {
+      await expect(
+        invalidStream.relay(
+          (async function* () {
+            try {
+              yield { startFrame: 99, samples: new Float32Array(4).fill(0.2) }
+              yield { startFrame: 103, samples: new Float32Array(4).fill(0.2) }
+            } finally {
+              invalidClosed = true
+            }
+          })(),
+          Promise.resolve()
+        )
+      ).rejects.toMatchObject({ reason: 'invalid_audio' })
+      await Promise.resolve()
+      expect(invalidClosed).toBe(true)
+    } finally {
+      invalidStream.close()
+    }
+
+    let abortedClosed = false
+    const abortStream = new VoiceStream(
+      identity,
+      format,
+      new AbortController().signal,
+      () => {},
+      () => {}
+    )
+    abortStream.attach()
+    const abortRelay = abortStream.relay(
+      (async function* () {
+        try {
+          for (let startFrame = 0; startFrame < 12000; startFrame += 4000)
+            yield { startFrame, samples: new Float32Array(4000) }
+        } finally {
+          abortedClosed = true
+        }
+      })(),
+      Promise.resolve()
+    )
+    const abortFailure = expect(abortRelay).rejects.toMatchObject({ reason: 'aborted' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    abortStream.close()
+    await abortFailure
+    await Promise.resolve()
+    expect(abortedClosed).toBe(true)
+
+    const returnAfterDone = vi.fn(async () => ({ done: true as const, value: undefined }))
+    let sent = false
+    const normalStream = new VoiceStream(
+      identity,
+      format,
+      new AbortController().signal,
+      () => {},
+      () => {}
+    )
+    normalStream.attach()
+    try {
+      await normalStream.relay(
+        {
+          [Symbol.asyncIterator]: () => ({
+            next: async () => {
+              if (sent) return { done: true as const, value: undefined }
+              sent = true
+              return { done: false as const, value: { startFrame: 0, samples: new Float32Array(4).fill(0.2) } }
+            },
+            return: returnAfterDone
+          })
+        },
+        Promise.resolve()
+      )
+      expect(returnAfterDone).not.toHaveBeenCalled()
+    } finally {
+      normalStream.close()
+    }
+  })
+
+  it.each(['abort', 'timeout'] as const)(
+    'absorbs late rejections from losing next() and completed promises after %s',
+    async (mode) => {
+      if (mode === 'timeout') vi.useFakeTimers()
+      const unhandled: unknown[] = []
+      const onUnhandled = (reason: unknown) => {
+        unhandled.push(reason)
+      }
+      process.on('unhandledRejection', onUnhandled)
+      const stream = new VoiceStream(
+        identity,
+        format,
+        new AbortController().signal,
+        () => {},
+        () => {}
+      )
+      try {
+        const pendingNext = Promise.withResolvers<IteratorResult<{ startFrame: number; samples: Float32Array }>>()
+        const completed = Promise.withResolvers<void>()
+        const nextSpy = vi.fn(() => pendingNext.promise)
+        const returnSpy = vi.fn(async () => ({ done: true as const, value: undefined }))
+        stream.attach()
+        const relay = stream.relay(
+          { [Symbol.asyncIterator]: () => ({ next: nextSpy, return: returnSpy }) },
+          completed.promise
+        )
+        const failure = expect(relay).rejects.toMatchObject({ reason: mode === 'abort' ? 'aborted' : 'timeout' })
+        while (nextSpy.mock.calls.length === 0) await Promise.resolve()
+        if (mode === 'abort') stream.close()
+        else await vi.advanceTimersByTimeAsync(120_000)
+        await failure
+        expect(returnSpy).toHaveBeenCalledTimes(1)
+
+        pendingNext.reject(new Error(`late producer ${mode}`))
+        completed.reject(new Error(`late completed ${mode}`))
+        if (mode === 'timeout') await vi.advanceTimersByTimeAsync(10)
+        else await new Promise((resolve) => setTimeout(resolve, 10))
+        expect(unhandled).toEqual([])
+      } finally {
+        stream.close()
+        if (mode === 'timeout') vi.useRealTimers()
+        process.off('unhandledRejection', onUnhandled)
+      }
+    }
+  )
+
+  it.each(['unattached-abort', 'attached-abort', 'pre-aborted'] as const)(
+    'clears attachment and retention timers without firing onExpired when external signal aborts (%s)',
+    async (mode) => {
+      vi.useFakeTimers()
+      mockMainLoggerService.warn.mockClear()
+      const onExpired = vi.fn()
+      const controller = new AbortController()
+      if (mode === 'pre-aborted') controller.abort(new Error('already aborted'))
+      const stream = new VoiceStream(identity, format, controller.signal, () => {}, onExpired)
+      try {
+        if (mode === 'attached-abort') stream.attach()
+        if (mode !== 'pre-aborted') controller.abort(new Error('cancelled'))
+        await vi.advanceTimersByTimeAsync(900_000)
+        expect(onExpired).not.toHaveBeenCalled()
+        expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
+      } finally {
+        stream.close()
+        vi.useRealTimers()
+      }
+    }
+  )
 })
