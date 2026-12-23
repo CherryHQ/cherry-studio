@@ -34,6 +34,7 @@ import {
 } from '../MessageListProvider'
 import { getSessionDeliveryProblem } from '../tools/agent/sessionDeliveryStatus'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
+import { highlightLocatedMessages, LOCATE_HIGHLIGHT_DELAY_MS } from '../utils/dispatchLocateMessage'
 import { getMessageListItemModel } from '../utils/messageListItem'
 import { getScheduledRunReport } from '../utils/scheduledRunReport'
 import MessageAttachments from './MessageAttachments'
@@ -164,17 +165,9 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           setTimeoutTimer(
             'messageHighlightHandler',
             () => {
-              const classList = messageContainerRef.current?.classList
-              classList?.add('animation-locate-highlight')
-
-              const handleAnimationEnd = () => {
-                classList?.remove('animation-locate-highlight')
-                messageContainerRef.current?.removeEventListener('animationend', handleAnimationEnd)
-              }
-
-              messageContainerRef.current?.addEventListener('animationend', handleAnimationEnd)
+              if (messageContainerRef.current) highlightLocatedMessages([messageContainerRef.current])
             },
-            500
+            LOCATE_HIGHLIGHT_DELAY_MS
           )
         }
       }

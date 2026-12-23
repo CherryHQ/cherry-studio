@@ -2,6 +2,26 @@ import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 
 import type { MessageListRuntime } from '../types'
 
+export const LOCATE_HIGHLIGHT_DELAY_MS = 500
+
+/** Animate one located message or a contiguous report turn as a single surface. */
+export function highlightLocatedMessages(elements: HTMLElement[]) {
+  elements.forEach((element, index) => {
+    const classes = ['animation-locate-highlight']
+    if (index === 0) classes.push('rounded-t-[10px]')
+    if (index === elements.length - 1) classes.push('rounded-b-[10px]')
+    const finish = (event: AnimationEvent) => {
+      if (event.target !== element || event.animationName !== 'animation-locate-highlight') return
+      element.classList.remove(...classes)
+      element.removeEventListener('animationend', finish)
+      element.removeEventListener('animationcancel', finish)
+    }
+    element.classList.add(...classes)
+    element.addEventListener('animationend', finish)
+    element.addEventListener('animationcancel', finish)
+  })
+}
+
 // A smooth in-list navigation runs for dozens of frames and virtua only mounts
 // the destination as the viewport approaches it, so the locate subscriber (the
 // target's MessageGroup / MessageFrame) may not exist yet when the scroll

@@ -4,6 +4,7 @@ import {
   type ReactNode,
   memo,
   Suspense,
+  use,
   useCallback,
   useEffect,
   useMemo,
@@ -52,11 +53,17 @@ import {
   useMessageListUi,
   useMessageRenderConfig
 } from './MessageListProvider'
+import { ScheduledRunNavigationContext } from './ScheduledRunNavigationContext'
 import { CHAT_CAPTURE_BACKDROP_VARIABLE, defaultMessageRenderConfig, type MessageListItem } from './types'
-import { dispatchLocateMessage } from './utils/dispatchLocateMessage'
+import {
+  dispatchLocateMessage,
+  highlightLocatedMessages,
+  LOCATE_HIGHLIGHT_DELAY_MS
+} from './utils/dispatchLocateMessage'
 import { getLatestAssistantGroupKey, getMessageGroupKey, withHistoricalProcessGroups } from './utils/messageGroupKey'
 import { shouldUseWideLayoutForMessageGroup } from './utils/messageGroupLayout'
 import { getDirectAssistantModelsByUserId, shareDirectAssistantModelsByUserId } from './utils/messageListItem'
+import { getScheduledRunReport } from './utils/scheduledRunReport'
 import { createStableAnchorMessagesCache, stableAnchorMessages } from './utils/stableAnchorMessages'
 import { stableGroupedMessages } from './utils/stableGroupedMessages'
 
@@ -386,11 +393,37 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
     messageListRef.current?.scrollToBottom()
   }, [])
 
-  const scrollToMessageById = useCallback((messageId: string) => {
-    const target = messageByIdRef.current.get(messageId)
-    if (!target) return
-    messageListRef.current?.scrollToKey(getMessageGroupKey(target), 'start')
-  }, [])
+  const scheduledNavigation = use(ScheduledRunNavigationContext)
+  const scrollToMessageById = useCallback(
+    (messageId: string) => {
+      const target = messageByIdRef.current.get(messageId)
+      if (!target) return
+      const key = getMessageGroupKey(target)
+      if (scheduledNavigation && getScheduledRunReport(target)) {
+        setTimeoutTimer(
+          'scheduled-report-highlight',
+          () => {
+            // Report markers and replies are separate virtual rows. Stop at the next turn.
+            const elements: HTMLElement[] = []
+            for (const message of messageByIdRef.current.values()) {
+              if (elements.length === 0) {
+                if (message.id !== messageId) continue
+              } else if (message.role !== 'assistant' || message.isContextBoundary) break
+              const element = messageElements.current.get(message.id)
+              if (!element) break
+              elements.push(element)
+            }
+            highlightLocatedMessages(elements)
+          },
+          LOCATE_HIGHLIGHT_DELAY_MS
+        )
+        messageListRef.current?.scrollToKey(key, 'start', 'instant')
+      } else {
+        messageListRef.current?.scrollToKey(key, 'start')
+      }
+    },
+    [scheduledNavigation, setTimeoutTimer]
+  )
 
   const scrollToOutlineElement = useCallback((element: HTMLElement) => {
     messageListRef.current?.scrollToElement(element)

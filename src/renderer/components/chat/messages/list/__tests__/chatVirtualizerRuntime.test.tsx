@@ -978,6 +978,38 @@ describe('useChatVirtualizerRuntime', () => {
     expect(handle!.getNavigationBaseKey()).toBe('message-a')
   })
 
+  it('lands an instant key locate on the first mounted frame without animating the follow-up element', () => {
+    const raf = installQueuedAnimationFrame()
+    try {
+      let runtime: ChatVirtualizerRuntime<string> | undefined
+      let handle: MessageVirtualListHandle | null = null
+      const handleRef: Ref<MessageVirtualListHandle> = (value) => {
+        handle = value
+      }
+      render(
+        <RuntimeDomProbe items={['first', 'report']} handleRef={handleRef} onRuntime={(value) => (runtime = value)} />
+      )
+      const scroller = runtime!.scrollerRef.current!
+      setElementMetric(scroller, 'clientHeight', () => 400)
+      setElementMetric(scroller, 'scrollHeight', () => 1600)
+      act(() => handle!.scrollToKey('report', 'start', 'instant'))
+      runtime!.vlistHandleRef.current = createHandle(scroller, { getItemOffset: (index) => index * 600 })
+      raf.tick()
+      expect(scroller.scrollTop).toBe(600)
+
+      const marker = document.createElement('div')
+      marker.dataset.messageKey = 'report'
+      marker.getBoundingClientRect = () => new DOMRect(0, 650 - scroller.scrollTop, 200, 36)
+      runtime!.contentRef.current!.append(marker)
+      act(() => handle!.scrollToElement(marker))
+      expect(scroller.scrollTop).toBe(650)
+      raf.tick(60)
+      expect(scroller.scrollTop).toBe(650)
+    } finally {
+      raf.restore()
+    }
+  })
+
   it('continues toward a report when remeasurement unmounts its target during navigation', () => {
     const raf = installQueuedAnimationFrame()
     try {

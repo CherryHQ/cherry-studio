@@ -9,6 +9,7 @@ import { exportService } from '@renderer/services/ExportService'
 import type { MessageVirtualListHandle } from '../list/MessageVirtualList'
 import MessageList from '../MessageList'
 import { MessageListProvider } from '../MessageListProvider'
+import { ScheduledRunNavigationContext } from '../ScheduledRunNavigationContext'
 import {
   defaultMessageRenderConfig,
   type MessageListActions,
@@ -666,6 +667,38 @@ describe('MessageList', () => {
 
     expect(screen.getByTestId('message-list-loading')).toBeInTheDocument()
     expect(screen.queryByTestId('virtual-list')).toBeNull()
+  })
+
+  it('jumps directly to reports in Scheduled tasks without changing ordinary message navigation', () => {
+    let runtime: MessageListRuntime | undefined
+    const report = createMessage('report', 'user')
+    report.scheduledRunReport = { taskId: 'task', runId: 'run', firedAt: report.createdAt }
+    const value = createValue([report, createMessage('reply', 'assistant'), createMessage('next', 'user')], undefined, {
+      bindRuntime: (next) => {
+        runtime = next
+      }
+    })
+    render(
+      <ScheduledRunNavigationContext value={vi.fn()}>
+        <MessageListProvider value={value}>
+          <MessageList />
+        </MessageListProvider>
+      </ScheduledRunNavigationContext>
+    )
+    runtime?.locateMessage('report')
+    expect(scrollToKey).toHaveBeenLastCalledWith('userreport', 'start', 'instant')
+    expect(screen.getByTestId('message-node-report')).toHaveClass('animation-locate-highlight')
+    expect(screen.getByTestId('message-node-reply')).toHaveClass('animation-locate-highlight')
+    expect(screen.getByTestId('message-node-next')).not.toHaveClass('animation-locate-highlight')
+    for (const id of ['report', 'reply']) {
+      const node = screen.getByTestId(`message-node-${id}`)
+      const end = new Event('animationend')
+      Object.defineProperty(end, 'animationName', { value: 'animation-locate-highlight' })
+      node.dispatchEvent(end)
+      expect(node).not.toHaveClass('animation-locate-highlight')
+    }
+    runtime?.locateMessage('reply')
+    expect(scrollToKey).toHaveBeenLastCalledWith('assistantreply', 'start')
   })
 
   it('keeps the list runtime bound while messages change', () => {
