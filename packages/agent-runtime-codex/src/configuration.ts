@@ -116,7 +116,7 @@ function codexEffortControl(
   }
 }
 
-export function chatArgs({ headless, mcp }: SessionOptions): string[] {
+export function chatArgs({ headless, mcp }: Pick<SessionOptions, 'headless' | 'mcp'>): string[] {
   if (headless)
     return ['-c', 'web_search="disabled"', '--disable', 'plugins', '--disable', 'apps', '--disable', 'hooks']
   if (!mcp) return []

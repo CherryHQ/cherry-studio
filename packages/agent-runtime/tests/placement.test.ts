@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 
-import { createResourcePool } from '../src'
+import { createResourcePool, leaseResource } from '../src'
 
 it('shares startup, reserves both references and joins concurrent final release', async () => {
   const close = vi.fn(async () => {})
@@ -53,4 +53,19 @@ it('separates isolated owners and leaves a borrowed in-process backend running',
   await local.release()
   expect(host.shutdown).not.toHaveBeenCalled()
   expect(() => createResourcePool('shared', 'isolated', factories)).toThrow('Unsupported')
+})
+
+it('joins release of an adopted owner and leaves borrowed resources with the host', async () => {
+  const close = vi.fn(async () => {}).mockRejectedValueOnce(new Error('retry'))
+  const resource = { close }
+  const borrowed = leaseResource('in-process', { ownership: 'borrowed', resource })
+  await borrowed.release()
+  expect(close).not.toHaveBeenCalled()
+  const owned = leaseResource('isolated', { ownership: 'owned', resource, close })
+  const first = owned.release()
+  expect(owned.release()).toBe(first)
+  await expect(first).rejects.toThrow('retry')
+  await owned.release()
+  await owned.release()
+  expect(close).toHaveBeenCalledTimes(2)
 })

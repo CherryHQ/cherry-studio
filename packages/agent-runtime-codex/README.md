@@ -34,3 +34,31 @@ The client associates responses with requests, delivers notifications in wire or
 Request parameters for the supported methods are generated from Codex CLI 0.172.0. With that CLI on PATH, run `pnpm --filter @cherrystudio/agent-runtime-codex generate:protocol` to refresh them. Response decoders validate the fields consumed by the runtime. The CLI owns thread storage and tool execution.
 
 [OpenAI App Server protocol](https://developers.openai.com/codex/app-server/) · [Upstream license](./LICENSE-codex)
+
+## Sharing an App Server
+
+Direct `CodexSession.open` and `CodexSession.launch` calls keep separate connections.
+For a single trusted workspace, explicitly opt into a pool. Give each thread its own
+interaction callbacks and abort signal.
+
+```ts
+const pool = CodexSession.launchPool(launch, { headless: false, placement: 'shared' }, processHost)
+const a = await pool.open({ signal: firstSignal }, firstHost)
+try {
+  const b = await pool.open({ signal: secondSignal }, secondHost)
+  try {
+    await runBoth(a, b)
+  } finally {
+    await b.close()
+  }
+} finally {
+  await a.close()
+}
+```
+
+Use `CodexSession.createPool` with a custom `connect` callback for host-owned launch
+configuration. Keep pools separate across installations, credentials, environments,
+browser access, MCP settings and workspaces. A thread can be bound only once per
+connection. A shared close waits for the active turn. Use `interrupt()` to request
+cancellation. Close each session even after disconnect. The final close joins the
+server. The default `auto` selects isolated placement.

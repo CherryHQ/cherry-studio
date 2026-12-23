@@ -122,6 +122,11 @@ while retaining CLI installations and per-Agent skill choices.
   The Code CLI service uses the same installation discovery. Runtime packages
   declare the native command rules, and Main provides the installed components,
   resolved environment, and platform operations.
+- Desktop chat retains isolated ACP, Claude and Codex connections. The Codex
+  package offers explicit sharing within one launch configuration. Desktop sessions
+  keep browser access and callbacks separate. Cursor SDK objects and Pi Durable
+  Harness instances use in-process leases. A lease covers the native resource even
+  when the host releases individual thread handles.
 - ACP chat and Settings use separate entries in `@cherrystudio/agent-runtime-acp/v1`.
   Chat binds prompt, configuration, cancel and close to the native session ID. Checks
   and sign-in only perform the handshake and the requested authentication. Model

@@ -232,3 +232,6 @@ billing, fork/edit, and shared message projections; child content has its own wr
 Local launches and model or usage probes use the common Node launcher by default.
 Hosts can pass a custom spawn callback and its matching join callback to probes.
 The Claude SDK retains control of its protocol and shutdown sequence.
+
+The runtime accepts `placement: 'auto'` or `'isolated'`. Each query has a separate
+lease. Shutdown releases the query and still waits for process exit and SDK stream drain.

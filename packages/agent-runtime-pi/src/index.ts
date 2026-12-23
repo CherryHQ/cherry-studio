@@ -5,6 +5,7 @@ import type { RpcCommand } from '@earendil-works/pi-coding-agent'
 import * as z from 'zod'
 
 import {
+  leaseResource,
   resolvePlacement,
   type PlacementRequest,
   runtimeId,
@@ -71,13 +72,13 @@ async function openPi(
   const spec = { ...launch, args, env }
   const child = spawn ? spawn(spec) : spawnLocalAgentStdio(spec, true)
   let ready = !mcp
-  let closing: Promise<void> | undefined
+  let closing = false
   let lost = false
-  const close = () =>
-    (closing ??= child.closeAndJoin().catch((error) => {
-      closing = undefined
-      throw error
-    }))
+  const lease = leaseResource('isolated', { ownership: 'owned', resource: child, close: () => child.closeAndJoin() })
+  const close = () => {
+    closing = true
+    return lease.release()
+  }
 
   function event(record: Record<string, unknown>) {
     if (record.type === 'extension_ui_request') {
@@ -106,7 +107,7 @@ async function openPi(
   let initialized = false
   const request = connectRpc(child, event, () => {
     lost = true
-    disconnect?.(Boolean(closing))
+    disconnect?.(closing)
     if (!closing) void close().catch(report)
   })
   const initial = await withStartupSignal(
@@ -120,7 +121,7 @@ async function openPi(
     },
     close
   )
-  return { initial, request, close, closed: child.closed, unavailable: () => lost || Boolean(closing) }
+  return { initial, request, close, closed: child.closed, unavailable: () => lost || closing }
 }
 
 export async function startPiRpc(
