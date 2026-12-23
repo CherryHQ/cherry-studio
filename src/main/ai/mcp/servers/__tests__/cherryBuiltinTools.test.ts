@@ -4,6 +4,7 @@ import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as WebSearchModule from '@main/services/webSearch'
+import type { WebSearchConfigErrorCode } from '@main/services/webSearch'
 import type { ImageGenerationSupport } from '@shared/data/types/model'
 
 const { getImageGenerationSupport, getModelByKey, loggerWarn } = vi.hoisted(() => ({
@@ -74,6 +75,8 @@ vi.mock('@application', () => ({
   }
 }))
 
+const { WEB_LOOKUP_ERROR_NOTE } = await import('@main/ai/tools/webLookup')
+const { WebSearchConfigError } = await import('@main/services/webSearch')
 const { createAppServer: _app } = await import('../appServer')
 void _app
 const { createExtensionsServer } = await import('../extensionsServer')
@@ -340,6 +343,73 @@ describe('cherry-tools builtin tools', () => {
 
     await expect(pending).rejects.toThrow()
     await vi.waitFor(() => expect(received?.aborted).toBe(true))
+  })
+
+  it('keeps transient web_search failures unflagged so the model can retry', async () => {
+    searchKeywords.mockRejectedValue(new Error('upstream 503'))
+
+    const result = await callCherryTool('web_search', { query: 'hello' })
+
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).toBe(WEB_LOOKUP_ERROR_NOTE)
+  })
+
+  it('marks web_search as failed for terminal provider configuration errors', async () => {
+    for (const [code, message, expectedSnippet] of [
+      [
+        'provider_not_configured',
+        'Default web search provider is not configured for capability searchKeywords',
+        'No usable web search provider'
+      ],
+      [
+        'capability_unsupported',
+        'Web search provider tavily does not support capability searchKeywords',
+        'No usable web search provider'
+      ],
+      ['provider_unknown', 'Unknown web search provider: stale-id', 'No usable web search provider'],
+      ['api_key_missing', 'API key is required for provider tavily', 'missing API key or a missing/invalid API host'],
+      [
+        'api_host_missing',
+        'API host is required for provider searxng',
+        'missing API key or a missing/invalid API host'
+      ],
+      ['api_host_invalid', 'Invalid API host for provider searxng', 'missing API key or a missing/invalid API host']
+    ] satisfies Array<[WebSearchConfigErrorCode, string, string]>) {
+      searchKeywords.mockReset()
+      searchKeywords.mockRejectedValue(new WebSearchConfigError(code, message))
+
+      const result = await callCherryTool('web_search', { query: 'hello' })
+
+      expect(result.isError).toBe(true)
+      expect(textOf(result)).toContain(expectedSnippet)
+      expect(textOf(result)).toContain('do not retry')
+    }
+  })
+
+  it('marks web_fetch as failed when no provider is configured for fetching', async () => {
+    fetchUrls.mockRejectedValue(
+      new WebSearchConfigError(
+        'provider_not_configured',
+        'Default web search provider is not configured for capability fetchUrls'
+      )
+    )
+
+    const result = await callCherryTool('web_fetch', { urls: ['https://a.com'] })
+
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('No usable web search provider')
+    expect(textOf(result)).toContain('do not retry')
+  })
+
+  it('marks web_search as failed when the network environment blocks web access', async () => {
+    searchKeywords.mockRejectedValue(
+      new Error('Unsafe remote url: DNS resolved to local or private address 198.18.0.1')
+    )
+
+    const result = await callCherryTool('web_search', { query: 'hello' })
+
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('Web access failed because of the current network environment')
   })
 
   it('runs kb_search over the model-provided baseIds that fall within the bound scope', async () => {

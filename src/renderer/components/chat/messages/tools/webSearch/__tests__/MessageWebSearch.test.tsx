@@ -132,6 +132,60 @@ describe('MessageWebSearchToolTitle', () => {
     expect(screen.getByText('Useful extract')).toBeVisible()
     expect(screen.queryByText(/hidden/)).toBeNull()
   })
+
+  it('reveals the normalized failure diagnostic when the failed header is clicked', async () => {
+    const diagnostic =
+      'Web search is unavailable because no compatible provider is configured. Configure one in Settings → Web Search, then try again.'
+
+    render(
+      <MessageWebSearchToolTitle
+        view={createWebSearchView({
+          id: 'tool-call-error-diagnostic',
+          phase: 'error',
+          rawOutput: { isError: true, content: [{ type: 'text', text: diagnostic }] }
+        })}
+      />
+    )
+
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.queryByText(diagnostic)).toBeNull()
+    expect(screen.queryByText('Searched by the model')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button'))
+
+    expect(await screen.findByText(diagnostic)).toBeInTheDocument()
+    expect(screen.queryByText('Searched by the model')).toBeNull()
+  })
+
+  it('shows a failed label without a disclosure when the normalized error has no text', () => {
+    render(
+      <MessageWebSearchToolTitle
+        view={createWebSearchView({
+          id: 'tool-call-error-empty',
+          phase: 'error',
+          rawOutput: { isError: true, content: [] }
+        })}
+      />
+    )
+
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('keeps a failed foreign opaque payload unexpandable', () => {
+    render(
+      <MessageWebSearchToolTitle
+        view={createWebSearchView({
+          id: 'tool-call-error-opaque',
+          phase: 'error',
+          rawOutput: '----MOONSHOT ENCRYPTED BEGIN----abc----MOONSHOT ENCRYPTED END----'
+        })}
+      />
+    )
+
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
 })
 
 describe('MessageWebSearchToolTitle — foreign result shapes', () => {

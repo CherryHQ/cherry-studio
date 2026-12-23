@@ -7,6 +7,7 @@ import { ToolRowFrame } from '../frame/ToolRowFrame'
 import { DEFAULT_TOOL_TEXT_BUDGET, truncateToolText } from '../model/textBudget'
 import { getToolCallRawOutput, isToolCallActive, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { WebProviderMark } from '../shared/ProviderMark'
+import { extractToolErrorText } from '../toolError'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { SourceLink } from '../webSearch/SourceLink'
 import { sourceUrl } from './sourceUrl'
@@ -178,9 +179,14 @@ export const MessageWebSearchToolTitle = ({ view: originalView }: { view: ToolCa
   }
   const hasResults =
     view.execution.phase === 'done' && ((display.items?.length ?? 0) > 0 || Boolean(display.fallbackText))
+  // Only the normalized error envelope carries the failure text; a foreign opaque payload must keep its own label.
+  const failureText =
+    view.execution.phase === 'error' && isRecord(rawOutput) && rawOutput.isError === true
+      ? extractToolErrorText(rawOutput)
+      : undefined
   const label = <MessageWebSearchToolLabel view={view} rawOutput={rawOutput} display={display} />
 
-  if (!hasResults) return label
+  if (!hasResults && !failureText) return label
 
   return (
     <div className="group/tool my-px first:mt-0 first:pt-0">
@@ -192,7 +198,13 @@ export const MessageWebSearchToolTitle = ({ view: originalView }: { view: ToolCa
         className="message-tools-container border-none"
         contentTestId={`collapse-content-${view.id}`}
         header={label}
-        renderBody={() => <MessageWebSearchToolBody display={display} />}
+        renderBody={() =>
+          hasResults ? (
+            <MessageWebSearchToolBody display={display} />
+          ) : (
+            <pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs text-foreground">{failureText}</pre>
+          )
+        }
       />
     </div>
   )
