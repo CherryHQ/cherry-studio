@@ -492,6 +492,22 @@ describe('useSystemSkills', () => {
     expect(toast.error).not.toHaveBeenCalledWith('import down')
     expect(toast.error).not.toHaveBeenCalledWith('Unknown error')
   })
+
+  it('hands a system-skill import failure to an inline caller instead of toasting', async () => {
+    const failure = new Error('import down')
+    importSystemSkillMock.mockRejectedValue(failure)
+    const onFailure = vi.fn()
+    const { result } = renderHook(() => useSystemSkills())
+    await waitFor(() => expect(result.current.skills).toEqual([candidate]))
+
+    await act(async () => {
+      await expect(result.current.importSkill(candidate, { onFailure })).resolves.toBeNull()
+    })
+
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith(failure)
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(result.current.importing.size).toBe(0)
+  })
 })
 
 describe('useSkillSearch', () => {

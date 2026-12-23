@@ -338,8 +338,12 @@ export function useSystemSkills(enabled = true) {
     }
   }, [discover])
 
+  /** Imports a candidate; failures toast unless `onFailure` takes them, e.g. for inline display inside a modal. */
   const importSkill = useCallback(
-    async (skill: SystemSkillCandidate): Promise<InstalledSkill | null> => {
+    async (
+      skill: SystemSkillCandidate,
+      options?: { onFailure?: (cause: unknown) => void }
+    ): Promise<InstalledSkill | null> => {
       if (skill.status !== 'available') return null
       if (importingRef.current.has(skill.id)) return null
       importingRef.current.add(skill.id)
@@ -352,6 +356,10 @@ export function useSystemSkills(enabled = true) {
       } catch (cause) {
         await discover()
         logger.error('Failed to import system skill', { error: skillErrorMessage(cause) })
+        if (options?.onFailure) {
+          options.onFailure(cause)
+          return null
+        }
         const name = skill.name.trim() || i18n.t('settings.skills.source.system')
         toastAppError(i18n.t('settings.skills.installFailed', { name }), cause, {
           source: 'skills',
