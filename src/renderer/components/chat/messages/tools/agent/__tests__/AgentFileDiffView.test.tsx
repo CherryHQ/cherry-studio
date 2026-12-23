@@ -1,25 +1,23 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { AgentFileDiffView } from '../AgentFileDiffView'
 
 const diffModules = vi.hoisted(() => {
-  let resolve: () => void
-  const loadingGate = new Promise<void>((resolveGate) => {
-    resolve = resolveGate
-  })
-
+  const started = Promise.withResolvers<void>()
+  const ready = Promise.withResolvers<void>()
   return {
-    coreEvaluated: vi.fn(),
-    reactEvaluated: vi.fn(),
-    loadingGate,
-    resolve: resolve!
+    load: vi.fn(() => {
+      started.resolve()
+      return ready.promise
+    }),
+    started: started.promise,
+    resolve: ready.resolve
   }
 })
 
 vi.mock('@pierre/diffs', async () => {
-  diffModules.coreEvaluated()
-  await diffModules.loadingGate
+  await diffModules.load()
 
   return {
     parseDiffFromFile: vi.fn(() => ({ files: [] })),
@@ -28,8 +26,7 @@ vi.mock('@pierre/diffs', async () => {
 })
 
 vi.mock('@pierre/diffs/react', async () => {
-  diffModules.reactEvaluated()
-  await diffModules.loadingGate
+  await diffModules.load()
 
   return {
     FileDiff: () => <div>Rendered diff</div>
@@ -45,8 +42,7 @@ vi.mock('@renderer/hooks/useCodeStyle', () => ({
 
 describe('AgentFileDiffView lazy boundary', () => {
   it('does not evaluate the diff renderer when imported', () => {
-    expect(diffModules.coreEvaluated).not.toHaveBeenCalled()
-    expect(diffModules.reactEvaluated).not.toHaveBeenCalled()
+    expect(diffModules.load).not.toHaveBeenCalled()
   })
 
   it('keeps children mounted while the diff renderer loads', async () => {
@@ -57,15 +53,15 @@ describe('AgentFileDiffView lazy boundary', () => {
     )
 
     const child = screen.getByText('Tool output')
-    await waitFor(() => {
-      expect(diffModules.coreEvaluated).toHaveBeenCalledTimes(1)
-    })
+    await diffModules.started
     expect(screen.queryByText('Rendered diff')).not.toBeInTheDocument()
 
-    diffModules.resolve()
+    await act(async () => {
+      diffModules.resolve()
+      await vi.dynamicImportSettled()
+    })
 
-    expect(await screen.findByText('Rendered diff')).toBeInTheDocument()
-    expect(diffModules.reactEvaluated).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Rendered diff')).toBeInTheDocument()
     expect(screen.getByText('Tool output')).toBe(child)
   })
 })
