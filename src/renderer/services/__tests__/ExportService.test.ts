@@ -1,5 +1,6 @@
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import * as htmlToImage from 'html-to-image'
+import MarkdownIt from 'markdown-it'
 import remarkGfm from 'remark-gfm'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
@@ -179,6 +180,7 @@ import {
   ExportService,
   exportService,
   exportContentToNotes,
+  exportMessageToNotes,
   exportTopicToNotes,
   messagesToMarkdown,
   messageToMarkdown,
@@ -1888,5 +1890,129 @@ describe('Obsidian-only model attribution', () => {
     expect(topic).toContain('# Test Topic')
     expect(topic).toContain('**Frozen Model**')
     expect(topic).toContain('Frozen reasoning')
+  })
+})
+
+describe('Inline UI note exports (#28367)', () => {
+  beforeEach(async () => {
+    const mockedFind = await import('@renderer/utils/message/find')
+    const actualFind = await vi.importActual<typeof MessageFind>('@renderer/utils/message/find')
+    vi.mocked(mockedFind.getMainTextContent).mockImplementationOnce(actualFind.getMainTextContent)
+    vi.mocked(addNote).mockResolvedValue({ path: '/notes/Budget.md', name: 'Budget' })
+  })
+
+  const card = {
+    type: 'tool-render_ui',
+    toolCallId: 'budget-card',
+    state: 'output-available',
+    output: 'Rendered',
+    input: {
+      elements: [
+        {
+          id: 'card',
+          type: 'Card',
+          props: { title: 'Monthly budget', description: 'June overview' },
+          children: ['text', 'metric', 'progress', 'table', 'list', 'chart', 'badge', 'alert']
+        },
+        { id: 'text', type: 'Text', props: { text: 'Spending summary' } },
+        { id: 'metric', type: 'Metric', props: { label: 'Revenue', value: '$1200', delta: '+5%' } },
+        { id: 'progress', type: 'Progress', props: { label: 'Savings goal', value: 42 } },
+        {
+          id: 'table',
+          type: 'Table',
+          props: {
+            columns: [
+              { key: 'category', label: 'Category' },
+              { key: 'amount', label: 'Amount' }
+            ],
+            rows: [{ category: 'Housing', amount: 540 }]
+          }
+        },
+        { id: 'list', type: 'List', props: { items: ['Review subscriptions', 'Plan groceries'] } },
+        {
+          id: 'chart',
+          type: 'Chart',
+          props: {
+            type: 'bar',
+            title: 'Quarterly expenses',
+            categories: ['April', 'May'],
+            series: [{ name: 'Expenses', values: [31, 58] }]
+          }
+        },
+        { id: 'badge', type: 'Badge', props: { label: 'On track' } },
+        { id: 'alert', type: 'Alert', props: { title: 'Budget reminder', text: 'Keep an emergency fund' } }
+      ]
+    }
+  }
+
+  it.each(['message', 'topic'] as const)(
+    'keeps every visible data component in %s Notes export in reading order',
+    async (entry) => {
+      const reply = createExportView([
+        { type: 'text', text: 'Before dashboard' },
+        card,
+        { type: 'text', text: 'After dashboard' }
+      ])
+      if (entry === 'message') {
+        await exportMessageToNotes('Budget', await messageToMarkdown(reply), '/notes')
+      } else {
+        vi.mocked(getTopicMessages).mockResolvedValueOnce([reply])
+        await exportTopicToNotes(createTopic({ name: 'Budget' }), '/notes')
+      }
+      const markdown = vi.mocked(addNote).mock.calls.at(-1)?.[1] ?? ''
+      const content =
+        new DOMParser().parseFromString(new MarkdownIt({ html: true }).render(markdown), 'text/html').body
+          .textContent ?? ''
+      expect(content).toMatch(/Before dashboard[\s\S]*Monthly budget[\s\S]*After dashboard/)
+      expect(content).toContain('Monthly budget\nJune overview\nSpending summary')
+      expect(content).toMatch(/Review subscriptions[\s\S]*Plan groceries/)
+      expect(content).toContain('On track\nBudget reminder\nKeep an emergency fund')
+      expect(content).toContain('Revenue: $1200 (+5%)')
+      expect(content).toContain('Savings goal: 42%')
+      expect(content).toMatch(/Housing\s+540/)
+      expect(content).toMatch(/Expenses[\s\S]*April[^\n]*31[\s\S]*May[^\n]*58/)
+      expect(content).not.toContain('toolCallId')
+      expect(content).not.toContain('Rendered')
+    }
+  )
+
+  it.each([false, true])('preserves literal Inline UI text with citation exclusion=%s', async (exclude) => {
+    await preferenceService.set('data.export.markdown.standardize_citations', true)
+    const tool = {
+      ...card,
+      input: {
+        elements: [
+          { id: 'card', type: 'Card', props: { title: 'items[0]' }, children: ['code', 'text', 'multiline'] },
+          { id: 'code', type: 'Text', props: { variant: 'code', text: 'items[0]' } },
+          { id: 'text', type: 'Text', props: { text: 'array[0] and [cite:1]' } },
+          { id: 'multiline', type: 'Text', props: { variant: 'code', text: 'items[1]\n`items[2]`' } }
+        ]
+      }
+    }
+    const markdown = await messageToMarkdown(createExportView([tool]), exclude)
+    const html = new MarkdownIt({ html: true }).render(markdown)
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    expect(doc.body.textContent).toContain('items[0]')
+    expect(doc.body.textContent).toContain('array[0] and [cite:1]')
+    expect(doc.querySelector('code')?.textContent).toBe('items[0]')
+    expect(doc.querySelector('pre code')?.textContent).toBe('items[1]\n`items[2]`\n')
+  })
+
+  it('exports a dashboard-only reply instead of an empty note', async () => {
+    const markdown = await messageToMarkdown(createExportView([card]))
+    expect(markdown).toContain('Monthly budget')
+    expect(markdown).toContain('Keep an emergency fund')
+  })
+
+  it('does not export failed or unrelated MCP tool inputs as an Inline UI', async () => {
+    const reply = createExportView([
+      { ...card, state: 'output-error', errorText: 'Rejected UI' },
+      { ...card, type: 'dynamic-tool', toolName: 'mcp__weather__render_ui' },
+      { type: 'text', text: 'Safe reply' }
+    ])
+    const markdown = await messageToMarkdown(reply)
+    expect(markdown).toContain('Safe reply')
+    expect(markdown).not.toContain('Monthly budget')
+    expect(markdown).not.toContain('Keep an emergency fund')
   })
 })
