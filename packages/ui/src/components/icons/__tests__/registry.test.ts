@@ -19,6 +19,11 @@ describe('resolveProviderIconRef', () => {
 })
 
 describe('resolveModelIconRef — pattern boundaries (#10, #11, #12)', () => {
+  it('resolves MiniCPM release IDs and display names to the same model mark', () => {
+    expect(resolveModelIconRef('minicpm5-15b-a2.5b-q4_k_m')?.key).toBe('minicpm')
+    expect(resolveModelIconRef('MiniCPM5 15B A2.5B')?.key).toBe('minicpm')
+  })
+
   it('sensenova is not preempted by the broader nova pattern (#10)', () => {
     expect(resolveModelIconRef('sensenova-v6')?.key).toBe('sensenova')
     expect(resolveModelIconRef('nova-pro')?.key).toBe('nova')

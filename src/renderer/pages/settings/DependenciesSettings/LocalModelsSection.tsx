@@ -65,6 +65,7 @@ import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
 import { getModelDisplayCapabilityTags, getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
+import { LOCAL_EMBEDDING_MODEL_NAME } from '@shared/data/presets/localEmbedding'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
   LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY,
@@ -235,13 +236,15 @@ const MODEL_CARDS = {
   },
   'qwen3-embedding-0.6b': {
     icon: <Boxes className="size-4" />,
-    nameKey: 'settings.dependencies.localModels.embedding.name',
+    name: LOCAL_EMBEDDING_MODEL_NAME,
+    searchAliasKey: 'settings.dependencies.localModels.embedding.name',
     summaryKey: 'settings.dependencies.localModels.summary.qwen3-embedding-0.6b',
     sources: ['onnx-community/Qwen3-Embedding-0.6B-ONNX']
   },
   'pp-ocrv6-medium': {
     icon: <ScanText className="size-4" />,
-    nameKey: 'settings.dependencies.localModels.ocr.name',
+    name: 'PP-OCRv6 medium',
+    searchAliasKey: 'settings.dependencies.localModels.ocr.name',
     logo: providerIconRef('paddleocr'),
     summaryKey: 'settings.dependencies.localModels.summary.pp-ocrv6-medium',
     sources: ['PaddlePaddle/PP-OCRv6_medium_det_onnx', 'PaddlePaddle/PP-OCRv6_medium_rec_onnx']
@@ -293,6 +296,7 @@ const MODEL_CARDS = {
     /** Only when the model's id does not resolve to its vendor's logo. */
     logo?: IconRef
     nameKey?: string
+    searchAliasKey?: string
     name?: string
     vendor?: string
     quant?: string
@@ -561,8 +565,6 @@ const ModelRow: FC<ModelRowProps> = ({
     }
   }
 
-  const downloadBlocked = status === 'unsupported' || (!ready && memory?.fit === 'not_recommended')
-
   let action: ReactNode = null
   if (notice) {
     const resolve = () => {
@@ -575,7 +577,7 @@ const ModelRow: FC<ModelRowProps> = ({
         variant="outline"
         size="sm"
         className="h-8"
-        disabled={removing || (downloadBlocked && notice !== 'insufficientDisk' && notice !== 'modelUnavailable')}
+        disabled={removing || (status === 'unsupported' && notice !== 'insufficientDisk')}
         onClick={resolve}>
         {(notice === 'downloadFailed' || notice === 'incompleteCache') && <RefreshCw className="size-3.5" />}
         {(notice === 'missingRuntime' || notice === 'partial') && <Download className="size-3.5" />}
@@ -589,7 +591,7 @@ const ModelRow: FC<ModelRowProps> = ({
         variant="outline"
         size="sm"
         className="h-8"
-        disabled={removing || downloadBlocked}
+        disabled={removing || status === 'unsupported'}
         onClick={() => void download()}>
         {ready ? (
           <MessageSquareText className="size-3.5" />
@@ -828,6 +830,7 @@ const LocalModelsSection: FC = () => {
     const haystack = [
       model.id,
       displayName(model.id, model.display),
+      card && 'searchAliasKey' in card ? t(card.searchAliasKey) : '',
       (card && 'vendor' in card ? card.vendor : undefined) ?? model.display?.vendor ?? '',
       (card && 'quant' in card ? card.quant : undefined) ?? model.display?.quant ?? '',
       card && 'summaryKey' in card

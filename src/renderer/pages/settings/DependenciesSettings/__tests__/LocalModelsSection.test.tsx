@@ -122,14 +122,21 @@ describe('LocalModelsSection', () => {
     expect(await screen.findByText('64K')).toBeInTheDocument()
   })
 
+  it('finds the original OCR model name from the localized download instructions', async () => {
+    mockRoutes(() => ({ supported: false }))
+    render(<LocalModelsSection />)
+    const search = await screen.findByRole('searchbox')
+    await userEvent.type(search, 'settings.dependencies.localModels.ocr.name')
+    expect(screen.getByText('PP-OCRv6 medium')).toBeVisible()
+    expect(screen.queryByText('Qwen3 Embedding 0.6B')).not.toBeInTheDocument()
+  })
+
   it('links model sources without mixing system speech resources into local models', async () => {
     const user = userEvent.setup()
     mockRoutes(() => ({ supported: false }))
     render(<LocalModelsSection />)
     await screen.findAllByRole('listitem')
-    await user.click(
-      within(cardNamed('settings.dependencies.localModels.ocr.name')).getByRole('button', { name: /common\.more/ })
-    )
+    await user.click(within(cardNamed('PP-OCRv6 medium')).getByRole('button', { name: /common\.more/ }))
     expect(
       screen.queryByRole('menuitem', { name: 'settings.dependencies.localModels.uninstall' })
     ).not.toBeInTheDocument()
@@ -371,7 +378,7 @@ describe('LocalModelsSection', () => {
 
     await screen.findAllByRole('listitem')
     const modelCard = screen.getAllByRole('listitem').find((item) => {
-      return within(item).queryByText('settings.dependencies.localModels.ocr.name') !== null
+      return within(item).queryByText('PP-OCRv6 medium') !== null
     })
     expect(modelCard).toBeDefined()
     expect(
@@ -618,6 +625,9 @@ describe('LocalModelsSection', () => {
     expect(screen.queryByText('settings.dependencies.localModels.fit.not_recommended')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.showIncompatible' }))
     expect(await screen.findByText('settings.dependencies.localModels.fit.not_recommended')).toBeInTheDocument()
+    expect(
+      within(cardNamed('Qwen3.5 4B')).getByRole('button', { name: 'settings.dependencies.localModels.download' })
+    ).toBeDisabled()
   })
 
   it.each([true, false])('opens the wizard for the selected model (already installed: %s)', async (installed) => {
@@ -722,7 +732,7 @@ describe('LocalModelsSection', () => {
 
     await screen.findAllByRole('listitem')
     const chatCard = cardNamed('Qwen3.5 9B')
-    const embedding = cardNamed('settings.dependencies.localModels.embedding.name')
+    const embedding = cardNamed('Qwen3 Embedding 0.6B')
     expect(within(chatCard).getByText('settings.dependencies.localModels.fit.runnable')).toBeInTheDocument()
     expect(
       within(chatCard).getByText('settings.dependencies.localModels.summary.qwen3.5-9b-q4_k_m')
@@ -761,7 +771,7 @@ describe('LocalModelsSection', () => {
       within(cardNamed('Qwen3.8-Flash-Next')).getByRole('button', {
         name: 'settings.dependencies.localModels.download'
       })
-    ).toBeDisabled()
+    ).toBeEnabled()
   })
 
   it('sorts downloaded models before non-downloaded models, drops the vendor/status dropdown, and shows vendor-tuned models when matched, downloaded, or searched', async () => {
@@ -969,14 +979,14 @@ describe('LocalModelsSection', () => {
     expect(screen.queryByText('Q4_0')).not.toBeInTheDocument()
 
     await user.click(
-      within(cardNamed('settings.dependencies.localModels.ocr.name')).getByRole('button', {
+      within(cardNamed('PP-OCRv6 medium')).getByRole('button', {
         name: 'settings.dependencies.localModels.freeSpace'
       })
     )
 
     await waitFor(() => expect(screen.getByText('Q4_0')).toBeInTheDocument())
     expect(screen.getByRole('radio', { name: /common\.all/ })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByText('settings.dependencies.localModels.embedding.name')).toBeInTheDocument()
+    expect(screen.getByText('Qwen3 Embedding 0.6B')).toBeInTheDocument()
   })
 
   it('holds a loading placeholder instead of an empty result until the model list arrives', async () => {
@@ -1105,7 +1115,7 @@ describe('LocalModelsSection', () => {
     expect(screen.getByText('settings.voice.model.funasr')).toBeInTheDocument()
   })
 
-  it('keeps the Resume action disabled for incompatible models with retained partial bytes', async () => {
+  it('lets a memory-constrained model resume a partial download', async () => {
     const id = 'qwen3.8-flash-next-iq4_nl'
     publishLocalModelStatus(id, { status: 'not_downloaded', percent: 0, keptBytes: 1024 * 1024 })
     mockRequest.mockImplementation(async (route) =>
@@ -1122,7 +1132,7 @@ describe('LocalModelsSection', () => {
       within(cardNamed('Qwen3.8-Flash-Next')).getByRole('button', {
         name: 'settings.dependencies.localModels.resume'
       })
-    ).toBeDisabled()
+    ).toBeEnabled()
   })
 
   it('shows the active capped context notice in settings when effectiveContextSize is smaller than configured and clears it on edit', async () => {

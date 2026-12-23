@@ -127,16 +127,8 @@ export class LocalModelService extends BaseService {
     return { snapshot, overrides }
   }
 
-  private chats(selection?: ReturnType<LocalModelService['recommendations']>) {
-    const candidates = chatCandidates(selection?.snapshot)
+  private chats(candidates = chatCandidates()) {
     const chats = new Map(candidates)
-    if (selection?.snapshot.officialProfiles.length) {
-      for (const [id, item] of chats) {
-        const recommendation = selection.overrides.get(id)
-        if (!item.bundle.release.preset && recommendation?.fit == null && recommendation?.priority === undefined)
-          chats.delete(id)
-      }
-    }
     for (const { target: bundle } of this.operations.values()) {
       if (bundle.task === 'llm') chats.set(bundle.id, describeChatBundle(bundle))
     }
@@ -218,7 +210,6 @@ export class LocalModelService extends BaseService {
     ])
     const host: Omit<ChatModelHost, 'engineVersion'> = {
       gpuMemory,
-      availableBytes: process.availableMemory(),
       totalBytes: os.totalmem(),
       cpu: os.cpus()[0]?.model ?? '',
       backend: process.platform === 'darwin' ? 'metal' : (acceleration ?? 'cpu')
@@ -241,7 +232,8 @@ export class LocalModelService extends BaseService {
 
   async listModels() {
     const { host, gpu, npu, diskFreeBytes, cloudHost } = await this.probeHostContext()
-    const selection = this.recommendations(cloudHost)
+    const { snapshot, overrides } = this.recommendations(cloudHost)
+    const candidates = chatCandidates(snapshot)
     const totalMemoryPoolBytes =
       host.totalBytes + (host.gpuMemory?.kind === 'dedicated' ? (host.gpuMemory.totalBytes ?? 0) : 0)
 
@@ -249,7 +241,7 @@ export class LocalModelService extends BaseService {
       id: LocalModelBundleId
       bundle: ModelBundle
       display?: ChatModelRecord['display']
-    }> = [...Object.values(LOCAL_MODEL_BUNDLES).map((bundle) => ({ id: bundle.id, bundle })), ...this.chats(selection)]
+    }> = [...Object.values(LOCAL_MODEL_BUNDLES).map((bundle) => ({ id: bundle.id, bundle })), ...this.chats(candidates)]
 
     const models = bundleEntries.map(({ id, bundle, display }) => {
       const { task, files } = bundle
@@ -257,10 +249,10 @@ export class LocalModelService extends BaseService {
         ? files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
         : undefined
       if (task !== 'llm') return { id, task, weightBytes }
-      const versions = chatVersions(id, chatCandidates(selection.snapshot))
+      const versions = chatVersions(id, candidates)
       const { available } = versions
       const current = available && sameChatRelease(bundle, available.bundle) ? available : undefined
-      const cloudEntry = current && selection.overrides.get(id)
+      const cloudEntry = current && overrides.get(id)
       const chat = bundle.runtime.config
       const localFit = chatModelMemoryFit(
         chat,
@@ -290,7 +282,7 @@ export class LocalModelService extends BaseService {
       }
     })
     // The same snapshot the fit ratings were computed from, so the page can explain them.
-    const { cpu, totalBytes, availableBytes, backend } = host
+    const { cpu, totalBytes, backend } = host
     // Metal's working set and shared GPU memory both draw from system RAM.
     const dedicated = host.gpuMemory?.kind === 'dedicated' ? host.gpuMemory : undefined
     const vramBytes =
@@ -307,7 +299,7 @@ export class LocalModelService extends BaseService {
         gpuVendor: gpu?.vendor,
         npu,
         totalBytes,
-        availableBytes,
+        availableBytes: process.availableMemory(),
         diskFreeBytes,
         backend,
         ...chatBackends(backend)

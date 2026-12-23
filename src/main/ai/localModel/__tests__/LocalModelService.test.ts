@@ -340,6 +340,29 @@ it('prefers cached cloud recommendations with OOM safety floor, falls back local
   expect(twentyB).toMatchObject({ memory: { fit: expectedTwentyBFit } })
 })
 
+it('keeps the MiniCPM5 rating stable when other apps consume unified memory', async ({ onTestFinished }) => {
+  vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', availableMemory: () => 6 * 1024 ** 3 })
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  const total = vi.spyOn(os, 'totalmem').mockReturnValue(32 * 1024 ** 3)
+  onTestFinished(() => total.mockRestore())
+  const { models, host } = await localModelService.listModels()
+  expect(host.availableBytes).toBe(6 * 1024 ** 3)
+  expect(models.find(({ id }) => id === 'minicpm5-15b-a2.5b-q4_k_m')).toMatchObject({
+    fitSource: 'local',
+    memory: { fit: 'recommended' }
+  })
+})
+
+it('lists Qwen4 quantizations without a hardware recommendation and evaluates them locally', async () => {
+  const { models } = await localModelService.listModels()
+  for (const quant of ['ud-q4_k_m', 'ud-iq2_xs', 'ud-iq1_s']) {
+    const model = models.find(({ id }) => id === `qwen4-35b-a3b-${quant}`)
+    expect(model).toMatchObject({ task: 'llm', fitSource: 'local' })
+  }
+})
+
 it('includes dynamic cloud GGUF models in listModels and resolves their bundle status', async ({ onTestFinished }) => {
   const dynamicId = 'qwen4-35b-a3b-ud-q4_k_m'
   const release = LocalModelReleaseSchema.parse({

@@ -468,7 +468,7 @@ described below.
 
 ## Adding a model
 
-For GGUF chat models, edit `packages/provider-registry/src/localModels.ts`, run `pnpm --filter @cherrystudio/provider-registry generate:local`, and commit the generated catalog with its source. Include the release in a hardware profile or give it a global priority or fit. Provider Registry publishes the snapshot through its existing versioned workflow.
+For GGUF chat models, edit `packages/provider-registry/src/localModels.ts`, run `pnpm --filter @cherrystudio/provider-registry generate:local`, and commit the generated catalog with its source. All catalog releases are listed. Hardware profiles and global ratings are optional. Unrated releases use the local memory assessment. Searching or expanding the list reveals models that exceed the memory budget. Users can download or resume those models on supported platforms. Provider Registry publishes the snapshot through its existing versioned workflow.
 
 For other tasks, follow the desktop bundle checklist.
 
@@ -534,9 +534,9 @@ are long:
   allocate a smaller context to fit available memory. A prompt that still does not fit fails as a non-retryable
   `400`, so retry layers and agents stop instead of resending it.
 
-The main process checks available RAM and GPU memory locally when listing chat models. This check makes no network requests. Model size includes the projector for multimodal bundles. A matching tool-loop trial takes precedence. Its **Recommended** rating requires 20% free headroom, median time to first token at most five seconds and generation of at least ten tokens per second.
+The main process rates models using total system RAM and dedicated GPU capacity. Live free memory is shown separately and does not change the rating or block downloads. This check makes no network requests. Model size includes the projector for multimodal bundles. A matching tool-loop trial takes precedence. Its **Recommended** rating requires 20% free headroom, median time to first token at most five seconds and generation of at least ten tokens per second.
 
-Without a matching trial, the rating estimates capacity. When no backend-specific estimate exists, the budget includes the GGUF file sizes plus the larger of 2 GiB or half the weight size for context and working buffers. A GPU fit with 20% headroom is **Recommended**. A CPU or split RAM/VRAM fit is **Usable**. Dedicated GPU backends also reserve 2 GiB of host RAM. Shared GPU memory counts once. A model whose weights cannot fit in the available pools is **Incompatible**. If only total VRAM is known, it supplies an upper bound for ruling out oversized models. Insufficient information or uncertain headroom leaves the rating **Unverified**.
+Without a matching trial, the rating estimates capacity. When no backend-specific estimate exists, the budget includes the GGUF file sizes plus the larger of 2 GiB or half the weight size for context and working buffers. A GPU fit with 20% headroom is **Recommended**. A CPU or split RAM/VRAM fit is **Usable**. Dedicated GPU backends also reserve 2 GiB of host RAM. Shared GPU memory counts once. A model whose weights cannot fit in the physical memory pools is **Incompatible**. When the dedicated GPU capacity is unknown, free VRAM alone cannot establish a rating. Insufficient information or uncertain headroom leaves the rating **Unverified**.
 
 The historical Qwen3.5 4B Metal trial used node-llama-cpp. Multimodal bundles use size-based ratings until measurements exist for the current runtime.
 

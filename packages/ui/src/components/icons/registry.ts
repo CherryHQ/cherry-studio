@@ -129,6 +129,7 @@ const MODEL_ICON_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   [/llama|meta-/i, 'meta'],
   [/(?:^|[-_/ ])mai[- ][a-z]/i, 'mai'],
   [/mistral|pixtral|codestral|ministral|voxtral|devstral|mixtral|magistral/i, 'mistral'],
+  [/minicpm/i, 'minicpm'],
   [/minimax|abab/i, 'minimax'],
   [/jamba|j2-/i, 'ai21'],
   [/aya/i, 'aya'],
