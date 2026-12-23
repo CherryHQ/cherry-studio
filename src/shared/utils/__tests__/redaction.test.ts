@@ -380,6 +380,15 @@ describe('redactDiagnosticText', () => {
     expect(redactDiagnosticText('C:\\Users\\bob failed with code 5/6')).toBe('~ failed with code 5/6')
     expect(redactDiagnosticText('C:/Users/bob failed with code 5/6')).toBe('~ failed with code 5/6')
     expect(redactDiagnosticText('C:/Users/bob failed with code 5/6.')).toBe('~ failed with code 5/6.')
+    expect(redactDiagnosticText('C:/Users/bob last modified on 5/6/2026')).toBe('~ last modified on 5/6/2026')
+    expect(redactDiagnosticText('Cannot open C:\\Users\\bob for read/write access')).toBe(
+      'Cannot open ~ for read/write access'
+    )
+  })
+
+  it('still masks a multi-word username when a backslash path follows it in prose', () => {
+    expect(redactDiagnosticText('C:\\Users\\John Smith\\Documents is missing')).toBe('~\\Documents is missing')
+    expect(redactDiagnosticText('{"path":"C:\\\\Users\\\\John Smith\\\\x"}')).toBe('{"path":"~\\\\x"}')
   })
 
   it('leaves lowercase API routes that look like POSIX home paths intact', () => {
