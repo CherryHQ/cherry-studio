@@ -32,6 +32,9 @@ export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = 
     PUT: async ({ params, body }) =>
       personalAssistantService.updateProject(params.workspaceId, UpdateProjectSchema.parse(body))
   },
+  '/pa/scopes/binding-status': {
+    GET: async ({ query }) => personalAssistantService.bindingStatus(ProjectQuerySchema.parse(query ?? {}).workspaceId)
+  },
   '/pa/scopes/ensure': {
     POST: async ({ body }) => {
       const { workspaceId } = ProjectQuerySchema.parse(body === undefined ? {} : body)

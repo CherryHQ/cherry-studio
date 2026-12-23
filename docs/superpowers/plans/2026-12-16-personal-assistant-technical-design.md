@@ -960,7 +960,7 @@ stateDiagram-v2
 | 一项输入是否已经执行无法确定 | 按[原线程与输入凭据](../../../src/main/ai/agentSession/recoverCoordinatorInput.ts#L11-L47)核对。已结算则沿用结果，能证明未接收时才允许重投 | 参考历史不能证明外部动作是否发生。保留待核实状态，不能因重建上下文就再次执行 |
 | 主会话或 Agent 被软删除、原记录缺失、归属不符 | [普通恢复](../../../src/main/ai/agents/AgentLifecycleService.ts#L359-L379)有锁和工作区恢复步骤，但明确排除受管会话。沿用[原绑定校验](../../../src/main/data/services/PersonalAssistantService.ts#L257-L295)和现有兼容备份恢复流程 | 受影响范围保持阻塞。原身份可核实时仅恢复原对象，无法核实时提供诊断和备份入口。不得把普通恢复接口直接开放给受管会话 |
 
-**实施缺口。** [全局入口](../../../src/renderer/pages/personalAssistant/PersonalAssistantPage.tsx#L45)目前只提供重试，[项目入口](../../../src/renderer/pages/personalAssistant/ProjectsPage.tsx#L274)会提示绑定失效。两处仍需接入可操作的核验与恢复路径。恢复备份可能影响整份资料库，不能作为单个 Session 的自动修复。精简备份和外部项目文件的覆盖范围需要分别说明。
+**恢复入口。** 全局与项目复用[恢复卡](../../../src/renderer/pages/personalAssistant/BindingRecovery.tsx)。`GET /pa/scopes/binding-status` 只检查绑定，不创建会话。只有原 Agent 仍有效、角色与归属匹配且原会话仅被软删除时，才允许用户调用 `ai.personal_assistant.restore_session`。Main 从当前范围解析原 ID，复用 [AgentLifecycleService](../../../src/main/ai/agents/AgentLifecycleService.ts) 的会话锁、工作区与终端恢复步骤，激活前复核原身份。记录丢失、归属冲突或 Agent 不可用时提供兼容备份入口。恢复备份会覆盖整份资料库，精简备份和外部文件的覆盖范围需单独核对。
 
 ### 故障恢复表
 

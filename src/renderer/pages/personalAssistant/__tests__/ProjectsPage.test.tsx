@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import en from '@renderer/i18n/locales/en-us.json'
 import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { DataResponse } from '@shared/data/api/types'
 
 import { commandReply, commandRequest, dataReply, emitDataChange } from './personalAssistantTransport'
@@ -159,11 +160,112 @@ it('keeps the project editor active and sends only the chosen worker’s answer 
   expect(page.sends()).toHaveLength(1)
 })
 
-it('shows a repair state for a damaged binding without ensure or a composer', async () => {
-  const page = await startProjects(`/app/projects?workspaceId=${broken.workspaceId}&view=conversation`)
+it('offers whole-library backup recovery when a damaged project binding cannot be recovered', async () => {
+  const page = await startProjects(`/app/projects?workspaceId=${broken.workspaceId}&view=conversation`, async (req) => {
+    if (req.path === '/pa/scopes/binding-status')
+      return dataReply(req.id, { status: 'needs_repair', canRestore: false })
+    return undefined
+  })
   expect(await screen.findByText(/assistant connection needs repair/)).toBeVisible()
+  expect(await screen.findByText(en['restore.content'])).toBeVisible()
+  expect(screen.getByText(en['personal_assistant.binding_recovery.backup_help'])).toBeVisible()
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Restore original conversation' })).not.toBeInTheDocument()
+  await page.user.click(screen.getByRole('button', { name: 'Check again' }))
+  await waitFor(() => expect(page.requests.filter(({ path }) => path === '/pa/scopes/binding-status')).toHaveLength(2))
+  expect(page.requests.filter(({ path }) => path === '/pa/scopes/binding-status')).toEqual(
+    expect.arrayContaining([expect.objectContaining({ method: 'GET', params: { workspaceId: broken.workspaceId } })])
+  )
+  const navigation = vi.fn((event: Event) => event.preventDefault())
+  window.addEventListener(OPEN_MAIN_ROUTE_EVENT, navigation, { once: true })
+  await page.user.click(await screen.findByRole('button', { name: 'Open backup settings' }))
+  expect(navigation).toHaveBeenCalledWith(expect.objectContaining({ detail: { path: '/settings/data?panel=data' } }))
   expect(page.ensures()).toEqual([])
+  expect(commandRequest).not.toHaveBeenCalledWith('ai.personal_assistant.restore_session', expect.anything())
+  expect(page.sends()).toEqual([])
+})
+
+it('restores the original global conversation only after explicit user action', async () => {
+  const binding = { agentId: 'agent-global', mainSessionId: 'fixed-global' }
+  const page = await startProjects('/app/personal-assistant', async (req) => {
+    if (req.path === '/pa/scopes/ensure')
+      return {
+        id: req.id,
+        status: 409,
+        error: DataApiErrorFactory.conflict('Invalid binding', 'Personal Assistant').toJSON()
+      }
+    if (req.path === '/pa/scopes/binding-status') return dataReply(req.id, { status: 'needs_repair', canRestore: true })
+    return undefined
+  })
+  const command = commandRequest.getMockImplementation()!
+  commandRequest.mockImplementation((route, input) =>
+    route === 'ai.personal_assistant.restore_session' ? Promise.resolve(commandReply(binding)) : command(route, input)
+  )
+  expect(await screen.findByRole('button', { name: 'Restore original conversation' })).toBeEnabled()
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  await page.user.click(screen.getByRole('button', { name: 'Check again' }))
+  await waitFor(() => expect(page.requests.filter(({ path }) => path === '/pa/scopes/binding-status')).toHaveLength(2))
+  expect(commandRequest).not.toHaveBeenCalledWith('ai.personal_assistant.restore_session', expect.anything())
+  await page.user.click(await screen.findByRole('button', { name: 'Restore original conversation' }))
+  expect(await screen.findByText('Global fixed history')).toBeVisible()
+  expect(await screen.findByRole('textbox', { name: en['personal_assistant.input.placeholder'] })).toBeEnabled()
+  expect(commandRequest).toHaveBeenCalledWith('ai.personal_assistant.restore_session', {})
+  expect(page.ensures()).toHaveLength(1)
+  expect(page.sends()).toEqual([])
+})
+
+it('rechecks the original global binding after another window completes restoration', async () => {
+  const binding = { agentId: 'agent-global', mainSessionId: 'fixed-global' }
+  let restored = false
+  const page = await startProjects('/app/personal-assistant', async (req) => {
+    if (req.path === '/pa/scopes/ensure')
+      return {
+        id: req.id,
+        status: 409,
+        error: DataApiErrorFactory.conflict('Invalid binding', 'Personal Assistant').toJSON()
+      }
+    if (req.path === '/pa/scopes/binding-status')
+      return dataReply(req.id, restored ? { status: 'bound', binding } : { status: 'needs_repair', canRestore: true })
+    return undefined
+  })
+  expect(await screen.findByRole('button', { name: 'Restore original conversation' })).toBeEnabled()
+  restored = true
+  act(() => emitDataChange({ endpoint: '/pa/scopes', kind: 'projection' }))
+  expect(await screen.findByText('Global fixed history')).toBeVisible()
+  expect(await screen.findByRole('textbox', { name: en['personal_assistant.input.placeholder'] })).toBeEnabled()
+  expect(page.ensures()).toHaveLength(1)
+  expect(commandRequest).not.toHaveBeenCalledWith('ai.personal_assistant.restore_session', expect.anything())
+  expect(page.sends()).toEqual([])
+})
+
+it('restores a damaged project without starting any coordinator or changing another project', async () => {
+  let restored = false
+  const binding = { agentId: 'agent-broken', mainSessionId: 'fixed-broken' }
+  const page = await startProjects(`/app/projects?workspaceId=${broken.workspaceId}&view=overview`, async (req) => {
+    if (req.path === '/pa/scopes/binding-status') return dataReply(req.id, { status: 'needs_repair', canRestore: true })
+    if (req.path === '/pa/scopes' && restored) return dataReply(req.id, [alpha, beta, { ...broken, binding: 'bound' }])
+    if (req.path === '/pa/scopes/ensure' && (req.body as { workspaceId?: string })?.workspaceId === broken.workspaceId)
+      return dataReply(req.id, binding)
+    return undefined
+  })
+  const command = commandRequest.getMockImplementation()!
+  commandRequest.mockImplementation(async (route, input) => {
+    if (route !== 'ai.personal_assistant.restore_session') return command(route, input)
+    restored = true
+    emitDataChange({ endpoint: '/pa/scopes', kind: 'projection', entityIds: [broken.workspaceId] })
+    return commandReply(binding)
+  })
+  await page.user.click(await screen.findByRole('button', { name: 'Restore original conversation' }))
+  expect(await screen.findByRole('link', { name: 'Conversation' })).toBeVisible()
+  expect(page.ensures()).toEqual([])
+  expect(commandRequest).toHaveBeenCalledWith('ai.personal_assistant.restore_session', {
+    workspaceId: broken.workspaceId
+  })
+  expect(page.sends()).toEqual([])
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  await page.user.click(screen.getByRole('link', { name: 'Conversation' }))
+  expect(await screen.findByRole('textbox', { name: en['personal_assistant.input.placeholder'] })).toBeEnabled()
+  expect(page.ensures()).toEqual([expect.objectContaining({ body: { workspaceId: broken.workspaceId } })])
 })
 
 it('archives and restores from project settings without starting a coordinator', async () => {

@@ -331,6 +331,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     exposeAiError('ai.provider.model.check', () => application.get('AiService').checkModel(request)),
 
   // ── Streaming chat — delegate to AiStreamManager, which owns the stream registry. ──
+  'ai.personal_assistant.restore_session': async ({ workspaceId }, { senderId }) => {
+    requirePersonalAssistantSender(senderId)
+    return application.get('AgentLifecycleService').restoreCoordinatorSession(workspaceId)
+  },
   'ai.personal_assistant.projects.create': async (input, { senderId }) => {
     requirePersonalAssistantSender(senderId)
     return createManagedProject(input)

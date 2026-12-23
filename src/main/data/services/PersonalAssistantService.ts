@@ -12,6 +12,7 @@ import {
 } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import {
   type AssistantWorkRow,
   assistantProjectTable as projects,
@@ -30,6 +31,7 @@ import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import { readPaPlan } from '@shared/data/api/schemas/paSchedules'
 import type {
+  CoordinatorBindingStatus,
   CreateManagedProject,
   EnableProject,
   PersonalAssistantBinding,
@@ -53,6 +55,8 @@ import {
 } from './assistantAssignments'
 import {
   assertProjectWorkAllowedTx,
+  type BindingInspection,
+  inspectProjectBindingTx,
   findProjectTx,
   listActiveProjectCoordinatorIdsTx,
   listProjectsTx,
@@ -308,6 +312,66 @@ class PersonalAssistantService {
   }
 
   getGlobalBindingTx(db: DbOrTx, invalid: 'error' | 'empty' = 'error'): PersonalAssistantBinding | undefined {
+    const result = this.inspectBindingTx(db)
+    if (result.status === 'bound') return result.binding
+    if (result.status === 'unbound' || invalid === 'empty') return undefined
+    throw DataApiErrorFactory.conflict(t('agent.builtin.personal_assistant.binding_invalid'), 'Personal Assistant')
+  }
+
+  private recoveryState(workspaceId?: string) {
+    const db = application.get('DbService').getDb()
+    const result = this.inspectBindingTx(db, workspaceId)
+    if (result.status !== 'archived') return result
+    const archive = db
+      .select({
+        workspaceId: agentWorkspaceTable.id,
+        path: agentWorkspaceTable.path,
+        deletedAt: agentSessionTable.deletedAt
+      })
+      .from(agentSessionTable)
+      .innerJoin(agentWorkspaceTable, eq(agentSessionTable.workspaceId, agentWorkspaceTable.id))
+      .where(
+        and(
+          eq(agentSessionTable.id, result.binding.mainSessionId),
+          eq(
+            agentWorkspaceTable.type,
+            workspaceId === undefined ? AGENT_WORKSPACE_TYPE.SYSTEM : AGENT_WORKSPACE_TYPE.USER
+          ),
+          isNull(agentSessionTable.environmentId)
+        )
+      )
+      .get()
+    if (archive?.deletedAt == null) return { status: 'invalid' } as const
+    return { status: 'archived', binding: result.binding, archive } as const
+  }
+
+  bindingStatus(workspaceId?: string): CoordinatorBindingStatus {
+    const result = this.recoveryState(workspaceId)
+    if (result.status === 'unbound') return { status: 'unbound' }
+    if (result.status === 'bound') return { status: 'bound', binding: result.binding }
+    return { status: 'needs_repair', canRestore: result.status === 'archived' }
+  }
+
+  requireArchivedBinding(workspaceId?: string) {
+    const result = this.recoveryState(workspaceId)
+    if (result.status !== 'archived') {
+      throw DataApiErrorFactory.conflict(
+        t('agent.builtin.personal_assistant.binding_invalid'),
+        workspaceId ? 'Project' : 'Personal Assistant'
+      )
+    }
+    return result
+  }
+
+  notifyBindingRestored(workspaceId?: string) {
+    notifyDataApiDataChange([
+      { endpoint: '/pa/scopes', kind: 'projection', entityIds: workspaceId ? [workspaceId] : undefined },
+      { endpoint: '/pa/scopes/binding-status' }
+    ])
+  }
+
+  private inspectBindingTx(db: DbOrTx, workspaceId?: string): BindingInspection {
+    if (workspaceId !== undefined) return inspectProjectBindingTx(db, workspaceId)
     const existing = db
       .select({
         binding: personalAssistantTable,
@@ -338,7 +402,7 @@ class PersonalAssistantService {
       .where(eq(personalAssistantTable.scope, 'global'))
       .get()
 
-    if (!existing) return undefined
+    if (!existing) return { status: 'unbound' }
     const { agentId, mainSessionId } = existing.binding
     const { agent, session } = existing
     if (
@@ -351,13 +415,10 @@ class PersonalAssistantService {
       session?.agentId !== agentId ||
       session.type !== 'conversation' ||
       session.purpose !== 'coordinator' ||
-      session.ownerSessionId !== null ||
-      session.deletedAt !== null
-    ) {
-      if (invalid === 'empty') return undefined
-      throw DataApiErrorFactory.conflict(t('agent.builtin.personal_assistant.binding_invalid'), 'Personal Assistant')
-    }
-    return { agentId, mainSessionId }
+      session.ownerSessionId !== null
+    )
+      return { status: 'invalid' }
+    return { status: session.deletedAt === null ? 'bound' : 'archived', binding: { agentId, mainSessionId } }
   }
 
   getDeliveryTarget(sessionId: string, deliveryId: string) {

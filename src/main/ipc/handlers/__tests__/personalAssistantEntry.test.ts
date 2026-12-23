@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
@@ -25,6 +26,7 @@ import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMe
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService } from '@data/services/AssistantPublicationService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
+import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { coordinateProject } from '@main/ai/agentSession/coordinatorAssignments'
@@ -138,6 +140,23 @@ describe('Personal Assistant command and approval boundaries', () => {
     MockApplicationUtils.resetServices()
     BaseService.resetInstances()
     await rm(directory, { recursive: true, force: true })
+  })
+
+  it('only lets an app window restore the verified coordinator and rejects caller-supplied session IDs', async () => {
+    MockApplicationUtils.setService('AgentLifecycleService', new AgentLifecycleService())
+    MockApplicationUtils.setService('AiStreamManager', { isWriteQuiesced: false })
+    dbh.db
+      .update(agentSessionTable)
+      .set({ deletedAt: Date.now() })
+      .where(eq(agentSessionTable.id, binding.mainSessionId))
+      .run()
+    const route = 'ai.personal_assistant.restore_session'
+    await expect(router.dispatch(route, {}, { senderId: null })).rejects.toMatchObject({ code: 'FORBIDDEN_SENDER' })
+    await expect(router.dispatch(route, { sessionId: binding.mainSessionId }, window)).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED'
+    })
+    await expect(router.dispatch(route, {}, window)).resolves.toEqual(binding)
+    expect(personalAssistantService.getGlobalBinding()).toEqual(binding)
   })
 
   it('allocates one managed project only from a trusted window and a stable create request', async () => {

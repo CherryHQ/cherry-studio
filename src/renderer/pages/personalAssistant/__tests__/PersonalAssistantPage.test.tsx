@@ -295,6 +295,7 @@ it('retries the agent lookup when configuration failed to load', async () => {
   const alert = await screen.findByRole('alert')
   await user.click(within(alert).getByRole('button', { name: en['common.retry'] }))
   expect(await screen.findByRole('textbox', { name: 'Message' })).toBeEnabled()
+  expect(vi.mocked(dataApiService.get).mock.calls.some(([path]) => path === '/pa/scopes/binding-status')).toBe(false)
 })
 
 it('keeps pending worker decisions in conversation order as later messages arrive and decisions settle', async () => {

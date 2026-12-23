@@ -24,12 +24,14 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { coordinateProject } from '@main/ai/agentSession/coordinatorAssignments'
 import { cancelWork, dispatchWork, listWorkTargets, type WorkReceipt } from '@main/ai/agentSession/coordinatorDispatch'
 import { assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import { parseToolResultImageUrl, readToolResultImage } from '@main/ai/messages/toolResultImageResources'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { BaseService } from '@main/core/lifecycle'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import { ErrorCode } from '@shared/data/api/errors'
 import type { WorkSelection } from '@shared/data/api/schemas/personalAssistant'
@@ -65,6 +67,7 @@ describe('Projects read models and work continuation', () => {
   })
 
   afterEach(async () => {
+    BaseService.resetInstances()
     runtimeDriverRegistry.clearForTest()
     vi.restoreAllMocks()
     MockApplicationUtils.resetServices()
@@ -78,6 +81,98 @@ describe('Projects read models and work continuation', () => {
     pa.enableProject({ workspaceId })
     return workspaceId
   }
+
+  function setupRecovery() {
+    BaseService.resetInstances()
+    MockApplicationUtils.setService('AiStreamManager', { isWriteQuiesced: false })
+    const lifecycle = new AgentLifecycleService()
+    MockApplicationUtils.setService('AgentLifecycleService', lifecycle)
+    return lifecycle
+  }
+
+  it.each(['global', 'project'])(
+    'restores only the original archived %s coordinator through the lifecycle service',
+    async (scope) => {
+      const workspaceId = scope === 'project' ? await project('Release') : undefined
+      const query = workspaceId ? { workspaceId } : {}
+      const check = () => api['/pa/scopes/binding-status'].GET({ query }).then(payload)
+      expect(await check()).toEqual({ status: 'unbound' })
+      const original = workspaceId ? pa.ensureProjectCoordinator(workspaceId) : pa.ensureGlobal()
+      const lifecycle = setupRecovery()
+      const prior = messages.saveMessage({
+        sessionId: original.mainSessionId,
+        message: {
+          role: 'user',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Keep the original brief.' }] }
+        }
+      })
+      const archived = eq(agentSessionTable.id, original.mainSessionId)
+      dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(archived).run()
+      expect(await check()).toEqual({ status: 'needs_repair', canRestore: true })
+      await expect(lifecycle.restoreSession(original.mainSessionId)).rejects.toMatchObject(notFound)
+      await expect(lifecycle.restoreCoordinatorSession(workspaceId)).resolves.toEqual(original)
+      expect(await check()).toEqual({ status: 'bound', binding: original })
+      expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(1)
+      expect(
+        dbh.db
+          .select()
+          .from(agentSessionMessageTable)
+          .all()
+          .filter((m) => m.role === 'user')
+          .map((m) => m.id)
+      ).toEqual([prior.id])
+      expect(messages.getSessionMessage(original.mainSessionId, prior.id).data.parts).toEqual([
+        { type: 'text', text: 'Keep the original brief.' }
+      ])
+    }
+  )
+
+  it('rechecks ownership after workspace recovery and refuses to restore a different identity', async () => {
+    const original = pa.ensureGlobal()
+    const archived = eq(agentSessionTable.id, original.mainSessionId)
+    dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(archived).run()
+    const lifecycle = setupRecovery()
+    const storage = application.get('AgentWorkspaceStorageService')
+    vi.spyOn(storage, 'restoreWorkspaces').mockImplementationOnce(async (_workspaces, activate) => {
+      dbh.db.update(agentTable).set({ deletedAt: Date.now() }).where(eq(agentTable.id, original.agentId)).run()
+      return activate()
+    })
+    await expect(lifecycle.restoreCoordinatorSession()).rejects.toMatchObject({ code: ErrorCode.CONFLICT })
+    expect(await api['/pa/scopes/binding-status'].GET({}).then(payload)).toEqual({
+      status: 'needs_repair',
+      canRestore: false
+    })
+    expect(dbh.db.select().from(agentSessionTable).where(archived).get()?.deletedAt).toEqual(expect.any(Number))
+  })
+
+  it('does not offer recovery for a global coordinator moved into a project directory', async () => {
+    const original = pa.ensureGlobal()
+    const workspaceId = await project('Other')
+    dbh.db
+      .update(agentSessionTable)
+      .set({ deletedAt: Date.now(), workspaceId })
+      .where(eq(agentSessionTable.id, original.mainSessionId))
+      .run()
+    expect(await api['/pa/scopes/binding-status'].GET({}).then(payload)).toEqual({
+      status: 'needs_repair',
+      canRestore: false
+    })
+  })
+
+  it('rejects a different archive of the same session after workspace I/O', async () => {
+    const original = pa.ensureGlobal()
+    const archived = eq(agentSessionTable.id, original.mainSessionId)
+    dbh.db.update(agentSessionTable).set({ deletedAt: 10 }).where(archived).run()
+    const lifecycle = setupRecovery()
+    const storage = application.get('AgentWorkspaceStorageService')
+    vi.spyOn(storage, 'restoreWorkspaces').mockImplementationOnce(async (_workspaces, activate) => {
+      dbh.db.update(agentSessionTable).set({ deletedAt: 20 }).where(archived).run()
+      return activate()
+    })
+    await expect(lifecycle.restoreCoordinatorSession()).rejects.toMatchObject({ code: ErrorCode.CONFLICT })
+    expect(dbh.db.select().from(agentSessionTable).where(archived).get()?.deletedAt).toBe(20)
+  })
 
   function request(
     host: ReturnType<typeof seedCoordinatorTurn>,

@@ -580,6 +580,20 @@ chunk cannot insert another branch's answer into the current view.
 
 ### Personal Assistant admission
 
+A coordinator keeps the same Agent, main conversation and memory directory.
+The global and project entries read one set of [coordinator settings](./agent-prompt-layers.md#personal-assistant).
+Each entry still owns its workspace, history and delivery obligations. A worker
+continues to use the settings of its actual execution session.
+
+`GET /pa/scopes/binding-status` inspects the selected scope without provisioning it.
+Only a trusted app window can request `ai.personal_assistant.restore_session`.
+Main resolves the archived session from the scope and verifies its owner, role,
+workspace and archive timestamp again after preparing workspace storage. Restoration
+uses the normal lifecycle locks and restores the original conversation. A missing
+record, changed ownership or incompatible workspace remains blocked. The recovery
+card links to the existing full-profile backup flow and never selects a different
+session or resends an uncertain input.
+
 Main submits a user's message through `coordinatorService.submit` for the fixed
 global or project session. Main resolves the binding from the requested scope and
 rechecks the project before admitting input. The ordinary renderer stream cannot

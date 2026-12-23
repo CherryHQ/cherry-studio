@@ -43,6 +43,11 @@ export type PersonalAssistantBinding = {
   mainSessionId: string
 }
 
+export type CoordinatorBindingStatus =
+  | { status: 'unbound' }
+  | { status: 'bound'; binding: PersonalAssistantBinding }
+  | { status: 'needs_repair'; canRestore: boolean }
+
 export type WorkSelection = { workRef: string; expectedRevision: number }
 export type WorkArtifact = { fileEntryId: string; name: string; mediaType: string; position?: number }
 export type WorkCardData = {
@@ -134,6 +139,9 @@ export type PersonalAssistantSchemas = {
   '/pa/projects': { POST: { body: EnableProject; response: ProjectScope } }
   '/pa/projects/:workspaceId': {
     PUT: { params: { workspaceId: string }; body: UpdateProject; response: ProjectScope }
+  }
+  '/pa/scopes/binding-status': {
+    GET: { query?: ProjectQuery; response: CoordinatorBindingStatus }
   }
   '/pa/scopes/ensure': {
     POST: { body: ProjectQuery | undefined; response: PersonalAssistantBinding }

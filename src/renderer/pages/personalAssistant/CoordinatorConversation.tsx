@@ -13,9 +13,12 @@ import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { ipcApi } from '@renderer/ipc'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
+import { isDataApiNotFoundError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type { PersonalAssistantBinding, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 import { isUniqueModelId } from '@shared/data/types/model'
 
+import { BindingRecovery, isBindingConflict } from './BindingRecovery'
 import CoordinatorTimeline from './CoordinatorTimeline'
 import { usePersonalAssistantApprovals } from './PersonalAssistantApprovals'
 import PersonalAssistantComposer, { type PersonalAssistantComposerProps } from './PersonalAssistantComposer'
@@ -193,6 +196,23 @@ export function CoordinatorConversation({
       void refetch()
     }
   }
+  if (
+    isBindingConflict(error, coordinatorWorkspaceId) ||
+    isDataApiResourceNotFoundError(error, 'Assistant request') ||
+    isDataApiNotFoundError(agentError)
+  )
+    return (
+      <div className="m-4">
+        <BindingRecovery
+          workspaceId={coordinatorWorkspaceId}
+          expectedBinding={binding}
+          onReady={() => {
+            void refetch()
+            void refetchAgent()
+          }}
+        />
+      </div>
+    )
   if (error || agentError)
     return (
       <LoadError
@@ -311,9 +331,17 @@ export function CoordinatorConversation({
               </p>
             ) : null}
             {blocked || message ? (
-              <p role="alert" className="mx-6 text-center text-sm text-error">
+              <div role="alert" className="mx-6 text-center text-sm text-error">
                 {blocked ?? message}
-              </p>
+                {!isProject && project?.binding === 'needs_repair' && (
+                  <Button
+                    size="sm"
+                    variant="link"
+                    onClick={() => openRoute('/app/projects', { workspaceId: project.workspaceId, view: 'overview' })}>
+                    {t('personal_assistant.projects.overview')}
+                  </Button>
+                )}
+              </div>
             ) : null}
             {selected ? (
               <div className="mt-2 mr-10 ml-3 flex items-center gap-2">

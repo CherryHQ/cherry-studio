@@ -15,10 +15,12 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assertNoOpenAssignmentSessionsTx } from '@data/services/assistantAssignmentAnchors'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
 import { assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import { prepareAgentSessionWorkspaceDirectory } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { t } from '@main/i18n'
 import { protectLocalAgentEnvironment } from '@main/services/localAgentCredentials'
 import { terminalConversationId } from '@main/services/terminal/contracts'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -357,9 +359,30 @@ export class AgentLifecycleService extends BaseService {
   }
 
   restoreSession(id: string) {
+    return this.restoreCheckedSession(id, () => agentSessionService.assertUnmanagedSessions([id]))
+  }
+
+  async restoreCoordinatorSession(workspaceId?: string) {
+    const { binding, archive } = personalAssistantService.requireArchivedBinding(workspaceId)
+    await this.restoreCheckedSession(binding.mainSessionId, () => {
+      const current = personalAssistantService.requireArchivedBinding(workspaceId)
+      if (
+        current.binding.mainSessionId !== binding.mainSessionId ||
+        current.binding.agentId !== binding.agentId ||
+        current.archive.workspaceId !== archive.workspaceId ||
+        current.archive.path !== archive.path ||
+        current.archive.deletedAt !== archive.deletedAt
+      )
+        throw DataApiErrorFactory.conflict(t('agent.builtin.personal_assistant.binding_invalid'), 'Personal Assistant')
+    })
+    personalAssistantService.notifyBindingRestored(workspaceId)
+    return binding
+  }
+
+  private restoreCheckedSession(id: string, check: () => void) {
     return this.runOperation('restore-session:' + id, () =>
       this.sessionLocks.runExclusive(id, async () => {
-        agentSessionService.assertUnmanagedSessions([id])
+        check()
         const workspaces = agentSessionService
           .listSystemWorkspaceSessions([id])
           .filter((workspace) => workspace.deletedAt !== null)
@@ -367,9 +390,15 @@ export class AgentLifecycleService extends BaseService {
         try {
           await this.settlePendingWorkspaceArchives(workspaces)
           await application.get('TerminalService').prepareReopenConversation(terminalConversationId.parse(id))
-          const restored = await application
-            .get('AgentWorkspaceStorageService')
-            .restoreWorkspaces(workspaces, () => agentSessionService.restore(id), this.quiesceWorkspace)
+          const restored = await application.get('AgentWorkspaceStorageService').restoreWorkspaces(
+            workspaces,
+            () => {
+              // Workspace preparation awaited I/O. Validate the original owner again before activation.
+              check()
+              return agentSessionService.restore(id)
+            },
+            this.quiesceWorkspace
+          )
           // Cancel the queued packs only after activation committed: a rollback
           // leaves them replayable so the still-archived session packs later
           // (issue #21645).

@@ -7,9 +7,9 @@ import useSWRMutation from 'swr/mutation'
 import { Alert, Button, ScrollArea } from '@cherrystudio/ui'
 import { NavbarHeader } from '@renderer/components/Navbar'
 import { dataApiService } from '@renderer/data/DataApiService'
-import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
-import type { ProjectScope, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
+import type { PersonalAssistantBinding, ProjectScope, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 
+import { BindingRecovery, isBindingConflict } from './BindingRecovery'
 import { CoordinatorConversation } from './CoordinatorConversation'
 import { type PendingPlanRuns, ProjectOverview } from './ProjectOverview'
 import { readWorkContinuation, type WorkContinuationSearch } from './projectRouteSearch'
@@ -37,13 +37,15 @@ function ProjectConversation({
   const { workspaceId } = project
   const { selected, waiting, ready, unavailable } = useWorkContinuation(continuation, workspaceId)
   const requested = useRef(false)
+  const [recoveredBinding, setRecoveredBinding] = useState<PersonalAssistantBinding>()
   const {
-    data: binding,
+    data: ensuredBinding,
     error,
     trigger
   } = useSWRMutation(['pa-project-binding', workspaceId], () =>
     dataApiService.post('/pa/scopes/ensure', { body: { workspaceId } })
   )
+  const binding = recoveredBinding ?? ensuredBinding
   const ensure = () => void trigger().catch(() => undefined)
   useEffect(() => {
     if (waiting || unavailable || requested.current) return
@@ -64,14 +66,18 @@ function ProjectConversation({
         />
       </div>
     )
-  if (error) {
-    const blocked =
-      isDataApiError(error) && (error.code === ErrorCode.CONFLICT || error.code === ErrorCode.RESOURCE_LOCKED)
+  if (error && !recoveredBinding) {
+    if (isBindingConflict(error, workspaceId))
+      return (
+        <div className="m-4">
+          <BindingRecovery workspaceId={workspaceId} onReady={setRecoveredBinding} />
+        </div>
+      )
     return (
       <div className="m-4">
         <Alert
           type="error"
-          message={t(blocked ? 'personal_assistant.project.binding_unavailable' : 'personal_assistant.load_error')}
+          message={t('personal_assistant.load_error')}
           action={
             <Button size="sm" variant="outline" onClick={ensure}>
               {t('common.retry')}
@@ -273,7 +279,7 @@ export default function ProjectsPage() {
               </NavbarHeader>
               {project.binding === 'needs_repair' ? (
                 <div className="mx-4 mt-3">
-                  <Alert type="warning" message={t('personal_assistant.project.binding_unavailable')} />
+                  <BindingRecovery workspaceId={project.workspaceId} onReady={() => void refresh()} />
                 </div>
               ) : null}
               {inConversation ? (

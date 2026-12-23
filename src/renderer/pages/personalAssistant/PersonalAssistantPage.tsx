@@ -5,6 +5,7 @@ import useSWR from 'swr'
 import { Alert, Button } from '@cherrystudio/ui'
 import { dataApiService } from '@renderer/data/DataApiService'
 
+import { BindingRecovery, isBindingConflict } from './BindingRecovery'
 import { CoordinatorConversation, Loading, LoadError } from './CoordinatorConversation'
 import { readWorkContinuation } from './projectRouteSearch'
 import { useWorkContinuation } from './useProjectWork'
@@ -43,7 +44,13 @@ export default function PersonalAssistantPage() {
           />
         </div>
       ) : error ? (
-        <LoadError retry={() => void mutate()} />
+        isBindingConflict(error) ? (
+          <div className="m-4">
+            <BindingRecovery onReady={(binding) => void mutate(binding, { revalidate: false })} />
+          </div>
+        ) : (
+          <LoadError retry={() => void mutate()} />
+        )
       ) : data && ready ? (
         <CoordinatorConversation
           key={data.mainSessionId}

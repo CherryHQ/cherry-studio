@@ -7,7 +7,11 @@ import { assistantProjectTable as projects, personalAssistantTable } from '@data
 import type { DbOrTx } from '@data/db/types'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import type { CreateManagedProject, ProjectScope } from '@shared/data/api/schemas/personalAssistant'
+import type {
+  CreateManagedProject,
+  PersonalAssistantBinding,
+  ProjectScope
+} from '@shared/data/api/schemas/personalAssistant'
 
 function queryProjects(tx: DbOrTx) {
   return tx
@@ -40,9 +44,15 @@ function queryProjects(tx: DbOrTx) {
 
 type ProjectRecord = NonNullable<ReturnType<ReturnType<typeof queryProjects>['get']>>
 
-function describeProject({ project, name, agent, session, globalOwner }: ProjectRecord): ProjectScope {
-  const { workspaceId, state, instructions, revision, agentId, mainSessionId, managed } = project
-  const valid =
+export type BindingInspection =
+  | { status: 'unbound' | 'invalid' }
+  | { status: 'bound'; binding: PersonalAssistantBinding }
+  | { status: 'archived'; binding: PersonalAssistantBinding }
+
+function inspectProject({ project, agent, session, globalOwner }: ProjectRecord): BindingInspection {
+  const { workspaceId, agentId, mainSessionId } = project
+  if (!agentId && !mainSessionId) return { status: 'unbound' }
+  if (
     agentId &&
     mainSessionId &&
     !globalOwner &&
@@ -53,8 +63,23 @@ function describeProject({ project, name, agent, session, globalOwner }: Project
     session.workspaceId === workspaceId &&
     session.purpose === 'coordinator' &&
     session.type === 'conversation' &&
-    session.owner === null &&
-    session.deleted === null
+    session.owner === null
+  ) {
+    return { status: session.deleted === null ? 'bound' : 'archived', binding: { agentId, mainSessionId } }
+  }
+  return { status: 'invalid' }
+}
+
+export function inspectProjectBindingTx(tx: DbOrTx, workspaceId: string) {
+  const row = queryProjects(tx).where(eq(projects.workspaceId, workspaceId)).get()
+  if (!row) throw DataApiErrorFactory.notFound('Project', workspaceId)
+  return inspectProject(row)
+}
+
+function describeProject(row: ProjectRecord): ProjectScope {
+  const { workspaceId, state, instructions, revision, managed } = row.project
+  const { name } = row
+  const { status } = inspectProject(row)
   return {
     workspaceId,
     name,
@@ -62,7 +87,7 @@ function describeProject({ project, name, agent, session, globalOwner }: Project
     instructions,
     revision,
     managed,
-    binding: !agentId && !mainSessionId ? 'unbound' : valid ? 'bound' : 'needs_repair'
+    binding: status === 'bound' || status === 'unbound' ? status : 'needs_repair'
   }
 }
 

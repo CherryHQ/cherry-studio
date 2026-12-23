@@ -67,6 +67,8 @@ import { type PlanCardData, PlanChangeInputSchema } from '@shared/data/api/schem
 import {
   CoordinatorQuerySchema,
   CreateManagedProjectSchema,
+  type PersonalAssistantBinding,
+  ProjectQuerySchema,
   type ProjectScope
 } from '@shared/data/api/schemas/personalAssistant'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
@@ -544,6 +546,10 @@ export const aiRequestSchemas = {
   'ai.pa.schedule.change': defineRoute({
     input: PlanChangeInputSchema,
     output: z.custom<PlanCardData>().nullable()
+  }),
+  'ai.personal_assistant.restore_session': defineRoute({
+    input: ProjectQuerySchema,
+    output: z.custom<PersonalAssistantBinding>()
   }),
   'ai.personal_assistant.projects.create': defineRoute({
     input: CreateManagedProjectSchema,
