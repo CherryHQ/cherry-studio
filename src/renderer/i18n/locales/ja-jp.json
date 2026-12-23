@@ -1723,6 +1723,7 @@
   "code.tool_parameters": "パラメータ設定",
   "code.update_manually": "最初に使用したインストール方法で更新してください。",
   "code.update_to": "{{version}} に更新",
+  "code.update_with_command": "次のコマンドで更新してください：{{command}}",
   "code.upgrade_success": "アップグレード成功",
   "code.upgrade_to": "{{version}} にアップグレード",
   "code.upgrading_to": "{{version}} にアップグレード中…",
