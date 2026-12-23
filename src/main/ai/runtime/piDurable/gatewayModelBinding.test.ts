@@ -59,19 +59,23 @@ function registerGatewayModels(provider: Provider, models: Model[], authConfig?:
 
 const gateway = vi.hoisted(() => ({
   baseUrl: '',
-  requests: [] as { api: string; body: unknown }[]
+  requests: [] as { api: string; body: unknown; cacheSessionId?: string }[]
 }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory, defaultServiceInstances } = await import('@test-mocks/main/application')
   const overrides = {
     ...defaultServiceInstances,
     ApiGatewayService: {
-      createAgentObjectTransports: (input: { headers?: Record<string, string | null>; reasoningEffort?: string }) =>
+      createAgentObjectTransports: (input: {
+        cacheSessionId?: string
+        headers?: Record<string, string | null>
+        reasoningEffort?: string
+      }) =>
         Object.fromEntries(
           ['anthropic-messages', 'openai-completions', 'openai-responses', 'google-generative-ai'].map((api) => [
             api,
             async (body: unknown) => {
-              gateway.requests.push({ api, body })
+              gateway.requests.push({ api, body, cacheSessionId: input.cacheSessionId })
               if (!gateway.baseUrl) throw new Error('request capture')
               const request = body as { model: string; contents?: unknown; config?: Record<string, unknown> }
               const path =
@@ -744,6 +748,8 @@ it('preserves each model route and usage owner when a child shares the native ga
     { sessionId: 'native-child', readOnlyFork: true, skipCacheWrite: true, disableContinuation: true }
   )
   expect(prediction.stopReason).toBe('stop')
+  const ids = gateway.requests.slice(-3).map((r) => r.cacheSessionId)
+  expect(ids).toEqual(['native-child', 'child-session', 'native-child'])
   expect(requests[2]).toMatchObject({ body: { model: 'local:wire-name' } })
 
   expect(usages).toEqual([{ sessionId: 'native-child', responseId: 'r', tokens: 15 }])

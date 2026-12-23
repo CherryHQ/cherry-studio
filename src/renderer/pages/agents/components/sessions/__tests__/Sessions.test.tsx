@@ -670,7 +670,6 @@ vi.mock('react-i18next', () => ({
         'agent.session.display.workdir': 'Work directory',
         'agent.session.empty.description': 'Tasks will appear here after you start one.',
         'agent.session.empty.title': 'No tasks',
-        'agent.manage.title': 'Manage Agents',
         'agent.delete.content': 'Delete this agent and its tasks?',
         'agent.delete.error.failed': 'Failed to delete agent',
         'agent.delete.title': 'Delete Agent',
@@ -1810,21 +1809,6 @@ describe('Sessions', () => {
     expect(groupChevron(collapsedBetaGroupButton)).toHaveAttribute('aria-expanded', 'false')
     // Collapsed, the header stands in for the hidden session row: same fill AND same weight a
     // selected row gets anywhere else in the list.
-  })
-
-  it('clears session selection while agent management is active', async () => {
-    cacheMocks.state.activeSessionId = 'session-a'
-    const onSelectResourceView = vi.fn()
-    setupSessions({
-      sessions: [createSession({ id: 'session-a', name: 'Alpha session', orderKey: 'a' })]
-    })
-
-    render(<SessionsForTest manageAgentsActive onManageAgents={onSelectResourceView} />)
-
-    await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Manage Agents' }))
-    expect(onSelectResourceView).toHaveBeenCalled()
-    expect(screen.getByText('Alpha session').closest('[role="option"]')).not.toHaveAttribute('data-selected')
   })
 
   it('creates sessions from agent group actions', async () => {

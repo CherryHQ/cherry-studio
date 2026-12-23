@@ -24,6 +24,7 @@ import { configureChromiumFlags } from '@main/core/preboot/chromiumFlags'
 import { initCrashTelemetry } from '@main/core/preboot/crashTelemetry'
 import { runLegacyUpgradeGate } from '@main/core/preboot/legacyUpgradeGate'
 import { showSupportedMessageBox } from '@main/core/preboot/nativeErrorDialog'
+import { sanitizeProcessEnv } from '@main/core/preboot/sanitizeProcessEnv'
 import { requireSingleInstance } from '@main/core/preboot/singleInstance'
 import { resolveUserDataLocation } from '@main/core/preboot/userDataLocation'
 import { MINI_APP_SCHEME_DECLARATION } from '@main/features/miniApp/runtime/protocol'
@@ -40,6 +41,7 @@ import { stringifyThrown } from '@shared/utils/appErrorSnapshot'
 import { registerIpc } from './ipc'
 import { versionService } from './services/VersionService'
 
+sanitizeProcessEnv()
 // should be the first to resolveUserDataLocation()
 resolveUserDataLocation()
 requireSingleInstance()

@@ -37,7 +37,10 @@ const notifications = getToastUtilities(resolveToastLabels)
 
 export interface ErrorToastContext {
   key?: string
-  /** Localized conclusion used when the error is unclassified; raw text stays in details. */
+  /**
+   * Names the failed operation; the localized diagnosis then becomes the description. Without it, an
+   * unclassified error is titled generically and its raw text stays in details.
+   */
   title?: string
   category?: ErrorCategory
   provider?: Pick<Provider, 'id' | 'name' | 'websites'>
@@ -83,21 +86,24 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
       : classification.i18nKey
   const run = actionKind ? actions[actionKind] : undefined
   // Raw error text never titles a toast; it stays reachable through the detail (cause).
-  const title = outputLimit
+  const diagnosis = outputLimit
     ? i18n.t('error.output_token_limit_reached')
     : planQuota
       ? i18n.t('models.detail.quota_insufficient_for_request')
       : category === 'unknown'
-        ? (context.title ?? i18n.t('toast.error.unexpected'))
+        ? undefined
         : i18n.t(diagnosisKey)
+  const title = context.title ?? diagnosis ?? i18n.t('toast.error.unexpected')
+  const operationDiagnosis = context.title !== undefined ? (diagnosis ?? i18n.t(diagnosisKey)) : undefined
   let running = false
   const config = {
     key: context.key,
     title,
     // Plan-quota text is Cherry's own localized wording (plan name, when it resets), not provider text.
     description: planQuota
-      ? cloudPresentation.text || undefined
+      ? [operationDiagnosis, cloudPresentation.text].filter(Boolean).join(' · ') || undefined
       : [
+          operationDiagnosis,
           context.mcpServer?.name ?? provider?.name,
           context.modelName,
           category === 'rate_limit' && context.retryAfterSeconds !== undefined

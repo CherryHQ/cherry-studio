@@ -118,7 +118,9 @@ export const appRequestSchemas = {
       z.object({ status: z.literal('unsupported') }),
       z.object({ status: z.literal('busy') }),
       z.object({ status: z.literal('current'), currentVersion: z.string() }),
-      z.object({ status: z.literal('available'), currentVersion: z.string(), version: z.string() })
+      z.object({ status: z.literal('available'), currentVersion: z.string(), version: z.string() }),
+      // The feed names another version that the updater does not offer this installation, e.g. a staged rollout.
+      z.object({ status: z.literal('withheld'), currentVersion: z.string(), version: z.string() })
     ])
   }),
   'app.surface.receiver': defineRoute({
