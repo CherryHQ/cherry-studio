@@ -22,6 +22,7 @@ import {
   isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { isNonVisionImageGuidance } from '@shared/ai/nonVisionImageGuidance'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { isIncompleteMaxOutputTokensError, parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
 
@@ -68,7 +69,8 @@ const ErrorMessage: React.FC<{
   category: ErrorCategory
   providerId?: string
   headingUsesAppOwnedKey?: boolean
-}> = ({ error, category, providerId, headingUsesAppOwnedKey }) => {
+  headline?: string
+}> = ({ error, category, providerId, headingUsesAppOwnedKey, headline }) => {
   const { t, i18n } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
 
@@ -122,8 +124,6 @@ const ErrorMessage: React.FC<{
         />
       )
     }
-    // An app-owned detail key carries the localized "why" (e.g. which OCR path failed);
-    // its values may embed a verbatim provider diagnostic.
     if (hasDetailKey) {
       return (
         <span>
@@ -156,7 +156,15 @@ const ErrorMessage: React.FC<{
     )
   }
 
-  return providerErrorText(error)
+  const rawText = providerErrorText(error)
+  if (
+    !rawText ||
+    rawText === headline ||
+    (isNonVisionImageGuidance(rawText) && headline === t('error.image_unreadable_for_non_vision_model'))
+  ) {
+    return null
+  }
+  return rawText
 }
 
 const MessageErrorInfo: React.FC<{
@@ -381,6 +389,7 @@ const MessageErrorInfo: React.FC<{
               providerId={providerId}
               category={classification.category}
               headingUsesAppOwnedKey={useAppOwnedHeading}
+              headline={aiSummary || localizedErrorMessage}
             />
           )}
         </div>

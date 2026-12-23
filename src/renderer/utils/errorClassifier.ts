@@ -1,6 +1,7 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
 import { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
+import { isNonVisionImageGuidance } from '@shared/ai/nonVisionImageGuidance'
 import {
   classifyProviderErrorCodes,
   getSafeProviderErrorMessage,
@@ -308,9 +309,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
       navTarget: `/settings/provider?id=${encodeURIComponent(authentication.providerId)}`
     }
   }
-  const classify = (category: ErrorCategory): ErrorClassification => ({
+  const classify = (category: ErrorCategory, source: SerializedError | undefined = error): ErrorClassification => ({
     category,
-    i18nKey: `error.diagnosis.${category}`,
+    i18nKey:
+      category === 'ocr' &&
+      (source?.i18nKey === 'image_unreadable_for_non_vision_model' || isNonVisionImageGuidance(source?.message))
+        ? 'error.image_unreadable_for_non_vision_model'
+        : `error.diagnosis.${category}`,
     navTarget: navTargetFor(category, providerId)
   })
 
@@ -473,8 +478,10 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
         ? terminal.providerErrorCategory
         : undefined
     // A retry wrapper's copied prose cannot override its terminal attempt's normalized identity.
-    if (isErrorCategory(terminalCategory) && terminalCategory !== 'unknown')
-      return classify(resolveProviderCategory(terminalCategory, terminal as SerializedError))
+    if (isErrorCategory(terminalCategory) && terminalCategory !== 'unknown') {
+      const terminalSource = terminal as SerializedError
+      return classify(resolveProviderCategory(terminalCategory, terminalSource), terminalSource)
+    }
   }
   if (category !== 'unknown' && category !== 'bad_request') return classify(category)
 

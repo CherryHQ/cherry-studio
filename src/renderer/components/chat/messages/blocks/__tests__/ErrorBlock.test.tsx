@@ -10,6 +10,7 @@ import type * as labelModule from '@renderer/i18n/label'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import type { SerializedError } from '@renderer/types/error'
+import { NON_VISION_IMAGE_GUIDANCE } from '@shared/ai/nonVisionImageGuidance'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
@@ -22,6 +23,7 @@ import {
 } from '../../../../../../main/ai/runtime/claudeCode/processExitDiagnostics'
 // Exercise the desktop serializer before rendering the Work error card.
 import { serializeError } from '../../../../../../main/ai/utils/serializeError'
+import { createTerminalSentinelError } from '../../../../../../main/data/services/utils/terminalSentinel'
 import { OAuthAuthenticationRequiredError } from '../../../../../../main/services/oauth/errors'
 import { useMessageErrorActions } from '../../hooks/useMessageErrorActions'
 import type { MessageListActions, MessageListItem } from '../../types'
@@ -151,6 +153,97 @@ describe('ErrorBlock', () => {
     MockUsePreferenceUtils.resetMocks()
     MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', true)
     vi.clearAllMocks()
+  })
+
+  it.each([
+    ['legacy persisted', {}],
+    ['structured model-bound', { providerErrorCategory: 'ocr', i18nKey: 'image_unreadable_for_non_vision_model' }]
+  ])('shows Chinese attachment guidance for a %s image failure and opens localized detail', async (_shape, fields) => {
+    const user = userEvent.setup()
+    const openErrorDetail = vi.fn()
+    mocks.actions = { openErrorDetail }
+    mocks.language = 'zh-CN'
+    mocks.translations = new Map(Object.entries(zhCN))
+    mocks.i18nKeys = new Set(Object.keys(zhCN))
+    const error = {
+      name: 'NonVisionImageOcrError',
+      message: NON_VISION_IMAGE_GUIDANCE,
+      stack: null,
+      ...fields
+    }
+    const modelMessage = {
+      ...message,
+      model: { id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash', provider: 'deepseek' }
+    }
+
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={modelMessage} />)
+
+    const guidance = zhCN['error.image_unreadable_for_non_vision_model']
+    const guidanceElements = screen.getAllByText(guidance, { exact: true })
+    expect(guidanceElements).toHaveLength(1)
+    expect(guidanceElements[0]).toBeVisible()
+    expect(screen.queryByText(NON_VISION_IMAGE_GUIDANCE)).not.toBeInTheDocument()
+    expect(screen.queryByText(zhCN['error.diagnosis.unknown'], { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByText(zhCN['error.diagnosis.ocr'], { exact: true })).not.toBeInTheDocument()
+    await user.click(screen.getByText(zhCN['common.detail'], { exact: true }))
+    expect(openErrorDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ error, message: modelMessage, localizedErrorMessage: guidance })
+    )
+  })
+
+  it.each([
+    ['legacy', {}],
+    ['model-less structured', { i18nKey: 'image_unreadable_for_non_vision_model', providerErrorCategory: 'ocr' }]
+  ])('shows English guidance once for a %s attachment failure', (_shape, fields) => {
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys = new Set(Object.keys(enUS))
+    const { container } = render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{ name: 'NonVisionImageOcrError', message: NON_VISION_IMAGE_GUIDANCE, stack: null, ...fields }}
+        message={{ ...message, model: undefined }}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.image_unreadable_for_non_vision_model'], { exact: true })).toBeVisible()
+    expect(container.textContent?.split(enUS['error.image_unreadable_for_non_vision_model'])).toHaveLength(2)
+  })
+
+  describe.each([
+    ['English', enUS],
+    ['Chinese', zhCN]
+  ] as const)('%s OCR details', (_language, catalog) => {
+    it.each(['ocr_detail_empty', 'ocr_detail_failed'] as const)(
+      'preserves %s without repeating guidance or offering auth recovery',
+      (detailI18nKey) => {
+        mocks.translations = new Map(Object.entries(catalog))
+        mocks.i18nKeys = new Set(Object.keys(catalog))
+        mocks.actions = { navigateErrorTarget: vi.fn() }
+        const { container } = render(
+          <ErrorBlock
+            partId="message-1-part-0"
+            error={{
+              name: 'NonVisionImageOcrError',
+              message: NON_VISION_IMAGE_GUIDANCE,
+              stack: null,
+              providerErrorCategory: 'ocr',
+              i18nKey: 'image_unreadable_for_non_vision_model',
+              detailI18nKey,
+              detailI18nValues: { reason: 'Unauthorized' }
+            }}
+            message={message}
+          />
+        )
+
+        const detail = catalog[`error.${detailI18nKey}`].replace('{{reason}}', 'Unauthorized')
+        expect(screen.getByText(detail, { exact: true })).toBeVisible()
+        expect(container.textContent?.split(catalog['error.image_unreadable_for_non_vision_model'])).toHaveLength(2)
+        expect(screen.queryByText(catalog['error.diagnosis.auth'], { exact: true })).not.toBeInTheDocument()
+        expect(
+          screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })
+        ).not.toBeInTheDocument()
+      }
+    )
   })
 
   it.each(['[SQLITE_BUSY] database is locked', 'operation timed out'])(
@@ -756,58 +849,125 @@ required service tier.`
     expect(diagnoseMessageError).not.toHaveBeenCalled()
   })
 
-  it.each([enUS, zhCN])('explains invalid request headers without blaming a specific credential', (catalog) => {
-    const key = 'error.provider_request_headers_invalid'
-    mocks.translations = new Map(Object.entries(catalog))
-    mocks.i18nKeys.add(key)
-
+  it('renders an app-owned heading alongside its localized detail', () => {
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys = new Set(Object.keys(enUS))
     render(
       <ErrorBlock
         partId="message-1-part-0"
         error={{
-          name: 'ProviderRequestHeadersError',
-          message:
-            'Cannot convert argument to a ByteString because the character at index 7 has a value of 38169 which is greater than 255.',
+          name: 'ToolLoopTerminalError',
+          message: 'fallback message',
           stack: null,
-          i18nKey: 'provider_request_headers_invalid'
+          i18nKey: 'tool_call_limit_reached',
+          detailI18nKey: 'ocr_detail_failed',
+          detailI18nValues: { reason: 'processor stopped' }
         }}
         message={message}
       />
     )
 
+    expect(screen.getByText(enUS['error.tool_call_limit_reached'], { exact: true })).toBeVisible()
+    expect(
+      screen.getByText(enUS['error.ocr_detail_failed'].replace('{{reason}}', 'processor stopped'), {
+        exact: true
+      })
+    ).toBeVisible()
+  })
+
+  it.each([enUS, zhCN])('explains invalid request headers without blaming a specific credential', async (catalog) => {
+    const user = userEvent.setup()
+    const openErrorDetail = vi.fn()
+    mocks.actions = { openErrorDetail }
+    const key = 'error.provider_request_headers_invalid'
+    mocks.translations = new Map(Object.entries(catalog))
+    mocks.i18nKeys.add(key)
+    const error = {
+      name: 'ProviderRequestHeadersError',
+      message:
+        'Cannot convert argument to a ByteString because the character at index 7 has a value of 38169 which is greater than 255.',
+      stack: null,
+      i18nKey: 'provider_request_headers_invalid'
+    }
+
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
     expect(screen.getByText(catalog[key])).toBeVisible()
+    expect(screen.queryByText(/ByteString/)).not.toBeInTheDocument()
     expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
     expect(screen.queryByText(catalog['error.diagnosis.auth'])).not.toBeInTheDocument()
+    await user.click(screen.getByText(catalog['common.detail'], { exact: true }))
+    expect(openErrorDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ error, message, localizedErrorMessage: catalog[key] })
+    )
   })
 
   it.each([enUS, zhCN])(
     'renders durable_storage_failed as the heading on a model-attributed message without unknown fallback',
-    (catalog) => {
+    async (catalog) => {
+      const user = userEvent.setup()
       const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
-      mocks.actions = { diagnoseMessageError }
+      const openErrorDetail = vi.fn()
+      mocks.actions = { diagnoseMessageError, openErrorDetail }
       mocks.translations = new Map(Object.entries(catalog))
       mocks.i18nKeys.add('error.durable_storage_failed')
+      const error = {
+        name: 'Error',
+        message: 'Could not open the work session database at "/tmp/store.sqlite"',
+        cause: 'Error: unable to open database file',
+        stack: null,
+        i18nKey: 'durable_storage_failed'
+      }
 
-      render(
-        <ErrorBlock
-          partId="message-1-part-0"
-          error={{
-            name: 'Error',
-            message: 'Could not open the work session database at "/tmp/store.sqlite"',
-            cause: 'Error: unable to open database file',
-            stack: null,
-            i18nKey: 'durable_storage_failed'
-          }}
-          message={message}
-        />
-      )
+      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
 
       expect(screen.getAllByText(catalog['error.durable_storage_failed'])).toHaveLength(1)
+      expect(screen.queryByText(/\/tmp\/store\.sqlite/)).not.toBeInTheDocument()
       expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
       expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
       expect(diagnoseMessageError).not.toHaveBeenCalled()
+      await user.click(screen.getByText(catalog['common.detail'], { exact: true }))
+      expect(openErrorDetail).toHaveBeenCalledWith(
+        expect.objectContaining({ error, message, localizedErrorMessage: catalog['error.durable_storage_failed'] })
+      )
     }
   )
+
+  it.each([
+    createTerminalSentinelError('turn.interrupted'),
+    createTerminalSentinelError('turn.no_content'),
+    createTerminalSentinelError('turn.orphaned_by_restart'),
+    {
+      name: 'ToolLoopTerminalError',
+      message: 'Tool call limit reached before producing a final answer.',
+      stack: null,
+      i18nKey: 'tool_call_limit_reached'
+    },
+    {
+      name: 'ContentFilteredError',
+      message: 'Response was blocked by the provider content filter.',
+      stack: null,
+      i18nKey: 'content_filtered'
+    },
+    {
+      name: 'WebSearchError',
+      message: 'Web search API key is missing.',
+      stack: null,
+      i18nKey: 'web_search_api_key_missing'
+    }
+  ] as const)('hides raw English message under localized zh-CN heading for app-owned error $i18nKey', (error) => {
+    mocks.language = 'zh-CN'
+    mocks.translations = new Map(Object.entries(zhCN))
+    mocks.i18nKeys = new Set(Object.keys(zhCN))
+
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    const key = `error.${error.i18nKey}` as keyof typeof zhCN
+    const rawMessage = error.message ?? ''
+    expect(rawMessage).not.toBe('')
+    expect(screen.getAllByText(zhCN[key], { exact: true })).toHaveLength(1)
+    expect(screen.queryByText(rawMessage)).not.toBeInTheDocument()
+  })
 
   it.each([
     [enUS, 'durable_database_failed', 'no such table: durable_metadata'],

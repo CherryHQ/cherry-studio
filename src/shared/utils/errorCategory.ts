@@ -1,8 +1,9 @@
 import { isContextOverflowMessage } from '@cherrystudio/ai-core/contextOverflow'
-
 // Single source of error-text recognition. Main classifies subprocess stderr, the renderer
 // classifies provider responses; both must agree on precedence (region before 403, quota
 // before 429, feature timeouts before generic network).
+
+import { isNonVisionImageGuidance } from '../ai/nonVisionImageGuidance'
 
 export const ERROR_CATEGORIES = [
   'auth',
@@ -768,7 +769,12 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'dsh'
   }
 
-  if (msg.includes('ocr') || msg.includes('recognition failed') || msg.includes('engine not initialized')) {
+  if (
+    msg.includes('ocr') ||
+    msg.includes('recognition failed') ||
+    msg.includes('engine not initialized') ||
+    isNonVisionImageGuidance(text)
+  ) {
     return 'ocr'
   }
 
