@@ -127,6 +127,31 @@ describe('tool_invoke meta-tool', () => {
     expect(innerExecute).not.toHaveBeenCalled()
   })
 
+  it.each(['render_ui', 'generate_image'])(
+    'refuses direct-presentation tool %s via tool_invoke without executing it',
+    async (name) => {
+      innerExecute.mockReset().mockResolvedValue({ rendered: true })
+      const reg = new ToolRegistry()
+      reg.register({
+        name,
+        namespace: 'ui',
+        description: 'direct only',
+        defer: 'never',
+        tool: {
+          type: 'function',
+          description: 'direct only',
+          inputSchema: jsonSchema({ type: 'object' }),
+          execute: innerExecute
+        }
+      })
+      const tool = createToolInvokeTool(reg, allowAll(name), inspected(name))
+      await expect(callInvoke(tool, { name, params: {} })).rejects.toThrow(
+        new RegExp(`Tool ${name} must be called directly instead of via tool_invoke`)
+      )
+      expect(innerExecute).not.toHaveBeenCalled()
+    }
+  )
+
   it('refuses a tool outside the per-request allowed set without touching the registry', async () => {
     innerExecute.mockReset().mockResolvedValue('ok')
     const reg = makeRegistry()

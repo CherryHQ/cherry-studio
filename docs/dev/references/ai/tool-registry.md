@@ -148,7 +148,7 @@ assistant enables Code Mode:
 | `tool_search` | when deferring | Browse the deferred pool by namespace + query, returns brief descriptions |
 | `tool_inspect` | when deferring | Emit a JSDoc stub for one tool — enough to call it correctly |
 | `tool_invoke` | when deferring | Invoke any registry tool by name with a JSON arg blob |
-| `tool_exec` | Code Mode opt-in only | Worker-thread JS exec bridged to the full registry (`meta/exec/runtime.ts` validates params + refuses approval-gated tools; `src/main/ai/tools/codeMode/worker.ts` isolation is NOT a security sandbox) — chains calls in one round; only the cell's return value and its captured logs re-enter context |
+| `tool_exec` | Code Mode opt-in only | Worker-thread JS exec bridged to the full registry (`meta/exec/runtime.ts` validates params + refuses approval-gated tools; `src/main/ai/tools/codeMode/worker.ts` isolation is NOT a security sandbox, so the tool itself is `needsApproval` and the user approves each cell) — chains calls in one round; only the cell's return value and its captured logs re-enter context |
 
 The injected search/inspect/invoke tools are added to the tool set by `applyDeferExposition` when
 (and only when) the request actually defers tools. `tool_exec` is added only when the
@@ -166,11 +166,12 @@ assistant enables Code Mode (`settings.enableCodeMode`, issue #25379). See below
     meta-tools' static prompt cost. Without these gates, small tool sets
     + small-context models trigger defer and pay net-negative tokens.
   - Code Mode opt-in (`forceDeferAuto`) bypasses both gates and defers every
-    `auto` tool except `generate_image`, so the search + exec path is
-    available even for tiny pools on small-context local models. `never`
-    entries (approval-gated tools) are still never deferred, and
-    `generate_image` stays inline because its direct part carries the inline
-    preview and Markdown image export.
+    `auto` tool, so the search + exec path is available even for tiny pools
+    on small-context local models. `never` entries (approval-gated tools)
+    are still never deferred, and the direct-presentation tools
+    (`render_ui`, `generate_image`) are never deferred in any mode because
+    their direct part carries the inline form / image preview and Markdown
+    image export, and every indirect route refuses them.
 
 - `applyDeferExposition(tools, registry, contextWindow, options?)` — strips the
   deferred names out of `tools`, injects `tool_search` / `tool_inspect` /
@@ -199,8 +200,11 @@ call `isApprovalGated` at execution time and refuse a gated tool (covering the
 non-empty. The injection site
 (`applyDeferExposition.ts`) keeps it behind that explicit opt-in because its
 `worker_threads` + `new Function` worker-thread isolation (NOT a security
-sandbox — see `codeMode/runtime.ts:51`) runs model-authored code with full
+sandbox — see `codeMode/runtime.ts`) runs model-authored code with full
 registry access, a privilege surface the default path deliberately avoids.
+Exposure alone never runs a cell: `tool_exec` declares `needsApproval`, so
+the user approves each cell's exact code before it executes, and a confined
+QuickJS replacement (tracked on #21313) would be required to drop that gate.
 With a deferred pool, the deferred-tools system prompt gains a `tool_exec`
 usage item; with Code Mode on and nothing deferred, the prompt carries a
 `<code-mode>`-only section teaching `tool_exec` (the search/inspect/invoke
@@ -211,7 +215,13 @@ so the nested path compares the same input the inline path would run.
 `timeout (60s)`, abort propagation, and approval refusal (gated tools must
 be called directly) apply as documented in `meta/exec/runtime.ts`. The
 direct-presentation tools `render_ui` and `generate_image` are likewise
-refused nested, since only a direct call emits their named part. A trusted
+refused nested — in `tool_exec` cells and in `tool_invoke`/`tool_inspect`
+alike — since only a direct call emits their named part. A nested MCP App
+result is captured on the host and re-promoted to the outer `tool_exec`
+output's top level so its interactive card and launch identity check still
+work, and a cell returning a complete nested MCP result has that result
+presented through the MCP model-output formatter, so screenshot image
+blocks reach the model as typed image attachments. A trusted
 terminal failure from a nested tool is captured on the host before worker
 transfer and re-branded onto the outer `tool_exec` output, so loop
 termination still stops independently of the cell's return value; nested

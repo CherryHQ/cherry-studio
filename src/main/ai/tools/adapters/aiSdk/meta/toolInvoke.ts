@@ -24,6 +24,7 @@ import * as z from 'zod'
 import { isApprovalGated } from '../isApprovalGated'
 import type { ToolRegistry } from '../registry'
 import type { ToolEntry } from '../types'
+import { DIRECT_ONLY_TOOL_NAMES, directOnlyRefusal } from './directOnlyTools'
 import { buildToolStub } from './schemaStub'
 
 export const TOOL_INVOKE_TOOL_NAME = 'tool_invoke'
@@ -90,6 +91,14 @@ export function createToolInvokeTool(
     inputExamples: [{ input: { name: 'web_search', params: { query: 'cherry studio latest release' } } }],
     execute: async ({ name, params }, options) => {
       if (!allowedNames.has(name)) throw new Error(`Tool not available in this request: ${name}`)
+      // Direct-presentation tools (`render_ui`, `generate_image`) emit their
+      // effect as a named part only on a direct call; through `tool_invoke`
+      // the outer meta part would swallow it (no inline form, no image
+      // preview/export). They stay inline (see `shouldDefer`), so refuse the
+      // indirect route and steer the model to call them directly — mirroring
+      // the `tool_exec` backstop. Checked before Guard A so the refusal does
+      // not record the tool as inspected.
+      if (DIRECT_ONLY_TOOL_NAMES.has(name)) throw directOnlyRefusal(name, 'tool_invoke')
       const entry = registry.getByName(name)
       if (!entry) throw new Error(`Tool not found: ${name}`)
       if (typeof entry.tool.execute !== 'function') {

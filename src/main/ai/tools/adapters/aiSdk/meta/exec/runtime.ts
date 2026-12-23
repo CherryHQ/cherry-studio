@@ -3,12 +3,12 @@ import { asSchema } from 'ai'
 
 import { getTrustedLocalToolTerminalFailure } from '@main/ai/runtime/aiSdk'
 import { type ExecResult, runExecCode } from '@main/ai/tools/codeMode/runtime'
-import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
-import { GENERATE_IMAGE_TOOL_NAME } from '@shared/ai/builtinTools'
+import { hasMcpAppResult } from '@shared/types/mcpApp'
 
 import { isApprovalGated } from '../../isApprovalGated'
 import type { ToolRegistry } from '../../registry'
 import type { ToolEntry } from '../../types'
+import { DIRECT_ONLY_TOOL_NAMES, directOnlyRefusal } from '../directOnlyTools'
 import { buildToolStub } from '../schemaStub'
 
 export type { ExecResult }
@@ -18,16 +18,6 @@ export interface ExecRuntimeContext {
   parentOptions: ToolExecutionOptions
 }
 
-/**
- * Tools whose effect is a named UI part, not a return value: nested execution
- * emits only the outer `tool_exec` part, so the renderer would never show the
- * inline form (`render_ui`) or the generated-image preview/export
- * (`generate_image`). Refuse them here so the model calls them directly,
- * where their attributed part is produced. `generate_image` additionally
- * stays inline under Code Mode forced deferral (see `shouldDefer`).
- */
-const DIRECT_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([GEN_UI_TOOL_NAME, GENERATE_IMAGE_TOOL_NAME])
-
 export async function runExec(code: string, ctx: ExecRuntimeContext): Promise<ExecResult> {
   // Host-captured trusted terminal failure from a nested tool (see
   // `localToolTerminalOutcome`). Identity branding cannot survive worker
@@ -35,13 +25,19 @@ export async function runExec(code: string, ctx: ExecRuntimeContext): Promise<Ex
   // cell — and let `tool_exec` re-brand its outer output with it. Independent
   // of the cell's return value: a cell that swallows the failure still stops.
   let capturedTerminalFailure: ExecResult['terminalFailure']
+  // Host-captured MCP App result from a nested tool, mirroring the terminal
+  // capture below: the app reference rides nested under the cell's return
+  // value once it crosses the worker, where the renderer's app-card scan
+  // (which reads top-level output metadata) cannot see it. `tool_exec`
+  // re-promotes this captured copy to its outer output.
+  let capturedMcpApp: ExecResult['mcpApp']
   const result = await runExecCode(code, {
     abortSignal: ctx.parentOptions.abortSignal,
     async executeTool(name, params, requestId, signal) {
       const entry = ctx.registry.getByName(name)
       if (!entry) throw new Error(`Tool not found: ${name}`)
       if (DIRECT_ONLY_TOOL_NAMES.has(name)) {
-        throw new Error(`Tool ${name} must be called directly instead of via tool_exec.`)
+        throw directOnlyRefusal(name, 'tool_exec')
       }
       const execute = entry.tool.execute
       if (typeof execute !== 'function') throw new Error(`Tool ${name} has no execute handler`)
@@ -91,13 +87,32 @@ export async function runExec(code: string, ctx: ExecRuntimeContext): Promise<Ex
         })
         const terminalFailure = getTrustedLocalToolTerminalFailure(output)
         if (terminalFailure && !capturedTerminalFailure) capturedTerminalFailure = terminalFailure
+        if (!capturedMcpApp && hasMcpAppResult(output)) {
+          const appResult = output as {
+            content?: unknown
+            structuredContent?: unknown
+            _meta?: unknown
+            metadata?: unknown
+          }
+          capturedMcpApp = {
+            toolName: name,
+            metadata: appResult.metadata,
+            content: appResult.content,
+            ...(appResult.structuredContent !== undefined && { structuredContent: appResult.structuredContent }),
+            ...(appResult._meta !== undefined && { _meta: appResult._meta })
+          }
+        }
         return output
       } finally {
         combined?.cleanup()
       }
     }
   })
-  return capturedTerminalFailure ? { ...result, terminalFailure: capturedTerminalFailure } : result
+  return {
+    ...result,
+    ...(capturedTerminalFailure && { terminalFailure: capturedTerminalFailure }),
+    ...(capturedMcpApp && { mcpApp: capturedMcpApp })
+  }
 }
 
 function requestAbortSignal(options: ToolExecutionOptions): AbortSignal | undefined {

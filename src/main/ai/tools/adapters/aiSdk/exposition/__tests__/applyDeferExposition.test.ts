@@ -158,6 +158,32 @@ describe('applyDeferExposition', () => {
     })
   })
 
+  // Mixed pool: Code Mode forces the MCP tool behind the meta-tools, but the
+  // direct-presentation tools stay inline — and `tool_invoke`/`tool_inspect`
+  // refuse them (covered in their own suites), so no indirect route can
+  // swallow their named part.
+  it('codeModeEnabled keeps direct-presentation tools inline in a mixed pool', async () => {
+    const { registry, tools } = buildRegistryWith([
+      makeEntry('mcp__a__t', 'auto'),
+      makeEntry('generate_image', 'auto'),
+      makeEntry('render_ui', 'never')
+    ])
+    const { tools: result, deferredEntries } = await applyDeferExposition(tools, registry, 32_000, {
+      codeModeEnabled: true
+    })
+    expect(deferredEntries.map((e) => e.name)).toEqual(['mcp__a__t'])
+    expect(Object.keys(result!).sort()).toEqual(
+      [
+        'generate_image',
+        'render_ui',
+        TOOL_INSPECT_TOOL_NAME,
+        TOOL_INVOKE_TOOL_NAME,
+        TOOL_SEARCH_TOOL_NAME,
+        TOOL_EXEC_TOOL_NAME
+      ].sort()
+    )
+  })
+
   // `generate_image` as the sole auto tool: forced deferral would replace its
   // direct image part with the outer meta-tool part, losing inline preview
   // and Markdown export. It stays inline; only `tool_exec` is added.

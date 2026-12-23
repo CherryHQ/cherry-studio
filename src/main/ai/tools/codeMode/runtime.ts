@@ -21,6 +21,20 @@ export interface ExecResult {
    * cell code.
    */
   terminalFailure?: { error: string; userMessage?: string; i18nKey?: string }
+  /**
+   * An MCP App result captured on the host from a nested tool call. The
+   * worker transfer buries its app metadata under the cell's return value,
+   * where the renderer's top-level app scan cannot see it, so the AI-SDK
+   * exec adapter re-promotes this captured copy onto the outer output.
+   * Host-captured, never cell-authored.
+   */
+  mcpApp?: {
+    toolName: string
+    metadata: unknown
+    content?: unknown
+    structuredContent?: unknown
+    _meta?: unknown
+  }
 }
 
 export interface ExecCodeContext {
@@ -55,8 +69,9 @@ interface WorkerErrorMessage {
 
 type WorkerMessage = WorkerCallToolMessage | WorkerLogMessage | WorkerResultMessage | WorkerErrorMessage
 
-/** Runtime-neutral worker orchestration; this is not a security sandbox. Replace the worker before
- * allowing untrusted code without an outer approval gate. */
+/** Runtime-neutral worker orchestration; this is not a security sandbox. Callers must gate
+ * untrusted code behind an outer approval (the AI-SDK `tool_exec` sets `needsApproval`, so the
+ * user approves each cell) or a confined replacement runtime. */
 export function runExecCode(code: string, ctx: ExecCodeContext): Promise<ExecResult> {
   return new Promise<ExecResult>((resolve) => {
     const logs: string[] = []

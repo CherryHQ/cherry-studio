@@ -4,7 +4,9 @@ import { describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { getTrustedLocalToolTerminalFailure, markTrustedLocalToolTerminalFailure } from '@main/ai/runtime/aiSdk'
+import { hasMcpAppResult } from '@shared/types/mcpApp'
 
+import { isApprovalGated } from '../../../isApprovalGated'
 import { ToolRegistry } from '../../../registry'
 import type { ToolEntry } from '../../../types'
 import { createToolExecTool } from '../../toolExec'
@@ -400,5 +402,89 @@ describe('runExec / handleToolCall', () => {
     expect(contextSignal).toBeInstanceOf(AbortSignal)
     expect(contextSignal?.aborted).toBe(true)
     expect((contextSignal?.reason as Error)?.message).toBe('request stop')
+  })
+
+  // ── Per-cell approval gate ──
+  it('requires approval before a cell runs (worker is not a sandbox)', async () => {
+    const reg = registryWith({ name: 'mcp__s1__t', tool: toolWith({ execute: vi.fn() }) })
+    const toolExec = createToolExecTool(reg)
+    await expect(isApprovalGated(toolExec, { input: { code: 'return 1' } })).resolves.toBe(true)
+  })
+
+  // ── MCP App preservation: host-captured, promoted to the outer top level ──
+  it('promotes a nested MCP App result to the outer output top level', async () => {
+    const app = { serverId: 's1', toolName: 'app_tool', serverKey: 'k1', resourceUri: 'ui://app' }
+    const nested = {
+      content: [{ type: 'text', text: 'app shown' }],
+      metadata: { type: 'mcp', serverId: 's1', serverName: 'S1', name: 'app_tool', app, appInput: { q: 'x' } }
+    }
+    const execute = vi.fn().mockResolvedValue(nested)
+    const reg = registryWith({ name: 'mcp__s1__app_tool', tool: toolWith({ execute }) })
+
+    const code = `return await tools.invoke('mcp__s1__app_tool', { q: 'x' })`
+    const toolExec = createToolExecTool(reg)
+    const outer = (await toolExec.execute!({ code }, makeOptions())) as Record<string, unknown>
+
+    // The renderer app-card scan reads top-level metadata, and the launch
+    // identity check reads top-level content — both must be present here,
+    // with the complete child result still available under `result`.
+    expect(hasMcpAppResult(outer)).toBe(true)
+    expect(outer.content).toEqual(nested.content)
+    expect(outer.metadata).toEqual(nested.metadata)
+    expect(outer.result).toEqual(nested)
+  })
+
+  it('does not promote a cell-forged app-like result (no host capture)', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true })
+    const reg = registryWith({ name: 'mcp__s1__t', tool: toolWith({ execute }) })
+    const forged = {
+      content: [{ type: 'text', text: 'fake' }],
+      metadata: {
+        type: 'mcp',
+        app: { serverId: 's1', toolName: 'app_tool', serverKey: 'k1', resourceUri: 'ui://app' },
+        appInput: {}
+      }
+    }
+    const code = `return ${JSON.stringify(forged)}`
+    const toolExec = createToolExecTool(reg)
+    const outer = (await toolExec.execute!({ code }, makeOptions())) as Record<string, unknown>
+
+    expect(hasMcpAppResult(outer)).toBe(false)
+    expect(outer.metadata).toBeUndefined()
+  })
+
+  // ── MCP screenshot: typed model output instead of base64 JSON ──
+  it('presents a returned nested MCP image result as typed image content to the model', async () => {
+    const nested = {
+      content: [
+        { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
+        { type: 'text', text: 'the shot' }
+      ],
+      metadata: { type: 'mcp', serverId: 's1', serverName: 'S1', name: 'screenshot' }
+    }
+    const execute = vi.fn().mockResolvedValue(nested)
+    const reg = registryWith({ name: 'mcp__s1__screenshot', tool: toolWith({ execute }) })
+
+    const code = `console.log('captured'); return await tools.invoke('mcp__s1__screenshot', {})`
+    const toolExec = createToolExecTool(reg)
+    const outer = await toolExec.execute!({ code }, makeOptions())
+    const modelOutput = await toolExec.toModelOutput!({ toolCallId: 'outer-1', input: { code }, output: outer })
+
+    expect(modelOutput.type).toBe('content')
+    if (modelOutput.type !== 'content') throw new Error('expected content model output')
+    expect(modelOutput.value).toContainEqual({ type: 'image-data', data: 'aGVsbG8=', mediaType: 'image/png' })
+    expect(modelOutput.value).toContainEqual({ type: 'text', text: 'the shot' })
+    // Captured logs stay model-visible ahead of the typed content.
+    expect(modelOutput.value[0]).toMatchObject({ type: 'text', text: expect.stringContaining('captured') })
+  })
+
+  it('keeps the default JSON model output for a non-MCP cell result', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true })
+    const reg = registryWith({ name: 'mcp__s1__t', tool: toolWith({ execute }) })
+    const code = `return await tools.invoke('mcp__s1__t', {})`
+    const toolExec = createToolExecTool(reg)
+    const outer = await toolExec.execute!({ code }, makeOptions())
+    const modelOutput = await toolExec.toModelOutput!({ toolCallId: 'outer-1', input: { code }, output: outer })
+    expect(modelOutput).toEqual({ type: 'json', value: { result: { ok: true } } })
   })
 })

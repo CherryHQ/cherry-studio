@@ -1,4 +1,4 @@
-import { type Tool } from 'ai'
+import { jsonSchema, type Tool } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import type { ToolEntry } from '../../types'
@@ -62,5 +62,31 @@ describe('shouldDefer', () => {
     ]
     const forced = await shouldDefer(entries, 32_000, { forceDeferAuto: true })
     expect([...forced.deferredNames]).toEqual(['mcp__a__t'])
+  })
+
+  it('never defers direct-presentation tools, even when always/auto-deferred by policy', async () => {
+    const always = await shouldDefer(
+      [
+        makeEntry({ name: 'generate_image', defer: 'always' }),
+        makeEntry({ name: 'render_ui', defer: 'always' }),
+        makeEntry({ name: 'experimental', defer: 'always' })
+      ],
+      32_000
+    )
+    expect([...always.deferredNames]).toEqual(['experimental'])
+
+    // Threshold path (no Code Mode): a large auto pool defers, but the
+    // direct-presentation entry stays inline.
+    const bigTool = {
+      description: 'x'.repeat(4000),
+      inputSchema: jsonSchema({ type: 'object', properties: { q: { type: 'string' } } })
+    } as unknown as Tool
+    const entries = [
+      makeEntry({ name: 'generate_image', defer: 'auto', tool: bigTool }),
+      ...Array.from({ length: 5 }, (_, i) => makeEntry({ name: `mcp__a__t${i}`, defer: 'auto', tool: bigTool }))
+    ]
+    const threshold = await shouldDefer(entries, 32_000)
+    expect(threshold.deferredNames.has('generate_image')).toBe(false)
+    expect(threshold.deferredNames.size).toBe(5)
   })
 })

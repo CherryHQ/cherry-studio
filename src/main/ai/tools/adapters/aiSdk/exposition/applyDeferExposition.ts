@@ -84,7 +84,9 @@ export async function applyDeferExposition(
   // Opt-in Code Mode only: `tool_exec` chains eligible calls in one JS cell and
   // returns just the filtered result. Kept behind the explicit per-assistant
   // switch — it runs model-authored code with full registry access in a worker
-  // thread, a privilege surface the default path deliberately avoids.
+  // thread, a privilege surface the default path deliberately avoids — and the
+  // cell itself is approval-gated (`needsApproval` in `toolExec.ts`), so
+  // exposure alone never runs unapproved code.
   if (codeModeEnabled) {
     inlineTools[TOOL_EXEC_TOOL_NAME] = createToolExecTool(registry)
   }
