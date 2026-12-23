@@ -11,7 +11,7 @@ import {
   openExternalText,
   sendSystemHotkey
 } from '../../../../scripts/e2e/regression/systemAutomation'
-import { createAgent, openAgentPane, selectAgentWorkspace, startNewAgentTask } from '../helpers/agents'
+import { createAgent, openAgentFiles, selectAgentWorkspace, startNewAgentTask } from '../helpers/agents'
 import { ensureCustomChatProvider } from '../helpers/models'
 import { closeSettings } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
@@ -62,22 +62,24 @@ export async function agentFilePreview(app: RegressionApp, page: Page, testInfo:
   const view = page.locator('[data-ui~="agent.view"]:visible').first()
   const messages = view.locator('[data-ui~="chat.message"]:visible')
   const composer = view.locator('[data-ui~="chat.composer"] [contenteditable="true"]').first()
-  const preview = page.getByTestId('artifact-file-preview-overlay')
-  await openAgentPane(page, 'Files')
-  await expect(page.getByTestId('artifact-pane-header')).toBeVisible()
-  await expect(
-    page.getByText("Couldn't load workspace files", { exact: true }).or(page.getByRole('treeitem').first())
-  ).toBeVisible()
+  const pane = await openAgentFiles(page)
+  const header = pane.getByTestId('agent-resource-header')
+  const fileTab = header.getByRole('tab', { name: 'sample.py', exact: true })
+  const preview = pane.getByTestId('artifact-file-preview-overlay')
+  const tree = pane.getByRole('tree')
+  const loadError = pane.getByText("Couldn't load workspace files", { exact: true })
+  await expect(loadError.or(tree.getByRole('treeitem').first())).toBeVisible()
   await screenshot('MP-52 workspace file panel')
-  await expect(
-    page.getByText("Couldn't load workspace files", { exact: true }),
-    'Workspace files must load before testing preview cache invalidation'
-  ).toHaveCount(0)
-  const code = page.getByRole('treeitem', { name: 'code', exact: true })
-  await expect(code).toBeVisible()
-  if ((await code.getAttribute('aria-expanded')) !== 'true') await code.click()
-  await page.getByRole('treeitem', { name: 'sample.py', exact: true }).click()
-  await expect(preview).toBeVisible()
+  await expect(loadError, 'Workspace files must load before testing preview cache invalidation').toHaveCount(0)
+  const openSample = async () => {
+    const code = tree.getByRole('treeitem', { name: 'code', exact: true })
+    await expect(code).toBeVisible()
+    if ((await code.getAttribute('aria-expanded')) !== 'true') await code.click()
+    await tree.getByRole('treeitem', { name: 'sample.py', exact: true }).click()
+    await expect(fileTab).toHaveAttribute('aria-selected', 'true')
+    await expect(preview).toBeVisible()
+  }
+  await openSample()
   const expectPreview = async (text: string) => {
     for (const line of text.trimEnd().split('\n')) {
       await expect(preview.getByText(line.trim(), { exact: true })).toBeVisible()
@@ -85,10 +87,9 @@ export async function agentFilePreview(app: RegressionApp, page: Page, testInfo:
   }
   await expectPreview(original)
   await screenshot('MP-52 original file preview')
-  await page
-    .getByTestId('artifact-pane-header')
-    .getByRole('button', { name: 'Close preview sample.py', exact: true })
-    .click()
+  await header.getByRole('button', { name: 'Close sample.py', exact: true }).click()
+  await expect(fileTab).toHaveCount(0)
+  await expect(preview).toBeHidden()
 
   await composer.fill(
     'Edit only code/sample.py using exactly one Edit tool call covering the whole file: rename add to add_numbers and add exactly one comment line "# Add two numbers." before the function. Preserve all other bytes, including the final newline. Do not create or modify any other files. Reply MP52_EDIT_DONE.'
@@ -100,25 +101,23 @@ export async function agentFilePreview(app: RegressionApp, page: Page, testInfo:
   const processTrigger = edited.getByTestId('completed-process-trigger')
   if ((await processTrigger.getAttribute('aria-expanded')) !== 'true') await processTrigger.press('Enter')
   await expect(processTrigger).toHaveAttribute('aria-expanded', 'true')
-  const groupTrigger = edited.getByTestId('child-tool-group').locator('button[data-slot="accordion-trigger"]').first()
-  if ((await groupTrigger.isVisible()) && (await groupTrigger.getAttribute('aria-expanded')) === 'false') {
-    await groupTrigger.click()
-  }
-  const diff = edited.getByTestId('collapse-content-MultiEdit').or(edited.getByTestId('collapse-content-Edit'))
-  await expect(diff).toHaveCount(1)
-  const editToggle = edited.locator(`[aria-controls="${await diff.getAttribute('id')}"]`)
+  const history = edited.getByTestId('tool-history-content')
+  const openDiff = page.getByRole('button', { name: 'Open in diff panel', exact: true })
+  const editToggle = history.locator(openDiff)
+  await expect(editToggle).toHaveCount(1)
+  const editRow = history.locator('[data-block-id]').filter({ has: openDiff })
+  await expect(editRow.getByText('Modify', { exact: true })).toBeVisible()
   await expect(editToggle).toBeVisible()
-  if ((await editToggle.getAttribute('aria-expanded')) !== 'true') {
-    await editToggle.focus()
-    await editToggle.press('Enter')
-  }
+  await editToggle.press('Enter')
+  await expect(pane.getByTestId('diff-scope-picker')).toHaveText('Tool edit')
+  const diff = pane.locator('diffs-container:visible')
   await expect(diff).toBeVisible()
   await expect(diff.getByText('def add(a, b):', { exact: true })).toBeVisible()
   await expect(diff.getByText('# Add two numbers.', { exact: true })).toBeVisible()
   await expect(diff.getByText('def add_numbers(a, b):', { exact: true })).toBeVisible()
   await screenshot('MP-52 tool diff matches disk')
-  await page.getByRole('treeitem', { name: 'sample.py', exact: true }).click()
-  await expect(preview).toBeVisible()
+  await openAgentFiles(page)
+  await openSample()
   await expectPreview(expected)
   await expect(preview.getByText('def add(a, b):', { exact: true })).toHaveCount(0)
   await expect(page.getByLabel('Unsaved', { exact: true })).toHaveCount(0)

@@ -5,6 +5,7 @@ import { SWRConfig } from 'swr'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ComputerUseAppIcons } from '@renderer/components/chat/messages/tools/automation/ComputerUseAppIcons'
+import enUsCatalog from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
 
 import type { AgentRightPaneStatus, AgentRunTask } from '../agentRightPaneProjection'
@@ -16,8 +17,19 @@ function render(ui: ReactElement) {
   return renderView(ui, { wrapper: AgentRunTaskStopsProvider })
 }
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
-afterEach(() => vi.restoreAllMocks())
+const requestedI18nKeys = new Set<string>()
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string) => {
+      requestedI18nKeys.add(key)
+      return key
+    }
+  })
+}))
+afterEach(() => {
+  requestedI18nKeys.clear()
+  vi.restoreAllMocks()
+})
 
 function status(runTasks: AgentRunTask[]): AgentRightPaneStatus {
   return { runTasks, tasks: [], completedTaskCount: 0, totalTaskCount: 0, isTaskPlanActive: false, artifacts: [] }
@@ -69,6 +81,11 @@ it('orders running, failed and pending tasks first and keeps finished tasks behi
     'Completed review',
     'Stopped review'
   ])
+  const catalog = enUsCatalog as Record<string, string>
+  const missingKeys = [...requestedI18nKeys].filter(
+    (key) => !catalog[key]?.trim() && !catalog[`${key}_one`]?.trim() && !catalog[`${key}_other`]?.trim()
+  )
+  expect(missingKeys).toEqual([])
 })
 
 it('keeps subagent details off the row and exposes the summary on keyboard focus', async () => {

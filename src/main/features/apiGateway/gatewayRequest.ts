@@ -24,6 +24,7 @@ type InputParams = InputParamsMap[InputFormat]
 
 /** Trusted object-call state; HTTP routes never populate this field. */
 export interface AgentGatewayContext {
+  cacheSessionId?: string
   agentSessionId: string
   replayRouteId?: string
   omitGeminiSignaturesFor?: ReadonlySet<number>
@@ -43,6 +44,14 @@ export interface MessageConfig {
   provider?: Provider
   /** Route-owned default when the caller did not supply internal reasoning options. */
   defaultReasoningEffort?: ReasoningEffortOption
+  /** Explicit caller override that takes precedence over internal reasoning headers. */
+  reasoningEffortOverride?: ReasoningEffortOption
+  /** Optional per-request idle timeout override (ms). */
+  idleTimeoutMs?: number
+  /** Optional per-request retry count override (defaults to 0 on gateway requests). */
+  maxRetries?: number
+  /** Opt-in to API-key failover and configured fallback models on caller-owned gateway requests. */
+  allowCallerFallbacks?: boolean
   modelId?: string
   /** Internal Agent-session hint carried by the Claude Code SDK gateway route. */
   fastMode?: boolean
@@ -107,11 +116,13 @@ export function readGatewayRequest(config: MessageConfig) {
     (!config.agentContext &&
       !!config.requestHeaders &&
       !!application.get('ApiGatewayService').getCredentialScope(config.requestHeaders))
-  const reasoningHeader = config.agentContext
-    ? config.agentContext.reasoningEffort
-    : isInternalRequest
-      ? config.requestHeaders?.get(CHERRY_REASONING_EFFORT_HEADER)
-      : null
+  const reasoningHeader =
+    config.reasoningEffortOverride ??
+    (config.agentContext
+      ? config.agentContext.reasoningEffort
+      : isInternalRequest
+        ? config.requestHeaders?.get(CHERRY_REASONING_EFFORT_HEADER)
+        : null)
   const tierHeader = config.agentContext
     ? config.agentContext.serviceTier
     : isInternalRequest

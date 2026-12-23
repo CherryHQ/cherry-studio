@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react'
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 
 const FileEditor = lazy(() => import('@renderer/components/FileEditor'))
@@ -25,9 +26,9 @@ const PopupContainer: React.FC<Props> = ({ text, title, extension, opener, open,
           if (opener.ownerDocument.activeElement === opener) event.preventDefault()
         }}>
         <DialogHeader className="border-b border-border-subtle pt-5 pr-14 pb-4 pl-5">
-          <DialogTitle title={title} className="truncate">
-            {title}
-          </DialogTitle>
+          <OverflowTitle title={title}>
+            <DialogTitle className="truncate">{title}</DialogTitle>
+          </OverflowTitle>
         </DialogHeader>
         <div className="min-h-0 overflow-hidden">
           {extension !== undefined ? (

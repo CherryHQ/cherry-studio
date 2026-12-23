@@ -32,7 +32,13 @@ function decodePointerSegment(segment: string): string {
 
 export function hasSchemaResourceId(schema: { $id?: unknown; id?: unknown }): boolean {
   const id = schema.$id || schema.id
-  return typeof id === 'string' && id.length > 0 && new URL(id, 'https://schema.invalid/').hash.length <= 1
+  if (typeof id !== 'string' || id.length === 0) return false
+  try {
+    return new URL(id, 'https://schema.invalid/').hash.length <= 1
+  } catch {
+    // An unparseable id cannot prove document-relative pointers; keep its scope closed.
+    return true
+  }
 }
 
 export function resolveLocalPointer(root: unknown, ref: string, options?: { stopAtNestedResource?: boolean }): unknown {
@@ -234,7 +240,14 @@ export function normalizeRootObjectSchema(
   }
 }
 
-const SCHEMA_MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas'])
+const SCHEMA_MAPS = new Set([
+  'properties',
+  'patternProperties',
+  '$defs',
+  'definitions',
+  'dependentSchemas',
+  'dependencies'
+])
 const SCHEMA_LISTS = new Set(['allOf', 'anyOf', 'oneOf', 'prefixItems'])
 const SCHEMA_VALUES = new Set([
   'items',
@@ -305,7 +318,7 @@ export function isPortableSchemaPattern(pattern: unknown): boolean {
 }
 
 function stripPatternsFromMap(map: Record<string, unknown>): Record<string, unknown> {
-  const result: Record<string, unknown> = {}
+  const result: Record<string, unknown> = { ...map }
   let changed = false
   for (const [key, entry] of Object.entries(map)) {
     const next = stripIncompatibleSchemaPatterns(entry)
@@ -333,10 +346,11 @@ function stripPatternsFromList(list: unknown[]): unknown[] {
 export function stripIncompatibleSchemaPatterns<T>(schema: T): T {
   if (!isPlainObject(schema)) return schema
 
-  const result: Record<string, unknown> = {}
+  const result: Record<string, unknown> = { ...schema }
   let changed = false
   for (const [key, value] of Object.entries(schema)) {
     if (key === 'pattern' && !isPortableSchemaPattern(value)) {
+      delete result[key]
       changed = true
       continue
     }

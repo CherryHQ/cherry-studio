@@ -63,6 +63,7 @@ const KNOWN_NAVIGATION_ROUTES = [
   '/app/api-gateway',
   '/app/phone-remote',
   '/app/usage',
+  '/app/archive',
   '/app/agents',
   '/settings/browser',
   '/settings/computer-use',

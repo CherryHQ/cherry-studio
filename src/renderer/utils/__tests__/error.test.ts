@@ -2,6 +2,7 @@ import { APICallError, NoSuchToolError, RetryError } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
 import { isSerializedAiSdkErrorUnion } from '@renderer/types/error'
+import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -10,6 +11,7 @@ import {
   formatAiSdkError,
   formatErrorMessage,
   formatErrorMessageWithPrefix,
+  formatZodError,
   getErrorMessage,
   isAbortError,
   isTimeoutError,
@@ -80,6 +82,38 @@ describe('error', () => {
     expect(formatErrorMessageWithPrefix(error, 'Failed to delete the session')).toBe(
       'recycle_bin.move.blocked_generation'
     )
+  })
+
+  describe('formatZodError', () => {
+    // Regression: a root-level issue carries an empty `path`, so the field-path separator used
+    // to become the first character of the MCP install/import warning (": Invalid input: ...").
+    it.each([
+      ['null', 'expected object, received null'],
+      ['[]', 'expected object, received array']
+    ])('reports a root value mismatch for %s without a leading path separator', (input, expected) => {
+      const validated = safeValidateMcpConfig(JSON.parse(input))
+
+      expect(validated.error?.issues).toMatchObject([{ path: [] }])
+      const formatted = formatZodError(validated.error!)
+      expect(formatted).not.toMatch(/^\s*:/)
+      expect(formatted).toContain(expected)
+      expect(formatted.startsWith('Invalid input')).toBe(true)
+    })
+
+    it('keeps the leading path separator for issues that do name a field path', () => {
+      const validated = safeValidateMcpConfig({ mcpServers: { '@cherry/kling': { type: 'inMemory' } } })
+
+      expect(formatZodError(validated.error!)).toBe(
+        `${validated.error!.issues[0].path.join('.')}: ${validated.error!.issues[0].message}`
+      )
+    })
+
+    it('drops the root separator while keeping the title prefix', () => {
+      const validated = safeValidateMcpConfig(null)
+      const title = 'settings.mcp.addServer.importFrom.invalid'
+
+      expect(formatZodError(validated.error!, title)).toBe(`${title}: \nInvalid input: expected object, received null`)
+    })
   })
 
   describe('formatErrorMessage', () => {

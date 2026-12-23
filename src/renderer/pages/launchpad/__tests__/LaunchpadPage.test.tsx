@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import type * as UIModule from '@cherrystudio/ui'
+import archiveIcon from '@renderer/assets/images/apps/launchpad-archive.svg'
 import phoneRemoteIcon from '@renderer/assets/images/apps/launchpad-phone-remote.svg'
 import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
 import esLocale from '@renderer/i18n/locales/es-es.json'
@@ -179,6 +180,7 @@ vi.mock('react-i18next', () => ({
           'paintings.title': 'Paintings',
           'title.launchpad': 'Launchpad',
           'translate.title': 'Translate',
+          'settings.data.trash.title': 'Archive',
           'settings.usage.title': mocks.useRealSortable ? esLocale['settings.usage.title'] : 'Usage'
         }[key] ??
         options?.defaultValue ??
@@ -271,7 +273,7 @@ describe('LaunchpadPage', () => {
       beforeEach(() => {
         installDndDomStubs()
         mocks.useRealSortable = true
-        mocks.appOrder = ['api_gateway', 'assistants', 'usage']
+        mocks.appOrder = ['api_gateway', 'assistants', 'notes']
       })
 
       afterEach(() => {
@@ -297,7 +299,7 @@ describe('LaunchpadPage', () => {
           expect(screen.getByRole('tooltip')).toHaveTextContent(gateway)
           expect(button).toHaveAttribute('aria-roledescription', 'draggable')
 
-          for (const name of ['Chat', 'Uso']) {
+          for (const name of ['Chat', 'Notes']) {
             await user.tab()
             expect(screen.getByRole('button', { name })).toHaveFocus()
             await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
@@ -448,10 +450,32 @@ describe('LaunchpadPage', () => {
     expect(screen.getByTestId('menu-launchpad.open-in-new-window.api_gateway')).toBeEnabled()
   })
 
-  it('opens the usage page from its launchpad tile', async () => {
+  it('opens Archive from its own tile', async () => {
     render(<LaunchpadPage />)
-    await userEvent.click(screen.getByRole('button', { name: 'Usage' }))
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/usage' })
+    const tile = screen.getByRole('button', { name: 'Archive' })
+    expect(tile.querySelector('img')).toHaveAttribute('src', archiveIcon)
+    await userEvent.click(tile)
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/archive' })
+  })
+
+  it('pins and removes Archive without changing other shortcuts', async () => {
+    const user = userEvent.setup()
+    const existing = [appFavorite('assistants'), appFavorite('knowledge')]
+    mocks.sidebarFavorites = existing
+    const { rerender } = render(<LaunchpadPage />)
+    await user.click(screen.getByTestId('menu-launchpad.pin-to-sidebar.archive'))
+    const pinned = [...existing, { ...appFavorite('archive'), fallbackLabel: 'Archive' }]
+    expect(mocks.setSidebarFavorites).toHaveBeenCalledWith(pinned)
+    mocks.sidebarFavorites = pinned
+    rerender(<LaunchpadPage />)
+    await user.click(screen.getByTestId('menu-launchpad.unpin-from-sidebar.archive'))
+    expect(mocks.setSidebarFavorites).toHaveBeenLastCalledWith(existing)
+  })
+
+  it('omits the usage tile even when legacy launchpad order contains usage', () => {
+    mocks.appOrder = ['usage' as SidebarAppId, 'api_gateway']
+    render(<LaunchpadPage />)
+    expect(screen.queryByRole('button', { name: 'Usage' })).not.toBeInTheDocument()
   })
 
   it('opens the marketplace from its launchpad tile', async () => {

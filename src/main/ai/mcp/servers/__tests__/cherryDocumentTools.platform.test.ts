@@ -35,7 +35,7 @@ async function makeTools(isWinArm64: boolean) {
   await Promise.all([mkdir(workspacePath), mkdir(agentDataPath)])
   await writeFile(path.join(workspacePath, 'report.csv'), CSV)
   const client = await connectMcpTestClient(() => {
-    const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
+    const server = new McpServer({ name: 'files', version: '1.0.0' })
     registerDocumentTools(server, { agentDataPath, sessionId: 'session-platform', workspacePath })
     return server
   })
@@ -43,7 +43,7 @@ async function makeTools(isWinArm64: boolean) {
   return { client, outputDirectory }
 }
 
-describe('cherry-tools to_markdown platform support', () => {
+describe('files to_markdown platform support', () => {
   beforeEach(() => {
     vi.doUnmock('@firecrawl/anydoc')
     anydocImportEvaluations = 0

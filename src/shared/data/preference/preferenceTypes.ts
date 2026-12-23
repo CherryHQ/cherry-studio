@@ -163,6 +163,17 @@ export type TopicDisplayMode = 'time' | 'assistant'
 
 export type TopicTabPosition = 'left' | 'right'
 
+export type AgentSessionFilter =
+  | 'ordinary'
+  | 'scheduled'
+  | 'channel'
+  | 'imported'
+  | 'active'
+  | 'needs-you'
+  | 'idle'
+  | 'done'
+  | 'system'
+  | 'user'
 export type AgentSessionDisplayMode = 'time' | 'agent' | 'workdir' | 'status'
 
 export type BrowserStartPageMode = 'blank' | 'last' | 'custom'
@@ -183,6 +194,7 @@ export const SIDEBAR_FAVORITES = [
   'api_gateway',
   'phone_remote',
   'usage',
+  'archive',
   'openclaw'
 ] as const
 

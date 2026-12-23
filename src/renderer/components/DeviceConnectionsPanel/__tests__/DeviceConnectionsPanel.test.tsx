@@ -209,6 +209,30 @@ describe('DeviceConnectionsPanel', () => {
     )
   })
 
+  it('exposes the full selected connection method on hover when the label is truncated', async () => {
+    const user = userEvent.setup()
+    const official = enUS['deviceConnections.relay.title']
+    const custom = enUS['deviceConnections.relay.customize']
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'official')
+    render(<DeviceConnectionsPanel />)
+    const method = () => screen.getByRole('combobox', { name: enUS['deviceConnections.relay.method'] })
+
+    expect.soft(method()).toHaveAttribute('title', official)
+    expect.soft(within(method()).getByText(official)).toHaveClass('truncate', 'min-w-0')
+    await user.click(method())
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([official, custom])
+    await user.click(screen.getByRole('option', { name: custom }))
+    await waitFor(() => expect(method()).toHaveTextContent(custom))
+    expect.soft(method()).toHaveAttribute('title', custom)
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_mode')).toBe('custom')
+
+    await user.click(method())
+    await user.click(screen.getByRole('option', { name: official }))
+    await waitFor(() => expect(method()).toHaveTextContent(official))
+    expect.soft(method()).toHaveAttribute('title', official)
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_mode')).toBe('official')
+  })
+
   it('keeps the active Relay when the menu is dismissed and stops it when choosing an unconfigured service', async () => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'official')

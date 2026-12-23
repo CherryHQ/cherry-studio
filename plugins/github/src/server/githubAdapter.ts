@@ -729,15 +729,11 @@ function summarizePrChecks(checks: readonly PullRequestCheck[]): {
   let checksFailed = 0
   let checksPending = 0
   for (const check of checks) {
-    if (
-      check.normalizedState === 'SUCCESS' ||
-      check.normalizedState === 'SKIPPED' ||
-      check.normalizedState === 'NEUTRAL'
-    ) {
+    if (check.normalizedState === 'SUCCESS') {
       checksPassed += 1
     } else if (check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED') {
       checksFailed += 1
-    } else {
+    } else if (check.normalizedState === 'PENDING') {
       checksPending += 1
     }
   }
@@ -2025,6 +2021,7 @@ function summarizeRollupCounts(contexts: RawRollupContextsCounts | null | undefi
   let checksPassed = 0
   let checksFailed = 0
   let checksPending = 0
+  let checksSkipped = 0
 
   for (const entry of countBuckets) {
     const count = entry.count ?? 0
@@ -2047,18 +2044,14 @@ function summarizeRollupCounts(contexts: RawRollupContextsCounts | null | undefi
       state === 'WAITING'
     ) {
       checksPending += count
-    } else if (
-      state === 'SUCCESS' ||
-      state === 'SKIPPED' ||
-      state === 'NEUTRAL' ||
-      state === 'COMPLETED' ||
-      state === 'STALE'
-    ) {
+    } else if (state === 'SKIPPED' || state === 'NEUTRAL') {
+      checksSkipped += count
+    } else if (state === 'SUCCESS' || state === 'COMPLETED' || state === 'STALE') {
       checksPassed += count
     }
   }
 
-  const summed = checksPassed + checksFailed + checksPending
+  const summed = checksPassed + checksFailed + checksPending + checksSkipped
   return {
     checksTotal: contexts.totalCount ?? summed,
     checksPassed,

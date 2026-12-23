@@ -476,10 +476,14 @@ applies to the `open-responses` adapter, which collects system text into
 top-level `instructions`. Native inline instruction roles are preserved on
 eligible adapters, including the OpenAI Responses adapter.
 
-If a Responses upstream explicitly rejects the `developer` role with HTTP
-400 before output, an authenticated Claude Code request retries once with the
-same route and credential. Startup instructions move to `instructions` and
-text reminders follow the corresponding tool results as user content.
+If an OpenAI Responses or Chat Completions upstream explicitly rejects the
+`developer` role with HTTP 400 or 422 before output, an authenticated internal
+request retries once with the same route and credential: Responses moves startup
+instructions to top-level `instructions` (`systemMessageMode: 'remove'`) and
+carries mid-turn text reminders as user content (labeled as Claude Code runtime
+context only for authenticated Claude Code sessions), and Chat Completions
+retries with `role: 'system'`. External gateway requests retain their no-retry
+policy.
 
 ## Adapter system
 
@@ -565,7 +569,7 @@ cache and config lives in the Preference subsystem.
 | `api_gateway.lan_http.set_enabled` | open or close LAN model API sharing | `ApiGatewayService.setLanHttpEnabled(enabled)` |
 | `api_gateway.lan_http.addresses` | reachable-interface URLs for the currently bound port | `ApiGatewayService.getLanHttpAddresses()` |
 | `api_gateway.models` | configured display names, model IDs, and ownership for the gateway catalog | `getGatewayModelCatalog()` |
-| `api_gateway.remote.recover_identity` | main window only, check or retry the local identity, or confirm a reset with the current revision | `RemoteAccessService.recoverIdentity()` |
+| `api_gateway.remote.recover_identity` | main or active detached application window only, check or retry the local identity, or confirm a reset with the current revision | `RemoteAccessService.recoverIdentity()` |
 | `api_gateway.remote.list_address_options` | available interface addresses for direct pairing setup | `ApiGatewayService.getRemoteEndpoint().addressOptions` |
 | `api_gateway.remote.create_invitation` | active LAN endpoint + one-time invitation and desktop identity; failures use the standard IpcApi error channel | `ApiGatewayService.createRemoteInvitation()` |
 | `api_gateway.remote.list_claims` / `api_gateway.remote.decide_pairing` | pending pairing claims and the local approve/reject decision with granted capabilities | `RemoteAccessService` |

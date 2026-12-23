@@ -3495,13 +3495,159 @@ describe('MessagePartsRenderer', () => {
         msg({ updatedAt: '2026-01-01T00:00:01Z' })
       )
 
-      expect(screen.getByTestId('completed-process-trigger')).toHaveTextContent('1 failed')
-      expandClosedProcesses()
+      const trigger = screen.getByTestId('completed-process-trigger')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(trigger).toHaveTextContent('1 failed')
+      expect(screen.getByText('Recovered answer')).toBeVisible()
+      fireEvent.click(trigger)
 
       const failedTool = screen
         .getAllByTestId('mock-message-tools')
         .find((node) => node.getAttribute('data-tool-name') === 'failed')
       expect(failedTool).toHaveAttribute('data-status', 'error')
+    })
+
+    it('auto-collapses reasoning and intermediate tool failures once a final answer is given', () => {
+      renderParts(
+        [
+          { type: 'reasoning', text: 'Planning search', state: 'done' },
+          toolPart('search-1', 'output-error'),
+          toolPart('search-2', 'output-error'),
+          { type: 'text', text: 'Final answer' }
+        ] as unknown as CherryMessagePart[],
+        msg({ updatedAt: '2026-01-01T00:00:01Z' })
+      )
+
+      expect(screen.getByText('Final answer')).toBeVisible()
+      const trigger = screen.getByTestId('completed-process-trigger')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(trigger).toHaveTextContent('2 failed')
+      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+      expect(screen.queryByTestId('mock-message-tools')).toBeNull()
+
+      fireEvent.click(trigger)
+      expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Planning search')
+      expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
+    })
+
+    it('shows one warning when turn-start and in-loop automatic compaction fail alike', async () => {
+      const user = userEvent.setup()
+      renderParts([
+        { type: 'data-compaction-anchor', data: { status: 'failed', phase: 'turn-start', reason: 'summary-failed' } },
+        { type: 'reasoning', text: 'Continuing the reply', state: 'done' },
+        { type: 'data-compaction-anchor', data: { status: 'failed', phase: 'in-loop', reason: 'summary-failed' } },
+        { type: 'text', text: 'Reply still completed' }
+      ])
+
+      expect(screen.getAllByRole('alert')).toHaveLength(1)
+      await user.click(screen.getByRole('button', { name: /Processed/ }))
+      expect(screen.getByText('Reply still completed')).toBeVisible()
+      expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Continuing the reply')
+      expect(screen.getAllByRole('alert')).toHaveLength(1)
+    })
+
+    it.each([
+      { status: 'failed', phase: 'in-loop', reason: 'rate-limited' },
+      { status: 'failed', phase: 'in-loop', reason: 'summary-failed', trigger: 'manual' },
+      { status: 'failed', phase: 'agent-session', reason: 'summary-failed' },
+      { status: 'failed', phase: 'in-loop' }
+    ] as const)('retains a separate compaction failure for %j', async (data) => {
+      const user = userEvent.setup()
+      renderParts([
+        { type: 'data-compaction-anchor', data: { status: 'failed', phase: 'turn-start', reason: 'summary-failed' } },
+        { type: 'reasoning', text: 'Continuing the reply', state: 'done' },
+        { type: 'data-compaction-anchor', data },
+        { type: 'text', text: 'Reply still completed' }
+      ])
+      await user.click(screen.getByRole('button', { name: /Processed/ }))
+      expect(screen.getAllByRole('alert')).toHaveLength(2)
+    })
+
+    it('shows a later failure after compaction recovered within the reply', async () => {
+      const user = userEvent.setup()
+      renderParts([
+        { type: 'data-compaction-anchor', data: { status: 'failed', phase: 'turn-start', reason: 'summary-failed' } },
+        {
+          type: 'data-compaction-anchor',
+          data: { status: 'done', phase: 'in-loop', preTokens: 9000, postTokens: 3000 }
+        },
+        { type: 'data-compaction-anchor', data: { status: 'failed', phase: 'in-loop', reason: 'summary-failed' } },
+        { type: 'text', text: 'Reply still completed' }
+      ])
+      await user.click(screen.getByRole('button', { name: /Processed/ }))
+      expect(screen.getAllByRole('alert')).toHaveLength(2)
+    })
+
+    it('keeps matching compaction failures visible during a live reply and coalesces them after settling', async () => {
+      const user = userEvent.setup()
+      const initialParts: CherryMessagePart[] = [
+        { type: 'data-compaction-anchor', data: { status: 'failed', phase: 'turn-start', reason: 'summary-failed' } },
+        { type: 'reasoning', text: 'Continuing the reply', state: 'streaming' },
+        { type: 'data-compaction-anchor', data: { status: 'compacting', phase: 'in-loop' } }
+      ]
+      const config = { ...defaultMessageRenderConfig, expandLiveToolSteps: true }
+      activateTurn('streaming')
+      const { rerender } = renderParts(initialParts, msg({ status: 'pending' }), {}, config)
+      expect(screen.getByText('chat.compaction.compacting')).toBeVisible()
+      expect(screen.getAllByRole('alert')).toHaveLength(1)
+      const failedParts: CherryMessagePart[] = [
+        ...initialParts.slice(0, 2),
+        { type: 'data-compaction-anchor', data: { status: 'failed', phase: 'in-loop', reason: 'summary-failed' } }
+      ]
+      rerender(renderPartsTree(failedParts, msg({ status: 'pending' }), {}, config))
+      expect(screen.queryByText('chat.compaction.compacting')).not.toBeInTheDocument()
+      expect(screen.getAllByRole('alert')).toHaveLength(2)
+      finishTurn('done')
+      const completedParts: CherryMessagePart[] = [...failedParts, { type: 'text', text: 'Reply still completed' }]
+      rerender(renderPartsTree(completedParts, msg(), {}, config))
+      await user.click(screen.getByRole('button', { name: /Processed/ }))
+      expect(screen.getByText('Reply still completed')).toBeVisible()
+      expect(screen.getAllByRole('alert')).toHaveLength(1)
+    })
+
+    it('auto-collapses a data-error inside process history when a final answer follows', () => {
+      renderParts([
+        { type: 'reasoning', text: 'Trying first path', state: 'done' },
+        { type: 'data-error', data: { name: 'Err', message: 'transient failure' } },
+        { type: 'text', text: 'Final answer after recovery' }
+      ] as unknown as CherryMessagePart[])
+
+      expect(screen.getByText('Final answer after recovery')).toBeVisible()
+      const trigger = screen.getByTestId('completed-process-trigger')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(trigger).toHaveTextContent('Error')
+      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+
+      fireEvent.click(trigger)
+      expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Trying first path')
+      expect(screen.getByTestId('mock-error-block')).toHaveAttribute('data-error-message', 'transient failure')
+    })
+
+    it('keeps a live turn with tool failures open and auto-collapses once settled with a final answer', () => {
+      const liveParts = [
+        { type: 'reasoning', text: 'Checking PRs', state: 'streaming' },
+        toolPart('gh-1', 'output-error')
+      ] as unknown as CherryMessagePart[]
+      const config = { ...defaultMessageRenderConfig, expandLiveToolSteps: true }
+
+      activateTurn('streaming')
+      const { rerender } = render(renderPartsTree(liveParts, msg({ status: 'pending' }), {}, config))
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-status', 'error')
+
+      finishTurn('done')
+      const completedParts = [
+        { type: 'reasoning', text: 'Checking PRs', state: 'done' },
+        toolPart('gh-1', 'output-error'),
+        { type: 'text', text: 'Done with summary' }
+      ] as unknown as CherryMessagePart[]
+      rerender(renderPartsTree(completedParts, msg({ status: 'success' }), {}, config))
+
+      expect(screen.getByText('Done with summary')).toBeVisible()
+      const trigger = screen.getByTestId('completed-process-trigger')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(trigger).toHaveTextContent('1 failed')
+      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
     })
 
     it('shows an imported OpenCode tool failure in the collapsed summary and expanded tool row', () => {
@@ -3519,8 +3665,10 @@ describe('MessagePartsRenderer', () => {
         }
       ])
 
-      expect(screen.getByTestId('completed-process-trigger')).toHaveTextContent('1 failed')
-      expandClosedProcesses()
+      const trigger = screen.getByTestId('completed-process-trigger')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(trigger).toHaveTextContent('1 failed')
+      fireEvent.click(trigger)
       expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-status', 'error')
     })
 
@@ -3783,7 +3931,10 @@ describe('MessagePartsRenderer', () => {
 
       renderParts(parts, msg({ id: 'msg-subagent-absorb' }), { openAgentToolFlow })
 
-      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
+      const trigger = screen.getByTestId('completed-process-trigger')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(trigger).toHaveTextContent('1 failed')
+      fireEvent.click(trigger)
 
       const renderedToolNames = screen
         .getAllByTestId('mock-message-tools')

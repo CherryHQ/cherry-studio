@@ -18,6 +18,7 @@ import {
 import {
   extractAcpAskUserQuestion,
   isAskUserQuestionAcpToolName,
+  previousAcpDiff,
   projectAcpToolCall,
   resolveAcpSubagentSessionId,
   resolveAcpToolName,
@@ -214,6 +215,8 @@ function mergeAcpTool(previous: AcpToolCallState | undefined, patch: Record<stri
     }
     next[key] = value
   }
+  if (Array.isArray(patch.content) && previous?.content?.some((item) => item.type === 'diff'))
+    next.previousDiff = previousAcpDiff(previous.content)
   return next as unknown as AcpToolCallState
 }
 
@@ -699,7 +702,7 @@ export class AcpConnection extends LocalConnection {
         config: this.config,
         headless: this.headless,
         signal: this.abort.signal,
-        isReadOnly: () => this.hostPermissionMode === 'plan'
+        permissionMode: () => this.hostPermissionMode
       })
     }
     const mcpServers = this.buildBrowserMcpServers(response.agentCapabilities?.mcpCapabilities?.http === true)
@@ -976,7 +979,13 @@ export class AcpConnection extends LocalConnection {
             approvalInput,
             signal,
             {
-              approval: { options: promptOptions },
+              approval: {
+                options: promptOptions,
+                ...(isPrimarySession &&
+                  this.harness?.denialFollowUp &&
+                  this.threadInput?.steer &&
+                  options.some((option) => option.kind === 'reject_once') && { denialDelivery: 'followUp' })
+              },
               canonicalTool
             }
           )
@@ -1740,6 +1749,7 @@ export class AcpConnection extends LocalConnection {
       tasks.push({
         id: subagent.sessionId,
         type: 'subagent',
+        ...(subagent.state.state === 'requires_action' && { requiresAction: true }),
         description: subagent.title ?? subagent.description ?? subagent.sessionId,
         ...(toolCallId && { toolCallId })
       })
@@ -2526,10 +2536,10 @@ export class AcpConnection extends LocalConnection {
 
   private projectTool(tool: AcpToolCallState, output?: unknown): CanonicalToolCall {
     const wireName = resolveAcpToolName(tool)
-    const rawProjected =
+    const specialized =
       this.harness?.projectToolCall?.(tool, output) ??
-      (wireName ? projectBuiltinToolCall(wireName, tool.rawInput, output) : undefined) ??
-      projectAcpToolCall(tool, output)
+      (wireName ? projectBuiltinToolCall(wireName, tool.rawInput, output) : undefined)
+    const rawProjected = projectAcpToolCall(tool, output, specialized)
     const projected: CanonicalToolCall = {
       ...rawProjected,
       ...(rawProjected.status === undefined && tool.status && { status: tool.status }),

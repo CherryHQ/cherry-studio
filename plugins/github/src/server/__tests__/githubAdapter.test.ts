@@ -3882,6 +3882,89 @@ describe('PR review regressions — adapter & inbox contracts', () => {
     expect(detail.reviewers.map((r) => r.login)).toEqual(['bob', 'carol'])
   })
 
+  it('excludes skipped and neutral checks from passed counts in checksSummary', async () => {
+    const { provider } = createMockVcs()
+    const loadDetail = async (withCountBuckets: boolean) => {
+      const contexts: Record<string, unknown> = {
+        totalCount: 3,
+        pageInfo: { hasNextPage: false, endCursor: null },
+        nodes: [
+          { __typename: 'CheckRun', name: 'unit', status: 'COMPLETED', conclusion: 'SUCCESS', detailsUrl: null },
+          { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED', conclusion: 'SKIPPED', detailsUrl: null },
+          { __typename: 'StatusContext', context: 'docs', state: 'NEUTRAL', targetUrl: null }
+        ]
+      }
+      if (withCountBuckets) {
+        contexts.checkRunCountsByState = [
+          { state: 'SUCCESS', count: 1 },
+          { state: 'SKIPPED', count: 1 },
+          { state: 'NEUTRAL', count: 1 }
+        ]
+        contexts.statusContextCountsByState = []
+      }
+      const { runner } = createMockGh((args) => {
+        const queryArg = getGraphqlField(args, 'query') ?? ''
+        if (!queryArg.includes('viewerPermission')) return { stdout: '' }
+        return {
+          stdout: JSON.stringify({
+            data: {
+              viewer: { login: '1lck' },
+              repository: {
+                nameWithOwner: 'CherryHQ/cherry-studio',
+                pullRequest: {
+                  number: 501,
+                  title: 'Check summary',
+                  body: '',
+                  state: 'OPEN',
+                  isDraft: false,
+                  url: 'https://github.com/CherryHQ/cherry-studio/pull/501',
+                  updatedAt: '2026-12-20T00:00:00Z',
+                  headRefName: 'feat/checks',
+                  baseRefName: 'main',
+                  additions: 1,
+                  deletions: 1,
+                  changedFiles: 1,
+                  mergeable: 'MERGEABLE',
+                  mergeStateStatus: 'CLEAN',
+                  reviewDecision: 'REVIEW_REQUIRED',
+                  author: { login: 'alice', avatarUrl: null },
+                  labels: { nodes: [] },
+                  reviewRequests: { nodes: [] },
+                  reviews: { nodes: [] },
+                  comments: { nodes: [] },
+                  reviewThreads: { nodes: [] },
+                  files: { nodes: [] },
+                  commits: {
+                    nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS', contexts } } }]
+                  }
+                }
+              }
+            }
+          })
+        }
+      })
+      const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+      return AccountPullRequestDetailSchema.parse(
+        await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 501)
+      )
+    }
+
+    expect((await loadDetail(true)).checksSummary).toEqual({
+      state: 'SUCCESS',
+      total: 3,
+      passed: 1,
+      failed: 0,
+      pending: 0
+    })
+    expect((await loadDetail(false)).checksSummary).toEqual({
+      state: 'SUCCESS',
+      total: 3,
+      passed: 1,
+      failed: 0,
+      pending: 0
+    })
+  })
+
   it('treats 404 missing branch ref as not-deleted while rethrowing 422 protected-branch errors', async () => {
     const oid = 'a'.repeat(40)
     const prInfo = {

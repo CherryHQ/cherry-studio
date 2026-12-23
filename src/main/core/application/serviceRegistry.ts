@@ -9,6 +9,8 @@ import { ArtifactBackfillService } from '@main/ai/agents/ArtifactBackfillService
 import { AgentDelegationService } from '@main/ai/agentSession/AgentDelegationService'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
+import { AgentTaskNotificationDispatchService } from '@main/ai/agentSession/AgentTaskNotificationDispatchService'
+import { AgentTaskNotificationService } from '@main/ai/agentSession/AgentTaskNotificationService'
 import { AgentImportService } from '@main/ai/agentSession/import/AgentImportService'
 import { AiService } from '@main/ai/AiService'
 import { ChannelManager } from '@main/ai/channels'
@@ -73,7 +75,8 @@ import {
   FileManager,
   FileIntakeService,
   FileEditService,
-  FileObservationService
+  FileObservationService,
+  FileSaveStreamService
 } from '@main/services/file'
 import { HermesDashboardService } from '@main/services/HermesDashboardService'
 import { LocalAgentWebUiService } from '@main/services/LocalAgentWebUiService'
@@ -176,6 +179,7 @@ export const services = {
   LocalAgentMcpBridgeService,
   FileManager,
   FileEditService,
+  FileSaveStreamService,
   AttachmentPresenceService,
   FileIntakeService,
   DirectoryTreeManager,
@@ -231,6 +235,8 @@ export const services = {
   AgentSessionRuntimeService,
   AgentDelegationService,
   AgentImportService,
+  AgentTaskNotificationService,
+  AgentTaskNotificationDispatchService,
   AgentSessionDeliveryService,
   AgentJobsService,
   AgentLifecycleService,
