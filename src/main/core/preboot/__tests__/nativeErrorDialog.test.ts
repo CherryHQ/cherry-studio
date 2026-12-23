@@ -2,8 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 
-const { getAppEdition, getLocale, isReady, openExternal, showMessageBox, whenReady, writeText } = vi.hoisted(() => ({
-  getAppEdition: vi.fn(),
+const { getLocale, isReady, openExternal, showMessageBox, whenReady, writeText } = vi.hoisted(() => ({
   getLocale: vi.fn(() => 'en-US'),
   isReady: vi.fn(() => true),
   openExternal: vi.fn(),
@@ -12,8 +11,6 @@ const { getAppEdition, getLocale, isReady, openExternal, showMessageBox, whenRea
   writeText: vi.fn()
 }))
 
-vi.mock('@main/services/DesktopRegionService', () => ({ desktopRegionService: { getEdition: getAppEdition } }))
-
 vi.mock('electron', () => ({
   app: { getLocale, isReady, whenReady },
   clipboard: { writeText },
@@ -21,7 +18,7 @@ vi.mock('electron', () => ({
   shell: { openExternal }
 }))
 
-import { showSupportedMessageBox } from '../nativeErrorDialog'
+import { setDownloadPageResolver, showSupportedMessageBox } from '../nativeErrorDialog'
 
 const box = {
   type: 'error' as const,
@@ -38,10 +35,10 @@ describe('showSupportedMessageBox', () => {
     showMessageBox.mockReset()
     writeText.mockReset()
     openExternal.mockReset().mockResolvedValue(undefined)
-    getAppEdition.mockReset().mockReturnValue('global')
     isReady.mockReset().mockReturnValue(true)
     whenReady.mockReset().mockResolvedValue(undefined)
     getLocale.mockReset().mockReturnValue('en-US')
+    setDownloadPageResolver(undefined)
     vi.mocked(application.get).mockClear()
   })
 
@@ -99,27 +96,31 @@ describe('showSupportedMessageBox', () => {
     expect(showMessageBox).toHaveBeenCalledTimes(2)
   })
 
-  it.each([
-    ['cn', 'https://cherryai.com.cn/download'],
-    ['global', 'https://cherryai.com/download']
-  ] as const)('opens the %s edition download page', async (edition, url) => {
-    getAppEdition.mockReturnValue(edition)
+  it('opens the download page the registered resolver names', async () => {
     showMessageBox.mockResolvedValueOnce({ response: 3 }).mockResolvedValueOnce({ response: 1 })
+    setDownloadPageResolver(() => 'https://cherryai.com.cn/download')
 
     await showSupportedMessageBox({ box })
 
-    expect(openExternal).toHaveBeenCalledWith(url)
+    expect(openExternal).toHaveBeenCalledWith('https://cherryai.com.cn/download')
   })
 
-  it('falls back to the global download page when the edition cannot be resolved yet', async () => {
-    getAppEdition.mockImplementation(() => {
-      throw new Error('app root not readable')
-    })
+  it.each([
+    ['no resolver is registered', undefined],
+    [
+      'the edition cannot be resolved yet',
+      () => {
+        throw new Error('app root not readable')
+      }
+    ]
+  ])('falls back to the global download page when %s', async (_case, resolve) => {
     showMessageBox.mockResolvedValueOnce({ response: 3 }).mockResolvedValueOnce({ response: 1 })
+    setDownloadPageResolver(resolve)
 
-    await showSupportedMessageBox({ box })
+    await expect(showSupportedMessageBox({ box })).resolves.toBe(1)
 
     expect(openExternal).toHaveBeenCalledWith('https://cherryai.com/download')
+    expect(showMessageBox.mock.calls[1][0].detail).not.toContain('That action failed')
   })
 
   it('places the caller action right after the primary buttons and stays within four buttons', async () => {
