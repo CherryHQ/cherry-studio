@@ -1,18 +1,6 @@
 {
   "sourceRevision": "5db3d24bc87a9eb6fdb48c7ab3c9d8f126bf8d7d",
   "modelRevision": "85e237c12c027371202489a0ec509ded67b5e4b5",
-  "runtime": {
-    "repository": "CherryHQ/mlx-node",
-    "tag": "mlx-node-5db3d24bc87a-r2",
-    "modelscope": {
-      "repo": "CherryHQ/mlx-node",
-      "revision": "3cb705b9d16cb89b478e2604ef0a1d751f975935"
-    },
-    "asset": "mlx-node-darwin-arm64.tgz",
-    "sha256": "8958083299fbf9c8bc2d991cc793d1dd675f58ec31c3bad288c7648c9e5f9653",
-    "entryFile": "mlx-core.darwin-arm64.node",
-    "supportFiles": ["mlx.metallib", "paged_attn.metallib", "LICENSE", "MLX-LICENSE"]
-  },
   "model": {
     "repository": "CherryHQ/cherry-studio",
     "tag": "mlx-node-5db3d24bc87a-r1",

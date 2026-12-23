@@ -1,7 +1,7 @@
 import PQueue from 'p-queue'
 
 import { application } from '@application'
-import { loggerService } from '@logger'
+import type { ModelTask } from '@cherrystudio/provider-registry'
 import { BaseService, DependsOn } from '@main/core/lifecycle'
 import type {
   UtilityProcessClient,
@@ -13,14 +13,17 @@ import type {
   UtilityProcessStream
 } from '@main/core/utilityProcess/types'
 import { UtilityProcessError, isUtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'
-import type { LocalModelBundleId, LocalModelCapability } from '@shared/data/presets/localModel'
+import { t } from '@main/i18n'
+import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
-import { getModelBundle } from '../catalog/catalog'
 import { localModelStorageService } from '../installation/LocalModelStorageService'
+import { getBuiltinBundle } from '../installation/modelBundles'
+import { runtimeArtifactManager } from '../installation/RuntimeArtifactManager'
+import { requiredArtifacts } from './modelRuntime'
 
 /**
- * Shared host for local inference utility processes. Each capability gets its own process,
- * so stopping or removing one model cannot reject another capability's in-flight request.
+ * Shared host for local inference utility processes. Each task gets its own process,
+ * so stopping or removing one model cannot reject another task's in-flight request.
  *
  * Process spawning, cancellation, idle release and maintenance barriers belong to
  * `core/utilityProcess`. This layer serializes native inference calls, checks platform
@@ -30,27 +33,38 @@ import { localModelStorageService } from '../installation/LocalModelStorageServi
 @DependsOn(['UtilityProcessManager'])
 export abstract class InferenceServiceBase<Contract extends UtilityProcessContract> extends BaseService {
   private readonly queue = new PQueue({ concurrency: 1 })
-  private residentModelId: LocalModelBundleId | null = null
+  private shutdown = new AbortController()
+  protected residentModelId: LocalModelBundleId | null = null
   private readonly removingModels = new Set<LocalModelBundleId>()
   private readonly modelGenerations = new Map<LocalModelBundleId, number>()
   private launchedProfileId: string | null = null
-  private readonly logger: ReturnType<typeof loggerService.withContext>
 
   protected constructor(
     private readonly definition: UtilityProcessDefinition<Contract, unknown> & {
-      resolveRuntimeProfile?: () => { id: string }
+      resolveRuntimeProfile?: (modelId: LocalModelBundleId) => { id: string }
     },
-    private readonly capability: LocalModelCapability
+    private readonly task: ModelTask
   ) {
     super()
-    this.logger = loggerService.withContext(`InferenceService:${capability}`)
   }
 
   protected onInit(): void {
     application.get('UtilityProcessManager').register(this.definition)
+    if (this.shutdown.signal.aborted) this.shutdown = new AbortController()
   }
 
-  private get client(): UtilityProcessClient<Contract> {
+  protected async onStop(): Promise<void> {
+    this.shutdown.abort(
+      new UtilityProcessError('PROCESS_BLOCKED', 'Local inference service is stopping', {
+        processId: this.definition.id
+      })
+    )
+    await this.terminate()
+  }
+
+  protected onWorkerStopped(): void {}
+
+  protected get client(): UtilityProcessClient<Contract> {
     return application.get('UtilityProcessManager').client(this.definition)
   }
 
@@ -88,33 +102,43 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     })
   }
 
+  protected inferenceBundle(modelId: LocalModelBundleId) {
+    if (this.task !== 'llm') return getBuiltinBundle(modelId)
+    const installation = localModelStorageService.getInstallation(modelId)
+    if (!installation) throw new Error(t('local_model.errors.chat_not_downloaded'))
+    return installation.bundle
+  }
+
   private async enqueue<T>(
     modelId: LocalModelBundleId,
     signal: AbortSignal | undefined,
     operation: () => Promise<T>
   ): Promise<T> {
-    const unsupportedArtifact = getModelBundle(modelId).requires.find(
-      (id) => !localModelStorageService.isArtifactSupported(id)
-    )
+    const bundle = this.inferenceBundle(modelId)
+    const unsupportedArtifact = requiredArtifacts(bundle.runtime).find((id) => !runtimeArtifactManager.isSupported(id))
     if (unsupportedArtifact) {
       throw new Error(
-        `Local ${this.capability} inference is not supported on this platform: ${unsupportedArtifact} is unavailable.`
+        `Local ${this.task} inference is not supported on this platform: ${unsupportedArtifact} is unavailable.`
       )
     }
     this.assertModelAvailable(modelId)
     const generation = this.modelGenerations.get(modelId) ?? 0
-    signal?.throwIfAborted()
+    // Queued work must not relaunch a worker after shutdown, even if the service restarts.
+    const dispatchSignal = signal ? AbortSignal.any([signal, this.shutdown.signal]) : this.shutdown.signal
+    dispatchSignal.throwIfAborted()
     // PQueue adds void only for its own signal cancellation; this queue handles cancellation inside the task.
     return (await this.queue.add(async () => {
-      signal?.throwIfAborted()
+      dispatchSignal.throwIfAborted()
       this.assertModelAvailable(modelId, generation)
-      if (this.residentModelId !== null && this.residentModelId !== modelId) {
-        await this.client.stop()
-        this.residentModelId = null
+      const profile = await this.runtimeProfileId(modelId)
+      dispatchSignal.throwIfAborted()
+      this.assertModelAvailable(modelId, generation)
+      if (this.residentModelId !== null && (this.residentModelId !== modelId || this.launchedProfileId !== profile)) {
+        await this.terminate()
       }
-      await this.restartIfRuntimeChanged()
-      signal?.throwIfAborted()
+      dispatchSignal.throwIfAborted()
       this.assertModelAvailable(modelId, generation)
+      this.launchedProfileId = profile
       this.residentModelId = modelId
       return operation()
     })) as T
@@ -133,18 +157,33 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     }
   }
 
-  private async restartIfRuntimeChanged(): Promise<void> {
-    const profile = this.definition.resolveRuntimeProfile?.()
-    if (!profile) return
-    if (this.launchedProfileId !== null && this.launchedProfileId !== profile.id) {
-      this.logger.info('inference runtime configuration changed; restarting process')
-      await this.client.stop()
-    }
-    this.launchedProfileId = profile.id
+  protected runtimeProfileId(modelId: LocalModelBundleId): string | null | Promise<string | null> {
+    return this.definition.resolveRuntimeProfile?.(modelId).id ?? null
   }
 
   async terminate(): Promise<void> {
     await this.client.stop()
+    this.residentModelId = null
+    this.onWorkerStopped()
+  }
+
+  /** Keep the installed manifest authoritative until the last reader has left the old release. */
+  async replaceModelThen(modelId: LocalModelBundleId, signal: AbortSignal, commit: () => Promise<void>): Promise<void> {
+    signal.throwIfAborted()
+    const pending = Promise.withResolvers<void>()
+    const cancel = () => pending.reject(signal.reason)
+    signal.addEventListener('abort', cancel, { once: true })
+    void this.queue
+      .add(async () => {
+        // Cancellation may skip a queued replacement, but must not detach a commit in progress.
+        signal.removeEventListener('abort', cancel)
+        signal.throwIfAborted()
+        if (this.residentModelId === modelId) await this.terminate()
+        signal.throwIfAborted()
+        await commit()
+      })
+      .then(() => pending.resolve(), pending.reject)
+    return pending.promise
   }
 
   private assertModelAvailable(
@@ -166,6 +205,7 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
       if (this.residentModelId === modelId) {
         return await this.client.withStopped(async () => {
           this.residentModelId = null
+          this.onWorkerStopped()
           return after()
         })
       }

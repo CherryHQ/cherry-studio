@@ -1,204 +1,76 @@
-import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY, type LocalModelBundleId } from '@shared/data/presets/localModel'
-
 import kokoroRelease from './kokoro-v1.1.json'
-import mlxNodeRelease from './mlxNodeRelease.json'
 import qwen3AsrRelease from './qwen3AsrRelease.json'
-import sherpaRuntimeRelease from './sherpaRuntimeRelease.json'
-import type { ModelBundle, SharedArtifact, SharedArtifactId } from './types'
+import qwen3TtsRelease from './qwen3TtsRelease.json'
+import type { ModelTask } from './schemas/enums'
+
+export type DownloadUrls = readonly string[] | { china: string; global: string }
+export type ModelSourceId = 'huggingface' | 'hf-mirror' | 'modelscope'
+
+export interface BundleFileSource {
+  source: ModelSourceId
+  repo: string
+  revision: string
+  remoteFile: string
+}
+
+export interface ModelProvenance {
+  license: { spdx: string; url: string }
+  upstream: { url: string; revision: string }
+  conversion?: { url: string; revision: string; license: { spdx: string; url: string } }
+}
+
+/** A file's bytes are transformed before they land on disk. */
+export type BundleFileDerivation = 'paddle_dict_from_inference_yml'
 
 /**
- * Single source of truth for everything installable locally: which bundles exist,
- * what files they are made of, where those bytes come from and what they must hash
- * to. Data only — fetching lives in `../acquisition`, on-disk state in
- * `../installation/LocalModelStorageService`, mirror resolution in `../acquisition/modelSource`.
- *
- * Adding a model means adding an entry here; nothing else in the subsystem is
- * per-model. See `docs/dev/references/ai/local-models.md` for the checklist.
- *
- * ## Obtaining `sha256`
- * The upstream APIs publish the digest, so no download is needed:
- *   - HuggingFace: `GET /api/models/<repo>/tree/main?recursive=true` → `lfs.oid`
- *     (LFS files only — small files report a git blob SHA-1 instead).
- *   - ModelScope: `GET /api/v1/models/<repo>/repo/files?Revision=master` → `Sha256`.
- * Files with explicit sources below were confirmed byte-identical across the listed
- * immutable revisions, so one digest can safely serve all declared fallbacks.
+ * One file of a bundle. `sha256` covers the bytes as *fetched*; when a
+ * {@link derivation} rewrites them, what lands at {@link relPath} is the derived
+ * output, so {@link minBytes} — the disk-scan floor — describes that instead.
  */
+interface BundleFileBase {
+  /** Stable name for addressing one file of a bundle (`detection`, `dictionary`, …). */
+  key: string
+  /** Where it lands, relative to the bundle's install dir. May nest (`onnx/model.onnx`). */
+  relPath: string
+  /** sha256 of the fetched bytes, verified while streaming. Mandatory: it is the only
+   * thing standing between a truncated response / LFS pointer / captive-portal page and
+   * the model dir, and it is what lets a bad mirror fall through to the next one. */
+  sha256: string
+  /** Disk-scan floor for the installed file — enough to catch a truncated leftover from
+   * a pre-checksum install without forcing a re-download when upstream bumps a revision. */
+  minBytes: number
+  /** Share of the bundle's progress bar (≈ file MB). */
+  weight: number
+  derivation?: BundleFileDerivation
+}
 
-const ONNXRUNTIME_NODE_TARBALL_SHA256 = '582c44aac00414a5580fe9dcbebcb12c8bf1cc703ab3507203455db842e168f9'
+export type BundleFile = BundleFileBase &
+  (
+    | { repo: string; remoteFile: string; sizeBytes?: number; sources?: never; urls?: never }
+    | { urls: DownloadUrls; sizeBytes: number; repo?: never; remoteFile?: never; sources?: never }
+    | {
+        urls?: never
+        sources: readonly [BundleFileSource, ...BundleFileSource[]]
+        /** Exact byte length of the pinned object. Complements sha256 for provenance audits. */
+        sizeBytes: number
+        repo?: never
+        remoteFile?: never
+      }
+  )
 
-const mlxRuntimeReleaseUrl = `https://github.com/${mlxNodeRelease.runtime.repository}/releases/download/${mlxNodeRelease.runtime.tag}`
-const mlxModelReleaseUrl = `https://github.com/${mlxNodeRelease.model.repository}/releases/download/${mlxNodeRelease.model.tag}`
-const mlxRuntimeMirrorUrl = `https://www.modelscope.cn/models/${mlxNodeRelease.runtime.modelscope.repo}/resolve/${mlxNodeRelease.runtime.modelscope.revision}`
-const mlxModelMirrorUrl = `https://www.modelscope.cn/models/${mlxNodeRelease.model.modelscope.repo}/resolve/${mlxNodeRelease.model.modelscope.revision}`
+interface ModelAsset {
+  id: string
+  task: Exclude<ModelTask, 'llm'>
+  provenance?: ModelProvenance
+  files: BundleFile[]
+}
+const mlxModelReleaseUrl = `https://github.com/${qwen3TtsRelease.model.repository}/releases/download/${qwen3TtsRelease.model.tag}`
+const mlxModelMirrorUrl = `https://www.modelscope.cn/models/${qwen3TtsRelease.model.modelscope.repo}/resolve/${qwen3TtsRelease.model.modelscope.revision}`
 
-export const SHARED_ARTIFACTS = {
-  'mlx-node': {
-    id: 'mlx-node',
-    version: mlxNodeRelease.sourceRevision,
-    minimumMacOS: '26.2',
-    installDirKey: 'feature.mlx.binary',
-    provenance: {
-      license: {
-        spdx: 'MIT',
-        url: `https://github.com/mlx-node/mlx-node/blob/${mlxNodeRelease.sourceRevision}/LICENSE`
-      },
-      upstream: { url: 'https://github.com/mlx-node/mlx-node', revision: mlxNodeRelease.sourceRevision }
-    },
-    platforms: {
-      'darwin-arm64': {
-        packageName: 'cherry-mlx-node',
-        tarballUrls: {
-          china: `${mlxRuntimeMirrorUrl}/${mlxNodeRelease.runtime.asset}`,
-          global: `${mlxRuntimeReleaseUrl}/${mlxNodeRelease.runtime.asset}`
-        },
-        tarballSha256: mlxNodeRelease.runtime.sha256,
-        tarballPrefix: 'runtime/',
-        // The native files are unchanged; retain the directory of existing installations.
-        installSubdir: 'mlx-node-5db3d24bc87a-r1/darwin/arm64',
-        entryFile: mlxNodeRelease.runtime.entryFile,
-        supportFiles: mlxNodeRelease.runtime.supportFiles
-      }
-    }
-  },
-  /** Native onnxruntime binding, downloaded on demand rather than bundled: the npm
-   * package carries every platform's binaries, so shipping it would add hundreds of
-   * MB to an installer for users who never touch a local model. `dist/binding.js` is
-   * patched (patches/onnxruntime-node@1.25.1.patch) to load the copy fetched here via
-   * `CHERRY_ONNXRUNTIME_BINDING_PATH`. `version` must match package.json's pin. */
-  'onnxruntime-node': {
-    id: 'onnxruntime-node',
-    version: '1.25.1',
-    installDirKey: 'feature.onnxruntime.binary',
-    // No darwin-x64: onnxruntime-node ships no binding for it, so both bundles read
-    // as `unsupported` on Intel Macs instead of offering a download that cannot work.
-    platforms: {
-      'darwin-arm64': {
-        packageName: 'onnxruntime-node',
-        tarballSha256: ONNXRUNTIME_NODE_TARBALL_SHA256,
-        tarballPrefix: 'package/bin/napi-v6/darwin/arm64/',
-        installSubdir: 'napi-v6/darwin/arm64',
-        entryFile: 'onnxruntime_binding.node',
-        supportFiles: ['libonnxruntime.1.25.1.dylib']
-      },
-      'linux-x64': {
-        packageName: 'onnxruntime-node',
-        tarballSha256: ONNXRUNTIME_NODE_TARBALL_SHA256,
-        tarballPrefix: 'package/bin/napi-v6/linux/x64/',
-        installSubdir: 'napi-v6/linux/x64',
-        entryFile: 'onnxruntime_binding.node',
-        supportFiles: ['libonnxruntime.so.1']
-      },
-      'linux-arm64': {
-        packageName: 'onnxruntime-node',
-        tarballSha256: ONNXRUNTIME_NODE_TARBALL_SHA256,
-        tarballPrefix: 'package/bin/napi-v6/linux/arm64/',
-        installSubdir: 'napi-v6/linux/arm64',
-        entryFile: 'onnxruntime_binding.node',
-        supportFiles: ['libonnxruntime.so.1']
-      },
-      'win32-x64': {
-        packageName: 'onnxruntime-node',
-        tarballSha256: ONNXRUNTIME_NODE_TARBALL_SHA256,
-        tarballPrefix: 'package/bin/napi-v6/win32/x64/',
-        installSubdir: 'napi-v6/win32/x64',
-        entryFile: 'onnxruntime_binding.node',
-        supportFiles: ['onnxruntime.dll', 'DirectML.dll', 'dxil.dll', 'dxcompiler.dll']
-      },
-      'win32-arm64': {
-        packageName: 'onnxruntime-node',
-        tarballSha256: ONNXRUNTIME_NODE_TARBALL_SHA256,
-        tarballPrefix: 'package/bin/napi-v6/win32/arm64/',
-        installSubdir: 'napi-v6/win32/arm64',
-        entryFile: 'onnxruntime_binding.node',
-        supportFiles: ['onnxruntime.dll', 'DirectML.dll', 'dxil.dll', 'dxcompiler.dll']
-      }
-    }
-  },
-  'sherpa-onnx': {
-    id: 'sherpa-onnx',
-    version: '2.0.3',
-    installDirKey: 'feature.sherpa_onnx.binary',
-    provenance: {
-      license: {
-        spdx: 'Apache-2.0',
-        url: 'https://github.com/k2-fsa/sherpa-onnx/blob/38016c6e0622e90bf417c35e8b47e0eb805af417/LICENSE'
-      },
-      upstream: {
-        url: 'https://github.com/k2-fsa/sherpa-onnx',
-        revision: '38016c6e0622e90bf417c35e8b47e0eb805af417'
-      }
-    },
-    // Version installSubdir per release so upgrades fetch matching native bindings instead of loading stale 1.13.6 binaries.
-    platforms: {
-      'darwin-arm64': {
-        packageName: 'sherpa-onnx-darwin-arm64',
-        tarballSha256: '7e48259845d72528d344a0a4ca4c2837af7a6ea111bf5604096707dc3d3e2ff8',
-        tarballPrefix: 'package/',
-        installSubdir: '2.0.3/darwin/arm64',
-        entryFile: 'sherpa-onnx.node',
-        supportFiles: ['libsherpa-onnx-c-api.dylib', 'libonnxruntime.dylib']
-      },
-      'darwin-x64': {
-        packageName: 'sherpa-onnx-darwin-x64',
-        tarballSha256: '0818d29eaff62b9f9f4e8c4042b8f73920562c31879ad33f9862c91dbda10571',
-        tarballPrefix: 'package/',
-        installSubdir: '2.0.3/darwin/x64',
-        entryFile: 'sherpa-onnx.node',
-        supportFiles: ['libsherpa-onnx-c-api.dylib', 'libonnxruntime.dylib']
-      },
-      'linux-x64': {
-        packageName: 'sherpa-onnx-linux-x64',
-        tarballSha256: '7db826dabf368aacc5bb63a918948d5aff206d01730c1153e5918ba67d705880',
-        tarballPrefix: 'package/',
-        installSubdir: '2.0.3/linux/x64',
-        entryFile: 'sherpa-onnx.node',
-        supportFiles: ['libsherpa-onnx-c-api.so', 'libonnxruntime.so']
-      },
-      'linux-arm64': {
-        packageName: 'sherpa-onnx-linux-arm64',
-        tarballSha256: '0d41c3b83cefc468990c718a276079a2d7a3c4eb8d3bf087cff0fbd71524d3c6',
-        tarballPrefix: 'package/',
-        installSubdir: '2.0.3/linux/arm64',
-        entryFile: 'sherpa-onnx.node',
-        supportFiles: ['libsherpa-onnx-c-api.so', 'libonnxruntime.so']
-      },
-      'win32-x64': {
-        packageName: 'sherpa-onnx-win-x64',
-        tarballSha256: 'a965ef89c99381d99e0ae45e94021df6e2bd4db47f5cf97914dbde2507f32191',
-        tarballPrefix: 'package/',
-        installSubdir: '2.0.3/win32/x64',
-        entryFile: 'sherpa-onnx.node',
-        supportFiles: ['onnxruntime_providers_shared.dll', 'onnxruntime.dll', 'sherpa-onnx-c-api.dll']
-      },
-      'win32-arm64': {
-        packageName: 'cherry-sherpa-onnx-win-arm64',
-        tarballUrls: [
-          `https://github.com/${sherpaRuntimeRelease.repository}/releases/download/${sherpaRuntimeRelease.tag}/${sherpaRuntimeRelease.asset}`
-        ],
-        tarballSha256: sherpaRuntimeRelease.sha256,
-        tarballPrefix: 'runtime/',
-        installSubdir: '2.0.3/win32/arm64',
-        entryFile: 'sherpa-onnx.node',
-        supportFiles: [
-          'onnxruntime_providers_shared.dll',
-          'onnxruntime.dll',
-          'sherpa-onnx-c-api.dll',
-          'sherpa-onnx-cxx-api.dll',
-          'LICENSE',
-          'build-info.json'
-        ]
-      }
-    }
-  }
-} as const satisfies Record<SharedArtifactId, SharedArtifact>
-
-export const LOCAL_MODEL_BUNDLES = {
+export const bundledModelAssets = {
   'kokoro-multi-lang-v1.1': {
     id: 'kokoro-multi-lang-v1.1',
-    capability: 'tts',
-    installDirKey: 'feature.tts.kokoro',
-    requires: ['sherpa-onnx'],
-    runtime: { architecture: 'kokoro' },
+    task: 'tts',
     provenance: {
       license: {
         spdx: 'Apache-2.0',
@@ -226,16 +98,19 @@ export const LOCAL_MODEL_BUNDLES = {
       weight: Math.max(0.01, file.sizeBytes / 1_000_000),
       sources: [
         { source: 'huggingface', repo: kokoroRelease.repo, revision: kokoroRelease.revision, remoteFile: file.relPath },
-        { source: 'hf-mirror', repo: kokoroRelease.repo, revision: kokoroRelease.revision, remoteFile: file.relPath }
+        { source: 'hf-mirror', repo: kokoroRelease.repo, revision: kokoroRelease.revision, remoteFile: file.relPath },
+        {
+          source: 'modelscope',
+          repo: kokoroRelease.modelscope.repo,
+          revision: kokoroRelease.modelscope.revision,
+          remoteFile: file.relPath
+        }
       ]
     }))
   },
   'qwen3-asr-1.7b-8bit': {
     id: 'qwen3-asr-1.7b-8bit',
-    capability: 'asr',
-    installDirKey: 'feature.asr.qwen3',
-    requires: ['mlx-node'],
-    runtime: { architecture: 'qwen3-asr' },
+    task: 'asr',
     provenance: {
       license: { spdx: 'Apache-2.0', url: 'https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf' },
       upstream: { url: `https://huggingface.co/${qwen3AsrRelease.upstream}`, revision: qwen3AsrRelease.modelRevision },
@@ -260,23 +135,20 @@ export const LOCAL_MODEL_BUNDLES = {
   },
   'qwen3-tts-0.6b-customvoice-8bit': {
     id: 'qwen3-tts-0.6b-customvoice-8bit',
-    capability: 'tts',
-    installDirKey: 'feature.tts.qwen3',
-    requires: ['mlx-node'],
-    runtime: { architecture: 'qwen3-tts' },
+    task: 'tts',
     provenance: {
       license: { spdx: 'Apache-2.0', url: 'https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice' },
       upstream: {
         url: 'https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice',
-        revision: mlxNodeRelease.modelRevision
+        revision: qwen3TtsRelease.modelRevision
       },
       conversion: {
         url: 'https://github.com/mlx-node/mlx-node',
-        revision: mlxNodeRelease.sourceRevision,
+        revision: qwen3TtsRelease.sourceRevision,
         license: { spdx: 'Apache-2.0', url: 'https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice' }
       }
     },
-    files: mlxNodeRelease.model.files.map((file) => ({
+    files: qwen3TtsRelease.model.files.map((file) => ({
       key: file.relPath,
       relPath: file.relPath,
       urls: {
@@ -293,17 +165,7 @@ export const LOCAL_MODEL_BUNDLES = {
    * needs to load the q8 weights offline; the repo's other quantizations are not fetched. */
   'qwen3-embedding-0.6b': {
     id: 'qwen3-embedding-0.6b',
-    capability: 'embedding',
-    installDirKey: 'feature.embedding.models',
-    // transformers.js loads a model from the directory holding its config.json, and
-    // earlier releases let it name that directory after the repo. Keeping the same layout
-    // is what lets existing installs upgrade without re-fetching 614MB.
-    installSubdir: 'onnx-community/Qwen3-Embedding-0.6B-ONNX',
-    // ModelScope downloads used to nest one more level, because transformers.js appends
-    // any revision that is not `main`.
-    legacyInstallSubdir: 'onnx-community/Qwen3-Embedding-0.6B-ONNX/master',
-    requires: ['onnxruntime-node'],
-    runtime: { dtype: 'q8' },
+    task: 'embedding',
     files: [
       {
         key: 'config',
@@ -311,6 +173,7 @@ export const LOCAL_MODEL_BUNDLES = {
         repo: 'onnx-community/Qwen3-Embedding-0.6B-ONNX',
         remoteFile: 'config.json',
         sha256: '66a10929782f3c9a3cd5dec90e2a95c60e05736134a63cd54479eeae80bed175',
+        sizeBytes: 1_576,
         minBytes: 500,
         weight: 1
       },
@@ -320,6 +183,7 @@ export const LOCAL_MODEL_BUNDLES = {
         repo: 'onnx-community/Qwen3-Embedding-0.6B-ONNX',
         remoteFile: 'tokenizer_config.json',
         sha256: '977648852447cb6587327ff3205b0a84cf2fc9f05621d6c8e88a497caafab2e1',
+        sizeBytes: 9_731,
         minBytes: 1_000,
         weight: 1
       },
@@ -329,6 +193,7 @@ export const LOCAL_MODEL_BUNDLES = {
         repo: 'onnx-community/Qwen3-Embedding-0.6B-ONNX',
         remoteFile: 'tokenizer.json',
         sha256: 'def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a',
+        sizeBytes: 11_423_705,
         minBytes: 1_000_000,
         weight: 11
       },
@@ -340,6 +205,7 @@ export const LOCAL_MODEL_BUNDLES = {
         repo: 'onnx-community/Qwen3-Embedding-0.6B-ONNX',
         remoteFile: 'onnx/model_quantized.onnx',
         sha256: '87cd124e0ef1fd1f223ebc283efccbaeac386d0b08344701c46975d0657b591f',
+        sizeBytes: 613_527_631,
         minBytes: 100_000_000,
         weight: 585
       }
@@ -349,9 +215,7 @@ export const LOCAL_MODEL_BUNDLES = {
    * dictionary parsed out of the recognition model's config. */
   'pp-ocrv6-medium': {
     id: 'pp-ocrv6-medium',
-    capability: 'ocr',
-    installDirKey: 'feature.ocr.paddleocr',
-    requires: ['onnxruntime-node'],
+    task: 'ocr',
     files: [
       {
         key: 'detection',
@@ -359,6 +223,7 @@ export const LOCAL_MODEL_BUNDLES = {
         repo: 'PaddlePaddle/PP-OCRv6_medium_det_onnx',
         remoteFile: 'inference.onnx',
         sha256: 'eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1',
+        sizeBytes: 62_032_837,
         minBytes: 1_000_000,
         weight: 59
       },
@@ -368,6 +233,7 @@ export const LOCAL_MODEL_BUNDLES = {
         repo: 'PaddlePaddle/PP-OCRv6_medium_rec_onnx',
         remoteFile: 'inference.onnx',
         sha256: '9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba',
+        sizeBytes: 76_554_979,
         minBytes: 1_000_000,
         weight: 73
       },
@@ -380,6 +246,7 @@ export const LOCAL_MODEL_BUNDLES = {
         repo: 'PaddlePaddle/PP-OCRv6_medium_rec_onnx',
         remoteFile: 'inference.yml',
         sha256: '991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129',
+        sizeBytes: 150_580,
         minBytes: 10_000,
         weight: 1,
         derivation: 'paddle_dict_from_inference_yml'
@@ -388,10 +255,7 @@ export const LOCAL_MODEL_BUNDLES = {
   },
   'funasr-nano-int8': {
     id: 'funasr-nano-int8',
-    capability: 'asr',
-    installDirKey: 'feature.asr.funasr',
-    requires: ['sherpa-onnx'],
-    runtime: { architecture: 'funasr-nano' },
+    task: 'asr',
     provenance: {
       license: {
         spdx: 'Apache-2.0',
@@ -588,41 +452,15 @@ export const LOCAL_MODEL_BUNDLES = {
             repo: 'csukuangfj/vad',
             revision: 'fba88cd2e921609e7675c3aaf51e0b9b295da4bc',
             remoteFile: 'silero_vad.onnx'
+          },
+          {
+            source: 'modelscope',
+            repo: 'manyeyes/silero-vad-onnx',
+            revision: '2df0657b173bba4dc2ea97e51ef496aee5596cf2',
+            remoteFile: 'silero_vad.onnx'
           }
         ]
       }
     ]
   }
-} as const satisfies Record<LocalModelBundleId, ModelBundle>
-
-export const ALL_MODEL_BUNDLE_IDS = Object.keys(LOCAL_MODEL_BUNDLES) as readonly LocalModelBundleId[]
-
-export function getModelBundle(id: LocalModelBundleId): ModelBundle {
-  return LOCAL_MODEL_BUNDLES[id]
-}
-
-export function getSharedArtifact(id: SharedArtifactId): SharedArtifact {
-  return SHARED_ARTIFACTS[id]
-}
-
-/** Recommended bundle for consumers without explicit model selection. */
-export function defaultBundleForCapability(capability: ModelBundle['capability']): ModelBundle {
-  return getModelBundle(DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY[capability])
-}
-
-/** The transformers.js quantization selector for a bundle's weights. Throws when the
- * bundle declares none, which for a bundle loaded through transformers.js is a catalog
- * bug — the alternative is silently loading a different quantization than was downloaded. */
-export function bundleDtype(bundle: ModelBundle): string {
-  const dtype = bundle.runtime?.dtype
-  if (!dtype) throw new Error(`bundle "${bundle.id}" declares no runtime dtype`)
-  return dtype
-}
-
-/** One file of a bundle by its stable {@link BundleFile.key}. Throws on an unknown key
- * so a renamed file surfaces at the call site instead of as a silent `undefined` path. */
-export function bundleFile(bundle: ModelBundle, key: string): ModelBundle['files'][number] {
-  const file = bundle.files.find((entry) => entry.key === key)
-  if (!file) throw new Error(`bundle "${bundle.id}" has no file with key "${key}"`)
-  return file
-}
+} satisfies Record<string, ModelAsset>

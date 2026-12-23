@@ -1,9 +1,9 @@
 import { MockMainPreferenceServiceExport, MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { capabilityHooksFor } from '../capabilityHooks'
+import { taskHooksFor } from '../taskHooks'
 
-describe('OCR capability removal', () => {
+describe('OCR task removal', () => {
   beforeEach(() => {
     MockMainPreferenceServiceUtils.resetMocks()
   })
@@ -14,7 +14,7 @@ describe('OCR capability removal', () => {
       'feature.file_processing.default_document_to_markdown': 'local-document'
     })
 
-    await capabilityHooksFor('ocr', 'pp-ocrv6-medium').afterRemove?.()
+    await taskHooksFor('ocr', 'pp-ocrv6-medium').afterRemove?.()
 
     expect(MockMainPreferenceServiceExport.preferenceService.setMultiple).toHaveBeenCalledWith({
       'feature.file_processing.default_image_to_text': null,
