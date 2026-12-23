@@ -158,6 +158,23 @@ const BEARER_SCHEME_PATTERN = /\b(Bearer|Basic)\s+("(?:\\.|[^"\\])*"|'(?:\\.|[^'
 
 const URL_USERINFO_PATTERN = /((?:\b[a-z][a-z\d+.-]*:)?\/\/)[^\s/\\?#]+@/gi
 
+// Only trust field boundaries in complete JSON. Free text may contain punctuation inside credentials.
+function redactJsonUrls(text: string, pattern: RegExp): string | undefined {
+  if (!text.includes('@') || !text.includes('//') || !/^\s*[{[]/.test(text)) return
+  try {
+    JSON.parse(text)
+  } catch {
+    return
+  }
+
+  // Replace individual JSON strings to preserve whitespace, duplicate keys and large numeric IDs.
+  return text.replace(/"(?:[^"\\]|\\.)*"/g, (token) => {
+    const value: string = JSON.parse(token)
+    const masked = value.replace(pattern, `$1${REDACTED}@`)
+    return masked === value ? token : JSON.stringify(masked)
+  })
+}
+
 /**
  * Redact likely-secret fragments embedded in free text: `key = value`,
  * `"key": value`, URL userinfo, and `Bearer <token>` schemes. `extraKeys` extends the key
@@ -170,10 +187,8 @@ export function redactSecretText(text: string, extraKeys: readonly string[] = []
     escaped.length === 0
       ? SECRET_KEY_VALUE_PATTERN
       : new RegExp(SECRET_KEY_VALUE_PATTERN.source.replace('|apikey', `|apikey|${escaped.join('|')}`), 'gi')
-  return text
-    .replace(URL_USERINFO_PATTERN, `$1${REDACTED}@`)
-    .replace(BEARER_SCHEME_PATTERN, `$1 ${REDACTED}`)
-    .replace(withExtras, `$1"${REDACTED}"`)
+  const masked = redactJsonUrls(text, URL_USERINFO_PATTERN) ?? text.replace(URL_USERINFO_PATTERN, `$1${REDACTED}@`)
+  return masked.replace(BEARER_SCHEME_PATTERN, `$1 ${REDACTED}`).replace(withExtras, `$1"${REDACTED}"`)
 }
 
 // Require a whole header name so serialized policy fields keep their descriptions.
@@ -266,6 +281,8 @@ function maskRecognizedToken(match: string, value: string | undefined): string {
  * including keys under which a token sits, is left as written.
  */
 export function maskSecretTokens(text: string): string {
+  const masked = redactJsonUrls(text, URL_BASIC_AUTH_PATTERN)
+  if (masked !== undefined) return redactSecretTokens(masked, maskRecognizedToken)
   return redactSecretTokens(text, maskRecognizedToken).replace(URL_BASIC_AUTH_PATTERN, `$1${REDACTED}@`)
 }
 

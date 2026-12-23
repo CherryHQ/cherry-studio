@@ -503,10 +503,26 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
    * Extract stream/generation options from Responses API params
    */
   extractStreamOptions(params: ResponsesCreateParams): StreamTextOptions {
+    const choice = params.tool_choice
+    let toolChoice: StreamTextOptions['toolChoice']
+    if (choice === 'auto' || choice === 'none' || choice === 'required') {
+      toolChoice = choice
+    } else if (
+      typeof choice === 'object' &&
+      choice !== null &&
+      'type' in choice &&
+      choice.type === 'function' &&
+      'name' in choice &&
+      typeof choice.name === 'string'
+    ) {
+      toolChoice = { type: 'tool', toolName: choice.name }
+    }
+
     return {
       maxOutputTokens: params.max_output_tokens ?? undefined,
       temperature: params.temperature ?? undefined,
       topP: params.top_p ?? undefined,
+      ...(toolChoice && { toolChoice }),
       ...(params.text?.format && { output: openAiOutput(params.text.format) })
     }
   }
@@ -521,13 +537,29 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
     maxOutputTokens?: number,
     overrideReasoning = false
   ): ProviderOptions | undefined {
-    if (overrideReasoning) return undefined
-    return mapReasoningEffortToProviderOptions(
-      provider,
-      model,
-      params.reasoning?.effort ?? params.reasoning_effort,
-      maxOutputTokens
-    )
+    const base = overrideReasoning
+      ? undefined
+      : mapReasoningEffortToProviderOptions(
+          provider,
+          model,
+          params.reasoning?.effort ?? params.reasoning_effort,
+          maxOutputTokens
+        )
+    const summary = params.reasoning?.summary
+    const parallelToolCalls = params.parallel_tool_calls
+    const extraOpenAi: Record<string, unknown> = {
+      ...(summary === 'auto' || summary === 'concise' || summary === 'detailed' ? { reasoningSummary: summary } : {}),
+      ...(typeof parallelToolCalls === 'boolean' ? { parallelToolCalls } : {})
+    }
+    if (Object.keys(extraOpenAi).length === 0) return base
+    const existingOpenAi =
+      base?.openai && typeof base.openai === 'object' && !Array.isArray(base.openai)
+        ? (base.openai as Record<string, unknown>)
+        : undefined
+    return {
+      ...base,
+      openai: { ...existingOpenAi, ...extraOpenAi }
+    } as ProviderOptions
   }
 }
 

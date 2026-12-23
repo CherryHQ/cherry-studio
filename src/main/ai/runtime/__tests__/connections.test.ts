@@ -3979,6 +3979,9 @@ describe('local protocol processes', () => {
     const sending = connection.send(input)
 
     const writeApproval = await waitForApproval(events)
+    expect(
+      ToolApprovalPromptSchema.parse(writeApproval.request.providerMetadata?.cherry?.approval).denialDelivery
+    ).toBeUndefined()
     const writeSessionOpt = ToolApprovalPromptSchema.parse(
       writeApproval.request.providerMetadata?.cherry?.approval
     ).options.find((option) => option.decision === 'acceptForSession')
@@ -4209,6 +4212,9 @@ describe('local protocol processes', () => {
     await agyWarn.connection.start(cwd)
     const sending = agyWarn.connection.send(input)
     const approval = await waitForApproval(agyWarn.events)
+    expect(ToolApprovalPromptSchema.parse(approval.request.providerMetadata?.cherry?.approval).denialDelivery).toBe(
+      'followUp'
+    )
     const options = ToolApprovalPromptSchema.parse(approval.request.providerMetadata?.cherry?.approval).options
     expect(options).toContainEqual({
       optionId: 'always-native',
@@ -5566,6 +5572,30 @@ describe('local protocol processes', () => {
     expect(await connection.stopTask('child-hist')).toBe(true)
     await secondTurn
     await closeAndDrain()
+  })
+
+  it('exposes an ACP child waiting for input in the background snapshot', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'subagent-needs-action',
+      `
+      function handleMessage({ id, method }) {
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-root' })
+        if (method === 'session/prompt') {
+          update('s-root', {
+            sessionUpdate: 'subagent_update', sessionId: 'child', state: { state: 'requires_action' }
+          })
+          return reply(id, { stopReason: 'end_turn' })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+    expect(events.filter((event) => event.type === 'background-tasks').flatMap((event) => event.tasks)).toContainEqual(
+      expect.objectContaining({ id: 'child', type: 'subagent', requiresAction: true })
+    )
   })
 
   it('republishes background-task-event when a running subagent gains or loses cancel capability without a state update', async () => {

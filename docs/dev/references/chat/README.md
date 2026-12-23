@@ -112,9 +112,8 @@ and keeps the draft.
 
 Agent session input can show one muted next-prompt suggestion after an observed
 turn completes successfully. `agent.input.suggestions.enabled` defaults to
-`true` and can be disabled under Settings → General → Prompt prediction or
-from the switch shown when hovering over a suggestion. Ordinary chat, message
-editing and reopening history do not generate suggestions.
+`true` and can be disabled under Settings → General → Prompt prediction.
+Ordinary chat, message editing and reopening history do not generate suggestions.
 
 Click the Tab badge, press Tab, or press the forward arrow (Right in LTR,
 Left in RTL) to fill the draft without sending. Escape dismisses the suggestion

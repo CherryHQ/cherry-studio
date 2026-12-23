@@ -16,6 +16,7 @@ import {
   verifyCatalog
 } from '../../src/main/features/plugins/package/official/trust'
 import { inspectReleaseArchive, npmMetadata, readRegularFile } from './package'
+import { releaseTarget } from './target'
 
 function required(name: string) {
   const value = process.env[name]
@@ -39,6 +40,7 @@ function packageRelease(path: string, sourceSha: string): Release {
   const bytes = readRegularFile(path, maxTarballBytes)
   const archive = inspectReleaseArchive(bytes)
   const { manifest, integrity } = archive
+  if (process.env.PLUGIN_ID !== undefined) releaseTarget(required('PLUGIN_ID')).check(archive.inventory)
   if (!isDeepStrictEqual(archive.metadata, npmMetadata(manifest, sourceSha)))
     throw new Error('Unexpected npm package identity')
   return {
@@ -124,6 +126,9 @@ async function updateCatalog(action: string, previous: string, out: string, args
 
 async function run([command, ...args]: string[]) {
   const [first, second, ...rest] = args
+  if (command === 'sequence' && args.length === 1) {
+    return (await readCatalogCheckpoint(readRegularFile(first, maxCatalogBytes), publicKey())).sequence
+  }
   if (command === 'check' && args.length === 2) {
     const release = packageRelease(first, second)
     return { name: npmPackage(release), ...release }
@@ -132,7 +137,7 @@ async function run([command, ...args]: string[]) {
     return updateCatalog(command, first, second, rest)
   }
   throw new Error(
-    'Expected check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
+    'Expected sequence <catalog>, check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
   )
 }
 

@@ -41,7 +41,13 @@ export async function openDurableHarness(
     folds?: () => DurableFolds
     env?: HarnessOptions['env']
   } = {}
-): Promise<{ harness: ContractHarness; errors: unknown[]; native(): Harness; behavior(): PiDurableBehavior }> {
+): Promise<{
+  storePath: string
+  harness: ContractHarness
+  errors: unknown[]
+  native(): Harness
+  behavior(): PiDurableBehavior
+}> {
   const directory = await mkdtemp(join(tmpdir(), 'durable-behavior-'))
   const path = join(directory, 'store.sqlite')
   const models = createModels()
@@ -183,7 +189,7 @@ export async function openDurableHarness(
     }
   }
   onTestFinished(() => harness.close())
-  return { harness, errors, native: () => native, behavior: () => behavior }
+  return { storePath: path, harness, errors, native: () => native, behavior: () => behavior }
 }
 
 export type ReadCounts = { entries: number; tasks: number; taskReads: number; submissions: number }
