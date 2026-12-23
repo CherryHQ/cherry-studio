@@ -2,7 +2,7 @@
 description: User-configurable same-model retry plus fallback models via ai-retry wrapModel, driven by chat.retry.* preferences
 sources:
   - src/main/ai/runtime/aiSdk/retry
-  - src/main/ai/cherryCloudAuto
+  - src/main/services/cherryCloud/auto
   - src/main/ai/provider/deepseekOutputBudget.ts
   - src/renderer/pages/settings/ModelSettings/ModelSettings.tsx
 ---
@@ -194,7 +194,7 @@ before applying middleware, so callers never need a V3 assertion.
 
 AiService consults the generic model router registry (`src/main/ai/routing`) before
 building parameters. Cherry Cloud registers its router for
-`cherryai-subscription::auto` from `CherryCloudService` (`src/main/ai/cherryCloudAuto/router.ts`).
+`cherryai-subscription::auto` from `CherryCloudService` (`src/main/services/cherryCloud/auto/router.ts`).
 The Cloud policy picks the first real model the turn starts on. Its later attempts
 replace `chat.retry.fallback_model_ids`, and cross-model fallback is enabled even
 when the user turned retry off. Same-model retry keeps the user's setting; with
@@ -325,7 +325,7 @@ An explicit zero keeps HTTP gateway requests outside the wrapper.
 - `src/main/ai/__tests__/AiService.test.ts` — request policy snapshot wiring,
   native attachment detection, explicit opt-out, Auto routing, and
   embed/rerank semantics.
-- `src/main/ai/cherryCloudAuto/__tests__/` — Auto turn plans, error
+- `src/main/services/cherryCloud/auto/__tests__/` — Auto turn plans, error
   classification, the first-content gate, and Auto attempts through
   `createRetryableWrap`.
 - Persistence and renderer tests verify retry parts never reach storage and

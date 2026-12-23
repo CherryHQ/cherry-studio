@@ -11,7 +11,6 @@ import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
-import { registerCherryCloudAutoRouter } from '@main/ai/cherryCloudAuto/router'
 import { SignatureClient, type SignatureHeaders, type SignatureOptions } from '@main/ai/provider/cherryai'
 import { tryGzipJsonBody } from '@main/ai/utils/gzipRequestBody'
 import {
@@ -54,6 +53,7 @@ import {
 import type { WindowId } from '@shared/ipc/types'
 import { Sequencer } from '@shared/utils/async'
 
+import { registerCherryCloudAutoRouter } from './auto'
 import {
   AUTO_MODEL_POLICY_PATH,
   autoModelRow,

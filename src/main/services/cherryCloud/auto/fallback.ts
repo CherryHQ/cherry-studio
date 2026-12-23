@@ -5,9 +5,8 @@
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { APICallError, type LanguageModelMiddleware } from 'ai'
 
+import { getTerminalModelError } from '@main/ai/utils/retryError'
 import type { CherryCloudAutoPolicy } from '@shared/ipc/schemas/cherryCloud'
-
-import { getTerminalModelError } from '../utils/retryError'
 
 export type AutoFallbackKind =
   | 'upstream_unavailable'

@@ -490,7 +490,7 @@ policy.
 An Agent session may address the virtual model `cherryai-subscription:auto`.
 The gateway routes it only for internal requests that carry an Agent session.
 Other clients get the usual 400 for a model the gateway cannot route. The
-policy, plan and stickiness live in `src/main/ai/cherryCloudAuto`, registered
+policy, plan and stickiness live in `src/main/services/cherryCloud/auto`, registered
 behind the generic model router registry in `src/main/ai/routing`, and the
 stickiness key is the Agent session.
 
