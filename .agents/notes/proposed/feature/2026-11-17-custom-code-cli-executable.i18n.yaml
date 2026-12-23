@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-11-17-custom-code-cli-executable.md
-2026-11-17-custom-code-cli-executable.md: 5f393a906977da7dedfd6ca16426c6df45af535b
-2026-11-17-custom-code-cli-executable.zh.md: 0b9f518c7cd37250bc6a9fe6bee27724ae7b2a2c
+2026-11-17-custom-code-cli-executable.md: 47c8f691357b800b0efc78be68455f68da2996e1
+2026-11-17-custom-code-cli-executable.zh.md: 809a80c38784093a808a939c51281829db16ebbe
