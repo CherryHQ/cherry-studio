@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { gunzipSync } from 'node:zlib'
 
 import { createOpenAI, type OpenAIProviderSettings } from '@ai-sdk/openai'
 import { createOpenAICompatible, type OpenAICompatibleProviderSettings } from '@ai-sdk/openai-compatible'
@@ -1227,61 +1226,6 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       // The fix: relay base URLs come from THIS instance, not open.cherryin.net.
       expect(settings.geminiBaseURL).toBe(`${host}/v1beta`)
       expect(settings.anthropicBaseURL).toBe(`${host}/v1`)
-    })
-
-    it('gzips large JSON POST bodies for CherryIN and preserves reasoning fallback retries', async () => {
-      const provider = makeProvider({
-        id: 'cherryin',
-        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-        endpointConfigs: {
-          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
-            baseUrl: 'https://open.cherryin.net',
-            adapterFamily: 'cherryin'
-          }
-        }
-      })
-      const model = makeModel({
-        id: 'cherryin::gpt-4o',
-        apiModelId: 'gpt-4o',
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
-      })
-
-      const config = await providerToAiSdkConfig(provider, model)
-      const fetchFn = config.providerSettings.fetch!
-      const payload = {
-        model: 'gpt-4o',
-        reasoning_effort: 'high',
-        messages: [{ role: 'user', content: 'hello cherryin '.repeat(200) }]
-      }
-      const rawBody = JSON.stringify(payload)
-
-      vi.mocked(net.fetch)
-        .mockResolvedValueOnce(
-          Response.json(
-            { error: { message: 'Unsupported parameter: reasoning_effort', param: 'reasoning_effort' } },
-            { status: 400 }
-          )
-        )
-        .mockResolvedValueOnce(Response.json({ id: 'ok' }, { status: 200 }))
-
-      const response = await fetchFn('https://open.cherryin.net/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: rawBody
-      })
-
-      expect(response.status).toBe(200)
-      expect(net.fetch).toHaveBeenCalledTimes(2)
-
-      const [, firstInit] = vi.mocked(net.fetch).mock.calls[0]
-      expect(new Headers(firstInit?.headers).get('content-encoding')).toBe('gzip')
-      expect(JSON.parse(gunzipSync(firstInit?.body as Uint8Array).toString('utf8'))).toEqual(payload)
-
-      const [, retryInit] = vi.mocked(net.fetch).mock.calls[1]
-      expect(new Headers(retryInit?.headers).get('content-encoding')).toBe('gzip')
-      const retryBody = JSON.parse(gunzipSync(retryInit?.body as Uint8Array).toString('utf8'))
-      expect(retryBody).not.toHaveProperty('reasoning_effort')
-      expect(retryBody.messages).toEqual(payload.messages)
     })
   })
 
