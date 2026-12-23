@@ -6,7 +6,7 @@ Implementation follows the [ACP Spec](../../.agents/notes/implemented/architectu
 
 ## Ownership
 
-Desktop chat uses `connectAcpStdio(stdin, stdout, options)` with the host's process join. After `initialize()`, `create` and negotiated `restore` return an `AcpThreadHandle`. Desktop and replay access share native session ownership, opening, controls, prompt dispatch, cancellation and shutdown. The desktop host receives incremental ACP updates. The [OpenClaw adapter](../agent-runtime-openclaw-acp/src/adapter.ts) prefers load on recovery, filters bridge titles and disables the working-directory prompt prefix.
+Streaming hosts can pass `events: AcpSessionEvents` (or `'per-session'`) directly to `createAcpRuntime` or use `connectAcpStdio(stdin, stdout, options)` with the host's process join. After `initialize()`, `create` and negotiated `restore` return an `AcpThreadHandle`. Streaming and replay access share native session ownership, opening, controls, prompt dispatch, cancellation, compaction, native-turn draining, and shutdown. The [OpenClaw adapter](../agent-runtime-openclaw-acp/src/adapter.ts) prefers load on recovery, filters bridge titles and disables the working-directory prompt prefix.
 
 Desktop chat and Settings use `launchAcpStdio` with the resolved command and the host's `SpawnStdio`. The launcher attempts native session close when supported, closes the protocol client and joins the owned process. Main owns desktop resource leases, user approval and the Cherry timeline.
 
@@ -98,7 +98,7 @@ only sessions with no injected MCP servers. With `session-mcp`, supply each
 session's own servers and credentials. With `unique-session-mcp`, also give each
 server a unique name within the process. These hints do not change the pool default.
 
-For desktop stdio clients, pass `events: 'per-session'` to `connectAcpStdio` and
+For multiplexed stdio clients, pass `events: 'per-session'` to `connectAcpStdio` (or `createAcpRuntime`) and
 call `client.initialize(events)` for each chat. Route host callbacks by native session
 ID. Releasing a scoped handle interrupts its pending prompt and detaches the session.
 Keep the client alive until every chat has released its handle, then call `client.shutdown()`.

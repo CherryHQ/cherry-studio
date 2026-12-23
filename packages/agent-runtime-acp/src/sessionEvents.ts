@@ -22,7 +22,7 @@ type ToolPatch = {
   [K in Exclude<keyof ToolCallUpdate, 'toolCallId'>]?: NonNullable<ToolCallUpdate[K]>
 }
 
-export interface AcpDesktopEvents {
+export interface AcpSessionEvents {
   opened(session: AcpThreadHandle, configuration: AcpSessionConfiguration): void
   nativeTurn?(event: AcpNativeTurn): boolean
   backgroundTasks?(tasks: readonly AcpBackgroundTask[]): void
@@ -70,14 +70,14 @@ export function acpSetupUpdate(update: SessionUpdate, harness?: AcpHarnessAdapte
   }
 }
 
-export function bindDesktopUpdates(
+export function bindSessionEvents(
   session: AcpSession,
   controls: AcpSessionControls,
-  sink: AcpDesktopEvents,
+  sink: AcpSessionEvents,
   prompting: () => boolean
 ) {
   const harness = session.bindHarness(() => controls.model.activeModel?.id)
-  let events: AcpDesktopEvents | undefined = sink
+  let events: AcpSessionEvents | undefined = sink
   let ready = false
 
   function publishOptions() {

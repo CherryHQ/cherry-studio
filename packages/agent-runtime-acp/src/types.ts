@@ -40,6 +40,7 @@ import type {
 import type { AcpSessionControls } from './configuration'
 import type { AcpHarnessAdapter, AcpHarnessSession } from './harness'
 import type { AcpModelSelection } from './profile'
+import type { AcpSessionEvents } from './sessionEvents'
 import type { AcpTurnUsage } from './usage'
 
 export interface AcpTransportLease {
@@ -85,11 +86,20 @@ export interface AcpRuntimeOptions {
   readonly backendId: BackendId
   connect(): Promise<AcpTransportLease>
   loadConfiguration?(thread: Thread): Promise<NewSessionRequest>
+  readonly clientInfo?: InitializeRequest['clientInfo']
   readonly capabilities?: RuntimeCapabilities
   readonly harness?: AcpHarnessAdapter
+  /** Optional synchronous incremental session event sink, or `'per-session'` to supply one per create/open call. */
+  readonly events?: AcpSessionEvents | 'per-session'
+  readonly denyMutation?: (sessionId: string) => Error
   readonly authCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['auth']
   readonly callbacks?: AcpHostCallbacks
   report(error: unknown): void
+}
+
+export interface AcpSessionCallOptions {
+  readonly events?: AcpSessionEvents
+  readonly configure?: (handle: AcpThreadHandle) => Promise<void>
 }
 
 export type AcpInputDraft = Omit<InputDraft, 'text'> & { readonly content: readonly ContentBlock[] }
@@ -173,6 +183,10 @@ export interface AcpRuntime extends AgentRuntime<NewSessionRequest, NewSessionRe
   initialize(): Promise<OperationResult<InitializeResponse>>
   authenticate(methodId: string): Promise<OperationResult<void>>
   logout(): Promise<OperationResult<void>>
-  create(configuration: NewSessionRequest): Promise<OperationResult<AcpThreadHandle>>
-  open(thread: Thread, configuration?: NewSessionRequest): Promise<OperationResult<AcpThreadHandle>>
+  create(configuration: NewSessionRequest, options?: AcpSessionCallOptions): Promise<OperationResult<AcpThreadHandle>>
+  open(
+    thread: Thread,
+    configuration?: NewSessionRequest,
+    options?: AcpSessionCallOptions
+  ): Promise<OperationResult<AcpThreadHandle>>
 }
