@@ -85,10 +85,12 @@ export const isTextToImageModel = (model: Model): boolean =>
   model.capabilities.includes(MODEL_CAPABILITY.IMAGE_GENERATION) &&
   !model.capabilities.includes(MODEL_CAPABILITY.REASONING)
 
-// Music generators can also list text input and output. Require a chat signal before admitting audio models.
+// Live and Realtime transports also advertise text and tools, but cannot serve ordinary chat requests.
+// Imported rows may only have the wire ID to identify the transport.
 const isAudioChatModel = (model: Model): boolean =>
   model.supportsChat === true ||
   (isFunctionCallingModel(model) &&
+    !/(?:^|-)(?:live|realtime)(?:-|$)/i.test(model.family ?? getLowerBaseModelName(getRawModelId(model))) &&
     model.inputModalities?.includes(MODALITY.TEXT) === true &&
     model.outputModalities?.includes(MODALITY.TEXT) === true)
 

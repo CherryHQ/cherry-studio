@@ -93,7 +93,9 @@ describe('resolveCompressionModel', () => {
     ['qwencloud', 'qwen3-omni-flash', true],
     ['qwencloud', 'qwen-omni-turbo', true],
     ['openrouter', 'openai/gpt-audio', true],
-    ['openrouter', 'google/lyria-3-pro-preview', false]
+    ['openrouter', 'google/lyria-3-pro-preview', false],
+    ['gateway', 'google/gemini-3.8-live', false],
+    ['gateway', 'openai/gpt-realtime-2', false]
   ] as const)('resolves %s %s for compression only when it supports chat', async (providerId, apiModelId, chat) => {
     const offer = registry.findOverride(providerId, apiModelId)
     assert.isNotNull(offer)
