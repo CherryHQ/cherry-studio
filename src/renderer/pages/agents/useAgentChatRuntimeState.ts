@@ -39,7 +39,7 @@ import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { autoReadService } from '@renderer/services/voice'
 import type { ExecutionFinishEvent } from '@renderer/types/message'
-import { formatErrorMessage } from '@renderer/utils/error'
+import { formatErrorMessage, getAgentSessionEditErrorMessage } from '@renderer/utils/error'
 import { createPartsByMessageId } from '@renderer/utils/message/exportView'
 import { mergeLiveReplies } from '@renderer/utils/message/mergeMessagesById'
 import {
@@ -51,7 +51,7 @@ import {
 import { endsWithProviderQuotaError } from '@renderer/utils/message/providerQuotaError'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionEditDraft, AgentSessionEditTarget } from '@shared/ai/agentSessionEdit'
-import { AGENT_SESSION_CLOSING_CACHE_KEY, type AgentSessionEditFailureReason } from '@shared/ai/agentSessionEdit'
+import { AGENT_SESSION_CLOSING_CACHE_KEY } from '@shared/ai/agentSessionEdit'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY } from '@shared/ai/agentSessionTurnOrigin'
 import type { AiStreamOpenRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
@@ -62,17 +62,6 @@ import { agentSessionEditFailure, agentSessionForkFailureReason } from '@shared/
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { agentSessionForkReasonLabel } from './messages/agentSessionFork'
-
-const editFailureKeys: Record<AgentSessionEditFailureReason, string> = {
-  attachment_unavailable: 'agent.edit_resend.error.attachment_unavailable',
-  busy: 'agent.edit_resend.error.busy',
-  checkpoint_unsupported: 'agent.edit_resend.error.checkpoint_unsupported',
-  close_failed: 'agent.edit_resend.error.close_failed',
-  history_changed: 'agent.edit_resend.error.history_changed',
-  input_unsupported: 'agent.edit_resend.error.input_unsupported',
-  invalid_target: 'agent.edit_resend.error.invalid_target',
-  runtime_unsupported: 'agent.edit_resend.error.runtime_unsupported'
-}
 
 const logger = loggerService.withContext('useAgentChatRuntimeState')
 
@@ -309,15 +298,10 @@ export function useAgentChatRuntimeState({
           : undefined)
       const originalError = formatErrorMessage(error)
       const description =
-        editFailure?.reason === 'busy' && editFailure.detail === 'closing'
-          ? t('agent.session.error.closing')
-          : editFailure?.reason === 'busy' && editFailure.detail === 'workspace_change'
-            ? t('agent.session.error.workspace_change')
-            : editFailure
-              ? t(editFailureKeys[editFailure.reason])
-              : forkReason
-                ? agentSessionForkReasonLabel(t, forkReason)
-                : originalError
+        editFailure?.reason === 'close_failed'
+          ? t('agent.edit_resend.error.close_failed')
+          : (getAgentSessionEditErrorMessage(error, t) ??
+            (forkReason ? agentSessionForkReasonLabel(t, forkReason) : originalError))
       const details = [
         description,
         error instanceof IpcError ? `code: ${error.code}` : undefined,

@@ -1574,7 +1574,8 @@ describe('useAgentChatRuntimeState', () => {
   it.each([
     { detail: 'closing', key: 'agent.session.error.closing' },
     { detail: 'workspace_change', key: 'agent.session.error.workspace_change' },
-    { detail: 'active_turn', key: 'agent.edit_resend.error.busy' }
+    { detail: 'edit_in_progress', key: 'agent.session.error.edit_in_progress' },
+    { detail: 'active_turn', key: 'agent.session.error.busy' }
   ] as const)('reports edit busy detail $detail with actionable localized copy (#29758)', async ({ detail, key }) => {
     const i18n = createInstance()
     await i18n.init({ lng: 'en', resources: { en: { translation: en } }, keySeparator: false })
@@ -1591,9 +1592,38 @@ describe('useAgentChatRuntimeState', () => {
     await act(() => result.current.startEditing('user-1'))
 
     const alert = screen.getByRole('alert')
+    expect(within(alert).getByText(en['agent.edit_resend.label'])).toBeVisible()
     expect(within(alert).getByText(en[key])).toBeVisible()
     expect(within(alert).queryByText('busy')).not.toBeInTheDocument()
     const details = within(alert).getByText((_, element) => element?.tagName === 'PRE')
     expect(details).toHaveTextContent(`detail: ${detail}`)
+  })
+
+  it('reports close_failed during edit with original-conversation reassurance, recovery guidance, and copyable details (#29758)', async () => {
+    const i18n = createInstance()
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } }, keySeparator: false })
+    mocks.translate.mockImplementation(i18n.t)
+    mocks.toastError.mockImplementation(getToastUtilities().error)
+    mocks.editTarget.mockRejectedValue(
+      new IpcError(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED, 'close_failed', { reason: 'close_failed' })
+    )
+
+    render(<ToastViewport />)
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+    await act(() => result.current.startEditing('user-1'))
+
+    const alert = screen.getByRole('alert')
+    expect(within(alert).getByText(en['agent.edit_resend.label'])).toBeVisible()
+    const description = within(alert).getByText(
+      (content, element) => element?.tagName === 'DIV' && /original conversation was kept/i.test(content)
+    )
+    expect(description).toBeVisible()
+    expect(description).toHaveTextContent(/reopen this conversation/i)
+    expect(within(alert).queryByText('close_failed')).not.toBeInTheDocument()
+    const details = within(alert).getByText((_, element) => element?.tagName === 'PRE')
+    expect(details).toHaveTextContent('code: AI_AGENT_SESSION_EDIT_FAILED')
+    expect(details).toHaveTextContent('reason: close_failed')
   })
 })

@@ -9718,6 +9718,206 @@ describe('AgentSessionRuntimeService', () => {
         await service.closeSession('session-1')
       }
     })
+
+    it('reports close_failed after final persist failure and recovers on retry closeSession without re-closing connection', async () => {
+      dbh.db
+        .insert(agentTable)
+        .values({ id: 'agent-1', type: 'local', name: 'DeepSeek', instructions: '', orderKey: 'a0' })
+        .run()
+      dbh.db
+        .insert(agentWorkspaceTable)
+        .values({ id: 'ws-persist-fail', name: 'Workspace', path: '/workspace', type: 'user', orderKey: 'a0' })
+        .run()
+      dbh.db
+        .insert(agentSessionTable)
+        .values({
+          id: 'session-1',
+          agentId: 'agent-1',
+          workspaceId: 'ws-persist-fail',
+          name: 'Conversation',
+          orderKey: 'a0'
+        })
+        .run()
+      mocks.getSessionById.mockReturnValue({
+        id: 'session-1',
+        agentId: 'agent-1',
+        workspace: { path: '/workspace' }
+      })
+      mocks.getAgent.mockReturnValue({
+        id: 'agent-1',
+        type: 'local',
+        model: baseTurnInput.modelId,
+        localRuntime: {
+          providerId: 'provider-fixture',
+          presetId: 'deepseek-harness',
+          enabled: true,
+          args: [],
+          env: {}
+        }
+      })
+      const connection = {
+        ...createAsyncQueue<AgentRuntimeEvent>(),
+        contextId: 'ctx-persist-fail',
+        send: vi.fn(),
+        reconcile: vi.fn().mockResolvedValue('current'),
+        executeCommand: vi.fn().mockResolvedValue(undefined),
+        getSupportedCommands: vi.fn().mockResolvedValue([clear])
+      }
+      runtimeDriverRegistry.register({
+        type: 'local',
+        commands: () => ({ liveCatalog: 'query' }),
+        connect: vi.fn().mockResolvedValue(connection),
+        validateSession: vi.fn()
+      })
+
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn({ ...baseTurnInput, agentType: 'local' })
+      const entry = getEntry(service)
+      entry.connection = connection
+
+      let failPersist = true
+      const baseSaveImpl = mocks.saveMessage.getMockImplementation()!
+      mocks.saveMessage.mockImplementation((input) => {
+        if (failPersist && input.message.status !== 'pending') throw new Error('db write failed')
+        return baseSaveImpl(input)
+      })
+
+      await service.closeSession('session-1')
+      expect(connection.close).toHaveBeenCalledTimes(1)
+      expect((service as any).entries.get('session-1')).toBe(entry)
+
+      expect(() => service.assertSessionWritable('session-1')).toThrowError(
+        expect.objectContaining({ name: 'AgentSessionEditError', reason: 'close_failed' })
+      )
+      expect(() => service.beginTurn({ ...baseTurnInput, agentType: 'local' })).toThrowError(
+        expect.objectContaining({ name: 'AgentSessionEditError', reason: 'close_failed' })
+      )
+      expect(() => service.assertSessionEditable('session-1')).toThrowError(
+        expect.objectContaining({ name: 'AgentSessionEditError', reason: 'close_failed' })
+      )
+      expect(() => service.forkSession('session-1', 'msg-1')).toThrowError(
+        expect.objectContaining({ name: 'AgentSessionEditError', reason: 'close_failed' })
+      )
+      await expect(service.refreshSessionCommands('session-1')).rejects.toMatchObject({
+        name: 'AgentSessionEditError',
+        reason: 'close_failed'
+      })
+      await expect(service.runSlashCommand('session-1', '/clear')).rejects.toMatchObject({
+        name: 'AgentSessionEditError',
+        reason: 'close_failed'
+      })
+      await expect(service.setLocalSessionInteractive('window-1', 'session-1', true)).rejects.toMatchObject({
+        name: 'AgentSessionEditError',
+        reason: 'close_failed'
+      })
+
+      // Once persistence recovers, retrying closeSession flushes the reply without re-closing the native connection.
+      failPersist = false
+      await service.closeSession('session-1')
+      expect(connection.close).toHaveBeenCalledTimes(1)
+      expect((service as any).entries.has('session-1')).toBe(false)
+
+      await expect(service.refreshSessionCommands('session-1')).resolves.toEqual([clear])
+      expect(() => service.beginTurn({ ...baseTurnInput, agentType: 'local' })).not.toThrow()
+      await service.closeSession('session-1')
+    })
+
+    it('runs a composer slash command carrying the closing connection generation after reconnecting', async () => {
+      mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', workspace: { path: '/workspace' } })
+      mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'claude-code', model: baseTurnInput.modelId })
+      const firstClose = createDeferred<void>()
+      const first = {
+        ...createAsyncQueue<AgentRuntimeEvent>(() => firstClose.promise),
+        send: vi.fn(),
+        reconcile: vi.fn().mockResolvedValue('current'),
+        executeCommand: vi.fn().mockResolvedValue(undefined),
+        getSupportedCommands: vi.fn().mockResolvedValue([clear])
+      }
+      const second = {
+        ...createAsyncQueue<AgentRuntimeEvent>(),
+        send: vi.fn(),
+        reconcile: vi.fn().mockResolvedValue('current'),
+        executeCommand: vi.fn().mockResolvedValue(undefined),
+        getSupportedCommands: vi.fn().mockResolvedValue([clear])
+      }
+      const connect = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+      runtimeDriverRegistry.register({
+        type: 'claude-code',
+        commands: () => ({ liveCatalog: 'query' }),
+        connect,
+        validateSession: vi.fn()
+      })
+
+      const service = new AgentSessionRuntimeService()
+      await expect(service.refreshSessionCommands('session-1')).resolves.toEqual([clear])
+      const initialGeneration = getEntry(service).connectionGeneration
+      expect(initialGeneration).toBeTruthy()
+
+      const closing = service.closeSession('session-1')
+      const command = service.runSlashCommand('session-1', '/clear', initialGeneration, undefined, 'clear')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(connect).toHaveBeenCalledTimes(1)
+
+      firstClose.resolve()
+      await closing
+
+      await expect(command).resolves.toMatchObject({ accepted: true })
+      expect(connect).toHaveBeenCalledTimes(2)
+      expect(second.getSupportedCommands).toHaveBeenCalledWith(true)
+      expect(second.executeCommand).toHaveBeenCalledOnce()
+      expect(first.executeCommand).not.toHaveBeenCalled()
+      await service.closeSession('session-1')
+    })
+
+    it.each(['mismatched generation', 'branch changed during close'] as const)(
+      'rejects a composer slash command after waiting on close when %s',
+      async (scenario) => {
+        mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', workspace: { path: '/workspace' } })
+        mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'claude-code', model: baseTurnInput.modelId })
+        const firstClose = createDeferred<void>()
+        const first = {
+          ...createAsyncQueue<AgentRuntimeEvent>(() => firstClose.promise),
+          send: vi.fn(),
+          reconcile: vi.fn().mockResolvedValue('current'),
+          executeCommand: vi.fn().mockResolvedValue(undefined),
+          getSupportedCommands: vi.fn().mockResolvedValue([clear])
+        }
+        const second = {
+          ...createAsyncQueue<AgentRuntimeEvent>(),
+          send: vi.fn(),
+          reconcile: vi.fn().mockResolvedValue('current'),
+          executeCommand: vi.fn().mockResolvedValue(undefined),
+          getSupportedCommands: vi.fn().mockResolvedValue([clear])
+        }
+        const connect = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+        runtimeDriverRegistry.register({
+          type: 'claude-code',
+          commands: () => ({ liveCatalog: 'query' }),
+          connect,
+          validateSession: vi.fn()
+        })
+
+        const service = new AgentSessionRuntimeService()
+        await expect(service.refreshSessionCommands('session-1')).resolves.toEqual([clear])
+        const initialGeneration = getEntry(service).connectionGeneration
+        expect(initialGeneration).toBeTruthy()
+
+        const closing = service.closeSession('session-1')
+        const expectedGeneration = scenario === 'mismatched generation' ? 'stale-generation' : initialGeneration
+        const command = service.runSlashCommand('session-1', '/clear', expectedGeneration, undefined, 'clear')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        if (scenario === 'branch changed during close') {
+          mocks.captureHead.mockReturnValue('branch-head-2')
+        }
+        firstClose.resolve()
+        await closing
+
+        await expect(command).resolves.toEqual({ accepted: false })
+        expect(first.executeCommand).not.toHaveBeenCalled()
+        expect(second.executeCommand).not.toHaveBeenCalled()
+        await service.closeSession('session-1')
+      }
+    )
   })
 })
 
