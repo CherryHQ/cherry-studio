@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-05-scheduled-task-background-runs.md) | 中文
 
+列表与导航规则的调整见[定时任务会话的可见性](./2026-12-21-scheduled-conversation-visibility.md).
+
 ## Problem
 
 基线为 `327d21e959`（`origin/main`）：

@@ -32,7 +32,7 @@
     "lab": "node dist/cli/lab.mjs",
     "test": "pnpm build && vitest run --config vitest.config.ts",
     "test:acceptance": "pnpm build && vitest run --config vitest.acceptance.config.ts",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/sandbox/tsconfig.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/sandbox/tsconfig.json"
   },
   "dependencies": {
     "@microsoft/mxc-sdk": "1.2.0",
@@ -45,7 +45,7 @@
   "devDependencies": {
     "@types/node": "24.10.4",
     "tsdown": "0.23.8",
-    "typescript": "7.1.1-rc",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   }
 }

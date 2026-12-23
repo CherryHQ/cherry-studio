@@ -168,11 +168,7 @@ function Header({ actions, children, className, count, icon, ref, title, ...prop
   return (
     <div
       ref={ref}
-      className={cn(
-        'relative z-10 flex shrink-0 flex-col gap-1 px-1.5 [&+*]:[--list-overlap:2rem]',
-        presentationClassNames.header,
-        className
-      )}
+      className={cn('flex shrink-0 flex-col gap-1 px-1.5', presentationClassNames.header, className)}
       {...props}>
       {(title || actions) && (
         <div className="flex h-5 items-center gap-1.5">
@@ -245,7 +241,7 @@ function HeaderActionButton({
       size={size}
       variant={variant}
       className={cn(
-        'text-muted-foreground! leading-none hover:bg-muted hover:text-foreground! focus-visible:bg-muted focus-visible:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&_svg]:size-4!',
+        'text-muted-foreground! leading-none hover:bg-muted hover:text-foreground! focus-visible:bg-muted focus-visible:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&>svg]:size-4!',
         className
       )}
       {...props}

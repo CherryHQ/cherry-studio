@@ -199,6 +199,7 @@ Status: proposed
 升级时只向 `ui.sidebar_shortcut` 补入一次，保留固定项及其相对顺序。
 使用现有 Preference 和 seeding 版本记录，不替换整份配置，也不在每次启动时补回用户已移除的入口。
 `ui.sidebar.favorites` 是旧迁移来源，不是当前快捷方式偏好。仅修改旧默认值不能完成入口接入。
+[侧边栏默认只固定核心入口](../../implemented/feature/2026-12-22-sidebar-default-core-entries.md) 随后移除了新安装的默认固定和升级填充器；该入口仍可从启动台打开。
 `preferenceSchemas.ts` 是生成文件，修改其源定义并运行现有生成器。
 
 ### 共享表单与入口兼容

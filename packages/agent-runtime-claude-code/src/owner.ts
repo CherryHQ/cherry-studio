@@ -208,12 +208,11 @@ export class ClaudeOwner {
     }
   }
 
-  private contextWindow(model: string): number | undefined {
-    const native = this.contextWindows.get(model)
-    if (native !== undefined) return native
+  private contextBudget(model: string) {
     const declared = this.runtime.contextWindow
     const normalize = (id: string) => id.replace(/\[1m\]$/i, '')
-    return declared && normalize(declared.model) === normalize(model) ? declared.tokens : undefined
+    if (declared && normalize(declared.model) === normalize(model)) return declared
+    return { tokens: this.contextWindows.get(model), outputReservation: undefined }
   }
 
   async contextUsage(projection: ClaudeProjection): Promise<OperationResult<ThreadContextUsage>> {
@@ -225,7 +224,8 @@ export class ClaudeOwner {
     let result: OperationResult<ThreadContextUsage>
     try {
       const native = await this.sdk.getContextUsage()
-      const value = normalizeContextUsage(native, this.contextWindow(native.model))
+      const budget = this.contextBudget(native.model)
+      const value = normalizeContextUsage(native, budget.tokens, budget.outputReservation)
       result = {
         status: 'confirmed',
         value: { ...value, revision: `${this.activeSession}:${epoch}:${value.revision}` }
@@ -359,7 +359,7 @@ export class ClaudeOwner {
         parent_tool_use_id: null,
         session_id: this.activeSession
       }
-      if (policy !== 'steer') projection.control.beginTurn()
+      if (policy !== 'steer') projection.control.startForegroundInput(uuid)
       if (uuid !== inputId) this.nativeInputIds.set(inputId, uuid)
       this.inputs.set(uuid, input)
       this.queue.push({ input, message, resolve })
@@ -677,7 +677,7 @@ export class ClaudeOwner {
       const usage =
         event.type === 'message_start' ? event.message.usage : event.type === 'message_delta' ? event.usage : undefined
       const model = this.contextModel ?? this.config.model
-      const window = model ? this.contextWindow(model) : undefined
+      const budget = model ? this.contextBudget(model) : undefined
       if (event.type === 'message_start') this.liveInputUsage = {}
       if (usage) {
         for (const key of ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'] as const)
@@ -694,7 +694,10 @@ export class ClaudeOwner {
             status: 'confirmed',
             value: {
               model,
-              ...(window === undefined ? {} : { contextWindow: window }),
+              ...(budget?.tokens !== undefined && { contextWindow: budget.tokens }),
+              ...(budget?.outputReservation !== undefined && {
+                outputReservation: { tokens: budget.outputReservation, precision: 'reported' as const }
+              }),
               revision: `${this.activeSession}:${this.contextEpoch}:${message.uuid}`,
               basis: 'last-request',
               used: { tokens, precision: 'reported' }
@@ -791,6 +794,7 @@ export class ClaudeOwner {
       }
     }
     const steers: string[] = []
+    const boundaryInputUuids: string[] = []
     const requesting = message.type === 'system' && message.subtype === 'status' && message.status === 'requesting'
     if (message.type === 'assistant' || message.type === 'stream_event' || message.type === 'result' || requesting) {
       // Request membership precedes streamed content; reply UUIDs may still describe the original turn.
@@ -804,6 +808,7 @@ export class ClaudeOwner {
         if (typeof uuid !== 'string') continue
         const input = this.inputs.get(uuid)
         if (!input) continue
+        boundaryInputUuids.push(uuid)
         if (input.steer && !input.boundary) {
           input.boundary = true
           steers.push(input.state.inputId)
@@ -832,7 +837,8 @@ export class ClaudeOwner {
       steers.length ? [{ type: 'input-boundary', inputIds: steers }] : [],
       compactedContext && message.type === 'system' && message.subtype === 'compact_boundary'
         ? await this.compactionSummary(message.session_id, message.uuid)
-        : undefined
+        : undefined,
+      steers.length ? boundaryInputUuids : undefined
     )
   }
 

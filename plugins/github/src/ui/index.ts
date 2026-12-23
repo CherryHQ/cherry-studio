@@ -1,4 +1,4 @@
-import { CircleDot, GitPullRequest } from 'lucide-react'
+import { CircleDot, GitBranch, GitPullRequest } from 'lucide-react'
 
 import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import {
@@ -9,6 +9,7 @@ import {
   agentWorkspaceSourceSlot
 } from '@cherrystudio/plugin-sdk/ui/agent'
 
+import { pluginIdentity } from '../identity'
 import githubPluginSvg from './assets/github-plugin.svg'
 import launchpadIssuesSvg from './assets/launchpad-issues.svg'
 import launchpadPrReviewSvg from './assets/launchpad-pr-review.svg'
@@ -31,7 +32,7 @@ const localeLoaders = Object.fromEntries(
 )
 
 export const githubUiPlugin = defineUiPlugin({
-  id: 'builtin.github',
+  ...pluginIdentity,
   icon: GitPullRequest,
   svgIcon: githubPluginSvg,
   i18n: {
@@ -116,10 +117,14 @@ export const githubUiPlugin = defineUiPlugin({
     })
     ctx.slots.register(agentSessionHeaderSlot, {
       id: 'github-header-actions',
+      labelKey: 'header.menu.aria_label',
+      icon: GitBranch,
       component: GitHubHeaderControl
     })
     ctx.slots.register(agentSessionDetailsSlot, {
       id: 'github-pr-summary',
+      labelKey: 'details.pr.list_title',
+      icon: GitPullRequest,
       component: GitHubPrSummarySection
     })
     ctx.slots.register(agentSessionSidebarBadgeSlot, {
@@ -140,6 +145,7 @@ export const githubUiPlugin = defineUiPlugin({
     })
     ctx.slots.register(agentRightPanelSlot, {
       id: GITHUB_PR_PANEL_ID,
+      overview: { order: 40 },
       order: 40,
       icon: GitPullRequest,
       titleKey: 'panel.title',
@@ -158,3 +164,5 @@ export const githubUiPlugin = defineUiPlugin({
     ctx.onDispose(() => clearAllGitHubUiCaches())
   }
 })
+
+export default githubUiPlugin

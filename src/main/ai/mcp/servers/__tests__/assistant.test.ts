@@ -2,12 +2,12 @@
  * Regression for mcp-servers-3: read_source's sensitive-file blocklist must cover all
  * dotenv variants and private-key/cert material, not just `.env`/`.env.local`.
  */
-
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -51,11 +51,18 @@ import { connectMcpTestClient } from '@test-helpers/mcp/client'
 
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import type { AssistantToolName } from '@main/ai/toolApproval/assistantToolNames'
+import {
+  APP_HOST_TOOL_NAMES,
+  WORKSPACE_HOST_TOOL_NAMES,
+  type WorkspaceHostToolName
+} from '@main/ai/toolApproval/assistantToolNames'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { UniqueModelId } from '@shared/data/types/model'
 import { isAllowedNavigationPath } from '@shared/utils/navigationPath'
 
-import { createAssistantServer, isBlockedSourceFile } from '../assistant'
+import { createAppServer } from '../appServer'
+import { isBlockedSourceFile } from '../assistant'
+import { createWorkspaceServer } from '../workspaceServer'
 
 const SUPPORT_ASSISTANT_TOOL_NAMES = resolveAgentCapabilities({
   configuration: { builtin_role: BUILTIN_AGENT_ROLE.SUPPORT }
@@ -78,7 +85,38 @@ async function connectAssistantClient(
   enabledToolNames?: readonly AssistantToolName[],
   defaultModel?: UniqueModelId
 ): Promise<Client> {
-  const client = await connectMcpTestClient(() => createAssistantServer(defaultModel, enabledToolNames))
+  const hostAppTools = enabledToolNames
+    ? APP_HOST_TOOL_NAMES.filter((name) => enabledToolNames.includes(name))
+    : APP_HOST_TOOL_NAMES
+  const hostWorkspaceTools = enabledToolNames
+    ? WORKSPACE_HOST_TOOL_NAMES.filter((name) => enabledToolNames.includes(name))
+    : WORKSPACE_HOST_TOOL_NAMES
+  const client = await connectMcpTestClient(() =>
+    createAppServer({ sessionId: 'session-1', hostAppTools, doctor: false })
+  )
+  void defaultModel
+  void hostWorkspaceTools
+  clients.push(client)
+  return client
+}
+
+async function connectWorkspaceHostClient(
+  enabledToolNames: readonly WorkspaceHostToolName[] = WORKSPACE_HOST_TOOL_NAMES,
+  defaultModel?: UniqueModelId
+): Promise<Client> {
+  const client = await connectMcpTestClient(() =>
+    createWorkspaceServer({
+      agentId: 'assistant',
+      agentDataPath: '/tmp/agent-data',
+      sessionId: 'session-1',
+      workspaceSource: { type: 'system' },
+      workspacePath: '/tmp/workspace',
+      trustedNotifyChannels: [],
+      allowAnyOwnedNotifyChannel: false,
+      defaultModel,
+      hostWorkspaceTools: enabledToolNames
+    })
+  )
   clients.push(client)
   return client
 }
@@ -115,6 +153,19 @@ beforeEach(() => {
 })
 
 describe('product_info', () => {
+  it('isolates builtin.app deactivation across app connections without affecting workspace', async () => {
+    const active = await connectAssistantClient()
+    const workspace = await connectWorkspaceHostClient()
+    mockBuiltinPlugins(['builtin.app'])
+    const stale = await callTool('product_info', { source: 'manifest' }, active)
+    expect(toolResultText(stale)).toContain('disabled')
+    const next = await connectAssistantClient()
+    expect((await next.listTools()).tools.map((t) => t.name)).toEqual([])
+    expect((await workspace.listTools()).tools.map((t) => t.name)).toEqual(
+      expect.arrayContaining(['create_agent', 'create_assistant', 'update_agent'])
+    )
+  })
+
   it('returns a compact current-package manifest index through its registered path', async () => {
     const manifest = {
       schemaVersion: 1,
@@ -297,8 +348,22 @@ describe('apply_setting', () => {
 })
 
 describe('create_agent', () => {
+  it('withdraws workspace host aliases and blocks stale calls while keeping app navigation', async () => {
+    const active = await connectWorkspaceHostClient()
+    const app = await connectAssistantClient()
+    mockBuiltinPlugins(['builtin.workspace'])
+    const result = await callTool('create_agent', { name: 'Reviewer', instructions: 'Review code.' }, active)
+    expect(result.isError).toBe(true)
+    expect(toolResultText(result)).toContain('disabled')
+    expect(mocks.agentCreate).not.toHaveBeenCalled()
+    const next = await connectWorkspaceHostClient()
+    const names = (await next.listTools()).tools.map((tool) => tool.name)
+    for (const name of ['create_agent', 'create_assistant', 'update_agent']) expect(names).not.toContain(name)
+    expect((await app.listTools()).tools.map((tool) => tool.name)).toContain('navigate')
+  })
+
   it('is listed for the default Assistant capability set', async () => {
-    const client = await connectAssistantClient()
+    const client = await connectWorkspaceHostClient()
 
     expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining(['create_agent', 'create_assistant', 'update_agent'])
@@ -306,7 +371,9 @@ describe('create_agent', () => {
   })
 
   it('is neither listed nor callable for the Support capability set', async () => {
-    const client = await connectAssistantClient(SUPPORT_ASSISTANT_TOOL_NAMES)
+    const client = await connectWorkspaceHostClient(
+      WORKSPACE_HOST_TOOL_NAMES.filter((name) => SUPPORT_ASSISTANT_TOOL_NAMES?.includes(name))
+    )
 
     expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain('create_agent')
     await expect(

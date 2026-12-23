@@ -84,7 +84,6 @@ import { type DiffReviewTargetRequest, LazyDiffReviewPanel } from '@renderer/com
 import type { DiffLineComment } from '@renderer/components/diff/StyledDiffView'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
-import { AgentSessionHeaderSlots } from '@renderer/components/plugins/AgentSessionHeaderSlots'
 import type { PluginRightPanelCapability } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { usePluginRightPanelCapabilities } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { letters, StreamStyleContext } from '@renderer/components/StreamText'
@@ -102,6 +101,7 @@ import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessio
 import { useAgentSessionTaskEvents } from '@renderer/hooks/agent/useAgentSessionTaskEvents'
 import { useAgentToolParts } from '@renderer/hooks/agent/useAgentToolParts'
 import { type TaskConversation, useTaskConversations } from '@renderer/hooks/agent/useTaskRuns'
+import { ToolChangesContext } from '@renderer/hooks/agent/useToolChanges'
 import { useCurrentTabId } from '@renderer/hooks/tab'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { type FileEditSession, useFileEditSession } from '@renderer/hooks/useFileEditSession'
@@ -136,14 +136,11 @@ import { createFilePathHandle, toSafeFileUrl, type TreeDirRoot } from '@shared/u
 import { formatAgentWebviewAnnotationPrompt } from '@shared/utils/webviewAnnotations'
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
-import {
-  buildAgentSessionTurnDiffModel,
-  createBuiltInSessionDiffSource,
-  isAgentDiffToolPart
-} from '../../diff/agentTurnDiffModel'
+import { SessionChangeIndex, createBuiltInSessionDiffSource, isAgentDiffToolPart } from '../../diff/agentTurnDiffModel'
+import { SessionChangesContext, useSessionChanges } from '../../diff/useSessionChanges'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { AgentBrowserView } from './AgentBrowserView'
-import { AgentOverviewQuickNav } from './AgentOverviewQuickNav'
+import { useOverviewNavigation } from './AgentOverviewQuickNav'
 import { AgentResourceHeaderControls, AgentResourceHeaderMenu, useResourceTabPrefix } from './AgentResourceHeaderSlot'
 import {
   type AgentPreviewUrlCandidate,
@@ -303,6 +300,7 @@ function resolvePluginWorkspaceScope(
 interface AgentRightPaneRuntime {
   previewParts: MessagePartRows
   messages: CherryUIMessage[]
+  hasOlder?: boolean
   partsByMessageId: MessagePartRows
   browserUrl: string | null
   browserProfile:
@@ -479,6 +477,7 @@ interface AgentRightPaneScopeProps extends Omit<AgentRightPaneMeta, 'conversatio
   streamingLayers?: MessageStreamingLayers
   isMessageHistoryLoading?: boolean
   messages: CherryUIMessage[]
+  hasOlder?: boolean
   partsByMessageId: MessagePartRows
 }
 
@@ -893,6 +892,7 @@ function AgentRightPaneStateProvider({
   workspaceName,
   workspaceType,
   messages,
+  hasOlder,
   partsByMessageId,
   sessionId,
   sessionName,
@@ -988,6 +988,11 @@ function AgentRightPaneStateProvider({
     },
     [sessionId]
   )
+  const index = useMemo(() => new SessionChangeIndex(workspacePath, sessionId), [workspacePath, sessionId])
+  const diffToolParts = useAgentToolParts(sessionId, partsByMessageId, isAgentDiffToolPart)
+  useLayoutEffect(() => {
+    index.reconcile(messages, diffToolParts, hasOlder)
+  }, [index, messages, diffToolParts, hasOlder])
   const previewParts = useAgentToolParts(sessionId, partsByMessageId, isAgentPreviewPart)
   const previewUrlFrontier = useMemo(() => getAgentPreviewUrlFrontier(messages, previewParts), [messages, previewParts])
   const previewSourceRef = useRef({ messages, partsByMessageId: previewParts })
@@ -1099,6 +1104,7 @@ function AgentRightPaneStateProvider({
   const runtime = useMemo<AgentRightPaneRuntime>(
     () => ({
       messages,
+      hasOlder,
       partsByMessageId,
       previewParts,
       browserUrl,
@@ -1106,7 +1112,16 @@ function AgentRightPaneStateProvider({
       openBrowserUrl,
       acceptDetectedBrowserUrl
     }),
-    [acceptDetectedBrowserUrl, browserUrl, browserProfile, openBrowserUrl, messages, partsByMessageId, previewParts]
+    [
+      acceptDetectedBrowserUrl,
+      browserUrl,
+      browserProfile,
+      openBrowserUrl,
+      messages,
+      hasOlder,
+      partsByMessageId,
+      previewParts
+    ]
   )
   const fileSessionsRef = useRef<Map<string, FileEditSession>>(new Map())
   const [fileSessionVersion, setFileSessionVersion] = useState(0)
@@ -1137,12 +1152,12 @@ function AgentRightPaneStateProvider({
 
   const editMode = getFileEditMode(previewFileSelection)
   const fileSession = useMemo(() => {
-    void fileSessionVersion
+    fileSessionVersion
     return getFileEditSession(previewFileSelection)
   }, [fileSessionVersion, getFileEditSession, previewFileSelection])
 
   const dirtyFileKeys = useMemo(() => {
-    void fileSessionVersion
+    fileSessionVersion
     const dirty = new Set<string>()
     for (const tab of fileTabs) {
       const key = buildFileTabKey(tab)
@@ -1191,7 +1206,7 @@ function AgentRightPaneStateProvider({
     ARTIFACT_MISSING_WORKSPACE_TREE_OPTIONS
   )
   const hasSystemWorkspaceEntries = useMemo(() => {
-    void systemWorkspaceTreeVersion
+    systemWorkspaceTreeVersion
     return containsEntry(systemWorkspaceRoot)
   }, [systemWorkspaceRoot, systemWorkspaceTreeVersion])
 
@@ -1565,95 +1580,101 @@ function AgentRightPaneStateProvider({
       <AgentRightPaneMetaContext value={meta}>
         <AgentRightPaneFileStateContext value={fileState}>
           <AgentRightPaneRuntimeContext value={runtime}>
-            <AgentRightPaneDiffRequestContext value={diffReviewRequest}>
-              <RightPanelProvider
-                capabilities={capabilities}
-                scope={scope}
-                defaultPanelId={RESOURCE_PANE_TAB}
-                defaultOpen={defaultOpen}
-                onOpenChange={onOpenChange}
-                userOpenIntentSeq={userOpenIntentSeq}
-                present={present}>
-                <ResourcePaneLocateOpener revealRequest={revealRequest} />
-                <AgentRightPaneActionsProvider
-                  artifactOpenRequestRef={artifactOpenRequestRef}
-                  conversationState={conversationState}
-                  sessionId={sessionId}
-                  workspacePath={workspacePath}
-                  acceptedWorkspacePath={fileWorkspace.path}
-                  replaceFlowTab={replaceFlowTab}
-                  openBrowserUrl={openBrowserUrl}
-                  previewFileSelection={previewFileSelection}
-                  requestFileSelection={requestFileSelection}
-                  closeInactiveFileTab={closeInactiveFileTab}
-                  retainFileTabs={retainFileTabs}
-                  selectFile={selectFile}
-                  getFileEditSession={getFileEditSession}
-                  promptCloseDirtyTab={promptCloseDirtyTab}
-                  setFileEditMode={requestFileEditMode}
-                  setFileEditModeFor={requestFileEditModeFor}
-                  setFileTreeExpandedIds={setFileTreeExpandedIds}
-                  setFileTreeSearchKeyword={setFileTreeSearchKeyword}
-                  workspaceCurrent={fileWorkspace.key === workspaceKey}
-                  pluginSessionScope={pluginSessionScope}
-                  requestDiffReviewTarget={requestDiffReviewTarget}>
-                  <TerminalResourcesProvider sessionId={sessionId ?? ''} active={present} extraVisible={bottomOpen}>
-                    {editableFileTabs.map((item) => (
-                      <FileTabEditSessionBridge
-                        key={item.key}
-                        tabKey={item.key}
-                        editPath={item.editPath}
-                        sessionId={sessionId}
-                        autoSave={autoSave}
-                        sessionsRef={fileSessionsRef}
-                        onVersionBump={bumpFileSessionVersion}
-                      />
-                    ))}
-                    <AgentWorkbenchProvider
+            <SessionChangesContext value={index}>
+              <ToolChangesContext value={index}>
+                <AgentRightPaneDiffRequestContext value={diffReviewRequest}>
+                  <RightPanelProvider
+                    capabilities={capabilities}
+                    scope={scope}
+                    defaultPanelId={RESOURCE_PANE_TAB}
+                    defaultOpen={defaultOpen}
+                    onOpenChange={onOpenChange}
+                    userOpenIntentSeq={userOpenIntentSeq}
+                    present={present}>
+                    <ResourcePaneLocateOpener revealRequest={revealRequest} />
+                    <AgentRightPaneActionsProvider
+                      artifactOpenRequestRef={artifactOpenRequestRef}
+                      conversationState={conversationState}
                       sessionId={sessionId}
-                      workspaceKey={workspaceKey}
-                      filesReadiness={resolveAgentFilesReadiness(scope)}
-                      browserEnabled={browserEnabled}
-                      pluginLaunchers={pluginLaunchers}
-                      pluginCapabilities={workbenchPluginCapabilities}
-                      fileTabs={fileTabs}
-                      activeFileSelection={previewFileSelection}
-                      dirtyFileKeys={dirtyFileKeys}
-                      flowTab={flowTab}
-                      browserUrl={browserUrl}
-                      browserProfile={browserProfile}
-                      onActivateFileSelection={focusFileSelectionDirectly}
-                      onCloseFileSelection={closeFileTabDirect}
-                      onCloseFlowTab={closeFlowTab}
-                      onBottomOpenChange={setBottomOpen}>
-                      <AgentWorkbenchRenderBridge scope={scope} pluginCapabilities={pluginCapabilities}>
-                        <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
-                      </AgentWorkbenchRenderBridge>
-                    </AgentWorkbenchProvider>
-                  </TerminalResourcesProvider>
-                </AgentRightPaneActionsProvider>
-              </RightPanelProvider>
-            </AgentRightPaneDiffRequestContext>
-            <ConfirmDialog
-              open={pendingLeave !== null}
-              onOpenChange={(open) => {
-                if (!open) {
-                  setPendingLeave(null)
-                }
-              }}
-              title={t('agent.preview_pane.edit.leave.title')}
-              description={t('agent.preview_pane.edit.leave.tab_description', { name: pendingLeave?.fileName ?? '' })}
-              cancelText={t('agent.preview_pane.edit.leave.keep_editing')}
-              confirmText={t('agent.preview_pane.edit.leave.discard')}
-              destructive
-              onConfirm={async () => {
-                const leave = leaveRef.current
-                leaveRef.current = null
-                renderPendingLeave(null)
-                await leave?.session.discard().catch(() => undefined)
-                leave?.proceed()
-              }}
-            />
+                      workspacePath={workspacePath}
+                      acceptedWorkspacePath={fileWorkspace.path}
+                      replaceFlowTab={replaceFlowTab}
+                      openBrowserUrl={openBrowserUrl}
+                      previewFileSelection={previewFileSelection}
+                      requestFileSelection={requestFileSelection}
+                      closeInactiveFileTab={closeInactiveFileTab}
+                      retainFileTabs={retainFileTabs}
+                      selectFile={selectFile}
+                      getFileEditSession={getFileEditSession}
+                      promptCloseDirtyTab={promptCloseDirtyTab}
+                      setFileEditMode={requestFileEditMode}
+                      setFileEditModeFor={requestFileEditModeFor}
+                      setFileTreeExpandedIds={setFileTreeExpandedIds}
+                      setFileTreeSearchKeyword={setFileTreeSearchKeyword}
+                      workspaceCurrent={fileWorkspace.key === workspaceKey}
+                      pluginSessionScope={pluginSessionScope}
+                      requestDiffReviewTarget={requestDiffReviewTarget}>
+                      <TerminalResourcesProvider sessionId={sessionId ?? ''} active={present} extraVisible={bottomOpen}>
+                        {editableFileTabs.map((item) => (
+                          <FileTabEditSessionBridge
+                            key={item.key}
+                            tabKey={item.key}
+                            editPath={item.editPath}
+                            sessionId={sessionId}
+                            autoSave={autoSave}
+                            sessionsRef={fileSessionsRef}
+                            onVersionBump={bumpFileSessionVersion}
+                          />
+                        ))}
+                        <AgentWorkbenchProvider
+                          sessionId={sessionId}
+                          workspaceKey={workspaceKey}
+                          filesReadiness={resolveAgentFilesReadiness(scope)}
+                          browserEnabled={browserEnabled}
+                          pluginLaunchers={pluginLaunchers}
+                          pluginCapabilities={workbenchPluginCapabilities}
+                          fileTabs={fileTabs}
+                          activeFileSelection={previewFileSelection}
+                          dirtyFileKeys={dirtyFileKeys}
+                          flowTab={flowTab}
+                          browserUrl={browserUrl}
+                          browserProfile={browserProfile}
+                          onActivateFileSelection={focusFileSelectionDirectly}
+                          onCloseFileSelection={closeFileTabDirect}
+                          onCloseFlowTab={closeFlowTab}
+                          onBottomOpenChange={setBottomOpen}>
+                          <AgentWorkbenchRenderBridge scope={scope} pluginCapabilities={pluginCapabilities}>
+                            <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
+                          </AgentWorkbenchRenderBridge>
+                        </AgentWorkbenchProvider>
+                      </TerminalResourcesProvider>
+                    </AgentRightPaneActionsProvider>
+                  </RightPanelProvider>
+                </AgentRightPaneDiffRequestContext>
+                <ConfirmDialog
+                  open={pendingLeave !== null}
+                  onOpenChange={(open) => {
+                    if (!open) {
+                      setPendingLeave(null)
+                    }
+                  }}
+                  title={t('agent.preview_pane.edit.leave.title')}
+                  description={t('agent.preview_pane.edit.leave.tab_description', {
+                    name: pendingLeave?.fileName ?? ''
+                  })}
+                  cancelText={t('agent.preview_pane.edit.leave.keep_editing')}
+                  confirmText={t('agent.preview_pane.edit.leave.discard')}
+                  destructive
+                  onConfirm={async () => {
+                    const leave = leaveRef.current
+                    leaveRef.current = null
+                    renderPendingLeave(null)
+                    await leave?.session.discard().catch(() => undefined)
+                    leave?.proceed()
+                  }}
+                />
+              </ToolChangesContext>
+            </SessionChangesContext>
           </AgentRightPaneRuntimeContext>
         </AgentRightPaneFileStateContext>
       </AgentRightPaneMetaContext>
@@ -2023,18 +2044,12 @@ function AgentChangesRightPanel({
   group
 }: RightPanelComponentProps<AgentRightPanelScope> & { readonly group?: WorkbenchDockGroup }) {
   const { t } = useTranslation()
-  const runtime = useAgentRightPaneRuntime()
   const actions = useAgentRightPaneActions()
   const diffReviewRequest = use(AgentRightPaneDiffRequestContext)
   const sessionId = scope.meta.sessionId
   const workspacePath = scope.meta.workspacePath
 
-  const diffToolParts = useAgentToolParts(active ? sessionId : undefined, runtime.partsByMessageId, isAgentDiffToolPart)
-
-  const turnDiffModel = useMemo(
-    () => buildAgentSessionTurnDiffModel(runtime.messages, diffToolParts, workspacePath),
-    [diffToolParts, runtime.messages, workspacePath]
-  )
+  const turnDiffModel = useSessionChanges(sessionId)
 
   const labels = useMemo(
     () => ({
@@ -2064,7 +2079,7 @@ function AgentChangesRightPanel({
   )
 
   const builtInSource = useMemo(
-    () => createBuiltInSessionDiffSource(turnDiffModel, labels, { readWorkspaceFile }),
+    () => turnDiffModel && createBuiltInSessionDiffSource(turnDiffModel, labels, { readWorkspaceFile }),
     [turnDiffModel, labels, readWorkspaceFile]
   )
 
@@ -2119,6 +2134,7 @@ function AgentChangesRightPanel({
     [actions]
   )
 
+  if (!builtInSource) return null
   return (
     <LazyDiffReviewPanel
       active={active}
@@ -2234,13 +2250,15 @@ const AgentToolFlowMessageList = memo(function AgentToolFlowMessageList({
   const partReader = useMemo(() => messageProjectionService.partsFor(target), [target])
   return (
     <ProjectionReaderProvider reader={partReader}>
-      <MessageListProvider value={flowProviderValue} taskRows={partsByMessageId} taskTarget={target}>
-        <div className="h-full min-h-0 [&_.MessageFooter]:hidden [&_.group-menu-bar]:hidden [&_.message-avatar]:hidden [&_.message-header-info-wrap]:hidden [&_.message-user_.message-content-container]:rounded-lg [&_.message-user_.message-content-container]:bg-background-subtle [&_.message-user_.message-content-container]:text-muted-foreground [&_.message-user>div>div]:max-w-full [&_.narrow-mode]:px-4!">
-          <StreamStyleContext value={letters}>
-            <MessageList scrollPositionKey={`${topic.id}:flow:${toolCallId}`} />
-          </StreamStyleContext>
-        </div>
-      </MessageListProvider>
+      <ToolChangesContext value={null}>
+        <MessageListProvider value={flowProviderValue} taskRows={partsByMessageId} taskTarget={target}>
+          <div className="h-full min-h-0 [&_.MessageFooter]:hidden [&_.group-menu-bar]:hidden [&_.message-avatar]:hidden [&_.message-header-info-wrap]:hidden [&_.message-user_.message-content-container]:rounded-lg [&_.message-user_.message-content-container]:bg-background-subtle [&_.message-user_.message-content-container]:text-muted-foreground [&_.message-user>div>div]:max-w-full [&_.narrow-mode]:px-4!">
+            <StreamStyleContext value={letters}>
+              <MessageList scrollPositionKey={`${topic.id}:flow:${toolCallId}`} />
+            </StreamStyleContext>
+          </div>
+        </MessageListProvider>
+      </ToolChangesContext>
     </ProjectionReaderProvider>
   )
 })
@@ -2411,26 +2429,24 @@ function AgentFlowPanelTitle({
 
   return (
     <div className="flex min-w-0 flex-1 items-center gap-0.5">
-      <Tooltip content={t('common.back')} delay={800}>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
-          aria-label={t('common.back')}
-          onClick={() => {
-            if (previousTab) {
-              goBack()
-              panelActions.requestOpen(getFlowTabValue(previousTab.toolCallId), { userInitiated: true })
-            } else {
-              if (group && workbench) workbench.closeGroup(group)
-              else panelActions.close()
-              details.openDetails()
-            }
-          }}>
-          <ArrowLeft size={16} />
-        </Button>
-      </Tooltip>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className="shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+        aria-label={t('common.back')}
+        onClick={() => {
+          if (previousTab) {
+            goBack()
+            panelActions.requestOpen(getFlowTabValue(previousTab.toolCallId), { userInitiated: true })
+          } else {
+            if (group && workbench) workbench.closeGroup(group)
+            else panelActions.close()
+            details.openDetails()
+          }
+        }}>
+        <ArrowLeft size={16} />
+      </Button>
       <span data-testid="shell-tab-title" className="min-w-0 flex-1 truncate px-1">
         {title}
       </span>
@@ -2594,6 +2610,9 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
   }, [desktopControls.failed, t])
   const detailsAvailable =
     present && meta.conversationState === 'ready' && !!meta.sessionId && !panel.presentationMaximized
+  const [sections] = usePreference('agent.details.sections')
+  const showProject =
+    meta.workspaceType === 'user' && !sections.some(({ id, visible }) => id === 'workspace' && !visible)
   const taskConversations = useTaskConversations(detailsAvailable)
   const scheduledTasks =
     (meta.sessionId ? taskConversations.get(meta.sessionId) : undefined) ?? EMPTY_TASK_CONVERSATIONS
@@ -2610,6 +2629,7 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
         <AgentSessionDetailsProvider
           sessionId={meta.sessionId}
           available={detailsAvailable}
+          showProjectGuide={showProject && Boolean(meta.workspaceName)}
           indicator={automationsIndicator}>
           <AgentRunTaskStopsProvider>
             <ProfileDetailsExclusivity />
@@ -2674,6 +2694,7 @@ function AgentProfileRightPanel({ scope }: RightPanelComponentProps<AgentRightPa
 
 function AgentDetailsContent() {
   const meta = useAgentRightPaneMeta()
+  const navigation = useOverviewNavigation(meta.browserEnabled ?? true)
   const { sessionId } = meta
   const actions = useAgentRightPaneActions()
   const details = useAgentSessionDetails()
@@ -2734,8 +2755,19 @@ function AgentDetailsContent() {
         workspacePath={meta.workspacePath}
         workspaceName={meta.workspaceName}
         workspaceType={meta.workspaceType}
-        quickNav={<AgentOverviewQuickNav browserEnabled={meta.browserEnabled ?? true} />}
-        headerActions={<AgentSessionHeaderSlots />}
+        navigation={navigation}
+        subscription={
+          sessionId &&
+          meta.agentId &&
+          meta.subscriptionUsageRevision && (
+            <AgentSubscriptionUsage
+              key={JSON.stringify([meta.agentId, meta.subscriptionUsageRevision])}
+              agentId={meta.agentId}
+              sessionId={sessionId}
+              cacheKey={meta.subscriptionUsageRevision}
+            />
+          )
+        }
         onOpenFlow={
           actions.canOpenAgentToolFlow
             ? (input) => {
@@ -2753,14 +2785,6 @@ function AgentDetailsContent() {
             : undefined
         }
       />
-      {sessionId && meta.agentId && meta.subscriptionUsageRevision && (
-        <AgentSubscriptionUsage
-          key={JSON.stringify([meta.agentId, meta.subscriptionUsageRevision])}
-          agentId={meta.agentId}
-          sessionId={sessionId}
-          cacheKey={meta.subscriptionUsageRevision}
-        />
-      )}
     </div>
   )
 }

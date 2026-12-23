@@ -1,5 +1,4 @@
-import dayjs from 'dayjs'
-import { PinIcon } from 'lucide-react'
+import { Clock3, PinIcon } from 'lucide-react'
 import type { MouseEvent } from 'react'
 import { memo, useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -21,7 +20,6 @@ import {
 import { useCommandView } from '@renderer/components/chat/actions/useCommandView'
 import { useOptionalRightPanelActions, useOptionalRightPanelState } from '@renderer/components/chat/panes/Shell'
 import {
-  CONVERSATION_ROW_STATUS_TITLE_CLASS,
   ConversationRowStatus,
   renderAgentEntityIcon,
   ResourceList,
@@ -31,6 +29,7 @@ import {
 import { SessionHoverPreview } from '@renderer/components/chat/resourceList/SessionHoverPreview'
 import { AgentSessionSidebarBadgeSlots } from '@renderer/components/plugins/AgentSessionSidebarBadgeSlots'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
+import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
@@ -40,6 +39,7 @@ import { getChannelTypeIcon } from '@renderer/utils/agentSession'
 import { getPrimarySessionWorkdir, isSystemWorkspaceSession } from '@renderer/utils/chat/sessionListHelpers'
 import { cn } from '@renderer/utils/style'
 import { formatRelativeTime } from '@renderer/utils/time'
+import { getAgentBackgroundActivity } from '@shared/ai/agentSessionBackgroundTasks'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { classifyTurn } from '@shared/ai/transport'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
@@ -51,11 +51,26 @@ import { TaskConversationStatus } from '../ScheduledTaskConversation'
 
 const SESSION_AGENT_ICON_SIZE = 16
 const EMPTY_SIDEBAR_BADGE_ENTRIES: readonly RegisteredExtension<AgentSessionSidebarBadgeSlotContribution>[] = []
+const HIDE_FOR_ROW_ACTIONS_CLASS =
+  'group-hover:hidden group-has-[[data-slot=hover-card-trigger][data-state=open]]:hidden group-has-[[data-resource-list-item-actions]:focus-within]:hidden group-has-[[data-resource-list-item-actions][data-active=true]]:hidden no-hover:flex!'
 
 function getWorkspacePathLabel(workspacePath: string): string {
   const trimmed = workspacePath.replace(/[\\/]+$/, '')
   const parts = trimmed.split(/[\\/]/)
   return parts[parts.length - 1] || workspacePath
+}
+
+function formatSessionTime(value: string, language: string, today?: number): string {
+  const date = new Date(value)
+  const reference = today === undefined ? undefined : new Date(today)
+  const showDate = date.toDateString() !== reference?.toDateString()
+  return date.toLocaleString(language, {
+    year: date.getFullYear() !== reference?.getFullYear() ? 'numeric' : undefined,
+    month: showDate ? 'numeric' : undefined,
+    day: showDate ? 'numeric' : undefined,
+    hour: 'numeric',
+    minute: '2-digit'
+  })
 }
 
 interface SessionItemProps {
@@ -77,6 +92,7 @@ interface SessionItemProps {
   onOpenRenameDialog: (session: AgentSessionEntity) => void
   onPress: (id: string) => void
   onSetPanePosition?: (position: TopicTabPosition) => void | Promise<void>
+  onToggleDone?: (session: AgentSessionEntity, completed: boolean) => void | Promise<void>
   onTogglePin?: (id: string) => void | Promise<unknown>
   onToggleSidebar?: (session: AgentSessionEntity) => void
   panePosition?: TopicTabPosition
@@ -85,6 +101,7 @@ interface SessionItemProps {
   showAgentAvatar?: boolean
   showProject?: boolean
   showTime?: boolean
+  timeGroupDay?: number
   showModel?: boolean
   modelLabel?: string | null
   timeValue?: string
@@ -117,6 +134,7 @@ const SessionItem = ({
   onPress,
   onSetPanePosition,
   panePosition,
+  onToggleDone,
   onTogglePin,
   onToggleSidebar,
   pinned = false,
@@ -124,6 +142,7 @@ const SessionItem = ({
   showAgentAvatar = true,
   showProject = false,
   showTime = false,
+  timeGroupDay,
   showModel = false,
   modelLabel = null,
   timeValue,
@@ -157,12 +176,16 @@ const SessionItem = ({
   // was last active, and the workspace it runs in (absent for system workspaces).
   const workspacePath = session.workspace?.path
   const primaryWorkdir = getPrimarySessionWorkdir(session)
+  const lastActivityLabel = useMemo(
+    () => formatSessionTime(session.lastActivityAt, i18n.language),
+    [session.lastActivityAt, i18n.language]
+  )
   const hoverCard = (
     <div className="flex max-w-72 flex-col gap-0.5 text-left">
       <span className="font-medium">{sessionName}</span>
       <span className="text-muted-foreground">
         {t('agent.session.hover.last_activity', {
-          time: dayjs(session.lastActivityAt).format('YYYY-MM-DD HH:mm')
+          time: lastActivityLabel
         })}
       </span>
       {workspacePath && (
@@ -179,28 +202,30 @@ const SessionItem = ({
   // Unlike the completion dot, awaiting-approval is an ongoing state, so it
   // stays on the selected row too (it only yields to hover actions).
   const showAwaitingApprovalBadge = awaitingApprovalAnchors.length > 0 || classifyTurn(status).isAwaitingApproval
+  const backgroundTasks = useAgentSessionBackgroundTasks(session.id)
+  const background = getAgentBackgroundActivity(backgroundTasks)
+  const showAttention = showAwaitingApprovalBadge || background === 'attention'
+  const showBackgroundClock = background === 'monitoring' && !showAttention && !isStreamPending
   const isStreamErrored = status === 'error'
-  // The status overlay (spinner / red / green dot) sits at ONE fixed spot
-  // (right-1.5) on every row so the indicators line up. Running (spinner) and
-  // errored (red) are ongoing states that stay on the selected row too — only
-  // the completion dot (green) is a read-receipt that clears once the row is
-  // opened (`!isActive`). It yields to hover actions. While awaiting approval
-  // the pill alone is shown — no spinner: a paused turn is blocked, not
-  // running, so a spinner would send the opposite signal ("wait" vs "act").
+  // Only the unread dot clears when the session is opened. Approval takes priority over running work.
+  const isCompleted = session.completedAt != null
   const conversationRowStatus = showAwaitingApprovalBadge
     ? 'approval'
-    : isStreamPending
-      ? 'pending'
-      : isStreamErrored
-        ? 'error'
-        : !isActive && isStreamFulfilled
-          ? 'done'
-          : null
+    : background === 'attention'
+      ? 'attention'
+      : isStreamPending || background === 'working'
+        ? 'pending'
+        : isCompleted
+          ? null
+          : isStreamErrored
+            ? 'error'
+            : !isActive && isStreamFulfilled
+              ? 'done'
+              : null
   // A bound task's status keeps the row end while the conversation is merely unread; it shows the unread dot.
   const showTaskStatus =
     !shortcutHint && !!taskConversations?.length && (conversationRowStatus === null || conversationRowStatus === 'done')
-  const showStreamIndicator =
-    !shortcutHint && !showTaskStatus && conversationRowStatus !== null && conversationRowStatus !== 'approval'
+  const showStreamIndicator = !shortcutHint && !showTaskStatus && conversationRowStatus !== null && !showAttention
   const showPinAction = !rowState.renaming && !!onTogglePin
   const agentIcon =
     showAgentAvatar && agent && agentIconType && agentIconType !== 'none'
@@ -273,6 +298,7 @@ const SessionItem = ({
     permanentDeleteShortcut,
     isDeleting,
     isBusy,
+    completed: isCompleted,
     panePosition,
     pinned,
     sidebarPinned,
@@ -282,6 +308,7 @@ const SessionItem = ({
     canOpenInNewTab: !!onOpenInNewTab,
     canOpenInNewWindow: !!onOpenInNewWindow,
     canSetPanePosition: !!onSetPanePosition,
+    canToggleDone: !!onToggleDone,
     canTogglePin: !!onTogglePin,
     canToggleSidebar: !!onToggleSidebar
   }
@@ -298,6 +325,8 @@ const SessionItem = ({
             return onDelete(session.id)
           case 'session.delete-permanently':
             return onDeletePermanently?.(session.id)
+          case 'session.toggle-done':
+            return onToggleDone?.(session, !isCompleted)
           case 'session.toggle-pin':
             return onTogglePin?.(session.id)
           case 'session.toggle-sidebar':
@@ -426,11 +455,7 @@ const SessionItem = ({
             <SessionHoverPreview id={session.id} content={hoverCard}>
               <ResourceList.ItemTitle
                 fade
-                className={cn(
-                  nameAnimationClassName,
-                  // Reserve space for the overlay stream dot on whichever in-flow node sits at the row end.
-                  showStreamIndicator && !agentIcon && CONVERSATION_ROW_STATUS_TITLE_CLASS
-                )}
+                className={nameAnimationClassName}
                 onDoubleClick={(event) => {
                   event.stopPropagation()
                   startInlineEdit()
@@ -438,17 +463,6 @@ const SessionItem = ({
                 {sessionName}
               </ResourceList.ItemTitle>
             </SessionHoverPreview>
-          )}
-
-          {!rowState.renaming && (showStreamIndicator || showAwaitingApprovalBadge) && (
-            <ConversationRowStatus
-              status={conversationRowStatus}
-              testId={
-                conversationRowStatus === 'approval'
-                  ? 'agent-session-awaiting-approval-badge'
-                  : 'agent-session-stream-indicator'
-              }
-            />
           )}
 
           {!rowState.renaming && showTaskStatus && taskConversations && (
@@ -465,9 +479,39 @@ const SessionItem = ({
               aria-hidden="true"
               className={cn(
                 'pointer-events-none inline-flex size-4 shrink-0 items-center justify-center [&_[data-slot=emoji-icon]]:p-0!',
-                showStreamIndicator && CONVERSATION_ROW_STATUS_TITLE_CLASS
+                showPinAction && HIDE_FOR_ROW_ACTIONS_CLASS
               )}>
               {agentIcon}
+            </span>
+          )}
+
+          {!rowState.renaming && (showStreamIndicator || showAttention || showBackgroundClock) && (
+            <span
+              className={cn(
+                'flex min-w-11 shrink-0 items-center justify-center gap-1',
+                !showBackgroundClock && HIDE_FOR_ROW_ACTIONS_CLASS
+              )}>
+              {showBackgroundClock && (
+                <Tooltip content={t('agent.composer.background_running', { count: backgroundTasks.length })} asChild>
+                  <Clock3
+                    role="img"
+                    aria-label={t('agent.composer.background_running', { count: backgroundTasks.length })}
+                    className="size-3.5 shrink-0 text-foreground-tertiary"
+                  />
+                </Tooltip>
+              )}
+
+              {(showStreamIndicator || showAttention) && (
+                <ConversationRowStatus
+                  inline
+                  status={conversationRowStatus}
+                  testId={
+                    conversationRowStatus === 'approval'
+                      ? 'agent-session-awaiting-approval-badge'
+                      : 'agent-session-stream-indicator'
+                  }
+                />
+              )}
             </span>
           )}
 
@@ -504,9 +548,13 @@ const SessionItem = ({
             {showTimeChip && timeValue && (
               <span
                 data-testid="agent-session-meta-time"
-                title={dayjs(timeValue).format('YYYY-MM-DD HH:mm')}
-                className="shrink-0 tabular-nums">
-                {formatRelativeTime(timeValue, i18n.language)}
+                title={
+                  timeValue === session.lastActivityAt ? lastActivityLabel : formatSessionTime(timeValue, i18n.language)
+                }
+                className="truncate tabular-nums">
+                {timeGroupDay !== undefined
+                  ? formatSessionTime(timeValue, i18n.language, timeGroupDay)
+                  : formatRelativeTime(timeValue, i18n.language)}
               </span>
             )}
             {showModelChip && modelLabel && (

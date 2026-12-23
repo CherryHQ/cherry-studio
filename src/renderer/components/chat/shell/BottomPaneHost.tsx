@@ -8,7 +8,7 @@ import { useResizeDrag } from '@renderer/hooks/useResizeDrag'
 import { cn } from '@renderer/utils/style'
 
 import { CHAT_SHELL_TRANSITION } from './paneLayout'
-import { BOTTOM_PANE_CLIP_COLLAPSED, RIGHT_PANE_CLIP_REVEALED } from './rightPaneTransition'
+import { BOTTOM_PANE_CLIP_COLLAPSED, PANE_MAXIMIZE_TRANSITION, RIGHT_PANE_CLIP_REVEALED } from './rightPaneTransition'
 import { getHorizontalSplitterProps } from './splitterA11y'
 import { useElevatedComposerInset } from './useElevatedComposerInset'
 
@@ -278,7 +278,8 @@ export function BottomPaneHost({
   }, [pointerBlockedForResizing])
 
   const composerInset = useElevatedComposerInset(paneRef, isMaximized, resolveMainRegion)
-  const transition = isResizing || reduceMotion ? { duration: 0 } : CHAT_SHELL_TRANSITION
+  const transition =
+    isResizing || reduceMotion ? { duration: 0 } : isMaximized ? PANE_MAXIMIZE_TRANSITION : CHAT_SHELL_TRANSITION
 
   return (
     <motion.div
@@ -303,7 +304,7 @@ export function BottomPaneHost({
       className={cn(
         'group/bottom-pane relative shrink-0 overflow-hidden',
         // Paint above docked RightPaneHost (z-40) when bottom pane is maximized without modifying right tabs.
-        isMaximized ? 'absolute inset-0 z-[42] w-full bg-chat-message-well-solid' : 'w-full min-w-0',
+        isMaximized ? 'absolute inset-x-0 bottom-0 z-[42] w-full bg-chat-message-well-solid' : 'w-full min-w-0',
         !hasContent && 'pointer-events-none',
         className
       )}

@@ -42,8 +42,7 @@ import { attachPluginI18nBridge, UiPluginRegistry, uiPluginRegistry } from '@ren
 import { toast } from '@renderer/services/toast'
 import * as websiteService from '@renderer/services/website'
 
-import { AgentSessionDetailsSlots } from '../AgentSessionDetailsSlots'
-import { AgentSessionHeaderSlots } from '../AgentSessionHeaderSlots'
+import { useAgentOverviewSlots } from '../AgentOverviewSlots'
 import {
   AgentSessionSidebarBadgeSlots,
   useAgentSessionSidebarBadgeContributions
@@ -64,6 +63,11 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 vi.mock('@renderer/services/plugins/registerBuiltinUiPlugins', () => ({
   getBuiltinUiPlugins: vi.fn(() => [])
 }))
+
+function OverviewSlots({ registry }: { registry: UiPluginRegistry }) {
+  const slots = useAgentOverviewSlots((_title, body) => body, registry)
+  return slots.map((slot) => slot.content)
+}
 
 describe('Renderer plugin host bridges', () => {
   beforeEach(() => {
@@ -1094,7 +1098,7 @@ describe('Renderer plugin host bridges', () => {
     warnSpy.mockRestore()
   })
 
-  it('renders AgentSessionHeaderSlots inside scope, isolates throwing header slots, and forwards session actions', async () => {
+  it('renders OverviewSlots inside scope, isolates throwing header slots, and forwards session actions', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const registry = new UiPluginRegistry()
     const openRightPanel = vi.fn()
@@ -1153,7 +1157,7 @@ describe('Renderer plugin host bridges', () => {
       <CommandContextKeyProvider>
         <CherryPluginUiHostProvider>
           <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel, openFileInEditor }}>
-            <AgentSessionHeaderSlots registry={registry} />
+            <OverviewSlots registry={registry} />
           </AgentSessionPluginProvider>
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
@@ -1168,7 +1172,7 @@ describe('Renderer plugin host bridges', () => {
     spy.mockRestore()
   })
 
-  it('renders AgentSessionDetailsSlots sections with the session scope, hides crashing sections, and renders nothing without a scope', () => {
+  it('renders OverviewSlots sections with the session scope, hides crashing sections, and renders nothing without a scope', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const registry = new UiPluginRegistry()
     const scope: AgentSessionScope = {
@@ -1214,7 +1218,7 @@ describe('Renderer plugin host bridges', () => {
         <CherryPluginUiHostProvider>
           <AgentSessionPluginProvider scope={scope}>
             <div data-testid="host-details-sibling">Host section</div>
-            <AgentSessionDetailsSlots registry={registry} />
+            <OverviewSlots registry={registry} />
           </AgentSessionPluginProvider>
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
@@ -1228,7 +1232,7 @@ describe('Renderer plugin host bridges', () => {
     render(
       <CommandContextKeyProvider>
         <CherryPluginUiHostProvider>
-          <AgentSessionDetailsSlots registry={registry} />
+          <OverviewSlots registry={registry} />
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
     )

@@ -565,7 +565,9 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         activeNodeId
       }
 
-      await dataApiService.put(`/topics/${topicId}/active-node`, { body: { nodeId: activeNodeId } })
+      if (apiTopic.activeNodeId !== activeNodeId) {
+        await dataApiService.put(`/topics/${topicId}/active-node`, { body: { nodeId: activeNodeId } })
+      }
       await invalidateCache([`/topics/${topicId}/messages`, `/topics/${topicId}/tree`])
       const targetTabId = chatNav.openConversationTab(topic.id)
       if (!targetTabId) {

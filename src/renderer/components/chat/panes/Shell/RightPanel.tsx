@@ -468,6 +468,17 @@ export function RightPanelProvider<TScope>({
   )
 }
 
+/** Keep the conversation in its normal layout even while another maximized tab covers it. */
+export function ConversationPanelPresentation({ active, children }: { active: boolean; children: ReactNode }) {
+  const maximized = useRightPanelPresentationMaximized()
+  const elevated = useRightPanelComposerElevated()
+  return (
+    <RightPanelPresentationMaximizedContext value={!active && maximized}>
+      <RightPanelComposerElevatedContext value={!active && elevated}>{children}</RightPanelComposerElevatedContext>
+    </RightPanelPresentationMaximizedContext>
+  )
+}
+
 /** Effective maximized presentation shared by shell layout and composer consumers. */
 export function useRightPanelPresentationMaximized(): boolean {
   return use(RightPanelPresentationMaximizedContext)
@@ -525,7 +536,7 @@ export function RightPanelHeaderControls({
       <Tooltip content={maximizeLabel} delay={800}>
         <NavbarIcon
           tone="conversation"
-          className="shrink-0 [&_svg]:!size-3.5"
+          className="shrink-0 [&>svg]:!size-3.5"
           aria-label={maximizeLabel}
           aria-pressed={state.presentationMaximized}
           onClick={actions.toggleMaximized}>
@@ -724,7 +735,7 @@ export function RightPanelShortcut({
     <NavbarIcon
       {...buttonProps}
       tone="conversation"
-      className={cn('shrink-0 [&_svg]:!size-3.5', className)}
+      className={cn('shrink-0 [&>svg]:!size-3.5', className)}
       active={active}
       disabled={disabled}
       aria-label={label}

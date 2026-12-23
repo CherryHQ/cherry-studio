@@ -19,6 +19,8 @@ vi.mock('../useModelSelectorData', () => ({
     getModelPresentation: () => ({ tags: [] }),
     isLoading: false,
     isPinActionDisabled: false,
+    canReorderPinned: false,
+    reorderPinnedModel: vi.fn(),
     listItems: items,
     modelItems: items,
     navigableItems: items,

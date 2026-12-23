@@ -96,6 +96,35 @@ it.each([
   expect(screen.getByText('Skipped (retired heartbeat)')).toBeInTheDocument()
 })
 
+// Observed in the Chinese UI: Cherry Cloud 500 bodies leaked into the run list as raw English JSON.
+it('shows failed provider runs as a localized cause and keeps the raw body in the run process', async () => {
+  const unavailable =
+    '500: {"error":{"message":"Cherry Cloud model is unavailable","type":"server_error","code":"internal_error"}}'
+  const refreshFailed =
+    '500: {"error":{"cause":{"name":"Error","message":"Cherry Cloud request failed (409)"},"message":"Cherry Cloud model availability could not be refreshed","type":"server_error","code":"internal_error"}}'
+  const instance = createInstance()
+  await instance.init({ lng: 'zh-CN', resources: { 'zh-CN': { translation: zh } }, keySeparator: false })
+  const failed = (id: string, error: string) =>
+    run(id, { status: 'failed', sessionId: `${id}-session`, result: null, error })
+  const view = render(runList([failed('unavailable', unavailable), failed('refresh', refreshFailed)], false, instance))
+
+  const rows = screen.getAllByRole('button')
+  expect(rows).toHaveLength(2)
+  for (const row of rows) {
+    expect(row).toHaveTextContent(zh['error.diagnosis.server'])
+    expect(row).not.toHaveTextContent('Cherry Cloud')
+    expect(row).not.toHaveTextContent('{')
+  }
+
+  MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', { data: { steps: [], clearsAt: null } })
+  view.rerender(
+    <I18nextProvider i18n={instance}>
+      <RunProcessDialog run={failed('unavailable', unavailable)} onClose={vi.fn()} />
+    </I18nextProvider>
+  )
+  expect(screen.getByRole('listitem')).toHaveTextContent(unavailable)
+})
+
 it.each([true, false])('groups delayed runs by local start day as history grows (showTask=%s)', (showTask) => {
   const at = (id: string, day: number, hour: number) =>
     run(id, { startedAt: new Date(2026, 11, day, hour).toISOString() })
