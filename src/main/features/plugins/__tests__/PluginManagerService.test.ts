@@ -33,6 +33,7 @@ import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import { PluginManagerService } from '../PluginManagerService'
 import { preparePluginSkillsProjection } from '../projection/skillProjector'
+import { officialFixture } from './officialFixture'
 
 function createDeferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
   let resolve!: (value: T) => void
@@ -214,6 +215,182 @@ describe('PluginManagerService (SQLite integration)', () => {
     await runtime._doStop()
     vi.restoreAllMocks()
     fs.rmSync(tempRoot, { recursive: true, force: true })
+  })
+
+  async function officialInstall() {
+    const fixture = await officialFixture()
+    manager.configureOfficialPlugins(fixture.client())
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(fixture.id, '1.0.0', 'first')
+    const confirm = () => manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    return { ...fixture, preview, confirm }
+  }
+
+  it('binds official consent to one sender, access digest and commit, preserving repositories on uninstall', async () => {
+    const { id, preview, confirm, assets: downloads, releases } = await officialInstall()
+    expect(preview.hostAccess).toContain('agent.context.provide')
+    await expect(manager.confirmOfficialInstall(preview.previewId, 'other', preview.capabilityDigest)).rejects.toThrow(
+      'consent'
+    )
+    await expect(manager.confirmOfficialInstall(preview.previewId, 'first', 'wrong')).rejects.toThrow('consent')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    const results = await Promise.allSettled([confirm(), confirm()])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    expect(pluginInstallationService.getById(id)).toMatchObject({
+      digest: preview.digest,
+      source: 'official',
+      installState: 'installed-disabled'
+    })
+    expect(await manager.setEnabled(id, true)).toMatchObject({ installState: 'installed-enabled' })
+    expect(await manager.readUiManifest(id)).toBeNull()
+    expect((await manager.getCatalogItem(id))?.diagnostics).toEqual([])
+    await manager.setEnabled(id, false)
+    const root = application.getPath('feature.plugins.packages', id)
+    expect(fs.readdirSync(root)).toEqual([`${preview.digest}.tgz`])
+    expect(fs.readFileSync(path.join(root, `${preview.digest}.tgz`))).toEqual(downloads.get(releases[0].assetUrl))
+    fs.appendFileSync(path.join(root, `${preview.digest}.tgz`), 'tampered')
+    await expect(manager.setEnabled(id, true)).rejects.toThrow('length')
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+    const assets = application.getPath('feature.plugins.user_assets', id)
+    writeFile(assets, 'repo/README', 'user work')
+    await manager.uninstall(id)
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.existsSync(root)).toBe(false)
+    expect(fs.readFileSync(path.join(assets, 'repo/README'), 'utf8')).toBe('user work')
+  })
+
+  it('rejects canceled, expired and subsequently revoked previews before creating an installation', async () => {
+    const { preview, confirm, id, publish, releases } = await officialInstall()
+    manager.cancelOfficialInstall(preview.previewId, 'first')
+    await expect(confirm()).rejects.toThrow('consent')
+    const expiring = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16 * 60 * 1000)
+    await expect(
+      manager.confirmOfficialInstall(expiring.previewId, 'first', expiring.capabilityDigest)
+    ).rejects.toThrow('Expired')
+    clock.mockRestore()
+    const revoked = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await publish(2, { revocations: [{ pluginId: id, integrity: releases[0].integrity }] })
+    await manager.refreshOfficialCatalog()
+    await expect(manager.confirmOfficialInstall(revoked.previewId, 'first', revoked.capabilityDigest)).rejects.toThrow(
+      'unavailable'
+    )
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.existsSync(path.join(application.getPath('feature.plugins.packages', id), `${revoked.digest}.tgz`))).toBe(
+      false
+    )
+  })
+
+  it('rejects an ID claimed after preview even without an installation or components', async () => {
+    const { id, confirm } = await officialInstall()
+    await dbh.db.insert(pluginTable).values({ id, source: 'local', enabled: true })
+
+    await expect(confirm()).rejects.toThrow('occupied')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(dbh.db.select().from(pluginTable).all()).toContainEqual(
+      expect.objectContaining({ id, source: 'local', enabled: true })
+    )
+  })
+
+  it('leaves a portable package without an installation row untouched on official confirmation', async () => {
+    const { id, confirm, preview } = await officialInstall()
+    const root = application.getPath('feature.plugins.packages', id)
+    createSamplePackage(root, { name: id })
+    const manifest = fs.readFileSync(path.join(root, 'plugin.json'))
+
+    await expect(confirm()).rejects.toThrow('occupied')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.readFileSync(path.join(root, 'plugin.json'))).toEqual(manifest)
+    expect(fs.existsSync(path.join(root, `${preview.digest}.tgz`))).toBe(false)
+  })
+
+  it('recovers an archive written before the installation row committed', async () => {
+    const { id, confirm, preview, assets, releases } = await officialInstall()
+    const root = application.getPath('feature.plugins.packages', id)
+    fs.mkdirSync(root, { recursive: true })
+    const file = path.join(root, `${preview.digest}.tgz`)
+    fs.writeFileSync(file, assets.get(releases[0].assetUrl)!)
+    await confirm()
+    expect(pluginInstallationService.getById(id)).toMatchObject({ digest: preview.digest, source: 'official' })
+  })
+
+  it('rejects and preserves conflicting bytes at the expected archive path', async () => {
+    const { id, confirm, preview } = await officialInstall()
+    const root = application.getPath('feature.plugins.packages', id)
+    const name = `${preview.digest}.tgz`
+    writeFile(root, name, 'unrelated')
+    await expect(confirm()).rejects.toThrow('length')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.readFileSync(path.join(root, name), 'utf8')).toBe('unrelated')
+  })
+
+  it('restarts official downloads with the original trust configuration and invalidates old consent', async () => {
+    await manager._doInit()
+    const { id, confirm, releases } = await officialInstall()
+    await manager._doStop()
+    await manager._doInit()
+    try {
+      await expect(confirm()).rejects.toThrow('consent')
+      await expect(manager.refreshOfficialCatalog()).resolves.toEqual(releases)
+      const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+      await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+      expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
+  })
+
+  it('can retry after an interrupted atomic write without loading partial bytes', async () => {
+    const { id, confirm, preview, assets, releases } = await officialInstall()
+    const root = application.getPath('feature.plugins.packages', id)
+    const name = `${preview.digest}.tgz`
+    writeFile(root, `${name}.tmp-3b2c54a9-168c-428b-9230-5e416af07dc2`, 'partial')
+    await confirm()
+    expect(fs.readFileSync(path.join(root, name))).toEqual(assets.get(releases[0].assetUrl))
+    expect(pluginInstallationService.getById(id)?.digest).toBe(preview.digest)
+  })
+
+  it('preserves an orphaned update descriptor without inheriting its approval', async () => {
+    const { id, confirm, preview } = await officialInstall()
+    const root = application.getPath('feature.plugins.packages', id)
+    const pending = JSON.stringify({
+      base: preview.digest,
+      candidate: 'b'.repeat(64),
+      version: '1.1.0',
+      grant: preview.capabilityDigest,
+      phase: 'approved'
+    })
+    writeFile(root, 'pending.json', pending)
+    await expect(confirm()).rejects.toThrow('occupied')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.readFileSync(path.join(root, 'pending.json'), 'utf8')).toEqual(pending)
+  })
+
+  it('refuses to claim an identity if its private directory cannot be inspected', async () => {
+    const { id, confirm } = await officialInstall()
+    const directory = application.getPath('feature.plugins.data', id)
+    const lstat = fs.promises.lstat
+    vi.spyOn(fs.promises, 'lstat').mockImplementation(async (...args: Parameters<typeof lstat>) => {
+      if (args[0] === directory) throw Object.assign(new Error('Access denied'), { code: 'EACCES' })
+      return lstat(...args)
+    })
+    await expect(confirm()).rejects.toThrow('Access denied')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+  })
+
+  it('blocks reserved names on direct import and refuses to inherit another plugin’s storage', async () => {
+    const { id, confirm } = await officialInstall()
+    for (const name of [id, 'builtin.unregistered']) {
+      const target = path.join(tempRoot, name)
+      createSamplePackage(target, { name })
+      await expect(manager.installPackageDirect({ kind: 'local_dir', target })).rejects.toThrow(/built-in|reserved/)
+    }
+    await dbh.db.insert(pluginTable).values({ id, source: 'builtin' })
+    pluginStorageService.setKv(id, 'existing', true)
+    await expect(confirm()).rejects.toThrow('occupied')
+    expect(pluginStorageService.listKv(id)).toHaveLength(1)
+    expect(pluginInstallationService.getById(id)).toBeNull()
   })
 
   it.each(['second shutdown', 'skill mirror', 'installation delete'])(
