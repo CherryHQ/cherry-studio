@@ -130,7 +130,7 @@ export interface AgentSessionDetailsSectionContribution extends SlotContribution
   readonly defaultVisible?: boolean
   readonly component: ComponentType<{
     readonly scope: AgentSessionScope
-    readonly renderSection?: (body: ReactNode, count?: number) => ReactNode
+    readonly renderSection?: (body: ReactNode, count?: ReactNode) => ReactNode
   }>
 }
 
