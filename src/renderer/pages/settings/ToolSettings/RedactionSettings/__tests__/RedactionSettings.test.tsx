@@ -67,9 +67,15 @@ describe('RedactionSettings', () => {
     })
   })
 
-  it('toggles master switch and gates dependent layer switches until enabled', async () => {
+  it('opens overview by default, navigates to Rules & Config sub-page, and toggles master switch', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<RedactionSettingsPage />)
+
+    // Default main view shows Overview stats and CTA directly without tabs.
+    expect(screen.getAllByText('12').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('settings.redaction.overview.enable_cta')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'settings.redaction.hero.open_config' }))
 
     const masterSwitch = screen.getByRole('switch', { name: 'settings.redaction.master_toggle' })
     const secretsSwitch = screen.getByRole('switch', { name: 'settings.redaction.layers.secrets.title' })
@@ -87,6 +93,10 @@ describe('RedactionSettings', () => {
 
     // Local NER model stays disabled until the bundle is downloaded.
     expect(screen.getByRole('switch', { name: 'settings.redaction.layers.local_model.title' })).toBeDisabled()
+
+    // Back returns to the overview page.
+    await user.click(screen.getByRole('button', { name: 'common.back' }))
+    expect(screen.getByText('settings.redaction.hero.title')).toBeInTheDocument()
   })
 
   it('handles local NER model download, progress cancel, ready toggle, and remove lifecycle', async () => {
@@ -103,6 +113,7 @@ describe('RedactionSettings', () => {
     mockUseLocalModel.mockReturnValue({ status: 'not_downloaded', percent: 0, download, cancel, remove })
 
     const { rerender } = render(<RedactionSettingsPage />)
+    await user.click(screen.getByRole('button', { name: 'settings.redaction.hero.open_config' }))
     await user.click(screen.getByRole('button', { name: 'settings.redaction.layers.local_model.download_model' }))
     expect(download).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('switch', { name: 'settings.redaction.layers.local_model.title' })).toBeDisabled()
@@ -134,6 +145,7 @@ describe('RedactionSettings', () => {
   it('validates regex custom rules, adds/removes rules and whitelist entries, and clears logs', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<RedactionSettingsPage />)
+    await user.click(screen.getByRole('button', { name: 'settings.redaction.hero.open_config' }))
 
     const nameInput = screen.getByPlaceholderText('settings.redaction.custom_rules.name_placeholder')
     const patternInput = screen.getByPlaceholderText('settings.redaction.custom_rules.pattern_placeholder')
@@ -172,10 +184,5 @@ describe('RedactionSettings', () => {
     // Clear logs IPC
     await user.click(screen.getByRole('button', { name: 'settings.redaction.reliability.clear_logs.action' }))
     await waitFor(() => expect(mockIpcRequest).toHaveBeenCalledWith('redaction.clear_logs'))
-
-    // Overview tab stats
-    await user.click(screen.getByRole('tab', { name: 'settings.redaction.tabs.overview' }))
-    expect(screen.getAllByText('12').length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByText('settings.redaction.overview.enable_cta')).toBeInTheDocument()
   })
 })

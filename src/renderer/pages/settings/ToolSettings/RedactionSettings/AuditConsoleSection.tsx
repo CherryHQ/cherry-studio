@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
-  Badge,
   Button,
   Input,
   SegmentedControl,
@@ -39,16 +38,22 @@ type SourceFilter = 'all' | RedactionRequestSourceType
 
 const MAX_LIVE_EVENTS = 50
 
-const LAYER_LABEL_KEYS: Record<RedactionLayer, string> = {
+const LAYER_SHORT_LABEL_KEYS: Record<RedactionLayer, string> = {
   secret: 'settings.redaction.layers.secrets.title',
   rule: 'settings.redaction.layers.rules.title',
-  local_model: 'settings.redaction.layers.local_model.title'
+  local_model: 'settings.redaction.audit.layer_local_model_short'
 }
 
 const LAYER_DOT_CLASSES: Record<RedactionLayer, string> = {
-  secret: 'bg-blue-500',
-  rule: 'bg-emerald-500',
-  local_model: 'bg-violet-500'
+  secret: 'bg-info',
+  rule: 'bg-foreground/70',
+  local_model: 'bg-chart-5'
+}
+
+const LAYER_BADGE_CLASSES: Record<RedactionLayer, string> = {
+  secret: 'bg-info-subtle text-info-subtle-foreground',
+  rule: 'bg-background-subtle text-foreground',
+  local_model: 'bg-background-subtle text-foreground'
 }
 
 function formatDayGroup(ts: number, todayLabel: string): string {
@@ -185,51 +190,63 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
       disabled={!clickable}
       onClick={() => clickable && setSelectedRequestId(row.id)}
       className={cn(
-        'flex w-full items-center justify-between gap-3 rounded-lg border border-transparent px-3 py-2.5 text-left transition-colors',
-        clickable ? 'cursor-pointer hover:border-border hover:bg-muted/40' : 'cursor-default'
+        'flex w-full items-center justify-between gap-3 px-2 py-3 text-left transition-colors',
+        clickable ? 'cursor-pointer hover:bg-background-subtle/70' : 'cursor-default'
       )}>
-      <div className="flex min-w-0 items-center gap-3">
-        <span className="w-11 shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
-          {formatTime(row.createdAt)}
-        </span>
-        <span className="truncate text-xs font-medium">{row.sourceName}</span>
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span className="w-12 shrink-0 text-xs text-muted-foreground tabular-nums">{formatTime(row.createdAt)}</span>
+        <span className="truncate text-xs font-medium text-foreground">{row.sourceName}</span>
         <ArrowRight className="size-3 shrink-0 text-muted-foreground" />
-        <span className="truncate text-xs font-medium">{row.providerName}</span>
-        <span className="truncate font-mono text-xs text-muted-foreground">{row.modelId}</span>
+        <span className="truncate text-xs font-medium text-foreground">{row.providerName}</span>
+        <span className="truncate text-xs text-muted-foreground">{row.modelId}</span>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-2">
         {row.status === 'degraded' && (
-          <Badge variant="destructive" className="text-[11px]">
+          <span className="inline-flex items-center rounded-full bg-error-subtle px-2 py-0.5 text-[11px] font-medium text-error-subtle-foreground">
             {t('settings.redaction.audit.degraded_badge')}
-          </Badge>
+          </span>
         )}
         {row.secretHits > 0 && (
-          <Badge variant="secondary" className="gap-1 text-[11px] tabular-nums">
+          <span
+            className={cn(
+              'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums',
+              LAYER_BADGE_CLASSES.secret
+            )}>
             <span className={cn('size-1.5 rounded-full', LAYER_DOT_CLASSES.secret)} />
-            {t('settings.redaction.layers.secrets.title')} ×{row.secretHits}
-          </Badge>
+            {t(LAYER_SHORT_LABEL_KEYS.secret)} ×{row.secretHits}
+          </span>
         )}
         {row.ruleHits > 0 && (
-          <Badge variant="secondary" className="gap-1 text-[11px] tabular-nums">
+          <span
+            className={cn(
+              'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums',
+              LAYER_BADGE_CLASSES.rule
+            )}>
             <span className={cn('size-1.5 rounded-full', LAYER_DOT_CLASSES.rule)} />
-            {t('settings.redaction.layers.rules.title')} ×{row.ruleHits}
-          </Badge>
+            {t(LAYER_SHORT_LABEL_KEYS.rule)} ×{row.ruleHits}
+          </span>
         )}
         {row.localModelHits > 0 && (
-          <Badge variant="secondary" className="gap-1 text-[11px] tabular-nums">
+          <span
+            className={cn(
+              'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums',
+              LAYER_BADGE_CLASSES.local_model
+            )}>
             <span className={cn('size-1.5 rounded-full', LAYER_DOT_CLASSES.local_model)} />
-            {t('settings.redaction.layers.local_model.title')} ×{row.localModelHits}
-          </Badge>
+            {t(LAYER_SHORT_LABEL_KEYS.local_model)} ×{row.localModelHits}
+          </span>
         )}
-        <span className="ml-1 min-w-5 text-right text-xs font-medium tabular-nums">{row.redactedCount}</span>
+        <span className="min-w-6 text-right text-xs font-semibold text-foreground tabular-nums">
+          {row.redactedCount}
+        </span>
         {clickable && <ChevronRight className="size-3.5 text-muted-foreground" />}
       </div>
     </button>
   )
 
   return (
-    <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+    <section className="flex flex-col gap-3.5">
       {/* Top toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl<AuditViewMode>
@@ -239,14 +256,22 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
           options={[
             { value: 'requests', label: t('settings.redaction.audit.mode_requests') },
             { value: 'values', label: t('settings.redaction.audit.mode_values') },
-            { value: 'live', label: t('settings.redaction.audit.mode_live') }
+            {
+              value: 'live',
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
+                  {t('settings.redaction.audit.mode_live')}
+                </span>
+              )
+            }
           ]}
           onValueChange={setMode}
         />
 
         <div className="flex flex-wrap items-center gap-2">
           <Select value={sourceFilter} onValueChange={(v) => setSourceFilter(v as SourceFilter)}>
-            <SelectTrigger className="h-8 w-32 text-xs" aria-label={t('settings.redaction.audit.filter_source')}>
+            <SelectTrigger className="h-8 w-28 text-xs" aria-label={t('settings.redaction.audit.filter_source')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -258,7 +283,7 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
           </Select>
 
           <Select value={providerFilter} onValueChange={setProviderFilter}>
-            <SelectTrigger className="h-8 w-36 text-xs" aria-label={t('settings.redaction.audit.filter_provider')}>
+            <SelectTrigger className="h-8 w-32 text-xs" aria-label={t('settings.redaction.audit.filter_provider')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -283,7 +308,7 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
         </div>
       </div>
 
-      {/* Layer filter pills */}
+      {/* Soft borderless layer filter pills */}
       <div className="flex flex-wrap items-center gap-1.5">
         {(
           [
@@ -292,9 +317,13 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
               label: t('settings.redaction.audit.filter_all'),
               count: overview?.redactedCount ?? 0
             },
-            { id: 'secret' as const, label: t(LAYER_LABEL_KEYS.secret), count: overview?.secretHits ?? 0 },
-            { id: 'rule' as const, label: t(LAYER_LABEL_KEYS.rule), count: overview?.ruleHits ?? 0 },
-            { id: 'local_model' as const, label: t(LAYER_LABEL_KEYS.local_model), count: overview?.localModelHits ?? 0 }
+            { id: 'secret' as const, label: t(LAYER_SHORT_LABEL_KEYS.secret), count: overview?.secretHits ?? 0 },
+            { id: 'rule' as const, label: t(LAYER_SHORT_LABEL_KEYS.rule), count: overview?.ruleHits ?? 0 },
+            {
+              id: 'local_model' as const,
+              label: t(LAYER_SHORT_LABEL_KEYS.local_model),
+              count: overview?.localModelHits ?? 0
+            }
           ] as const
         ).map((chip) => (
           <button
@@ -302,10 +331,10 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
             type="button"
             onClick={() => setLayerFilter(chip.id)}
             className={cn(
-              'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors tabular-nums',
+              'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs transition-colors tabular-nums',
               layerFilter === chip.id
-                ? 'border-primary bg-primary/10 font-medium text-primary'
-                : 'border-border text-muted-foreground hover:text-foreground'
+                ? 'bg-info-subtle font-medium text-info-subtle-foreground'
+                : 'text-muted-foreground hover:bg-background-subtle hover:text-foreground'
             )}>
             {chip.id !== 'all' && <span className={cn('size-1.5 rounded-full', LAYER_DOT_CLASSES[chip.id])} />}
             <span>{chip.label}</span>
@@ -316,16 +345,16 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
 
       {/* Content */}
       {mode === 'requests' && (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-4">
           {groupedRequests.length === 0 ? (
-            <div className="py-8 text-center text-xs text-muted-foreground">
+            <div className="border-t border-border/50 py-10 text-center text-xs text-muted-foreground">
               {t('settings.redaction.audit.empty_requests')}
             </div>
           ) : (
             groupedRequests.map(([dayLabel, rows]) => (
-              <div key={dayLabel} className="flex flex-col gap-1">
-                <div className="px-3 text-[11px] font-medium text-muted-foreground">{dayLabel}</div>
-                <div className="flex flex-col divide-y divide-border/50">
+              <div key={dayLabel} className="flex flex-col">
+                <div className="px-2 pb-1.5 text-xs font-medium text-muted-foreground">{dayLabel}</div>
+                <div className="flex flex-col divide-y divide-border/50 border-t border-border/50">
                   {rows.map((row) => renderRequestRow(row, true))}
                 </div>
               </div>
@@ -335,25 +364,29 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
       )}
 
       {mode === 'values' && (
-        <div className="flex flex-col divide-y divide-border/50">
+        <div className="flex flex-col divide-y divide-border/50 border-t border-border/50">
           {values.length === 0 ? (
-            <div className="py-8 text-center text-xs text-muted-foreground">
+            <div className="py-10 text-center text-xs text-muted-foreground">
               {t('settings.redaction.audit.empty_values')}
             </div>
           ) : (
             values.map((item) => {
               const revealed = revealedMap[item.valueHash]
               return (
-                <div key={item.valueHash} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                <div key={item.valueHash} className="flex flex-wrap items-center justify-between gap-2 px-2 py-3">
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <code className="truncate font-mono text-xs font-medium">
+                      <code className="truncate font-mono text-xs font-medium text-foreground">
                         {revealed !== undefined ? revealed : item.maskedPreview}
                       </code>
-                      <Badge variant="secondary" className="gap-1 text-[11px]">
+                      <span
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
+                          LAYER_BADGE_CLASSES[item.layer]
+                        )}>
                         <span className={cn('size-1.5 rounded-full', LAYER_DOT_CLASSES[item.layer])} />
-                        {t(LAYER_LABEL_KEYS[item.layer])}
-                      </Badge>
+                        {t(LAYER_SHORT_LABEL_KEYS[item.layer])}
+                      </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
                       <span>
@@ -401,10 +434,10 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
       )}
 
       {mode === 'live' && (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col border-t border-border/50">
           {filteredLiveEvents.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
-              <Radio className="size-4 animate-pulse text-emerald-500" />
+            <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
+              <Radio className="size-4 animate-pulse text-success" />
               <span className="text-xs text-muted-foreground">{t('settings.redaction.audit.live_waiting')}</span>
             </div>
           ) : (
@@ -422,6 +455,6 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
           if (!open) setSelectedRequestId(null)
         }}
       />
-    </div>
+    </section>
   )
 }
