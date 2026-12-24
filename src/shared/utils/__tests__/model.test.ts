@@ -10,6 +10,7 @@ import {
   isClaude46SeriesModel,
   isClaude47SeriesModel,
   isClaudeFixedSamplingModel,
+  isDeepSeekModel,
   isEmbeddingModel,
   isFunctionCallingModel,
   isGatewayRoutableModel,
@@ -285,5 +286,34 @@ describe('Claude series predicates with [1m] context marker', () => {
     ['gpt-4o[1m]', false]
   ])('isClaude47SeriesModel classifies %s as %s', (apiModelId, expected) => {
     expect(isClaude47SeriesModel(modelWithId(apiModelId))).toBe(expected)
+  })
+})
+
+describe('isDeepSeekModel', () => {
+  it('detects cloned DeepSeek providers via presetProviderId even with custom model ids', () => {
+    const customModel: Model = {
+      ...createModel(),
+      id: 'cloned-ds::my-custom-alias',
+      providerId: 'cloned-ds',
+      apiModelId: 'my-custom-alias',
+      name: 'My Alias'
+    }
+    expect(isDeepSeekModel(customModel)).toBe(false)
+    expect(isDeepSeekModel(customModel, { id: 'cloned-ds', presetProviderId: 'deepseek' })).toBe(true)
+  })
+
+  it.each([
+    ['deepseek-flash', true],
+    ['deepseek-v4-pro', true],
+    ['deepseek/deepseek-r1', true],
+    ['minimax-deepseek-flash', true],
+    ['aws.deepseek-r1', true],
+    ['free_deepseek_v4', true],
+    ['mydeepseekmodel', false],
+    ['claude-sonnet-4-6', false],
+    ['gpt-5.4', false]
+  ])('classifies wire id %s as %s', (apiModelId, expected) => {
+    const model: Model = { ...createModel(), id: `custom::${apiModelId}`, providerId: 'custom', apiModelId, name: 'M' }
+    expect(isDeepSeekModel(model)).toBe(expected)
   })
 })
