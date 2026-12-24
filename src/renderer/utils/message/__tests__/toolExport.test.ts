@@ -307,6 +307,26 @@ describe('toolExport', () => {
     expect(markdown).toContain('Output is a slice — showing characters 20000–30000 of 30000')
   })
 
+  it('marks paged read_file output as a slice, including a final offset page', () => {
+    // Paged reads return `{ text, totalChars, nextOffset? }`; the final page
+    // has no `nextOffset` yet still omits everything before its offset.
+    const firstPage = getToolTranscriptMarkdown({
+      parts: [toolPart({ type: 'tool-read_file', output: { text: 'abc', totalChars: 10, nextOffset: 3 } })]
+    })
+    expect(firstPage).toContain('Output is a slice — showing 3 of 10 characters')
+
+    const finalPage = getToolTranscriptMarkdown({
+      parts: [toolPart({ type: 'tool-read_file', output: { text: '789', totalChars: 10 } })]
+    })
+    expect(finalPage).toContain('Output is a slice — showing 3 of 10 characters')
+
+    const complete = getToolTranscriptMarkdown({
+      parts: [toolPart({ type: 'tool-read_file', output: { text: '0123456789', totalChars: 10 } })]
+    })
+    expect(complete).not.toContain('Output is a slice')
+    expect(complete).not.toContain('Output truncated by the tool')
+  })
+
   it('marks capped kb_read grep matches', () => {
     const markdown = getToolTranscriptMarkdown({
       parts: [
@@ -427,6 +447,17 @@ describe('toolExport', () => {
     expect(lines[0]).toContain('#### 1.')
     expect(lines.some((line) => line.startsWith('# injected'))).toBe(false)
     expect(markdown).not.toContain('tc`1')
+  })
+
+  it('does not split a surrogate pair at the truncation boundary', () => {
+    // The emoji straddles the 50,000-character budget: a naive slice keeps
+    // only its high surrogate, emitting a lone half into the export file.
+    const payload = 'x'.repeat(49_999) + '\u{1F600}' + 'y'.repeat(100)
+    const markdown = getToolTranscriptMarkdown({ parts: [toolPart({ output: payload })] })
+    expect(markdown).toContain('showing 49999 of')
+    expect(markdown).not.toContain('\u{1F600}')
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(markdown)).toBe(false)
+    expect(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(markdown)).toBe(false)
   })
 
   it('truncates very large outputs', () => {

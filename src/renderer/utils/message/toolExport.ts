@@ -5,6 +5,7 @@ import { envelopeDisplayExcerpt, isDeferredToolOutput, isPersistedToolOutput } f
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { isMcpContentBlock } from '@shared/utils/mcp'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 type ToolResponsePart = ToolUIPart<UITools> | DynamicToolUIPart
 
@@ -93,6 +94,13 @@ function getSelfTruncatedNote(value: unknown, depth = 0): string | undefined {
     (charStart > 0 || charEnd < totalChars)
   )
     return `_Output is a slice — showing characters ${charStart}–${charEnd} of ${totalChars}._`
+  // Paged reads (`read_file` / `mcp_resource_read`) return
+  // `{ text, totalChars, nextOffset? }` — a page shorter than the total is a
+  // slice, including a final page reached by offset (no `nextOffset`).
+  const body =
+    typeof value.text === 'string' ? value.text : typeof value.content === 'string' ? value.content : undefined
+  if (totalChars !== undefined && body !== undefined && body.length < totalChars)
+    return `_Output is a slice — showing ${body.length} of ${totalChars} characters._`
   // Capped match lists (e.g. `kb_read` grep mode) report the full count
   // alongside the returned subset.
   if (
@@ -172,7 +180,10 @@ function truncateText(
   if (text.length <= maxLength) return { text, truncated: false, originalLength: text.length }
   const truncated = text.slice(0, maxLength)
   const lastNewline = truncated.lastIndexOf('\n')
-  const data = lastNewline > maxLength * 0.8 ? truncated.slice(0, lastNewline) : truncated
+  const end = lastNewline > maxLength * 0.8 ? lastNewline : maxLength
+  // Never split a surrogate pair at the cut — the exported file would carry a
+  // lone surrogate half where an astral character straddles the budget.
+  const data = text.slice(0, clampSurrogateBoundary(text, end))
   return { text: data, truncated: true, originalLength: text.length }
 }
 

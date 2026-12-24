@@ -8,6 +8,7 @@ import {
   resolveTopicMenuActions,
   type TopicActionContext
 } from '@renderer/components/chat/actions/topicContextMenuActions'
+import { useSidebarAvailable } from '@renderer/hooks/useSidebarAvailable'
 import { getTopicMessages } from '@renderer/hooks/useTopic'
 import { ipcApi } from '@renderer/ipc'
 import { copyTopicAsMarkdown, copyTopicAsPlainText } from '@renderer/services/copy'
@@ -113,6 +114,8 @@ function invocation(state: TopicMenuOptions, dispatch: Dispatch, id: string, arg
 }
 
 export function useTopicMenuActions(state: TopicMenuOptions, dispatch: Dispatch) {
+  const sidebarAvailable = useSidebarAvailable()
+  state = sidebarAvailable ? state : { ...state, canToggleSidebar: false }
   const target = useCommandView(
     { topicId: state.topic.id, assistantId: state.topic.assistantId ?? undefined },
     topicCommandIds,
@@ -128,15 +131,25 @@ interface HistoryTopic {
 type Rename = { isRenaming: boolean; onStartRename: () => void }
 
 export function useTopicMenuPreset<TItem>({ getActionContext }: { getActionContext: (item: TItem) => HistoryTopic }) {
+  const sidebarAvailable = useSidebarAvailable()
+  const getState = useCallback(
+    (state: TopicMenuOptions, isRenaming: boolean) => ({
+      ...state,
+      isRenaming,
+      canToggleSidebar: sidebarAvailable && state.canToggleSidebar
+    }),
+    [sidebarAvailable]
+  )
   const getActions = useCallback(
-    (item: TItem, { isRenaming }: Rename) => resolveTopicMenuActions({ ...getActionContext(item).state, isRenaming }),
-    [getActionContext]
+    (item: TItem, { isRenaming }: Rename) =>
+      resolveTopicMenuActions(getState(getActionContext(item).state, isRenaming)),
+    [getActionContext, getState]
   )
   const onAction = useCallback(
     async (item: TItem, action: ResolvedAction, { isRenaming, onStartRename }: Rename) => {
       const { state, dispatch } = getActionContext(item)
       await invocation(
-        { ...state, isRenaming },
+        getState(state, isRenaming),
         (id, destination) => {
           switch (id) {
             case 'topic.rename':
@@ -155,7 +168,7 @@ export function useTopicMenuPreset<TItem>({ getActionContext }: { getActionConte
         action.id
       )?.run()
     },
-    [getActionContext]
+    [getActionContext, getState]
   )
   return useMemo(() => ({ getActions, onAction }), [getActions, onAction])
 }

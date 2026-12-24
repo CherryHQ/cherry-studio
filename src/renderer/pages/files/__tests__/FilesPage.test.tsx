@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
+import { SidebarAvailableContext } from '@renderer/hooks/useSidebarAvailable'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -1099,6 +1100,24 @@ describe('FilesPage file operations', () => {
 
     expect(await screen.findByAltText('external-photo.png')).toHaveAttribute('src', 'file:///tmp/external-photo.png')
     expect(ipcMocks.request).not.toHaveBeenCalledWith('file.batch_get_physical_paths', expect.anything())
+  })
+
+  it.each([true, false])('matches file preview actions to sidebar availability (%s)', async (available) => {
+    const user = userEvent.setup()
+    mockFiles([entry])
+    ipcMocks.request.mockImplementation(async (route: string) =>
+      route === 'file.batch_get_physical_paths' ? { [entry.id]: '/tmp/report.md' } : {}
+    )
+    render(
+      <SidebarAvailableContext value={available}>
+        <FilesPage />
+      </SidebarAvailableContext>
+    )
+    await user.click(screen.getByRole('button', { name: 'files.open' }))
+    const preview = await screen.findByRole('region', { name: 'report.md' })
+    await user.click(within(preview).getByRole('button', { name: 'files.actions' }))
+    expect(await screen.findByText('files.show_in_folder')).toBeVisible()
+    expect(!!screen.queryByText('launchpad.pin_to_sidebar')).toBe(available)
   })
 
   it('embeds the file preview across the Files page after resolving the physical path', async () => {

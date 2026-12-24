@@ -40,6 +40,7 @@ const BLOCK_TITLES: Record<string, string> = {
   skills: 'library.config.agent.prompt.block.skills',
   workspace_system: 'library.config.agent.prompt.block.workspace_system',
   instruction_precedence: 'library.config.agent.prompt.block.instruction_precedence',
+  progress_commentary: 'library.config.agent.prompt.block.progress_commentary',
   report_artifacts: 'library.config.agent.prompt.block.report_artifacts',
   config_tools: 'library.config.agent.prompt.block.config_tools',
   pictures: 'library.config.agent.prompt.block.pictures',
