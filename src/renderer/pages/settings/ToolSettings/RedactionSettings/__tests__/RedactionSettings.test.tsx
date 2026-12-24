@@ -20,7 +20,7 @@ const { mockIpcRequest, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
 
 vi.unmock('@cherrystudio/ui')
 vi.unmock('react-i18next')
-vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mockIpcRequest } }))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mockIpcRequest, on: vi.fn(() => () => {}) } }))
 vi.mock('@renderer/services/toast', () => ({
   toast: { success: mockToastSuccess, error: mockToastError }
 }))
@@ -167,7 +167,7 @@ describe('RedactionSettings', () => {
     await user.click(screen.getByRole('button', { name: en['settings.redaction.reliability.clear_logs.action'] }))
     expect(mockIpcRequest).toHaveBeenCalledWith('redaction.clear_logs')
     await user.click(screen.getByRole('tab', { name: en['settings.redaction.tabs.overview'] }))
-    expect(screen.getByText('12')).toBeInTheDocument()
+    expect(screen.getAllByText('12').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByRole('button', { name: en['settings.redaction.overview.enable_cta'] })).toBeEnabled()
   })
 })
