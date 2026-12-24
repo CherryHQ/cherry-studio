@@ -108,6 +108,7 @@ export const IMAGE_PARAM_CATALOG = {
 
 /** Parse one dynamic form value through its canonical catalog schema. */
 export function parseImageParamValue(key: string, value: unknown): unknown {
+  if (!Object.hasOwn(IMAGE_PARAM_CATALOG, key)) return undefined
   const entry = (IMAGE_PARAM_CATALOG as Record<string, ImageParamCatalogEntry>)[key]
   if (!entry) return undefined
   const parsed = entry.schema.safeParse(value)

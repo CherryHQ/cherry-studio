@@ -1135,8 +1135,7 @@ export const localModels = {
         arch: 'x64',
         gpuPattern: '890M',
         maxRamGB: 95,
-        minRamGB: 48,
-        platform: 'win32'
+        minRamGB: 48
       },
       models: [
         {

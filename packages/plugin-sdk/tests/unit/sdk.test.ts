@@ -39,7 +39,12 @@ import {
   usePluginTranslation,
   useWindow
 } from '../../src/ui'
-import { type AgentSessionActions, type DiffReviewTarget, useAgentSessionActions } from '../../src/ui/agent'
+import {
+  type AgentSessionActions,
+  type DiffReviewTarget,
+  formatWorkspaceEnvironmentName,
+  useAgentSessionActions
+} from '../../src/ui/agent'
 import { useOptionalBoundPluginScope } from '../../src/ui/scope'
 
 function stringObjectSchema<K extends string>(key: K): StandardSchemaV1<unknown, Record<K, string>> {
@@ -472,5 +477,13 @@ describe('defineEvent and BoundPluginScope isolation', () => {
     expect(typeof unsubscribe).toBe('function')
     expect(subscribeEvent).toHaveBeenCalledTimes(3)
     expect(subscribeEvent).toHaveBeenLastCalledWith('fixture.alpha', 'internal', expect.any(Function))
+  })
+})
+
+describe('formatWorkspaceEnvironmentName', () => {
+  it('strips the legacy project prefix from combined environment names', () => {
+    expect(formatWorkspaceEnvironmentName('cherry-studio (cherry/worktree-f9a4e4)')).toBe('cherry/worktree-f9a4e4')
+    expect(formatWorkspaceEnvironmentName('feat/sidebar-show')).toBe('feat/sidebar-show')
+    expect(formatWorkspaceEnvironmentName('weird (name)')).toBe('name')
   })
 })

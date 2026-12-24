@@ -845,4 +845,102 @@ describe('Agent message tree', () => {
     expect(updated.data.parts).toHaveLength(1)
     expect(service.getSessionMessage(sessionId, saved.id, { deferToolOutputs: true }).partIds).toEqual([partId])
   })
+
+  it('preserves exact descending order when an ancestor beyond the page window has a newer createdAt', () => {
+    const ids = Array.from({ length: 6 }, (_, i) => `018f6ed6-73b8-7f40-8d0d-00000000000${i + 1}`)
+    // ids[0] is the oldest ancestor in parent order, but carries the newest timestamp (clock skew).
+    const createdAts = [900, 200, 300, 400, 500, 600]
+    insertAgentSessionMessages(
+      dbh.db,
+      ids.map((id, index) => ({
+        id,
+        sessionId,
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        status: 'success',
+        createdAt: createdAts[index],
+        data: { parts: [{ type: 'text', text: `msg-${index}` }] }
+      }))
+    )
+    linkSessionMessageChain(dbh.db, sessionId, ids)
+
+    const p1 = service.listSessionMessages(sessionId, { limit: 2 })
+    expect(p1.items.map((row) => row.id)).toEqual([ids[0], ids[5]])
+    const p2 = service.listSessionMessages(sessionId, { limit: 2, cursor: p1.nextCursor })
+    expect(p2.items.map((row) => row.id)).toEqual([ids[4], ids[3]])
+    const p3 = service.listSessionMessages(sessionId, { limit: 2, cursor: p2.nextCursor })
+    expect(p3.items.map((row) => row.id)).toEqual([ids[2], ids[1]])
+    expect(p3.nextCursor).toBeUndefined()
+  })
+
+  it('includes an out-of-order row above the cursor whose createdAt is older than the cursor', () => {
+    const ids = Array.from({ length: 5 }, (_, i) => `018f6ed6-73b8-7f40-8d0d-00000000010${i + 1}`)
+    // ids[4] (head) has createdAt=150, older than ids[3] (createdAt=400).
+    const createdAts = [100, 200, 300, 400, 150]
+    insertAgentSessionMessages(
+      dbh.db,
+      ids.map((id, index) => ({
+        id,
+        sessionId,
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        status: 'success',
+        createdAt: createdAts[index],
+        data: { parts: [{ type: 'text', text: `msg-${index}` }] }
+      }))
+    )
+    linkSessionMessageChain(dbh.db, sessionId, ids)
+
+    const p1 = service.listSessionMessages(sessionId, { limit: 2 })
+    expect(p1.items.map((row) => row.id)).toEqual([ids[3], ids[2]])
+    const p2 = service.listSessionMessages(sessionId, { limit: 3, cursor: p1.nextCursor })
+    expect(p2.items.map((row) => row.id)).toEqual([ids[1], ids[4], ids[0]])
+    expect(p2.nextCursor).toBeUndefined()
+  })
+
+  it('excludes off-branch messages across pagination and invalidates branch ancestry on selectBranch', () => {
+    const shared = Array.from({ length: 4 }, (_, i) => append(`shared-${i}`))
+    const oldBranch = [append('old-1', shared.at(-1)!.id)]
+    oldBranch.push(append('old-2', oldBranch[0].id))
+    const newBranch = [append('new-1', shared.at(-1)!.id)]
+    newBranch.push(append('new-2', newBranch[0].id))
+    newBranch.push(append('new-3', newBranch[1].id))
+
+    // Active newest branch: walk + index verification must exclude oldBranch.
+    service.selectBranch(sessionId, newBranch.at(-1)!.id)
+    const newestAll: string[] = []
+    let cursor: string | undefined
+    do {
+      const page = service.listSessionMessages(sessionId, { limit: 2, cursor })
+      newestAll.push(...page.items.map((row) => row.id))
+      cursor = page.nextCursor
+    } while (cursor)
+    expect(newestAll.toReversed()).toEqual([...shared, ...newBranch].map((row) => row.id))
+
+    // Switch back to the older branch; a cursor from the tip of newBranch must not bleed newBranch rows.
+    const staleCursor = service.listSessionMessages(sessionId, { limit: 1 }).nextCursor
+    service.selectBranch(sessionId, oldBranch.at(-1)!.id)
+    const olderAll: string[] = []
+    cursor = undefined
+    do {
+      const page = service.listSessionMessages(sessionId, { limit: 2, cursor })
+      olderAll.push(...page.items.map((row) => row.id))
+      cursor = page.nextCursor
+    } while (cursor)
+    expect(olderAll.toReversed()).toEqual([...shared, ...oldBranch].map((row) => row.id))
+
+    const withStaleCursor = service.listSessionMessages(sessionId, { limit: 1, cursor: staleCursor })
+    expect(withStaleCursor.items.every((row) => !newBranch.some((b) => b.id === row.id))).toBe(true)
+  })
+
+  it('uses the partial pos index when checking timeline pos range isolation', () => {
+    const plan = dbh.sqlite
+      .prepare(
+        `EXPLAIN QUERY PLAN
+         SELECT id FROM agent_session_message
+         WHERE session_id = ? AND pos IS NOT NULL AND pos >= ? AND pos < ?
+         LIMIT 51`
+      )
+      .all(sessionId, 10, 100) as Array<{ detail: string }>
+    expect(plan.some(({ detail }) => detail.includes('USING INDEX agent_session_message_session_pos_idx'))).toBe(true)
+    expect(plan.some(({ detail }) => /\bSCAN\b/.test(detail))).toBe(false)
+  })
 })

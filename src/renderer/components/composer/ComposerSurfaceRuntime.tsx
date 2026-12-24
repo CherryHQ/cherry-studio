@@ -47,6 +47,7 @@ import SendMessageButton from '@renderer/components/SendMessageButton'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { useLatest } from '@renderer/hooks/useLatest'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { toast } from '@renderer/services/toast'
 import { isPastedTextFileMetadata } from '@renderer/types/file'
@@ -419,6 +420,7 @@ export interface ComposerSurfaceProps {
     unifiedPanelControl?: ComposerUnifiedPanelControl
   ) => React.ReactNode
   sendAccessory?: React.ReactNode | ComposerSurfaceSendAccessoryRenderer
+  renderPrimaryAction?: (defaultAction: React.ReactNode, inputAdapter?: QuickPanelInputAdapter) => React.ReactNode
   deferQuickPanel?: boolean
   initialTextSelection?: { start: number; end: number }
   deferredIntent?: ComposerDeferredIntent
@@ -739,10 +741,12 @@ export default function ComposerSurfaceRuntime({
   markdownLivePreview = false,
   renderCompactControls,
   sendAccessory,
+  renderPrimaryAction,
   deferQuickPanel = false,
   initialTextSelection,
   deferredIntent
 }: ComposerSurfaceProps) {
+  const minimalHome = useIsMinimalHome()
   const [editorReady, setEditorReady] = useState(!deferQuickPanel)
   const quickPanelReady = !deferQuickPanel || editorReady
   const [preferredSendMessageShortcut] = usePreference('chat.input.send_message_shortcut')
@@ -1008,6 +1012,7 @@ export default function ComposerSurfaceRuntime({
     draftTokens,
     fontSize,
     renderCompactControls,
+    renderPrimaryAction,
     sendAccessory,
     text,
     tokens
@@ -1019,6 +1024,7 @@ export default function ComposerSurfaceRuntime({
       previousInputs.draftTokens !== draftTokens ||
       previousInputs.fontSize !== fontSize ||
       previousInputs.renderCompactControls !== renderCompactControls ||
+      previousInputs.renderPrimaryAction !== renderPrimaryAction ||
       previousInputs.sendAccessory !== sendAccessory ||
       previousInputs.text !== text ||
       previousInputs.tokens !== tokens
@@ -1027,12 +1033,22 @@ export default function ComposerSurfaceRuntime({
       draftTokens,
       fontSize,
       renderCompactControls,
+      renderPrimaryAction,
       sendAccessory,
       text,
       tokens
     }
     if (inputsChanged) requestCompactMeasurement()
-  }, [draftTokens, fontSize, renderCompactControls, requestCompactMeasurement, sendAccessory, text, tokens])
+  }, [
+    draftTokens,
+    fontSize,
+    renderCompactControls,
+    renderPrimaryAction,
+    requestCompactMeasurement,
+    sendAccessory,
+    text,
+    tokens
+  ])
   const toggleEditorExpandedRef = useRef(toggleEditorExpanded)
 
   useLayoutEffect(() => {
@@ -2378,7 +2394,7 @@ export default function ComposerSurfaceRuntime({
   const unifiedPanelAvailable = useMemo(() => {
     // Recompute when runtime launchers register or unregister.
     toolLaunchersVersion
-    if (!quickPanelReady || !quickPanelEnabled) return false
+    if (!quickPanelEnabled || (!isCompact && !quickPanelReady)) return false
 
     return hasUnifiedQuickPanelRootContent(getToolLaunchers?.() ?? [], {
       leadingItems: rootPanelLeadingItems,
@@ -2386,6 +2402,7 @@ export default function ComposerSurfaceRuntime({
     })
   }, [
     getToolLaunchers,
+    isCompact,
     quickPanelReady,
     quickPanelEnabled,
     rootPanelAdditionalItems,
@@ -2501,7 +2518,10 @@ export default function ComposerSurfaceRuntime({
     )
   }, [deferredIntent, editor, setTimeoutTimer, unifiedPanelAvailable, unifiedPanelOpen])
 
-  const quickPanelElement = quickPanelReady && quickPanelEnabled ? <QuickPanelView inputAdapter={inputAdapter} /> : null
+  const quickPanelElement =
+    quickPanelEnabled && (quickPanelReady || (isCompact && quickPanel.isVisible)) ? (
+      <QuickPanelView inputAdapter={inputAdapter} />
+    ) : null
   const showPauseButton = isLoading && sendDisabled
   const leftControls = renderLeftControls?.(inputAdapter, unifiedPanelControl)
   const aboveControls = renderAboveControls?.(inputAdapter, unifiedPanelControl)
@@ -2528,6 +2548,7 @@ export default function ComposerSurfaceRuntime({
       label={editingState?.sendLabel}
     />
   )
+  const primaryAction = renderPrimaryAction ? renderPrimaryAction(sendAction, inputAdapter) : sendAction
   const editingModeHeader = editingState ? (
     <div
       role="status"
@@ -2586,6 +2607,9 @@ export default function ComposerSurfaceRuntime({
       onFocusCapture={onVoiceTargetInteraction}
       className={cn(
         'transition-all duration-200 ease-in-out',
+        minimalHome && isCompact && !embedded && 'rounded-full',
+        minimalHome && '[&_.composer-tiptap_.placeholder]:before:text-muted-foreground!',
+        minimalHome && !embedded && !isEditingBorderHighlighted && !isDragging && 'focus-within:border-border-strong',
         isCompact || editingState || embedded ? 'pt-0' : 'pt-2',
         !embedded && (belowControls ? 'mb-0.5' : 'mb-3'),
         isEditingBorderHighlighted && !isDragging && 'border-primary ring-2 ring-primary/20',
@@ -2637,8 +2661,14 @@ export default function ComposerSurfaceRuntime({
       {topContent}
       <div
         data-composer-compact-row={isCompact ? '' : undefined}
-        className={isCompact ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 px-2 py-1' : 'contents'}>
-        {isCompact ? <ComposerToolMenu inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} /> : null}
+        className={cn(
+          isCompact ? 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 px-2 py-1' : 'contents',
+          isCompact && unifiedPanelControl.available && 'grid-cols-[auto_minmax(0,1fr)_auto]',
+          isCompact && minimalHome && 'gap-1.5 py-1.5'
+        )}>
+        {isCompact && unifiedPanelControl.available && (
+          <ComposerToolMenu inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} />
+        )}
         <div
           ref={frameRef}
           data-ui="part:composer-input"
@@ -2715,7 +2745,7 @@ export default function ComposerSurfaceRuntime({
                 )}>
                 {sendAccessoryElement}
               </div>
-              <div className="flex shrink-0 items-center">{sendAction}</div>
+              <div className="flex shrink-0 items-center">{primaryAction}</div>
             </div>
           </ComposerTools>
         </div>

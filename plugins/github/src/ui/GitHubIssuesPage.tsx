@@ -22,8 +22,7 @@ import {
   Tag,
   Terminal,
   UserPlus,
-  Users,
-  X
+  Users
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
@@ -78,6 +77,7 @@ import { IssueDetailGhost } from './GitHubDetailGhosts'
 import {
   FilterCountBadge,
   formatRelativeTime,
+  GitHubDetailTab,
   GitHubLabelBadge,
   IssueStateIcon,
   MERGED_BADGE_CLASS,
@@ -1032,36 +1032,23 @@ export function GitHubIssuesPage() {
             </Button>
           )}
           {openTabs.map((tab) => {
-            const isCurrent = tab.key === activeKey
             const tabDetail = detailsByKey[tab.key]
             return (
-              <div
+              <GitHubDetailTab
                 key={tab.key}
-                className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${
-                  isCurrent
-                    ? 'border-border bg-background font-medium text-foreground shadow-2xs'
-                    : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
-                }`}>
-                <button type="button" onClick={() => setActiveKey(tab.key)} className="flex items-center gap-1.5">
+                number={tab.number}
+                isActive={tab.key === activeKey}
+                closeLabel={t('inbox.close_tab')}
+                onSelect={() => setActiveKey(tab.key)}
+                onClose={() => closeIssueTab(tab.key)}
+                icon={
                   <IssueStateIcon
                     state={tabDetail?.state ?? 'OPEN'}
                     stateReason={tabDetail?.stateReason ?? null}
                     className="size-3 shrink-0"
                   />
-                  <span className="font-mono">#{tab.number}</span>
-                </button>
-                <Tooltip content={t('inbox.close_tab')} asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t('inbox.close_tab')}
-                    onClick={() => closeIssueTab(tab.key)}
-                    className="size-4 rounded-sm text-muted-foreground hover:text-foreground">
-                    <X className="size-3" />
-                  </Button>
-                </Tooltip>
-              </div>
+                }
+              />
             )
           })}
         </div>

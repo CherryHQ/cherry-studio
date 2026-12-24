@@ -61,6 +61,7 @@ import { useModelMutations } from '@renderer/hooks/useModel'
 import { useProviderMutations } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
 import { LocalModelSettingsDrawer } from '@renderer/pages/settings/ProviderSettings'
+import { settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
 import { getModelDisplayCapabilityTags, getModelLogoRef } from '@renderer/utils/model'
@@ -81,8 +82,8 @@ import { MachineButton } from './MachineButton'
 
 const logger = loggerService.withContext('LocalModelsSection')
 
-// Align with settingsFlatGroupClassName (`px-4` + header `actionLayout="toolbar"`) when rebasing onto #27000.
-const flatGroupClassName = 'mt-10 border-t-0 pt-0 first:mt-0'
+const flatGroupClassName = cn(settingsFlatGroupClassName, 'first:mt-0')
+const standaloneGroupClassName = cn(settingsFlatGroupClassName, 'mt-0')
 const rowDividerClassName = 'my-0 border-t-0 bg-border/70'
 
 const GROUP_TITLE_KEYS = {
@@ -917,14 +918,15 @@ const LocalModelsSection: FC = () => {
         title={t('settings.dependencies.localModels.title')}
         help={t('settings.dependencies.localModels.description')}
         action={host && !unsupported ? <MachineButton host={host} /> : null}
+        actionLayout="toolbar"
       />
       {loading ? (
         <div aria-busy="true" className="min-w-0">
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-2 px-4">
             <Skeleton className="h-8 w-80 max-w-full" />
             <Skeleton className="h-8 w-56 max-w-full" />
           </div>
-          <SettingGroup variant="plain" className={flatGroupClassName}>
+          <SettingGroup variant="plain" className={standaloneGroupClassName}>
             <SettingDivider aria-hidden="true" className={rowDividerClassName} />
             {Array.from({ length: 5 }, (_, index) => (
               <div key={index}>
@@ -942,7 +944,7 @@ const LocalModelsSection: FC = () => {
           </SettingGroup>
         </div>
       ) : unsupported ? (
-        <SettingGroup variant="plain" className={flatGroupClassName}>
+        <SettingGroup variant="plain" className={standaloneGroupClassName}>
           <SettingDivider aria-hidden="true" className={rowDividerClassName} />
           <p role="status" className="py-8 text-center text-muted-foreground text-sm">
             {t('settings.dependencies.localModels.unsupported')}
@@ -951,7 +953,7 @@ const LocalModelsSection: FC = () => {
         </SettingGroup>
       ) : (
         <>
-          <div className="mb-5 flex flex-wrap items-center gap-2">
+          <div className="mb-5 flex flex-wrap items-center gap-2 px-4">
             <SegmentedControl<CategoryTab>
               size="sm"
               value={activeTab}
@@ -993,7 +995,7 @@ const LocalModelsSection: FC = () => {
             </InputGroup>
           </div>
           {visible.length === 0 && hiddenCount === 0 ? (
-            <SettingGroup variant="plain" className={flatGroupClassName}>
+            <SettingGroup variant="plain" className={standaloneGroupClassName}>
               <SettingDivider aria-hidden="true" className={rowDividerClassName} />
               <p className="py-10 text-center text-muted-foreground text-sm">
                 {t('settings.dependencies.localModels.noMatches')}

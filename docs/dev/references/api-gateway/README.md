@@ -485,6 +485,46 @@ context only for authenticated Claude Code sessions), and Chat Completions
 retries with `role: 'system'`. External gateway requests retain their no-retry
 policy.
 
+### Cherry Cloud Auto for Agent sessions
+
+An Agent session may address the virtual model `cherryai-subscription:auto`.
+The gateway routes it only for internal requests that carry an Agent session.
+Other clients get the usual 400 for a model the gateway cannot route. The
+policy, plan and stickiness live in `src/main/services/cherryCloud/auto`, registered
+behind the generic model router registry in `src/main/ai/routing`, and the
+stickiness key is the Agent session.
+
+- **Claude Code (HTTP).** `runRoutedAttempts` (`routedGateway.ts`) resolves the
+  registered router for the addressed model, plans the step and runs
+  `processMessage` once per routed model, each time with that model as
+  `modelString`. Every attempt is prepared from scratch, because the
+  converted request, provider options and output clamp depend on the model.
+  A step that continues tool calls pinned to their original route is not
+  planned. It takes the usual replay path to that model, even when Auto is
+  off. An attempt that fails or goes idle before generated content may move to
+  the next model if the policy lists the failure kind. Start and end markers
+  and empty deltas do not count as content, so the HTTP response stays
+  uncommitted until real output arrives. An attempt that moves on keeps the
+  request slot and does not call `onError`. Only a model that produced content
+  is remembered, so a client that disconnects first leaves no choice behind.
+  Claude Code replay records the model that answered.
+- **Pi (object transport).** Pi computes the replay route before it calls the
+  gateway, and that route includes the wire model id. Pi therefore routes in its
+  own model binding (`piDurable/gatewayModelBinding.ts`). Each step binds the
+  routed real model, as a pending tool continuation already does, and reuses one
+  binding per model. The attempt reaches `AgentGatewayContext.routingAttempt`
+  through an `AsyncLocalStorage` scope, because one binding serves every attempt
+  on its model. When that attempt reports a failure
+  before commitment that the router's policy moves on from, `openObjectMessage`
+  rejects with `AttemptSwitchError`. Pi then drops that attempt's events and binds
+  the next model. A root step that answers reports its model with the step's usage
+  as `answeredModel` message metadata, so the reply's snapshot records the model
+  of the last step that answered. Claude Code steps do not report it, and their
+  replies keep the Auto name.
+
+After commitment, nothing moves to another model. External CLI runtimes and
+OpenClaw write a real model into their launch configuration and never send Auto.
+
 ## Adapter system
 
 Two independent dialect axes, chosen by `inputFormat` / `outputFormat`:

@@ -12,7 +12,12 @@ export type { RequestFeature } from './params/feature'
 export type { NativeFileSupport } from './params/nativeFileSupport'
 export { buildApiKeyFallbackModels } from './retry/buildApiKeyFallbackModels'
 export { buildFallbackModels } from './retry/buildFallbackModels'
-export { createRetryableWrap, type FallbackResolver } from './retry/createRetryableWrap'
+export {
+  createRetryableWrap,
+  type CreateRetryableWrapOptions,
+  type FallbackResolver,
+  type ModelAttemptPolicy
+} from './retry/createRetryableWrap'
 export {
   planModelTransportRetry,
   readImageMaxRetries,

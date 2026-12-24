@@ -34,6 +34,7 @@ import { useClassicLayoutRightPaneOpen } from '@renderer/hooks/useClassicLayoutR
 import { useComposerFocusRequest } from '@renderer/hooks/useComposerFocusRequest'
 import { useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { ResourceListRevealPayload } from '@renderer/services/resourceListRevealEvents'
 import { toast } from '@renderer/services/toast'
@@ -95,10 +96,12 @@ function isSystemWorkspaceSession(session: AgentSessionEntity | null | undefined
 }
 
 const AgentPage = () => {
+  const minimalMode = useIsMinimalHome()
+  const [minimalPaneOpen, setMinimalPaneOpen] = useState(true)
   const [showSidebar, setShowSidebar] = usePreference('topic.tab.show')
   const [sessionDisplayMode, setSessionDisplayMode] = usePreference('agent.session.display_mode')
   const [panePosition, setPanePosition] = usePreference('agent.session.position')
-  const isClassicSessionLayout = sessionDisplayMode === 'agent'
+  const isClassicSessionLayout = !minimalMode && sessionDisplayMode === 'agent'
   const routeSearch = agentsRouteApi.useSearch<AppRouter>()
   const navigate = useNavigate()
   const { t } = useTranslation()
@@ -129,8 +132,8 @@ const AgentPage = () => {
     toggleShellPane,
     handlePaneAutoCollapseChange
   } = useConversationShellPaneState({
-    persistedPaneOpen: showSidebar,
-    setPersistedPaneOpen: setShowSidebar
+    persistedPaneOpen: minimalMode ? minimalPaneOpen : showSidebar,
+    setPersistedPaneOpen: minimalMode ? setMinimalPaneOpen : setShowSidebar
   })
   const sessionListPosition: TopicTabPosition =
     !isWindowFrame && isClassicSessionLayout && panePosition === 'right' ? 'right' : 'left'
@@ -558,6 +561,17 @@ const AgentPage = () => {
     setMissingAgentSelection(true)
   }, [clearActiveSession, clearLocate, closeHistoryRecords])
 
+  const handleCreateSessionForAgent = useCallback(
+    (agentId: string) => {
+      const workspaceId =
+        visibleSession?.agentId === agentId && isUserWorkspaceSession(visibleSession)
+          ? visibleSession.workspaceId
+          : undefined
+      return resolveEmptySession(agentId, workspaceId ? { type: AGENT_WORKSPACE_TYPE.USER, workspaceId } : undefined)
+    },
+    [resolveEmptySession, visibleSession]
+  )
+
   const handleMissingAgentSelectionAgentChange = useCallback(
     async (agentId: string | null) => {
       if (!agentId) return
@@ -874,6 +888,13 @@ const AgentPage = () => {
     },
     [closeHistoryRecords, setActiveSessionAndClearTransient]
   )
+  const handleMinimalSessionActivation = useCallback(
+    (session: AgentSessionEntity, created: boolean) => {
+      if (created) activateSession(session)
+      else setActiveSessionAndClearTransient(session.id, session)
+    },
+    [activateSession, setActiveSessionAndClearTransient]
+  )
   // After deleting the active agent, settle on the latest remaining session or the empty route.
   const handleActiveAgentDeleted = useCallback(
     async (deletedAgentId: string) => {
@@ -1013,8 +1034,10 @@ const AgentPage = () => {
         revealRequest={sessionRevealRequest}
         onOpenHistoryRecords={isWindowFrame ? undefined : openHistoryRecords}
         onCreateSession={createAndActivateEmptySession}
+        onCreateSessionForAgent={handleCreateSessionForAgent}
+        onActivateMinimalSession={handleMinimalSessionActivation}
         onShowMissingAgentSelection={showMissingAgentSelection}
-        onSetPanePosition={isWindowFrame ? undefined : setSessionListPosition}
+        onSetPanePosition={isWindowFrame || minimalMode ? undefined : setSessionListPosition}
         panePosition="left"
         onLocalPermanentDeletePendingChange={onLocalPermanentDeletePendingChange}
         setActiveSessionId={setActiveSessionAndClearTransient}
@@ -1088,7 +1111,7 @@ const AgentPage = () => {
             onFileNavigationRequestChange={handleFileNavigationRequestChange}
             requestFileNavigation={requestFileNavigation}
             paneManualToggle={paneManualToggle}
-            showResourceListControls
+            showResourceListControls={!minimalMode || isWindowFrame}
             sidebarOpen={shellPaneOpen}
             onSidebarToggle={toggleShellPane}
             missingAgentSelection={missingAgentSelection && !visibleSession}

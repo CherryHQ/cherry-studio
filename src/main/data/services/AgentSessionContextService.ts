@@ -65,82 +65,142 @@ class AgentSessionContextService {
     branchHeadId: string,
     preferredKind?: AgentSessionContextRuntimeKind
   ): BranchContextResolution {
-    const pathRows = tx.all<{
-      id: string
-      role: string
-      contextId: string | null
-      inputContextId: string | null
-      depth: number
-      stopHere: number
-    }>(sql`
-      WITH RECURSIVE path(id, parent_id, role, context_id, input_context_id, depth, stop_here) AS (
-        SELECT
-          m.id,
-          m.parent_id,
-          m.role,
-          m.context_id,
-          m.input_context_id,
-          0,
-          CASE WHEN m.role = 'root' OR EXISTS (
-            SELECT 1 FROM agent_session_message_part p WHERE p.message_id = m.id AND p.type = 'data-clear'
-          ) THEN 1 ELSE 0 END
-        FROM agent_session_message m
-        WHERE m.session_id = ${sessionId} AND m.id = ${branchHeadId}
-        UNION ALL
-        SELECT
-          parent.id,
-          parent.parent_id,
-          parent.role,
-          parent.context_id,
-          parent.input_context_id,
-          path.depth + 1,
-          CASE WHEN parent.role = 'root' OR EXISTS (
-            SELECT 1 FROM agent_session_message_part p WHERE p.message_id = parent.id AND p.type = 'data-clear'
-          ) THEN 1 ELSE 0 END
-        FROM path
-        JOIN agent_session_message parent ON parent.session_id = ${sessionId} AND parent.id = path.parent_id
-        WHERE path.stop_here = 0
-      )
-      SELECT id, role, context_id AS contextId, input_context_id AS inputContextId, depth, stop_here AS stopHere
-      FROM path
-      ORDER BY depth ASC
-    `)
-
-    const hasVisibleHistory = pathRows.some(
-      (row) => row.stopHere === 0 && (row.role === 'user' || row.role === 'assistant')
-    )
-
-    let contextRow: AgentSessionContextRow | undefined
-    if (pathRows.length > 0) {
-      const sessionContexts = tx.select().from(contexts).where(eq(contexts.sessionId, sessionId)).all()
-      const byId = new Map(sessionContexts.map((row) => [row.id, row]))
-      const rank = (ctx: AgentSessionContextRow) =>
-        (preferredKind && ctx.runtimeKind === preferredKind ? 0 : 2) + (ctx.status === 'active' ? 0 : 1)
-      const compareCandidates = (a: AgentSessionContextRow, b: AgentSessionContextRow) =>
-        rank(a) - rank(b) || b.createdAt - a.createdAt || b.id.localeCompare(a.id)
-      const handoffByMessageId = new Map<string, AgentSessionContextRow[]>()
-      for (const ctx of sessionContexts) {
-        if (ctx.parentContextId !== null || ctx.status === 'reclaimable' || ctx.handoffCutoffMessageId === null) {
-          continue
+    const sessionContexts = tx.select().from(contexts).where(eq(contexts.sessionId, sessionId)).all()
+    const byId = new Map(sessionContexts.map((row) => [row.id, row]))
+    const rank = (ctx: AgentSessionContextRow) =>
+      (preferredKind && ctx.runtimeKind === preferredKind ? 0 : 2) + (ctx.status === 'active' ? 0 : 1)
+    const compareCandidates = (a: AgentSessionContextRow, b: AgentSessionContextRow) =>
+      rank(a) - rank(b) || b.createdAt - a.createdAt || b.id.localeCompare(a.id)
+    const handoffByMessageId = new Map<string, AgentSessionContextRow[]>()
+    let hasLiveContext = false
+    let hasActivePreferred = false
+    for (const ctx of sessionContexts) {
+      if (ctx.status !== 'reclaimable') {
+        hasLiveContext = true
+        if (preferredKind && ctx.status === 'active' && ctx.runtimeKind === preferredKind) {
+          hasActivePreferred = true
         }
-        const bucket = handoffByMessageId.get(ctx.handoffCutoffMessageId)
-        if (bucket) bucket.push(ctx)
-        else handoffByMessageId.set(ctx.handoffCutoffMessageId, [ctx])
       }
-      for (const bucket of handoffByMessageId.values()) bucket.sort(compareCandidates)
+      if (ctx.parentContextId !== null || ctx.status === 'reclaimable' || ctx.handoffCutoffMessageId === null) {
+        continue
+      }
+      const bucket = handoffByMessageId.get(ctx.handoffCutoffMessageId)
+      if (bucket) bucket.push(ctx)
+      else handoffByMessageId.set(ctx.handoffCutoffMessageId, [ctx])
+    }
+    for (const bucket of handoffByMessageId.values()) bucket.sort(compareCandidates)
 
-      const ordered: AgentSessionContextRow[] = []
-      const seenIds = new Set<string>()
-      const pushCandidate = (candidate: AgentSessionContextRow | undefined) => {
-        if (!candidate || candidate.status === 'reclaimable' || seenIds.has(candidate.id)) return
-        seenIds.add(candidate.id)
-        ordered.push(candidate)
+    const ordered: AgentSessionContextRow[] = []
+    const seenIds = new Set<string>()
+    let matchingActivePreferred: AgentSessionContextRow | undefined
+    const pushCandidate = (candidate: AgentSessionContextRow | undefined) => {
+      if (!candidate || candidate.status === 'reclaimable' || seenIds.has(candidate.id)) return
+      seenIds.add(candidate.id)
+      ordered.push(candidate)
+      if (
+        ordered.length > 1 &&
+        !matchingActivePreferred &&
+        preferredKind &&
+        candidate.status === 'active' &&
+        candidate.runtimeKind === preferredKind
+      ) {
+        matchingActivePreferred = candidate
       }
-      for (const row of pathRows) {
+    }
+
+    const canStopEarly = () => {
+      if (!hasVisibleHistory) return false
+      if (!hasLiveContext) return true
+      if (ordered.length === 0) return false
+      const first = ordered[0]
+      if (first.status === 'pending' && preferredKind && first.runtimeKind !== preferredKind && hasActivePreferred) {
+        return matchingActivePreferred !== undefined
+      }
+      return true
+    }
+
+    let hasVisibleHistory = false
+    let sawAnyRow = false
+    let startId: string | null = branchHeadId
+    let chunkSize = 16
+    const visited = new Set<string>()
+
+    // Walk in bounded chunks so long sessions resolve the nearest branch context in O(1) without walking to root.
+    while (startId && !visited.has(startId)) {
+      const chunk = tx.all<{
+        id: string
+        parentId: string | null
+        role: string
+        contextId: string | null
+        inputContextId: string | null
+        stopHere: number
+      }>(sql`
+        WITH RECURSIVE path(id, parent_id, role, context_id, input_context_id, depth, stop_here) AS (
+          SELECT
+            m.id,
+            m.parent_id,
+            m.role,
+            m.context_id,
+            m.input_context_id,
+            0,
+            CASE WHEN m.role = 'root' OR EXISTS (
+              SELECT 1 FROM agent_session_message_part p WHERE p.message_id = m.id AND p.type = 'data-clear'
+            ) THEN 1 ELSE 0 END
+          FROM agent_session_message m
+          WHERE m.session_id = ${sessionId} AND m.id = ${startId}
+          UNION ALL
+          SELECT
+            parent.id,
+            parent.parent_id,
+            parent.role,
+            parent.context_id,
+            parent.input_context_id,
+            path.depth + 1,
+            CASE WHEN parent.role = 'root' OR EXISTS (
+              SELECT 1 FROM agent_session_message_part p WHERE p.message_id = parent.id AND p.type = 'data-clear'
+            ) THEN 1 ELSE 0 END
+          FROM path
+          JOIN agent_session_message parent ON parent.session_id = ${sessionId} AND parent.id = path.parent_id
+          WHERE path.stop_here = 0 AND path.parent_id IS NOT NULL AND path.depth < ${chunkSize - 1}
+        )
+        SELECT id, parent_id AS parentId, role, context_id AS contextId, input_context_id AS inputContextId, stop_here AS stopHere
+        FROM path
+        ORDER BY depth ASC
+      `)
+
+      if (chunk.length === 0) break
+      sawAnyRow = true
+      let nextStart: string | null = null
+      let stopped = false
+      for (const row of chunk) {
+        if (visited.has(row.id)) {
+          stopped = true
+          break
+        }
+        visited.add(row.id)
+        if (row.stopHere === 0 && (row.role === 'user' || row.role === 'assistant')) {
+          hasVisibleHistory = true
+        }
         for (const ctx of handoffByMessageId.get(row.id) ?? []) pushCandidate(ctx)
         if (row.contextId) pushCandidate(byId.get(row.contextId))
         if (row.inputContextId) pushCandidate(byId.get(row.inputContextId))
+        if (row.stopHere !== 0 || row.parentId === null) {
+          stopped = true
+          break
+        }
+        nextStart = row.parentId
+        if (canStopEarly()) {
+          stopped = true
+          break
+        }
       }
+      if (stopped || !nextStart) break
+      startId = nextStart
+      chunkSize = Math.min(chunkSize * 8, 4096)
+    }
+
+    let contextRow: AgentSessionContextRow | undefined
+    if (sawAnyRow) {
       if (ordered.length === 0) {
         const unattached = sessionContexts
           .filter(
@@ -225,6 +285,38 @@ class AgentSessionContextService {
       .innerJoin(contexts, eq(contexts.id, contextCheckpoints.contextId))
       .where(eq(contexts.sessionId, sessionId))
       .all()
+  }
+
+  listCheckpointsByMessagesTx(tx: DbOrTx, sessionId: string, messageIds: readonly string[]) {
+    if (messageIds.length === 0) return []
+    const rows: Array<{
+      contextId: string
+      messageId: string
+      checkpoint: unknown
+      contextStatus: AgentSessionContextRow['status']
+      runtimeKind: AgentSessionContextRow['runtimeKind']
+      durableStoreId: string | null
+    }> = []
+    for (let i = 0; i < messageIds.length; i += 500) {
+      rows.push(
+        ...tx
+          .select({
+            contextId: contextCheckpoints.contextId,
+            messageId: contextCheckpoints.messageId,
+            checkpoint: contextCheckpoints.checkpoint,
+            contextStatus: contexts.status,
+            runtimeKind: contexts.runtimeKind,
+            durableStoreId: contexts.durableStoreId
+          })
+          .from(contextCheckpoints)
+          .innerJoin(contexts, eq(contexts.id, contextCheckpoints.contextId))
+          .where(
+            and(eq(contexts.sessionId, sessionId), inArray(contextCheckpoints.messageId, messageIds.slice(i, i + 500)))
+          )
+          .all()
+      )
+    }
+    return rows
   }
 
   activateContextTx(

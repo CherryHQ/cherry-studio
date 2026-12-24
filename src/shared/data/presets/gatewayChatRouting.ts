@@ -105,11 +105,13 @@ const GATEWAY_MODEL_ROUTERS: Partial<Record<string, (modelId: string) => Gateway
   [SystemProviderIds.dmxapi]: resolveDmxapiChatRoute
 }
 
+function resolveModelRouter(providerId: string | undefined): ((modelId: string) => GatewayModelRoute) | undefined {
+  return providerId && Object.hasOwn(GATEWAY_MODEL_ROUTERS, providerId) ? GATEWAY_MODEL_ROUTERS[providerId] : undefined
+}
+
 /** Resolve a gateway's per-model wire route from data available in both main and renderer. */
 export function resolveGatewayChatRoute(provider: Provider, model: Model): GatewayModelRoute | undefined {
-  const router =
-    GATEWAY_MODEL_ROUTERS[provider.id] ??
-    (provider.presetProviderId ? GATEWAY_MODEL_ROUTERS[provider.presetProviderId] : undefined)
+  const router = resolveModelRouter(provider.id) ?? resolveModelRouter(provider.presetProviderId)
   const route = router?.(model.apiModelId ?? model.id)
   return route && provider.endpointConfigs?.[route.endpointType] ? route : undefined
 }

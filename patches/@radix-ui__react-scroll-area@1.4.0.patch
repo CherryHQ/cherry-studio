@@ -1,7 +1,31 @@
 diff --git a/dist/index.js b/dist/index.js
+index 26fefcd9eafb2d7da77f633c4f56b95065d78c0f..f9dd58a93d3270af2e7d175a65bca10734d0432e 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -688,7 +688,11 @@
+@@ -585,6 +585,8 @@ var ScrollAreaScrollbarImpl = /* @__PURE__ */ React2.forwardRef(/* @__PURE__ */
+   const prevWebkitUserSelectRef = React2.useRef("");
+   const viewport = context.viewport;
+   const maxScrollPos = sizes.content - sizes.viewport;
++  const maxScrollPosRef = React2.useRef(maxScrollPos);
++  maxScrollPosRef.current = maxScrollPos;
+   const handleWheelScroll = (0, import_react_use_callback_ref.useCallbackRef)(onWheelScroll);
+   const handleThumbPositionChange = (0, import_react_use_callback_ref.useCallbackRef)(onThumbPositionChange);
+   const handleResize = useDebounceCallback(onResize, 10);
+@@ -600,11 +602,11 @@ var ScrollAreaScrollbarImpl = /* @__PURE__ */ React2.forwardRef(/* @__PURE__ */
+     const handleWheel = /* @__PURE__ */ __name((event) => {
+       const element = event.target;
+       const isScrollbarWheel = scrollbar?.contains(element);
+-      if (isScrollbarWheel) handleWheelScroll(event, maxScrollPos);
++      if (isScrollbarWheel) handleWheelScroll(event, maxScrollPosRef.current);
+     }, "handleWheel");
+     document.addEventListener("wheel", handleWheel, { passive: false });
+     return () => document.removeEventListener("wheel", handleWheel, { passive: false });
+-  }, [viewport, scrollbar, maxScrollPos, handleWheelScroll]);
++  }, [viewport, scrollbar, handleWheelScroll]);
+   React2.useEffect(handleThumbPositionChange, [sizes, handleThumbPositionChange]);
+   useResizeObserver(scrollbar, handleResize);
+   useResizeObserver(context.content, handleResize);
+@@ -688,7 +690,11 @@ var ScrollAreaThumbImpl = /* @__PURE__ */ React2.forwardRef(
          }, "handleScroll");
          onThumbPositionChange();
          viewport.addEventListener("scroll", handleScroll);
@@ -15,9 +39,33 @@ diff --git a/dist/index.js b/dist/index.js
      }, [scrollAreaContext.viewport, debounceScrollEnd, onThumbPositionChange]);
      return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
 diff --git a/dist/index.mjs b/dist/index.mjs
+index ff19cad38c3750388aa58a275101805c36475b9e..39e501959fa56ebc7aea61e90a8c87812eb6fbf7 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -642,7 +642,11 @@
+@@ -539,6 +539,8 @@ var ScrollAreaScrollbarImpl = /* @__PURE__ */ React2.forwardRef(/* @__PURE__ */
+   const prevWebkitUserSelectRef = React2.useRef("");
+   const viewport = context.viewport;
+   const maxScrollPos = sizes.content - sizes.viewport;
++  const maxScrollPosRef = React2.useRef(maxScrollPos);
++  maxScrollPosRef.current = maxScrollPos;
+   const handleWheelScroll = useCallbackRef(onWheelScroll);
+   const handleThumbPositionChange = useCallbackRef(onThumbPositionChange);
+   const handleResize = useDebounceCallback(onResize, 10);
+@@ -554,11 +556,11 @@ var ScrollAreaScrollbarImpl = /* @__PURE__ */ React2.forwardRef(/* @__PURE__ */
+     const handleWheel = /* @__PURE__ */ __name((event) => {
+       const element = event.target;
+       const isScrollbarWheel = scrollbar?.contains(element);
+-      if (isScrollbarWheel) handleWheelScroll(event, maxScrollPos);
++      if (isScrollbarWheel) handleWheelScroll(event, maxScrollPosRef.current);
+     }, "handleWheel");
+     document.addEventListener("wheel", handleWheel, { passive: false });
+     return () => document.removeEventListener("wheel", handleWheel, { passive: false });
+-  }, [viewport, scrollbar, maxScrollPos, handleWheelScroll]);
++  }, [viewport, scrollbar, handleWheelScroll]);
+   React2.useEffect(handleThumbPositionChange, [sizes, handleThumbPositionChange]);
+   useResizeObserver(scrollbar, handleResize);
+   useResizeObserver(context.content, handleResize);
+@@ -642,7 +644,11 @@ var ScrollAreaThumbImpl = /* @__PURE__ */ React2.forwardRef(
          }, "handleScroll");
          onThumbPositionChange();
          viewport.addEventListener("scroll", handleScroll);

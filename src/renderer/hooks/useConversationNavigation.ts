@@ -9,7 +9,7 @@ import { getSidebarApp } from '@renderer/utils/sidebar'
 
 export interface ConversationNavigation {
   /**
-   * Open a new tab on the conversation's own URL. Detached windows return
+   * Open the conversation in a new tab by default. Pass forceNew: false to reuse its exact route. Detached windows return
    * `undefined` instead of creating a hidden internal tab.
    */
   openConversationTab: (key: string, title?: string, options?: { forceNew?: boolean }) => string | undefined
@@ -29,11 +29,12 @@ function openConversationTabImpl(
   tabs: TabsContextValue | null,
   appId: ConversationAppId,
   key: string,
-  title?: string
+  title?: string,
+  forceNew = true
 ): string | undefined {
   const app = getSidebarApp(appId)
   if (!tabs || !app?.conversationRoute) return
-  return tabs.openTab(app.conversationRoute.urlForKey(key), { forceNew: true, title })
+  return tabs.openTab(app.conversationRoute.urlForKey(key), { forceNew, title })
 }
 
 function openConversationWindowImpl(appId: ConversationAppId, key: string, title?: string): void {
@@ -64,8 +65,8 @@ export function useConversationNavigation(appId: ConversationAppId): Conversatio
 
   return useMemo<ConversationNavigation>(
     () => ({
-      openConversationTab: (key, title) =>
-        isDetachedWindowFrame ? undefined : openConversationTabImpl(tabs, appId, key, title),
+      openConversationTab: (key, title, options) =>
+        isDetachedWindowFrame ? undefined : openConversationTabImpl(tabs, appId, key, title, options?.forceNew),
       openConversation: (key, title) => {
         if (tabs && !isDetachedWindowFrame) return openConversationTabImpl(tabs, appId, key, title)
         openConversationWindowImpl(appId, key, title)

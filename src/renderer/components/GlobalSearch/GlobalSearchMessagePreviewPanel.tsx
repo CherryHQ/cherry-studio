@@ -43,6 +43,7 @@ export type GlobalSearchMessagePreviewTarget =
     }
 
 interface GlobalSearchMessagePreviewPanelProps {
+  minimal?: boolean
   className?: string
   searchQuery: string
   target: GlobalSearchMessagePreviewTarget
@@ -83,12 +84,6 @@ function getPreviewTopic(target: GlobalSearchMessagePreviewTarget): Topic {
     updatedAt: target.createdAt ?? '',
     messages: []
   }
-}
-
-function getTargetMessageType(target: GlobalSearchMessagePreviewTarget) {
-  return target.sourceType === 'topic'
-    ? 'globalSearch.messageSearch.sources.topic'
-    : 'globalSearch.messageSearch.sources.session'
 }
 
 function getMessageRoleLabelKey(role: string) {
@@ -250,6 +245,7 @@ function estimatePreviewMessageSize() {
 }
 
 export function GlobalSearchMessagePreviewPanel({
+  minimal = false,
   className,
   searchQuery,
   target,
@@ -399,19 +395,20 @@ export function GlobalSearchMessagePreviewPanel({
     return () => window.cancelAnimationFrame(frame)
   }, [activeMessageId, activeMessageIndex])
 
+  const conversation = minimal || target.sourceType === 'topic'
   return (
     <aside className={cn('relative flex min-h-0 flex-col bg-background', className)}>
       <div className="flex h-14 shrink-0 items-center gap-3 border-border-subtle border-b px-5">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted/50 text-muted-foreground">
-          {target.sourceType === 'topic' ? (
-            <MessageSquare className="size-4" />
-          ) : (
-            <MousePointerClick className="size-4" />
-          )}
+          {conversation ? <MessageSquare className="size-4" /> : <MousePointerClick className="size-4" />}
         </span>
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium text-foreground text-sm">{target.title || t('common.unnamed')}</div>
-          <div className="text-muted-foreground text-xs">{t(getTargetMessageType(target))}</div>
+          <div className="text-muted-foreground text-xs">
+            {t(
+              conversation ? 'globalSearch.messageSearch.sources.topic' : 'globalSearch.messageSearch.sources.session'
+            )}
+          </div>
         </div>
         <button
           type="button"

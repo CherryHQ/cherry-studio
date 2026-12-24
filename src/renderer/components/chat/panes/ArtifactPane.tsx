@@ -38,6 +38,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePersistCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { EmptyState, LoadingState } from '@renderer/components/chat/primitives'
+import { useRightPaneTransparency } from '@renderer/components/chat/shell/RightPaneHost'
 import type { MenuAction } from '@renderer/components/command'
 import FileCommentBox from '@renderer/components/FileCommentBox'
 import type { LineComment } from '@renderer/components/FileEditor'
@@ -112,7 +113,8 @@ const ARTIFACT_FILE_TREE_ERROR_KEYS = {
 
 export { FILE_EDIT_MAX_SIZE_BYTES as ARTIFACT_PREVIEW_MAX_SIZE_BYTES } from '@renderer/hooks/useFileEditSession'
 
-const TOOLBAR_BUTTON_CLASS = 'text-muted-foreground hover:bg-accent hover:text-foreground'
+const TOOLBAR_BUTTON_CLASS =
+  'text-muted-foreground! hover:bg-accent hover:text-foreground! focus-visible:text-foreground!'
 const SPLIT_MIN_WIDTH_PX = 672
 
 function FilePaneSplit({
@@ -237,6 +239,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     onAttachPathToContext
   } = props
   const { t } = useTranslation()
+  const transparentPane = useRightPaneTransparency()
   const [paneElement, artifactPaneRef] = useState<HTMLDivElement | null>(null)
   const [paneSettings] = useFilePaneSettings()
   // Wide panes keep the tree beside the preview; narrow panes cover it with the preview overlay.
@@ -569,7 +572,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
             variant="ghost"
             size="icon-sm"
             className={cn(
-              'text-muted-foreground hover:bg-accent hover:text-foreground',
+              'text-muted-foreground! hover:bg-accent hover:text-foreground! focus-visible:text-foreground!',
               pickerActive && 'bg-accent text-foreground'
             )}
             aria-label={t('agent.preview_pane.pick_selection')}
@@ -723,6 +726,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     )
   ) : (
     <div
+      data-right-pane-header
       data-testid="artifact-pane-header"
       className="flex min-h-(--navbar-height) shrink-0 items-center gap-2 border-b-[0.5px] border-border px-2 [-webkit-app-region:no-drag]">
       {treeToggleOnRight ? null : treeToggle}
@@ -872,7 +876,10 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
         data-testid="artifact-file-preview-overlay"
         tabIndex={-1}
         onKeyDown={handleOverlayKeyDown}
-        className="absolute inset-0 z-20 flex min-h-0 flex-col overflow-hidden bg-chat-message-well-solid text-card-foreground">
+        className={cn(
+          'absolute inset-0 z-20 flex min-h-0 flex-col overflow-hidden text-card-foreground',
+          !transparentPane && 'bg-chat-message-well-solid'
+        )}>
         <FilePreviewToolbarPortalProvider>
           <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-b-[0.5px] border-border py-1 pr-2 pl-3">
             <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-medium text-foreground">
@@ -1011,6 +1018,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
           searchClearLabel={t('common.clear')}
           getMenuItems={getFileTreeMenuItems}
           showFolderIcons={false}
+          stickyFolders={!transparentPane}
           stuckFolderBackground="oklch(from var(--background) l c h / 1)"
           emptyState={
             <div className="px-2 py-3 text-xs text-muted-foreground">
@@ -1038,6 +1046,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
       getFileTreeMenuItems,
       trimmedFileSearch,
       workspacePath,
+      transparentPane,
       t
     ]
   )
@@ -1057,7 +1066,12 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   }
 
   const treeAside = (
-    <aside className={cn('flex h-full w-full flex-col overflow-hidden', isWide && !treePinned && 'hidden')}>
+    <aside
+      className={cn(
+        'flex h-full w-full flex-col overflow-hidden',
+        isWide && !treePinned && 'hidden',
+        transparentPane && !isWide && overlaySelection && !treeRevealed && 'invisible'
+      )}>
       <div className="flex h-10 shrink-0 items-center gap-2 border-b-[0.5px] border-border px-3">
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{paneTitle}</span>
         {!hasInvalidWorkspacePath && workspacePath && (

@@ -630,6 +630,9 @@ export type RendererPersistCacheSchema = {
   // Paid plan models last seen while signed in; the plans API needs a session, and the model picker
   // keeps offering them as locked rows after sign-out.
   'ui.cherry_cloud.plan_models': CherryCloudPlanModel[]
+  // A paid plan activation waiting for its first Auto policy read, with the chat, translate and quick assistant
+  // defaults seen at activation; losing it only skips one silent switch to Auto.
+  'feature.cherry_cloud.pending_auto_default': { accountId: string; defaultModelIds: Array<string | null> } | null
   // Disposable plugin UI persist cache partitioned by pluginId -> key.
   'plugin.ui_persist_cache': Record<string, Record<string, unknown>>
 }
@@ -705,6 +708,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.extensions.nav_guide_seen': false,
   'ui.agent.project_overview_guide_seen': false,
   'ui.cherry_cloud.plan_models': [],
+  'feature.cherry_cloud.pending_auto_default': null,
   'plugin.ui_persist_cache': {}
 }
 

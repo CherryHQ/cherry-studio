@@ -166,11 +166,11 @@ describe('getSessionToolTargets', () => {
     ])
   })
 
-  it('maps session_read onto the matching conversation surface', () => {
+  it('maps session_read onto the matching conversation surface with its title', () => {
     const agentView = toolView(
       'session_read',
       'cherry-tools',
-      JSON.stringify({ source: 'agent', sessionId: 'agent-session', messages: [] })
+      JSON.stringify({ source: 'agent', sessionId: 'agent-session', sessionName: 'Agent title', messages: [] })
     )
     expect(getSessionToolTargets(agentView)).toEqual([
       {
@@ -178,16 +178,27 @@ describe('getSessionToolTargets', () => {
         kind: 'read',
         renderKey: 'call-session_read',
         sessionId: 'agent-session',
-        sessionName: ''
+        sessionName: 'Agent title'
       }
     ])
 
     const topicView = toolView(
       'session_read',
       'cherry-tools',
-      JSON.stringify({ source: 'topic', sessionId: 'chat-topic', messages: [] })
+      JSON.stringify({ source: 'topic', sessionId: 'chat-topic', sessionName: 'Chat title', messages: [] })
     )
-    expect(getSessionToolTargets(topicView)).toMatchObject([{ conversationType: 'assistant', sessionId: 'chat-topic' }])
+    expect(getSessionToolTargets(topicView)).toMatchObject([
+      { conversationType: 'assistant', sessionId: 'chat-topic', sessionName: 'Chat title' }
+    ])
+  })
+
+  it('keeps an untitled read target empty for the localized renderer fallback', () => {
+    const view = toolView(
+      'session_read',
+      'cherry-tools',
+      JSON.stringify({ source: 'agent', sessionId: 'agent-session', sessionName: '  ', messages: [] })
+    )
+    expect(getSessionToolTargets(view)).toMatchObject([{ sessionName: '' }])
   })
 
   it('renders no read target for temporary conversations', () => {

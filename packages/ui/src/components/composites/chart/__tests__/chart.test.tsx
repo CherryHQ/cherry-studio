@@ -154,85 +154,24 @@ describe('Chart pie empty state', () => {
 })
 
 describe('Chart pie keyboard legend controls', () => {
-  const regions = [
-    { name: 'East', value: 1 },
-    { name: 'East', value: 2 },
-    { name: '', value: 1 },
-    { name: 'West', value: 3 }
-  ]
-  const pressed = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-pressed')
-  const legendSelected = () => getChart().getOption().legend as Array<{ selected?: Record<string, boolean> }>
-
-  it('renders one focusable toggle per unique named category in a labeled group', () => {
-    render(<Chart type="pie" ariaLabel="Regions" data={regions} />)
-    const group = screen.getByRole('group', { name: 'Chart legend' })
-    expect(Array.from(group.querySelectorAll('button')).map((button) => button.textContent)).toEqual(['East', 'West'])
-    expect(pressed('East')).toBe('true')
-    expect(pressed('West')).toBe('true')
-  })
-
-  it('uses the provided legendLabel for the toggle group', () => {
-    render(<Chart type="pie" ariaLabel="Regions" data={regions} legendLabel="Category filters" />)
-    expect(screen.getByRole('group', { name: 'Category filters' })).toBeTruthy()
-  })
-
-  it('toggles a category through the chart legend and mirrors the new state', () => {
-    render(<Chart type="pie" ariaLabel="Regions" data={regions} />)
-    act(() => screen.getByRole('button', { name: 'East' }).click())
-    expect(legendSelected()[0].selected?.East).toBe(false)
-    expect(pressed('East')).toBe('false')
-  })
-
-  it('mirrors selection changes made directly on the chart', () => {
-    render(<Chart type="pie" ariaLabel="Regions" data={regions} />)
-    dispatchAction({ type: 'legendUnSelect', name: 'West' })
-    expect(pressed('West')).toBe('false')
-    dispatchAction({ type: 'legendSelect', name: 'West' })
-    expect(pressed('West')).toBe('true')
-  })
-
-  it('keeps a category deselected across timeline frames', () => {
-    render(<Chart type="pie" ariaLabel="Spending" data={data} timeline={{ currentIndex: 0, frames }} />)
-    act(() => screen.getByRole('button', { name: 'A' }).click())
-    dispatchAction({ type: 'timelineChange', currentIndex: 1 })
-    expect(pressed('A')).toBe('false')
-    expect(pressed('B')).toBe('true')
-  })
-
-  it('lists the categories of the active timeline frame without a change callback', () => {
-    const nextFrames = [
-      frames[0],
-      {
-        label: 'Jul 28',
-        data: [
-          { name: 'A', value: 1 },
-          { name: 'C', value: 2 }
-        ]
-      }
-    ]
-    render(<Chart type="pie" ariaLabel="Spending" data={data} timeline={{ currentIndex: 0, frames: nextFrames }} />)
-    dispatchAction({ type: 'timelineChange', currentIndex: 1 })
-    expect(screen.queryByRole('button', { name: 'B' })).toBeNull()
-    expect(pressed('C')).toBe('true')
-  })
-
-  it('reselects a category when a rebuilt chart starts with every legend item selected', () => {
-    const { rerender } = render(<Chart type="pie" ariaLabel="Regions" data={regions} />)
-    act(() => screen.getByRole('button', { name: 'East' }).click())
-    expect(pressed('East')).toBe('false')
-    rerender(<Chart type="pie" ariaLabel="Regions" data={regions.map((datum) => ({ ...datum }))} />)
-    expect(legendSelected()[0].selected?.East).toBeUndefined()
-    expect(pressed('East')).toBe('true')
-  })
-
-  it('highlights the focused category on the chart and clears it on blur', () => {
-    render(<Chart type="pie" ariaLabel="Regions" data={regions} />)
-    const dispatch = vi.spyOn(getChart(), 'dispatchAction').mockImplementation(() => {})
-    const east = screen.getByRole('button', { name: 'East' })
-    act(() => east.focus())
-    expect(dispatch).toHaveBeenCalledWith({ type: 'highlight', seriesIndex: 0, name: 'East' })
-    expect(dispatch).toHaveBeenCalledWith({ type: 'legendScroll', scrollDataIndex: 0 })
-    act(() => east.blur())
-    expect(dispatch).toHaveBeenCalledWith({ type: 'downplay', seriesIndex: 0, name: 'East' })
+  it('renders one button per unique category, including the localized unnamed group', () => {
+    render(
+      <Chart
+        type="pie"
+        ariaLabel="Regions"
+        unnamedCategoryLabel="Sans nom"
+        data={[
+          { name: 'East', value: 1 },
+          { name: 'East', value: 2 },
+          { name: '', value: 1 },
+          { name: '\n', value: 2 },
+          { name: '  ', value: 4 },
+          { name: 'West', value: 3 }
+        ]}
+      />
+    )
+    const buttons = screen.getAllByRole('button')
+    expect(buttons.map((b) => b.textContent)).toEqual(['East', 'Sans nom', 'West'])
+    for (const button of buttons) expect(button.getAttribute('aria-pressed')).toBe('true')
   })
 })

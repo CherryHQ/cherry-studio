@@ -1,9 +1,11 @@
 import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from 'motion/react'
 import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactNode, RefObject } from 'react'
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, use, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useResizeDrag } from '@renderer/hooks/useResizeDrag'
 import { useWindowScopedPersistCache } from '@renderer/hooks/useWindowScopedPersistCache'
 import { cn } from '@renderer/utils/style'
@@ -52,6 +54,12 @@ export interface RightPaneSizingPolicy {
   readonly resetWidth?: number
   readonly onUserCommitWidth?: (width: number) => void
   readonly onResetWidth?: () => void
+}
+
+const RightPaneTransparencyContext = createContext(false)
+
+export function useRightPaneTransparency() {
+  return use(RightPaneTransparencyContext)
 }
 
 interface RightPaneFrameProps {
@@ -328,6 +336,8 @@ export function PersistentRightPaneHost({
   onDragClose
 }: PersistentRightPaneHostProps) {
   const { t } = useTranslation()
+  const minimalHome = useIsMinimalHome()
+  const isMacTransparentWindow = useMacTransparentWindow()
   const reduceMotion = useReducedMotion()
   const animationControls = useAnimationControls()
   const resolvedDefaultWidth = defaultWidth ?? (typeof width === 'number' ? width : ARTIFACT_RIGHT_PANE_DEFAULT_WIDTH)
@@ -527,6 +537,7 @@ export function PersistentRightPaneHost({
     animationControls.set(plan.motionState)
   }, [animationControls, cacheKey, dockedWidthExpression, effectiveWidth, phase, presetTravelActive, targetMode])
 
+  const transparent = minimalHome && isMacTransparentWindow
   const composerInset = useElevatedComposerInset(paneRef, fullWidthLayout)
   const closed = isClosedRightPanePhase(phase)
   const interactionHidden = targetMode === 'closed'
@@ -581,7 +592,7 @@ export function PersistentRightPaneHost({
               onResize: setPaneWidth,
               invert: true
             })}
-            className="group/right-pane-resize-handle absolute inset-y-0 right-full z-30 w-2 cursor-col-resize focus-visible:outline-none">
+            className="group/right-pane-resize-handle absolute inset-y-0 right-full z-30 w-2 cursor-col-resize [-webkit-app-region:no-drag] focus-visible:outline-none">
             <div className="absolute top-0 right-0 h-full w-0.5 bg-border opacity-0 transition-opacity group-hover/right-pane-resize-handle:opacity-100 group-focus-visible/right-pane-resize-handle:border-r-2 group-focus-visible/right-pane-resize-handle:border-ring group-focus-visible/right-pane-resize-handle:opacity-100 group-data-[resizing=true]/right-pane-resize-handle:bg-border-strong group-data-[resizing=true]/right-pane-resize-handle:opacity-100" />
           </div>
         )}
@@ -596,6 +607,7 @@ export function PersistentRightPaneHost({
         data-right-pane
         data-right-pane-mode={targetMode}
         data-right-pane-phase={phase}
+        data-transparent={transparent || undefined}
         data-resizing={pointerBlockedForResizing || undefined}
         data-shell-maximized-overlay={fullWidthLayout ? '' : undefined}
         className={cn(
@@ -609,15 +621,26 @@ export function PersistentRightPaneHost({
             composerInset === null ? undefined : ({ '--chat-composer-inset': `${composerInset}px` } as CSSProperties)
           }
           className={cn(
-            'relative h-full min-h-0 overflow-hidden bg-[image:var(--shell-conversation-top-background,none)]',
-            // Use the shell surface when the pane has its own space. Cover the chat in overlay phases.
-            reservesDockedSpace && !fullWidthLayout ? dockedPaneBackground : 'bg-chat-message-well-solid',
+            'relative h-full min-h-0 overflow-hidden pt-[var(--chat-right-pane-top-inset,0px)]',
+            !transparent && 'bg-[image:var(--shell-conversation-top-background,none)]',
+            transparent
+              ? 'bg-transparent [&_[data-right-pane-header]]:bg-transparent'
+              : reservesDockedSpace && !fullWidthLayout
+                ? dockedPaneBackground
+                : 'bg-chat-message-well-solid',
             !interactionHidden && 'pointer-events-auto',
             resizable && !fullWidthLayout && '[border-left:0.5px_solid_var(--border)]'
           )}>
           {/* Let document-level drag listeners keep receiving events over iframes. */}
-          <div className="h-full min-h-0 group-data-[resizing=true]/right-pane:pointer-events-none">
-            <ErrorBoundary>{children}</ErrorBoundary>
+          <div
+            className={cn(
+              'h-full min-h-0 group-data-[resizing=true]/right-pane:pointer-events-none',
+              minimalHome &&
+                '[&_[data-right-pane-header]]:[-webkit-app-region:drag] [&_[data-right-pane-header]_button]:[-webkit-app-region:no-drag]'
+            )}>
+            <RightPaneTransparencyContext value={transparent}>
+              <ErrorBoundary>{children}</ErrorBoundary>
+            </RightPaneTransparencyContext>
           </div>
         </div>
       </motion.div>

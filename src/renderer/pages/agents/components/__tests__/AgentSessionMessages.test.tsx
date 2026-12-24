@@ -1,7 +1,8 @@
-import { render } from '@testing-library/react'
-import type { PropsWithChildren } from 'react'
+import { render, screen } from '@testing-library/react'
+import type { PropsWithChildren, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import i18n from '@renderer/i18n/resolver'
 import { deriveCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 import AgentSessionMessages from '../AgentSessionMessages'
@@ -35,7 +36,7 @@ const provisioningSnapshotMock = vi.hoisted(() => ({
       pluginId: string
       text: string
       files: string[]
-      images?: string[]
+      images?: Array<{ url: string }>
       attached?: boolean
       logs: string[]
       stages: []
@@ -49,7 +50,9 @@ vi.mock('@renderer/components/chat/messages/MessageList', () => ({
 }))
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
-  MessageListProvider: ({ children }: PropsWithChildren) => <div data-testid="message-list-provider">{children}</div>
+  MessageListProvider: ({ children }: PropsWithChildren) => <div data-testid="message-list-provider">{children}</div>,
+  useMessageRenderConfig: () => ({ messageStyle: 'plain', presentation: 'standard', userName: 'Alice' }),
+  useMessageListMeta: () => ({ userProfile: { avatar: '🙂' } })
 }))
 
 vi.mock('@renderer/data/hooks/usePreference', () => ({
@@ -196,5 +199,41 @@ describe('AgentSessionMessages', () => {
       | { firstTurnActivity?: { messageId?: string } }
       | undefined
     expect(params?.firstTurnActivity?.messageId).toBe('edited-user-message')
+  })
+
+  it('does not render a duplicate preview on firstTurnActivity before reconcileSession clears preview fields', async () => {
+    await i18n.changeLanguage('en-US')
+    provisioningSnapshotMock.snapshot = {
+      ...provisioningSnapshotMock.snapshot,
+      activity: {
+        pluginId: 'vcs',
+        text: 'Duplicate preview text',
+        files: ['report.pdf'],
+        images: [{ url: 'file:///tmp/shot.png' }],
+        logs: [],
+        stages: [],
+        status: 'completed'
+      }
+    }
+    render(
+      <AgentSessionMessages
+        agentId="agent-1"
+        sessionId="session-1"
+        messages={[{ id: 'first-user-message', role: 'user' } as any]}
+        partsByMessageId={{}}
+        isLoading={false}
+      />
+    )
+
+    const params = useAgentMessageListProviderValueMock.mock.calls.at(-1)?.[0] as
+      | { firstTurnActivity?: { messageId?: string; content?: ReactNode }; afterMessages?: ReactNode }
+      | undefined
+    expect(params?.firstTurnActivity?.messageId).toBe('first-user-message')
+    render(<>{params?.firstTurnActivity?.content}</>)
+    expect(screen.queryByText('Duplicate preview text')).not.toBeInTheDocument()
+    expect(screen.queryByText('report.pdf')).not.toBeInTheDocument()
+    expect(
+      screen.getByText(`${i18n.t('agent.session.derived_workspace.menu_title')} · ${i18n.t('common.completed')}`)
+    ).toBeInTheDocument()
   })
 })

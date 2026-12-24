@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-claude-code",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Claude Code execution, observation and native archive adapter.",
   "license": "MIT",
   "repository": {

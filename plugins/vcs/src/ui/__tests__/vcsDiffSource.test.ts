@@ -24,15 +24,23 @@ function makeSourceContext(overrides?: {
   status?: ReturnType<typeof vi.fn>
   summary?: ReturnType<typeof vi.fn>
   fileDiff?: ReturnType<typeof vi.fn>
+  commits?: ReturnType<typeof vi.fn>
+  resolveTargetBranch?: ReturnType<typeof vi.fn>
+  getCurrentBranch?: ReturnType<typeof vi.fn>
   signal?: AbortSignal
   omitRpcClient?: boolean
 }): AgentDiffSourceContext {
   const rpc = {
+    worktree: {
+      getCurrentBranch: overrides?.getCurrentBranch ?? vi.fn().mockResolvedValue({ branch: null })
+    },
     changes: {
       turns: overrides?.turns ?? vi.fn().mockResolvedValue([]),
       status: overrides?.status ?? vi.fn(),
       summary: overrides?.summary ?? vi.fn(),
-      fileDiff: overrides?.fileDiff ?? vi.fn()
+      fileDiff: overrides?.fileDiff ?? vi.fn(),
+      commits: overrides?.commits ?? vi.fn().mockResolvedValue([]),
+      resolveTargetBranch: overrides?.resolveTargetBranch ?? vi.fn().mockResolvedValue({ branch: null })
     }
   }
 
@@ -185,6 +193,145 @@ describe('vcsDiffSource', () => {
         emptyMessage: 'tr:changes.empty'
       }
     ])
+  })
+
+  it('adds target-branch and commit scopes and maps their ids back to VCS scopes', async () => {
+    const resolveTargetBranch = vi.fn().mockResolvedValue({ branch: 'refs/heads/main' })
+    const getCurrentBranch = vi.fn().mockResolvedValue({ branch: 'feat/x' })
+    const commits = vi.fn().mockResolvedValue([
+      {
+        sha: 'abcdef1234567890',
+        shortSha: 'abcdef1',
+        subject: 'Fix bug',
+        author: 'Dev',
+        authoredAt: 1000
+      }
+    ])
+    const status = vi.fn().mockResolvedValue(makeStatus({ dirtyCount: 1, unstagedCount: 1 }))
+    const summary = vi.fn().mockResolvedValue([])
+    const fileDiff = vi.fn().mockResolvedValue({
+      path: 'src/a.ts',
+      previousPath: null,
+      kind: 'modified',
+      binary: false,
+      patch: '',
+      truncated: false
+    })
+    const ctx = makeSourceContext({ status, resolveTargetBranch, getCurrentBranch, commits, summary, fileDiff })
+
+    const scopes = await vcsDiffSource.listScopes(ctx)
+    expect(scopes).toEqual([
+      {
+        id: 'vcs:target:refs%2Fheads%2Fmain',
+        kind: 'comparison',
+        group: 'workspace',
+        label: 'tr:changes.compare_prefix main',
+        emptyMessage: 'tr:changes.empty.branch'
+      },
+      {
+        id: VCS_WORKING_SCOPE_ID,
+        kind: 'workspace',
+        group: 'workspace',
+        label: 'tr:changes.scope.working',
+        badge: '1',
+        emptyMessage: 'tr:changes.empty'
+      },
+      {
+        id: 'vcs:commit:abcdef1234567890',
+        kind: 'snapshot',
+        group: 'history',
+        label: 'Git · abcdef1 Fix bug',
+        emptyMessage: 'tr:changes.empty.commit'
+      }
+    ])
+    expect(resolveTargetBranch).toHaveBeenCalledWith({ workspacePath: '/repo', sessionId: 'sess-1' }, expect.anything())
+    expect(getCurrentBranch).toHaveBeenCalledWith({ workspacePath: '/repo' }, expect.anything())
+    expect(commits).toHaveBeenCalledWith(
+      { workspacePath: '/repo', baseRef: 'refs/heads/main', limit: 50 },
+      expect.anything()
+    )
+
+    await vcsDiffSource.listFiles(ctx, 'vcs:target:refs%2Fheads%2Fmain')
+    expect(summary).toHaveBeenLastCalledWith(
+      { workspacePath: '/repo', scope: { kind: 'target', targetBranch: 'refs/heads/main' } },
+      expect.anything()
+    )
+
+    await vcsDiffSource.listFiles(ctx, 'vcs:commit:abcdef1234567890')
+    expect(summary).toHaveBeenLastCalledWith(
+      { workspacePath: '/repo', scope: { kind: 'commit', sha: 'abcdef1234567890' } },
+      expect.anything()
+    )
+
+    await vcsDiffSource.loadFileDiff(ctx, 'vcs:target:refs%2Fheads%2Fmain', {
+      path: 'src/a.ts',
+      previousPath: null,
+      kind: 'modified',
+      additions: 1,
+      deletions: 1,
+      binary: false
+    })
+    expect(fileDiff).toHaveBeenLastCalledWith(
+      {
+        workspacePath: '/repo',
+        scope: { kind: 'target', targetBranch: 'refs/heads/main' },
+        filePath: 'src/a.ts'
+      },
+      expect.anything()
+    )
+  })
+
+  it('omits the target scope when target equals current and falls back to recent commits when the base range is empty', async () => {
+    const commits = vi
+      .fn()
+      .mockResolvedValue([
+        { sha: '1111222233334444', shortSha: '1111222', subject: 'Same branch commit', author: 'Dev', authoredAt: 1 }
+      ])
+    const sameBranchCtx = makeSourceContext({
+      status: vi.fn().mockResolvedValue(makeStatus()),
+      resolveTargetBranch: vi.fn().mockResolvedValue({ branch: 'main' }),
+      getCurrentBranch: vi.fn().mockResolvedValue({ branch: 'main' }),
+      commits
+    })
+
+    const sameBranchScopes = await vcsDiffSource.listScopes(sameBranchCtx)
+    expect(sameBranchScopes).toEqual([
+      {
+        id: 'vcs:commit:1111222233334444',
+        kind: 'snapshot',
+        group: 'history',
+        label: 'Git · 1111222 Same branch commit',
+        emptyMessage: 'tr:changes.empty.commit'
+      }
+    ])
+    expect(commits).toHaveBeenCalledWith({ workspacePath: '/repo', limit: 50 }, expect.anything())
+
+    commits.mockReset()
+    commits
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { sha: '4444333322221111', shortSha: '4444333', subject: 'Older commit', author: 'Dev', authoredAt: 1 }
+      ])
+    const fallbackCtx = makeSourceContext({
+      status: vi.fn().mockResolvedValue(makeStatus()),
+      resolveTargetBranch: vi.fn().mockResolvedValue({ branch: 'refs/heads/main' }),
+      getCurrentBranch: vi.fn().mockResolvedValue({ branch: 'feat/x' }),
+      commits
+    })
+    const fallbackScopes = await vcsDiffSource.listScopes(fallbackCtx)
+    expect(fallbackScopes).toContainEqual({
+      id: 'vcs:commit:4444333322221111',
+      kind: 'snapshot',
+      group: 'history',
+      label: 'Git · 4444333 Older commit',
+      emptyMessage: 'tr:changes.empty.commit'
+    })
+    expect(commits).toHaveBeenNthCalledWith(
+      1,
+      { workspacePath: '/repo', baseRef: 'refs/heads/main', limit: 50 },
+      expect.anything()
+    )
+    expect(commits).toHaveBeenNthCalledWith(2, { workspacePath: '/repo', limit: 30 }, expect.anything())
   })
 
   it('forwards workspace, scope, filePath, and signal in listFiles and loadFileDiff', async () => {

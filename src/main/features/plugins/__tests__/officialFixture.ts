@@ -9,7 +9,7 @@ import { OfficialPluginClient } from '../package/official/OfficialPluginClient'
 import { assetUrl, capabilityDigest, catalogUrl, catalogHeader } from '../package/official/trust'
 import { packFixture } from './npmFixture'
 
-export async function officialFixture() {
+export async function officialFixture(extraId?: string) {
   const catalog = generateKeyPairSync('ed25519')
   const host = {
     platform: 'linux-x64',
@@ -20,10 +20,12 @@ export async function officialFixture() {
   const assets = new Map<string, Buffer>()
   const releases: Release[] = []
   const manifest = JSON.parse(readFileSync('plugins/github/plugin.json', 'utf8'))
-  for (const version of ['1.0.0', '1.1.0', '1.2.0']) {
+  const targets = ['1.0.0', '1.1.0', '1.2.0'].map((version) => ({ name: manifest.name as string, version }))
+  if (extraId) targets.push({ name: extraId, version: '1.0.0' })
+  for (const { name, version } of targets) {
     const archive = packFixture(
       new Map([
-        ['plugin.json', Buffer.from(JSON.stringify({ ...manifest, version }))],
+        ['plugin.json', Buffer.from(JSON.stringify({ ...manifest, name, version }))],
         ...['server', 'ui'].map(
           (side) =>
             [`com.cherryai.studio/${side}/index.mjs`, Buffer.from('throw new Error("unexpected execution")')] as const
@@ -35,7 +37,7 @@ export async function officialFixture() {
     releases.push({
       integrity: archive.integrity,
       tarballLength: archive.bytes.length,
-      pluginId: manifest.name,
+      pluginId: name,
       version,
       sourceSha,
       channel: 'stable',
@@ -52,7 +54,7 @@ export async function officialFixture() {
       expiresAt: Math.floor(Date.now() / 1000) + 3600,
       releases,
       revocations: [],
-      minimumSafeVersions: { [manifest.name]: '1.0.0' },
+      minimumSafeVersions: Object.fromEntries(targets.map(({ name }) => [name, '1.0.0'])),
       ...change
     }
     const signed = await new FlattenedSign(Buffer.from(JSON.stringify(value)))

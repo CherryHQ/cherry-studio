@@ -11,7 +11,7 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MessageListProvider } from '../../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem, type MessageListProviderValue } from '../../types'
-import { BackgroundActivityProvider, BackgroundShellContext } from '../BackgroundShellContext'
+import { BackgroundShellContext } from '../BackgroundShellContext'
 import { MessagePartsScopeProvider } from '../MessagePartsContext'
 import MessagePartsRenderer from '../MessagePartsRenderer'
 
@@ -77,13 +77,11 @@ function tree(
   return (
     <MessageListProvider value={value}>
       <BackgroundShellContext value={new Set([...(earlier ? ['other'] : []), ...(background ? ['shell'] : [])])}>
-        <BackgroundActivityProvider>
-          {messages.slice(offscreen ? 1 : 0).map((row) => (
-            <MessagePartsScopeProvider key={row.id} messageId={row.id} parts={partsByMessageId[row.id]}>
-              <MessagePartsRenderer message={row} />
-            </MessagePartsScopeProvider>
-          ))}
-        </BackgroundActivityProvider>
+        {messages.slice(offscreen ? 1 : 0).map((row) => (
+          <MessagePartsScopeProvider key={row.id} messageId={row.id} parts={partsByMessageId[row.id]}>
+            <MessagePartsRenderer message={row} />
+          </MessagePartsScopeProvider>
+        ))}
       </BackgroundShellContext>
     </MessageListProvider>
   )
@@ -131,23 +129,57 @@ it('renders annotated reads directly in projected history without intent or seco
   }
 })
 
-it('preserves an explicit close when the first addressed command detaches', async () => {
+it('keeps a promoted background command in its original place inside the live group', async () => {
   const parts = [shell, read]
   const { reader, stop } = await project(parts)
-  const show = (promoted: boolean) => (
-    <ProjectionReaderProvider reader={reader}>{tree(parts, { background: promoted })}</ProjectionReaderProvider>
-  )
   try {
-    const { rerender } = render(show(false))
-    const header = () => screen.getByTestId('live-tool-group-header')
-    fireEvent.click(header())
-    rerender(show(true))
-    expect(header()).toHaveAttribute('aria-expanded', 'false')
+    render(
+      <ProjectionReaderProvider reader={reader}>
+        {tree(parts, { background: true, expandLiveToolSteps: false })}
+      </ProjectionReaderProvider>
+    )
+    const header = screen.getByTestId('live-tool-group-header')
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('pnpm test')).toBeNull()
+    fireEvent.click(header)
+    expect(header).toHaveAttribute('aria-expanded', 'true')
     expect(await screen.findByText('pnpm test')).toBeVisible()
+    expect(screen.getByText(i18n.t('message.tools.agent_background'))).toBeVisible()
+    expect(screen.queryByText('first line')).toBeNull()
     expect(screen.queryByText('Run the suite')).toBeNull()
   } finally {
     stop()
   }
+})
+
+it('counts a background command as settled for the completed group header', () => {
+  const runningShell = { ...shell, state: 'input-available', output: undefined } as CherryMessagePart
+  render(tree([runningShell, read], { background: true, live: false }))
+  const trigger = screen.getByTestId('completed-process-trigger')
+  expect(trigger).toHaveTextContent(i18n.t('message.tools.processed'))
+  expect(trigger).not.toHaveTextContent(i18n.t('local_agents.tool_result_unknown'))
+})
+
+it('keeps a completed background command row at its task status after the active snapshot clears', async () => {
+  const runningShell = { ...shell, state: 'input-available', output: undefined } as CherryMessagePart
+  const taskEvent = {
+    type: 'data-agent-task-event',
+    id: 'task-shell',
+    data: {
+      event: 'notification',
+      taskId: 'shell-task',
+      toolUseId: 'shell',
+      taskType: 'local_bash',
+      status: 'completed'
+    }
+  } as CherryMessagePart
+  const parts = [runningShell, taskEvent]
+  render(tree(parts, { live: false }))
+  const trigger = screen.getByTestId('completed-process-trigger')
+  expect(trigger).toHaveTextContent(i18n.t('message.tools.processed'))
+  fireEvent.click(trigger)
+  expect(await screen.findByText(i18n.t('message.tools.status.success'))).toBeVisible()
+  expect(screen.queryByTestId('tool-call-aborted-row')).toBeNull()
 })
 
 it('keeps the terminal reading position and displayed output when a running command detaches', async () => {
@@ -177,26 +209,22 @@ it('keeps the terminal reading position and displayed output when a running comm
   expect(viewport().textContent.startsWith(visible)).toBe(true)
   expect(viewport().scrollTop).toBe(42)
   rerender(tree(parts, { background: true, earlier: true, live: false }))
-  await screen.findByText('pnpm lint')
   const displayed = viewport().textContent
   rerender(tree(parts, { background: true, live: false }))
   expect(viewport().textContent.startsWith(displayed)).toBe(true)
   expect(viewport().scrollTop).toBe(42)
 })
 
-it('hands off motion from the foreground to just one background command across messages', async () => {
-  const { rerender, container } = render(tree([shell, read], { earlier: true, background: true }))
-  await screen.findByText('pnpm lint')
+it('keeps foreground motion on the live group while a background command stays static', async () => {
+  const { rerender, container } = render(tree([shell, read], { background: true }))
   await screen.findByText('pnpm test')
   const animated = () => container.querySelectorAll<HTMLElement>('.animation-shimmer')
   expect(animated()).toHaveLength(1)
   expect(screen.getByTestId('process-header')).toContainElement(animated()[0])
-  rerender(tree([shell, read], { earlier: true, background: true, live: false }))
-  expect(animated()).toHaveLength(1)
-  expect(animated()[0].closest('[data-block-id]')).toHaveTextContent('pnpm lint')
-  rerender(tree([shell, read], { earlier: true, offscreen: true, background: true, live: false }))
-  expect(animated()).toHaveLength(1)
-  expect(animated()[0].closest('[data-block-id]')).toHaveTextContent('pnpm test')
+  const shellRow = screen.getByText('pnpm test').closest<HTMLElement>('[data-block-id]')!
+  expect(shellRow.querySelector('.animation-shimmer')).toBeNull()
+  rerender(tree([shell, read], { background: true, live: false }))
+  expect(animated()).toHaveLength(0)
 })
 
 it('keeps the other search result open and focused when a preceding search fails', async () => {

@@ -331,6 +331,18 @@ describe('Agent create and configure tools', () => {
       expect(liveAgents()).toEqual([])
     })
 
+    it('accepts built-in plugin tool ids in disabledTools', async () => {
+      const result = await callBuiltinTool(assistantServer, 'create_agent', {
+        name: 'Reviewer',
+        instructions: 'Review.',
+        disabledTools: ['mcp__gen-ui__render_ui', 'mcp__web-search__web_search']
+      })
+
+      expect(result.isError, toolText(result)).not.toBe(true)
+      const agent = agentService.getAgent((result.structuredContent as { agentId: string }).agentId)!
+      expect(agent.disabledTools).toEqual(['mcp__gen-ui__render_ui', 'mcp__web-search__web_search'])
+    })
+
     it('refuses bypassPermissions', async () => {
       const result = await callBuiltinTool(assistantServer, 'create_agent', {
         name: 'Reviewer',

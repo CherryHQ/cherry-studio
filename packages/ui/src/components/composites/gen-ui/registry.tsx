@@ -2,17 +2,15 @@ import { defineCatalog, type Spec } from '@json-render/core'
 import { defineRegistry } from '@json-render/react'
 import { schema } from '@json-render/react/schema'
 import { Minus, TrendingDown, TrendingUp } from 'lucide-react'
-import { Children, type ReactNode, useId } from 'react'
+import { Children, type ReactNode, useId, useMemo } from 'react'
 import type * as z from 'zod'
 
 import {
-  composeGenUiMessage,
   genUiCatalog,
   type GenUiComponentName,
-  genUiMetricTone,
-  genUiPlaceholders,
-  type GenUiProps,
-  type GenUiView
+  type GenUiDocument,
+  type GenUiNode,
+  type GenUiNodeProps
 } from '@cherrystudio/gen-ui-protocol'
 import { Alert } from '@cherrystudio/ui/components/primitives/alert'
 import { Badge } from '@cherrystudio/ui/components/primitives/badge'
@@ -55,16 +53,17 @@ const DEFAULT_MISSING_FIELD_HINT =
 type Cell = string | number | null
 
 /**
- * Props the desktop components receive. Tabs gets its Tab labels, Grid learns which cells are still to
- * come, Image and Chart learn whether they are still being written, and Table gets cells ordered by
- * column, so no model-written object reaches json-render's `$`-expression resolution.
+ * Props the desktop components receive: each node's props as the protocol resolved them, plus what json-render
+ * needs. Tabs get their Tab labels because json-render hands them already rendered children, and Table gets
+ * cells ordered by column, so no model-written object reaches json-render's `$`-expression resolution. A Grid
+ * gets the cells of its current row that hold a placeholder, and a Button gets its node ID, under which the form
+ * keeps its state.
  */
-type RenderProps = { [K in GenUiComponentName]: GenUiProps<K> } & {
-  Grid: { waiting: number[] }
+type RenderProps = { [K in GenUiComponentName]: GenUiNodeProps<K> } & {
+  Grid: { placeholders: number[] }
   Tabs: { labels: string[] }
-  Image: { pending: boolean }
-  Chart: { pending: boolean }
-  Table: Omit<GenUiProps<'Table'>, 'rows'> & { cells: Cell[][] }
+  Table: Omit<GenUiNodeProps<'Table'>, 'rows'> & { cells: Cell[][] }
+  Button: { id: string }
 }
 
 // json-render reads catalog schemas only for prompts and types; elements arrive already read by the protocol.
@@ -75,47 +74,57 @@ const catalog = defineCatalog(schema, {
   actions: {}
 })
 
-/** Converts a protocol view into the json-render spec the desktop registry renders. */
-export function toRenderSpec(view: GenUiView, streaming = false): Spec {
-  const elements: Spec['elements'] = Object.fromEntries(
-    Object.values(view.elements).map((element) => {
-      let props: Record<string, unknown> = element.props
-      if (
-        element.type === 'Stack' &&
-        element.props.direction === 'horizontal' &&
-        element.props.wrap === undefined &&
-        element.children.length > 1 &&
-        element.children.every((id) => Object.hasOwn(view.elements, id) && view.elements[id].type === 'Button')
-      ) {
-        props = { ...element.props, wrap: true }
-      } else if (element.type === 'Tabs') {
-        const labels = element.children.map((id) => {
-          const tab = Object.hasOwn(view.elements, id) ? view.elements[id] : undefined
+function renderProps(node: GenUiNode, nodes: GenUiDocument['nodes']): Record<string, unknown> {
+  switch (node.type) {
+    case 'Stack': {
+      const { direction, wrap } = node.props
+      const buttonRow =
+        direction === 'horizontal' &&
+        wrap === undefined &&
+        node.children.length > 1 &&
+        node.children.every((id) => Object.hasOwn(nodes, id) && nodes[id].type === 'Button')
+      return buttonRow ? { ...node.props, wrap: true } : node.props
+    }
+    case 'Grid': {
+      // Only the row being written: a growing card would push the placeholders of later rows down.
+      const { columns, waiting } = node.props
+      const shown = node.children.length
+      const rowLeft = shown > 0 ? (columns - (shown % columns)) % columns : columns
+      const count = Math.min(waiting, rowLeft)
+      return { ...node.props, placeholders: Array.from({ length: count }, (_, index) => shown + index) }
+    }
+    case 'Tabs':
+      return {
+        labels: node.children.map((id) => {
+          const tab = Object.hasOwn(nodes, id) ? nodes[id] : undefined
           return tab?.type === 'Tab' ? tab.props.label : ''
         })
-        props = { labels }
-      } else if (element.type === 'Grid') {
-        // Only the row being written: a growing card would push the placeholders of later rows down.
-        const { columns } = element.props
-        const shown = element.children.length
-        const rowLeft = shown > 0 ? (columns - (shown % columns)) % columns : columns
-        const count = streaming ? Math.min(view.waiting?.get(element.id) ?? 0, rowLeft) : 0
-        props = { ...element.props, waiting: Array.from({ length: count }, (_, index) => shown + index) }
-      } else if (element.type === 'Image' || element.type === 'Chart') {
-        props = { ...element.props, pending: streaming && element.id === view.last }
-      } else if (element.type === 'Table') {
-        const { rows, ...rest } = element.props
-        props = {
-          ...rest,
-          cells: rows.map((row) =>
-            rest.columns.map((column) => (Object.hasOwn(row, column.key) ? (row[column.key] ?? null) : null))
-          )
-        }
       }
-      return [element.id, { type: element.type, props, children: element.children }]
-    })
+    case 'Table': {
+      const { rows, ...rest } = node.props
+      return {
+        ...rest,
+        cells: rows.map((row) =>
+          rest.columns.map((column) => (Object.hasOwn(row, column.key) ? (row[column.key] ?? null) : null))
+        )
+      }
+    }
+    case 'Button':
+      return { ...node.props, id: node.id }
+    default:
+      return node.props
+  }
+}
+
+/** Maps a document onto the json-render spec the desktop registry renders. */
+export function toRenderSpec(document: GenUiDocument): Spec {
+  const elements: Spec['elements'] = Object.fromEntries(
+    Object.values(document.nodes).map((node) => [
+      node.id,
+      { type: node.type, props: renderProps(node, document.nodes), children: node.children }
+    ])
   )
-  return { root: view.root, elements }
+  return { root: document.root, elements }
 }
 
 const GAP = { none: 'gap-0', xs: 'gap-1', sm: 'gap-2', md: 'gap-3', lg: 'gap-5' } as const
@@ -163,9 +172,9 @@ const METRIC_TONE = {
 } as const
 const BUTTON_VARIANT = { primary: 'default', secondary: 'secondary', outline: 'outline' } as const
 
-function useField<T>(field: { name: string; defaultValue?: T }) {
+function useField<T>(field: { name: string }) {
   const form = useGenUi()
-  const value = (form.valueOf(field.name) as T | undefined) ?? field.defaultValue
+  const value = form.state.values.get(field.name) as T | undefined
   return [value, (next: T) => form.setValue(field.name, next), form.interactive] as const
 }
 
@@ -209,7 +218,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     Grid: ({ props, children }) => (
       <div className={cn('grid min-w-0', COLUMNS[props.columns as keyof typeof COLUMNS], GAP[props.gap])}>
         {children}
-        {props.waiting.map((cell) => (
+        {props.placeholders.map((cell) => (
           <Skeleton key={cell} className="min-h-16 rounded-lg" />
         ))}
       </div>
@@ -275,7 +284,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
           <span className="text-xs text-muted-foreground">{props.label}</span>
           <span className="text-2xl font-semibold tabular-nums">{props.value}</span>
           {props.delta && (
-            <span className={cn('flex items-center gap-1 text-xs', METRIC_TONE[genUiMetricTone(props)])}>
+            <span className={cn('flex items-center gap-1 text-xs', METRIC_TONE[props.tone])}>
               {Icon && <Icon size={14} aria-hidden className="shrink-0" />}
               {props.delta}
             </span>
@@ -346,35 +355,38 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     },
     Divider: () => <Separator />,
     Chart: ({ props }) => {
-      const { chartLegendLabel } = useGenUi()
-      const className = cn('w-full', CHART_HEIGHT[props.height])
-      const ariaLabel = props.title ?? props.type
-      let chart: ReactNode
-      if (props.pending) {
-        chart = <Skeleton className={cn(className, 'rounded-lg')} />
-      } else if (props.type === 'pie') {
-        const values = props.series[0]?.values
-        chart =
-          values !== undefined && values.length === props.categories.length && values.every((v) => v === 0) ? (
-            <dl className={cn(className, 'min-w-0 space-y-1 overflow-y-auto text-sm')}>
-              {props.categories.map((category, index) => (
-                <div key={index} className="flex min-w-0 justify-between gap-2">
-                  <dt className="min-w-0 wrap-anywhere">{category}</dt>
-                  <dd className="shrink-0 tabular-nums">{values[index]}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
+      const { chartLegendLabel, chartUnnamedCategoryLabel } = useGenUi()
+      // Memoized so unrelated form edits reuse the chart element: a rebuilt option replaces the legend and restores hidden sectors.
+      const chart = useMemo(() => {
+        const className = cn('w-full', CHART_HEIGHT[props.height])
+        const ariaLabel = props.title ?? props.type
+        if (props.pending) return <Skeleton className={cn(className, 'rounded-lg')} />
+        if (props.type === 'pie') {
+          const values = props.series[0]?.values
+          if (values !== undefined && values.length === props.categories.length && values.every((v) => v === 0)) {
+            return (
+              <dl className={cn(className, 'min-w-0 space-y-1 overflow-y-auto text-sm')}>
+                {props.categories.map((category, index) => (
+                  <div key={index} className="flex min-w-0 justify-between gap-2">
+                    <dt className="min-w-0 wrap-anywhere">{category}</dt>
+                    <dd className="shrink-0 tabular-nums">{values[index]}</dd>
+                  </div>
+                ))}
+              </dl>
+            )
+          }
+          return (
             <Chart
               type="pie"
               ariaLabel={ariaLabel}
               className={className}
               data={props.categories.map((name, index) => ({ name, value: props.series[0]?.values[index] ?? 0 }))}
-              legendLabel={chartLegendLabel}
+              legendLabel={props.legendLabel ?? chartLegendLabel}
+              unnamedCategoryLabel={chartUnnamedCategoryLabel}
             />
           )
-      } else {
-        chart = (
+        }
+        return (
           <Chart
             type={props.type}
             ariaLabel={ariaLabel}
@@ -385,7 +397,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             stack={props.stacked ? 'total' : undefined}
           />
         )
-      }
+      }, [props, chartLegendLabel, chartUnnamedCategoryLabel])
       return (
         <figure className="flex min-w-0 flex-col gap-2">
           {props.title && <figcaption className="text-sm font-medium wrap-anywhere">{props.title}</figcaption>}
@@ -395,7 +407,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     },
     Input: ({ props }) => {
       const id = useId()
-      const [value = '', setValue, interactive] = useField(props)
+      const [value = '', setValue, interactive] = useField<string>(props)
       return (
         <FieldShell label={props.label} required={props.required} htmlFor={id}>
           {props.multiline ? (
@@ -421,7 +433,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     },
     Select: ({ props }) => {
       const id = useId()
-      const [value = '', setValue, interactive] = useField(props)
+      const [value = '', setValue, interactive] = useField<string>(props)
       return (
         <FieldShell label={props.label} required={props.required} htmlFor={id}>
           <Select value={value} onValueChange={setValue} disabled={!interactive}>
@@ -441,7 +453,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     },
     RadioGroup: ({ props }) => {
       const id = useId()
-      const [value = '', setValue, interactive] = useField(props)
+      const [value = '', setValue, interactive] = useField<string>(props)
       return (
         <FieldShell label={props.label} required={props.required} labelId={`${id}-label`}>
           <RadioGroup
@@ -463,7 +475,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     },
     CheckboxGroup: ({ props }) => {
       const id = useId()
-      const [value = [], setValue, interactive] = useField(props)
+      const [value = [], setValue, interactive] = useField<string[]>(props)
       return (
         <FieldShell label={props.label} required={props.required} labelId={`${id}-label`}>
           <div role="group" aria-labelledby={props.label ? `${id}-label` : undefined} className="grid gap-2">
@@ -495,12 +507,9 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     Button: ({ props }) => {
       const hintId = useId()
       const form = useGenUi()
-      const message = composeGenUiMessage(props.message, form.fields, form.valueOf)
-      const showMissingFieldHint =
-        !form.streaming &&
-        message === undefined &&
-        props.message !== undefined &&
-        genUiPlaceholders(props.message).some((name) => !form.fields.has(name))
+      const state = form.state.buttons.get(props.id)
+      const message = state?.message
+      const showMissingFieldHint = !form.streaming && state?.missingField === true
       const button = (
         <Button
           className="w-fit max-w-full min-w-0 shrink wrap-anywhere whitespace-normal"

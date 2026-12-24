@@ -57,6 +57,7 @@ jobs:
           allowed_bots: ${{ github.actor }}
           claude_args: >-
             --model ${{ vars.ANTHROPIC_MODEL }} --max-turns 30
+            --permission-mode bypassPermissions
             --tools "Bash,Edit,Glob,Grep,Read,Write"
             --allowedTools "Edit,Write,Bash(git diff:*),Bash(git status:*),Bash(pnpm exec vitest run:*),Bash(pnpm exec oxfmt:*),Bash(pnpm exec oxlint:*),Bash(pnpm check --no-tests --group:*)"
             --json-schema '{"type":"object","properties":{"verified":{"type":"boolean"},"summary":{"type":"string"}},"required":["verified","summary"],"additionalProperties":false}'

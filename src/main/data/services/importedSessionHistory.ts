@@ -73,6 +73,8 @@ export function findImportedSessionTx(tx: DbOrTx, source: string, originalSessio
     .get()?.session
 }
 
+const ORDERED_IMPORT_SOURCES = new Set(['workbuddy', 'claude-code', 'codex', 'dsh'])
+
 export function hasImportedMessageOrder(db: DbOrTx, sessionId: string): boolean {
   const prefix = messagePrefix + sessionId + ':'
   return Boolean(
@@ -88,6 +90,19 @@ export function hasImportedMessageOrder(db: DbOrTx, sessionId: string): boolean 
       .limit(1)
       .get()
   )
+}
+
+export function inspectSessionProvenance(db: DbOrTx, sessionId: string): { hasAny: boolean; hasOrdered: boolean } {
+  const prefix = messagePrefix + sessionId + ':'
+  const first = db
+    .select({ source: sql<string | null>`json_extract(${appStateTable.value}, '$.source')` })
+    .from(appStateTable)
+    .where(keyRange(prefix))
+    .limit(1)
+    .get()
+  if (!first) return { hasAny: false, hasOrdered: false }
+  if (first.source && ORDERED_IMPORT_SOURCES.has(first.source)) return { hasAny: true, hasOrdered: true }
+  return { hasAny: true, hasOrdered: hasImportedMessageOrder(db, sessionId) }
 }
 
 export function setImportedMetadataTx(tx: DbOrTx, sessionId: string, metadata: AgentSessionImportMetadata): void {

@@ -23110,6 +23110,16 @@
     {
       "capabilities": ["reasoning", "function-call", "structured-output", "image-recognition"],
       "contextWindow": 1048576,
+      "id": "hy4-1-flash",
+      "inputModalities": ["text", "image"],
+      "metadata": {},
+      "name": "Hunyuan 4.1 Flash",
+      "outputModalities": ["text"],
+      "ownedBy": "tencent"
+    },
+    {
+      "capabilities": ["reasoning", "function-call", "structured-output", "image-recognition"],
+      "contextWindow": 1048576,
       "family": "hy-flash",
       "id": "hy4-flash",
       "inputModalities": ["text", "image"],
@@ -27158,5 +27168,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "52c2bbda836c5054"
+  "version": "46c86ea26ec57129"
 }

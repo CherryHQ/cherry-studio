@@ -15,7 +15,8 @@ const mockRpcClient = {
   worktree: {
     getCurrentBranch: (...args: unknown[]) => mockGetCurrentBranch(...args),
     getCachedRefs: (...args: unknown[]) => mockGetCachedRefs(...args),
-    listRefs: (...args: unknown[]) => mockListRefs(...args)
+    listRefs: (...args: unknown[]) => mockListRefs(...args),
+    getBaseDefaults: vi.fn(async () => ({ startFromRemote: false, remote: null }))
   },
   branch: {
     inspectSwitch: vi.fn(),
@@ -185,6 +186,8 @@ describe('GitBranchStatusPill', () => {
     fireEvent.click(screen.getByTestId('git-branch-switcher-trigger'))
     await act(async () => {})
     expect(mockListRefs).toHaveBeenCalledTimes(2)
+    expect(mockListRefs.mock.calls[1][0].activeRef).toBeUndefined()
     expect(screen.getByTestId('git-branch-switcher-trigger').textContent).toBe('feature/refreshed')
+    expect(screen.getByTitle('feature/refreshed').getAttribute('aria-pressed')).toBe('true')
   })
 })

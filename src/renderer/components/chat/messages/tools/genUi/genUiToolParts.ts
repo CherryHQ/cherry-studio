@@ -1,9 +1,9 @@
 import { getToolName, isToolUIPart } from 'ai'
 
-import { buildGenUiView, isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
+import { isGenUiToolName, readGenUi } from '@cherrystudio/gen-ui-protocol'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { parsePartialToolInput } from '../model/textBudget'
+import { MAX_PARTIAL_JSON_LENGTH } from '../model/textBudget'
 import type { ToolCallView } from '../model/toolCallView'
 
 export function isGenUiToolResponse(view: ToolCallView): boolean {
@@ -16,10 +16,12 @@ export function isGenUiResultPart(part: CherryMessagePart): boolean {
   return isToolUIPart(part) && part.state !== 'output-error' && isGenUiToolName(getToolName(part))
 }
 
-/** The tool input as far as it has arrived; the renderer reads it leniently. */
-export function readGenUiInput(view: ToolCallView): unknown {
-  if (view.execution.phase === 'streaming-input' && view.execution.partialInput) {
-    return parsePartialToolInput(view.execution.partialInput)
+/** The tool input, as text while it is still arriving; the renderer reads it leniently. */
+export function genUiSource(view: ToolCallView): unknown {
+  const { execution } = view
+  if (execution.phase === 'streaming-input' && execution.partialInput) {
+    // Past this budget, re-reading the growing text on every delta would stall the stream.
+    return execution.partialInput.length > MAX_PARTIAL_JSON_LENGTH ? undefined : execution.partialInput
   }
   return view.input
 }
@@ -27,12 +29,12 @@ export function readGenUiInput(view: ToolCallView): unknown {
 export function projectGenUiPartForCopy(part: CherryMessagePart): CherryMessagePart {
   if (!isToolUIPart(part) || part.state === 'output-error' || !isGenUiToolName(getToolName(part))) return part
 
-  const view = buildGenUiView(part.input)
-  if (!view) return part
+  const document = readGenUi(part.input)
+  if (!document) return part
 
   const lines: string[] = []
   const visit = (id: string) => {
-    const element = view.elements[id]
+    const element = document.nodes[id]
     switch (element.type) {
       case 'Card':
         if (element.props.title) lines.push(element.props.title)
@@ -54,6 +56,6 @@ export function projectGenUiPartForCopy(part: CherryMessagePart): CherryMessageP
     }
     element.children.forEach(visit)
   }
-  visit(view.root)
+  visit(document.root)
   return lines.length ? { type: 'text', text: lines.join('\n') } : part
 }

@@ -149,7 +149,10 @@ export const defaultServiceInstances = {
     closeSessionForArchive: vi.fn(async () => {}),
     resolveOriginatingReplyId: vi.fn(() => undefined)
   },
-  ComposerFollowupQueueService: { hasQueuedItemsForSession: vi.fn(() => false) },
+  ComposerFollowupQueueService: {
+    hasQueuedItemsForSession: vi.fn(() => false),
+    hasRunnableItemsForSession: vi.fn(() => false)
+  },
   BinaryManager: { getToolSnapshots: vi.fn(async () => ({})) },
   AgentImportService: {
     pause: vi.fn(() => ({ dispose: vi.fn() })),

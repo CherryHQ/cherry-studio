@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // @vitest-environment jsdom
-import { buildGenUiView } from '@cherrystudio/gen-ui-protocol'
+import { readGenUi } from '@cherrystudio/gen-ui-protocol'
 import comparison from '@cherrystudio/gen-ui-protocol/fixtures/comparison.json'
 import dashboard from '@cherrystudio/gen-ui-protocol/fixtures/dashboard.json'
 import form from '@cherrystudio/gen-ui-protocol/fixtures/form.json'
@@ -14,7 +14,8 @@ import { toRenderSpec } from '../registry'
 // ECharts needs a canvas jsdom lacks; the chart's own tests cover drawing.
 let chartProps: { ariaLabel?: string; legendLabel?: string } | undefined
 vi.mock('../../chart', () => ({
-  Chart: (props: { ariaLabel?: string; legendLabel?: string; className?: string }) => {
+  Chart: (props: { ariaLabel: string; legendLabel?: string; className?: string }) => {
+    if (props.ariaLabel === 'Broken chart') throw new Error('Chart failed to draw')
     chartProps = props
     return <div role="img" aria-label={props.ariaLabel} className={props.className} />
   }
@@ -101,6 +102,27 @@ describe('GenUiRenderer', () => {
   it('passes the renderer default legendLabel to a pie chart whose node omits one (#26925)', () => {
     renderUi(pieInput([2, 0]), { chartLegendLabel: 'Légende du graphique' })
     expect(chartProps?.legendLabel).toBe('Légende du graphique')
+  })
+
+  it("keeps a Chart node's own legendLabel over the renderer default", () => {
+    const input = pieInput([2, 0])
+    ;(input.elements[1].props as Record<string, unknown>).legendLabel = 'Filtres de catégorie'
+    renderUi(input, { chartLegendLabel: 'Légende du graphique' })
+    expect(chartProps?.legendLabel).toBe('Filtres de catégorie')
+  })
+
+  it('does not rebuild the chart when an unrelated field changes', () => {
+    const input = {
+      elements: [
+        { id: 'card', type: 'Card', props: {}, children: ['chart', 'city'] },
+        ...pieInput([2, 0]).elements.slice(1),
+        { id: 'city', type: 'Input', props: { name: 'city', label: 'City' } }
+      ]
+    }
+    renderUi(input)
+    const before = chartProps
+    fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Paris' } })
+    expect(chartProps).toBe(before)
   })
 
   it('updates the pie chart as streamed values become complete and then positive', () => {
@@ -221,7 +243,7 @@ describe('GenUiRenderer', () => {
   ])(
     'allows horizontal actions to wrap without overriding layout choices ($sibling, wrap=$wrap)',
     ({ wrap, sibling, expected }) => {
-      const view = buildGenUiView({
+      const ui = readGenUi({
         elements: [
           { id: 'row', type: 'Stack', props: { direction: 'horizontal', wrap }, children: ['reserve', 'other'] },
           { id: 'reserve', type: 'Button', props: { label: 'Reservieren', message: 'Reserve {city}' } },
@@ -230,7 +252,7 @@ describe('GenUiRenderer', () => {
             : { id: 'other', type: 'Text', props: { text: 'Details' } }
         ]
       })!
-      expect(toRenderSpec(view).elements.row.props.wrap).toBe(expected)
+      expect(toRenderSpec(ui).elements.row.props.wrap).toBe(expected)
     }
   )
 
@@ -758,36 +780,11 @@ describe('GenUiRenderer', () => {
       ''
     ])
 
-    const spec = toRenderSpec(buildGenUiView(input)!)
+    const spec = toRenderSpec(readGenUi(input)!)
     expect(spec.elements.table.props.cells).toEqual([
       ['Sparse', null, null, null, null, null],
       ['Own', null, 'Custom', 'own()', null, null]
     ])
-
-    const directSpec = toRenderSpec({
-      root: 'table',
-      fields: new Map(),
-      elements: {
-        table: {
-          id: 'table',
-          type: 'Table',
-          children: [],
-          props: {
-            columns: [
-              { key: 'name', label: 'Name' },
-              { key: '__proto__', label: '__proto__' }
-            ],
-            rows: [
-              Object.fromEntries([
-                ['name', 'Own'],
-                ['__proto__', 'null']
-              ])
-            ]
-          }
-        }
-      }
-    })
-    expect(directSpec.elements.table.props.cells).toEqual([['Own', 'null']])
   })
 
   it('preserves an element with id "__proto__" as an own spec entry', () => {
@@ -795,8 +792,55 @@ describe('GenUiRenderer', () => {
     renderUi(input)
     expect(screen.getByText('Prototype key')).toBeTruthy()
 
-    const spec = toRenderSpec(buildGenUiView(input)!)
+    const spec = toRenderSpec(readGenUi(input)!)
     expect(Object.hasOwn(spec.elements, '__proto__')).toBe(true)
     expect(Object.getPrototypeOf(spec.elements)).toBe(Object.prototype)
+  })
+
+  // Catches one component that throws taking the whole UI, or the message around it, down.
+  it('blanks only an element that throws while rendering', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    renderUi({
+      elements: [
+        { id: 'title', type: 'Text', props: { text: 'Before the chart' } },
+        { id: 'chart', type: 'Chart', props: { type: 'bar', categories: ['A'], series: [{ name: 'S', values: [1] }] } },
+        {
+          id: 'broken',
+          type: 'Chart',
+          props: { type: 'bar', title: 'Broken chart', categories: ['A'], series: [{ name: 'S', values: [1] }] }
+        },
+        { id: 'after', type: 'Text', props: { text: 'After the chart' } }
+      ]
+    })
+    expect(screen.getByText('Before the chart')).toBeTruthy()
+    expect(screen.getByRole('img', { name: 'bar' })).toBeTruthy()
+    expect(screen.queryByText('Broken chart')).toBeNull()
+    expect(screen.getByText('After the chart')).toBeTruthy()
+  })
+
+  it('reads streaming tool arguments as far as they have arrived', () => {
+    const text = JSON.stringify({ elements: [{ id: 't', type: 'Text', props: { text: 'From a stream' } }] })
+    const { rerender } = render(
+      <GenUiRenderer input={text.slice(0, text.indexOf('stream') + 3)} interactive={false} streaming onSend={vi.fn()} />
+    )
+    expect(screen.getByText('From a str')).toBeTruthy()
+    rerender(<GenUiRenderer input={text} interactive={false} onSend={vi.fn()} />)
+    expect(screen.getByText('From a stream')).toBeTruthy()
+  })
+
+  // Catches a Skip button that stays disabled until the user answers the question it skips.
+  it('enables a Button that references no required field while one is empty', async () => {
+    const user = userEvent.setup()
+    const onSend = renderUi({
+      elements: [
+        { id: 'card', type: 'Card', props: {}, children: ['city', 'go', 'skip'] },
+        { id: 'city', type: 'Input', props: { name: 'city', label: 'City', required: true } },
+        { id: 'go', type: 'Button', props: { label: 'Go', message: 'Go to {city}' } },
+        { id: 'skip', type: 'Button', props: { label: 'Skip', message: 'Skip this, pick for me.' } }
+      ]
+    })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Go' }).disabled).toBe(true)
+    await user.click(screen.getByRole('button', { name: 'Skip' }))
+    expect(onSend).toHaveBeenCalledWith('Skip this, pick for me.')
   })
 })

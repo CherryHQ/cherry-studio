@@ -12,7 +12,7 @@ import { isEqual } from 'es-toolkit/compat'
 
 import { application } from '@application'
 import type { ModelLookupResult } from '@cherrystudio/provider-registry'
-import { inferReasoningOwnedBy } from '@cherrystudio/provider-registry'
+import { inferReasoningOwnedBy, REASONING_FORMAT_PROFILES } from '@cherrystudio/provider-registry'
 import type { InsertUserModelRow, UserModelRow } from '@data/db/schemas/userModel'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -906,7 +906,19 @@ class ModelService {
 
       const model = customRowToRuntimeModel(row)
       const modelId = model.apiModelId
-      if (!modelId || row.providerId === LOCAL_LLM_PROVIDER_ID) return model
+      if (!modelId) return model
+      if (row.providerId === LOCAL_LLM_PROVIDER_ID) {
+        if (!model.reasoning?.controls?.length) return model
+        // Skip cloud registry lookups for local bundles while still materializing runtime efforts.
+        const reasoning = projectRuntimeReasoning(model.reasoning, REASONING_FORMAT_PROFILES['openai-chat'].wire)
+        return {
+          ...model,
+          reasoning: {
+            ...reasoning,
+            ...(row.reasoning?.defaultEffort !== undefined ? { defaultEffort: row.reasoning.defaultEffort } : {})
+          }
+        }
+      }
       try {
         const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
           providerRegistryService.resolveModel(providerContext, modelId)

@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md
-2026-12-07-cloud-default-model-on-subscription.md: e173025757df450dba714f3133fc42e0e4dc1466
-2026-12-07-cloud-default-model-on-subscription.zh.md: 0284436b6c80ecd44fd08ab0ef50ec30ea4388e0
+2026-12-07-cloud-default-model-on-subscription.md: 9c83d806d1cb19c649e3c52a6582e26cd57fba8d
+2026-12-07-cloud-default-model-on-subscription.zh.md: 2cfea5b4b54d9d6b36b957712cbc6df247e92d59

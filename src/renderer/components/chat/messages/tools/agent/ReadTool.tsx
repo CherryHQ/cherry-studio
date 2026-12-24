@@ -1,3 +1,5 @@
+import { getFilePreviewFileName } from '@renderer/utils/filePreview'
+
 import { AgentToolsType, type ReadToolInput, type ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import ToolHeader from '../ToolHeader'
@@ -8,6 +10,8 @@ export function ReadTool({ input }: { input?: ReadToolInput }): ResolvedAgentToo
   return {
     key: AgentToolsType.Read,
     header: <ToolHeader toolName={AgentToolsType.Read} hideDescription variant="collapse-label" showStatus={false} />,
-    headerLink: path ? <ClickableFilePath path={path} line={line} /> : undefined
+    headerLink: path ? (
+      <ClickableFilePath path={path} displayName={getFilePreviewFileName(path)} line={line} />
+    ) : undefined
   }
 }

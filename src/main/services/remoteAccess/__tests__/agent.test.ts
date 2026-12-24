@@ -68,6 +68,7 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/AgentSessionMessageBackend'
+import { modelRouterRegistry } from '@main/ai/routing'
 import type * as LocalRuntimeDriver from '@main/ai/runtime/LocalRuntimeDriver'
 import { startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import type { StreamErrorResult } from '@main/ai/streamManager'
@@ -84,7 +85,7 @@ import type { FileManagerDeps } from '@main/services/file/internal/deps'
 import { createInternal } from '@main/services/file/internal/entry/create'
 import { LOCAL_AGENT_PRESETS, type LocalAgentConfiguration } from '@shared/ai/localAgent'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
-import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import { CHERRY_CLOUD_AUTO_MODEL_ID, CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
@@ -3841,6 +3842,40 @@ describe('remote agent access', () => {
           res.items.map((item: { providerId: string; modelId: string }) => [item.providerId, item.modelId])
         ).toEqual([[localNativeProviderId(binding.providerId), expectedModelId]])
       }
+    })
+
+    it('keeps Cherry Cloud Auto out of Local Agent gateway choices', async () => {
+      seedLocalAgent('local-claude-auto', 'Claude Code', { presetId: 'claude' })
+      seedGatewayProvider(CHERRY_CLOUD_PROVIDER_ID, 'Cherry Cloud')
+      seedGatewayModel(CHERRY_CLOUD_PROVIDER_ID, 'cloud-pro', 'Cloud Pro')
+      seedGatewayModel(CHERRY_CLOUD_PROVIDER_ID, 'auto', 'Default')
+      fake.cloud.receipt = {
+        models: {
+          freshness: 'fresh',
+          observedRevision: 1,
+          value: {
+            availableModelIds: {
+              agent: [`${CHERRY_CLOUD_PROVIDER_ID}::cloud-pro`, CHERRY_CLOUD_AUTO_MODEL_ID],
+              general: []
+            },
+            quotaExhaustedModelIds: []
+          }
+        }
+      }
+      fake.listLocalAgentModels.mockResolvedValue({ models: [] })
+      modelRouterRegistry.clearForTest()
+      modelRouterRegistry.register({
+        modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+        agentConversationId: (sessionId: string) => sessionId,
+        route: async () => {
+          throw new Error('unused')
+        }
+      })
+
+      const list = await call('agent.models.list', { agentId: 'local-claude-auto' })
+      expect(
+        list.items.map((item: { providerId: string; modelId: string }) => [item.providerId, item.modelId])
+      ).toEqual([[CHERRY_CLOUD_PROVIDER_ID, 'cloud-pro']])
     })
 
     it('suppresses ACP current-only or empty native catalogs and isolates DSH synthetic gateway routes', async () => {

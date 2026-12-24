@@ -83,6 +83,7 @@ function ConversationPreview() {
             interactive={false}
             onSend={() => {}}
             chartLegendLabel={t('common.chart_legend')}
+            chartUnnamedCategoryLabel={t('common.unnamed')}
           />
         </div>
       </div>
@@ -135,7 +136,8 @@ function previewInput(t: TFunction, language: string): GenUiInput {
             t('settings.genUi.preview.entertainment'),
             t('settings.genUi.preview.shopping')
           ],
-          series: [{ name: t('settings.genUi.preview.series'), values: [5200, 2300, 600, 900, 1500] }]
+          series: [{ name: t('settings.genUi.preview.series'), values: [5200, 2300, 600, 900, 1500] }],
+          legendLabel: t('common.chart_legend')
         }
       }
     ]

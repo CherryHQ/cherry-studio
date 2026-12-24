@@ -8,17 +8,17 @@ const PLUGIN_ROOT = path.resolve(__dirname, '../../..')
 
 /** Type-checks in-memory probe modules under one plugin tsconfig and returns each probe's diagnostics. */
 function diagnoseProbes(tsconfig: string, probes: Record<string, string>): Record<string, string[]> {
-  const files = Object.entries(probes).map(([name, source]) => [path.join(PLUGIN_ROOT, name), source] as const)
+  const files = Object.entries(probes).map(([name, source]) => ({ name, file: path.join(PLUGIN_ROOT, name), source }))
   using api = new API()
   const { options } = api.parseConfigFile(path.join(PLUGIN_ROOT, tsconfig))
   using snapshot = api.createSnapshot({
-    fileSystem: createFileSystemLayer(files),
-    createPrograms: [{ rootFiles: files.map(([file]) => file), compilerOptions: options }]
+    fileSystem: createFileSystemLayer(files.map(({ file, source }) => [file, source])),
+    createPrograms: [{ rootFiles: files.map(({ file }) => file), compilerOptions: options }]
   })
   const program = snapshot.operation.createdPrograms[0]
   return Object.fromEntries(
-    files.map(([file]) => [
-      path.relative(PLUGIN_ROOT, file),
+    files.map(({ name, file }) => [
+      name,
       [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)].map((d) => d.text)
     ])
   )

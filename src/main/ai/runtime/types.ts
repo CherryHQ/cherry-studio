@@ -211,9 +211,13 @@ type RuntimeStreamControl =
   | Extract<CherryUIMessageChunk, { type: 'data-retry' | 'tool-input-available' }>
   | {
       type: 'message-metadata'
-      messageMetadata: ({ stats: MessageStats; totalTokens?: number } | { localTurnUsage: LocalAgentTurnUsage }) & {
-        [K in Exclude<keyof CherryUIMessageMetadata, 'stats' | 'totalTokens' | 'localTurnUsage'>]?: never
-      }
+      messageMetadata: ({ stats: MessageStats; totalTokens?: number } | { localTurnUsage: LocalAgentTurnUsage }) &
+        Pick<CherryUIMessageMetadata, 'answeredModel'> & {
+          [K in Exclude<
+            keyof CherryUIMessageMetadata,
+            'stats' | 'totalTokens' | 'localTurnUsage' | 'answeredModel'
+          >]?: never
+        }
     }
 
 export type AgentControlChunk =

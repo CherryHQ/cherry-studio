@@ -8,7 +8,12 @@ import type { BranchRow, GitRefItem } from '../../server/rpcContract'
 import { GitRefPickerPopover } from '../GitRefPickerPopover'
 import { WorktreeBaseRefPicker } from '../WorktreeBaseRefPicker'
 
-const worktree = { getCachedRefs: vi.fn().mockResolvedValue(null), getCurrentBranch: vi.fn(), listRefs: vi.fn() }
+const worktree = {
+  getCachedRefs: vi.fn().mockResolvedValue(null),
+  getCurrentBranch: vi.fn(),
+  listRefs: vi.fn(),
+  getBaseDefaults: vi.fn()
+}
 const rpc = { worktree }
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   usePluginRpcClient: () => rpc,
@@ -37,6 +42,7 @@ describe('GitRefPickerPopover', () => {
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(288)
     worktree.getCurrentBranch.mockResolvedValue({ branch: 'main' })
     worktree.listRefs.mockReset()
+    worktree.getBaseDefaults.mockReset().mockResolvedValue({ startFromRemote: false, remote: null })
   })
   afterEach(() => {
     cleanup()
@@ -182,5 +188,27 @@ describe('GitRefPickerPopover', () => {
     })
     await user.click(screen.getByTitle('other'))
     await waitFor(() => expect(change).toHaveBeenLastCalledWith({ ...local, baseRef: 'refs/heads/other' }))
+  })
+
+  it('defaults new worktree options to the configured remote start without overriding explicit choices', async () => {
+    const change = vi.fn()
+    worktree.getBaseDefaults.mockResolvedValue({
+      startFromRemote: true,
+      remote: { remote: 'origin', ref: 'refs/heads/release' }
+    })
+    const view = render(<WorktreeBaseRefPicker parentPath="/repo" value={{ branch: 'my-work' }} onChange={change} />)
+    await waitFor(() =>
+      expect(change).toHaveBeenCalledWith({
+        branch: 'my-work',
+        fetchRemote: 'origin',
+        fetchRef: 'refs/heads/release'
+      })
+    )
+    view.unmount()
+    change.mockClear()
+    worktree.getBaseDefaults.mockClear()
+    render(<WorktreeBaseRefPicker parentPath="/repo" value={{ baseRef: 'refs/heads/main' }} onChange={change} />)
+    await waitFor(() => expect(worktree.getBaseDefaults).not.toHaveBeenCalled())
+    expect(change).not.toHaveBeenCalled()
   })
 })

@@ -8,7 +8,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
+import { TabIdContext } from '@renderer/hooks/tab'
 import type * as TabHooks from '@renderer/hooks/tab'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import {
   agentWorkspaceProvisioningService,
   WORKSPACE_ENVIRONMENT_CANCELLED_CODE
@@ -227,6 +229,7 @@ vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls'
         data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}
         data-hide-workspace={String(Boolean(props.hideWorkspace))}
         data-can-change-model={String(Boolean(props.canChangeModel))}>
+        {props.agentTriggerMode !== 'hidden' && <button type="button">edit topbar agent</button>}
         {!props.hideWorkspace ? (
           <button
             type="button"
@@ -308,6 +311,7 @@ vi.mock('../components/AgentRightPane', () => {
       BottomViewport: () => null,
       Shortcuts: () => <button type="button">Shortcuts</button>
     },
+    AgentComposerStatusCapsule: () => null,
     AgentTaskProgressCapsule: () => null,
     useAgentRightPaneActions: () => ({
       canOpenAgentToolFlow: true,
@@ -476,6 +480,23 @@ describe('AgentChat settings panel', () => {
       configurable: true,
       value: {}
     })
+  })
+
+  it('keeps the agent control out of the minimal home toolbar when the sidebar collapses', () => {
+    const renderHome = (paneOpen: boolean) => (
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'home' }}>
+        <TabIdContext value="home">
+          <AgentChat conversationBootstrap={createConversationBootstrap()} paneOpen={paneOpen} panePosition="left" />
+        </TabIdContext>
+      </MinimalModeContext>
+    )
+    const view = render(renderHome(true))
+    expect(screen.queryByRole('button', { name: 'edit topbar agent' })).not.toBeInTheDocument()
+
+    view.rerender(renderHome(false))
+
+    expect(screen.queryByRole('button', { name: 'edit topbar agent' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'change topbar model' })).toBeVisible()
   })
 
   it.each(['claude-code', 'claude', 'codex'] as const)(

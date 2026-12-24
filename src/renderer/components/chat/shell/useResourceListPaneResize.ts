@@ -13,15 +13,19 @@ import {
   RESOURCE_LIST_PANE_WINDOW_CACHE_KEY
 } from './paneLayout'
 
-export function clampResourceListPaneWidth(width: number): number {
-  return Math.min(RESOURCE_LIST_PANE_MAX_WIDTH, Math.max(RESOURCE_LIST_PANE_MIN_WIDTH, Math.round(width)))
+export function clampResourceListPaneWidth(width: number, minWidth = RESOURCE_LIST_PANE_MIN_WIDTH): number {
+  return Math.min(RESOURCE_LIST_PANE_MAX_WIDTH, Math.max(minWidth, Math.round(width)))
 }
 
 interface ResourceListPaneResizeOptions {
   onPaneCollapse?: () => void
+  minWidth?: number
 }
 
-export function useResourceListPaneResize({ onPaneCollapse }: ResourceListPaneResizeOptions = {}) {
+export function useResourceListPaneResize({
+  onPaneCollapse,
+  minWidth = RESOURCE_LIST_PANE_MIN_WIDTH
+}: ResourceListPaneResizeOptions = {}) {
   const [storedWidth, setStoredWidth] = useWindowScopedPersistCache(
     RESOURCE_LIST_PANE_CACHE_KEY,
     RESOURCE_LIST_PANE_WINDOW_CACHE_KEY
@@ -29,7 +33,7 @@ export function useResourceListPaneResize({ onPaneCollapse }: ResourceListPaneRe
   const paneRef = useRef<HTMLDivElement>(null)
   const pendingPaneCollapseRef = useRef(false)
   const dragStateRef = useRef({ paneLeft: 0, startClientX: 0 })
-  const paneWidth = clampResourceListPaneWidth(storedWidth ?? RESOURCE_LIST_PANE_DEFAULT_WIDTH)
+  const paneWidth = clampResourceListPaneWidth(storedWidth ?? RESOURCE_LIST_PANE_DEFAULT_WIDTH, minWidth)
 
   useLayoutEffect(() => {
     document.documentElement.style.setProperty('--assistants-width', `${paneWidth}px`)
@@ -40,15 +44,15 @@ export function useResourceListPaneResize({ onPaneCollapse }: ResourceListPaneRe
       const { paneLeft, startClientX } = dragStateRef.current
       const nextWidth = moveEvent.clientX - paneLeft
       const dragDelta = moveEvent.clientX - startClientX
-      if (nextWidth < RESOURCE_LIST_PANE_MIN_WIDTH && dragDelta <= -RESOURCE_LIST_PANE_COLLAPSE_DRAG_THRESHOLD) {
+      if (nextWidth < minWidth && dragDelta <= -RESOURCE_LIST_PANE_COLLAPSE_DRAG_THRESHOLD) {
         setStoredWidth(RESOURCE_LIST_PANE_DEFAULT_WIDTH)
         pendingPaneCollapseRef.current = true
         stop()
         return
       }
-      setStoredWidth(clampResourceListPaneWidth(nextWidth))
+      setStoredWidth(clampResourceListPaneWidth(nextWidth, minWidth))
     },
-    [setStoredWidth]
+    [minWidth, setStoredWidth]
   )
 
   const { isResizing, startResizing: startResizeDrag } = useResizeDrag({ onMove: handleMouseMove })
@@ -72,8 +76,8 @@ export function useResourceListPaneResize({ onPaneCollapse }: ResourceListPaneRe
   )
 
   const setPaneWidth = useCallback(
-    (nextWidth: number) => setStoredWidth(clampResourceListPaneWidth(nextWidth)),
-    [setStoredWidth]
+    (nextWidth: number) => setStoredWidth(clampResourceListPaneWidth(nextWidth, minWidth)),
+    [minWidth, setStoredWidth]
   )
 
   return {

@@ -16,7 +16,6 @@ import {
 
 import type { GitRefItem, VcsRpcContract } from '../server/rpcContract'
 import { GitRefPickerPopover } from './GitRefPickerPopover'
-import { toQualifiedLocalRef } from './groupGitRefs'
 import { useWorkspaceBranch } from './useWorkspaceBranch'
 
 interface PendingDirtySwitch {
@@ -144,7 +143,6 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
       {branch && (
         <GitRefPickerPopover
           parentPath={workspacePath}
-          activeRef={toQualifiedLocalRef(branch)}
           side="top"
           loadInitialBranch={false}
           triggerText={branch}

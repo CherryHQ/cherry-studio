@@ -30,8 +30,10 @@ Status: implemented
 - `src/shared/data/types/file.ts` 的 `agentSessionMessageRoles` 新增 `'tool_output'`，并附带基于 `origin/main` 生成的 SQLite 迁移 `migrations/sqlite-drizzle/0060_absent_boom_boom.sql` 更新 `asmfr_role_check`，完整保留 `agent_session_message_file_ref` 的既有数据、外键与索引。
 - 纯契约与引用提取抽离至 `src/shared/ai/toolMediaRef.ts`（覆盖 `image_ref`、`audio_ref`、`video_ref`、`resource.blobRef`、`hasInlineToolMedia`、`collectToolOutputMediaRefIds`），确保 `src/main/data/` 层不反向依赖 `@main/ai/`。
 - `src/main/ai/contextBuild/toolMediaStore.ts` 将内联 `image`、`audio`、`video` 与嵌入式 MCP `resource.blob` 外置到基于 `hashContent(bytes)` + `mimeToExt` 扩展名 + 精确字节数去重的 `FileManager` 条目（`origin: 'internal'`、`cleanupPolicy: 'delete_when_unreferenced'`，类型收窄为 `ToolOutputMediaEntry`）。
-- 保持 `AgentSessionMessageBackend.persistAssistant` 同步提交契约不变；当 `hasInlineToolOutputMedia(partBody)` 为真时，在落库后异步调度 `externalizePersistedAgentSessionToolMedia` → `AgentSessionMessageService.replaceToolOutputMedia`，在 `withWriteTx` 中原子替换 `agent_session_message_part` 或 `agent_session_tool_output` 并写入 `agent_session_message_file_ref`（`role: 'tool_output'`）。Chat 侧通过 `trimToolOutputs.ts` 与 `MessageService.ts` 在持久化前外置并写入 `chat_message_file_ref`（`role: 'tool_output'`）。
+- 保持 `AgentSessionMessageBackend.persistAssistant` 同步提交契约不变；其经 `AgentSessionMessageWriter` 写入时，在需要外置内联或延迟工具媒体的情况下于落库后异步调度 `externalizePersistedAgentSessionToolMedia` → `AgentSessionMessageService.replaceToolOutputMedia`，在 `withWriteTx` 中原子替换 `agent_session_message_part` 或 `agent_session_tool_output` 并写入 `agent_session_message_file_ref`（`role: 'tool_output'`）。Chat 侧通过 `trimToolOutputs.ts` 与 `MessageService.ts` 在持久化前外置并写入 `chat_message_file_ref`（`role: 'tool_output'`）。
 - 全链路读取透明兼容历史内联行与新引用：`toolResultImageResources.ts` 通过 `cherry-media://tool-result/...` 同时读取 `image_ref` 与内联图；`mcpToolResources.ts`、`scopedResources.ts`（`hydrateResourceBlobRef`）与 `mcp/utils.ts` 支持从 `resource.blobRef` 还原二进制内容供后续 `mcp_resource_read` 使用；删除消息或会话级联删掉引用且满 1 小时保护期后，由 `FileManager.runEntryCleanup()` 回收底层磁盘 blob。
+- Agent 会话消息写入统一经过 `src/main/ai/agentSession/persistence/AgentSessionMessageWriter.ts`：同步 `*WithDeferredToolMedia` writer 保持 terminal 持久化时序并由自身调度外置，`ChildThreadProjection` 则在事务前准备 `PersistedMessageParts`，保证 durable archive 重投影不会把已外置行改回内联。`scripts/lint/tool-media-boundary.mjs` 禁止在 writer/service 之外调用原始消息写方法、伪造 `PersistedMessageParts` 断言，以及在 `src/main/data/` 之外用裸 SQL 访问消息表。
+- L1 之前的历史内联行（以及由 durable child archive 路径重新投影的行）由一次性启动 Job（`agent-session.tool-media-backfill`，`src/main/ai/agentSession/tasks/toolMediaBackfillJobHandler.ts`）外置。`AgentSessionMessageService.listInlineToolMediaMessageBatch` 按 id 分页扫描消息，在 `dynamic-tool` 与旧式 `tool-*` part 或 `agent_session_tool_output` 中检测 image/audio/video/`resource.blob` 块；Job 复用 `externalizePersistedAgentSessionToolMedia`，通过 `app_state` 键 `agentSession:toolMediaBackfill` 的 `scanCursor` 断点续跑，仅对有界次数的失败消息重试，完成后写入裸 `{ version: 1 }` 标记。durable archive（`.durable/*.sqlite`）不改写，因为 `pi-durable` 自行回放其内联 base64。
 - `src/main/ai/runtime/piDurable/gatewayModelBinding.ts` 将 `PI_TOOL_IMAGE_RESIZE.maxBytes` 收紧至 `1 MiB` 原始字节（约 `1.33 MiB` base64），同时保持 `@earendil-works/pi-durable` 不分叉。
 
 ### L2 — 共享双区出站压缩与确定性缓存
@@ -60,10 +62,11 @@ Status: implemented
 - **自建独立的 `Cache` 卸载集合替代 `pi-durable` `ContextEdit`：** 否决，`pi-durable` 原生通过 `EntryRecord.edits` 实现跨重启与 fork 的单调上下文替换且不改 UI 原文。
 - **分叉 `@earendil-works/pi-durable` 或放大 `objectStream` 的 500/502 重试：** 否决，避免上游维护负担及掩盖大载荷拖慢 prefill 的根因。
 - **在 `L4` 内加入跨调用内存状态表或 Files API 上传：** `L4` 保持纯无状态的 AI SDK 单次调用修复重试，以匹配 `requestRepairs` 语义；Files API 上传继续留给后续独立 Spec。
+- **在阻塞式 SQL migration 或启动期同步流程中外部化历史内联媒体：** 否决，外置需要异步的 `FileManager` 内容寻址文件写入与逐消息失败隔离；migration 会在数 GB 卷上阻塞数据库打开且无法重试或断点续跑。该 Job 改在 `app_state` 中记录扫描游标与待重试失败项。
 
 ## Consequences
 
-- Agent 与 Chat 会话只保留轻量 `*_ref` / `resource.blobRef` 指针而不再在 SQLite 与诊断包里堆积数 MB base64，历史旧行无需迁移仍可读取。
+- Agent 与 Chat 会话只保留轻量 `*_ref` / `resource.blobRef` 指针而不再在 SQLite 与诊断包里堆积数 MB base64；历史旧行仍可直接读取，并由一次性启动后台 Job 外置。
 - 历史图片缩放到 `<= 1568 px` 会略微降低旧轮截图细微文字锐度，但通过约 5–8 倍的体积缩减与稳定 KV 前缀显著减少上游超时与拒单，原图路径也在占位文本与 `FileManager` 中保留至引用清空并度过 1 小时保护期。
 - 提供商 Files API 直传（`#19706`）与跨轮自适应阈值学习仍保留为后续可扩展点。
 
@@ -74,3 +77,5 @@ Status: implemented
 - Regression — `pnpm test:main src/main/ai/messages/__tests__/multimediaPipeline.aimock.integration.test.ts`：基于 `@copilotkit/aimock` 的 3 个真实环回 HTTP 集成测试全部通过，端到端验证 `L2` 历史 JPEG 缩图（`1568x784`）、`L3` `cherry.image_offload` KV 前缀单调稳定性与非视觉切换降级/恢复、`L4` 真实 HTTP 413/400 重试及 Chat 出站裁剪。
 - Regression — `pnpm test:main src/main/ai/contextBuild/__tests__/toolMediaStore.test.ts`：7/7 测试通过，基于 `setupTestDatabase()` 与真实 `FileManager` 验证 `image`/`audio`/`video`/`resource.blob` 去重外置、`resource.blobRef` MCP 回读、`agent_session_message_part` 与 `agent_session_tool_output` 保存后外置，以及删消息并过 1 小时窗口期后 `fm.runEntryCleanup()` 清理数据库与磁盘文件。
 - Regression — `pnpm lint`、`pnpm db:migrations:check`、`pnpm docs:check` 与 `git diff --check` 全部 0 警告 0 错误通过。
+- Regression — `vitest run --project main src/main/ai/agentSession/__tests__/toolMediaBackfillJobHandler.test.ts`：7/7 测试通过，覆盖 `dynamic-tool` 与旧式 `tool-*` part 的图片/音频外置、跳过非候选消息的分页游标、仅重试失败消息、有界重试后放弃、abort 与完成标记行为。
+- Regression — `vitest run --project main` 运行 `AgentSessionRuntimeService.test.ts`、`toolMediaStore.test.ts` 与 `AgentSessionMessageService.test.ts`：296 + 27 + 160 测试通过；变更文件的 `tsrs --noEmit --fast -p tsconfig.node.json --composite false` 与 `oxlint --deny-warnings` 全部通过。

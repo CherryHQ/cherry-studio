@@ -6,7 +6,7 @@ import type { Message } from '@earendil-works/pi-ai'
 import { imageLimits } from '@earendil-works/pi-durable/tools'
 import { setupTestDatabase } from '@test-helpers/db'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -14,7 +14,9 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
+import { modelRouterRegistry } from '@main/ai/routing'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY, ModelSchema } from '@shared/data/types/model'
 import { type AuthConfig, type Provider, ProviderSchema } from '@shared/data/types/provider'
 import { getRawModelId } from '@shared/utils/model'
@@ -60,8 +62,11 @@ function registerGatewayModels(provider: Provider, models: Model[], authConfig?:
 
 const gateway = vi.hoisted(() => ({
   baseUrl: '',
-  requests: [] as { api: string; body: unknown; cacheSessionId?: string }[]
+  requests: [] as { api: string; body: unknown; cacheSessionId?: string }[],
+  /** Scripts a transport answer in place of the local HTTP server. */
+  respond: undefined as ((input: Record<string, unknown>, body: unknown) => Promise<unknown>) | undefined
 }))
+const autoRoute = vi.hoisted(() => vi.fn())
 vi.mock('@application', async () => {
   const { mockApplicationFactory, defaultServiceInstances } = await import('@test-mocks/main/application')
   const overrides = {
@@ -77,6 +82,7 @@ vi.mock('@application', async () => {
             api,
             async (body: unknown) => {
               gateway.requests.push({ api, body, cacheSessionId: input.cacheSessionId })
+              if (gateway.respond) return gateway.respond(input, body)
               if (!gateway.baseUrl) throw new Error('request capture')
               const request = body as { model: string; contents?: unknown; config?: Record<string, unknown> }
               const path =
@@ -114,7 +120,8 @@ vi.mock('@application', async () => {
           ])
         ),
       getAgentSessionUsageHeaders: (id: string) => ({ 'x-cherry-agent-session-id': id })
-    }
+    },
+    CherryCloudService: { getApiOrigin: () => 'https://cloud.invalid' }
   }
   return mockApplicationFactory(overrides)
 })
@@ -122,6 +129,7 @@ vi.mock('@application', async () => {
 beforeEach(() => {
   gateway.requests.length = 0
   gateway.baseUrl = ''
+  gateway.respond = undefined
   const getPath = vi.mocked(application.getPath).getMockImplementation()!
   vi.spyOn(application, 'getPath').mockImplementation((key, filename) =>
     key === 'feature.provider_registry.data' && filename
@@ -136,6 +144,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  modelRouterRegistry.clearForTest()
   vi.restoreAllMocks()
   providerRegistryService.clearCache()
 })
@@ -1256,4 +1265,161 @@ it('enables allowEmptySignature for non-Claude Anthropic models while keeping Cl
   const claude = await createPiGatewayModelBinding({ sessionId: 's3' }, anthropicProvider, claudeModel)
   expect(claude.model.api).toBe('anthropic-messages')
   expect((claude.model.compat as Record<string, unknown> | undefined)?.allowEmptySignature).toBeUndefined()
+})
+
+describe('Cherry Cloud Auto', () => {
+  const cloud = ProviderSchema.parse({
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    id: 'cherryai-subscription',
+    name: 'Cherry Cloud',
+    reportsActualCost: false,
+    defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+    endpointConfigs: { [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'anthropic' } }
+  })
+  const cloudModel = (modelId: string) =>
+    ModelSchema.parse({
+      isEnabled: true,
+      isHidden: false,
+      supportsStreaming: true,
+      id: `cherryai-subscription::${modelId}`,
+      providerId: cloud.id,
+      name: modelId,
+      apiModelId: modelId,
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      maxOutputTokens: 8192,
+      capabilities: []
+    })
+  const commit = vi.fn()
+  const answerEvents = (text: string) => [
+    {
+      type: 'message_start',
+      message: {
+        id: 'msg_1',
+        type: 'message',
+        role: 'assistant',
+        model: 'x',
+        content: [],
+        stop_reason: null,
+        usage: { input_tokens: 1, output_tokens: 0 }
+      }
+    },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
+    { type: 'message_stop' }
+  ]
+  const upstreamFailure = new Error('UPSTREAM_UNAVAILABLE')
+
+  beforeEach(() => {
+    commit.mockClear()
+    registerGatewayModels(cloud, [cloudModel('flash'), cloudModel('reserve')])
+    modelRouterRegistry.clearForTest()
+    modelRouterRegistry.register({
+      modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      agentConversationId: (sessionId: string) => `agent-session:${sessionId}`,
+      route: autoRoute
+    })
+    autoRoute.mockResolvedValue({
+      uniqueModelId: 'cherryai-subscription::flash',
+      fallbackModelIds: ['cherryai-subscription::reserve'],
+      shouldSwitchModel: (failure: unknown) => failure === upstreamFailure,
+      commit,
+      wrapAttempt: (model: unknown) => model
+    })
+  })
+
+  async function autoReply(firstFailure: Error, onUsage?: Parameters<typeof createPiGatewayModelBinding>[3]) {
+    gateway.respond = async (input, body) => {
+      const attempt = input.routingAttempt as {
+        canSwitch: (f: unknown, a: string) => boolean
+        started: (a: string) => void
+      }
+      const model = (body as { model: string }).model
+      if (model === 'cherryai-subscription:flash') {
+        attempt.canSwitch(firstFailure, model)
+        throw firstFailure
+      }
+      attempt.started(model)
+      return {
+        status: 200,
+        headers: new Headers(),
+        events: (async function* () {
+          yield* answerEvents('From reserve')
+        })()
+      }
+    }
+    const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, cloud, cloudModel('auto'), onUsage)
+    return binding.modelRuntime.completeSimple(
+      binding.model,
+      normalizeContext({ messages: [{ role: 'user', content: 'hi', timestamp: 1 }] })
+    )
+  }
+
+  it('binds each step to the routed model and moves on when the first fails before content', async () => {
+    const reply = await autoReply(upstreamFailure)
+
+    expect(gateway.requests.map(({ body }) => (body as { model: string }).model)).toEqual([
+      'cherryai-subscription:flash',
+      'cherryai-subscription:reserve'
+    ])
+    expect(reply.errorMessage).toBeUndefined()
+    expect(reply.content).toEqual([expect.objectContaining({ type: 'text', text: 'From reserve' })])
+    // The answering model, not Auto, is what a later tool continuation replays against.
+    expect(reply.model).toBe('cherryai-subscription:reserve')
+    expect(commit).toHaveBeenCalledWith('cherryai-subscription::reserve')
+  })
+
+  it.each([
+    [
+      'reports the model that answered the step with its usage',
+      upstreamFailure,
+      { id: 'reserve', provider: 'cherryai-subscription' }
+    ],
+    ['reports no answered model when the step fails before content', new Error('AUTH_REQUIRED'), undefined]
+  ])('%s', async (_case, firstFailure, answered) => {
+    const onUsage = vi.fn()
+
+    await autoReply(firstFailure, onUsage)
+
+    await vi.waitFor(() => expect(onUsage).toHaveBeenCalledTimes(1))
+    expect(onUsage.mock.calls[0][3]).toEqual(answered && expect.objectContaining(answered))
+  })
+
+  it('registers each routed model once, however many steps run on it', async () => {
+    gateway.respond = async (input, body) => {
+      ;(input.routingAttempt as { started: (a: string) => void }).started((body as { model: string }).model)
+      return {
+        status: 200,
+        headers: new Headers(),
+        events: (async function* () {
+          yield* answerEvents('Hi')
+        })()
+      }
+    }
+    const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, cloud, cloudModel('auto'))
+    const register = vi.spyOn(binding.modelRuntime, 'registerProvider')
+
+    for (const timestamp of [1, 2, 3]) {
+      await binding.modelRuntime.completeSimple(
+        binding.model,
+        normalizeContext({ messages: [{ role: 'user', content: 'hi', timestamp }] })
+      )
+    }
+
+    expect(gateway.requests).toHaveLength(3)
+    expect(register).toHaveBeenCalledTimes(1)
+    expect(commit).toHaveBeenCalledTimes(3)
+  })
+
+  it('ends the step with the error when the policy does not move on', async () => {
+    const reply = await autoReply(new Error('AUTH_REQUIRED'))
+
+    expect(gateway.requests).toHaveLength(1)
+    expect(reply.stopReason).toBe('error')
+    expect(commit).not.toHaveBeenCalled()
+  })
 })

@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-16-cloud-auto-model-policy.md
-2026-12-16-cloud-auto-model-policy.md: 53b4444b69516bab13e9ab9db7ebe1ce1dc8e9bb
-2026-12-16-cloud-auto-model-policy.zh.md: 87d8a90b46b59e31d81890b61dbc27344bca71f9
+2026-12-16-cloud-auto-model-policy.md: 58cfde2d95b85fd72821cb0bc5cafc27a15111a2
+2026-12-16-cloud-auto-model-policy.zh.md: 86c0813608799625b38d8425e6fa068c4cdaa95d
