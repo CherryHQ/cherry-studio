@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
 
+import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI, type OpenAIProviderSettings } from '@ai-sdk/openai'
 import { createOpenAICompatible, type OpenAICompatibleProviderSettings } from '@ai-sdk/openai-compatible'
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
@@ -146,6 +147,51 @@ describe('SSE keepalive routing', () => {
 })
 
 describe('providerToAiSdkConfig — builder dispatch matrix', () => {
+  it.each([false, true])('keeps XiuAI Messages on /v1 under a Gemini default (explicit: %s)', async (explicit) => {
+    const messages = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    const gemini = ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+    const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const origin = 'https://api.example.org'
+    const provider = makeProvider({
+      id: explicit ? 'synthetic' : 'xiuai',
+      presetProviderId: 'xiuai',
+      defaultChatEndpoint: gemini,
+      endpointConfigs: {
+        [chat]: { baseUrl: origin + '/v1', adapterFamily: 'openai-compatible' },
+        [messages]: { baseUrl: origin, adapterFamily: 'anthropic' },
+        [gemini]: { baseUrl: origin, adapterFamily: 'google' }
+      }
+    })
+    const model = makeModel({
+      providerId: provider.id,
+      apiModelId: 'fixture',
+      endpointTypes: explicit ? [gemini, messages, chat] : [messages, chat]
+    })
+    const resolvedEndpoint = resolveEffectiveEndpoint(provider, model, explicit ? messages : undefined)
+    const config = await providerToAiSdkConfig(provider, model, { resolvedEndpoint })
+    expect(config.providerId).toBe('anthropic')
+    const { baseURL } = config.providerSettings as { baseURL: string }
+    let target: string | undefined
+    const sdk = createAnthropic({
+      baseURL,
+      apiKey: 'fixture',
+      fetch: async (url) => {
+        target = String(url)
+        throw new Error('request captured')
+      }
+    })
+    await expect(
+      sdk('fixture').doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'fixture' }] }] })
+    ).rejects.toThrow()
+    expect(target).toBe(origin + '/v1/messages')
+    expect(baseURL).toBe(origin + '/v1')
+    if (explicit) {
+      const native = await providerToAiSdkConfig(provider, model)
+      expect(native.providerId).toBe('google')
+      expect(native.providerSettings).toMatchObject({ baseURL: origin + '/v1beta' })
+    }
+  })
+
   it.each([
     { host: 'api.groq.com', implicitEndpoint: false },
     { host: 'api.groq.com', implicitEndpoint: true },

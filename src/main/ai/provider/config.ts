@@ -48,8 +48,10 @@ import {
   getBaseUrl,
   getExtraHeaders,
   getProviderAppHeaders,
+  getXiuaiEndpointScope,
   headersWithoutCredentials,
-  routeToEndpoint
+  routeToEndpoint,
+  XIUAI_CHAT_ENDPOINTS
 } from '../utils/provider'
 import { withReasoningParamFallback } from '../utils/reasoningParamFallback'
 import { withResponsesSseNormalizer } from '../utils/responsesSseNormalizer'
@@ -140,6 +142,16 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
     withoutTrailingSlash(baseURL.trim()) === 'https://generativelanguage.googleapis.com/v1beta'
   ) {
     return 'https://generativelanguage.googleapis.com/v1beta/openai'
+  }
+
+  // A Gemini default must not add /v1beta to XiuAI's other chat protocols.
+  if (
+    matchesPreset(provider, SystemProviderIds.xiuai) &&
+    (endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ||
+      endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
+      endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES)
+  ) {
+    return formatApiHost(baseURL, appendApiVersion)
   }
 
   // Provider-driven formatting (for providers without endpoint type info)
@@ -246,6 +258,12 @@ export async function resolveProviderAiSdkConfig(
   options?: ProviderToAiSdkConfigOptions
 ): Promise<ResolvedProviderAiSdkConfig> {
   const { endpointType, baseUrl } = options?.resolvedEndpoint ?? resolveEffectiveEndpoint(provider, model)
+  if (options?.resolvedEndpoint && endpointType && XIUAI_CHAT_ENDPOINTS.includes(endpointType)) {
+    const scope = getXiuaiEndpointScope(provider)
+    if (scope && (!scope.accepts(endpointType) || provider.endpointConfigs?.[endpointType]?.baseUrl !== baseUrl)) {
+      throw new Error('XiuAI chat endpoint changed after resolution')
+    }
+  }
 
   const aiSdkProviderId = appProviderIds[resolveAiSdkProviderId(provider, endpointType)]
 

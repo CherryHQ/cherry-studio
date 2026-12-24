@@ -2,10 +2,11 @@ import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { TOKEN_DANCE_APP_URL } from '@main/ai/provider/constants'
 import { defaultAppHeaders, mergeHeaders } from '@main/utils/http'
-import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, endpointImpliedCapability, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { matchesPreset } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
+import { isHttpUrl } from '@shared/utils/url'
 
 const ENDPOINT_FALLBACK_ORDER: readonly EndpointType[] = [
   ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
@@ -14,6 +15,32 @@ const ENDPOINT_FALLBACK_ORDER: readonly EndpointType[] = [
   ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
   ENDPOINT_TYPE.OLLAMA_CHAT
 ]
+
+export const XIUAI_CHAT_ENDPOINTS: readonly EndpointType[] = [
+  ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+  ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+  ENDPOINT_TYPE.OPENAI_RESPONSES,
+  ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+]
+
+// A cleared default must not send the instance's credentials to an inherited host.
+export function getXiuaiEndpointScope(provider: Provider) {
+  if (!matchesPreset(provider, SystemProviderIds.xiuai)) return undefined
+  const { defaultChatEndpoint, endpointConfigs } = provider
+  const endpoint = defaultChatEndpoint ?? XIUAI_CHAT_ENDPOINTS.find((type) => endpointConfigs?.[type]?.baseUrl)
+  const baseUrl = endpoint && endpointConfigs?.[endpoint]?.baseUrl
+  if (!endpoint || !baseUrl || !isHttpUrl(baseUrl)) throw new Error('XiuAI requires an HTTP or HTTPS base URL')
+  const origin = new URL(baseUrl).origin
+  const accepts = (type: EndpointType) => {
+    const url = endpointConfigs?.[type]?.baseUrl
+    // Only media endpoints may inherit the default host without their own adapter.
+    return url ? isHttpUrl(url) && new URL(url).origin === origin : !!endpointImpliedCapability(type)
+  }
+  if (!defaultChatEndpoint && XIUAI_CHAT_ENDPOINTS.some((type) => endpointConfigs?.[type]?.baseUrl && !accepts(type))) {
+    throw new Error('XiuAI requires a default chat endpoint when hosts differ')
+  }
+  return { endpoint, baseUrl, accepts }
+}
 
 /**
  * Resolve base URL from provider endpoint configs.
