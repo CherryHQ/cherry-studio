@@ -148,6 +148,29 @@ Rejected note 保留 `Problem`、`Proposal` 和 `Alternatives considered`，增�
 Status: rejected — <one-line decisive reason>
 ```
 
+### Architecture Spec 格式
+
+自 `2026-12-25` 起，新建的 `proposed/architecture/` Spec 必须使用领域优先（Domain-First）的 Architecture Spec 章节顺序；其他类别的 note 只要包含任一 Architecture Spec 专属章节，同样按此规范校验。领域建模、所有权、不变量、故障恢复与可证伪假设必须位于 `## Alternatives considered` 与 `## Proposal` 之前：
+
+```markdown
+## Problem
+## Current behavior and evidence
+## Bounded context and domain model
+## Ownership and boundaries
+## Invariants
+## Lifecycle, failure, and recovery
+## Falsifiable assumptions and revisit conditions
+## Alternatives considered
+## Proposal
+## Compatibility and migration
+## Acceptance criteria
+## Risks
+```
+
+- 将 Architecture Spec 转为 `implemented` 时，将 `## Proposal` 改写为 `## Decision`，用 `## Consequences` 和 `## Verification` 替换 `## Acceptance criteria` 与 `## Risks`；`## Current behavior and evidence` 与 `## Compatibility and migration` 可省略，或保留在各自的规范位置。
+- 将 Architecture Spec 转为 `rejected` 时，保留领域章节、`## Alternatives considered` 与 `## Proposal`，并用 `## Rejection rationale` 替换 `## Acceptance criteria` 与 `## Risks`。
+- `verify-agent-note-format.ts` 会拒绝缺失必填章节、空章节、重复标题以及任何违背规范顺序的章节排列。
+
 ## 否决与删除
 
 只有明确的人类决策能把 `proposed` 移到 `rejected`。部分否决修改 proposed note 并更新受影响的实现层；讨论中的落选方案留在 `Alternatives considered`。

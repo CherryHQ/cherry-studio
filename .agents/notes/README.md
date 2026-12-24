@@ -151,6 +151,29 @@ A rejected note retains `Problem`, `Proposal`, and `Alternatives considered`, ad
 Status: rejected — <one-line decisive reason>
 ```
 
+### Architecture Spec format
+
+New `proposed/architecture/` Specs dated `2026-12-25` or later must use the Domain-First Architecture Spec section order; notes in other classes may opt in by including any Architecture Spec section. Domain modeling, ownership, invariants, failure handling, and falsifiable assumptions precede `## Alternatives considered` and `## Proposal`:
+
+```markdown
+## Problem
+## Current behavior and evidence
+## Bounded context and domain model
+## Ownership and boundaries
+## Invariants
+## Lifecycle, failure, and recovery
+## Falsifiable assumptions and revisit conditions
+## Alternatives considered
+## Proposal
+## Compatibility and migration
+## Acceptance criteria
+## Risks
+```
+
+- When transitioning an Architecture Spec to `implemented`, rewrite `## Proposal` as `## Decision`, replace `## Acceptance criteria` and `## Risks` with `## Consequences` and `## Verification`, and either omit or keep `## Current behavior and evidence` and `## Compatibility and migration` in their canonical slots.
+- When transitioning an Architecture Spec to `rejected`, keep the domain sections, `## Alternatives considered`, and `## Proposal`, and replace `## Acceptance criteria` and `## Risks` with `## Rejection rationale`.
+- `verify-agent-note-format.ts` rejects missing required sections, empty sections, duplicate headings, and any out-of-order section placement.
+
 ## Rejection and deletion
 
 Only an explicit human decision moves `proposed` to `rejected`. A partial rejection amends the proposed note and updates the affected implementation layers; a discussion alternative stays inside `Alternatives considered`.
