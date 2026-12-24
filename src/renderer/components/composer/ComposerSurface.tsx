@@ -499,10 +499,10 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
           <div data-composer-fit-group="" className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
             {leftControls}
           </div>
-          <div className="flex min-w-0 shrink flex-row items-center gap-1.5">
+          <div className="flex min-w-0 shrink flex-row items-center gap-0.5">
             <div
               data-composer-fit-group=""
-              className="-m-[3px] flex min-w-0 shrink items-center gap-1.5 overflow-hidden p-[3px]">
+              className="-m-[3px] flex min-w-0 shrink items-center overflow-hidden p-[3px]">
               {sendAccessoryElement}
             </div>
             <div className="flex shrink-0 items-center">{sendAction}</div>

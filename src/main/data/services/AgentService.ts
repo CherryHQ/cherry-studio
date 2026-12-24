@@ -24,7 +24,7 @@ import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/se
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import type { BuiltinAgentDefaults } from '@data/services/builtinAgentDefaults'
-import { getDataService } from '@data/services/dataServiceRegistry'
+import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
@@ -1654,3 +1654,8 @@ export class AgentService {
 }
 
 export const agentService = new AgentService()
+
+// Self-register so `AgentChannelService` can resolve this service through
+// `dataServiceRegistry` instead of a top-level value import back into this
+// module (which already imports `agentChannelService`).
+registerDataService('AgentService', agentService)

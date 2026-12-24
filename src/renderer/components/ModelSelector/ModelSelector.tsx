@@ -8,7 +8,7 @@ import {
 import { useComputed } from '@dnd-kit/react/hooks'
 import { useSortable } from '@dnd-kit/react/sortable'
 import { first } from 'es-toolkit/compat'
-import { CircleSlash, GripVertical, Maximize2, Minimize2, ListFilter, Star, Settings2 } from 'lucide-react'
+import { CircleSlash, GripVertical, ListFilter, Star, Settings2 } from 'lucide-react'
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEventHandler,
@@ -31,9 +31,11 @@ import { useIcon } from '@cherrystudio/ui/icons'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePersistCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { ModelTag } from '@renderer/components/tags/Model'
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
 import { useCommandHandler } from '@renderer/hooks/command'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { getInsertionSide } from '@renderer/utils/dragDrop'
@@ -195,26 +197,6 @@ function modelsFromSelectedIds(
   })
 }
 
-/** Rows clip long model names, so a tooltip is only worth showing when the text actually overflows. */
-function useTextOverflow<T extends HTMLElement>() {
-  const [element, setElement] = useState<T | null>(null)
-  const [overflowing, setOverflowing] = useState(false)
-
-  useLayoutEffect(() => {
-    if (!element) return undefined
-
-    const update = () => setOverflowing(element.scrollWidth > element.clientWidth + 1)
-    update()
-
-    if (typeof ResizeObserver === 'undefined') return undefined
-    const observer = new ResizeObserver(update)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [element])
-
-  return [setElement, overflowing] as const
-}
-
 // Virtual rows use transforms, so the stock keyboard plugin cannot scroll by offsetTop.
 const PINNED_SORTABLE_PLUGINS: never[] = []
 
@@ -341,7 +323,7 @@ function ModelRow({
   t: (key: string) => string
 }) {
   const icon = useIcon(getModelLogoRef(item.model, item.provider.id))
-  const [nameRef, isNameOverflowing] = useTextOverflow<HTMLSpanElement>()
+  const [nameRef, isNameOverflowing] = useTextOverflow<HTMLSpanElement>(item.model.name)
   const providerName = getProviderDisplayName(item.provider)
   // Two providers can serve the same model under the same API identifier.
   const disambiguationLabel = item.showIdentifier
@@ -398,7 +380,7 @@ function ModelRow({
       pinned={item.isPinned}
       selected={isSelected}
       onClick={() => onPin(item.modelId, item.key, item.groupKind)}>
-      <Star className={cn('size-3', item.isPinned && 'fill-warning text-warning')} aria-hidden="true" />
+      <Star className={cn('size-3', item.isPinned && 'lucide-custom fill-warning text-warning')} aria-hidden="true" />
     </ModelSelectorRowActionButton>
   )
   const actions =
@@ -540,28 +522,26 @@ export function ModelSelectorFilterToggleButton({
   const hasActiveFilters = activeCount > 0
 
   return (
-    <Tooltip content={t('models.filter')} delay={600}>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        aria-label={t('models.filter')}
-        aria-expanded={expanded}
-        aria-pressed={expanded || hasActiveFilters}
-        data-testid="model-selector-filter-toggle"
-        className={cn(
-          'h-6 min-h-6 shrink-0 rounded-md text-xs',
-          hasActiveFilters
-            ? 'gap-1 bg-primary/12 px-1.5 font-medium text-primary hover:bg-primary/16 hover:text-primary'
-            : expanded
-              ? 'w-6 justify-center bg-accent px-0 text-accent-foreground hover:bg-accent'
-              : 'w-6 justify-center px-0 text-muted-foreground hover:bg-accent/60 hover:text-foreground'
-        )}
-        onClick={onToggle}>
-        <ListFilter className="size-3.5 shrink-0" aria-hidden="true" />
-        {hasActiveFilters ? <span className="tabular-nums">{activeCount}</span> : null}
-      </Button>
-    </Tooltip>
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      aria-label={t('models.filter')}
+      aria-expanded={expanded}
+      aria-pressed={expanded || hasActiveFilters}
+      data-testid="model-selector-filter-toggle"
+      className={cn(
+        'h-6 min-h-6 shrink-0 rounded-md text-xs',
+        hasActiveFilters
+          ? 'gap-1 bg-primary/12 px-1.5 font-medium text-primary hover:bg-primary/16 hover:text-primary'
+          : expanded
+            ? 'w-6 justify-center bg-accent px-0 text-accent-foreground hover:bg-accent'
+            : 'w-6 justify-center px-0 text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+      )}
+      onClick={onToggle}>
+      <ListFilter className="size-3.5 shrink-0" aria-hidden="true" />
+      {hasActiveFilters ? <span className="tabular-nums">{activeCount}</span> : null}
+    </Button>
   )
 }
 
@@ -1436,9 +1416,9 @@ export function ModelSelector(props: ModelSelectorProps) {
             onSelect={() => handleSelectItem(item)}
             rootProps={{ className: 'pr-0.5', 'data-model-selector-item-key': item.key }}
             optionProps={{ id: getModelSelectorOptionDomId(listboxId, item.key) }}>
-            <span className="min-w-0 max-w-full shrink-0 truncate" title={item.label}>
-              {item.label}
-            </span>
+            <OverflowTitle title={item.label}>
+              <span className="min-w-0 max-w-full shrink-0 truncate">{item.label}</span>
+            </OverflowTitle>
           </ModelSelectorRow>
         )
         return (
@@ -1632,22 +1612,17 @@ export function ModelSelector(props: ModelSelectorProps) {
         searchEnd={searchEnd}
         headerEnd={
           allowPresentationSwitch ? (
-            <Tooltip
-              content={t(isDialog ? 'models.action.switch_to_dropdown' : 'models.action.switch_to_dialog')}
-              delay={600}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-6 min-h-6 w-6 shrink-0 justify-center rounded-md px-0 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-                aria-label={t(isDialog ? 'models.action.switch_to_dropdown' : 'models.action.switch_to_dialog')}
-                onClick={() => {
-                  setFilterExpandedOverride(null)
-                  setPresentation(isDialog ? 'popover' : 'dialog')
-                }}>
-                {isDialog ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-              </Button>
-            </Tooltip>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-auto min-h-6 max-w-36 shrink-0 rounded-md px-1.5 py-0.5 text-xs leading-tight whitespace-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+              onClick={() => {
+                setFilterExpandedOverride(null)
+                setPresentation(isDialog ? 'popover' : 'dialog')
+              }}>
+              {t(isDialog ? 'models.action.switch_to_dropdown' : 'models.action.switch_to_dialog')}
+            </Button>
           ) : undefined
         }
         side={side}

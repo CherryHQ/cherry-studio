@@ -7,12 +7,7 @@
  * matching models and removes conflicting legacy limits when both are present.
  */
 
-/**
- * Detect OpenAI reasoning models that require `max_completion_tokens` instead of
- * `max_tokens`. Matches the pattern used internally by `@ai-sdk/openai`.
- */
-export function isOpenAIReasoningModelId(modelId: string): boolean {
-  const id = modelId.toLowerCase().replace(/^openai[/:]/, '')
+function matchesOpenAIReasoningName(id: string): boolean {
   return (
     id.startsWith('o1') ||
     id.startsWith('o3') ||
@@ -20,6 +15,18 @@ export function isOpenAIReasoningModelId(modelId: string): boolean {
     id.startsWith('gpt-6') ||
     (id.startsWith('gpt-5') && !id.startsWith('gpt-5-chat'))
   )
+}
+
+/**
+ * Detect OpenAI reasoning models that require `max_completion_tokens` instead of
+ * `max_tokens`. Matches the pattern used internally by `@ai-sdk/openai`, plus
+ * relay/aggregator namespaces (`external/gpt-5.6-luna`, `openai:gpt-6.1-sol`).
+ */
+export function isOpenAIReasoningModelId(modelId: string): boolean {
+  const segment = modelId.toLowerCase().split('/').pop() ?? ''
+  if (matchesOpenAIReasoningName(segment)) return true
+  const colonIndex = segment.indexOf(':')
+  return colonIndex >= 0 && matchesOpenAIReasoningName(segment.slice(colonIndex + 1))
 }
 
 /**

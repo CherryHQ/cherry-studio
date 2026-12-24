@@ -1,4 +1,5 @@
-import type { Qwen3AsrModel, Qwen3AsrResult, Qwen3AsrStream } from '@cherrystudio/mlx-asr'
+import type { Qwen3AsrModel, Qwen3AsrResult, Qwen3AsrStream } from '@mlx-node/asr'
+
 import type { AsrSegment, AsrTranscribePayload } from '@main/ai/localModel/capabilities/asr/protocol'
 import type { UtilityProcessStreamHandlers } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
 import type { UtilityProcessHandlerContext } from '@main/core/utilityProcess/runtime/serveUtilityProcess'

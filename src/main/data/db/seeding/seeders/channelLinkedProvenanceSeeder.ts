@@ -1,4 +1,8 @@
 import { agentChannelService } from '@data/services/AgentChannelService'
+// Side-effect import: loading AgentService self-registers it in
+// `dataServiceRegistry`, which `AgentChannelService` resolves at call time
+// to write the marker. Seeding can run before any DataApi handler loads it.
+import '@data/services/AgentService'
 
 import type { DbType, ISeeder } from '../../types'
 

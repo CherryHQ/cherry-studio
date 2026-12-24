@@ -8,6 +8,9 @@ import { agentChannelSessionTable, agentChannelTable, agentChannelTaskTable } fr
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+// Self-registers AgentService in `dataServiceRegistry`; the channel backfill
+// and delete paths resolve it at call time to write the provenance marker.
+import '@data/services/AgentService'
 import { ErrorCode } from '@shared/data/api/errors'
 import { UpdateAgentChannelSchema } from '@shared/data/api/schemas/agentChannels'
 

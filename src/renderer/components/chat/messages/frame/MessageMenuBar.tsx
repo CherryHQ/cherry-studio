@@ -1,9 +1,11 @@
+import dayjs from 'dayjs'
 import type { FC } from 'react'
 import { memo, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
 import { useCommandView } from '@renderer/components/chat/actions/useCommandView'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { commandService } from '@renderer/services/command'
 import type { MessageExportView } from '@renderer/types/messageExport'
@@ -19,7 +21,7 @@ import { isAgentSessionTopic, extractAgentSessionId } from '@shared/ai/agentSess
 import { useMessageParts } from '../blocks/MessagePartsContext'
 import { useOptionalMessageMountLease } from '../list/MessageMountLeaseContext'
 import {
-  useMessageListActions,
+  useMessageItemActions,
   useMessageListSelection,
   useMessageListUi,
   useMessagePriorCitationParts,
@@ -53,6 +55,8 @@ interface Props {
   onStartEditing?: (messageId: string) => void
   onMenuOpenChange?: (open: boolean) => void
   onSelectContext?: (msgId: string) => void
+  /** Shows the message time after the actions, for messages whose header does not carry it. */
+  showTime?: boolean
   variant?: 'footer' | 'header'
 }
 
@@ -69,10 +73,11 @@ const MessageMenuBar: FC<Props> = (props) => {
     onStartEditing,
     onMenuOpenChange,
     onSelectContext,
+    showTime = false,
     variant = 'footer'
   } = props
   const { t } = useTranslation()
-  const actions = useMessageListActions()
+  const actions = useMessageItemActions('menu', message)
   const selection = useMessageListSelection()
   const messageUi = useMessageListUi()
   const renderConfig = useMessageRenderConfig()
@@ -200,7 +205,7 @@ const MessageMenuBar: FC<Props> = (props) => {
     if (action.commandId) await commandService.execute(action.commandId, target, action.id)
   }
 
-  const toolbar = (
+  const actionBar = (
     <div
       data-ui="part:message-actions"
       className={classNames(
@@ -233,6 +238,16 @@ const MessageMenuBar: FC<Props> = (props) => {
       ))}
     </div>
   )
+  const toolbar = showTime ? (
+    <div className="flex shrink-0 items-center gap-1.5">
+      {actionBar}
+      <span className="shrink-0 text-xs leading-5 text-foreground-tertiary">
+        {dayjs(message.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}
+      </span>
+    </div>
+  ) : (
+    actionBar
+  )
   const tokens = showMessageTokens && <MessageTokens message={message} />
 
   if (aiDisclaimer) {
@@ -240,9 +255,9 @@ const MessageMenuBar: FC<Props> = (props) => {
       <div className="@container/message-footer flex w-full min-w-0 items-center gap-1.5">
         {toolbar}
         <div className="@container/message-meta flex min-w-12 flex-1 items-center justify-end text-xs leading-5 whitespace-nowrap text-muted-foreground">
-          <span className="truncate" title={aiDisclaimer}>
-            {aiDisclaimer}
-          </span>
+          <OverflowTitle title={aiDisclaimer}>
+            <span className="truncate">{aiDisclaimer}</span>
+          </OverflowTitle>
           <span
             aria-hidden
             className="mx-1.5 h-3 w-px shrink-0 bg-border-strong last:hidden @[15rem]/message-meta:mx-2"

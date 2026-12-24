@@ -12,7 +12,7 @@ import {
 } from '@data/db/schemas/agentChannel'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import type { DbOrTx } from '@data/db/types'
-import { agentService } from '@data/services/AgentService'
+import { getDataService } from '@data/services/dataServiceRegistry'
 import { nullsToUndefined, timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
@@ -228,7 +228,7 @@ export class AgentChannelService {
       .where(eq(agentSessionTable.id, sessionId))
       .limit(1)
       .all()
-    return session?.agentId ? agentService.markEverChannelLinkedTx(tx, session.agentId) : false
+    return session?.agentId ? getDataService('AgentService').markEverChannelLinkedTx(tx, session.agentId) : false
   }
 
   /** Agent ids owning sessions attributed to a channel (conversations/default session). */
@@ -294,7 +294,7 @@ export class AgentChannelService {
     ])
     let marked = 0
     for (const agentId of agentIds) {
-      if (agentService.markEverChannelLinkedTx(tx, agentId)) marked++
+      if (getDataService('AgentService').markEverChannelLinkedTx(tx, agentId)) marked++
     }
     return marked
   }
@@ -482,7 +482,7 @@ export class AgentChannelService {
     const { deleted, markedAgentIds } = application.get('DbService').withWriteTx((tx) => {
       const markedAgentIds: string[] = []
       for (const agentId of this.listChannelConversationAgentIdsTx(tx, id)) {
-        if (agentService.markEverChannelLinkedTx(tx, agentId)) markedAgentIds.push(agentId)
+        if (getDataService('AgentService').markEverChannelLinkedTx(tx, agentId)) markedAgentIds.push(agentId)
       }
       const result = tx.delete(channelsTable).where(eq(channelsTable.id, id)).returning().all()
       return { deleted: result.length > 0, markedAgentIds }
@@ -491,7 +491,7 @@ export class AgentChannelService {
       logger.info('Channel deleted', { channelId: id })
       notifyDataApiDataChange([{ endpoint: '/agent-sessions', kind: 'projection' }])
       this.notifyReadModelChange(id, 'membership')
-      if (markedAgentIds.length > 0) agentService.notifyReadModelChange(markedAgentIds, 'projection')
+      if (markedAgentIds.length > 0) getDataService('AgentService').notifyReadModelChange(markedAgentIds, 'projection')
     }
     return deleted
   }

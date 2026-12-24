@@ -568,8 +568,8 @@ export class MessageService {
               nodes: groupMembers.map((m) => {
                 const memberChildren = childrenMap.get(m.id) || []
                 const node = messageToTreeNode(m, memberChildren.length > 0)
+                // SiblingsGroup carries the parent ID once for all members.
                 const { parentId: _parentId, ...rest } = node
-                void _parentId // Intentionally unused - removing parentId from TreeNode for SiblingsGroup
                 return rest
               })
             })

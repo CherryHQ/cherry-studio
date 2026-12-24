@@ -50,6 +50,8 @@ vi.mock('@renderer/components/chat/messages/blocks/MessagePartsContext', async (
 })
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
+  useOptionalMarkdownActions: () => mockMessageListActions(),
+  useOptionalMessageFileActions: () => mockMessageListActions(),
   useOptionalMessageListActions: () => mockMessageListActions(),
   useOptionalMessageListUi: () => ({}),
   useOptionalMessageListUiSelectors: () => ({}),
@@ -438,11 +440,52 @@ describe('AgentExecutionTimeline', () => {
       render(<AgentExecutionTimeline view={toolResponse} />)
 
       expect(screen.getByText(label)).toHaveClass('truncate')
-      const link = screen.getByRole('link', { name: path })
+      const link = screen.getByRole('link', { name: name === 'Read' ? path : 'settings.ts' })
       // A content-sized flex basis lets the path shrink the action label.
       expect(link.parentElement).toHaveClass('basis-0', 'min-w-0', 'truncate')
       await userEvent.setup().click(link)
       expect(openArtifactFile).toHaveBeenCalledWith(path)
+    })
+
+    it.each([
+      ['before', 'after', 'settings.ts:42', { line: 42 }],
+      ['before', 'first\r\nsecond', 'settings.ts:42-43', { line: 42, endLine: 43 }]
+    ] as const)('opens the changed lines in the updated file for %s → %s', async (before, after, label, location) => {
+      const openArtifactFile = vi.fn()
+      mockMessageListActions.mockReturnValue({ openArtifactFile })
+      const filePath = '/workspace/settings.ts'
+      const view = createToolResponse({
+        tool: { name: 'Edit', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'edit',
+          filePath,
+          oldStartLine: 30,
+          newStartLine: 41,
+          oldString: `context\n${before}\nend`,
+          newString: `context\r\n${after}\r\nend`
+        }
+      })
+
+      render(<AgentExecutionTimeline view={view} />)
+      const link = screen.getByRole('link')
+      expect(link.textContent).toBe(label)
+      await userEvent.setup().click(link)
+      expect(openArtifactFile).toHaveBeenCalledWith(filePath, location)
+    })
+
+    it.each([
+      { oldString: 'before', newString: 'after', replaceAll: true },
+      { oldString: 'keep\nremoved\nend', newString: 'keep\nend' }
+    ])('omits a misleading Edit location for $oldString', (edit) => {
+      mockMessageListActions.mockReturnValue({ openArtifactFile: vi.fn() })
+      const view = createToolResponse({
+        tool: { name: 'Edit', type: 'provider' },
+        status: 'done',
+        canonicalTool: { kind: 'edit', filePath: '/workspace/settings.ts', newStartLine: 41, ...edit }
+      })
+      render(<AgentExecutionTimeline view={view} />)
+      expect(screen.getByRole('link').textContent).toBe('settings.ts')
     })
 
     it.each(['Grep', 'Glob'])('keeps the %s directory link reachable beside a long pattern', async (name) => {
@@ -470,12 +513,18 @@ describe('AgentExecutionTimeline', () => {
       expect(trigger).toHaveAttribute('aria-expanded', 'false')
     })
 
-    it.each(['Read', 'Write', 'Edit', 'MultiEdit'])('shows the Windows filename in a completed %s card', (name) => {
+    const windowsPath = String.raw`D:\work space\qa-permission.txt`
+    it.each([
+      ['Read', windowsPath],
+      ['Write', 'qa-permission.txt'],
+      ['Edit', 'qa-permission.txt'],
+      ['MultiEdit', 'qa-permission.txt']
+    ])('shows the Windows file label in a completed %s card', (name, expectedLabel) => {
       const toolResponse = createToolResponse({
         tool: { id: name, name, description: 'Access a file', type: 'provider' },
         status: 'done',
         arguments: {
-          file_path: String.raw`D:\work space\qa-permission.txt`,
+          file_path: windowsPath,
           content: 'written',
           old_string: 'before',
           new_string: 'after',
@@ -485,7 +534,7 @@ describe('AgentExecutionTimeline', () => {
       })
       render(<AgentExecutionTimeline view={toolResponse} />)
       expect(
-        screen.getByText(String.raw`D:\work space\qa-permission.txt`, {
+        screen.getByText(expectedLabel, {
           selector: ':not([data-testid="tooltip-content"])'
         })
       ).toBeVisible()
@@ -625,10 +674,28 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
-      const link = screen.getByRole('link', { name: '/tmp/game.html' })
+      const link = screen.getByRole('link', { name: 'game.html' })
       expect(link).toBeInTheDocument()
       fireEvent.click(link)
       expect(openArtifactFile).toHaveBeenCalledWith('/tmp/game.html')
+    })
+
+    it('opens a completed OpenCode write when its receipt contains metadata only', () => {
+      const openArtifactFile = vi.fn()
+      mockMessageListActions.mockReturnValue({ openArtifactFile })
+      const filePath = '/repo/settings.ts'
+      const view = projectToolCall({
+        type: 'dynamic-tool',
+        toolCallId: 'oc-write',
+        toolName: 'write',
+        state: 'output-available',
+        input: { path: filePath, content: 'ok' },
+        output: { metadata: { truncated: false } },
+        callProviderMetadata: { cherry: { canonicalTool: { kind: 'write', status: 'completed', filePath } } }
+      })!
+      render(<AgentExecutionTimeline view={view} />)
+      fireEvent.click(screen.getByRole('link', { name: 'settings.ts' }))
+      expect(openArtifactFile).toHaveBeenCalledWith(filePath)
     })
 
     it('keeps the Write target path non-interactive while the file is still being written', () => {
@@ -642,11 +709,9 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
-      expect(
-        screen.getByText('/tmp/game.html', { selector: ':not([data-testid="tooltip-content"])' })
-      ).toBeInTheDocument()
-      expect(screen.queryByRole('link', { name: '/tmp/game.html' })).not.toBeInTheDocument()
-      fireEvent.click(screen.getByText('/tmp/game.html', { selector: ':not([data-testid="tooltip-content"])' }))
+      expect(screen.getByText('game.html')).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'game.html' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByText('game.html'))
       expect(openArtifactFile).not.toHaveBeenCalled()
     })
 
@@ -661,7 +726,7 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
-      expect(screen.getByText('/plane.html', { selector: ':not([data-testid="tooltip-content"])' })).toBeInTheDocument()
+      expect(screen.getByText('plane.html')).toBeInTheDocument()
       expect(screen.getAllByTestId('tooltip-content').some((element) => element.textContent === errorText)).toBe(true)
     })
 
@@ -677,9 +742,9 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
-      expect(screen.getByText('/plane.html', { selector: ':not([data-testid="tooltip-content"])' })).toBeInTheDocument()
-      expect(screen.queryByRole('link', { name: '/plane.html' })).not.toBeInTheDocument()
-      fireEvent.click(screen.getByText('/plane.html', { selector: ':not([data-testid="tooltip-content"])' }))
+      expect(screen.getByText('plane.html')).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'plane.html' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByText('plane.html'))
       expect(openArtifactFile).not.toHaveBeenCalled()
     })
   })

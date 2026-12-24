@@ -24,9 +24,12 @@ const defaultQuery = mockUseQuery.getMockImplementation()!
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
-  default: ({ topBar, center }: { topBar?: ReactNode; center?: ReactNode }) => (
+  default: ({ topBar, topBarCenter, center }: { topBar?: ReactNode; topBarCenter?: ReactNode; center?: ReactNode }) => (
     <>
-      <header>{topBar}</header>
+      <header>
+        {topBar}
+        {topBarCenter}
+      </header>
       <main>{center}</main>
     </>
   )
@@ -176,6 +179,22 @@ describe('AgentChat top-bar controls', () => {
     MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', mode)
     render(<AgentChat conversationBootstrap={bootstrap} sidebarOpen />)
     expect(screen.getByRole('button', { name: 'My agent' })).toBeEnabled()
+  })
+
+  it('always names the agent once while bubble messages hide their headers', () => {
+    MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', 'agent')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', false)
+    const view = render(<AgentChat conversationBootstrap={bootstrap} sidebarOpen />)
+    const bar = within(screen.getByRole('banner'))
+    expect(bar.getByRole('button', { name: 'My agent' })).toBeEnabled()
+
+    view.rerender(<AgentChat conversationBootstrap={bootstrap} sidebarOpen={false} />)
+    expect(bar.getByRole('button', { name: 'My agent' })).toBeEnabled()
+
+    view.rerender(<AgentChat conversationBootstrap={bootstrap} conversationToolbar={<span>Toolbar</span>} />)
+    expect(bar.getByText('Toolbar')).toBeVisible()
+    expect(bar.queryByRole('button', { name: 'My agent' })).not.toBeInTheDocument()
   })
 
   it('omits the duplicate project opener once a conversation has messages', () => {

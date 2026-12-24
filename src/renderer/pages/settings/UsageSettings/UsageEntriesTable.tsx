@@ -16,7 +16,8 @@ import {
   TableHeader,
   TableRow
 } from '@cherrystudio/ui'
-import { formatCompactNumber } from '@renderer/utils/number'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
+import { formatCompactNumber, formatCompactNumberWithTitle } from '@renderer/utils/number'
 import { cn } from '@renderer/utils/style'
 import { createDurationFormatter } from '@renderer/utils/time'
 import type { AiUsageRecordListSortBy, AiUsageRecordSortOrder } from '@shared/data/api/schemas/aiUsageRecords'
@@ -229,6 +230,8 @@ export function UsageEntriesTable({
                   {entries.map((entry) => {
                     const tps = getGenerationTokensPerSecond(entry)
                     const totalTokens = getAiUsageRecordTotalTokens(entry)
+                    const tokenDisplay =
+                      totalTokens === null ? undefined : formatCompactNumberWithTitle(totalTokens, locale)
                     const hasTokenSplit = entry.inputTokens !== null || entry.outputTokens !== null
                     const sourceName = entry.sourceId
                       ? entry.sourceName || entry.sourceId
@@ -254,20 +257,20 @@ export function UsageEntriesTable({
                             </div>
                             <div className="min-w-0">
                               <div className="flex min-w-0 items-center gap-1.5">
-                                <span
-                                  className="truncate text-sm leading-5 font-medium text-foreground"
-                                  title={modelName}>
-                                  {modelName}
-                                </span>
+                                <OverflowTitle title={modelName}>
+                                  <span className="truncate text-sm leading-5 font-medium text-foreground">
+                                    {modelName}
+                                  </span>
+                                </OverflowTitle>
                                 {entry.recordKind === 'local-turn' ? (
                                   <span className="inline-flex shrink-0 items-center rounded-full bg-muted px-1.5 py-0.5 text-[10px] leading-3.5 text-muted-foreground">
                                     {t('settings.usage.local.turn')}
                                   </span>
                                 ) : null}
                               </div>
-                              <div className="truncate text-xs leading-4 text-muted-foreground" title={providerName}>
-                                {providerName}
-                              </div>
+                              <OverflowTitle title={providerName}>
+                                <div className="truncate text-xs leading-4 text-muted-foreground">{providerName}</div>
+                              </OverflowTitle>
                             </div>
                           </div>
                         </TableCell>
@@ -289,21 +292,18 @@ export function UsageEntriesTable({
                           </div>
                         </TableCell>
                         <TableCell className="min-w-0 py-3 text-xs text-muted-foreground">
-                          <time
-                            dateTime={entry.createdAt}
-                            className="block truncate whitespace-nowrap tabular-nums"
-                            title={createdAtLabel}>
-                            {createdAtLabel}
-                          </time>
+                          <OverflowTitle title={createdAtLabel}>
+                            <time dateTime={entry.createdAt} className="block truncate whitespace-nowrap tabular-nums">
+                              {createdAtLabel}
+                            </time>
+                          </OverflowTitle>
                         </TableCell>
                         <TableCell className="py-3 text-right whitespace-nowrap tabular-nums">
-                          {totalTokens === null ? (
+                          {!tokenDisplay ? (
                             <span className="text-xs text-foreground-disabled">{EMPTY_VALUE}</span>
                           ) : (
-                            <div title={totalTokens.toLocaleString(locale)}>
-                              <div className="text-sm leading-5 font-semibold text-foreground">
-                                {formatCompactNumber(totalTokens)}
-                              </div>
+                            <div title={tokenDisplay.title}>
+                              <div className="text-sm leading-5 font-semibold text-foreground">{tokenDisplay.text}</div>
                               {hasTokenSplit ? (
                                 <div className="text-[11px] leading-4 text-foreground-tertiary">
                                   ↑ {formatCompactNumber(entry.inputTokens ?? 0)} · ↓{' '}
