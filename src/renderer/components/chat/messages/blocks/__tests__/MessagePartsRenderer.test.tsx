@@ -4512,7 +4512,11 @@ describe('MessagePartsRenderer', () => {
 
       expect(screen.getByTestId('process-header')).toHaveTextContent('Processing · 1 second')
       expect(screen.queryByTestId('child-tool-group')).toBeNull()
-      expect(screen.queryByTestId('explore-tool-fold-trigger')).toBeNull()
+      const subfold = screen.getByTestId('tool-subfold-trigger')
+      expect(subfold).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.getAllByTestId('mock-message-tools').map((n) => n.getAttribute('data-tool-name'))).toEqual(['Edit'])
+
+      fireEvent.click(subfold)
       expect(screen.getAllByTestId('mock-message-tools').map((n) => n.getAttribute('data-tool-name'))).toEqual([
         'Read',
         'Read',
@@ -4520,6 +4524,45 @@ describe('MessagePartsRenderer', () => {
       ])
 
       tree.unmount()
+      stop()
+    })
+
+    it('breaks addressed same-type sub-folds at commentary text boundaries inside a process group', async () => {
+      const ipc = projectionIpc()
+      const store = new MessageProjectionService()
+      const target = { kind: 'topic', topicId: 'topic-commentary-fold' } as const
+      const stop = store.subscribe(target, () => {})
+      const attachment = ipc.attachments[0]
+      const parts = [
+        { type: 'text', text: 'Inspecting first module', providerMetadata: { cherry: { phase: 'commentary' } } },
+        toolPart('r1', 'output-available', 'Read'),
+        toolPart('r2', 'output-available', 'Read'),
+        { type: 'text', text: 'Inspecting second module', providerMetadata: { cherry: { phase: 'commentary' } } },
+        toolPart('r3', 'output-available', 'Read'),
+        toolPart('r4', 'output-available', 'Read')
+      ] as unknown as CherryMessagePart[]
+      const partIds = parts.map((_, index) => `p${index}`)
+      const row = { id: 'msg-commentary-fold', role: 'assistant' as const, partIds, parts }
+      await act(async () => attachment.resolve({ ...target, revision: 0, executions: [], messages: [row] }))
+      activateTurn('streaming')
+
+      const tree = render(
+        <ProjectionReaderProvider reader={store.partsFor(target)}>
+          {renderPartsTree(
+            parts,
+            msg({ id: 'msg-commentary-fold', status: 'pending', partIds }),
+            {},
+            { ...defaultMessageRenderConfig, keepIntermediateAssistantText: false, expandLiveToolSteps: true }
+          )}
+        </ProjectionReaderProvider>
+      )
+
+      expect(screen.getAllByTestId('tool-subfold-trigger')).toHaveLength(2)
+      expect(screen.getByText('Inspecting first module')).toBeVisible()
+      expect(screen.getByText('Inspecting second module')).toBeVisible()
+
+      tree.unmount()
+      invalidateCachedMessageUiStates(['msg-commentary-fold'])
       stop()
     })
 

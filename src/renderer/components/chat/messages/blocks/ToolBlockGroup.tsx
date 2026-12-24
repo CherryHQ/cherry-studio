@@ -1,13 +1,20 @@
+import { FileSearch, FileText, Globe, Search, Terminal } from 'lucide-react'
 import React from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
+import type { Range } from '@renderer/utils/message/projectionRange'
 
 import ToolPartRenderer from '../tools/frame/ToolPartRenderer'
 import { projectToolCall } from '../tools/model/projectToolCall'
+import { McpMark } from '../tools/shared/ProviderMark'
 import type { ToolRenderItem } from '../tools/toolResponse'
+import { useBackgroundShellPartMatcher } from './BackgroundShellContext'
 import BlockErrorFallback from './BlockErrorFallback'
 import { ToolPartScopeProvider, useMessagePartsScopeId } from './MessagePartsContext'
+import { ProcessDisclosure } from './MessageProcessGroup'
+import { foldToolItems, formatToolSubFoldDisplay, type ToolSubFoldSummary } from './toolGroupFold'
 
 // A split or promotion can move the focused row between React parents in one commit.
 const movingFocus = new WeakMap<Document, { id: string; index: number }>()
@@ -50,12 +57,94 @@ export const ToolBlockGroupRow = React.memo(function ToolBlockGroupRow({ item }:
   )
 })
 
+function containsToolLeaf(items: readonly ToolRenderItem[] | Range<ToolRenderItem>, leafId: string): boolean {
+  if ('item' in items) {
+    const { item } = items
+    return item.id === leafId || item.view.id === leafId || item.view.identity.toolCallId === leafId
+  }
+  if ('left' in items) {
+    return containsToolLeaf(items.left, leafId) || containsToolLeaf(items.right, leafId)
+  }
+  return items.some((item) => item.id === leafId || item.view.id === leafId || item.view.identity.toolCallId === leafId)
+}
+
+function SubFoldIcon({ summary }: { summary: ToolSubFoldSummary }) {
+  const { kind } = summary
+  const iconClassName = 'size-3.5 shrink-0 opacity-75'
+  if (kind.type === 'web') return <Globe aria-hidden="true" className={iconClassName} />
+  if (kind.type === 'shell') return <Terminal aria-hidden="true" className={iconClassName} />
+  if (kind.type === 'mcp') {
+    return (
+      <span aria-hidden="true" className="inline-flex size-3.5 shrink-0 items-center justify-center opacity-75">
+        <McpMark connector={kind.connector} />
+      </span>
+    )
+  }
+  if (summary.searchCount === 0) return <FileText aria-hidden="true" className={iconClassName} />
+  if (summary.readCount === 0) return <Search aria-hidden="true" className={iconClassName} />
+  return <FileSearch aria-hidden="true" className={iconClassName} />
+}
+
+export const ToolSubFold = React.memo(function ToolSubFold({
+  summary,
+  firstItem,
+  items,
+  children
+}: {
+  summary: ToolSubFoldSummary
+  firstItem: ToolRenderItem
+  items: readonly ToolRenderItem[] | Range<ToolRenderItem>
+  children: () => React.ReactNode
+}) {
+  const { t } = useTranslation()
+  const containsChild = React.useCallback(
+    (leafKey: string) => {
+      const colon = leafKey.indexOf(':')
+      return colon >= 0 && containsToolLeaf(items, leafKey.slice(colon + 1))
+    },
+    [items]
+  )
+  const { primary, preview } = formatToolSubFoldDisplay(summary, t, firstItem)
+  const stableId = firstItem.view.identity.toolCallId || firstItem.id
+
+  return (
+    <ProcessDisclosure
+      variant="subfold"
+      disclosureKey={`tool-subfold:${stableId}`}
+      defaultExpanded={false}
+      containsChild={containsChild}
+      header={() => (
+        <span
+          data-testid="tool-subfold-header"
+          data-subfold-kind={summary.kind.type}
+          className="flex min-w-0 items-center gap-1.5 text-[13px] font-normal text-muted-foreground">
+          <SubFoldIcon summary={summary} />
+          <span className="shrink-0">{primary}</span>
+          {preview && <span className="min-w-0 truncate text-foreground-tertiary">{preview}</span>}
+        </span>
+      )}>
+      {children}
+    </ProcessDisclosure>
+  )
+})
+
 export const ToolBlockGroupContent = React.memo(function ToolBlockGroupContent({ items }: { items: ToolRenderItem[] }) {
+  const isBackgroundPart = useBackgroundShellPartMatcher()
+  const folds = React.useMemo(
+    () => foldToolItems(items, (item) => !!item.part && isBackgroundPart(item.part)),
+    [isBackgroundPart, items]
+  )
   return (
     <div className="tool-block-group-content flex w-full flex-col gap-2">
-      {items.map((item) => (
-        <ToolBlockGroupRow key={item.id} item={item} />
-      ))}
+      {folds.map((fold) =>
+        fold.kind === 'single' ? (
+          <ToolBlockGroupRow key={fold.key} item={fold.item} />
+        ) : (
+          <ToolSubFold key={fold.key} summary={fold.summary} firstItem={fold.items[0]} items={fold.items}>
+            {() => fold.items.map((item) => <ToolBlockGroupRow key={item.id} item={item} />)}
+          </ToolSubFold>
+        )
+      )}
     </div>
   )
 })

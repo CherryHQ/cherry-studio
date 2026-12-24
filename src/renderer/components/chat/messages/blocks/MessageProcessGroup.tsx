@@ -225,6 +225,7 @@ export function ProcessDisclosure({
   disclosureKey,
   messageId,
   active,
+  variant = 'group',
   syncReasoning,
   defaultExpanded,
   containsChild,
@@ -236,6 +237,7 @@ export function ProcessDisclosure({
   disclosureKey: string
   messageId?: string
   active?: boolean
+  variant?: 'group' | 'subfold'
   syncReasoning?: boolean
   defaultExpanded?: boolean
   containsChild?: (leafKey: string) => boolean
@@ -290,6 +292,8 @@ export function ProcessDisclosure({
     }
   }, [active, anchorRef, isExpanded])
 
+  const isSubfold = variant === 'subfold'
+
   return (
     <div
       data-expands-down
@@ -298,8 +302,10 @@ export function ProcessDisclosure({
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false)
       }}
-      data-testid={active ? 'live-tool-group' : undefined}
-      className={`message-process w-full max-w-full ${PROCESS_GROUP_SPACING_CLASS_NAME}`}>
+      data-testid={isSubfold ? 'tool-subfold' : active ? 'live-tool-group' : undefined}
+      className={
+        isSubfold ? 'w-full max-w-full' : `message-process w-full max-w-full ${PROCESS_GROUP_SPACING_CLASS_NAME}`
+      }>
       <Accordion
         type="single"
         collapsible
@@ -307,14 +313,26 @@ export function ProcessDisclosure({
         onValueChange={(value) => withScrollAnchor(() => setIsExpanded(!!value), { settleAfterMs: 220 })}>
         <AccordionItem value="history" className="border-0 first:border-t-0">
           <AccordionTrigger
-            data-testid={active ? 'live-tool-group-header' : 'completed-process-trigger'}
-            className="group/tool-group-trigger h-auto min-h-7 w-fit max-w-full flex-none justify-start gap-1.5 rounded bg-transparent px-0 py-0.5 text-left font-normal shadow-none select-none hover:no-underline focus-visible:bg-accent/50 [&>svg]:size-3.5 [&>svg]:-rotate-90 [&>svg]:opacity-60 motion-safe:[&>svg]:transition-transform motion-reduce:[&>svg]:transition-none [&[data-state=open]>svg]:rotate-0">
+            data-testid={
+              isSubfold ? 'tool-subfold-trigger' : active ? 'live-tool-group-header' : 'completed-process-trigger'
+            }
+            className={
+              isSubfold
+                ? 'group/tool-group-trigger h-auto min-h-6 w-fit max-w-full flex-none justify-start gap-1.5 rounded bg-transparent px-0 py-0.5 text-left font-normal shadow-none select-none hover:no-underline focus-visible:bg-accent/50 [&>svg]:size-3.5 [&>svg]:-rotate-90 [&>svg]:opacity-60 motion-safe:[&>svg]:transition-transform motion-reduce:[&>svg]:transition-none [&[data-state=open]>svg]:rotate-0'
+                : 'group/tool-group-trigger h-auto min-h-7 w-fit max-w-full flex-none justify-start gap-1.5 rounded bg-transparent px-0 py-0.5 text-left font-normal shadow-none select-none hover:no-underline focus-visible:bg-accent/50 [&>svg]:size-3.5 [&>svg]:-rotate-90 [&>svg]:opacity-60 motion-safe:[&>svg]:transition-transform motion-reduce:[&>svg]:transition-none [&[data-state=open]>svg]:rotate-0'
+            }>
             {header(isExpanded)}
           </AccordionTrigger>
           {statusNote}
           <AccordionContent
-            data-testid={active ? 'live-tool-group-content' : 'tool-history-content'}
-            className={`${PROCESS_CONTENT_CLASS_NAME} px-0 pt-2 pb-0 text-inherit`}
+            data-testid={
+              isSubfold ? 'tool-subfold-content' : active ? 'live-tool-group-content' : 'tool-history-content'
+            }
+            className={
+              isSubfold
+                ? 'ml-[6.5px] flex min-w-0 flex-col gap-2 border-l border-border/60 pl-3.5 pt-1.5 pb-0.5 text-inherit'
+                : `${PROCESS_CONTENT_CLASS_NAME} px-0 pt-2 pb-0 text-inherit`
+            }
             contentClassName="text-inherit motion-safe:data-[state=open]:[animation-duration:180ms] motion-safe:data-[state=closed]:[animation-duration:160ms] motion-reduce:animate-none">
             <DisclosureScopeContext value={scope}>
               <ProcessContent render={children} />

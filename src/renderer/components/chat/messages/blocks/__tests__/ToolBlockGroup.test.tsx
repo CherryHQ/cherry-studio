@@ -26,13 +26,21 @@ vi.mock('motion/react', () => {
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, params?: Record<string, number>) => {
+    t: (key: string, params?: Record<string, unknown>) => {
       const count = Number(params?.count ?? 0)
       if (key === 'message.tools.groupHeader') return `${count} tool calls`
       if (key === 'message.tools.digest.readFiles') return count === 1 ? 'Read 1 file' : `Read ${count} files`
+      if (key === 'message.tools.digest.readFileSections')
+        return count === 1 ? `Read ${params?.file} (1 section)` : `Read ${params?.file} (${count} sections)`
       if (key === 'message.tools.digest.searches') return count === 1 ? '1 search' : `${count} searches`
       if (key === 'message.tools.digest.exploredFiles')
         return count === 1 ? 'Explored 1 file' : `Explored ${count} files`
+      if (key === 'message.tools.digest.webLookups') return count === 1 ? '1 web lookup' : `${count} web lookups`
+      if (key === 'message.tools.digest.shellProgramCommands')
+        return count === 1 ? `Ran 1 ${params?.program} command` : `Ran ${count} ${params?.program} commands`
+      if (key === 'message.tools.digest.mcpServerCalls')
+        return count === 1 ? `${params?.server} · 1 call` : `${params?.server} · ${count} calls`
+      if (key === 'message.tools.digest.mcpToolCalls') return `${params?.server} · ${params?.tool} ×${count}`
       if (key === 'message.tools.digest.failedCount') return `${count} failed`
       if (key === 'message.tools.digest.waitingApproval') return 'Waiting for approval'
       if (key === 'message.tools.digest.waitingApprovalCount') return `Waiting for approval (${count})`
@@ -95,32 +103,39 @@ function makeItem(
 }
 
 describe('ToolBlockGroupContent', () => {
-  it('renders consecutive reads and mixed calls as a flat chronological list without printing intent', () => {
-    const call = (id: string, name: string, intent?: string) => makeItem(id, { name, input: intent ? { intent } : {} })
+  it('folds consecutive same-type reads lazily without printing intent and leaves singletons ungrouped', () => {
+    const call = (id: string, name: string, input: Record<string, unknown> = {}) => makeItem(id, { name, input })
     render(
       <ToolBlockGroupContent
         items={[
-          call('a', 'Read', 'Read the first half of the diff'),
-          call('b', 'Read', 'Read the second half of the diff'),
-          call('c', 'send_email', 'Tell the reviewer'),
-          call('d', 'Read'),
-          call('e', 'Read')
+          call('a', 'Read', { file_path: 'src/first.ts', intent: 'Read the first half of the diff' }),
+          call('b', 'Read', { file_path: 'src/second.ts', intent: 'Read the second half of the diff' }),
+          call('c', 'send_email', { intent: 'Tell the reviewer' }),
+          call('d', 'Read', { file_path: 'src/third.ts' }),
+          call('e', 'Read', { file_path: 'src/fourth.ts' })
         ]}
       />
     )
 
-    expect(screen.queryByTestId('explore-tool-fold-trigger')).toBeNull()
+    const triggers = screen.getAllByTestId('tool-subfold-trigger')
+    expect(triggers).toHaveLength(2)
+    expect(triggers[0]).toHaveTextContent('Read 2 files')
+    expect(triggers[0]).toHaveTextContent('first.ts, second.ts')
+    expect(triggers[1]).toHaveTextContent('Read 2 files')
+    expect(triggers[1]).toHaveTextContent('third.ts, fourth.ts')
     expect(screen.queryByText(/half of the diff|Tell the reviewer/)).toBeNull()
+    // Only the standalone send_email row is mounted while sub-folds are collapsed.
+    expect(screen.getAllByTestId('mock-message-tools').map((n) => n.textContent)).toEqual(['send_email'])
+
+    fireEvent.click(triggers[0])
     expect(screen.getAllByTestId('mock-message-tools').map((n) => n.textContent)).toEqual([
       'Read',
       'Read',
-      'send_email',
-      'Read',
-      'Read'
+      'send_email'
     ])
   })
 
-  it('preserves source order across reads, searches, edits, errors, and running tools without nested folds', () => {
+  it('folds adjacent read/search exploration and same-program Bash calls while keeping edits, errors, and running Bash standalone', () => {
     const call = (
       id: string,
       name: string,
@@ -134,26 +149,34 @@ describe('ToolBlockGroupContent', () => {
           call('r1', 'Read', 'done', { file_path: 'a.ts' }),
           call('g1', 'Grep', 'done', { pattern: 'foo' }),
           call('e1', 'Edit', 'done', { file_path: 'a.ts' }),
+          call('b1', 'Bash', 'done', { command: 'git status' }),
+          call('b2', 'Bash', 'done', { command: 'cd /repo && git diff' }),
+          call('b3', 'Bash', 'running', { command: 'git log' }),
           call('r2', 'Read', 'error', { file_path: 'b.ts' }),
           call('r3', 'Read', 'running', { file_path: 'c.ts' })
         ]}
       />
     )
 
-    expect(screen.queryByTestId('explore-tool-fold-trigger')).toBeNull()
+    const triggers = screen.getAllByTestId('tool-subfold-trigger')
+    expect(triggers).toHaveLength(2)
+    expect(triggers[0]).toHaveTextContent('Read 1 file, 1 search')
+    expect(triggers[0]).toHaveTextContent('a.ts, foo')
+    expect(triggers[1]).toHaveTextContent('Ran 2 git commands')
+    expect(triggers[1]).toHaveTextContent('status, diff')
+    // Standalone rows: Edit, running Bash, errored Read, and trailing singleton running Read.
     expect(screen.getAllByTestId('mock-message-tools').map((n) => n.textContent)).toEqual([
-      'Read',
-      'Grep',
       'Edit',
+      'Bash',
       'Read',
       'Read'
     ])
   })
 })
 
-it('preserves the first row DOM identity as steps arrive and collapses automatically on settlement unless manually pinned', () => {
+it('promotes adjacent reads into a calm sub-fold, pins parent open when sub-fold opens, and persists across remount', () => {
   const message = { id: 'inspect-group', createdAt: '2026-01-01T00:00:00Z' } as MessageListItem
-  const reads = ['a', 'b'].map((id) => makeItem(id, { input: { file_path: id } }))
+  const reads = ['a.ts', 'b.ts'].map((file, idx) => makeItem(`r-${idx}`, { input: { file_path: file } }))
   const renderGroup = (count: number, active: boolean) => (
     <MessagePartsScopeProvider messageId={message.id} parts={[]}>
       <MessageProcessGroup
@@ -166,19 +189,28 @@ it('preserves the first row DOM identity as steps arrive and collapses automatic
     </MessagePartsScopeProvider>
   )
   const { rerender, unmount } = render(renderGroup(1, true))
-  const first = screen.getByTestId('mock-message-tools')
-  expect(screen.queryByTestId('explore-tool-fold-trigger')).toBeNull()
+  expect(screen.queryByTestId('tool-subfold-trigger')).toBeNull()
+  expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(1)
+
   rerender(renderGroup(2, true))
-  expect(screen.getAllByTestId('mock-message-tools')[0]).toBe(first)
-  rerender(renderGroup(2, false))
-  const parent = screen.getByTestId('completed-process-trigger')
-  expect(parent).toHaveAttribute('aria-expanded', 'false')
+  const subfold = screen.getByTestId('tool-subfold-trigger')
+  expect(subfold).toHaveAttribute('aria-expanded', 'false')
+  expect(subfold).toHaveTextContent('Read 2 files')
   expect(screen.queryByTestId('mock-message-tools')).toBeNull()
-  fireEvent.click(parent)
+
+  fireEvent.click(subfold)
   expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
+
+  // Because the user expanded the child sub-fold, the parent group stays open through settlement and remount.
+  rerender(renderGroup(2, false))
+  expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByTestId('tool-subfold-trigger')).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
+
   unmount()
   render(renderGroup(2, false))
   expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByTestId('tool-subfold-trigger')).toHaveAttribute('aria-expanded', 'true')
   expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
 })
 
