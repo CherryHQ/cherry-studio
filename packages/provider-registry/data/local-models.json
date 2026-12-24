@@ -38,10 +38,10 @@
       "name": "Qwen3.5 4B (Ryzen Vulkan)",
       "plugin": {
         "id": "ryzen",
-        "sha256": "8d8c848652ad324dfc6cc33c07a77c512f295fa45e9ecdfd74b49d76ddf1683d",
-        "sizeBytes": 110170681,
+        "sha256": "5dec97eb676226f5d2a73c30bc7287c6dba383eaa013f7d0fd1a945b913d72b0",
+        "sizeBytes": 110174099,
         "target": "linux-x64",
-        "version": "0.1.1"
+        "version": "0.1.2"
       },
       "quant": "UD-IQ2_XXS",
       "thinkingToggle": true,
@@ -85,10 +85,10 @@
       "name": "Qwen3.5 4B (Ryzen Vulkan)",
       "plugin": {
         "id": "ryzen",
-        "sha256": "399ef5b5936daac96fa08f60e544b93e6662190396d99fbca252331dfeddd645",
-        "sizeBytes": 69097753,
+        "sha256": "0f1774a275e612239d773f599efe11ada75ce3214e69e69ffe9a8d46b5696a17",
+        "sizeBytes": 70387649,
         "target": "win32-x64",
-        "version": "0.1.1"
+        "version": "0.1.2"
       },
       "quant": "UD-IQ2_XXS",
       "thinkingToggle": true,
@@ -1890,5 +1890,5 @@
       "profileId": "intel-arc-b60-24g"
     }
   ],
-  "version": "07cb0a7f31bf8f24"
+  "version": "0974bc13a343fd2c"
 }

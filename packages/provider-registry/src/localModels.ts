@@ -28,13 +28,13 @@ const mlxQwen = {
 const ryzenRuntimes = [
   {
     target: 'linux-x64',
-    sizeBytes: 110170681,
-    sha256: '8d8c848652ad324dfc6cc33c07a77c512f295fa45e9ecdfd74b49d76ddf1683d'
+    sizeBytes: 110174099,
+    sha256: '5dec97eb676226f5d2a73c30bc7287c6dba383eaa013f7d0fd1a945b913d72b0'
   },
   {
     target: 'win32-x64',
-    sizeBytes: 69097753,
-    sha256: '399ef5b5936daac96fa08f60e544b93e6662190396d99fbca252331dfeddd645'
+    sizeBytes: 70387649,
+    sha256: '0f1774a275e612239d773f599efe11ada75ce3214e69e69ffe9a8d46b5696a17'
   }
 ]
 
@@ -48,7 +48,7 @@ export const localModels = {
     quant: 'UD-IQ2_XXS',
     format: 'engine-v1',
     engine: 'external',
-    plugin: { id: 'ryzen', version: '0.1.1', ...runtime },
+    plugin: { id: 'ryzen', version: '0.1.2', ...runtime },
     contextWindow: 32768,
     inputModalities: ['text'],
     thinkingToggle: true,
