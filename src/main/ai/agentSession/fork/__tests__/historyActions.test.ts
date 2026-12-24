@@ -387,8 +387,9 @@ it('matches full run history across paginated pos-ordered pages and falls back o
   } while (cursor)
   expect(seen).toHaveLength(12)
 
-  // Now invert pos across pages so turn 0 sorts after turn 5; windowed pos verification must fall back.
-  dbh.db.update(agentSessionMessageTable).set({ pos: 100 }).where(eq(agentSessionMessageTable.id, turns[0].u)).run()
+  // Now place turn 0's pos between turn 4 (10) and turn 5 (12); turn 5's predecessor becomes turn 0's reply,
+  // so windowed pos verification must detect the out-of-window row and fall back to full history.
+  dbh.db.update(agentSessionMessageTable).set({ pos: 11 }).where(eq(agentSessionMessageTable.id, turns[0].u)).run()
   const fullReordered = messages.readRunHistoryTx(dbh.db, sessionId)
   const newestPage = messages.listSessionMessages(sessionId, { limit: 4, deferToolOutputs: true })
   const newestIds = newestPage.items.map((row) => row.id)
@@ -396,6 +397,8 @@ it('matches full run history across paginated pos-ordered pages and falls back o
   for (const boundary of reorderedBoundaries) {
     expect(boundary).toEqual(fullReordered.inspect(boundary.id))
   }
+  const turn5Edit = reorderedBoundaries.find((b) => b.id === turns[5].u)?.edit
+  expect(turn5Edit).toMatchObject({ kind: 'ready', boundary: { id: turns[0].a } })
 })
 
 it('treats an unplaced-candidate user input at the top of an older page as placed when its child on the newer page completed', () => {

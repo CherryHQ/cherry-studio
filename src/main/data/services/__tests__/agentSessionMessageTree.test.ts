@@ -915,8 +915,8 @@ describe('Agent message tree', () => {
     } while (cursor)
     expect(newestAll.toReversed()).toEqual([...shared, ...newBranch].map((row) => row.id))
 
-    // Switch back to the older branch; a cursor from newBranch must not bleed newBranch rows.
-    const staleCursor = service.listSessionMessages(sessionId, { limit: 2 }).nextCursor
+    // Switch back to the older branch; a cursor from the tip of newBranch must not bleed newBranch rows.
+    const staleCursor = service.listSessionMessages(sessionId, { limit: 1 }).nextCursor
     service.selectBranch(sessionId, oldBranch.at(-1)!.id)
     const olderAll: string[] = []
     cursor = undefined
@@ -927,7 +927,7 @@ describe('Agent message tree', () => {
     } while (cursor)
     expect(olderAll.toReversed()).toEqual([...shared, ...oldBranch].map((row) => row.id))
 
-    const withStaleCursor = service.listSessionMessages(sessionId, { limit: 2, cursor: staleCursor })
+    const withStaleCursor = service.listSessionMessages(sessionId, { limit: 1, cursor: staleCursor })
     expect(withStaleCursor.items.every((row) => !newBranch.some((b) => b.id === row.id))).toBe(true)
   })
 
