@@ -16,6 +16,12 @@ export { LlmInferenceService } from './capabilities/llm/LlmInferenceService'
 export { getLocalChatSettings, resolveLocalLlmModel, setLocalChatSettings } from './capabilities/llm/chatSettings'
 export { OcrInferenceService } from './capabilities/ocr/OcrInferenceService'
 export type { OcrLine, OcrRecognizeSource } from './capabilities/ocr/protocol'
+export {
+  RedactionInferenceService,
+  RedactionInferenceUnavailableError
+} from './capabilities/redaction/RedactionInferenceService'
+export { mapNerLabelToRedactionCategory } from './capabilities/redaction/bioDecoder'
+export type { RedactionNerEntity } from './capabilities/redaction/protocol'
 export { TtsInferenceService } from './capabilities/tts/TtsInferenceService'
 export { resolveDownloadSourcePreference } from './acquisition/modelSource'
 export { LocalModelService } from './LocalModelService'
