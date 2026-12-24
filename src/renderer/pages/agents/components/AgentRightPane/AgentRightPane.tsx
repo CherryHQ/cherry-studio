@@ -276,6 +276,7 @@ interface AgentRightPaneMeta {
   workspaceId?: string
   workspacePath?: string
   workspaceName?: string
+  environmentName?: string
   workspaceType?: AgentWorkspaceType
   browserEnabled?: boolean
   /** Active model — supplies the context-usage denominator and guards against stale readings. */
@@ -890,6 +891,7 @@ function AgentRightPaneStateProvider({
   workspaceId,
   workspacePath,
   workspaceName,
+  environmentName,
   workspaceType,
   messages,
   hasOlder,
@@ -1485,6 +1487,7 @@ function AgentRightPaneStateProvider({
       workspaceId,
       workspacePath,
       workspaceName,
+      environmentName,
       workspaceType,
       browserEnabled,
       model,
@@ -1506,6 +1509,7 @@ function AgentRightPaneStateProvider({
       workspaceId,
       workspacePath,
       workspaceName,
+      environmentName,
       workspaceType
     ]
   )
@@ -2762,6 +2766,7 @@ function AgentDetailsContent() {
         sessionId={meta.sessionId}
         workspacePath={meta.workspacePath}
         workspaceName={meta.workspaceName}
+        environmentName={meta.environmentName}
         workspaceType={meta.workspaceType}
         navigation={navigation}
         subscription={

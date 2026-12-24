@@ -380,8 +380,6 @@
   "agent.right_pane.info.subagents": "Υπο-πράκτορες",
   "agent.right_pane.info.subscription_quota": "Όριο συνδρομής",
   "agent.right_pane.info.workflows": "Ροές εργασίας",
-  "agent.right_pane.overview.in_progress": "Σε εξέλιξη",
-  "agent.right_pane.overview.pending": "Σε εκκρεμότητα",
   "agent.right_pane.overview.quota_resets_in": "Επαναφορά σε {{duration}}",
   "agent.right_pane.overview.quota_resetting_soon": "Επαναφορά σύντομα",
   "agent.right_pane.overview.quota_weekly": "7η",

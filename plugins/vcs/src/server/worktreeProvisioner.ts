@@ -448,7 +448,7 @@ export function createWorktreeProvisioner(deps: {
         const canonicalWorktreePath = await realpath(worktreePath).catch(() => worktreePath)
         return {
           path: canonicalWorktreePath,
-          name: `${path.basename(repo.root)} (${branch})`,
+          name: branch,
           state
         }
       } finally {
@@ -925,6 +925,18 @@ async function resolveRetainedBranchOrRemoteRef(
   return (await runGitSucceeds(['show-ref', '--verify', '--quiet', fullRef])) ? fullRef : null
 }
 
+async function isReachableFromBaseOrUpstream(
+  runGitSucceeds: (args: readonly string[]) => Promise<boolean>,
+  tipRef: string,
+  retainedBaseRef: string | null,
+  upstreamRef: string
+): Promise<boolean> {
+  if (retainedBaseRef && (await runGitSucceeds(['merge-base', '--is-ancestor', tipRef, retainedBaseRef]))) {
+    return true
+  }
+  return runGitSucceeds(['merge-base', '--is-ancestor', tipRef, upstreamRef])
+}
+
 async function isCommitReachableFromRetainedRef(
   runGit: (args: readonly string[]) => Promise<string>,
   runGitSucceeds: (args: readonly string[]) => Promise<boolean>,
@@ -933,29 +945,26 @@ async function isCommitReachableFromRetainedRef(
   retainedBaseRef: string | null,
   upstreamRef: string
 ): Promise<boolean> {
-  if (retainedBaseRef && (await runGitSucceeds(['merge-base', '--is-ancestor', tipRef, retainedBaseRef]))) {
-    return true
-  }
-  if (await runGitSucceeds(['merge-base', '--is-ancestor', tipRef, upstreamRef])) {
+  if (await isReachableFromBaseOrUpstream(runGitSucceeds, tipRef, retainedBaseRef, upstreamRef)) {
     return true
   }
   try {
-    const stdout = await runGit([
-      'for-each-ref',
-      '--format=%(refname)%09%(symref)',
-      '--contains',
-      tipRef,
-      'refs/heads',
-      'refs/remotes'
-    ])
-    const selfRef = `refs/heads/${stateBranch}`
-    for (const line of stdout.split('\n')) {
-      if (!line.trim()) continue
-      const [refname, symref] = line.split('\t')
-      if (refname && !symref?.trim() && refname !== selfRef) {
-        return true
-      }
-    }
+    const count = Number.parseInt(
+      (
+        await runGit([
+          'rev-list',
+          '--count',
+          tipRef,
+          '--not',
+          ...(retainedBaseRef !== null ? [retainedBaseRef] : []),
+          `--exclude=${stateBranch}`,
+          '--branches',
+          '--remotes'
+        ])
+      ).trim(),
+      10
+    )
+    if (Number.isFinite(count)) return count === 0
   } catch (error) {
     if (!(error instanceof GitCommandError)) throw error
   }
@@ -987,38 +996,23 @@ async function findUnpushedCount(
   retainedBaseRef: string | null,
   stateBranch: string
 ): Promise<number> {
-  const reachability = await Promise.all(
-    tips.map((tip) =>
-      isCommitReachableFromRetainedRef(
-        runGit,
-        runGitSucceeds,
-        tip.tipRef,
-        stateBranch,
-        retainedBaseRef,
-        tip.upstreamRef
-      )
-    )
-  )
-  const unreachableTips = tips.filter((_, index) => !reachability[index])
-  if (unreachableTips.length === 0) return 0
-  return Math.max(1, await countUnpushed(runGit, unreachableTips, retainedBaseRef, stateBranch))
-}
-
-async function countUnpushed(
-  runGit: (args: readonly string[]) => Promise<string>,
-  tips: readonly UnpushedTip[],
-  retainedBaseRef: string | null,
-  stateBranch: string
-): Promise<number> {
+  const pendingTips: UnpushedTip[] = []
+  for (const tip of tips) {
+    if (!(await isReachableFromBaseOrUpstream(runGitSucceeds, tip.tipRef, retainedBaseRef, tip.upstreamRef))) {
+      pendingTips.push(tip)
+    }
+  }
+  if (pendingTips.length === 0) return 0
   const [resolvedTips, resolvedUpstreams] = await Promise.all([
-    Promise.all(tips.map((tip) => resolveCommitOid(runGit, tip.tipRef))),
-    Promise.all(tips.map((tip) => resolveCommitOid(runGit, tip.upstreamRef)))
+    Promise.all(pendingTips.map((tip) => resolveCommitOid(runGit, tip.tipRef))),
+    Promise.all(pendingTips.map((tip) => resolveCommitOid(runGit, tip.upstreamRef)))
   ])
   const validTips = resolvedTips.filter((oid): oid is string => oid !== null)
   const validUpstreams = resolvedUpstreams.filter((oid): oid is string => oid !== null)
   if (validTips.length > 0) {
     // `--exclude` before `--branches` matches short branch names and spares remote-tracking refs.
     const exclusions = [
+      ...validUpstreams,
       ...(retainedBaseRef !== null ? [retainedBaseRef] : []),
       `--exclude=${stateBranch}`,
       '--branches',
@@ -1026,15 +1020,15 @@ async function countUnpushed(
     ]
     try {
       const count = Number.parseInt(
-        (await runGit(['rev-list', '--count', ...validTips, '--not', ...validUpstreams, ...exclusions])).trim(),
+        (await runGit(['rev-list', '--count', ...validTips, '--not', ...exclusions])).trim(),
         10
       )
-      if (Number.isFinite(count) && count > 0) return count
+      if (Number.isFinite(count)) return count
     } catch (error) {
       if (!(error instanceof GitCommandError)) throw error
     }
   }
-  // Neither upstream nor another retained branch contains the unreachable tip(s): treat as holding unpushed work.
+  // Counting failed: treat the tips as holding unpushed work.
   return 1
 }
 

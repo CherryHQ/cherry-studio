@@ -2643,6 +2643,20 @@ describe('local protocol processes', () => {
     expect(connection.localSessionInfo.hostPermission?.currentValue).toBe('default')
   })
 
+  it('keeps Maki native Plan available when its config options only list models', async () => {
+    const fixture = create('acp', 'maki-native-permissions', undefined, 'maki')
+    const connection = fixture.connection as AcpConnection
+    await connection.start(cwd)
+    expect(connection.localSessionInfo.hostPermission?.options.map(({ value }) => value)).toContain('plan')
+    await connection.setMode('legacy-mode', 'plan')
+    expect(connection.localSessionInfo.hostPermission?.currentValue).toBe('plan')
+    await connection.setMode('legacy-mode', 'build')
+    expect(connection.localSessionInfo.hostPermission?.currentValue).toBe('default')
+    expect(
+      (await readWire()).filter(({ method }) => method === 'session/set_mode').map(({ params }) => params.modeId)
+    ).toEqual(['plan', 'build'])
+  })
+
   it.each([
     ['antigravity-acp', 'antigravity-native-permissions', 'accept-edits', 'acceptEdits'],
     ['kimi', 'kimi-native-permissions', 'auto', 'auto'],
@@ -4174,6 +4188,13 @@ describe('local protocol processes', () => {
     for (const title of ['mcp:poolside__agent__automation:js', 'poolside__agent__automation__js']) {
       expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'poolside')).toBe(true)
       expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'codebuddy-code')).toBe(false)
+    }
+    for (const title of ['automation.js: {"code":"1"}', 'automation.reset: {}']) {
+      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'maki')).toBe(true)
+      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, undefined)).toBe(false)
+    }
+    for (const title of ['automation.js: bash: touch a.txt', 'plugin reason (automation.js: {"code":"1"})']) {
+      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'maki')).toBe(false)
     }
     const deferred = {
       title: 'DeferExecuteTool',
