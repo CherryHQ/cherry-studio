@@ -142,6 +142,7 @@ import { PulseIcon } from './pulse'
 import { QiniuIcon } from './qiniu'
 import { QueritIcon } from './querit'
 import { QwenIcon } from './qwen'
+import { QwenTokenPlanIcon } from './qwen-token-plan/qwen-token-plan'
 import { QwencloudIcon } from './qwencloud/qwencloud'
 import { RadeonCloudIcon } from './radeon-cloud'
 import { RapidMlxIcon } from './rapid-mlx/rapid-mlx'
@@ -323,6 +324,7 @@ export const PROVIDER_ICON_CATALOG = {
   qiniu: QiniuIcon,
   querit: QueritIcon,
   qwen: QwenIcon,
+  'qwen-token-plan': QwenTokenPlanIcon,
   qwencloud: QwencloudIcon,
   'radeon-cloud': RadeonCloudIcon,
   'rapid-mlx': RapidMlxIcon,

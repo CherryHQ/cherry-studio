@@ -175,6 +175,17 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     expect(res.totalCount).toBe(res.items.length)
   })
 
+  it('marks the local default branch when a tag shares its remote-tracking ref name', async () => {
+    sh(repo, 'branch', 'release', 'main')
+    sh(repo, 'push', 'origin', 'release')
+    sh(repo, 'remote', 'set-head', 'origin', 'release')
+    sh(repo, 'tag', 'origin/release')
+
+    const { items } = await listGitRefs(git, repo)
+    expect(items.find((item) => item.ref === 'refs/heads/release')?.isDefault).toBe(true)
+    expect(items.find((item) => item.ref === 'refs/heads/main')?.isDefault).toBe(false)
+  })
+
   it('reports a differently named tracked branch without guessing by local name', async () => {
     sh(repo, 'branch', '--set-upstream-to=origin/origin-only', 'feat/current')
     const { items } = await listGitRefs(git, repo)
@@ -262,7 +273,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     await expect(listWorktrees(legacyGit, repo)).rejects.toBe(failure)
   })
 
-  it('serves a cached branch only for its checkout, and invalidates stale refs after checkout or live inspection', async () => {
+  async function setupPlugin() {
     let router!: Parameters<typeof invokePluginRpc>[0]
     let provider!: VcsProvider
     await vcsServerPlugin.setup!({
@@ -288,6 +299,55 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       if (!result.ok) throw new Error(result.error.message)
       return result.data
     }
+    return { call, provider }
+  }
+
+  it.each(['repo', 'wt-a'])('only skips a corrupt index for the current local branch in %s', async (directory) => {
+    const { call } = await setupPlugin()
+    const workspacePath = path.join(tmp, directory)
+    const targetRef = sh(workspacePath, 'symbolic-ref', 'HEAD')
+    const head = sh(workspacePath, 'rev-parse', 'HEAD')
+    const indexPath = path.resolve(workspacePath, sh(workspacePath, 'rev-parse', '--git-path', 'index'))
+    const original = await readFile(indexPath)
+    const truncated = Buffer.from('4449524300000002', 'hex')
+    const expected = {
+      isCurrent: true,
+      checkedOutInWorktree: false,
+      dirtyCount: 0,
+      targetBranchName: targetRef.slice('refs/heads/'.length)
+    }
+
+    try {
+      await writeFile(indexPath, truncated)
+      await expect(inspectBranchSwitch(git, workspacePath, targetRef, 'local')).resolves.toEqual(expected)
+      await expect(
+        call(['branch', 'inspectSwitch'], { workspacePath, targetRef, targetKind: 'local' })
+      ).resolves.toEqual(expected)
+      expect(sh(workspacePath, 'symbolic-ref', 'HEAD')).toBe(targetRef)
+      expect(sh(workspacePath, 'rev-parse', 'HEAD')).toBe(head)
+      expect(await readFile(indexPath)).toEqual(truncated)
+
+      await expect(inspectBranchSwitch(git, workspacePath, 'main', 'local')).rejects.toThrow(/index file/)
+      await expect(
+        inspectBranchSwitch(git, workspacePath, 'refs/remotes/origin/origin-only', 'remote')
+      ).rejects.toThrow(/index file/)
+      await expect(inspectBranchSwitch(git, workspacePath, 'refs/heads/-f', 'local')).rejects.toThrow(/Invalid Git ref/)
+    } finally {
+      await writeFile(indexPath, original)
+    }
+
+    await writeFile(path.join(workspacePath, 'draft.txt'), 'draft')
+    expect(await inspectBranchSwitch(git, workspacePath, 'main', 'local')).toMatchObject({
+      dirtyCount: 1,
+      isCurrent: false
+    })
+    await switchBranch(git, workspacePath, 'main', 'local', 'normal')
+    expect(sh(workspacePath, 'symbolic-ref', 'HEAD')).toBe('refs/heads/main')
+    expect(await readFile(path.join(workspacePath, 'draft.txt'), 'utf8')).toBe('draft')
+  })
+
+  it('serves a cached branch only for its checkout, and invalidates stale refs after checkout or live inspection', async () => {
+    const { call, provider } = await setupPlugin()
     const branch = (workspacePath: string, readMode: 'prefer-cache' | 'refresh' = 'prefer-cache') =>
       call(['worktree', 'getCurrentBranch'], { workspacePath, readMode })
 

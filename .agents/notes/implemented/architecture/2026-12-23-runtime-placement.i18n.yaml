@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-23-runtime-placement.md
+2026-12-23-runtime-placement.md: 60fc63e2a221653a85b9cca31f5311f07a573bd2
+2026-12-23-runtime-placement.zh.md: a7c81ce660bb176ce281dcfcd40043d98623be48

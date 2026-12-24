@@ -187,6 +187,26 @@ describe('createGitVcsProvider', () => {
     })
   })
 
+  it('resolves a remote-only default branch without selecting a shadowing tag', async () => {
+    sh(repo, 'update-ref', 'refs/remotes/origin/release', 'HEAD')
+    sh(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/release')
+    sh(repo, 'checkout', '-b', 'feature', 'origin/release')
+    expect((await provider.getStatus(repo)).pushTarget).toBeNull()
+    await writeFile(path.join(repo, 'feature.txt'), 'feature')
+    sh(repo, 'add', 'feature.txt')
+    sh(repo, 'commit', '-m', 'feature')
+    sh(repo, 'tag', 'origin/release')
+    const target = await provider.resolveTargetBranch(repo)
+    expect(target).toEqual({
+      ref: 'refs/remotes/origin/release',
+      branchName: 'release',
+      kind: 'remote',
+      remoteName: 'origin'
+    })
+    const files = await provider.getDiffSummary(repo, { kind: 'target', targetBranch: target!.ref })
+    expect(files.map((file) => file.path)).toEqual(['feature.txt'])
+  })
+
   it('counts staged, unstaged, and untracked paths separately', async () => {
     await writeFile(path.join(repo, 'a.txt'), 'a1\na2\na3\n')
     sh(repo, 'add', 'a.txt')
@@ -326,6 +346,50 @@ describe('createGitVcsProvider', () => {
     await expect(provider.checkoutBranch(repo, { branch: '-x', create: true })).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT'
     })
+  })
+
+  it('resolves the exact branch name when a tag shares the branch name', async () => {
+    sh(repo, 'checkout', '-b', 'release')
+    sh(repo, 'push', '-u', 'origin', 'release')
+    sh(repo, 'tag', 'release')
+
+    const status = await provider.getStatus(repo)
+    expect(status.head).toEqual({ kind: 'branch', name: 'release' })
+    expect(status.pushTarget).toEqual({ remote: 'origin', branch: 'release' })
+
+    const branches = await provider.listBranches(repo)
+    expect(branches.find((branch) => branch.isCurrent)?.name).toBe('release')
+
+    sh(repo, 'checkout', '-b', 'heads/release')
+    expect((await provider.getStatus(repo)).head).toEqual({ kind: 'branch', name: 'heads/release' })
+
+    const standalone = path.join(tmp, 'standalone-tag-collision')
+    await mkdir(standalone)
+    sh(standalone, 'init', '-b', 'release')
+    await writeFile(path.join(standalone, 'file.txt'), 'init\n')
+    sh(standalone, 'add', '.')
+    sh(standalone, 'commit', '-m', 'init')
+    sh(standalone, 'tag', 'release')
+    expect(await provider.resolveTargetBranch(standalone)).toMatchObject({ ref: 'release' })
+  })
+
+  it('resolves the default target branch when a tag shares the origin tracking ref name', async () => {
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+    sh(repo, 'tag', 'origin/main')
+
+    expect(await provider.resolveTargetBranch(repo)).toEqual({
+      ref: 'main',
+      branchName: 'main',
+      kind: 'local',
+      remoteName: null
+    })
+  })
+
+  it('reports the upstream when a tag shares the origin tracking ref name', async () => {
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+    sh(repo, 'tag', 'origin/main')
+
+    expect((await provider.getStatus(repo)).upstream).toBe('origin/main')
   })
 
   it('pushes a new branch with upstream, then fetches and pulls a peer commit', async () => {

@@ -21,7 +21,9 @@ import { dataApiService } from '@data/DataApiService'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
 import SendMessageButton from '@renderer/components/SendMessageButton'
+import { TabIdContext } from '@renderer/hooks/tab'
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
@@ -619,6 +621,10 @@ vi.mock('../../ProviderQuotaNotice', () => ({
   ProviderQuotaNotice: () => <div data-testid="provider-quota-notice" />
 }))
 
+vi.mock('@renderer/hooks/useCherryCloudPlans', () => ({
+  useCherryCloudPlans: () => ({ plansQuery: { data: undefined } })
+}))
+
 vi.mock('@renderer/hooks/useCherryCloudQuotaExhaustion', () => ({
   useCherryCloudQuotaExhaustion: () => mocks.quotaExhaustion
 }))
@@ -634,6 +640,10 @@ vi.mock('@renderer/hooks/command', () => ({
 vi.mock('@renderer/components/Avatar/ModelAvatar', () => ({
   default: ({ size }: { size?: number }) => <span data-testid="model-avatar" data-size={size} />,
   ModelAvatar: ({ size }: { size?: number }) => <span data-testid="model-avatar" data-size={size} />
+}))
+
+vi.mock('@renderer/hooks/cherryCloud/useHasCurrentPaidPlan', () => ({
+  useHasCurrentPaidPlan: (enabled: boolean) => enabled
 }))
 
 vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', async () => {
@@ -1087,6 +1097,37 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
     render(<>{mocks.surfaceProps?.queueContent}</>)
     expect(screen.getByRole('button', { name: 'settings.subscription.go_to_subscribe' })).toBeInTheDocument()
+  })
+
+  it('switches the session model from the notice after the latest reply failed at its provider', async () => {
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        canChangeModel
+        isStreaming={false}
+        messages={[
+          { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }], metadata: {} },
+          {
+            id: 'a1',
+            role: 'assistant',
+            parts: [{ type: 'data-error', data: { message: 'Invalid API key', statusCode: 401 } }],
+            metadata: { modelId: 'anthropic::claude-sonnet-4-5', status: 'error' }
+          }
+        ]}
+      />
+    )
+    render(<>{mocks.surfaceProps?.queueContent}</>)
+    const notice = screen.getByRole('status')
+    fireEvent.click(within(notice).getByRole('button', { name: 'chat.input.subscription_notice.switch' }))
+    fireEvent.click(await within(notice).findByText('select model 2'))
+
+    expect(mocks.updateSession).toHaveBeenCalledWith(
+      { id: 'session-1', model: 'anthropic::claude-opus-4' },
+      { showSuccessToast: false }
+    )
   })
 
   describe('Work image input', () => {
@@ -2950,25 +2991,40 @@ describe('AgentComposer', () => {
     expect(modelLabel).toHaveTextContent('Custom Model')
   })
 
-  it('routes the new session shortcut and slash action through the empty session handler', () => {
+  it.each([
+    { enabled: true, label: 'chat.add.topic.title' },
+    { enabled: false, label: 'agent.session.new' }
+  ])('routes the shortcut and $label action through the empty session handler', ({ enabled, label }) => {
     const onCreateEmptySession = vi.fn()
 
     render(
-      <AgentComposer
-        agentId="agent-1"
-        sessionId="session-1"
-        sendMessage={mocks.sendMessage}
-        stop={mocks.stop}
-        onCreateEmptySession={onCreateEmptySession}
-        isStreaming={false}
-      />
+      <MinimalModeContext value={{ enabled, homeTabId: 'agent-tab' }}>
+        <TabIdContext value="agent-tab">
+          <AgentComposer
+            agentId="agent-1"
+            sessionId="session-1"
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            onCreateEmptySession={onCreateEmptySession}
+            isStreaming={false}
+          />
+        </TabIdContext>
+      </MinimalModeContext>
     )
+
+    if (enabled) {
+      expect(mocks.pinnedLauncherIds).toEqual([])
+      expect(mocks.registeredFooterActions.has('composer-toolbar-settings')).toBe(false)
+    } else {
+      expect(mocks.pinnedLauncherIds).toContain('composer:new-session')
+      expect(mocks.registeredFooterActions.get('composer-toolbar-settings')).toHaveLength(1)
+    }
 
     mocks.shortcutHandlers.get('topic.create')?.()
 
     expect(onCreateEmptySession).toHaveBeenCalledTimes(1)
 
-    const sessionItem = mocks.surfaceProps?.rootPanelLeadingItems?.find((item) => item.label === 'agent.session.new')
+    const sessionItem = mocks.surfaceProps?.rootPanelLeadingItems?.find((item) => item.label === label)
     sessionItem?.action?.({ context: {} as any, action: 'enter', item: sessionItem })
     expect(onCreateEmptySession).toHaveBeenCalledTimes(2)
   })
@@ -3782,7 +3838,7 @@ describe('AgentComposer', () => {
       )
 
     it('appends it after the draft already in an open composer', async () => {
-      renderComposer()
+      const view = renderComposer()
 
       act(() => handOffAgentDraft('session-1', handedOver))
 
@@ -3794,6 +3850,10 @@ describe('AgentComposer', () => {
       const saved = drafts.get(draftCacheKey) as { text: string; files: { blob?: Blob }[] }
       expect(saved.text).toBe(`Already here\n${handedOver.text}`)
       expect(saved.files[0].blob).toMatchObject({ size: 3, type: 'image/png' })
+
+      mocks.getDraft.mockReturnValue({ text: 'final draft after handoff', tokens: [] })
+      view.unmount()
+      expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'final draft after handoff' })
     })
 
     it('takes one that arrived before the composer mounted', async () => {
@@ -5820,6 +5880,47 @@ describe('AgentComposer', () => {
     )
   })
 
+  it('keeps a newer draft written by another mounted composer when a stale composer unmounts', async () => {
+    const draftCacheKey = 'agent.composer_draft.session_session-1'
+    const drafts = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    const renderComposer = () =>
+      render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+
+    const work = renderComposer()
+    const workSurface = mocks.surfaceProps
+    act(() => workSurface?.onTextChange('draft A'))
+    await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft A' }))
+
+    const scheduled = renderComposer()
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('draft A'))
+    const scheduledSurface = mocks.surfaceProps
+    act(() => scheduledSurface?.onTextChange('draft B'))
+    await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' }))
+
+    work.unmount()
+    expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' })
+
+    mocks.getDraft.mockReturnValue({ text: 'draft B final', tokens: [] })
+    scheduled.unmount()
+    expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B final' })
+
+    const reopened = renderComposer()
+    expect(mocks.surfaceProps?.text).toBe('draft B final')
+    reopened.unmount()
+  })
+
   it('seeds cached files before managed file tokens reconcile', () => {
     const cachedFileToken = {
       id: `file:${file.fileTokenSourceId}`,
@@ -6615,7 +6716,7 @@ describe('AgentComposer', () => {
     expect(mocks.stop).toHaveBeenCalledTimes(1)
   })
 
-  it('queues a follow-up while the agent session is streaming (does not send directly)', async () => {
+  it.each(['claude-code', 'local'] as const)('queues a follow-up in a busy %s session', async (type) => {
     render(
       <AgentComposer
         agentId="agent-1"
@@ -6623,12 +6724,19 @@ describe('AgentComposer', () => {
         sendMessage={mocks.sendMessage}
         stop={mocks.stop}
         isStreaming
+        resolvedAgent={{
+          ...createControlledAgent(),
+          type,
+          localRuntime:
+            type === 'local'
+              ? { providerId: 'claude', presetId: 'claude', enabled: true, args: [], env: {} }
+              : undefined
+        }}
       />
     )
 
     fireEvent.click(screen.getByText('send'))
 
-    // Busy → the message is queued, not sent; the dock surfaces through `queueContent`.
     expect(mocks.sendMessage).not.toHaveBeenCalled()
     await waitFor(() => expect(getQueueDock()).toBeTruthy())
   })

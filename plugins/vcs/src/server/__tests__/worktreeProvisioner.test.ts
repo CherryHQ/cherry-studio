@@ -326,6 +326,47 @@ describe('worktree provisioner', () => {
     expect(sh(repo, 'rev-parse', 'main')).toBe(local)
   })
 
+  it('starts new worktree sessions from the remote upstream when configured', async () => {
+    const remote = path.join(tmp, 'origin.git')
+    sh(repo, 'init', '--bare', '-b', 'main', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+    const publisher = path.join(tmp, 'publisher')
+    sh(tmp, 'clone', remote, publisher)
+    sh(publisher, 'commit', '--allow-empty', '-m', 'remote update')
+    const latest = sh(publisher, 'rev-parse', 'HEAD')
+    sh(publisher, 'push', 'origin', 'main')
+
+    const configured = createWorktreeProvisioner({
+      git,
+      worktreesRoot: root,
+      logger,
+      getSettings: async () => ({ ...DEFAULT_VCS_SETTINGS, worktreeStartFromRemote: true })
+    })
+    const created = await configured.provision({ parentPath: repo, options: {}, onProgress: () => {} }, call())
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(latest)
+    expect(created.state).toMatchObject({ fetchRemote: 'origin', fetchRef: 'refs/heads/main' })
+  })
+
+  it('uses the git plugin project mode for new-session defaults', async () => {
+    let mode: 'current' | 'worktree' = 'current'
+    const configured = createWorktreeProvisioner({
+      git,
+      worktreesRoot: root,
+      logger,
+      readProjectMode: async () => mode,
+      writeProjectMode: async (_workspaceId, next) => {
+        mode = next
+        return mode
+      }
+    })
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toBeNull()
+    await configured.setSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo, options: {} }, call())
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toEqual({})
+    await configured.setSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo, options: null }, call())
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toBeNull()
+  })
+
   it('reports uncommitted and unpushed work as release risks', async () => {
     const { path: worktree, state } = await provision()
     const inspect = () => provisioner().inspectRelease({ path: worktree, state }, call())
@@ -415,6 +456,18 @@ describe('worktree provisioner', () => {
     expect(inWorktree?.content).toContain(`Current Git branch: \`${state.branch}\``)
     expect(inWorktree?.content).toContain(`isolated Git worktree of \`${repo}\``)
     expect(await context({ workspacePath: tmp }, call())).toBeNull()
+  })
+
+  it('reports the exact branch name in Agent context when a tag shares the branch name', async () => {
+    const context = createGitContextProvider(git)
+    sh(repo, 'checkout', '-b', 'release')
+    sh(repo, 'tag', 'release')
+
+    expect((await context({ workspacePath: repo }, call()))?.content).toBe('Current Git branch: `release`.')
+
+    sh(repo, 'checkout', '--detach', 'HEAD')
+    const shortSha = sh(repo, 'rev-parse', '--short', 'HEAD')
+    expect((await context({ workspacePath: repo }, call()))?.content).toBe(`Detached HEAD at \`${shortSha}\`.`)
   })
 
   it('reports unpushed commits on Cherry-created branch after worktree switches to another branch', async () => {

@@ -5,11 +5,11 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useTranslation } from 'react-i18next'
 
 import { Avatar, AvatarFallback, Button, Tooltip } from '@cherrystudio/ui'
-import { useIcon } from '@cherrystudio/ui/icons'
 import { useCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
+import { useModelLogo } from '@renderer/components/icons/useModelLogo'
 import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { ModelSpeedControl } from '@renderer/components/ModelSpeedControl'
 import { Navbar } from '@renderer/components/Navbar'
@@ -17,6 +17,7 @@ import TranslateSettings from '@renderer/components/translate/TranslateSettings'
 import { useTranslateReasoningEffort } from '@renderer/components/translate/useTranslateReasoningEffort'
 import { workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import { detectLanguageOrUnknown, useDetectLang, useTranslate, useTranslateHistory } from '@renderer/hooks/translate'
+import { useCherryCloudModelAvailability } from '@renderer/hooks/useCherryCloudModelAvailability'
 import { useDrag } from '@renderer/hooks/useDrag'
 import { useFileProcessingTask } from '@renderer/hooks/useFileProcessingTask'
 import { useFiles } from '@renderer/hooks/useFiles'
@@ -33,7 +34,6 @@ import { type FileMetadata, isImageFileMetadata } from '@renderer/types/file'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { getFileExtension, getFileMetadataByPath, isTextFile, readTextFile } from '@renderer/utils/file'
 import { getFilesFromDropEvent, getTextFromDropEvent } from '@renderer/utils/input'
-import { getModelLogoRef } from '@renderer/utils/model'
 import {
   createInputScrollHandler,
   createOutputScrollHandler,
@@ -315,8 +315,11 @@ const TranslatePage: FC = () => {
     candidateModel && enabledProviderIds.has(candidateModel.providerId) && !isNonChatModel(candidateModel)
       ? candidateModel
       : undefined
-  const isSelectedPdfModelRoutable = !!selectedModel && isGatewayRoutableModel(selectedModel)
-  const selectedModelIcon = useIcon(selectedModel ? getModelLogoRef(selectedModel) : undefined)
+  const usesPdfGateway = isPdfMode && babelDoc.availability !== 'missing'
+  const { isModelGatewayAvailable } = useCherryCloudModelAvailability(usesPdfGateway)
+  const isSelectedPdfModelRoutable =
+    !!selectedModel && isGatewayRoutableModel(selectedModel) && isModelGatewayAvailable(selectedModel)
+  const selectedModelIcon = useModelLogo(selectedModel)
 
   const resetPdfMode = useCallback(() => {
     pdfTextRequestIdRef.current += 1
@@ -680,8 +683,8 @@ const TranslatePage: FC = () => {
 
   const modelSelectorFilter = useCallback<ModelSelectorFilter>(
     (model) =>
-      !isNonChatModel(model) && (!isPdfMode || babelDoc.availability === 'missing' || isGatewayRoutableModel(model)),
-    [babelDoc.availability, isPdfMode]
+      !isNonChatModel(model) && (!usesPdfGateway || (isGatewayRoutableModel(model) && isModelGatewayAvailable(model))),
+    [usesPdfGateway, isModelGatewayAvailable]
   )
 
   const handleModelIdSelect = useCallback(

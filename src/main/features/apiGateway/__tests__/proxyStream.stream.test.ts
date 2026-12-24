@@ -60,7 +60,8 @@ vi.mock('@application', () => ({
           ? {
               resolveAgentSessionUsage: mockResolveAgentSessionUsage,
               isInternalRequest: (headers: Headers) => mockIsInternalAgentRequest(headers),
-              getAgentSessionId: (headers: Headers) => headers.get('x-cherry-agent-session-id') ?? undefined
+              getAgentSessionId: (headers: Headers) => headers.get('x-cherry-agent-session-id') ?? undefined,
+              getCredentialScope: () => undefined
             }
           : undefined
     )

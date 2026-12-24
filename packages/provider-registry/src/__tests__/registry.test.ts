@@ -97,7 +97,7 @@ describe('portable registry', () => {
     expect(provider?.endpointConfigs).not.toHaveProperty('openai-responses')
 
     const overrides = registry.getOverridesForProvider('voight')
-    expect(overrides).toHaveLength(18)
+    expect(overrides).toHaveLength(20)
     for (const override of overrides) {
       expect(override.inputModalities).toEqual(['text'])
       // Every prompt token is billed at the input price, so no creator cache rate may leak through.
@@ -148,15 +148,7 @@ describe('portable registry', () => {
     })
     expect(registry.findOverride('voight', 'gemini-helium')).toMatchObject({
       apiModelId: 'google/gemini-helium',
-      name: 'Gemini Helium',
-      ownedBy: 'google',
-      inputModalities: ['text'],
-      pricing: { input: { perMillionTokens: 1.05 }, output: { perMillionTokens: 5.25 } },
-      reasoningContracts: {
-        'openai-chat-completions': {
-          support: { controls: [{ kind: 'effort', values: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'] }] }
-        }
-      }
+      pricing: { input: { perMillionTokens: 1.05 }, output: { perMillionTokens: 5.25 } }
     })
     expect(registry.findModel('ornith-9b')).toBeNull()
     expect(registry.findOverride('voight', 'ornith-9b')).toMatchObject({
@@ -164,6 +156,17 @@ describe('portable registry', () => {
       name: 'Ornith 9B',
       ownedBy: 'deepreinforce',
       capabilities: { force: ['function-call', 'reasoning'] }
+    })
+    expect(registry.findOverride('voight', 'mistral-5-nano')).toMatchObject({
+      apiModelId: 'mistralai/mistral-5-nano',
+      ownedBy: 'mistral',
+      limits: { contextWindow: 200000, maxOutputTokens: 16384 },
+      pricing: { input: { perMillionTokens: 0.08 }, output: { perMillionTokens: 0.24 } }
+    })
+    expect(registry.findOverride('voight', 'muse-glimmer-1-5-30b')).toMatchObject({
+      apiModelId: 'meta/muse-glimmer-1.5-30b',
+      ownedBy: 'meta',
+      limits: { contextWindow: 131072, maxOutputTokens: 16384 }
     })
   })
 

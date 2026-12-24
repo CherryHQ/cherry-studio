@@ -7,7 +7,7 @@ import { expect, it, vi } from 'vitest'
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
 
-import { claudeThread } from '../src'
+import { claudeThread, createClaudeCodeRuntime } from '../src'
 import { readArchive } from '../src/archive'
 import { confirmed, fixture, inputId, observe, spawnChild, textOf } from './nativeFixture'
 import { wireFixture } from './wireFixture'
@@ -459,7 +459,8 @@ it('compacts without admitting a product input and retains the native summary', 
     expect(confirmed(await compacting)?.summary).toContain('Retained decision.')
     expect(view.snapshot.inputs.flatMap((input) => input.inputId ?? [])).toEqual([original])
     const archive = confirmed(await root.claude.archive())
-    expect(JSON.stringify(archive.content)).toContain('Retained decision.')
+    await view.subscription.drain()
+    expect(JSON.stringify(archive.content)).not.toContain('Retained decision.')
     expect(textOf(view.snapshot)).toContain('Original decision')
     expect(textOf(view.snapshot)).not.toContain('Retained decision.')
     expect(archive.retracted).toEqual([])
@@ -645,12 +646,19 @@ it('observes a background child after its parent result without adding child bod
       .poll(() => textOf(childView.snapshot))
       .toEqual(['Child toolu_background', 'Child block one', 'Child block two'])
     expect(textOf(parent.snapshot)).not.toContain('Child block one')
-    const archive = confirmed(await child.claude.archive())
+    // Live text can arrive before the CLI flushes the background transcript.
+    const archive = await vi.waitFor(
+      async () => {
+        const snapshot = confirmed(await child.claude.archive())
+        expect(snapshot.content.filter((message) => message.role === 'assistant')).toHaveLength(2)
+        return snapshot
+      },
+      { timeout: 5000 }
+    )
     await expect
       .poll(() => childView.snapshot.messages.filter((message) => message.role === 'user').map((message) => message.id))
       .toEqual(archive.content.filter((message) => message.role === 'user').map((message) => message.id))
     const assistant = archive.content.filter((message) => message.role === 'assistant')
-    expect(assistant).toHaveLength(2)
     expect(new Set(assistant.map((message) => message.id)).size).toBe(2)
     expect(archive.content.filter((item) => item.role === 'assistant').map((item) => item.id)).toEqual(
       childView.snapshot.messages.filter((item) => item.role === 'assistant').map((item) => item.id)
@@ -898,6 +906,44 @@ it('recovers real CLI API rejection identity from raw storage with a fresh owner
       view.snapshot.messages.find((message) => message.id === rejection.uuid)?.parts
     )
     expect(test.children).toHaveLength(1)
+  } finally {
+    await test.close()
+  }
+}, 30000)
+
+it('opens a saved Claude thread with call-site options and refuses declared unsupported options upfront', async () => {
+  const test = await fixture()
+  try {
+    const runtime = test.runtime()
+    const root = confirmed(await runtime.create(test.options))
+    const view = await observe(root)
+    const id = inputId()
+    await root.input!.steer!.submit({ inputId: id, text: 'Save this turn' })
+    const request = await test.request()
+    request.reply.block({ type: 'text', text: 'Persisted reply' })
+    request.reply.finish()
+    await expect.poll(() => view.snapshot.inputs.find((entry) => entry.inputId === id)?.outcome).toBe('completed')
+    confirmed(await runtime.shutdown())
+    await root.release()
+
+    const coldRuntime = createClaudeCodeRuntime({
+      backendId: root.thread.backendId,
+      configDir: test.configDir,
+      capabilities: {
+        mcpTransports: ['stdio', 'http'],
+        refusedOptions: { additionalDirectories: 'Extra directories disabled by policy' }
+      }
+    })
+    expect(coldRuntime.capabilities.mcpTransports).toEqual(['stdio', 'http'])
+    expect(await coldRuntime.open(root.thread, { ...test.options, additionalDirectories: ['/extra'] })).toMatchObject({
+      status: 'unsupported',
+      error: { operation: 'open', code: 'unsupported-option:additionalDirectories' }
+    })
+
+    const reopened = confirmed(await coldRuntime.open(root.thread, test.options))
+    const coldView = await observe(reopened)
+    await expect.poll(() => textOf(coldView.snapshot)).toContain('Persisted reply')
+    confirmed(await coldRuntime.shutdown())
   } finally {
     await test.close()
   }

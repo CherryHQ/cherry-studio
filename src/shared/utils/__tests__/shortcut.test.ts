@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   convertAcceleratorToHotkey,
+  convertKeyToAccelerator,
   formatShortcutDisplay,
   getShortcutBindingFromKeyboardEvent,
   isValidShortcut,
@@ -119,6 +120,12 @@ describe('normalizeShortcutToken', () => {
     expect(normalizeShortcutToken('F25')).toBeUndefined()
     expect(normalizeShortcutToken('Key1')).toBeUndefined()
   })
+
+  it('returns undefined for inherited object property names', () => {
+    expect(normalizeShortcutToken('constructor')).toBeUndefined()
+    expect(normalizeShortcutToken('toString')).toBeUndefined()
+    expect(convertKeyToAccelerator('constructor')).toBeUndefined()
+  })
 })
 
 describe('normalizeShortcutBinding', () => {
@@ -142,6 +149,7 @@ describe('normalizeShortcutBinding', () => {
   it('returns [] when any token fails to normalize', () => {
     expect(normalizeShortcutBinding(['Shift', 'NotAKey'])).toEqual([])
     expect(normalizeShortcutBinding(['', 'A'])).toEqual([])
+    expect(normalizeShortcutBinding(['Shift', 'constructor'])).toEqual([])
   })
 
   it('returns [] for an empty array', () => {

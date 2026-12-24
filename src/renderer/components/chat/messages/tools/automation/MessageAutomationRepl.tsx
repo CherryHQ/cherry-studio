@@ -23,7 +23,7 @@ const LazyCodeViewer = lazy(() => import('@renderer/components/CodeViewer'))
 export const MessageAutomationRepl = memo(({ view: originalView }: { view: ToolCallView }) => {
   const { view } = useToolCallPreview(originalView)
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const { id, identity, input, execution, approval } = view
   const rawOutput = getToolCallRawOutput(view)
   const kind = getAutomationReplKind(identity) ?? 'execute'

@@ -1,7 +1,9 @@
 import { Check, Copy, Folder, FolderOpen } from 'lucide-react'
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
+import { agentWorkspaceSettingsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
   Dialog,
@@ -15,10 +17,13 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FinderIcon } from '@renderer/components/icons/SvgIcon'
 import { getFileManagerName } from '@renderer/components/OpenTarget'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { WorkspaceIconPicker } from '@renderer/components/resourceCatalog/WorkspaceIconPicker'
 import { ipcApi } from '@renderer/ipc'
+import { uiPluginRegistry, useUiPluginRegistrySnapshot } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { isMac } from '@renderer/utils/platform'
@@ -32,6 +37,7 @@ export interface WorkspaceEditDialogProps {
   readonly onOpenChange: (open: boolean) => void
   readonly initialName: string
   readonly initialIcon: string | null
+  readonly workspaceId?: string
   readonly workspacePath: string
   readonly onSubmit: (patch: UpdateAgentWorkspaceDto) => boolean | void | Promise<boolean | void>
   readonly onOpenPath?: (workspacePath: string) => void | Promise<void>
@@ -48,11 +54,17 @@ export function WorkspaceEditDialog({
   onOpenChange,
   initialName,
   initialIcon,
+  workspaceId,
   workspacePath,
   onSubmit,
   onOpenPath
 }: WorkspaceEditDialogProps) {
   const { t } = useTranslation()
+  const registrySnapshot = useUiPluginRegistrySnapshot(uiPluginRegistry)
+  const settingsEntries = useMemo(() => {
+    registrySnapshot.version
+    return workspaceId ? uiPluginRegistry.getExtensions(agentWorkspaceSettingsSlot) : []
+  }, [registrySnapshot.version, workspaceId])
   const inputId = useId()
   const [name, setName] = useState(initialName)
   const [icon, setIcon] = useState<string | null>(() => normalizeWorkspaceIcon(initialIcon))
@@ -224,11 +236,11 @@ export function WorkspaceEditDialog({
               <Label className="text-[13px] leading-5">{t('agent.workspace.create.source.local_folder')}</Label>
               <div className="flex min-w-0 items-center gap-2 rounded-lg border border-border/70 bg-muted/40 py-1.5 pr-1.5 pl-2.5">
                 <Folder className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span
-                  className="min-w-0 flex-1 select-all truncate font-mono text-xs text-muted-foreground"
-                  title={trimmedPath}>
-                  {trimmedPath}
-                </span>
+                <OverflowTitle title={trimmedPath}>
+                  <span className="min-w-0 flex-1 select-all truncate font-mono text-xs text-muted-foreground">
+                    {trimmedPath}
+                  </span>
+                </OverflowTitle>
                 <div className="flex shrink-0 items-center gap-0.5">
                   <Tooltip title={copyPathLabel} delay={500}>
                     <Button
@@ -254,6 +266,25 @@ export function WorkspaceEditDialog({
                   </Tooltip>
                 </div>
               </div>
+            </div>
+          ) : null}
+
+          {workspaceId && settingsEntries.length > 0 ? (
+            <div className="space-y-3 border-border-subtle border-t pt-4">
+              {settingsEntries.map((entry) => {
+                const SettingsComponent = entry.contribution.component
+                return (
+                  <ErrorBoundary key={`${entry.pluginId}:${entry.contribution.id}`}>
+                    <PluginScopeProvider pluginId={entry.pluginId}>
+                      <SettingsComponent
+                        workspaceId={workspaceId}
+                        workspacePath={trimmedPath}
+                        disabled={isSubmitting}
+                      />
+                    </PluginScopeProvider>
+                  </ErrorBoundary>
+                )
+              })}
             </div>
           ) : null}
 

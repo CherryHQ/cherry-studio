@@ -10,6 +10,7 @@ import type { ConversationDraft } from '@shared/types/navigation'
 import type { LocalSkill } from '@shared/types/skill'
 
 import type { ComposerSerializedDraft, ComposerSerializedToken } from '../../tokens'
+import { agentDraftRevisionManager } from './AgentDraftRevisionManager'
 
 const DRAFT_CACHE_TTL = 24 * 60 * 60 * 1000
 
@@ -35,6 +36,10 @@ const EMPTY_DRAFT_CACHE: AgentComposerDraftCache = {
   knowledgeBaseIds: [],
   workspaceKey: '',
   agentId: ''
+}
+
+export function getAgentDraftCacheRevision(cacheKey: AgentComposerDraftCacheKey): number {
+  return agentDraftRevisionManager.current(cacheKey)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -138,7 +143,8 @@ export function readAgentDraftCache(
   }
 }
 
-export function writeAgentDraftCache(cacheKey: AgentComposerDraftCacheKey, draft: AgentComposerDraftCache) {
+export function writeAgentDraftCache(cacheKey: AgentComposerDraftCacheKey, draft: AgentComposerDraftCache): number {
+  const revision = agentDraftRevisionManager.advance(cacheKey)
   const cacheableDraft = getCacheableAgentDraft({ text: draft.text, tokens: [...draft.tokens] })
   cacheService.set(
     cacheKey,
@@ -156,6 +162,17 @@ export function writeAgentDraftCache(cacheKey: AgentComposerDraftCacheKey, draft
     },
     DRAFT_CACHE_TTL
   )
+  return revision
+}
+
+/** Writes only while no other composer has persisted this session since expectedRevision. */
+export function writeAgentDraftCacheIfCurrent(
+  cacheKey: AgentComposerDraftCacheKey,
+  draft: AgentComposerDraftCache,
+  expectedRevision: number
+): number | null {
+  if (getAgentDraftCacheRevision(cacheKey) !== expectedRevision) return null
+  return writeAgentDraftCache(cacheKey, draft)
 }
 
 /** Serializes a draft for another window; IPC carries in-memory attachments as bytes. */

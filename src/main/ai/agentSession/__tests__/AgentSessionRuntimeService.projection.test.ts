@@ -29,6 +29,7 @@ import { BaseService } from '@main/core/lifecycle/BaseService'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY } from '@shared/ai/agentSessionApiRetry'
 import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
+import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import {
   AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY,
   type AgentSessionSlashCommand
@@ -305,6 +306,29 @@ it('delivers a native suffix under the same part ID and saves it once on stop', 
     { type: 'text', text: 'Earlier', state: 'done' },
     { type: 'text', text: 'Partial answer', state: 'done' }
   ])
+})
+
+it('marks a promoted steer as pending and clears it on placement', async () => {
+  const f = await fixture()
+  const cache = application.get('CacheService')
+  const key = AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('root')
+  const inputId = runtimeId<'input'>('followup')
+  await f.emit({ type: 'followup-queue', queue: [], steerIds: [inputId] })
+  expect(cache.getShared(key)?.pendingSteerIds).toEqual([inputId])
+  await f.emit({ type: 'steer-boundary', inputIds: [inputId] })
+  expect(cache.getShared(key)?.pendingSteerIds).toEqual([])
+})
+
+it('tracks queued non-durable steers in pendingSteerIds and clears them when the turn completes', async () => {
+  const f = await fixture(undefined, false, 'claude-code')
+  await vi.waitFor(() => expect(f.connections.sent).toHaveLength(1))
+  const cache = application.get('CacheService')
+  const key = AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('root')
+  const steer = savedUser(f.reply.id, 'Queued steer')
+  f.service.enqueueUserMessage('root', steer)
+  await vi.waitFor(() => expect(cache.getShared(key)?.pendingSteerIds).toEqual([steer.id]))
+  await f.emit({ type: 'turn-complete' })
+  await vi.waitFor(() => expect(cache.getShared(key)?.pendingSteerIds).toEqual([]))
 })
 
 it('keeps SDK backoff through an empty projection and clears it when the reply resumes', async () => {
@@ -779,7 +803,9 @@ it('keeps a retained connection open on Stop and starts later input only after n
   })
   const f = await fixture(async () => {}, true)
   const terminals: string[] = []
-  f.service.onTurnTerminal((event) => void (event.assistantMessageId === f.reply.id && terminals.push(event.status)))
+  f.service.onTurnTerminal((event) => {
+    if (event.assistantMessageId === f.reply.id) terminals.push(event.status)
+  })
   await vi.waitFor(() => expect(f.connections.sent).toHaveLength(1))
   await f.project([text('partial', 'Partial answer')])
   await vi.waitFor(() => expect(f.views.at(-1)?.parts).toEqual(text('', 'Partial answer').parts))
@@ -974,7 +1000,9 @@ it.each(['before', 'after'] as const)(
     })
     const f = await fixture(async () => {}, true, 'pi-durable')
     const terminals: string[] = []
-    f.service.onTurnTerminal((event) => void (event.assistantMessageId === f.reply.id && terminals.push(event.status)))
+    f.service.onTurnTerminal((event) => {
+      if (event.assistantMessageId === f.reply.id) terminals.push(event.status)
+    })
     const completed = () =>
       f.emit({
         type: 'input-state',

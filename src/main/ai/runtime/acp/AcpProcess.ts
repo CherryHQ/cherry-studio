@@ -6,7 +6,6 @@ import { launchAcpStdio, type AcpClient } from '@cherrystudio/agent-runtime-acp/
 import { loggerService } from '@logger'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
-import { spawnLocalAgentStdio } from '../stdioProcess'
 import type { resolveAcpLaunch } from './acpLaunch'
 import { acpPreset } from './acpPresets'
 
@@ -43,7 +42,6 @@ export class AcpProcess {
     }
     const connection = launchAcpStdio(
       { executable: launch.executable, args: launch.args, cwd, env: launch.env },
-      (spec) => spawnLocalAgentStdio(spec, true),
       ({ stdin, stdout }) => attach(stdin, stdout, { name: 'cherry-studio', version: app.getVersion() }),
       (error) => {
         try {

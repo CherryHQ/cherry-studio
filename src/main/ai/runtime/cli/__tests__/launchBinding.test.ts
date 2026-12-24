@@ -179,6 +179,7 @@ describe('launch model binding', () => {
     expect(launch.modelBinding?.settingsEnv).toMatchObject({
       ANTHROPIC_BASE_URL: credential.baseUrl,
       ANTHROPIC_CUSTOM_HEADERS: '',
+      CLAUDE_CODE_AUTO_MODE_SERVER: '0',
       CLAUDE_CODE_USE_BEDROCK: '',
       ANTHROPIC_MODEL: ADDRESS
     })

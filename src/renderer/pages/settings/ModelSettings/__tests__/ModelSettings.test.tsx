@@ -140,7 +140,8 @@ vi.mock('@renderer/services/toast', () => ({
 }))
 
 vi.mock('@renderer/utils/model', () => ({
-  getModelLogoRef: () => undefined
+  getModelLogoRef: () => undefined,
+  getModelPresentationOverride: () => undefined
 }))
 
 vi.mock('@tanstack/react-router', () => ({

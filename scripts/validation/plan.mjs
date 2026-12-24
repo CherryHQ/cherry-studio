@@ -38,8 +38,8 @@ export const testProjects = [
   'provider-registry',
   'web-search',
   'scripts',
-  'agent-behavior',
   'agent-runtime',
+  'agent-runtime-pi',
   'agent-runtime-pi-acp',
   'agent-runtime-pi-durable',
   'agent-runtime-acp',
@@ -85,6 +85,7 @@ export const checkTasks = {
       }
     ])
   ),
+  'types-agent-runtime-pi': { group: 'types', args: ['--filter', '@cherrystudio/agent-runtime-pi', 'typecheck'] },
   'types-agent-runtime-pi-acp': {
     group: 'types',
     args: ['--filter', '@cherrystudio/agent-runtime-pi-acp', 'typecheck']
@@ -99,7 +100,6 @@ export const checkTasks = {
     group: 'types',
     args: ['--filter', '@cherrystudio/agent-runtime-claude-code', 'typecheck']
   },
-  'types-agent-behavior': { group: 'types', args: ['--filter', '@cherrystudio/agent-behavior', 'typecheck'] },
   'types-remote-protocol': { group: 'types', args: ['--filter', '@cherrystudio/remote-protocol', 'typecheck'] },
   'types-remote-transport': { group: 'types', args: ['--filter', '@cherrystudio/remote-transport', 'typecheck'] },
   'types-gen-ui-protocol': { group: 'types', args: ['--filter', '@cherrystudio/gen-ui-protocol', 'typecheck'] },
@@ -121,18 +121,18 @@ const consumers = {
   renderer: ['renderer'],
   shared: testProjects,
   aiCore: ['aiCore', 'main', 'preload', 'renderer'],
-  'agent-behavior': ['agent-behavior', 'agent-runtime-pi-durable', 'main'],
   'agent-runtime': [
     'agent-runtime',
-    'agent-behavior',
+    'agent-runtime-pi',
     'agent-runtime-pi-acp',
     'agent-runtime-pi-durable',
     'agent-runtime-acp',
     'agent-runtime-claude-code',
     'main'
   ],
-  'agent-runtime-pi-durable': ['agent-runtime-pi-durable'],
+  'agent-runtime-pi-durable': ['agent-runtime-pi-durable', 'main'],
   'agent-runtime-acp': ['agent-runtime-acp', 'agent-runtime-pi-acp', 'main'],
+  'agent-runtime-pi': ['agent-runtime-pi'],
   'agent-runtime-pi-acp': ['agent-runtime-pi-acp', 'main'],
   ...Object.fromEntries(acpAdapters.map((name) => [name, ['main', 'renderer', 'shared']])),
   'agent-runtime-codex': ['agent-runtime-codex', 'shared', 'renderer', 'main'],
@@ -244,7 +244,6 @@ export function createPlan(files, fullReason) {
       add('types-node', file)
     if (affected.includes('renderer')) add('types-web', file)
     if (affected.includes('aiCore')) add('types-aicore', file)
-    if (affected.includes('agent-behavior')) add('types-agent-behavior', file)
     if (affected.includes('agent-runtime-pi-durable')) add('types-agent-runtime-pi-durable', file)
     if (affected.includes('agent-runtime-claude-code')) add('types-agent-runtime-claude-code', file)
     if (scope === 'agent-runtime-codex') add('types-agent-runtime-codex', file)
@@ -252,6 +251,7 @@ export function createPlan(files, fullReason) {
     for (const adapter of acpAdapters) {
       if (scope === adapter || affected.includes('agent-runtime-acp')) add('types-' + adapter, file)
     }
+    if (affected.includes('agent-runtime-pi')) add('types-agent-runtime-pi', file)
     if (affected.includes('agent-runtime-pi-acp')) add('types-agent-runtime-pi-acp', file)
     if (affected.includes('agent-runtime-acp')) add('types-agent-runtime-acp', file)
     if (affected.includes('agent-runtime')) add('types-agent-runtime', file)

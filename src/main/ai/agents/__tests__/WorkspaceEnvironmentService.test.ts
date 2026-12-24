@@ -20,6 +20,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { pluginEntityStateTable } from '@data/db/schemas/pluginStorage'
 import '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
@@ -82,6 +83,11 @@ describe('WorkspaceEnvironmentService', () => {
       inspectRelease: vi.fn(async () => ({ risks, options: [{ id: 'keep', labelKey: 'k', defaultChecked: true }] })),
       release: vi.fn(async () => {})
     }
+    dbh.db
+      .insert(pluginTable)
+      .values({ id: 'fixture.copy', source: 'local', enabled: true })
+      .onConflictDoNothing()
+      .run()
     await registry.registerPlugin(
       defineServerPlugin({
         id: 'fixture.copy',
@@ -1055,6 +1061,39 @@ describe('WorkspaceEnvironmentService', () => {
     expect(rolledBackWithLiveHandles).toBe(true)
     expect(lifecycleProvisioner.rollback).toHaveBeenCalledTimes(1)
     expect(envRows()).toEqual([])
+  })
+
+  it('resolves a provisioner-provided project default for new sessions', async () => {
+    provisioner.getSessionDefault = vi.fn(async () => ({ label: 'default-worktree' }))
+    provisioner.setSessionDefault = vi.fn(async () => {})
+    expect(await service.getWorkspaceDefault(workspaceId)).toEqual({
+      pluginId: 'fixture.copy',
+      provisionerId: 'copy',
+      labelKey: 'copy.label',
+      options: { label: 'default-worktree' }
+    })
+    await service.setWorkspaceDefault(workspaceId, {
+      kind: 'provision',
+      pluginId: 'fixture.copy',
+      provisionerId: 'copy',
+      options: { label: 'remembered' }
+    })
+    expect(provisioner.setSessionDefault).toHaveBeenLastCalledWith(
+      {
+        workspaceId,
+        parentPath: '/tmp/env-parent',
+        options: { label: 'remembered' }
+      },
+      expect.anything()
+    )
+    await service.setWorkspaceDefault(workspaceId, { kind: 'current' })
+    expect(provisioner.setSessionDefault).toHaveBeenLastCalledWith(
+      { workspaceId, parentPath: '/tmp/env-parent', options: null },
+      expect.anything()
+    )
+
+    provisioner.getSessionDefault = vi.fn(async () => null)
+    expect(await service.getWorkspaceDefault(workspaceId)).toBeNull()
   })
 
   it('refuses workspace environments and skips provisioners for system workspaces', async () => {

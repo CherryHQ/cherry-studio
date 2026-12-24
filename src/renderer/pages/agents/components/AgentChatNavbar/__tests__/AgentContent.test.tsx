@@ -38,10 +38,6 @@ vi.mock('../Tools', () => ({
   default: () => <span>tools</span>
 }))
 
-vi.mock('i18next', () => ({
-  t: (key: string) => key
-}))
-
 import AgentContent from '../AgentContent'
 
 const agentA = {

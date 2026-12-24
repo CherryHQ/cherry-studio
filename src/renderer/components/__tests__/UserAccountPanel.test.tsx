@@ -30,7 +30,10 @@ function receiptFor(status = session, value?: CherryCloudAccountPlans): CherryCl
     reason: 'initial',
     account: { freshness: 'unknown', error: null },
     models: { freshness: 'unknown', error: null },
-    plans: value ? { freshness: 'fresh', value, observedRevision: nextRevision } : { freshness: 'unknown', error: null }
+    plans: value
+      ? { freshness: 'fresh', value, observedRevision: nextRevision }
+      : { freshness: 'unknown', error: null },
+    autoPolicyFollowsPlans: false
   }
 }
 function publishReceipt(receipt: CherryCloudAccountReceipt) {
@@ -278,11 +281,12 @@ describe('UserAccountPanel', () => {
   })
 
   it.each([
-    ['a signed-out user who has not used Subscribe', 'signed-out', false, true],
-    ['a user who already used Subscribe', 'signed-out', true, false],
-    ['a paying account', 'paid', false, false]
-  ] as const)('marks the China-edition Subscribe entry for %s: %s', async (_case, account, seen, marked) => {
-    vi.stubGlobal('__APP_EDITION__', 'cn')
+    ['a signed-out user who has not used Subscribe', 'signed-out', false, true, 'cn'],
+    ['a signed-out global-edition user who has not used Subscribe', 'signed-out', false, true, 'global'],
+    ['a user who already used Subscribe', 'signed-out', true, false, 'cn'],
+    ['a paying account', 'paid', false, false, 'cn']
+  ] as const)('marks the Subscribe entry for %s: %s', async (_case, account, seen, marked, edition) => {
+    vi.stubGlobal('__APP_EDITION__', edition)
     MockUseCacheUtils.setPersistCacheValue('ui.cherry_cloud.subscribe_prompt_seen', seen)
     if (account === 'signed-out') session = { phase: 'signed-out', accountId: null, displayName: null }
     else plans = paidPlans('Plus')

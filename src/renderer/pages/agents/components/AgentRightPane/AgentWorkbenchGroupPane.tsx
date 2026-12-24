@@ -1,32 +1,31 @@
-import { Icon } from '@iconify/react'
 import {
-  Bot,
   FileDiff,
   FolderOpen,
   GitBranch,
   Globe,
   LoaderCircle,
+  MessageSquare,
   PanelBottom,
   PanelRight,
   Plus,
   Puzzle,
   TerminalSquare,
-  TriangleAlert,
   Waypoints
 } from 'lucide-react'
 import { Activity, type ReactNode, use, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipSurface } from '@cherrystudio/ui'
+import { AgentAvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { getArtifactPaneSelectionPath } from '@renderer/components/chat/panes/ArtifactPane'
 import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePath'
 import { useArtifactPaneMenus } from '@renderer/components/chat/panes/useArtifactPaneMenus'
 import { type MenuAction, TooltipLabelWithShortcut } from '@renderer/components/command'
+import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { type RightPaneTab, RightPaneTabs, buildTabCloseMenuItems } from '@renderer/components/RightPaneTabs'
 import { useTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
 import { useSessionBrowserTabMenu } from '@renderer/components/useSessionBrowserTabMenu'
 import { agentBrowserRuntimeService as browserRuntime } from '@renderer/services/AgentBrowserRuntimeService'
-import { getFileIconName } from '@renderer/utils/fileIconName'
 import { cn } from '@renderer/utils/style'
 
 import { AgentResourceHeaderProvider, HeaderSlotContext, useResourceTabPrefix } from './AgentResourceHeaderSlot'
@@ -56,11 +55,21 @@ function retainWhenHidden(tab: WorkbenchOpenTab): boolean {
   return tab.kind === 'file-browser' || (tab.kind === 'plugin' && tab.whenHidden === 'keep')
 }
 
+function AgentControlStatus({ avatar, label }: { avatar?: string; label: string }) {
+  return (
+    <span role="status" className="flex shrink-0 items-center gap-1 text-xs text-primary">
+      <AgentAvatarGlyph avatar={avatar} size={14} />
+      {label}
+    </span>
+  )
+}
+
 function getTabIconAndStatus(
   tab: WorkbenchOpenTab,
   t: ReturnType<typeof useTranslation>['t'],
   terminal: ReturnType<typeof useTerminalResources>,
-  pluginIcons: ReadonlyMap<string, React.ComponentType<{ readonly className?: string }>>
+  pluginIcons: ReadonlyMap<string, React.ComponentType<{ readonly className?: string }>>,
+  agentAvatar?: string
 ): Pick<RightPaneTab, 'title' | 'path' | 'icon' | 'status' | 'dirty'> {
   switch (tab.kind) {
     case 'file-browser':
@@ -73,7 +82,7 @@ function getTabIconAndStatus(
       return {
         title: tab.file.displayName ?? getPathBasename(tab.file.filePath),
         path: getArtifactPaneSelectionPath(tab.file),
-        icon: <Icon icon={getFileIconName(tab.file.filePath)} className="size-3.5 shrink-0" aria-hidden />,
+        icon: <FileIcon path={tab.file.filePath} className="size-3.5 shrink-0" aria-hidden />,
         dirty: tab.dirty
       }
     case 'browser-empty':
@@ -92,7 +101,7 @@ function getTabIconAndStatus(
           <Globe className="size-3.5 shrink-0" aria-hidden />
         ),
         status: tab.page.executing ? (
-          <Bot className="size-3.5 shrink-0 text-primary" aria-label={t('terminal.agent_active')} />
+          <AgentControlStatus avatar={agentAvatar} label={t('terminal.agent_active')} />
         ) : undefined
       }
     case 'terminal-empty':
@@ -103,7 +112,6 @@ function getTabIconAndStatus(
       }
     case 'terminal': {
       const resource = terminal.resources.find((item) => item.id === tab.id)
-      const unconfirmed = resource?.cleanup === 'unconfirmed' || resource?.process?.kind === 'lost'
       const agent = resource?.control?.kind === 'agent' && resource.process.kind === 'running'
       const closing = terminal.closingIds.includes(tab.id)
       return {
@@ -115,29 +123,13 @@ function getTabIconAndStatus(
             <LoaderCircle className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />
             {t('terminal.closing')}
           </span>
-        ) : unconfirmed ? (
-          <TriangleAlert className="size-3.5 shrink-0 text-warning" aria-label={t('terminal.cleanup.unconfirmed')} />
         ) : agent ? (
-          <span className="flex shrink-0 items-center gap-1 text-xs text-primary">
-            <Bot className="size-3" aria-hidden />
-            {t(
-              resource?.process?.kind === 'running' &&
-                (resource.kind === 'pipe' || resource.shellFacts?.kind === 'program')
-                ? 'terminal.agent_active'
-                : 'terminal.agent_control'
-            )}
-          </span>
+          <AgentControlStatus avatar={agentAvatar} label={t('terminal.agent_active')} />
         ) : resource?.kind === 'pipe' && resource.process?.kind === 'running' ? (
           <span className="text-xs text-muted-foreground">{t('terminal.background')}</span>
         ) : undefined
       }
     }
-    case 'cleanup':
-      return {
-        title: t('terminal.cleanup.unconfirmed'),
-        path: tab.record.cwd,
-        icon: <TriangleAlert className="size-3.5 shrink-0 text-warning" aria-hidden />
-      }
     case 'changes':
       return {
         title: tab.label,
@@ -209,11 +201,13 @@ function WorkbenchGroupPaneInner({
   const pendingKeyboardFocusRef = useRef(false)
   const [closingBatch, setClosingBatch] = useState(false)
 
-  const { dockState, tabMap, feasibility, dockDrag } = workbench
+  const { dockState, tabMap, feasibility, dockDrag, agentAvatar } = workbench
   const isGroupOpen = dockState.openByGroup[group] && !covered
   const showingLauncher = isGroupShowingLauncher(dockState, group)
   const isCoveredByOtherMax = dockState.maximizedGroup !== null && dockState.maximizedGroup !== group
-  const groupActive = isGroupOpen && !isCoveredByOtherMax
+  const maximized = dockState.maximizedGroup === group
+  const conversationSelected = maximized && Boolean(dockState.conversationSelected)
+  const groupActive = isGroupOpen && !isCoveredByOtherMax && !conversationSelected
 
   const groupKeys = dockState.orderByGroup[group]
   const activeKey = dockState.activeKeyByGroup[group]
@@ -244,11 +238,11 @@ function WorkbenchGroupPaneInner({
       if (!tab) continue
       items.push({
         key: tab.key,
-        ...getTabIconAndStatus(tab, t, terminal, pluginIcons)
+        ...getTabIconAndStatus(tab, t, terminal, pluginIcons, agentAvatar)
       })
     }
     return items
-  }, [groupKeys, pluginIcons, t, tabMap, terminal])
+  }, [agentAvatar, groupKeys, pluginIcons, t, tabMap, terminal])
 
   const getBrowserMenuItems = useSessionBrowserTabMenu({
     runtime: browserRuntime,
@@ -310,6 +304,7 @@ function WorkbenchGroupPaneInner({
     <div
       data-testid={group === 'bottom' ? 'agent-workbench-bottom-group' : 'agent-workbench-right-group'}
       data-workbench-group={group}
+      inert={isCoveredByOtherMax}
       onPointerDownCapture={() => workbench.focusGroup(group)}
       onFocusCapture={() => workbench.focusGroup(group)}
       className={cn(
@@ -325,10 +320,34 @@ function WorkbenchGroupPaneInner({
           data-workbench-group-header={group}>
           {groupTabs.length > 0 ? (
             <>
+              <div
+                inert={!maximized}
+                aria-hidden={!maximized}
+                className={cn(
+                  'shrink-0 overflow-clip [interpolate-size:allow-keywords] motion-safe:transition-[width,opacity,translate,margin,visibility] motion-safe:duration-200 motion-safe:ease-out',
+                  maximized
+                    ? 'w-auto motion-safe:duration-300 motion-safe:delay-75'
+                    : 'invisible -mr-1 w-0 -translate-y-1 opacity-0'
+                )}>
+                <div className="w-max border-r border-border pr-1">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-pressed={conversationSelected}
+                    className={cn(
+                      'h-7 gap-1.5 text-xs',
+                      conversationSelected ? 'bg-accent font-medium' : 'font-normal text-muted-foreground'
+                    )}
+                    onClick={workbench.selectConversation}>
+                    <MessageSquare className="size-3.5" aria-hidden />
+                    {t('agent.session.group.conversation')}
+                  </Button>
+                </div>
+              </div>
               <RightPaneTabs
                 dockGroup={group}
                 tabs={groupTabs}
-                activeKey={activeKey}
+                activeKey={conversationSelected ? null : activeKey}
                 label={t('agent.resources.tabs')}
                 dirtyLabel={t('agent.preview_pane.edit.unsaved')}
                 closeLabel={t('common.close')}
@@ -477,7 +496,10 @@ function WorkbenchGroupPaneInner({
                 }}
               />
 
-              <div ref={slot?.setElement} className="flex shrink-0 items-center gap-1" />
+              <div
+                ref={slot?.setElement}
+                className={cn('flex shrink-0 items-center gap-1', conversationSelected && 'hidden')}
+              />
 
               <Tooltip content={newTabTooltip} placement="bottom" delay={600} asChild>
                 <Button
@@ -495,15 +517,22 @@ function WorkbenchGroupPaneInner({
             <div className="min-w-0 flex-1" />
           )}
 
-          <WorkbenchHeaderTrailing group={group} activeTabKey={activeKey} canMaximize={activeCanMaximize} />
+          <WorkbenchHeaderTrailing
+            group={group}
+            activeTabKey={conversationSelected ? null : activeKey}
+            canMaximize={activeCanMaximize}
+          />
         </div>
       )}
 
       <TooltipSurface active={groupActive}>
         <div
+          inert={conversationSelected}
           className={cn(
-            'relative min-h-0 flex-1 overflow-hidden',
-            group === 'bottom' ? 'flex flex-col' : 'flex flex-col'
+            'relative flex min-h-0 flex-1 flex-col overflow-hidden',
+            maximized && '[--chat-composer-inset:0px]',
+            maximized && 'motion-safe:transition-[opacity,translate] motion-safe:duration-200 motion-safe:ease-out',
+            conversationSelected && 'invisible translate-x-1 opacity-0'
           )}>
           {retainedTabs.map((retainedTab) => {
             const tabVisible = isGroupOpen && !showingLauncher && groupActive && retainedTab.key === activeKey

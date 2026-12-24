@@ -79,6 +79,15 @@ describe('AgentWorkspaceProvisioningService', () => {
     unsubscribe()
   })
 
+  it('applies a project default provision once and never restores it after the user clears it', () => {
+    expect(service.initializeDefaultProvision(session1.id, workspace.id, worktreeDraft)).toBe(true)
+    expect(service.getSnapshot(session1.id).pendingProvision).toEqual(worktreeDraft)
+
+    service.setPendingProvision(session1.id, workspace.id, null)
+    expect(service.initializeDefaultProvision(session1.id, workspace.id, worktreeDraft)).toBe(false)
+    expect(service.getSnapshot(session1.id).pendingProvision).toBeNull()
+  })
+
   it('serializes concurrent sendWithProvision per session while allowing other sessions independently', async () => {
     const createRequests: Array<{ sessionId?: string; operationId: string }> = []
     const resolvers = new Map<string, (value: AgentSessionEntity) => void>()
