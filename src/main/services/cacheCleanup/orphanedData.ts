@@ -1,6 +1,7 @@
 import { application } from '@application'
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import { loggerService } from '@logger'
+import { isSameOrInside } from '@main/utils/file'
 import type { CacheCleanupGroupResult, CacheCleanupSizeSnapshot } from '@shared/types/cacheCleanupIpc'
 
 import { collectFailedRestoreTargets, removeFailedRestoreTarget } from './failedRestore'
@@ -80,40 +81,70 @@ function collectRestoreTargets(): Promise<{ targets: CleanupTarget[]; issues: Ca
   ])
 }
 
-export async function inspectOrphanedData(): Promise<CacheCleanupSizeSnapshot> {
+export interface OrphanedDataInspection {
+  snapshot: CacheCleanupSizeSnapshot
+  /** Bytes from orphaned data that physically reside inside `app.userdata.data`. */
+  appDataOverlapBytes: number
+}
+
+export async function inspectOrphanedDataDetailed(
+  excludedPaths?: ReadonlySet<string>
+): Promise<OrphanedDataInspection> {
   const [fileReport, knowledgePlan, restorePlan, failedRestorePlan] = await Promise.all([
     application.get('FileManager').inspectOrphanFiles({ bypassSafetyThreshold: true }),
     collectOrphanKnowledgeTargets(),
     collectRestoreTargets(),
     collectFailedRestoreTargets()
   ])
-  const targetMeasurement = await measurePaths(
-    [...knowledgePlan.targets, ...restorePlan.targets, ...failedRestorePlan.targets].map(
-      ({ item, path: targetPath }) => ({
-        item,
-        path: targetPath
-      })
-    )
+  const appDataDir = application.getPath('app.userdata.data')
+  const knowledgeInAppData = knowledgePlan.targets.filter(({ path: targetPath }) =>
+    isSameOrInside(targetPath, appDataDir)
   )
+  const knowledgeOutsideAppData = knowledgePlan.targets.filter(
+    ({ path: targetPath }) => !isSameOrInside(targetPath, appDataDir)
+  )
+  const withExcluded = excludedPaths ? { excludedPaths } : {}
+  const [knowledgeInAppDataMeasurement, otherTargetMeasurement] = await Promise.all([
+    measurePaths(knowledgeInAppData.map(({ item, path: targetPath }) => ({ item, path: targetPath, ...withExcluded }))),
+    measurePaths(
+      [...knowledgeOutsideAppData, ...restorePlan.targets, ...failedRestorePlan.targets].map(
+        ({ item, path: targetPath }) => ({
+          item,
+          path: targetPath,
+          ...withExcluded
+        })
+      )
+    )
+  ])
   const fileIssues: CacheCleanupIssue[] = []
   if (fileReport.outcome !== 'completed' || fileReport.statFailedCount > 0) {
     fileIssues.push(issue('orphan_files', 'inspection_failed'))
   }
   const reclaimableFileBytes = fileReport.outcome === 'completed' ? fileReport.plannedDeleteBytes : 0
+  const filesRoot = application.getPath('feature.files.data')
+  const filesOverlapBytes = isSameOrInside(filesRoot, appDataDir) ? reclaimableFileBytes : 0
 
-  return toSizeSnapshot(
-    {
-      bytes: reclaimableFileBytes + targetMeasurement.bytes,
-      issues: [
-        ...fileIssues,
-        ...knowledgePlan.issues,
-        ...restorePlan.issues,
-        ...failedRestorePlan.issues,
-        ...targetMeasurement.issues
-      ]
-    },
-    'exact'
-  )
+  return {
+    snapshot: toSizeSnapshot(
+      {
+        bytes: reclaimableFileBytes + knowledgeInAppDataMeasurement.bytes + otherTargetMeasurement.bytes,
+        issues: [
+          ...fileIssues,
+          ...knowledgePlan.issues,
+          ...restorePlan.issues,
+          ...failedRestorePlan.issues,
+          ...knowledgeInAppDataMeasurement.issues,
+          ...otherTargetMeasurement.issues
+        ]
+      },
+      'exact'
+    ),
+    appDataOverlapBytes: filesOverlapBytes + knowledgeInAppDataMeasurement.bytes
+  }
+}
+
+export async function inspectOrphanedData(excludedPaths?: ReadonlySet<string>): Promise<CacheCleanupSizeSnapshot> {
+  return (await inspectOrphanedDataDetailed(excludedPaths)).snapshot
 }
 
 async function removeOrphanKnowledgeTarget(target: OrphanKnowledgeTarget): Promise<CleanupStepResult> {

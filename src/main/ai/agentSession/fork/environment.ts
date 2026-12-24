@@ -1,5 +1,6 @@
 import { lstatSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
 import * as z from 'zod'
 
@@ -54,6 +55,7 @@ export async function provisionForkEnvironment(
     resources.provisionedEnvironment = journal
     try {
       await writeForkResources(resources)
+      await mkdir(dirname(directory), { recursive: true })
       await mkdir(directory)
     } catch (error) {
       // Failed exclusive creation never conveys ownership of an existing directory.

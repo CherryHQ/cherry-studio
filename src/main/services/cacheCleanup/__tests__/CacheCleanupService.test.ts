@@ -952,4 +952,56 @@ describe('CacheCleanupService', () => {
 
     expect(defaultSession.clearData).toHaveBeenCalledTimes(2)
   })
+
+  it('reports appDataOverlapBytes only for orphaned_data and legacy_v1 targets inside app.userdata.data', async () => {
+    const orphanBaseId = '55555555-5555-4555-8555-555555555555'
+    const orphanBasePath = rootPath('Data', 'KnowledgeBase', orphanBaseId)
+    await writeTestFile(path.join(orphanBasePath, 'index.bin'), '1234567890') // 10 bytes inside Data
+    const oldMtime = new Date(Date.now() - 10 * 60 * 1000)
+    await fs.utimes(orphanBasePath, oldMtime, oldMtime)
+    vi.mocked(knowledgeBaseService.listAllIds).mockReturnValue(new Set())
+
+    const restoreDataPath = rootPath('Data.restore', 'leftover.bin')
+    await writeTestFile(restoreDataPath, '123456') // 6 bytes outside Data
+
+    MockMainFileManagerExport.fileManager.inspectOrphanFiles.mockResolvedValueOnce({
+      ...emptyFileSweepReport,
+      plannedDeleteBytes: 25 // inside Data/Files
+    })
+
+    const { results, appDataOverlapBytes } = await cacheCleanupService.inspectWithOverlap([
+      'orphaned_data',
+      'legacy_v1'
+    ])
+    const orphanResult = results.find((r) => r.group === 'orphaned_data')
+    expect(orphanResult?.size.bytes).toBe(41) // 25 + 10 + 6
+    expect(appDataOverlapBytes).toBe(35) // 25 (Data/Files) + 10 (Data/KnowledgeBase), excludes Data.restore (6)
+  })
+
+  it('excludes canonical worktree paths inside feature.trace during inspectWithOverlap', async () => {
+    const customWt = path.join(tracePath, 'custom-wt')
+    await writeTestFile(path.join(tracePath, 'trace.log'), '1234567890') // 10 bytes
+    await writeTestFile(path.join(customWt, 'checkout.bin'), '12345678901234567890') // 20 bytes
+    const canonicalCustomWt = await fs.realpath(customWt)
+
+    const { results } = await cacheCleanupService.inspectWithOverlap(['normal_cache'], {
+      excludedPaths: new Set([canonicalCustomWt])
+    })
+    const normalCache = results.find((r) => r.group === 'normal_cache')
+    expect(normalCache?.size.bytes).toBe(10)
+  })
+
+  it('excludes pre-enumerated historical log files nested under an excluded worktree ancestor', async () => {
+    const keptLog = path.join(logsPath, 'old-main.log')
+    const excludedWorktreeRoot = logsPath
+    await writeTestFile(keptLog, '123456789012345') // 15 bytes
+
+    const withoutExclusions = await cacheCleanupService.inspectWithOverlap(['logs'])
+    expect(withoutExclusions.results.find((r) => r.group === 'logs')?.size.bytes).toBe(15)
+
+    const withExclusions = await cacheCleanupService.inspectWithOverlap(['logs'], {
+      excludedPaths: new Set([excludedWorktreeRoot])
+    })
+    expect(withExclusions.results.find((r) => r.group === 'logs')?.size.bytes).toBe(0)
+  })
 })

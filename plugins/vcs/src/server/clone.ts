@@ -53,6 +53,11 @@ function isWithinRoot(root: string, target: string): boolean {
   return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
 }
 
+function isSegmentContained(parent: string, child: string): boolean {
+  const rel = path.relative(parent, child)
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+}
+
 async function canonicalizePath(target: string): Promise<string> {
   const trailing: string[] = []
   let current = path.resolve(target)
@@ -132,6 +137,32 @@ export function normalizeCloneDirKey(targetDir: string): string {
   return path.resolve(targetDir).toLowerCase()
 }
 
+export async function collectCloneDirKeys(targetDir: string): Promise<string[]> {
+  const resolved = normalizeCloneDirKey(targetDir)
+  const canonical = normalizeCloneDirKey(await canonicalizePath(targetDir))
+  return canonical === resolved ? [resolved] : [resolved, canonical]
+}
+
+export async function hasActiveCloneReservation(
+  targetDir: string,
+  activeCloneDirs?: ReadonlySet<string>,
+  ignoreKeys?: ReadonlySet<string>
+): Promise<boolean> {
+  if (!activeCloneDirs || activeCloneDirs.size === 0) return false
+  const candidateKeys = await collectCloneDirKeys(targetDir)
+  for (const activeKey of activeCloneDirs) {
+    if (ignoreKeys?.has(activeKey)) continue
+    if (
+      candidateKeys.some(
+        (candidate) => isSegmentContained(candidate, activeKey) || isSegmentContained(activeKey, candidate)
+      )
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 export function getCloneLockPath(targetDir: string): string {
   return path.join(path.dirname(targetDir), `.${path.basename(targetDir)}.cherry-clone.lock`)
 }
@@ -173,7 +204,18 @@ export async function isCloneLockActive(lockPath: string): Promise<boolean> {
   return (await inspectCloneLockFile(lockPath)) === 'active'
 }
 
-async function acquireCloneLock(lockPath: string, targetDir: string): Promise<() => Promise<void>> {
+async function hasActiveAncestorCloneLock(resolvedRoot: string, targetDir: string): Promise<boolean> {
+  let cursor = path.resolve(targetDir)
+  while (isWithinRoot(resolvedRoot, cursor)) {
+    if (await isCloneLockActive(getCloneLockPath(cursor))) return true
+    const parent = path.dirname(cursor)
+    if (parent === cursor) break
+    cursor = parent
+  }
+  return false
+}
+
+export async function acquireCloneLock(lockPath: string, targetDir: string): Promise<() => Promise<void>> {
   const token = randomUUID()
 
   const tryCreate = async (): Promise<() => Promise<void>> => {
@@ -471,9 +513,10 @@ export async function preflightGitClone(
   const targetDir = path.resolve(resolvedRoot, ...parsed.relativeTargetSegments)
   await assertSafeCloneDestination(resolvedRoot, targetDir)
 
-  const lockKey = normalizeCloneDirKey(targetDir)
-  const lockPath = getCloneLockPath(targetDir)
-  if (input.activeCloneDirs?.has(lockKey) || (await isCloneLockActive(lockPath))) {
+  if (
+    (await hasActiveCloneReservation(targetDir, input.activeCloneDirs)) ||
+    (await hasActiveAncestorCloneLock(resolvedRoot, targetDir))
+  ) {
     throw new PluginError(PluginErrorCode.CONFLICT, `Repository clone for "${targetDir}" is already in progress`, {
       outcome: 'not-dispatched'
     })
@@ -534,13 +577,15 @@ export async function cloneGitRepository(git: Git, input: CloneGitRepositoryInpu
 
   const { targetDir, parsed, branch, defaultName } = preflight
   const resolvedRoot = path.resolve(input.reposRoot)
-  const lockKey = normalizeCloneDirKey(targetDir)
-  if (input.activeCloneDirs?.has(lockKey)) {
+  if (await hasActiveCloneReservation(targetDir, input.activeCloneDirs)) {
     throw new PluginError(PluginErrorCode.CONFLICT, `Repository clone for "${targetDir}" is already in progress`, {
       outcome: 'not-dispatched'
     })
   }
-  input.activeCloneDirs?.add(lockKey)
+  const ownCloneKeys = await collectCloneDirKeys(targetDir)
+  for (const key of ownCloneKeys) {
+    input.activeCloneDirs?.add(key)
+  }
 
   const parentDir = path.dirname(targetDir)
   const lockPath = getCloneLockPath(targetDir)
@@ -672,6 +717,8 @@ export async function cloneGitRepository(git: Git, input: CloneGitRepositoryInpu
     if (releaseLock) {
       await releaseLock().catch(() => undefined)
     }
-    input.activeCloneDirs?.delete(lockKey)
+    for (const key of ownCloneKeys) {
+      input.activeCloneDirs?.delete(key)
+    }
   }
 }

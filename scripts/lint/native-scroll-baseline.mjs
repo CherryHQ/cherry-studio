@@ -215,9 +215,6 @@ export const nativeScrollBaseline = {
     '"max-h-100 overflow-y-auto rounded-md bg-background-subtle p-2 font-mono text-[11px] leading-[1.6]"'
   ],
   'src/renderer/pages/settings/DataSettings/AgentImportPopup.tsx': ['"max-h-32 overflow-auto"'],
-  'src/renderer/pages/settings/DataSettings/ClearCachePopup.tsx': [
-    '"flex max-h-[60vh] flex-col gap-2 overflow-y-auto pr-1"'
-  ],
   'src/renderer/pages/settings/DataSettings/LocalHistoryImportPopup.tsx': [
     '"min-h-0 space-y-4 overflow-y-auto"',
     '"min-h-0 space-y-6 overflow-y-auto"'

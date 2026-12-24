@@ -9,6 +9,7 @@ import { isWin } from '@main/core/platform'
 import { cacheCleanupService } from '@main/services/cacheCleanup'
 import { requestDataReset } from '@main/services/dataReset'
 import { desktopRegionService } from '@main/services/DesktopRegionService'
+import { localStorageService } from '@main/services/localStorage'
 import { regionService } from '@main/services/RegionService'
 import { inspectUserDataRelocationTarget, requestUserDataRelocation } from '@main/services/userDataRelocation'
 import { isSameOrInside } from '@main/utils/file'
@@ -53,6 +54,13 @@ export const appHandlers: IpcHandlersFor<typeof appRequestSchemas> = {
   },
   'app.cache_cleanup.inspect': async ({ groups }) => cacheCleanupService.inspect(groups),
   'app.cache_cleanup.run': async ({ groups }) => cacheCleanupService.run(groups),
+  'app.local_storage.inspect_overview': async () => localStorageService.inspectOverview(),
+  'app.local_storage.list_environments': async () => localStorageService.listEnvironments(),
+  'app.local_storage.clean_safe_environments': async () => localStorageService.cleanSafeEnvironments(),
+  'app.local_storage.remove_orphan_directory': async ({ path: targetPath, pluginId }) =>
+    localStorageService.removeOrphanDirectory(targetPath, pluginId),
+  'app.local_storage.remove_cloned_repo': async ({ path: targetPath, pluginId }) =>
+    localStorageService.removeClonedRepo(targetPath, pluginId),
   'app.relaunch': async () => application.relaunch(),
   'app.path.resolve': async (filePath) => path.resolve(untildify(filePath)),
   'app.path.is_inside': async ({ childPath, parentPath }) => isSameOrInside(childPath, parentPath),

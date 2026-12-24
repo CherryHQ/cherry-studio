@@ -9,6 +9,7 @@ import {
 import {
   agentContextProviderHook,
   agentWorkspaceProvisionerToken,
+  agentWorkspaceStorageProviderToken,
   agentTurnAfterHook,
   agentTurnBeforeHook
 } from '@cherrystudio/plugin-sdk/server/agent'
@@ -23,6 +24,7 @@ import { readWorkspaceDefaultMode, writeWorkspaceDefaultMode } from './projectSe
 import { switchBranch } from './refs'
 import { vcsRpcContract } from './rpcContract'
 import { readVcsSettings, resolveWorktreesRoot } from './settings'
+import { createVcsStorageProvider } from './storageProvider'
 import { createTurnSnapshotManager } from './turnSnapshots'
 import { createGitVcsProvider } from './vcsProvider'
 import { createWorktreeProvisioner, resolveRemoteStartSource } from './worktreeProvisioner'
@@ -71,6 +73,17 @@ export function createVcsServerPlugin(options?: CreateVcsServerPluginOptions) {
           getSettings,
           readProjectMode: (workspaceId) => readWorkspaceDefaultMode(ctx.storage, workspaceId),
           writeProjectMode: (workspaceId, mode) => writeWorkspaceDefaultMode(ctx.storage, workspaceId, mode)
+        })
+      )
+      ctx.registerProvider(
+        agentWorkspaceStorageProviderToken,
+        createVcsStorageProvider({
+          git,
+          defaultWorktreesRoot,
+          reposRoot,
+          activeCloneDirs,
+          getSettings,
+          logger: ctx.logger
         })
       )
       ctx.hooks.tap(agentContextProviderHook, createGitContextProvider(git, { getSettings }))

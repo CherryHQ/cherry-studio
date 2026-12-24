@@ -1,20 +1,10 @@
 import { useNavigate } from '@tanstack/react-router'
-import {
-  AlertCircle,
-  FolderOpen,
-  RotateCcw,
-  ArrowLeft,
-  ChevronRight,
-  ExternalLink,
-  MoreHorizontal,
-  Trash2
-} from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { AlertCircle, ArrowLeft, ChevronRight, ExternalLink, MoreHorizontal, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
 import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { getPluginI18nNamespace, type SettingsFieldSchema } from '@cherrystudio/plugin-sdk/ui'
+import { getPluginI18nNamespace, localStorageSettingsSlot } from '@cherrystudio/plugin-sdk/ui'
 import {
   Badge,
   Button,
@@ -25,26 +15,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
-  Input,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Switch,
-  Tooltip
+  Switch
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import {
-  settingsControlClasses,
-  settingsFlatDividerClassName,
-  settingsFlatGroupClassName,
-  settingsSelectContentClassName
-} from '@renderer/components/settingsLayoutStyles'
+import { PluginSchemaFieldRow } from '@renderer/components/plugins/PluginSchemaFieldRow'
+import { usePluginSchemaSettings } from '@renderer/components/plugins/usePluginSchemaSettings'
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
 import {
   SettingDivider,
   SettingGroup,
@@ -55,6 +31,7 @@ import {
 } from '@renderer/components/SettingsPrimitives'
 import { usePluginAccess } from '@renderer/hooks/usePluginAccess'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import {
   clearPluginUiPersistCache,
   uiPluginRegistry,
@@ -68,241 +45,11 @@ import { cn } from '@renderer/utils/style'
 import { builtinToolLabelKey } from '@shared/ai/tools/cherryToolIdentity'
 import type { ComponentChange } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
-import type { OutputFor } from '@shared/ipc/types'
-import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import McpPermissionTable from '../mcp/McpPermissionTable'
 import { getPluginDisplayName, usePluginCatalogCacheActions } from './usePluginCatalog'
 
 const detailGroupClassName = cn(settingsFlatGroupClassName, 'first:mt-6')
-
-interface SchemaSection {
-  readonly sectionKey: string
-  readonly fields: readonly SettingsFieldSchema[]
-}
-
-function groupSchemaFields(schema: readonly SettingsFieldSchema[]): readonly SchemaSection[] {
-  const sections: { sectionKey: string; fields: SettingsFieldSchema[] }[] = []
-  const byKey = new Map<string, { sectionKey: string; fields: SettingsFieldSchema[] }>()
-  for (const field of schema) {
-    const key = field.sectionKey ?? ''
-    let section = byKey.get(key)
-    if (!section) {
-      section = { sectionKey: key, fields: [] }
-      byKey.set(key, section)
-      sections.push(section)
-    }
-    section.fields.push(field)
-  }
-  return sections
-}
-
-interface PluginSchemaFieldRowProps {
-  readonly pluginId: string
-  readonly field: SettingsFieldSchema
-  readonly value: unknown
-  readonly generation: number
-  readonly disabled?: boolean
-  readonly onEdit: (key: string, generation: number, editing: boolean) => void
-  readonly onChange: (nextValue: unknown) => void
-}
-
-function PluginSchemaFieldRow({
-  pluginId,
-  field,
-  value,
-  generation,
-  disabled,
-  onEdit,
-  onChange
-}: PluginSchemaFieldRowProps) {
-  const { t } = usePluginNamespaceTranslation(pluginId)
-  const { t: tApp } = useTranslation()
-  const resolvedValue = value !== undefined ? value : field.defaultValue
-  const stringValue = typeof resolvedValue === 'string' ? resolvedValue : ''
-  const textValue =
-    field.type === 'number' ? (typeof resolvedValue === 'number' ? String(resolvedValue) : '') : stringValue
-  const [draft, setDraft] = useState(textValue)
-  const pendingTimerRef = useRef<number | null>(null)
-  useLayoutEffect(() => {
-    setDraft(textValue)
-  }, [textValue, generation])
-
-  useLayoutEffect(
-    () => () => {
-      if (pendingTimerRef.current !== null) {
-        window.clearTimeout(pendingTimerRef.current)
-        pendingTimerRef.current = null
-        onEdit(field.key, generation, false)
-      }
-    },
-    [field.key, generation, onEdit]
-  )
-
-  const commitText = (raw: string) => {
-    if (pendingTimerRef.current !== null) {
-      window.clearTimeout(pendingTimerRef.current)
-      pendingTimerRef.current = null
-    }
-    onEdit(field.key, generation, false)
-    if (field.type === 'number') {
-      const trimmed = raw.trim()
-      if (!trimmed) return
-      const parsed = Number(trimmed)
-      if (Number.isFinite(parsed) && parsed !== resolvedValue) onChange(parsed)
-    } else if (raw !== stringValue) {
-      onChange(raw)
-    }
-  }
-
-  const scheduleCommitText = (raw: string) => {
-    onEdit(field.key, generation, true)
-    setDraft(raw)
-    if (pendingTimerRef.current !== null) window.clearTimeout(pendingTimerRef.current)
-    pendingTimerRef.current = window.setTimeout(() => {
-      pendingTimerRef.current = null
-      commitText(raw)
-    }, 250)
-  }
-
-  const handleReset = () => {
-    if (pendingTimerRef.current !== null) {
-      window.clearTimeout(pendingTimerRef.current)
-      pendingTimerRef.current = null
-    }
-    if (field.type === 'number') {
-      setDraft(typeof field.defaultValue === 'number' ? String(field.defaultValue) : '')
-    } else if (field.type === 'string') {
-      setDraft(typeof field.defaultValue === 'string' ? field.defaultValue : '')
-    }
-    onEdit(field.key, generation, false)
-    onChange(field.defaultValue)
-  }
-
-  const handlePickDirectory = async () => {
-    try {
-      const parsedPath = AbsoluteFilePathSchema.safeParse(draft.trim())
-      const selected = await ipcApi.request(
-        'file.select_folder',
-        parsedPath.success ? { defaultPath: parsedPath.data } : {}
-      )
-      if (selected) {
-        if (pendingTimerRef.current !== null) {
-          window.clearTimeout(pendingTimerRef.current)
-          pendingTimerRef.current = null
-        }
-        setDraft(selected)
-        onEdit(field.key, generation, false)
-        if (selected !== resolvedValue) onChange(selected)
-      }
-    } catch {
-      // Ignore native folder dialog errors or cancellations.
-    }
-  }
-
-  const isDefault =
-    field.type === 'number'
-      ? Number(resolvedValue) === Number(field.defaultValue)
-      : field.type === 'string'
-        ? (typeof resolvedValue === 'string' ? resolvedValue : '') ===
-          (typeof field.defaultValue === 'string' ? field.defaultValue : '')
-        : resolvedValue === field.defaultValue
-  const canReset = field.type !== 'boolean' && !isDefault
-  const isMono = field.inputKind === 'code' || field.inputKind === 'path'
-
-  return (
-    <SettingRow>
-      <div className="min-w-0 flex-1">
-        <SettingRowTitle>{t(field.labelKey)}</SettingRowTitle>
-        {field.descriptionKey && (
-          <p className="mt-0.5 text-xs leading-4 text-muted-foreground">{t(field.descriptionKey)}</p>
-        )}
-      </div>
-      <div className="ml-auto flex max-w-full items-center justify-end gap-2">
-        {canReset && (
-          <Tooltip content={tApp('settings.plugins.resetField')} asChild>
-            <Button
-              disabled={disabled}
-              variant="ghost"
-              size="icon-sm"
-              aria-label={tApp('settings.plugins.resetField')}
-              onClick={handleReset}>
-              <RotateCcw className="size-3.5" />
-            </Button>
-          </Tooltip>
-        )}
-        {field.type === 'boolean' && (
-          <Switch
-            size="sm"
-            checked={Boolean(resolvedValue)}
-            disabled={disabled}
-            onCheckedChange={(checked) => onChange(checked)}
-          />
-        )}
-        {field.type === 'string' && field.inputKind === 'directory' && (
-          <InputGroup className={cn('h-8 bg-transparent dark:bg-input/30', settingsControlClasses.field)}>
-            <InputGroupInput
-              className="font-mono text-xs"
-              placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
-              value={draft}
-              disabled={disabled}
-              onChange={(event) => scheduleCommitText(event.target.value)}
-              onBlur={() => commitText(draft)}
-            />
-            <InputGroupAddon align="inline-end">
-              <Tooltip content={tApp('settings.plugins.chooseDirectory')} asChild>
-                <InputGroupButton
-                  size="icon-xs"
-                  aria-label={tApp('settings.plugins.chooseDirectory')}
-                  disabled={disabled}
-                  onClick={() => void handlePickDirectory()}>
-                  <FolderOpen className="size-3.5" />
-                </InputGroupButton>
-              </Tooltip>
-            </InputGroupAddon>
-          </InputGroup>
-        )}
-        {field.type === 'string' && field.inputKind !== 'directory' && (
-          <Input
-            disabled={disabled}
-            className={cn('h-8 text-sm', isMono && 'font-mono', settingsControlClasses.field)}
-            placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
-            value={draft}
-            onChange={(event) => scheduleCommitText(event.target.value)}
-            onBlur={() => commitText(draft)}
-          />
-        )}
-        {field.type === 'number' && (
-          <Input
-            disabled={disabled}
-            type="number"
-            className={cn('h-8 text-right text-sm tabular-nums', settingsControlClasses.compact)}
-            value={draft}
-            onChange={(event) => scheduleCommitText(event.target.value)}
-            onBlur={() => commitText(draft)}
-          />
-        )}
-        {field.type === 'select' && (
-          <Select
-            disabled={disabled}
-            value={typeof resolvedValue === 'string' ? resolvedValue : ''}
-            onValueChange={onChange}>
-            <SelectTrigger size="sm" className={cn('h-8', settingsControlClasses.field)}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className={settingsSelectContentClassName}>
-              {(field.options ?? []).map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {t(option.labelKey)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-      </div>
-    </SettingRow>
-  )
-}
 
 type PluginTransport = PluginCatalogItem['mcpServers'][number]['type']
 
@@ -348,40 +95,11 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const [confirmClearDataOpen, setConfirmClearDataOpen] = useState(false)
   const [uninstallDialog, setUninstallDialog] = useState<'confirm' | 'cleanup' | null>(null)
   const [settingsRevision, setSettingsRevision] = useState(0)
-  const [settings, setSettings] = useState<OutputFor<'plugin.settings.get'> | null>(null)
-  const currentSettings = useRef(settings)
-  const [settingsReady, setSettingsReady] = useState(false)
-  const settingsReadyRef = useRef(false)
-  const activeSessionRef = useRef(0)
-  const localEdits = useRef({ drafts: new Set<string>(), saves: 0, revision: 0 })
-
-  // Activity retains the form but disconnects clear notifications while hidden.
-  useLayoutEffect(() => {
-    const session = activeSessionRef.current + 1
-    activeSessionRef.current = session
-    settingsReadyRef.current = false
-    setSettingsReady(false)
-    localEdits.current.drafts.clear()
-    return () => {
-      activeSessionRef.current = session + 1
-      settingsReadyRef.current = false
-    }
-  }, [])
-
-  const markSettingsReady = useCallback(() => {
-    settingsReadyRef.current = true
-    setSettingsReady(true)
-  }, [])
-
-  const updateSettings = useCallback((next: OutputFor<'plugin.settings.get'>) => {
-    if (currentSettings.current?.generation !== next.generation) {
-      localEdits.current = { drafts: new Set<string>(), saves: 0, revision: 0 }
-    }
-    currentSettings.current = next
-    setSettings(next)
-  }, [])
 
   const entry = registry.getSettingsPage(pluginId)
+  const localStorageEntries = registry
+    .getExtensions(localStorageSettingsSlot)
+    .filter((ext) => ext.pluginId === pluginId)
   const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
   const displayName = catalogItem ? getPluginDisplayName(catalogItem, t) : pluginId
   const title = entry
@@ -402,7 +120,12 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     : undefined
   const CustomComponent = entry?.contribution.component
   const componentPlacement = entry?.contribution.componentPlacement ?? 'bottom'
-  const schemaSections = entry?.contribution.schema ? groupSchemaFields(entry.contribution.schema) : []
+  const { settings, settingsReady, schemaSections, reloadSettings, handleSettingEdit, handleSettingChange } =
+    usePluginSchemaSettings({
+      pluginId,
+      schema: entry?.contribution.schema,
+      onSettingSaved: () => setSettingsRevision((rev) => rev + 1)
+    })
   const hasContent = Boolean(entry || catalogItem)
   const notFound = !loading && !hasContent
 
@@ -418,27 +141,6 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       return undefined
     }
   }, [pluginId, syncCachedPlugin])
-
-  const reloadSettings = useCallback(async () => {
-    const session = activeSessionRef.current
-    const edits = localEdits.current
-    const { revision } = edits
-    const startedDuringEdit = edits.drafts.size > 0 || edits.saves > 0
-    try {
-      const loaded = await ipcApi.request('plugin.settings.get', { pluginId })
-      if (activeSessionRef.current !== session) return
-      const current = currentSettings.current
-      if (!loaded || (current && loaded.generation < current.generation)) return
-      const latestEdits = localEdits.current
-      // A read overlapping an edit can return the pre-edit snapshot after the save settles.
-      const overlapsEdit =
-        edits === latestEdits ? startedDuringEdit || latestEdits.revision !== revision : latestEdits.revision > 0
-      if (loaded.generation !== current?.generation || !overlapsEdit) updateSettings(loaded)
-      markSettingsReady()
-    } catch {
-      // Preserve current values on transient read failure.
-    }
-  }, [pluginId, updateSettings, markSettingsReady])
 
   useEffect(() => {
     let active = true
@@ -464,19 +166,6 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     }
   }, [pluginId, syncCachedPlugin])
 
-  useIpcOn('plugin.storage_cleared', (event) => {
-    if (event.pluginId !== pluginId || event.scope !== 'data') return
-    if (currentSettings.current && event.generation <= currentSettings.current.generation) return
-    clearPluginUiPersistCache(pluginId, 'data')
-    updateSettings({ generation: event.generation, values: {} })
-    markSettingsReady()
-    void reloadSettings()
-  })
-
-  useEffect(() => {
-    void reloadSettings()
-  }, [reloadSettings])
-
   useIpcOn('plugin.state_changed', (summary) => {
     if (summary.id !== pluginId) return
     setLoading(false)
@@ -493,48 +182,6 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       void reloadCatalogItem()
     }
   })
-
-  const handleSettingEdit = useCallback((key: string, generation: number, editing: boolean) => {
-    if (!settingsReadyRef.current) return
-    if (currentSettings.current?.generation !== generation) return
-    const edits = localEdits.current
-    if (editing) {
-      edits.drafts.add(key)
-      edits.revision++
-    } else {
-      edits.drafts.delete(key)
-    }
-  }, [])
-
-  const handleSettingChange = async (key: string, nextValue: unknown, generation: number) => {
-    if (!settingsReadyRef.current) return
-    if (!isValidPluginSettingKey(key)) {
-      toast.error({ title: t('common.save_failed') })
-      return
-    }
-    const current = currentSettings.current
-    if (!current || current.generation !== generation) return
-    const edits = localEdits.current
-    edits.saves++
-    edits.revision++
-    const previousValue = Object.hasOwn(current.values, key) ? current.values[key] : undefined
-    updateSettings({ generation, values: { ...current.values, [key]: nextValue } })
-    try {
-      await ipcApi.request('plugin.settings.set', { pluginId, key, value: nextValue, generation })
-      setSettingsRevision((rev) => rev + 1)
-    } catch {
-      const latest = currentSettings.current
-      if (latest?.generation !== generation) return
-      if (Object.is(latest.values[key], nextValue)) {
-        const restored = { ...latest.values, [key]: previousValue }
-        if (previousValue === undefined) delete restored[key]
-        updateSettings({ generation, values: restored })
-      }
-      toast.error({ title: t('common.save_failed') })
-    } finally {
-      edits.saves--
-    }
-  }
 
   const handleToggleEnabled = async (nextEnabled: boolean) => {
     setToggling(true)
@@ -1025,6 +672,30 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                 ))}
               </SettingGroup>
             ))}
+
+          {localStorageEntries.length > 0 && (
+            <SettingGroup variant="plain" className={detailGroupClassName}>
+              <SettingTitle>
+                {localStorageEntries[0].contribution.titleKey
+                  ? tPlugin(localStorageEntries[0].contribution.titleKey)
+                  : t('settings.data.local_storage.title')}
+              </SettingTitle>
+              <SettingDivider className={settingsFlatDividerClassName} />
+              <SettingRow>
+                <SettingRowTitle>{t('settings.data.local_storage.title')}</SettingRowTitle>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1"
+                  onClick={() => openRoute('/settings/data', { panel: 'local_storage', view: 'worktrees' })}>
+                  <span>{t('settings.data.local_storage.action.manage')}</span>
+                  <ChevronRight className="size-3.5" />
+                </Button>
+              </SettingRow>
+              <SettingDivider className={settingsFlatDividerClassName} />
+            </SettingGroup>
+          )}
 
           {componentPlacement === 'bottom' && customCard}
         </div>
