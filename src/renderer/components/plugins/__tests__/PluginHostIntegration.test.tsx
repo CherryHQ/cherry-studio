@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import i18n, { createInstance } from 'i18next'
 import { Component, memo, type ReactNode } from 'react'
 import { useCallback, useState } from 'react'
@@ -509,7 +509,11 @@ describe('Renderer plugin host bridges', () => {
     consoleErrorSpy.mockRestore()
 
     expect(screen.getByTestId('host-sibling')).toBeInTheDocument()
-    expect(screen.getByText('plugin render crash')).toBeInTheDocument()
+    const fallback = screen.getByRole('alert')
+    expect(fallback).toHaveTextContent(i18n.t('error.boundary.default.title'))
+    expect(within(fallback).getByRole('button', { name: i18n.t('common.detail') })).toBeInTheDocument()
+    // Raw error text belongs in Details, never in the inline fallback.
+    expect(screen.queryByText('plugin render crash')).not.toBeInTheDocument()
   })
 
   it('scopes usePluginContextKey under plugin.<pluginId>.<key> in CommandContextKeyProvider and cleans up on unmount', () => {
