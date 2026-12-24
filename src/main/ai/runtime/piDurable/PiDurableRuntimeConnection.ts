@@ -41,6 +41,7 @@ import { t } from '@main/i18n'
 import { terminalConversationId } from '@main/services/terminal/contracts'
 import type { AgentSessionFollowupChange } from '@shared/ai/agentSessionFollowups'
 import type { LocalAgentNotice } from '@shared/ai/localAgent'
+import type { ModelSnapshot } from '@shared/data/types/message'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import { AsyncEventQueue } from '@shared/utils/async'
@@ -171,8 +172,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     | { state: 'attached' | 'closing'; resource: DurableChildResource }
     | { state: 'releasing'; pending: Promise<void> }
   >()
-  /** Origins and context ids of finished children whose native history was released. */
-  private readonly releasedChildren = new Map<string, { id: string; origin: Subagent['origin']; contextId: string }>()
+  /** Archived child origins, with context IDs when previously attached in this connection. */
+  private readonly releasedChildren = new Map<string, { id: string; origin: Subagent['origin']; contextId?: string }>()
   private readonly childTasks = new PiChildTasks(
     (id) => this.childOrigin(id),
     (event) => this.events.push(event)
@@ -239,10 +240,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return {
       event: (event) => (event.type === 'error' ? this.fail(event.error) : this.events.push(event)),
       behavior: (event) => this.onBehavior(event),
-      usage: (usage, sessionId, responseId) => {
+      usage: (usage, sessionId, responseId, answeredModel) => {
         if (sessionId === this.providerSessionId) {
           if (responseId) this.events.push({ type: 'response-start', responseId })
-          this.recordUsage(usage)
+          this.recordUsage(usage, answeredModel)
         }
       },
       retry: (event, sessionId) => this.onModelRetry(event, sessionId),
@@ -822,6 +823,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   private onObservation(batch: DurableObservation): void {
     const placements: string[] = []
     try {
+      const initial = !this.projection
       this.projection ??= new ThreadProjection(
         this.handle!.thread,
         this.context!.id,
@@ -865,9 +867,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
                 )
             }
             this.active = nowActive
-            for (const relation of event.subagents ?? [])
-              if (relation.child && !this.releasedChildren.has(this.childKey(relation.child.id)))
-                this.attachChild(relation.child.id)
+            this.observeSnapshotChildren(event.subagents, initial)
           } else if (event.type === 'activity.changed') this.active = event.activity.state === 'active'
           else if (event.type === 'input.changed') this.captureInput(event.input, placements)
           else if (event.type === 'subagent.upsert' && event.subagent.child) this.attachChild(event.subagent.child.id)
@@ -1023,6 +1023,19 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }
   }
 
+  private observeSnapshotChildren(relations: readonly Subagent[] | undefined, initial: boolean) {
+    for (const { child, origin } of relations ?? []) {
+      if (!child) continue
+      const key = this.childKey(child.id)
+      if (this.children.has(key) || this.releasedChildren.has(key)) continue
+      // Startup explicitly opens live children and pending archives. Later snapshots can repair a missed upsert.
+      if (initial) {
+        this.access!.owner.registerChild(child.id, this.context!.id)
+        this.releasedChildren.set(key, { id: child.id, origin })
+      } else this.attachChild(child.id)
+    }
+  }
+
   private attachChild(id: string) {
     void this.observeChild(id).catch((error) => logger.warn('Failed to observe Durable child', { id, error }))
   }
@@ -1172,6 +1185,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           {
             ...access,
             observe: (sink) => {
+              let initial = true
               return access.observe(async (event) => {
                 try {
                   await sink(event)
@@ -1183,9 +1197,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
                   if (event.type === 'subagent.upsert' && event.subagent.child)
                     void this.observeChild(event.subagent.child.id)
                   if (event.type === 'snapshot') {
-                    for (const child of event.subagents ?? [])
-                      if (child.child && !this.releasedChildren.has(this.childKey(child.child.id)))
-                        void this.observeChild(child.child.id)
+                    this.observeSnapshotChildren(event.subagents, initial)
+                    initial = false
                   }
                   // Run state and input outcomes change only with these events; streamed content does not.
                   if (
@@ -1361,8 +1374,11 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return work
   }
 
-  private recordUsage(usage: Usage) {
-    this.events.push({ type: 'message-metadata', messageMetadata: this.turnUsage.record(usage) })
+  private recordUsage(usage: Usage, answeredModel: ModelSnapshot | undefined) {
+    this.events.push({
+      type: 'message-metadata',
+      messageMetadata: { ...this.turnUsage.record(usage), ...(answeredModel && { answeredModel }) }
+    })
   }
 
   private fail(error: unknown) {
