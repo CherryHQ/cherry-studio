@@ -997,8 +997,8 @@
     }
   ],
   "providers": {
-    "version": "cb03111d996b1479",
-    "count": 71,
+    "version": "ca63ff2a078b2471",
+    "count": 72,
     "entries": [
       {
         "id": "cherryin",
@@ -1283,6 +1283,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "moss",
+        "name": "MOSS"
       }
     ]
   },
