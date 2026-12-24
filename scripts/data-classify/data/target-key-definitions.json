@@ -1900,6 +1900,27 @@
       },
       "status": "classified",
       "description": "Visible metadata fields and plugin badge slots on Agent session sidebar rows"
+    },
+    {
+      "targetKey": "feature.redaction.settings",
+      "type": "PreferenceTypes.RedactionSettings",
+      "defaultValue": {
+        "enabled": false,
+        "layers": {
+          "secrets": true,
+          "rules": true,
+          "localModel": false
+        },
+        "customRules": [],
+        "whitelist": [],
+        "exemptProviderIds": [],
+        "exemptModelIds": [],
+        "exemptLocalModels": true,
+        "retentionDays": 30,
+        "failureMode": "fail-open"
+      },
+      "status": "classified",
+      "description": "Configuration for local privacy redaction layers, custom rules, whitelist, exemptions, retention, and failure degradation mode"
     }
   ]
 }
