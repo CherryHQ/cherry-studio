@@ -3766,7 +3766,6 @@
   "message.tools.status.error": "Erreur",
   "message.tools.status.failed": "Échoué",
   "message.tools.status.running": "Courir",
-  "message.tools.status.success": "Succès",
   "message.tools.streaming": "Diffusion en cours",
   "message.tools.subagent.requestedModel": "Modèle demandé : {{model}}",
   "message.tools.subagentControl.interrupt": "Interrompre le sous-agent",

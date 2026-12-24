@@ -3771,7 +3771,6 @@
   "message.tools.status.error": "Chyba",
   "message.tools.status.failed": "Selhalo",
   "message.tools.status.running": "Probíhá",
-  "message.tools.status.success": "Úspěch",
   "message.tools.streaming": "Streamování",
   "message.tools.subagent.requestedModel": "Požadovaný model: {{model}}",
   "message.tools.subagentControl.interrupt": "Přerušit podagenta",
