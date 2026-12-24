@@ -593,7 +593,12 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: stableT, i18n: { resolvedLanguage: 'en-US' } })
 }))
 
-import { AgentRightPane, AgentTaskProgressCapsule, useAgentRightPaneActions } from '../AgentRightPane'
+import {
+  AgentComposerStatusCapsule,
+  AgentRightPane,
+  AgentTaskProgressCapsule,
+  useAgentRightPaneActions
+} from '../AgentRightPane'
 
 const defaultPreferenceImplementation = mockUsePreference.getMockImplementation()!
 let browserOpenListener: (payload: EventPayload<'browser.pane.open_requested'>) => void
@@ -1319,6 +1324,32 @@ describe('AgentRightPane', () => {
     expect(
       within(screen.getByRole('region', { name: 'agent.right_pane.info.plan' })).getByText('Collect context')
     ).toBeVisible()
+  })
+
+  it('merges task plan progress and background tasks into one status capsule', async () => {
+    uiMockState.useRealHoverCard = true
+    const user = userEvent.setup()
+    const parts = [
+      planPart([{ id: '1', content: 'Inspect repo', status: 'in_progress', activeForm: 'Inspecting repo' }])
+    ]
+    const messages = createTaskMessages(parts, 'pending')
+    backgroundTasksState.value = [{ id: 'shell', type: 'local_bash', description: 'pnpm test', toolCallId: 'launch' }]
+
+    render(
+      <TestAgentRightPane sessionId="session-a" messages={messages} partsByMessageId={{ m1: parts }}>
+        <AgentComposerStatusCapsule sessionId="session-a" />
+      </TestAgentRightPane>
+    )
+
+    const capsule = screen.getByTestId('agent-composer-status-capsule')
+    expect(within(capsule).getByRole('progressbar')).toBeVisible()
+    expect(within(capsule).getByText('Step 1/1')).toBeVisible()
+    const backgroundLabel = within(capsule).getByText('agent.composer.background_running')
+    expect(backgroundLabel).toBeVisible()
+    expect(within(capsule).getAllByRole('button')).toHaveLength(2)
+
+    await user.hover(backgroundLabel)
+    expect(within(await screen.findByTestId('agent-background-task-details')).getByText('pnpm test')).toBeVisible()
   })
 
   it('infers the first pending task as active only while the assistant turn is running', () => {
