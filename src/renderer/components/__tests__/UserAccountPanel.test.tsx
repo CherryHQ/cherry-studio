@@ -30,7 +30,10 @@ function receiptFor(status = session, value?: CherryCloudAccountPlans): CherryCl
     reason: 'initial',
     account: { freshness: 'unknown', error: null },
     models: { freshness: 'unknown', error: null },
-    plans: value ? { freshness: 'fresh', value, observedRevision: nextRevision } : { freshness: 'unknown', error: null }
+    plans: value
+      ? { freshness: 'fresh', value, observedRevision: nextRevision }
+      : { freshness: 'unknown', error: null },
+    autoPolicyFollowsPlans: false
   }
 }
 function publishReceipt(receipt: CherryCloudAccountReceipt) {
