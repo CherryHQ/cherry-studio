@@ -299,7 +299,9 @@ export function buildAutofixPrompt(input: {
 }): string {
   const trimmedLog = input.logExcerpt?.trim()
   const boundedLog =
-    trimmedLog && trimmedLog.length > MAX_AUTOFIX_LOG_CHARS ? trimmedLog.slice(-MAX_AUTOFIX_LOG_CHARS) : trimmedLog
+    trimmedLog && trimmedLog.length > MAX_AUTOFIX_LOG_CHARS
+      ? trimmedLog.slice(-MAX_AUTOFIX_LOG_CHARS).replace(/^[\uDC00-\uDFFF]/, '')
+      : trimmedLog
   const checkNameFence = computeFence(input.check.name)
   const prTitleFence = computeFence(input.prTitle)
 
@@ -334,7 +336,9 @@ export function buildReviewAddressPrompt(input: {
   const truncatedSuffix = '\n...[truncated]'
   const boundedComments =
     rawCommentText.length > MAX_REVIEW_COMMENTS_CHARS
-      ? `${rawCommentText.slice(0, MAX_REVIEW_COMMENTS_CHARS - truncatedSuffix.length)}${truncatedSuffix}`
+      ? `${rawCommentText
+          .slice(0, MAX_REVIEW_COMMENTS_CHARS - truncatedSuffix.length)
+          .replace(/[\uD800-\uDBFF]$/, '')}${truncatedSuffix}`
       : rawCommentText
 
   const locationFence = computeFence(location)

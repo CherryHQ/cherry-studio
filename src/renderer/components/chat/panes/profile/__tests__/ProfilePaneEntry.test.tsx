@@ -1,12 +1,12 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, render, renderHook, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ConversationGreeting } from '@renderer/components/chat/shell/ConversationGreeting'
 import i18n from '@renderer/i18n/resolver'
 
-import { type RightPanelCapability, RightPanelProvider, useRightPanelState } from '../../Shell'
+import { type RightPanelCapability, RightPanelProvider, RightPanelShortcut, useRightPanelState } from '../../Shell'
 import { PROFILE_PANE_ID, useProfilePaneToggle } from '../useProfilePane'
 
 const profileCapability = {
@@ -57,29 +57,66 @@ describe('conversation profile pane', () => {
     expect(renderProfileToggle([]).current.profile).toBeNull()
   })
 
-  it('opens and closes the profile from the welcome avatar before any reply', async () => {
+  it('keeps the profile action usable and focused when the welcome content yields and returns', async () => {
     const user = userEvent.setup()
-    function EmptyConversation() {
-      const panel = useRightPanelState()
-      return (
-        <>
-          <ConversationGreeting profileName="Default Assistant" avatar="😆" title="Start a conversation" />
-          {panel.presentationOpen && panel.activePanelId === PROFILE_PANE_ID && <div>Profile is open</div>}
-        </>
-      )
-    }
-
-    render(
+    const resizeCallbacks: ResizeObserverCallback[] = []
+    const resizeObserver = vi.spyOn(globalThis, 'ResizeObserver').mockImplementation(
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          resizeCallbacks.push(callback)
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    )
+    let availableHeight = 96
+    // JSDOM has no layout. Model the space above the dock and the greeting's intrinsic height.
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.dataset.testid === 'conversation-greeting') return new DOMRect(0, 0, 300, 92)
+        if (this.firstElementChild?.getAttribute('data-testid') === 'conversation-greeting') {
+          return new DOMRect(0, 0, 300, availableHeight)
+        }
+        return new DOMRect()
+      })
+    const label = i18n.t('chat.profile_pane.open', { name: 'Default Assistant' })
+    const view = render(
       <RightPanelProvider capabilities={[profileCapability]} scope={scope}>
-        <EmptyConversation />
+        <RightPanelShortcut tab={PROFILE_PANE_ID} label={label} icon={null} />
+        <ConversationGreeting avatar="😆" title="Start a conversation" />
       </RightPanelProvider>
     )
-    const avatar = screen.getByRole('button', {
-      name: i18n.t('chat.profile_pane.open', { name: 'Default Assistant' })
-    })
-    await user.click(avatar)
-    expect(screen.getByText('Profile is open')).toBeVisible()
-    await user.click(avatar)
-    expect(screen.queryByText('Profile is open')).not.toBeInTheDocument()
+    try {
+      const greeting = screen.getByTestId('conversation-greeting')
+      const shortcut = screen.getByRole('button', { name: label })
+      expect(greeting).not.toHaveAttribute('inert')
+      await user.tab()
+      expect(shortcut).toHaveFocus()
+
+      const resize = (height: number) => {
+        availableHeight = height
+        act(() => {
+          for (const callback of resizeCallbacks) callback([], {} as ResizeObserver)
+        })
+      }
+
+      resize(40)
+      expect(greeting).toHaveAttribute('inert')
+      expect(shortcut).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(shortcut).toHaveAttribute('aria-pressed', 'true')
+
+      resize(96)
+      expect(greeting).not.toHaveAttribute('inert')
+      expect(shortcut).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(shortcut).toHaveAttribute('aria-pressed', 'false')
+    } finally {
+      view.unmount()
+      rect.mockRestore()
+      resizeObserver.mockRestore()
+    }
   })
 })

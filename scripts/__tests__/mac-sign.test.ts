@@ -111,6 +111,53 @@ describe('macOS signing policy', () => {
     })
   })
 
+  it('retries macOS signing after a transient timestamp failure', async () => {
+    const attempts: number[] = []
+    const waits: number[] = []
+    const signer = async () => {
+      attempts.push(attempts.length + 1)
+      if (attempts.length === 1) {
+        throw new Error('codesign failed: A timestamp was expected but was not found.')
+      }
+    }
+
+    await signMacApp({ app: appPath }, signer, async (delayMs: number) => {
+      waits.push(delayMs)
+    })
+
+    expect(attempts).toHaveLength(2)
+    expect(waits).toEqual([5000])
+  })
+
+  it('gives up after the retry budget and preserves the timestamp failure', async () => {
+    let calls = 0
+    const waits: number[] = []
+    const signer = async () => {
+      calls++
+      throw new Error('codesign failed: The timestamp service is not available.')
+    }
+
+    await expect(
+      signMacApp({ app: appPath }, signer, async (delayMs: number) => {
+        waits.push(delayMs)
+      })
+    ).rejects.toThrow('The timestamp service is not available.')
+
+    expect(calls).toBe(4)
+    expect(waits).toEqual([5000, 10000, 15000])
+  })
+
+  it('does not retry unrelated signing failures', async () => {
+    let calls = 0
+    const signer = async () => {
+      calls++
+      throw new Error('code object is not signed at all')
+    }
+
+    await expect(signMacApp({ app: appPath }, signer)).rejects.toThrow('code object is not signed at all')
+    expect(calls).toBe(1)
+  })
+
   it('wires the custom signer without weakening the inherited Electron policy', () => {
     const builder = parse(readFileSync(path.join(projectRoot, 'electron-builder.yml'), 'utf8')) as {
       mac: { entitlementsInherit?: string; sign?: string; signIgnore?: string | string[] }

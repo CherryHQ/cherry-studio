@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
 
 import type {
   AccountIssueDetail,
@@ -357,6 +357,30 @@ export const issueDetailCache = createSwrCache<AccountIssueDetail>({
   maxMemory: 50
 })
 
+export function useLoadGitHubListOnEntry<T>(
+  requestSequence: { current: number },
+  load: (force: boolean, revalidate: boolean, displayed?: T) => Promise<void>,
+  displayed?: T
+): void {
+  const entering = useRef(true)
+  const getDisplayed = useEffectEvent(() => displayed)
+
+  // React Activity disconnects effects when a tab is hidden but preserves its refs.
+  useLayoutEffect(
+    () => () => {
+      entering.current = true
+      requestSequence.current += 1
+    },
+    [requestSequence]
+  )
+
+  useLayoutEffect(() => {
+    const revalidate = entering.current
+    entering.current = false
+    void load(false, revalidate, getDisplayed())
+  }, [load])
+}
+
 const cacheClearListeners = new Set<() => void>()
 const prCacheResetListeners = new Set<() => void>()
 let lastActiveIdentityKey: string | null = null
@@ -482,6 +506,10 @@ export function getGitHubIdentityKey(
 ): string | null {
   if (!auth?.installed || !auth.authenticated || !auth.username?.trim()) return null
   return `${auth.host.trim().toLowerCase()}::${auth.username.trim().toLowerCase()}`
+}
+
+export function getLastGitHubIdentityKey(): string | null {
+  return lastActiveIdentityKey
 }
 
 export function syncGitHubIdentity(

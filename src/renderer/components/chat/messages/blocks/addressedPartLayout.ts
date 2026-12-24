@@ -9,16 +9,38 @@ import type { ToolRenderItem } from '../tools/toolResponse'
 import { joinRuns, type Runs } from './livePartRanges'
 import type { PlaceholderStatus } from './PlaceholderBlock'
 import { digestToolItem, mergeToolGroupDigest, type ToolGroupDigest } from './toolGroupDigest'
+import {
+  canMergeToolSubFolds,
+  classifyAddressedProcessTool,
+  mergeToolSubFoldSummary,
+  type ToolSubFoldSummary
+} from './toolGroupFold'
 
 export interface AddressedEntry {
   key: string
   part: CherryMessagePart
 }
+export type ProcessDisplayUnit =
+  | { readonly kind: 'entry'; readonly key: string; readonly entry: AddressedEntry }
+  | {
+      readonly kind: 'tool-subfold'
+      readonly key: string
+      readonly summary: ToolSubFoldSummary
+      readonly first: ToolRenderItem
+      readonly items: Range<ToolRenderItem>
+    }
+  | {
+      readonly kind: 'shell-run'
+      readonly key: string
+      readonly first: ToolRenderItem
+      readonly items: Range<ToolRenderItem>
+    }
 export interface HistoryRun {
   key: string
   kind: 'process' | 'content' | 'images' | 'video' | 'barrier'
   entries: Range<AddressedEntry>
   end: AddressedEntry
+  displayUnits?: Runs<ProcessDisplayUnit>
 }
 export type HistorySection =
   | {
@@ -50,6 +72,30 @@ export interface PartLayout {
   status?: PlaceholderStatus
 }
 
+function joinDisplayUnits(left: ProcessDisplayUnit, right: ProcessDisplayUnit): ProcessDisplayUnit | undefined {
+  if (left.kind === 'shell-run' && right.kind === 'shell-run') {
+    return {
+      kind: 'shell-run',
+      key: left.key,
+      first: left.first,
+      items: concat(left.items, right.items)!
+    }
+  }
+  if (
+    left.kind !== 'tool-subfold' ||
+    right.kind !== 'tool-subfold' ||
+    !canMergeToolSubFolds(left.summary, right.summary)
+  )
+    return
+  return {
+    kind: 'tool-subfold',
+    key: left.key,
+    summary: mergeToolSubFoldSummary(left.summary, right.summary),
+    first: left.first,
+    items: concat(left.items, right.items)!
+  }
+}
+
 function mergeOptionalDigest(
   left: ToolGroupDigest | undefined,
   right: ToolGroupDigest | undefined
@@ -71,7 +117,8 @@ function joinHistory(left: HistoryRun, right: HistoryRun): HistoryRun | undefine
   return {
     ...left,
     entries: concat(left.entries, right.entries)!,
-    end: right.end
+    end: right.end,
+    displayUnits: joinRuns(left.displayUnits, right.displayUnits, joinDisplayUnits)
   }
 }
 
@@ -135,13 +182,27 @@ export function layoutPart(
 ): PartLayout {
   const { key, part } = entry
   const entries = single(key, entry)
+  const isBackground = isToolUIPart(part) && Boolean(isBackgroundProcessPart?.(part))
   const hasUnsettledPart = isUnsettledProcessPart(part, tool, isBackgroundProcessPart)
-  const digest = tool && !isBackgroundProcessPart?.(part) ? digestToolItem(tool) : undefined
+  const digest = tool && !isBackground ? digestToolItem(tool) : undefined
+  const classified = kind === 'process' && tool ? classifyAddressedProcessTool(tool, isBackground) : undefined
+  const displayUnits: Runs<ProcessDisplayUnit> | undefined =
+    kind === 'process'
+      ? {
+          first:
+            classified?.kind === 'subfold' && tool
+              ? { kind: 'tool-subfold', key, summary: classified.summary, first: tool, items: single(key, tool) }
+              : classified?.kind === 'shell-run' && tool
+                ? { kind: 'shell-run', key, first: tool, items: single(key, tool) }
+                : { kind: 'entry', key, entry }
+        }
+      : undefined
   const run: HistoryRun = {
     key,
     kind,
     entries,
-    end: entry
+    end: entry,
+    ...(displayUnits ? { displayUnits } : {})
   }
   const process = kind === 'process' || sealAsProcess
   const section: HistorySection = keepInline

@@ -104,7 +104,8 @@ import {
   type AddressedEntry,
   type HistoryRun,
   type HistorySection,
-  type PartLayout
+  type PartLayout,
+  type ProcessDisplayUnit
 } from './addressedPartLayout'
 import { AgentPlanBlock } from './AgentPlanBlock'
 import AgentSessionForkBlock from './AgentSessionForkBlock'
@@ -144,7 +145,7 @@ import PlaceholderBlock, { type PlaceholderStatus } from './PlaceholderBlock'
 import RetryStatusBlock from './RetryStatusBlock'
 import { SubtasksSection } from './SubtasksSection'
 import ThinkingBlock, { ThinkingBlockContent } from './ThinkingBlock'
-import { ToolBlockGroupContent, ToolBlockGroupRow } from './ToolBlockGroup'
+import { AddressedShellRun, ToolBlockGroupContent, ToolBlockGroupRow, ToolSubFold } from './ToolBlockGroup'
 import { digestCompletedTools } from './toolGroupDigest'
 import TranslationBlock from './TranslationBlock'
 
@@ -2194,6 +2195,15 @@ const AddressedHistoryRun = React.memo(function AddressedHistoryRun({
     },
     [message, options, run.kind]
   )
+  const renderDisplayUnit = useCallback(
+    (unit: ProcessDisplayUnit) => {
+      if (unit.kind === 'entry') return renderEntry(unit.entry)
+      if (unit.items.size <= 1) return renderToolRow(unit.first)
+      if (unit.kind === 'shell-run') return <AddressedShellRun key={unit.key} items={unit.items} />
+      return <ToolSubFold key={unit.key} summary={unit.summary} firstItem={unit.first} items={unit.items} />
+    },
+    [renderEntry]
+  )
   if (run.kind === 'barrier') return null
   if (run.kind === 'images') {
     const sources = collect(run.entries)
@@ -2208,6 +2218,9 @@ const AddressedHistoryRun = React.memo(function AddressedHistoryRun({
     )
   }
   if (run.kind === 'video' || run.kind === 'content') return renderEntry(run.end)
+  if (run.kind === 'process' && run.displayUnits) {
+    return <PartRuns runs={run.displayUnits} render={renderDisplayUnit} />
+  }
   return <PartRange range={run.entries} render={renderEntry} />
 })
 

@@ -38,7 +38,10 @@ function safeText(context: ProtocolContext, value: unknown, limit: number): stri
   for (const secret of [context.call.credentials?.apiKey, context.call.credentials?.basicAuth?.password]) {
     if (secret) text = text.split(secret).join('[redacted]')
   }
-  return text.trim().slice(0, limit)
+  return text
+    .trim()
+    .slice(0, limit)
+    .replace(/[\uD800-\uDBFF]$/, '')
 }
 
 const errorSchema = z.looseObject({
