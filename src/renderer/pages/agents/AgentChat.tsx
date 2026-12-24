@@ -823,7 +823,10 @@ const AgentChat = ({
                 ? async (payload) => {
                     const result = await onCreateEmptySession({
                       agentId: sessionSnapshot.agentId,
-                      ...getNewSessionWorkspaceDefaults(sessionSnapshot),
+                      workspace:
+                        sessionSnapshot.workspace.type === 'user'
+                          ? { type: 'user', workspaceId: sessionSnapshot.workspace.id }
+                          : { type: 'system' },
                       handoffDraft: payload?.handoffDraft
                     })
                     if (!result) throw new Error('Could not create a new conversation')

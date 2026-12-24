@@ -551,7 +551,7 @@ describe('ChatContent', () => {
     const modelCandidates = [
       { id: 'provider::model-a', contextWindow: 200_000 },
       { id: 'provider::model-b', contextWindow: 300_000 }
-    ] as Model[]
+    ] as unknown as Model[]
     render(
       createElement(ChatContent, {
         topic: { ...topic, activeNodeId: activeLowUsageReply.id },
