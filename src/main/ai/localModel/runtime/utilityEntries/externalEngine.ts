@@ -177,6 +177,7 @@ export async function generateExternal(
       JSON.stringify({
         prompt,
         includeDecodeTps: true,
+        sampling: { repeatPenalty: 1.05, ...input.runtime.sampling, ...input.sampling },
         context,
         inputLimit: Math.min(input.maxInputTokens ?? context, context),
         maxTokens: Math.min(input.maxOutputTokens ?? context, context)

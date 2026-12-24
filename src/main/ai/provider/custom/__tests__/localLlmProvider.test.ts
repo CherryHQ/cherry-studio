@@ -303,6 +303,7 @@ describe('local-llm language model', () => {
       contextWindow: 32768,
       inputModalities: ['text'],
       functionCall: true,
+      supportsFrequencyPenalty: true,
       supportsToolChoice: true
     })
     onTestFinished(() => {
@@ -317,11 +318,16 @@ describe('local-llm language model', () => {
       .languageModel('ryzen-test')
       .doGenerate(
         callOptions({
+          frequencyPenalty: 0.2,
           tools: ['lookup', 'other'].map((name) => ({ type: 'function', name, inputSchema: { type: 'object' } })),
           toolChoice: { type: 'tool', toolName: 'lookup' }
         })
       )
-    expect(generate.mock.calls[0][1]).toMatchObject({ requireTool: true, tools: [{ name: 'lookup' }] })
+    expect(generate.mock.calls[0][1]).toMatchObject({
+      sampling: { frequencyPenalty: 0.2 },
+      requireTool: true,
+      tools: [{ name: 'lookup' }]
+    })
     expect(response.warnings).toEqual([])
     expect(response.content).toMatchObject([{ type: 'tool-call', toolName: 'lookup', input: '{"id":"001"}' }])
   })

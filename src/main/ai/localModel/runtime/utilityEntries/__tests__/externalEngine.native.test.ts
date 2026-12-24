@@ -28,7 +28,8 @@ const lines=require('node:readline').createInterface({input:process.stdin})
 let calls=0
 console.log(JSON.stringify({ready:true}))
 lines.on('line',line=>{
- const {prompt,inputLimit,maxTokens,includeDecodeTps}=JSON.parse(line)
+ const {prompt,inputLimit,maxTokens,includeDecodeTps,sampling}=JSON.parse(line)
+ if(sampling.repeatPenalty!==1.05||sampling.topK!==20||sampling.topP!==0.9||sampling.temperature!==0||sampling.frequencyPenalty!==0.2||sampling.presencePenalty!==0.5)process.exit(1)
  if(!includeDecodeTps)process.exit(1)
  if(prompt.includes('<tools>')){
    if(!prompt.includes('"name":"get_weather"')||!prompt.includes('<function=get_weather>')||!prompt.includes('<tool_response>')||!prompt.includes('rain'))process.exit(1)
@@ -61,7 +62,8 @@ lines.on('line',line=>{
       tempDir: join(dir, 'temp'),
       xclbin: 'Qwen3.5-4B-NPU2',
       runtimeHash: '0'.repeat(64),
-      runtime: { maxContextSize: 16, sampling: { temperature: 0, topK: 1, topP: 1, presencePenalty: 0 } },
+      runtime: { maxContextSize: 16, sampling: { temperature: 0.7, topK: 20, topP: 0.9, presencePenalty: 0.5 } },
+      sampling: { temperature: 0, frequencyPenalty: 0.2 },
       messages: [{ role: 'user', text: 'hello' }],
       thinking: false,
       maxInputTokens: 10

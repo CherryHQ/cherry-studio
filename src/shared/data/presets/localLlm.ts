@@ -52,6 +52,7 @@ export interface LocalLlmModel {
   inputModalities: readonly ('text' | 'image' | 'audio' | 'video')[]
   functionCall?: boolean
   supportsToolChoice?: boolean
+  supportsFrequencyPenalty?: boolean
   thinkingToggle?: boolean
 }
 
@@ -76,6 +77,7 @@ export function localLlmModelFromRelease(entry: LocalModelRelease): LocalLlmMode
     contextWindow,
     inputModalities,
     functionCall: entry.functionCall ?? qwenTools,
+    ...(entry.engine === 'external' && { supportsFrequencyPenalty: true }),
     ...(qwenTools && { supportsToolChoice: true }),
     ...(thinkingToggle && { thinkingToggle })
   }

@@ -131,7 +131,8 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
         temperature: options.temperature,
         topP: options.topP,
         topK: options.topK,
-        presencePenalty: options.presencePenalty
+        presencePenalty: options.presencePenalty,
+        frequencyPenalty: model?.supportsFrequencyPenalty ? options.frequencyPenalty : undefined
       })
     }
     onStart?.(warnings)
@@ -258,7 +259,7 @@ function unsupportedOptionWarnings(options: LanguageModelV3CallOptions, model?: 
     toolChoice:
       !model?.supportsToolChoice && (options.toolChoice?.type === 'required' || options.toolChoice?.type === 'tool'),
     stopSequences: Boolean(options.stopSequences?.length),
-    frequencyPenalty: options.frequencyPenalty !== undefined,
+    frequencyPenalty: !model?.supportsFrequencyPenalty && options.frequencyPenalty !== undefined,
     seed: options.seed !== undefined,
     responseFormat: options.responseFormat?.type === 'json'
   }
