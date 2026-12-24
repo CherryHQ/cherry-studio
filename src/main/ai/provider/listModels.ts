@@ -1065,11 +1065,37 @@ function isDecisionOnlyOpenAIModel(model: OpenAIModelResponseItem): boolean {
   return modalities?.every((m) => m === 'decision' || m === 'decisions') ?? false
 }
 
+const GENERATION_ONLY_MODALITIES = new Set(['image', 'video'])
+
+function normalizeModalityList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const modalities = value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean)
+  return modalities.length ? modalities : undefined
+}
+
+function isGenerationOnlyOpenAIModel(model: OpenAIModelResponseItem): boolean {
+  const { modalities } = model
+  // Array tags such as ["image"] / ["video"] mark generation-only catalog rows.
+  const declared = Array.isArray(modalities)
+    ? normalizeModalityList(modalities)
+    : modalities && typeof modalities === 'object'
+      ? normalizeModalityList(modalities.output)
+      : undefined
+  return declared?.every((item) => GENERATION_ONLY_MODALITIES.has(item)) ?? false
+}
+
 function partitionOpenAIModels(provider: Provider, entries: OpenAIModelResponseItem[]) {
   const supported: OpenAIModelResponseItem[] = []
   const excluded = new Set<string>()
   for (const entry of entries) {
-    if (isSupportedOpenRouterChatModel(provider, entry.id) && !isDecisionOnlyOpenAIModel(entry)) {
+    if (
+      isSupportedOpenRouterChatModel(provider, entry.id) &&
+      !isDecisionOnlyOpenAIModel(entry) &&
+      !isGenerationOnlyOpenAIModel(entry)
+    ) {
       supported.push(entry)
     } else {
       excluded.add(entry.id.trim())

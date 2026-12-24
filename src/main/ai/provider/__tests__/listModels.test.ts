@@ -1447,6 +1447,43 @@ describe('listModels — OpenAI-compatible output modalities', () => {
 
     expect(models.map((model) => model.apiModelId)).toEqual(data.map((model) => model.id))
   })
+
+  it('keeps models whose modalities are AxonHub-style input/output objects', async () => {
+    const data = [
+      {
+        id: 'axonhub-vision',
+        modalities: { input: ['text', 'image'], output: ['text'] }
+      },
+      { id: 'array-chat', modalities: ['chat', 'vision'] }
+    ]
+
+    const { models, excludedModelIds } = await listCatalog(data)
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['axonhub-vision', 'array-chat'])
+    expect(excludedModelIds).toBeUndefined()
+  })
+
+  it('excludes image-only and video-only catalog rows from chat model listing', async () => {
+    const data = [
+      { id: 'glm-5.4', modalities: ['chat', 'vision'] },
+      { id: 'seedream-5-0-260128', modalities: ['image'] },
+      { id: 'dola-seedream-5-5-261028', modalities: ['image'] },
+      { id: 'wan3.0-video-prime', modalities: ['video'] },
+      { id: 'object-image-gen', modalities: { input: ['text'], output: ['image'] } },
+      { id: 'object-video-gen', modalities: { input: ['text'], output: ['video'] } }
+    ]
+
+    const { models, excludedModelIds } = await listCatalog(data)
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['glm-5.4'])
+    expect(excludedModelIds).toEqual([
+      'seedream-5-0-260128',
+      'dola-seedream-5-5-261028',
+      'wan3.0-video-prime',
+      'object-image-gen',
+      'object-video-gen'
+    ])
+  })
 })
 
 describe('listModels — Radeon Cloud source header', () => {
