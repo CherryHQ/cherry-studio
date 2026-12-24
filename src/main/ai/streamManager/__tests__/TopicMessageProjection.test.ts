@@ -72,7 +72,7 @@ it('requires projected tool results and separate control, snapshot and part hand
   expectTypeOf<Pick<Content, 'snapshot'>>().not.toExtend<Content>()
   expectTypeOf<Parameters<Parameters<typeof pipeMessageStream>[3]>[0]['partIds']>().toEqualTypeOf<string[]>()
   expectTypeOf<Parameters<Parameters<typeof pipeMessageStream>[5]>>().toEqualTypeOf<[change: AgentPartChange]>()
-  expectTypeOf<Parameters<typeof pipeMessageStream>['length']>().toEqualTypeOf<6>()
+  expectTypeOf<Parameters<typeof pipeMessageStream>['length']>().toEqualTypeOf<6 | 7>()
   expectTypeOf<Extract<AgentRuntimeEvent, { type: 'chunk' }>>().toBeNever()
   expectTypeOf<{
     type: 'message-metadata'

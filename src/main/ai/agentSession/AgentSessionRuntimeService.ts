@@ -346,6 +346,7 @@ export interface OpenAgentSessionTurnStreamInput {
   turnId: string
   interactionWindowId?: string
   signal: AbortSignal
+  preparationSink?: (phase: 'connection' | 'compaction', active: boolean) => void
 }
 
 export interface AgentSessionRuntimeSnapshot {
@@ -392,6 +393,9 @@ type AgentSessionRun = {
     message: (entries: readonly ExecutionPart[]) => void
     part: (change: AgentPartChange) => void
   }
+  preparationSink?: OpenAgentSessionTurnStreamInput['preparationSink']
+  preparationPhases?: Set<'connection' | 'compaction'>
+  streamCleanup?: () => void
   activeToolIds: Set<string>
   projection?: RootMessageProjection
   parentId?: string
@@ -2003,6 +2007,8 @@ export class AgentSessionRuntimeService extends BaseService {
       try {
         this.clearIdleTimer(entry)
         turn.controller = controller
+        turn.preparationSink = input.preparationSink
+        if (isAgentSessionRuntimeCompacting(entry.runtimeState)) this.setTurnPreparation(turn, 'compaction', true)
         this.applyRuntimeStateEvent(entry, { type: 'turn-stream-opened', turn })
         if (turn.projection) this.publishTurnMessage(entry, turn, turn.projection.replyEntries(turn.runId) ?? [])
 
@@ -2012,6 +2018,7 @@ export class AgentSessionRuntimeService extends BaseService {
           if (this.isTurnLive(entry, turn))
             void this.stopSession(entry.sessionId, input.signal.reason, extractAgentContextId(entry.topicId))
         }
+        turn.streamCleanup = () => input.signal.removeEventListener('abort', onAbort)
         if (input.signal.aborted) {
           onAbort()
           return
@@ -2024,14 +2031,22 @@ export class AgentSessionRuntimeService extends BaseService {
         // state transition atomically transfers that buffer to this exact turn before admission.
         this.applyRuntimeStateEvent(entry, { type: 'flush-transition', turn })
         if (!this.isTurnLive(entry, turn)) return
-        const connected = await this.ensureConnection(entry)
+        let connected: boolean
+        this.setTurnPreparation(turn, 'connection', true)
+        try {
+          connected = await this.ensureConnection(entry)
+        } finally {
+          this.setTurnPreparation(turn, 'connection', false)
+        }
         if (!connected || !this.isCurrentEntry(entry) || !this.isTurnLive(entry, turn)) return
         await this.admitTurn(entry, turn)
       } catch (error) {
+        this.clearTurnPreparation(turn)
         controller.error(error)
       }
     }
     const cancel = () => {
+      this.clearTurnPreparation(turn)
       // Routed through the machine so the settle is a real transition (`awaiting-persistence`)
       // rather than an out-of-band mutation the busy/live queries cannot see.
       this.applyRuntimeStateEvent(entry, { type: 'runtime-terminal', turn, outcome: { status: 'paused' } })
@@ -4438,6 +4453,8 @@ export class AgentSessionRuntimeService extends BaseService {
     parentId?: string
   ): void {
     if (entry.compactionAnchorId) return
+    const preparingTurn = getAgentSessionRuntimeNativeTurn(entry.runtimeState)
+    if (preparingTurn) this.setTurnPreparation(preparingTurn, 'compaction', true)
     if (!parentId) this.invalidateContextUsage(entry)
     const startedAt = new Date().toISOString()
     entry.compactionAnchorId = crypto.randomUUID()
@@ -4506,6 +4523,8 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private handleCompactionComplete(entry: AgentSessionRuntimeEntry, anchor?: AgentSessionCompactionAnchorData): void {
+    const preparingTurn = getAgentSessionRuntimeNativeTurn(entry.runtimeState)
+    if (preparingTurn) this.setTurnPreparation(preparingTurn, 'compaction', false)
     const cache = application.get('CacheService')
     const key = AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId)
     const previous = cache.getShared(key)
@@ -4571,6 +4590,8 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private settleCompactionError(entry: AgentSessionRuntimeEntry, error?: string): void {
+    const preparingTurn = getAgentSessionRuntimeNativeTurn(entry.runtimeState)
+    if (preparingTurn) this.setTurnPreparation(preparingTurn, 'compaction', false)
     const cache = application.get('CacheService')
     const key = AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId)
     if (entry.compactionAnchorId && !cache.getShared(key)?.part)
@@ -5464,10 +5485,27 @@ export class AgentSessionRuntimeService extends BaseService {
     turn.controller?.enqueue(chunk)
   }
 
+  private setTurnPreparation(turn: AgentSessionRun, phase: 'connection' | 'compaction', active: boolean): void {
+    if (!turn.preparationSink) return
+    const phases = (turn.preparationPhases ??= new Set())
+    if (phases.has(phase) === active) return
+    if (active) phases.add(phase)
+    else phases.delete(phase)
+    turn.preparationSink(phase, active)
+  }
+
+  private clearTurnPreparation(turn: AgentSessionRun): void {
+    for (const phase of turn.preparationPhases ?? []) this.setTurnPreparation(turn, phase, false)
+    turn.preparationSink = undefined
+    turn.streamCleanup?.()
+    turn.streamCleanup = undefined
+  }
+
   /** Pure resource release. Terminality itself lives in the machine (the `settle-turn` transition
    *  is synchronous, so a trailing event in the same connection loop already reads not-live
    *  and never touches the closed controller). */
   private closeTurn(turn: AgentSessionRun): void {
+    this.clearTurnPreparation(turn)
     try {
       turn.controller?.close()
     } catch {
@@ -5478,6 +5516,7 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private errorTurn(turn: AgentSessionRun, error: unknown): void {
+    this.clearTurnPreparation(turn)
     try {
       turn.controller?.error(error)
     } catch {

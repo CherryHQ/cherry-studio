@@ -23,7 +23,8 @@ export async function pipeMessageStream(
   header: Omit<CherryUIMessage, 'parts' | 'partIds'>,
   onMessage: (message: ReturnType<typeof materializeAgentMessage>) => void,
   onControl: (chunk: AgentControlChunk, metadata?: CherryUIMessage['metadata']) => void,
-  onPartChange: (change: AgentPartChange) => void
+  onPartChange: (change: AgentPartChange) => void,
+  onError?: (error: unknown) => void
 ): Promise<PipeStreamLoopResult> {
   const reader = source.stream.getReader()
   const readMessage = () => materializeAgentMessage(header, source.readParts())
@@ -40,6 +41,7 @@ export async function pipeMessageStream(
         consume(value)
       } catch (error) {
         threw = { error }
+        onError?.(error)
         onAbort()
       }
     }
@@ -55,6 +57,7 @@ export async function pipeMessageStream(
       if (done) break
       if (value.type === 'error') {
         threw = { error: value.error }
+        onError?.(value.error)
         break
       }
       const chunk = value.chunk
@@ -73,6 +76,7 @@ export async function pipeMessageStream(
     }
   } catch (error) {
     threw = { error }
+    onError?.(error)
   } finally {
     parts.dispose()
     reconciled.dispose()
