@@ -67,6 +67,12 @@ function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
+function formatDisplayModelId(modelId: string, providerId: string): string {
+  if (modelId.startsWith(`${providerId}::`)) return modelId.slice(providerId.length + 2)
+  const sep = modelId.indexOf('::')
+  return sep > 0 ? modelId.slice(sep + 2) : modelId
+}
+
 export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps) {
   const { t } = useTranslation()
 
@@ -198,7 +204,9 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
         <span className="truncate text-xs font-medium text-foreground">{row.sourceName}</span>
         <ArrowRight className="size-3 shrink-0 text-muted-foreground" />
         <span className="truncate text-xs font-medium text-foreground">{row.providerName}</span>
-        <span className="truncate text-xs text-muted-foreground">{row.modelId}</span>
+        <span className="truncate text-xs text-muted-foreground">
+          {formatDisplayModelId(row.modelId, row.providerId)}
+        </span>
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
