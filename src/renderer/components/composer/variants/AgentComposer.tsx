@@ -344,7 +344,6 @@ const AgentComposerRoot = ({
   if (launchOptions?.queuedItemId) launchIdentityRef.current.queued = true
   const launchInitialDraft = launchIdentityRef.current.queued ? undefined : launchIdentityRef.current.initialDraft
   // A draft handed over from another window remounts the composer around the merged draft.
-  const handoffDraftRef = useRef<RestoredAgentComposerDraftCache | null>(null)
   const [handoffRevision, setHandoffRevision] = useState(0)
   const composerInstanceKey = `${sessionId}:${launchIdentityRef.current.initialDraft === undefined ? 'default' : 'launch'}:${handoffRevision}`
   const resolvedWorkspaceId = workspaceId ?? session?.workspaceId ?? null
@@ -358,7 +357,7 @@ const AgentComposerRoot = ({
   if (initialDraftRef.current?.instanceKey !== scopedComposerInstanceKey) {
     let draft: RestoredAgentComposerDraftCache
     if (launchInitialDraft === undefined) {
-      draft = handoffDraftRef.current ?? readAgentDraftCache(draftCacheKey, { workspaceKey, agentId })
+      draft = readAgentDraftCache(draftCacheKey, { workspaceKey, agentId })
       if (launchIdentityRef.current.queued) launchIdentityRef.current.ordinaryDraftRestored = true
     } else {
       // A launch draft is never cached, so a scope change (switching the session workspace)
@@ -403,21 +402,17 @@ const AgentComposerRoot = ({
     const takeHandoffs = () => {
       const drafts = takeAgentDraftHandoffs(sessionId)
       if (drafts.length === 0) return
-      handoffDraftRef.current = drafts.reduce(
+      const mergedDraft = drafts.reduce(
         appendConversationDraft,
         readAgentDraftCache(draftCacheKey, { workspaceKey, agentId })
       )
+      // Persist before remounting so the new composer observes this revision and the replaced one cannot overwrite it.
+      writeAgentDraftCache(draftCacheKey, mergedDraft)
       setHandoffRevision((revision) => revision + 1)
     }
     takeHandoffs()
     return subscribeAgentDraftHandoff(sessionId, takeHandoffs)
   }, [agentId, draftCacheKey, draftPersistenceEnabled, sessionId, workspaceKey])
-  // Passive effects run after the replaced composer saved its own draft on unmount, so this write wins.
-  useEffect(() => {
-    if (!handoffDraftRef.current) return
-    writeAgentDraftCache(draftCacheKey, handoffDraftRef.current)
-    handoffDraftRef.current = null
-  }, [draftCacheKey, handoffRevision])
   const handleNewSessionShortcut = useCallback(() => {
     void onCreateEmptySession?.()
   }, [onCreateEmptySession])
@@ -1183,6 +1178,10 @@ const AgentComposerInner = ({
   })
 
   const draftCacheRevisionRef = useRef(getAgentDraftCacheRevision(draftCacheKey))
+  useEffect(() => {
+    // A replaced composer's passive cleanup runs before this mount effect leaves its revision visible.
+    draftCacheRevisionRef.current = getAgentDraftCacheRevision(draftCacheKey)
+  }, [draftCacheKey])
   const persistedOnceRef = useRef(false)
   useEffect(() => {
     if (!ordinaryDraftPersistenceEnabled || isInputHistoryActive || !isKnowledgeBaseDraftHydrated) return
