@@ -11,7 +11,7 @@ import {
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } from '../../ChannelAdapter'
-import { isSlashCommand } from '../../constants'
+import { getSlashCommandName, isSlashCommand } from '../../constants'
 import { FlushController } from '../../FlushController'
 import { splitMarkdownMessage } from '../../utils'
 import { toSlackMarkdown } from './slackMarkdown'
@@ -498,12 +498,13 @@ class SlackAdapter extends ChannelAdapter {
     if (!text && imageUrls.length === 0 && fileAttachments.length === 0) return
 
     if (isSlashCommand(text)) {
-      const cmd = text.split(/\s+/)[0].slice(1)
+      const cmd = getSlashCommandName(text)
+      if (!cmd) return
       if (cmd === 'whoami') {
         await this.sendWhoami(chatId)
         return
       }
-      this.emit('command', { chatId, userId, userName, command: cmd as 'new' | 'compact' | 'help' })
+      this.emit('command', { chatId, userId, userName, command: cmd })
     } else {
       // Download images (with bot token auth for private files)
       let images: ImageAttachment[] | undefined

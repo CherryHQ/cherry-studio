@@ -5,7 +5,13 @@ export const SLASH_COMMANDS = [
   { name: 'whoami', description: 'Show chat info' }
 ] as const
 
+type SlashCommandName = (typeof SLASH_COMMANDS)[number]['name']
+
 const COMMAND_REGEX = new RegExp(`^\\/(${SLASH_COMMANDS.map((c) => c.name).join('|')})\\b`)
+
+export function getSlashCommandName(text: string): SlashCommandName | undefined {
+  return COMMAND_REGEX.exec(text)?.[1] as SlashCommandName | undefined
+}
 
 export function isSlashCommand(text: string): boolean {
   return COMMAND_REGEX.test(text)

@@ -444,6 +444,34 @@ describe('SlackAdapter', () => {
     )
   })
 
+  it.each([
+    ['/new', 'new'],
+    ['/new with arguments', 'new'],
+    ['/new@cherrybot', 'new'],
+    ['/whoami?', 'whoami']
+  ])('extracts the %s text slash command', async (text, expectedCommand) => {
+    const adapter = await connectAdapter()
+    const commandSpy = vi.fn()
+    const messageSpy = vi.fn()
+    adapter.on('command', commandSpy)
+    adapter.on('message', messageSpy)
+
+    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text })
+
+    if (expectedCommand === 'whoami') {
+      await vi.waitFor(() =>
+        expect(mockNetFetch.mock.calls.some(([url]) => String(url).includes('chat.postMessage'))).toBe(true)
+      )
+      expect(commandSpy).not.toHaveBeenCalled()
+    } else {
+      await vi.waitFor(() => expect(commandSpy).toHaveBeenCalledTimes(1))
+      expect(commandSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ chatId: 'C0ALLOWED', userId: USER1_ID, command: expectedCommand })
+      )
+    }
+    expect(messageSpy).not.toHaveBeenCalled()
+  })
+
   // ─── Slash Commands (from Socket Mode slash_commands) ─────
 
   it('emits command event for slash_commands envelope', async () => {
