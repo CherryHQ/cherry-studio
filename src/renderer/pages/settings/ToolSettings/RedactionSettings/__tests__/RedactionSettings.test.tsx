@@ -86,6 +86,7 @@ describe('RedactionSettings', () => {
     const pending = Promise.withResolvers<void>()
     mockIpcRequest.mockReturnValue(pending.promise)
     const { rerender } = render(page())
+    await user.click(screen.getByRole('button', { name: en['settings.redaction.hero.open_config'] }))
     const secretsSwitch = screen.getByRole('switch', { name: en['settings.redaction.layers.secrets.title'] })
     expect(secretsSwitch).toBeDisabled()
 
@@ -109,12 +110,14 @@ describe('RedactionSettings', () => {
     })
     rerender(page())
     expect(secretsSwitch).toBeEnabled()
+    expect(screen.getByRole('switch', { name: en['settings.redaction.layers.local_model.title'] })).toBeDisabled()
   })
 
   it('reports failed strict-mode changes and keeps the saved mode selected', async () => {
     const user = userEvent.setup()
     mockIpcRequest.mockRejectedValueOnce(new Error('write failed'))
     render(page())
+    await user.click(screen.getByRole('button', { name: en['settings.redaction.hero.open_config'] }))
 
     await user.click(screen.getByRole('radio', { name: en['settings.redaction.reliability.failure_mode.fail_closed'] }))
 
@@ -140,6 +143,7 @@ describe('RedactionSettings', () => {
     mockUseLocalModel.mockReturnValue({ status: 'not_downloaded', percent: 0, download, cancel, remove })
 
     const { rerender } = render(page())
+    await user.click(screen.getByRole('button', { name: en['settings.redaction.hero.open_config'] }))
     await user.click(screen.getByRole('button', { name: en['settings.redaction.layers.local_model.download_model'] }))
     expect(download).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('switch', { name: en['settings.redaction.layers.local_model.title'] })).toBeDisabled()
@@ -205,6 +209,7 @@ describe('RedactionSettings', () => {
   it('validates regex syntax and preserves pattern whitespace across a failed save and retry', async () => {
     const user = userEvent.setup()
     render(page())
+    await user.click(screen.getByRole('button', { name: en['settings.redaction.hero.open_config'] }))
     const name = screen.getByPlaceholderText(en['settings.redaction.custom_rules.name_placeholder'])
     const pattern = screen.getByPlaceholderText(en['settings.redaction.custom_rules.pattern_placeholder'])
     const add = screen.getByRole('button', { name: en['settings.redaction.custom_rules.add'] })
@@ -234,6 +239,7 @@ describe('RedactionSettings', () => {
   it('retains both whitelist fields after a failed save and allows retry', async () => {
     const user = userEvent.setup()
     render(page())
+    await user.click(screen.getByRole('button', { name: en['settings.redaction.hero.open_config'] }))
     const value = screen.getByPlaceholderText(en['settings.redaction.whitelist.value_placeholder'])
     const note = screen.getByPlaceholderText(en['settings.redaction.whitelist.note_placeholder'])
     const add = screen.getByRole('button', { name: en['settings.redaction.whitelist.add'] })
@@ -259,9 +265,10 @@ describe('RedactionSettings', () => {
     const user = userEvent.setup()
     mockIpcRequest.mockResolvedValueOnce({ deletedCount: 4 })
     render(page())
+    await user.click(screen.getByRole('button', { name: en['settings.redaction.hero.open_config'] }))
     await user.click(screen.getByRole('button', { name: en['settings.redaction.reliability.clear_logs.action'] }))
     expect(mockIpcRequest).toHaveBeenCalledWith('redaction.clear_logs')
-    await user.click(screen.getByRole('tab', { name: en['settings.redaction.tabs.overview'] }))
+    await user.click(screen.getByRole('button', { name: en['common.back'] }))
     expect(screen.getAllByText('12').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByRole('button', { name: en['settings.redaction.overview.enable_cta'] })).toBeEnabled()
   })
