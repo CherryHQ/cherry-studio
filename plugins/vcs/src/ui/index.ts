@@ -1,9 +1,8 @@
-import { FileDiff, GitBranch } from 'lucide-react'
+import { GitBranch } from 'lucide-react'
 
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentDiffSourcePoint,
-  agentRightPanelSlot,
   agentSessionSidebarBadgeSlot,
   agentWorkspaceInlineStatusSlot,
   agentWorkspaceProvisionerOptionsSlot,
@@ -14,7 +13,6 @@ import { gitProviderId, gitWorktreeId } from '../contract'
 import vcsPluginSvg from './assets/vcs-plugin.svg'
 import { GitBranchStatusPill } from './GitBranchStatusPill'
 import { GitCloneWorkspaceSource } from './GitCloneWorkspaceSource'
-import { GitDiffPanel, VCS_CHANGES_PANEL_ID } from './GitDiffPanel'
 import { GitLogoIcon } from './GitLogoIcon'
 import { vcsDiffSource } from './vcsDiffSource'
 import { VcsSettingsCard } from './VcsSettingsCard'
@@ -113,23 +111,6 @@ export const vcsUiPlugin = defineUiPlugin({
       icon: GitLogoIcon,
       svgIcon: vcsPluginSvg,
       component: GitCloneWorkspaceSource
-    })
-    ctx.slots.register(agentRightPanelSlot, {
-      id: VCS_CHANGES_PANEL_ID,
-      overview: { order: 10 },
-      order: 10,
-      icon: FileDiff,
-      titleKey: 'panel.diff.title',
-      widthPreset: 'inspector',
-      resolve: (scope) => {
-        if (!scope.workspacePath) return null
-        return {
-          instanceKey: `vcs-changes:${scope.workspacePath}`,
-          readiness: 'ready',
-          canMaximize: true
-        }
-      },
-      component: GitDiffPanel
     })
     ctx.slots.register(agentSessionSidebarBadgeSlot, {
       id: 'worktree',
