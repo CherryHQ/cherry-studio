@@ -78,7 +78,7 @@ import {
   isReportArtifactsToolResponse,
   MessageReportArtifacts
 } from '../tools/agent/ReportArtifacts'
-import { hasSessionHeaderTarget, isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
+import { isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
 import ToolPartRenderer from '../tools/frame/ToolPartRenderer'
 import { McpAppResultCards } from '../tools/mcp/McpAppResultCards'
 import { projectToolCall } from '../tools/model/projectToolCall'
@@ -1519,9 +1519,7 @@ function ProcessHistory({
   if (!running && !entries.some((entry) => isPotentiallyVisibleEntry(entry, message.id))) return null
   if (!running && !collapseHistory) return render()
   const shortcuts = !running
-    ? toolItems
-        .map((item) => item.view)
-        .filter((view) => isCherrySessionToolResponse(view) && hasSessionHeaderTarget(view))
+    ? toolItems.map((item) => item.view).filter((view) => isCherrySessionToolResponse(view))
     : []
   // A separate result such as an output-limit notice must not reopen the preceding process.
   const error = entries.some((entry) => entry.part.type === 'data-error')
@@ -1859,14 +1857,15 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   )
   const changedPaths = useMemo(() => getLocalWrittenFilePaths(messageParts), [messageParts])
   const reportArtifactToolResponses = useStableItemArray(nextReportArtifactToolResponses)
+  // Minimal mode hides process tool rows, so session jump cards remain at the tail there only.
   const sessionToolResponses = useMemo(
     () =>
-      isActiveTurnProcessing
-        ? []
-        : buildToolRenderItems(partEntries, message.id, true)
+      hideProcessDetails && !isActiveTurnProcessing
+        ? buildToolRenderItems(partEntries, message.id, true)
             .map((item) => item.view)
-            .filter((view) => isCherrySessionToolResponse(view) && !hasSessionHeaderTarget(view)),
-    [isActiveTurnProcessing, message.id, partEntries]
+            .filter((view) => isCherrySessionToolResponse(view))
+        : [],
+    [hideProcessDetails, isActiveTurnProcessing, message.id, partEntries]
   )
   const explicitReadOnlyFilePreviews = useMemo(() => getReadOnlyFileTokenPreviews(messageParts), [messageParts])
   const handleReadOnlyFilePreviewActivate = useCallback(

@@ -70,6 +70,7 @@ import {
 import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { onGeneratedTextAttachment, type GeneratedTextAttachmentResult } from '@renderer/services/EventService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import type { ThinkingOption } from '@renderer/types/reasoning'
 import { TopicType } from '@renderer/types/topic'
@@ -111,6 +112,7 @@ import type { Model, ServiceTierSelection } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, FILE_TYPE } from '@shared/types/file'
 import type { LocalSkill } from '@shared/types/skill'
+import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
 import { isVisionModel } from '@shared/utils/model'
 
@@ -124,6 +126,7 @@ import type { InputHistoryDirection } from '../inputHistoryNavigation'
 import { NativeQueuedFollowups } from '../NativeQueuedFollowups'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
+import { getQueuedSessionDeliveries, type QueuedSessionDeliveryItem } from '../queuedSessionDeliveries'
 import { SubscriptionModelNotice } from '../SubscriptionModelNotice'
 import { shouldSuggestSubscriptionModel } from '../subscriptionModelSuggestion'
 import {
@@ -1933,6 +1936,13 @@ const AgentComposerInner = ({
 
   // Queue mode (same as chat): while the session streams, follow-ups queue here and auto-drain on idle.
   const runtimeTopicId = useAgentSessionStreamTopic(sessionId)
+  const queuedSessionDeliveries = useMemo(() => getQueuedSessionDeliveries(messages), [messages])
+  const usesNativeFollowupQueue = hasDurableFollowUp && Boolean(onEditQueuedFollowup)
+  const openDeliverySender = useCallback((delivery: QueuedSessionDeliveryItem) => {
+    openRoute(CONVERSATION_ROUTES.agent.path, {
+      [CONVERSATION_ROUTES.agent.keyParam]: delivery.senderSessionId
+    })
+  }, [])
   const {
     items: queuedFollowups,
     enqueue: enqueueFollowup,
@@ -2578,17 +2588,21 @@ const AgentComposerInner = ({
                   description={compaction.error}
                 />
               )}
-              {hasDurableFollowUp && onEditQueuedFollowup ? (
+              {usesNativeFollowupQueue ? (
                 <NativeQueuedFollowups
                   key={runtimeTopicId}
                   topicId={runtimeTopicId}
                   canSteer={isStreaming}
                   onEdit={launchOptions?.editing ? undefined : onEditQueuedFollowup}
+                  deliveries={queuedSessionDeliveries}
+                  onOpenDelivery={openDeliverySender}
                 />
               ) : null}
-              {queuedFollowups.length > 0 ? (
+              {queuedFollowups.length > 0 || (!usesNativeFollowupQueue && queuedSessionDeliveries.length > 0) ? (
                 <QueuedFollowupsDock
                   items={queuedFollowups}
+                  deliveries={usesNativeFollowupQueue ? undefined : queuedSessionDeliveries}
+                  onOpenDelivery={usesNativeFollowupQueue ? undefined : openDeliverySender}
                   paused={followupPaused}
                   onTogglePause={() => setFollowupPaused(!followupPaused)}
                   onSteer={sendFollowup}
