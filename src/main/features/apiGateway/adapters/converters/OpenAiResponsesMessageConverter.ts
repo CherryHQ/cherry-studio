@@ -16,7 +16,7 @@ import { loggerService } from '@logger'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { parseDataUrl } from '@shared/utils/dataUrl'
+import { type DataUrlParts, parseDataUrl } from '@shared/utils/dataUrl'
 
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { openAiOutput } from './openAiOutput'
@@ -76,6 +76,26 @@ interface FunctionOutputConversion {
   relocatedParts: Array<TextUIPart | FileUIPart>
 }
 
+function hasBase64PdfHeader(data: string): boolean {
+  return Buffer.from(data.trimStart().slice(0, 16), 'base64').toString('latin1', 0, 5) === '%PDF-'
+}
+
+function normalizeInlineFileDataUrl(fileData: string, parsed: DataUrlParts | null, mediaType: string): string {
+  if (parsed === null) return `data:${mediaType};base64,${fileData}`
+  // AI SDK's splitDataUrl overwrites part.mediaType with '' when a data URL omits it;
+  // only backfill PDF when the base64 payload itself carries a %PDF- header.
+  const isPdfDataUrl =
+    parsed.mediaType === 'application/pdf' ||
+    (!parsed.mediaType && mediaType === 'application/pdf' && parsed.isBase64 && hasBase64PdfHeader(parsed.data))
+  if (isPdfDataUrl) {
+    const mediaTypeEnd = fileData.search(/[;,]/)
+    if (fileData.slice(0, mediaTypeEnd) !== 'data:application/pdf') {
+      return `data:application/pdf${fileData.slice(mediaTypeEnd)}`
+    }
+  }
+  return fileData
+}
+
 function inputFilePart(item: {
   file_id?: string | null
   file_data?: string | null
@@ -85,18 +105,15 @@ function inputFilePart(item: {
   if (!item.file_data && !item.file_url) {
     throw new UnsupportedFunctionalityError({ functionality: 'Responses file_id without file_data or file_url' })
   }
-  const dataUrlType = item.file_data ? parseDataUrl(item.file_data)?.mediaType : undefined
+  const parsed = item.file_data ? parseDataUrl(item.file_data) : null
+  const dataUrlType = parsed?.mediaType
   const filePath = item.file_url?.split(/[?#]/, 1)[0]
   const mediaType =
     dataUrlType ||
     (item.filename && mime.getType(item.filename)) ||
     (filePath && mime.getType(filePath)) ||
     'application/pdf'
-  const url = item.file_data
-    ? dataUrlType
-      ? item.file_data
-      : `data:${mediaType};base64,${item.file_data}`
-    : item.file_url!
+  const url = item.file_data ? normalizeInlineFileDataUrl(item.file_data, parsed, mediaType) : item.file_url!
   return { type: 'file', mediaType, url, ...(item.filename && { filename: item.filename }) }
 }
 
@@ -133,9 +150,15 @@ function functionOutputToConversion(callId: string, output: FunctionCallOutput['
       const mediaType = parseDataUrl(item.image_url)?.mediaType ?? 'image/*'
       attach('image', { type: 'file', mediaType, url: item.image_url })
     } else if (item.type === 'input_file' && (item.file_data || item.file_url)) {
-      const dataUrlType = item.file_data ? parseDataUrl(item.file_data)?.mediaType : undefined
-      const mediaType = dataUrlType ?? mime.getType(item.filename ?? item.file_url ?? '') ?? 'application/octet-stream'
-      const url = item.file_url ?? (dataUrlType ? item.file_data! : `data:${mediaType};base64,${item.file_data}`)
+      const parsed = item.file_data ? parseDataUrl(item.file_data) : null
+      const dataUrlType = parsed?.mediaType
+      const filePath = item.file_url?.split(/[?#]/, 1)[0]
+      const mediaType =
+        dataUrlType ||
+        (item.filename && mime.getType(item.filename)) ||
+        (filePath && mime.getType(filePath)) ||
+        'application/octet-stream'
+      const url = item.file_url || normalizeInlineFileDataUrl(item.file_data!, parsed, mediaType)
       attach('file', { type: 'file', mediaType, url, ...(item.filename ? { filename: item.filename } : {}) })
     } else {
       // file_id-only items reference provider-hosted files we can't resolve.
@@ -480,10 +503,26 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
    * Extract stream/generation options from Responses API params
    */
   extractStreamOptions(params: ResponsesCreateParams): StreamTextOptions {
+    const choice = params.tool_choice
+    let toolChoice: StreamTextOptions['toolChoice']
+    if (choice === 'auto' || choice === 'none' || choice === 'required') {
+      toolChoice = choice
+    } else if (
+      typeof choice === 'object' &&
+      choice !== null &&
+      'type' in choice &&
+      choice.type === 'function' &&
+      'name' in choice &&
+      typeof choice.name === 'string'
+    ) {
+      toolChoice = { type: 'tool', toolName: choice.name }
+    }
+
     return {
       maxOutputTokens: params.max_output_tokens ?? undefined,
       temperature: params.temperature ?? undefined,
       topP: params.top_p ?? undefined,
+      ...(toolChoice && { toolChoice }),
       ...(params.text?.format && { output: openAiOutput(params.text.format) })
     }
   }
@@ -498,13 +537,29 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
     maxOutputTokens?: number,
     overrideReasoning = false
   ): ProviderOptions | undefined {
-    if (overrideReasoning) return undefined
-    return mapReasoningEffortToProviderOptions(
-      provider,
-      model,
-      params.reasoning?.effort ?? params.reasoning_effort,
-      maxOutputTokens
-    )
+    const base = overrideReasoning
+      ? undefined
+      : mapReasoningEffortToProviderOptions(
+          provider,
+          model,
+          params.reasoning?.effort ?? params.reasoning_effort,
+          maxOutputTokens
+        )
+    const summary = params.reasoning?.summary
+    const parallelToolCalls = params.parallel_tool_calls
+    const extraOpenAi: Record<string, unknown> = {
+      ...(summary === 'auto' || summary === 'concise' || summary === 'detailed' ? { reasoningSummary: summary } : {}),
+      ...(typeof parallelToolCalls === 'boolean' ? { parallelToolCalls } : {})
+    }
+    if (Object.keys(extraOpenAi).length === 0) return base
+    const existingOpenAi =
+      base?.openai && typeof base.openai === 'object' && !Array.isArray(base.openai)
+        ? (base.openai as Record<string, unknown>)
+        : undefined
+    return {
+      ...base,
+      openai: { ...existingOpenAi, ...extraOpenAi }
+    } as ProviderOptions
   }
 }
 

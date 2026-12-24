@@ -181,11 +181,6 @@ export type EnsureExternalEntryIpcParams = {
   cleanupPolicy: CleanupPolicy
 }
 
-/** Params for resolving the absolute filesystem path of a single FileEntry. */
-export type GetPhysicalPathIpcParams = {
-  id: FileEntryId
-}
-
 // ─── IPC Result ───
 //
 // Exclusivity invariants below are currently enforced only by these hand-written
@@ -245,7 +240,7 @@ export interface BatchCreateResult {
  *
  * | IpcApi — wired | Legacy preload — still wired | Type-only / future |
  * |---|---|---|
- * | binary `read`, `batchCreateInternalEntries`, `batchGetMetadata`, `batchGetPhysicalPaths`, `batchGetDanglingStates`, `batchTrash`, `batchRestore`, `batchPermanentDeleteFromTrash`, `batchRemoveFromLibrary`, entry `rename`, entry `open`, entry `showInFolder`, `getMetadata` | `createInternalEntry`, `ensureExternalEntry`, `getPhysicalPath`, `runSweep` | everything else |
+ * | binary `read`, `createInternalEntry`, `ensureExternalEntry`, `getPhysicalPath`, `batchCreateInternalEntries`, `batchGetMetadata`, `batchGetPhysicalPaths`, `batchGetDanglingStates`, `batchTrash`, `batchRestore`, `batchPermanentDeleteFromTrash`, `batchRemoveFromLibrary`, entry `rename`, entry `open`, entry `showInFolder`, `getMetadata` | none | everything else |
  *
  * Remaining `@phase 2` method shapes are *design drafts*; signatures may shift
  * when each channel actually lands alongside its first FileManager consumer.
@@ -292,8 +287,8 @@ export interface FileIpcApi {
 
   // ─── B. Entry Creation ───
   //
-  // Section status: `createInternalEntry` and `ensureExternalEntry` are still wired on
-  // the legacy preload surface; `batchCreateInternalEntries` is wired through IpcApi.
+  // Section status: `createInternalEntry`, `ensureExternalEntry` and
+  // `batchCreateInternalEntries` are wired through IpcApi.
   // Generic batch upsert remains type-only.
 
   /**
@@ -301,7 +296,7 @@ export interface FileIpcApi {
    * row with a new UUID. No conflict / upsert semantics — call as many times
    * as needed, each invocation produces an independent entry.
    *
-   * @phase 2 — wired in Batch 0 (`IpcChannel.File_CreateInternalEntry` → `FileManager.registerIpcHandlers`)
+   * @phase 2 — wired as IpcApi route `file.create_internal_entry`.
    */
   createInternalEntry(params: CreateInternalEntryIpcParams): Promise<FileEntry>
 
@@ -323,7 +318,7 @@ export interface FileIpcApi {
    * invariant; `fe_external_no_delete` forbids trashed external rows so no
    * "restore" branch exists.
    *
-   * @phase 2 — wired in Batch 0 (`IpcChannel.File_EnsureExternalEntry` → `FileManager.registerIpcHandlers`)
+   * @phase 2 — wired as IpcApi route `file.ensure_external_entry`.
    */
   ensureExternalEntry(params: EnsureExternalEntryIpcParams): Promise<FileEntry>
 
@@ -556,9 +551,10 @@ export interface FileIpcApi {
   // Legacy single `getPhysicalPath` remains wired for existing non-Files-page consumers.
 
   /**
-   * Query the presence state of an external-origin entry (via file_module's
-   * `DanglingCache`). On cache hit, synchronous; on miss, performs a single
-   * `fs.stat` and updates the cache. Internal-origin entries always return `'present'`.
+   * Query backing-file presence. External entries use `DanglingCache`, which performs
+   * a stat on a cache miss and caches determinate results. Internal entries are probed
+   * on demand. A successful stat returns `'present'`, `ENOENT` or `ENOTDIR` returns
+   * `'missing'`, and other stat errors return `'unknown'`.
    *
    * ## Staleness contract (best-effort)
    *
@@ -570,8 +566,8 @@ export interface FileIpcApi {
    * is self-contradictory (asking for dangling while refusing to re-check).
    *
    * For user-triggered refresh of a specific entry, invalidate the presence
-   * query directly (a refetch re-runs this IPC, which repopulates the cache
-   * via a cold `fs.stat`).
+   * query directly. A refetch re-runs this IPC using the same live probe or
+   * external cache lookup.
    *
    * @phase 1 — not wired as a standalone IpcApi route; Files page uses the batch route.
    */
@@ -608,7 +604,7 @@ export interface FileIpcApi {
    * Enforced **by convention** (code review gate); the type system cannot
    * prevent a renderer from misusing an `AbsoluteFilePath` string.
    *
-   * @phase 2 — wired in Batch 0 (`IpcChannel.File_GetPhysicalPath` → `FileManager.registerIpcHandlers`)
+   * @phase 2 — wired as IpcApi route `file.get_physical_path`.
    */
   getPhysicalPath(params: { id: FileEntryId }): Promise<AbsoluteFilePath>
 
@@ -640,8 +636,7 @@ export interface FileIpcApi {
    * Caller-initiated maintenance; no user-facing UI triggers it (the entry
    * cleanup it wraps is silent — see file-entry-cleanup.md's Decision note).
    *
-   * @phase 2 — wired in Batch 0 (`IpcChannel.File_RunSweep` →
-   * `FileManager.registerIpcHandlers`)
+   * @phase 2 — not yet wired (main-only: `FileManager.runSweep()`)
    */
   runSweep(): Promise<OrphanReport>
 }

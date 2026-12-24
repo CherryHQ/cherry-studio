@@ -26,7 +26,7 @@ Apply the existing disabled-tool, global-install and user-data SQLite rules to P
 
 ## Consequences
 
-Windows agents can use PowerShell without Bash. Other platforms do not advertise it, while historical tool rendering retains its identity. Existing explicit Bash `shellPath` validation remains unchanged. This fix adds no background execution or interactive stdin channel.
+Windows agents can use PowerShell without Bash. Other platforms do not advertise it, while historical tool rendering retains its identity. The [standalone shell settings decision](2026-12-10-pi-durable-shell-settings-isolation.md) removes the desktop driver's dependency on the external setting. This fix adds no background execution or interactive stdin channel.
 
 ## Verification
 

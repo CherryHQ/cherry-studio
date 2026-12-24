@@ -1,8 +1,13 @@
 import { useTranslation } from 'react-i18next'
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
-import { SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
-import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
+import { SettingDivider, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
+import {
+  settingsFlatDividerClassName,
+  settingsFlatFieldClassName,
+  settingsSelectContentClassName
+} from '@renderer/pages/settings/settingsStyles'
+import { cn } from '@renderer/utils/style'
 
 const PADDLEOCR_OCR_MODEL_OPTIONS = [
   'PP-OCRv6',
@@ -32,20 +37,17 @@ export function PaddleOcrModelSettings({ feature, value, onChange }: PaddleOcrMo
   const selectedValue = trimmedValue || modelOptions[0]
 
   return (
-    <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">
-      <SettingRow className="items-center gap-4 py-0">
-        <SettingRowTitle className="w-24 shrink-0">
-          {t('settings.tool.file_processing.processors.paddleocr.fields.parse_model')}
-        </SettingRowTitle>
+    <>
+      <SettingRow>
+        <SettingRowTitle>{t('settings.tool.file_processing.processors.paddleocr.fields.parse_model')}</SettingRowTitle>
         <Select value={selectedValue} onValueChange={onChange}>
           <SelectTrigger
-            variant="ghost"
             size="sm"
             aria-label={t('settings.tool.file_processing.processors.paddleocr.fields.parse_model')}
-            className={settingsControlClasses.select}>
+            className={cn(settingsFlatFieldClassName, 'ml-auto')}>
             <SelectValue />
           </SelectTrigger>
-          <SelectContent align="end" className="w-56">
+          <SelectContent align="end" className={settingsSelectContentClassName}>
             {modelOptions.map((model) => (
               <SelectItem key={model} value={model} className="text-sm">
                 {model}
@@ -54,6 +56,7 @@ export function PaddleOcrModelSettings({ feature, value, onChange }: PaddleOcrMo
           </SelectContent>
         </Select>
       </SettingRow>
-    </div>
+      <SettingDivider className={settingsFlatDividerClassName} />
+    </>
   )
 }

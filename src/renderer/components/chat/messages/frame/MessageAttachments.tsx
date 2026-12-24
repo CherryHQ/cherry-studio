@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react'
-import type { FC } from 'react'
+import type { FC, MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, CircularProgress } from '@cherrystudio/ui'
@@ -25,7 +25,7 @@ interface Props {
 
 const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, createdAt, transfer }) => {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('frame')
   const messageUi = useOptionalMessageListUi()
   const entryId = handle && isFileEntryHandle(handle) ? handle.entryId : undefined
   const { data: entry } = useQuery('/files/entries/:id', {
@@ -59,11 +59,11 @@ const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, cr
     })
   }
 
-  const handlePreview = () => {
+  const handlePreview = (event: MouseEvent<HTMLButtonElement>) => {
     if (previewInputFile && inputFilePreview) {
       void previewInputFile({ ...inputFilePreview, displayName: fileName })
     } else if (target) {
-      void previewFile?.(target)
+      void previewFile?.(target, event.currentTarget)
     }
   }
 
@@ -77,7 +77,7 @@ const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, cr
         <Button
           type="button"
           variant="ghost"
-          className="group/preview h-auto min-w-0 flex-1 shrink gap-3 rounded-2xl p-3 text-left transition-none hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-100"
+          className="group/preview h-auto min-w-0 flex-1 shrink gap-3 rounded-2xl p-3 text-left transition-none hover:bg-transparent focus-visible:bg-transparent disabled:opacity-100"
           onClick={canPreview ? handlePreview : handleOpen}
           title={fileName}
           aria-label={fileName}
@@ -120,7 +120,7 @@ const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, cr
           <Button
             size="icon-sm"
             variant="ghost"
-            className="mr-3 transition-none hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+            className="mr-3 transition-none hover:bg-transparent focus-visible:bg-transparent"
             title={t('files.open')}
             aria-label={t('files.open')}
             onClick={handleOpen}>

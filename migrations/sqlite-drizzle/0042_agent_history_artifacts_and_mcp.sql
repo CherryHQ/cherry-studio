@@ -97,28 +97,29 @@ CREATE TEMP TABLE agent_session_legacy_tool_outputs (
 -- The sidecar is keyed by call ID. Keep ambiguous calls and structured previews on their original read path.
 WITH tool_parts AS MATERIALIZED (
   SELECT message.id AS message_id, part.key AS seq,
-    json_extract(message.data, part.fullkey || '.toolCallId') AS tool_call_id,
-    json_extract(message.data, part.fullkey || '.state') AS state,
-    json_type(message.data, part.fullkey || '.resultProviderMetadata') = 'object' AS has_metadata,
-    CASE json_extract(message.data, part.fullkey || '.state')
+    json_extract(part.value, '$.toolCallId') AS tool_call_id,
+    json_extract(part.value, '$.state') AS state,
+    json_type(part.value, '$.resultProviderMetadata') = 'object' AS has_metadata,
+    CASE json_extract(part.value, '$.state')
       WHEN 'output-available' THEN
-        json_type(message.data, part.fullkey || '.output.$deferredToolResult') IS NULL
-        AND json_type(message.data, part.fullkey || '.output.$persistedToolOutput') IS NULL
-        AND json_type(message.data, part.fullkey || '.output.metadata.app') IS NULL
-        AND json_type(message.data, part.fullkey || '.output.conceptId') IS NULL
-        AND json_type(message.data, part.fullkey || '.output[0].id') IS NULL
-        AND coalesce(json_extract(message.data, part.fullkey || '.output.metadata.serverId'), '') != 'cherry-tools'
-        AND coalesce(json_extract(message.data, part.fullkey || '.output.metadata.serverName'), '') != 'cherry-tools'
-        AND octet_length(message.data -> (part.fullkey || '.output')) > 32768
+        json_type(part.value, '$.output.$deferredToolResult') IS NULL
+        AND json_type(part.value, '$.output.$persistedToolOutput') IS NULL
+        AND json_type(part.value, '$.output.metadata.app') IS NULL
+        AND json_type(part.value, '$.output.conceptId') IS NULL
+        AND json_type(part.value, '$.output[0].id') IS NULL
+        AND coalesce(json_extract(part.value, '$.output.metadata.serverId'), '') != 'cherry-tools'
+        AND coalesce(json_extract(part.value, '$.output.metadata.serverName'), '') != 'cherry-tools'
+        AND octet_length(part.value -> '$.output') > 32768
       WHEN 'output-error' THEN
-        json_type(message.data, part.fullkey || '.resultProviderMetadata.cherry.deferredToolOutput') IS NULL
-        AND octet_length(json_extract(message.data, part.fullkey || '.errorText')) > 32768
+        json_type(part.value, '$.resultProviderMetadata.cherry.deferredToolOutput') IS NULL
+        AND octet_length(json_extract(part.value, '$.errorText')) > 32768
     END AS should_archive
   FROM agent_session_message AS message
   CROSS JOIN jsonb_each(message.data, '$.parts') AS part
   WHERE octet_length(message.data) > 32768
     AND typeof(part.key) = 'integer'
-    AND (json_extract(message.data, part.fullkey || '.type') = 'dynamic-tool' OR json_extract(message.data, part.fullkey || '.type') GLOB 'tool-*')
+    AND part.type = 'object'
+    AND (json_extract(part.value, '$.type') = 'dynamic-tool' OR json_extract(part.value, '$.type') GLOB 'tool-*')
 ), candidates AS (
   SELECT *, count(*) OVER (PARTITION BY message_id, tool_call_id) AS call_count
   FROM tool_parts
@@ -129,22 +130,27 @@ FROM candidates AS candidate
 WHERE candidate.should_archive AND candidate.call_count = 1 AND candidate.tool_call_id != '';
 --> statement-breakpoint
 WITH tool_sources AS (
-  SELECT message.id, message.session_id, message.data, message.created_at, message.updated_at,
-    archived.tool_call_id, archived.state, archived.archive_metadata, '$.parts[' || archived.seq || ']' AS path
-  FROM agent_session_legacy_tool_outputs AS archived
-  JOIN agent_session_message AS message ON message.id = archived.message_id
+  SELECT message.id, message.session_id, part.value AS payload, message.created_at, message.updated_at,
+    archived.tool_call_id, archived.state, archived.archive_metadata
+  -- Expand each eligible message once before looking up its archived positions.
+  FROM (SELECT DISTINCT message_id FROM agent_session_legacy_tool_outputs) AS eligible
+  CROSS JOIN agent_session_message AS message
+  CROSS JOIN jsonb_each(message.data, '$.parts') AS part
+  CROSS JOIN agent_session_legacy_tool_outputs AS archived
+  WHERE message.id = eligible.message_id
+    AND archived.message_id = message.id AND archived.seq = part.key
 )
 INSERT INTO agent_session_tool_output (message_id, tool_call_id, session_id, output, created_at, updated_at)
 SELECT id, tool_call_id, session_id,
   CASE
     WHEN state = 'output-error' AND archive_metadata THEN
-      json_object('isError', json('true'), 'content', json_array(json_object('type', 'text', 'text', data ->> (path || '.errorText'))),
-        'resultProviderMetadata', data -> (path || '.resultProviderMetadata'))
+      json_object('isError', json('true'), 'content', json_array(json_object('type', 'text', 'text', payload ->> '$.errorText')),
+        'resultProviderMetadata', payload -> '$.resultProviderMetadata')
     WHEN state = 'output-error' THEN
-      json_object('isError', json('true'), 'content', json_array(json_object('type', 'text', 'text', data ->> (path || '.errorText'))))
+      json_object('isError', json('true'), 'content', json_array(json_object('type', 'text', 'text', payload ->> '$.errorText')))
     WHEN archive_metadata THEN
-      json_object('output', data -> (path || '.output'), 'resultProviderMetadata', data -> (path || '.resultProviderMetadata'))
-    ELSE data -> (path || '.output')
+      json_object('output', payload -> '$.output', 'resultProviderMetadata', payload -> '$.resultProviderMetadata')
+    ELSE payload -> '$.output'
   END,
   created_at, updated_at
 FROM tool_sources;

@@ -34,7 +34,11 @@ export interface Notification<T = any> {
 type ConversationNotificationBase = Notification<ConversationNavigationTarget> & {
   meta: ConversationNavigationTarget
   conversationName: string
+  messageId?: string | null
   actionKey: typeof CONVERSATION_NOTIFICATION_ACTION_KEY
 }
 
-export type ConversationNotification = ConversationNotificationBase & { kind: 'approval-request'; type: 'warning' }
+export type ConversationNotification = ConversationNotificationBase & {
+  kind: 'approval-request' | 'task-completion' | 'queue-completion' | 'task-result'
+  type: NotificationType
+}

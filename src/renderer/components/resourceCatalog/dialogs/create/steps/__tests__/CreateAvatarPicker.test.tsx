@@ -107,6 +107,7 @@ describe('CreateAvatarPicker', () => {
     await upload(user)
     await waitFor(() => expect(screen.getByTestId('image-bytes')).toHaveTextContent('1,2,3'))
     await user.click(trigger())
+    await user.click(screen.getByRole('tab', { name: 'library.config.dialogs.create.avatar_emoji_tab' }))
     await user.click(screen.getByRole('button', { name: 'Graduation cap' }))
     expect(screen.getByTestId('image-bytes')).toHaveTextContent('none')
     expect(screen.getByTestId('avatar')).toHaveTextContent('🎓')

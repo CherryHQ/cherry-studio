@@ -71,4 +71,29 @@ describe('SegmentedControl', () => {
     expect(onValueChange).toHaveBeenCalledWith('window')
     expect(screen.getByRole('radio', { name: 'Window' })).toHaveAttribute('aria-checked', 'true')
   })
+
+  it('slides a persistent indicator horizontally and preserves transitions across same-value re-renders', () => {
+    const onValueChange = vi.fn()
+    const { rerender } = render(
+      <SegmentedControl value="app" options={options.map((o) => ({ ...o }))} onValueChange={onValueChange} />
+    )
+
+    const root = screen.getByRole('radiogroup')
+    const indicator = root.querySelector<HTMLElement>('[data-slot="segmented-control-indicator"]')
+    expect(indicator).not.toBeNull()
+    const initialTransform = indicator!.style.transform
+    expect(initialTransform).toMatch(/^translateX\(/)
+
+    rerender(<SegmentedControl value="window" options={options.map((o) => ({ ...o }))} onValueChange={onValueChange} />)
+
+    expect(root.querySelector('[data-slot="segmented-control-indicator"]')).toBe(indicator)
+    expect(indicator).toHaveClass('transition-[transform,width]')
+    expect(indicator).not.toHaveClass('transition-none')
+    expect(indicator!.style.transform).not.toBe(initialTransform)
+
+    rerender(<SegmentedControl value="window" options={options.map((o) => ({ ...o }))} onValueChange={onValueChange} />)
+
+    expect(indicator).toHaveClass('transition-[transform,width]')
+    expect(indicator).not.toHaveClass('transition-none')
+  })
 })
