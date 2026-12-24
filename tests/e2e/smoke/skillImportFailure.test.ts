@@ -185,12 +185,11 @@ test('local skill import reports complete Chinese failures and installs valid ZI
     const showSidebar = work.getByRole('button', { name: '显示侧边栏', exact: true })
     await expect(listOptions.or(showSidebar).first()).toBeVisible()
     if (!(await listOptions.isVisible())) await showSidebar.click()
-    await listOptions.click({ timeout: 15_000 })
-    await page.getByRole('menuitem', { name: '管理智能体', exact: true }).click({ timeout: 15_000 })
-    await work
-      .locator('[data-chat-app-shell-center]:visible')
-      .getByRole('button', { name: assistant.name, exact: true })
-      .click({ timeout: 15_000 })
+    // Agent management moved to Extensions (#29717); the work sidebar row now opens the edit dialog directly.
+    const agentRow = work.getByRole('button', { name: assistant.name, exact: true }).first()
+    await expect(agentRow).toBeVisible({ timeout: 15_000 })
+    await agentRow.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '编辑智能体', exact: true }).click({ timeout: 15_000 })
     await page
       .getByRole('dialog', { name: '编辑智能体', exact: true })
       .getByRole('button', { name: /^技能(?::|$)/ })

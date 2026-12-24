@@ -86,7 +86,7 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await expect(knowledge).toBeVisible()
 
     await menu(pinned, 'Pin Tab')
-    await expect(pinned).toHaveAttribute('title', /.+/)
+    await expect(pinned).toHaveAttribute('aria-label', /.+/)
     await expect(pinned.getByRole('button', { name: 'Close Tab', exact: true })).toHaveCount(0)
     await pinned.click({ button: 'right' })
     await expect(page.getByRole('menuitem', { name: 'Unpin Tab', exact: true })).toBeVisible()
