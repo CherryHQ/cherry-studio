@@ -1,9 +1,13 @@
 import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils, defaultServiceInstances } from '@test-mocks/main/application'
+import Database from 'better-sqlite3'
 import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
@@ -23,6 +27,7 @@ import { encodeVaultSecretKey, makeVaultRef } from '@shared/utils/vault'
 
 import { OsKeyStore } from '../OsKeyStore'
 import { projectPreferenceForRenderer, transformPreferenceForStorage } from '../sensitivePreferences'
+import { decryptSecretPayload } from '../vaultCrypto'
 import { vaultMetaKey } from '../vaultMigration'
 import { VaultLockedError, VaultService } from '../VaultService'
 
@@ -113,46 +118,10 @@ describe('VaultService with the production SQLite schema', () => {
       expect(locked.getStatus().status).toBe('locked')
       expect(database.db.select().from(appStateTable).where(eq(appStateTable.key, vaultMetaKey)).get()).toBeUndefined()
       expect(database.db.select().from(vaultKeySlotTable).all()).toHaveLength(residue === 'slot' ? 1 : 0)
-      await expect(locked.setPassphrase('new passphrase')).rejects.toThrow(VaultLockedError)
     }
   )
 
-  it('recovers on other machines, preserving both the VMK and slots if rebind fails', async () => {
-    const first = await open()
-    first.putTx(database.db, address, secret)
-    await first.setPassphrase('portable passphrase')
-    const { recoveryCode } = await first.generateRecoveryCode()
-    const old = database.db.select().from(vaultKeySlotTable).all()
-    const failingStore = platformStore()
-    failingStore.encryptStringAsync.mockRejectedValue(new Error('Binding unavailable'))
-    const failing = await open(new OsKeyStore('win32', failingStore))
-    expect(failing.getStatus().status).toBe('locked')
-    await expect(failing.unlock('wrong passphrase', 'passphrase')).rejects.toMatchObject({
-      code: 'VAULT_RECOVERY_FAILED'
-    })
-    const coordinated = vi.fn()
-    failing.registerOnUnlocked(coordinated)
-    await expect(failing.unlock(recoveryCode, 'recovery-code')).resolves.toMatchObject({
-      status: 'unlocked',
-      osKeyStore: { reason: 'slot_binding_failed' }
-    })
-    expect(coordinated).toHaveBeenCalledOnce()
-    expect(failing.revealSecret(address.partition, address.secretKey)).toBe(secret)
-    expect(database.db.select().from(vaultKeySlotTable).all()).toEqual(old)
-    await expect(failing.removePassphrase()).rejects.toMatchObject({ code: 'VAULT_KEY_STORE_REQUIRED' })
-    const newStore = new OsKeyStore('win32', platformStore())
-    const moved = await open(newStore)
-    expect(moved.getStatus().status).toBe('locked')
-    await expect(moved.unlock('portable passphrase', 'passphrase')).resolves.toMatchObject({ status: 'unlocked' })
-    const restarted = await open(newStore)
-    expect(restarted.revealSecret(address.partition, address.secretKey)).toBe(secret)
-    await expect(restarted.removePassphrase()).resolves.toMatchObject({
-      hasPassphraseSlot: false,
-      hasRecoveryCodeSlot: true
-    })
-  }, 15000)
-
-  it('refuses Linux basic_text and v10, accepts v11, and initializes without the OS slot using a passphrase', async () => {
+  it('refuses Linux basic_text and v10, accepts v11, and preserves legacy storage on basic_text', async () => {
     const weak = platformStore('basic_text')
     const weakStore = new OsKeyStore('linux', weak)
     const empty = await open(weakStore)
@@ -172,21 +141,10 @@ describe('VaultService with the production SQLite schema', () => {
     const key = randomBytes(32)
     const sealed = await protectedStore.seal(key)
     await expect(protectedStore.unseal(sealed)).resolves.toEqual(key)
-    await expect(empty.setPassphrase('offline passphrase')).resolves.toMatchObject({
-      status: 'unlocked',
-      hasPassphraseSlot: true
-    })
-    expect(
-      database.db
-        .select()
-        .from(vaultKeySlotTable)
-        .all()
-        .map(({ kind }) => kind)
-    ).toEqual(['passphrase'])
-    const locked = await open(weakStore)
-    expect(locked.getStatus().status).toBe('locked')
-    await expect(locked.unlock('offline passphrase', 'passphrase')).resolves.toMatchObject({ status: 'unlocked' })
-  }, 15000)
+    expect(empty.setSecretTx(database.db, address, secret)).toBe(secret)
+    expect(empty.getSecretTx(database.db, address, secret)).toBe(secret)
+    expect(database.db.select().from(vaultKeySlotTable).all()).toEqual([])
+  })
 
   it('deletes only binary exact keys and decoded descendants in the selected partition', async () => {
     const service = await open()
@@ -216,7 +174,7 @@ describe('VaultService with the production SQLite schema', () => {
     ])
   })
 
-  it('migrates all five domains atomically, is idempotent, and resets without dangling references', async () => {
+  it('migrates all five domains atomically, is idempotent, and restores them on another device', async () => {
     const service = await open()
     const db = database.db
     db.update(appStateTable)
@@ -306,36 +264,59 @@ describe('VaultService with the production SQLite schema', () => {
     const snapshot = db.select().from(vaultSecretTable).all()
     service.migrateLegacyCredentials()
     expect(db.select().from(vaultSecretTable).all()).toEqual(snapshot)
-    const cancelReset = service.registerResetCleaner(() => {
-      throw new Error('fixture reset failure')
-    })
-    await expect(service.resetVault()).rejects.toThrow('fixture reset failure')
-    expect(db.select().from(vaultSecretTable).all()).toEqual(snapshot)
-    cancelReset()
-    await service.resetVault()
-    expect(
-      database.db.select().from(vaultSecretTable).orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey).all()
-    ).toEqual([])
-    for (const table of credentialTables) {
-      expect(JSON.stringify(database.sqlite.prepare('SELECT * FROM ' + table).all())).not.toContain(
-        '__cherry_vault_v1__:'
-      )
+    const expected = new Map(
+      snapshot.map((row) => [
+        JSON.stringify([row.partition, row.secretKey]),
+        service.readTx(db, row.partition, row.secretKey)
+      ])
+    )
+    const dir = mkdtempSync(resolve(tmpdir(), 'cherry-vault-'))
+    const path = resolve(dir, 'snapshot.sqlite')
+    try {
+      await database.sqlite.backup(path)
+      await expect(service.prepareBackupDatabase(path, 'restore')).rejects.toThrow('device-bound')
+      await service.prepareBackupDatabase(path, 'export')
+      expect(db.select().from(vaultSecretTable).all()).toEqual(snapshot)
+      const portable = new Database(path)
+      try {
+        const copy = drizzle({ client: portable, casing: 'snake_case' })
+        expect(copy.select().from(vaultSecretTable).all()).toEqual([])
+        expect(copy.select().from(vaultKeySlotTable).all()).toEqual([])
+        expect(copy.select().from(userProviderTable).get()?.authConfig).toMatchObject({
+          refreshToken: 'fixture-oauth-credential'
+        })
+      } finally {
+        portable.close()
+      }
+      const destinationStore = platformStore()
+      const destination = await open(new OsKeyStore('darwin', destinationStore))
+      expect(destination.isLocked).toBe(true)
+      destinationStore.encryptStringAsync.mockRejectedValueOnce(new Error('key store offline'))
+      await expect(destination.prepareBackupDatabase(path, 'restore')).rejects.toThrow('key store offline')
+      expect(db.select().from(vaultSecretTable).all()).toEqual(snapshot)
+      await destination.prepareBackupDatabase(path, 'restore')
+      const restored = new Database(path)
+      try {
+        const copy = drizzle({ client: restored, casing: 'snake_case' })
+        const slot = copy.select().from(vaultKeySlotTable).get()!
+        const key = await new OsKeyStore('darwin', destinationStore).unseal(slot.wrappedVmk)
+        const rows = copy.select().from(vaultSecretTable).all()
+        expect(rows).toHaveLength(snapshot.length)
+        for (const row of rows) {
+          expect(decryptSecretPayload(key, row, row).toString()).toBe(
+            expected.get(JSON.stringify([row.partition, row.secretKey]))
+          )
+        }
+        for (const table of credentialTables)
+          expect(JSON.stringify(restored.prepare('SELECT * FROM ' + table).all())).not.toMatch(
+            /fixture-[a-z-]+-credential/
+          )
+      } finally {
+        restored.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
-    expect(
-      db.select().from(preferenceTable).where(eq(preferenceTable.key, 'data.backup.webdav.pass')).get()
-    ).toBeUndefined()
-    expect(
-      db.select().from(preferenceTable).where(eq(preferenceTable.key, 'chat.web_search.provider_overrides')).get()
-        ?.value
-    ).toEqual({ example: { basicAuthUsername: 'user', apiKeys: [] } })
-    expect(
-      db.select().from(preferenceTable).where(eq(preferenceTable.key, 'feature.binary.install_settings')).get()?.value
-    ).toEqual({ githubToken: '', proxy: 'keep' })
-    expect(
-      db.select().from(preferenceTable).where(eq(preferenceTable.key, 'feature.file_processing.overrides')).get()?.value
-    ).toEqual({ doc: { apiKeys: [], apiHost: 'keep' } })
-    expect(db.select().from(agentChannelTable).get()?.isActive).toBe(false)
-    expect(db.select().from(pluginSecretTable).all()).toEqual([])
   })
 
   it('projects stored preferences and handles retain, replace, delete and invalid references', async () => {
@@ -397,22 +378,6 @@ describe('VaultService with the production SQLite schema', () => {
         code: 'VAULT_REVEAL_FORBIDDEN'
       })
     }
-    await expect(
-      router.dispatch('vault.passphrase.set', { passphrase: '' }, { senderId: 'main' })
-    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
-    await expect(call('vault.passphrase.set', { passphrase: 'fixture passphrase' })).resolves.toMatchObject({
-      hasPassphraseSlot: true
-    })
-    await expect(call('vault.passphrase.remove')).resolves.toMatchObject({ hasPassphraseSlot: false })
-    const recovery = (await call('vault.recovery_code.generate')) as { recoveryCode: string }
-    expect(recovery.recoveryCode).toMatch(/^[A-Za-z0-9_-]{32}$/)
-    await expect(call('vault.unlock', { secret: recovery.recoveryCode, kind: 'recovery-code' })).resolves.toMatchObject(
-      { status: 'unlocked' }
-    )
-    await expect(router.dispatch('vault.reset', undefined, { senderId: 'main' })).rejects.toMatchObject({
-      code: 'VALIDATION_FAILED'
-    })
-    await expect(call('vault.reset', { confirmed: true })).resolves.toMatchObject({ status: 'unlocked' })
     expect(defaultServiceInstances.IpcApiService.broadcast).toHaveBeenLastCalledWith(
       'vault.status_changed',
       expect.objectContaining({ status: 'unlocked' })

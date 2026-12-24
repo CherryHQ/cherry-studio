@@ -14,13 +14,13 @@ The main process owns the vault. Migration 0066 adds the tables. After a success
 
 Each secret has a random 32-byte data key. AES-256-GCM protects the payload and wraps the data key under a random 32-byte vault master key. Authenticated data binds both records to the partition, key, schema and version. The service verifies the master key against the fingerprint in `app_state` before use.
 
-Each slot protects the same master key. Electron `safeStorage` enables automatic unlock on supported systems. Linux rejects `basic_text` and requires the `v11` ciphertext prefix. Optional passphrase and recovery-code slots use scrypt with fixed parameters and a random salt.
+Electron `safeStorage` protects the device key slot. Linux rejects `basic_text` for encryption and requires the `v11` ciphertext prefix.
 
 ## Access contract
 
 | State | Behavior |
 | --- | --- |
-| `unavailable` | A new vault has no usable OS slot. Set a passphrase to initialize it. Protected operations fail with `VAULT_UNAVAILABLE`. |
+| `unavailable` | A new vault has no usable OS slot. Linux `basic_text` retains legacy plaintext storage only if no vault data or references exist. Other unavailable stores block protected operations with `VAULT_UNAVAILABLE`. |
 | `locked` | Settings and ordinary data remain accessible. Protected operations fail with `VAULT_LOCKED`. Missing metadata with existing vault data or references must never trigger key replacement. |
 | `unlocked` | Main-process consumers can resolve secrets. The service refreshes preferences and notifies dependent tasks after unlock. |
 
@@ -28,16 +28,18 @@ Use masked metadata for settings, caches and previews. An empty edit retains a s
 
 ## Recovery and limits
 
-Set up a portable slot before moving devices. Create a new backup after each slot change. A recovery code is displayed once. It can unlock backups that contain its slot. Recovery still unlocks the current session if the new OS binding fails. Changing a passphrase requires the current passphrase. Removing one requires a verified OS slot.
+Ordinary backups contain readable credentials. Store them in a trusted location. After the snapshot matches the live database fingerprint, the main process resolves the five domains in the private snapshot. It removes vault rows, slots and metadata from that copy. A locked vault blocks export.
 
-If no unlock method works, confirmed reset deletes vault data and dependent references together. Users must enter the credentials again. Chats and knowledge bases remain available.
+On restore, the main process rejects device-bound data. On a supported system it verifies a fresh OS slot, encrypts the staged credentials and checks each ciphertext before it writes the restore journal. Backups that predate the vault schema follow the existing preboot upgrade path.
+
+If the OS key store fails, restore access and restart the application or restore a portable backup. The application preserves the locked rows. If both the key and backups are lost, the credentials can be unrecoverable.
 
 The vault protects migrated fields in database copies. It does not encrypt entire backups, old copies, chat text or external CLI files. A process with access to the user's OS key store or main-process memory can still obtain secrets.
 
 ## Add a sensitive field
 
 1. Define the address in `@shared/utils/vault` for fields that both processes use. Keep plugin addresses in Main.
-2. In the table owner, use the `VaultService` methods that end in `Tx` from `@data/vault`. Pass the same transaction for the secret and its reference. Include the field in migration and reset. Mask write responses and preserve unrelated settings.
+2. In the table owner, use the `VaultService` methods that end in `Tx` from `@data/vault`. Pass the same transaction for the secret and its reference. Include the field in migration and backup export. Mask write responses and preserve unrelated settings.
 3. For explicit viewing, use `useVaultSecretReveal` in the renderer. Show the value in place. Keep it separate from the edit draft and save callbacks.
 
-`src/main/data/vault/VaultService.ts` coordinates the five table owners in one transaction. Remote backups require an unlocked vault so an archive cannot include credentials that still await migration. Local data that needs no credentials remains available.
+`src/main/data/vault/VaultService.ts` coordinates the five table owners in one transaction. Local and remote backups use the same snapshot conversion. Local data that needs no credentials remains available.

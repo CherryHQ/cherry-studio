@@ -12,11 +12,5 @@ export const vaultHandlers: IpcHandlersFor<typeof vaultRequestSchemas> = {
   'vault.status.get': async (_, { senderId }) => vaultForWindow(senderId).getStatus(),
   'vault.secret.reveal': async ({ partition, secretKey }, { senderId }) => ({
     value: vaultForWindow(senderId).revealSecret(partition, secretKey)
-  }),
-  'vault.passphrase.set': ({ passphrase, currentPassphrase }, { senderId }) =>
-    vaultForWindow(senderId).setPassphrase(passphrase, currentPassphrase),
-  'vault.passphrase.remove': (_, { senderId }) => vaultForWindow(senderId).removePassphrase(),
-  'vault.recovery_code.generate': (_, { senderId }) => vaultForWindow(senderId).generateRecoveryCode(),
-  'vault.unlock': ({ secret, kind }, { senderId }) => vaultForWindow(senderId).unlock(secret, kind),
-  'vault.reset': (_, { senderId }) => vaultForWindow(senderId).resetVault()
+  })
 }

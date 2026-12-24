@@ -1,9 +1,11 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
+import Database from 'better-sqlite3'
 import { and, eq, sql } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
 
 import { application } from '@application'
-import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { checkpointTruncateAssert } from '@data/db/restore/checkpoint'
 import { appStateTable } from '@data/db/schemas/appState'
 import { vaultKeySlotTable, vaultSecretTable } from '@data/db/schemas/vault'
 import type { DbOrTx, DbType } from '@data/db/types'
@@ -11,7 +13,7 @@ import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, Priority, ServicePhase } from '@main/core/lifecycle'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { VaultErrorCode } from '@shared/ipc/errors/vault'
-import type { VaultOsKeyStore, VaultPartition, VaultRecoveryKind, VaultStatus } from '@shared/ipc/schemas/vault'
+import type { VaultOsKeyStore, VaultPartition, VaultStatus } from '@shared/ipc/schemas/vault'
 import { type VaultTarget, encodeVaultSecretKey, MASKED_VAULT_SECRET } from '@shared/utils/vault'
 import { isVaultRef, makeVaultRef } from '@shared/utils/vault'
 
@@ -25,10 +27,7 @@ import {
   computeVmkFingerprint,
   decryptSecretPayload,
   encryptSecretPayload,
-  generateRecoveryCode,
-  type VaultSecretIdentity,
-  unwrapVmkWithSecret,
-  wrapVmkWithSecret
+  type VaultSecretIdentity
 } from './vaultCrypto'
 import { maskSecret, formatMaskedHint } from './vaultMask'
 import {
@@ -55,7 +54,9 @@ export class VaultLockedError extends IpcError {
   constructor(unavailable = false) {
     super(
       unavailable ? VaultErrorCode.VAULT_UNAVAILABLE : VaultErrorCode.VAULT_LOCKED,
-      unavailable ? 'Set a vault passphrase first' : 'Unlock the credential vault first'
+      unavailable
+        ? 'System key store unavailable'
+        : 'Restore access to the system key store and restart, or restore a backup'
     )
     this.name = 'VaultLockedError'
   }
@@ -73,10 +74,7 @@ export class VaultService extends BaseService {
   private status: VaultStatus['status'] = 'locked'
   private osStatus: VaultOsKeyStore = { available: false, backend: process.platform }
   private running = false
-  private mutating = false
   private readonly unlockCallbacks = new Set<() => void | Promise<void>>()
-  private readonly resetCleaners = new Set<(tx: DbOrTx) => void>()
-
   constructor(private readonly keyStore = new OsKeyStore()) {
     super()
   }
@@ -88,7 +86,7 @@ export class VaultService extends BaseService {
   protected override async onInit() {
     this.running = true
     try {
-      await this.change(() => this.initialize())
+      await this.initialize()
     } catch (error) {
       if (!this.running || this.status !== 'locked') throw error
       this.broadcastStatus()
@@ -111,17 +109,6 @@ export class VaultService extends BaseService {
     if (!this.running) throw new IpcError(VaultErrorCode.VAULT_STOPPED, 'Credential vault has stopped')
   }
 
-  private async change<T>(operation: () => Promise<T>): Promise<T> {
-    this.assertRunning()
-    if (this.mutating) throw new IpcError(VaultErrorCode.VAULT_BUSY, 'A vault operation is in progress')
-    this.mutating = true
-    try {
-      return await operation()
-    } finally {
-      this.mutating = false
-    }
-  }
-
   private requireKey() {
     if (!this.vmk) throw new VaultLockedError(this.status === 'unavailable')
     return this.vmk
@@ -141,16 +128,6 @@ export class VaultService extends BaseService {
       tx.select({ secretKey: vaultSecretTable.secretKey }).from(vaultSecretTable).limit(1).get() ||
       hasBusinessVaultRefs(tx)
     )
-  }
-
-  private setSlot(tx: DbOrTx, slot: Slot) {
-    tx.insert(vaultKeySlotTable)
-      .values(slot)
-      .onConflictDoUpdate({
-        target: vaultKeySlotTable.kind,
-        set: { wrappedVmk: slot.wrappedVmk, salt: slot.salt ?? null, backendHint: slot.backendHint ?? null }
-      })
-      .run()
   }
 
   private async createOsSlot(key: Buffer): Promise<Slot> {
@@ -189,6 +166,7 @@ export class VaultService extends BaseService {
       try {
         this.assertRunning()
         if (!this.matchesVmk(key, meta)) return
+        if (meta.migrationV1CompletedAt === null) this.dbService.withWriteTx((tx) => this.migrateTx(tx, key))
         await this.adoptKey(key)
       } finally {
         if (key !== this.vmk) key.fill(0)
@@ -196,52 +174,99 @@ export class VaultService extends BaseService {
       return
     }
     if (this.hasVaultData(db)) return
-    this.status = 'unavailable'
     if (this.osStatus.available) await this.initializeNew()
+    else this.status = 'unavailable'
   }
 
-  private async initializeNew(passphrase?: string) {
+  private async initializeNew() {
     const key = randomBytes(32)
     try {
-      const slots: Slot[] = []
-      if (this.osStatus.available) {
-        try {
-          slots.push(await this.createOsSlot(key))
-        } catch {
-          this.osStatus = { ...this.osStatus, available: false, reason: 'slot_binding_failed' }
-        }
-      }
-      if (passphrase !== undefined) {
-        slots.push({ kind: 'passphrase', ...(await wrapVmkWithSecret(key, passphrase, 'passphrase')) })
-      }
+      const slot = await this.createOsSlot(key)
       this.assertRunning()
-      if (!slots.length) return
-      this.dbService.withWriteTx((tx) => {
-        if (readVaultMeta(tx) || this.hasVaultData(tx)) throw new VaultLockedError()
-        const value: VaultMeta = {
-          version: 1,
-          vmkFingerprint: computeVmkFingerprint(key),
-          migrationV1CompletedAt: null
-        }
-        tx.insert(appStateTable).values({ key: vaultMetaKey, value }).run()
-        for (const slot of slots) this.setSlot(tx, slot)
-      })
+      this.dbService.withWriteTx((tx) => this.initializeTx(tx, key, slot))
       await this.adoptKey(key)
     } finally {
       if (key !== this.vmk) key.fill(0)
     }
   }
 
+  private initializeTx(tx: DbOrTx, key: Buffer, slot: Slot) {
+    if (readVaultMeta(tx) || this.hasVaultData(tx)) throw new VaultLockedError()
+    const value: VaultMeta = { version: 1, vmkFingerprint: computeVmkFingerprint(key), migrationV1CompletedAt: null }
+    tx.insert(appStateTable).values({ key: vaultMetaKey, value }).run()
+    tx.insert(vaultKeySlotTable).values(slot).run()
+    this.migrateTx(tx, key)
+  }
+
+  private migrateTx(tx: DbOrTx, key: Buffer) {
+    migrateVaultCredentialsTx(
+      tx,
+      (partition, secretKey, schemaType, value) =>
+        this.writeSecretTx(tx, key, { partition, secretKey, schemaType, version: 1 }, value),
+      transformBusinessCredentialsTx
+    )
+  }
+
+  async prepareBackupDatabase(path: string, operation: 'export' | 'restore') {
+    const sqlite = new Database(path, { fileMustExist: true })
+    try {
+      sqlite.pragma('secure_delete = ON')
+      const db = drizzle({ client: sqlite, casing: 'snake_case' })
+      if (operation === 'export') this.exportBackup(db)
+      else {
+        // Backups from before migration 0066 go through the normal preboot migrations.
+        if (
+          !sqlite
+            .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('vault_secret','vault_key_slot')")
+            .get()
+        )
+          return
+        await this.prepareRestore(db)
+      }
+      checkpointTruncateAssert(sqlite)
+    } finally {
+      sqlite.close()
+    }
+  }
+
+  // Only the private snapshot may contain portable plaintext. Never export the device key.
+  private exportBackup(db: DbType) {
+    this.assertWritable()
+    db.transaction((tx) => {
+      const meta = readVaultMeta(tx)
+      if (this.usesLegacyStorage && !meta && !this.hasVaultData(tx)) return
+      if (!meta || !this.matchesVmk(this.requireKey(), meta)) throw new VaultLockedError()
+      transformBusinessCredentialsTx(
+        tx,
+        (partition, id) => (path, schemaType, value) =>
+          this.getSecretTx(tx, { partition, secretKey: encodeVaultSecretKey([...id, ...path]), schemaType }, value)
+      )
+      if (hasBusinessVaultRefs(tx)) throw new Error('Backup contains unresolved credential references')
+      tx.delete(vaultSecretTable).run()
+      tx.delete(vaultKeySlotTable).run()
+      tx.delete(appStateTable).where(eq(appStateTable.key, vaultMetaKey)).run()
+    })
+  }
+
+  private async prepareRestore(db: DbType) {
+    if (readVaultMeta(db) || this.hasVaultData(db)) throw new Error('Backup contains device-bound credentials')
+    if (this.usesLegacyStorage) return
+    const key = randomBytes(32)
+    try {
+      const slot = await this.createOsSlot(key)
+      this.assertRunning()
+      db.transaction((tx) => {
+        this.initializeTx(tx, key, slot)
+        for (const row of tx.select().from(vaultSecretTable).all()) decryptSecretPayload(key, row, row).fill(0)
+      })
+    } finally {
+      key.fill(0)
+    }
+  }
+
   private async adoptKey(key: Buffer) {
     this.forgetKey()
     this.vmk = key
-    try {
-      this.migrateLegacyCredentials()
-    } catch (error) {
-      this.status = 'locked'
-      this.forgetKey()
-      throw error
-    }
     this.status = 'unlocked'
     await this.coordinateBusinessState()
   }
@@ -267,37 +292,28 @@ export class VaultService extends BaseService {
     return () => this.unlockCallbacks.delete(callback)
   }
 
-  registerResetCleaner(callback: (tx: DbOrTx) => void): () => void {
-    this.resetCleaners.add(callback)
-    return () => this.resetCleaners.delete(callback)
+  migrateLegacyCredentials(): void {
+    this.dbService.withWriteTx((tx) => this.migrateTx(tx, this.requireKey()))
   }
 
-  migrateLegacyCredentials(): void {
-    this.requireKey()
-    this.dbService.withWriteTx((tx) =>
-      migrateVaultCredentialsTx(
-        tx,
-        (partition, secretKey, schemaType, value) =>
-          this.putTx(tx, { partition, secretKey, schemaType, version: 1 }, value),
-        transformBusinessCredentialsTx
-      )
-    )
+  private get usesLegacyStorage() {
+    return this.status === 'unavailable' && this.osStatus.reason === 'insecure_backend'
   }
 
   get canBackUpRemotely() {
-    return this.status === 'unlocked'
+    return this.status === 'unlocked' || this.usesLegacyStorage
   }
   get isLocked(): boolean {
     return this.status === 'locked'
   }
 
   assertWritable(): void {
-    this.requireKey()
+    if (!this.usesLegacyStorage) this.requireKey()
   }
 
   getSecretTx(tx: Pick<DbType, 'select'>, { partition, secretKey }: VaultTarget, value: string): string {
     if (!value) return value
-    this.requireKey()
+    this.assertWritable()
     if (!isVaultRef(value)) return value
     assertExpectedVaultRef(value, partition, secretKey)
     return this.readTx(tx, partition, secretKey)
@@ -336,23 +352,11 @@ export class VaultService extends BaseService {
         return previous
       }
     }
+    if (this.usesLegacyStorage) return value
     return this.putTx(tx, { ...target, version: 1 }, value)
   }
   getStatus(): VaultStatus {
-    const db = this.dbService.getDb()
-    const kinds = new Set(
-      db
-        .select({ kind: vaultKeySlotTable.kind })
-        .from(vaultKeySlotTable)
-        .all()
-        .map(({ kind }) => kind)
-    )
-    return {
-      status: this.status,
-      osKeyStore: { ...this.osStatus },
-      hasPassphraseSlot: kinds.has('passphrase'),
-      hasRecoveryCodeSlot: kinds.has('recovery-code')
-    }
+    return { status: this.status, osKeyStore: { ...this.osStatus } }
   }
 
   private broadcastStatus(): VaultStatus {
@@ -392,7 +396,16 @@ export class VaultService extends BaseService {
     value: string,
     displayName: string | null = null
   ): string {
-    const key = this.requireKey()
+    return this.writeSecretTx(tx, this.requireKey(), identity, value, displayName)
+  }
+
+  private writeSecretTx(
+    tx: Pick<DbType, 'insert'>,
+    key: Buffer,
+    identity: VaultSecretIdentity,
+    value: string,
+    displayName: string | null = null
+  ) {
     const plaintext = Buffer.from(value)
     try {
       const envelope = encryptSecretPayload(key, identity, plaintext)
@@ -422,13 +435,13 @@ export class VaultService extends BaseService {
     tx: Pick<DbType, 'delete'>,
     { partition, secretKey }: Pick<VaultTarget, 'partition' | 'secretKey'>
   ): void {
-    this.requireKey()
+    this.assertWritable()
     tx.delete(vaultSecretTable).where(matchSecret(partition, secretKey)).run()
   }
 
   deleteSecretScopeTx(tx: Pick<DbType, 'delete'>, partition: VaultPartition, segments: string[]): void {
     const prefix = encodeVaultSecretKey(segments)
-    this.requireKey()
+    this.assertWritable()
     const { secretKey } = vaultSecretTable
     tx.delete(vaultSecretTable)
       .where(
@@ -438,129 +451,5 @@ export class VaultService extends BaseService {
         )
       )
       .run()
-  }
-
-  private async verifyRecoverySecret(secret: string, kind: VaultRecoveryKind): Promise<Buffer> {
-    const db = this.dbService.getDb()
-    const slot = this.slot(db, kind)
-    let key: Buffer | undefined
-    try {
-      const meta = readVaultMeta(db)
-      if (!slot?.salt || !meta) throw new Error('Recovery slot unavailable')
-      key = await unwrapVmkWithSecret(slot.wrappedVmk, slot.salt, secret, kind)
-      if (!this.matchesVmk(key, meta)) throw new Error('Recovery key fingerprint mismatch')
-      return key
-    } catch {
-      key?.fill(0)
-      throw new IpcError(VaultErrorCode.VAULT_RECOVERY_FAILED, 'The recovery credential could not unlock the vault')
-    }
-  }
-
-  async unlock(secret: string, kind: VaultRecoveryKind): Promise<VaultStatus> {
-    return this.change(async () => {
-      const key = await this.verifyRecoverySecret(secret, kind)
-      try {
-        this.assertRunning()
-        this.osStatus = await this.keyStore.probe()
-        if (this.osStatus.available) {
-          try {
-            const slot = await this.createOsSlot(key)
-            this.assertRunning()
-            this.setSlot(this.dbService.getDb(), slot)
-          } catch {
-            this.osStatus = { ...this.osStatus, reason: 'slot_binding_failed' }
-            logger.warn('Could not bind recovered vault key to the OS key store')
-          }
-        }
-        this.assertRunning()
-        await this.adoptKey(key)
-        return this.getStatus()
-      } finally {
-        if (key !== this.vmk) key.fill(0)
-      }
-    })
-  }
-
-  async setPassphrase(passphrase: string, currentPassphrase?: string): Promise<VaultStatus> {
-    return this.change(async () => {
-      if (this.status === 'unavailable') {
-        await this.initializeNew(passphrase)
-        return this.getStatus()
-      }
-      const key = this.requireKey()
-      if (this.slot(this.dbService.getDb(), 'passphrase')) {
-        if (!currentPassphrase)
-          throw new IpcError(VaultErrorCode.VAULT_PASSPHRASE_REQUIRED, 'Enter the current vault passphrase')
-        const verified = await this.verifyRecoverySecret(currentPassphrase, 'passphrase')
-        verified.fill(0)
-        this.assertRunning()
-      }
-      const slot = await wrapVmkWithSecret(key, passphrase, 'passphrase')
-      this.assertRunning()
-      this.setSlot(this.dbService.getDb(), { kind: 'passphrase', ...slot })
-      return this.broadcastStatus()
-    })
-  }
-
-  async removePassphrase(): Promise<VaultStatus> {
-    return this.change(async () => {
-      const key = this.requireKey()
-      const slot = this.slot(this.dbService.getDb(), 'os-keychain')
-      try {
-        if (!slot) throw new Error('OS key store slot is missing')
-        const verified = await this.keyStore.unseal(slot.wrappedVmk)
-        try {
-          if (!verified.equals(key)) throw new Error('Wrong OS key store key')
-        } finally {
-          verified.fill(0)
-        }
-      } catch {
-        throw new IpcError(
-          VaultErrorCode.VAULT_KEY_STORE_REQUIRED,
-          'A working OS key store is required to remove the passphrase'
-        )
-      }
-      this.assertRunning()
-      this.dbService.getDb().delete(vaultKeySlotTable).where(eq(vaultKeySlotTable.kind, 'passphrase')).run()
-      return this.broadcastStatus()
-    })
-  }
-
-  async generateRecoveryCode(): Promise<{ recoveryCode: string }> {
-    return this.change(async () => {
-      const key = this.requireKey()
-      const recoveryCode = generateRecoveryCode()
-      const slot = await wrapVmkWithSecret(key, recoveryCode, 'recovery-code')
-      this.assertRunning()
-      this.setSlot(this.dbService.getDb(), { kind: 'recovery-code', ...slot })
-      this.broadcastStatus()
-      return { recoveryCode }
-    })
-  }
-
-  async resetVault(): Promise<VaultStatus> {
-    return this.change(async () => {
-      this.dbService.withWriteTx((tx) => {
-        transformBusinessCredentialsTx(tx, () => () => undefined)
-        for (const clean of this.resetCleaners) clean(tx)
-        tx.delete(vaultSecretTable).run()
-        tx.delete(vaultKeySlotTable).run()
-        tx.delete(appStateTable).where(eq(appStateTable.key, vaultMetaKey)).run()
-      })
-      this.forgetKey()
-      await this.initialize()
-      if (this.status !== 'unlocked') await this.coordinateBusinessState()
-      notifyDataApiDataChange([
-        { endpoint: '/providers', kind: 'projection' },
-        { endpoint: '/providers/:providerId' },
-        { endpoint: '/providers/:providerId/api-keys' },
-        { endpoint: '/providers/:providerId/auth-config' },
-        { endpoint: '/agent-channels', kind: 'projection' },
-        { endpoint: '/agent-channels/:channelId' },
-        { endpoint: '/mcp-servers', kind: 'projection' },
-        { endpoint: '/mcp-servers/:id' }
-      ])
-      return this.getStatus()
-    })
   }
 }

@@ -4,7 +4,7 @@ import type { VaultPartition } from '@shared/ipc/schemas/vault'
 
 import { createUpdateTimestamps } from './_columnHelpers'
 
-export type VaultSlotKind = 'os-keychain' | 'passphrase' | 'recovery-code'
+export type VaultSlotKind = 'os-keychain'
 
 export const vaultKeySlotTable = sqliteTable('vault_key_slot', {
   kind: text().$type<VaultSlotKind>().primaryKey(),

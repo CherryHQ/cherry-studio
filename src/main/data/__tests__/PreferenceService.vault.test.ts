@@ -176,10 +176,9 @@ describe('Preference vault integration', () => {
     }
   })
 
-  it('blocks credential use while locked and republishes safe values after recovery', async () => {
+  it('blocks credential use while locked and keeps the saved value intact', async () => {
     await service.set(webdavPassword, 'portable-webdav-password')
     const original = application.get('VaultService')
-    await original.setPassphrase('portable-fixture-passphrase')
     const keyStore = new OsKeyStore('linux', {
       getSelectedStorageBackend: () => 'basic_text',
       isEncryptionAvailable: () => false,
@@ -196,16 +195,10 @@ describe('Preference vault integration', () => {
       expect(() => service.get(webdavPassword)).toThrow(VaultLockedError)
       await expect(service.set(webdavPassword, 'overwrite')).rejects.toThrow(VaultLockedError)
       expect(call(IpcChannel.Preference_Get, webdavPassword)).toBe('••••••••')
-      send.mockClear()
-      const coordinated = vi.fn(() => expect(service.get(webdavPassword)).toBe('portable-webdav-password'))
-      locked.registerOnUnlocked(coordinated)
-      await locked.unlock('portable-fixture-passphrase', 'passphrase')
-      expect(coordinated).toHaveBeenCalledOnce()
-      expect(service.get(webdavPassword)).toBe('portable-webdav-password')
-      expect(send).toHaveBeenCalledWith(IpcChannel.Preference_Changed, webdavPassword, '••••••••', expect.any(String))
     } finally {
       await locked._doStop()
       MockApplicationUtils.setService('VaultService', original)
+      expect(service.get(webdavPassword)).toBe('portable-webdav-password')
     }
   })
 

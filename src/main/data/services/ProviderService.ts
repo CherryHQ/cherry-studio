@@ -287,7 +287,7 @@ function storeProviderAuth(
 ) {
   const priorRef = authReference(previous)
   if (authReference(auth)) throw DataApiErrorFactory.validation({ authConfig: ['Stored references are not accepted'] })
-  if (auth?.type === 'iam-aws' && previous?.type === 'iam-aws' && priorRef) {
+  if (auth?.type === 'iam-aws' && previous?.type === 'iam-aws' && (priorRef || authSchema(previous))) {
     const current = readProviderAuth(tx, providerId, previous)
     if (current?.type === 'iam-aws')
       auth = {
@@ -304,7 +304,7 @@ function storeProviderAuth(
             : auth.secretAccessKey
       }
   }
-  if (auth?.type === 'iam-gcp' && previous?.type === 'iam-gcp' && priorRef) {
+  if (auth?.type === 'iam-gcp' && previous?.type === 'iam-gcp' && (priorRef || authSchema(previous))) {
     const current = readProviderAuth(tx, providerId, previous)
     if (current?.type === 'iam-gcp') auth = { ...auth, credentials: { ...current.credentials, ...auth.credentials } }
   }
@@ -317,7 +317,7 @@ function storeProviderAuth(
     const ref = application
       .get('VaultService')
       .setSecretTx(tx, providerAuthConfig(providerId, schema), JSON.stringify(auth), priorRef)
-    return makeStoredAuthConfig(auth, ref!)
+    return isVaultRef(ref) ? makeStoredAuthConfig(auth, ref) : auth
   }
   if (priorRef) application.get('VaultService').deleteSecretTx(tx, providerAuthConfig(providerId))
   return auth
@@ -537,7 +537,10 @@ class ProviderService {
         const value = savedRef ?? JSON.stringify(authConfig)
         const ref = field(['auth-config'], schema || 'provider.auth-config', value)
         // The persisted marker is resolved before business consumers deserialize AuthConfig.
-        if (ref !== value) authConfig = ref ? makeStoredAuthConfig(authConfig, ref) : null
+        if (ref !== value) {
+          if (!ref) authConfig = null
+          else authConfig = savedRef ? (JSON.parse(ref) as AuthConfig) : makeStoredAuthConfig(authConfig, ref)
+        }
       }
       const providerSettings = row.providerSettings?.extraHeaders
         ? {

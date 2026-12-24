@@ -1,6 +1,6 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes, scrypt } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
 
-import type { VaultPartition, VaultRecoveryKind } from '@shared/ipc/schemas/vault'
+import type { VaultPartition } from '@shared/ipc/schemas/vault'
 
 export { formatMaskedHint } from './vaultMask'
 
@@ -8,9 +8,6 @@ const algorithm = 'aes-256-gcm'
 const keyLength = 32
 const ivLength = 12
 const tagLength = 16
-const saltLength = 16
-const scryptOptions = { N: 131072, r: 8, p: 1, maxmem: 268435456 }
-
 export interface VaultSecretIdentity {
   partition: VaultPartition
   secretKey: string
@@ -90,44 +87,6 @@ export function decryptSecretPayload(vmk: Buffer, identity: VaultSecretIdentity,
   }
 }
 
-function deriveWrappingKey(secret: string, salt: Buffer): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    scrypt(secret, salt, keyLength, scryptOptions, (error, key) => {
-      if (error) reject(error)
-      else resolve(key)
-    })
-  })
-}
-
-function slotContext(slotKind: VaultRecoveryKind) {
-  return Buffer.from(JSON.stringify({ v: 1, slotKind }))
-}
-
-export async function wrapVmkWithSecret(vmk: Buffer, secret: string, kind: VaultRecoveryKind) {
-  const salt = randomBytes(saltLength)
-  const key = await deriveWrappingKey(secret, salt)
-  try {
-    return { wrappedVmk: wrap(key, slotContext(kind), vmk), salt: salt.toString('base64') }
-  } finally {
-    key.fill(0)
-  }
-}
-
-export async function unwrapVmkWithSecret(wrappedVmk: Buffer, salt: string, secret: string, kind: VaultRecoveryKind) {
-  const bytes = Buffer.from(salt, 'base64')
-  if (bytes.length !== saltLength || bytes.toString('base64') !== salt) throw new Error('Invalid vault salt')
-  const key = await deriveWrappingKey(secret, bytes)
-  try {
-    return unwrap(key, slotContext(kind), wrappedVmk)
-  } finally {
-    key.fill(0)
-  }
-}
-
 export function computeVmkFingerprint(vmk: Buffer): string {
   return createHmac('sha256', vmk).update('cherry-vault-vmk:v1').digest('hex')
-}
-
-export function generateRecoveryCode(): string {
-  return randomBytes(24).toString('base64url')
 }

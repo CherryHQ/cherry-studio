@@ -28,7 +28,7 @@ For ordinary markers, write to `app_state` only when **all three** hold:
 | Must it survive restarts?                                     | Yes             |
 | Would losing it repeat completed setup or reconciliation work? | Yes           |
 
-The vault requires a durable identity check. Preserve `vault:meta` through backup and restore even when migration is complete.
+The vault requires a durable identity check. Keep `vault:meta` with the local encrypted rows. A portable backup omits the device identity.
 
 Otherwise use another system:
 
@@ -73,7 +73,7 @@ cross-domain API.
 
 ### Disposability
 
-- Only a confirmed vault reset can delete `vault:meta`. If it is missing while slots, secrets or references remain, keep the vault locked.
+- Only the private backup copy drops `vault:meta` after it resolves the references. If it is missing while slots, secrets or references remain, keep the vault locked.
 
 - Except for the import namespace and vault metadata, keys are disposable: an owner may drop a key or switch to a new one at will. Orphaned rows in old installs are harmless — no reader means dead data.
 - **Exception:** a key recording an irreversible "done" event (e.g. a completed migration) must not be silently renamed once shipped. Existing installs would lose the "done" fact and re-run the flow. Keep the key, or read the old key as a fallback during the rename.
@@ -86,7 +86,7 @@ Every key currently in `app_state`. Add a row when introducing a key.
 
 | Key                   | Owner            | Value shape             | Notes                                                                                                                                                                                                       |
 | --------------------- | ---------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `vault:meta` | `VaultService` | `{ version: 1, vmkFingerprint: string, migrationV1CompletedAt: number or null }` | Retain the master key fingerprint and migration marker in backups. |
+| `vault:meta` | `VaultService` | `{ version: 1, vmkFingerprint: string, migrationV1CompletedAt: number or null }` | Verify the local key and track migration. Restore creates a new local identity. |
 | `seed:<name>`         | `SeedRunner`     | `{ version: string }`   | Seeding journal, one row per seeder. See [Database Seeding Guide](./database-seeding-guide.md).                                                                                                              |
 | `seedRunner:bootstrapCompleted` | `SeedRunner` | `{ completedAt: number }` | Bootstrap-window marker — set after the first fully-successful seeding pass; `bootstrap-only` seeders never run once present. Done-event key (see Disposability exception): never rename once shipped. |
 | `fileManager:contentMetadataGeneration` | `FileManager` | `{ version: number }` | Trust generation for internal-file `size` / `contentHash`; a version change atomically invalidates old hashes before background reconciliation. |

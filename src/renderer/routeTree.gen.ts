@@ -59,7 +59,6 @@ import { Route as SettingsQuickAssistantRouteImport } from './routes/settings/qu
 import { Route as SettingsScheduledTasksRouteImport } from './routes/settings/scheduled-tasks'
 import { Route as SettingsScreenshotRouteImport } from './routes/settings/screenshot'
 import { Route as SettingsSearchRouteImport } from './routes/settings/search'
-import { Route as SettingsSecurityRouteImport } from './routes/settings/security'
 import { Route as SettingsSelectionAssistantRouteImport } from './routes/settings/selection-assistant'
 import { Route as SettingsShortcutRouteImport } from './routes/settings/shortcut'
 import { Route as SettingsSkillsRouteImport } from './routes/settings/skills'
@@ -349,11 +348,6 @@ const SettingsSearchRoute = SettingsSearchRouteImport.update({
   path: '/search',
   getParentRoute: () => SettingsRoute,
 } as any)
-const SettingsSecurityRoute = SettingsSecurityRouteImport.update({
-  id: '/security',
-  path: '/security',
-  getParentRoute: () => SettingsRoute,
-} as any)
 const SettingsSelectionAssistantRoute =
   SettingsSelectionAssistantRouteImport.update({
     id: '/selection-assistant',
@@ -600,7 +594,6 @@ export interface FileRoutesByFullPath {
   '/settings/scheduled-tasks': typeof SettingsScheduledTasksRouteWithChildren
   '/settings/screenshot': typeof SettingsScreenshotRoute
   '/settings/search': typeof SettingsSearchRoute
-  '/settings/security': typeof SettingsSecurityRoute
   '/settings/selection-assistant': typeof SettingsSelectionAssistantRoute
   '/settings/shortcut': typeof SettingsShortcutRoute
   '/settings/skills': typeof SettingsSkillsRouteWithChildren
@@ -685,7 +678,6 @@ export interface FileRoutesByTo {
   '/settings/quick-assistant': typeof SettingsQuickAssistantRoute
   '/settings/screenshot': typeof SettingsScreenshotRoute
   '/settings/search': typeof SettingsSearchRoute
-  '/settings/security': typeof SettingsSecurityRoute
   '/settings/selection-assistant': typeof SettingsSelectionAssistantRoute
   '/settings/shortcut': typeof SettingsShortcutRoute
   '/settings/subscription': typeof SettingsSubscriptionRoute
@@ -775,7 +767,6 @@ export interface FileRoutesById {
   '/settings/scheduled-tasks': typeof SettingsScheduledTasksRouteWithChildren
   '/settings/screenshot': typeof SettingsScreenshotRoute
   '/settings/search': typeof SettingsSearchRoute
-  '/settings/security': typeof SettingsSecurityRoute
   '/settings/selection-assistant': typeof SettingsSelectionAssistantRoute
   '/settings/shortcut': typeof SettingsShortcutRoute
   '/settings/skills': typeof SettingsSkillsRouteWithChildren
@@ -867,7 +858,6 @@ export interface FileRouteTypes {
     | '/settings/scheduled-tasks'
     | '/settings/screenshot'
     | '/settings/search'
-    | '/settings/security'
     | '/settings/selection-assistant'
     | '/settings/shortcut'
     | '/settings/skills'
@@ -952,7 +942,6 @@ export interface FileRouteTypes {
     | '/settings/quick-assistant'
     | '/settings/screenshot'
     | '/settings/search'
-    | '/settings/security'
     | '/settings/selection-assistant'
     | '/settings/shortcut'
     | '/settings/subscription'
@@ -1041,7 +1030,6 @@ export interface FileRouteTypes {
     | '/settings/scheduled-tasks'
     | '/settings/screenshot'
     | '/settings/search'
-    | '/settings/security'
     | '/settings/selection-assistant'
     | '/settings/shortcut'
     | '/settings/skills'
@@ -1437,13 +1425,6 @@ declare module '@tanstack/react-router' {
       path: '/search'
       fullPath: '/settings/search'
       preLoaderRoute: typeof SettingsSearchRouteImport
-      parentRoute: typeof SettingsRoute
-    }
-    '/settings/security': {
-      id: '/settings/security'
-      path: '/security'
-      fullPath: '/settings/security'
-      preLoaderRoute: typeof SettingsSecurityRouteImport
       parentRoute: typeof SettingsRoute
     }
     '/settings/selection-assistant': {
@@ -1892,7 +1873,6 @@ interface SettingsRouteChildren {
   SettingsScheduledTasksRoute: typeof SettingsScheduledTasksRouteWithChildren
   SettingsScreenshotRoute: typeof SettingsScreenshotRoute
   SettingsSearchRoute: typeof SettingsSearchRoute
-  SettingsSecurityRoute: typeof SettingsSecurityRoute
   SettingsSelectionAssistantRoute: typeof SettingsSelectionAssistantRoute
   SettingsShortcutRoute: typeof SettingsShortcutRoute
   SettingsSkillsRoute: typeof SettingsSkillsRouteWithChildren
@@ -1934,7 +1914,6 @@ const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsScheduledTasksRoute: SettingsScheduledTasksRouteWithChildren,
   SettingsScreenshotRoute: SettingsScreenshotRoute,
   SettingsSearchRoute: SettingsSearchRoute,
-  SettingsSecurityRoute: SettingsSecurityRoute,
   SettingsSelectionAssistantRoute: SettingsSelectionAssistantRoute,
   SettingsShortcutRoute: SettingsShortcutRoute,
   SettingsSkillsRoute: SettingsSkillsRouteWithChildren,
