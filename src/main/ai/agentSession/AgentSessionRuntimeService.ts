@@ -24,7 +24,7 @@ import {
   createToolMediaBackfillJobHandler,
   enqueueToolMediaBackfill,
   TOOL_MEDIA_BACKFILL_JOB
-} from '@main/ai/contextBuild/toolMediaBackfillJobHandler'
+} from '@main/ai/agentSession/tasks/toolMediaBackfillJobHandler'
 import {
   externalizePersistedAgentSessionToolMedia,
   hasInlineToolOutputMedia
