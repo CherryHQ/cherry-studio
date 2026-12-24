@@ -14,11 +14,46 @@ sources:
 
 Cherry Studio can run five model tasks on the user's own machine: knowledge-base
 embedding, PaddleOCR text recognition, speech recognition with FunASR Nano or Qwen3-ASR, speech synthesis with Qwen3-TTS or Kokoro,
-and local chat through llama.cpp (GGUF) or MLX (Apple Silicon, macOS 26.2+). Their model
+and local chat through llama.cpp (GGUF), MLX (Apple Silicon, macOS 26.2+) or Ryzen Hybrid Bridge (Windows and Linux x64). Their model
 bundles and required native runtimes are fetched on demand rather than shipped in the installer.
 
-One module owns the whole path: what can be installed, how bytes get onto disk safely,
-how they come off again, and how inference runs over them once they are there.
+## Where local inference fits
+
+The [AI pipeline](./core-architecture.md) owns conversation state, streaming and persistence. The [Agent session driver](./agent-session-runtime.md) can own its own model connection. When it calls Cherry's gateway, the driver retains tool execution and continuation. The diagram follows requests that select the local provider.
+
+```mermaid
+flowchart TD
+  Chat[Chat via AiStreamManager] --> SDK[AI SDK model call]
+  Agent[Agent driver] -->|when routed through Cherry| Gateway
+  Gateway --> SDK
+  SDK --> Provider[LocalLlmProvider]
+  Provider -->|GenerationRequest| LLM[LlmInferenceService]
+  LLM -->|typed worker request| Worker[inference.llm utility process]
+  Worker --> Native[Native binding, llama-server or Ryzen stdio]
+  Native --> Worker
+  Worker -->|generation events| LLM
+  LLM --> Provider
+  Provider -->|AI SDK stream parts| SDK
+```
+
+The provider extension in `src/main/ai/provider/extensions.ts` registers `provider/custom/localLlm`. The provider translates messages, tool definitions and generation options into the local chat contract. The worker handles engine-specific protocols. Reasoning, text, tool calls and usage return through the existing AI SDK path. A local engine can use stdio without exposing an HTTP endpoint to the Agent.
+
+Settings use a separate management path through IpcApi and `LocalModelService`. The service combines Provider Registry candidates with installed and pending records, coordinates `BundleInstaller` and `RuntimeArtifactManager`, and synchronizes model registration. Both management and inference consult the installed files and runtime dependencies. Embedding, OCR, ASR and TTS use their own task contracts and workers.
+
+## From a chat model ID to a running model
+
+A catalog entry, an installation and a loaded model answer different questions.
+
+| Question | Current source of truth |
+| --- | --- |
+| What can I install? | Provider Registry joins a model release to a compatible runtime for the target platform. A catalog refresh can change the offer. |
+| What have I installed? | The local manifest pins the release. Storage checks its files and dependencies before use. |
+| What does a local provider selection run? | The local AI SDK provider resolves the selected model ID. The installed bundle determines the engine. |
+| What occupies memory? | The chat worker holds the resident model. The inference service checks its bundle ID and runtime profile before reuse. |
+
+For example, the Ryzen Qwen3.5 4B definition lists one GGUF and one engine binding. Generation expands it into separate Linux and Windows x64 release IDs. Both reference the same weight digest. The installer still stores files under each bundle, so matching digests alone do not provide cross-bundle deduplication.
+
+Updating the runtime can reuse verified weights. Loading creates or reuses resident state. Offloading releases that state and keeps the installation available for the next request. Removing the bundle deletes its installation. See [Local chat](#local-chat) for worker behavior and the [execution architecture proposal](../../../../.agents/notes/proposed/architecture/2026-12-25-local-inference-execution.md#deployment-and-instance-boundaries) for the proposed separation of model selection, execution and shared storage.
 
 ## Layout
 
@@ -515,8 +550,8 @@ projector and video decoder directory. The in-process node-llama-cpp engine uses
 initialization data. Rebuild the utility process with `pnpm build:utility-process` and restart
 Electron after changing this protocol.
 
-GGUF releases of Qwen3.5, Qwen3.6, Qwen3.8 and Gemma 4
-use the pinned llama.cpp server with a matching multimodal projector. The worker starts one
+GGUF releases of Qwen3.5, Qwen3.6, Qwen3.8 and Gemma 4 that include a multimodal projector
+use the pinned llama.cpp server. The text-only [Ryzen release](#ryzen-hybrid-bridge) uses its own stdio worker. The worker starts one
 authenticated server on loopback. Its stdin is tied to the worker lifetime. Windows and Linux
 x64 use the Vulkan build with CPU backends. Apple Silicon uses Metal. The installer verifies
 both the runtime archive and the projector. Retries reuse verified files within the same file set. A replacement uses its own directory while the previous installation remains available. The same installation downloads pinned `ffmpeg` and `ffprobe` binaries into the application toolchain.
@@ -537,10 +572,13 @@ packaged verification before its models can earn a hardware recommendation.
 The process differs from the other tasks because a chat model is large and conversations
 are long:
 
-- Cancelling an active request stops generation and leaves resident weights available to the next request.
+- Cancellation can preserve resident weights when the adapter can reuse the session. Ryzen discards its session on abort.
+- Manual load and generation both apply the selected model's `idleUnloadMinutes` to the chat worker.
   Enter the idle timeout for each chat model in whole minutes, up to 35,791. The default is 10, and 0 disables
   idle unloading. Changing the timeout while the model is idle starts a new countdown.
-  New requests cancel the countdown and start a fresh one when inference finishes.
+  The host checks pending calls and open streams. Work sent to the worker cancels the countdown.
+  It restarts after the last call or stream closes. Time spent waiting for a tool or approval outside
+  the worker counts as idle. The next model call can reload the weights.
   Unloading frees the inference process and leaves the downloaded files available for the next request.
   Quitting Cherry Studio unloads all resident local models even when the idle timeout is disabled.
   Closing the window to the tray keeps the configured idle timeout in effect.

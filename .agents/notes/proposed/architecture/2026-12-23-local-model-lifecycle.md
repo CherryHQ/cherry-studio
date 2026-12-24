@@ -25,7 +25,7 @@ Static review of [#28156](https://github.com/CherryHQ/cherry-studio/pull/28156) 
 
 ## Proposal
 
-Implement on [#29761](https://github.com/CherryHQ/cherry-studio/pull/29761). Provider Registry publishes `local-models.json` independently of provider overrides, sharing the GGUF release definitions, bundled snapshot and compatibility checks. Desktop owns paths, installation state and runtime selection. The original PR order below documents dependencies.
+Installed manifests, separation of catalog candidates from local installations and shared runtime installation coordination landed in [#29761](https://github.com/CherryHQ/cherry-studio/pull/29761) at `e9506bde77f6`. This record retains the original proposal and AC1–AC9. Hardware and fault-injection evidence remains incomplete. See [local inference execution corrections](2026-12-25-local-inference-execution.md) for the follow-up scope and its own acceptance criteria. The PR order below records the original dependencies.
 
 ### Order dependencies before fixing each original PR
 
