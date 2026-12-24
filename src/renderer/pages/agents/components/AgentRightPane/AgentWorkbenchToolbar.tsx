@@ -87,9 +87,11 @@ function ToolbarPinButton({
 }
 
 export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
-  detailsContent
+  detailsContent,
+  detailsIndicator
 }: {
   detailsContent: ReactNode
+  detailsIndicator?: 'warning' | 'active' | null
 }) {
   const { t } = useTranslation()
   const { dockState, pinnedTools, openTool, closeGroupAndRestoreFocus, reorderPins, togglePin, setCustomizeOpen } =
@@ -216,7 +218,9 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
         />
       )}
 
-      <AgentSessionDetailsToggle buttonClassName={cn(toolbarButtonClass, 'hover:bg-accent/70 hover:text-foreground')}>
+      <AgentSessionDetailsToggle
+        indicator={detailsIndicator}
+        buttonClassName={cn(toolbarButtonClass, 'hover:bg-accent/70 hover:text-foreground')}>
         {detailsContent}
       </AgentSessionDetailsToggle>
 

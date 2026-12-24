@@ -202,6 +202,7 @@ vi.mock('@renderer/hooks/agent/useAgent', () => ({
 }))
 
 vi.mock('@renderer/hooks/agent/useSession', () => ({
+  useSession: () => ({ session: undefined, isLoading: false, mutate: vi.fn() }),
   useUpdateSession: () => updateSessionMock
 }))
 

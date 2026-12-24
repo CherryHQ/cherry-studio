@@ -20,7 +20,13 @@ export function buildPiAgentPrompt({
   ...prompt
 }: Pick<
   BuildAgentPromptOptions,
-  'workspacePath' | 'agentDataPath' | 'effectiveLanguage' | 'modelName' | 'instructionsSlot' | 'pluginContext'
+  | 'workspacePath'
+  | 'agentDataPath'
+  | 'effectiveLanguage'
+  | 'modelName'
+  | 'instructionsSlot'
+  | 'pluginContext'
+  | 'subagentDelegation'
 > & {
   agent: BuildAgentPromptOptions['agent'] & Pick<AgentEntity, 'type'>
   channelLinked: boolean

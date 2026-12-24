@@ -15,18 +15,27 @@ import { getShellEnv } from '@main/utils/shellEnv'
 import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 
 import { acquireLocalAgentBrowserLease } from '../../mcp/localAgentBrowserBridge'
-import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import type { LocalAgentBrowserLease, LocalAgentMcpLease } from '../../mcp/LocalAgentMcpBridgeService'
+import { acquireLocalAgentSubagentLease, LOCAL_AGENT_SUBAGENT_SERVER_NAME } from '../../mcp/localAgentSubagentBridge'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection } from '../LocalConnection'
 import { localContent } from '../localContent'
+import { stripUnmountedSubagentPrompt } from '../LocalRuntimeDriver'
 import { withRuntimeSkillPrompt } from '../skillCommands'
-import type { AgentRuntimeInput, AgentRuntimeUserInput } from '../types'
+import type { AgentRuntimeInput, AgentRuntimeUserInput, LocalRuntimeConnectInput } from '../types'
 import { cursorCredentialSelection } from './cursorDriver'
+
+type CursorStartOptions = Pick<
+  LocalRuntimeConnectInput,
+  'systemPrompt' | 'optionalSystemPrompt' | 'optionalSubagentPrompt'
+>
 
 export class CursorConnection extends LocalConnection {
   private agent?: ResourceLease<SDKAgent>
   private modelForEffort?: NonNullable<Awaited<ReturnType<typeof openCursorSession>>['effort']>['modelFor']
   private browser?: LocalAgentBrowserLease
+  private subagent?: LocalAgentMcpLease
+  private pendingFallbackInstructions?: string
   private get mode() {
     const currentValue = this.localSessionInfo.mode?.currentValue
     return (
@@ -55,7 +64,16 @@ export class CursorConnection extends LocalConnection {
     }
   }
 
-  async start(cwd: string, resume?: string): Promise<this> {
+  async start(cwd: string, resume?: string, options?: CursorStartOptions): Promise<this> {
+    try {
+      return await this.doStart(cwd, resume, options)
+    } catch (error) {
+      await this.close().catch(() => {})
+      throw error
+    }
+  }
+
+  private async doStart(cwd: string, resume?: string, options?: CursorStartOptions): Promise<this> {
     this.abort.signal.throwIfAborted()
     const model = resolveCursorModelId(this.config.nativeModel)
     this.localSessionInfo.activeModel = { id: model }
@@ -64,15 +82,57 @@ export class CursorConnection extends LocalConnection {
     if (!this.headless)
       this.localSessionInfo.mode = { ...CURSOR_PERMISSION_MODES, options: [...CURSOR_PERMISSION_MODES.options] }
     this.supportedCommands = []
-    this.browser = await acquireLocalAgentBrowserLease({
-      sessionId: this.sessionId,
-      agentId: this.agentId,
-      config: this.config,
-      headless: this.headless,
-      signal: this.abort.signal,
-      permissionMode: () => this.mode.permissionMode
-    })
+    await Promise.all([
+      Promise.resolve(
+        acquireLocalAgentBrowserLease({
+          sessionId: this.sessionId,
+          agentId: this.agentId,
+          config: this.config,
+          headless: this.headless,
+          signal: this.abort.signal,
+          permissionMode: () => this.mode.permissionMode
+        })
+      ).then((lease) => {
+        this.browser = lease
+      }),
+      Promise.resolve(
+        acquireLocalAgentSubagentLease({
+          sessionId: this.sessionId,
+          agentId: this.agentId,
+          headless: this.headless,
+          signal: this.abort.signal,
+          isReadOnly: () => this.mode.permissionMode === 'plan'
+        })
+      ).then((lease) => {
+        this.subagent = lease
+      })
+    ])
     this.abort.signal.throwIfAborted()
+    const effectiveOptionalSystemPrompt = stripUnmountedSubagentPrompt(
+      options?.optionalSystemPrompt,
+      options?.optionalSubagentPrompt,
+      Boolean(this.subagent)
+    )
+    const effectiveOptionalSubagentPrompt = this.subagent ? options?.optionalSubagentPrompt : undefined
+    const explicitPrompt =
+      typeof options?.systemPrompt === 'string' ? options.systemPrompt : options?.systemPrompt?.text
+    const resumeSubagentPrompt = resume ? effectiveOptionalSubagentPrompt?.trim() : undefined
+    this.pendingFallbackInstructions = explicitPrompt?.trim()
+      ? explicitPrompt.trim()
+      : resume
+        ? resumeSubagentPrompt
+          ? `<system-reminder>\nSession subagent configuration is active for this conversation. Follow these delegation instructions for this and subsequent turns instead of earlier turns' native subagent behavior:\n\n${resumeSubagentPrompt}\n</system-reminder>`
+          : undefined
+        : effectiveOptionalSystemPrompt?.trim() || undefined
+    const mcpServers = {
+      ...(this.subagent && {
+        [LOCAL_AGENT_SUBAGENT_SERVER_NAME]: {
+          type: 'http' as const,
+          url: this.subagent.url,
+          headers: this.subagent.headers
+        }
+      })
+    }
     const { agent, effort, lease } = await openCursorSession({
       cwd,
       env: this.config.env,
@@ -82,7 +142,8 @@ export class CursorConnection extends LocalConnection {
       agentId: resume,
       headless: this.headless,
       signal: this.abort.signal,
-      browser: this.browser && { type: 'http', url: this.browser.url, headers: this.browser.headers }
+      browser: this.browser && { type: 'http' as const, url: this.browser.url, headers: this.browser.headers },
+      ...(Object.keys(mcpServers).length > 0 && { mcpServers })
     }).catch((error: unknown) => {
       if (resume && error instanceof Error && 'code' in error && error.code === 'agent_not_found')
         throw new LocalAgentSessionRestoreError(error.message, { cause: error })
@@ -129,8 +190,11 @@ export class CursorConnection extends LocalConnection {
   async send(input: AgentRuntimeUserInput) {
     const message = await withRuntimeSkillPrompt(this.sessionId, input.message)
     const parts = await localContent({ ...input, message }, true)
+    const rawText = parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
+    const prefix = this.pendingFallbackInstructions
+    if (prefix) this.pendingFallbackInstructions = undefined
     const prompt = {
-      text: parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'),
+      text: prefix ? (rawText ? `${prefix}\n\n${rawText}` : prefix) : rawText,
       images: parts.flatMap((part) => (part.type === 'image' ? [{ data: part.data, mimeType: part.mimeType }] : []))
     }
     const agent = this.agent?.resource
@@ -284,7 +348,12 @@ export class CursorConnection extends LocalConnection {
       }
     } finally {
       await this.agent?.release()
-      await this.browser?.dispose()
+      this.pendingFallbackInstructions = undefined
+      const browser = this.browser
+      this.browser = undefined
+      const subagent = this.subagent
+      this.subagent = undefined
+      await Promise.all([browser?.dispose(), subagent?.dispose()])
     }
   }
 }

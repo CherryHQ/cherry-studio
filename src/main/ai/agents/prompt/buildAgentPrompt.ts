@@ -1,10 +1,16 @@
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { loadBuiltinAgentDefinition, provisionBuiltinAgent } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
+import {
+  buildSubagentRosterPrompt,
+  resolveConfiguredSubagentsFromConfig
+} from '@main/ai/agentSession/subagentDelegation'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { builtinMcpGuidanceWithServers } from '@main/services/plugins/builtinAgentPlugins'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { type AgentPromptOverrides, isEditablePromptSection } from '@shared/ai/agentPromptSections'
+import { AGENT_DELEGATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
+import type { AgentSubagentDelegation } from '@shared/ai/agentSubagentDelegation'
 import { CONFIG_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -61,7 +67,7 @@ export interface BuildAgentPromptOptions {
   workspacePath: string
   workspaceType?: AgentWorkspaceType
   agentDataPath: string
-  agent: Pick<AgentEntity, 'instructions' | 'configuration' | 'modelName' | 'name'>
+  agent: Pick<AgentEntity, 'instructions' | 'configuration' | 'modelName' | 'name'> & { id?: string }
   /** Formats a model-facing call reference when the session can reach the tool. */
   referenceTool?: (server: string, tool: string) => string | undefined
   toolCallHint?: string
@@ -88,6 +94,8 @@ export interface BuildAgentPromptOptions {
   overrides?: AgentPromptOverrides
   /** Pre-collected plugin context (`null` omits the block; when omitted, `collectAgentPluginContext` runs). */
   pluginContext?: string | null
+  /** Session-level delegated subagent roster and per-subagent overrides. */
+  subagentDelegation?: AgentSubagentDelegation | null
 }
 
 const promptBuilder = new PromptBuilder()
@@ -112,7 +120,8 @@ export async function buildAgentPrompt({
   modelName,
   instructionsSlot,
   overrides = agent.configuration?.prompt_overrides,
-  pluginContext
+  pluginContext,
+  subagentDelegation
 }: BuildAgentPromptOptions): Promise<AgentRuntimePrompt> {
   const builtinRole = agent.configuration?.builtin_role as string | undefined
   const isAssistant = builtinRole === 'assistant'
@@ -155,6 +164,9 @@ export async function buildAgentPrompt({
         ? parts.base
         : { kind: 'custom', content: '' }
 
+  const subagentsPrompt = referenceTool?.(CHERRY_MCP_SERVER.WORKSPACE, AGENT_DELEGATE_TOOL_NAME)
+    ? resolveSubagentPrompt(subagentDelegation, agent.id)
+    : undefined
   const guidanceEntries = builtinMcpGuidanceWithServers({
     bootstrap: parts.bootstrap,
     includeKnowledgeCitations,
@@ -192,6 +204,7 @@ export async function buildAgentPrompt({
             ? (pluginContext ?? undefined)
             : await collectAgentPluginContext(workspacePath)
       ],
+      ['subagents', 'live', subagentsPrompt],
       ['language', 'setting', getLanguageInstruction(agent, effectiveLanguage)]
     ] satisfies (readonly [string, AgentPromptBlockKind, string | undefined])[]
   ).flatMap(([key, kind, text]) => (text ? [{ key, kind, text }] : []))
@@ -227,6 +240,14 @@ The following Agent System Prompt is the authoritative user-configured definitio
 <agent_instructions>
 ${instructions}
 </agent_instructions>`
+}
+
+function resolveSubagentPrompt(
+  rawDelegation: AgentSubagentDelegation | null | undefined,
+  agentId?: string
+): string | undefined {
+  const members = resolveConfiguredSubagentsFromConfig(rawDelegation, agentId)
+  return members.length > 0 ? buildSubagentRosterPrompt(members) : undefined
 }
 
 function getLanguageInstruction(agent: Pick<AgentEntity, 'configuration'>, effectiveLanguage?: string | null): string {

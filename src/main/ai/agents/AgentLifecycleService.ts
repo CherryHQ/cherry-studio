@@ -347,8 +347,9 @@ export class AgentLifecycleService extends BaseService {
   restoreSession(id: string) {
     return this.runOperation('restore-session:' + id, () =>
       this.sessionLocks.runExclusive(id, async () => {
+        const workspaceScopeIds = [id, ...agentSessionService.listDelegatedChildIds([id])]
         const workspaces = agentSessionService
-          .listSystemWorkspaceSessions([id])
+          .listSystemWorkspaceSessions(workspaceScopeIds)
           .filter((workspace) => workspace.deletedAt !== null)
         const archiveHold = this.acquireWorkspaceArchiveHold(workspaces)
         try {
@@ -626,7 +627,8 @@ export class AgentLifecycleService extends BaseService {
   ): Promise<{ deletedIds: string[] }> {
     const deleteSessions = async () => {
       await application.get('AgentDelegationService').cancelOwnedBy(ids)
-      const workspaces = agentSessionService.listSystemWorkspaceSessions(ids)
+      const workspaceScopeIds = [...new Set([...ids, ...agentSessionService.listDelegatedChildIds(ids)])]
+      const workspaces = agentSessionService.listSystemWorkspaceSessions(workspaceScopeIds)
       const tokensBySession = permanent
         ? agentSessionMessageService.listRuntimeResumeTokensBySession(ids)
         : new Map<string, Set<string>>()

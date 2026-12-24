@@ -145,7 +145,10 @@ describe('Session tree populated branch upgrade', () => {
       last_pos: 2,
       local_model: null,
       environment_id: null,
-      completed_at: null
+      completed_at: null,
+      delegated_by_session_id: null,
+      is_delegated_subagent: 0,
+      subagent_delegation: null
     }
     // 0061 moves the task reuse flag into agent_task_conversation.
     delete sessionAfter.is_task_reuse_target

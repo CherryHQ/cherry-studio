@@ -27,15 +27,15 @@ Status: proposed
 
 智能体服务作为唯一配置所有者。直接聊天和委派工作使用同一个已启用 Agent、配置的可执行文件、原生模型及环境。驱动已注册不等于二进制、凭据或模型已经就绪。发现列表只提供已启用的本地目标，如实报告配置和就绪状态；开始执行前再次检查启用状态并调用驱动验证。
 
-在现有 Cherry 工具界面增加一个明确的 `agent_delegate` 入口。它接受不可变的目标 Agent ID、任务文本，以及显式的已有工作目录 ID 或使用调用方工作目录的选择。创建专用目标会话后立即返回持久化请求 ID 和会话 ID，异步交付一次终态结果。默认使用调用方工作目录；没有用户项目时使用新的托管目录。项目不存在或已删除时拒绝执行，不回退到目标上次使用的项目。执行前的委派审批明确展示目标和项目。
+在 Cherry 工具界面增加统一的 `agent_delegate` 入口，由主进程单一子智能体名册解析与派发模块承载。内置 Cherry 运行时通过 `workspace` MCP 暴露该工具；显式配置了会话级 `subagent_delegation` 的交互式本地 Agent 会话通过会话作用域回环 `cherry-subagents` MCP 桥接（`agent_list`、`agent_delegate`、`delegation_cancel`、`delegation_respond_approval`）接入 Codex、Claude Code、Cursor 以及未声明 `sessionMcp: 'unsupported'` 的 ACP 预设，不改写磁盘上的用户全局 CLI 配置文件。`agent_delegate` 接受可选的目标 Agent ID（省略时回退到会话配置的默认或唯一已启用子智能体）、任务文本、可选任务标题及可选的显式用户工作目录 ID。它创建独立的隐藏子智能体会话（`is_delegated_subagent = 1`，附带可空溯源外键 `delegated_by_session_id`），立即返回持久化请求 ID 与会话 ID，并异步交付一次终态结果。默认继承调用方工作目录及活跃的 worktree `environmentId`；无用户项目时创建新的托管 `system` 目录。项目不存在或已删除时拒绝执行，不回退到目标上次使用的项目。
 
-普通 `session_create` 和 `session_send` 保持现有目录和无人值守语义。委派显式启用，且限制为单跳。首批调用方是已经暴露 Cherry 工具的 Cherry 运行时；本地 Agent 是目标，不自动成为新增调用方。不向原生 CLI 配置注入 Cherry 工具，也不承诺每个 ACP Agent 都能继续委派。
+普通 `session_create` 和 `session_send` 保持现有目录和无人值守语义。委派显式启用且限制为单跳：`is_delegated_subagent` 阻止递归委派、禁止在子会话挂载 `cherry-subagents`，并在来源会话被永久删除后仍将子会话隔离在侧边栏列表、最近会话恢复与跨会话搜索之外。声明 `sessionMcp: 'unsupported'` 的预设不挂载会话 MCP 桥接，也不注入子智能体委派提示词。
 
 ### Ownership, approvals and progress
 
 由纳入生命周期管理的宿主委派所有者编排创建、取消、父会话展示和恢复。复用运行时调度、原生连接、消息持久化及现有结果关联。`AgentSessionDeliveryService` 仍负责投递，不成为原生子智能体的所有者。复用已持久化的投递请求 ID、发送方/来源消息标识、接收会话和运行关联。只补充现有记录无法表达的带类型委派标记及控制元数据，不新增平行的任务表或执行引擎。如需修改 SQL schema，必须追加迁移并验证已有数据的数据库。
 
-发起会话展示目标、项目、进度及目标会话链接。复用已有消息/工具渲染与审批控件。目标的每项审批和受支持的结构化问题均通过真实目标会话和审批 ID 路由，同时显示来源任务。批准委派不等于批准目标工具。父轮次结束不能丢失目标待处理审批。确实没有响应者时沿用拒绝/不可用路径，不强制自动模式或绕过权限。
+发起会话通过紧凑的 `AgentDelegationCard` 展示目标身份、活跃模型、实时进度及打开右侧 `DelegatedSubagentChatPane` 的入口，原始子智能体完成回执与审批审查信封在主对话时间线中隐藏，由父 Agent 直接归纳呈现关键结果。符合条件的目标工具权限请求优先路由至活跃父会话通过 `delegation_respond_approval` 仲裁，并在超时、显式 `ask_user` 或父审查结束未决时升级为用户交互控件；结构化用户提问直接向用户展示，用户在侧边面板或远程访问中的直接审批会立即撤回父会话排队的审查轮次。批准委派不等于批准目标工具。父轮次结束不能丢失目标待处理审批。确实没有响应者时沿用拒绝/不可用路径，不强制自动模式，也不绕过无人值守只读沙箱。
 
 ### Stop, cancellation and recovery
 

@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { application } from '@application'
 import { ToolApprovalPromptSchema, type ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
 import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentService } from '@data/services/AgentService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle'
@@ -22,6 +24,7 @@ import { readCherryCallMeta } from '@shared/data/types/uiParts'
 import { CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 import { MB } from '@shared/utils/constants'
 
+import * as subagentBridge from '../../mcp/localAgentSubagentBridge'
 import { AcpConnection } from '../acp/AcpConnection'
 import {
   connect as connectAcp,
@@ -42,6 +45,7 @@ import { CodexSessionHost } from '../codex/CodexSessionHost'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { checkLocalAgent, listLocalAgentModels } from '../LocalRuntimeDriver'
+import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeEvent, AgentRuntimeUserInput } from '../types'
 import { localLaunch } from './fixtures/localLaunch'
 import { finalObservedParts, observedParts } from './observedParts'
@@ -2880,6 +2884,97 @@ describe('local protocol processes', () => {
       content: [{ type: 'text', text: 'Replace' }]
     })
     expect(overrideRestore.params.additionalDirectories).toEqual([extraDir])
+
+    const optionalLog = 'wire-optional-fallback.jsonl'
+    const optionalBase = fixtureConfig('acp', 'session-caps-none')
+    const { config: optionalConfig, target: optionalTarget } = localLaunch({
+      ...optionalBase,
+      env: { FIXTURE_LOG: path.join(cwd, optionalLog) }
+    })
+    const optionalConn = await connectAcp(
+      {
+        sessionId: 'session-optional',
+        agentId: 'agent',
+        modelId: 'runtime:agent',
+        localTarget: optionalTarget,
+        optionalSystemPrompt: 'Subagent roster instructions'
+      },
+      optionalConfig,
+      cwd
+    )
+    connections.push(optionalConn)
+    await optionalConn.send(input)
+    const optionalWire = await readWire(optionalLog)
+    const optionalCreate = optionalWire.find((message) => message.method === 'session/new')
+    expect(optionalCreate.params.systemPrompt).toBeUndefined()
+    const optionalPrompt = optionalWire.find((message) => message.method === 'session/prompt')
+    expect(optionalPrompt.params.prompt[0]).toEqual({ type: 'text', text: 'Subagent roster instructions\n\n' })
+
+    const resumeSubagentLog = 'wire-resume-subagent-fallback.jsonl'
+    const resumeSubagentBase = fixtureConfig('acp', 'session-caps-none')
+    const { config: resumeSubagentConfig, target: resumeSubagentTarget } = localLaunch({
+      ...resumeSubagentBase,
+      env: { FIXTURE_LOG: path.join(cwd, resumeSubagentLog) }
+    })
+    const subagentLeaseSpy = vi.spyOn(subagentBridge, 'acquireLocalAgentSubagentLease').mockResolvedValueOnce({
+      url: 'http://127.0.0.1:19999/mcp',
+      token: 'resume-subagent-token',
+      headers: { Authorization: 'Bearer resume-subagent-token' },
+      dispose: async () => {}
+    })
+    const resumeSubagentConn = await connectAcp(
+      {
+        sessionId: 'session-resume-subagent',
+        agentId: 'agent',
+        modelId: 'runtime:agent',
+        localTarget: resumeSubagentTarget,
+        resumeToken: 'native-session',
+        optionalSystemPrompt: 'Static agent instructions\n\nSubagent roster instructions',
+        optionalSubagentPrompt: 'Subagent roster instructions'
+      },
+      resumeSubagentConfig,
+      cwd
+    )
+    subagentLeaseSpy.mockRestore()
+    connections.push(resumeSubagentConn)
+    await resumeSubagentConn.send(input)
+    await resumeSubagentConn.send(input)
+    const resumeSubagentWire = await readWire(resumeSubagentLog)
+    const resumePrompts = resumeSubagentWire.filter((message) => message.method === 'session/prompt')
+    expect(resumePrompts).toHaveLength(2)
+    expect(resumePrompts[0].params.prompt[0].type).toBe('text')
+    expect(resumePrompts[0].params.prompt[0].text).toContain('<system-reminder>')
+    expect(resumePrompts[0].params.prompt[0].text).toContain('Subagent roster instructions')
+    expect(resumePrompts[0].params.prompt[0].text).not.toContain('Static agent instructions')
+    expect(resumePrompts[1].params.prompt[0].text).not.toContain('<system-reminder>')
+
+    const resumeStaticLog = 'wire-resume-static-only.jsonl'
+    const resumeStaticBase = fixtureConfig('acp', 'session-caps-none')
+    const { config: resumeStaticConfig, target: resumeStaticTarget } = localLaunch({
+      ...resumeStaticBase,
+      env: { FIXTURE_LOG: path.join(cwd, resumeStaticLog) }
+    })
+    const resumeStaticConn = await connectAcp(
+      {
+        sessionId: 'session-resume-static-only',
+        agentId: 'agent',
+        modelId: 'runtime:agent',
+        localTarget: resumeStaticTarget,
+        resumeToken: 'native-session',
+        optionalSystemPrompt: 'Static agent instructions'
+      },
+      resumeStaticConfig,
+      cwd
+    )
+    connections.push(resumeStaticConn)
+    await resumeStaticConn.send(input)
+    const resumeStaticWire = await readWire(resumeStaticLog)
+    const resumeStaticPrompt = resumeStaticWire.find((message) => message.method === 'session/prompt')
+    expect(
+      resumeStaticPrompt.params.prompt.every(
+        (part: { text?: string }) => !part.text?.includes('Static agent instructions')
+      )
+    ).toBe(true)
   })
 
   it.each(['permission', 'form', 'write', 'terminal', 'wait'])(
@@ -3421,6 +3516,73 @@ describe('local protocol processes', () => {
     } finally {
       binding.mockRestore()
       MockMainPreferenceServiceUtils.resetMocks()
+    }
+  })
+
+  it('always rebuilds interactive connections for unattended headless turns and when resolved subagent roster changes', async () => {
+    const baseConfig: LocalAgentConfiguration = {
+      presetId: 'qwen',
+      enabled: true,
+      executableOverride: process.execPath,
+      args: [fixture, 'acp', 'normal'],
+      env: { FIXTURE_LOG: path.join(cwd, 'wire-subagent-reconcile.jsonl') }
+    }
+    const launch = localLaunch(baseConfig)
+    const initialDelegation = { members: [{ agentId: 'sub-1', role: 'research' }] }
+    let subEnabled = false
+    const subName = 'Helper Subagent'
+    const getAgent = vi.spyOn(agentService, 'getAgent').mockImplementation((id) =>
+      id === 'sub-1'
+        ? ({
+            id: 'sub-1',
+            name: subName,
+            type: 'local',
+            localRuntime: { enabled: subEnabled, presetId: 'codex' }
+          } as any)
+        : undefined
+    )
+    const getDriver = vi
+      .spyOn(runtimeDriverRegistry, 'getAgentSessionDriver')
+      .mockReturnValue({ type: 'local', capabilities: ['agent-session'] } as any)
+    const target = {
+      ...launch.target,
+      subagentDelegation: initialDelegation,
+      subagentRoster: []
+    }
+
+    let currentDelegation: typeof initialDelegation | undefined = initialDelegation
+    const binding = vi
+      .spyOn(agentProviderService, 'getBinding')
+      .mockReturnValue({ ...launch.config, encryptedEnv: null })
+    const getDelegation = vi
+      .spyOn(agentSessionService, 'getSubagentDelegation')
+      .mockImplementation(() => currentDelegation)
+
+    try {
+      const conn = new AcpConnection('subagent-reconcile-session', 'agent-1', launch.config, target)
+      connections.push(conn)
+      await conn.start(cwd)
+
+      expect(await conn.reconcile({ headless: true })).toBe('rebuild')
+      expect(await conn.reconcile()).toBe('current')
+
+      // Enabling the configured subagent without touching session.subagentDelegation must rebuild to mount MCP
+      subEnabled = true
+      expect(await conn.reconcile()).toBe('rebuild')
+
+      subEnabled = false
+      expect(await conn.reconcile()).toBe('current')
+
+      currentDelegation = { members: [{ agentId: 'sub-2', role: 'reviewer' }] }
+      expect(await conn.reconcile()).toBe('rebuild')
+
+      currentDelegation = { members: [{ agentId: 'sub-1', role: 'research' }] }
+      expect(await conn.reconcile()).toBe('current')
+    } finally {
+      getAgent.mockRestore()
+      getDriver.mockRestore()
+      binding.mockRestore()
+      getDelegation.mockRestore()
     }
   })
 

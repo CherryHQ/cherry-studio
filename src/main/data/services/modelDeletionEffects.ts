@@ -1,8 +1,9 @@
-import { and, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import type { DbType } from '@data/db/types'
+import { AgentSubagentDelegationSchema, normalizeSubagentDelegation } from '@shared/ai/agentSubagentDelegation'
 
 const SQLITE_INARRAY_CHUNK = 500
 
@@ -53,6 +54,59 @@ export function clearSessionsUsingLocalModelsTx(
     }
   }
   return sessionIds
+}
+
+/**
+ * Strip deleted Cherry model overrides from per-session `subagent_delegation` configs.
+ * Both built-in `member.model` and Local Agent `member.localModel` (`kind === 'cherry'`)
+ * live in JSON without foreign keys and would otherwise fail child session creation.
+ */
+export function clearSessionsUsingSubagentDelegationModelsTx(
+  tx: Pick<DbType, 'select' | 'update'>,
+  uniqueModelIds: readonly string[]
+): string[] {
+  if (uniqueModelIds.length === 0) return []
+  const deletedSet = new Set(uniqueModelIds)
+  const rows = tx
+    .select({
+      id: agentSessionTable.id,
+      agentId: agentSessionTable.agentId,
+      subagentDelegation: agentSessionTable.subagentDelegation
+    })
+    .from(agentSessionTable)
+    .where(
+      and(isNotNull(agentSessionTable.subagentDelegation), sql`json_valid(${agentSessionTable.subagentDelegation})`)
+    )
+    .all()
+
+  const affectedSessionIds: string[] = []
+  for (const row of rows) {
+    const parsed = AgentSubagentDelegationSchema.safeParse(row.subagentDelegation)
+    if (!parsed.success) continue
+    let changed = false
+    const members = parsed.data.members.map((member) => {
+      let nextMember = member
+      if (nextMember.model && deletedSet.has(nextMember.model)) {
+        const { model: _removed, ...rest } = nextMember
+        nextMember = rest
+        changed = true
+      }
+      if (nextMember.localModel?.kind === 'cherry' && deletedSet.has(nextMember.localModel.modelId)) {
+        const { localModel: _removed, ...rest } = nextMember
+        nextMember = rest
+        changed = true
+      }
+      return nextMember
+    })
+    if (!changed) continue
+    const normalized = normalizeSubagentDelegation({ ...parsed.data, members }, row.agentId ?? undefined)
+    tx.update(agentSessionTable)
+      .set({ subagentDelegation: normalized ?? null })
+      .where(eq(agentSessionTable.id, row.id))
+      .run()
+    affectedSessionIds.push(row.id)
+  }
+  return affectedSessionIds
 }
 
 /** Publish model-deletion effects so model caches and affected session overrides refresh in every window. */

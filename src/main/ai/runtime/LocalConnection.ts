@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { DynamicToolUIPart, FinishReason } from 'ai'
@@ -12,6 +13,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
+import { subagentDelegationEquals } from '@shared/ai/agentSubagentDelegation'
 import {
   ElicitationFormSchema,
   elicitationChoices,
@@ -29,6 +31,7 @@ import {
   type LocalLaunchTarget
 } from '../agentSession/localContext'
 import { bindNativeInput } from '../agentSession/nativeSubmission'
+import { resolveConfiguredSubagentsFromConfig } from '../agentSession/subagentDelegation'
 import { contextRuntimeBackendKey } from '../agentSession/threadOwnership'
 import type {
   AgentRuntimeConnection,
@@ -126,6 +129,28 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     const current = agentProviderService.getBinding(this.agentId)
     if (!current?.enabled) return this.active ? 'rebuild' : 'invalid'
     if (this.closed) return 'rebuild'
+    if (!this.headless) {
+      let currentSubagentDelegation = this.target.subagentDelegation
+      let loadedCurrentDelegation = false
+      try {
+        currentSubagentDelegation = agentSessionService.getSubagentDelegation(this.sessionId)
+        loadedCurrentDelegation = true
+      } catch {
+        // Keep launch snapshot if session row is unavailable in isolated unit tests.
+      }
+      if (!subagentDelegationEquals(this.target.subagentDelegation, currentSubagentDelegation)) {
+        return 'rebuild'
+      }
+      if (loadedCurrentDelegation && (this.target.subagentDelegation || currentSubagentDelegation)) {
+        const expectedRoster =
+          this.target.subagentRoster ??
+          resolveConfiguredSubagentsFromConfig(this.target.subagentDelegation, this.agentId)
+        const currentRoster = resolveConfiguredSubagentsFromConfig(currentSubagentDelegation, this.agentId)
+        if (!isDeepStrictEqual(expectedRoster, currentRoster)) {
+          return 'rebuild'
+        }
+      }
+    }
     return localBindingMatches(
       this.target,
       current,

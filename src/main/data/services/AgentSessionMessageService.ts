@@ -92,6 +92,7 @@ import {
 import { AgentSessionCostSnapshotSchema, type AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
 import {
   AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES,
+  type AgentSessionDeliveryApprovalReview,
   type AgentSessionDeliveryEnvelope,
   type AgentSessionDeliveryError,
   type AgentSessionDeliveryOutcome,
@@ -102,6 +103,7 @@ import {
   type DeliveryPayload
 } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
@@ -137,12 +139,14 @@ import {
   coerceSearchRole,
   type MessageRuntimeStatsInput
 } from '@shared/data/types/message'
+import type { UniqueModelId } from '@shared/data/types/model'
 import {
   createScheduledRunReportPart,
   readCherryMeta,
   SCHEDULED_RUN_REPORT_PART_TYPE,
   ScheduledRunReportPartDataSchema
 } from '@shared/data/types/uiParts'
+import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { SerializedError } from '@shared/types/error'
 
 import { agentSessionContextService, type RootProjectionCheckpoint } from './AgentSessionContextService'
@@ -2118,7 +2122,9 @@ export class AgentSessionMessageService {
 
   search(query: SessionMessageContentSearchInput) {
     const db = application.get('DbService').getDb()
-    const messageSessionCondition = query.sessionId ? sql`sm.session_id = ${query.sessionId}` : sql`1 = 1`
+    const messageSessionCondition = query.sessionId
+      ? sql`sm.session_id = ${query.sessionId}`
+      : sql`s.is_delegated_subagent = 0`
 
     return searchWithCursor<SessionMessageSearchRow, SessionMessageContentSearchItem>({
       q: query.q,
@@ -2230,6 +2236,7 @@ export class AgentSessionMessageService {
         LEFT JOIN agent a ON a.id = s.agent_id
         WHERE s.type = 'conversation' AND agent_session_message_fts MATCH ${matchQuery}
           AND s.deleted_at IS NULL
+          AND s.is_delegated_subagent = 0
           AND json_extract(sm.data, '$.stagedFollowup') IS NULL
           AND ${agentCondition}
           AND ${addressableCondition}
@@ -2260,6 +2267,7 @@ export class AgentSessionMessageService {
           LEFT JOIN agent a ON a.id = s.agent_id
           WHERE s.type = 'conversation' AND agent_session_message_fts MATCH ${matchQuery}
             AND s.deleted_at IS NULL
+            AND s.is_delegated_subagent = 0
             AND json_extract(sm.data, '$.stagedFollowup') IS NULL
             AND ${agentCondition}
             AND ${addressableCondition}
@@ -2303,6 +2311,7 @@ export class AgentSessionMessageService {
           LEFT JOIN agent a ON a.id = s.agent_id
           WHERE s.type = 'conversation' AND ${agentCondition}
             AND s.deleted_at IS NULL
+            AND s.is_delegated_subagent = 0
             AND json_extract(sm.data, '$.stagedFollowup') IS NULL
             AND ${addressableCondition}
             AND ${sql.join(conditions, sql` AND `)}
@@ -4148,6 +4157,7 @@ export class AgentSessionMessageService {
    */
   acceptSessionDelivery(
     input: {
+      delegation?: true
       senderAgentId: string
       senderSessionId: string
       senderMessageId?: string
@@ -4157,6 +4167,7 @@ export class AgentSessionMessageService {
       autoApproveHeadlessTools?: boolean
       readonlyEventTurn?: boolean
       permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
+      approvalReview?: AgentSessionDeliveryApprovalReview
       beforePersist?: (tx: DbOrTx) => void
       onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
       scheduledRun?: AgentSessionScheduledRun
@@ -4219,6 +4230,114 @@ export class AgentSessionMessageService {
     }
   }
 
+  /**
+   * Count consecutive distinct subagent delegation waves along the active branch since the
+   * latest genuine human user message, ignoring paused/staged inputs and parallel fan-out.
+   */
+  countConsecutiveDelegationReplies(sessionId: string, headMessageId?: string): number {
+    const db = application.get('DbService').getDb()
+    let head: string | null | undefined = headMessageId
+    if (!head) {
+      try {
+        head = getAgentSessionHead(db, sessionId)
+      } catch {
+        return 0
+      }
+    }
+    if (!head) return 0
+
+    const ancestryIds = sql`(with recursive path(id, parent_id) as (
+      select id, parent_id from agent_session_message where session_id = ${sessionId} and id = ${head}
+      union
+      select m.id, m.parent_id from agent_session_message m join path p on m.id = p.parent_id
+        where m.session_id = ${sessionId}
+    ) select id from path)`
+
+    const rawPathRows = db
+      .select({
+        id: sessionMessagesTable.id,
+        parentId: sessionMessagesTable.parentId,
+        role: sessionMessagesTable.role,
+        status: sessionMessagesTable.status,
+        data: sessionMessagesTable.data,
+        delivery: sessionMessagesTable.delivery,
+        inReplyTo: sessionMessagesTable.deliveryInReplyTo
+      })
+      .from(sessionMessagesTable)
+      .where(and(eq(sessionMessagesTable.sessionId, sessionId), inArray(sessionMessagesTable.id, ancestryIds)))
+      .all()
+
+    const ordered = orderAgentSessionPath(rawPathRows, head)
+    let startIndex = 0
+    for (let index = ordered.length - 1; index >= 0; index -= 1) {
+      const row = ordered[index]
+      if (row.role === 'root') {
+        startIndex = index + 1
+        break
+      }
+      if (row.role !== 'user') continue
+      if (row.status === 'paused' || row.data?.stagedFollowup) continue
+      if (row.delivery?.approvalReview) continue
+      const hasReplyRef = Boolean(
+        row.inReplyTo || (row.delivery && 'inReplyTo' in row.delivery && row.delivery.inReplyTo)
+      )
+      if (row.delivery?.delegation && hasReplyRef) continue
+      startIndex = index + 1
+      break
+    }
+
+    const candidateReplies: Array<{ replyId: string; requestId: string | null; precedingTurnId: string }> = []
+    let lastAssistantId = 'initial'
+    for (let index = startIndex; index < ordered.length; index += 1) {
+      const row = ordered[index]
+      if (row.role === 'assistant') {
+        lastAssistantId = row.id
+        continue
+      }
+      if (row.role !== 'user' || row.status === 'paused' || row.data?.stagedFollowup || row.delivery?.approvalReview) {
+        continue
+      }
+      const replyTo =
+        row.inReplyTo ??
+        (row.delivery && 'inReplyTo' in row.delivery && typeof row.delivery.inReplyTo === 'string'
+          ? row.delivery.inReplyTo
+          : null)
+      if (row.delivery?.delegation && replyTo) {
+        candidateReplies.push({
+          replyId: row.id,
+          requestId: replyTo,
+          precedingTurnId: lastAssistantId
+        })
+      }
+    }
+    if (candidateReplies.length === 0) return 0
+
+    const requestIds = [
+      ...new Set(candidateReplies.map((item) => item.requestId).filter((id): id is string => Boolean(id)))
+    ]
+    const anchorByRequestId = new Map<string, string>()
+    for (const idChunk of chunk(requestIds, SQLITE_INARRAY_CHUNK)) {
+      const requests = db
+        .select({ id: sessionMessagesTable.id, data: sessionMessagesTable.data })
+        .from(sessionMessagesTable)
+        .where(inArray(sessionMessagesTable.id, idChunk))
+        .all()
+      for (const req of requests) {
+        const anchor = req.data?.deliveryReplyAnchor
+        if (typeof anchor === 'string' && anchor.trim()) {
+          anchorByRequestId.set(req.id, anchor)
+        }
+      }
+    }
+
+    const waves = new Set<string>()
+    for (const reply of candidateReplies) {
+      const anchor = reply.requestId ? anchorByRequestId.get(reply.requestId) : undefined
+      waves.add(anchor ? `anchor:${anchor}` : `turn:${reply.precedingTurnId}`)
+    }
+    return waves.size
+  }
+
   /** Atomically create a Session and persist its first durable delivery. */
   createSessionWithDelivery(
     input: {
@@ -4230,6 +4349,9 @@ export class AgentSessionMessageService {
       sessionName: string
       workspace: CreateAgentSessionInput['workspace']
       environmentId?: string | null
+      model?: UniqueModelId | null
+      localModel?: LocalAgentModelSelection | null
+      reasoningEffort?: ReasoningEffortOption
       replyPolicy?: AgentSessionDeliveryReplyPolicy
       scheduledRun?: AgentSessionScheduledRun
     } & DeliveryPayload
@@ -4263,13 +4385,15 @@ export class AgentSessionMessageService {
             {
               agentId: input.targetAgentId ?? input.senderAgentId,
               name: input.sessionName,
-              workspace: input.workspace
+              workspace: input.workspace,
+              ...(input.model ? { model: input.model } : {})
             },
             'conversation',
             Date.now(),
             null,
-            null,
-            input.environmentId ?? null
+            input.localModel ?? null,
+            input.environmentId ?? null,
+            input.delegation ? input.senderSessionId : null
           )
           const message = this.acceptSessionDeliveryTx(tx, {
             senderAgentId: input.senderAgentId,
@@ -4279,6 +4403,9 @@ export class AgentSessionMessageService {
             parts,
             replyPolicy: input.replyPolicy ?? 'completion',
             ...(input.delegation ? { delegation: true as const } : {}),
+            ...(input.reasoningEffort && input.reasoningEffort !== 'default'
+              ? { reasoningEffort: input.reasoningEffort }
+              : {}),
             ...(input.scheduledRun ? { scheduledRun: input.scheduledRun } : {})
           })
           return { sessionId: requestedSessionId, message, created: true }
@@ -4292,11 +4419,19 @@ export class AgentSessionMessageService {
     const session = agentSessionService.getById(persisted.sessionId)
     if (persisted.created) {
       notifyDataApiDataChange([
-        { endpoint: '/agent-sessions', kind: 'membership', entityIds: [persisted.sessionId] },
+        ...agentSessionReadModelEffects([persisted.sessionId], 'membership'),
+        ...(input.delegation
+          ? [{ endpoint: '/agent-sessions/:sessionId' as const, entityIds: [input.senderSessionId] }]
+          : []),
         ...(input.workspace.type === 'system'
           ? [{ endpoint: '/agent-workspaces' as const, kind: 'membership' as const, entityIds: [session.workspaceId] }]
           : []),
-        { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', entityIds: [persisted.message.id] }
+        {
+          endpoint: '/agent-sessions/:sessionId/messages',
+          kind: 'membership',
+          routeParams: { sessionId: persisted.sessionId },
+          entityIds: [persisted.message.id]
+        }
       ])
       if (input.scheduledRun) {
         agentTaskRunService.notifyRunChange(input.scheduledRun.taskId, input.scheduledRun.runId, 'projection')
@@ -4319,6 +4454,8 @@ export class AgentSessionMessageService {
       autoApproveHeadlessTools?: boolean
       readonlyEventTurn?: boolean
       permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
+      approvalReview?: AgentSessionDeliveryApprovalReview
+      reasoningEffort?: ReasoningEffortOption
       scheduledRun?: AgentSessionScheduledRun
     }
   ): AgentSessionMessageEntity {
@@ -4377,6 +4514,10 @@ export class AgentSessionMessageService {
       version: 1,
       ...(input.delegation ? { delegation: true } : {}),
       ...(input.scheduledRun ? { scheduledRun: input.scheduledRun } : {}),
+      ...(input.approvalReview ? { approvalReview: input.approvalReview } : {}),
+      ...(input.reasoningEffort && input.reasoningEffort !== 'default'
+        ? { reasoningEffort: input.reasoningEffort }
+        : {}),
       sender: senderIdentity,
       receiver: {
         agentId: receiverSession.agentId,
@@ -4521,6 +4662,35 @@ export class AgentSessionMessageService {
     )
   }
 
+  findDeliveryReplySourcesByRequestIds(receiverSessionId: string, requestIds: readonly string[]): Map<string, string> {
+    const uniqueIds = [...new Set(requestIds.filter(Boolean))]
+    const result = new Map<string, string>()
+    if (uniqueIds.length === 0) return result
+    const db = application.get('DbService').getDb()
+    for (const idChunk of chunk(uniqueIds, SQLITE_INARRAY_CHUNK)) {
+      const rows = db
+        .select({
+          inReplyTo: sessionMessagesTable.deliveryInReplyTo,
+          delivery: sessionMessagesTable.delivery
+        })
+        .from(sessionMessagesTable)
+        .where(
+          and(
+            eq(sessionMessagesTable.sessionId, receiverSessionId),
+            inArray(sessionMessagesTable.deliveryInReplyTo, idChunk)
+          )
+        )
+        .all()
+      for (const row of rows) {
+        const sourceMessageId = row.delivery?.sourceMessageId
+        if (row.inReplyTo && sourceMessageId) {
+          result.set(row.inReplyTo, sourceMessageId)
+        }
+      }
+    }
+    return result
+  }
+
   listSessionDeliveries(
     input:
       | string
@@ -4636,6 +4806,35 @@ export class AgentSessionMessageService {
     return row ? this.rowToEntity(this.withParts(tx, row)) : null
   }
 
+  private buildCompletionResultEnvelope(
+    requestDelivery: AgentSessionDeliveryEnvelope,
+    {
+      sourceMessageId,
+      outcome,
+      error,
+      statusAt = new Date().toISOString()
+    }: {
+      sourceMessageId: string | null
+      outcome: AgentSessionDeliveryEnvelope['outcome']
+      error: AgentSessionDeliveryError | null
+      statusAt?: string
+    }
+  ): AgentSessionDeliveryEnvelope {
+    return {
+      version: 1,
+      ...(requestDelivery.delegation ? { delegation: true as const } : {}),
+      sender: requestDelivery.receiver,
+      receiver: requestDelivery.sender,
+      senderSnapshot: requestDelivery.receiverSnapshot,
+      receiverSnapshot: requestDelivery.senderSnapshot,
+      replyPolicy: 'none',
+      sourceMessageId,
+      outcome,
+      error,
+      statusAt
+    }
+  }
+
   finalizeSessionDelivery(input: {
     requestSessionId: string
     requestMessageId: string
@@ -4712,18 +4911,11 @@ export class AgentSessionMessageService {
             .run()
           return { requestId: request.id, result: null, scheduledRun: null }
         }
-        const resultEnvelope: AgentSessionDeliveryEnvelope = {
-          version: 1,
-          sender: request.delivery.receiver,
-          receiver: request.delivery.sender,
-          senderSnapshot: request.delivery.receiverSnapshot,
-          receiverSnapshot: request.delivery.senderSnapshot,
-          replyPolicy: 'none',
+        const resultEnvelope = this.buildCompletionResultEnvelope(request.delivery, {
           sourceMessageId: assistant.id,
           outcome,
-          error,
-          statusAt: new Date().toISOString()
-        }
+          error
+        })
         result = this.saveMessageTx(tx, {
           sessionId: request.delivery.sender.sessionId,
           parentId: request.data.deliveryReplyAnchor
@@ -4809,18 +5001,12 @@ export class AgentSessionMessageService {
                   role: 'user',
                   status: 'success',
                   data: terminalResultData(null, 'failed', error),
-                  delivery: {
-                    version: 1,
-                    sender: request.delivery.receiver,
-                    receiver: request.delivery.sender,
-                    senderSnapshot: request.delivery.receiverSnapshot,
-                    receiverSnapshot: request.delivery.senderSnapshot,
-                    replyPolicy: 'none',
+                  delivery: this.buildCompletionResultEnvelope(request.delivery, {
                     sourceMessageId: null,
                     outcome: 'failed',
                     error,
                     statusAt: now
-                  },
+                  }),
                   deliveryStatus: 'accepted',
                   deliveryInReplyTo: request.id,
                   deliverySenderSessionId: request.delivery.receiver.sessionId
@@ -4918,18 +5104,12 @@ export class AgentSessionMessageService {
             role: 'user',
             status: 'success',
             data: { parts: [{ type: 'text', text: 'Target Session was deleted before completing the request.' }] },
-            delivery: {
-              version: 1,
-              sender: request.delivery.receiver,
-              receiver: request.delivery.sender,
-              senderSnapshot: request.delivery.receiverSnapshot,
-              receiverSnapshot: request.delivery.senderSnapshot,
-              replyPolicy: 'none',
+            delivery: this.buildCompletionResultEnvelope(request.delivery, {
               sourceMessageId: null,
               outcome: 'failed',
               error,
               statusAt: now
-            },
+            }),
             deliveryStatus: 'accepted',
             deliveryInReplyTo: request.id,
             deliverySenderSessionId: request.delivery.receiver.sessionId
@@ -5004,18 +5184,12 @@ export class AgentSessionMessageService {
             role: 'user',
             status: 'success',
             data: { parts: [{ type: 'text', text: 'Target Agent was deleted before completing the request.' }] },
-            delivery: {
-              version: 1,
-              sender: request.delivery.receiver,
-              receiver: request.delivery.sender,
-              senderSnapshot: request.delivery.receiverSnapshot,
-              receiverSnapshot: request.delivery.senderSnapshot,
-              replyPolicy: 'none',
+            delivery: this.buildCompletionResultEnvelope(request.delivery, {
               sourceMessageId: null,
               outcome: 'interrupted',
               error,
               statusAt: now
-            },
+            }),
             deliveryStatus: 'accepted',
             deliveryInReplyTo: request.id,
             deliverySenderSessionId: request.delivery.receiver.sessionId

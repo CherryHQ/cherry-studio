@@ -3351,6 +3351,8 @@ describe('AgentSessionRuntimeService', () => {
       knowledgeBaseIds: [],
       fastMode: false,
       headless: false,
+      localWorkingDirectory: undefined,
+      trustedNotifyChannels: undefined,
       useAgentDefaultModel: false
     })
     expect(connection.close).not.toHaveBeenCalled()
@@ -3920,6 +3922,8 @@ describe('AgentSessionRuntimeService', () => {
         knowledgeBaseIds: [],
         fastMode: false,
         headless: false,
+        localWorkingDirectory: undefined,
+        trustedNotifyChannels: undefined,
         useAgentDefaultModel: false
       })
       expect(firstConnection.close).toHaveBeenCalledOnce()
@@ -3972,6 +3976,8 @@ describe('AgentSessionRuntimeService', () => {
           knowledgeBaseIds: [],
           fastMode: false,
           headless: false,
+          localWorkingDirectory: undefined,
+          trustedNotifyChannels: undefined,
           useAgentDefaultModel: false
         })
       )

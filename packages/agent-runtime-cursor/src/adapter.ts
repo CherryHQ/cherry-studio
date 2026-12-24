@@ -142,13 +142,18 @@ export async function openCursorSession(input: {
   agentId?: string
   headless?: boolean
   browser?: Extract<McpServerConfig, { url: string }>
+  mcpServers?: Record<string, Extract<McpServerConfig, { url: string }>>
   signal?: AbortSignal
 }) {
   resolvePlacement(input.placement, 'in-process', ['in-process'])
+  const mcpServers = {
+    ...(input.browser ? { automation: input.browser } : {}),
+    ...input.mcpServers
+  }
   const options: AgentOptions = {
     apiKey: await requireSelectedCursorKey(input.env, input.readShellEnv, input.credential, input.signal),
     model: { id: input.model },
-    mcpServers: input.browser ? { automation: input.browser } : {},
+    mcpServers,
     local: { cwd: input.cwd, autoReview: true }
   }
   const { signal } = input

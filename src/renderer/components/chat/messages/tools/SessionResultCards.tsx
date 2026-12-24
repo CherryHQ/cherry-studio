@@ -2,12 +2,14 @@ import { MessagesSquare } from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { AGENT_DELEGATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
-import { stripCherryBuiltinPrefixes } from '@shared/ai/tools/cherryToolIdentity'
-
 import { getSessionDeliveryStatus, getSessionDeliveryProblem } from './agent/sessionDeliveryStatus'
 import { SessionTargetLink } from './agent/SessionTargetLink'
-import { getSessionToolTargets, type SessionToolTarget } from './agent/sessionToolResult'
+import {
+  extractDelegationReceiptFromToolView,
+  getSessionToolTargets,
+  isDelegationToolCall,
+  type SessionToolTarget
+} from './agent/sessionToolResult'
 import { AgentDelegationCard } from './AgentDelegationCard'
 import { getToolCallRawOutput, type ToolCallView } from './model/toolCallView'
 import { useToolCallPreview } from './useToolCallPreview'
@@ -19,9 +21,32 @@ const KIND_LABEL_KEYS = {
   send: 'message.tools.sessionSend.sent'
 } as const satisfies Record<SessionToolTarget['kind'], string>
 
+function firstLine(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const line = value
+    .split(/\r?\n/)
+    .map((entry) => entry.trim())
+    .find(Boolean)
+  return line || undefined
+}
+
+function extractDelegationTitleHint(input: unknown): string | undefined {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return undefined
+  const record = input as Record<string, unknown>
+  const nested =
+    typeof record.Arguments === 'object' && record.Arguments !== null && !Array.isArray(record.Arguments)
+      ? (record.Arguments as Record<string, unknown>)
+      : typeof record.arguments === 'object' && record.arguments !== null && !Array.isArray(record.arguments)
+        ? (record.arguments as Record<string, unknown>)
+        : undefined
+  const raw = firstLine(record.title) ?? firstLine(nested?.title)
+  if (!raw) return undefined
+  return raw.length > 72 ? `${raw.slice(0, 71)}…` : raw
+}
+
 export const SessionResultCards = React.memo(function SessionResultCards({ toolCalls }: { toolCalls: ToolCallView[] }) {
   return (
-    <div className="mt-1 flex w-full flex-col gap-1 empty:hidden" data-testid="session-result-cards">
+    <div className="mt-2 flex w-full flex-col gap-2 empty:hidden" data-testid="session-result-cards">
       {toolCalls.map((view) => (
         <SessionToolResultCards key={view.identity.toolCallId || view.id} view={view} />
       ))}
@@ -34,8 +59,13 @@ function SessionToolResultCards({ view: originalView }: { view: ToolCallView }) 
   const targets = getSessionToolTargets(view)
   const { t } = useTranslation()
 
-  if (stripCherryBuiltinPrefixes(view.identity.wireName) === AGENT_DELEGATE_TOOL_NAME) {
-    return <AgentDelegationCard output={getToolCallRawOutput(view)} />
+  if (isDelegationToolCall(view)) {
+    return (
+      <AgentDelegationCard
+        output={extractDelegationReceiptFromToolView(view) ?? getToolCallRawOutput(view)}
+        titleHint={extractDelegationTitleHint(view.input)}
+      />
+    )
   }
 
   if (targets.length === 0) return null

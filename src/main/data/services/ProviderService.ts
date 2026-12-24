@@ -19,6 +19,7 @@ import type { DbType } from '@data/db/types'
 import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
 import {
   clearSessionsUsingLocalModelsTx,
+  clearSessionsUsingSubagentDelegationModelsTx,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
 } from '@data/services/modelDeletionEffects'
@@ -997,7 +998,8 @@ class ProviderService {
       // cascade clears agent_session.model (via user_model) inside this same tx.
       affectedSessionIds = [
         ...selectSessionsUsingModelsTx(tx, providerModelIds),
-        ...clearSessionsUsingLocalModelsTx(tx, providerModelIds)
+        ...clearSessionsUsingLocalModelsTx(tx, providerModelIds),
+        ...clearSessionsUsingSubagentDelegationModelsTx(tx, providerModelIds)
       ]
 
       // DB-only: drop the logo slot's ref (the file is preserved per the

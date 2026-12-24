@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 
 import { runtimeId, type SubmitResult } from '@cherrystudio/agent-runtime'
 
+import { chatArgs } from '../src/configuration'
 import { CodexSession, listCodexBuiltinCommands, type CodexSessionEvent } from '../src/session'
 import { createPeer } from './peer'
 
@@ -1200,6 +1201,110 @@ it('routes shared turns and approvals by thread and keeps the other session aliv
     await vi.waitFor(() => expect(b.events).toContainEqual(expect.objectContaining({ type: 'disconnected' })))
     expect(a.events.some((e) => e.type === 'disconnected')).toBe(false)
     await b.session.close()
+  } finally {
+    peer.close()
+  }
+})
+
+it('configures multiple MCP servers and normalizes approval-gated subagent tool calls', async () => {
+  const args = chatArgs({
+    cwd: '/workspace',
+    headless: false,
+    signal: new AbortController().signal,
+    mcpServers: [
+      {
+        name: 'automation',
+        url: 'http://127.0.0.1:4100/mcp/1',
+        tokenEnv: 'CHERRY_BROWSER_MCP_TOKEN',
+        approvedTools: ['js', 'reset']
+      },
+      {
+        name: 'cherry-subagents',
+        url: 'http://127.0.0.1:4100/mcp/2',
+        tokenEnv: 'CHERRY_SUBAGENT_MCP_TOKEN',
+        approvedTools: ['agent_list', 'delegation_cancel'],
+        normalizedTools: ['agent_list', 'agent_delegate', 'delegation_cancel']
+      }
+    ]
+  })
+  expect(args).toContain('mcp_servers.automation.url="http://127.0.0.1:4100/mcp/1"')
+  expect(args).toContain('mcp_servers.cherry-subagents.url="http://127.0.0.1:4100/mcp/2"')
+  expect(args).toContain('mcp_servers.cherry-subagents.tools.agent_list.approval_mode="approve"')
+  expect(args).not.toContain('mcp_servers.cherry-subagents.tools.agent_delegate.approval_mode="approve"')
+
+  const peer = createPeer()
+  const events: CodexSessionEvent[] = []
+  const opened = CodexSession.open(
+    {
+      cwd: '/workspace',
+      headless: false,
+      signal: new AbortController().signal,
+      mcpServers: [
+        {
+          name: 'cherry-subagents',
+          url: 'http://127.0.0.1:4100/mcp/2',
+          tokenEnv: 'CHERRY_SUBAGENT_MCP_TOKEN',
+          approvedTools: ['agent_list', 'delegation_cancel'],
+          normalizedTools: ['agent_list', 'agent_delegate', 'delegation_cancel']
+        }
+      ]
+    },
+    {
+      connect: (_args, handlers) => peer.connect(handlers),
+      approve: async () => ({ approved: true }),
+      emit: (event) => events.push(event)
+    }
+  )
+  await peer.handshake()
+  const models = await peer.read()
+  peer.send({ id: models.id, result: { data: [{ id: 'model', displayName: 'Model' }] } })
+  const thread = await peer.read()
+  expect(thread).toMatchObject({
+    method: 'thread/start',
+    params: {
+      config: {
+        'mcp_servers.cherry-subagents.url': 'http://127.0.0.1:4100/mcp/2',
+        'mcp_servers.cherry-subagents.bearer_token_env_var': 'CHERRY_SUBAGENT_MCP_TOKEN',
+        'mcp_servers.cherry-subagents.enabled': true
+      }
+    }
+  })
+  peer.send({ id: thread.id, result: { thread: { id: 'thread' }, model: 'model' } })
+  const session = await opened
+  try {
+    const sent = session.send([{ type: 'text', text: 'delegate' }])
+    const turnReq = await peer.read()
+    peer.send({ id: turnReq.id, result: { turn: { id: 't1' } } })
+    await sent
+
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 't1',
+        item: {
+          id: 'mcp-call-1',
+          type: 'mcpToolCall',
+          server: 'cherry-subagents',
+          tool: 'agent_delegate',
+          status: 'completed',
+          arguments: { target_agent_id: 'sub-1', message: 'Check repo' },
+          result: { content: [{ type: 'text', text: '{"ok":true,"sessionId":"s-1","requestId":"r-1"}' }] }
+        }
+      }
+    })
+    expect(events).toContainEqual({
+      type: 'tool',
+      itemId: 'mcp-call-1',
+      name: 'mcp__cherry-subagents__agent_delegate',
+      input: { target_agent_id: 'sub-1', message: 'Check repo' }
+    })
+    expect(events).toContainEqual({
+      type: 'tool-result',
+      itemId: 'mcp-call-1',
+      output: { content: [{ type: 'text', text: '{"ok":true,"sessionId":"s-1","requestId":"r-1"}' }] },
+      failed: false
+    })
   } finally {
     peer.close()
   }

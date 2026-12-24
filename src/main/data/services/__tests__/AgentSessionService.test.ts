@@ -3013,4 +3013,172 @@ describe('AgentSessionService local session models', () => {
     expect(agentSessionService.getLocalModel(dshCherryId)).toBeUndefined()
     expect(agentSessionService.getLocalModel(dshNativeId)).toBeUndefined()
   })
+
+  it('persists session-level subagentDelegation independently per session of the same agent', async () => {
+    await dbh.db.insert(agentTable).values([
+      {
+        id: 'subagent-test-1',
+        type: 'pi-durable',
+        name: 'Primary Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'z1'
+      },
+      { id: 'subagent-test-2', type: 'local', name: 'Target Subagent', instructions: '', model: null, orderKey: 'z2' }
+    ])
+    const sessionA = agentSessionService.create({
+      agentId: 'subagent-test-1',
+      name: 'Session A',
+      workspace: { type: 'system' }
+    })
+    const sessionB = agentSessionService.create({
+      agentId: 'subagent-test-1',
+      name: 'Session B',
+      workspace: { type: 'system' }
+    })
+
+    const updatedA = agentSessionService.update(sessionA.id, {
+      subagentDelegation: {
+        members: [
+          {
+            agentId: 'subagent-test-2',
+            localModel: { kind: 'native', modelId: 'gemini-4-neon' },
+            reasoningEffort: 'high'
+          },
+          { agentId: 'subagent-test-1' }
+        ],
+        defaultAgentId: 'subagent-test-2'
+      }
+    })
+
+    expect(updatedA.subagentDelegation).toEqual({
+      members: [
+        {
+          agentId: 'subagent-test-2',
+          localModel: { kind: 'native', modelId: 'gemini-4-neon' },
+          reasoningEffort: 'high'
+        }
+      ],
+      defaultAgentId: 'subagent-test-2'
+    })
+    expect(agentSessionService.getSubagentDelegation(sessionA.id)).toEqual(updatedA.subagentDelegation)
+    expect(agentSessionService.getById(sessionB.id).subagentDelegation).toBeUndefined()
+    expect(agentSessionService.getSubagentDelegation(sessionB.id)).toBeUndefined()
+    expect(agentService.getAgent('subagent-test-1')?.configuration).not.toHaveProperty('subagent_delegation')
+
+    const clearedA = agentSessionService.update(sessionA.id, { subagentDelegation: null })
+    expect(clearedA.subagentDelegation).toBeUndefined()
+    expect(agentSessionService.getSubagentDelegation(sessionA.id)).toBeUndefined()
+  })
+
+  it('skips subagent-configured placeholders, copies subagentDelegation onto conversation forks, and archives/purges orphaned child system workspaces', async () => {
+    const { AgentSessionForkService } = await import('@data/services/AgentSessionForkService')
+    const forkService = new AgentSessionForkService()
+
+    await dbh.db.insert(agentTable).values([
+      {
+        id: 'subagent-fork-primary',
+        type: 'pi-durable',
+        name: 'Primary Fork Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'z3'
+      },
+      {
+        id: 'subagent-fork-child',
+        type: 'local',
+        name: 'Child System Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'z4'
+      }
+    ])
+
+    // 1. reuseOrCreatePlaceholderWithImpact must NOT clobber or reuse an empty session that has subagentDelegation configured.
+    const configuredEmpty = agentSessionService.create({
+      agentId: 'subagent-fork-primary',
+      name: '',
+      workspace: { type: 'system' }
+    })
+    agentSessionService.update(configuredEmpty.id, {
+      subagentDelegation: {
+        members: [{ agentId: 'subagent-fork-child', reasoningEffort: 'high' }],
+        defaultAgentId: 'subagent-fork-child'
+      }
+    })
+    const placeholder = agentSessionService.reuseOrCreatePlaceholderWithImpact({
+      agentId: 'subagent-fork-primary',
+      workspace: { type: 'system' }
+    })
+    expect(placeholder.created).toBe(true)
+    expect(placeholder.session.id).not.toBe(configuredEmpty.id)
+    expect(agentSessionService.getSubagentDelegation(configuredEmpty.id)).toEqual({
+      members: [{ agentId: 'subagent-fork-child', reasoningEffort: 'high' }],
+      defaultAgentId: 'subagent-fork-child'
+    })
+
+    // 2. Non-task conversation fork copies subagentDelegation.
+    const seedMsg = agentSessionMessageService.saveMessage({
+      sessionId: configuredEmpty.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Fork me' }] } }
+    })
+    const forkSource = forkService.read(configuredEmpty.id, seedMsg.id)
+    const idMap = new Map(forkSource.messages.map((m) => [m.id, crypto.randomUUID()]))
+    const forkedMessages = forkSource.messages.map((m) => ({
+      ...m,
+      id: idMap.get(m.id)!,
+      parentId: m.parentId ? (idMap.get(m.parentId) ?? null) : null,
+      sessionId: 'forked-conversation-session',
+      replyId: null,
+      partIds: m.partIds?.map(() => crypto.randomUUID()) ?? []
+    }))
+    dbh.db.transaction((tx) => {
+      forkService.commitTx(tx, {
+        targetSessionId: 'forked-conversation-session',
+        createdAt: Date.now(),
+        source: forkSource,
+        excludedIds: [],
+        messageId: seedMsg.id,
+        messages: forkedMessages,
+        contexts: []
+      })
+    })
+    expect(agentSessionService.getSubagentDelegation('forked-conversation-session')).toEqual({
+      members: [{ agentId: 'subagent-fork-child', reasoningEffort: 'high' }],
+      defaultAgentId: 'subagent-fork-child'
+    })
+
+    // 3. Trashing and purging origin session archives and purges orphaned delegated child system workspaces.
+    agentProviderService.setBindingTx(dbh.db, 'subagent-fork-child', { presetId: 'codex', enabled: true })
+    const delegatedChild = agentSessionMessageService.createSessionWithDelivery({
+      senderAgentId: 'subagent-fork-primary',
+      senderSessionId: configuredEmpty.id,
+      targetAgentId: 'subagent-fork-child',
+      sessionName: 'System Child',
+      workspace: { type: 'system' },
+      content: 'Run in system workspace',
+      delegation: true
+    })
+    const archivedSessionIds: string[] = []
+    agentSessionService.deleteByIdsWithImpact([configuredEmpty.id], {
+      onArchivedSystemWorkspacesTx: (_tx, sessionIds) => {
+        archivedSessionIds.push(...sessionIds)
+      }
+    })
+    expect(archivedSessionIds).toContain(delegatedChild.session.id)
+    // Child remains readable directly by ID while origin is in trash
+    expect(agentSessionService.getById(delegatedChild.session.id).id).toBe(delegatedChild.session.id)
+
+    const cutoffFuture = Date.now() + 60_000
+    const expiredIds = agentSessionService.listExpiredTrashIds(cutoffFuture, 100)
+    expect(expiredIds).toContain(configuredEmpty.id)
+    expect(expiredIds).toContain(delegatedChild.session.id)
+    const purgedSystemWorkspacePaths: string[] = []
+    const purgedIds = dbh.db.transaction((tx) =>
+      agentSessionService.purgeExpiredByIdsTx(tx, expiredIds, cutoffFuture, { purgedSystemWorkspacePaths })
+    )
+    expect(purgedIds).toContain(delegatedChild.session.id)
+    expect(purgedSystemWorkspacePaths).toContain(delegatedChild.session.workspace.path)
+    expect(() => agentSessionService.getById(delegatedChild.session.id)).toThrow()
+  })
 })

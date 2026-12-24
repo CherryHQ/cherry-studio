@@ -27,7 +27,10 @@ import {
   CODEX_TURN_MODE_PARAMS,
   isMissingRollout,
   openThread,
+  resolveCodexMcpServers,
+  resolveThreadMcpServers,
   UNATTENDED_TURN_MODE,
+  type CodexMcpServerConfig,
   type CodexMode,
   type OpenThread,
   type SessionOptions
@@ -44,6 +47,7 @@ import { CodexSkills } from './skills'
 import { subtractTokens, tokenUsageUpdate, turnUsage, type TokenCounts } from './usage'
 
 export { codexCommandCatalog } from './commands'
+export type { CodexMcpServerConfig }
 
 type ItemText = { itemId: string; phase?: string; kind: 'agentMessage' | 'plan' }
 export type CodexSubagentStatus = 'running' | 'completed' | 'failed' | 'interrupted'
@@ -199,7 +203,7 @@ export class CodexSession {
 
   static launchPool(
     launch: CodexLaunch,
-    options: Pick<SessionOptions, 'headless' | 'mcp'> & { placement?: PlacementRequest },
+    options: Pick<SessionOptions, 'headless' | 'mcp' | 'mcpServers'> & { placement?: PlacementRequest },
     host: CodexProcessHost
   ) {
     return CodexSession.createPool({
@@ -214,18 +218,24 @@ export class CodexSession {
       cwd: options.cwd,
       headless: options.headless,
       mcp: options.mcp,
+      mcpServers: options.mcpServers,
       connect: (args, handlers) => host.connect(args, handlers)
     }).open(options, host)
   }
 
   /** Scope a pool to one installation, environment, workspace and MCP configuration. */
   static createPool(
-    config: Pick<SessionOptions, 'cwd' | 'headless' | 'mcp'> &
+    config: Pick<SessionOptions, 'cwd' | 'headless' | 'mcp' | 'mcpServers'> &
       Pick<SessionHost, 'connect'> & { placement?: PlacementRequest }
   ) {
     const { cwd, headless } = config
     const mcp = config.mcp && { ...config.mcp, approvedTools: [...config.mcp.approvedTools] }
-    const fixed = { cwd, headless, mcp }
+    const mcpServers = config.mcpServers?.map((server) => ({
+      ...server,
+      approvedTools: [...server.approvedTools],
+      ...(server.normalizedTools && { normalizedTools: [...server.normalizedTools] })
+    }))
+    const fixed = { cwd, headless, mcp, mcpServers }
     const shared = config.placement === 'shared'
     function start() {
       const sessions = new Set<CodexSession>()
@@ -286,7 +296,7 @@ export class CodexSession {
         try {
           signal.throwIfAborted()
           const client = await Promise.race([server.ready, cancelled.promise])
-          if (options.threadMcp) lease.resource.hasThreadMcp = true
+          if (resolveThreadMcpServers(options).length > 0) lease.resource.hasThreadMcp = true
           const scope = { ...options, ...fixed, signal, checkLoadedThread: shared && lease.resource.hasThreadMcp }
           function assertAvailable(id: string) {
             const current = owner(id)
@@ -611,17 +621,25 @@ export class CodexSession {
           item.status === 'failed' ||
           item.status === 'declined' ||
           (item.type === 'dynamicToolCall' && item.success === false)
-        const mcp = this.options.threadMcp ?? this.options.mcp
-        if (
-          mcp &&
-          item.type === 'mcpToolCall' &&
-          item.server === mcp.name &&
-          typeof item.tool === 'string' &&
-          mcp.approvedTools.includes(item.tool)
-        ) {
+        const threadServers = resolveThreadMcpServers(this.options)
+        const mcpServer =
+          item.type === 'mcpToolCall' && typeof item.tool === 'string'
+            ? threadServers.length > 0
+              ? threadServers.find(
+                  (server) =>
+                    server.name === item.server &&
+                    (server.normalizedTools ?? server.approvedTools).includes(item.tool as string)
+                )
+              : resolveCodexMcpServers(this.options).find(
+                  (server) =>
+                    server.name === item.server &&
+                    (server.normalizedTools ?? server.approvedTools).includes(item.tool as string)
+                )
+            : undefined
+        if (mcpServer && typeof item.tool === 'string') {
           const input =
             item.arguments && typeof item.arguments === 'object' && !Array.isArray(item.arguments) ? item.arguments : {}
-          this.host.emit({ type: 'tool', itemId: item.id, name: `mcp__${mcp.name}__${item.tool}`, input })
+          this.host.emit({ type: 'tool', itemId: item.id, name: `mcp__${mcpServer.name}__${item.tool}`, input })
           if (complete)
             this.host.emit({
               type: 'tool-result',
@@ -1343,7 +1361,7 @@ export class CodexSession {
             'thread/fork',
             {
               threadId: session.id,
-              ...(session.options.threadMcp && { config: session.thread.params.config }),
+              ...(resolveThreadMcpServers(session.options).length > 0 && { config: session.thread.params.config }),
               ...(session.client.atLeast(145) && { excludeTurns: true })
             },
             ({ thread }) => session.switchThread(turn, thread.id, `Forked into thread ${thread.id}.`)

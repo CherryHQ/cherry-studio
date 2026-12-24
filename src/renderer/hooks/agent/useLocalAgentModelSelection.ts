@@ -11,7 +11,7 @@ import { ipcApi } from '@renderer/ipc'
 import { getGatewayProviderIds, isCliGatewayModel } from '@renderer/services/cliConfig'
 import { getModelDisplayCapabilityTags, getModelDisplayTags, type ModelDisplayTag } from '@renderer/utils/model'
 import { getProviderDisplayName, getProviderDisplayNameById } from '@renderer/utils/naming'
-import type { LocalAgentConfiguration, LocalAgentModelCatalog } from '@shared/ai/localAgent'
+import type { LocalAgentConfiguration, LocalAgentModelCatalog, LocalAgentModelSelection } from '@shared/ai/localAgent'
 import {
   extractLocalAgentGatewayModelAddress,
   getLocalAgentLaunchBinding,
@@ -36,15 +36,33 @@ export type LocalAgentModelOption = LocalAgentModelCatalog['models'][number] & {
 const GATEWAY_MODEL_PREFIX = 'gateway-model:'
 
 export type LocalAgentModelSourceRestrictions = Partial<Record<'native' | 'gateway', string>>
+export type LocalAgentModelSelectionScope = 'agent' | 'session'
+
+export function resolveSessionLocalModelSelection(
+  presetId: string | undefined,
+  selectedOptionId: string | undefined
+): LocalAgentModelSelection | undefined {
+  if (!selectedOptionId) return undefined
+  if (presetId === cursorPreset.id && resolveCursorModelId(selectedOptionId) === CURSOR_AUTO_MODEL_ID) {
+    return undefined
+  }
+  if (selectedOptionId.startsWith(GATEWAY_MODEL_PREFIX)) {
+    const modelId = selectedOptionId.slice(GATEWAY_MODEL_PREFIX.length)
+    return isUniqueModelId(modelId) ? { kind: 'cherry', modelId } : undefined
+  }
+  return { kind: 'native', modelId: selectedOptionId }
+}
 
 export function useLocalAgentModelSelection(
   config: LocalAgentConfiguration | undefined,
   nativeModels: LocalAgentModelCatalog['models'],
-  activeNativeModelId?: string
+  activeNativeModelId?: string,
+  selectionOptions?: { scope?: LocalAgentModelSelectionScope }
 ) {
   const { t } = useTranslation()
   const { updateNativeModel } = useUpdateAgent()
   const gateway = useApiGatewayProvider()
+  const isSessionScope = selectionOptions?.scope === 'session'
   const storage = getLocalAgentModelStorage(config?.presetId)
   const native = storage?.type === 'cli' ? storage : undefined
   const gatewayAtLaunch =
@@ -53,9 +71,11 @@ export function useLocalAgentModelSelection(
   const isCursor = config?.presetId === cursorPreset.id
   const isDeepSeekHarness = config?.presetId === CodeCli.DEEPSEEK_HARNESS
   const followCliLabel = isCursor
-    ? undefined
+    ? isSessionScope
+      ? t('library.config.agent.subagents.model_default')
+      : undefined
     : t(native?.nativeSelection === 'agent' ? 'local_agents.follow_native_model_config' : 'local_agents.follow_cli')
-  const managedDeepSeekHarness = isDeepSeekHarness && !config?.env.DSH_HOME
+  const managedDeepSeekHarness = !isSessionScope && isDeepSeekHarness && !config?.env.DSH_HOME
   const supportsGateway = managedDeepSeekHarness || gatewayAtLaunch
   const [cliConfigs] = usePreference('feature.code_cli.configs')
   const dshState = managedDeepSeekHarness ? cliConfigs?.[CodeCli.DEEPSEEK_HARNESS] : undefined
@@ -83,21 +103,31 @@ export function useLocalAgentModelSelection(
     gatewayAtLaunch || (gateway && managedDeepSeekHarness)
       ? models.filter((model) => isCliGatewayModel(gatewayProviders, model) && isModelGatewayAvailable(model))
       : []
-  const gatewayModelId = isDeepSeekHarness
-    ? dshSessionAddress
-      ? models.find(
-          (model) =>
-            isPublicGatewayRoutableModel(model) &&
-            formatGatewayModelId(model.providerId, model.apiModelId ?? parseUniqueModelId(model.id).modelId) ===
-              dshSessionAddress
-        )?.id
-      : !config?.nativeModel && dshState?.current === CLI_API_GATEWAY_PROVIDER_ID
-        ? dshModelId
-        : undefined
-    : config?.sourceModelViaGateway
+  const gatewayModelId = isSessionScope
+    ? gatewayAtLaunch && config?.sourceModelViaGateway && isUniqueModelId(config.sourceModelId)
       ? config.sourceModelId
       : undefined
-  const nativeModel = isCursor ? resolveCursorModelId(config?.nativeModel) : config?.nativeModel
+    : isDeepSeekHarness
+      ? dshSessionAddress
+        ? models.find(
+            (model) =>
+              isPublicGatewayRoutableModel(model) &&
+              formatGatewayModelId(model.providerId, model.apiModelId ?? parseUniqueModelId(model.id).modelId) ===
+                dshSessionAddress
+          )?.id
+        : !config?.nativeModel && dshState?.current === CLI_API_GATEWAY_PROVIDER_ID
+          ? dshModelId
+          : undefined
+      : config?.sourceModelViaGateway
+        ? config.sourceModelId
+        : undefined
+  const nativeModel = isCursor
+    ? isSessionScope
+      ? config?.nativeModel && resolveCursorModelId(config.nativeModel) !== CURSOR_AUTO_MODEL_ID
+        ? config.nativeModel
+        : undefined
+      : resolveCursorModelId(config?.nativeModel)
+    : config?.nativeModel
   const cursorAuto = isCursor
     ? nativeModels.find((model) => resolveCursorModelId(model.id) === CURSOR_AUTO_MODEL_ID)
     : undefined

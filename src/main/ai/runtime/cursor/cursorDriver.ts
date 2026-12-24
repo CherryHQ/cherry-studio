@@ -21,7 +21,12 @@ export async function connect(input: LocalRuntimeConnectInput, config: LocalAgen
   const live = new CursorConnection(input.sessionId, input.agentId, config, input.localTarget, input.headless)
   return withStartupSignal(
     AbortSignal.timeout(30_000),
-    () => live.start(cwd, input.resumeToken),
+    () =>
+      live.start(cwd, input.resumeToken, {
+        systemPrompt: input.systemPrompt,
+        optionalSystemPrompt: input.optionalSystemPrompt,
+        optionalSubagentPrompt: input.optionalSubagentPrompt
+      }),
     () => live.close()
   )
 }

@@ -164,7 +164,7 @@ export interface AgentWorkspaceSettingsProps {
 }
 
 /**
- * Project settings section contributed by a plugin (for example a VCS plugin's
+ * Project settings section contributed by a plugin (for example a plugin's
  * default workspace mode for new sessions in this project).
  */
 export interface AgentWorkspaceSettingsContribution extends SlotContributionBase {

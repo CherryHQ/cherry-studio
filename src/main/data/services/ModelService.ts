@@ -20,6 +20,7 @@ import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '
 import type { DbType } from '@data/db/types'
 import {
   clearSessionsUsingLocalModelsTx,
+  clearSessionsUsingSubagentDelegationModelsTx,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
 } from '@data/services/modelDeletionEffects'
@@ -1362,7 +1363,10 @@ class ModelService {
             deletedIds.push(...deletedRows.map((row) => row.id))
             if (deletedRows.length > 0) {
               const deletedChunkIds = deletedRows.map((row) => row.id)
-              affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
+              affectedSessionIds.push(
+                ...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds),
+                ...clearSessionsUsingSubagentDelegationModelsTx(tx, deletedChunkIds)
+              )
               pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
               pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
@@ -1417,7 +1421,10 @@ class ModelService {
             throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
           }
 
-          affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, [rows[0].id]))
+          affectedSessionIds.push(
+            ...clearSessionsUsingLocalModelsTx(tx, [rows[0].id]),
+            ...clearSessionsUsingSubagentDelegationModelsTx(tx, [rows[0].id])
+          )
           pinService.purgeForEntityTx(tx, 'model', rows[0].id)
           pluginStorageService.purgeForEntityTx(tx, 'model', rows[0].id)
         }),
@@ -1484,7 +1491,10 @@ class ModelService {
 
             if (deletedRows.length > 0) {
               const deletedChunkIds = deletedRows.map((row) => row.id)
-              affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
+              affectedSessionIds.push(
+                ...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds),
+                ...clearSessionsUsingSubagentDelegationModelsTx(tx, deletedChunkIds)
+              )
               pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
               pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
