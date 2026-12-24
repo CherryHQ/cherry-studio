@@ -151,8 +151,7 @@ Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/ui-composition.test.ts`.
 
-`chat-row-layout.mjs` keeps disclosure rows aligned on the trailing edge:
-- `chat-row-layout/no-content-width-chevron` rejects `w-fit` / `flex-initial` / `flex-none` on a chat message element that directly renders a Lucide `ChevronDown` or `ChevronRight`, so the chevron cannot drift with the label or preview width. Stretch the trigger with `w-full` or `flex-1`, or use the absolute overlay trigger pattern (`after:absolute after:inset-0`).
+`chat-row-layout.mjs` guards conditional row slots:
 - `chat-row-layout/no-empty-slot-gap` rejects conditional `div` slot wrappers (`shrink-0`) inside a `gap-*` flex container unless they include `empty:hidden`. A React element is truthy even when it renders `null`, so an empty wrapper still consumes gap space. Render slots with `empty:hidden` wrappers (or avoid the wrapper) in chat and composer components.
 
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/chat-row-layout.test.ts`.
