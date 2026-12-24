@@ -8,6 +8,7 @@
  * all components migrate to read parts. find.ts will then be removed.
  */
 
+import { isCommentaryTextPart } from '@shared/ai/messagePhase'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { TranslationPartData } from '@shared/data/types/uiParts'
 
@@ -21,9 +22,9 @@ import type { TranslationPartData } from '@shared/data/types/uiParts'
  * translation would silently drop from export/copy.
  */
 export function getTextFromParts(parts: CherryMessagePart[]): string {
-  return joinMessageText(
-    parts.filter((p): p is Extract<CherryMessagePart, { type: 'text' }> => p.type === 'text').map((p) => p.text)
-  )
+  const textParts = parts.filter((p): p is Extract<CherryMessagePart, { type: 'text' }> => p.type === 'text')
+  const answer = joinMessageText(textParts.filter((p) => !isCommentaryTextPart(p)).map((p) => p.text))
+  return answer || joinMessageText(textParts.map((p) => p.text))
 }
 
 export function joinMessageText(fragments: Iterable<string>): string {
