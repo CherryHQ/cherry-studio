@@ -150,7 +150,7 @@ describe('acpCommandRouting', () => {
     }
   })
 
-  it('routes Copilot, OMP, Devin, ZCode, Command Code, AtomCode, Vibe, and MiniMax built-in commands', () => {
+  it('routes Copilot, OMP, Devin, ZCode, Command Code, AtomCode, Maki, Vibe, and MiniMax built-in commands', () => {
     const copilot = bindSession('copilot')
     for (const name of ['blame', 'init', 'research', 'review', 'rubber-duck', 'security-review']) {
       expect(copilot.describeCommand!({ name, description: name })).toEqual({ submitAsMessage: true })
@@ -220,6 +220,12 @@ describe('acpCommandRouting', () => {
     ).toEqual({ submitAsMessage: true })
     for (const control of ['status', 'plan']) {
       expect(atomcode.describeCommand!({ name: control, description: control })).toBeUndefined()
+    }
+
+    const maki = bindSession('maki')
+    expect(maki.describeCommand!({ name: 'compact', description: 'Compact' })).toEqual({ argsAsMessage: true })
+    for (const name of ['project:review', 'user:review']) {
+      expect(maki.describeCommand!({ name, description: name })).toEqual({ submitAsMessage: true })
     }
 
     const vibe = bindSession('mistral-vibe')

@@ -19,12 +19,13 @@ import { createGitContextProvider } from './agentContext'
 import { cloneGitRepository, preflightGitClone } from './clone'
 import { createGit } from './git'
 import { createGitRefReader } from './gitRefReader'
+import { readWorkspaceDefaultMode, writeWorkspaceDefaultMode } from './projectSettings'
 import { switchBranch } from './refs'
 import { vcsRpcContract } from './rpcContract'
 import { readVcsSettings, resolveWorktreesRoot } from './settings'
 import { createTurnSnapshotManager } from './turnSnapshots'
 import { createGitVcsProvider } from './vcsProvider'
-import { createWorktreeProvisioner } from './worktreeProvisioner'
+import { createWorktreeProvisioner, resolveRemoteStartSource } from './worktreeProvisioner'
 
 export const VCS_PLUGIN_ID = gitProviderId
 
@@ -67,7 +68,9 @@ export function createVcsServerPlugin(options?: CreateVcsServerPluginOptions) {
           worktreesRoot: defaultWorktreesRoot,
           legacyWorktreesRoot: defaultWorktreesRoot !== legacyWorktreesRoot ? legacyWorktreesRoot : undefined,
           logger: ctx.logger,
-          getSettings
+          getSettings,
+          readProjectMode: (workspaceId) => readWorkspaceDefaultMode(ctx.storage, workspaceId),
+          writeProjectMode: (workspaceId, mode) => writeWorkspaceDefaultMode(ctx.storage, workspaceId, mode)
         })
       )
       ctx.hooks.tap(agentContextProviderHook, createGitContextProvider(git, { getSettings }))
@@ -138,7 +141,21 @@ export function createVcsServerPlugin(options?: CreateVcsServerPluginOptions) {
             ),
             getCurrentBranch: osContract.worktree.getCurrentBranch.handler(({ input, context }) =>
               refs.getCurrentBranch(input, context.signal)
-            )
+            ),
+            getBaseDefaults: osContract.worktree.getBaseDefaults.handler(async ({ input, context }) => {
+              const settings = await getSettings()
+              if (!settings.worktreeStartFromRemote) return { startFromRemote: false, remote: null }
+              const remote = await resolveRemoteStartSource(git, input.parentPath, context.signal).catch(() => null)
+              return { startFromRemote: true, remote }
+            })
+          },
+          project: {
+            getDefaultMode: osContract.project.getDefaultMode.handler(async ({ input }) => ({
+              mode: await readWorkspaceDefaultMode(ctx.storage, input.workspaceId)
+            })),
+            setDefaultMode: osContract.project.setDefaultMode.handler(async ({ input }) => ({
+              mode: await writeWorkspaceDefaultMode(ctx.storage, input.workspaceId, input.mode)
+            }))
           },
           branch: {
             inspectSwitch: osContract.branch.inspectSwitch.handler(({ input, context }) =>

@@ -1,0 +1,1 @@
+CREATE INDEX `agent_session_message_session_pos_idx` ON `agent_session_message` (`session_id`,`pos`) WHERE "agent_session_message"."pos" IS NOT NULL;

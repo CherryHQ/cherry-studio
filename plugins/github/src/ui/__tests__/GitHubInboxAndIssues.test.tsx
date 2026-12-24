@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import {
   type ButtonHTMLAttributes,
   createContext,
@@ -895,6 +896,72 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
       clearAllGitHubUiCaches()
     })
     await waitFor(() => expect(screen.queryByText('@bob')).toBeNull())
+  })
+
+  it('closes the middle-clicked PR tab and shows the remaining PR', async () => {
+    const user = userEvent.setup()
+    mockInboxList.mockResolvedValue({
+      viewerLogin: 'alice',
+      viewerAvatarUrl: null,
+      repositories: ['CherryHQ/cherry-studio'],
+      items: [makePrItem(1), makePrItem(2)],
+      hasNextPage: false,
+      endCursor: null,
+      partialFailures: [],
+      counts: { authored: 2, review_requested: 0, assigned: 0, mentioned: 0 }
+    })
+    mockInboxDetail.mockImplementation(async ({ number }) => makePrDetail(Number(number)))
+
+    render(<GitHubPrInboxPage />)
+
+    await screen.findByRole('heading', { name: 'Pull Request 1' })
+    await user.click(screen.getByRole('button', { name: /Pull Request 2/ }))
+    await screen.findByRole('heading', { name: 'Pull Request 2' })
+
+    const activeTab = screen.getByRole('button', { name: '#2' })
+    await user.pointer({ target: activeTab, keys: '[MouseMiddle]' })
+    expect(screen.queryByRole('button', { name: '#2' })).toBeNull()
+    await screen.findByRole('heading', { name: 'Pull Request 1' })
+  })
+
+  it('closes background, active, and last issue tabs with the middle button', async () => {
+    const user = userEvent.setup()
+    mockIssuesList.mockResolvedValue({
+      viewerLogin: 'alice',
+      viewerAvatarUrl: null,
+      repositories: ['CherryHQ/cherry-studio'],
+      items: [101, 102].map((number) => ({ ...makeIssueDetail(number), id: `I_${number}`, commentsCount: 0 })),
+      totalCount: 2
+    })
+    mockIssuesDetail.mockImplementation(async ({ number }) => makeIssueDetail(Number(number)))
+
+    render(<GitHubIssuesPage />)
+
+    await screen.findByRole('heading', { name: 'Issue 101' })
+    await user.click(screen.getByRole('button', { name: /Issue 102/ }))
+    await screen.findByRole('heading', { name: 'Issue 102' })
+
+    const backgroundTab = screen.getByRole('button', { name: '#101' })
+    await user.pointer({ target: backgroundTab, keys: '[MouseRight]' })
+    expect(screen.getByRole('button', { name: '#101' })).toBeTruthy()
+    await user.pointer({ target: backgroundTab, keys: '[MouseMiddle]' })
+    expect(screen.queryByRole('button', { name: '#101' })).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Issue 102' })).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: /Issue 101/ }))
+    await screen.findByRole('heading', { name: 'Issue 101' })
+
+    const activeTab = screen.getByRole('button', { name: '#101' })
+    expect(fireEvent.mouseDown(activeTab, { button: 1 })).toBe(false)
+    expect(fireEvent.mouseUp(activeTab, { button: 1 })).toBe(false)
+    await user.pointer({ target: activeTab, keys: '[MouseMiddle]' })
+    expect(screen.queryByRole('button', { name: '#101' })).toBeNull()
+    await screen.findByRole('heading', { name: 'Issue 102' })
+
+    const lastTab = screen.getByRole('button', { name: '#102' })
+    await user.pointer({ target: lastTab, keys: '[MouseMiddle]' })
+    expect(screen.queryByRole('button', { name: '#102' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Issue 102' })).toBeNull()
   })
 
   it('tracks non-default issue stateFilter in filter badge and isolates comment drafts across issue tabs', async () => {

@@ -564,10 +564,10 @@ export function buildAcpRuntime(options: AcpInternalRuntimeOptions) {
 
     const seq = ++prompt.sequence
     owner.inputs?.add(draft.inputId)
-    prompt.input = { inputId: draft.inputId, facts: ['accepted', 'dispatch-started'] }
+    prompt.input = { inputId: draft.inputId, facts: ['accepted', 'dispatch-started', 'placed'] }
     owner.projection?.publish({ type: 'input.changed', input: prompt.input })
     attachPrompt(owner, prompt, seq, draft)
-    return { status: 'acknowledged', inputId: draft.inputId, facts: ['accepted'] }
+    return { status: 'acknowledged', inputId: draft.inputId, facts: ['accepted', 'placed'] }
   }
 
   async function interrupt(owner: Owner): Promise<OperationResult<void>> {

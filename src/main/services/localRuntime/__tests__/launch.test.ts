@@ -457,6 +457,7 @@ agent_servers:
     ['copilot', 'copilot', ['login']],
     ['claude', 'claude', ['auth', 'login']],
     ['kimi', 'kimi', ['login']],
+    ['maki', 'maki', ['auth', 'login']],
     ['opencode', 'opencode', ['auth', 'login']],
     ['qoder', 'qoderclicn', ['login']],
     ['qoder-global', 'qodercli', ['login']],
