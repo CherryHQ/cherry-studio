@@ -5876,6 +5876,45 @@ describe('AgentComposer', () => {
     )
   })
 
+  it('keeps a newer draft written by another mounted composer when a stale composer unmounts', async () => {
+    const draftCacheKey = 'agent.composer_draft.session_session-1'
+    const drafts = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    const renderComposer = () =>
+      render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+
+    const work = renderComposer()
+    const workSurface = mocks.surfaceProps
+    act(() => workSurface?.onTextChange('draft A'))
+    await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft A' }))
+
+    const scheduled = renderComposer()
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('draft A'))
+    act(() => mocks.surfaceProps?.onTextChange('draft B'))
+    await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' }))
+
+    work.unmount()
+    expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' })
+
+    scheduled.unmount()
+    expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' })
+
+    const reopened = renderComposer()
+    expect(mocks.surfaceProps?.text).toBe('draft B')
+    reopened.unmount()
+  })
+
   it('seeds cached files before managed file tokens reconcile', () => {
     const cachedFileToken = {
       id: `file:${file.fileTokenSourceId}`,

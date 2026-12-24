@@ -150,13 +150,15 @@ import {
   type AgentComposerDraftCacheKey,
   appendConversationDraft,
   getAgentDraftCacheKey,
+  getAgentDraftCacheRevision,
   getAgentDraftTokens,
   getCachedSkillTokens,
   getSkillFromCachedToken,
   readAgentDraftCache,
   type RestoredAgentComposerDraftCache,
   toConversationDraft,
-  writeAgentDraftCache
+  writeAgentDraftCache,
+  writeAgentDraftCacheIfCurrent
 } from './agent/agentDraftCache'
 import { buildAgentFilePartsForAttachments, toAccessiblePaths } from './agent/agentFileParts'
 import { AgentNonVisionImageNotice } from './agent/AgentNonVisionImageNotice'
@@ -1180,6 +1182,7 @@ const AgentComposerInner = ({
     remountsOnScopeChange: true
   })
 
+  const draftCacheRevisionRef = useRef(getAgentDraftCacheRevision(draftCacheKey))
   const persistedOnceRef = useRef(false)
   useEffect(() => {
     if (!ordinaryDraftPersistenceEnabled || isInputHistoryActive || !isKnowledgeBaseDraftHydrated) return
@@ -1190,7 +1193,7 @@ const AgentComposerInner = ({
 
     syncKnowledgeBaseIds()
     const draft = actionsRef.current.getDraft()
-    writeAgentDraftCache(draftCacheKey, {
+    draftCacheRevisionRef.current = writeAgentDraftCache(draftCacheKey, {
       text: draft.text,
       tokens: draft.tokens,
       commandIntent: commandIntentFor(draft.text),
@@ -1223,16 +1226,21 @@ const AgentComposerInner = ({
     // Managed-sync token changes never reach `draftTokens` (isSyncingTokensRef suppresses
     // onTokensChange), so the cache must come from one surface serialization, not the shadow state.
     const draft = actionsRef.current.getDraft()
-    writeAgentDraftCache(draftCacheKey, {
-      text: draft.text,
-      tokens: draft.tokens,
-      commandIntent: commandIntentFor(draft.text),
-      files: filesRef.current,
-      knowledgeBaseIds: knowledgeBaseIdsRef.current,
-      workspaceKey,
-      agentId,
-      shouldValidateSkills
-    })
+    const revision = writeAgentDraftCacheIfCurrent(
+      draftCacheKey,
+      {
+        text: draft.text,
+        tokens: draft.tokens,
+        commandIntent: commandIntentFor(draft.text),
+        files: filesRef.current,
+        knowledgeBaseIds: knowledgeBaseIdsRef.current,
+        workspaceKey,
+        agentId,
+        shouldValidateSkills
+      },
+      draftCacheRevisionRef.current
+    )
+    if (revision !== null) draftCacheRevisionRef.current = revision
   })
   useEffect(() => () => persistFinalDraft(), [draftCacheKey, ordinaryDraftPersistenceEnabled, workspaceKey])
 
@@ -1894,7 +1902,7 @@ const AgentComposerInner = ({
       setDraftTokens([])
       draftTokensRef.current = []
       if (ordinaryDraftPersistenceEnabled) {
-        writeAgentDraftCache(draftCacheKey, {
+        draftCacheRevisionRef.current = writeAgentDraftCache(draftCacheKey, {
           text: '',
           tokens: [],
           files: [],
@@ -1952,7 +1960,9 @@ const AgentComposerInner = ({
       queuedEditOwnershipRef.current = null
       setQueuedEditOwnership(null)
       if (resolution === 'restore-ordinary') {
-        if (draftPersistenceEnabled) writeAgentDraftCache(draftCacheKey, ownership.ordinaryDraft)
+        if (draftPersistenceEnabled) {
+          draftCacheRevisionRef.current = writeAgentDraftCache(draftCacheKey, ownership.ordinaryDraft)
+        }
         applyOrdinaryDraft(ownership.ordinaryDraft)
       }
       return true
