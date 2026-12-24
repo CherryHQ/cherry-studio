@@ -746,7 +746,7 @@ function AgentSettingsCards({
   const { channels } = useChannels({ agentId: agent.id })
   const { total: taskTotal = 0, activeTotal: activeTaskTotal = 0 } = useAgentTasks(agent.id)
 
-  const tools = getAgentBuiltinTools(agent.type, knowledgeBaseIds.length > 0)
+  const tools = getAgentBuiltinTools(agent.type, knowledgeBaseIds.length > 0).filter((tool) => tool.kind !== 'group')
   const availableSkills = skills.filter((skill) => skill.isGlobalEnabled)
   const servers = mcpServers.filter((server) => !isBrowserMcpServer(server))
   const rows: { page: EditSubPage; label: string; summary: string; hint?: string }[] = [
