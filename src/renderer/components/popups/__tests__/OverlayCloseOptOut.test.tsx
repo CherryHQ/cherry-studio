@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 // This suite exercises the real popup store + host, so opt out of the global mock.
 vi.mock('@renderer/services/popup', async (importOriginal) => await importOriginal())
 
-vi.mock('@renderer/components/vault/useVaultStatus', () => ({
+vi.mock('@renderer/hooks/useVaultStatus', () => ({
   useVaultStatus: () => ({ status: { hasPassphraseSlot: false, hasRecoveryCodeSlot: false } })
 }))
 vi.mock('@data/hooks/usePreference', () => ({

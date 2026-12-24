@@ -19,9 +19,7 @@ const vaultStatusSchema = z.strictObject({
   status: z.enum(['unlocked', 'locked', 'unavailable']),
   osKeyStore: osKeyStoreSchema,
   hasPassphraseSlot: z.boolean(),
-  hasRecoveryCodeSlot: z.boolean(),
-  secretCount: z.number().int().nonnegative(),
-  needsRecoveryUnlock: z.boolean()
+  hasRecoveryCodeSlot: z.boolean()
 })
 export type VaultStatus = z.infer<typeof vaultStatusSchema>
 
@@ -29,19 +27,10 @@ const secretAddress = {
   partition: vaultPartitionSchema,
   secretKey: z.string()
 }
-const secretMetadata = z.strictObject({
-  ...secretAddress,
-  schemaType: z.string(),
-  displayName: z.string().nullable(),
-  maskedHint: z.string().nullable(),
-  revealable: z.boolean(),
-  updatedAt: z.number()
-})
 const recoverySecret = z.string().min(1).max(1024)
 
 export const vaultRequestSchemas = {
   'vault.status.get': defineRoute({ input: z.void(), output: vaultStatusSchema }),
-  'vault.secrets.list': defineRoute({ input: z.void(), output: z.array(secretMetadata) }),
   'vault.secret.reveal': defineRoute({
     input: z.strictObject(secretAddress),
     output: z.strictObject({ value: z.string() })

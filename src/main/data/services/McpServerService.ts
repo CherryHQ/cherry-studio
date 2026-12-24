@@ -19,10 +19,7 @@ import { type PluginComponentRow, pluginComponentTable } from '@data/db/schemas/
 import type { DbOrTx, DbType } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
-import { projectVaultField, readVaultField, storeVaultField } from '@data/vault/vaultFields'
-import { maskedVaultSecret } from '@data/vault/vaultMask'
-import { mapMcpCredentials } from '@data/vault/vaultMigration'
-import { encodeSecretKey, isVaultRef } from '@data/vault/vaultRefs'
+import { maskSecret, type TransformVaultCredentials, mapMcpCredentials } from '@data/vault'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { defaultAppHeaders, mergeHeaders } from '@main/utils/http'
@@ -36,6 +33,9 @@ import type {
 } from '@shared/data/api/schemas/mcpServers'
 import { FEATURED_MCP_PRESETS, PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import { mcpField } from '@shared/utils/vault'
+import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
+import { encodeVaultSecretKey, isVaultRef } from '@shared/utils/vault'
 
 import { mcpToolService } from './McpToolService'
 import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
@@ -80,12 +80,15 @@ function serversFromRowsTx(
           ...server,
           ...mapMcpCredentials(server, (path, schema, value) =>
             runtime
-              ? readVaultField(tx, 'mcp', [server.id, ...path], value)
+              ? application.get('VaultService').getSecretTx(tx, mcpField(server.id, path, schema), value)
               : value && (schema === 'mcp.url' || schema === 'mcp.arg')
                 ? schema === 'mcp.arg'
-                  ? maskedVaultSecret + '[' + path[1] + ']'
-                  : maskedVaultSecret
-                : projectVaultField('mcp', [server.id, ...path], value)
+                  ? MASKED_VAULT_SECRET + '[' + path[1] + ']'
+                  : MASKED_VAULT_SECRET
+                : maskSecret(
+                    value,
+                    application.get('VaultService').getMaskedHintTx(tx, mcpField(server.id, path, schema))
+                  )
           )
         },
         component
@@ -107,18 +110,18 @@ function storeMcpFields<T extends Parameters<typeof mapMcpCredentials>[0]>(
       Object.entries(previous).filter(([name]) => Object.hasOwn(fields, name) && fields[name as keyof T] !== undefined)
     )
     mapMcpCredentials(affected, (path, _schema, value) => {
-      stored.set(encodeSecretKey(path), value)
+      stored.set(encodeVaultSecretKey(path), value)
       return value
     })
   }
   fields.args?.forEach((arg, index) => {
-    const hasPrior = stored.has(encodeSecretKey(['args', String(index)]))
-    if (!arg.includes(maskedVaultSecret) && !(arg === '' && hasPrior)) return
-    const preceding = stored.has(encodeSecretKey(['args', String(index - 1)]))
-      ? maskedVaultSecret + '[' + (index - 1) + ']'
+    const hasPrior = stored.has(encodeVaultSecretKey(['args', String(index)]))
+    if (!arg.includes(MASKED_VAULT_SECRET) && !(arg === '' && hasPrior)) return
+    const preceding = stored.has(encodeVaultSecretKey(['args', String(index - 1)]))
+      ? MASKED_VAULT_SECRET + '[' + (index - 1) + ']'
       : previous?.args?.[index - 1]
     if (
-      (arg !== '' && arg !== maskedVaultSecret + '[' + index + ']') ||
+      (arg !== '' && arg !== MASKED_VAULT_SECRET + '[' + index + ']') ||
       !hasPrior ||
       fields.args?.[index - 1] !== preceding
     )
@@ -127,16 +130,19 @@ function storeMcpFields<T extends Parameters<typeof mapMcpCredentials>[0]>(
   const encrypted = mapMcpCredentials(
     fields,
     (path, schema, value) => {
-      const key = encodeSecretKey(path)
+      const key = encodeVaultSecretKey(path)
       const old = stored.get(key)
       stored.delete(key)
-      if (schema === 'mcp.arg' && value.startsWith(maskedVaultSecret)) return old
-      return storeVaultField(tx, 'mcp', [id, ...path], schema, value, old)
+      if (schema === 'mcp.arg' && value.startsWith(MASKED_VAULT_SECRET)) return old
+      return application.get('VaultService').setSecretTx(tx, mcpField(id, path, schema), value, old)
     },
-    (path) => stored.has(encodeSecretKey(path))
+    (path) => stored.has(encodeVaultSecretKey(path))
   )
   for (const [key, value] of stored) {
-    if (isVaultRef(value)) application.get('VaultService').deleteTx(tx, 'mcp', encodeSecretKey([id]) + '/' + key)
+    if (isVaultRef(value))
+      application
+        .get('VaultService')
+        .deleteSecretTx(tx, { partition: 'mcp', secretKey: encodeVaultSecretKey([id]) + '/' + key })
   }
   return { ...fields, ...encrypted }
 }
@@ -270,6 +276,22 @@ export interface McpServerChange {
 }
 
 export class McpServerService {
+  transformVaultCredentialsTx(tx: DbOrTx, transform: TransformVaultCredentials) {
+    for (const row of tx.select().from(mcpServerTable).all()) {
+      const previous = {
+        env: row.env,
+        headers: row.headers,
+        configSample: row.configSample,
+        baseUrl: row.baseUrl,
+        args: row.args
+      }
+      const updated = mapMcpCredentials(previous, transform('mcp', [row.id]))
+      if (JSON.stringify(updated) !== JSON.stringify(previous)) {
+        tx.update(mcpServerTable).set(updated).where(eq(mcpServerTable.id, row.id)).run()
+      }
+    }
+  }
+
   private readonly importReplayByDb = new WeakMap<DbType, Map<string, ImportReplay>>()
   private readonly _onChanged = new Emitter<McpServerChange>()
   readonly onChanged = this._onChanged.event
@@ -639,7 +661,7 @@ export class McpServerService {
     const affectedAgentIds = agentService.removeMcpFromAllAgentsTx(tx, id)
     pluginComponentService.deleteByTargetTx(tx, 'mcp', id)
     tx.delete(mcpServerTable).where(eq(mcpServerTable.id, id)).run()
-    application.get('VaultService').deletePrefixTx(tx, 'mcp', encodeSecretKey([id]))
+    application.get('VaultService').deleteSecretScopeTx(tx, 'mcp', [id])
     return affectedAgentIds
   }
 

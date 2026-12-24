@@ -32,3 +32,9 @@ export const vaultSecretTable = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.partition, t.secretKey] })]
 )
+
+export type VaultKeySlotRow = typeof vaultKeySlotTable.$inferSelect
+export type InsertVaultKeySlotRow = typeof vaultKeySlotTable.$inferInsert
+
+export type VaultSecretRow = typeof vaultSecretTable.$inferSelect
+export type InsertVaultSecretRow = typeof vaultSecretTable.$inferInsert

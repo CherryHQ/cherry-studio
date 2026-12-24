@@ -1,28 +1,25 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
-import { and, count, eq, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { appStateTable } from '@data/db/schemas/appState'
 import { vaultKeySlotTable, vaultSecretTable } from '@data/db/schemas/vault'
-import type { DbOrTx } from '@data/db/types'
-import { formatMaskedHint } from '@data/vault/vaultMask'
-import {
-  clearVaultBusinessRefsTx,
-  hasBusinessVaultRefs,
-  migrateVaultCredentialsTx,
-  readVaultMeta,
-  type VaultMeta,
-  vaultMetaKey
-} from '@data/vault/vaultMigration'
-import { assertExpectedVaultRef, isSecretRevealable, isVaultRef, makeVaultRef } from '@data/vault/vaultRefs'
+import type { DbOrTx, DbType } from '@data/db/types'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, Priority, ServicePhase } from '@main/core/lifecycle'
-import { IpcError } from '@shared/ipc/errors/IpcError'
+import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { VaultOsKeyStore, VaultPartition, VaultRecoveryKind, VaultStatus } from '@shared/ipc/schemas/vault'
+import { type VaultTarget, encodeVaultSecretKey, MASKED_VAULT_SECRET } from '@shared/utils/vault'
+import { isVaultRef, makeVaultRef } from '@shared/utils/vault'
 
-import { OsKeyStore } from './osKeyStore'
+import { PreferenceService } from '../PreferenceService'
+import { agentChannelService } from '../services/AgentChannelService'
+import { mcpServerService } from '../services/McpServerService'
+import { pluginStorageService } from '../services/PluginStorageService'
+import { providerService } from '../services/ProviderService'
+import { OsKeyStore } from './OsKeyStore'
 import {
   computeVmkFingerprint,
   decryptSecretPayload,
@@ -32,14 +29,31 @@ import {
   unwrapVmkWithSecret,
   wrapVmkWithSecret
 } from './vaultCrypto'
+import { maskSecret, formatMaskedHint } from './vaultMask'
+import {
+  type TransformVaultCredentials,
+  hasBusinessVaultRefs,
+  migrateVaultCredentialsTx,
+  readVaultMeta,
+  type VaultMeta,
+  vaultMetaKey
+} from './vaultMigration'
+import { assertExpectedVaultRef, isSecretRevealable } from './vaultRefs'
 
+function transformBusinessCredentialsTx(tx: DbOrTx, transform: TransformVaultCredentials) {
+  providerService.transformVaultCredentialsTx(tx, transform)
+  mcpServerService.transformVaultCredentialsTx(tx, transform)
+  PreferenceService.transformVaultCredentialsTx(tx, transform)
+  agentChannelService.transformVaultCredentialsTx(tx, transform)
+  pluginStorageService.transformVaultCredentialsTx(tx, transform)
+}
 type Slot = typeof vaultKeySlotTable.$inferInsert
 const logger = loggerService.withContext('VaultService')
 
 export class VaultLockedError extends IpcError {
   constructor(unavailable = false) {
     super(
-      unavailable ? 'VAULT_UNAVAILABLE' : 'VAULT_LOCKED',
+      unavailable ? IpcErrorCode.VAULT_UNAVAILABLE : IpcErrorCode.VAULT_LOCKED,
       unavailable ? 'Set a vault passphrase first' : 'Unlock the credential vault first'
     )
     this.name = 'VaultLockedError'
@@ -93,12 +107,12 @@ export class VaultService extends BaseService {
   }
 
   private assertRunning() {
-    if (!this.running) throw new IpcError('VAULT_STOPPED', 'Credential vault has stopped')
+    if (!this.running) throw new IpcError(IpcErrorCode.VAULT_STOPPED, 'Credential vault has stopped')
   }
 
   private async change<T>(operation: () => Promise<T>): Promise<T> {
     this.assertRunning()
-    if (this.mutating) throw new IpcError('VAULT_BUSY', 'A vault operation is in progress')
+    if (this.mutating) throw new IpcError(IpcErrorCode.VAULT_BUSY, 'A vault operation is in progress')
     this.mutating = true
     try {
       return await operation()
@@ -260,12 +274,18 @@ export class VaultService extends BaseService {
   migrateLegacyCredentials(): void {
     this.requireKey()
     this.dbService.withWriteTx((tx) =>
-      migrateVaultCredentialsTx(tx, (partition, secretKey, schemaType, value) =>
-        this.putTx(tx, { partition, secretKey, schemaType, version: 1 }, value)
+      migrateVaultCredentialsTx(
+        tx,
+        (partition, secretKey, schemaType, value) =>
+          this.putTx(tx, { partition, secretKey, schemaType, version: 1 }, value),
+        transformBusinessCredentialsTx
       )
     )
   }
 
+  get canBackUpRemotely() {
+    return this.status === 'unlocked'
+  }
   get isLocked(): boolean {
     return this.status === 'locked'
   }
@@ -274,24 +294,49 @@ export class VaultService extends BaseService {
     this.requireKey()
   }
 
-  readStoredTx(tx: DbOrTx, partition: VaultPartition, secretKey: string, value: string): string {
-    if (this.isLocked) throw new VaultLockedError()
+  getSecretTx(tx: Pick<DbType, 'select'>, { partition, secretKey }: VaultTarget, value: string): string {
+    if (!value) return value
+    this.requireKey()
     if (!isVaultRef(value)) return value
     assertExpectedVaultRef(value, partition, secretKey)
     return this.readTx(tx, partition, secretKey)
   }
-
-  getMaskedHint(partition: VaultPartition, secretKey: string): string | null {
-    return (
-      this.dbService
-        .getDb()
-        .select({ hint: vaultSecretTable.maskedHint })
-        .from(vaultSecretTable)
-        .where(matchSecret(partition, secretKey))
-        .get()?.hint ?? null
-    )
+  getMaskedHintTx(tx: Pick<DbType, 'select'>, { partition, secretKey }: VaultTarget) {
+    return tx
+      .select({ hint: vaultSecretTable.maskedHint })
+      .from(vaultSecretTable)
+      .where(matchSecret(partition, secretKey))
+      .get()?.hint
   }
-
+  setSecretTx(
+    tx: Pick<DbType, 'select' | 'insert' | 'delete'>,
+    target: VaultTarget,
+    value: string | null | undefined,
+    previous?: string | null
+  ) {
+    const { partition, secretKey } = target
+    if (value === undefined) return previous ?? undefined
+    if (value === null) {
+      if (previous != null) this.deleteSecretTx(tx, target)
+      return undefined
+    }
+    if (partition !== 'plugins') {
+      if (value === '') return previous || ''
+      if (isVaultRef(value)) {
+        assertExpectedVaultRef(value, partition, secretKey)
+        if (value !== previous) throw new Error('Vault reference is absent from the stored credential field')
+        return value
+      }
+      if (value.startsWith(MASKED_VAULT_SECRET)) {
+        if (!previous) throw new Error('Invalid masked credential')
+        if (isVaultRef(previous)) assertExpectedVaultRef(previous, partition, secretKey)
+        const hint = partition === 'preferences' ? null : this.getMaskedHintTx(tx, target)
+        if (value !== maskSecret(previous, hint)) throw new Error('Invalid masked credential')
+        return previous
+      }
+    }
+    return this.putTx(tx, { ...target, version: 1 }, value)
+  }
   getStatus(): VaultStatus {
     const db = this.dbService.getDb()
     const kinds = new Set(
@@ -305,9 +350,7 @@ export class VaultService extends BaseService {
       status: this.status,
       osKeyStore: { ...this.osStatus },
       hasPassphraseSlot: kinds.has('passphrase'),
-      hasRecoveryCodeSlot: kinds.has('recovery-code'),
-      secretCount: db.select({ count: count() }).from(vaultSecretTable).get()?.count ?? 0,
-      needsRecoveryUnlock: this.status === 'locked'
+      hasRecoveryCodeSlot: kinds.has('recovery-code')
     }
   }
 
@@ -315,20 +358,6 @@ export class VaultService extends BaseService {
     const status = this.getStatus()
     application.get('IpcApiService').broadcast('vault.status_changed', status)
     return status
-  }
-
-  listSecrets() {
-    const { partition, secretKey, schemaType, displayName, maskedHint, updatedAt } = vaultSecretTable
-    return this.dbService
-      .getDb()
-      .select({ partition, secretKey, schemaType, displayName, maskedHint, updatedAt })
-      .from(vaultSecretTable)
-      .orderBy(partition, secretKey)
-      .all()
-      .map((row) => ({
-        ...row,
-        revealable: isSecretRevealable(row.partition, row.schemaType)
-      }))
   }
 
   private decrypt(row: typeof vaultSecretTable.$inferSelect) {
@@ -340,7 +369,7 @@ export class VaultService extends BaseService {
     }
   }
 
-  readTx(tx: DbOrTx, partition: VaultPartition, secretKey: string): string {
+  readTx(tx: Pick<DbType, 'select'>, partition: VaultPartition, secretKey: string): string {
     this.requireKey()
     const row = tx.select().from(vaultSecretTable).where(matchSecret(partition, secretKey)).get()
     if (!row) throw new Error('Vault secret is missing')
@@ -351,12 +380,17 @@ export class VaultService extends BaseService {
     this.requireKey()
     const row = this.dbService.getDb().select().from(vaultSecretTable).where(matchSecret(partition, secretKey)).get()
     if (!row || !isSecretRevealable(partition, row.schemaType)) {
-      throw new IpcError('VAULT_REVEAL_FORBIDDEN', 'This credential cannot be revealed')
+      throw new IpcError(IpcErrorCode.VAULT_REVEAL_FORBIDDEN, 'This credential cannot be revealed')
     }
     return this.decrypt(row)
   }
 
-  putTx(tx: DbOrTx, identity: VaultSecretIdentity, value: string, displayName: string | null = null): string {
+  putTx(
+    tx: Pick<DbType, 'insert'>,
+    identity: VaultSecretIdentity,
+    value: string,
+    displayName: string | null = null
+  ): string {
     const key = this.requireKey()
     const plaintext = Buffer.from(value)
     try {
@@ -383,12 +417,16 @@ export class VaultService extends BaseService {
     }
   }
 
-  deleteTx(tx: DbOrTx, partition: VaultPartition, secretKey: string): void {
+  deleteSecretTx(
+    tx: Pick<DbType, 'delete'>,
+    { partition, secretKey }: Pick<VaultTarget, 'partition' | 'secretKey'>
+  ): void {
     this.requireKey()
     tx.delete(vaultSecretTable).where(matchSecret(partition, secretKey)).run()
   }
 
-  deletePrefixTx(tx: Pick<DbOrTx, 'delete'>, partition: VaultPartition, prefix: string): void {
+  deleteSecretScopeTx(tx: Pick<DbType, 'delete'>, partition: VaultPartition, segments: string[]): void {
+    const prefix = encodeVaultSecretKey(segments)
     this.requireKey()
     const { secretKey } = vaultSecretTable
     tx.delete(vaultSecretTable)
@@ -413,7 +451,7 @@ export class VaultService extends BaseService {
       return key
     } catch {
       key?.fill(0)
-      throw new IpcError('VAULT_RECOVERY_FAILED', 'The recovery credential could not unlock the vault')
+      throw new IpcError(IpcErrorCode.VAULT_RECOVERY_FAILED, 'The recovery credential could not unlock the vault')
     }
   }
 
@@ -450,7 +488,8 @@ export class VaultService extends BaseService {
       }
       const key = this.requireKey()
       if (this.slot(this.dbService.getDb(), 'passphrase')) {
-        if (!currentPassphrase) throw new IpcError('VAULT_PASSPHRASE_REQUIRED', 'Enter the current vault passphrase')
+        if (!currentPassphrase)
+          throw new IpcError(IpcErrorCode.VAULT_PASSPHRASE_REQUIRED, 'Enter the current vault passphrase')
         const verified = await this.verifyRecoverySecret(currentPassphrase, 'passphrase')
         verified.fill(0)
         this.assertRunning()
@@ -475,7 +514,10 @@ export class VaultService extends BaseService {
           verified.fill(0)
         }
       } catch {
-        throw new IpcError('VAULT_KEY_STORE_REQUIRED', 'A working OS key store is required to remove the passphrase')
+        throw new IpcError(
+          IpcErrorCode.VAULT_KEY_STORE_REQUIRED,
+          'A working OS key store is required to remove the passphrase'
+        )
       }
       this.assertRunning()
       this.dbService.getDb().delete(vaultKeySlotTable).where(eq(vaultKeySlotTable.kind, 'passphrase')).run()
@@ -498,7 +540,7 @@ export class VaultService extends BaseService {
   async resetVault(): Promise<VaultStatus> {
     return this.change(async () => {
       this.dbService.withWriteTx((tx) => {
-        clearVaultBusinessRefsTx(tx)
+        transformBusinessCredentialsTx(tx, () => () => undefined)
         for (const clean of this.resetCleaners) clean(tx)
         tx.delete(vaultSecretTable).run()
         tx.delete(vaultKeySlotTable).run()

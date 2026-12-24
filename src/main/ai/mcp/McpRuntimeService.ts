@@ -31,8 +31,7 @@ import * as z from 'zod'
 import { application } from '@application'
 import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
-import { maskedVaultSecret } from '@data/vault/vaultMask'
-import { mapMcpCredentials } from '@data/vault/vaultMigration'
+import { mapMcpCredentials } from '@data/vault'
 import { loggerService } from '@logger'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { createBuiltinMcpEndpoint, resolveBuiltinExternalMcpServer } from '@main/ai/mcp/servers/factory'
@@ -53,6 +52,7 @@ import type { McpSkillEntry } from '@shared/types/mcpSkills'
 import type { BuiltinMcpServerName } from '@shared/utils/mcp'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 import { safeSerialize } from '@shared/utils/serialize'
+import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
 
 import {
   authorizeExternalMcpScope,
@@ -410,7 +410,7 @@ export class McpRuntimeService extends BaseService {
     if (!resolved) return null
     const fields = mapMcpCredentials(
       { args: resolved.args, env: { ...server.env, ...resolved.env } },
-      (_path, _schema, value) => (value ? maskedVaultSecret : value)
+      (_path, _schema, value) => (value ? MASKED_VAULT_SECRET : value)
     )
     return { command: resolved.command, args: fields.args ?? [], env: fields.env ?? {} }
   }
@@ -2315,7 +2315,7 @@ export class McpRuntimeService extends BaseService {
         if (
           !items.some((item) => {
             if (item.id === server.id || !item.baseUrl) return false
-            const baseUrl = item.baseUrl === maskedVaultSecret ? this.getServerById(item.id).baseUrl : item.baseUrl
+            const baseUrl = item.baseUrl === MASKED_VAULT_SECRET ? this.getServerById(item.id).baseUrl : item.baseUrl
             return baseUrl === server.baseUrl
           })
         ) {

@@ -2,8 +2,8 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { VaultLockedError } from '@data/vault'
 import { BaseService } from '@main/core/lifecycle'
-import { VaultLockedError } from '@main/services/vault/VaultService'
 import type { AdvertisedRemoteEndpoint } from '@shared/data/preference/preferenceTypes'
 
 /**
@@ -69,7 +69,8 @@ vi.mock('@data/services/ApiGatewayPairedDeviceService', () => ({
 
 vi.mock('systeminformation', () => ({ networkInterfaces: async () => [] }))
 
-vi.mock('node:os', () => ({
+vi.mock('node:os', async (original) => ({
+  ...(await original<object>()),
   hostname: () => 'desktop',
   networkInterfaces: () => ({
     en0: [

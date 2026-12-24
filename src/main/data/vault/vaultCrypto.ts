@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes, scrypt } fro
 
 import type { VaultPartition, VaultRecoveryKind } from '@shared/ipc/schemas/vault'
 
-export { formatMaskedHint } from '@data/vault/vaultMask'
+export { formatMaskedHint } from './vaultMask'
 
 const algorithm = 'aes-256-gcm'
 const keyLength = 32

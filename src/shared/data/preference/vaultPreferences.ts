@@ -1,4 +1,4 @@
-export const sensitivePreferenceScalars = new Set([
+const sensitivePreferenceScalars = new Set([
   'data.backup.webdav.pass',
   'data.backup.s3.access_key_id',
   'data.backup.s3.secret_access_key',
@@ -17,4 +17,8 @@ export function isSensitivePreference(key: string): boolean {
     key === 'feature.file_processing.overrides' ||
     key === 'feature.binary.install_settings'
   )
+}
+
+export function isSensitivePreferenceScalar(key: string) {
+  return sensitivePreferenceScalars.has(key)
 }

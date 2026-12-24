@@ -2,13 +2,7 @@ import { randomBytes } from 'node:crypto'
 
 import { describe, expect, it } from 'vitest'
 
-import {
-  assertExpectedVaultRef,
-  decodeSecretKey,
-  encodeSecretKey,
-  isSecretRevealable,
-  makeVaultRef
-} from '@data/vault/vaultRefs'
+import { encodeVaultSecretKey, decodeVaultSecretKey, makeVaultRef } from '@shared/utils/vault'
 
 import {
   decryptSecretPayload,
@@ -19,6 +13,7 @@ import {
   unwrapVmkWithSecret,
   wrapVmkWithSecret
 } from '../vaultCrypto'
+import { assertExpectedVaultRef, isSecretRevealable } from '../vaultRefs'
 
 describe('vault encryption and references', () => {
   it('authenticates the envelope, using new data keys and binding every coordinate', () => {
@@ -61,9 +56,9 @@ describe('vault encryption and references', () => {
 
   it('keeps reference segments distinct and rejects references to other fields', () => {
     const segments = ['OpenAI', 'a/b', '%_', '密钥']
-    const encoded = encodeSecretKey(segments)
-    expect(decodeSecretKey(encoded)).toEqual(segments)
-    expect(encoded).not.toBe(encodeSecretKey(['OpenAI', 'a', 'b', '%_', '密钥']))
+    const encoded = encodeVaultSecretKey(segments)
+    expect(decodeVaultSecretKey(encoded)).toEqual(segments)
+    expect(encoded).not.toBe(encodeVaultSecretKey(['OpenAI', 'a', 'b', '%_', '密钥']))
     const ref = makeVaultRef('providers', encoded)
     expect(() => assertExpectedVaultRef(ref, 'providers', encoded)).not.toThrow()
     expect(() => assertExpectedVaultRef(ref, 'providers', 'openai')).toThrow()

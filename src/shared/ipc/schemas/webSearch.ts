@@ -39,6 +39,7 @@ const fetchUrlsRequestSchema: z.ZodType<WebSearchFetchUrlsRequest> = z.object({
 
 // ── Request: renderer→main calls (zod values, always parsed) ──
 export const webSearchRequestSchemas = {
+  'web_search.sync_deepseek_keys': defineRoute({ input: z.void(), output: z.void() }),
   'web_search.search_keywords': defineRoute({ input: searchKeywordsRequestSchema, output: z.void() }),
   'web_search.fetch_urls': defineRoute({ input: fetchUrlsRequestSchema, output: z.void() })
 }

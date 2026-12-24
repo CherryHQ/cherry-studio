@@ -1,5 +1,5 @@
 const request = vi.hoisted(() => vi.fn())
-vi.mock('@renderer/ipc', () => ({ ipcApi: { request } }))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request, on: vi.fn() } }))
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -78,6 +78,24 @@ describe('ApiKey', () => {
     })
   })
 
+  it('shows a saved omlx key without writing to the draft', async () => {
+    const user = userEvent.setup()
+    const setInputApiKey = vi.fn(),
+      commitInputApiKeyNow = vi.fn()
+    useProviderMock.mockReturnValue({ provider: { id: 'omlx', authOptional: true } })
+    useAuthenticationApiKeyMock.mockReturnValue({ inputApiKey: '', setInputApiKey, commitInputApiKeyNow })
+    useProviderApiKeysMock.mockReturnValue({
+      data: { keys: [{ id: 'one', maskedKey: '••••••••', hasKey: true, isEnabled: true }] }
+    })
+    request.mockResolvedValueOnce({ value: 'saved-omlx' })
+    render(<ApiKey providerId="omlx" />)
+    await user.click(screen.getByRole('button', { name: 'settings.provider.api_key.show_key' }))
+    const field = await screen.findByDisplayValue('saved-omlx')
+    await user.click(screen.getByRole('button', { name: 'settings.provider.api_key.hide_key' }))
+    expect(field).toHaveValue('')
+    expect(setInputApiKey).not.toHaveBeenCalled()
+    expect(commitInputApiKeyNow).not.toHaveBeenCalled()
+  })
   it('shows setup and key-management actions when a required key is missing', async () => {
     const user = userEvent.setup()
     const onOpenApiSetup = vi.fn()

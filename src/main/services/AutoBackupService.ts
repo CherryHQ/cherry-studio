@@ -667,7 +667,7 @@ export class AutoBackupService extends BaseService {
   }
 
   private isRemoteVaultLocked(type: AutoBackupType): boolean {
-    return type !== 'local' && application.getExisting('VaultService')?.isLocked === true
+    return type !== 'local' && application.getExisting('VaultService')?.canBackUpRemotely === false
   }
 
   private isEnabled(type: AutoBackupType, generation: number): boolean {

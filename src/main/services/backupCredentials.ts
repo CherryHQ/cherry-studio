@@ -1,13 +1,13 @@
 import { application } from '@application'
-import { maskedVaultSecret } from '@data/vault/vaultMask'
-import { isVaultRef } from '@data/vault/vaultRefs'
 import type { S3Config, WebDavConfig } from '@shared/types/backup'
 import { NUTSTORE_HOST } from '@shared/utils/nutstore'
+import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
+import { isVaultRef } from '@shared/utils/vault'
 
 import { getSavedNutstoreAccount } from './nutstore/NutstoreService'
 
 function isPlaceholder(value: string | undefined): boolean {
-  return !!value && (value.startsWith(maskedVaultSecret) || isVaultRef(value))
+  return !!value && (value.startsWith(MASKED_VAULT_SECRET) || isVaultRef(value))
 }
 
 export async function savedWebDavConfig(input: Pick<WebDavConfig, 'webdavHost' | 'fileName'>): Promise<WebDavConfig> {

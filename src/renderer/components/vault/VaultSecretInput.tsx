@@ -3,59 +3,67 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Input } from '@cherrystudio/ui'
+import { useVaultSecretReveal } from '@renderer/hooks/useVaultSecretReveal'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import { type VaultAddress, revealCredential, isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
 
+type Reveal = ReturnType<typeof useVaultSecretReveal>
 export function VaultSecretActions({ address, disabled }: { address: VaultAddress; disabled?: boolean }) {
+  const reveal = useVaultSecretReveal(address)
+  return (
+    <>
+      <VaultSecretButtons reveal={reveal} address={address} disabled={disabled} />
+      {reveal.plaintext !== undefined && (
+        <Input readOnly value={reveal.plaintext} className="min-w-0 flex-1 font-mono" />
+      )}
+    </>
+  )
+}
+export function VaultSecretButtons({
+  reveal,
+  address,
+  disabled
+}: {
+  reveal: Reveal
+  address?: VaultAddress
+  disabled?: boolean
+}) {
   const { t } = useTranslation()
-  const [revealed, setRevealed] = useState<string>()
-  const [busy, setBusy] = useState(false)
-
-  async function act(copy: boolean) {
-    if (!copy && revealed !== undefined) {
-      setRevealed(undefined)
-      return
-    }
-    setBusy(true)
+  async function copy() {
+    if (!address) return
     try {
-      const value = await revealCredential(address)
-      if (copy) await navigator.clipboard.writeText(value)
-      else setRevealed(value)
+      await navigator.clipboard.writeText(await revealCredential(address))
     } catch {
       toast.error(t('settings.vault.operationFailed'))
-    } finally {
-      setBusy(false)
     }
   }
-
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1">
-      {revealed !== undefined && (
-        <output className="max-w-72 whitespace-pre-wrap break-all rounded-sm bg-background-subtle px-2 py-1 font-mono text-sm">
-          {revealed}
-        </output>
+    <div className="flex items-center gap-1">
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        title={t(!reveal.visible ? 'settings.vault.reveal' : 'settings.vault.hide')}
+        aria-label={t(!reveal.visible ? 'settings.vault.reveal' : 'settings.vault.hide')}
+        disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={reveal.toggle}>
+        {!reveal.visible ? <Eye size={16} /> : <EyeOff size={16} />}
+      </Button>
+      {address && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          title={t('settings.vault.copy')}
+          aria-label={t('settings.vault.copy')}
+          disabled={disabled}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void copy()}>
+          <Copy size={16} />
+        </Button>
       )}
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        title={t(revealed === undefined ? 'settings.vault.reveal' : 'settings.vault.hide')}
-        aria-label={t(revealed === undefined ? 'settings.vault.reveal' : 'settings.vault.hide')}
-        disabled={busy || disabled}
-        onClick={() => void act(false)}>
-        {revealed === undefined ? <Eye size={16} /> : <EyeOff size={16} />}
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        title={t('settings.vault.copy')}
-        aria-label={t('settings.vault.copy')}
-        disabled={busy || disabled}
-        onClick={() => void act(true)}>
-        <Copy size={16} />
-      </Button>
     </div>
   )
 }
@@ -83,6 +91,7 @@ export function VaultSecretInput({
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const value = draftValue ?? draft
+  const reveal = useVaultSecretReveal(saved ? address : undefined, value)
   const placeholder =
     typeof saved === 'string' && isCredentialPlaceholder(saved) && saved.startsWith('••')
       ? saved
@@ -107,20 +116,21 @@ export function VaultSecretInput({
     <div className={cn('flex min-w-0 flex-wrap items-center justify-end gap-1.5', className)}>
       <Input
         aria-label={label}
-        type="password"
+        type={reveal.visible ? 'text' : 'password'}
+        readOnly={reveal.plaintext !== undefined}
         autoComplete="new-password"
         spellCheck={false}
         className="h-8 min-w-24 flex-1"
         disabled={disabled || busy}
-        value={value}
+        value={reveal.plaintext ?? value}
         placeholder={placeholder}
         onChange={(event) => {
           if (onDraftChange) onDraftChange(event.target.value)
           else setDraft(event.target.value)
         }}
-        onBlur={(event) => {
-          if (!onDraftChange && event.target.value && !isCredentialPlaceholder(event.target.value)) {
-            void commit(event.target.value)
+        onBlur={() => {
+          if (!onDraftChange && value && !isCredentialPlaceholder(value)) {
+            void commit(value)
           }
         }}
         onKeyDown={(event) => {
@@ -130,8 +140,8 @@ export function VaultSecretInput({
           }
         }}
       />
-      {address && saved && (
-        <VaultSecretActions key={address.secretKey + String(saved)} address={address} disabled={disabled} />
+      {((address && saved) || value) && (
+        <VaultSecretButtons reveal={reveal} address={saved ? address : undefined} disabled={disabled} />
       )}
       <Button
         type="button"

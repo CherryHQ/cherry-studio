@@ -6,7 +6,7 @@ import { it, expect, vi } from 'vitest'
 import { VaultSecretInput } from '../VaultSecretInput'
 
 const request = vi.hoisted(() => vi.fn())
-vi.mock('@renderer/ipc', () => ({ ipcApi: { request } }))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request, on: vi.fn() } }))
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactI18next>()),
   useTranslation: () => ({ t: (key: string) => key })
@@ -33,11 +33,11 @@ it('reveals only the requested slot and discards the value on unmount', async ()
   expect(request).not.toHaveBeenCalled()
   request.mockResolvedValueOnce({ value: 'test-secret' })
   fireEvent.click(screen.getByRole('button', { name: 'settings.vault.reveal' }))
-  expect(await screen.findByText('test-secret')).toBeVisible()
+  expect(await screen.findByDisplayValue('test-secret')).toBeVisible()
   expect(request).toHaveBeenCalledExactlyOnceWith('vault.secret.reveal', address)
-  expect(screen.getByLabelText('Token')).toHaveValue('')
+  expect(screen.getByLabelText('Token')).toHaveValue('test-secret')
   view.unmount()
   render(input)
-  expect(screen.queryByText('test-secret')).toBeNull()
+  expect(screen.queryByDisplayValue('test-secret')).toBeNull()
   expect(commit).not.toHaveBeenCalled()
 })

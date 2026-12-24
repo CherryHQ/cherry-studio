@@ -26,11 +26,13 @@ import {
 import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
 import { useModelMutations } from '@renderer/hooks/useModel'
 import { useProvider, useProviderApiKeys } from '@renderer/hooks/useProvider'
+import { useVaultSecretReveal } from '@renderer/hooks/useVaultSecretReveal'
 import { cn } from '@renderer/utils/style'
 import { vaultMask, asMaskedEntry } from '@renderer/utils/vaultCredentials'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 import { matchesPreset } from '@shared/utils/provider'
+import { providerApiKey } from '@shared/utils/vault'
 
 import { ProviderAvatar } from '../components/ProviderAvatar'
 import { mergeProviderApiKeyEntries, parseProviderApiKeys } from '../hooks/providerSetting/useProviderApiKey'
@@ -88,7 +90,6 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
   } = useProviderModelPullReconcile(providerId)
   const [step, setStep] = useState<ProviderApiSetupStep>(initialStep)
   const [apiKey, setApiKey] = useState('')
-  const [showApiKey, setShowApiKey] = useState(false)
   const [savedApiKeyEntries, setSavedApiKeyEntries] = useState<ApiKeyEntry[] | null>(null)
   const [selectedModelIds, setSelectedModelIds] = useState<Set<UniqueModelId>>(() => new Set())
   const [modelViewResetVersion, setModelViewResetVersion] = useState(0)
@@ -137,6 +138,12 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
     () => savedApiKeyEntries ?? apiKeysData?.keys.map(asMaskedEntry) ?? [],
     [apiKeysData?.keys, savedApiKeyEntries]
   )
+  const selectedKey = storedApiKeyEntries.find((e) => e.isEnabled) ?? storedApiKeyEntries[0]
+  const reveal = useVaultSecretReveal(
+    dialogOpen && step === 'api-key' && selectedKey ? providerApiKey(providerId, selectedKey.id) : undefined,
+    apiKey
+  )
+  const showApiKey = reveal.visible
   const hasStoredApiKey = storedApiKeyEntries.some((entry) => entry.isEnabled)
   const hasOnlyDisabledApiKeys = storedApiKeyEntries.length > 0 && !hasStoredApiKey
   const hasBlockingModelError = error?.kind === 'models' && availableModels.length === 0
@@ -461,17 +468,17 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
 
   const closeManualModelDialog = useCallback(() => setManualModelDialogOpen(false), [])
 
-  const editSavedKey = useCallback(() => {
+  const editSavedKey = () => {
     setError(null)
     setRequiresManualConfirmation(false)
     setSetupSucceeded(false)
     setCompletedVerificationSteps(new Set())
     modelsPersistedRef.current = false
     probeSucceededModelIdRef.current = null
-    setShowApiKey(false)
+    reveal.hide()
     setApiKey('')
     setStep('api-key')
-  }, [])
+  }
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
@@ -552,7 +559,8 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                     autoFocus
                     type={showApiKey ? 'text' : 'password'}
                     className="pr-10"
-                    value={apiKey}
+                    readOnly={reveal.plaintext !== undefined}
+                    value={reveal.plaintext ?? apiKey}
                     disabled={isBusy}
                     spellCheck={false}
                     placeholder={hasStoredApiKey ? vaultMask : t('settings.provider.api_setup.keys_placeholder')}
@@ -577,7 +585,8 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                       aria-label={
                         showApiKey ? t('settings.provider.api_key.hide_key') : t('settings.provider.api_key.show_key')
                       }
-                      onClick={() => setShowApiKey((value) => !value)}>
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={reveal.toggle}>
                       {showApiKey ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                     </button>
                   </NormalTooltip>

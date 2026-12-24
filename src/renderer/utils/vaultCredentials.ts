@@ -1,23 +1,25 @@
 import { ipcApi } from '@renderer/ipc'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 import type { InputFor } from '@shared/ipc/types'
+import { encodeVaultSecretKey, preferenceSecret } from '@shared/utils/vault'
+
+export { isCredentialPlaceholder, MASKED_VAULT_SECRET as vaultMask } from '@shared/utils/vault'
 
 export type VaultAddress = InputFor<'vault.secret.reveal'>
 
-export const vaultMask = '••••••••'
-export const isCredentialPlaceholder = (value: string) =>
-  value.startsWith(vaultMask) || value.startsWith('__cherry_vault_v1__:')
-
 export function vaultAddress(partition: VaultAddress['partition'], ...segments: string[]): VaultAddress {
-  return { partition, secretKey: segments.map((segment) => encodeURIComponent(segment)).join('/') }
+  return { partition, secretKey: encodeVaultSecretKey(segments) }
 }
 
 export function preferenceAddress(key: string, ...segments: string[]): VaultAddress {
-  return vaultAddress('preferences', 'default', key, ...segments)
+  return preferenceSecret('default', key, ...segments)
 }
 
 export async function revealCredential(address: VaultAddress): Promise<string> {
-  const { value } = await ipcApi.request('vault.secret.reveal', address)
+  const { value } = await ipcApi.request('vault.secret.reveal', {
+    partition: address.partition,
+    secretKey: address.secretKey
+  })
   return value
 }
 

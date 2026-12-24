@@ -13,6 +13,7 @@ This is the main entry point for Cherry Studio's data management documentation. 
 ## Quick Navigation
 
 ### System Overview (Architecture)
+- [Credential vault](../security/credential-vault.md) - Storage, migration and recovery of secrets in `src/main/data/vault/`
 - [Boot Config Overview](./boot-config-overview.md) - Early boot configuration system
 - [Cache Overview](./cache-overview.md) - Three-tier caching architecture
 - [Preference Overview](./preference-overview.md) - User settings management

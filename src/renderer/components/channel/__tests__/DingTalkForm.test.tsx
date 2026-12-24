@@ -6,7 +6,7 @@ import type { ChannelData } from '../channelTypes'
 import { DingTalkForm } from '../DingTalkForm'
 
 const request = vi.hoisted(() => vi.fn())
-vi.mock('@renderer/ipc', () => ({ ipcApi: { request } }))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request, on: vi.fn() } }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 function Form() {
@@ -38,7 +38,7 @@ describe('DingTalk setup', () => {
     fireEvent.blur(input)
     request.mockResolvedValueOnce({ value: 'revealed' })
     fireEvent.click(screen.getByRole('button', { name: 'settings.vault.reveal' }))
-    expect(await screen.findByText('revealed')).toBeVisible()
+    expect(await screen.findByDisplayValue('revealed')).toBeVisible()
     expect(request).toHaveBeenCalledWith('vault.secret.reveal', {
       partition: 'channels',
       secretKey: 'channel/client_secret'

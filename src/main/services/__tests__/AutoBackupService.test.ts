@@ -186,39 +186,45 @@ describe('AutoBackupService', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.backupToS3).toHaveBeenCalledOnce()
   })
-  it('pauses remote jobs while locked and reschedules them when the vault opens', async () => {
-    let locked = true
-    let unlock: (() => void) | undefined
-    mocks.getVault.mockReturnValue({
-      get isLocked() {
-        return locked
-      },
-      registerOnUnlocked: (callback: () => void) => {
-        unlock = callback
-        return () => {
-          unlock = undefined
+  it.each(['locked', 'unavailable'])(
+    'pauses remote jobs while %s and reschedules them when the vault opens',
+    async (state) => {
+      let locked = true
+      let unlock: (() => void) | undefined
+      mocks.getVault.mockReturnValue({
+        get canBackUpRemotely() {
+          return !locked
+        },
+        get isLocked() {
+          return locked && state === 'locked'
+        },
+        registerOnUnlocked: (callback: () => void) => {
+          unlock = callback
+          return () => {
+            unlock = undefined
+          }
         }
-      }
-    })
-    await service._doStop()
-    BaseService.resetInstances()
-    service = new AutoBackupService()
-    await service._doInit()
-    await service._doAllReady()
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(mocks.backupToLocalDir).toHaveBeenCalledOnce()
-    expect(mocks.backupToS3).not.toHaveBeenCalled()
-    expect(mocks.backupToWebdav).not.toHaveBeenCalled()
+      })
+      await service._doStop()
+      BaseService.resetInstances()
+      service = new AutoBackupService()
+      await service._doInit()
+      await service._doAllReady()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(mocks.backupToLocalDir).toHaveBeenCalledOnce()
+      expect(mocks.backupToS3).not.toHaveBeenCalled()
+      expect(mocks.backupToWebdav).not.toHaveBeenCalled()
 
-    locked = false
-    unlock!()
-    expect(scheduler.has('auto-backup:s3')).toBe(true)
-    expect(scheduler.has('auto-backup:webdav')).toBe(true)
-    expect(scheduler.has('auto-backup:nutstore')).toBe(true)
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(mocks.backupToS3).toHaveBeenCalledOnce()
-    expect(mocks.backupToWebdav).toHaveBeenCalledTimes(2)
-  })
+      locked = false
+      unlock!()
+      expect(scheduler.has('auto-backup:s3')).toBe(true)
+      expect(scheduler.has('auto-backup:webdav')).toBe(true)
+      expect(scheduler.has('auto-backup:nutstore')).toBe(true)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(mocks.backupToS3).toHaveBeenCalledOnce()
+      expect(mocks.backupToWebdav).toHaveBeenCalledTimes(2)
+    }
+  )
 
   it('records automatic backup results independently of renderer delivery', async () => {
     await vi.advanceTimersByTimeAsync(60_000)

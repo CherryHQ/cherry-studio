@@ -4,6 +4,8 @@ This directory contains the main process data management implementation.
 
 ## Documentation
 
+- [Credential vault](../../../docs/dev/references/security/credential-vault.md)
+
 - **Overview**: [docs/dev/references/data/README.md](../../../docs/dev/references/data/README.md)
 - **DataApi in Main**: [data-api-in-main.md](../../../docs/dev/references/data/data-api-in-main.md)
 - **Database Patterns**: [database-patterns.md](../../../docs/dev/references/data/database-patterns.md)
@@ -12,6 +14,7 @@ This directory contains the main process data management implementation.
 
 ```
 src/main/data/
+├── vault/                     # Secret storage, migration, unlock and recovery
 ├── api/                       # Data API framework
 │   ├── core/                  # ApiServer, MiddlewareEngine, adapters
 │   └── handlers/              # API endpoint implementations

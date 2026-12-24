@@ -9,6 +9,7 @@ import type { Model } from '@shared/data/types/model'
 
 import ProviderApiSetupDialog from '../ProviderApiSetupDialog'
 
+vi.mock('@renderer/ipc', () => ({ ipcApi: { on: vi.fn(), request: vi.fn(async () => ({ value: 'sk-original' })) } }))
 const updateApiKeysMock = vi.fn()
 const updateProviderMock = vi.fn()
 const enableProviderMock = vi.fn()
@@ -348,6 +349,7 @@ describe('ProviderApiSetupDialog', () => {
   })
 
   it('can reveal and hide the API keys without saving them', async () => {
+    storedApiKeys = [{ id: 'key-1', key: 'sk-original', isEnabled: true }]
     const user = userEvent.setup()
     render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
 
@@ -355,6 +357,7 @@ describe('ProviderApiSetupDialog', () => {
     expect(apiKeyInput).toHaveAttribute('type', 'password')
 
     await user.click(screen.getByRole('button', { name: 'settings.provider.api_key.show_key' }))
+    expect(await screen.findByDisplayValue('sk-original')).toBe(apiKeyInput)
     expect(apiKeyInput).toHaveAttribute('type', 'text')
     expect(updateApiKeysMock).not.toHaveBeenCalled()
 

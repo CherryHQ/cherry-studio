@@ -6,6 +6,7 @@ import ProviderApiKeyListDrawer from '@renderer/pages/settings/ProviderSettings/
 import { toast } from '@renderer/services/toast'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
+vi.mock('@renderer/ipc', () => ({ ipcApi: { on: vi.fn(), request: vi.fn(async () => ({ value: 'sk-original' })) } }))
 const addApiKeyMock = vi.fn()
 const updateApiKeyMock = vi.fn()
 const deleteApiKeyMock = vi.fn()
@@ -139,13 +140,17 @@ describe('ProviderApiKeyListDrawer', () => {
     mockKeys = [{ id: 'key-1', key: 'sk-original', isEnabled: true }]
     render(<ProviderApiKeyListDrawer providerId="openai" open onClose={vi.fn()} />)
 
+    await user.click(screen.getByRole('button', { name: 'settings.vault.reveal' }))
+    expect(await screen.findByText('sk-original')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'settings.vault.hide' }))
+    expect(screen.queryByText('sk-original')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'common.edit' }))
     const input = screen.getByLabelText('settings.provider.api_key.label')
     expect(input).toHaveProperty('type', 'password')
     expect(input).toHaveValue('')
     await user.click(screen.getByRole('button', { name: 'settings.provider.api_key.show_key' }))
     expect(input).toHaveProperty('type', 'text')
-    expect(input).toHaveValue('')
+    expect(input).toHaveValue('sk-original')
     await user.click(screen.getByRole('button', { name: 'settings.provider.api_key.hide_key' }))
     expect(input).toHaveProperty('type', 'password')
     expect(input).toHaveValue('')

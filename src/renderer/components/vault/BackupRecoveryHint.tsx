@@ -1,9 +1,8 @@
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import { useVaultStatus } from '@renderer/hooks/useVaultStatus'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
-
-import { useVaultStatus } from './useVaultStatus'
 
 export function BackupRecoveryHint({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation()

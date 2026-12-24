@@ -1,23 +1,5 @@
 import type { VaultPartition } from '@shared/ipc/schemas/vault'
-
-export const vaultRefPrefix = '__cherry_vault_v1__:'
-
-export function encodeSecretKey(segments: readonly string[]): string {
-  return segments.map((segment) => encodeURIComponent(segment)).join('/')
-}
-
-export function decodeSecretKey(secretKey: string): string[] {
-  return secretKey.split('/').map((segment) => decodeURIComponent(segment))
-}
-
-export function makeVaultRef(partition: VaultPartition, secretKey: string): string {
-  return `${vaultRefPrefix}${partition}/${secretKey}`
-}
-
-export function isVaultRef(value: unknown): value is `${typeof vaultRefPrefix}${string}` {
-  return typeof value === 'string' && value.startsWith(vaultRefPrefix)
-}
-
+import { makeVaultRef } from '@shared/utils/vault'
 export function assertExpectedVaultRef(
   inputRef: string,
   expectedPartition: VaultPartition,

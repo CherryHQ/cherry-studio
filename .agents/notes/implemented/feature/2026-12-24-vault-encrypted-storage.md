@@ -14,7 +14,7 @@ Move the five credential domains into a local vault in one database transaction.
 
 Use the OS key store for automatic unlock where supported. On Linux, reject weak key-store backends and ciphertext formats. Add optional scrypt-protected passphrase and recovery-code slots for restore on another device. Allow passphrase initialization for a new vault without a usable OS key store. On another device, a valid recovery credential unlocks the vault even if binding it to the new OS key store fails. A new backup is necessary after recovery protection changes.
 
-Keep plaintext within the main process for routine operations. Return masked projections to the renderer. Permit explicit viewing or copying of one eligible credential at a time. Plugin secrets and provider OAuth tokens always stay in the main process. Editing distinguishes keeping, replacing, and deleting a secret. The Security and Vault settings page shows vault status, recovery controls, and protected credential metadata. If the vault is locked, pause tasks that need its credentials and resume them after unlock. A confirmed reset clears vault data and dependent references in one transaction.
+Keep plaintext within the main process for routine operations. Return masked projections to the renderer. Permit explicit viewing or copying of one eligible credential at a time. Plugin secrets and provider OAuth tokens always stay in the main process. Editing distinguishes keeping, replacing, and deleting a secret. Security settings show protection status and cross-device recovery controls. If the vault is locked, pause tasks that need its credentials and resume them after unlock. A confirmed reset clears vault data and dependent references in one transaction.
 
 ### Key hierarchy and storage
 
@@ -57,6 +57,8 @@ The vault never locks the user out of non-secret app data such as chats, topics,
 - **Fail-closed key-store integrity**: missing `vault:meta` with remaining slots, secrets, or references locks the vault instead of generating a new `VMK`. On Linux, the key store rejects `basic_text` and enforces the `v11` ciphertext prefix to block Chromium's hardcoded `v10` fallback; environments without a secure OS key store refuse plaintext fallback and require passphrase initialization.
 - **Threat-model boundary**: this design protects against leaked cloud backups, shared or exfiltrated SQLite files, unauthorized local file scans without key-store access, and renderer/cache/log exposure. It does not defend against same-user local malware that already holds OS key-store access or injects into main-process memory; an interactive app lock or biometric gate is left to future work.
 
+VaultService in `src/main/data/vault` coordinates migration and reset. Each table owner updates its rows in the same transaction. Reset preserves ordinary fields in mixed preferences. Main resolves stored keys for health checks and DeepSeek search synchronization. Remote backups wait for unlock, including first-time initialization. The renderer uses `useVaultSecretReveal` to display a saved value without changing the draft.
+
 ## Alternatives considered
 
 | Approach | Typical users | Tradeoffs for v1 |
@@ -79,9 +81,9 @@ The vault never locks the user out of non-secret app data such as chats, topics,
 
 - AC1 — VaultService and domain service tests used real SQLite to check migration, idempotence, credential writes and rollback.
 - AC2 — IPC and PreferenceService tests checked the reveal allowlist, cross-field reference rejection and masked cache updates. VaultSecretInput tests checked blank edits, replacement, clearing and explicit reveal.
-- AC3 — AutoBackupService tests checked that remote jobs pause while locked and resume after unlock. SecuritySettings tests exercised all three states and unlock.
+- AC3 — Automatic backup tests checked that remote jobs pause while locked or unavailable and resume after unlock. Manual backup tests checked that an unavailable vault prevents archive creation.
 - AC4 — VaultService tests used controlled key stores for restart, cross-device recovery, failed rebinding, Linux backend restrictions, fingerprint rejection and reset. LegacyBackupManager tests separately checked version 7 archive reads and writes.
-- AC5 — Provider, OAuth, MCP, channel and plugin tests covered key rotation, runtime access and cleanup. Renderer tests checked safe MCP export, masked CLI drafts, key resolution on write and note export.
-- AC6 — All 1,013 renderer tests across 96 files passed, including passphrase setup and change, recovery code generation and reset confirmation. All 1,639 main-process tests across 55 selected files passed. The i18n, repository, types and lint checks, full Oxfmt check and application build passed. Migration generation produced no changes.
+- AC5 — Reset tests checked that ordinary settings survive. IPC tests rejected sensitive requests without a window. Tests for omlx, the setup dialog, the key drawer and Vertex AI checked that viewing a key does not save it.
+- AC6 — This run passed 902 main-process tests in 29 files, 418 renderer tests in 38 files and 9 shared IPC tests in one file. Repository, translation, type, lint, formatting and build checks passed.
 
 Native macOS Keychain, Windows DPAPI and Linux Secret Service interactions and packaged application execution were not tested.

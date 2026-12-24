@@ -15,15 +15,15 @@ import { pluginSecretTable } from '@data/db/schemas/pluginStorage'
 import { preferenceTable } from '@data/db/schemas/preference'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { vaultKeySlotTable, vaultSecretTable } from '@data/db/schemas/vault'
-import { projectPreferenceForRenderer, transformPreferenceForStorage } from '@data/vault/sensitivePreferences'
-import { vaultMetaKey } from '@data/vault/vaultMigration'
-import { encodeSecretKey, makeVaultRef } from '@data/vault/vaultRefs'
 import { BaseService } from '@main/core/lifecycle'
 import { vaultHandlers } from '@main/ipc/handlers/vault'
 import { IpcRouter } from '@main/ipc/IpcRouter'
 import { vaultRequestSchemas, type VaultPartition } from '@shared/ipc/schemas/vault'
+import { encodeVaultSecretKey, makeVaultRef } from '@shared/utils/vault'
 
-import { OsKeyStore } from '../osKeyStore'
+import { OsKeyStore } from '../OsKeyStore'
+import { projectPreferenceForRenderer, transformPreferenceForStorage } from '../sensitivePreferences'
+import { vaultMetaKey } from '../vaultMigration'
 import { VaultLockedError, VaultService } from '../VaultService'
 
 function platformStore(backend: 'gnome_libsecret' | 'basic_text' = 'gnome_libsecret', format = 'v11') {
@@ -90,7 +90,9 @@ describe('VaultService with the production SQLite schema', () => {
     const locked = await open(keyStore)
     expect(locked.getStatus().status).toBe('locked')
     expect(() => locked.readTx(database.db, address.partition, address.secretKey)).toThrow(VaultLockedError)
-    expect(locked.listSecrets()).toHaveLength(1)
+    expect(
+      database.db.select().from(vaultSecretTable).orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey).all()
+    ).toHaveLength(1)
   })
 
   it.each(['slot', 'ciphertext', 'business reference'])(
@@ -197,10 +199,17 @@ describe('VaultService with the production SQLite schema', () => {
       ['mcp', ['openai', 'x']]
     ]
     for (const [partition, segments] of fixtures) {
-      service.putTx(database.db, { ...address, partition, secretKey: encodeSecretKey(segments) }, secret)
+      service.putTx(database.db, { ...address, partition, secretKey: encodeVaultSecretKey(segments) }, secret)
     }
-    service.deletePrefixTx(database.db, 'providers', encodeSecretKey(['openai']))
-    expect(service.listSecrets().map(({ partition, secretKey }) => [partition, secretKey])).toEqual([
+    service.deleteSecretScopeTx(database.db, 'providers', ['openai'])
+    expect(
+      database.db
+        .select()
+        .from(vaultSecretTable)
+        .orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey)
+        .all()
+        .map(({ partition, secretKey }) => [partition, secretKey])
+    ).toEqual([
       ['mcp', 'openai/x'],
       ['providers', 'OpenAI/x'],
       ['providers', 'openai%2Fa/%25_']
@@ -242,10 +251,18 @@ describe('VaultService with the production SQLite schema', () => {
       .run()
     db.insert(preferenceTable)
       .values([
+        { key: 'feature.binary.install_settings', value: { githubToken: 'fixture-token', proxy: 'keep' } },
+        { key: 'feature.file_processing.overrides', value: { doc: { apiKeys: ['fixture-file'], apiHost: 'keep' } } },
         { key: 'data.backup.webdav.pass', value: 'fixture-backup-credential' },
         {
           key: 'chat.web_search.provider_overrides',
-          value: { example: { apiKeys: ['fixture-search-credential'], basicAuthPassword: 'fixture-basic-credential' } }
+          value: {
+            example: {
+              basicAuthUsername: 'user',
+              apiKeys: ['fixture-search-credential'],
+              basicAuthPassword: 'fixture-basic-credential'
+            }
+          }
         }
       ])
       .run()
@@ -275,9 +292,11 @@ describe('VaultService with the production SQLite schema', () => {
       database.sqlite.exec('DROP TRIGGER reject_vault_migration')
     }
     service.migrateLegacyCredentials()
-    expect(service.listSecrets()).toHaveLength(14)
-    expect(service.readTx(db, 'plugins', encodeSecretKey(['plugin', 'a/b']))).toBe('fixture-plugin-credential')
-    expect(service.readTx(db, 'mcp', encodeSecretKey(['mcp', 'args', '1']))).toBe('fixture-arg-credential')
+    expect(
+      database.db.select().from(vaultSecretTable).orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey).all()
+    ).toHaveLength(16)
+    expect(service.readTx(db, 'plugins', encodeVaultSecretKey(['plugin', 'a/b']))).toBe('fixture-plugin-credential')
+    expect(service.readTx(db, 'mcp', encodeVaultSecretKey(['mcp', 'args', '1']))).toBe('fixture-arg-credential')
     const credentialTables = ['user_provider', 'mcp_server', 'preference', 'agent_channel', 'plugin_secret']
     for (const table of credentialTables) {
       expect(JSON.stringify(database.sqlite.prepare('SELECT * FROM ' + table).all())).not.toMatch(
@@ -294,7 +313,9 @@ describe('VaultService with the production SQLite schema', () => {
     expect(db.select().from(vaultSecretTable).all()).toEqual(snapshot)
     cancelReset()
     await service.resetVault()
-    expect(service.listSecrets()).toEqual([])
+    expect(
+      database.db.select().from(vaultSecretTable).orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey).all()
+    ).toEqual([])
     for (const table of credentialTables) {
       expect(JSON.stringify(database.sqlite.prepare('SELECT * FROM ' + table).all())).not.toContain(
         '__cherry_vault_v1__:'
@@ -306,7 +327,13 @@ describe('VaultService with the production SQLite schema', () => {
     expect(
       db.select().from(preferenceTable).where(eq(preferenceTable.key, 'chat.web_search.provider_overrides')).get()
         ?.value
-    ).toBeUndefined()
+    ).toEqual({ example: { basicAuthUsername: 'user', apiKeys: [] } })
+    expect(
+      db.select().from(preferenceTable).where(eq(preferenceTable.key, 'feature.binary.install_settings')).get()?.value
+    ).toEqual({ githubToken: '', proxy: 'keep' })
+    expect(
+      db.select().from(preferenceTable).where(eq(preferenceTable.key, 'feature.file_processing.overrides')).get()?.value
+    ).toEqual({ doc: { apiKeys: [], apiHost: 'keep' } })
     expect(db.select().from(agentChannelTable).get()?.isActive).toBe(false)
     expect(db.select().from(pluginSecretTable).all()).toEqual([])
   })
@@ -317,33 +344,29 @@ describe('VaultService with the production SQLite schema', () => {
     const key = 'chat.web_search.provider_overrides'
     const write = (value: unknown, previous: unknown) =>
       db.transaction((tx) =>
-        transformPreferenceForStorage('default', key, value, previous, {
-          put: (secretKey, value) =>
-            service.putTx(
-              tx,
-              { partition: 'preferences', secretKey, schemaType: 'preference.secret', version: 1 },
-              value
-            ),
-          remove: (secretKey) => service.deleteTx(tx, 'preferences', secretKey)
-        })
+        transformPreferenceForStorage('default', key, value, previous, (secretKey, next, prior) =>
+          service.setSecretTx(tx, { partition: 'preferences', secretKey, schemaType: 'preference.secret' }, next, prior)
+        )
       )
     const stored = write({ provider: { apiKeys: [secret], basicAuthPassword: 'first password' } }, {})
     expect(projectPreferenceForRenderer(key, stored)).toEqual({
       provider: { apiKeys: ['••••••••'], basicAuthPassword: '••••••••' }
     })
     expect(write({ provider: {} }, stored)).toEqual(stored)
-    expect(() => write({ provider: { apiKeys: ['••••••••1234'] } }, stored)).toThrow('masked preference')
+    expect(() => write({ provider: { apiKeys: ['••••••••1234'] } }, stored)).toThrow('masked credential')
     expect(() => write({ provider: { apiKeys: [makeVaultRef('providers', 'other')] } }, stored)).toThrow(
       'does not match'
     )
     write({ provider: { apiKeys: ['replacement'], basicAuthPassword: null } }, stored)
-    expect(service.listSecrets()).toHaveLength(1)
-    expect(service.readTx(db, 'preferences', encodeSecretKey(['default', key, 'provider', 'apiKeys', '0']))).toBe(
+    expect(
+      database.db.select().from(vaultSecretTable).orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey).all()
+    ).toHaveLength(1)
+    expect(service.readTx(db, 'preferences', encodeVaultSecretKey(['default', key, 'provider', 'apiKeys', '0']))).toBe(
       'replacement'
     )
   })
 
-  it('validates the eight IPC contracts and never exposes forbidden values or ciphertext in the list', async () => {
+  it('requires a window for sensitive vault requests and denies restricted reveals', async () => {
     const service = await open()
     const db = database.db
     service.putTx(db, address, secret)
@@ -355,18 +378,21 @@ describe('VaultService with the production SQLite schema', () => {
     service.putTx(db, { ...address, secretKey: 'oauth', schemaType: 'provider.oauth' }, 'oauth value')
     const router = new IpcRouter(vaultRequestSchemas, vaultHandlers)
     async function call<R extends keyof typeof vaultRequestSchemas>(route: R, input?: unknown) {
-      const result = await router.dispatch(route, input, { senderId: null })
+      if (
+        (route !== 'vault.status.get' && input !== undefined) ||
+        route === 'vault.passphrase.remove' ||
+        route === 'vault.recovery_code.generate'
+      ) {
+        if (!(route === 'vault.passphrase.set' && (input as { passphrase: string }).passphrase === ''))
+          await expect(router.dispatch(route, input, { senderId: null })).rejects.toMatchObject({
+            code: 'FORBIDDEN_SENDER'
+          })
+      }
+      const result = await router.dispatch(route, input, { senderId: 'main' })
       return vaultRequestSchemas[route].output.parse(result)
     }
-    await expect(call('vault.status.get')).resolves.toMatchObject({ status: 'unlocked', secretCount: 3 })
-    const listed = await call('vault.secrets.list')
-    expect(listed).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ partition: 'plugins', revealable: false, maskedHint: null }),
-        expect.objectContaining({ schemaType: 'provider.oauth', revealable: false, maskedHint: null })
-      ])
-    )
-    expect(JSON.stringify(listed)).not.toContain(secret)
+    await expect(call('vault.status.get')).resolves.toMatchObject({ status: 'unlocked' })
+    expect(db.select().from(vaultSecretTable).all()).toHaveLength(3)
     await expect(
       call('vault.secret.reveal', { partition: address.partition, secretKey: address.secretKey })
     ).resolves.toEqual({ value: secret })
@@ -389,10 +415,10 @@ describe('VaultService with the production SQLite schema', () => {
       { status: 'unlocked' }
     )
     await expect(call('vault.reset')).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
-    await expect(call('vault.reset', { confirmed: true })).resolves.toMatchObject({ secretCount: 0 })
+    await expect(call('vault.reset', { confirmed: true })).resolves.toMatchObject({ status: 'unlocked' })
     expect(defaultServiceInstances.IpcApiService.broadcast).toHaveBeenLastCalledWith(
       'vault.status_changed',
-      expect.objectContaining({ secretCount: 0 })
+      expect.objectContaining({ status: 'unlocked' })
     )
   }, 15000)
 })
@@ -411,7 +437,7 @@ describe('vault schema upgrade on a populated database', () => {
     try {
       await service._doInit()
       service.migrateLegacyCredentials()
-      const secretKey = encodeSecretKey(['default', key])
+      const secretKey = encodeVaultSecretKey(['default', key])
       expect(database.db.select().from(preferenceTable).where(eq(preferenceTable.key, key)).get()?.value).toBe(
         makeVaultRef('preferences', secretKey)
       )

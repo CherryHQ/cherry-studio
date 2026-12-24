@@ -1,18 +1,13 @@
-import { and, eq, sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 
-import { agentChannelTable } from '@data/db/schemas/agentChannel'
 import { appStateTable } from '@data/db/schemas/appState'
-import { mcpServerTable } from '@data/db/schemas/mcpServer'
-import { pluginSecretTable } from '@data/db/schemas/pluginStorage'
-import { preferenceTable } from '@data/db/schemas/preference'
-import { userProviderTable } from '@data/db/schemas/userProvider'
+import type { mcpServerTable } from '@data/db/schemas/mcpServer'
 import type { DbOrTx } from '@data/db/types'
 import type { AuthConfig } from '@shared/data/types/provider'
 import type { VaultPartition } from '@shared/ipc/schemas/vault'
-import { isSensitiveKey } from '@shared/utils/redaction'
+import { encodeVaultSecretKey, isVaultRef, VAULT_REF_PREFIX } from '@shared/utils/vault'
 
-import { isSensitivePreference, mapPreferenceSecrets } from './sensitivePreferences'
-import { assertExpectedVaultRef, encodeSecretKey, isVaultRef, vaultRefPrefix } from './vaultRefs'
+import { assertExpectedVaultRef } from './vaultRefs'
 
 export const vaultMetaKey = 'vault:meta'
 export interface VaultMeta {
@@ -58,11 +53,11 @@ export function hasBusinessVaultRefs(tx: DbOrTx): boolean {
   return (
     tx.all(sql`
     SELECT 1 WHERE
-      EXISTS (SELECT 1 FROM user_provider WHERE instr(api_keys, ${vaultRefPrefix}) OR instr(auth_config, ${vaultRefPrefix}) OR instr(provider_settings, ${vaultRefPrefix}))
-      OR EXISTS (SELECT 1 FROM mcp_server WHERE instr(env, ${vaultRefPrefix}) OR instr(headers, ${vaultRefPrefix}) OR instr(config_sample, ${vaultRefPrefix}) OR instr(base_url, ${vaultRefPrefix}) OR instr(args, ${vaultRefPrefix}))
-      OR EXISTS (SELECT 1 FROM preference WHERE instr(value, ${vaultRefPrefix}))
-      OR EXISTS (SELECT 1 FROM agent_channel WHERE instr(config, ${vaultRefPrefix}))
-      OR EXISTS (SELECT 1 FROM plugin_secret WHERE instr(secret_value, ${vaultRefPrefix}))
+      EXISTS (SELECT 1 FROM user_provider WHERE instr(api_keys, ${VAULT_REF_PREFIX}) OR instr(auth_config, ${VAULT_REF_PREFIX}) OR instr(provider_settings, ${VAULT_REF_PREFIX}))
+      OR EXISTS (SELECT 1 FROM mcp_server WHERE instr(env, ${VAULT_REF_PREFIX}) OR instr(headers, ${VAULT_REF_PREFIX}) OR instr(config_sample, ${VAULT_REF_PREFIX}) OR instr(base_url, ${VAULT_REF_PREFIX}) OR instr(args, ${VAULT_REF_PREFIX}))
+      OR EXISTS (SELECT 1 FROM preference WHERE instr(value, ${VAULT_REF_PREFIX}))
+      OR EXISTS (SELECT 1 FROM agent_channel WHERE instr(config, ${VAULT_REF_PREFIX}))
+      OR EXISTS (SELECT 1 FROM plugin_secret WHERE instr(secret_value, ${VAULT_REF_PREFIX}))
   `).length > 0
   )
 }
@@ -117,7 +112,7 @@ function containsUrlCredential(value: string): boolean {
   }
 }
 
-function mapRecord(
+export function mapRecord(
   fields: Record<string, string> | null | undefined,
   transform: (key: string, value: string) => string | undefined
 ) {
@@ -176,115 +171,17 @@ export function mapMcpCredentials(
   return result
 }
 
-function transformBusinessCredentials(
+export type TransformVaultCredentials = (partition: VaultPartition, id: string[]) => TransformCredential
+export function migrateVaultCredentialsTx(
   tx: DbOrTx,
-  transform: (partition: VaultPartition, id: string[]) => TransformCredential,
-  reset = false
-) {
-  for (const row of tx.select().from(userProviderTable).all()) {
-    const field = transform('providers', [row.providerId])
-    const apiKeys =
-      row.apiKeys?.flatMap((entry) => {
-        const key = field(['api-keys', entry.id], 'provider.api-key', entry.key)
-        return key === undefined ? [] : [{ ...entry, key }]
-      }) ?? row.apiKeys
-    let authConfig = row.authConfig
-    const savedRef = authReference(authConfig)
-    const schema = authConfig && authSchema(authConfig)
-    if (authConfig && (savedRef || schema)) {
-      const value = savedRef ?? JSON.stringify(authConfig)
-      const ref = field(['auth-config'], schema || 'provider.auth-config', value)
-      // The persisted marker is resolved before business consumers deserialize AuthConfig.
-      if (ref !== value) authConfig = ref ? makeStoredAuthConfig(authConfig, ref) : null
-    }
-    const providerSettings = row.providerSettings?.extraHeaders
-      ? {
-          ...row.providerSettings,
-          extraHeaders:
-            mapRecord(row.providerSettings.extraHeaders, (key, value) =>
-              isSensitiveKey(key) ? field(['headers', key], 'provider.header', value) : value
-            ) ?? undefined
-        }
-      : row.providerSettings
-    if (
-      JSON.stringify([apiKeys, authConfig, providerSettings]) !==
-      JSON.stringify([row.apiKeys, row.authConfig, row.providerSettings])
-    ) {
-      tx.update(userProviderTable)
-        .set({ apiKeys, authConfig, providerSettings })
-        .where(eq(userProviderTable.providerId, row.providerId))
-        .run()
-    }
-  }
-
-  for (const row of tx.select().from(mcpServerTable).all()) {
-    const previous = {
-      env: row.env,
-      headers: row.headers,
-      configSample: row.configSample,
-      baseUrl: row.baseUrl,
-      args: row.args
-    }
-    const updated = mapMcpCredentials(previous, transform('mcp', [row.id]))
-    if (JSON.stringify(updated) !== JSON.stringify(previous)) {
-      tx.update(mcpServerTable).set(updated).where(eq(mcpServerTable.id, row.id)).run()
-    }
-  }
-
-  for (const row of tx.select().from(preferenceTable).all()) {
-    if (reset && isSensitivePreference(row.key)) {
-      tx.delete(preferenceTable)
-        .where(and(eq(preferenceTable.scope, row.scope), eq(preferenceTable.key, row.key)))
-        .run()
-      continue
-    }
-    const field = transform('preferences', [])
-    const value = mapPreferenceSecrets(row.key, row.value, (secret, path) => {
-      if (typeof secret !== 'string') return secret
-      return field([row.scope, row.key, ...path], 'preference.secret', secret)
-    })
-    if (JSON.stringify(value) !== JSON.stringify(row.value)) {
-      const match = and(eq(preferenceTable.scope, row.scope), eq(preferenceTable.key, row.key))
-      if (value === undefined) tx.delete(preferenceTable).where(match).run()
-      else tx.update(preferenceTable).set({ value }).where(match).run()
-    }
-  }
-
-  for (const row of tx.select().from(agentChannelTable).all()) {
-    const field = transform('channels', [row.id])
-    let removed = false
-    const config = Object.fromEntries(
-      Object.entries(row.config).flatMap(([key, value]) => {
-        if (!channelSecrets.has(key) || typeof value !== 'string') return [[key, value]]
-        const updated = field([key], 'channel.config', value)
-        if (updated !== undefined) return [[key, updated]]
-        removed = true
-        return [[key, '']]
-      })
-    )
-    if (JSON.stringify(config) !== JSON.stringify(row.config)) {
-      tx.update(agentChannelTable)
-        .set({ config, isActive: row.isActive && !removed })
-        .where(eq(agentChannelTable.id, row.id))
-        .run()
-    }
-  }
-
-  for (const row of tx.select().from(pluginSecretTable).all()) {
-    const secretValue = transform('plugins', [row.pluginId])([row.key], 'plugin.secret', row.secretValue)
-    if (secretValue === row.secretValue) continue
-    const match = and(eq(pluginSecretTable.pluginId, row.pluginId), eq(pluginSecretTable.key, row.key))
-    if (secretValue === undefined) tx.delete(pluginSecretTable).where(match).run()
-    else tx.update(pluginSecretTable).set({ secretValue }).where(match).run()
-  }
-}
-
-export function migrateVaultCredentialsTx(tx: DbOrTx, write: WriteCredential): void {
+  write: WriteCredential,
+  transformBusinessCredentials: (tx: DbOrTx, transform: TransformVaultCredentials) => void
+): void {
   const meta = readVaultMeta(tx)
   if (!meta) throw new Error('Vault metadata is missing')
   if (meta.migrationV1CompletedAt !== null) return
   transformBusinessCredentials(tx, (partition, id) => (path, schema, value) => {
-    const secretKey = encodeSecretKey([...id, ...path])
+    const secretKey = encodeVaultSecretKey([...id, ...path])
     if (isVaultRef(value)) {
       assertExpectedVaultRef(value, partition, secretKey)
       return value
@@ -295,8 +192,4 @@ export function migrateVaultCredentialsTx(tx: DbOrTx, write: WriteCredential): v
     .set({ value: { ...meta, migrationV1CompletedAt: Date.now() } })
     .where(eq(appStateTable.key, vaultMetaKey))
     .run()
-}
-
-export function clearVaultBusinessRefsTx(tx: DbOrTx): void {
-  transformBusinessCredentials(tx, () => (_path, _schema, value) => (isVaultRef(value) ? undefined : value), true)
 }

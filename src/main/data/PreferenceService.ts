@@ -1,17 +1,17 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { isEqual } from 'es-toolkit/compat'
 
 import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
 import {
+  type TransformVaultCredentials,
   isNewCredential,
   isSensitivePreference,
   mapPreferenceSecrets,
-  preferenceSecretKey,
   projectPreferenceForRenderer,
   transformPreferenceForStorage
-} from '@data/vault/sensitivePreferences'
-import { isVaultRef } from '@data/vault/vaultRefs'
+} from '@data/vault'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, ServicePhase } from '@main/core/lifecycle'
 import { Phase } from '@main/core/lifecycle'
@@ -35,6 +35,7 @@ import {
   toBootConfigKey
 } from '@shared/data/preference/preferenceUtils'
 import { IpcChannel } from '@shared/IpcChannel'
+import { preferenceSecret } from '@shared/utils/vault'
 
 import { preferenceTable } from './db/schemas/preference'
 import { translateLanguageTable } from './db/schemas/translateLanguage'
@@ -211,6 +212,21 @@ type ResolvedPreferenceKey =
 @ServicePhase(Phase.BeforeReady)
 @DependsOn(['DbService'])
 export class PreferenceService extends BaseService {
+  static transformVaultCredentialsTx(tx: DbOrTx, transform: TransformVaultCredentials) {
+    for (const row of tx.select().from(preferenceTable).all()) {
+      const field = transform('preferences', [])
+      const value = mapPreferenceSecrets(row.key, row.value, (secret, path) => {
+        if (typeof secret !== 'string') return secret
+        return field([row.scope, row.key, ...path], 'preference.secret', secret)
+      })
+      if (JSON.stringify(value) !== JSON.stringify(row.value)) {
+        const match = and(eq(preferenceTable.scope, row.scope), eq(preferenceTable.key, row.key))
+        if (value === undefined) tx.delete(preferenceTable).where(match).run()
+        else tx.update(preferenceTable).set({ value }).where(match).run()
+      }
+    }
+  }
+
   private windowSubscriptions = new Map<number, Set<string>>() // windowId -> Set<keys>
   private cache: PreferenceDefaultScopeType = { ...DefaultPreferences.default }
 
@@ -257,16 +273,15 @@ export class PreferenceService extends BaseService {
     }
   }
 
-  private readStored(key: string, value: unknown): unknown {
+  private readStored(key: string, value: unknown, tx?: DbOrTx): unknown {
     if (!isSensitivePreference(key)) return value
     const vault = application.getExisting('VaultService')
     if (vault?.isLocked) vault.assertWritable()
     return mapPreferenceSecrets(key, value, (leaf, path) => {
-      if (!isVaultRef(leaf)) return leaf
-      const db = application.get('DbService').getDb()
+      if (typeof leaf !== 'string' || !leaf) return leaf
       return application
         .get('VaultService')
-        .readStoredTx(db, 'preferences', preferenceSecretKey(DefaultScope, key, path), leaf)
+        .getSecretTx(tx ?? application.get('DbService').getDb(), preferenceSecret(DefaultScope, key, ...path), leaf)
     })
   }
 
@@ -563,21 +578,15 @@ export class PreferenceService extends BaseService {
             if (isSensitivePreference(key)) {
               if (isEqual(previous, value)) continue
               const vault = application.get('VaultService')
-              oldRuntime = this.readStored(key, previous)
-              stored = transformPreferenceForStorage(DefaultScope, key, value, previous, {
-                put: (secretKey, secret) =>
-                  vault.putTx(
-                    tx,
-                    {
-                      partition: 'preferences',
-                      secretKey,
-                      schemaType: 'preference.secret',
-                      version: 1
-                    },
-                    secret
-                  ),
-                remove: (secretKey) => vault.deleteTx(tx, 'preferences', secretKey)
-              })
+              oldRuntime = this.readStored(key, previous, tx)
+              stored = transformPreferenceForStorage(DefaultScope, key, value, previous, (secretKey, next, prior) =>
+                vault.setSecretTx(
+                  tx,
+                  { partition: 'preferences', secretKey, schemaType: 'preference.secret' },
+                  next,
+                  prior
+                )
+              )
             }
             tx.insert(preferenceTable)
               .values({ scope: DefaultScope, key, value: stored })

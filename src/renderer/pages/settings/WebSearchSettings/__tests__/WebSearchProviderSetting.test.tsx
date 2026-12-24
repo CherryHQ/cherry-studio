@@ -209,7 +209,8 @@ describe('WebSearchProviderSetting', () => {
       fireEvent.click(screen.getByRole('button', { name: 'settings.tool.websearch.sync_provider_api_keys' }))
 
       await waitFor(() => {
-        expect(props.onSetApiKeys).toHaveBeenCalledWith('deepseek', ['model-key-a', 'model-key-b'])
+        expect(ipcRequestMock).toHaveBeenCalledExactlyOnceWith('web_search.sync_deepseek_keys')
+        expect(props.onSetApiKeys).not.toHaveBeenCalled()
       })
       expect(screen.getByLabelText('settings.provider.api_key.label')).toHaveValue('')
       expect(toast.success).toHaveBeenCalledWith('settings.tool.websearch.sync_provider_api_keys_success')
@@ -220,7 +221,7 @@ describe('WebSearchProviderSetting', () => {
         keys: [{ id: 'k1', hasKey: true, maskedKey: '••••••••', isEnabled: true }]
       })
       const props = createProps(createEntry({ provider: deepseekProvider }))
-      props.onSetApiKeys.mockRejectedValueOnce(new Error('persist failed'))
+      ipcRequestMock.mockRejectedValueOnce(new Error('persist failed'))
       render(<WebSearchProviderSetting {...props} />)
 
       fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), {

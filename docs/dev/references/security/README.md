@@ -1,7 +1,8 @@
 ---
 description: Main-process security rules for untrusted network input and local credential storage
 sources:
-  - src/main/services/vault
+  - src/shared/utils/vault.ts
+  - src/renderer/hooks/useVaultSecretReveal.ts
   - src/main/data/vault
   - src/main/utils/remoteFetch.ts
   - src/main/utils/remoteUrlSafety.ts

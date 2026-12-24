@@ -1,13 +1,14 @@
 import { Edit3, Eye, EyeOff, KeyRound, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, InputGroup, InputGroupAddon, InputGroupInput, Tooltip } from '@cherrystudio/ui'
-import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
+import { VaultSecretButtons } from '@renderer/components/vault/VaultSecretInput'
 import { useProvider, useProviderApiKeys } from '@renderer/hooks/useProvider'
+import { useVaultSecretReveal } from '@renderer/hooks/useVaultSecretReveal'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
-import { vaultAddress } from '@renderer/utils/vaultCredentials'
+import { providerApiKey } from '@shared/utils/vault'
 
 import { useAuthenticationApiKey } from '../hooks/providerSetting/useAuthenticationApiKey'
 import { useProviderMeta } from '../hooks/providerSetting/useProviderMeta'
@@ -35,15 +36,15 @@ export default function ApiKey({
   const meta = useProviderMeta(providerId)
   const { inputApiKey, setInputApiKey, hasPendingSync, commitInputApiKeyNow } = useAuthenticationApiKey()
   const { data: apiKeysData, isLoading: isLoadingApiKeys } = useProviderApiKeys(providerId)
-  const [showApiKey, setShowApiKey] = useState(false)
   const [keyListOpen, setKeyListOpen] = useState(false)
   const [apiKeyEdited, setApiKeyEdited] = useState(false)
 
   const apiKeys = apiKeysData?.keys ?? []
 
-  useEffect(() => {
-    setShowApiKey(false)
-  }, [provider?.id])
+  const primaryApiKey = apiKeys.find((entry) => entry.isEnabled) ?? apiKeys[0]
+  const address = primaryApiKey ? providerApiKey(providerId, primaryApiKey.id) : undefined
+  const reveal = useVaultSecretReveal(address, inputApiKey)
+  const showApiKey = reveal.visible
 
   const handleApiKeyBlur = useCallback(async () => {
     if (!apiKeyEdited && !hasPendingSync) {
@@ -74,7 +75,6 @@ export default function ApiKey({
     return null
   }
 
-  const primaryApiKey = apiKeys.find((entry) => entry.isEnabled) ?? apiKeys[0]
   const requiresApiKey = provider.authOptional !== true
 
   return (
@@ -117,7 +117,7 @@ export default function ApiKey({
                     aria-expanded={keyListOpen}
                     onClick={() => setKeyListOpen(true)}>
                     <span className="min-w-0 truncate font-mono text-foreground text-sm">
-                      {primaryApiKey.maskedKey}
+                      {reveal.plaintext ?? primaryApiKey.maskedKey}
                     </span>
                     {apiKeys.length > 1 ? (
                       <span className="shrink-0 text-muted-foreground text-xs">+{apiKeys.length - 1}</span>
@@ -142,10 +142,7 @@ export default function ApiKey({
                       </button>
                     ) : null}
                   </div>
-                  <VaultSecretActions
-                    key={primaryApiKey.id}
-                    address={vaultAddress('providers', providerId, 'api-keys', primaryApiKey.id)}
-                  />
+                  <VaultSecretButtons key={primaryApiKey.id} address={address} reveal={reveal} />
                 </div>
                 <Tooltip content={t('settings.provider.api.key.list.title')}>
                   <span className="inline-flex shrink-0">
@@ -189,7 +186,8 @@ export default function ApiKey({
                 <InputGroupInput
                   type={showApiKey ? 'text' : 'password'}
                   className={fieldClasses.input}
-                  value={inputApiKey}
+                  readOnly={reveal.plaintext !== undefined}
+                  value={reveal.plaintext ?? inputApiKey}
                   placeholder={primaryApiKey?.maskedKey ?? t('settings.provider.api_key.placeholder')}
                   onChange={(event) => {
                     setApiKeyEdited(true)
@@ -208,7 +206,8 @@ export default function ApiKey({
                       aria-label={
                         showApiKey ? t('settings.provider.api_key.hide_key') : t('settings.provider.api_key.show_key')
                       }
-                      onClick={() => setShowApiKey((v) => !v)}>
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={reveal.toggle}>
                       {showApiKey ? <EyeOff size={12} /> : <Eye size={12} />}
                     </button>
                   </Tooltip>

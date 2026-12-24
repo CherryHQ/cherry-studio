@@ -1,7 +1,8 @@
 ---
 description: Credential storage, lock states, recovery and protection limits for the local SQLite vault
 sources:
-  - src/main/services/vault
+  - src/shared/utils/vault.ts
+  - src/renderer/hooks/useVaultSecretReveal.ts
   - src/main/data/vault
 ---
 
@@ -32,3 +33,11 @@ Set up a portable slot before moving devices. Create a new backup after each slo
 If no unlock method works, confirmed reset deletes vault data and dependent references together. Users must enter the credentials again. Chats and knowledge bases remain available.
 
 The vault protects migrated fields in database copies. It does not encrypt entire backups, old copies, chat text or external CLI files. A process with access to the user's OS key store or main-process memory can still obtain secrets.
+
+## Add a sensitive field
+
+1. Define the address in `@shared/utils/vault` for fields that both processes use. Keep plugin addresses in Main.
+2. In the table owner, use the `VaultService` methods that end in `Tx` from `@data/vault`. Pass the same transaction for the secret and its reference. Include the field in migration and reset. Mask write responses and preserve unrelated settings.
+3. For explicit viewing, use `useVaultSecretReveal` in the renderer. Show the value in place. Keep it separate from the edit draft and save callbacks.
+
+`src/main/data/vault/VaultService.ts` coordinates the five table owners in one transaction. Remote backups require an unlocked vault so an archive cannot include credentials that still await migration. Local data that needs no credentials remains available.

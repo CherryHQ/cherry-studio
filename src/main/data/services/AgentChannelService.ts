@@ -14,9 +14,7 @@ import {
 } from '@data/db/schemas/agentChannel'
 import type { DbOrTx } from '@data/db/types'
 import { nullsToUndefined, timestampToISO } from '@data/services/utils/rowMappers'
-import { projectVaultField, readVaultField, storeVaultField } from '@data/vault/vaultFields'
-import { channelSecrets } from '@data/vault/vaultMigration'
-import { encodeSecretKey } from '@data/vault/vaultRefs'
+import { maskSecret, type TransformVaultCredentials, channelSecrets } from '@data/vault'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
@@ -36,6 +34,7 @@ import {
   type AgentWorkspaceReferenceItem
 } from '@shared/data/api/schemas/agentWorkspaces'
 import type { ChannelConfig, ChannelType } from '@shared/data/types/channel'
+import { channelField } from '@shared/utils/vault'
 
 const logger = loggerService.withContext('ChannelService')
 
@@ -88,13 +87,41 @@ function mapChannelCredentials(
 }
 
 export class AgentChannelService {
-  private rowToEntity(row: ChannelRow, tx?: DbOrTx): AgentChannelEntity {
+  transformVaultCredentialsTx(tx: DbOrTx, transform: TransformVaultCredentials) {
+    for (const row of tx.select().from(channelsTable).all()) {
+      const field = transform('channels', [row.id])
+      let removed = false
+      const config = Object.fromEntries(
+        Object.entries(row.config).flatMap(([key, value]) => {
+          if (!channelSecrets.has(key) || typeof value !== 'string') return [[key, value]]
+          const updated = field([key], 'channel.config', value)
+          if (updated !== undefined) return [[key, updated]]
+          removed = true
+          return [[key, '']]
+        })
+      )
+      if (JSON.stringify(config) !== JSON.stringify(row.config)) {
+        tx.update(channelsTable)
+          .set({ config, isActive: row.isActive && !removed })
+          .where(eq(channelsTable.id, row.id))
+          .run()
+      }
+    }
+  }
+
+  private rowToEntity(
+    row: ChannelRow,
+    tx: DbOrTx = application.get('DbService').getDb(),
+    runtime = false
+  ): AgentChannelEntity {
     const clean = nullsToUndefined(row)
     return {
       ...clean,
       type: row.type,
       config: mapChannelCredentials(normalizeChannelConfig(row.config), (key, value) =>
-        tx ? readVaultField(tx, 'channels', [row.id, key], value) : projectVaultField('channels', [row.id, key], value)
+        runtime
+          ? application.get('VaultService').getSecretTx(tx, channelField(row.id, key), value)
+          : maskSecret(value, application.get('VaultService').getMaskedHintTx(tx, channelField(row.id, key)))
       ) as AgentChannelEntity['config'],
       workspace: row.workspace,
       permissionMode: (row.permissionMode ?? undefined) as AgentChannelEntity['permissionMode'],
@@ -122,7 +149,7 @@ export class AgentChannelService {
       agentId: data.agentId,
       workspace: data.workspace,
       config: mapChannelCredentials(config, (key, value) =>
-        storeVaultField(tx, 'channels', [id, key], 'channel.config', value)
+        application.get('VaultService').setSecretTx(tx, channelField(id, key), value)
       ),
       isActive,
       permissionMode: data.permissionMode
@@ -136,7 +163,7 @@ export class AgentChannelService {
     }
 
     logger.info('Channel created', { channelId: row.id, type: data.type })
-    return this.rowToEntity(row)
+    return this.rowToEntity(row, tx)
   }
 
   getChannel(id: string): AgentChannelEntity | null {
@@ -150,7 +177,7 @@ export class AgentChannelService {
     if (vault?.isLocked) vault.assertWritable()
     const db = application.get('DbService').getDb()
     const row = db.select().from(channelsTable).where(eq(channelsTable.id, id)).get()
-    return row ? this.rowToEntity(row, db) : null
+    return row ? this.rowToEntity(row, db, true) : null
   }
 
   findBySessionId(sessionId: string): AgentChannelEntity | null {
@@ -291,12 +318,14 @@ export class AgentChannelService {
           const value = patch[key]
           if (value !== null && typeof value !== 'string') continue
           const old = typeof previous[key] === 'string' ? previous[key] : undefined
-          draft[key] = storeVaultField(tx, 'channels', [id, key], 'channel.config', value, old) ?? ''
+          draft[key] = application.get('VaultService').setSecretTx(tx, channelField(id, key), value, old) ?? ''
         }
         config = draft
       }
       if (credentialsChanged || updates.isActive === true) {
-        const resolved = mapChannelCredentials(config, (key, value) => readVaultField(tx, 'channels', [id, key], value))
+        const resolved = mapChannelCredentials(config, (key, value) =>
+          application.get('VaultService').getSecretTx(tx, channelField(id, key), value)
+        )
         const validated = validateChannelConfig(existing.type, resolved, isActive)
         this.validateStreamBot(tx, existing.type, validated, isActive, id)
         config = Object.fromEntries(
@@ -336,7 +365,7 @@ export class AgentChannelService {
   deleteChannel(id: string): boolean {
     const result = application.get('DbService').withWriteTx((tx) => {
       const rows = tx.delete(channelsTable).where(eq(channelsTable.id, id)).returning().all()
-      if (rows.length) application.get('VaultService').deletePrefixTx(tx, 'channels', encodeSecretKey([id]))
+      if (rows.length) application.get('VaultService').deleteSecretScopeTx(tx, 'channels', [id])
       return rows
     })
     if (result.length > 0) {

@@ -27,6 +27,7 @@ import {
 } from '@renderer/components/SettingsPrimitives'
 import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
 import type { WebSearchBasicAuthPatch } from '@renderer/hooks/useWebSearch'
+import { ipcApi } from '@renderer/ipc'
 import {
   settingsControlClasses,
   settingsFlatDividerClassName,
@@ -36,7 +37,6 @@ import { toast } from '@renderer/services/toast'
 import { formatApiKeys, joinApiKeyString, splitApiKeyString, withoutTrailingSlash } from '@renderer/utils/api'
 import { cn } from '@renderer/utils/style'
 import { preferenceAddress, isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
-import { vaultAddress, revealCredential } from '@renderer/utils/vaultCredentials'
 import {
   getWebSearchProviderApiKeyWebsite,
   getWebSearchProviderDescriptionKey,
@@ -303,15 +303,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
 
   const syncApiKeysFromLlmProvider = async () => {
     const saved = await persist(
-      async () =>
-        onSetApiKeys(
-          provider.id,
-          await Promise.all(
-            llmProviderApiKeys.map((item) =>
-              revealCredential(vaultAddress('providers', provider.id, 'api-keys', item.id))
-            )
-          )
-        ),
+      () => ipcApi.request('web_search.sync_deepseek_keys'),
       'Failed to sync web search API keys from model provider'
     )
     if (!saved.ok) {

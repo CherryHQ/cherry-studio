@@ -630,6 +630,7 @@ class BackupManager {
     signal?: AbortSignal
   ): Promise<BackupWorkflowResult<boolean>> {
     return this.runBackupWorkflow(async () => {
+      application.get('VaultService').assertWritable()
       const operationSignal = event === null ? signal : undefined
       const filename = webdavConfig.fileName || this.createBackupFileName()
       const backupedFilePath = await this.backupDirect(
@@ -699,6 +700,7 @@ class BackupManager {
     signal?: AbortSignal
   ): Promise<BackupWorkflowResult<unknown>> {
     return this.runBackupWorkflow(async () => {
+      application.get('VaultService').assertWritable()
       const operationSignal = event === null ? signal : undefined
       const filename = s3Config.fileName || this.createBackupFileName()
 

@@ -11,6 +11,7 @@ import { pluginEntityStateTable, pluginKvTable, pluginSecretTable } from '@data/
 import { topicTable } from '@data/db/schemas/topic'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { vaultSecretTable } from '@data/db/schemas/vault'
 import {
   MAX_PLUGIN_STORAGE_BATCH_OPS,
   MAX_PLUGIN_STORAGE_KEY_LENGTH,
@@ -69,7 +70,7 @@ function seedModel(providerId: string, modelId: string): string {
 }
 
 describe('PluginStorageService', () => {
-  setupTestDatabase({ vault: true })
+  const database = setupTestDatabase({ vault: true })
 
   beforeEach(() => {
     const db = application.get('DbService').getDb()
@@ -302,7 +303,13 @@ describe('PluginStorageService', () => {
       expect(pluginStorageService.getSecret(PLUGIN_A, 'token')).toBeUndefined()
       expect(pluginStorageService.hasSecret(PLUGIN_A, 'token')).toBe(false)
       expect(pluginStorageService.listSecretKeys(PLUGIN_A)).toEqual([])
-      expect(application.get('VaultService').listSecrets()).toEqual([])
+      expect(
+        database.db
+          .select()
+          .from(vaultSecretTable)
+          .orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey)
+          .all()
+      ).toEqual([])
     })
 
     it('cascades plugin deletion to kv, entity state, and secrets via foreign keys', () => {

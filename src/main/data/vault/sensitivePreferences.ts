@@ -1,12 +1,13 @@
-import { sensitivePreferenceScalars } from '@shared/data/preference/vaultPreferences'
+import { isSensitivePreferenceScalar } from '@shared/data/preference/vaultPreferences'
+import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
+import { encodeVaultSecretKey, isVaultRef } from '@shared/utils/vault'
 
-import { formatMaskedHint, maskedVaultSecret } from './vaultMask'
-import { assertExpectedVaultRef, encodeSecretKey, isVaultRef } from './vaultRefs'
+import { formatMaskedHint } from './vaultMask'
 
 export { isSensitivePreference } from '@shared/data/preference/vaultPreferences'
 
 export function isNewCredential(value: unknown): value is string {
-  return typeof value === 'string' && value !== '' && !value.startsWith(maskedVaultSecret) && !isVaultRef(value)
+  return typeof value === 'string' && value !== '' && !value.startsWith(MASKED_VAULT_SECRET) && !isVaultRef(value)
 }
 
 type VisitSecret = (value: unknown, path: string[]) => unknown
@@ -16,7 +17,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function mapPreferenceSecrets(key: string, value: unknown, visit: VisitSecret, previous?: unknown): unknown {
-  if (sensitivePreferenceScalars.has(key)) return visit(value, [])
+  if (isSensitivePreferenceScalar(key)) return visit(value, [])
   if (!isRecord(value)) return value
   const prior = isRecord(previous) ? previous : {}
   if (key === 'feature.binary.install_settings') {
@@ -51,7 +52,7 @@ export function mapPreferenceSecrets(key: string, value: unknown, visit: VisitSe
 }
 
 export function preferenceSecretKey(scope: string, key: string, path: string[]): string {
-  return encodeSecretKey([scope, key, ...path])
+  return encodeVaultSecretKey([scope, key, ...path])
 }
 
 export function projectPreferenceForRenderer(
@@ -60,7 +61,7 @@ export function projectPreferenceForRenderer(
   hint: (ref: string) => string | null = () => null
 ): unknown {
   return mapPreferenceSecrets(key, stored, (value) => {
-    if (isVaultRef(value)) return hint(value) ?? maskedVaultSecret
+    if (isVaultRef(value)) return hint(value) ?? MASKED_VAULT_SECRET
     if (typeof value === 'string' && value) return formatMaskedHint(value)
     return value
   })
@@ -72,7 +73,7 @@ export function transformPreferenceForStorage(
   key: string,
   input: unknown,
   previous: unknown,
-  writer: { put: (secretKey: string, value: string) => string; remove: (secretKey: string) => void }
+  write: (secretKey: string, value: string | null | undefined, prior?: string) => string | undefined
 ): unknown {
   const previousSlots = new Map<string, unknown>()
   mapPreferenceSecrets(key, previous, (value, path) => {
@@ -86,32 +87,13 @@ export function transformPreferenceForStorage(
       const secretKey = preferenceSecretKey(scope, key, path)
       const prior = previousSlots.get(secretKey)
       previousSlots.delete(secretKey)
-      if (value === undefined || (value === '' && typeof prior === 'string' && prior !== '')) return prior
-      if (isVaultRef(value)) {
-        assertExpectedVaultRef(value, 'preferences', secretKey)
-        if (value !== prior) throw new Error('Vault reference is absent from the stored preference')
-        return value
-      }
-      if (value === '' || value === null) {
-        if (typeof prior === 'string' && prior) writer.remove(secretKey)
-        return ''
-      }
-      if (typeof value !== 'string') throw new Error('Invalid preference credential')
-      if (value.startsWith(maskedVaultSecret)) {
-        const projected = isVaultRef(prior)
-          ? maskedVaultSecret
-          : typeof prior === 'string' && prior
-            ? formatMaskedHint(prior)
-            : null
-        if (value !== projected) throw new Error('A masked preference cannot be stored as a credential')
-        return prior
-      }
-      return writer.put(secretKey, value)
+      if (value != null && typeof value !== 'string') throw new Error('Invalid preference credential')
+      return write(secretKey, value, typeof prior === 'string' ? prior : undefined) ?? (value === null ? '' : undefined)
     },
     previous
   )
   for (const [secretKey, prior] of previousSlots) {
-    if (typeof prior === 'string' && prior) writer.remove(secretKey)
+    if (typeof prior === 'string' && prior) write(secretKey, null, prior)
   }
   return transformed
 }

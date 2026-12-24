@@ -14,11 +14,12 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
-import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
+import { VaultSecretButtons } from '@renderer/components/vault/VaultSecretInput'
 import { useProviderApiKeys, useProviderMutations } from '@renderer/hooks/useProvider'
+import { useVaultSecretReveal } from '@renderer/hooks/useVaultSecretReveal'
 import { toast } from '@renderer/services/toast'
-import { vaultAddress } from '@renderer/utils/vaultCredentials'
 import type { MaskedApiKey as ApiKeyEntry } from '@renderer/utils/vaultCredentials'
+import { providerApiKey } from '@shared/utils/vault'
 
 import ProviderSettingsDrawer from '../primitives/ProviderSettingsDrawer'
 import { apiKeyListClasses, fieldClasses } from '../primitives/ProviderSettingsPrimitives'
@@ -188,6 +189,7 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
               <div key={entry.id} className={apiKeyListClasses.keyRow}>
                 {editingId === entry.id && draft ? (
                   <ApiKeyDraftRow
+                    providerId={providerId}
                     draft={draft}
                     saving={saving}
                     onChange={setDraft}
@@ -209,6 +211,7 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
             {draft?.isNew ? (
               <div className={apiKeyListClasses.keyRow}>
                 <ApiKeyDraftRow
+                  providerId={providerId}
                   draft={draft}
                   saving={saving}
                   onChange={setDraft}
@@ -230,6 +233,7 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
 }
 
 interface ApiKeyDraftRowProps {
+  providerId: string
   draft: DraftState
   saving: boolean
   onChange: (draft: DraftState) => void
@@ -237,9 +241,10 @@ interface ApiKeyDraftRowProps {
   onCancel: () => void
 }
 
-function ApiKeyDraftRow({ draft, saving, onChange, onSave, onCancel }: ApiKeyDraftRowProps) {
+function ApiKeyDraftRow({ providerId, draft, saving, onChange, onSave, onCancel }: ApiKeyDraftRowProps) {
   const { t } = useTranslation()
-  const [showKey, setShowKey] = useState(false)
+  const reveal = useVaultSecretReveal(draft.isNew ? undefined : providerApiKey(providerId, draft.id), draft.key)
+  const showKey = reveal.visible
   const visibilityLabel = showKey ? t('settings.provider.api_key.hide_key') : t('settings.provider.api_key.show_key')
 
   return (
@@ -257,7 +262,8 @@ function ApiKeyDraftRow({ draft, saving, onChange, onSave, onCancel }: ApiKeyDra
             type={showKey ? 'text' : 'password'}
             aria-label={t('settings.provider.api_key.label')}
             autoComplete="off"
-            value={draft.key}
+            readOnly={reveal.plaintext !== undefined}
+            value={reveal.plaintext ?? draft.key}
             placeholder={draft.maskedKey ?? t('settings.provider.api.key.new_key.placeholder')}
             className={fieldClasses.input}
             disabled={saving}
@@ -282,7 +288,8 @@ function ApiKeyDraftRow({ draft, saving, onChange, onSave, onCancel }: ApiKeyDra
                 className={fieldClasses.apiKeyVisibilityToggle}
                 aria-label={visibilityLabel}
                 disabled={saving}
-                onClick={() => setShowKey((visible) => !visible)}>
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={reveal.toggle}>
                 {showKey ? <EyeOff size={12} /> : <Eye size={12} />}
               </button>
             </Tooltip>
@@ -327,14 +334,16 @@ interface ApiKeyDisplayRowProps {
 function ApiKeyDisplayRow({ providerId, entry, saving, onEdit, onRemove, onToggleEnabled }: ApiKeyDisplayRowProps) {
   const { t } = useTranslation()
 
+  const address = providerApiKey(providerId, entry.id)
+  const reveal = useVaultSecretReveal(address)
   return (
     <div className={apiKeyListClasses.keyDisplayRow}>
       <div className={apiKeyListClasses.keyTextBlock}>
         {entry.label ? <div className={apiKeyListClasses.keyLabel}>{entry.label}</div> : null}
-        <span className={apiKeyListClasses.keyValue}>{entry.maskedKey}</span>
+        <span className={apiKeyListClasses.keyValue}>{reveal.plaintext ?? entry.maskedKey}</span>
       </div>
       <div className={apiKeyListClasses.keyRowActions}>
-        <VaultSecretActions address={vaultAddress('providers', providerId, 'api-keys', entry.id)} disabled={saving} />
+        <VaultSecretButtons address={address} reveal={reveal} disabled={saving} />
         <button
           type="button"
           className={apiKeyListClasses.keyIconButton}

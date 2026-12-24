@@ -182,14 +182,14 @@ describe('ApiGatewayPanel', () => {
     const keyField = () => lan.getByLabelText(en['apiGateway.fields.apiKey.label'])
     vi.mocked(window.api.ipcApi.request).mockResolvedValueOnce({ ok: true, data: { value: 'cs-sk-test-key' } })
     await user.click(lan.getByRole('button', { name: en['settings.vault.reveal'] }))
-    expect(await lan.findByText('cs-sk-test-key')).toBeVisible()
+    expect(await lan.findByDisplayValue('cs-sk-test-key')).toBeVisible()
     useApiGatewayMock.mockReturnValue({
       ...state,
       apiGatewayConfig: { ...state.apiGatewayConfig, apiKey: '••••••••abcd' }
     })
     rerender(<ApiGatewayPanel />)
     expect(keyField()).toHaveValue('••••••••abcd')
-    expect(lan.queryByText('cs-sk-test-key')).toBeNull()
+    expect(lan.queryByDisplayValue('cs-sk-test-key')).toBeNull()
   })
 
   it('provides LAN help and describes the key transport when sharing is enabled in settings', () => {

@@ -18,18 +18,14 @@ vi.mock('@renderer/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light' }
 async function open(status: VaultStatus['status'], reason?: string) {
   const current: VaultStatus = {
     status,
-    secretCount: 2,
     hasPassphraseSlot: false,
     hasRecoveryCodeSlot: false,
-    needsRecoveryUnlock: status === 'locked',
     osKeyStore: { available: true, backend: 'test', reason }
   }
   request.mockReset().mockImplementation(async (route: string) => {
     switch (route) {
       case 'vault.status.get':
         return current
-      case 'vault.secrets.list':
-        return []
       case 'vault.passphrase.set':
         return { ...current, hasPassphraseSlot: true }
       case 'vault.recovery_code.generate':
@@ -46,14 +42,16 @@ const fill = (key: string, value: string) =>
   fireEvent.change(screen.getByLabelText('settings.vault.' + key), { target: { value } })
 it('sets and changes a passphrase and displays the generated recovery code', async () => {
   await open('unlocked')
-  fill('newPassphrase', 'first')
   click('savePassphrase')
+  fill('newPassphrase', 'first')
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'settings.vault.savePassphrase' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'common.edit' }))
   await screen.findByLabelText('settings.vault.currentPassphrase')
   expect(request).toHaveBeenCalledWith('vault.passphrase.set', { passphrase: 'first', currentPassphrase: undefined })
   fill('currentPassphrase', 'first')
   fill('newPassphrase', 'second')
   click('savePassphrase')
-  await waitFor(() => expect(screen.getByLabelText('settings.vault.newPassphrase')).toHaveValue(''))
+  await waitFor(() => expect(screen.queryByLabelText('settings.vault.newPassphrase')).toBeNull())
   expect(request).toHaveBeenCalledWith('vault.passphrase.set', { passphrase: 'second', currentPassphrase: 'first' })
   click('generateCode')
   expect(await screen.findByText('test-code')).toBeVisible()

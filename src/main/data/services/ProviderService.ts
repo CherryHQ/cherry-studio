@@ -32,10 +32,15 @@ import {
   type LogoBindInput,
   reconcileLogoSlotTx
 } from '@data/services/utils/singleFileRef'
-import { projectVaultField, readVaultField, storeVaultField } from '@data/vault/vaultFields'
-import { maskedVaultSecret } from '@data/vault/vaultMask'
-import { authReference, authSchema, makeStoredAuthConfig, projectAuthConfig } from '@data/vault/vaultMigration'
-import { encodeSecretKey, isVaultRef } from '@data/vault/vaultRefs'
+import {
+  maskSecret,
+  type TransformVaultCredentials,
+  mapRecord,
+  authReference,
+  authSchema,
+  makeStoredAuthConfig,
+  projectAuthConfig
+} from '@data/vault'
 import { loggerService } from '@logger'
 import { DataApiError, DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { OrderBatchRequest, OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
@@ -56,6 +61,9 @@ import { ProviderBillingSchema } from '@shared/data/types/providerBilling'
 import { maskApiKey } from '@shared/utils/api'
 import { resolveEndpointDialect } from '@shared/utils/provider'
 import { isSensitiveKey } from '@shared/utils/redaction'
+import { providerApiKey, providerAuthConfig, providerHeader } from '@shared/utils/vault'
+import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
+import { isVaultRef } from '@shared/utils/vault'
 
 import { isRetiredProvider } from '../retiredProviders'
 
@@ -208,16 +216,12 @@ function normalizeApiKeyEntries(apiKeys: ApiKeyEntry[]): ApiKeyEntry[] {
   })
 }
 
-function providerKeyPath(providerId: string, keyId: string): string[] {
-  return [providerId, 'api-keys', keyId]
-}
-
 function runtimeApiKeys(tx: DbOrTx, row: UserProviderRow): ApiKeyEntry[] {
   const vault = application.getExisting('VaultService')
   if (vault?.isLocked) vault.assertWritable()
   return (row.apiKeys ?? []).map((entry) => ({
     ...entry,
-    key: readVaultField(tx, 'providers', providerKeyPath(row.providerId, entry.id), entry.key)
+    key: application.get('VaultService').getSecretTx(tx, providerApiKey(row.providerId, entry.id), entry.key)
   }))
 }
 
@@ -233,38 +237,44 @@ function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[
           current &&
           (!input ||
             input === current ||
-            input === projectVaultField('providers', providerKeyPath(providerId, entry.id), current))
+            input ===
+              maskSecret(
+                current,
+                application.get('VaultService').getMaskedHintTx(tx, providerApiKey(providerId, entry.id))
+              ))
         ) {
-          return readVaultField(tx, 'providers', providerKeyPath(providerId, entry.id), current)
+          return application.get('VaultService').getSecretTx(tx, providerApiKey(providerId, entry.id), current)
         }
         return input
       })()
     }))
   )
   const result = normalized.map((entry) => {
-    const path = providerKeyPath(providerId, entry.id)
+    const path = providerApiKey(providerId, entry.id)
     const old = prior.get(entry.id)
     prior.delete(entry.id)
     const key =
-      old && isVaultRef(old) && entry.key === readVaultField(tx, 'providers', path, old)
+      old && isVaultRef(old) && entry.key === application.get('VaultService').getSecretTx(tx, path, old)
         ? old
-        : storeVaultField(tx, 'providers', path, 'provider.api-key', entry.key, old)
+        : application.get('VaultService').setSecretTx(tx, path, entry.key, old)
     return { ...entry, key: key! }
   })
   for (const [id, value] of prior) {
-    if (isVaultRef(value))
-      application.get('VaultService').deleteTx(tx, 'providers', encodeSecretKey(providerKeyPath(providerId, id)))
+    if (isVaultRef(value)) application.get('VaultService').deleteSecretTx(tx, providerApiKey(providerId, id))
   }
   return result
 }
 
 function readProviderAuth(tx: DbOrTx, providerId: string, auth: AuthConfig | null): AuthConfig | null {
   const ref = authReference(auth)
-  return ref ? (JSON.parse(readVaultField(tx, 'providers', [providerId, 'auth-config'], ref)) as AuthConfig) : auth
+  if (auth && authSchema(auth) && !ref) application.getExisting('VaultService')?.assertWritable()
+  return ref
+    ? (JSON.parse(application.get('VaultService').getSecretTx(tx, providerAuthConfig(providerId), ref)) as AuthConfig)
+    : auth
 }
 
 function containsVaultPlaceholder(value: unknown): boolean {
-  if (typeof value === 'string') return isVaultRef(value) || value.startsWith(maskedVaultSecret)
+  if (typeof value === 'string') return isVaultRef(value) || value.startsWith(MASKED_VAULT_SECRET)
   if (typeof value === 'object' && value !== null) return Object.values(value).some(containsVaultPlaceholder)
   return false
 }
@@ -275,7 +285,6 @@ function storeProviderAuth(
   auth: AuthConfig | null,
   previous: AuthConfig | null = null
 ) {
-  const path = [providerId, 'auth-config']
   const priorRef = authReference(previous)
   if (authReference(auth)) throw DataApiErrorFactory.validation({ authConfig: ['Stored references are not accepted'] })
   if (auth?.type === 'iam-aws' && previous?.type === 'iam-aws' && priorRef) {
@@ -284,20 +293,20 @@ function storeProviderAuth(
       auth = {
         ...auth,
         accessKeyId:
-          auth.accessKeyId === undefined || auth.accessKeyId === '' || auth.accessKeyId === maskedVaultSecret
+          auth.accessKeyId === undefined || auth.accessKeyId === '' || auth.accessKeyId === MASKED_VAULT_SECRET
             ? current.accessKeyId
             : auth.accessKeyId,
         secretAccessKey:
           auth.secretAccessKey === undefined ||
           auth.secretAccessKey === '' ||
-          auth.secretAccessKey === maskedVaultSecret
+          auth.secretAccessKey === MASKED_VAULT_SECRET
             ? current.secretAccessKey
             : auth.secretAccessKey
       }
   }
-  if (auth?.type === 'iam-gcp' && auth.credentials === undefined && previous?.type === 'iam-gcp' && priorRef) {
+  if (auth?.type === 'iam-gcp' && previous?.type === 'iam-gcp' && priorRef) {
     const current = readProviderAuth(tx, providerId, previous)
-    if (current?.type === 'iam-gcp') auth = { ...auth, credentials: current.credentials }
+    if (current?.type === 'iam-gcp') auth = { ...auth, credentials: { ...current.credentials, ...auth.credentials } }
   }
   const schema = auth && authSchema(auth)
   if (auth && schema) {
@@ -305,10 +314,12 @@ function storeProviderAuth(
       throw DataApiErrorFactory.validation({
         authConfig: ['A stored credential cannot be copied from a reference or mask']
       })
-    const ref = storeVaultField(tx, 'providers', path, schema, JSON.stringify(auth), priorRef)
+    const ref = application
+      .get('VaultService')
+      .setSecretTx(tx, providerAuthConfig(providerId, schema), JSON.stringify(auth), priorRef)
     return makeStoredAuthConfig(auth, ref!)
   }
-  if (priorRef) application.get('VaultService').deleteTx(tx, 'providers', encodeSecretKey(path))
+  if (priorRef) application.get('VaultService').deleteSecretTx(tx, providerAuthConfig(providerId))
   return auth
 }
 
@@ -339,11 +350,12 @@ function storeProviderSettings(
   const stored = mapProviderHeaders(
     id,
     settings,
-    (path, value) => storeVaultField(tx, 'providers', path, 'provider.header', value, old[path[2]]) ?? ''
+    (path, value) =>
+      application.get('VaultService').setSecretTx(tx, providerHeader(id, path[2]), value, old[path[2]]) ?? ''
   )
   for (const [key, value] of Object.entries(old)) {
     if (isVaultRef(value) && !Object.hasOwn(stored?.extraHeaders ?? {}, key)) {
-      application.get('VaultService').deleteTx(tx, 'providers', encodeSecretKey([id, 'headers', key]))
+      application.get('VaultService').deleteSecretTx(tx, providerHeader(id, key))
     }
   }
   return stored
@@ -430,7 +442,8 @@ function rowToRuntimeProvider(
   row: UserProviderRow,
   metadata?: ProviderDisplayMetadata,
   preloadedLogoFileId?: FileEntryId | null,
-  runtimeDb?: DbOrTx
+  db: DbOrTx = application.get('DbService').getDb(),
+  runtime = false
 ): Provider {
   const providerRegistryService = getDataService('ProviderRegistryService')
   const presetMetadata =
@@ -450,7 +463,12 @@ function rowToRuntimeProvider(
   const settings: ProviderSettings = {
     ...DEFAULT_PROVIDER_SETTINGS,
     ...mapProviderHeaders(row.providerId, row.providerSettings, (path, value) =>
-      runtimeDb ? readVaultField(runtimeDb, 'providers', path, value) : projectVaultField('providers', path, value)
+      runtime
+        ? application.get('VaultService').getSecretTx(db, providerHeader(row.providerId, path[2]), value)
+        : maskSecret(
+            value,
+            application.get('VaultService').getMaskedHintTx(db, providerHeader(row.providerId, path[2]))
+          )
     )
   }
 
@@ -504,6 +522,44 @@ function rotationCacheKey(providerId: string): string {
 }
 
 class ProviderService {
+  transformVaultCredentialsTx(tx: DbOrTx, transform: TransformVaultCredentials) {
+    for (const row of tx.select().from(userProviderTable).all()) {
+      const field = transform('providers', [row.providerId])
+      const apiKeys =
+        row.apiKeys?.flatMap((entry) => {
+          const key = field(['api-keys', entry.id], 'provider.api-key', entry.key)
+          return key === undefined ? [] : [{ ...entry, key }]
+        }) ?? row.apiKeys
+      let authConfig = row.authConfig
+      const savedRef = authReference(authConfig)
+      const schema = authConfig && authSchema(authConfig)
+      if (authConfig && (savedRef || schema)) {
+        const value = savedRef ?? JSON.stringify(authConfig)
+        const ref = field(['auth-config'], schema || 'provider.auth-config', value)
+        // The persisted marker is resolved before business consumers deserialize AuthConfig.
+        if (ref !== value) authConfig = ref ? makeStoredAuthConfig(authConfig, ref) : null
+      }
+      const providerSettings = row.providerSettings?.extraHeaders
+        ? {
+            ...row.providerSettings,
+            extraHeaders:
+              mapRecord(row.providerSettings.extraHeaders, (key, value) =>
+                isSensitiveKey(key) ? field(['headers', key], 'provider.header', value) : value
+              ) ?? undefined
+          }
+        : row.providerSettings
+      if (
+        JSON.stringify([apiKeys, authConfig, providerSettings]) !==
+        JSON.stringify([row.apiKeys, row.authConfig, row.providerSettings])
+      ) {
+        tx.update(userProviderTable)
+          .set({ apiKeys, authConfig, providerSettings })
+          .where(eq(userProviderTable.providerId, row.providerId))
+          .run()
+      }
+    }
+  }
+
   private rethrowOrderError(error: unknown): never {
     if (
       error instanceof DataApiError &&
@@ -649,7 +705,7 @@ class ProviderService {
 
     assertProviderAvailable(result?.provider, providerId)
 
-    return rowToRuntimeProvider(result.provider, undefined, result.logoFileId ?? null, runtime ? db : undefined)
+    return rowToRuntimeProvider(result.provider, undefined, result.logoFileId ?? null, db, runtime)
   }
 
   /**
@@ -850,7 +906,7 @@ class ProviderService {
 
     const allKeys = runtimeApiKeys(db, row)
     if (override !== undefined) {
-      if (override.startsWith(maskedVaultSecret) || isVaultRef(override)) {
+      if (override.startsWith(MASKED_VAULT_SECRET) || isVaultRef(override)) {
         throw DataApiErrorFactory.validation({ key: ['A stored credential must be selected by the provider'] })
       }
       const matched = allKeys.find((entry) => entry.key === override)
@@ -934,7 +990,7 @@ class ProviderService {
         id,
         label,
         isEnabled,
-        maskedKey: projectVaultField('providers', providerKeyPath(providerId, id), key),
+        maskedKey: maskSecret(key, application.get('VaultService').getMaskedHintTx(db, providerApiKey(providerId, id))),
         hasKey: true as const
       }))
   }
@@ -971,7 +1027,7 @@ class ProviderService {
 
       // Skip if key value already exists
       if (runtimeApiKeys(tx, row).some((entry) => entry.key === key.trim())) {
-        return { provider: rowToRuntimeProvider(row), added: false }
+        return { provider: row, added: false }
       }
 
       const newEntry = {
@@ -990,7 +1046,7 @@ class ProviderService {
         .returning()
         .all()
 
-      return { provider: rowToRuntimeProvider(updated), added: true }
+      return { provider: updated, added: true }
     })
 
     if (added) {
@@ -999,7 +1055,7 @@ class ProviderService {
       logger.info('API key already exists, skipping', { providerId })
     }
 
-    return provider
+    return rowToRuntimeProvider(provider)
   }
 
   /**
@@ -1031,12 +1087,12 @@ class ProviderService {
         throw DataApiErrorFactory.notFound('Provider', providerId)
       }
 
-      return rowToRuntimeProvider(row)
+      return row
     })
 
     logger.info('Replaced provider API keys', { providerId, count: apiKeys.length })
 
-    return provider
+    return rowToRuntimeProvider(provider)
   }
 
   /**
@@ -1101,12 +1157,12 @@ class ProviderService {
         .returning()
         .all()
 
-      return rowToRuntimeProvider(updated)
+      return updated
     })
 
     logger.info('Updated API key', { providerId, keyId, changes: Object.keys(updates) })
 
-    return provider
+    return rowToRuntimeProvider(provider)
   }
 
   /**
@@ -1135,7 +1191,7 @@ class ProviderService {
 
       const removed = existingKeys.find((entry) => entry.id === keyId)
       if (removed && isVaultRef(removed.key)) {
-        application.get('VaultService').deleteTx(tx, 'providers', encodeSecretKey(providerKeyPath(providerId, keyId)))
+        application.get('VaultService').deleteSecretTx(tx, providerApiKey(providerId, keyId))
       }
       const [updated] = tx
         .update(userProviderTable)
@@ -1144,12 +1200,12 @@ class ProviderService {
         .returning()
         .all()
 
-      return rowToRuntimeProvider(updated)
+      return updated
     })
 
     logger.info('Deleted API key from provider', { providerId, keyId })
 
-    return provider
+    return rowToRuntimeProvider(provider)
   }
 
   /**
@@ -1214,7 +1270,7 @@ class ProviderService {
         throw DataApiErrorFactory.notFound('Provider', providerId)
       }
 
-      application.get('VaultService').deletePrefixTx(tx, 'providers', encodeSecretKey([providerId]))
+      application.get('VaultService').deleteSecretScopeTx(tx, 'providers', [providerId])
       return models.length
     })
 

@@ -6,6 +6,9 @@ import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { vaultSecretTable } from '@data/db/schemas/vault'
+import { OsKeyStore } from '@data/vault'
+import { VaultLockedError, VaultService } from '@data/vault'
 import { BaseService } from '@main/core/lifecycle'
 import {
   savedWebDavConfig,
@@ -13,8 +16,6 @@ import {
   s3ConnectionDraft,
   webDavConnectionDraft
 } from '@main/services/backupCredentials'
-import { OsKeyStore } from '@main/services/vault/osKeyStore'
-import { VaultLockedError, VaultService } from '@main/services/vault/VaultService'
 import { IpcChannel } from '@shared/IpcChannel'
 
 import { PreferenceService } from '../PreferenceService'
@@ -83,10 +84,14 @@ describe('Preference vault integration', () => {
   it('removes the Nutstore token and ciphertext on explicit logout', async () => {
     const key = 'data.backup.nutstore.token'
     await service.set(key, 'fixture-token')
-    expect(application.get('VaultService').listSecrets()).toHaveLength(1)
+    expect(
+      database.db.select().from(vaultSecretTable).orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey).all()
+    ).toHaveLength(1)
     await call(IpcChannel.Preference_SetMultiple, { [key]: null })
     expect(service.get(key)).toBe('')
-    expect(application.get('VaultService').listSecrets()).toHaveLength(0)
+    expect(
+      database.db.select().from(vaultSecretTable).orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey).all()
+    ).toHaveLength(0)
   })
   it('deletes Basic Auth on account changes and explicit clear', async () => {
     const key = 'chat.web_search.provider_overrides'
@@ -97,7 +102,9 @@ describe('Preference vault integration', () => {
     expect(service.get(key).searxng?.basicAuthPassword).toBe('')
     await save('two', 'replacement')
     await save('two', null)
-    expect(application.get('VaultService').listSecrets()).toHaveLength(0)
+    expect(
+      database.db.select().from(vaultSecretTable).orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey).all()
+    ).toHaveLength(0)
   })
   it.each([
     'data.backup.webdav.host',
@@ -131,9 +138,11 @@ describe('Preference vault integration', () => {
     expect(service.get(key).tavily?.apiKeys).toEqual(['', 'fixture-search-second'])
     expect(call(IpcChannel.Preference_Get, key)).toMatchObject({ tavily: { apiKeys: ['', mask] } })
     expect(
-      application
-        .get('VaultService')
-        .listSecrets()
+      database.db
+        .select()
+        .from(vaultSecretTable)
+        .orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey)
+        .all()
         .map(({ secretKey }) => secretKey)
     ).toEqual([expect.stringMatching(/tavily\/apiKeys\/1$/)])
   })
@@ -154,7 +163,13 @@ describe('Preference vault integration', () => {
         service.setMultiple({ [webdavPassword]: 'rotated', [s3Secret]: 'new S3 credential' })
       ).rejects.toThrow('reject S3 fixture')
       expect(service.get(webdavPassword)).toBe('initial-credential')
-      expect(application.get('VaultService').listSecrets()).toHaveLength(1)
+      expect(
+        database.db
+          .select()
+          .from(vaultSecretTable)
+          .orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey)
+          .all()
+      ).toHaveLength(1)
       expect(database.sqlite.prepare('SELECT value FROM preference WHERE key = ?').get(webdavPassword)).toEqual(row)
     } finally {
       database.sqlite.exec('DROP TRIGGER reject_test_s3')
