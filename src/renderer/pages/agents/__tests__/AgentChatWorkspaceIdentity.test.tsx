@@ -50,6 +50,7 @@ vi.mock('../components/AgentRightPane', () => ({
     BottomViewport: () => null,
     Shortcuts: () => null
   },
+  AgentComposerStatusCapsule: () => null,
   AgentTaskProgressCapsule: () => null,
   useOptionalAgentRightPaneActions: () => undefined,
   useOptionalAgentWorkbench: () => null
