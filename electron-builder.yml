@@ -316,6 +316,7 @@ releaseInfo:
     - [Agent] Built-in plugin tools such as web search, image generation, schedules and Gen UI now appear consistently in Agent settings for both Claude and Pi runtimes, with per-Agent switches.
     - [Agents] Fixed session list hover pin spacing so it sits flush when agent avatars are hidden and no longer overlaps long session titles when avatars are shown.
     - [Agent Overview] Flattened the Plan section into a borderless list with completion progress in the header, kept active steps visible in preview, and streamlined Background commands into newest-first single-line rows without raw task-type noise.
+    - [Git] Speed up worktree release risk checks by using a single Git query instead of scanning every branch.
 
     💄 Improvements
     - [Interface] Refined chat and agent conversation controls, used a pen edit icon for new conversation actions, and showed prefixed file icons in workbench tabs.
@@ -378,6 +379,7 @@ releaseInfo:
     - [智能体] 网页搜索、图像生成、定时任务、界面组件等内置插件工具现在会在 Claude 和 Pi 运行时的智能体设置中一致显示，并支持按智能体单独开关。
     - [智能体] 修复任务列表悬停置顶按钮间距，无智能体头像时贴齐右侧且有头像时不再与长标题重叠。
     - [Agent 概览] 移除了计划区块的嵌套边框并将完成进度提升至标题行，长计划预览优先展示当前步骤，同时精简后台命令为最新优先的单行展示并去除原始任务类型噪音。
+    - [Git] 工作树释放风险检查改用单次 Git 查询，不再逐个扫描分支，在大型仓库中响应更快。
 
     💄 改进
     - [界面] 优化对话与智能体会话的控制项，新建对话操作改用画笔编辑图标，工作台标签页使用带前缀的文件图标。
