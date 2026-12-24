@@ -6,7 +6,7 @@ If `CLAUDE.local.md` exists at the repository root, read it first unless your to
 
 - State assumptions. If the intended behavior is unclear, explain the plausible interpretations and ask before implementing.
 - Use the smallest change that solves the task. Match nearby code, remove anything your edit makes unused, and report unrelated dead code separately.
-- Before editing code, read any `README.md` in the target directory and its parents. Read the relevant references below before changing that area.
+- Before editing code, read any `README.md` in the target directory and its parents, or run `pnpm context <path>` to load owning domain invariants, `@quirk` notes, [Domain Glossary](docs/dev/glossary.md), and `docs/dev/guidelines/`. Read the relevant references below before changing that area.
 - Check existing code, framework features, and libraries before writing a custom solution. If an upstream limitation blocks the task, raise the upstream fix for a decision before proposing a workaround.
 - Define the outcome and how to verify it before coding. Reproduce bugs before fixing them and give each step of multi-step work its own check.
 - Keep inline comments to at most two lines and explain why the code is needed. Exported API doc comments and structured `/** @quirk ... @why ... @revisit ... */` blocks (max 6 lines, paired with a regression test) are exempt.

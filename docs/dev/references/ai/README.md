@@ -7,6 +7,8 @@ sources:
 
 # AI Reference
 
+English | [中文](README.zh.md)
+
 This is the domain contract for Cherry Studio's AI pipeline: main-process provider calls, AI SDK chat execution, registered agent-session runtimes, local model bundles, and renderer transport.
 
 ## Ownership & ACL

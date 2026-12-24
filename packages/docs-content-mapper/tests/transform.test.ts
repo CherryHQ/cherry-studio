@@ -40,6 +40,29 @@ sources:
     expect(result.text).toContain('import type {} from "../../../../src/main/missing.ts"')
   })
 
+  it('governs docs/dev/glossary.zh.md and projects broken links as virtual imports', () => {
+    const md = `---
+description: 词汇表
+---
+
+# 领域词汇表
+
+[English](glossary.md) | 中文
+
+[断链](./references/missing/README.md)
+`
+    const result = transformMarkdown({
+      repoRoot: REPO,
+      fileName: path.join(REPO, 'docs/dev/glossary.zh.md'),
+      content: md,
+      fileExists: (p) => p.endsWith('docs/dev/glossary.md'),
+      isDirectory: () => false
+    })
+
+    expect(result.text).toContain('import type {} from "./glossary.md"')
+    expect(result.text).toContain('import type {} from "./references/missing/README.md"')
+  })
+
   it('projects @ref path#Symbol with Verbatim symbol mapping and Atom path mapping', () => {
     const md = '# Title\n\nSee `@ref src/main/ai/AiService.ts#AiService.streamText` for details.\n'
     const result = transformMarkdown({

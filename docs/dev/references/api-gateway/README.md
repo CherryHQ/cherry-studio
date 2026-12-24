@@ -17,6 +17,8 @@ sources:
 
 # Unified Gateway Reference
 
+English | [中文](README.zh.md)
+
 The **Unified Gateway** exposes Cherry Studio's configured providers, models, knowledge bases, and MCP servers through a local/LAN HTTP server and an in-process native object transport speaking OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini, Cherry REST, and Streamable HTTP MCP protocols.
 
 ## Ownership & ACL

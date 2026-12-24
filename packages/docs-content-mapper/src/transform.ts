@@ -47,6 +47,7 @@ const isGovernedMarkdownRelPath = (repoRel: string): boolean => {
   if (p.startsWith('docs/website/')) return false
   return (
     p === 'docs/dev/glossary.md' ||
+    p === 'docs/dev/glossary.zh.md' ||
     p.startsWith('docs/dev/references/') ||
     p.startsWith('docs/dev/guidelines/') ||
     p.startsWith('.agents/notes/implemented/') ||
@@ -396,7 +397,7 @@ export function transformMarkdown(ctx: TransformContext): TransformResult {
               continue
             }
 
-            const enforcedMatch = /\((?:Enforced by|执行保障)[:：]\s*([^)]+)\)\s*$/u.exec(rawLine.trimEnd())
+            const enforcedMatch = /[（(](?:Enforced by|执行保障)[:：]\s*([^)）]+)[)）]\s*$/u.exec(rawLine.trimEnd())
             if (!enforcedMatch?.[1]) {
               supplemental.push(
                 makeDirectiveDiagnosticSupplemental(

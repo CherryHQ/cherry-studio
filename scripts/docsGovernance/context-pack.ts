@@ -258,18 +258,113 @@ function parseDomainReadme(repoRoot: string, domain: string): DomainContractSumm
   }
 }
 
-function loadGlossaryMatches(repoRoot: string, keywords: Set<string>): GlossaryEntry[] {
+const PATH_BOILERPLATE_TOKENS = new Set([
+  'src',
+  'main',
+  'renderer',
+  'shared',
+  'preload',
+  'packages',
+  'scripts',
+  'tests',
+  'utils',
+  'types',
+  'services',
+  'features',
+  'core',
+  'components',
+  'hooks',
+  'pages',
+  'index',
+  'ts',
+  'tsx',
+  'js',
+  'jsx',
+  'mjs',
+  'cjs',
+  'md'
+])
+
+const GLOSSARY_STOP_WORDS = new Set(['and', 'the', 'of', 'for', 'in', 'a', 'an', 'on', 'to', 'vs'])
+
+function tokenizeIdentifier(input: string): string[] {
+  return input
+    .replace(/([a-z0-9])([A-Z])/gu, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/u)
+    .filter((t) => t.length >= 2)
+}
+
+function collectKeywordTokens(paths: string[], domains: string[]): Set<string> {
+  const tokens = new Set<string>()
+  for (const domain of domains) {
+    const lowered = domain.toLowerCase()
+    tokens.add(lowered)
+    tokens.add(lowered.replace(/[^a-z0-9]+/gu, ''))
+    for (const tok of tokenizeIdentifier(domain)) {
+      if (!PATH_BOILERPLATE_TOKENS.has(tok)) tokens.add(tok)
+    }
+  }
+  for (const rel of paths) {
+    for (const seg of rel.split(/[/.\\]+/u)) {
+      const stripped = seg.replace(/\.[cm]?[jt]sx?$/u, '')
+      if (!stripped) continue
+      const compact = stripped.toLowerCase().replace(/[^a-z0-9]+/gu, '')
+      if (compact.length >= 2 && !PATH_BOILERPLATE_TOKENS.has(compact)) {
+        tokens.add(compact)
+      }
+      for (const tok of tokenizeIdentifier(stripped)) {
+        if (!PATH_BOILERPLATE_TOKENS.has(tok)) tokens.add(tok)
+      }
+    }
+  }
+  return tokens
+}
+
+function matchesGlossaryPhrase(phrase: string, keywords: Set<string>): boolean {
+  const trimmed = phrase.trim()
+  if (!trimmed) return false
+  const compact = trimmed.toLowerCase().replace(/[^a-z0-9]+/gu, '')
+  if (compact.length >= 2 && keywords.has(compact)) return true
+
+  const meaningful = tokenizeIdentifier(trimmed).filter((t) => !GLOSSARY_STOP_WORDS.has(t))
+  if (meaningful.length === 0) return false
+  if (meaningful.length === 1) return keywords.has(meaningful[0])
+
+  const hits = meaningful.filter((t) => keywords.has(t)).length
+  if (meaningful.length === 2) return hits === 2
+  return hits >= 2
+}
+
+function loadGlossaryMatches(repoRoot: string, keywords: Set<string>, primaryDomains: Set<string>): GlossaryEntry[] {
   const glossaryAbs = path.join(repoRoot, 'docs/dev/glossary.md')
   if (!fs.existsSync(glossaryAbs)) return []
   const { content } = matter(fs.readFileSync(glossaryAbs, 'utf8'))
   const entries: GlossaryEntry[] = []
   for (const line of content.split(/\r?\n/u)) {
-    const row = /^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*(?:\|.*)?$/u.exec(line)
+    const row = /^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*(?:\|\s*([^|]*?)\s*)?\|?$/u.exec(line)
     if (!row?.[1] || !row[2]) continue
     const term = row[1].replaceAll('`', '').trim()
     if (!term || /^[-:]+$/u.test(term) || /^(?:term|english|概念|术语)$/iu.test(term)) continue
-    const lowered = term.toLowerCase()
-    if ([...keywords].some((kw) => kw.includes(lowered) || lowered.includes(kw))) {
+
+    const owningCell = row[3] ?? ''
+    const refDomainMatch = /\.\/references\/([^/]+)\//u.exec(owningCell)
+    const owningDomain = refDomainMatch?.[1]?.toLowerCase() ?? null
+
+    // Split primary term / slash variants / parenthesized aliases for exact token matching
+    const candidates: string[] = []
+    const parenMatch = /\(([^)]+)\)/u.exec(term)
+    const withoutParen = term.replace(/\([^)]*\)/gu, '').trim()
+    for (const part of withoutParen.split('/')) {
+      if (part.trim()) candidates.push(part.trim())
+    }
+    if (parenMatch?.[1]) candidates.push(parenMatch[1].trim())
+
+    const matchedByTokens = candidates.some((phrase) => matchesGlossaryPhrase(phrase, keywords))
+    const matchedByPrimaryDomain = Boolean(owningDomain && primaryDomains.has(owningDomain))
+
+    if (matchedByTokens || matchedByPrimaryDomain) {
       entries.push({ term, definition: row[2].trim() })
     }
   }
@@ -460,15 +555,10 @@ export function buildContextPack(
     importedQuirks.push(...scanQuirksSafely(rel, path.resolve(repoRoot, rel), warnings, sharedApi))
   }
 
-  const keywords = new Set<string>()
-  for (const domain of domainOrder) keywords.add(domain.toLowerCase())
-  for (const rel of [...targets, ...oneHopImports]) {
-    for (const seg of rel.split(/[/.\\_-]+/u)) {
-      if (seg.length >= 3) keywords.add(seg.toLowerCase())
-    }
-  }
+  const keywords = collectKeywordTokens([...targets, ...oneHopImports], domainOrder)
+  const primaryDomains = new Set(domainOrder.filter((d) => isPrimaryDomain(d)).map((d) => d.toLowerCase()))
 
-  const glossary = loadGlossaryMatches(repoRoot, keywords)
+  const glossary = loadGlossaryMatches(repoRoot, keywords, primaryDomains)
   const guidelines = loadGuidelines(repoRoot)
   const relatedDocs = [...relatedDocsSet].sort()
 

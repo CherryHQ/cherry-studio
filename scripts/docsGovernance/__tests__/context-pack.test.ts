@@ -212,4 +212,55 @@ export const start = (): void => {}
       rendered.markdown.indexOf('gateway-eacces-bind')
     )
   })
+
+  it('matches glossary terms on word tokens and primary domain without substring false positives', () => {
+    const root = makeFixtureRepo({
+      'docs/dev/sources-index.json': JSON.stringify({
+        version: 1,
+        documents: [
+          { path: 'docs/dev/references/ai/README.md', sources: ['src/main/ai'] },
+          { path: 'docs/dev/references/chat/README.md', sources: ['src/shared/utils/errorCategory.ts'] }
+        ]
+      }),
+      'docs/dev/references/ai/README.md': `---
+description: AI domain
+sources:
+  - src/main/ai
+---
+
+# AI
+`,
+      'docs/dev/references/chat/README.md': `---
+description: Chat domain
+sources:
+  - src/shared/utils/errorCategory.ts
+---
+
+# Chat
+`,
+      'docs/dev/glossary.md': `---
+description: Glossary
+---
+
+# Glossary
+
+| Term | Definition | Owning reference |
+| --- | --- | --- |
+| \`Domain Invariant (INV-*)\` | Globally unique contract. | [Docs Index](./README.md) |
+| \`Shared Cache\` | Main-authoritative ephemeral runtime state. | [Data Systems](./references/data/README.md) |
+| \`Context\` | Structured state supplied to an LLM. | [AI Reference](./references/ai/README.md) |
+`,
+      'src/shared/utils/errorCategory.ts': `export const classifyContextOverflow = (): boolean => true\n`
+    })
+
+    const pack = buildContextPack({ paths: ['src/shared/utils/errorCategory.ts'] }, root)
+    const terms = pack.glossary.map((g) => g.term)
+    expect(terms).not.toContain('Domain Invariant (INV-*)')
+    expect(terms).not.toContain('Shared Cache')
+
+    const aiPack = buildContextPack({ domain: 'ai' }, root)
+    const aiTerms = aiPack.glossary.map((g) => g.term)
+    expect(aiTerms).not.toContain('Domain Invariant (INV-*)')
+    expect(aiTerms).toContain('Context')
+  })
 })

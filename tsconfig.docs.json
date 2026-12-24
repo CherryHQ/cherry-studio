@@ -88,6 +88,7 @@
         "docs/dev/references/**/*.md",
         "docs/dev/guidelines/**/*.md",
         "docs/dev/glossary.md",
+        "docs/dev/glossary.zh.md",
         ".agents/notes/implemented/**/*.md",
         ".agents/notes/rejected/**/*.md"
       ],
@@ -103,6 +104,7 @@
     "docs/dev/references/**/*.md",
     "docs/dev/guidelines/**/*.md",
     "docs/dev/glossary.md",
+    "docs/dev/glossary.zh.md",
     ".agents/notes/implemented/**/*.md",
     ".agents/notes/rejected/**/*.md"
   ],
