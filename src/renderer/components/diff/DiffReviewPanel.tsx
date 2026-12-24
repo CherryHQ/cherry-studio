@@ -53,6 +53,7 @@ import {
   type UiPluginRegistry,
   usePluginsI18nVersion
 } from '@renderer/services/plugins/uiPluginRegistry'
+import { cn } from '@renderer/utils/style'
 
 import { DiffFileTree } from './DiffFileTree'
 import { DiffSkeleton } from './DiffSkeleton'
@@ -81,6 +82,7 @@ const TURN_SCOPE_PREFIX = 'turn:'
 const TOOL_CALL_SCOPE_PREFIX = 'tool-call:'
 const DIFF_SPLIT_TREE_MIN_WIDTH_PX = 540
 const DIFF_COMPACT_HEADER_WIDTH_PX = 460
+const TOOLBAR_BUTTON_CLASS = 'text-muted-foreground hover:bg-accent hover:text-foreground'
 
 function EmptyErrorFallback() {
   return null
@@ -812,12 +814,14 @@ function SessionDiffReviewPanel({
   const diffViewerColumn = (
     <div
       className={
-        isWide ? 'flex min-w-0 flex-1 flex-col overflow-hidden' : 'flex w-full min-w-0 flex-1 flex-col overflow-hidden'
+        isWide
+          ? 'flex min-w-0 flex-1 flex-col overflow-hidden bg-chat-message-well-solid text-card-foreground'
+          : 'flex w-full min-w-0 flex-1 flex-col overflow-hidden bg-chat-message-well-solid text-card-foreground'
       }>
       {selectedFile ? (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle/40 px-3 py-1.5">
+        <div className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border py-1 pr-2 pl-3">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs">
-            <span className="min-w-0 flex-1 truncate font-mono font-medium text-foreground" title={selectedFile.path}>
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground" title={selectedFile.path}>
               {selectedFile.previousPath ? `${selectedFile.previousPath} → ${selectedFile.path}` : selectedFile.path}
             </span>
             {selectedFile.partial ? (
@@ -853,11 +857,12 @@ function SessionDiffReviewPanel({
                   type="button"
                   variant={expandUnchanged ? 'secondary' : 'ghost'}
                   size="icon-sm"
+                  className={expandUnchanged ? undefined : TOOLBAR_BUTTON_CLASS}
                   data-testid="diff-expand-full-file-toggle"
                   aria-label={expandUnchanged ? t('agent.diff.collapse_unchanged') : t('agent.diff.expand_full_file')}
                   aria-pressed={expandUnchanged}
                   onClick={() => setExpandUnchanged((prev) => !prev)}>
-                  {expandUnchanged ? <FoldVertical size={14} /> : <UnfoldVertical size={14} />}
+                  {expandUnchanged ? <FoldVertical size={16} /> : <UnfoldVertical size={16} />}
                 </Button>
               </Tooltip>
             ) : null}
@@ -867,9 +872,10 @@ function SessionDiffReviewPanel({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
+                  className={TOOLBAR_BUTTON_CLASS}
                   aria-label={t('agent.diff.open_file')}
                   onClick={() => onOpenFileInEditor(selectedFile.path)}>
-                  <FileCode2 size={14} />
+                  <FileCode2 size={16} />
                 </Button>
               </Tooltip>
             ) : null}
@@ -974,8 +980,8 @@ function SessionDiffReviewPanel({
   )
 
   return (
-    <div ref={rootRef} className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-border-subtle px-2.5">
+    <div ref={rootRef} className="flex h-full min-h-0 flex-col overflow-hidden text-card-foreground">
+      <div className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border py-1 pr-2 pl-3">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
           {hasFiles ? (
             <Tooltip
@@ -985,11 +991,15 @@ function SessionDiffReviewPanel({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                className="shrink-0"
+                className={cn(
+                  TOOLBAR_BUTTON_CLASS,
+                  'shrink-0',
+                  effectiveShowTree && 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
+                )}
                 aria-label={effectiveShowTree ? t('agent.diff.hide_file_tree') : t('agent.diff.show_file_tree')}
                 aria-pressed={effectiveShowTree}
                 onClick={handleToggleTree}>
-                <PanelLeft size={15} />
+                <PanelLeft size={16} />
               </Button>
             </Tooltip>
           ) : null}
@@ -1002,7 +1012,7 @@ function SessionDiffReviewPanel({
                   variant="ghost"
                   size="sm"
                   data-testid="diff-scope-picker"
-                  className="min-w-0 max-w-full shrink gap-1 overflow-hidden px-1.5 text-xs font-medium">
+                  className="min-w-0 max-w-full shrink gap-1 overflow-hidden px-1.5 text-sm font-medium text-foreground hover:bg-accent">
                   <span className="min-w-0 truncate">
                     {selectedScope?.descriptor.label ?? t('agent.right_pane.tabs.changes')}
                   </span>
@@ -1057,8 +1067,9 @@ function SessionDiffReviewPanel({
                 aria-label={
                   diffStyle === 'unified' ? t('agent.diff.switch_to_split') : t('agent.diff.switch_to_unified')
                 }
+                className={TOOLBAR_BUTTON_CLASS}
                 onClick={() => setDiffStyle((prev) => (prev === 'unified' ? 'split' : 'unified'))}>
-                {diffStyle === 'unified' ? <Columns2 size={15} /> : <Rows2 size={15} />}
+                {diffStyle === 'unified' ? <Columns2 size={16} /> : <Rows2 size={16} />}
               </Button>
             </Tooltip>
           ) : null}
@@ -1069,11 +1080,12 @@ function SessionDiffReviewPanel({
               type="button"
               variant={overflow === 'wrap' ? 'secondary' : 'ghost'}
               size="icon-sm"
+              className={overflow === 'wrap' ? undefined : TOOLBAR_BUTTON_CLASS}
               data-testid="diff-wrap-toggle"
               aria-label={overflow === 'wrap' ? t('agent.diff.unwrap_lines') : t('agent.diff.wrap_lines')}
               aria-pressed={overflow === 'wrap'}
               onClick={() => setOverflow((prev) => (prev === 'wrap' ? 'scroll' : 'wrap'))}>
-              <WrapText size={14} />
+              <WrapText size={16} />
             </Button>
           </Tooltip>
           <Tooltip content={t('agent.diff.refresh')} delay={600}>
@@ -1081,9 +1093,10 @@ function SessionDiffReviewPanel({
               type="button"
               variant="ghost"
               size="icon-sm"
+              className={TOOLBAR_BUTTON_CLASS}
               aria-label={t('agent.diff.refresh')}
               onClick={handleRefresh}>
-              <RefreshCw size={14} />
+              <RefreshCw size={16} />
             </Button>
           </Tooltip>
           {paneActions}
@@ -1114,16 +1127,14 @@ function SessionDiffReviewPanel({
       ) : isWide ? (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {effectiveShowTree ? (
-            <div className="flex w-52 shrink-0 flex-col border-r border-border-subtle bg-background-subtle/30">
-              {treeContent}
-            </div>
+            <div className="flex w-64 shrink-0 flex-col border-r-[0.5px] border-border">{treeContent}</div>
           ) : null}
           {diffViewerColumn}
         </div>
       ) : (
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           {narrowTreeOpen ? (
-            <div className="flex w-full min-w-0 flex-1 flex-col bg-background">{treeContent}</div>
+            <div className="flex w-full min-w-0 flex-1 flex-col text-card-foreground">{treeContent}</div>
           ) : (
             diffViewerColumn
           )}
