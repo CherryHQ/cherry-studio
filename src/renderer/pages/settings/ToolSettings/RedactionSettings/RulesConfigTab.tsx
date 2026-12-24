@@ -1,19 +1,16 @@
-import { Download, Plus, RefreshCw, Trash2, X } from 'lucide-react'
-import { useState } from 'react'
+import { Download, RefreshCw, Trash2, X } from 'lucide-react'
+import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   Badge,
   Button,
+  Combobox,
+  ConfirmDialog,
   HelpTooltip,
-  Input,
   SegmentedControl,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Switch
+  Switch,
+  Tooltip
 } from '@cherrystudio/ui'
 import { LocalModelDownloadProgress } from '@renderer/components/LocalModelDownloadProgress'
 import { SettingDivider, SettingGroup, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
@@ -23,58 +20,59 @@ import type { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_REDACTION_BUNDLE_ID } from '@shared/data/presets/localModel'
-import {
-  type RedactionCategory,
-  type RedactionFailureMode,
-  type RedactionRetentionDays,
-  validateCustomRulePattern
-} from '@shared/data/types/redaction'
+import type { RedactionFailureMode } from '@shared/data/types/redaction'
 
-import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '../../settingsStyles'
+import { settingsControlClasses, settingsFlatDividerClassName, settingsFlatGroupClassName } from '../../settingsStyles'
+import { RedactionEntryDialog } from './RedactionEntryDialog'
+import { layerIndicators, ProviderIcon } from './RedactionIndicators'
 
 type RedactionController = ReturnType<typeof useRedactionSettings>
 
-const CUSTOM_RULE_CATEGORIES: readonly RedactionCategory[] = ['custom', 'password', 'api_key', 'account', 'person']
-
-const CATEGORY_LABEL_KEYS: Partial<Record<RedactionCategory, string>> = {
-  custom: 'settings.redaction.categories.custom',
-  password: 'settings.redaction.categories.password',
-  api_key: 'settings.redaction.categories.api_key',
-  account: 'settings.redaction.categories.account',
-  person: 'settings.redaction.categories.person'
+function Group({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return (
+    <SettingGroup id={id} variant="plain" className={cn(settingsFlatGroupClassName, 'mt-7')}>
+      <h3 className="text-sm font-semibold">{title}</h3>
+      <SettingDivider className={settingsFlatDividerClassName} />
+      {children}
+      <SettingDivider className={settingsFlatDividerClassName} />
+    </SettingGroup>
+  )
 }
 
-const PATTERN_ERROR_KEYS: Record<string, string> = {
-  empty: 'settings.redaction.custom_rules.error.empty',
-  too_long: 'settings.redaction.custom_rules.error.too_long',
-  invalid_regex: 'settings.redaction.custom_rules.error.invalid_regex'
+function RemoveButton({ label, onClick, loading }: { label: string; onClick: () => void; loading?: boolean }) {
+  return (
+    <Tooltip content={label} asChild>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className="size-8 text-muted-foreground hover:text-destructive"
+        loading={loading}
+        aria-label={label}
+        onClick={onClick}>
+        <Trash2 />
+      </Button>
+    </Tooltip>
+  )
 }
 
-export function RulesConfigTab({ controller }: { controller: RedactionController }) {
+function DetectionLayers({ controller }: { controller: RedactionController }) {
   const { t } = useTranslation()
   const { settings } = controller
-  const { providers } = useProviders()
   const localModel = useLocalModel(LOCAL_REDACTION_BUNDLE_ID)
+  const [removing, setRemoving] = useState(false)
+  const { status } = localModel
 
-  const [ruleName, setRuleName] = useState('')
-  const [rulePattern, setRulePattern] = useState('')
-  const [ruleIsRegex, setRuleIsRegex] = useState(false)
-  const [ruleCategory, setRuleCategory] = useState<RedactionCategory>('custom')
-  const [whitelistValue, setWhitelistValue] = useState('')
-  const [whitelistNote, setWhitelistNote] = useState('')
-  const [isClearing, setIsClearing] = useState(false)
-  const [isRemovingModel, setIsRemovingModel] = useState(false)
-
-  const handleDownloadModel = async () => {
+  const download = async () => {
     try {
       await localModel.download()
     } catch {
-      toast.error(t('settings.redaction.layers.local_model.download_failed'))
+      toast.error(t('settings.dependencies.localModels.notice.short.downloadFailed'))
     }
   }
 
-  const handleRemoveModel = async () => {
-    setIsRemovingModel(true)
+  const remove = async () => {
+    setRemoving(true)
     try {
       const result = await localModel.remove()
       if (result.removed) {
@@ -84,365 +82,263 @@ export function RulesConfigTab({ controller }: { controller: RedactionController
     } catch {
       toast.error(t('common.save_failed'))
     } finally {
-      setIsRemovingModel(false)
+      setRemoving(false)
     }
   }
 
-  const modelBadgeVariant =
-    localModel.status === 'ready' ? 'info' : localModel.status === 'error' ? 'error' : 'secondary'
-  const modelBadgeText =
-    localModel.status === 'ready'
-      ? t('settings.redaction.layers.local_model.ready')
-      : localModel.status === 'downloading'
-        ? `${Math.round(localModel.percent)}%`
-        : localModel.status === 'unsupported'
-          ? t('settings.redaction.layers.local_model.unsupported')
-          : localModel.status === 'error'
-            ? t('settings.redaction.layers.local_model.download_failed')
-            : t('settings.redaction.layers.local_model.not_downloaded')
-
-  const patternError = rulePattern.length > 0 ? validateCustomRulePattern(rulePattern, ruleIsRegex) : null
-  const canAddRule = ruleName.trim().length > 0 && rulePattern.trim().length > 0 && patternError === null
-
-  const handleAddRule = async () => {
-    if (!canAddRule) return
-    await controller.addCustomRule({
-      name: ruleName.trim(),
-      pattern: rulePattern.trim(),
-      isRegex: ruleIsRegex,
-      category: ruleCategory,
-      enabled: true
-    })
-    setRuleName('')
-    setRulePattern('')
-    toast.success(t('settings.redaction.custom_rules.added'))
+  const modelStates = {
+    ready: t('settings.dependencies.localModels.status.ready'),
+    not_downloaded: t('settings.redaction.layers.local_model.not_downloaded'),
+    error: t('settings.dependencies.localModels.notice.short.downloadFailed'),
+    unsupported: t('settings.redaction.layers.local_model.unsupported'),
+    downloading: null
   }
+  const layers = [
+    {
+      layer: 'secret',
+      key: 'secrets',
+      title: t('settings.redaction.layers.secrets.title'),
+      description: t('settings.redaction.layers.secrets.desc')
+    },
+    {
+      layer: 'rule',
+      key: 'rules',
+      title: t('settings.redaction.layers.rules.title'),
+      description: t('settings.redaction.layers.rules.desc')
+    },
+    {
+      layer: 'local_model',
+      key: 'localModel',
+      title: t('settings.redaction.layers.local_model.title'),
+      description:
+        status === 'unsupported'
+          ? t('settings.redaction.layers.local_model.unsupported_hint')
+          : status === 'ready'
+            ? t('settings.redaction.layers.local_model.desc')
+            : t('settings.redaction.layers.local_model.requires_model_hint')
+    }
+  ] as const
 
-  const handleAddWhitelist = async () => {
-    if (!whitelistValue.trim()) return
-    await controller.addWhitelistItem(whitelistValue, whitelistNote)
-    setWhitelistValue('')
-    setWhitelistNote('')
-    toast.success(t('settings.redaction.whitelist.added'))
-  }
+  return (
+    <Group id="setting-redaction-layers" title={t('settings.redaction.layers.title')}>
+      {layers.map(({ layer, key, title, description }, index) => {
+        const { icon: Icon, className } = layerIndicators[layer]
+        const isModel = key === 'localModel'
+        return (
+          <div key={key}>
+            {index > 0 && <SettingDivider className={settingsFlatDividerClassName} />}
+            <SettingRow className="py-1">
+              <div className="flex min-w-0 flex-1 basis-48 items-start gap-3">
+                <Icon
+                  className={cn('mt-0.5 size-4 shrink-0', settings.enabled ? className : 'text-muted-foreground')}
+                  aria-hidden
+                />
+                <div className="min-w-0 space-y-1">
+                  <SettingRowTitle className={cn(!settings.enabled && 'text-muted-foreground')}>
+                    {title}
+                    {isModel && modelStates[status] && (
+                      <Badge
+                        variant={status === 'error' ? 'error' : 'default'}
+                        className={cn(
+                          'text-[11px]',
+                          status === 'ready' && 'bg-success-subtle text-success-subtle-foreground'
+                        )}>
+                        {modelStates[status]}
+                      </Badge>
+                    )}
+                  </SettingRowTitle>
+                  <p className="text-xs leading-5 text-muted-foreground">{description}</p>
+                </div>
+              </div>
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+                {isModel && status === 'downloading' && (
+                  <Button variant="outline" size="sm" className="h-8" onClick={() => void localModel.cancel()}>
+                    <X />
+                    {t('settings.dependencies.localModels.cancel')}
+                  </Button>
+                )}
+                {isModel && (status === 'not_downloaded' || status === 'error') && (
+                  <Button variant="outline" size="sm" className="h-8" onClick={() => void download()}>
+                    {status === 'error' ? <RefreshCw /> : <Download />}
+                    {status === 'error' ? t('common.retry') : t('common.download')}
+                  </Button>
+                )}
+                {isModel && status === 'ready' && (
+                  <RemoveButton
+                    label={t('settings.redaction.layers.local_model.remove_model')}
+                    loading={removing}
+                    onClick={() => void remove()}
+                  />
+                )}
+                <Switch
+                  aria-label={title}
+                  checked={settings.layers[key]}
+                  disabled={!settings.enabled || (isModel && (status !== 'ready' || removing))}
+                  onCheckedChange={(checked) => void controller.setLayerEnabled(key, checked)}
+                />
+              </div>
+            </SettingRow>
+          </div>
+        )
+      })}
+      {status === 'downloading' && <LocalModelDownloadProgress percent={localModel.percent} className="mt-2 pb-2" />}
+    </Group>
+  )
+}
 
-  const handleClearLogs = async () => {
-    setIsClearing(true)
+function Exemptions({ controller }: { controller: RedactionController }) {
+  const { t } = useTranslation()
+  const { providers } = useProviders()
+  const { settings } = controller
+  const selected = settings.exemptProviderIds
+  const options = providers.map(({ id, name }) => ({ value: id, label: name, icon: <ProviderIcon id={id} /> }))
+  const firstProvider = options.find(({ value }) => value === selected[0])
+
+  return (
+    <Group id="setting-redaction-exemptions" title={t('settings.redaction.exemptions.title')}>
+      <SettingRow>
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <SettingRowTitle>{t('settings.redaction.exemptions.local_models.title')}</SettingRowTitle>
+          <p className="text-xs leading-5 text-muted-foreground">
+            {t('settings.redaction.exemptions.local_models.desc')}
+          </p>
+        </div>
+        <Switch
+          aria-label={t('settings.redaction.exemptions.local_models.title')}
+          checked={settings.exemptLocalModels}
+          onCheckedChange={(checked) => void controller.setExemptLocalModels(checked)}
+        />
+      </SettingRow>
+      {options.length > 0 && (
+        <>
+          <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow>
+            <div className="min-w-0 flex-1 basis-56 space-y-0.5">
+              <SettingRowTitle>{t('settings.redaction.exemptions.providers.title')}</SettingRowTitle>
+              <p className="text-xs leading-5 text-muted-foreground">
+                {t('settings.redaction.exemptions.providers.desc')}
+              </p>
+            </div>
+            <div className={cn(settingsControlClasses.field, 'ml-auto')}>
+              <Combobox
+                multiple
+                width="100%"
+                size="sm"
+                className="h-8 bg-transparent"
+                popoverAlign="end"
+                popoverClassName="[&_[data-slot=command-list]]:max-h-[min(18rem,32dvh)]"
+                aria-label={t('settings.redaction.exemptions.providers.title')}
+                value={selected}
+                options={options}
+                onChange={(ids) => {
+                  if (Array.isArray(ids)) void controller.setExemptProviderIds(ids)
+                }}
+                placeholder={t('common.select')}
+                emptyText={t('common.no_results')}
+                searchPlaceholder={t('settings.provider.search')}
+                renderValue={() =>
+                  selected.length ? (
+                    <span className="flex min-w-0 flex-1 items-center gap-2">
+                      {firstProvider?.icon}
+                      <span className="truncate">{firstProvider?.label ?? selected[0]}</span>
+                      {selected.length > 1 && <Badge className="ml-auto tabular-nums">+{selected.length - 1}</Badge>}
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground">{t('common.select')}</span>
+                  )
+                }
+              />
+            </div>
+          </SettingRow>
+        </>
+      )}
+    </Group>
+  )
+}
+
+export function RulesConfigTab({ controller }: { controller: RedactionController }) {
+  const { t } = useTranslation()
+  const { settings } = controller
+  const [confirmClear, setConfirmClear] = useState(false)
+  const clearLogs = async () => {
     try {
       await controller.clearLogs()
       toast.success(t('settings.redaction.reliability.cleared'))
+      return true
     } catch {
       toast.error(t('common.save_failed'))
-    } finally {
-      setIsClearing(false)
+      return false
     }
   }
 
-  const disabledGroupClass = cn(!settings.enabled && 'opacity-60')
-
   return (
-    <div className="flex flex-col gap-6">
-      {/* Detection layers */}
-      <SettingGroup
-        id="setting-redaction-layers"
-        variant="plain"
-        className={cn(settingsFlatGroupClassName, 'mt-0', disabledGroupClass)}>
-        <div className="mb-2 flex items-center gap-2">
-          <h3 className="text-sm font-medium">{t('settings.redaction.layers.title')}</h3>
-        </div>
-        <SettingDivider className={settingsFlatDividerClassName} />
+    <>
+      <DetectionLayers controller={controller} />
+      <Group id="setting-redaction-custom-rules" title={t('settings.redaction.custom_rules.title')}>
         <SettingRow>
-          <div className="flex flex-col gap-0.5 pr-4">
-            <SettingRowTitle>{t('settings.redaction.layers.secrets.title')}</SettingRowTitle>
-            <span className="text-xs text-muted-foreground">{t('settings.redaction.layers.secrets.desc')}</span>
-          </div>
-          <Switch
-            aria-label={t('settings.redaction.layers.secrets.title')}
-            checked={settings.layers.secrets}
-            disabled={!settings.enabled}
-            onCheckedChange={(checked) => void controller.setLayerEnabled('secrets', checked)}
-          />
+          <p className="min-w-0 flex-1 basis-48 text-xs leading-5 text-muted-foreground">
+            {t('settings.redaction.custom_rules.desc')}
+          </p>
+          <RedactionEntryDialog kind="rule" controller={controller} />
         </SettingRow>
-        <SettingDivider className={settingsFlatDividerClassName} />
-        <SettingRow>
-          <div className="flex flex-col gap-0.5 pr-4">
-            <SettingRowTitle>{t('settings.redaction.layers.rules.title')}</SettingRowTitle>
-            <span className="text-xs text-muted-foreground">{t('settings.redaction.layers.rules.desc')}</span>
-          </div>
-          <Switch
-            aria-label={t('settings.redaction.layers.rules.title')}
-            checked={settings.layers.rules}
-            disabled={!settings.enabled}
-            onCheckedChange={(checked) => void controller.setLayerEnabled('rules', checked)}
-          />
-        </SettingRow>
-        <SettingDivider className={settingsFlatDividerClassName} />
-        <SettingRow>
-          <div className="flex flex-col gap-0.5 pr-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <SettingRowTitle>{t('settings.redaction.layers.local_model.title')}</SettingRowTitle>
-              <Badge variant={modelBadgeVariant}>{modelBadgeText}</Badge>
-            </div>
-            <span className="text-xs text-muted-foreground">
-              {localModel.status === 'unsupported'
-                ? t('settings.redaction.layers.local_model.unsupported_hint')
-                : localModel.status !== 'ready'
-                  ? t('settings.redaction.layers.local_model.requires_model_hint')
-                  : t('settings.redaction.layers.local_model.desc')}
-            </span>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {localModel.status === 'downloading' ? (
-              <Button variant="outline" size="sm" className="h-8" onClick={() => void localModel.cancel()}>
-                <X className="mr-1 size-3.5" />
-                {t('settings.dependencies.localModels.cancel')}
-              </Button>
-            ) : localModel.status === 'not_downloaded' || localModel.status === 'error' ? (
-              <Button variant="outline" size="sm" className="h-8" onClick={() => void handleDownloadModel()}>
-                {localModel.status === 'error' ? (
-                  <RefreshCw className="mr-1 size-3.5" />
-                ) : (
-                  <Download className="mr-1 size-3.5" />
-                )}
-                {t(
-                  localModel.status === 'error'
-                    ? 'common.retry'
-                    : 'settings.redaction.layers.local_model.download_model'
-                )}
-              </Button>
-            ) : localModel.status === 'ready' ? (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-8"
-                disabled={isRemovingModel}
-                aria-label={t('settings.redaction.layers.local_model.remove_model')}
-                onClick={() => void handleRemoveModel()}>
-                <Trash2 className="size-4" />
-              </Button>
-            ) : null}
-            <Switch
-              aria-label={t('settings.redaction.layers.local_model.title')}
-              checked={settings.layers.localModel}
-              disabled={!settings.enabled || localModel.status !== 'ready'}
-              onCheckedChange={(checked) => void controller.setLayerEnabled('localModel', checked)}
-            />
-          </div>
-        </SettingRow>
-        {localModel.status === 'downloading' ? (
-          <LocalModelDownloadProgress percent={localModel.percent} className="mt-2 pb-2" />
-        ) : null}
-        <SettingDivider className={settingsFlatDividerClassName} />
-      </SettingGroup>
-
-      {/* Custom rules */}
-      <SettingGroup
-        id="setting-redaction-custom-rules"
-        variant="plain"
-        className={cn(settingsFlatGroupClassName, 'mt-0')}>
-        <div className="mb-2 flex items-center gap-2">
-          <h3 className="text-sm font-medium">{t('settings.redaction.custom_rules.title')}</h3>
-        </div>
-        <SettingDivider className={settingsFlatDividerClassName} />
-        <div className="flex flex-col gap-2 py-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Input
-              className="h-8 w-36"
-              placeholder={t('settings.redaction.custom_rules.name_placeholder')}
-              value={ruleName}
-              onChange={(event) => setRuleName(event.target.value)}
-            />
-            <Input
-              className="h-8 min-w-48 flex-1"
-              placeholder={t('settings.redaction.custom_rules.pattern_placeholder')}
-              value={rulePattern}
-              onChange={(event) => setRulePattern(event.target.value)}
-            />
-            <Select value={ruleCategory} onValueChange={(value) => setRuleCategory(value as RedactionCategory)}>
-              <SelectTrigger className="h-8 w-32" aria-label={t('settings.redaction.custom_rules.category')}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {CUSTOM_RULE_CATEGORIES.map((category) => (
-                  <SelectItem key={category} value={category}>
-                    {t(CATEGORY_LABEL_KEYS[category] ?? 'settings.redaction.categories.custom')}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Switch
-                aria-label={t('settings.redaction.custom_rules.regex')}
-                checked={ruleIsRegex}
-                onCheckedChange={setRuleIsRegex}
-              />
-              {t('settings.redaction.custom_rules.regex')}
-            </label>
-            <Button size="sm" className="h-8" disabled={!canAddRule} onClick={() => void handleAddRule()}>
-              <Plus className="mr-1 size-3.5" />
-              {t('settings.redaction.custom_rules.add')}
-            </Button>
-          </div>
-          {patternError && (
-            <p className="text-xs text-destructive" role="alert">
-              {t(PATTERN_ERROR_KEYS[patternError] ?? 'settings.redaction.custom_rules.error.invalid_regex')}
-            </p>
-          )}
-        </div>
         {settings.customRules.map((rule) => (
           <div key={rule.id}>
             <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5 pr-4">
-                <div className="flex items-center gap-2">
-                  <SettingRowTitle>{rule.name}</SettingRowTitle>
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <SettingRowTitle className="wrap-anywhere">
+                  {rule.name}
                   <Badge variant="outline">
                     {rule.isRegex
                       ? t('settings.redaction.custom_rules.regex')
                       : t('settings.redaction.custom_rules.literal')}
                   </Badge>
-                </div>
-                <span className="truncate font-mono text-xs text-muted-foreground">{rule.pattern}</span>
+                </SettingRowTitle>
+                <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{rule.pattern}</p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-3">
+                <RemoveButton label={t('common.delete')} onClick={() => void controller.removeCustomRule(rule.id)} />
                 <Switch
                   aria-label={rule.name}
                   checked={rule.enabled}
                   onCheckedChange={(checked) => void controller.toggleCustomRule(rule.id, checked)}
                 />
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-8"
-                  aria-label={t('common.delete')}
-                  onClick={() => void controller.removeCustomRule(rule.id)}>
-                  <Trash2 className="size-4" />
-                </Button>
               </div>
             </SettingRow>
           </div>
         ))}
-        <SettingDivider className={settingsFlatDividerClassName} />
-      </SettingGroup>
-
-      {/* Whitelist */}
-      <SettingGroup id="setting-redaction-whitelist" variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
-        <div className="mb-2 flex items-center gap-2">
-          <h3 className="text-sm font-medium">{t('settings.redaction.whitelist.title')}</h3>
-        </div>
-        <SettingDivider className={settingsFlatDividerClassName} />
-        <div className="flex flex-wrap items-center gap-2 py-3">
-          <Input
-            className="h-8 min-w-48 flex-1"
-            placeholder={t('settings.redaction.whitelist.value_placeholder')}
-            value={whitelistValue}
-            onChange={(event) => setWhitelistValue(event.target.value)}
-          />
-          <Input
-            className="h-8 w-44"
-            placeholder={t('settings.redaction.whitelist.note_placeholder')}
-            value={whitelistNote}
-            onChange={(event) => setWhitelistNote(event.target.value)}
-          />
-          <Button size="sm" className="h-8" disabled={!whitelistValue.trim()} onClick={() => void handleAddWhitelist()}>
-            <Plus className="mr-1 size-3.5" />
-            {t('settings.redaction.whitelist.add')}
-          </Button>
-        </div>
+      </Group>
+      <Group id="setting-redaction-whitelist" title={t('settings.redaction.whitelist.title')}>
+        <SettingRow>
+          <p className="min-w-0 flex-1 basis-48 text-xs leading-5 text-muted-foreground">
+            {t('settings.redaction.whitelist.desc')}
+          </p>
+          <RedactionEntryDialog kind="whitelist" controller={controller} />
+        </SettingRow>
         {settings.whitelist.map((item) => (
           <div key={item.id}>
             <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5 pr-4">
-                <SettingRowTitle className="font-mono text-xs">{item.value}</SettingRowTitle>
-                {item.note && <span className="truncate text-xs text-muted-foreground">{item.note}</span>}
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <SettingRowTitle className="font-mono text-xs wrap-anywhere">{item.value}</SettingRowTitle>
+                {item.note && <p className="text-xs wrap-anywhere text-muted-foreground">{item.note}</p>}
               </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-8"
-                aria-label={t('common.delete')}
-                onClick={() => void controller.removeWhitelistItem(item.id)}>
-                <Trash2 className="size-4" />
-              </Button>
+              <RemoveButton label={t('common.delete')} onClick={() => void controller.removeWhitelistItem(item.id)} />
             </SettingRow>
           </div>
         ))}
-        <SettingDivider className={settingsFlatDividerClassName} />
-      </SettingGroup>
-
-      {/* Exemptions */}
-      <SettingGroup
-        id="setting-redaction-exemptions"
-        variant="plain"
-        className={cn(settingsFlatGroupClassName, 'mt-0')}>
-        <div className="mb-2 flex items-center gap-2">
-          <h3 className="text-sm font-medium">{t('settings.redaction.exemptions.title')}</h3>
-        </div>
-        <SettingDivider className={settingsFlatDividerClassName} />
+      </Group>
+      <Exemptions controller={controller} />
+      <Group id="setting-redaction-reliability" title={t('settings.redaction.reliability.title')}>
         <SettingRow>
-          <div className="flex flex-col gap-0.5 pr-4">
-            <SettingRowTitle>{t('settings.redaction.exemptions.local_models.title')}</SettingRowTitle>
-            <span className="text-xs text-muted-foreground">
-              {t('settings.redaction.exemptions.local_models.desc')}
-            </span>
-          </div>
-          <Switch
-            aria-label={t('settings.redaction.exemptions.local_models.title')}
-            checked={settings.exemptLocalModels}
-            onCheckedChange={(checked) => void controller.setExemptLocalModels(checked)}
-          />
-        </SettingRow>
-        {providers.length > 0 && (
-          <>
-            <SettingDivider className={settingsFlatDividerClassName} />
-            <SettingRow>
-              <div className="flex flex-col gap-1 pr-4">
-                <SettingRowTitle>{t('settings.redaction.exemptions.providers.title')}</SettingRowTitle>
-                <span className="text-xs text-muted-foreground">
-                  {t('settings.redaction.exemptions.providers.desc')}
-                </span>
-              </div>
-              <div className="flex flex-wrap justify-end gap-1.5">
-                {providers.slice(0, 12).map((provider) => {
-                  const isExempt = settings.exemptProviderIds.includes(provider.id)
-                  return (
-                    <Button
-                      key={provider.id}
-                      size="sm"
-                      variant={isExempt ? 'default' : 'outline'}
-                      className="h-7 text-xs"
-                      onClick={() => void controller.toggleExemptProvider(provider.id, !isExempt)}>
-                      {provider.name}
-                    </Button>
-                  )
-                })}
-              </div>
-            </SettingRow>
-          </>
-        )}
-        <SettingDivider className={settingsFlatDividerClassName} />
-      </SettingGroup>
-
-      {/* Reliability & Retention */}
-      <SettingGroup
-        id="setting-redaction-reliability"
-        variant="plain"
-        className={cn(settingsFlatGroupClassName, 'mt-0')}>
-        <div className="mb-2 flex items-center gap-2">
-          <h3 className="text-sm font-medium">{t('settings.redaction.reliability.title')}</h3>
-        </div>
-        <SettingDivider className={settingsFlatDividerClassName} />
-        <SettingRow>
-          <div className="flex items-center gap-1.5 pr-4">
-            <SettingRowTitle id="redaction-failure-mode-label">
-              {t('settings.redaction.reliability.failure_mode.title')}
-            </SettingRowTitle>
+          <SettingRowTitle id="redaction-failure-mode-label">
+            {t('settings.redaction.reliability.failure_mode.title')}
             <HelpTooltip content={t('settings.redaction.reliability.failure_mode.help')} />
-          </div>
+          </SettingRowTitle>
           <SegmentedControl<RedactionFailureMode>
             aria-labelledby="redaction-failure-mode-label"
             size="sm"
+            className="ml-auto"
             value={settings.failureMode}
             options={[
               { value: 'fail-open', label: t('settings.redaction.reliability.failure_mode.fail_open') },
@@ -456,34 +352,46 @@ export function RulesConfigTab({ controller }: { controller: RedactionController
           <SettingRowTitle id="redaction-retention-label">
             {t('settings.redaction.reliability.retention.title')}
           </SettingRowTitle>
-          <SegmentedControl<string>
+          <SegmentedControl
             aria-labelledby="redaction-retention-label"
             size="sm"
+            className="ml-auto"
             value={String(settings.retentionDays)}
             options={[
               { value: '7', label: t('settings.redaction.reliability.retention.days_7') },
               { value: '30', label: t('settings.redaction.reliability.retention.days_30') }
             ]}
-            onValueChange={(value) => void controller.setRetentionDays(Number(value) as RedactionRetentionDays)}
+            onValueChange={(value) => void controller.setRetentionDays(value === '7' ? 7 : 30)}
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
-          <div className="flex flex-col gap-0.5 pr-4">
+          <div className="min-w-0 flex-1 basis-48 space-y-0.5">
             <SettingRowTitle>{t('settings.redaction.reliability.clear_logs.title')}</SettingRowTitle>
-            <span className="text-xs text-muted-foreground">{t('settings.redaction.reliability.clear_logs.desc')}</span>
+            <p className="text-xs leading-5 text-muted-foreground">
+              {t('settings.redaction.reliability.clear_logs.desc')}
+            </p>
           </div>
           <Button
             variant="outline"
             size="sm"
-            className="h-8"
-            disabled={isClearing}
-            onClick={() => void handleClearLogs()}>
+            className="ml-auto h-8 text-destructive hover:text-destructive"
+            onClick={() => setConfirmClear(true)}>
+            <Trash2 />
             {t('settings.redaction.reliability.clear_logs.action')}
           </Button>
+          <ConfirmDialog
+            open={confirmClear}
+            onOpenChange={setConfirmClear}
+            destructive
+            title={t('settings.redaction.reliability.clear_logs.title')}
+            description={t('settings.redaction.reliability.clear_logs.desc')}
+            cancelText={t('common.cancel')}
+            confirmText={t('settings.redaction.reliability.clear_logs.action')}
+            onConfirm={clearLogs}
+          />
         </SettingRow>
-        <SettingDivider className={settingsFlatDividerClassName} />
-      </SettingGroup>
-    </div>
+      </Group>
+    </>
   )
 }

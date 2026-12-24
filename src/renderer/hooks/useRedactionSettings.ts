@@ -112,14 +112,9 @@ export function useRedactionSettings() {
     [updateSettings]
   )
 
-  const toggleExemptProvider = useCallback(
-    async (providerId: string, exempt: boolean) => {
-      await updateSettings((current) => {
-        const nextIds = exempt
-          ? [...new Set([...current.exemptProviderIds, providerId])]
-          : current.exemptProviderIds.filter((id) => id !== providerId)
-        return { ...current, exemptProviderIds: nextIds }
-      })
+  const setExemptProviderIds = useCallback(
+    async (exemptProviderIds: string[]) => {
+      await updateSettings((current) => ({ ...current, exemptProviderIds }))
     },
     [updateSettings]
   )
@@ -153,7 +148,7 @@ export function useRedactionSettings() {
     addWhitelistItem,
     removeWhitelistItem,
     setExemptLocalModels,
-    toggleExemptProvider,
+    setExemptProviderIds,
     setFailureMode,
     setRetentionDays,
     clearLogs

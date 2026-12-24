@@ -190,7 +190,7 @@ describe('AuditConsoleSection', () => {
 
   it('opens request details, reveals encrypted value, and adds to whitelist', async () => {
     const user = userEvent.setup()
-    render(<AuditConsoleSection days={30} overview={overview} />)
+    render(<AuditConsoleSection days={30} overview={overview} enabled />)
 
     await user.click(screen.getByRole('button', { name: /Codex/ }))
     expect(await screen.findByText('[CS_EMAIL_1]')).toBeInTheDocument()
@@ -209,9 +209,43 @@ describe('AuditConsoleSection', () => {
     expect(mockToastSuccess).toHaveBeenCalled()
   })
 
-  it('switches to By-Value and Live views and renders incoming live events', async () => {
+  it('masks a revealed value again when the user leaves and returns to the by-value view', async () => {
     const user = userEvent.setup()
-    render(<AuditConsoleSection days={30} overview={overview} />)
+    render(<AuditConsoleSection days={30} overview={overview} enabled />)
+    const byValue = screen.getByRole('radio', { name: 'settings.redaction.audit.mode_values' })
+    await user.click(byValue)
+    await user.click(screen.getByRole('button', { name: 'settings.redaction.audit.reveal_original' }))
+    expect(await screen.findByText('alice@example.com')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: 'settings.redaction.audit.mode_requests' }))
+    await user.click(byValue)
+    expect(screen.queryByText('alice@example.com')).not.toBeInTheDocument()
+    expect(screen.getByText('a***@example.com')).toBeInTheDocument()
+  })
+
+  it('keeps request details masked when a reveal finishes after the dialog closes', async () => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<{ value: string }>()
+    mockIpcRequest.mockReturnValueOnce(pending.promise)
+    render(<AuditConsoleSection days={30} overview={overview} enabled />)
+    const request = screen.getByRole('button', { name: /Codex/ })
+    await user.click(request)
+    expect(await screen.findByRole('heading', { name: /settings.redaction.audit.detail_title/ })).toHaveFocus()
+    await user.click(await screen.findByRole('button', { name: 'settings.redaction.audit.reveal_original' }))
+    expect(mockIpcRequest).toHaveBeenCalledWith('redaction.reveal_value', { valueHash: 'hash-alice' })
+    await user.click(screen.getByRole('button', { name: 'common.close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    await waitFor(() => expect(request).toHaveFocus())
+    await act(async () => pending.resolve({ value: 'late@example.com' }))
+    await user.click(request)
+    expect(await screen.findByText('a***@example.com')).toBeInTheDocument()
+    expect(screen.queryByText('late@example.com')).not.toBeInTheDocument()
+  })
+
+  it('filters incoming live events by detection method and restores them on reset', async () => {
+    const user = userEvent.setup()
+    render(<AuditConsoleSection days={30} overview={overview} enabled />)
 
     await user.click(screen.getByRole('radio', { name: 'settings.redaction.audit.mode_values' }))
     expect(screen.getByText('a***@example.com')).toBeInTheDocument()
@@ -227,7 +261,7 @@ describe('AuditConsoleSection', () => {
       sourceName: 'Cherry Chat',
       providerId: 'anthropic',
       providerName: 'Anthropic',
-      modelId: 'claude-sonnet',
+      modelId: 'anthropic::claude-sonnet',
       status: 'redacted',
       degradedReason: null,
       redactedCount: 1,
@@ -247,5 +281,10 @@ describe('AuditConsoleSection', () => {
 
     expect(await screen.findByText('Cherry Chat')).toBeInTheDocument()
     expect(screen.getByText('claude-sonnet')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /settings.redaction.layers.rules.title/ }))
+    expect(screen.getByText('common.no_results')).toBeInTheDocument()
+    expect(screen.queryByText('Cherry Chat')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'common.reset' }))
+    expect(screen.getByText('Cherry Chat')).toBeInTheDocument()
   })
 })

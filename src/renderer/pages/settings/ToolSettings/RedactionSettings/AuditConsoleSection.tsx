@@ -1,35 +1,41 @@
-import { ArrowRight, ChevronRight, Eye, EyeOff, Radio, Search, ShieldPlus } from 'lucide-react'
+import { ChevronRight, FileSearch, List, Radio, SearchX, Tags } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
+  Badge,
   Button,
-  Input,
+  SearchInput,
   SegmentedControl,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue
+  SelectValue,
+  Tooltip
 } from '@cherrystudio/ui'
 import { useQuery } from '@data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
-import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
-import type {
-  RedactionAuditRecord,
-  RedactionLayer,
-  RedactionLiveEvent,
-  RedactionOverviewStats,
-  RedactionRequestSourceType,
-  RedactionRetentionDays
+import {
+  REDACTION_LAYERS,
+  type RedactionAuditRecord,
+  type RedactionLayer,
+  type RedactionLiveEvent,
+  type RedactionOverviewStats,
+  type RedactionRequestSourceType,
+  type RedactionRetentionDays
 } from '@shared/data/types/redaction'
 
+import { settingsSelectContentClassName } from '../../settingsStyles'
+import { layerIndicators, RequestRoute } from './RedactionIndicators'
+import { RedactionValueRow } from './RedactionValueRow'
 import { RequestDetailDialog } from './RequestDetailDialog'
 
 export interface AuditConsoleSectionProps {
   days: RedactionRetentionDays
   overview: RedactionOverviewStats | undefined
+  enabled: boolean
 }
 
 type AuditViewMode = 'requests' | 'values' | 'live'
@@ -38,428 +44,277 @@ type SourceFilter = 'all' | RedactionRequestSourceType
 
 const MAX_LIVE_EVENTS = 50
 
-const LAYER_SHORT_LABEL_KEYS: Record<RedactionLayer, string> = {
-  secret: 'settings.redaction.layers.secrets.title',
-  rule: 'settings.redaction.layers.rules.title',
-  local_model: 'settings.redaction.audit.layer_local_model_short'
-}
-
-const LAYER_DOT_CLASSES: Record<RedactionLayer, string> = {
-  secret: 'bg-info',
-  rule: 'bg-foreground/70',
-  local_model: 'bg-chart-5'
-}
-
-const LAYER_BADGE_CLASSES: Record<RedactionLayer, string> = {
-  secret: 'bg-info-subtle text-info-subtle-foreground',
-  rule: 'bg-background-subtle text-foreground',
-  local_model: 'bg-background-subtle text-foreground'
-}
-
-function formatDayGroup(ts: number, todayLabel: string): string {
-  const date = new Date(ts)
-  const key = date.toISOString().slice(0, 10)
-  const todayKey = new Date().toISOString().slice(0, 10)
-  return key === todayKey ? todayLabel : key
-}
-
-function formatTime(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-}
-
-function formatDisplayModelId(modelId: string, providerId: string): string {
-  if (modelId.startsWith(`${providerId}::`)) return modelId.slice(providerId.length + 2)
-  const sep = modelId.indexOf('::')
-  return sep > 0 ? modelId.slice(sep + 2) : modelId
-}
-
-export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps) {
+function RequestRow({ row, onOpen }: { row: RedactionAuditRecord; onOpen?: (id: string) => void }) {
   const { t } = useTranslation()
+  const time = new Date(row.createdAt)
+  const content = (
+    <>
+      <time
+        dateTime={time.toISOString()}
+        className="text-xs text-muted-foreground tabular-nums"
+        title={time.toLocaleString()}>
+        {time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}
+      </time>
+      <RequestRoute request={row} />
+      <span className="col-start-2 row-start-2 flex flex-wrap items-center gap-3 @[540px]/redaction:col-auto @[540px]/redaction:row-auto">
+        {row.status === 'degraded' && <Badge variant="warning">{t('settings.redaction.audit.degraded_badge')}</Badge>}
+        {REDACTION_LAYERS.map((layer) => {
+          const { icon: Icon, label, className, hits } = layerIndicators[layer]
+          if (!row[hits]) return <span key={layer} aria-hidden className="hidden w-8 @[540px]/redaction:block" />
+          return (
+            <Tooltip key={layer} asChild content={t(label)}>
+              <span className="inline-flex min-w-8 items-center gap-1.5 text-xs tabular-nums">
+                <Icon className={cn('size-3.5', className)} aria-hidden />
+                <span className="sr-only">{t(label)}</span>
+                {row[hits]}
+              </span>
+            </Tooltip>
+          )
+        })}
+      </span>
+      <span className="col-start-3 row-span-2 row-start-1 flex items-center justify-end gap-2 text-[13px] font-semibold tabular-nums @[540px]/redaction:col-auto @[540px]/redaction:row-auto">
+        <span className="sr-only">{t('settings.redaction.overview.stat_redacted')}</span>
+        {row.redactedCount}
+        {onOpen && (
+          <ChevronRight
+            className="size-3.5 text-muted-foreground group-hover:text-foreground motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5"
+            aria-hidden
+          />
+        )}
+      </span>
+    </>
+  )
+  const rowClass =
+    'grid w-full grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-2 py-3 text-left @[540px]/redaction:grid-cols-[3rem_minmax(0,1fr)_auto_3rem]'
+  return onOpen ? (
+    <button type="button" onClick={() => onOpen(row.id)} className={cn(rowClass, 'group cursor-pointer')}>
+      {content}
+    </button>
+  ) : (
+    <div className={rowClass}>{content}</div>
+  )
+}
 
+export function AuditConsoleSection({ days, overview, enabled }: AuditConsoleSectionProps) {
+  const { t } = useTranslation()
   const [mode, setMode] = useState<AuditViewMode>('requests')
   const [layerFilter, setLayerFilter] = useState<LayerFilter>('all')
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
-  const [providerFilter, setProviderFilter] = useState<string>('all')
+  const [providerFilter, setProviderFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null)
-  const [revealedMap, setRevealedMap] = useState<Record<string, string>>({})
-  const [whitelistingHash, setWhitelistingHash] = useState<string | null>(null)
   const [liveEvents, setLiveEvents] = useState<RedactionLiveEvent[]>([])
+  const query = {
+    days,
+    ...(layerFilter !== 'all' ? { layer: layerFilter } : {}),
+    ...(sourceFilter !== 'all' ? { sourceType: sourceFilter } : {}),
+    ...(providerFilter !== 'all' ? { providerId: providerFilter } : {}),
+    ...(search.trim() ? { search: search.trim() } : {})
+  }
+  const requests = useQuery('/redaction/requests', { query, enabled: mode === 'requests' })
+  const values = useQuery('/redaction/values', { query, enabled: mode === 'values' })
+  const current = mode === 'live' ? null : mode === 'requests' ? requests : values
 
-  const queryParams = useMemo(
-    () => ({
-      days,
-      ...(layerFilter !== 'all' ? { layer: layerFilter } : {}),
-      ...(sourceFilter !== 'all' ? { sourceType: sourceFilter } : {}),
-      ...(providerFilter !== 'all' ? { providerId: providerFilter } : {}),
-      ...(search.trim() ? { search: search.trim() } : {})
-    }),
-    [days, layerFilter, sourceFilter, providerFilter, search]
+  useEffect(
+    () =>
+      ipcApi.on('redaction.live_event', (event) => {
+        setLiveEvents((prev) => [event, ...prev].slice(0, MAX_LIVE_EVENTS))
+      }),
+    []
   )
 
-  const { data: requestsData } = useQuery('/redaction/requests', {
-    query: queryParams,
-    enabled: mode === 'requests'
-  })
-  const requests = useMemo(() => (Array.isArray(requestsData) ? requestsData : []), [requestsData])
-
-  const { data: valuesData } = useQuery('/redaction/values', {
-    query: queryParams,
-    enabled: mode === 'values'
-  })
-  const values = useMemo(() => (Array.isArray(valuesData) ? valuesData : []), [valuesData])
-
-  useEffect(() => {
-    const unsubscribe = ipcApi.on('redaction.live_event', (event) => {
-      setLiveEvents((prev) => [event, ...prev].slice(0, MAX_LIVE_EVENTS))
-    })
-    return unsubscribe
-  }, [])
-
-  const providerOptions = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const edge of overview?.flowEdges ?? []) {
-      map.set(edge.providerId, edge.providerName)
-    }
-    return [...map.entries()].map(([id, name]) => ({ id, name }))
-  }, [overview?.flowEdges])
+  const providers = useMemo(() => {
+    const names = new Map<string, string>()
+    for (const edge of overview?.flowEdges ?? []) names.set(edge.providerId, edge.providerName)
+    for (const event of liveEvents) names.set(event.providerId, event.providerName)
+    if (providerFilter !== 'all' && !names.has(providerFilter)) names.set(providerFilter, providerFilter)
+    return [...names]
+  }, [overview?.flowEdges, liveEvents, providerFilter])
 
   const groupedRequests = useMemo(() => {
     const groups = new Map<string, RedactionAuditRecord[]>()
-    const todayLabel = t('settings.redaction.hero.today')
-    for (const row of requests) {
-      const label = formatDayGroup(row.createdAt, todayLabel)
-      const list = groups.get(label) ?? []
-      list.push(row)
-      groups.set(label, list)
+    const today = new Date().toDateString()
+    for (const row of requests.data ?? []) {
+      const date = new Date(row.createdAt)
+      const label = date.toDateString() === today ? t('settings.redaction.hero.today') : date.toLocaleDateString()
+      const rows = groups.get(label) ?? []
+      rows.push(row)
+      groups.set(label, rows)
     }
-    return [...groups.entries()]
-  }, [requests, t])
+    return [...groups]
+  }, [requests.data, t])
 
-  const filteredLiveEvents = useMemo(() => {
-    const needle = search.trim().toLowerCase()
-    return liveEvents.filter((event) => {
-      if (sourceFilter !== 'all' && event.sourceType !== sourceFilter) return false
-      if (providerFilter !== 'all' && event.providerId !== providerFilter) return false
-      if (layerFilter === 'secret' && event.secretHits === 0) return false
-      if (layerFilter === 'rule' && event.ruleHits === 0) return false
-      if (layerFilter === 'local_model' && event.localModelHits === 0) return false
-      if (needle) {
-        const hay = `${event.sourceName} ${event.providerName} ${event.modelId}`.toLowerCase()
-        if (!hay.includes(needle)) return false
-      }
-      return true
-    })
-  }, [liveEvents, sourceFilter, providerFilter, layerFilter, search])
-
-  const handleToggleReveal = async (valueHash: string) => {
-    if (valueHash in revealedMap) {
-      setRevealedMap((prev) => {
-        const next = { ...prev }
-        delete next[valueHash]
-        return next
-      })
-      return
-    }
-    try {
-      const result = await ipcApi.request('redaction.reveal_value', { valueHash })
-      if (result.value !== null) {
-        setRevealedMap((prev) => ({ ...prev, [valueHash]: result.value! }))
-      } else {
-        toast.error(t('settings.redaction.audit.reveal_unavailable'))
-      }
-    } catch {
-      toast.error(t('settings.redaction.audit.reveal_unavailable'))
-    }
+  const filteredLiveEvents = liveEvents.filter((event) => {
+    if (sourceFilter !== 'all' && event.sourceType !== sourceFilter) return false
+    if (providerFilter !== 'all' && event.providerId !== providerFilter) return false
+    if (layerFilter !== 'all' && !event[layerIndicators[layerFilter].hits]) return false
+    return `${event.sourceName} ${event.providerName} ${event.modelId}`
+      .toLowerCase()
+      .includes(search.trim().toLowerCase())
+  })
+  const filtered = layerFilter !== 'all' || sourceFilter !== 'all' || providerFilter !== 'all' || !!search.trim()
+  const reset = () => {
+    setSearch('')
+    setLayerFilter('all')
+    setSourceFilter('all')
+    setProviderFilter('all')
   }
-
-  const handleWhitelist = async (valueHash: string) => {
-    setWhitelistingHash(valueHash)
-    try {
-      const result = await ipcApi.request('redaction.whitelist_by_hash', { valueHash })
-      if (result.added) {
-        toast.success(t('settings.redaction.whitelist.added'))
-      } else {
-        toast.error(t('settings.redaction.audit.reveal_unavailable'))
-      }
-    } catch {
-      toast.error(t('common.save_failed'))
-    } finally {
-      setWhitelistingHash(null)
-    }
-  }
-
-  const renderRequestRow = (row: RedactionAuditRecord, clickable: boolean, index = 0) => (
-    <button
-      key={row.id}
-      type="button"
-      disabled={!clickable}
-      onClick={() => clickable && setSelectedRequestId(row.id)}
-      style={{ animationDelay: `${160 + Math.min(index, 7) * 32}ms` }}
-      className={cn(
-        'cherry-redaction-fade-up flex w-full items-center justify-between gap-3 px-2 py-3 text-left transition-colors',
-        clickable ? 'cursor-pointer hover:bg-background-subtle/70' : 'cursor-default'
-      )}>
-      <div className="flex min-w-0 items-center gap-2.5">
-        <span className="w-12 shrink-0 text-xs text-muted-foreground tabular-nums">{formatTime(row.createdAt)}</span>
-        <span className="truncate text-xs font-medium text-foreground">{row.sourceName}</span>
-        <ArrowRight className="size-3 shrink-0 text-muted-foreground" />
-        <span className="truncate text-xs font-medium text-foreground">{row.providerName}</span>
-        <span className="truncate text-xs text-muted-foreground">
-          {formatDisplayModelId(row.modelId, row.providerId)}
-        </span>
-      </div>
-
-      <div className="flex shrink-0 items-center gap-2">
-        {row.status === 'degraded' && (
-          <span className="inline-flex items-center rounded-full bg-error-subtle px-2 py-0.5 text-[11px] font-medium text-error-subtle-foreground">
-            {t('settings.redaction.audit.degraded_badge')}
-          </span>
-        )}
-        {row.secretHits > 0 && (
-          <span
-            className={cn(
-              'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums',
-              LAYER_BADGE_CLASSES.secret
-            )}>
-            <span className={cn('size-1.5 rounded-full', LAYER_DOT_CLASSES.secret)} />
-            {t(LAYER_SHORT_LABEL_KEYS.secret)} ×{row.secretHits}
-          </span>
-        )}
-        {row.ruleHits > 0 && (
-          <span
-            className={cn(
-              'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums',
-              LAYER_BADGE_CLASSES.rule
-            )}>
-            <span className={cn('size-1.5 rounded-full', LAYER_DOT_CLASSES.rule)} />
-            {t(LAYER_SHORT_LABEL_KEYS.rule)} ×{row.ruleHits}
-          </span>
-        )}
-        {row.localModelHits > 0 && (
-          <span
-            className={cn(
-              'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums',
-              LAYER_BADGE_CLASSES.local_model
-            )}>
-            <span className={cn('size-1.5 rounded-full', LAYER_DOT_CLASSES.local_model)} />
-            {t(LAYER_SHORT_LABEL_KEYS.local_model)} ×{row.localModelHits}
-          </span>
-        )}
-        <span className="min-w-6 text-right text-xs font-semibold text-foreground tabular-nums">
-          {row.redactedCount}
-        </span>
-        {clickable && <ChevronRight className="size-3.5 text-muted-foreground" />}
-      </div>
-    </button>
-  )
+  const searchLabel = mode === 'live' ? t('common.search') : t('settings.redaction.audit.search_placeholder')
+  const empty = mode === 'live' ? !filteredLiveEvents.length : !current?.data?.length
+  const EmptyIcon = filtered ? SearchX : mode === 'live' ? Radio : FileSearch
 
   return (
-    <section className="cherry-redaction-fade-up flex flex-col gap-3.5" style={{ animationDelay: '120ms' }}>
-      {/* Top toolbar */}
+    <section className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl<AuditViewMode>
           aria-label={t('settings.redaction.audit.view_mode')}
           size="sm"
           value={mode}
+          onValueChange={setMode}
           options={[
-            { value: 'requests', label: t('settings.redaction.audit.mode_requests') },
-            { value: 'values', label: t('settings.redaction.audit.mode_values') },
+            {
+              value: 'requests',
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  <List className="size-3.5" />
+                  {t('settings.redaction.audit.mode_requests')}
+                </span>
+              )
+            },
+            {
+              value: 'values',
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  <Tags className="size-3.5" />
+                  {t('settings.redaction.audit.mode_values')}
+                </span>
+              )
+            },
             {
               value: 'live',
               label: (
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
+                  <Radio className={cn('size-3.5', enabled && 'text-success-subtle-foreground')} />
                   {t('settings.redaction.audit.mode_live')}
                 </span>
               )
             }
           ]}
-          onValueChange={setMode}
         />
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Select value={sourceFilter} onValueChange={(v) => setSourceFilter(v as SourceFilter)}>
-            <SelectTrigger className="h-8 w-28 text-xs" aria-label={t('settings.redaction.audit.filter_source')}>
+        <div className="grid w-full min-w-0 grid-cols-2 gap-2 @[460px]/redaction:grid-cols-[1fr_1.1fr_1.6fr] @[690px]/redaction:ml-auto @[690px]/redaction:max-w-[27rem] @[690px]/redaction:flex-1">
+          <Select value={sourceFilter} onValueChange={(value) => setSourceFilter(value as SourceFilter)}>
+            <SelectTrigger
+              className="h-8 w-full min-w-0 text-xs"
+              aria-label={t('settings.redaction.audit.filter_source')}>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={settingsSelectContentClassName}>
               <SelectItem value="all">{t('settings.redaction.audit.all_sources')}</SelectItem>
               <SelectItem value="chat">{t('settings.redaction.audit.source_chat')}</SelectItem>
               <SelectItem value="agent">{t('settings.redaction.audit.source_agent')}</SelectItem>
               <SelectItem value="gateway">{t('settings.redaction.audit.source_gateway')}</SelectItem>
             </SelectContent>
           </Select>
-
           <Select value={providerFilter} onValueChange={setProviderFilter}>
-            <SelectTrigger className="h-8 w-32 text-xs" aria-label={t('settings.redaction.audit.filter_provider')}>
-              <SelectValue />
+            <SelectTrigger
+              className="h-8 w-full min-w-0 text-xs"
+              aria-label={t('settings.redaction.audit.filter_provider')}>
+              <SelectValue placeholder={t('settings.redaction.audit.all_providers')} />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={settingsSelectContentClassName}>
               <SelectItem value="all">{t('settings.redaction.audit.all_providers')}</SelectItem>
-              {providerOptions.map((provider) => (
-                <SelectItem key={provider.id} value={provider.id}>
-                  {provider.name}
+              {providers.map(([id, name]) => (
+                <SelectItem key={id} value={id}>
+                  {name}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
-
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground" />
-            <Input
-              className="h-8 w-48 pl-8 text-xs"
-              placeholder={t('settings.redaction.audit.search_placeholder')}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
+          <SearchInput
+            size="sm"
+            containerClassName="col-span-2 h-8 min-w-0 @[460px]/redaction:col-span-1"
+            className="text-xs"
+            placeholder={searchLabel}
+            aria-label={searchLabel}
+            maxLength={120}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            onClear={() => setSearch('')}
+            clearLabel={t('common.clear')}
+          />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        {(['all', ...REDACTION_LAYERS] as const).map((layer) => {
+          const indicator = layer === 'all' ? null : layerIndicators[layer]
+          const count = indicator ? overview?.[indicator.hits] : overview?.redactedCount
+          return (
+            <Button
+              key={layer}
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-pressed={layer === layerFilter}
+              onClick={() => setLayerFilter(layer)}
+              className="gap-1.5 px-2 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground">
+              {indicator && <indicator.icon className={cn('lucide-custom size-3.5', indicator.className)} />}
+              {indicator ? t(indicator.label) : t('settings.redaction.audit.filter_all')}
+              <span className="tabular-nums">{count?.toLocaleString() ?? '—'}</span>
+            </Button>
+          )
+        })}
+      </div>
+      {current?.error && !current.data ? (
+        <div role="alert" className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
+          {t('settings.redaction.audit.load_failed')}
+          <Button variant="outline" size="sm" onClick={() => void current.refetch()}>
+            {t('common.retry')}
+          </Button>
+        </div>
+      ) : current?.isLoading ? (
+        <div role="status" className="py-8 text-center text-xs text-muted-foreground">
+          {t('common.loading')}
+        </div>
+      ) : empty ? (
+        <div
+          role="status"
+          className="flex flex-col items-center gap-2 border-t border-border-subtle py-10 text-center text-xs text-muted-foreground">
+          <EmptyIcon className="mb-1 size-5" aria-hidden />
+          {filtered
+            ? t('common.no_results')
+            : mode === 'requests'
+              ? t('settings.redaction.audit.empty_requests')
+              : mode === 'values'
+                ? t('settings.redaction.audit.empty_values')
+                : enabled
+                  ? t('settings.redaction.audit.live_waiting')
+                  : t('settings.redaction.overview.inactive_title')}
+          {filtered && (
+            <Button variant="outline" size="sm" onClick={reset}>
+              {t('common.reset')}
+            </Button>
+          )}
+        </div>
+      ) : mode === 'requests' ? (
+        groupedRequests.map(([day, rows]) => (
+          <div key={day}>
+            <h3 className="px-2 pb-2 text-xs font-medium text-muted-foreground">{day}</h3>
+            <div className="divide-y divide-border-subtle border-t border-border-subtle">
+              {rows.map((row) => (
+                <RequestRow key={row.id} row={row} onOpen={setSelectedRequestId} />
+              ))}
+            </div>
           </div>
-        </div>
-      </div>
-
-      {/* Soft borderless layer filter pills */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {(
-          [
-            {
-              id: 'all' as const,
-              label: t('settings.redaction.audit.filter_all'),
-              count: overview?.redactedCount ?? 0
-            },
-            { id: 'secret' as const, label: t(LAYER_SHORT_LABEL_KEYS.secret), count: overview?.secretHits ?? 0 },
-            { id: 'rule' as const, label: t(LAYER_SHORT_LABEL_KEYS.rule), count: overview?.ruleHits ?? 0 },
-            {
-              id: 'local_model' as const,
-              label: t(LAYER_SHORT_LABEL_KEYS.local_model),
-              count: overview?.localModelHits ?? 0
-            }
-          ] as const
-        ).map((chip) => (
-          <button
-            key={chip.id}
-            type="button"
-            onClick={() => setLayerFilter(chip.id)}
-            className={cn(
-              'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs transition-colors tabular-nums',
-              layerFilter === chip.id
-                ? 'bg-info-subtle font-medium text-info-subtle-foreground'
-                : 'text-muted-foreground hover:bg-background-subtle hover:text-foreground'
-            )}>
-            {chip.id !== 'all' && <span className={cn('size-1.5 rounded-full', LAYER_DOT_CLASSES[chip.id])} />}
-            <span>{chip.label}</span>
-            <span>{chip.count}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* Content */}
-      {mode === 'requests' && (
-        <div className="flex flex-col gap-4">
-          {groupedRequests.length === 0 ? (
-            <div className="border-t border-border/50 py-10 text-center text-xs text-muted-foreground">
-              {t('settings.redaction.audit.empty_requests')}
-            </div>
-          ) : (
-            groupedRequests.map(([dayLabel, rows]) => (
-              <div key={dayLabel} className="flex flex-col">
-                <div className="px-2 pb-1.5 text-xs font-medium text-muted-foreground">{dayLabel}</div>
-                <div className="flex flex-col divide-y divide-border/50 border-t border-border/50">
-                  {rows.map((row, idx) => renderRequestRow(row, true, idx))}
-                </div>
-              </div>
-            ))
-          )}
+        ))
+      ) : (
+        <div className="divide-y divide-border-subtle border-t border-border-subtle">
+          {mode === 'values'
+            ? values.data?.map((item) => <RedactionValueRow key={item.valueHash} item={item} />)
+            : filteredLiveEvents.map((row) => <RequestRow key={row.id} row={row} />)}
         </div>
       )}
-
-      {mode === 'values' && (
-        <div className="flex flex-col divide-y divide-border/50 border-t border-border/50">
-          {values.length === 0 ? (
-            <div className="py-10 text-center text-xs text-muted-foreground">
-              {t('settings.redaction.audit.empty_values')}
-            </div>
-          ) : (
-            values.map((item) => {
-              const revealed = revealedMap[item.valueHash]
-              return (
-                <div key={item.valueHash} className="flex flex-wrap items-center justify-between gap-2 px-2 py-3">
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <code className="truncate font-mono text-xs font-medium text-foreground">
-                        {revealed !== undefined ? revealed : item.maskedPreview}
-                      </code>
-                      <span
-                        className={cn(
-                          'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
-                          LAYER_BADGE_CLASSES[item.layer]
-                        )}>
-                        <span className={cn('size-1.5 rounded-full', LAYER_DOT_CLASSES[item.layer])} />
-                        {t(LAYER_SHORT_LABEL_KEYS[item.layer])}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
-                      <span>
-                        {t('settings.redaction.audit.value_meta', {
-                          occurrences: item.totalOccurrences,
-                          requests: item.requestCount
-                        })}
-                      </span>
-                      {item.providers.slice(0, 3).map((provider) => (
-                        <span key={provider}>{provider}</span>
-                      ))}
-                    </div>
-                  </div>
-
-                  {item.canReveal && (
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-7"
-                        aria-label={
-                          revealed !== undefined
-                            ? t('settings.redaction.audit.hide_original')
-                            : t('settings.redaction.audit.reveal_original')
-                        }
-                        onClick={() => void handleToggleReveal(item.valueHash)}>
-                        {revealed !== undefined ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 text-xs"
-                        disabled={whitelistingHash === item.valueHash}
-                        onClick={() => void handleWhitelist(item.valueHash)}>
-                        <ShieldPlus className="mr-1 size-3" />
-                        {t('settings.redaction.audit.add_whitelist')}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )
-            })
-          )}
-        </div>
-      )}
-
-      {mode === 'live' && (
-        <div className="flex flex-col border-t border-border/50">
-          {filteredLiveEvents.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
-              <Radio className="size-4 animate-pulse text-success" />
-              <span className="text-xs text-muted-foreground">{t('settings.redaction.audit.live_waiting')}</span>
-            </div>
-          ) : (
-            <div className="flex flex-col divide-y divide-border/50">
-              {filteredLiveEvents.map((event, idx) => renderRequestRow(event, false, idx))}
-            </div>
-          )}
-        </div>
-      )}
-
       <RequestDetailDialog
         requestId={selectedRequestId}
-        open={selectedRequestId !== null}
         onOpenChange={(open) => {
           if (!open) setSelectedRequestId(null)
         }}
