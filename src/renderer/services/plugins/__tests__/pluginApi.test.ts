@@ -356,8 +356,7 @@ it('binds createIpcHostApiTransport to HostApiContract and rejects fake contract
   // @ts-expect-error Production IPC transport is fixed to HostApiContract and accepts no contract type parameter.
   void createIpcHostApiTransport<FakeHostContract>({ kind: 'host' })
   // @ts-expect-error Production IPC transport cannot be typed as a fake contract with a mismatched return type.
-  const fakeTransport: HostApiTransport<FakeHostContract> = createIpcHostApiTransport({ kind: 'host' })
-  void fakeTransport
+  createIpcHostApiTransport({ kind: 'host' }) satisfies HostApiTransport<FakeHostContract>
 
   const sample: readonly AgentSummary[] = [{ id: 'a1', name: 'Assistant', model: null }]
   vi.spyOn(ipcApi, 'request').mockResolvedValue({ ok: true, data: sample })
