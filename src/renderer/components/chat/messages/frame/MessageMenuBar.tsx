@@ -28,7 +28,7 @@ import {
   useMessageRenderConfig
 } from '../MessageListProvider'
 import { defaultMessageMenuConfig, type MessageListItem } from '../types'
-import { createMessageExportView } from '../utils/messageListItem'
+import { createMessageExportView, isFailedAssistantMessage } from '../utils/messageListItem'
 import {
   messageCommandIds,
   resolveMessageInvocation,
@@ -88,6 +88,7 @@ const MessageMenuBar: FC<Props> = (props) => {
   const isBubbleStyle = renderConfig.messageStyle === 'bubble'
 
   const isUserMessage = message.role === 'user'
+  const isFailedAssistant = isFailedAssistantMessage(message) && !!actions.retryFailedMessage
 
   const messageParts = useMessageParts(message.id)
   const priorCitationParts = useMessagePriorCitationParts(message.id)
@@ -211,7 +212,7 @@ const MessageMenuBar: FC<Props> = (props) => {
       className={classNames(
         'menubar flex select-none flex-row items-center justify-end gap-1.5 @max-[19rem]/message-footer:gap-0',
         isUserBubbleStyleMessage && 'user-bubble-style mt-[5px]',
-        (isLastMessage || forceVisible) && 'show'
+        (isLastMessage || forceVisible || isFailedAssistant) && 'show'
       )}>
       {toolbarActions.map((action) => (
         <MessageMenuBarToolbarAction

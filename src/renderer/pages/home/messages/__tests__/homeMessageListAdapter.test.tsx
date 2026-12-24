@@ -39,6 +39,7 @@ const leafCapabilitiesMock = vi.hoisted(() => ({
 const chatWriteMock = vi.hoisted(() => ({
   canStartNewContext: true,
   editMessage: vi.fn(),
+  regenerate: vi.fn(async () => undefined),
   setActiveNode: vi.fn(),
   startNewContext: vi.fn()
 }))
@@ -426,6 +427,122 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
     expect(
       options.getDoctorSubject({ id: 'm2', role: 'assistant', topicId: 'topic-a', createdAt: '', status: 'error' })
     ).toBeUndefined()
+  })
+
+  it('retries a failed reply with its recorded model instead of the composer selection', async () => {
+    let value: MessageListProviderValue | undefined
+    const failedMessage = {
+      id: 'message-a',
+      role: 'assistant',
+      topicId: 'topic-a',
+      parentId: 'message-user',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'error',
+      modelId: 'openai::historical-model',
+      parts: [{ type: 'data-error', data: { message: 'failed' } }]
+    } as unknown as CherryUIMessage
+    render(
+      <MessageListAdapterHarness
+        topic={createTopic('topic-a')}
+        messages={[failedMessage]}
+        onValue={(nextValue) => (value = nextValue)}
+      />
+    )
+
+    await act(async () => value?.actions.retryFailedMessage?.('message-a'))
+
+    expect(chatWriteMock.regenerate).toHaveBeenCalledWith('message-a', { modelId: 'openai::historical-model' })
+  })
+
+  it('falls back to plain regenerate when the failed reply has no recorded model', async () => {
+    let value: MessageListProviderValue | undefined
+    const failedMessage = {
+      id: 'message-b',
+      role: 'assistant',
+      topicId: 'topic-a',
+      parentId: 'message-user',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'error',
+      parts: []
+    } as unknown as CherryUIMessage
+    render(
+      <MessageListAdapterHarness
+        topic={createTopic('topic-a')}
+        messages={[failedMessage]}
+        onValue={(nextValue) => (value = nextValue)}
+      />
+    )
+
+    await act(async () => value?.actions.retryFailedMessage?.('message-b'))
+
+    expect(chatWriteMock.regenerate).toHaveBeenCalledWith('message-b')
+    expect(chatWriteMock.regenerate).not.toHaveBeenCalledWith('message-b', expect.anything())
+  })
+
+  it('prefers the row modelId over a diverging snapshot model when retrying', async () => {
+    let value: MessageListProviderValue | undefined
+    const failedMessage = {
+      id: 'message-c',
+      role: 'assistant',
+      topicId: 'topic-a',
+      parentId: 'message-user',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'error',
+      modelId: 'openai::row-model',
+      model: { id: 'snapshot-model', name: 'Snapshot Model', provider: 'anthropic' },
+      parts: []
+    } as unknown as CherryUIMessage
+    render(
+      <MessageListAdapterHarness
+        topic={createTopic('topic-a')}
+        messages={[failedMessage]}
+        onValue={(nextValue) => (value = nextValue)}
+      />
+    )
+
+    await act(async () => value?.actions.retryFailedMessage?.('message-c'))
+
+    expect(chatWriteMock.regenerate).toHaveBeenCalledWith('message-c', { modelId: 'openai::row-model' })
+  })
+
+  it('coalesces concurrent retries of the same message into one dispatch', async () => {
+    let finishRetry: (() => void) | undefined
+    chatWriteMock.regenerate.mockImplementationOnce(
+      () =>
+        new Promise<undefined>((resolve) => {
+          finishRetry = () => resolve(undefined)
+        })
+    )
+    let value: MessageListProviderValue | undefined
+    const failedMessage = {
+      id: 'message-d',
+      role: 'assistant',
+      topicId: 'topic-a',
+      parentId: 'message-user',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'error',
+      modelId: 'openai::historical-model',
+      parts: []
+    } as unknown as CherryUIMessage
+    render(
+      <MessageListAdapterHarness
+        topic={createTopic('topic-a')}
+        messages={[failedMessage]}
+        onValue={(nextValue) => (value = nextValue)}
+      />
+    )
+
+    const first = value?.actions.retryFailedMessage?.('message-d')
+    const second = value?.actions.retryFailedMessage?.('message-d')
+    await second
+
+    expect(chatWriteMock.regenerate).toHaveBeenCalledOnce()
+
+    finishRetry?.()
+    await first
+
+    await act(async () => value?.actions.retryFailedMessage?.('message-d'))
+    expect(chatWriteMock.regenerate).toHaveBeenCalledTimes(2)
   })
 
   it('rejects pending requests for its topic when unmounted before runtime binding', async () => {
