@@ -53,7 +53,7 @@ export class ClaudeMessageMetadata {
     string,
     Map<number, { startedAt: number; elapsedFrom: number; thinkingMs?: number }>
   >()
-  private readonly structuredEditPatches = new Map<string, { structuredPatch: unknown[] }>()
+  private readonly fileToolResults = new Map<string, { type?: string; content?: string; structuredPatch?: unknown[] }>()
   private catalog: Record<string, McpToolDisplayMetadata> = {}
 
   constructor(
@@ -102,8 +102,10 @@ export class ClaudeMessageMetadata {
         message.type === 'user' &&
         'tool_use_result' in message &&
         isRecord(message.tool_use_result) &&
-        Array.isArray(message.tool_use_result.structuredPatch) &&
-        message.tool_use_result.structuredPatch.length > 0 &&
+        (message.tool_use_result.type === 'create' ||
+          message.tool_use_result.type === 'update' ||
+          (Array.isArray(message.tool_use_result.structuredPatch) &&
+            message.tool_use_result.structuredPatch.length > 0)) &&
         isRecord(message.message) &&
         Array.isArray(message.message.content)
       ) {
@@ -117,8 +119,10 @@ export class ClaudeMessageMetadata {
           if (block.is_error === true) hasErrorResult = true
         }
         if (resultBlockCount === 1 && toolResultIds.length === 1 && !hasErrorResult) {
-          this.structuredEditPatches.set(toolResultIds[0], {
-            structuredPatch: message.tool_use_result.structuredPatch
+          const { type, content, structuredPatch } = message.tool_use_result
+          this.fileToolResults.set(toolResultIds[0], {
+            ...((type === 'create' || type === 'update') && { type, ...(typeof content === 'string' && { content }) }),
+            ...(Array.isArray(structuredPatch) && { structuredPatch })
           })
         }
       }
@@ -207,7 +211,7 @@ export class ClaudeMessageMetadata {
     this.mergeToolDisplayMetadata(state)
     const output = part.state === 'output-available' ? this.buildToolOutput(part.output, state) : undefined
     const canonicalOutput =
-      part.state === 'output-available' ? (this.structuredEditPatches.get(part.toolCallId) ?? output) : undefined
+      part.state === 'output-available' ? (this.fileToolResults.get(part.toolCallId) ?? output) : undefined
     const rawCanonical =
       projectBuiltinToolCall(part.toolName, part.input, canonicalOutput) ??
       projectClaudeToolCall(part.toolName, part.input, canonicalOutput)
