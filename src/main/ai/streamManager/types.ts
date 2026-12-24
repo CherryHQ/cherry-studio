@@ -262,6 +262,13 @@ export interface ActiveStream {
   /** Shared across all executions. Key = `listener.id`. */
   listeners: Map<string, StreamListener>
   status: TopicStreamStatus
+  /**
+   * Set synchronously by `abort()` / `pauseRuntimeTurn()` — the explicit
+   * cancellation signal that survives `computeTopicStatus` folding a mixed
+   * error/aborted (or done/aborted) sibling set back into `error` / `done`.
+   * Broadcast as `abortRequested` on the topic status snapshot.
+   */
+  abortRequested?: boolean
   isMultiModel: boolean
   lifecycle: StreamLifecycle
   /** Snapshotted at admission so temporary/internal streams never emit a conversation completion. */

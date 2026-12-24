@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-composer-followup-error-drain.md
+2026-12-12-composer-followup-error-drain.md: 072bbdda0b9127bff8353c02646338c079e0d020
+2026-12-12-composer-followup-error-drain.zh.md: 4221a1d2de66e8503c742246ee9fd1ab321c878c

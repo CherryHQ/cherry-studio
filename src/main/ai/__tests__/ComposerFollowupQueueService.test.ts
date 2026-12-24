@@ -72,6 +72,7 @@ function createWindowManager() {
 
 describe('ComposerFollowupQueueService', () => {
   const topicId = 'topic-1'
+  const agentTopicId = 'agent-session:session-1'
   const cacheService = application.get('CacheService')
   let service: ComposerFollowupQueueService
   let dispatch: ReturnType<typeof vi.fn>
@@ -109,16 +110,42 @@ describe('ComposerFollowupQueueService', () => {
     ;(service as unknown as { onInit(): void }).onInit()
   })
 
-  function completeTurn() {
-    cacheService.setShared(`topic.stream.statuses.${topicId}`, {
+  function completeTurn(targetTopicId: string = topicId, abortRequested = false) {
+    cacheService.setShared(`topic.stream.statuses.${targetTopicId}`, {
       status: 'done',
       turnId: 'turn-1',
       activeExecutions: [],
       awaitingApprovalAnchors: [],
-      lastCompletedAt: Date.now()
+      lastCompletedAt: Date.now(),
+      ...(abortRequested ? { abortRequested: true as const } : {})
     })
-    statusListeners.get(`topic.stream.statuses.${topicId}`)?.(
-      cacheService.getShared(`topic.stream.statuses.${topicId}`)
+    statusListeners.get(`topic.stream.statuses.${targetTopicId}`)?.(
+      cacheService.getShared(`topic.stream.statuses.${targetTopicId}`)
+    )
+  }
+
+  function failTurn(targetTopicId: string = topicId, awaitingApprovalAnchors: any[] = [], abortRequested = false) {
+    cacheService.setShared(`topic.stream.statuses.${targetTopicId}`, {
+      status: 'error',
+      turnId: 'turn-1',
+      activeExecutions: [],
+      awaitingApprovalAnchors,
+      ...(abortRequested ? { abortRequested: true as const } : {})
+    })
+    statusListeners.get(`topic.stream.statuses.${targetTopicId}`)?.(
+      cacheService.getShared(`topic.stream.statuses.${targetTopicId}`)
+    )
+  }
+
+  function abortTurn(targetTopicId: string = topicId) {
+    cacheService.setShared(`topic.stream.statuses.${targetTopicId}`, {
+      status: 'aborted',
+      turnId: 'turn-1',
+      activeExecutions: [],
+      awaitingApprovalAnchors: []
+    })
+    statusListeners.get(`topic.stream.statuses.${targetTopicId}`)?.(
+      cacheService.getShared(`topic.stream.statuses.${targetTopicId}`)
     )
   }
 
@@ -143,6 +170,84 @@ describe('ComposerFollowupQueueService', () => {
     expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
     expect(service.hasQueuedItems(topicId)).toBe(false)
     expect(item.id).toBeTruthy()
+  })
+
+  it('drains the queued head when the live agent turn errors (e.g. 429) instead of starving it', async () => {
+    service.enqueue({ topicId: agentTopicId, draft, payload: payload() })
+
+    failTurn(agentTopicId)
+    await flush()
+
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(dispatch.mock.calls[0]?.[1]).toMatchObject({ trigger: 'submit-message', topicId: agentTopicId })
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(agentTopicId))).toBeUndefined()
+    expect(service.hasQueuedItems(agentTopicId)).toBe(false)
+  })
+
+  it('does not auto-drain a chat topic when the turn errors (preserves explicit Stop on multi-model error)', async () => {
+    // Multi-model chat aggregates `error` even when the user pressed Stop on a still-streaming
+    // sibling (computeTopicStatus: any error wins unless every exec aborted). Draining chat
+    // `error` would send the queued message after explicit cancellation, so only agent
+    // sessions drain on error.
+    service.enqueue({ topicId, draft, payload: payload() })
+
+    failTurn(topicId)
+    await Promise.resolve()
+
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(service.hasQueuedItems(topicId)).toBe(true)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toHaveLength(1)
+  })
+
+  it('does not auto-drain an errored agent turn with pending approval anchors', async () => {
+    // Starting a new stream would replace the approval snapshot and reject the pending approval.
+    service.enqueue({ topicId: agentTopicId, draft, payload: payload() })
+
+    failTurn(agentTopicId, [{ executionId: 'p::m', attemptId: 1 }])
+    await Promise.resolve()
+
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(service.hasQueuedItems(agentTopicId)).toBe(true)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(agentTopicId))?.items).toHaveLength(1)
+  })
+
+  it('does not auto-drain an agent turn the user stopped after a sibling failed (error + abortRequested)', async () => {
+    // Failed-sibling-then-Stop: `computeTopicStatus` folds mixed error/aborted into `error`,
+    // so the aggregate alone looks like a drainable provider failure. The separate
+    // `abortRequested` signal (set by AiStreamManager.abort) must win over the agent-session
+    // error drain — the user pressed Stop, so the queued message stays put.
+    service.enqueue({ topicId: agentTopicId, draft, payload: payload() })
+
+    failTurn(agentTopicId, [], true)
+    await Promise.resolve()
+
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(service.hasQueuedItems(agentTopicId)).toBe(true)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(agentTopicId))?.items).toHaveLength(1)
+  })
+
+  it('does not auto-drain a done turn the user stopped (mixed done/aborted folds into done)', async () => {
+    // One sibling finishes clean, the user stops the other: the aggregate recomputes to
+    // `done`, but `abortRequested` still marks the explicit Stop.
+    service.enqueue({ topicId, draft, payload: payload() })
+
+    completeTurn(topicId, true)
+    await Promise.resolve()
+
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(service.hasQueuedItems(topicId)).toBe(true)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toHaveLength(1)
+  })
+
+  it('does not auto-drain queued items when the turn is aborted (user Stop stays resendable)', async () => {
+    service.enqueue({ topicId, draft, payload: payload() })
+
+    abortTurn()
+    await Promise.resolve()
+
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(service.hasQueuedItems(topicId)).toBe(true)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toHaveLength(1)
   })
 
   it('resolves concurrent cross-window edit and remove operations in main memory', () => {

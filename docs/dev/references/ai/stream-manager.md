@@ -859,6 +859,7 @@ built-in `Cache_Sync` broadcast). The entry shape is
   activeExecutions: ActiveExecution[]         // execs currently `streaming`
   awaitingApprovalAnchors: ActiveExecution[]  // execs with pending approval tool-call ids
   lastCompletedAt?: number                    // bumped only on `done`; the fulfilled-badge read-receipt gate
+  abortRequested?: boolean                    // explicit Stop/pause (`abort()`), preserved separately from the aggregate status
 }
 ```
 

@@ -305,7 +305,33 @@ export class ComposerFollowupQueueService extends BaseService {
     const record = this.existingRecord(topicId)
     if (!record || record.paused || record.sendingIds.size > 0) return
     const status = application.get('CacheService').getShared(this.statusKey(record.statusTopicId))
-    if (status?.status !== 'done' || status.lastCompletedAt == null) return
+    // Auto-drain the head once the turn settles. `done` carries a fresh `lastCompletedAt`;
+    // `error` creates no new timestamp (ChatStreamLifecycle carries forward `prev.lastCompletedAt`,
+    // so it must not be gated on it) — otherwise a 429 that fails the live turn starves the
+    // queued follow-up forever. `aborted` (user Stop) never auto-drains: the
+    // persisted rows stay resendable and the user decides.
+    //
+    // `error` drains only for composer-owned agent-session streams without pending approvals:
+    // multi-model chat topics aggregate `error` even when the user pressed Stop on a still-
+    // streaming sibling (computeTopicStatus: any `error` wins unless every exec is `aborted`),
+    // so draining chat `error` would send after explicit Stop. An `error` with non-empty
+    // `awaitingApprovalAnchors` must not start a new stream either — it would replace the
+    // approval snapshot and cause AiService to reject the pending approval response.
+    //
+    // Belt-and-suspenders: an explicit Stop also sets `abortRequested` on the broadcast
+    // snapshot (AiStreamManager.abort), which survives the aggregate recomputation above —
+    // including mixed done/aborted folding into `done`. A turn the user explicitly stopped
+    // never auto-drains, whatever the aggregate status says; the queued rows stay resendable.
+    if (status?.abortRequested) return
+    if (status?.status === 'done') {
+      if (status.lastCompletedAt == null) return
+    } else if (status?.status === 'error') {
+      const isAgentStream = isAgentSessionTopic(record.statusTopicId) || isAgentSessionTopic(record.topicId)
+      if (!isAgentStream) return
+      if ((status.awaitingApprovalAnchors?.length ?? 0) > 0) return
+    } else {
+      return
+    }
     const head = record.items.find((item) => !record.editors.has(item.id))
     if (!head) return
     await this.send(topicId, head.id)

@@ -1336,6 +1336,10 @@ export class AiStreamManager extends BaseService {
         exec.abortController.abort(reason)
       }
     }
+    // Explicit cancellation, recorded separately from the aggregate status:
+    // `computeTopicStatus` later folds mixed error/aborted siblings into
+    // `error`, which would otherwise look like a drainable provider failure.
+    stream.abortRequested = true
     stream.status = 'aborted'
     return true
   }
@@ -1552,6 +1556,11 @@ export class AiStreamManager extends BaseService {
     // Flip status to 'aborted' synchronously here, where Stop's fate is decided — `onExecutionPaused`
     // only runs after the loop settles asynchronously. A steer enqueue landing in that window reads
     // this 'aborted' off the in-grace stream and drops, instead of draining after Stop.
+    // `abortRequested` is the durable form of that signal: the aggregate status is recomputed at
+    // terminal (`computeTopicStatus` folds error+aborted into `error`), so consumers that must
+    // never send after Stop (composer follow-up drain) read this flag on the broadcast snapshot
+    // instead of trusting the aggregate.
+    stream.abortRequested = true
     stream.status = 'aborted'
   }
 

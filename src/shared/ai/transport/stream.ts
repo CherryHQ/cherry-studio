@@ -157,6 +157,16 @@ export interface TopicStatusSnapshotEntry {
   activeExecutions: ActiveExecution[]
   awaitingApprovalAnchors: ActiveExecution[]
   lastCompletedAt?: number
+  /**
+   * True when `abort()` / `pauseRuntimeTurn()` explicitly cancelled this turn
+   * while it was live. Kept separate from `status`: the aggregate recomputation
+   * folds a mixed error/aborted sibling set into `error` (and mixed
+   * done/aborted into `done`), so the aggregate alone cannot tell a genuine
+   * provider failure from "one model failed, then the user pressed Stop".
+   * Consumers that must never act after explicit Stop (composer follow-up
+   * auto-drain) gate on this signal instead of the aggregate status.
+   */
+  abortRequested?: boolean
 }
 
 type AiStreamRegenerateTarget =
