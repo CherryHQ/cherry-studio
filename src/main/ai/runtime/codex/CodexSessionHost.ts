@@ -555,8 +555,17 @@ export class CodexSessionHost extends LocalConnection {
         })
         return
       }
-      case 'compaction-start':
+      case 'reasoning-progress':
+        this.events.push({ type: 'model-progress' })
+        return
       case 'compaction-complete':
+        this.events.push(
+          event.compacted
+            ? { type: 'compaction-complete', anchor: { phase: 'agent-session', status: 'done' } }
+            : { type: 'compaction-complete' }
+        )
+        return
+      case 'compaction-start':
       case 'compaction-error':
       case 'session-title':
       case 'supported-commands':

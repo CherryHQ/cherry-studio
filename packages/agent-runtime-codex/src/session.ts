@@ -77,8 +77,9 @@ export type CodexSessionEvent =
   | { type: 'session-title'; title: string }
   | { type: 'supported-commands'; commands: CodexCommand[] }
   | { type: 'compaction-start' }
-  | { type: 'compaction-complete' }
+  | { type: 'compaction-complete'; compacted?: true }
   | { type: 'compaction-error'; error: string }
+  | { type: 'reasoning-progress' }
   | {
       type: 'usage'
       threadId: string
@@ -526,6 +527,10 @@ export class CodexSession {
             text: params.delta
           })
         break
+      case 'item/reasoning/summaryTextDelta':
+      case 'item/reasoning/textDelta':
+        if (typeof params.delta === 'string' && params.delta.length > 0) this.host.emit({ type: 'reasoning-progress' })
+        break
       case 'item/commandExecution/outputDelta':
       case 'item/fileChange/outputDelta':
         if (typeof params.itemId === 'string' && typeof params.delta === 'string' && params.delta)
@@ -592,8 +597,19 @@ export class CodexSession {
           return
         }
         if (item.type === 'contextCompaction') {
-          this.compaction(turn, !complete)
-          if (complete) this.host.emit({ type: 'text', text: 'Conversation context compacted.' })
+          this.compaction(turn, !complete, complete ? true : undefined)
+          return
+        }
+        if (item.type === 'reasoning') {
+          if (
+            complete &&
+            ((Array.isArray(item.summary) &&
+              item.summary.some((entry) => typeof entry === 'string' && entry.length > 0)) ||
+              (Array.isArray(item.content) &&
+                item.content.some((entry) => typeof entry === 'string' && entry.length > 0)))
+          ) {
+            this.host.emit({ type: 'reasoning-progress' })
+          }
           return
         }
         if (item.type === 'subAgentActivity') {
@@ -637,7 +653,7 @@ export class CodexSession {
         break
       }
       case 'thread/compacted':
-        this.compaction(turn, false)
+        this.compaction(turn, false, true)
         break
       case 'turn/completed': {
         const event = completedTurn.parse(params.turn)
@@ -878,10 +894,12 @@ export class CodexSession {
     this.childThreads.clear()
   }
 
-  private compaction(turn: ActiveTurn, active: boolean) {
+  private compaction(turn: ActiveTurn, active: boolean, compacted?: true) {
     if (turn.compacting === active) return
     turn.compacting = active
-    this.host.emit({ type: active ? 'compaction-start' : 'compaction-complete' })
+    this.host.emit(
+      active ? { type: 'compaction-start' } : { type: 'compaction-complete', ...(compacted && { compacted: true }) }
+    )
   }
 
   private finish(error?: Error, reason: 'stop' | 'cancelled' = 'stop', publish = true) {

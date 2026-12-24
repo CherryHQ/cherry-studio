@@ -1232,3 +1232,137 @@ it('cancels one pending shared open without breaking its peer or routing a late 
   await session.close()
   expect(peer.stdin.writableEnded).toBe(true)
 })
+
+it('emits reasoning-progress only for non-empty main-thread reasoning deltas and completed items', async () => {
+  const { peer, events, start, complete } = await openSession()
+  try {
+    await start('turn-reasoning')
+
+    peer.send({
+      method: 'item/started',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-reasoning',
+        item: { id: 'r-1', type: 'reasoning', summary: [], content: [] }
+      }
+    })
+    peer.send({
+      method: 'item/reasoning/summaryTextDelta',
+      params: { threadId: 'thread', turnId: 'turn-reasoning', itemId: 'r-1', delta: '' }
+    })
+    peer.send({
+      method: 'item/reasoning/textDelta',
+      params: { threadId: 'thread', turnId: 'turn-reasoning', itemId: 'r-1', delta: '' }
+    })
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-reasoning',
+        item: { id: 'r-empty', type: 'reasoning', summary: [], content: [''] }
+      }
+    })
+    await vi.waitFor(() => expect(peer.stdin.writable).toBe(true))
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(events.filter((event) => event.type === 'reasoning-progress')).toEqual([])
+
+    peer.send({
+      method: 'item/reasoning/summaryTextDelta',
+      params: { threadId: 'thread', turnId: 'turn-reasoning', itemId: 'r-1', delta: 'Checking files' }
+    })
+    peer.send({
+      method: 'item/reasoning/textDelta',
+      params: { threadId: 'thread', turnId: 'turn-reasoning', itemId: 'r-1', delta: 'Plan next step' }
+    })
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-reasoning',
+        item: { id: 'r-1', type: 'reasoning', summary: ['Summary'], content: [] }
+      }
+    })
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-reasoning',
+        item: { id: 'r-2', type: 'reasoning', summary: [], content: ['Detailed thought'] }
+      }
+    })
+
+    await vi.waitFor(() => {
+      expect(events.filter((event) => event.type === 'reasoning-progress')).toHaveLength(4)
+    })
+    complete('turn-reasoning')
+  } finally {
+    peer.close()
+  }
+})
+
+it('emits compacted completion without host text for in-turn automatic contextCompaction', async () => {
+  const { peer, events, start, complete } = await openSession()
+  try {
+    await start('turn-compact')
+
+    peer.send({
+      method: 'item/started',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-compact',
+        item: { id: 'c-1', type: 'contextCompaction' }
+      }
+    })
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-compact',
+        item: { id: 'c-1', type: 'contextCompaction' }
+      }
+    })
+    complete('turn-compact')
+
+    await vi.waitFor(() => {
+      expect(events.some((event) => event.type === 'finished')).toBe(true)
+    })
+    expect(events.filter((event) => event.type === 'compaction-start' || event.type === 'compaction-complete')).toEqual(
+      [{ type: 'compaction-start' }, { type: 'compaction-complete', compacted: true }]
+    )
+    expect(events.some((event) => event.type === 'text' && event.text === 'Conversation context compacted.')).toBe(
+      false
+    )
+  } finally {
+    peer.close()
+  }
+})
+
+it('propagates compacted: true when thread/compacted completes an active compaction', async () => {
+  const { peer, events, start, complete } = await openSession()
+  try {
+    await start('turn-compact-legacy')
+
+    peer.send({
+      method: 'item/started',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-compact-legacy',
+        item: { id: 'c-2', type: 'contextCompaction' }
+      }
+    })
+    peer.send({
+      method: 'thread/compacted',
+      params: { threadId: 'thread', turnId: 'turn-compact-legacy' }
+    })
+    complete('turn-compact-legacy')
+
+    await vi.waitFor(() => {
+      expect(events.some((event) => event.type === 'finished')).toBe(true)
+    })
+    expect(events.filter((event) => event.type === 'compaction-start' || event.type === 'compaction-complete')).toEqual(
+      [{ type: 'compaction-start' }, { type: 'compaction-complete', compacted: true }]
+    )
+  } finally {
+    peer.close()
+  }
+})

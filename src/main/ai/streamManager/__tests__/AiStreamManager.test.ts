@@ -4633,6 +4633,45 @@ describe('AiStreamManager', () => {
         },
         {
           type: 'part-add',
+          partId: 'plan-removed',
+          archiveMessageId: 'reply',
+          placement: { messageId: 'reply', pos: 4 },
+          part: {
+            type: 'data-agent-plan',
+            id: 'turn-1',
+            data: { removed: true, entries: [{ content: 'step', status: 'pending' }] }
+          }
+        },
+        {
+          type: 'part-put',
+          partId: 'plan-empty-object',
+          archiveMessageId: 'reply',
+          part: { type: 'data-agent-plan', id: 'turn-1', data: {} }
+        },
+        {
+          type: 'part-put',
+          partId: 'plan-empty-entries',
+          archiveMessageId: 'reply',
+          part: { type: 'data-agent-plan', id: 'turn-1', data: { entries: [] } }
+        },
+        {
+          type: 'part-put',
+          partId: 'plan-blank-entry',
+          archiveMessageId: 'reply',
+          part: {
+            type: 'data-agent-plan',
+            id: 'turn-1',
+            data: { entries: [{ content: '   ', status: 'pending' }] }
+          }
+        },
+        {
+          type: 'part-put',
+          partId: 'plan-blank-markdown',
+          archiveMessageId: 'reply',
+          part: { type: 'data-agent-plan', id: 'turn-1', data: { markdown: { content: '   ' } } }
+        },
+        {
+          type: 'part-add',
           partId: 'tool-stream',
           archiveMessageId: 'reply',
           placement: { messageId: 'reply', pos: 3 },
@@ -4733,6 +4772,33 @@ describe('AiStreamManager', () => {
         }
       ],
       [
+        'part-add data-agent-plan entries',
+        {
+          type: 'part-add',
+          partId: 'plan-entries',
+          archiveMessageId: 'reply',
+          placement: { messageId: 'reply', pos: 4 },
+          part: {
+            type: 'data-agent-plan',
+            id: 'turn-1',
+            data: { entries: [{ content: 'Inspect repo', status: 'in_progress' }] }
+          }
+        }
+      ],
+      [
+        'part-put data-agent-plan markdown',
+        {
+          type: 'part-put',
+          partId: 'plan-md',
+          archiveMessageId: 'reply',
+          part: {
+            type: 'data-agent-plan',
+            id: 'turn-1',
+            data: { markdown: { content: '- Step 1' } }
+          }
+        }
+      ],
+      [
         'part-put with terminalPatch',
         {
           type: 'part-put',
@@ -4763,6 +4829,42 @@ describe('AiStreamManager', () => {
       expect(listener.pausedResults).toHaveLength(0)
       input.close()
       await flushUntil(() => listener.doneResults.length === 1)
+    })
+
+    it('disarms startup on non-empty data-agent-plan snapshots and ignores empty or removed ones', async () => {
+      const emptyInput = feed('messages')
+      const emptyListener = launch(emptyInput.source)
+      await flushUntil(() => startupExecution().sourceKind === 'messages')
+      emptyInput.parts([
+        {
+          type: 'data-agent-plan',
+          id: 'turn-1',
+          data: { removed: true, entries: [{ content: 'hidden', status: 'pending' }] }
+        },
+        { type: 'data-agent-plan', id: 'turn-1', data: {} },
+        { type: 'data-agent-plan', id: 'turn-1', data: { entries: [] } },
+        { type: 'data-agent-plan', id: 'turn-1', data: { entries: [{ content: '  ', status: 'pending' }] } },
+        { type: 'data-agent-plan', id: 'turn-1', data: { markdown: { content: '  ' } } }
+      ])
+      await vi.advanceTimersByTimeAsync(90_000)
+      await flushUntil(() => emptyListener.errorResults.length === 1)
+      expectTimeout(emptyListener)
+
+      const liveInput = feed('messages')
+      const liveListener = launch(liveInput.source)
+      await flushUntil(() => startupExecution().sourceKind === 'messages')
+      liveInput.parts([
+        {
+          type: 'data-agent-plan',
+          id: 'turn-2',
+          data: { entries: [{ content: 'Inspect repo', status: 'in_progress' }] }
+        }
+      ])
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(liveListener.errorResults).toHaveLength(0)
+      expect(liveListener.pausedResults).toHaveLength(0)
+      liveInput.close()
+      await flushUntil(() => liveListener.doneResults.length === 1)
     })
 
     it('ignores live part-append and snapshot output during compaction preparation', async () => {

@@ -3799,6 +3799,16 @@ export class AgentSessionRuntimeService extends BaseService {
           (entry.deferredPlacements ??= []).push(event.inputIds)
         else this.startPlacedInputs(entry, event.inputIds, connection, true)
         break
+      case 'model-progress': {
+        const turn = getAgentSessionRuntimeNativeTurn(entry.runtimeState)
+        if (turn && this.isTurnLive(entry, turn)) {
+          application.get('AiStreamManager').notifyUpstreamOutput({
+            agentSessionId: entry.sessionId,
+            assistantMessageId: turn.runId
+          })
+        }
+        break
+      }
       case 'compaction-start':
         this.handleCompactionStart(entry, event.trigger)
         break

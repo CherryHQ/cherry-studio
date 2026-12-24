@@ -640,19 +640,24 @@ late source does not cooperate.
 
 Meaningful output is nonempty, untrimmed text or reasoning, actual tool-input
 progress or a tool result/approval control (including valid empty inputs and
-results), or usable file/source content. Administrative controls, empty
-starts/skeletons, `data-*` parts and transport heartbeats do not retire the
-budget. Chunk sources count incoming chunks; message sources count controls and
-authoritative parts, without treating a projection-only `approval-requested`
-part as output.
+results), nonempty `data-agent-plan` updates (excluding `removed: true`, empty
+or blank entries/markdown), or usable file/source content. Administrative
+controls, empty starts/skeletons, other `data-*` parts and transport heartbeats
+do not retire the budget. Chunk sources count incoming chunks; message sources
+count controls, authoritative snapshots and live `AgentPartChange` events,
+without treating a projection-only `approval-requested` part as output.
 
 When native Agent inference crosses the in-process gateway, upstream progress
 that the wire protocol cannot represent (partial tool arguments) is reported
 in-process to the execution holding the startup deadline. The gateway and
 execution share the same chunk predicate, so an actively producing model does
-not time out while its output is buffered for protocol conversion.
-Upstream progress arriving during preparation (compaction or connection setup)
-does not disarm the deadline; ending preparation resumes the remaining budget.
+not time out while its output is buffered for protocol conversion. Runtimes
+whose wire protocol emits model output without projecting visible message parts
+(for example, Codex main-thread reasoning deltas and completed reasoning items)
+report `model-progress` through the same in-process `notifyUpstreamOutput`
+entry point. Upstream and runtime progress arriving during preparation
+(compaction or connection setup) does not disarm the deadline; ending
+preparation resumes the remaining budget.
 
 Declared connection/compaction preparation and pending approvals suspend the
 remaining budget, with an aggregate 120-minute suspension cap per execution.

@@ -125,6 +125,12 @@ function isMeaningfulPart(part: CherryMessagePart): boolean {
       return part.url.length > 0
     case 'source-document':
       return part.title.length > 0
+    case 'data-agent-plan':
+      return (
+        !part.data.removed &&
+        ((part.data.entries?.some((entry) => entry.content.trim().length > 0) ?? false) ||
+          Boolean(part.data.markdown?.content.trim()))
+      )
     default:
       return false
   }

@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-07-agent-turn-startup-output-bound.md
-2026-11-07-agent-turn-startup-output-bound.md: 965c7d59efdd3ddb1509fb46808aaa4073ff1a1e
-2026-11-07-agent-turn-startup-output-bound.zh.md: 635b8bb7da562c8a9beaaca431bbf289da7d65d6
+2026-11-07-agent-turn-startup-output-bound.md: a14d0fe2475896cbfd351c9931e1a51b7f29ea58
+2026-11-07-agent-turn-startup-output-bound.zh.md: 12100f9430f24dc58c4efa02f2e22164c44edb61
