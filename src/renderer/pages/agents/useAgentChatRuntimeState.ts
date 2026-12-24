@@ -809,7 +809,6 @@ export function useAgentChatRuntimeState({
   // survive and stale history (or duplicate text) cannot redirect it (#26463).
   const retryFailedAgentMessage = useCallback(
     async (message: CherryUIMessage, _modelId: UniqueModelId): Promise<void> => {
-      void _modelId
       const storedEntry = failedInputsRef.current.get(message.id)
       const stored = storedEntry?.input
       const storedParts = stored ? getAgentTurnParts(stored) : undefined
