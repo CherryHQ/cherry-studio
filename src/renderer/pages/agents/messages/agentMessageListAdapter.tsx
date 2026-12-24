@@ -65,6 +65,7 @@ import {
   rejectPendingAgentSessionImageActions,
   settleAgentSessionImageActionRequest
 } from './agentSessionImageActionBus'
+import AgentSessionLocalModelStatus from './AgentSessionLocalModelStatus'
 import type { AgentTimelineRow } from './agentTimeline'
 import { useAgentTimeline } from './useAgentTimeline'
 
@@ -592,10 +593,14 @@ export function useAgentMessageListProviderValue({
     [topic.id]
   )
 
-  // Replaces the live turn's placeholder with the api-retry line while retrying, otherwise the
-  // placeholder itself (the component decides from session-scoped cache).
+  // Retry status takes precedence over local prompt processing for the live turn.
   const renderActiveTurnStatus = useCallback(
-    (placeholder: ReactNode) => <AgentSessionApiRetryStatus sessionId={sessionId} fallback={placeholder} />,
+    (placeholder: ReactNode) => (
+      <AgentSessionApiRetryStatus
+        sessionId={sessionId}
+        fallback={<AgentSessionLocalModelStatus sessionId={sessionId} fallback={placeholder} />}
+      />
+    ),
     [sessionId]
   )
 

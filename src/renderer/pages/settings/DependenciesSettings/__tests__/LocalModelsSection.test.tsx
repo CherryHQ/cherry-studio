@@ -650,6 +650,45 @@ describe('LocalModelsSection', () => {
     expect(mockRequest.mock.calls.filter(([route]) => route === 'local_model.download')).toHaveLength(installed ? 0 : 1)
   })
 
+  it('repairs only the GPU package and waits for a usable runtime before opening an Agent', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    const user = userEvent.setup()
+    let missingAccelerator = true
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [{ id, task: 'llm' }] }
+      if (route === 'local_model.download') return { result: 'ready' }
+      return { status: 'ready', missingAccelerator }
+    })
+    getModelOrProvider.mockResolvedValue({ isEnabled: true })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100, missingAccelerator })
+    render(<LocalModelsSection />)
+    const repair = await screen.findByRole('button', { name: 'settings.dependencies.localModels.repair' })
+    await user.click(repair)
+    expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id, repairAccelerator: true })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    mockRequest.mockImplementationOnce(async () => ({ status: 'ready', missingAccelerator: true }))
+    missingAccelerator = false
+    await user.click(repair)
+    expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + id)
+  })
+
+  it('offers a new runtime for the installed weights without opening another Agent', async () => {
+    const id = 'lfm2.5-1.2b-q4_k_m'
+    const user = userEvent.setup()
+    const versions = { installed: { releaseId: 'old' }, available: { releaseId: 'new' } }
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [{ id, task: 'llm', versions, updateBytes: 0 }] }
+      if (route === 'local_model.download') return { result: 'ready' }
+      return { status: 'ready' }
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    render(<LocalModelsSection />)
+    await user.click(await screen.findByRole('button', { name: /common.more/ }))
+    await user.click(await screen.findByRole('menuitem', { name: /settings.dependencies.update/ }))
+    expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id, releaseId: 'new' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('returns to download after uninstalling a disabled chat model from the menu', async () => {
     const id = 'qwen3.5-4b-q4_k_m'
     const user = userEvent.setup()

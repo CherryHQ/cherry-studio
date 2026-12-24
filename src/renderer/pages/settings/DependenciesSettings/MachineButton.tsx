@@ -20,10 +20,17 @@ type Host = OutputFor<'local_model.list'>['host']
 type RuntimeInfo = OutputFor<'local_model.get_runtime_info'>
 const logger = loggerService.withContext('MachineButton')
 const platforms: Record<string, string> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }
-const backends = { metal: 'Metal', cuda: 'CUDA', vulkan: 'Vulkan', cpu: 'CPU', coreml: 'Core ML', directml: 'DirectML' }
+export const backends = {
+  metal: 'Metal',
+  cuda: 'CUDA',
+  vulkan: 'Vulkan',
+  cpu: 'CPU',
+  coreml: 'Core ML',
+  directml: 'DirectML'
+}
 const runtimeNames = {
-  'node-llama-cpp': 'llama.cpp',
-  'llama-server': 'llama-server',
+  'node-llama-cpp': 'node-llama-cpp',
+  'llama-server': 'llama.cpp (llama-server)',
   'onnxruntime-node': 'ONNX Runtime',
   'mlx-node': 'MLX',
   'sherpa-onnx': 'Sherpa-ONNX'
@@ -137,18 +144,24 @@ function Advanced({ host }: { host: Host }) {
   const [info, setInfo] = useState<RuntimeInfo>()
   useEffect(() => {
     let mounted = true
-    void ipcApi
-      .request('local_model.get_runtime_info')
-      .then((result) => {
-        if (mounted) setInfo(result)
-      })
-      .catch((error) => logger.warn('Failed to read local runtimes', error as Error))
+    let timer: ReturnType<typeof setTimeout>
+    const refresh = () =>
+      void ipcApi
+        .request('local_model.get_runtime_info')
+        .then((result) => {
+          if (!mounted) return
+          setInfo(result)
+          timer = setTimeout(refresh, 2500)
+        })
+        .catch((error) => logger.warn('Failed to read local runtimes', error as Error))
+    refresh()
     return () => {
       mounted = false
+      clearTimeout(timer)
     }
   }, [])
   const chatBackends = host.engines.filter((engine) => engine.status !== 'notApplicable')
-  const hasLlama = info?.runtimes.some((runtime) => runtime.id === 'node-llama-cpp' && runtime.installed)
+  const active = info?.activeChat
   const row = (label: string, value: string) => (
     <div className="flex items-baseline justify-between gap-3">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
@@ -161,12 +174,32 @@ function Advanced({ host }: { host: Host }) {
         {host.cpu && row(t('settings.dependencies.localModels.machine.cpu'), host.cpu)}
         {host.gpu && host.gpu !== host.cpu && row(t('settings.dependencies.localModels.machine.gpu'), host.gpu)}
         {host.npu && row(t('settings.dependencies.localModels.machine.npu'), host.npu)}
-        {(chatBackends.length > 1 || !hasLlama) &&
+        {chatBackends.length > 0 &&
           row(
             t('settings.dependencies.localModels.machine.backend'),
             chatBackends.map((engine) => backends[engine.backend]).join(' · ')
           )}
       </dl>
+      {active && (
+        <dl className="space-y-2 border-t border-border-subtle pt-3 tabular-nums">
+          {row(t('settings.dependencies.localModels.machine.loaded'), active.modelId)}
+          {row(active.engine === 'mlx' ? 'MLX' : runtimeNames[active.engine], backends[active.backend])}
+          {active.effectiveContextSize !== undefined &&
+            row(t('models.detail.context_window'), active.effectiveContextSize.toLocaleString())}
+          {row(t('settings.dependencies.localModels.plan.slots'), String(active.slots))}
+          {active.gpuLayers !== undefined &&
+            row(t('settings.dependencies.localModels.machine.gpuLayers'), String(active.gpuLayers))}
+          {active.firstTokenMs !== undefined &&
+            row(
+              t('settings.dependencies.localModels.machine.firstToken'),
+              active.firstTokenMs < 1000
+                ? active.firstTokenMs + ' ms'
+                : (active.firstTokenMs / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' s'
+            )}
+          {active.tokensPerSecond !== undefined &&
+            row(t('settings.dependencies.localModels.machine.speed'), active.tokensPerSecond + ' tok/s')}
+        </dl>
+      )}
       {info && info.onnxProvider !== 'cpu' && (
         <div className="flex items-center justify-between gap-3">
           <Label htmlFor={id} className="font-normal text-xs">
@@ -183,9 +216,6 @@ function Advanced({ host }: { host: Host }) {
               <span className="flex-1">{runtimeNames[id]}</span>
               {installed && id === 'onnxruntime-node' && (
                 <span className="text-muted-foreground">{backends[enabled ? info.onnxProvider : 'cpu']}</span>
-              )}
-              {installed && id === 'node-llama-cpp' && (
-                <span className="text-muted-foreground">{backends[host.backend]}</span>
               )}
               <span className={cn(!installed && 'text-muted-foreground')}>
                 {installed
@@ -205,7 +235,7 @@ export function MachineButton({ host }: { host: Host }) {
   const [advanced, setAdvanced] = useState(false)
   const brand = host.cpu ? cpuBrand(host.cpu) : host.gpuVendor
   const unified = host.platform === 'darwin' && host.arch === 'arm64'
-  const gpu = host.cpu && host.vram && host.gpu !== host.cpu ? host.gpu : undefined
+  const gpu = host.cpu && !unified && host.gpu !== host.cpu ? host.gpu : undefined
   const name = host.cpu || host.gpu || t('settings.dependencies.localModels.machine.label')
   return (
     <Popover
