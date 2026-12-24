@@ -100,7 +100,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   const passthrough =
     (tag: string) =>
     ({ children, closeOnOverlayClick, ...props }: { children?: React.ReactNode; closeOnOverlayClick?: boolean }) => {
-      void closeOnOverlayClick
       return React.createElement(tag, props, children)
     }
   const dialog = ({

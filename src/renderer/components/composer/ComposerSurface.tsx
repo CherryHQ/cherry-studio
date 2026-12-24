@@ -17,7 +17,6 @@ import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { useTabInputFocus } from '@renderer/hooks/tab'
-import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
 import {
@@ -32,6 +31,7 @@ import { ComposerFocusShortcut } from './ComposerFocusShortcut'
 import { COMPOSER_INPUT_MAX_LENGTH } from './composerLimits'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
 import { getComposerEditorMinHeight } from './composerSizing'
+import { ComposerSurfaceFrame, ComposerTools, ComposerTextInput } from './ComposerSurfaceFrame'
 import type { ComposerDeferredIntent, ComposerSurfaceActions, ComposerSurfaceProps } from './ComposerSurfaceRuntime'
 import type { ComposerSerializedDraft, ComposerSerializedToken } from './tokens'
 
@@ -71,8 +71,6 @@ function cloneTransfer(source: DataTransfer | null): DataTransfer | undefined {
 
 function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const { t } = useTranslation()
-  const edition = useAppEdition()
-  const showAiDisclaimer = props.showAiDisclaimer && edition === 'cn'
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const selectionRef = useRef({ start: props.text.length, end: props.text.length })
   const intentRef = useRef<ComposerDeferredIntent>({})
@@ -280,7 +278,6 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       <ActiveRuntime
         key={props.markdownLivePreview ? 'markdown' : 'plain'}
         {...props}
-        showAiDisclaimer={showAiDisclaimer}
         initialTextSelection={selectionRef.current}
         deferredIntent={intentRef.current}
         onInputAdapterChange={handleInputAdapterChange}
@@ -333,6 +330,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
     }
   }
   const leftControls = props.renderLeftControls?.(undefined, pendingPanelControl)
+  const aboveControls = props.renderAboveControls?.(undefined, pendingPanelControl)
   const belowControls = props.renderBelowControls?.(undefined, pendingPanelControl)
   const sendAccessoryElement = typeof props.sendAccessory === 'function' ? props.sendAccessory() : props.sendAccessory
   const editorMinHeight = getComposerEditorMinHeight(props.fontSize)
@@ -355,46 +353,29 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       />
     )
   const inputbarElement = (
-    <div
-      id="inputbar"
-      data-ui="chat.composer"
-      data-composer-inputbar=""
+    <ComposerSurfaceFrame
+      embedded={props.embedded}
       data-voice-target-id={voiceTargetId}
       data-composer-presentation="regular"
       onPointerDownCapture={markVoiceTargetCurrent}
       onFocusCapture={markVoiceTargetCurrent}
-      className={
-        props.embedded
-          ? 'inputbar-container relative'
-          : `inputbar-container bg-composer-surface relative rounded-[20px] border-[0.5px] border-border pt-2 shadow-sm ${
-              belowControls ? 'mb-0.5' : 'mb-3'
-            }`
-      }>
+      className={props.embedded ? undefined : `pt-2 ${belowControls ? 'mb-0.5' : 'mb-3'}`}>
       {props.topContent}
-      <div className="group/composer-editor relative flex min-w-0 flex-1">
+      <div className="relative flex min-w-0 flex-1">
         <ScrollArea
           type="auto"
           className="min-w-0 flex-1 [-webkit-app-region:no-drag]"
           style={{ height: editorMinHeight }}>
-          <textarea
-            dir="auto"
+          <ComposerTextInput
+            fontSize={props.fontSize}
+            className="overflow-hidden"
             ref={textareaRef}
             data-voice-target-id={voiceTargetId}
             aria-label={props.placeholder}
             value={props.text}
             placeholder={props.promptSuggestion && !isComposing ? '' : props.placeholder}
-            rows={1}
             readOnly={props.editable === false}
             spellCheck={props.enableSpellCheck}
-            data-ui="part:composer-input"
-            className="box-border block field-sizing-content w-full min-w-0 resize-none overflow-hidden bg-transparent text-foreground outline-none"
-            style={{
-              minHeight: editorMinHeight,
-              padding: '6px 15px 0',
-              fontSize: props.fontSize,
-              textAlign: 'start',
-              lineHeight: 1.4
-            }}
             onChange={(event) => {
               updateSelection()
               props.onTextChange(event.currentTarget.value)
@@ -416,7 +397,6 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               captureTransfer('paste', event.clipboardData)
             }}
             onCompositionStart={() => {
-              props.onDismissPromptSuggestion?.()
               setIsComposing(true)
             }}
             onCompositionEnd={(event) => {
@@ -449,7 +429,6 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
                   event.preventDefault()
                   event.stopPropagation()
                   if (!event.repeat) props.onTextChange(props.promptSuggestion)
-                  props.onDismissPromptSuggestion?.()
                   return
                 }
               }
@@ -497,24 +476,40 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
             }}
           />
         </ScrollArea>
-        {!props.text && !isComposing && props.editable !== false && (
-          <ComposerPromptSuggestion text={props.promptSuggestion ?? ''} fontSize={props.fontSize} />
+        {props.promptSuggestion && !props.text && !isComposing && props.editable !== false && (
+          <ComposerPromptSuggestion
+            text={props.promptSuggestion}
+            fontSize={props.fontSize}
+            onAccept={() => {
+              if (!props.promptSuggestion) return
+              props.onTextChange(props.promptSuggestion)
+              textareaRef.current?.focus()
+            }}
+          />
         )}
         <ComposerFocusShortcut focus={() => textareaRef.current?.focus()} editable={props.editable} />
       </div>
+
       <div
         data-ui="part:composer-actions"
+        data-composer-actions=""
         data-composer-toolbar=""
         className="relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25">
-        <div className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">{leftControls}</div>
-        <div className="flex min-w-0 shrink flex-row items-center gap-1.5">
-          <div className="-m-[3px] flex min-w-0 shrink items-center gap-1.5 overflow-hidden p-[3px]">
-            {sendAccessoryElement}
+        <ComposerTools left={leftControls} accessory={sendAccessoryElement}>
+          <div data-composer-fit-group="" className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
+            {leftControls}
           </div>
-          <div className="flex shrink-0 items-center">{sendAction}</div>
-        </div>
+          <div className="flex min-w-0 shrink flex-row items-center gap-0.5">
+            <div
+              data-composer-fit-group=""
+              className="-m-[3px] flex min-w-0 shrink items-center overflow-hidden p-[3px]">
+              {sendAccessoryElement}
+            </div>
+            <div className="flex shrink-0 items-center">{sendAction}</div>
+          </div>
+        </ComposerTools>
       </div>
-    </div>
+    </ComposerSurfaceFrame>
   )
 
   const handleDragOver = props.enableDragDrop
@@ -546,23 +541,25 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       }}>
       <div className="pointer-events-auto w-full">
         <div className="inputbar relative z-2 flex flex-col pt-0" onDragOver={handleDragOver} onDrop={handleDrop}>
+          {/* The tray tucks under the input bar, so notices go above it rather than between. */}
+          {aboveControls ? props.queueContent : null}
+          {aboveControls ? (
+            <div className="relative z-0 -mb-4 min-w-0 rounded-t-2xl bg-muted/65 px-2.5 pt-1 pb-5 dark:bg-muted/35">
+              {aboveControls}
+            </div>
+          ) : null}
           {belowControls ? (
             <div className="mb-6 rounded-[20px] bg-muted/45 pb-1.5 dark:bg-muted/25">
-              {props.queueContent}
-              <div className="relative">{inputbarElement}</div>
+              {aboveControls ? null : props.queueContent}
+              <div className="relative z-1">{inputbarElement}</div>
               <div className="min-w-0 px-2 pt-0.5">{belowControls}</div>
             </div>
           ) : (
             <>
-              {props.queueContent}
-              <div className="relative">{inputbarElement}</div>
+              {aboveControls ? null : props.queueContent}
+              <div className="relative z-1">{inputbarElement}</div>
             </>
           )}
-          {showAiDisclaimer ? (
-            <div className="text-muted-foreground -mt-3 pt-1.5 pb-2.5 text-center text-[11px]">
-              {t('chat.input.ai_disclaimer')}
-            </div>
-          ) : null}
         </div>
       </div>
     </NarrowLayout>

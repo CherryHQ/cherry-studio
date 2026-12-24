@@ -24,11 +24,32 @@ const freezePresets = (presets: McpServerPreset[]): readonly Readonly<McpServerP
       if (preset.env) Object.freeze(preset.env)
       if (preset.headers) Object.freeze(preset.headers)
       if (preset.args) Object.freeze(preset.args)
+      if (preset.toolSettings) {
+        Object.values(preset.toolSettings).forEach(Object.freeze)
+        Object.freeze(preset.toolSettings)
+      }
       return Object.freeze(preset)
     })
   )
 
+const requireApproval = (names: readonly string[]) =>
+  Object.fromEntries(names.map((name) => [name, { autoApprove: false }]))
 const filesystemManualApprovalTools = ['write', 'edit', 'delete'] as const
+
+// Require confirmation before spending Kling credits or deleting assets. Keep read-only tools such as query_tasks available for polling.
+const klingManualApprovalTools = [
+  'text_to_image',
+  'image_to_image',
+  'text_to_video',
+  'image_to_video',
+  'omni_ref_video',
+  'motion_control',
+  'text_to_audio',
+  'audio_edit',
+  'draft_to_final_video',
+  'element_delete',
+  'voice_delete'
+] as const
 
 export const PRESET_MCP_SERVERS = freezePresets([
   {
@@ -113,7 +134,7 @@ export const PRESET_MCP_SERVERS = freezePresets([
     name: BuiltinMcpServerNames.filesystem,
     type: 'inMemory',
     // An unconfigured server uses <userData>/Workspace; a platform-shaped path would bypass that fallback.
-    disabledAutoApproveTools: [...filesystemManualApprovalTools],
+    toolSettings: requireApproval(filesystemManualApprovalTools),
     shouldConfig: true,
     isActive: false,
     provider: 'CherryAI',
@@ -161,6 +182,28 @@ export const PRESET_MCP_SERVERS = freezePresets([
     headers: { APP: 'Cherry Studio' },
     isActive: false,
     provider: 'Nowledge',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.kling,
+    reference: 'https://kling.ai/',
+    type: 'streamableHttp',
+    baseUrl: 'https://kling.ai/mcp/plugin',
+    toolSettings: requireApproval(klingManualApprovalTools),
+    isActive: false,
+    provider: 'Kling AI',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.klingCn,
+    reference: 'https://klingai.com/app/mcp/guide',
+    type: 'streamableHttp',
+    baseUrl: 'https://klingai.com/mcp/plugin',
+    toolSettings: requireApproval(klingManualApprovalTools),
+    isActive: false,
+    provider: 'Kling AI',
     installSource: 'builtin',
     isTrusted: true
   }

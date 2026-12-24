@@ -10,14 +10,17 @@ vi.mock('@renderer/i18n/resolver', () => ({
         'agent.sidebar_title': '任务',
         'title.work': '工作',
         'title.paintings': '绘画',
+        'extensions.title': '扩展',
         'title.translate': '翻译',
         'title.apps': '小程序',
         'title.knowledge': '知识库',
         'title.files': '文件',
         'title.code': 'Code',
         'code.api_gateway.title': '统一网关',
+        'deviceConnections.title': '手机遥控电脑',
         'title.notes': '笔记',
         'settings.about.releases.title': '更新日志',
+        'settings.data.trash.title': '归档',
         'settings.usage.title': '用量',
         'title.settings': '设置'
       }
@@ -39,10 +42,29 @@ describe('routeTitle', () => {
     expect(getRouteTitleKey('/app/mini-app')).toBe(getSidebarIconLabelKey('mini_app'))
   })
 
+  it('names the Extensions Center tab like its sidebar entry', () => {
+    expect(getRouteTitleKey('/app/marketplace')).toBe(getSidebarIconLabelKey('marketplace'))
+    expect(getRouteTitleKey('/app/marketplace/plugins')).toBe('extensions.title')
+    expect(getDefaultRouteTitle('/app/marketplace')).toBe('扩展')
+    expect(isTopLevelRoute('/app/marketplace')).toBe(true)
+  })
+
   it('localizes the gateway tab title', () => {
     expect(getRouteTitleKey('/app/api-gateway')).toBe('code.api_gateway.title')
     expect(getDefaultRouteTitle('/app/api-gateway')).toBe('统一网关')
     expect(isTopLevelRoute('/app/api-gateway')).toBe(true)
+  })
+
+  it('names the phone remote tab like its sidebar entry', () => {
+    expect(getRouteTitleKey('/app/phone-remote')).toBe('deviceConnections.title')
+    expect(getDefaultRouteTitle('/app/phone-remote')).toBe('手机遥控电脑')
+    expect(isTopLevelRoute('/app/phone-remote')).toBe(true)
+  })
+
+  it('localizes the top-level Archive tab', () => {
+    expect(getRouteTitleKey('/app/archive')).toBe('settings.data.trash.title')
+    expect(getDefaultRouteTitle('/app/archive')).toBe('归档')
+    expect(isTopLevelRoute('/app/archive')).toBe(true)
   })
 
   it('localizes the usage app tab title', () => {

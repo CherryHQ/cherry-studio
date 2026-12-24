@@ -188,6 +188,14 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
 
     const outcomes: DraftOutcome[] = []
     for (const draft of drafts) {
+      if (!draft.dto.name.trim()) {
+        outcomes.push({
+          kind: 'failed',
+          name: t('common.unnamed'),
+          error: t('assistants.presets.import.error.name_required')
+        })
+        continue
+      }
       try {
         const groupName = draft.groupName?.trim()
         await importAssistant({ ...draft.dto, ...(groupName ? { groupName } : {}) })

@@ -10,9 +10,9 @@ icon: folder
 
 ## 进入文件页面
 
-顶部 Tab 的 `+` →【启动台】→ 点击【文件】。
+打开[启动台](launchpad.md)，再点击【文件】。
 
-<figure><img src="../../assets/656736765ace1408c4a10aff.png" alt=""><figcaption><p>文件页面：左侧按类型分类，右侧列表可排序、可勾选</p></figcaption></figure>
+<figure><img src="../../assets/4c7c5f531d7f5caefa94f4a9.webp" alt=""><figcaption><p>文件页面：左侧按类型分类，右侧列表可排序、可勾选</p></figcaption></figure>
 
 ## 在这里可以做什么
 
@@ -40,7 +40,7 @@ icon: folder
 
 点 **批量管理** 可以一次处理多条。归档中的条目会在页面底部的 **自动清理周期**（默认 30 天）到期后自动移除。
 
-<figure><img src="../../assets/37cc03ba76b66cbe3e91c549.png" alt=""><figcaption><p>设置 → 归档：按类型筛选，逐条恢复或永久删除，底部设置自动清理周期</p></figcaption></figure>
+<figure><img src="../../assets/bfeaa1379836e2c7eb5d50da.webp" alt=""><figcaption><p>设置 → 归档：按类型筛选，逐条恢复或永久删除，底部设置自动清理周期</p></figcaption></figure>
 
 {% hint style="warning" %}
 **永久删除无法撤销。** 删除文件也会同时移除它在所有相关消息中的引用，请确认后再操作。

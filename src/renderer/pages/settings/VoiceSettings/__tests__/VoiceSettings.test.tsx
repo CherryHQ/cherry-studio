@@ -22,7 +22,7 @@ import {
   VoiceResourceOperation
 } from '@shared/ai/localVoice'
 import {
-  DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY,
+  DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
@@ -141,7 +141,7 @@ function publishAsrInstallation(snapshot: LocalModelStatusSnapshot) {
   act(() => {
     cacheService.setShared(LOCAL_MODEL_STATUS_CACHE_KEY, {
       ...cacheService.getShared(LOCAL_MODEL_STATUS_CACHE_KEY),
-      [DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY.asr]: snapshot
+      [DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK.asr]: snapshot
     })
   })
 }
@@ -546,7 +546,7 @@ describe('VoiceSettings', () => {
     act(() => {
       cacheService.setShared(LOCAL_MODEL_STATUS_CACHE_KEY, {
         ...cacheService.getShared(LOCAL_MODEL_STATUS_CACHE_KEY),
-        [DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY.ocr]: { status: 'ready', percent: 100 }
+        [DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK.ocr]: { status: 'ready', percent: 100 }
       })
     })
     expect(voice.getModelStatus).not.toHaveBeenCalled()

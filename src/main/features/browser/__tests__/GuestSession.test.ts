@@ -174,7 +174,7 @@ describe('GuestSession command lifetime', () => {
         if (event.method === 'Network.responseReceived') {
           expectTypeOf(event.params).toEqualTypeOf<Protocol.Network.ResponseReceivedEvent>()
           // @ts-expect-error Event narrowing excludes fields belonging to another event.
-          void event.params.exceptionDetails
+          event.params.exceptionDetails
         }
       })
       void session.send('Network.enable')

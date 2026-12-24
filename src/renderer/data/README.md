@@ -19,7 +19,7 @@ src/renderer/data/
 ├── CacheService.ts         # Three-tier caching system
 └── hooks/
     ├── createInfiniteQueryRetentionMiddleware.ts # Configurable bounded retention for infinite-query consumers
-    ├── useDataApi.ts       # useQuery, useMutation, useInfiniteQuery, useInfiniteFlatItems, usePaginatedQuery, useDataChange, useReadCache, useWriteCache, useInvalidateCache, prefetch
+    ├── useDataApi.ts       # useQuery, useMutation, useInfiniteQuery, useInfiniteFlatItems, usePaginatedQuery, useDataChange, useReadCache, useWriteCache, useInvalidateCache, invalidateDataApiCache, prefetch
     ├── useReorder.ts       # optimistic drag-and-drop reordering
     ├── usePreference.ts    # usePreference, useMultiplePreferences
     └── useCache.ts         # useCache, useSharedCache, useSharedCacheValue, usePersistCache

@@ -20,6 +20,7 @@ import {
   SelectValue,
   Tooltip
 } from '@cherrystudio/ui'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import { isMac, isWin } from '@renderer/utils/platform'
 import type { TerminalConfig } from '@shared/types/codeCli'
 
@@ -96,9 +97,9 @@ export const TerminalConfigPanel: FC<TerminalConfigPanelProps> = ({
                         onSelectDirectory?.(path)
                         setHistoryOpen(false)
                       }}>
-                      <Tooltip content={path} asChild>
+                      <OverflowTooltip content={path} asChild>
                         <span className="min-w-0 flex-1 truncate text-left">{path}</span>
-                      </Tooltip>
+                      </OverflowTooltip>
                     </Button>
                     <Tooltip content={t('code.directory_history.remove')}>
                       <Button

@@ -138,6 +138,37 @@ describe('InferenceServiceBase lifecycle', () => {
   it('declares UtilityProcessManager as a dependency so onInit registers against an initialized manager', () => {
     expect(getDependencies(TestInferenceService)).toContain('UtilityProcessManager')
   })
+
+  it('disposes a resident model on shutdown with idle unloading disabled', async () => {
+    definition = { ...definition, idleTimeoutMs: undefined }
+    const { service, adapter } = await createService()
+    await service.ping()
+
+    await service._doStop()
+
+    expect(childStates[0].disposeCalls).toBe(1)
+    expect(adapter.spawns[0].child.exited).toBe(true)
+  })
+
+  it('stops active inference and prevents queued and new requests from reloading during shutdown', async () => {
+    const { service, adapter } = await createService()
+    const active = rejectionOf(service.block())
+    await waitUntil(() => childStates[0]?.waitSignals.length === 1, 'active inference')
+    const queued = rejectionOf(service.ping())
+
+    await service._doStop()
+
+    expect(await active).toMatchObject({ code: 'PROCESS_EXITED', intentional: true })
+    expect(await queued).toHaveProperty('code', 'PROCESS_BLOCKED')
+    await expect(service.ping()).rejects.toHaveProperty('code', 'PROCESS_BLOCKED')
+    expect(adapter.spawns).toHaveLength(1)
+    expect(adapter.spawns[0].child.exited).toBe(true)
+
+    await service._doInit()
+    await service.ping()
+    expect(adapter.spawns).toHaveLength(2)
+    await service._doStop()
+  })
 })
 
 describe('InferenceServiceBase stream ownership', () => {
@@ -421,6 +452,45 @@ describe('InferenceServiceBase teardown', () => {
 
     expect(await blocked).toHaveProperty('code', 'PROCESS_BLOCKED')
     expect(spawnsDuringAfter).toBe(0)
+  })
+})
+
+describe('model replacement', () => {
+  it('drains old requests and confirms worker exit before publishing the replacement', async () => {
+    const { service, adapter } = await createService()
+    const active = service.block()
+    await waitUntil(() => childStates[0]?.waitSignals.length === 1, 'active inference')
+    const commit = vi.fn(async () => {
+      expect(adapter.spawns[0].child.exited).toBe(true)
+      expect(adapter.spawns).toHaveLength(1)
+    })
+    const replacement = service.replaceModelThen('qwen3-embedding-0.6b', new AbortController().signal, commit)
+    const next = service.ping()
+    expect(commit).not.toHaveBeenCalled()
+    childStates[0].release()
+    await expect(active).resolves.toBe('released')
+    await replacement
+    await next
+    expect(commit).toHaveBeenCalledOnce()
+    expect(adapter.spawns).toHaveLength(2)
+    await service.terminate()
+  })
+
+  it('cancels a queued replacement without stopping the old worker or committing later', async () => {
+    const { service, adapter } = await createService()
+    const active = service.block()
+    await waitUntil(() => childStates[0]?.waitSignals.length === 1, 'active inference')
+    const controller = new AbortController()
+    const commit = vi.fn(async () => {})
+    const replacement = service.replaceModelThen('qwen3-embedding-0.6b', controller.signal, commit)
+    controller.abort(new Error('cancel upgrade'))
+    await expect(replacement).rejects.toThrow('cancel upgrade')
+    childStates[0].release()
+    await active
+    await service.ping()
+    expect(commit).not.toHaveBeenCalled()
+    expect(adapter.spawns).toHaveLength(1)
+    await service.terminate()
   })
 })
 

@@ -1,13 +1,18 @@
 import * as z from 'zod'
 
+import { MODEL_TASK, objectValues } from '@cherrystudio/provider-registry'
+import { localChatSettingsPatchSchema, localChatSettingsSchema } from '@shared/data/presets/localLlm'
 import {
-  LOCAL_MODEL_BUNDLE_IDS,
-  LOCAL_MODEL_CAPABILITIES,
+  isValidLocalModelBundleId,
+  LOCAL_CHAT_MODEL_FITS,
+  LOCAL_INFERENCE_RUNTIMES,
   LOCAL_MODEL_DOWNLOAD_RESULTS,
   LOCAL_MODEL_ERROR_CODES,
+  LOCAL_MODEL_HARDWARE_VENDORS,
   LOCAL_MODEL_STATUS_HINT_CODES,
   LOCAL_MODEL_STATUSES
 } from '@shared/data/presets/localModel'
+import { ModelSchema } from '@shared/data/types/model'
 
 import { defineRoute } from '../define'
 
@@ -21,20 +26,106 @@ import { defineRoute } from '../define'
  */
 
 /** Input shared by routes that target one installable bundle. */
-const bundleInput = z.object({ id: z.enum(LOCAL_MODEL_BUNDLE_IDS) })
+const bundleIdSchema = z.string().refine(isValidLocalModelBundleId, 'Invalid local model bundle id')
+const bundleInput = z.object({ id: bundleIdSchema })
+
+const chatRelease = z.object({
+  releaseId: z.string(),
+  capabilities: ModelSchema.shape.capabilities,
+  engine: z.enum(['llama-server', 'node-llama-cpp', 'mlx']),
+  contextSize: z.number(),
+  weightBytes: z.number()
+})
 
 // ── Request: renderer→main calls (zod values, always parsed) ──
 export const localModelRequestSchemas = {
-  'local_model.get_acceleration_capability': defineRoute({
-    input: z.void(),
-    output: z.object({ supported: z.boolean() })
+  'local_model.get_chat_settings': defineRoute({
+    input: bundleInput,
+    output: z.object({
+      settings: localChatSettingsSchema,
+      defaults: localChatSettingsSchema,
+      maxContextSize: z.int32().positive(),
+      effectiveContextSize: z.int32().positive().optional()
+    })
   }),
-  // Everything installable, in catalog order. `capability` is what the cards render
-  // their name/icon from, so a new bundle needs no component change.
+  'local_model.set_chat_settings': defineRoute({
+    input: bundleInput.extend({ settings: localChatSettingsPatchSchema }),
+    output: z.void()
+  }),
+  'local_model.get_available_memory': defineRoute({ input: z.void(), output: z.number().nonnegative() }),
+  'local_model.get_runtime_info': defineRoute({
+    input: z.void(),
+    output: z.object({
+      onnxProvider: z.enum(['coreml', 'directml', 'cpu']),
+      runtimes: z.array(z.object({ id: z.enum(LOCAL_INFERENCE_RUNTIMES), installed: z.boolean() }))
+    })
+  }),
+  // Everything installable, in catalog order. `task` is what the cards render
+  // their name/icon from, so a new bundle needs no component change. Chat models add the
+  // estimated memory at the default context size and how that fits this machine; `host`
+  // is the machine snapshot those fit ratings were computed from.
   'local_model.list': defineRoute({
     input: z.void(),
     output: z.object({
-      models: z.array(z.object({ id: z.enum(LOCAL_MODEL_BUNDLE_IDS), capability: z.enum(LOCAL_MODEL_CAPABILITIES) }))
+      host: z.object({
+        platform: z.string(),
+        arch: z.string(),
+        cpu: z.string(),
+        vram: z
+          .object({ totalBytes: z.number().positive(), freeBytes: z.number().nonnegative().optional() })
+          .optional(),
+        gpu: z.string().optional(),
+        /** Vendor of {@link gpu}; the chat models tuned for it are this machine's. */
+        gpuVendor: z.enum(LOCAL_MODEL_HARDWARE_VENDORS).optional(),
+        /** Detected NPU. Reported only; no inference path uses it. */
+        npu: z.string().optional(),
+        totalBytes: z.number(),
+        availableBytes: z.number(),
+        diskFreeBytes: z.number().optional(),
+        backend: z.enum(['metal', 'cpu', 'cuda', 'vulkan']),
+        /** Every chat backend for this platform; `notApplicable` ones cannot run on this machine. */
+        engines: z.array(
+          z.object({
+            backend: z.enum(['metal', 'cpu', 'cuda', 'vulkan']),
+            status: z.enum(['active', 'available', 'notApplicable'])
+          })
+        ),
+        /** A GPU runtime failed to initialize and chat inference now runs on the CPU. */
+        fellBackToCpu: z.boolean()
+      }),
+      models: z.array(
+        z.object({
+          id: bundleIdSchema,
+          task: z.enum(objectValues(MODEL_TASK)),
+          weightBytes: z.number().optional(),
+          versions: z
+            .object({
+              installed: chatRelease.optional(),
+              pending: chatRelease.optional(),
+              available: chatRelease.optional()
+            })
+            .optional(),
+          tunedFor: z.enum(LOCAL_MODEL_HARDWARE_VENDORS).optional(),
+          priority: z.number().optional(),
+          fitSource: z.enum(['cloud', 'local']).optional(),
+          display: z
+            .object({
+              name: z.union([z.string(), z.record(z.string(), z.string())]).optional(),
+              summary: z.union([z.string(), z.record(z.string(), z.string())]).optional(),
+              vendor: z.string().optional(),
+              quant: z.string().optional(),
+              repoLinks: z.array(z.string()).optional()
+            })
+            .optional(),
+          memory: z
+            .object({
+              bytes: z.number().optional(),
+              contextSize: z.number().optional(),
+              fit: z.enum(LOCAL_CHAT_MODEL_FITS)
+            })
+            .optional()
+        })
+      )
     })
   }),
   // `errorCode` explains failures; `hintCode` explains complete model files with a
@@ -44,6 +135,20 @@ export const localModelRequestSchemas = {
     output: z.object({
       status: z.enum(LOCAL_MODEL_STATUSES),
       errorCode: z.enum(LOCAL_MODEL_ERROR_CODES).optional(),
+      errorDetail: z
+        .object({
+          target: z.string().max(256),
+          attempts: z
+            .array(
+              z.object({
+                url: z.string().max(1024),
+                status: z.number().int().optional(),
+                reason: z.string().max(96)
+              })
+            )
+            .max(4)
+        })
+        .optional(),
       hintCode: z.enum(LOCAL_MODEL_STATUS_HINT_CODES).optional()
     })
   }),

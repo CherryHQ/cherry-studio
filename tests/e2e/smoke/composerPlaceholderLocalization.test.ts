@@ -2,7 +2,7 @@ import enUs from '../../../src/renderer/i18n/locales/en-us.json'
 import zhCn from '../../../src/renderer/i18n/locales/zh-cn.json'
 import { CHERRY_SUPPORT_AGENT_ID } from '../../../src/shared/ai/builtinAgent'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
-import { selectSidebarApp } from '../regression/navigation'
+import { resizeGlobalSidebar, selectSidebarApp } from '../regression/navigation'
 import { expect, test } from './fixtures/electron.fixture'
 import { uiLocator } from './utils/uiLocator'
 
@@ -30,6 +30,7 @@ test('localizes the empty Cherry Support composer after returning from Settings 
   const supportRow = agentView.locator(`#resource-list-option-${CHERRY_SUPPORT_AGENT_ID}`)
   if ((await supportRow.getAttribute('aria-selected')) !== 'true') await supportRow.click()
   await expect(supportRow).toHaveAttribute('aria-selected', 'true')
+  await resizeGlobalSidebar(page, 6)
   await expect(activeTab).toBeVisible()
   const tabId = await activeTab.getAttribute('data-tab-id')
   if (!tabId) throw new Error('Cherry Support tab is missing its ID')

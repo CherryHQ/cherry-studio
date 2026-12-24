@@ -118,8 +118,10 @@ export interface ComposerQueuedMessagePayload {
   attachments?: ComposerQueuedAttachment[]
   /** Models selected by the composer model selector for this queued draft. */
   mentionedModels?: UniqueModelId[]
-  /** Canonical reasoning selection captured with this queued draft. */
+  /** Effective reasoning effort captured for this queued request. */
   reasoningEffort?: ReasoningEffortOption
+  /** Original composer choice, retained separately so edit-restore does not persist a resolved default. */
+  reasoningEffortSelection?: ReasoningEffortOption
   /** Canonical provider request tier captured with this queued draft. */
   serviceTier?: ServiceTierSelection
   /** Whether this queued draft requests Fast processing. */

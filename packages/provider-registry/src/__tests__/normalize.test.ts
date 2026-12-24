@@ -57,6 +57,13 @@ describe('stripDateSnapshot', () => {
     expect(stripDateSnapshot('foo-250001')).toBe('foo-250001') // month 00 invalid
   })
 
+  it('does NOT strip a date suffix with day 00', () => {
+    expect(stripDateSnapshot('foo-20250100')).toBe('foo-20250100')
+    expect(stripDateSnapshot('foo-2025-01-00')).toBe('foo-2025-01-00')
+    expect(stripDateSnapshot('foo-250100')).toBe('foo-250100')
+    expect(stripDateSnapshot('foo-0100')).toBe('foo-0100')
+  })
+
   it('build canonicalizer and runtime resolver agree on dated ids', () => {
     // The two used to fork (build stripped MMDD/YYMM, runtime did not) — now one shared helper.
     expect(normalizeModelId('gpt-4-0125')).toBe(normalizeModelId('gpt-4'))

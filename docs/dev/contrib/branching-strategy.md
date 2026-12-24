@@ -77,7 +77,7 @@ When contributing to Cherry Studio, please follow these guidelines:
 - Ensure your branch is up to date with the latest `main` changes before submitting
 - Include relevant issue numbers in your PR description
 - Make sure all tests pass and code meets our quality standards
-- Add before/after screenshots if you add a new feature or modify a UI component
+- Link the [verification PR Artifact](../../../.agents/skills/verification/SKILL.md#publish-pr-verification) for the tested head in the PR description. Include before/after screenshots or video for user-visible changes and measurements for performance improvements.
 
 ## Version Tag Management
 

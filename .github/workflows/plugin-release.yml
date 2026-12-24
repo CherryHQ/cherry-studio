@@ -1,0 +1,115 @@
+name: Publish official plugin
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [append, renew, revoke, floor]
+        required: true
+        description: Publish this main commit, renew expiry, revoke a digest or raise the version floor
+      bootstrap:
+        type: boolean
+        default: false
+        description: First append to a pre-provisioned catalog branch with no catalog.json
+      plugin_id:
+        type: string
+        description: Manifest ID for append, revoke or floor (for example, cherry.github)
+      value:
+        type: string
+        description: npm SHA-512 integrity for revoke or published version for floor
+
+permissions:
+  contents: read
+concurrency:
+  group: official-plugin-publication
+  queue: max
+
+env:
+  PLUGIN_ID: ${{ inputs.plugin_id }}
+  PLUGIN_CATALOG_PUBLIC_KEY: ${{ vars.PLUGIN_CATALOG_PUBLIC_KEY }}
+
+jobs:
+  build:
+    if: github.repository == 'CherryHQ/cherry-studio' && github.ref == 'refs/heads/main' && github.ref_protected && inputs.operation == 'append'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-validation
+      - name: Build from the dispatched commit and compare independent archives
+        run: node --import tsx scripts/official-plugins/reproduce.ts "$PLUGIN_ID" "$RUNNER_TEMP/unsigned"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-plugin
+          path: ${{ runner.temp }}/unsigned/package.tgz
+          if-no-files-found: error
+          overwrite: true
+
+  npm:
+    permissions:
+      contents: read
+      id-token: write
+    needs: build
+    environment: official-plugin-npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v5
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-plugin
+          path: ${{ runner.temp }}/package
+      - name: Publish the verified archive through npm trusted publishing
+        run: bash scripts/official-plugins/publish.sh npm "$RUNNER_TEMP/package/package.tgz"
+
+  publish:
+    needs: npm
+    if: >-
+      always() && !cancelled() && github.repository == 'CherryHQ/cherry-studio' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      ((inputs.operation == 'append' && needs.npm.result == 'success') ||
+      (inputs.operation != 'append' && needs.npm.result == 'skipped'))
+    environment: official-plugin-catalog
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ACTION: ${{ inputs.operation }}
+      BOOTSTRAP: ${{ inputs.bootstrap }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v5
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Read the current public catalog at a fixed commit
+        run: bash scripts/official-plugins/publish.sh prepare
+      - uses: actions/download-artifact@v8
+        if: inputs.operation == 'append'
+        with:
+          name: unsigned-plugin
+          path: ${{ runner.temp }}/package
+      - name: Compare the public npm tarball with the approved package
+        if: inputs.operation == 'append'
+        run: bash scripts/official-plugins/publish.sh verify-npm "$RUNNER_TEMP/package/package.tgz"
+      - name: Sign the next catalog after verifying the previous checkpoint
+        env:
+          PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_CATALOG_SIGNING_KEY }}
+          VALUE: ${{ inputs.value }}
+        run: bash scripts/official-plugins/publish.sh sign
+      - name: Fast-forward catalog and verify the public snapshot
+        env:
+          GH_TOKEN: ${{ secrets.PLUGIN_DISTRIBUTION_TOKEN }}
+        run: bash scripts/official-plugins/publish.sh push

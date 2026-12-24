@@ -12,6 +12,8 @@ Pi shell commands without an explicit timeout could hold a turn indefinitely. A 
 
 Desktop Pi and Pi Durable Bash and PowerShell tools supply a 120-second timeout when the call omits it. The native SDK still owns timeout validation, process-tree termination, partial output and error reporting. Explicit deadlines remain unchanged, including longer deadlines for intentional long-running work. The schema and description advertise the default.
 
+The [Pi Durable Bash proposal](../../proposed/feature/2026-12-22-pi-durable-bash-wait.md) would limit the default to foreground waiting where managed background tasks are available.
+
 ## Alternatives considered
 
 - A second watchdog would duplicate native cancellation and process ownership.

@@ -242,6 +242,10 @@ async function publishRegistryCatalog({
     }
     if (Object.keys(contents).length !== CATALOG_FILES.length) continue
 
+    const localModels = path.join(sourceDirectory, 'local-models.json')
+    if (version === currentVersion && fs.existsSync(localModels)) {
+      contents['local-models.json'] = fs.readFileSync(localModels)
+    }
     const destination = path.join(destinationDirectory, `v${version}`)
     const manifestPath = path.join(destination, 'manifest.json')
     // An older dir keeps the semantic floor it was published with; only the
@@ -253,11 +257,11 @@ async function publishRegistryCatalog({
       sourceAppVersion,
       revision,
       schemaVersion: version,
-      files: Object.fromEntries(CATALOG_FILES.map((file) => [file, JSON.parse(contents[file]).version]))
+      files: Object.fromEntries(Object.keys(contents).map((file) => [file, JSON.parse(contents[file]).version]))
     }
 
     fs.mkdirSync(destination, { recursive: true })
-    for (const file of CATALOG_FILES) fs.writeFileSync(path.join(destination, file), contents[file])
+    for (const file of Object.keys(contents)) fs.writeFileSync(path.join(destination, file), contents[file])
     fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
     published.push(`v${version}`)
   }

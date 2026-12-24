@@ -1,4 +1,6 @@
-import { LLMock, type ChatCompletionRequest } from '@copilotkit/aimock'
+import type { ChatCompletionRequest } from '@copilotkit/aimock'
+
+import { startAimockServer } from '../../../helpers/ai/aimockServer'
 
 export async function startTranslationSettingsServer() {
   const inputs = [
@@ -11,10 +13,10 @@ export async function startTranslationSettingsServer() {
     'The weather will be fine tomorrow. We plan to read interesting books at the library.',
     'This weekend we plan to visit the museum and learn about the long history of this city.'
   ]
-  const mock = new LLMock({ port: 0, host: '127.0.0.1', strict: true, logLevel: 'silent' })
+  const server = await startAimockServer()
   for (const [index, input] of inputs.entries()) {
     for (const detection of [true, false]) {
-      mock.addFixture({
+      server.addFixture({
         match: detection ? { systemMessage: [input, 'precisely identify the language'] } : { userMessage: input },
         response: {
           content: detection ? 'zh-cn' : answers[index],
@@ -23,14 +25,13 @@ export async function startTranslationSettingsServer() {
       })
     }
   }
-  await mock.start()
   return {
-    baseUrl: `${mock.url}/v1`,
+    baseUrl: server.baseUrl,
     get requests() {
-      return mock.journal.getAll().map(({ body }) => body as ChatCompletionRequest)
+      return server.requests.map(({ body }) => body as ChatCompletionRequest)
     },
     inputs,
     answers,
-    close: () => mock.stop()
+    close: () => server.close()
   }
 }

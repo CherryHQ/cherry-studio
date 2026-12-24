@@ -85,6 +85,33 @@ it('falls back from unknown category IDs and versions allocation changes', () =>
   expect(disabled.revision).not.toBe(normalizeContextUsage(native, 1000000).revision)
 })
 
+it('keeps the full window and used count when the output reservation changes', async () => {
+  const reading = { ...native, rawMaxTokens: 131461 }
+  const test = await wireFixture({
+    contextWindow: { model: native.model, tokens: 262144, outputReservation: 32000 },
+    contextUsage: async () => reading
+  })
+  try {
+    const result = await test.root.contextUsage()
+    expect(result).toMatchObject({
+      status: 'confirmed',
+      value: {
+        contextWindow: 262144,
+        used: { tokens: 34087 },
+        outputReservation: { tokens: 32000 },
+        reserved: { tokens: 33000 },
+        free: { tokens: 163057 }
+      }
+    })
+    const smaller = normalizeContextUsage(reading, 262144, 8192)
+    expect(smaller).toMatchObject({ contextWindow: 262144, used: { tokens: 34087 }, free: { tokens: 186865 } })
+    expect(smaller.revision).not.toBe(normalizeContextUsage(reading, 262144, 32000).revision)
+    expect(normalizeContextUsage({ ...reading, totalTokens: 250000 }, 262144, 32000).free?.tokens).toBe(0)
+  } finally {
+    await test.close()
+  }
+})
+
 async function partial(test: Awaited<ReturnType<typeof wireFixture>>, event: SDKPartialAssistantMessage['event']) {
   const uuid = randomUUID()
   test.send({ type: 'stream_event', uuid, session_id: test.sessionId, parent_tool_use_id: null, event })

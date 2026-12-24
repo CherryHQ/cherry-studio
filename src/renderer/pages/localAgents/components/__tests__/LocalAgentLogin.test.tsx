@@ -407,8 +407,9 @@ describe('external authentication', () => {
       })
     })
     expect(screen.getByText('GZNF-ZXWC')).toBeVisible()
-    expect(screen.getByRole('link', { name: '打开浏览器登录' })).toHaveAttribute(
-      'href',
+    await userEvent.click(screen.getByText('打开浏览器登录'))
+    expect(ipcApi.request).toHaveBeenCalledWith(
+      'system.shell.open_external_website',
       'https://opencode.ai/console/device?user_code=GZNF-ZXWC'
     )
 

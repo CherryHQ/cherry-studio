@@ -8,4 +8,4 @@ These instructions apply to `docs/dev/**`. Read [the documentation governance wo
 - Before changing code-linked docs, run `pnpm docs:affected --base <verified-ref>` and inspect every candidate semantically. A match is a review prompt, not proof that prose must change.
 - In-scope bilingual documents update as a complete English/Chinese/sidecar triplet. Follow [the pairing contract](i18n/README.md), [translation rules](i18n/translation-rules.md), and generated [terminology](i18n/terminology.md).
 - Preserve behavior, failure, timing, ownership, modality, exceptions, and consequences. Remove reasoning transcripts, implementation narration, review history, duplicated rationale, and hand-maintained inventories whose owner already exists.
-- Run `pnpm docs:check` for documentation-only work. Script, hook, or skill changes also require their focused tests and `pnpm lint`.
+- Run `pnpm docs:check` for documentation-only work. Script, hook, or skill changes also require their focused tests and `pnpm lint:changed --base origin/main`; CI runs the full `pnpm lint`.

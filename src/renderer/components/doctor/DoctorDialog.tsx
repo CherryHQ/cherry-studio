@@ -10,7 +10,7 @@ import {
   type DiagnosticUploadPanelHandle
 } from '@renderer/components/feedback/DiagnosticUploadPanel'
 import { useDoctorController } from '@renderer/hooks/doctor'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { POPUP_EXIT_MS, type PopupInjectedProps } from '@renderer/services/popup'
 import type { DoctorNavigateTarget, DoctorRunTier } from '@shared/types/doctor'
 import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
@@ -68,7 +68,7 @@ export function DoctorDialog({
   )
 
   const navigate = useCallback(
-    (target: DoctorNavigateTarget) => void finishHandoff(() => openSettingsTab(target)),
+    (target: DoctorNavigateTarget) => void finishHandoff(() => openRoute(target)),
     [finishHandoff]
   )
   const controller = useDoctorController({
@@ -136,7 +136,7 @@ export function DoctorDialog({
           if (controller.isCloseBlocked) event.preventDefault()
         }}>
         <DialogHeader
-          className={cn('flex-row items-start gap-3 px-6 pt-6 pr-12 pb-4', isExportPanel && 'border-b border-border')}>
+          className={cn('flex-row items-start gap-2 pt-5 pr-12 pb-4 pl-5', isExportPanel && 'border-b border-border')}>
           {controller.session.activePanel !== 'checks' && canReturnToChecks ? (
             <Button
               type="button"

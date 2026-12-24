@@ -67,6 +67,60 @@ function hasAncestor(node, predicate) {
   return false
 }
 
+function hasIconDimensions(element, selector = '') {
+  const attributes = element.attributes.filter((attr) => attr.type === 'JSXAttribute')
+  const prop = (name) => attributes.find((attr) => attr.name.name === name)
+  if (!selector) {
+    if (prop('size') || (prop('width') && prop('height'))) return true
+    const style = prop('style')?.value?.expression
+    if (style?.type === 'ObjectExpression') {
+      const keys = style.properties.map((item) => item.key?.name)
+      if (keys.includes('width') && keys.includes('height')) return true
+    }
+  }
+  return extractTokenBranches(prop('className')?.value).every((branch) => {
+    const has = (prefix) =>
+      branch.some(({ token }) => token.startsWith(selector + prefix) || token.startsWith(selector + '!' + prefix))
+    return has('size-') || (has('w-') && has('h-'))
+  })
+}
+
+const explicitNestedButtonIconSize = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: {
+      missingSize:
+        'Button sizes only direct SVG children. Set the nested Lucide icon size explicitly or size it from its wrapper.'
+    }
+  },
+  create(context) {
+    return {
+      JSXOpeningElement(node) {
+        if (resolvedImport(context, node.name)?.source !== 'lucide-react') return
+        let wrappers = 0
+        for (let parent = node.parent.parent; parent; parent = parent.parent) {
+          if (parent.type === 'JSXAttribute') return
+          if (parent.type !== 'JSXElement') continue
+          const element = parent.openingElement
+          const name = uiComponentName(context, element.name)
+          if (name === 'Button' || name === 'InputGroupButton') {
+            const slotted = element.attributes.some(
+              (attr) => attr.name?.name === 'asChild' && attr.value?.expression?.value !== false
+            )
+            if (wrappers <= (slotted ? 1 : 0) || hasIconDimensions(node)) return
+            if (!hasIconDimensions(element, '[&_svg]:')) context.report({ node, messageId: 'missingSize' })
+            return
+          }
+          if (hasIconDimensions(element, '[&_svg]:') || (!wrappers && hasIconDimensions(element, '[&>svg]:'))) return
+          // Only intrinsic elements guarantee an extra DOM level. A component may return a fragment or a slot.
+          if (element.name.type === 'JSXIdentifier' && /^[a-z]/.test(element.name.name)) wrappers++
+        }
+      }
+    }
+  }
+}
+
 const noPopoverMenu = {
   meta: {
     type: 'problem',
@@ -479,6 +533,7 @@ const noDarkVariantShadowing = {
 export default {
   meta: { name: 'cherry-ui' },
   rules: {
+    'explicit-nested-button-icon-size': explicitNestedButtonIconSize,
     'no-popover-menu': noPopoverMenu,
     'no-header-in-setting-group': noHeaderInSettingGroup,
     'dropdown-consistent-inset': dropdownConsistentInset,
@@ -486,9 +541,19 @@ export default {
   }
 }
 
+const uiFiles = [
+  'src/renderer/**/*.{ts,tsx}',
+  'packages/ui/src/**/*.{ts,tsx}',
+  'packages/file-preview/src/**/*.{ts,tsx}'
+]
+
 export const overrides = [
   {
-    files: ['src/renderer/**/*.{ts,tsx}', 'packages/ui/src/**/*.{ts,tsx}', 'packages/file-preview/src/**/*.{ts,tsx}'],
+    files: [...uiFiles, 'plugins/*/src/**/*.tsx'],
+    rules: { 'cherry-ui/explicit-nested-button-icon-size': 'error' }
+  },
+  {
+    files: uiFiles,
     rules: {
       'cherry-ui/dropdown-consistent-inset': 'error',
       'cherry-ui/no-dark-variant-shadowing': 'error',

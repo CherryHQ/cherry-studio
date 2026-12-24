@@ -15,6 +15,7 @@ export {
   buildResolvedIconTypeMenuAction,
   renderAgentEntityIcon,
   renderAssistantEntityIcon,
+  supportsAgentAvatarState,
   RESOURCE_ICON_TYPE_OPTIONS
 } from './resourceEntityIcon'
 export type {
@@ -56,6 +57,7 @@ export {
   useResourceListView
 } from './ResourceList'
 export { remapResourceListCollapsedGroupIds } from './resourceListExpansion'
+export { estimateResourceListDefaultRowSize } from './resourceListLayout'
 export { SESSION_DISPLAY_LABEL_KEYS, SessionListOptionsMenu } from './SessionListOptionsMenu'
 export { TopicListOptionsMenu } from './TopicListOptionsMenu'
 export type { UseResourceListPinnedStateOptions, UseResourceListPinnedStateResult } from './useResourceListPinnedState'

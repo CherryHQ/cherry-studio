@@ -11,6 +11,8 @@
  *   context. The filename is intentionally `LegacyBackupManager.ts` while the
  *   class stays `BackupManager`, so this file remains a drop-in mirror of v1.
  * - When re-syncing from v1, re-apply this banner and the v2 integrations.
+ * - Retention order is a deliberate v1 divergence: `cleanupOldBackups` sorts
+ *   by file-name timestamp, then mtime, then name. Re-apply it on a re-sync.
  * - Keep S3Storage, WebDav, and archiver behind `await import()`: this file
  *   loads at startup, and those bundled libraries are only needed by backup.
  * --------------------------------------------------------------------------
@@ -321,6 +323,18 @@ class BackupManager {
         if (timestamp.length !== 14 && timestamp.length !== 17) return false
         return [...timestamp].every((char) => char >= '0' && char <= '9')
       })
+      // Order by the file-name timestamp: mtime can be rewritten by external copies or a bad clock,
+      // and equal mtimes have no tie-breaker. mtime and name only settle equal timestamps.
+      const fileNameTimestamp = (file: BackupFileInfo) => {
+        const timestamp = file.fileName.slice(prefix.length, -deviceSuffix.length)
+        return timestamp.length === 14 ? `${timestamp}000` : timestamp
+      }
+      files.sort((a, b) => {
+        const byTimestamp = fileNameTimestamp(b).localeCompare(fileNameTimestamp(a))
+        if (byTimestamp !== 0) return byTimestamp
+        const byModifiedTime = (Date.parse(b.modifiedTime) || 0) - (Date.parse(a.modifiedTime) || 0)
+        return byModifiedTime !== 0 ? byModifiedTime : b.fileName.localeCompare(a.fileName)
+      })
       for (const file of files.slice(maxBackups)) {
         await this.deleteWithRetry(file.fileName, deleteFile, signal, deleteAttempts)
       }
@@ -389,20 +403,25 @@ class BackupManager {
         const jobManager = application.get('JobManager')
         const agentJobs = application.get('AgentJobsService')
         const artifactBackfill = application.get('ArtifactBackfillService')
+        const mcpTaskService = application.get('McpTaskService')
+        const mcpEvents = application.get('McpEventSubscriptionService')
         const writerHolds: Array<{ dispose(): void }> = []
         try {
           writerHolds.push(aiStreamManager.pause(quiesceReason))
           writerHolds.push(agentLifecycle.pauseExecution(quiesceReason))
-          writerHolds.push(agentJobs.pause(quiesceReason))
           writerHolds.push(jobManager.pause(quiesceReason))
           writerHolds.push(artifactBackfill.pause())
+          writerHolds.push(mcpTaskService.pause(quiesceReason))
+          writerHolds.push(mcpEvents.pause(quiesceReason))
 
           const writerVerdicts = await Promise.all([
             agentJobs.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             aiStreamManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             agentLifecycle.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             jobManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
-            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
+            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpTaskService.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpEvents.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
           ])
           signal?.throwIfAborted()
           this.assertWritersDrained(writerVerdicts)
@@ -962,28 +981,33 @@ class BackupManager {
 
       const jobManager = application.get('JobManager')
       const agentJobs = application.get('AgentJobsService')
-      const heartbeatHold = agentJobs.pause('backup restore: stage promotion journal')
       const quiesceHold = jobManager.pause('backup restore: stage promotion journal')
       const agentLifecycle = application.get('AgentLifecycleService')
       const agentIngressHold = agentLifecycle.pauseIngress('backup restore')
       const writerHolds: Array<{ dispose(): void }> = []
       try {
-        const [heartbeatVerdict] = await Promise.all([
+        const [agentJobsVerdict] = await Promise.all([
           agentJobs.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
           this.assertJobsDrained(jobManager)
         ])
-        this.assertWritersDrained([heartbeatVerdict])
+        this.assertWritersDrained([agentJobsVerdict])
         this.assertWritersDrained([await agentLifecycle.drainIngress({ timeoutMs: QUIESCE_TIMEOUT_MS })])
         const aiStreamManager = application.get('AiStreamManager')
         const artifactBackfill = application.get('ArtifactBackfillService')
+        const mcpTaskService = application.get('McpTaskService')
+        const mcpEvents = application.get('McpEventSubscriptionService')
         writerHolds.push(aiStreamManager.pause('backup restore'))
         writerHolds.push(agentLifecycle.pauseExecution('backup restore'))
         writerHolds.push(artifactBackfill.pause())
+        writerHolds.push(mcpTaskService.pause('backup restore'))
+        writerHolds.push(mcpEvents.pause('backup restore'))
         this.assertWritersDrained(
           await Promise.all([
             aiStreamManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             agentLifecycle.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
-            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
+            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpTaskService.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpEvents.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
           ])
         )
         this.assertNoActiveDataWriters()
@@ -1014,7 +1038,6 @@ class BackupManager {
           for (const hold of writerHolds.reverse()) hold.dispose()
           agentIngressHold.dispose()
           quiesceHold.dispose()
-          heartbeatHold.dispose()
         }
       }
     } catch (error) {
@@ -1943,9 +1966,14 @@ class BackupManager {
       for (const file of files) {
         signal?.throwIfAborted()
         const filePath = path.join(localBackupDir, file)
-        const stat = await fs.stat(filePath)
+        // lstat: a link must not borrow its target's mtime, and one unreadable entry (removed after
+        // readdir, locked) must not fail the whole listing.
+        const stat = await fs.lstat(filePath).catch((error: Error) => {
+          logger.warn('[BackupManager] Skipping unreadable backup entry', { filePath, error })
+          return null
+        })
 
-        if (stat.isFile() && file.endsWith('.zip')) {
+        if (stat?.isFile() && file.endsWith('.zip')) {
           result.push({
             fileName: file,
             modifiedTime: stat.mtime.toISOString(),

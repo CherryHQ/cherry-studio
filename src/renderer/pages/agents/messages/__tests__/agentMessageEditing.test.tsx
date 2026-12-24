@@ -1,6 +1,8 @@
-import { renderHook } from '@testing-library/react'
+import { render, renderHook } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
+import { MessageListProvider, useMessageItemActions } from '@renderer/components/chat/messages/MessageListProvider'
+import type { MessageListItem } from '@renderer/components/chat/messages/types'
 import type { Topic } from '@renderer/types/topic'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
@@ -50,4 +52,68 @@ it('does not offer edit without Main checkpoint approval, including unsupported 
     })
   )
   expect(result.current.actions.canEditMessage!(result.current.state.messages[0])).toBe(false)
+})
+
+it('updates only the affected edit or source fork subscribers', () => {
+  const topic = { id: 'agent-session:scope', assistantId: 'agent-1', name: 'Source', messages: [] } as unknown as Topic
+  const messages: CherryUIMessage[] = []
+  const startEditing = async () => {}
+  const partsByMessageId = {}
+  const counts = new Map<string, number>()
+  function Menu({ message }: { message: MessageListItem }) {
+    const actions = useMessageItemActions('menu', message)
+    counts.set(message.id, (counts.get(message.id) ?? 0) + 1)
+    const fork = actions.forkSession?.availability(message)
+    const enabled =
+      message.role === 'user' ? actions.canEditMessage?.(message) : fork && typeof fork === 'object' && fork.enabled
+    return (
+      <span>
+        {message.id}:{enabled ? 'yes' : 'no'}
+      </span>
+    )
+  }
+  const rows = ['a', 'b', 'segment'].map((id) => (
+    <Menu
+      key={id}
+      message={{
+        id,
+        role: id === 'segment' ? 'assistant' : 'user',
+        sourceMessageId: id === 'segment' ? 'run' : undefined,
+        topicId: topic.id,
+        createdAt: '',
+        status: 'success'
+      }}
+    />
+  ))
+  function List({ busy = false, deny = false, allowFork = false }) {
+    const value = useAgentMessageListProviderValue({
+      topic,
+      messages,
+      partsByMessageId,
+      isLoading: false,
+      messageNavigation: 'none',
+      startEditing,
+      editBusy: busy,
+      historyActions: {
+        a: { edit: deny ? 'busy' : null, fork: 'not_turn_boundary' },
+        b: { edit: null, fork: 'not_turn_boundary' },
+        run: { edit: 'busy', fork: allowFork ? null : 'unsupported_checkpoint' }
+      }
+    })
+    return <MessageListProvider value={value}>{rows}</MessageListProvider>
+  }
+  const view = render(<List />)
+  expect(view.container).toHaveTextContent('a:yesb:yessegment:no')
+  counts.clear()
+  view.rerender(<List deny />)
+  expect(view.container).toHaveTextContent('a:nob:yessegment:no')
+  expect([...counts.keys()]).toEqual(['a'])
+  counts.clear()
+  view.rerender(<List deny allowFork />)
+  expect(view.container).toHaveTextContent('a:nob:yessegment:yes')
+  expect([...counts.keys()]).toEqual(['segment'])
+  counts.clear()
+  view.rerender(<List deny allowFork busy />)
+  expect(view.container).toHaveTextContent('a:nob:nosegment:yes')
+  expect([...counts.keys()]).toEqual(['b'])
 })

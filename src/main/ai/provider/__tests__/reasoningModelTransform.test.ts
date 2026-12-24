@@ -88,6 +88,23 @@ describe('isOpenAIReasoningModelId', () => {
     expect(isOpenAIReasoningModelId('o4')).toBe(false)
   })
 
+  it('matches relay-namespaced reasoning model ids and preserves tag suffixes', () => {
+    expect(isOpenAIReasoningModelId('external/gpt-5.6-luna')).toBe(true)
+    expect(isOpenAIReasoningModelId('openai/gpt-6-astra')).toBe(true)
+    expect(isOpenAIReasoningModelId('openai:gpt-6.1-sol')).toBe(true)
+    expect(isOpenAIReasoningModelId('external:gpt-5.6-luna')).toBe(true)
+    expect(isOpenAIReasoningModelId('azure/o3-mini')).toBe(true)
+    expect(isOpenAIReasoningModelId('OpenAI/GPT-5')).toBe(true)
+    expect(isOpenAIReasoningModelId('openai/gpt-5:online')).toBe(true)
+    expect(isOpenAIReasoningModelId('gpt-5:free')).toBe(true)
+    expect(isOpenAIReasoningModelId('openai/gpt-5-chat')).toBe(false)
+    expect(isOpenAIReasoningModelId('external/gpt-5-chat')).toBe(false)
+    expect(isOpenAIReasoningModelId('gpt-5-chat:free')).toBe(false)
+    expect(isOpenAIReasoningModelId('openai/gpt-4o')).toBe(false)
+    expect(isOpenAIReasoningModelId('anthropic/claude-sonnet-4-6')).toBe(false)
+    expect(isOpenAIReasoningModelId('gpt-5/')).toBe(false)
+  })
+
   it('is case-insensitive', () => {
     expect(isOpenAIReasoningModelId('O1')).toBe(true)
     expect(isOpenAIReasoningModelId('GPT-5')).toBe(true)
@@ -178,7 +195,7 @@ function fakeResponsesSuccessResponse() {
 }
 
 describe('wire-body regression through real construction paths', () => {
-  it.each(['o3', 'openai/gpt-6.1-sol'])(
+  it.each(['o3', 'openai/gpt-6.1-sol', 'openai:gpt-6.1-sol', 'external/gpt-5.6-luna'])(
     'rewrites max_tokens on the compatible Chat request for %s',
     async (modelId) => {
       const provider = makeProvider({

@@ -8,6 +8,7 @@ import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { CLAUDE_TOOL_CATEGORIES, type ClaudeToolCategory } from '@shared/ai/claudecode/toolRegistry'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
+import { canonicalizeCherryMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentType } from '@shared/data/types/agent'
 
 import { getAgentBuiltinTools } from './builtinTools'
@@ -53,8 +54,15 @@ export function BuiltinToolsField({
   const [browserEnabled] = usePreference('app.browser.agent_control.enabled')
   const [computerUseEnabled] = usePreference('app.computer_use.agent_control.enabled')
   const disabled = useMemo(() => new Set(disabledTools), [disabledTools])
+  const isDisabled = (id: string) => disabled.has(id) || isAgentMcpToolDisabled(id, disabled)
   const setEnabled = (id: string, enabled: boolean) =>
-    onDisabledToolsChange(enabled ? disabledTools.filter((name) => name !== id) : [...disabledTools, id])
+    onDisabledToolsChange(
+      enabled
+        ? disabledTools.filter((name) => name !== id && canonicalizeCherryMcpToolName(name) !== id)
+        : disabledTools.includes(id)
+          ? [...disabledTools]
+          : [...disabledTools, id]
+    )
 
   const sections = useMemo(() => {
     const tools = getAgentBuiltinTools(agentType, hasKnowledgeScope)
@@ -127,7 +135,7 @@ export function BuiltinToolsField({
               <CapabilityRow
                 key={item.id}
                 item={item}
-                checked={!disabled.has(item.id)}
+                checked={!isDisabled(item.id)}
                 onToggle={(enabled) => setEnabled(item.id, enabled)}
               />
             ))}

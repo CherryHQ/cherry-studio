@@ -263,9 +263,11 @@ const PopupContainer: FC<PopupProps> = ({ processorId, apiKeys, onSetApiKeys, ti
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && resolve(null)}>
-      <DialogContent closeOnOverlayClick={false} className="sm:max-w-150">
+      <DialogContent
+        closeOnOverlayClick={false}
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain sm:max-w-150">
         <DialogHeader>
-          <DialogTitle className="text-sm">{title || t('settings.provider.api.key.list.title')}</DialogTitle>
+          <DialogTitle>{title || t('settings.provider.api.key.list.title')}</DialogTitle>
         </DialogHeader>
         <FileProcessingApiKeyList processorId={processorId} apiKeys={apiKeys} onSetApiKeys={onSetApiKeys} />
       </DialogContent>

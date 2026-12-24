@@ -1,7 +1,10 @@
+import { Lightbulb } from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { PlaceholderShimmerText } from './PlaceholderShimmerText'
+
+const WAIT_SHOW_DELAY_MS = 300
 
 interface PlaceholderBlockProps {
   isProcessing: boolean
@@ -70,19 +73,31 @@ export function formatPlaceholderElapsed(elapsedMs: number, t: Translate): strin
 
 const PlaceholderBlock: React.FC<PlaceholderBlockProps> = ({ isProcessing, status = 'preparing' }) => {
   const { t } = useTranslation()
+  const [visible, setVisible] = React.useState(false)
 
-  if (isProcessing) {
-    return (
-      <div
-        role="status"
-        className="flex min-h-7 flex-row items-center gap-1.5 py-0.5 text-[13px] leading-5 text-foreground-tertiary select-none"
-        data-testid="message-status-placeholder">
-        <PlaceholderShimmerText data-testid="message-status-text">
-          {t(PLACEHOLDER_LABEL_KEYS[status])}
-        </PlaceholderShimmerText>
-      </div>
-    )
-  }
-  return null
+  React.useEffect(() => {
+    if (!isProcessing) {
+      setVisible(false)
+      return
+    }
+    const timer = setTimeout(() => setVisible(true), WAIT_SHOW_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [isProcessing])
+
+  if (!isProcessing || !visible) return null
+
+  const label = status === 'usingTools' ? t(PLACEHOLDER_LABEL_KEYS[status]) : t('stream.thinking')
+
+  return (
+    <div
+      role="status"
+      data-testid="message-status-placeholder"
+      className="flex min-h-7 w-fit max-w-full items-center gap-1.5 py-0.5 text-[13px] leading-5 font-normal text-muted-foreground select-none">
+      <Lightbulb aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+      <PlaceholderShimmerText data-testid="message-status-text" className="truncate">
+        {label}
+      </PlaceholderShimmerText>
+    </div>
+  )
 }
 export default React.memo(PlaceholderBlock)

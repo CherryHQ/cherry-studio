@@ -118,10 +118,8 @@ jobs:
         id: agent-runtimes-cache
         uses: actions/cache@v6
         with:
-          path: |
-            packages/agent-behavior/dist
-            packages/agent-runtime*/dist
-          key: agent-runtimes-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.node-version', 'patches/**', 'packages/agent-behavior/**', 'packages/agent-runtime*/**', '!**/dist/**', '!**/node_modules/**') }}
+          path: packages/agent-runtime*/dist
+          key: agent-runtimes-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.node-version', 'patches/**', 'packages/agent-runtime*/**', '!**/dist/**', '!**/node_modules/**') }}
       - name: Restore ui-icons cache
         id: ui-icons-cache
         uses: actions/cache@v6
@@ -212,7 +210,7 @@ jobs:
       - name: Install dependencies
         run: |
           pnpm install --frozen-lockfile --ignore-scripts
-          pnpm --filter @cherrystudio/agent-behavior... --filter @cherrystudio/agent-runtime-claude-code... --filter @cherrystudio/agent-runtime-pi-durable... --filter @cherrystudio/sandbox... run build
+          pnpm --filter @cherrystudio/agent-runtime-claude-code... --filter @cherrystudio/agent-runtime-pi-durable... --filter @cherrystudio/sandbox... run build
 
       - name: Set preview version
         shell: bash

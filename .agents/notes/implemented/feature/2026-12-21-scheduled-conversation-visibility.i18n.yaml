@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-21-scheduled-conversation-visibility.md
+2026-12-21-scheduled-conversation-visibility.md: 95eaef94b1a60147bf975483ff70f615d0304809
+2026-12-21-scheduled-conversation-visibility.zh.md: 8de67ae77ed5c4821c6819a8a69768166981695a

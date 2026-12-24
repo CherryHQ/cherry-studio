@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef } from 'react'
+import { type ReactNode, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { dataApiService } from '@data/DataApiService'
@@ -23,6 +23,7 @@ import {
   type MessageListState,
   type MessageRuntime,
   type MessageStreamingLayers,
+  type MessageTurnDiffStore,
   type MessageUserProfile
 } from '@renderer/components/chat/messages/types'
 import { dispatchLocateMessage } from '@renderer/components/chat/messages/utils/dispatchLocateMessage'
@@ -32,6 +33,7 @@ import { useProfilePaneToggle } from '@renderer/components/chat/panes/profile'
 import type { DiagnosticReportConfig } from '@renderer/components/ErrorDetailModal'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { useAgentSessionCompaction } from '@renderer/hooks/agent/useAgentSessionCompaction'
+import { useWorkspaceEnvironmentCatalog } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
 import { ipcApi } from '@renderer/ipc'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
@@ -52,6 +54,9 @@ import type { DoctorSubjectRef } from '@shared/types/doctor'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
+import type { ForkSource } from '../contributions/forkSession'
+import { useForkTargets } from '../contributions/forkTargets'
+import { SessionChangesContext, useChangedTurnIds } from '../diff/useSessionChanges'
 import { AgentErrorUpgrade } from './AgentErrorUpgrade'
 import AgentSessionApiRetryStatus from './AgentSessionApiRetryStatus'
 import { agentSessionForkAvailability, agentSessionForkReasonLabel } from './agentSessionFork'
@@ -72,6 +77,53 @@ const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
 const workBuddyReminder =
   /^(?:\s*(?:<system-reminder data-role="user-context">\s*<craft_mode>[^<]*<\/craft_mode>|<system-reminder data-role="additional-data">\s*<current_time>[^<]*<\/current_time>)\s*<\/system-reminder>)+\s*$/
 
+type HistoryActions = Readonly<Record<string, AgentSessionHistoryActions | undefined>>
+
+class AgentMessagePermissions {
+  constructor(private readonly topicId: string) {}
+
+  private history?: HistoryActions
+  private busy = false
+  private listeners = new Map<string, Set<() => void>>()
+
+  get(id: string) {
+    return this.history?.[id]
+  }
+
+  getSnapshot = (message: MessageListItem) => {
+    if (message.topicId !== this.topicId) return undefined
+    if (message.role === 'user') return !message.delivery && !this.busy && this.get(message.id)?.edit === null
+    if (message.role !== 'assistant' || message.isRunBoundary === false || message.status !== 'success')
+      return undefined
+    return this.get(message.sourceMessageId ?? message.id)?.fork
+  }
+
+  subscribe = (message: MessageListItem, listener: () => void) => {
+    const id = message.role === 'user' ? message.id : (message.sourceMessageId ?? message.id)
+    const listeners = this.listeners.get(id) ?? new Set<() => void>()
+    listeners.add(listener)
+    this.listeners.set(id, listeners)
+    return () => {
+      listeners.delete(listener)
+      if (!listeners.size) this.listeners.delete(id)
+    }
+  }
+
+  update(history: HistoryActions | undefined, busy: boolean) {
+    const previous = this.history
+    const wasBusy = this.busy
+    this.history = history
+    this.busy = busy
+    for (const [id, listeners] of this.listeners) {
+      const before = previous?.[id]
+      const after = history?.[id]
+      if (before?.fork === after?.fork && (!wasBusy && before?.edit === null) === (!busy && after?.edit === null))
+        continue
+      for (const listener of listeners) listener()
+    }
+  }
+}
+
 const canDeleteMessage = (message: MessageListItem): boolean => message.role !== 'assistant'
 
 const legacySetupHeaders = new Map([
@@ -85,10 +137,16 @@ export function scrollAgentMessageListToEnd(topicId: string): void {
   agentMessageListRuntimes.get(topicId)?.scrollToBottom()
 }
 
+function isVisibleFallbackPart(part: CherryMessagePart): boolean {
+  if (isHiddenPart(part)) return false
+  if (part.type === 'text' || part.type === 'reasoning') return part.text.trim().length > 0
+  return true
+}
+
 function withTerminalErrorFallback(
   messages: CherryUIMessage[],
   partsByMessageId: MessagePartRows,
-  noResponseMessage: string
+  fallbackMessages: { noContent: string; interrupted: string }
 ): MessagePartRows {
   const replacements = new Map<string, CherryMessagePart[]>()
 
@@ -99,7 +157,7 @@ function withTerminalErrorFallback(
     const resolvedParts = messageProjectionService.ownsRowParts(parts)
       ? messageProjectionService.readParts(parts)
       : parts
-    const hasVisiblePart = resolvedParts.some((part) => !isHiddenPart(part))
+    const hasVisiblePart = resolvedParts.some((part) => isVisibleFallbackPart(part))
     if (message.metadata?.provenance && hasVisiblePart) continue
     if (message.metadata?.importedHistory) {
       if (status === 'error' || !hasVisiblePart) {
@@ -110,16 +168,21 @@ function withTerminalErrorFallback(
       }
       continue
     }
-    const needsFallback =
-      (status === 'error' && !resolvedParts.some((part) => part.type === 'data-error')) ||
-      (status === 'success' && !hasVisiblePart)
-    if (!needsFallback) continue
+    const isEmptySuccess = status === 'success' && !hasVisiblePart
+    const isMissingErrorPart = status === 'error' && !resolvedParts.some((part) => part.type === 'data-error')
+    if (!isEmptySuccess && !isMissingErrorPart) continue
 
     replacements.set(message.id, [
       ...resolvedParts,
       {
         type: 'data-error',
-        data: { name: 'AgentRuntimeError', message: noResponseMessage, stack: null }
+        data: {
+          name: 'AgentRuntimeError',
+          message: isEmptySuccess ? fallbackMessages.noContent : fallbackMessages.interrupted,
+          stack: null,
+          i18nKey: isEmptySuccess ? 'turn.no_content' : 'turn.interrupted',
+          errorSource: 'local'
+        }
       }
     ])
   }
@@ -137,9 +200,10 @@ export function locateAgentMessageInList(topicId: string, messageId: string, hig
 export type NavigateToForkSource = (input: { sourceSessionId: string; returnSessionId?: string }) => Promise<void>
 
 interface AgentMessageListParams {
+  forkSource?: ForkSource
   topic: Topic
   messages: CherryUIMessage[]
-  historyActions?: Readonly<Record<string, AgentSessionHistoryActions | undefined>>
+  historyActions?: HistoryActions
   partsByMessageId: MessagePartRows
   streamingLayers?: MessageStreamingLayers
   assistantProfile?: MessageUserProfile
@@ -153,6 +217,7 @@ interface AgentMessageListParams {
   isAgentToolFlowActive?: MessageListActions['isAgentToolFlowActive']
   openAgentToolFlow?: MessageListActions['openAgentToolFlow']
   openArtifactFile?: MessageListActions['openArtifactFile']
+  openDiffReview?: MessageListActions['openDiffReview']
   openBrowserUrl?: MessageListActions['openBrowserUrl']
   openExternalUrl?: MessageListActions['openExternalUrl']
   previewInputFile?: MessageListActions['previewInputFile']
@@ -173,6 +238,7 @@ interface AgentMessageListParams {
   messageNavigation: string
   workspacePath?: string
   messageTail?: MessageListState['messageTail']
+  firstTurnActivity?: { messageId: string; content: ReactNode }
   afterMessages?: MessageListState['afterMessages']
 }
 
@@ -212,6 +278,7 @@ const requireWorkspaceFilePath = (workspacePath: string | undefined, rawPath: st
 
 export function useAgentMessageListProviderValue({
   topic,
+  forkSource,
   messages,
   historyActions,
   partsByMessageId,
@@ -227,6 +294,7 @@ export function useAgentMessageListProviderValue({
   isAgentToolFlowActive,
   openAgentToolFlow,
   openArtifactFile,
+  openDiffReview,
   previewInputFile,
   openBrowserUrl,
   openExternalUrl,
@@ -246,11 +314,14 @@ export function useAgentMessageListProviderValue({
   projectionTarget,
   workspacePath,
   messageTail,
+  firstTurnActivity,
   afterMessages
 }: AgentMessageListParams): MessageListProviderValue {
   const { t } = useTranslation()
   const normalInteractionsEnabled = imageActionConsumer !== 'capture'
   const sessionId = useMemo(() => extractAgentSessionId(topic.id), [topic.id])
+  useWorkspaceEnvironmentCatalog(forkSource?.workspace?.type === 'user' ? forkSource.workspaceId : null)
+  const forkTargets = useForkTargets(t, forkSource)
   const { part: compactPart } = useAgentSessionCompaction(sessionId)
   const runtimeControls = useSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId))
   const pendingSteerIds = normalInteractionsEnabled ? runtimeControls?.pendingSteerIds : undefined
@@ -266,7 +337,11 @@ export function useAgentMessageListProviderValue({
     >()
   )
   const displayPartsByMessageId = useMemo(
-    () => withTerminalErrorFallback(messages, partsByMessageId, t('error.no_response')),
+    () =>
+      withTerminalErrorFallback(messages, partsByMessageId, {
+        noContent: t('error.turn.no_content'),
+        interrupted: t('error.turn.interrupted')
+      }),
     [messages, partsByMessageId, t]
   )
   const visibleMessages = useMemo(() => {
@@ -300,6 +375,12 @@ export function useAgentMessageListProviderValue({
     () => new Map(timeline.rows.map((row) => [row.id, row.sourceMessageId ?? row.id])),
     [timeline.rows]
   )
+  const sourceIdsRef = useRef(sourceIds)
+  const partsByMessageIdRef = useRef(partsByMessageId)
+  useLayoutEffect(() => {
+    sourceIdsRef.current = sourceIds
+    partsByMessageIdRef.current = partsByMessageId
+  }, [partsByMessageId, sourceIds])
   const partialSegments = useMemo(
     () => new Set(timeline.rows.filter((row) => row.isRunBoundary === false).map((row) => row.id)),
     [timeline.rows]
@@ -346,11 +427,12 @@ export function useAgentMessageListProviderValue({
           ...toMessageListItem(row.message, { assistantId: resolvedAgentId, topicId: topic.id }),
           id: row.id,
           partIds: row.partIds,
-          presentation: row.kind,
+          ...(row.kind !== undefined && { presentation: row.kind }),
           showHeader: row.showHeader,
           waitingForModel,
           ...(row.sourceMessageId && { parentId: null }),
           sourceMessageId: row.sourceMessageId,
+          ...(row.isFilteredSlice && { isFilteredSlice: true }),
           isBeforeLatestRunInput: row.isBeforeLatestRunInput,
           isRunBoundary: row.isRunBoundary,
           ...(row.isRunBoundary === false && { stats: undefined })
@@ -552,18 +634,63 @@ export function useAgentMessageListProviderValue({
   const agentRenderConfig = useMemo(
     () => ({
       ...renderConfig,
-      keepIntermediateAssistantText: true,
-      expandToolSteps: false,
-      expandLiveToolSteps: true
+      keepLiveIntermediateAssistantText: true,
+      expandToolSteps: false
     }),
     [renderConfig]
   )
+
+  const sessionChangesIndex = use(SessionChangesContext)
+  const changedTurnIds = useChangedTurnIds(sessionId)
+  const turnDiffStore = useMemo<MessageTurnDiffStore | undefined>(() => {
+    if (!normalInteractionsEnabled || !openDiffReview || !changedTurnIds?.size || !sessionChangesIndex) {
+      return undefined
+    }
+    const liveIds = new Set(displayStreamingLayers?.liveMessageIds ?? [])
+    const turnIdByRowId = new Map<string, string>()
+    for (const row of visibleRows) {
+      if (row.message.role !== 'assistant' || row.kind === 'marker' || row.kind === 'interrupted') continue
+      if (row.isRunBoundary === false) continue
+      const status = row.message.metadata?.status
+      if (status === 'pending' || liveIds.has(row.id)) continue
+
+      const turnId = row.sourceMessageId ?? row.id
+      if (changedTurnIds.has(turnId)) turnIdByRowId.set(row.id, turnId)
+    }
+    if (turnIdByRowId.size === 0) return undefined
+
+    return {
+      hasTurnDiff: (messageId) => turnIdByRowId.has(messageId),
+      subscribe: (messageId, listener) => {
+        const turnId = turnIdByRowId.get(messageId)
+        return turnId ? sessionChangesIndex.subscribeKey(`turn:${turnId}`, listener) : () => {}
+      },
+      getSnapshot: (messageId) => {
+        const turnId = turnIdByRowId.get(messageId)
+        return turnId ? sessionChangesIndex.getSnapshot()?.turnById.get(turnId) : undefined
+      }
+    }
+  }, [
+    changedTurnIds,
+    displayStreamingLayers?.liveMessageIds,
+    normalInteractionsEnabled,
+    openDiffReview,
+    sessionChangesIndex,
+    visibleRows
+  ])
+
+  const messageFooters = useMemo(() => {
+    if (!firstTurnActivity || !normalInteractionsEnabled) return undefined
+    return new Map<string, ReactNode>([[firstTurnActivity.messageId, firstTurnActivity.content]])
+  }, [firstTurnActivity, normalInteractionsEnabled])
+
   const state = useMemo<MessageListState>(
     () => ({
       topic,
       getMessageSiblings: getMessageSiblings
         ? (id) => (partialSegments.has(id) ? null : getMessageSiblings(sourceIds.get(id) ?? id))
         : undefined,
+      isAgentToolFlowActive,
       messages: messageItems,
       partsByMessageId: timeline.parts,
       streamingLayers: displayStreamingLayers,
@@ -582,6 +709,8 @@ export function useAgentMessageListProviderValue({
             }
           : undefined,
       afterMessages: normalInteractionsEnabled ? afterMessages : undefined,
+      messageFooters,
+      turnDiffStore,
       isInitialLoading: isLoading && messageItems.length === 0,
       hasOlder,
       messageNavigation,
@@ -598,6 +727,7 @@ export function useAgentMessageListProviderValue({
     [
       getMessageActivityState,
       getMessageSiblings,
+      isAgentToolFlowActive,
       partialSegments,
       sourceIds,
       timeline.rows,
@@ -611,6 +741,8 @@ export function useAgentMessageListProviderValue({
       messageActivityStore,
       messageTail,
       afterMessages,
+      messageFooters,
+      turnDiffStore,
       normalInteractionsEnabled,
       timeline.parts,
       renderActiveTurnStatus,
@@ -626,25 +758,26 @@ export function useAgentMessageListProviderValue({
       void EventEmitter.emit(EVENT_NAMES.RESTORE_AGENT_COMPOSER_MESSAGE, {
         topicId: topic.id,
         messageId: message.id,
-        parts: messagePartsAt(partsByMessageId, message.id) ?? [],
+        parts: messagePartsAt(partsByMessageIdRef.current, message.id) ?? [],
         send
       }),
-    [partsByMessageId, topic.id]
+    [topic.id]
   )
 
-  const actions = useMemo<MessageListActions>(
+  const messagePermissions = useMemo(() => new AgentMessagePermissions(topic.id), [topic.id])
+  useLayoutEffect(() => {
+    messagePermissions.update(historyActions, !!editBusy)
+  }, [messagePermissions, historyActions, editBusy])
+
+  const historyCommands = useMemo<MessageListActions>(
     () => ({
       setActiveBranch: normalInteractionsEnabled ? setActiveBranch : undefined,
       resendUnsentMessage: normalInteractionsEnabled ? (message) => restoreUnsentMessage(message, true) : undefined,
       editUnsentMessage: normalInteractionsEnabled ? (message) => restoreUnsentMessage(message, false) : undefined,
       editLabel: t('agent.edit_resend.label'),
+      messagePermissions,
       canEditMessage: (message) =>
-        normalInteractionsEnabled &&
-        !!startEditing &&
-        !editBusy &&
-        historyActions?.[message.id]?.edit === null &&
-        message.role === 'user' &&
-        !message.delivery,
+        normalInteractionsEnabled && !!startEditing && messagePermissions.getSnapshot(message) === true,
       startEditing: startEditing
         ? (message) => {
             void startEditing(message.id)
@@ -654,11 +787,38 @@ export function useAgentMessageListProviderValue({
       forkSession: normalInteractionsEnabled
         ? {
             label: t('agent_session_fork.label'),
+            menu: (message) => {
+              if (!forkSource || forkSource.id !== sessionId) return undefined
+              const sourceId = message.sourceMessageId ?? message.id
+              const state = agentSessionForkAvailability(t, message, messagePermissions.get(sourceId))
+              if (!state || typeof state !== 'object' || !state.visible) return undefined
+              return forkTargets(sourceId, state.enabled, typeof state.reason === 'string' ? state.reason : undefined)
+            },
             availability: (message) =>
-              agentSessionForkAvailability(t, message, historyActions?.[message.sourceMessageId ?? message.id]),
-            run: (id) => forkSession(sourceIds.get(id) ?? id)
+              agentSessionForkAvailability(t, message, messagePermissions.get(message.sourceMessageId ?? message.id)),
+            run: (id) => forkSession(sourceIdsRef.current.get(id) ?? id)
           }
-        : undefined,
+        : undefined
+    }),
+    [
+      normalInteractionsEnabled,
+      setActiveBranch,
+      restoreUnsentMessage,
+      t,
+      messagePermissions,
+      startEditing,
+      navigateToForkSource,
+      openForkSourceSession,
+      forkSource,
+      sessionId,
+      forkTargets,
+      forkSession
+    ]
+  )
+
+  const actions = useMemo<MessageListActions>(
+    () => ({
+      ...historyCommands,
       loadOlder,
       bindRuntime,
       deleteMessage,
@@ -679,7 +839,10 @@ export function useAgentMessageListProviderValue({
         ? (input) =>
             respondToolApproval({
               ...input,
-              match: { ...input.match, messageId: sourceIds.get(input.match.messageId) ?? input.match.messageId }
+              match: {
+                ...input.match,
+                messageId: sourceIdsRef.current.get(input.match.messageId) ?? input.match.messageId
+              }
             })
         : undefined,
       resolvePath,
@@ -690,8 +853,8 @@ export function useAgentMessageListProviderValue({
       openDiagnosticReport: normalInteractionsEnabled ? openDiagnosticReport : undefined,
       sendMessage: normalInteractionsEnabled ? sendMessage : undefined,
       openCitationsPanel,
-      isAgentToolFlowActive,
       openAgentToolFlow,
+      openDiffReview,
       abortTool,
       bindMessageRuntime,
       bindMessageGroupRuntime,
@@ -701,15 +864,7 @@ export function useAgentMessageListProviderValue({
       updateRenderConfig
     }),
     [
-      forkSession,
-      sourceIds,
-      setActiveBranch,
-      startEditing,
-      editBusy,
-      historyActions,
-      navigateToForkSource,
-      openForkSourceSession,
-      t,
+      historyCommands,
       abortTool,
       bindRuntime,
       bindMessageGroupRuntime,
@@ -736,12 +891,11 @@ export function useAgentMessageListProviderValue({
       sendMessage,
       openBrowserUrl,
       openExternalUrl,
-      isAgentToolFlowActive,
       openAgentToolFlow,
+      openDiffReview,
       openPath,
       respondToolApproval,
       resolvePath,
-      restoreUnsentMessage,
       selectionController.actions,
       updateRenderConfig
     ]

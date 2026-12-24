@@ -135,16 +135,26 @@ describe('MiniMax DeepSeek-Flash catalog', () => {
       inputModalities: ['text', 'image'],
       outputModalities: ['text'],
       reasoning: {
-        controls: [{ kind: 'effort', values: ['none', ...efforts], default: 'max' }]
+        controls: [{ kind: 'effort', values: ['none', ...efforts], default: 'max' }],
+        supportedEfforts: ['none', ...efforts],
+        defaultEffort: 'max'
       }
     })
   })
 
-  it('maps minimax-deepseek-flash to DeepSeek-Flash on MiniMax providers', () => {
-    for (const providerId of ['minimax', 'minimax-global']) {
-      expect(loader.findOverride(providerId, 'minimax-deepseek-flash')).toMatchObject({
-        apiModelId: 'DeepSeek-Flash'
-      })
-    }
+  it.each(['minimax', 'minimax-global'])('maps DeepSeek-Flash and its reasoning modes on %s', (providerId) => {
+    const offer = loader.findOverride(providerId, 'minimax-deepseek-flash')
+    expect(offer).toMatchObject({
+      apiModelId: 'DeepSeek-Flash',
+      endpointTypes: ['openai-chat-completions', 'anthropic-messages']
+    })
+    expect(offer?.reasoningContracts?.['openai-chat-completions']?.wire).toEqual({
+      off: { operations: [{ target: 'reasoningEffort', value: { source: 'literal', value: 'none' } }] },
+      effort: { operations: [{ target: 'reasoningEffort', value: { source: 'effort' } }] }
+    })
+    expect(offer?.reasoningContracts?.['anthropic-messages']?.wire).toEqual({
+      off: { operations: [{ target: 'thinking.type', value: { source: 'literal', value: 'disabled' } }] },
+      effort: { operations: [{ target: 'effort', value: { source: 'effort' } }] }
+    })
   })
 })

@@ -16,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import type { PendingEncodingNote } from '@renderer/services/NotesService'
 import {
   decodeMarkdownNote,
@@ -146,9 +147,9 @@ const NoteEncodingDialog: FC<NoteEncodingDialogProps> = ({ open, files, defaultE
               </Select>
             </div>
           ) : (
-            <div className="truncate text-sm text-muted-foreground" title={activeFile.name}>
-              {activeFile.name}
-            </div>
+            <OverflowTitle title={activeFile.name}>
+              <div className="truncate text-sm text-muted-foreground">{activeFile.name}</div>
+            </OverflowTitle>
           )}
 
           <div className="flex flex-col gap-1.5">

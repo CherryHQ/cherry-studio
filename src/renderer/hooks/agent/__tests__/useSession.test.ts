@@ -831,27 +831,18 @@ describe('useUpdateSession', () => {
 
   it('refreshes workspaces through the dedicated workspace mutation', async () => {
     const mockResult = createSession()
-    const setWorkspaceTrigger = vi.fn().mockResolvedValue(mockResult)
-    MockUseDataApiUtils.mockMutationWithTrigger('PUT', '/agent-sessions/:sessionId/workspace', setWorkspaceTrigger)
-
+    mockIpcRequest.mockResolvedValueOnce(mockResult)
     const { result } = renderHook(() => useUpdateSession())
     const updated = await act(async () =>
       result.current.setSessionWorkspace('session-1', { type: 'user', workspaceId: 'workspace-1' })
     )
 
-    expect(setWorkspaceTrigger).toHaveBeenCalledWith({
-      params: { sessionId: 'session-1' },
-      body: { type: 'user', workspaceId: 'workspace-1' }
+    expect(mockIpcRequest).toHaveBeenCalledWith('ai.agent.session.workspace.set', {
+      sessionId: 'session-1',
+      workspace: { type: 'user', workspaceId: 'workspace-1' }
     })
     expect(updated).toBe(mockResult)
-
-    const workspaceMutationCall = mockUseMutation.mock.calls.find(
-      ([method, path]) => method === 'PUT' && path === '/agent-sessions/:sessionId/workspace'
-    )
-    const refresh = workspaceMutationCall?.[2]?.refresh as unknown as (context: {
-      args: { params: { sessionId: string } }
-    }) => string[]
-    expect(refresh({ args: { params: { sessionId: 'session-1' } } })).toEqual([
+    expect(mockUseInvalidateCache.mock.results.at(-1)?.value).toHaveBeenCalledWith([
       '/agent-sessions',
       '/agent-sessions/session-1',
       '/agent-workspaces'

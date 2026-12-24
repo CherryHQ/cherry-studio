@@ -2,7 +2,7 @@ import * as z from 'zod'
 
 import type { CliInstallPlan } from '@cherrystudio/agent-runtime/cli'
 import { LOCAL_CLI_AGENT_PRESETS } from '@shared/ai/localAgent'
-import { CODE_CLI_TOOL_PRESETS, type CodeCliToolPreset } from '@shared/data/presets/codeCliTools'
+import { CODE_CLI_TOOL_PRESET_BY_EXECUTABLE, type CodeCliToolPreset } from '@shared/data/presets/codeCliTools'
 
 import { cliInstallers, presetInstallRecipe } from './installPolicy'
 
@@ -32,6 +32,15 @@ const registrySchema = z.object({
   )
 })
 
+function npmInstallRecipe(spec: string, preset?: CodeCliToolPreset) {
+  const prerelease = preset?.install === 'npm' && preset.misePrerelease
+  // An explicit tag includes prereleases but bypasses npm's engine-aware version selection.
+  const packageSpec = prerelease && !/@[^@/]+$/.test(spec) ? spec + '@latest' : spec
+  const args = ['install', '--global']
+  if (prerelease) args.push('--engine-strict')
+  return { manager: 'npm' as const, package: packageSpec, args: [...args, packageSpec] }
+}
+
 export function resolveInstallRecipe(
   presetId: string,
   registry?: unknown,
@@ -40,10 +49,8 @@ export function resolveInstallRecipe(
 ): CliInstallPlan | undefined {
   const preset = LOCAL_CLI_AGENT_PRESETS.find((entry) => entry.id === presetId)
   if (!preset) throw new Error('Unknown local agent preset')
-  const native = preset.nativeCliInstall
-    ? CODE_CLI_TOOL_PRESETS.find((entry) => entry.executable === preset.executable)
-    : undefined
-  if (native) return resolveCliInstallRecipe(native, undefined, platform)
+  const cliPreset = CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[preset.executable]
+  if (preset.nativeCliInstall && cliPreset) return resolveCliInstallRecipe(cliPreset, undefined, platform)
   const custom = presetInstallRecipe.get(presetId)
   if (custom) return custom(platform)
   const entry = preset.npmPackage
@@ -56,7 +63,7 @@ export function resolveInstallRecipe(
     if (!/^(@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*(?:@[a-zA-Z0-9.+_-]+)?$/.test(npmPackage)) {
       throw new Error('Invalid npm package in ACP registry')
     }
-    return { manager: 'npm', package: npmPackage, args: ['install', '--global', npmPackage] }
+    return npmInstallRecipe(npmPackage, cliPreset)
   }
   const pythonPackage = entry?.distribution.uvx?.package
   if (pythonPackage) {
@@ -91,5 +98,5 @@ export function resolveCliInstallRecipe(
   const packageSpec = targetVersion ? `${packageName}${python ? '==' : '@'}${targetVersion}` : packageName
   return python
     ? { manager: 'uv', package: packageSpec, args: ['tool', 'install', '--upgrade', packageSpec] }
-    : { manager: 'npm', package: packageSpec, args: ['install', '--global', packageSpec] }
+    : npmInstallRecipe(packageSpec, preset)
 }

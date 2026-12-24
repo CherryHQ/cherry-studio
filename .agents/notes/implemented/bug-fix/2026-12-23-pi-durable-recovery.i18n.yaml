@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-23-pi-durable-recovery.md
+2026-12-23-pi-durable-recovery.md: 27a49e1fb9e7a221c3702804e6e3994aaddcc361
+2026-12-23-pi-durable-recovery.zh.md: 56667f5e097340a8ffaf28585bead009b8b0c9fe

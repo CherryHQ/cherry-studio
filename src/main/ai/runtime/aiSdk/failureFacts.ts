@@ -15,7 +15,7 @@ import { ProviderContextOverflowError } from '@shared/ai/providerError'
 import type { FailureFacts } from '@shared/types/errorReporting'
 import { isCancellation } from '@shared/utils/errorReporting'
 
-import { ToolLoopTerminalError } from './loop/toolLoopTermination'
+import { OutputTokenLimitTerminalError, ToolLoopTerminalError } from './loop/toolLoopTermination'
 
 const MISSING_FINISH_REASON_MESSAGE = 'Response stream ended without a finish reason.'
 
@@ -45,7 +45,7 @@ export function recoverableModelTransportFailure(error: unknown): RecoverableMod
     if (isCancellation(current)) return undefined
     if (current instanceof MissingFinishReasonError || isMissingFinishReason(current)) return 'interrupted'
     const code = 'code' in current && typeof current.code === 'string' ? current.code : undefined
-    const chromiumCode = /^net::(ERR_[A-Z_]+)$/.exec(current.message)?.[1]
+    const chromiumCode = /^net::(ERR_[A-Z0-9_]+)$/.exec(current.message)?.[1]
     switch (code ?? chromiumCode) {
       case 'ERR_INTERNET_DISCONNECTED':
       case 'ERR_NETWORK_IO_SUSPENDED':
@@ -55,6 +55,11 @@ export function recoverableModelTransportFailure(error: unknown): RecoverableMod
       case 'ERR_CONNECTION_RESET':
       case 'ERR_CONNECTION_CLOSED':
       case 'ERR_CONNECTION_ABORTED':
+      case 'ERR_HTTP2_PROTOCOL_ERROR':
+      case 'ERR_HTTP2_PING_FAILED':
+      case 'ERR_HTTP2_SERVER_REFUSED_STREAM':
+      case 'ERR_INCOMPLETE_CHUNKED_ENCODING':
+      case 'ERR_EMPTY_RESPONSE':
       case 'ECONNRESET':
       case 'ECONNABORTED':
       case 'UND_ERR_SOCKET':
@@ -77,6 +82,9 @@ export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
   if (RetryError.isInstance(error) && depth < 3) return classifyAiSdkFailure(error.lastError, depth + 1)
   if (error instanceof ProviderTransportError) {
     return { ...facts, source: 'environment', kind: 'expected', reason: error.reason }
+  }
+  if (error instanceof OutputTokenLimitTerminalError) {
+    return { ...facts, source: 'provider', kind: 'expected', reason: error.i18nKey }
   }
   if (error instanceof ProviderContextOverflowError) {
     return { ...facts, source: 'provider', kind: 'expected', reason: error.providerErrorCategory }

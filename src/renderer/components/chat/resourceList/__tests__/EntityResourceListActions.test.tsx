@@ -5,7 +5,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import type { ResourceEntityRailItem } from '@renderer/components/chat/resourceList/ResourceEntityRail'
 import type { AgentSessionsSource, AssistantTopicsSource } from '@renderer/hooks/resourceViewSources'
 import { popup } from '@renderer/services/popup'
@@ -167,6 +167,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
+    i18n: { language: 'en-us', t: (key: string) => key },
     t: (key: string) => key
   })
 }))

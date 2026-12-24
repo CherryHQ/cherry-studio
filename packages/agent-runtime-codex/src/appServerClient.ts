@@ -48,7 +48,7 @@ export function connectCodexAppServer(
   handlers: CodexClientHandlers = {}
 ) {
   const lines = createInterface({ input: stdout, crlfDelay: Infinity })
-  const pendingReplies = new Set<Promise<void>>()
+  const pendingReplies = new Map<Promise<void>, unknown>()
   let closed: Error | undefined
 
   function write(frame: object): Promise<void> {
@@ -105,7 +105,7 @@ export function connectCodexAppServer(
         const reply = handleRequest(id, { method, params })
           .catch(disconnected)
           .finally(() => pendingReplies.delete(reply))
-        pendingReplies.add(reply)
+        pendingReplies.set(reply, params.threadId)
       }
     } else {
       const reply = incomingReply.parse(message)
@@ -205,8 +205,10 @@ export function connectCodexAppServer(
         request,
         listModels,
         atLeast,
-        async flushServerReplies() {
-          await Promise.all(pendingReplies)
+        async flushServerReplies(threadId?: string) {
+          await Promise.all(
+            [...pendingReplies].flatMap(([reply, id]) => (threadId === undefined || id === threadId ? [reply] : []))
+          )
         }
       }
     } catch (error) {

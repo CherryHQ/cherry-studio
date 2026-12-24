@@ -4,8 +4,9 @@ import type { RefObject } from 'react'
 import { memo, useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Kbd, Tooltip } from '@cherrystudio/ui'
+import { Kbd } from '@cherrystudio/ui'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
+import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import type {
   TopicCustomGroupTarget,
@@ -15,9 +16,7 @@ import type {
 import { useTopicMenuActions } from '@renderer/components/chat/actions/useTopicMenuActions'
 import { useOptionalRightPanelActions, useOptionalRightPanelState } from '@renderer/components/chat/panes/Shell'
 import {
-  CONVERSATION_ROW_STATUS_TITLE_CLASS,
   ConversationRowStatus,
-  type ConversationRowStatusValue,
   ResourceList,
   useResourceListActions,
   useResourceListRowState
@@ -305,7 +304,6 @@ const TopicRow = memo(function TopicRow({
         : !isActive && isTopicStreamFulfilled
           ? 'done'
           : null
-  const hasTopicStreamIndicator = conversationRowStatus !== null && conversationRowStatus !== 'approval'
   const showPinAction = !rowState.renaming
   const showLeadingSlot = displayMode !== 'time' && (topic.pinned === true || !topic.groupId)
   const isArchiveBlocked = isTopicStreamPending || isTopicAwaitingApproval
@@ -313,36 +311,77 @@ const TopicRow = memo(function TopicRow({
   const startInlineRename = useCallback(() => actions.startRename(topic.id), [actions, topic.id])
   const startMenuRename = useCallback(() => setRenameDialogOpen(true), [])
   const submitRenameDialog = useCallback((name: string) => actions.commitRename(topic.id, name), [actions, topic.id])
-  const { getMenuActions, handleMenuAction } = useTopicMenuActions({
-    exportMenuOptions,
-    isArchiveBlocked,
-    isActiveInCurrentTab: isActive,
-    isRenaming,
-    notesPath,
-    assistantMoveTargets,
-    customGroupTargets,
-    onAutoRename,
-    onClearMessages,
-    onCopyImage: (topic) => onRequestTopicImageAction('copy', topic),
-    onCreateCustomGroup,
-    onDelete: onDeleteFromMenu,
-    onDeletePermanently,
-    permanentDeleteShortcut,
-    onExportImage: (topic) => onRequestTopicImageAction('export', topic),
-    onMoveToAssistant,
-    onMoveToCustomGroup,
-    onOpenInNewTab,
-    onOpenInNewWindow,
-    onPinTopic,
-    onToggleSidebar,
-    onSetPanePosition,
-    onStartRename: startMenuRename,
-    panePosition,
-    sidebarPinned: sidebarTopicFavoriteIdSet.has(topic.id),
-    t,
-    topic,
-    topicsLength
-  })
+  const { getMenuActions, target } = useTopicMenuActions(
+    {
+      exportMenuOptions,
+      isArchiveBlocked,
+      isRenaming,
+      notesPath,
+      assistantMoveTargets: assistantMoveTargets.filter((item) => item.id !== topic.assistantId),
+      customGroupTargets,
+      canCreateCustomGroup: !!onCreateCustomGroup,
+      canDeletePermanently: !!onDeletePermanently,
+      permanentDeleteShortcut,
+      canMoveToAssistant: !!onMoveToAssistant,
+      canMoveToCustomGroup: !!onMoveToCustomGroup,
+      canOpenInNewTab: !!onOpenInNewTab,
+      canOpenInNewWindow: !!onOpenInNewWindow,
+      canToggleSidebar: !!onToggleSidebar,
+      canSetPanePosition: !!onSetPanePosition,
+      panePosition,
+      sidebarPinned: sidebarTopicFavoriteIdSet.has(topic.id),
+      t,
+      topic,
+      topicsLength
+    },
+    (command, destination) => {
+      switch (command) {
+        case 'topic.auto-rename':
+          return onAutoRename(topic)
+        case 'topic.rename':
+          return startMenuRename()
+        case 'topic.clear-messages':
+          return onClearMessages(topic)
+        case 'topic.pin':
+          return onPinTopic(topic)
+        case 'topic.delete':
+          return onDeleteFromMenu(topic)
+        case 'topic.delete-permanently':
+          return onDeletePermanently(topic)
+        case 'topic.toggle-sidebar':
+          return onToggleSidebar(topic)
+        case 'topic.copy.image':
+          return onRequestTopicImageAction('copy', topic)
+        case 'topic.export.image':
+          return onRequestTopicImageAction('export', topic)
+        case 'topic.position-left':
+          return onSetPanePosition?.('left')
+        case 'topic.position-right':
+          return onSetPanePosition?.('right')
+        case 'topic.open-in-new-tab':
+          return onOpenInNewTab?.(topic)
+        case 'topic.open-in-new-window':
+          return onOpenInNewWindow?.(topic)
+        case 'topic.move-to-group.create':
+          return onCreateCustomGroup?.(topic)
+        case 'topic.move-to-group.remove':
+          return onMoveToCustomGroup?.(topic, null)
+        case 'topic.move-to-group':
+          if (destination) return onMoveToCustomGroup?.(topic, destination)
+          return
+        case 'topic.move-to-assistant':
+          if (destination) return onMoveToAssistant(topic, destination)
+          return
+      }
+    }
+  )
+
+  const slotBase =
+    conversationRowStatus && conversationRowStatus !== 'approval' ? (
+      <ConversationRowStatus inline status={conversationRowStatus} testId="topic-stream-indicator" />
+    ) : conversationRowStatus === 'approval' ? null : !isActive ? (
+      <TopicDraftIndicator topicId={topic.id} label={t('chat.topics.draft')} />
+    ) : null
 
   const row = (
     <ResourceList.Item
@@ -365,14 +404,7 @@ const TopicRow = memo(function TopicRow({
         <SessionHoverPreview id={topic.id} content={hoverCard}>
           <ResourceList.ItemTitle
             fade
-            className={cn(
-              nameAnimationClassName,
-              // The stream indicator is an absolute overlay (keeps no flex space),
-              // so the title needs a standing yield for its dot zone; on hover the
-              // overlay fades out, the standing yield closes, and the in-flow action rail expands.
-              // The draft indicator needs no yield — it stays in flow and reserves its own space.
-              hasTopicStreamIndicator && CONVERSATION_ROW_STATUS_TITLE_CLASS
-            )}
+            className={nameAnimationClassName}
             onDoubleClick={(event) => {
               event.stopPropagation()
               startInlineRename()
@@ -381,39 +413,44 @@ const TopicRow = memo(function TopicRow({
           </ResourceList.ItemTitle>
         </SessionHoverPreview>
       )}
+      {!rowState.renaming && conversationRowStatus === 'approval' && (
+        <ConversationRowStatus status="approval" testId="topic-awaiting-approval-badge" />
+      )}
       {!rowState.renaming && (
-        <TopicTrailingStatus
-          topicId={topic.id}
-          draftLabel={t('chat.topics.draft')}
-          isActive={isActive}
-          status={conversationRowStatus}
-        />
+        <ResourceList.ItemTrailingSlot
+          pinned={topic.pinned && showPinAction}
+          hint={
+            shortcutHint ? (
+              <Kbd className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-muted-foreground">{shortcutHint}</Kbd>
+            ) : undefined
+          }
+          actions={
+            showPinAction ? (
+              <ResourceList.ItemAction
+                aria-label={topic.pinned ? t('chat.topics.unpin') : t('chat.topics.pin')}
+                aria-pressed={topic.pinned}
+                className={cn(topic.pinned && 'text-foreground')}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void onPinTopic(topic)
+                }}>
+                <PinIcon size={14} className={cn('size-3.5!', topic.pinned && 'fill-current')} />
+              </ResourceList.ItemAction>
+            ) : undefined
+          }>
+          {slotBase}
+        </ResourceList.ItemTrailingSlot>
       )}
-      {!rowState.renaming && shortcutHint && (
-        <Kbd className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-muted-foreground">{shortcutHint}</Kbd>
-      )}
-      <ResourceList.ItemActions pinned={topic.pinned && showPinAction}>
-        {showPinAction && (
-          <Tooltip title={topic.pinned ? t('chat.topics.unpin') : t('chat.topics.pin')} delay={500}>
-            <ResourceList.ItemAction
-              aria-label={topic.pinned ? t('chat.topics.unpin') : t('chat.topics.pin')}
-              aria-pressed={topic.pinned}
-              className={cn(topic.pinned && 'text-foreground')}
-              onClick={(event) => {
-                event.stopPropagation()
-                void onPinTopic(topic)
-              }}>
-              <PinIcon size={14} className={cn('size-3.5!', topic.pinned && 'fill-current')} />
-            </ResourceList.ItemAction>
-          </Tooltip>
-        )}
-      </ResourceList.ItemActions>
     </ResourceList.Item>
   )
 
   return (
     <>
-      <ResourceListActionContextMenu item={topic} getActions={getMenuActions} onAction={handleMenuAction}>
+      <ResourceListActionContextMenu
+        item={topic}
+        binding={menuEntries('topic.context', target, getMenuActions, undefined, {
+          'row.selected': rowState.selected
+        })}>
         {row}
       </ResourceListActionContextMenu>
       <EditNameDialog
@@ -428,39 +465,6 @@ const TopicRow = memo(function TopicRow({
   )
 })
 
-const TOPIC_DRAFT_INDICATOR_CLASS =
-  'pointer-events-none flex size-5 max-w-5 shrink-0 items-center justify-center overflow-hidden opacity-100 transition-[margin,max-width,opacity] duration-150 group-hover:-ml-1.5 group-hover:max-w-0 group-hover:opacity-0 group-has-[[data-resource-list-item-actions]:focus-within]:-ml-1.5 group-has-[[data-resource-list-item-actions][data-active=true]]:-ml-1.5 group-has-[[data-resource-list-item-actions]:focus-within]:max-w-0 group-has-[[data-resource-list-item-actions][data-active=true]]:max-w-0 group-has-[[data-resource-list-item-actions]:focus-within]:opacity-0 group-has-[[data-resource-list-item-actions][data-active=true]]:opacity-0'
-
-const TopicTrailingStatus = ({
-  topicId,
-  draftLabel,
-  isActive,
-  status
-}: {
-  topicId: string
-  draftLabel: string
-  isActive: boolean
-  status: ConversationRowStatusValue | null
-}) => {
-  if (status) {
-    return (
-      <ConversationRowStatus
-        status={status}
-        testId={status === 'approval' ? 'topic-awaiting-approval-badge' : 'topic-stream-indicator'}
-      />
-    )
-  }
-
-  // The active row's draft is the text visible in the composer right below it,
-  // so flagging it as unsent tells the user nothing.
-  if (isActive) return null
-
-  // The draft subscriber mounts only in the lowest-priority branch. Virtualized
-  // rows that are offscreen, or rows showing a higher-priority status, subscribe
-  // to no draft key at all.
-  return <TopicDraftIndicator topicId={topicId} label={draftLabel} />
-}
-
 const TopicDraftIndicator = ({ topicId, label }: { topicId: string; label: string }) => {
   const subscribe = useCallback((listener: () => void) => subscribeChatDraftCache(topicId, listener), [topicId])
   const getSnapshot = useCallback(() => readChatDraftPresence(topicId), [topicId])
@@ -469,7 +473,7 @@ const TopicDraftIndicator = ({ topicId, label }: { topicId: string; label: strin
   if (!hasDraft) return null
 
   return (
-    <span aria-label={label} className={TOPIC_DRAFT_INDICATOR_CLASS} role="img">
+    <span aria-label={label} className="pointer-events-none flex size-5 items-center justify-center" role="img">
       <FilePenLine aria-hidden="true" className="text-foreground-tertiary size-3" />
     </span>
   )

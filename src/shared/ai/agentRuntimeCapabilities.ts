@@ -4,6 +4,7 @@ import { piBuiltinCommands } from '@cherrystudio/agent-runtime-pi-durable/comman
 import { claudeUserFacingTools } from '@shared/ai/claudecode/toolRegistry'
 import { PI_BUILTIN_TOOLS, PI_TOOL_RECALL_TOOL_NAME } from '@shared/ai/piBuiltinTools'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
+import { builtinToolLabelKey } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
 import type { AgentType } from '@shared/data/types/agent'
@@ -22,8 +23,6 @@ export interface AgentRuntimeCapabilities {
   permissionModes: readonly AgentPermissionMode[]
   /** plan/small model fields. */
   modelTiers: boolean
-  /** Heartbeat orchestration. */
-  heartbeat: boolean
   knowledgeBases: boolean
   mcp: boolean
   skills: boolean
@@ -78,7 +77,6 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     labelFallback: 'Local agents',
     permissionModes: [],
     modelTiers: false,
-    heartbeat: false,
     knowledgeBases: false,
     mcp: false,
     skills: false,
@@ -94,7 +92,6 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     labelFallback: 'Claude Agent',
     permissionModes: ALL_PERMISSION_MODES,
     modelTiers: true,
-    heartbeat: true,
     knowledgeBases: true,
     mcp: true,
     skills: true,
@@ -108,9 +105,9 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     builtinTools: () =>
       claudeUserFacingTools().map((tool) => ({
         id: tool.name,
-        labelKey: `agent.tools.builtin.${tool.key}.label`,
-        descriptionKey: `agent.tools.builtin.${tool.key}.description`,
-        labelFallback: tool.label,
+        labelKey: builtinToolLabelKey(tool.localName),
+        descriptionKey: `agent.tools.builtin.${tool.localName}.description`,
+        labelFallback: tool.localName,
         descriptionFallback: tool.description,
         category: tool.category
       }))
@@ -122,7 +119,6 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     // not Claude's model-side classifier — same user-facing promise, different mechanism.
     permissionModes: ALL_PERMISSION_MODES.filter((mode) => mode !== 'plan'),
     modelTiers: false,
-    heartbeat: true,
     knowledgeBases: true,
     // Native Pi MCP tools retain Cherry's approval gate.
     mcp: true,
@@ -145,7 +141,7 @@ export const AGENT_RUNTIME_CAPABILITIES = {
           (platform === undefined || !('platform' in tool) || tool.platform === platform)
       ).map((tool) => ({
         id: tool.name,
-        labelKey: `agent.tools.builtin.${tool.name}.label`,
+        labelKey: builtinToolLabelKey(tool.name),
         descriptionKey: `agent.tools.builtin.${tool.name}.description`,
         category: tool.category
       }))

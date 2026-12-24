@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-15-provider-api-key-masking.md
+2026-12-15-provider-api-key-masking.md: 7ef0a34b1969d9815478d93613e29f6bb28c5680
+2026-12-15-provider-api-key-masking.zh.md: 0a8dfa9823e8776167ff83ef4b246c7e8693ed03

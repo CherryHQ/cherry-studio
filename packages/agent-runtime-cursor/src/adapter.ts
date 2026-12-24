@@ -12,11 +12,13 @@ import {
   type ToolCall
 } from '@cursor/sdk'
 
+import { leaseResource, resolvePlacement, type PlacementRequest } from '@cherrystudio/agent-runtime'
 import type {
   CompactThread,
   InputDraft,
   RuntimeAccountAccess,
   RuntimeAccountResult,
+  RuntimeCapabilities,
   SubmitInput
 } from '@cherrystudio/agent-runtime'
 
@@ -25,6 +27,10 @@ import { cursorApiKeyMethod, cursorLoginMethod, type CursorPermissionMode } from
 
 export type { Run, SDKAgent, SDKUserMessage } from '@cursor/sdk'
 export { cursorCommandCatalog } from './commands'
+
+export const cursorRuntimeCapabilities: RuntimeCapabilities = {
+  mcpTransports: ['stdio', 'http']
+}
 
 export async function listCursorModels(
   env: CursorEnvironment,
@@ -127,6 +133,7 @@ async function readCursorAccount(apiKey?: string): Promise<RuntimeAccountResult>
 }
 
 export async function openCursorSession(input: {
+  placement?: PlacementRequest
   env: CursorEnvironment
   readShellEnv: ReadShellEnvironment
   credential?: CursorCredentialSelection
@@ -137,6 +144,7 @@ export async function openCursorSession(input: {
   browser?: Extract<McpServerConfig, { url: string }>
   signal?: AbortSignal
 }) {
+  resolvePlacement(input.placement, 'in-process', ['in-process'])
   const options: AgentOptions = {
     apiKey: await requireSelectedCursorKey(input.env, input.readShellEnv, input.credential, input.signal),
     model: { id: input.model },
@@ -149,11 +157,12 @@ export async function openCursorSession(input: {
       input.agentId ? Agent.resume(input.agentId, options) : Agent.create(options),
       input.headless ? [] : effortCatalog(options.apiKey)
     ])
+    const lease = leaseResource('in-process', { ownership: 'owned', resource: agent, close: async () => agent.close() })
     if (signal?.aborted) {
-      agent.close()
+      await lease.release()
       signal.throwIfAborted()
     }
-    return { agent, effort: bindEffort(models, agent.model ?? { id: input.model }) }
+    return { agent, lease, effort: bindEffort(models, agent.model ?? { id: input.model }) }
   }
   return signal ? readCursorResult(signal, open) : open()
 }

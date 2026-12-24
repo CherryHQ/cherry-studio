@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 vi.mock('../../MessageListProvider', () => ({
   useOptionalMessageRenderConfig: () => ({ mathEnableSingleDollar: false }),
-  useOptionalMessageListActions: () => mocks.actions
+  useOptionalMarkdownActions: () => mocks.actions
 }))
 vi.mock('react-i18next', () => {
   const t = (key: string) => key

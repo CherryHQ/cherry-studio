@@ -69,7 +69,10 @@ const {
   mockAgentJobs,
   mockArtifactBackfill,
   mockArtifactBackfillHold,
-  mockHeartbeatHold,
+  mockMcpTaskService,
+  mockMcpTaskHold,
+  mockMcpEvents,
+  mockMcpEventsHold,
   mockJobHold,
   mockAiStreamManager,
   mockAiStreamHold,
@@ -91,8 +94,9 @@ const {
 } = vi.hoisted(() => {
   const mockAgentIngressHold = { dispose: vi.fn() }
   const mockJobHold = { dispose: vi.fn() }
-  const mockHeartbeatHold = { dispose: vi.fn() }
   const mockArtifactBackfillHold = { dispose: vi.fn() }
+  const mockMcpTaskHold = { dispose: vi.fn() }
+  const mockMcpEventsHold = { dispose: vi.fn() }
   const mockAiStreamHold = { dispose: vi.fn() }
   const mockAgentExecutionHold = { dispose: vi.fn() }
   const mockZipExtract = vi.fn()
@@ -125,9 +129,7 @@ const {
       )
     },
     mockJobHold,
-    mockHeartbeatHold,
     mockAgentJobs: {
-      pause: vi.fn(() => mockHeartbeatHold),
       drainInFlight: vi.fn(async () => ({ settled: true }))
     },
     mockArtifactBackfill: {
@@ -135,6 +137,16 @@ const {
       drainInFlight: vi.fn(async () => ({ settled: true }))
     },
     mockArtifactBackfillHold,
+    mockMcpTaskService: {
+      pause: vi.fn(() => mockMcpTaskHold),
+      drainInFlight: vi.fn(async () => ({ settled: true }))
+    },
+    mockMcpTaskHold,
+    mockMcpEvents: {
+      pause: vi.fn(() => mockMcpEventsHold),
+      drainInFlight: vi.fn(async () => ({ settled: true }))
+    },
+    mockMcpEventsHold,
     mockAiStreamManager: {
       pause: vi.fn(() => mockAiStreamHold),
       drainInFlight: vi.fn(async (): Promise<{ stragglerIds: string[] }> => ({ stragglerIds: [] })),
@@ -296,6 +308,8 @@ vi.mock('@application', () => ({
       }
       if (name === 'AgentJobsService') return mockAgentJobs
       if (name === 'ArtifactBackfillService') return mockArtifactBackfill
+      if (name === 'McpTaskService') return mockMcpTaskService
+      if (name === 'McpEventSubscriptionService') return mockMcpEvents
       if (name === 'JobManager') {
         return mockJobManager
       }
@@ -556,20 +570,7 @@ describe('BackupManager direct v2 data compatibility', () => {
   })
 
   it('writes a version 7 archive with complete Data, IndexedDB, Local Storage, and cache.json', async () => {
-    let heartbeatHeld = false
-    mockAgentJobs.pause.mockImplementationOnce(() => {
-      heartbeatHeld = true
-      return {
-        dispose: vi.fn(() => {
-          heartbeatHeld = false
-          mockHeartbeatHold.dispose()
-        })
-      }
-    })
-    mockHashDbFile.mockImplementation(async () => {
-      expect(heartbeatHeld).toBe(true)
-      return 'same-fingerprint'
-    })
+    mockHashDbFile.mockResolvedValue('same-fingerprint')
     vi.mocked(fs.pathExists).mockImplementation(async (entryPath) => {
       return ['/mock/userData/cache.json', '/mock/userData/Data'].includes(String(entryPath))
     })
@@ -581,7 +582,6 @@ describe('BackupManager direct v2 data compatibility', () => {
     const result = await backupManager.backup({} as Electron.IpcMainInvokeEvent, 'backup.zip', '/backups')
 
     expect(result).toBe('/backups/backup.zip')
-    expect(heartbeatHeld).toBe(false)
     // S8 wiring lock: the archive must be created owner-only (mocked stream,
     // so this asserts the call, not the on-disk mode — fs.test.ts covers that).
     expect(mockCreateAtomicWriteStream).toHaveBeenCalledWith('/backups/backup.zip', { mode: 0o600 })
@@ -596,6 +596,7 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(mockAgentLifecycle.drainInFlight).toHaveBeenCalledWith({ timeoutMs: expect.any(Number) })
     expect(mockJobManager.pause).toHaveBeenCalledOnce()
     expect(mockJobManager.drainInFlight).toHaveBeenCalledWith({ timeoutMs: expect.any(Number) })
+    expect(mockAgentJobs.drainInFlight).toHaveBeenCalledWith({ timeoutMs: expect.any(Number) })
     expect(mockDbService.checkpointTruncate).toHaveBeenCalledTimes(2)
     expect(mockDbService.createSnapshot).not.toHaveBeenCalled()
     expect(mockCacheService.flushPersistForBackup).toHaveBeenCalledOnce()
@@ -629,7 +630,6 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(mockAiStreamHold.dispose).toHaveBeenCalledOnce()
     expect(mockAgentExecutionHold.dispose).toHaveBeenCalledOnce()
     expect(mockJobHold.dispose).toHaveBeenCalledOnce()
-    expect(mockHeartbeatHold.dispose).toHaveBeenCalledOnce()
   })
 
   it('rejects remote backup file names containing path separators', async () => {
@@ -760,7 +760,6 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(mockCacheService.flushPersistForBackup).toHaveBeenCalledOnce()
     expect(fs.createWriteStream).not.toHaveBeenCalled()
     expect(mockJobHold.dispose).toHaveBeenCalledOnce()
-    expect(mockHeartbeatHold.dispose).toHaveBeenCalledOnce()
   })
 
   it('fails closed when the live database changes while resources are copied', async () => {
@@ -774,7 +773,6 @@ describe('BackupManager direct v2 data compatibility', () => {
 
     expect(fs.createWriteStream).not.toHaveBeenCalled()
     expect(mockJobHold.dispose).toHaveBeenCalledOnce()
-    expect(mockHeartbeatHold.dispose).toHaveBeenCalledOnce()
   })
 
   it.each(['AI stream', 'agent lifecycle'])('fails immediately when an %s can still write data', async (source) => {
@@ -824,7 +822,6 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(mockAiStreamHold.dispose).toHaveBeenCalledOnce()
     expect(mockAgentExecutionHold.dispose).toHaveBeenCalledOnce()
     expect(mockJobHold.dispose).toHaveBeenCalledOnce()
-    expect(mockHeartbeatHold.dispose).toHaveBeenCalledOnce()
   })
 
   it('does not pause AI writers until flushed channel messages finish admission', async () => {
@@ -874,7 +871,7 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(progress.every((value, index) => index === 0 || value >= progress[index - 1])).toBe(true)
   })
 
-  it('refuses restore staging while an admitted heartbeat write has not drained', async () => {
+  it('refuses restore staging while a run-session deletion has not drained', async () => {
     arrangeDirectRestore()
     mockAgentJobs.drainInFlight.mockResolvedValueOnce({ settled: false })
 
@@ -883,7 +880,6 @@ describe('BackupManager direct v2 data compatibility', () => {
     )
 
     expect(mockWriteRestoreJournal).not.toHaveBeenCalled()
-    expect(mockHeartbeatHold.dispose).toHaveBeenCalledOnce()
     expect(fs.remove).toHaveBeenCalledWith('/mock/userData/restore-staging/operation-id')
   })
 
@@ -900,7 +896,7 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(mockArtifactBackfillHold.dispose).toHaveBeenCalledOnce()
   })
 
-  it('refuses backup capture while an admitted heartbeat write has not drained', async () => {
+  it('refuses backup capture while a run-session deletion has not drained', async () => {
     mockAgentJobs.drainInFlight.mockResolvedValueOnce({ settled: false })
 
     await expect(backupManager.backup({} as Electron.IpcMainInvokeEvent, 'backup.zip', '/backups')).rejects.toThrow(
@@ -908,7 +904,6 @@ describe('BackupManager direct v2 data compatibility', () => {
     )
 
     expect(mockDbService.checkpointTruncate).not.toHaveBeenCalled()
-    expect(mockHeartbeatHold.dispose).toHaveBeenCalledOnce()
     expect(mockCreateAtomicWriteStream).not.toHaveBeenCalled()
   })
 
@@ -922,6 +917,43 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(mockDbService.checkpointTruncate).not.toHaveBeenCalled()
     expect(mockCreateAtomicWriteStream).not.toHaveBeenCalled()
     expect(mockArtifactBackfillHold.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('leaves restore unstaged if MCP task or event background writers fail to quiesce', async () => {
+    arrangeDirectRestore()
+    mockMcpTaskService.drainInFlight.mockResolvedValueOnce({ settled: false })
+
+    await expect((backupManager as any).restoreDirect('/extract')).rejects.toThrow(
+      'Background data writes did not quiesce'
+    )
+
+    expect(mockDbService.checkpointTruncate).not.toHaveBeenCalled()
+    expect(mockWriteRestoreJournal).not.toHaveBeenCalled()
+    expect(mockMcpTaskHold.dispose).toHaveBeenCalledOnce()
+    expect(mockMcpEventsHold.dispose).toHaveBeenCalledOnce()
+
+    arrangeDirectRestore()
+    mockMcpEvents.drainInFlight.mockResolvedValueOnce({ settled: false })
+
+    await expect((backupManager as any).restoreDirect('/extract')).rejects.toThrow(
+      'Background data writes did not quiesce'
+    )
+
+    expect(mockMcpTaskHold.dispose).toHaveBeenCalledTimes(2)
+    expect(mockMcpEventsHold.dispose).toHaveBeenCalledTimes(2)
+  })
+
+  it('refuses backup capture if MCP task or event background writers fail to quiesce', async () => {
+    mockMcpTaskService.drainInFlight.mockResolvedValueOnce({ settled: false })
+
+    await expect(backupManager.backup({} as Electron.IpcMainInvokeEvent, 'backup.zip', '/backups')).rejects.toThrow(
+      'Background data writes did not quiesce'
+    )
+
+    expect(mockDbService.checkpointTruncate).not.toHaveBeenCalled()
+    expect(mockCreateAtomicWriteStream).not.toHaveBeenCalled()
+    expect(mockMcpTaskHold.dispose).toHaveBeenCalledOnce()
+    expect(mockMcpEventsHold.dispose).toHaveBeenCalledOnce()
   })
 
   it('opens staged files with write access before fsync on Windows', async () => {
@@ -957,6 +989,8 @@ describe('BackupManager direct v2 data compatibility', () => {
     await (backupManager as any).restoreDirect('/extract')
 
     expect(mockArtifactBackfillHold.dispose).not.toHaveBeenCalled()
+    expect(mockMcpTaskHold.dispose).not.toHaveBeenCalled()
+    expect(mockMcpEventsHold.dispose).not.toHaveBeenCalled()
 
     expect(mockWriteRestoreJournal).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -988,7 +1022,6 @@ describe('BackupManager direct v2 data compatibility', () => {
 
     expect(mockRelaunch).not.toHaveBeenCalled()
     expect(mockJobHold.dispose).not.toHaveBeenCalled()
-    expect(mockHeartbeatHold.dispose).not.toHaveBeenCalled()
     expect(fs.remove).not.toHaveBeenCalledWith('/mock/userData/restore-staging/operation-id')
   })
 
@@ -1518,7 +1551,6 @@ describe('BackupManager direct v2 data compatibility', () => {
 
     expect(fs.remove).toHaveBeenCalledWith('/mock/userData/restore-staging/operation-id')
     expect(mockJobHold.dispose).toHaveBeenCalledOnce()
-    expect(mockHeartbeatHold.dispose).toHaveBeenCalledOnce()
     expect(mockRelaunch).not.toHaveBeenCalled()
   })
 

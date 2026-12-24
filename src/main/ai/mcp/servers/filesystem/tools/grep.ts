@@ -30,6 +30,7 @@ export const GrepToolSchema = z.object({
 
 // Tool definition with detailed description
 export const grepToolDefinition = {
+  title: 'Search file contents',
   description: `Search file contents by regex, returning paths and line numbers, max 100. Narrow with include and path.`,
   inputSchema: GrepToolSchema
 }

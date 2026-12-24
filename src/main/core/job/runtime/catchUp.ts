@@ -1,9 +1,14 @@
+import { Cron } from 'croner'
+
 import { loggerService } from '@logger'
-import type { JobScheduleSnapshot } from '@shared/data/api/schemas/jobs'
+import type { JobScheduleSnapshot, Trigger } from '@shared/data/api/schemas/jobs'
 
 import type { JobHandler, JobMissEvent } from '../types'
 
 const logger = loggerService.withContext('JobCatchUp')
+
+/** Stop counting here: a minutely cron left off for weeks needs no exact figure. */
+export const MAX_COUNTED_MISSED_FIRES = 10_000
 
 /**
  * What the caller (JobManager) should do for this schedule.
@@ -53,7 +58,7 @@ export function computeCatchUpAction(schedule: JobScheduleSnapshot, handler: Job
     ? {
         scheduleId: schedule.id,
         type: schedule.type,
-        missedCount: 1,
+        missedCount: countMissedFires(schedule, lastRunMs, nowMs),
         lastFireAt: lastRunMs
       }
     : null
@@ -67,6 +72,68 @@ export function computeCatchUpAction(schedule: JobScheduleSnapshot, handler: Job
   const delayMs = schedule.catchUpPolicy.minutes * 60_000
   logger.debug('Catch-up: after-startup', { scheduleId: schedule.id, type: schedule.type, delayMs })
   return { scheduleId: schedule.id, type: schedule.type, shouldEnqueue: true, enqueueDelayMs: delayMs, missEvent }
+}
+
+/**
+ * Due times from the first missed one through `nowMs`, capped at
+ * `MAX_COUNTED_MISSED_FIRES`. Only called for an overdue schedule, so at least
+ * one fire was missed.
+ */
+function countMissedFires(schedule: JobScheduleSnapshot, lastRunMs: number | null, nowMs: number): number {
+  const trigger = schedule.trigger
+  const nextRunMs = schedule.nextRun ? Date.parse(schedule.nextRun) : null
+  if (trigger.kind === 'interval') {
+    const firstDueMs = nextRunMs ?? (lastRunMs ?? Date.parse(schedule.createdAt)) + trigger.ms
+    return Math.min(MAX_COUNTED_MISSED_FIRES, Math.floor((nowMs - firstDueMs) / trigger.ms) + 1)
+  }
+  if (trigger.kind !== 'cron' || nextRunMs === null) return 1
+  let cron: Cron | null = null
+  try {
+    cron = new Cron(trigger.expr, { timezone: trigger.timezone })
+    let count = 1
+    let cursor = new Date(nextRunMs)
+    while (count < MAX_COUNTED_MISSED_FIRES) {
+      const next = cron.nextRun(cursor)
+      if (!next || next.getTime() > nowMs) break
+      count++
+      cursor = next
+    }
+    return count
+  } catch (err) {
+    logger.warn('Catch-up: could not count missed cron fires', { scheduleId: schedule.id, err: (err as Error).message })
+    return 1
+  } finally {
+    cron?.stop()
+  }
+}
+
+/**
+ * How many of a trigger's fires fall in `[fromMs, toMs]`, at most `limit`. An interval's phase is
+ * unknown here, so it counts the most fires that range can hold.
+ */
+export function countFiresBetween(trigger: Trigger, fromMs: number, toMs: number, limit: number): number {
+  if (toMs < fromMs || limit <= 0) return 0
+  if (trigger.kind === 'interval') return Math.min(limit, Math.floor((toMs - fromMs) / trigger.ms) + 1)
+  if (trigger.kind === 'once') return trigger.at >= fromMs && trigger.at <= toMs ? Math.min(limit, 1) : 0
+  if (trigger.kind === 'external') return 0
+  let cron: Cron | null = null
+  try {
+    cron = new Cron(trigger.expr, { timezone: trigger.timezone })
+    let count = 0
+    let cursor = new Date(fromMs - 1)
+    while (count < limit) {
+      const next = cron.nextRun(cursor)
+      if (!next || next.getTime() > toMs) break
+      count++
+      cursor = next
+    }
+    return count
+  } catch (err) {
+    logger.warn('Could not count cron fires', { expr: trigger.expr, err: (err as Error).message })
+    return limit
+  } finally {
+    cron?.stop()
+  }
 }
 
 /**
@@ -85,6 +152,9 @@ function isScheduleOverdue(schedule: JobScheduleSnapshot, lastRunMs: number | nu
     // Compatibility for rows written before interval nextRun was persisted.
     const anchorMs = lastRunMs ?? Date.parse(schedule.createdAt)
     return anchorMs + trigger.ms <= nowMs
+  }
+  if (trigger.kind === 'external') {
+    return false
   }
   // once: armed in SchedulerService via setTimeout. If it hasn't fired by now,
   // the timer is still pending — not overdue from catch-up's perspective.

@@ -5,6 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ComposerPanelSymbol } from '@renderer/components/composer/quickPanel'
 import type { ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
+import { QuickPanelProvider } from '@renderer/components/QuickPanel/QuickPanelProvider'
+import { QuickPanelView } from '@renderer/components/QuickPanel/QuickPanelView'
+import type { QuickPanelContextType, QuickPanelInputAdapter } from '@renderer/components/QuickPanel/types'
+import { useQuickPanel } from '@renderer/components/QuickPanel/useQuickPanel'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
@@ -15,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   mcpServers: [] as McpServer[],
   mcpServerOptions: [] as Array<{ enabled?: boolean } | undefined>,
   open: vi.fn(),
-  openSettingsTab: vi.fn(),
+  openRoute: vi.fn(),
   registerLaunchers: vi.fn<(launchers: unknown[], footerActions?: unknown[]) => () => void>(() => () => undefined),
   toastError: vi.fn(),
   updateAgent: vi.fn(),
@@ -51,7 +55,7 @@ vi.mock('@renderer/hooks/resourceCatalog', () => ({
 }))
 
 vi.mock('@renderer/components/QuickPanel', () => ({
-  useQuickPanel: () => ({
+  useQuickPanelSession: () => ({
     isVisible: true,
     symbol: ComposerPanelSymbol.McpStatus,
     updateList: mocks.updateList
@@ -63,7 +67,7 @@ vi.mock('@renderer/services/toast', () => ({
 }))
 
 vi.mock('@renderer/services/mainWindowNavigation', () => ({
-  openSettingsTab: mocks.openSettingsTab
+  openRoute: mocks.openRoute
 }))
 
 const editDialogMocks = vi.hoisted(() => ({ openResourceEditDialog: vi.fn() }))
@@ -90,6 +94,7 @@ const translations: Record<string, string> = {
   'settings.mcp.runtimeStatus.connecting': 'Connecting',
   'settings.mcp.runtimeStatus.disabled': 'Disabled',
   'settings.mcp.runtimeStatus.error': 'Error',
+  'settings.mcp.shortTitle': 'MCP',
   'library.config.tools.mode.auto.label': 'Auto',
   'library.config.tools.mode.disabled.label': 'Disabled',
   'library.config.tools.mode.manual.label': 'Manual',
@@ -251,7 +256,7 @@ describe('mcpStatusTool', () => {
       label: mcpServer.name,
       icon: 'mcp'
     }))
-    const launcher = createMcpStatusLauncher(items, t)
+    const launcher = createMcpStatusLauncher(items, t, 'auto')
     const quickPanel = { open: vi.fn() }
     const inputAdapter = {
       deleteTriggerRange: vi.fn(),
@@ -269,6 +274,9 @@ describe('mcpStatusTool', () => {
       triggerInfo: { type: 'input', position: 0, originalText: '/mcp' }
     } as any)
 
+    expect(quickPanel.open).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'MCP / Auto', footerTitle: 'MCP', readOnly: true })
+    )
     expect(inputAdapter.deleteTriggerRange).toHaveBeenCalledWith({ from: 0, to: 4 })
   })
 
@@ -404,6 +412,65 @@ describe('mcpStatusTool', () => {
     expect(resolveMcpConfigTarget({ scope: TopicType.Chat })).toBeNull()
   })
 
+  it('keeps an unmatched draft when Enter is pressed in the MCP toolbar panel', async () => {
+    const listeners = new Set<Parameters<NonNullable<QuickPanelInputAdapter['subscribeInput']>>[0]>()
+    let text = ''
+    const inputAdapter: QuickPanelInputAdapter = {
+      deleteTriggerRange: ({ from, to }) => {
+        text = text.slice(0, from) + text.slice(to)
+      },
+      focus: vi.fn(),
+      getCursorOffset: () => text.length,
+      getText: () => text,
+      insertText: vi.fn(),
+      subscribeInput: (listener) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      }
+    }
+    const current = buildMcpConfigFooterItem({ kind: 'assistant', id: 'assistant-1', initialTab: 'tools.mcp' }, t)!
+    const global = buildMcpGlobalConfigFooterItem(t)
+    let panel: QuickPanelContextType
+    function Harness() {
+      panel = useQuickPanel()
+      return <QuickPanelView inputAdapter={inputAdapter} />
+    }
+    render(
+      <QuickPanelProvider>
+        <Harness />
+      </QuickPanelProvider>
+    )
+    const launcher = createMcpStatusLauncher(
+      [{ id: 'filesystem', label: 'Filesystem', icon: 'mcp', action: vi.fn() }],
+      t,
+      'manual',
+      true
+    )
+    act(() => {
+      launcher.action?.({
+        quickPanel: { ...panel, open: (options) => panel.open({ ...options, footerActions: [current, global] }) },
+        inputAdapter,
+        triggerInfo: { type: 'button', position: 0 },
+        source: 'root-panel'
+      })
+    })
+    const draft = 'Write a summary of the meeting'
+    text = draft
+    act(() => listeners.forEach((listener) => listener({ cause: 'user-input' })))
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true })
+    act(() => {
+      panel.dispatchKeyDown(enter)
+    })
+    expect(enter.defaultPrevented).toBe(true)
+    expect(text).toBe(draft)
+    expect(editDialogMocks.openResourceEditDialog).not.toHaveBeenCalled()
+    expect(mocks.openRoute).not.toHaveBeenCalled()
+    act(() => {
+      panel.dispatchKeyDown(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+    })
+    expect(text).toBe(draft)
+  })
+
   it('builds an accessible MCP footer action that opens the edit dialog', () => {
     expect(buildMcpConfigFooterItem(null, t)).toBeNull()
 
@@ -426,6 +493,6 @@ describe('mcpStatusTool', () => {
 
     action.action({} as any)
 
-    expect(mocks.openSettingsTab).toHaveBeenCalledWith('/settings/mcp/servers')
+    expect(mocks.openRoute).toHaveBeenCalledWith('/app/marketplace/mcp')
   })
 })

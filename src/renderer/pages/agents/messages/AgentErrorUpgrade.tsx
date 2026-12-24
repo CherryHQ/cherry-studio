@@ -8,16 +8,19 @@ import { useLocalAgentVersion } from '@renderer/hooks/agent/useLocalAgentVersion
 import { ipcApi } from '@renderer/ipc'
 import { loggerService } from '@renderer/services/LoggerService'
 import { formatErrorMessage } from '@renderer/utils/error'
+import type { LocalAgentInstallResult } from '@shared/ai/localAgent'
 
 const installErrorKeys = {
   registry: 'local_agents.install_error.registry',
   unsupported: 'local_agents.install_error.unsupported',
   missing_runtime: 'local_agents.install_error.missing_runtime',
   managed_runtime: 'local_agents.install_error.managed_runtime',
+  incompatible_runtime: 'local_agents.install_error.incompatible_runtime',
+  package_resolution: 'local_agents.install_error.package_resolution',
   failed: 'local_agents.install_error.failed',
   not_detected: 'local_agents.install_error.not_detected',
   stopping: 'local_agents.install_error.stopping'
-} as const
+} as const satisfies Record<Extract<LocalAgentInstallResult, { ok: false }>['reason'], string>
 
 const logger = loggerService.withContext('AgentErrorUpgrade')
 

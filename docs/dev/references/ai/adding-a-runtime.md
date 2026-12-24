@@ -247,6 +247,10 @@ These are the choices nothing enforces:
   regression to guard against. See
   [pi driver resource boundary](./agent-session-runtime.md#pi-driver-resource-boundary)
   for the concrete enforcement pattern.
+- **Bind the MCP call in Main.** Adapt the [host gate](./tool-approval.md#live-tool-access)
+  to the SDK's permission protocol. A new adapter needs a reviewed import edge in
+  `scripts/lint/restricted-syntax.mjs`. Exercise `tests/helpers/mcpApprovalCases.ts`
+  and count actual dispatches after denial, cancellation and revocation.
 - **Permission posture matches the shared policy.** Claude Code and Pi Durable use
   `auto` with the same [command policy](./tool-approval.md#shell-command-policy).
   A runtime must evaluate the whole invocation before starting any command, preserve forced

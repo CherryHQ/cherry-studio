@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-07-local-model-hardware-vendors.md
+2026-12-07-local-model-hardware-vendors.md: 847bb4d58e46992ece6b811bcafd6eb2b7dbc7ad
+2026-12-07-local-model-hardware-vendors.zh.md: f583e92d092b96c987c2bbe83a59138229590b03

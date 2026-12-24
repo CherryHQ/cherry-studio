@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { usePersistCache } from '@data/hooks/useCache'
 import { TabIdContext, TabsContext, type Tab, type TabsContextValue } from '@renderer/hooks/tab'
+import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -128,6 +129,13 @@ describe('local agent settings navigation', () => {
     render(<LocalAgentDirectory />)
     expect(screen.getByText('Qoder')).toBeVisible()
     expect(screen.getByText('Qoder CN')).toBeVisible()
+  })
+
+  it('shows WorkBuddy Code when an earlier default name was saved', () => {
+    publishAgent(localAgent('Codebuddy Code', { presetId: 'codebuddy-code' }))
+    render(<LocalAgentDirectory />)
+    expect(screen.getByText('WorkBuddy Code')).toBeVisible()
+    expect(screen.queryByText('Codebuddy Code')).toBeNull()
   })
 
   it('runs TRAE terminal login even when ACP advertises an enterprise PAT method', async () => {
@@ -599,6 +607,32 @@ describe('local agent settings navigation', () => {
     }
   )
 
+  it('shows the exact manual upgrade command tooltip when upgradeHint is provided', async () => {
+    const user = userEvent.setup()
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect')
+        return [{ presetId: 'claude', path: '/opt/homebrew/bin/claude', version: '2.1.325' }] as never
+      if (route === 'ai.local_agents.version')
+        return {
+          current: '2.1.325',
+          latest: '2.1.355',
+          canUpgrade: false,
+          upgradeHint: 'brew upgrade --cask claude-code'
+        }
+      return { models: [] }
+    })
+    const { rerender } = render(<LocalAgentDirectory />)
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'claude', latest: true })
+    )
+    await act(async () => {})
+    rerender(<LocalAgentDirectory />)
+    const upgradeButton = await screen.findByRole('button', { name: '更新到 v2.1.355' })
+    expect(upgradeButton).toBeDisabled()
+    await user.hover(upgradeButton.parentElement!)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('brew upgrade --cask claude-code')
+  })
+
   it('shows the incompatible Copilot installation and its available update without offering a second install', async () => {
     const path = '/usr/local/bin/copilot'
     const version = { current: '0.0.348', latest: '1.0.116', canUpgrade: false }
@@ -867,6 +901,24 @@ describe('local agent settings navigation', () => {
     )
   })
 
+  it.each([
+    ['package_resolution', 'npm error code ETARGET', /包版本.*ETARGET/],
+    ['incompatible_runtime', 'npm error code EBADENGINE', /运行时.*EBADENGINE/]
+  ] as const)('shows %s alongside the installer detail', async (reason, detail, message) => {
+    const presetId = 'deepseek-harness'
+    navigation.search = { id: presetId }
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId, source: 'none' }] as never
+      if (route === 'ai.local_agents.install') return { ok: false, reason, detail }
+      return { models: [] }
+    })
+    const user = userEvent.setup()
+    render(<LocalAgentDirectory />)
+    await user.click(await screen.findByRole('button', { name: '安装' }))
+    expect(await screen.findByText(/npm error code/)).toHaveTextContent(message)
+    expect(screen.queryByText(/网络及安装目录权限/)).not.toBeInTheDocument()
+  })
+
   it.each(['retry', 'uninstall and reinstall'])(
     'can %s after discovery finds an unusable launcher',
     async (recovery) => {
@@ -945,19 +997,34 @@ describe('local agent settings navigation', () => {
     )
   })
 
-  it.each(['matching', 'other', 'none'])('closes settings and reuses an agent tab: %s', async (existing) => {
+  it.each([
+    ['matching', false],
+    ['other', false],
+    ['none', false],
+    ['matching', true],
+    ['none', true],
+    ['pinned-other', true],
+    ['detached', true]
+  ] as const)('opens the agent conversation with Work tab %s and pinned directory %s', async (existing, pinned) => {
+    const user = userEvent.setup()
     publishAgent(localAgent('Claude Code', { presetId: 'claude' }, 'local-claude'))
     MockDataApiUtils.setCustomResponse('/agent-sessions/latest', 'GET', { session: { id: 'target-session' } })
-    let tabs: Tab[] = [{ id: 'settings', type: 'route', title: 'Settings', url: '/settings/local-agents' }]
-    if (existing !== 'none')
+    const source: Tab = pinned
+      ? { id: 'directory', type: 'route', title: 'Agents', url: '/app/local-agents', isPinned: true }
+      : { id: 'settings', type: 'route', title: 'Settings', url: '/settings/local-agents' }
+    let tabs: Tab[] = [source]
+    const detached = existing === 'detached'
+    if (existing !== 'none' && !detached)
       tabs.push({
         id: 'agent-tab',
         type: 'route',
         title: 'Agent',
+        isPinned: existing === 'pinned-other',
         url: `/app/agents?sessionId=${existing === 'matching' ? 'target-session' : 'other-session'}`
       })
-    tabs.push({ id: 'unrelated', type: 'route', title: 'Other', url: '/app/chat' })
-    let activeTabId = 'settings'
+    if (!detached) tabs.push({ id: 'unrelated', type: 'route', title: 'Other', url: '/app/chat' })
+    const pins = tabs.filter((tab) => tab.isPinned)
+    let activeTabId = source.id
     const context: TabsContextValue = {
       tabs,
       activeTabId,
@@ -975,7 +1042,11 @@ describe('local agent settings navigation', () => {
       },
       addTab: vi.fn(),
       closeTab: vi.fn(),
-      openTab: vi.fn(),
+      openTab: (url, options) => {
+        activeTabId = 'new-work'
+        tabs.push({ id: activeTabId, type: 'route', title: options?.title ?? url, url })
+        return activeTabId
+      },
       pinTab: vi.fn(),
       unpinTab: vi.fn(),
       reorderTabs: vi.fn(),
@@ -984,16 +1055,48 @@ describe('local agent settings navigation', () => {
     }
     render(
       <TabsContext value={context}>
-        <TabIdContext value="settings">
-          <LocalAgentDirectory />
+        <TabIdContext value={source.id}>
+          <WindowFrameContext value={{ mode: detached ? 'window' : 'embedded' }}>
+            <LocalAgentDirectory routePath={pinned ? '/app/local-agents' : undefined} />
+          </WindowFrameContext>
         </TabIdContext>
       </TabsContext>
     )
-    await userEvent.click(await screen.findByRole('button', { name: '对话' }))
-    await waitFor(() => expect(tabs.some((tab) => tab.url.startsWith('/settings'))).toBe(false))
-    expect(tabs).toHaveLength(2)
-    expect(tabs.find((tab) => tab.id === activeTabId)?.url).toBe('/app/agents?sessionId=target-session')
+    await user.click(await screen.findByRole('button', { name: '对话' }))
+    if (detached) {
+      await waitFor(() =>
+        expect(ipcApi.request).toHaveBeenCalledWith('navigation.open_route_in_main', {
+          path: '/app/agents?sessionId=target-session'
+        })
+      )
+      expect(tabs).toEqual([source])
+      expect(activeTabId).toBe(source.id)
+      return
+    }
+    await waitFor(() =>
+      expect(tabs.find((tab) => tab.id === activeTabId)?.url).toBe('/app/agents?sessionId=target-session')
+    )
+    expect(tabs.filter((tab) => tab.isPinned)).toEqual(pins)
+    expect(tabs.some((tab) => tab.url.startsWith('/settings'))).toBe(false)
+    expect(tabs).toHaveLength(2 + pins.length)
     expect(tabs.find((tab) => tab.id === 'unrelated')?.url).toBe('/app/chat')
+  })
+
+  it.each([
+    ['Codebuddy Code', 'WorkBuddy Code'],
+    ['CodeBuddy Code', 'WorkBuddy Code'],
+    ['My coding assistant', 'My coding assistant']
+  ])('uses the displayed name when canceling disable for %s', async (savedName, expectedName) => {
+    navigation.search = { id: 'codebuddy-code' }
+    publishAgent(localAgent(savedName, { presetId: 'codebuddy-code' }))
+    vi.mocked(popup.confirm).mockResolvedValueOnce(false)
+    render(<LocalAgentDirectory />)
+
+    const toggle = await screen.findByRole('switch', { name: '启用此智能体' })
+    await userEvent.click(toggle)
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(vi.mocked(popup.confirm).mock.calls.at(-1)?.[0].title).toBe(`停用 ${expectedName} 并归档其对话？`)
+    expect(toggle).toBeChecked()
   })
 
   it.each([
@@ -1175,6 +1278,18 @@ describe('local agent settings navigation', () => {
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Codex'))
   })
 
+  it.each(['/app/local-agents', '/settings/local-agents'] as const)(
+    'keeps the agent directory on %s when selecting Codex',
+    async (routePath) => {
+      render(<LocalAgentDirectory routePath={routePath} />)
+
+      await userEvent.click(screen.getByRole('button', { name: /^Codex ·/ }))
+
+      expect(navigation.navigate).toHaveBeenCalledWith({ to: routePath, search: { id: 'codex' }, replace: true })
+      expect(screen.getByRole('heading', { name: 'Codex' })).toBeVisible()
+    }
+  )
+
   it('keeps a dirty draft on cancellation and follows a retried link only after discard', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<LocalAgentDirectory />)
@@ -1212,7 +1327,7 @@ describe('local agent settings navigation', () => {
     render(
       <LocalAgentDirectory
         getRowMenuItems={(id) =>
-          id === 'codex' ? [{ type: 'item', id: 'pin-codex', label: '固定 Codex', onSelect }] : []
+          id === 'codex' ? [{ type: 'command', id: 'pin-codex', label: '固定 Codex', run: onSelect }] : []
         }
       />
     )

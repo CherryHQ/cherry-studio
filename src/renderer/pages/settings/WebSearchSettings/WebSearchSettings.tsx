@@ -2,6 +2,7 @@ import { type FC, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import {
   SettingDivider,
   SettingGroup,
@@ -86,11 +87,11 @@ const WebSearchSettings: FC = () => {
                     )}
                   </SettingRowTitle>
                   <div className="ml-auto flex min-w-0 max-w-full items-center justify-end gap-3">
-                    <span
-                      className="min-w-0 truncate text-sm text-muted-foreground"
-                      title={selectedEntry.provider.name}>
-                      {selectedEntry.provider.name}
-                    </span>
+                    <OverflowTitle title={selectedEntry.provider.name}>
+                      <span className="min-w-0 truncate text-sm text-muted-foreground">
+                        {selectedEntry.provider.name}
+                      </span>
+                    </OverflowTitle>
                     <Button
                       type="button"
                       variant="outline"

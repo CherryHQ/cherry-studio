@@ -49,7 +49,7 @@ function membershipRegex(pattern: string): RegExp {
  * lowercase, Fireworks `1p5` → `1.5`, strip the namespace prefix and the
  * `:free` / `(free)` / `:cloud` listing suffixes.
  */
-function membershipBaseName(rawModelId: string): string {
+export function normalizeReasoningBaseName(rawModelId: string): string {
   const normalized = rawModelId.toLowerCase().startsWith('accounts/fireworks/models/')
     ? rawModelId.replace(/(\d)p(?=\d)/g, '$1.')
     : rawModelId
@@ -63,7 +63,7 @@ function membershipBaseName(rawModelId: string): string {
 
 /** Test an id against the rule table: profile rules + generic shapes grant membership. */
 export function matchReasoningMembership(rawModelId: string, rules: readonly ReasoningFamilyRule[]): boolean {
-  const id = membershipBaseName(rawModelId)
+  const id = normalizeReasoningBaseName(rawModelId)
   if (NON_REASONING_GUARD.test(id)) return false
   return (
     rules.some((rule) => rule.template !== true && membershipRegex(rule.pattern).test(id)) ||

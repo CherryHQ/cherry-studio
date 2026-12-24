@@ -391,7 +391,8 @@ describe('ThinkingBlock', () => {
       height = 400
       act(() => resize?.())
       expect(panel.scrollTop).toBe(25)
-      panel.scrollTop = 300
+      fireEvent.click(screen.getByRole('button', { name: 'chat.navigation.bottom' }))
+      expect(panel.scrollTop).toBe(300)
       fireEvent.scroll(panel)
       height = 500
       act(() => resize?.())

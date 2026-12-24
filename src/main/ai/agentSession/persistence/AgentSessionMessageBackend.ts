@@ -11,6 +11,10 @@ import type { RootProjectionCheckpoint } from '@data/services/AgentSessionContex
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
+import {
+  externalizePersistedAgentSessionToolMedia,
+  needsAgentSessionToolMediaExternalization
+} from '@main/ai/contextBuild/toolMediaStore'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
 import type { AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
@@ -48,11 +52,13 @@ export interface AgentSessionMessageBackendOptions {
 
 export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db'> {
   readonly kind = 'agents-db'
+  readonly assistantMessageId: string
   readonly canPersistEmptyTerminal = true
   readonly canPersistEmptySuccessTerminal = true
   readonly afterPersist?: (finalMessage: CherryUIMessage) => Promise<void>
 
   constructor(private readonly opts: AgentSessionMessageBackendOptions) {
+    this.assistantMessageId = opts.assistantMessageId
     this.afterPersist = opts.afterPersist
   }
 
@@ -69,7 +75,7 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
       }
     }
     const projection = this.opts.projection?.()
-    const messageId = finalMessage?.id ?? this.opts.assistantMessageId
+    const messageId = this.opts.assistantMessageId
     const partBody = this.opts.partBody?.(messageId) ?? MessagePartBody.fromFreshParts(finalMessage?.parts ?? [])
     const save = (runtimeAnchor?: RuntimeForkAnchor) => {
       const contextId = this.opts.contextId?.()
@@ -107,6 +113,15 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
       saved = save()
     }
     this.opts.onPersisted?.()
+    if (needsAgentSessionToolMediaExternalization(partBody)) {
+      void externalizePersistedAgentSessionToolMedia(this.opts.sessionId, saved.id).catch((error) => {
+        logger.warn('Failed to externalize persisted agent session tool media', {
+          sessionId: this.opts.sessionId,
+          messageId: saved.id,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      })
+    }
     return {
       messageId: saved.id,
       messageRevision: String(Date.parse(saved.updatedAt)),

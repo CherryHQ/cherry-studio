@@ -437,6 +437,51 @@ export function hydrateAgentSessionMessageRowsTx<
   })
 }
 
+export function hydrateAgentSessionMessagePartRefsTx(
+  db: DbOrTx,
+  messageId: string,
+  parts: CherryMessagePart[],
+  partIds: readonly string[] | undefined,
+  shouldHydratePart: (part: CherryMessagePart) => boolean
+): CherryMessagePart[] {
+  const candidates: Array<{ index: number; part: TerminalTool; refPartId: string }> = []
+  for (const [index, part] of parts.entries()) {
+    if (!hasDeferredResult(part) || !shouldHydratePart(part)) continue
+    candidates.push({ index, part, refPartId: deferredToolRefPartId(part) ?? partIds?.[index] ?? '' })
+  }
+  if (candidates.length === 0) return parts
+
+  const toolCallIds = [...new Set(candidates.map((c) => c.part.toolCallId))]
+  const outputsByKey = new Map<string, unknown>()
+  for (let i = 0; i < toolCallIds.length; i += SQLITE_INARRAY_CHUNK) {
+    const rows = db
+      .select({ toolCallId: toolOutputs.toolCallId, partId: toolOutputs.partId, output: toolOutputs.output })
+      .from(toolOutputs)
+      .where(
+        and(
+          eq(toolOutputs.messageId, messageId),
+          inArray(toolOutputs.toolCallId, toolCallIds.slice(i, i + SQLITE_INARRAY_CHUNK))
+        )
+      )
+      .all()
+    for (const row of rows) {
+      outputsByKey.set(`${row.toolCallId}\0${row.partId}`, row.output)
+    }
+  }
+
+  let hydratedParts: CherryMessagePart[] | undefined
+  for (const { index, part, refPartId } of candidates) {
+    const specificKey = refPartId ? `${part.toolCallId}\0${refPartId}` : undefined
+    const legacyKey = `${part.toolCallId}\0`
+    const key =
+      specificKey && outputsByKey.has(specificKey) ? specificKey : outputsByKey.has(legacyKey) ? legacyKey : undefined
+    if (!key) continue
+    hydratedParts ??= [...parts]
+    hydratedParts[index] = hydrateResult(part, outputsByKey.get(key))
+  }
+  return hydratedParts ?? parts
+}
+
 export function ensureAgentSessionRootTx(db: DbOrTx, sessionId: string): string {
   const root = db
     .select({ id: messages.id })

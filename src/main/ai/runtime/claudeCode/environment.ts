@@ -49,23 +49,7 @@ const AUTO_COMPACT_ESTIMATE_MARGIN = 0.02
 // so re-measure them on SDK upgrades.
 const MAX_REQUESTED_OUTPUT_TOKENS = 128_000
 const DEFAULT_REQUESTED_OUTPUT_TOKENS = 32_000
-/**
- * Percentage of the auto-compact window at which compaction triggers, passed
- * through `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` (integer 1-100, not a 0-1 fraction).
- *
- * The knob only ever lowers the threshold — the CLI ignores values above its own
- * default (https://code.claude.com/docs/en/env-vars). So this is a ceiling, not a
- * setting: compaction starts at 80% of the window *or earlier*, never later. That
- * one-way behavior is what makes a flat default safe to ship for every model.
- *
- * Left at the CLI's default, compaction starts late enough that a turn whose tool
- * results land in one burst can jump the remaining headroom and fail outright —
- * and a failed turn cannot compact its way out, because compaction replays the
- * same oversized history. 80 keeps roughly a fifth of the window as landing room.
- *
- * Deliberate ceiling: one flat percentage for every model. Make it per-model if
- * agents on small windows start compacting too eagerly to make progress.
- */
+// Only used when the model has no usable window for an explicit budget.
 export const AUTO_COMPACT_TRIGGER_PCT = 80
 
 // Providers bill `input + max_tokens` against the context limit, so history can only occupy
@@ -101,13 +85,69 @@ export function resolveRequestedOutputTokens(
     typeof maxOutputTokens === 'number' && Number.isInteger(maxOutputTokens) && maxOutputTokens > 0
       ? maxOutputTokens
       : DEFAULT_REQUESTED_OUTPUT_TOKENS
-  // A floored budget still has to leave room for the request; the bound never drops below the CLI's
-  // own default, which at the inclusive window floor would otherwise pin a single token.
-  const inputRoom =
-    typeof contextWindow === 'number' && Number.isInteger(contextWindow)
-      ? Math.max(contextWindow - MIN_AUTO_COMPACT_WINDOW, DEFAULT_REQUESTED_OUTPUT_TOKENS)
-      : Number.POSITIVE_INFINITY
-  return Math.min(declared, MAX_REQUESTED_OUTPUT_TOKENS, inputRoom)
+  const ceiling =
+    contextWindow !== undefined && contextWindow >= 1_000_000
+      ? Math.min(Math.floor(contextWindow * 0.15), 65_536)
+      : DEFAULT_REQUESTED_OUTPUT_TOKENS
+  return Math.min(declared, ceiling)
+}
+
+// The bundled CLI applies the percentage after its 13K reply allowance, and can only lower its trigger.
+export function resolveCompactPercent(
+  contextWindow: number | undefined,
+  output: number,
+  window: number | undefined,
+  percent: number | undefined
+) {
+  if (window === undefined || contextWindow === undefined) return percent ?? AUTO_COMPACT_TRIGGER_PCT
+  if (percent === undefined) return undefined
+  const target = Math.floor(((contextWindow - output) * percent) / 100)
+  return Math.max(1, Math.min(100, Math.floor((target * 100) / (window - 13_000))))
+}
+
+export const TOOL_SEARCH_ENV_KEY = 'ENABLE_TOOL_SEARCH'
+const TOOL_SEARCH_DEFAULT_VALUE = 'auto'
+
+/**
+ * Normalize an explicit `ENABLE_TOOL_SEARCH` value to the SDK-documented form.
+ *
+ * Accepted (case-insensitive, surrounding whitespace ignored): `true`, `false`,
+ * `auto`, `auto:<percent>` (e.g. `auto:5`). Returns the canonical value, or
+ * `undefined` for empty/invalid input. Empty string means "unset" (SDK default);
+ * callers treat it as an explicit removal rather than falling back to `auto`.
+ * https://code.claude.com/docs/en/agent-sdk/tool-search
+ */
+export function normalizeToolSearchEnvValue(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (trimmed === '') return undefined
+  const lower = trimmed.toLowerCase()
+  if (lower === 'true' || lower === 'false' || lower === 'auto') return lower
+  const autoMatch = /^auto:(\d+)$/.exec(lower)
+  if (autoMatch) return `auto:${autoMatch[1]}`
+  return undefined
+}
+
+function findEnvKeyCaseInsensitive(obj: Record<string, unknown> | undefined, targetUpper: string): string | undefined {
+  if (!obj || typeof obj !== 'object') return undefined
+  return Object.keys(obj).find((key) => key.toUpperCase() === targetUpper)
+}
+
+/**
+ * Resolve the subprocess `ENABLE_TOOL_SEARCH` before agent overrides are merged.
+ *
+ * Precedence: valid login-shell value (e.g. a user-level `HKCU\Environment`
+ * escape hatch) wins over Cherry's `auto` default; an explicit agent
+ * `env_vars` value (handled in `buildEnvironment`) wins over both. An explicit
+ * empty string unsets the variable so the SDK default applies.
+ */
+export function resolveDefaultToolSearchEnvValue(
+  loginShellEnv: Record<string, string | undefined>
+): string | undefined {
+  const loginKey = findEnvKeyCaseInsensitive(loginShellEnv, TOOL_SEARCH_ENV_KEY)
+  const loginRaw = loginKey ? loginShellEnv[loginKey] : undefined
+  if (typeof loginRaw === 'string' && loginRaw.trim() === '') return undefined
+  return normalizeToolSearchEnvValue(loginRaw) ?? TOOL_SEARCH_DEFAULT_VALUE
 }
 
 export function resolveClaudeExecutablePath(): string {
@@ -155,11 +195,12 @@ export async function buildEnvironment(
     ELECTRON_RUN_AS_NODE: '1',
     ELECTRON_NO_ATTACH_CONSOLE: '1',
     CLAUDE_CONFIG_DIR: application.getPath('feature.agents.claude.root'),
-    ENABLE_TOOL_SEARCH: 'auto',
+    ENABLE_TOOL_SEARCH: resolveDefaultToolSearchEnvValue(loginShellEnv),
     CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
     // The stream adapter's background-work release waits for `session_state_changed: idle`
     // (ClaudeRuntimeState.ts), which the CLI only emits when this flag is set.
     CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+    CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1',
     CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT: '1',
     CHERRY_STUDIO_BUN_PATH: bunPath,
     CHERRY_STUDIO_SKILLS_DIR: application.getPath('feature.agents.skills'),
@@ -170,8 +211,18 @@ export async function buildEnvironment(
     CLAUDE_AGENT_SDK_CLIENT_APP: `cherry-studio/${app.getVersion()}`,
     ...(customGitBashPath ? { CLAUDE_CODE_GIT_BASH_PATH: customGitBashPath } : {})
   }
+  // The literal above always writes the canonical uppercase key; drop any
+  // case-variant copy inherited from the login shell so the subprocess sees one value.
+  for (const key of Object.keys(env)) {
+    if (key !== TOOL_SEARCH_ENV_KEY && key.toUpperCase() === TOOL_SEARCH_ENV_KEY) delete env[key]
+  }
+  if (env[TOOL_SEARCH_ENV_KEY] === undefined) delete env[TOOL_SEARCH_ENV_KEY]
 
   // Merge user-defined env vars with blocked list
+  // `ENABLE_TOOL_SEARCH` is intentionally NOT blocked: an explicit agent value is the
+  // user-side remedy when the SDK defers MCP tools without a usable loader (#26728).
+  // Precedence: explicit agent `env_vars` > login-shell value > Cherry `auto` default.
+  // An explicit empty string unsets the variable so the SDK default applies.
   const userEnvVars = agent.configuration?.env_vars
   if (userEnvVars && typeof userEnvVars === 'object') {
     const BLOCKED_ENV_KEYS = new Set([
@@ -188,7 +239,6 @@ export async function buildEnvironment(
       'CLAUDE_CODE_USE_BEDROCK',
       'CLAUDE_CODE_USE_VERTEX',
       'CLAUDE_CODE_GIT_BASH_PATH',
-      'ENABLE_TOOL_SEARCH',
       'CHERRY_STUDIO_NODE_PROXY_RULES',
       'CHERRY_STUDIO_NODE_PROXY_BYPASS_RULES',
       'CHERRY_STUDIO_BUN_PATH',
@@ -199,7 +249,24 @@ export async function buildEnvironment(
       'CONSTRUCTOR',
       'PROTOTYPE'
     ])
+    const agentToolSearchKey = findEnvKeyCaseInsensitive(userEnvVars, TOOL_SEARCH_ENV_KEY)
+    if (agentToolSearchKey !== undefined) {
+      const raw = userEnvVars[agentToolSearchKey]
+      if (typeof raw === 'string' && raw.trim() === '') {
+        delete env[TOOL_SEARCH_ENV_KEY]
+        if (agentToolSearchKey !== TOOL_SEARCH_ENV_KEY) delete env[agentToolSearchKey]
+      } else {
+        const normalized = normalizeToolSearchEnvValue(raw)
+        if (normalized !== undefined) {
+          env[TOOL_SEARCH_ENV_KEY] = normalized
+          if (agentToolSearchKey !== TOOL_SEARCH_ENV_KEY) delete env[agentToolSearchKey]
+        } else {
+          logger.warn('Ignoring invalid ENABLE_TOOL_SEARCH agent override', { key: agentToolSearchKey, raw })
+        }
+      }
+    }
     for (const [key, value] of Object.entries(userEnvVars)) {
+      if (key.toUpperCase() === TOOL_SEARCH_ENV_KEY) continue
       if (BLOCKED_ENV_KEYS.has(key.toUpperCase())) {
         logger.warn('Blocked user env var override', { key })
       } else if (typeof value === 'string') {

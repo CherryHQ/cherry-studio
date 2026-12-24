@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -13,6 +12,8 @@ import {
 
 import {
   cloneHistoryData,
+  leaseResource,
+  type ResourceLease,
   runtimeId,
   type CompactThread,
   type InputFact,
@@ -27,6 +28,7 @@ import {
   type ThreadContextUsage,
   type SubmitResult
 } from '@cherrystudio/agent-runtime'
+import { spawnAgentChild } from '@cherrystudio/agent-runtime/stdio'
 
 import { readArchive, type NativeArchiveEntry } from './archive'
 import { normalizeContextUsage } from './contextUsage'
@@ -94,7 +96,10 @@ export class ClaudeOwner {
       'input_tokens' | 'cache_read_input_tokens' | 'cache_creation_input_tokens'
     >
   > = {}
-  private sdk?: Query
+  private queryLease?: ResourceLease<Query>
+  private get sdk() {
+    return this.queryLease?.resource
+  }
   private pump?: Promise<void>
   private exited = false
   private drained = false
@@ -106,6 +111,7 @@ export class ClaudeOwner {
   private readonly archives = new Map<string, ClaudeArchive>()
   private reading?: Promise<boolean>
   private buffered?: SDKMessage[]
+  private knownSkills?: ReadonlySet<string>
 
   constructor(
     private readonly runtime: ClaudeCodeRuntimeOptions,
@@ -119,11 +125,15 @@ export class ClaudeOwner {
     this.projection(sessionId)
   }
 
+  setKnownSkills(skills: ReadonlySet<string>): void {
+    this.knownSkills = skills
+  }
+
   projection(sessionId: string, agentId?: string): ClaudeProjection {
     const thread = claudeThread(this.runtime.backendId, sessionId, agentId)
     let projection = this.projections.get(thread.id)
     if (!projection) {
-      projection = new ClaudeProjection(thread, this.report)
+      projection = new ClaudeProjection(thread, this.report, () => this.knownSkills)
       this.projections.set(thread.id, projection)
     }
     return projection
@@ -203,12 +213,11 @@ export class ClaudeOwner {
     }
   }
 
-  private contextWindow(model: string): number | undefined {
-    const native = this.contextWindows.get(model)
-    if (native !== undefined) return native
+  private contextBudget(model: string) {
     const declared = this.runtime.contextWindow
     const normalize = (id: string) => id.replace(/\[1m\]$/i, '')
-    return declared && normalize(declared.model) === normalize(model) ? declared.tokens : undefined
+    if (declared && normalize(declared.model) === normalize(model)) return declared
+    return { tokens: this.contextWindows.get(model), outputReservation: undefined }
   }
 
   async contextUsage(projection: ClaudeProjection): Promise<OperationResult<ThreadContextUsage>> {
@@ -220,7 +229,8 @@ export class ClaudeOwner {
     let result: OperationResult<ThreadContextUsage>
     try {
       const native = await this.sdk.getContextUsage()
-      const value = normalizeContextUsage(native, this.contextWindow(native.model))
+      const budget = this.contextBudget(native.model)
+      const value = normalizeContextUsage(native, budget.tokens, budget.outputReservation)
       result = {
         status: 'confirmed',
         value: { ...value, revision: `${this.activeSession}:${epoch}:${value.revision}` }
@@ -244,7 +254,7 @@ export class ClaudeOwner {
       this.exit = warm.exited.then(() => {
         this.exited = true
       })
-    this.sdk = warm
+    const sdk = warm
       ? warm.query.query(this.inputStream())
       : query({
           prompt: this.inputStream(),
@@ -259,12 +269,10 @@ export class ClaudeOwner {
             spawnClaudeCodeProcess: (options) => {
               const child = nativeSpawn
                 ? nativeSpawn(options)
-                : spawn(options.command, options.args, {
+                : spawnAgentChild(options.command, options.args, {
                     cwd: options.cwd,
                     env: options.env,
-                    signal: options.signal,
-                    stdio: ['pipe', 'pipe', 'pipe'],
-                    windowsHide: true
+                    signal: options.signal
                   })
               if (!nativeSpawn && 'stderr' in child) {
                 const stderr = child.stderr as NodeJS.ReadableStream
@@ -290,9 +298,10 @@ export class ClaudeOwner {
             }
           }
         })
+    this.queryLease = leaseResource('isolated', { ownership: 'owned', resource: sdk, close: async () => sdk.close() })
     this.pump = (async () => {
       try {
-        for await (const message of this.sdk!) {
+        for await (const message of sdk) {
           if (this.buffered) this.buffered.push(message)
           else await this.consume(message)
         }
@@ -354,7 +363,7 @@ export class ClaudeOwner {
         parent_tool_use_id: null,
         session_id: this.activeSession
       }
-      if (policy !== 'steer') projection.control.beginTurn()
+      if (policy !== 'steer') projection.control.startForegroundInput(uuid)
       if (uuid !== inputId) this.nativeInputIds.set(inputId, uuid)
       this.inputs.set(uuid, input)
       this.queue.push({ input, message, resolve })
@@ -602,8 +611,7 @@ export class ClaudeOwner {
           case 'refused':
             break
           default: {
-            const exhaustive: never = message
-            void exhaustive
+            message satisfies never
           }
         }
         input.projection.publish([], { source: 'live', message })
@@ -672,7 +680,7 @@ export class ClaudeOwner {
       const usage =
         event.type === 'message_start' ? event.message.usage : event.type === 'message_delta' ? event.usage : undefined
       const model = this.contextModel ?? this.config.model
-      const window = model ? this.contextWindow(model) : undefined
+      const budget = model ? this.contextBudget(model) : undefined
       if (event.type === 'message_start') this.liveInputUsage = {}
       if (usage) {
         for (const key of ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'] as const)
@@ -689,7 +697,10 @@ export class ClaudeOwner {
             status: 'confirmed',
             value: {
               model,
-              ...(window === undefined ? {} : { contextWindow: window }),
+              ...(budget?.tokens !== undefined && { contextWindow: budget.tokens }),
+              ...(budget?.outputReservation !== undefined && {
+                outputReservation: { tokens: budget.outputReservation, precision: 'reported' as const }
+              }),
               revision: `${this.activeSession}:${this.contextEpoch}:${message.uuid}`,
               basis: 'last-request',
               used: { tokens, precision: 'reported' }
@@ -757,10 +768,10 @@ export class ClaudeOwner {
         case 'elicitation_complete':
         case 'mirror_error':
         case 'informational':
+        case 'session_writes_lost':
           break
         default: {
-          const exhaustive: never = message
-          void exhaustive
+          message satisfies never
         }
       }
     } else if (message.type === 'result') {
@@ -779,12 +790,12 @@ export class ClaudeOwner {
         case 'prompt_suggestion':
           break
         default: {
-          const exhaustive: never = message
-          void exhaustive
+          message satisfies never
         }
       }
     }
     const steers: string[] = []
+    const boundaryInputUuids: string[] = []
     const requesting = message.type === 'system' && message.subtype === 'status' && message.status === 'requesting'
     if (message.type === 'assistant' || message.type === 'stream_event' || message.type === 'result' || requesting) {
       // Request membership precedes streamed content; reply UUIDs may still describe the original turn.
@@ -798,6 +809,7 @@ export class ClaudeOwner {
         if (typeof uuid !== 'string') continue
         const input = this.inputs.get(uuid)
         if (!input) continue
+        boundaryInputUuids.push(uuid)
         if (input.steer && !input.boundary) {
           input.boundary = true
           steers.push(input.state.inputId)
@@ -826,7 +838,8 @@ export class ClaudeOwner {
       steers.length ? [{ type: 'input-boundary', inputIds: steers }] : [],
       compactedContext && message.type === 'system' && message.subtype === 'compact_boundary'
         ? await this.compactionSummary(message.session_id, message.uuid)
-        : undefined
+        : undefined,
+      steers.length ? boundaryInputUuids : undefined
     )
   }
 
@@ -966,7 +979,7 @@ export class ClaudeOwner {
     this.closing = true
     this.wake?.()
     this.failPending()
-    this.sdk?.close()
+    await this.queryLease?.release()
     if (this.sdk) {
       let timeout: ReturnType<typeof setTimeout> | undefined
       await Promise.race([
@@ -975,7 +988,7 @@ export class ClaudeOwner {
           await this.exit
         })(),
         new Promise<void>((resolve) => {
-          // SDK 0.3.311 escalates after 2s + 5s; allow exit delivery and source drain afterward.
+          // The SDK escalates after 2s + 5s. Allow exit delivery and source drain afterward.
           timeout = setTimeout(resolve, 10_000)
         })
       ])

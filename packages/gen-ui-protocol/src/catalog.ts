@@ -89,6 +89,9 @@ export interface GenUiComponentDefinition {
 /**
  * Every component a stored UI may contain. Props expose design tokens only, never colors, CSS or class
  * names. The catalog only grows: a new prop is optional and its default reproduces the old behavior.
+ *
+ * Models write props in this order and readers draw them as they arrive, so the tokens that decide how
+ * a component looks come before its content.
  */
 export const genUiCatalog = {
   Stack: {
@@ -119,9 +122,9 @@ export const genUiCatalog = {
       'Bordered neutral surface grouping related content, with an optional title and description. ' +
       'To call out a notice, tip or warning, use Alert instead.',
     props: z.strictObject({
+      padding: z.enum(['sm', 'md', 'lg']).default('md'),
       title: z.string().optional(),
-      description: z.string().optional(),
-      padding: z.enum(['sm', 'md', 'lg']).default('md')
+      description: z.string().optional()
     })
   },
   Tabs: {
@@ -143,11 +146,11 @@ export const genUiCatalog = {
     container: false,
     description: 'A run of text.',
     props: z.strictObject({
-      text: z.string(),
       variant: z.enum(['title', 'heading', 'body', 'caption', 'code']).default('body'),
       tone: textTone.default('default'),
       weight: z.enum(['regular', 'medium', 'semibold', 'bold']).optional(),
-      align: z.enum(['start', 'center', 'end']).optional()
+      align: z.enum(['start', 'center', 'end']).optional(),
+      text: z.string()
     })
   },
   Icon: {
@@ -169,19 +172,19 @@ export const genUiCatalog = {
       'A picture, as one part of a larger UI, such as at the top of a Card; a single picture on its own belongs in ' +
       'Markdown. To show one beside text, put both in a horizontal Stack and set size to thumbnail.',
     props: z.strictObject({
+      // Described before the default, because the tool schema keeps only what is inside it.
+      aspect: z
+        .enum(['auto', 'square', 'landscape'])
+        .describe('auto keeps the original shape; the others crop to one shape, so pictures in a Grid line up.')
+        .default('auto'),
+      size: z.enum(['thumbnail', 'full']).default('full'),
       src: z
         .string()
         .describe(
           'An http(s) URL, or in an Agent session the path of an image file. Use only an address that the user ' +
             'or a tool result gave you; never guess one.'
         ),
-      alt: z.string().describe('What the picture shows. It is read aloud, and shown when the picture cannot load.'),
-      // Described before the default, because the tool schema keeps only what is inside it.
-      aspect: z
-        .enum(['auto', 'square', 'landscape'])
-        .describe('auto keeps the original shape; the others crop to one shape, so pictures in a Grid line up.')
-        .default('auto'),
-      size: z.enum(['thumbnail', 'full']).default('full')
+      alt: z.string().describe('What the picture shows. It is read aloud, and shown when the picture cannot load.')
     })
   },
   Metric: {
@@ -221,17 +224,15 @@ export const genUiCatalog = {
     container: false,
     description: 'Callout for a notice, tip, warning or error.',
     props: z.strictObject({
+      tone: z.enum(['info', 'success', 'warning', 'error']).default('info'),
       title: z.string().optional(),
-      text: z.string(),
-      tone: z.enum(['info', 'success', 'warning', 'error']).default('info')
+      text: z.string()
     })
   },
   Table: {
     group: 'display',
     container: false,
-    description:
-      'Data table, as one part of a larger UI; a table on its own belongs in Markdown. Each row maps column keys ' +
-      'to cell values.',
+    description: 'Data table. Each row maps column keys to cell values.',
     props: z.strictObject({
       columns: z
         .array(z.strictObject({ key: z.string(), label: z.string(), align: z.enum(['start', 'end']).optional() }))
@@ -242,11 +243,10 @@ export const genUiCatalog = {
   List: {
     group: 'display',
     container: false,
-    description:
-      'Bulleted or numbered list of short items, as one part of a larger UI; a list on its own belongs in Markdown.',
+    description: 'Bulleted or numbered list of short items.',
     props: z.strictObject({
-      items: z.array(z.string()).min(1),
-      ordered: z.boolean().optional()
+      ordered: z.boolean().optional(),
+      items: z.array(z.string()).min(1)
     })
   },
   Divider: {
@@ -263,12 +263,12 @@ export const genUiCatalog = {
       'for pie give categories and a single series.',
     props: z.strictObject({
       type: z.enum(['bar', 'line', 'pie']),
-      title: z.string().optional(),
-      categories: z.array(z.string()).min(1),
-      series: z.array(z.strictObject({ name: z.string(), values: z.array(z.number()) })).min(1),
       height: z.enum(['sm', 'md', 'lg']).default('md'),
       stacked: z.boolean().optional(),
-      horizontal: z.boolean().optional()
+      horizontal: z.boolean().optional(),
+      title: z.string().optional(),
+      categories: z.array(z.string()).min(1),
+      series: z.array(z.strictObject({ name: z.string(), values: z.array(z.number()) })).min(1)
     })
   },
   Input: {
@@ -276,9 +276,9 @@ export const genUiCatalog = {
     container: false,
     description: 'Text field. Set multiline for longer answers.',
     props: z.strictObject({
+      multiline: z.boolean().optional(),
       ...field,
       placeholder: z.string().optional(),
-      multiline: z.boolean().optional(),
       defaultValue: z.string().optional()
     })
   },
@@ -299,8 +299,8 @@ export const genUiCatalog = {
     description: 'Visible list of options; pick one.',
     props: z.strictObject({
       ...field,
-      options,
       direction: z.enum(['vertical', 'horizontal']).default('vertical'),
+      options,
       defaultValue: z.string().optional()
     })
   },

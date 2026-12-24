@@ -57,7 +57,7 @@ export const deepseekResponsesToolOrderFeature: RequestFeature = {
   name: 'deepseek-responses-tool-order',
   applies: (scope) =>
     getReplayEndpoint(scope.endpointType, scope.sdkConfig) === ENDPOINT_TYPE.OPENAI_RESPONSES &&
-    isDeepSeekModel(scope.model),
+    isDeepSeekModel(scope.model, scope.provider),
   contributeModelAdapters: () => [
     definePlugin({
       name: 'deepseek-responses-tool-order',

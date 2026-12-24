@@ -52,13 +52,13 @@ export class ProviderAuthConfigOAuthTokenStore implements OAuthTokenStore {
   async clear(
     providerId: string,
     options?: { disableProvider?: boolean; expectedRefreshToken?: string }
-  ): Promise<void> {
+  ): Promise<boolean> {
     // Conditional clear (terminal refresh failure): skip if this is no longer
     // the session that failed — a re-login during the failed refresh must
     // survive. Same synchronous read-then-write atomicity as `set`.
     if (options?.expectedRefreshToken !== undefined) {
       const current = providerService.getAuthConfig(providerId)
-      if (current?.type !== 'oauth' || current.refreshToken !== options.expectedRefreshToken) return
+      if (current?.type !== 'oauth' || current.refreshToken !== options.expectedRefreshToken) return false
     }
     // Reset auth back to api-key mode (drops the OAuth tokens). Only flip
     // `isEnabled` when the caller owns the provider's enablement — see the
@@ -68,5 +68,6 @@ export class ProviderAuthConfigOAuthTokenStore implements OAuthTokenStore {
       authConfig: { type: 'api-key' },
       ...(options?.disableProvider ? { isEnabled: false } : {})
     })
+    return true
   }
 }

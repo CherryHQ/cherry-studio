@@ -41,6 +41,20 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
+it('uses bundled local releases with older snapshots and invalidates a remote release on replacement', () => {
+  const localModels = { version: 'bundled', models: [], officialProfiles: [] }
+  const paths = { models: 'models.json', providers: 'providers.json', providerModels: 'provider-models.json' }
+  const old = new RegistryLoader(paths, { fallbacks: { localModels } })
+  expect(old.loadLocalModels()?.version).toBe('bundled')
+  const file = write('local-models.json', { ...localModels, version: 'remote' })
+  const loader = new RegistryLoader({ ...paths, localModels: file }, { fallbacks: { localModels } })
+  expect(loader.loadLocalModels()?.version).toBe('remote')
+  write('local-models.json', { version: 'broken' })
+  loader.invalidate()
+  expect(loader.loadLocalModels()?.version).toBe('bundled')
+  loader.invalidate()
+})
+
 describe('RegistryLoader override index — duplicate canonical modelId', () => {
   const undated = { providerId: 'tokenhub', modelId: 'deepseek-v4-flash', apiModelId: 'deepseek-v4-flash' }
   const dated = {
@@ -71,6 +85,20 @@ describe('RegistryLoader override index — duplicate canonical modelId', () => 
   })
 })
 
+it('uses bundled local releases with older snapshots and invalidates a remote release on replacement', () => {
+  const localModels = { version: 'bundled', models: [], officialProfiles: [] }
+  const paths = { models: 'models.json', providers: 'providers.json', providerModels: 'provider-models.json' }
+  const old = new RegistryLoader(paths, { fallbacks: { localModels } })
+  expect(old.loadLocalModels()?.version).toBe('bundled')
+  const file = write('local-models.json', { ...localModels, version: 'remote' })
+  const loader = new RegistryLoader({ ...paths, localModels: file }, { fallbacks: { localModels } })
+  expect(loader.loadLocalModels()?.version).toBe('remote')
+  write('local-models.json', { version: 'broken' })
+  loader.invalidate()
+  expect(loader.loadLocalModels()?.version).toBe('bundled')
+  loader.invalidate()
+})
+
 describe('RegistryLoader override index — exact apiModelId vs normalized collision', () => {
   // normalizeModelId strips the size suffix, so every size collapses to one normalized key
   // (`google.gemma-3-27b-it` and `gemma-3-12b-it` both → `gemma-3-it`). An exact provider SDK id must
@@ -92,6 +120,20 @@ describe('RegistryLoader override index — exact apiModelId vs normalized colli
     const loader = newLoader(rows)
     expect(loader.findOverride('aws-bedrock', 'gemma-3-12b-it')?.apiModelId).toBe('google.gemma-3-12b-it')
   })
+})
+
+it('uses bundled local releases with older snapshots and invalidates a remote release on replacement', () => {
+  const localModels = { version: 'bundled', models: [], officialProfiles: [] }
+  const paths = { models: 'models.json', providers: 'providers.json', providerModels: 'provider-models.json' }
+  const old = new RegistryLoader(paths, { fallbacks: { localModels } })
+  expect(old.loadLocalModels()?.version).toBe('bundled')
+  const file = write('local-models.json', { ...localModels, version: 'remote' })
+  const loader = new RegistryLoader({ ...paths, localModels: file }, { fallbacks: { localModels } })
+  expect(loader.loadLocalModels()?.version).toBe('remote')
+  write('local-models.json', { version: 'broken' })
+  loader.invalidate()
+  expect(loader.loadLocalModels()?.version).toBe('bundled')
+  loader.invalidate()
 })
 
 describe('RegistryLoader override index — prefixed id resolves to its own size, not a same-family sibling', () => {

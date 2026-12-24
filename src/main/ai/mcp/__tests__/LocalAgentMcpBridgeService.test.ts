@@ -3,6 +3,7 @@ import http from 'node:http'
 import { createInterface } from 'node:readline'
 
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -11,6 +12,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentProviderService } from '@data/services/AgentProviderService'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 import type { AutomationAccess, AutomationOwner } from '@main/services/automation/contracts'
 
@@ -19,6 +21,7 @@ import { LocalAgentMcpBridgeService } from '../LocalAgentMcpBridgeService'
 
 describe('LocalAgentMcpBridgeService', () => {
   const dbh = setupTestDatabase()
+  const present = vi.fn()
   let bridge: LocalAgentMcpBridgeService
   let terminal: Emitter<never>
   let idle: Emitter<never>
@@ -65,6 +68,11 @@ describe('LocalAgentMcpBridgeService', () => {
       }
       if (name === 'AgentSessionRuntimeService') {
         return {
+          getInteractionState: () => ({
+            currentTurn: liveMessageId ? 'interactive' : 'none',
+            userResponse: liveMessageId ? 'stream' : 'unavailable'
+          }),
+          presentLocalToolApproval: present,
           getLiveAssistantMessageId: () => liveMessageId,
           onTurnTerminal: terminal.event,
           onRuntimeIdle: idle.event
@@ -166,6 +174,33 @@ describe('LocalAgentMcpBridgeService', () => {
     shim.send({ method: 'notifications/initialized' })
   }
 
+  it('requires the host answer for each manual browser request over the leased HTTP endpoint', async () => {
+    mockBuiltinPlugins([], { 'builtin.browser': { tools: { mcp: { js: { autoApprove: false } } } } })
+    const lease = await bridge.issueBrowserLease({ sessionId: 'session-1', agentId: 'agent-1' })
+    const client = new Client({ name: 'manual', version: '1.0.0' })
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(lease.url), { requestInit: { headers: { ...lease.headers } } })
+    )
+    try {
+      for (const approved of [false, true]) {
+        present.mockClear()
+        const call = client.callTool({ name: 'js', arguments: { code: '1+1' } })
+        await vi.waitFor(() => expect(present).toHaveBeenCalledTimes(1))
+        expect(capturedAccess).toBeUndefined()
+        const [session, request] = present.mock.lastCall!
+        expect(session).toBe('session-1')
+        expect(request).toMatchObject({ toolName: 'mcp__automation__js', input: { code: '1+1' } })
+        toolApprovalRegistry.dispatch(request.approvalId, { approved })
+        const result = await call
+        expect(Boolean(result.isError)).toBe(!approved)
+      }
+      expect(capturedAccess?.browser).toBe(true)
+    } finally {
+      await client.close()
+      await lease.dispose()
+    }
+  })
+
   it('enforces Bearer token, Host, Origin, browser-only exposure, read-only propagation, and lease disposal', async () => {
     let readOnly = false
     let browserAllowed = true
@@ -242,9 +277,13 @@ describe('LocalAgentMcpBridgeService', () => {
       expect(capturedAccess).toEqual({ browser: true, computer: false, browserReadOnly: true })
 
       browserAllowed = false
-      await client.callTool({ name: 'js', arguments: { code: 'denied' } })
-      expect(capturedAccess).toEqual({ browser: false, computer: false, browserReadOnly: true })
+      capturedAccess = undefined
+      const denied = await client.callTool({ name: 'js', arguments: { code: 'denied' } })
+      expect(denied.isError).toBe(true)
+      expect(capturedAccess).toBeUndefined()
+      expect((await client.listTools()).tools).toEqual([])
 
+      browserAllowed = true
       liveMessageId = undefined
       const inactiveResult = await client.callTool({ name: 'js', arguments: { code: 'after-turn' } })
       expect(inactiveResult.isError).toBe(true)

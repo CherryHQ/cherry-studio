@@ -278,6 +278,62 @@ describe('ConversationNotificationRuntime', () => {
     expect(mocks.toastWarning).not.toHaveBeenCalled()
   })
 
+  it('shows a successful conversation completion toast and navigates to the conversation', () => {
+    renderRuntime(tabsContext())
+    emitNotification(
+      conversationNotification({
+        id: 'task-completion:topic-2:turn-1',
+        kind: 'task-completion',
+        type: 'success',
+        title: 'Assistant response complete',
+        message: 'Research notes\nHere is the final answer.',
+        conversationName: 'Research notes',
+        meta: { conversationType: 'assistant', conversationId: 'topic-2' }
+      })
+    )
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      expect.objectContaining({
+        key: 'task-completion:topic-2:turn-1',
+        title: 'Assistant response complete',
+        description: 'Research notes Here is the final answer.'
+      })
+    )
+    void act(() => mocks.toastSuccess.mock.calls[0][0].onClick())
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('navigation.focus_or_open_conversation', {
+      target: { conversationType: 'assistant', conversationId: 'topic-2' },
+      title: 'Research notes'
+    })
+  })
+
+  it('shows a failed conversation result as an error toast and opens its message anchor', () => {
+    renderRuntime(tabsContext())
+    emitNotification(
+      conversationNotification({
+        id: 'task-result:["agent","run-1"]',
+        kind: 'task-result',
+        type: 'error',
+        title: 'Failed',
+        message: 'Refactor project: Provider error',
+        conversationName: 'Refactor project',
+        messageId: 'message-1',
+        meta: { conversationType: 'agent', conversationId: 'session-2' }
+      })
+    )
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        key: 'task-result:["agent","run-1"]',
+        title: 'Failed',
+        description: 'Refactor project: Provider error'
+      })
+    )
+    void act(() => mocks.toastError.mock.calls[0][0].onClick())
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('navigation.focus_or_open_conversation', {
+      target: { conversationType: 'agent', conversationId: 'session-2' },
+      title: 'Refactor project',
+      messageId: 'message-1'
+    })
+  })
+
   it('opens the target conversation when the user clicks the card', () => {
     renderRuntime(
       tabsContext({ id: 'active', type: 'route', url: '/app/chat?topicId=topic-1', title: 'Current topic' })

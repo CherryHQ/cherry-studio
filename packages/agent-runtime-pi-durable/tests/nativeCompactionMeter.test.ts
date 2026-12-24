@@ -31,7 +31,7 @@ it('keeps request counts with their originating run after a newer run starts and
   const seen: number[] = []
   const h = await openDurableHarness((ports) => {
     ports.requestMeter.register({
-      allow: (_thread, requests) => {
+      allow: (requests) => {
         seen.push(requests)
         return { ok: true }
       }

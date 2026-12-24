@@ -143,10 +143,9 @@ Completion rides the update's last frame, or `activity.changed` when nothing els
 Slow observers retain terminal batches through bounded recovery; final persistence must
 await `Observation.drain()` after native production stops.
 `runtime.settled()` joins all admitted submissions, all native tasks including background work,
-and tracked relation delivery without closing storage. `runtime.settled('writes')` waits for the same
-work except for queued follow-ups whose IDs match their conversation's inbox and whose queue is
-paused (`followUpsPaused`) or deferred (`followUpsDeferred`) with an `editHold` on its first
-follow-up. Those submissions remain queued for the next user action. Shutdown completes admitted
+and tracked relation delivery without closing storage. `runtime.settled('writes')` joins native tasks
+and tracked operations. Submissions left queued after a failed run, pause, or edit hold can wait
+for future input without blocking the write drain. Shutdown completes admitted
 relation reads before closing storage and delivers their facts before closing feeds. The desktop backup barrier
 joins settlement before draining observation callbacks and writing archives.
 
@@ -203,10 +202,15 @@ of polling retained inputs or deriving completion from idle activity.
 
 ## Shared behavior
 
-The optional `behavior` factory option installs `agent-behavior` with Cherry's
-`HostPorts` and a `configureChild({ thread, parent, modelKey, fork })` callback. Native tools, transactional
-records, hooks, memo, jobs and waits implement the harness ports. Product rules remain
-in `agent-behavior`; this adapter contains no second subagent or goal policy engine.
+`readDurableWork` includes queued submissions in its default inventory. The desktop uses
+the `resume` scope to prepare hosts for live tasks, placed submissions, behavior recovery
+and pending archives. A queue alone stays in storage until its session opens.
+
+The optional [behavior configuration](src/behavior/README.md) supplies backend settings, output storage, a thread-to-host resolver and
+`configureChild({ thread, parent, modelKey, fork })`. Pi Durable binds the handlers from `createBehavior` to native
+tools, jobs and hooks before recovery. Only the contract tests register individual handlers.
+Desktop connections read `hasGoal()` and `runState()` through the thread handle. The full history and ledger
+stay inside the adapter.
 
 Managed child input calls the shared `messageSubagent` entry, so background continuation
 keeps the native child identity and creates the shared result job. Root `/goal` input
@@ -223,7 +227,9 @@ tasks newer than it has seen, plus point reads of unfinished jobs, the newest ge
 reservations whose submission has no run yet. A sequential tool round creates later calls' tasks after
 their assistant entry; folding such a task rewrites that call's key and the keys of results resolved
 through it. The tool gate, append validation and child message, answer and stop paths read folds or
-point state, never a child's history. A fold unused for 10 minutes is dropped on the next read and
+point state, never a child's history. `hasGoal()` checks the folded goal records. `runState()` uses the
+current generation, live run and inbox. Neither query projects child usage or copies the history.
+A fold unused for 10 minutes is dropped on the next read and
 rebuilt from empty; closing the Session drops every fold.
 
 Native Durable compaction generates its own summary. Its task captures the history boundary and initiating run;
@@ -257,13 +263,11 @@ outside the harness-neutral Runtime contract. `onInputPlaced(inputId, thread)` r
 native placement so the host reserves input attribution before the next model request; native-only
 input may report an undefined logical ID.
 
-Declared differences in the shared contract suite:
+Durable runs the full shared behavior contract. Additional native constraints apply.
 
-- Durable never invokes `ContextFilter`: pending input has not entered history. Two
-  context-filter cases are skipped; the request cap is enforced by the native model wrapper.
-- A completed foreground child still belongs to its original native tool task. Independent
-  background continuation is rejected before writing run records or report jobs. One
-  foreground-continuation case is skipped; there is no implicit fork or id forwarding.
+- Pending inputs enter model history only on placement. The native model wrapper enforces the request cap.
+- A completed foreground child still belongs to its original native tool task. Independent background
+  continuation is rejected before writing run records or report jobs. An explicit fork creates a new child.
 - Desktop Fork and noninitial Edit and resend use same-storage ownerless native forks. First-input edits start a fresh context. File rewind and `vcc_recall` remain unavailable.
 
 ## Validation
@@ -323,3 +327,7 @@ Prediction requires at least two assistant messages, a successful latest respons
 and documented uncached/cache-write token gates. The host owns turn-end scheduling,
 focus/Plan/preference gates and source-reply validation; renderer reads consume the
 existing ephemeral result without triggering another query.
+
+Placement defaults to `in-process`. Process placement requests return `unsupported`
+before storage opens. The runtime releases the native Harness after outstanding work
+and before registry teardown.

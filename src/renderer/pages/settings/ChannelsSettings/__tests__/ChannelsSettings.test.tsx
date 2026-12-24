@@ -116,8 +116,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       closeOnOverlayClick?: boolean
       closeLabel?: string
     }) => {
-      void closeOnOverlayClick
-      void closeLabel
       return React.createElement(tag, props, children)
     }
 

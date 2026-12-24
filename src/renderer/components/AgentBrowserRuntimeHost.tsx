@@ -198,6 +198,7 @@ const AgentBrowserGuest = memo(function AgentBrowserGuest({
             if (event.isMainFrame && event.errorCode !== -3)
               runtime.update(sessionId, { failed: true, ready: true, loading: false }, pageId)
           }}
+          onClose={() => runtime.closePage(sessionId, pageId)}
         />
       }
       overlay={

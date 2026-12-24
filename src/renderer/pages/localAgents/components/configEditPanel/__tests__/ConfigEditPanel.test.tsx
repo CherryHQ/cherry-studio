@@ -54,9 +54,6 @@ vi.mock('@cherrystudio/ui', () => ({
     size?: string
     variant?: string
   }) => {
-    void loading
-    void size
-    void variant
     return (
       <button type="button" {...props}>
         {children}
@@ -89,16 +86,7 @@ vi.mock('@cherrystudio/ui', () => ({
       ))}
     </div>
   ),
-  Select: ({
-    children,
-    value,
-    onValueChange
-  }: {
-    children: ReactNode
-    value?: string
-    onValueChange: (value: string) => void
-  }) => {
-    void onValueChange
+  Select: ({ children, value }: { children: ReactNode; value?: string; onValueChange: (value: string) => void }) => {
     return <div data-value={value}>{children}</div>
   },
   SelectContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,

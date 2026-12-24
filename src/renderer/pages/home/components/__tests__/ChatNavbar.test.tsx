@@ -25,11 +25,6 @@ vi.mock('@renderer/components/Navbar', () => ({
   NavbarHeader: ({ children }: { children: ReactNode }) => <div>{children}</div>
 }))
 
-vi.mock('@renderer/components/icons/SidebarToggleIcons', () => ({
-  SidebarCollapseIcon: () => <span data-testid="collapse-icon" />,
-  SidebarExpandIcon: () => <span data-testid="expand-icon" />
-}))
-
 vi.mock('i18next', () => ({
   t: (key: string) => key
 }))

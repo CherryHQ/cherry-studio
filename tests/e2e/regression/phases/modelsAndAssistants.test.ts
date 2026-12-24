@@ -370,11 +370,13 @@ async function verifyStreamFailure(
     } else {
       disconnect = fixture.server.disconnect
     }
+    // Word pacing buffers "colors." until the stream ends. Seeing "into" confirms the final delta arrived.
+    const visiblePartialText = partialText.slice(0, partialText.lastIndexOf(' '))
     const response = page
       .locator('[data-ui~="chat.message"][data-message-id]:visible')
-      .filter({ hasText: partialText })
+      .filter({ hasText: visiblePartialText })
       .last()
-    await expect(response.getByText(partialText, { exact: true })).toBeVisible()
+    await expect(response.getByText(visiblePartialText, { exact: true })).toBeVisible()
     await expect(page.locator('[data-ui~="chat.composer.action.pause"]')).toBeVisible()
     const messageId = await response.getAttribute('data-message-id')
     if (!messageId) throw new Error('Streaming response has no message ID')

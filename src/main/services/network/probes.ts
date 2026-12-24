@@ -1,4 +1,5 @@
 import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
 
 import { net } from 'electron'
@@ -33,7 +34,7 @@ export function classifyNetworkError(
     .map((e) => (e as { code?: unknown } | null)?.code)
     .find((code): code is string => typeof code === 'string')
   const message = chain.map((e) => (e instanceof Error ? e.message : String(e))).join(' ')
-  const chromiumCode = /(ERR_[A-Z_]+)/.exec(message)?.[1]
+  const chromiumCode = /(ERR_[A-Z0-9_]+)/.exec(message)?.[1]
   for (const code of [nodeCode, chromiumCode]) {
     if (!code) continue
     const kind = CODE_TO_KIND.get(code)
@@ -79,7 +80,14 @@ export function tlsHandshake(
 ): Promise<NetworkLayerResult<TlsPeerInfo>> {
   const started = performance.now()
   return new Promise((resolve) => {
-    const socket = tlsConnect({ host, port, servername: host, rejectUnauthorized: false })
+    const connectHost = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+    // RFC 6066 forbids IP literals in SNI; Node 26 rejects them with ERR_INVALID_ARG_VALUE.
+    const socket = tlsConnect({
+      host: connectHost,
+      port,
+      servername: isIP(connectHost) ? undefined : connectHost,
+      rejectUnauthorized: false
+    })
     const finish = (result: NetworkLayerResult<TlsPeerInfo>) => {
       signal.removeEventListener('abort', onAbort)
       socket.destroy()

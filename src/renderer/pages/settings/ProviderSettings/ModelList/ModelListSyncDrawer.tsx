@@ -135,38 +135,34 @@ export default function ModelListSyncDrawer({
             </Tooltip>
           ) : null}
           {staleModelCount > 0 && onCleanStaleModels ? (
-            <Tooltip content={cleanStaleLabel} placement="top">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label={cleanStaleLabel}
-                disabled={busy}
-                className={modelSyncClasses.manageTitleActionButton}
-                onClick={() => void onCleanStaleModels()}>
-                <Trash2 className="size-4" />
-                <span>{cleanStaleLabel}</span>
-              </Button>
-            </Tooltip>
-          ) : null}
-          <Tooltip content={bulkActionLabel} placement="top">
             <Button
-              ref={bulkActionButtonRef}
               type="button"
               variant="ghost"
               size="sm"
-              aria-label={bulkActionLabel}
-              disabled={
-                busy ||
-                view.filteredModels.length === 0 ||
-                (isAllFilteredInProvider && removableFilteredModelIds.length === 0)
-              }
+              aria-label={cleanStaleLabel}
+              disabled={busy}
               className={modelSyncClasses.manageTitleActionButton}
-              onClick={handleBulkAction}>
-              {isAllFilteredInProvider ? <ListMinus className="size-4" /> : <ListPlus className="size-4" />}
-              <span>{bulkActionLabel}</span>
+              onClick={() => void onCleanStaleModels()}>
+              <Trash2 className="size-4" />
+              <span>{cleanStaleLabel}</span>
             </Button>
-          </Tooltip>
+          ) : null}
+          <Button
+            ref={bulkActionButtonRef}
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={bulkActionLabel}
+            disabled={
+              busy ||
+              view.filteredModels.length === 0 ||
+              (isAllFilteredInProvider && removableFilteredModelIds.length === 0)
+            }
+            className={modelSyncClasses.manageTitleActionButton}
+            onClick={handleBulkAction}>
+            {isAllFilteredInProvider ? <ListMinus className="size-4" /> : <ListPlus className="size-4" />}
+            <span>{bulkActionLabel}</span>
+          </Button>
         </span>
       }
       bodyClassName="flex flex-col space-y-0 overflow-hidden pt-0"

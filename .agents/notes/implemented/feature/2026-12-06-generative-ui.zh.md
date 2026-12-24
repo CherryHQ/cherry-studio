@@ -16,7 +16,7 @@ Cherry Studio 移动端通过远程访问显示智能体会话的工具调用，
 
 ### 协议
 
-模型调用 `render_ui` 工具。输入是 `{ elements }`，即一个扁平的 `{ id, type, props, children? }` 列表，`children` 按显示顺序列出元素 ID。没有被任何元素列为子元素的元素是顶层元素，按顺序纵向排列。模型先列父元素再列子元素，所以流式输出的界面是自上而下长出来的。
+模型调用 `render_ui` 工具。输入是 `{ elements }`，即一个扁平的 `{ id, type, props, children? }` 列表，`children` 按显示顺序列出元素 ID。没有被任何元素列为子元素的元素是顶层元素，按顺序纵向排列。模型先列父元素再列子元素，所以流式输出的界面是自上而下长出来的。在每个组件里，决定样式的 token 排在内容前面，工具输入也要求模型按这个顺序写 props，这样用户开始读之后，文字不会再变样式。
 
 组件清单由一份 Zod 定义拥有，工具的输入 schema、结构检查和渲染都由它派生。它作为 `@cherrystudio/gen-ui-protocol` 发布，放在 `packages/` 下，发布方式和 `remote-protocol` 一样，因为移动端要渲染同样的存储输入：配对的手机会收到智能体的 `render_ui` 调用。桌面端的主进程和渲染进程引用这个包，移动端从 npm 安装。包里放组件清单、两份 schema、结构检查和下文所说的平台无关逻辑。它只依赖 Zod，不依赖 React 或 json-render。工具说明和提示词文本留在主进程，桌面端渲染放在 `packages/ui`。json-render 的 Spec 只是桌面端渲染内部用的格式，从不存储，也不传输。只有工具叫 `render_ui`；包、目录和文档都用功能名 gen-ui。
 
@@ -91,18 +91,27 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 
 ### 提示词指引
 
-单靠工具说明，模型很少会主动用这个工具。提供 `render_ui` 时，系统提示词会加一段 Inline UI。它要求模型在回答需要 Markdown 展示不了的内容时主动使用：需要一眼看清的数字、由几部分组成的状态总览，以及需要排版的图片，例如各自带图片和详情的几个条目。Markdown 单独就能展示的表格、列表、文字和图片仍用 Markdown，包括不带图片的选项比较。套一层 Card 或加一行 Text 也不改变这一点：Table 和 List 只和图表、指标、进度、图片或字段放在一起，组件清单里它们的说明也写明单独的表格或列表属于 Markdown。解释、观点、简短回答和代码仍用 Markdown，界面前后最多加一句话。智能体会话里，提问交给运行时的 AskUserQuestion 工具，不用字段和 Button。助手话题用 Card 里的字段和 Button 收集选择。
+单靠工具说明，模型很少会主动用这个工具。提供 `render_ui` 时，系统提示词会加一段 Inline UI。它要求模型在排版、视觉层次或可点击的内容能让回答更容易看懂、比较或操作时主动使用，并且判断哪种形式对用户更好，而不是 Markdown 够不够用。它列出了适合的场景：需要一眼看清的数字、状态总览、少量选项的比较或推荐、由几部分组成的计划和汇总，以及各自带图片和详情的几个条目。单独的普通表格或列表用 Markdown 读起来差不多，所以这一段倾向用 Markdown。这是倾向，不是禁令：如果模型判断用界面呈现更好，例如套一层 Card，仍然可以画；组件清单里 Table 和 List 的说明只写组件是什么。界面可以是长回答的一部分，前后按需要写 Markdown。智能体会话里，提问交给运行时的 AskUserQuestion 工具，不用字段和 Button。助手话题用 Card 里的字段和 Button 收集选择。
 
-图片单独占一段，因为多数图片不需要排版，用 Markdown 放在正文里就够了。这一段要求模型自己判断配图有没有帮助；对象的样子值得一看时，先找一到三张图再回答。对动物、建筑风格或人物提出的“X 是什么”就算，代码、数学和抽象概念不算。它要求找图最多用三次工具调用，免得为了一张难找的图迟迟不回答，但没有强制限制次数。它写明了带 `https://` 地址的 Markdown 写法；不许用 HTML，因为 HTML 预览会拦截远程图片；还要求模型逐字照抄地址，没有真实地址就不放图。措辞宽松时，DeepSeek V4.1 Flash 即使拿到了真实地址，也会写成占位路径。这一段不受 Inline UI 开关影响，只在模型能查到图片、回复也能显示图片的地方出现：打开了联网搜索的助手话题，以及能调用 `web_search` 或 `web_fetch`、没有关联渠道的智能体会话。渠道能不能显示 Markdown 图片取决于各自的平台，所以关联渠道的会话不加。智能体可以像替换其他提示词区块一样替换这一段。
+图片单独占一段，因为多数图片不需要排版，用 Markdown 放在正文里就够了。这一段要求模型自己判断配图有没有帮助；对象的样子值得一看时，先找一到三张图再回答，把几个条目排成 Card 时则每个条目找一张。几个条目各有图片、模型又有画界面的工具时，这一段要求用 Card；其他情况图片放在正文里。这条规则必须写在这里：只写在 Inline UI 段落时，模型照着这一段的 Markdown 写法做，推荐三部电影时没有画 Card。对动物、建筑风格或人物提出的“X 是什么”就算，代码、数学和抽象概念不算。它要求模型把图片放在一起查，缺的再找一次，但不要为了一张一直找不到的图迟迟不回答。它写明了带 `https://` 地址的 Markdown 写法；不许用 HTML，因为 HTML 预览会拦截远程图片；还要求模型逐字照抄地址，没有真实地址就不放图。措辞宽松时，DeepSeek V4.1 Flash 即使拿到了真实地址，也会写成占位路径。这一段不受 Inline UI 开关影响，只在模型能查到图片、回复也能显示图片的地方出现：打开了联网搜索的助手话题，以及能调用 `web_search` 或 `web_fetch`、没有关联渠道的智能体会话。渠道能不能显示 Markdown 图片取决于各自的平台，所以关联渠道的会话不加。智能体可以像替换其他提示词区块一样替换这一段。
 
 ### 渲染
 
-消息列表把 `render_ui` 调用显示为回复的一部分，而不是工具卡片。调用流式输出时，渲染端解析不完整的输入，每个元素一解析成功就画出来。第一个元素到达前用占位块撑住空间。输入还在流式输出时，最后写出的元素如果是 Image，就先显示占位块，因为它的地址可能还不完整；前面的图片立即加载。不流式输出工具输入的运行时，在调用完成时渲染界面。失败的调用显示为普通工具卡片，列出模型收到的问题。
+消息列表把 `render_ui` 调用显示为回复的一部分，而不是工具卡片。调用流式输出时，渲染端解析不完整的输入，每个元素一解析成功就画出来。不流式输出工具输入的运行时，在调用完成时渲染界面。失败的调用显示为普通工具卡片，列出模型收到的问题。
+
+没写完的元素只显示不会再变的部分：
+
+- 在 Stack 以外的元素能渲染之前，用占位块撑住空间，因为 Stack 自己不画任何东西。
+- Grid 用占位格补满正在写的那一行，因为父元素会先列出还没到达的子元素。
+- Text、Alert、Table、List 和表单字段边写边显示。
+- Metric、Progress、Badge、Button 和 Icon 写完才出现。只写了一半时，数字是错的，标签也没有样式。
+- Image 和 Chart 写完之前显示最终尺寸的占位块。半个地址加载不出图片，Chart 则会每来一个值就重播一次入场动画。
 
 平台无关的渲染逻辑也由这个包负责，保证桌面端和移动端表现一致：
 
 - 识别工具名，包括智能体会话里带 MCP 前缀的名字；
 - 建树，多个顶层元素时外面包一个 Stack；
+- 判断没写完的界面哪些部分可以显示；
 - 界面有表单字段却没有任何 Card 时，外面包一个 Card；
 - 格式化字段值、检查必填项；
 - 决定 Metric 变化值的颜色；
@@ -140,9 +149,14 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 - **A2UI。** 它把所有视觉决定都挡在模型之外。设计 token 让模型对布局和强调有足够的控制，同时不离开设计系统。
 - **OpenUI（Thesys）。** 模型输出的是一门自定义的行式语言，它声称体积约为 JSON 的一半。主流模型专门训练过写 JSON 工具参数。自定义语言只能从提示词现学，而文档没有给出较弱模型或本地模型的数据，Cherry Studio 恰恰要支持这些模型。它是为写在回复正文里设计的，不是工具参数。它内置的界面直接调工具会绕过模型循环和工具审批。最终放弃了对比实验，采用本方案。
 - **把界面放在 Markdown 代码块里，而不是工具调用。** 工具调用带来 schema 校验、模型能在同一轮修正的结构错误、流式参数，以及助手话题和智能体会话共用的同一条路径。
-- **单独一张表格也用 `render_ui` 画。** 用 DeepSeek V4.1 Flash 评测时，41 次调用中有 17 次基本只画了一张表格，产品对比每次都是这样。Cherry Studio 本来就能渲染 Markdown 表格，它更省 token，复制和导出时也是文字。指引只要求 Table 放在更大的界面里时，模型仍会把产品对比装进一个 Card、配一行 Text，所以现在写明了 Table 要和什么放在一起。
+- **单独一张表格也用 `render_ui` 画。** 用 DeepSeek V4.1 Flash 评测时，41 次调用中有 17 次基本只画了一张表格，产品对比每次都是这样。Cherry Studio 本来就能渲染 Markdown 表格，它更省 token，复制和导出时也是文字。所以指引对单独的表格或列表倾向用 Markdown，最后由模型决定。
+- **只有 Markdown 展示不了的内容才用界面。** 最初发布的指引就是这个标准，还要求选项比较留在 Markdown，界面前后最多加一句话。Markdown 几乎什么都能展示，所以模型总觉得它够用，很少画界面：问去欧洲旅行要准备什么时，它的思考是 “Could use render_ui? Not necessary — Markdown list is fine”。
+- **找图最多用三次工具调用。** 图片段落的第一版这样要求。三次并行搜索就把它用完了，四道菜里有一道没有配图。
 - **图片只交给 Markdown。** Markdown 能显示图片，但没法把几张图和各自的详情排在一起。让 DeepSeek V4.1 Flash 推荐三个庭院时，它在段落之间插入整宽的图片，再把具体信息挪到末尾的表格里。
 - **用生成图片的 ID 作为 Image 来源。** `generate_image` 已经把结果显示在回复里，同一张图会出现两次。以后可以让 `src` 多接受 ID 这一种写法，旧版读取方会显示 `alt` 文字。
+- **让模型先写完所有容器，再写内容。** 布局会更早完整，但第一个内容出现得更晚：在四份主要的测试数据里，光是容器就占 22%～39% 的 token，而现在第一个内容之前只有 0%～22%。模型还得更久地记住每个 ID。在 19 次已存储的调用里（18 次来自 DeepSeek V4.1 Flash），有 18 次是写完一个分支再写下一个。
+- **给 Grid 的每一行都补占位格。** 单元格到达之前不知道行高，所以卡片每长高一点，下面的占位格就被往下推。
+- **数值边到边画 Chart。** 每来一批数值，折线就清空，入场动画从头播放。
 - **开放 HTML、CSS 或类名。** 模型写的类名在构建产物里不存在。任意标记会破坏主题一致性，而且这正是 HTML 预览和 MCP Apps 已经覆盖的场景。
 - **存储 json-render 的 Spec。** json-render 还没到 1.0。移动端不应该依赖桌面端渲染器的格式。
 - **为桌面端渲染单独建一个 private 包，或者在应用里另开一套 Storybook。** `packages/ui` 只有桌面应用在用，渲染可以放在它用到的组件旁边，共用同一套 Storybook。应用层的 Storybook 需要另外配置渲染进程的别名和样式。
@@ -158,7 +172,7 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 ## Consequences
 
 - **永久性。** 每个已发布的组件、prop 和取值都必须在桌面端和移动端一直能渲染，所以第一版清单有意做得很小。Card 的 padding、Text 的 weight 和 tone 仍在观察。以后从工具 schema 里撤掉它们的代价很小，因为读取端会继续接受。
-- **请求体积。** 工具 schema 和说明会让每个提供该工具的请求多出约 14,900 个字符，约 3,600 个 token；Inline UI 段落再多约 1,000 个字符。开关打开时，助手话题的每次请求都要付出这部分。支持提示词缓存的服务商可以抵消这部分成本，不想付出这部分成本的用户可以关掉开关。能联网搜索的请求还会多出图片段落，约 900 个字符，与这个开关无关；模型凭记忆就能回答的问题，也会因为找图多几次工具调用、多等一会儿。
+- **请求体积。** 工具 schema 和说明会让每个提供该工具的请求多出约 14,900 个字符，约 3,600 个 token；Inline UI 段落再多约 1,400 个字符。这份指引也会让模型更常画界面，画界面的回复输出 token 更多：在下面的对照里是原来的 1.2 到 4.6 倍。开关打开时，助手话题的每次请求都要付出这部分。支持提示词缓存的服务商可以抵消这部分成本，不想付出这部分成本的用户可以关掉开关。能联网搜索的请求还会多出图片段落，约 1,200 个字符，与这个开关无关；模型凭记忆就能回答的问题，也会因为找图多几次工具调用、多等一会儿。
 - **模型差异。** 评测只测了一个模型。较弱的模型可能写出无效结构，或者滥用界面。结构错误会返回给模型，宽松读取让有效部分照常显示。
 - **远程图片。** 绘制 Image 会向地址里的主机发出请求，回复里的 Markdown 图片本来就是这样。那台主机会知道用户的 IP 地址，误导模型的网页也可能把数据藏进地址里。
 - **依赖成熟度。** json-render 0.23 还没到 1.0，版本精确锁定。它的 API 变动只影响 `packages/ui` 里的桌面端渲染，因为存储格式和移动端都不依赖它。
@@ -171,7 +185,7 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 - AC2 — `pnpm exec vitest run --project main src/main/ai/runtime/piDurable/durableMcp.test.ts src/main/ai/mcp/servers/__tests__/cherryBuiltinTools.test.ts src/main/ai/agents/prompt/buildAgentPrompt.test.ts`：只有会话启用时，`cherry-tools` 才注册带直接加载标记的 `render_ui`；Pi Durable 只把 `cherry-tools` 里带直接加载标记的工具提前提供，`cherry-tools` 的其他工具和第三方带直接加载标记的工具仍然延迟加载，`render_ui` 的 `callers` 是 `['model']`；每种运行时的提示词都写出它实际调用的工具名。在 Electron 里，Pi Durable 和 Claude Code 会话调用 `render_ui` 之前没有经过工具搜索，界面直接显示在回复里。
 - AC3 — `pnpm exec vitest run --project main src/main/ai/agents/builtin/__tests__/builtinAgentCapabilities.test.ts src/main/ai/agents/prompt/buildAgentPrompt.test.ts`：在每种 Agent 类型上，绑定了渠道的会话、Doctor Agent 和开关关闭的会话都拿不到 `render_ui`，没绑渠道的会话能拿到，提示词段落随工具出现，开关关闭或工具被禁用时不出现；`guardRules.test.ts` 验证任何权限模式下 Claude Code 子代理都调不了 `render_ui`，`bashOutcomeRecording.test.ts` 验证钩子会标出子代理的调用，`piApprovalFacts.test.ts` 验证 Pi Durable 子任务线程上的调用被拦下、根线程上的照常执行，`durableDesktop.test.ts` 验证不继承上下文的子任务工具里没有它、会话本身仍有。绑定渠道的会话和 Doctor Agent 的提示词段落按构造跟着工具走，因为提示词和 MCP 服务器读的是同一个 `resolveAgentMcpToolExposure`；定时任务的会话走同一条路径，因为是否绑定渠道看的是会话本身绑的渠道，没有单独针对任务会话的测试。
 - AC4 — `pnpm exec vitest run --project main src/main/ai/tools/adapters/aiSdk/builtin/__tests__/GenUiTool.test.ts src/main/ai/mcp/servers/__tests__/cherryBuiltinTools.test.ts` 加上 `gen-ui-protocol` 里覆盖错误清单的 `write.test.ts`：在助手话题和智能体会话里，每个结构问题都作为工具错误返回；`pnpm exec vitest run --project renderer src/renderer/components/chat/messages/tools/genUi src/renderer/components/chat/messages/blocks/__tests__/messagePartLayouts.test.ts`：失败的调用显示为普通工具卡片，名字前没有空的服务器前缀，并且和其他工具调用放在一起；在 Electron 里，助手话题的一次调用把五个元素各列了两次，返回了这五个问题，模型在同一轮里的下一次调用渲染成功。
-- AC5 — 在 Electron 里用 DeepSeek V4.1 Flash 和最终提示词：助手话题对 5 道画图题都调用了 `render_ui`，5 道 Markdown 题跑了两轮都没有调用；Pi Durable 对花销拆分、团队进度和项目状态画了界面，购物题用 AskUserQuestion 提问，计 4/5，体重趋势那一轮先通过 Bash 运行 Python 计算，评测换题时还在等用户批准（同一道题重跑后正常渲染），Markdown 题都没有调用 `render_ui`；Claude Code 不设门槛，4 道画图题画了界面，购物题用 AskUserQuestion 提问，Markdown 题都没有画界面。
+- AC5 — 在 Electron 里用 DeepSeek V4.1 Flash 和最初发布的提示词：助手话题对 5 道画图题都调用了 `render_ui`，5 道 Markdown 题跑了两轮都没有调用；Pi Durable 对花销拆分、团队进度和项目状态画了界面，购物题用 AskUserQuestion 提问，计 4/5，体重趋势那一轮先通过 Bash 运行 Python 计算，评测换题时还在等用户批准（同一道题重跑后正常渲染），Markdown 题都没有调用 `render_ui`；Claude Code 不设门槛，4 道画图题画了界面，购物题用 AskUserQuestion 提问，Markdown 题都没有画界面。
 - AC6 — `pnpm exec vitest run --project renderer src/renderer/components/chat/messages/tools/genUi` 和 `packages/ui` 的渲染测试：必填字段都有值后，Button 才发出填好的消息；回复生成期间、点击还在发送时或列表不能发消息时，所有控件都禁用；`ChatContent.test.tsx` 验证 Button 的消息发给顶栏选中的模型，`QuickAssistantView.test.tsx` 和 `SelectionAgentConversation.test.tsx` 验证这两个窗口能发出 Button 的消息，`buildAgentParams.test.ts` 和 `ActionGeneral.test.tsx` 验证划词动作窗口的请求不带 `render_ui`。在 Electron 里，「帮我挑一台笔记本电脑。」得到一张有四个必填字段的表单，四个都有值之前 Button 一直禁用；点击后，填好的消息作为用户消息发出，回复生成期间所有控件都禁用，生成结束后再点一次又发出了一次。
 - AC7 — 在 Electron 里，表单滚出列表、被卸载后，填过的值重新出现；切到另一个话题再切回来，值也还在（切换话题时隐藏的话题保持挂载，所以真正从缓存读的是滚动这一种）；消息列表里没有哪种折叠会卸载已渲染的界面，因为结果部件不进过程分组，fold 布局也只是用 CSS 隐藏其他回复；重启 app 后，同一张表单回到空白，Button 禁用； `MessageGenUi.test.tsx` 验证消息重新挂载时会恢复未提交的草稿，两条消息复用同一个工具调用 ID 时草稿互不串。
 - AC8 — [#26601](https://github.com/CherryHQ/cherry-studio/pull/26601)：`pnpm exec vitest run --project gen-ui-protocol`（54 个测试）和 `pnpm exec vitest run --project ui packages/ui/src/components/composites/gen-ui`（89 个测试）：测试数据合起来用到了每个组件和每个 token 取值，每个元素都能渲染出来；不认识的 prop、不认识的可选 token、不认识的容器和不认识的叶子元素，各自只影响该元素。
@@ -179,4 +193,5 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 - AC10 — [#26601](https://github.com/CherryHQ/cherry-studio/pull/26601)：协议测试里，没有 `tone` 的 Metric 上升趋势用 success、下降趋势用 error，计算时不读语言，设置了 `tone` 时以它为准；渲染测试检查最终的 `text-success` 和 `text-error` 类名。
 - AC11 — [#26601](https://github.com/CherryHQ/cherry-studio/pull/26601)：`packages/ui` 的测试检查每个组件各有一个 Storybook 页面，控件和默认值与 schema 一致；静态 Storybook 构建在亮色和暗色主题下截图，没有页面错误。
 - AC12 — [#26601](https://github.com/CherryHQ/cherry-studio/pull/26601)：59 个图标名各自画出 `GEN_UI_LUCIDE_ICONS` 映射到的 Lucide 图标，渲染测试检查 Icon 的色调以及读屏软件会跳过它，Storybook 截图展示了各个尺寸。
-- 图片 — 在 Electron 里用 DeepSeek V4.1 Flash、打开联网搜索，问了四个都没提到图片的问题：“想去京都看几个安静的庭院，帮我推荐三个。”“川菜有哪些代表菜？介绍四道。”“水豚是什么？”和“榫卯是什么？”。30 条回复共有 79 张图，78 张能加载。其中 20 条用默认的搜索设置，10 条用应用自己的搜索工具。两条庭院回复画出了 Grid，每张 Card 带一张 Image，其余都用 Markdown。没加载出来的那张，地址是模型自己拼的。有一条回复没有配图；还有一条是空的，因为模型调用了 DeepSeek Flash 不支持的搜索工具，这个问题在加入这一段之前就有。“闭包是什么？”在之前几版措辞下都没有配图。请智能体把工作区里的三版封面摆在一起对比时，它用文件路径通过 Image 画了出来。`gen-ui-protocol` 的 `image.test.ts` 和 `write.test.ts` 覆盖接受哪些来源，`gen-ui-renderer.test.tsx` 和 `MessageGenUi.test.tsx` 覆盖占位块、替代文字和工作区路径，`assembleSystemPrompt.test.ts` 和 `buildAgentPrompt.test.ts` 覆盖图片段落在哪些地方出现。
+- 图片 — 在 Electron 里用 DeepSeek V4.1 Flash、打开联网搜索、使用这一段的第一版，问了四个都没提到图片的问题：“想去京都看几个安静的庭院，帮我推荐三个。”“川菜有哪些代表菜？介绍四道。”“水豚是什么？”和“榫卯是什么？”。30 条回复共有 79 张图，78 张能加载。其中 20 条用默认的搜索设置，10 条用应用自己的搜索工具。两条庭院回复画出了 Grid，每张 Card 带一张 Image，其余都用 Markdown。没加载出来的那张，地址是模型自己拼的。有一条回复没有配图；还有一条是空的，因为模型调用了 DeepSeek Flash 不支持的搜索工具，这个问题在加入这一段之前就有。“闭包是什么？”在之前几版措辞下都没有配图。请智能体把工作区里的三版封面摆在一起对比时，它用文件路径通过 Image 画了出来。`gen-ui-protocol` 的 `image.test.ts` 和 `write.test.ts` 覆盖接受哪些来源，`gen-ui-renderer.test.tsx` 和 `MessageGenUi.test.tsx` 覆盖占位块、替代文字和工作区路径，`assembleSystemPrompt.test.ts` 和 `buildAgentPrompt.test.ts` 覆盖图片段落在哪些地方出现。
+- 调整后的指引 — 在 Electron 里用 DeepSeek V4.1 Flash、打开联网搜索，把六个没有提到界面的问题分别发给最初发布的指引和现在的指引，各一次。最初的指引一次都没有画界面。现在的指引画了五次：“想去欧洲旅行需要准备什么？”在长回答末尾画了一张表单；“欧洲有什么值得去的地方吗？”（九个地方）、“推荐三部电影”、“川菜有哪些代表菜？介绍四道。”和“为我推荐一部电影吧。”都画了每张带一张 Image 的 Card，其中最后一题给了三部电影，并写明首推哪一部。“闭包是什么？”仍用 Markdown。有一张电影海报没有加载出来，因为工具已经给了真实地址，模型却凭记忆写了另一个。每个问题只跑了一次，所以结果说明的是方向，不是比例。智能体会话用的是同样两段提示词，但没有实测，其他模型也没有测。

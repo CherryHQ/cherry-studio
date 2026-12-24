@@ -13,7 +13,7 @@ import {
 } from '@cherrystudio/provider-registry/node'
 
 /**
- * Completion marker written last after both remote-safe model metadata files.
+ * Completion marker written last after all remote-safe model metadata files.
  * Provider routing always remains bundled.
  */
 export const OVERRIDE_MANIFEST = 'manifest.json'
@@ -41,12 +41,13 @@ function inspectOverrideSnapshot(): { manifest: CatalogManifest } | { rejection:
     return { rejection: { file: OVERRIDE_MANIFEST, cause: 'incompatible' } }
   }
 
-  for (const file of REMOTE_REGISTRY_FILES) {
+  const files = REMOTE_REGISTRY_FILES.filter((file) => file !== 'local-models.json' || file in manifest.files)
+  for (const file of files) {
     if (!existsSync(application.getPath('feature.provider_registry.override', file))) {
       return { rejection: { file, cause: 'missing' } }
     }
   }
-  for (const file of REMOTE_REGISTRY_FILES) {
+  for (const file of files) {
     let data: unknown
     try {
       data = JSON.parse(readFileSync(application.getPath('feature.provider_registry.override', file), 'utf-8'))
@@ -90,8 +91,10 @@ export function readActiveOverrideManifest(): CatalogManifest | null {
  */
 export function resolveRegistryPaths(): RegistryPaths {
   const bundled = 'feature.provider_registry.data' as const
-  const modelData = readActiveOverrideManifest() ? 'feature.provider_registry.override' : bundled
+  const manifest = readActiveOverrideManifest()
+  const modelData = manifest ? 'feature.provider_registry.override' : bundled
   return {
+    ...(manifest?.files['local-models.json'] && { localModels: application.getPath(modelData, 'local-models.json') }),
     models: application.getPath(modelData, 'models.json'),
     providers: application.getPath(bundled, 'providers.json'),
     providerModels: application.getPath(modelData, 'provider-models.json')

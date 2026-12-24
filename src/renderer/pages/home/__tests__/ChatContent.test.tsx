@@ -3,10 +3,16 @@ import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { mockUseDataChange, mockUseInvalidateCache, mockUseMutation } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { act, type ReactNode } from 'react'
 import { getI18n } from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { RightPanelProvider } from '@renderer/components/chat/panes/Shell'
+import {
+  ConversationTopBarPortalHost,
+  ConversationTopBarPortalProvider
+} from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import type * as ToolApprovalOverridesModule from '@renderer/components/composer/useToolApprovalComposerOverrides'
 import type { useTopicCompletion } from '@renderer/hooks/useTopicCompletion'
 import type * as RendererIpc from '@renderer/ipc'
@@ -168,7 +174,8 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
     contextUsage,
     lastUsedModelId,
     chatTarget,
-    onConversationControlsChange
+    onConversationControlsChange,
+    suggestSubscriptionModel
   }: {
     placement: 'home' | 'docked'
     onSend: (
@@ -180,6 +187,7 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
     contextUsage?: { contextTokens: number; modelId: string } | null
     lastUsedModelId?: string | null
     chatTarget?: ComposerChatTarget
+    suggestSubscriptionModel?: boolean
     onConversationControlsChange?: typeof capturedControlsChange
   }) => {
     capturedOnSend = onSend
@@ -194,6 +202,7 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
             home composer
           </button>
           {contextUsage ? <span role="meter" aria-label="context usage" /> : null}
+          {suggestSubscriptionModel ? <span role="status" aria-label="subscription suggestion" /> : null}
         </>
       )
     }
@@ -215,6 +224,7 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
           send
         </button>
         {contextUsage ? <span role="meter" aria-label="context usage" /> : null}
+        {suggestSubscriptionModel ? <span role="status" aria-label="subscription suggestion" /> : null}
       </>
     )
   }
@@ -506,6 +516,42 @@ describe('ChatContent', () => {
     expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
   })
 
+  it('suggests a subscription model to the composer while the latest reply failed at its provider', () => {
+    const failedReply = {
+      ...createUiMessage('history-assistant', 'assistant'),
+      parts: [{ type: 'data-error', data: { message: 'Invalid API key', statusCode: 401 } }],
+      metadata: { createdAt: '2026-01-01T00:00:01.000Z', modelId: 'openai::gpt-4o', status: 'error' }
+    } as CherryUIMessage
+    const topicMessagesResult = {
+      uiMessages: [createUiMessage('history-user', 'user'), failedReply],
+      siblingsMap: {},
+      isLoading: false,
+      isStale: false,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: failedReply.id,
+      rootId: 'root-1',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn().mockResolvedValue(undefined)
+    }
+    mockUseTopicMessages.mockReturnValue(topicMessagesResult)
+
+    const view = render(<ChatContent topic={topic} />)
+
+    expect(screen.getByRole('status', { name: 'subscription suggestion' })).toBeInTheDocument()
+
+    // Pages that still belong to the topic keep their messages while the topic is not ready yet.
+    mockUseTopicMessages.mockReturnValue({
+      ...topicMessagesResult,
+      isLoading: true,
+      isStale: true,
+      pagesBelongToTopic: true
+    })
+    view.rerender(<ChatContent topic={topic} />)
+
+    expect(screen.queryByRole('status', { name: 'subscription suggestion' })).not.toBeInTheDocument()
+  })
+
   it('submits against the captured empty branch without patching it first and hides its empty bubble', async () => {
     const patchAwaitingInput = vi.fn().mockResolvedValue({
       id: 'awaiting-input-user',
@@ -668,6 +714,41 @@ describe('ChatContent', () => {
     fireEvent.error(greeting.querySelector('img')!)
     expect(within(greeting).getAllByText('🦊').length).toBeGreaterThan(0)
     expect(within(greeting).queryAllByText('🤖')).toHaveLength(0)
+  })
+
+  it('keeps the assistant profile accessible after the only reply is deleted', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const assistantContext = {
+      assistant: { id: topic.assistantId, name: 'Fox', emoji: '🦊', settings: {} }
+    } as NonNullable<Parameters<typeof ChatContent>[0]['assistantContext']>
+    const view = () => (
+      <RightPanelProvider
+        scope={{}}
+        capabilities={[
+          {
+            component: () => null,
+            resolve: () => ({ id: 'profile', instanceKey: 'profile', title: 'Profile', readiness: 'ready' })
+          }
+        ]}
+        onOpenChange={onOpenChange}>
+        <ConversationTopBarPortalProvider>
+          <ConversationTopBarPortalHost />
+          <ChatContent topic={topic} assistantContext={assistantContext} />
+        </ConversationTopBarPortalProvider>
+      </RightPanelProvider>
+    )
+    const { rerender } = render(view())
+    mockUseTopicMessages.mockReturnValue({
+      ...mockUseTopicMessages(),
+      uiMessages: [createUiMessage('history-user', 'user')],
+      activeNodeId: 'history-user'
+    })
+    rerender(view())
+
+    expect(screen.queryByText(getI18n().t('chat.home.welcome_title'))).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: getI18n().t('chat.profile_pane.open', { name: 'Fox' }) }))
+    expect(onOpenChange).toHaveBeenCalledWith(true)
   })
 
   it('keeps the composer visible while topic history is loading', () => {

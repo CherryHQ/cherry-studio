@@ -1,0 +1,31 @@
+const shared = ['@cherrystudio/plugin-sdk', '@cherrystudio/plugin-sdk/api'] as const
+const hostImports = {
+  server: [
+    ...shared,
+    '@cherrystudio/plugin-sdk/server',
+    '@cherrystudio/plugin-sdk/server/agent',
+    'node:child_process',
+    'node:crypto',
+    'node:fs',
+    'node:fs/promises',
+    'node:path',
+    'node:string_decoder'
+  ],
+  ui: [
+    ...shared,
+    '@cherrystudio/plugin-sdk/ui',
+    '@cherrystudio/plugin-sdk/ui/agent',
+    '@cherrystudio/ui',
+    'react',
+    'react-dom',
+    'react/jsx-runtime'
+  ]
+} as const
+
+export type PluginSide = keyof typeof hostImports
+export type HostModules<Side extends PluginSide> = Record<(typeof hostImports)[Side][number], object>
+
+/** Build tools and the artifact linker check the same host module names without loading their implementations. */
+export function allowedImports(side: PluginSide): ReadonlySet<string> {
+  return new Set(hostImports[side])
+}

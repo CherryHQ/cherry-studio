@@ -78,6 +78,17 @@ describe('registryDataPaths.resolveRegistryPaths', () => {
     expect(resolveRegistryPaths()).toEqual(activePaths())
   })
 
+  it('activates advertised local releases only once the snapshot is complete', () => {
+    writeCompleteOverride()
+    writeManifest({ files: { ...FILES, 'local-models.json': 'r2' } })
+    const file = resolve(overrideRoot, 'local-models.json')
+    expect(resolveRegistryPaths()).toEqual(bundledPaths())
+    writeFileSync(file, JSON.stringify({ version: 'r1' }))
+    expect(resolveRegistryPaths()).toEqual(bundledPaths())
+    writeFileSync(file, JSON.stringify({ version: 'r2', models: [], officialProfiles: [] }))
+    expect(resolveRegistryPaths()).toEqual({ ...activePaths(), localModels: file })
+  })
+
   it('resolves all three files to bundled data when no override manifest exists', () => {
     expect(resolveRegistryPaths()).toEqual(bundledPaths())
   })

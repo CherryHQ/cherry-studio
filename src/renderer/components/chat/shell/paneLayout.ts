@@ -11,6 +11,11 @@ export const CHAT_SHELL_TRANSITION = {
 
 export type ChatPanePosition = 'left' | 'right'
 
+export interface MainRegionSize {
+  width: number
+  height: number
+}
+
 export const RESOURCE_LIST_PANE_DEFAULT_WIDTH = 240
 export const RESOURCE_LIST_PANE_MIN_WIDTH = 200
 export const RESOURCE_LIST_PANE_MAX_WIDTH = 360

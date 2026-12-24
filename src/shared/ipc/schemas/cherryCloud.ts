@@ -32,6 +32,8 @@ const cherryCloudAmdModelSchema = cherryCloudPlanModelSchema.extend({ activation
 const cherryCloudModelSyncResultSchema = z.strictObject({
   entitledModelIds: z.array(UniqueModelIdSchema),
   freeModelIds: z.array(UniqueModelIdSchema),
+  /** The catalog's administrator-selected default when this account can use it; otherwise null. */
+  defaultModelId: UniqueModelIdSchema.nullable(),
   /**
    * `agent` lists models for Work; `general` lists models for every other module. The server always
    * grants chat and translate together, so the client has no chat-only or translate-only state.
@@ -46,7 +48,9 @@ const cherryCloudModelSyncResultSchema = z.strictObject({
   /** Standalone models that need only a Cherry AI sign-in; empty once signed in. */
   signInRequiredModels: z.array(cherryCloudPlanModelSchema),
   /** Every model the server lists, usable or not; null when the catalog could not be read. */
-  catalogModelIds: z.array(UniqueModelIdSchema).nullable()
+  catalogModelIds: z.array(UniqueModelIdSchema).nullable(),
+  /** Entitled models the server opens to the API gateway; null when that catalog could not be read, which opens none. */
+  gatewayAvailableModelIds: z.array(UniqueModelIdSchema).nullable()
 })
 
 export type CherryCloudModelSyncResult = z.infer<typeof cherryCloudModelSyncResultSchema>
@@ -215,7 +219,12 @@ export const cherryCloudRequestSchemas = {
   }),
   'cherry_cloud.public_plans.get': defineRoute({ input: z.void(), output: cherryCloudPublicPlanCatalogSchema }),
   'cherry_cloud.amd_status.get': defineRoute({ input: z.void(), output: cherryCloudAmdStatusSchema.nullable() }),
-  'cherry_cloud.notifications.active.get': defineRoute({ input: z.void(), output: z.boolean() })
+  'cherry_cloud.notifications.active.get': defineRoute({ input: z.void(), output: z.boolean() }),
+  /** Moves defaults still on Cherry-provided models to the catalog default; resolves whether any changed. */
+  'cherry_cloud.default_model.adopt': defineRoute({
+    input: z.strictObject({ modelId: UniqueModelIdSchema }),
+    output: z.boolean()
+  })
 }
 
 export type CherryCloudEventSchemas = {

@@ -1,14 +1,16 @@
-import type { LaunchSpec, SpawnStdio } from '@cherrystudio/agent-runtime/stdio'
+import { spawnLocalAgentStdio, type LaunchSpec, type SpawnStdio } from '@cherrystudio/agent-runtime/stdio'
 
 import type { AcpClient } from './client'
 
+type Attach<T> = (process: Pick<ReturnType<SpawnStdio>, 'stdin' | 'stdout'>) => T
+type Exit = (error: Error) => void
+
 export function launchAcpStdio<T extends Pick<AcpClient, 'signal' | 'close'>>(
   spec: LaunchSpec,
-  spawn: SpawnStdio,
-  attach: (process: Pick<ReturnType<SpawnStdio>, 'stdin' | 'stdout'>) => T,
-  onExit: (error: Error) => void
+  ...args: [attach: Attach<T>, onExit: Exit] | [spawn: SpawnStdio, attach: Attach<T>, onExit: Exit]
 ) {
-  const process = spawn(spec)
+  const [spawn, attach, onExit] = args.length === 3 ? args : ([undefined, ...args] as const)
+  const process = spawn ? spawn(spec) : spawnLocalAgentStdio(spec, true)
   let stderr = ''
   process.stderr.setEncoding('utf8').on('data', (chunk: string) => {
     stderr = (stderr + chunk).slice(-4000)

@@ -5,14 +5,24 @@ import * as z from 'zod'
 import { application } from '@application'
 import { assistantDataService } from '@data/services/AssistantService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { mcpToolService } from '@data/services/McpToolService'
 import { messageService } from '@data/services/MessageService'
 import { topicService } from '@data/services/TopicService'
+import { hydrateToolOutputMedia } from '@main/ai/contextBuild/toolMediaStore'
 import { resolvePersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
 import {
   isMcpResourceAccessDisabled,
   resolveServersForAssistant
 } from '@main/ai/tools/adapters/aiSdk/mcp/resolveAssistantMcpTools'
-import { isMcpToolDisabledBySource } from '@shared/ai/tools/mcpSourcePolicy'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
+import {
+  forEachRecognizedToolMediaNode,
+  hasPersistedToolMediaRef,
+  persistedToolAudioRefSchema,
+  persistedToolImageRefSchema,
+  persistedToolResourceBlobSchema,
+  persistedToolVideoRefSchema
+} from '@shared/ai/toolMediaRef'
 import { blobRefsOf, isPersistedToolOutput } from '@shared/ai/transport'
 import type { InputFor } from '@shared/ipc/types'
 import { McpAppResultMetadataSchema } from '@shared/types/mcpApp'
@@ -20,7 +30,6 @@ import { getEffectiveMcpMode } from '@shared/utils/mcp'
 
 import { prepareMcpAppResource } from './mcpAppResource'
 import { getMcpAppResourceUri, isMcpToolVisibleTo } from './mcpAppTool'
-import { buildMcpToolWireId } from './mcpToolId'
 
 const appToolOutputSchema = CallToolResultSchema.and(z.object({ metadata: McpAppResultMetadataSchema }))
 const appToolInputSchema = z.record(z.string(), z.unknown())
@@ -38,6 +47,27 @@ export async function loadMcpApp({ topicId, messageId, toolCallId }: InputFor<'m
     const chars = blobRefsOf(output.$persistedToolOutput).reduce((sum, blob) => sum + blob.totalChars, 0)
     if (chars > MAX_APP_RESULT_BYTES) throw new Error('MCP App result is unavailable')
     output = await resolvePersistedToolOutput(output, { allowExcerpt: false })
+  }
+  if (hasPersistedToolMediaRef(output)) {
+    let mediaBytes = 0
+    forEachRecognizedToolMediaNode(output, (node) => {
+      const direct =
+        persistedToolImageRefSchema.safeParse(node).data ??
+        persistedToolAudioRefSchema.safeParse(node).data ??
+        persistedToolVideoRefSchema.safeParse(node).data
+      if (direct) {
+        mediaBytes += direct.bytes
+        return
+      }
+      const resourceBlob = persistedToolResourceBlobSchema.safeParse(node).data
+      if (resourceBlob) mediaBytes += resourceBlob.resource.blobRef.bytes
+    })
+    if (mediaBytes > MAX_APP_RESULT_BYTES) throw new Error('MCP App result is unavailable')
+    try {
+      output = await hydrateToolOutputMedia(output, { strict: true })
+    } catch {
+      throw new Error('MCP App result is unavailable')
+    }
   }
   const { metadata, content, structuredContent, _meta, isError } = appToolOutputSchema.parse(output)
   const args = metadata.appInput
@@ -60,7 +90,7 @@ export async function loadMcpApp({ topicId, messageId, toolCallId }: InputFor<'m
       !server.isActive ||
       runtime.getServerKey(server) !== app.serverKey ||
       isMcpResourceAccessDisabled(server) ||
-      isMcpToolDisabledBySource(server, { name: app.toolName })
+      !mcpToolService.resolveExternal(server, { name: app.toolName }).enabled
     ) {
       throw new Error('MCP App source is unavailable')
     }

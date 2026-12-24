@@ -10,7 +10,7 @@ const buttonVariants = cva(
     'inline-flex items-center justify-center gap-2 whitespace-nowrap',
     'rounded-md font-normal transition-[background-color,color,border-color,opacity,transform] duration-150 ease-out',
     'disabled:pointer-events-none disabled:opacity-40',
-    "shrink-0 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_.lucide:not(.lucide-custom)]:text-current [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+    "shrink-0 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_.lucide:not(.lucide-custom)]:text-current [&_svg]:pointer-events-none [&_svg]:shrink-0 [&>svg:not([class*='size-'])]:size-4",
     'data-[busy=true]:cursor-progress data-[busy=true]:opacity-40',
     'shadow-xs'
   ),
@@ -39,7 +39,7 @@ const buttonVariants = cva(
         'icon-sm': 'size-7',
         'icon-lg': 'size-10',
         /** Navbar / toolbar icon button: 30px box, 18px icon (8px radius from base). */
-        'icon-navbar': 'size-[30px] [&_svg]:!size-[18px]'
+        'icon-navbar': 'size-[30px] [&>svg]:!size-[18px]'
       }
     },
     defaultVariants: {

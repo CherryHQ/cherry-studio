@@ -9,6 +9,7 @@
 import { FileSearch } from 'lucide-react'
 import React from 'react'
 
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import SelectionContextMenu from '@renderer/components/SelectionContextMenu'
 import type { Citation } from '@renderer/types/message'
 
@@ -73,13 +74,14 @@ export const KnowledgeCitationHoverContent: React.FC<{ citation: KnowledgeCitati
       {title && (
         <div className="mb-2 flex items-center gap-2">
           <FileSearch size={16} className="text-muted-foreground shrink-0" />
-          <div
-            className="overflow-hidden text-sm leading-[1.4] text-ellipsis whitespace-nowrap text-foreground"
-            role="heading"
-            aria-level={3}
-            title={title}>
-            {title}
-          </div>
+          <OverflowTitle title={title}>
+            <div
+              className="overflow-hidden text-sm leading-[1.4] text-ellipsis whitespace-nowrap text-foreground"
+              role="heading"
+              aria-level={3}>
+              {title}
+            </div>
+          </OverflowTitle>
         </div>
       )}
       {citation.content?.trim() && (

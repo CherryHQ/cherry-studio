@@ -205,7 +205,7 @@ as `borrowed`. If the same `webContents` is acquired with a different ownership 
 with, `acquire` throws — ownership is a property of the page, not of the caller.
 
 **Turn boundary.** The MCP runtime caches one client per server configuration for the app lifetime
-(`McpRuntimeService.clients`) and `callToolById(toolId, params, callId)` carries no agent-session
+and the standalone `McpRuntimeService.callTool` route does not require an agent-session
 identity, so today the engine cannot tell which session or turn a tool call belongs to. Until that
 changes, PR B uses one `owner` value per MCP server instance (`mcp:<uuid>`) and closes all of its
 managed tabs when that server closes. Consequently `temporary` means "reclaimed by idle timeout or budget", not "closed
@@ -214,7 +214,7 @@ into MCP tool calls and emits a turn-ended event (the natural hook is
 `AgentSessionRuntimeService.handleAutonomousGenerationFinished`). That is a separate decision and PR;
 C4 does not pretend to deliver it. The engine exposes `endTurn` for future runtime integration; disconnect uses controller disposal.
 
-**Upload boundary.** The same `callToolById` contract supplies no trusted agent working directory.
+**Upload boundary.** The standalone tool call supplies no trusted agent working directory.
 `upload_file` therefore stays out of PR B, including its tool registration and CDP allow-list entry.
 An upstream runtime contract must supply session identity and authorized roots before adding it;
 validation must resolve symlinks and reject paths outside those roots. Neither a model-supplied root
@@ -1052,8 +1052,7 @@ uncheck completed categories so retry affects only the remaining selection. Brow
 Settings → Data → Clear Cache share the ordinary browser cache operation. It clears HTTP cache,
 CacheStorage, shader cache, generated code and favicons while retaining history, cookies and site storage.
 
-Add `resources/skills/cherry-browser/SKILL.md` through the existing built-in skill installer; update
-`cherry-tool-guide/SKILL.md` and its `references/web.md` to route interaction to it. Keep the skill
+The Browser plugin provides `resources/skills/cherry-browser/SKILL.md`. Keep the skill
 focused on live tool discovery, observe → act → verify, explicit page identity, stale-ref recovery,
 dialogs and login, untrusted page content, and no automatic replay of uncertain effects. Explain that
 imports/history management are user settings, and that the visible host may expose fewer tools than

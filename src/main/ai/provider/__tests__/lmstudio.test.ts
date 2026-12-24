@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createExecutor } from '@cherrystudio/ai-core'
+import * as transport from '@main/ai/utils/customFetch'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
@@ -22,6 +23,10 @@ vi.mock('@main/data/services/ProviderService', () => ({
 }))
 
 const { providerToAiSdkConfig } = await import('../config')
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -148,5 +153,151 @@ describe('LM Studio multi-image request compatibility', () => {
       { type: 'image_url', image_url: { url: 'data:image/png;base64,AQID' } },
       { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,BAUG' } }
     ])
+  })
+})
+
+function fakeAnthropicSuccessResponse(model = 'qwen-instance') {
+  return Response.json({
+    id: 'msg_fake',
+    type: 'message',
+    role: 'assistant',
+    model,
+    content: [{ type: 'text', text: 'ok' }],
+    stop_reason: 'end_turn',
+    stop_sequence: null,
+    usage: { input_tokens: 4, output_tokens: 1 }
+  })
+}
+
+function createLmStudioAnthropicProvider(id: string = SystemProviderIds.lmstudio, presetProviderId?: string) {
+  return makeProvider({
+    id,
+    presetProviderId: presetProviderId ?? SystemProviderIds.lmstudio,
+    defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+        baseUrl: 'http://localhost:1234',
+        adapterFamily: 'anthropic'
+      }
+    }
+  })
+}
+
+describe('LM Studio Anthropic Messages max_tokens compatibility', () => {
+  it('resolves the active loaded context window via /api/v1/models when max_tokens is omitted', async () => {
+    const provider = createLmStudioAnthropicProvider('lmstudio-local')
+    const model = makeModel({
+      id: 'lmstudio-local::qwen-instance',
+      providerId: 'lmstudio-local',
+      apiModelId: 'qwen-instance',
+      contextWindow: 32768,
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    })
+    const calls: Array<{ url: string; body?: Record<string, unknown> }> = []
+    vi.spyOn(transport, 'customFetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/models')) {
+        calls.push({ url })
+        return Response.json({
+          models: [
+            {
+              key: 'qwen-model',
+              max_context_length: 32768,
+              loaded_instances: [{ id: 'qwen-instance', config: { context_length: 4096 } }]
+            }
+          ]
+        })
+      }
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      calls.push({ url, body })
+      return fakeAnthropicSuccessResponse()
+    })
+
+    const config = await providerToAiSdkConfig(provider, model)
+    const executor = await createExecutor(
+      config.providerId as Parameters<typeof createExecutor>[0],
+      config.providerSettings as Parameters<typeof createExecutor>[1]
+    )
+    const languageModel = await executor.languageModel('qwen-instance')
+
+    await languageModel.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Say hi' }] }]
+    })
+
+    expect(calls).toHaveLength(2)
+    expect(calls[0].url).toBe('http://localhost:1234/api/v1/models')
+    expect(calls[1].url).toBe('http://localhost:1234/v1/messages')
+    expect(calls[1].body?.max_tokens).toBe(3276)
+  })
+
+  it('skips /api/v1/models when an explicit maxOutputTokens is supplied', async () => {
+    const provider = createLmStudioAnthropicProvider()
+    const model = makeModel({
+      apiModelId: 'qwen-instance',
+      contextWindow: 32768,
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    })
+    const calls: Array<{ url: string; body?: Record<string, unknown> }> = []
+    vi.spyOn(transport, 'customFetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined
+      calls.push({ url, body })
+      return fakeAnthropicSuccessResponse()
+    })
+
+    const config = await providerToAiSdkConfig(provider, model)
+    const executor = await createExecutor(
+      config.providerId as Parameters<typeof createExecutor>[0],
+      config.providerSettings as Parameters<typeof createExecutor>[1]
+    )
+    const languageModel = await executor.languageModel('qwen-instance')
+
+    await languageModel.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Say hi' }] }],
+      maxOutputTokens: 128
+    })
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toBe('http://localhost:1234/v1/messages')
+    expect(calls[0].body?.max_tokens).toBe(128)
+  })
+
+  it('keeps max_tokens omitted for unknown non-Claude models on other Anthropic-compatible providers', async () => {
+    const provider = makeProvider({
+      id: 'some-anthropic-relay',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+          baseUrl: 'https://relay.example.com',
+          adapterFamily: 'anthropic'
+        }
+      }
+    })
+    const model = makeModel({
+      apiModelId: 'qwen-instance',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    })
+    const calls: Array<{ url: string; body?: Record<string, unknown> }> = []
+    vi.spyOn(transport, 'customFetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined
+      calls.push({ url, body })
+      return fakeAnthropicSuccessResponse()
+    })
+
+    const config = await providerToAiSdkConfig(provider, model)
+    const executor = await createExecutor(
+      config.providerId as Parameters<typeof createExecutor>[0],
+      config.providerSettings as Parameters<typeof createExecutor>[1]
+    )
+    const languageModel = await executor.languageModel('qwen-instance')
+
+    await languageModel.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Say hi' }] }]
+    })
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toBe('https://relay.example.com/v1/messages')
+    expect(calls[0].body).not.toHaveProperty('max_tokens')
   })
 })

@@ -8,16 +8,16 @@ import type { Provider } from '@shared/data/types/provider'
 vi.mock('@renderer/components/command', () => ({
   CommandContextMenu: ({
     children,
-    extraItems
+    contributions
   }: {
     children: ReactNode
-    extraItems: Array<{ id: string; label: string; onSelect: () => void }>
+    contributions: Array<{ id: string; label: string; run: () => void }>
   }) => (
     <div>
       {children}
       <div role="group" aria-label="Context actions">
-        {extraItems.map((item) => (
-          <button key={item.id} type="button" onClick={item.onSelect}>
+        {contributions.map((item) => (
+          <button key={item.id} type="button" onClick={item.run}>
             {item.label}
           </button>
         ))}
@@ -26,15 +26,15 @@ vi.mock('@renderer/components/command', () => ({
   ),
   CommandPopupMenu: ({
     children,
-    extraItems
+    contributions
   }: {
     children: ReactNode
-    extraItems: Array<{ id: string; label: string }>
+    contributions: Array<{ id: string; label: string }>
   }) => (
     <>
       {children}
       <div role="group" aria-label="More actions">
-        {extraItems.map((item) => (
+        {contributions.map((item) => (
           <button key={item.id} type="button">
             {item.label}
           </button>

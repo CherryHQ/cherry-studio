@@ -150,8 +150,9 @@ export function getWebSearchProviderDescriptionKey(providerId: WebSearchProvider
   return WEB_SEARCH_PROVIDER_DISPLAY_META[providerId].descriptionKey
 }
 
-export function getWebSearchProviderIconRef(providerId: WebSearchProviderId): IconRef | undefined {
-  return WEB_SEARCH_PROVIDER_DISPLAY_META[providerId].iconRef
+export function getWebSearchProviderIconRef(providerId: string): IconRef | undefined {
+  if (!Object.hasOwn(WEB_SEARCH_PROVIDER_DISPLAY_META, providerId)) return undefined
+  return WEB_SEARCH_PROVIDER_DISPLAY_META[providerId as WebSearchProviderId].iconRef
 }
 
 export function getWebSearchProviderOfficialWebsite(providerId: WebSearchProviderId): string | undefined {

@@ -6,7 +6,7 @@ import type { McpConfigSample, McpSkillPermission } from '@shared/data/types/mcp
 import { createUpdateTimestamps, uuidPrimaryKey } from './_columnHelpers'
 
 /**
- * MCP Server table - stores user-configured MCP server definitions
+ * Connection definitions and logical session servers owned by plugin components.
  *
  * Migrated from Redux state.mcp.servers.
  * Runtime flags (isUvInstalled, isBunInstalled) are NOT migrated; current
@@ -37,14 +37,13 @@ export const mcpServerTable = sqliteTable(
     reference: text(),
     searchKey: text(),
     configSample: text({ mode: 'json' }).$type<McpConfigSample>(),
-    disabledTools: text({ mode: 'json' }).$type<string[]>(),
-    disabledAutoApproveTools: text({ mode: 'json' }).$type<string[]>(),
     skillPermissions: text({ mode: 'json' }).$type<Record<string, McpSkillPermission>>(),
     shouldConfig: integer({ mode: 'boolean' }),
     sortOrder: integer().default(0),
+    isSession: integer({ mode: 'boolean' }).notNull().default(false),
+    // Standalone servers use isActive; plugin-owned rows derive ownership and enablement from plugin_component.
     isActive: integer({ mode: 'boolean' }).notNull().default(false),
     installSource: text(),
-    sourcePluginId: text(),
     isTrusted: integer({ mode: 'boolean' }),
     trustedAt: integer(),
     installedAt: integer(),
@@ -55,7 +54,6 @@ export const mcpServerTable = sqliteTable(
     index('mcp_server_name_idx').on(t.name),
     index('mcp_server_is_active_idx').on(t.isActive),
     index('mcp_server_sort_order_idx').on(t.sortOrder),
-    index('mcp_server_source_plugin_id_idx').on(t.sourcePluginId),
     check(
       'mcp_server_type_check',
       sql`${t.type} IS NULL OR ${t.type} IN ('stdio', 'sse', 'streamableHttp', 'inMemory')`

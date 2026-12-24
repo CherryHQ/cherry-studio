@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import { leaseResource } from '@cherrystudio/agent-runtime'
 import { openCursorSession, sendCursorTurn, type Run, type SDKAgent } from '@cherrystudio/agent-runtime-cursor'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -56,7 +57,11 @@ async function createCursorSession(nativeModel?: string, resume?: string) {
     close: vi.fn(),
     send: vi.fn()
   } as unknown as SDKAgent
-  vi.mocked(openCursorSession).mockResolvedValue({ agent, effort: undefined })
+  vi.mocked(openCursorSession).mockResolvedValue({
+    agent,
+    effort: undefined,
+    lease: leaseResource('in-process', { ownership: 'owned', resource: agent, close: async () => agent.close() })
+  })
 
   const launch = localLaunch({
     presetId: 'cursor',

@@ -43,7 +43,7 @@ const SendMessageButton: FC<Props> = ({ disabled, onDisabledClick, sendMessage, 
     // hover/focus handlers, hiding the shortcut from keyboard and assistive-technology users.
     <Tooltip
       asChild
-      isDisabled={disabled}
+      isDisabled={disabled || !shortcutLabel}
       content={<TooltipLabelWithShortcut label={sendLabel} shortcutLabel={shortcutLabel} />}>
       <span
         data-ui="chat.composer.action.send"

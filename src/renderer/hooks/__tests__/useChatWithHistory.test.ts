@@ -7,6 +7,31 @@ import { useStreamCommands } from '../useStreamCommands'
 
 afterEach(() => vi.restoreAllMocks())
 
+it('does not attach to a projection for command-only consumers', async () => {
+  const ipc = projectionIpc()
+  const hook = renderHook(() => useStreamCommands('command-only'))
+  await act(async () => {
+    await hook.result.current.stop()
+  })
+  expect(ipc.attachments).toHaveLength(0)
+  hook.unmount()
+})
+
+it('updates the visible reply without replacing the current topic commands', async () => {
+  const ipc = projectionIpc()
+  const hook = renderHook(() => useChatWithHistory('visible', async () => {}))
+  const { sendMessage, regenerate, stop } = hook.result.current
+  const messages = [{ id: 'reply', role: 'assistant' as const, parts: [{ type: 'text' as const, text: 'Hello' }] }]
+  await act(async () => {
+    ipc.attachments[0].resolve({ kind: 'topic', topicId: 'visible', revision: 1, executions: [], messages })
+  })
+  expect(hook.result.current.projection?.messages).toEqual(messages)
+  expect(hook.result.current.sendMessage).toBe(sendMessage)
+  expect(hook.result.current.regenerate).toBe(regenerate)
+  expect(hook.result.current.stop).toBe(stop)
+  hook.unmount()
+})
+
 // Dropping body selections would silently call a different model or lose the branch anchor.
 it('sends explicit user input and request controls without opening a chunk stream', async () => {
   const ipc = projectionIpc()

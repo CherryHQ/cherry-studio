@@ -235,9 +235,11 @@ export const WebSearchApiKeyListDialog: FC<WebSearchApiKeyListDialogProps> = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent closeOnOverlayClick={false} className="sm:max-w-150">
+      <DialogContent
+        closeOnOverlayClick={false}
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain sm:max-w-150">
         <DialogHeader>
-          <DialogTitle className="text-sm">{title || t('settings.provider.api.key.list.title')}</DialogTitle>
+          <DialogTitle>{title || t('settings.provider.api.key.list.title')}</DialogTitle>
         </DialogHeader>
         <WebSearchApiKeyList providerId={providerId} />
       </DialogContent>

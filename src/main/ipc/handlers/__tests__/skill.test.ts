@@ -13,6 +13,7 @@ const {
   installMarketplaceSkillMock,
   setMirrorEnabledMock,
   uninstallMock,
+  legacySkillUninstallMock,
   installFromZipMock,
   installFromDirectoryMock,
   listLocalMock,
@@ -30,6 +31,7 @@ const {
   installMarketplaceSkillMock: vi.fn(),
   setMirrorEnabledMock: vi.fn(),
   uninstallMock: vi.fn(),
+  legacySkillUninstallMock: vi.fn(),
   installFromZipMock: vi.fn(),
   installFromDirectoryMock: vi.fn(),
   listLocalMock: vi.fn(),
@@ -53,6 +55,7 @@ vi.mock('@application', async () => {
       return {
         installRemoteSkill: installMock,
         installMarketplaceSkill: installMarketplaceSkillMock,
+        uninstallSkill: uninstallMock,
         installSkillFromZip: installFromZipMock,
         installSkillFromDirectory: installFromDirectoryMock,
         importSystemSkill: importSystemMock,
@@ -68,7 +71,7 @@ vi.mock('@application', async () => {
 vi.mock('@main/ai/skills/SkillService', () => ({
   skillService: {
     setMirrorEnabled: setMirrorEnabledMock,
-    uninstall: uninstallMock,
+    uninstall: legacySkillUninstallMock,
     listLocal: listLocalMock,
     discoverSystem: discoverSystemMock,
     getById: getByIdMock,
@@ -135,10 +138,27 @@ describe('skillHandlers', () => {
     })
   })
 
-  it('uninstall forwards the skillId and returns a void success envelope', async () => {
+  it('uninstall forwards the skillId to PluginManagerService.uninstallSkill and returns a void success envelope', async () => {
     uninstallMock.mockResolvedValue(undefined)
     expect(await skillHandlers['skill.uninstall']({ skillId: 's1' }, ctx)).toEqual({ success: true, data: undefined })
     expect(uninstallMock).toHaveBeenCalledWith('s1')
+    expect(legacySkillUninstallMock).not.toHaveBeenCalled()
+  })
+
+  it('uninstall returns a failure envelope when PluginManagerService.uninstallSkill rejects a managed plugin skill', async () => {
+    const { IpcError, IpcErrorCode } = await import('@shared/ipc/errors/IpcError')
+    uninstallMock.mockRejectedValueOnce(
+      new IpcError(
+        IpcErrorCode.VALIDATION_FAILED,
+        'Skill "lint" is managed by plugin "acme-tools" and must be uninstalled from Plugins settings'
+      )
+    )
+    expect(await skillHandlers['skill.uninstall']({ skillId: 'managed-s1' }, ctx)).toEqual({
+      success: false,
+      error: 'Skill "lint" is managed by plugin "acme-tools" and must be uninstalled from Plugins settings'
+    })
+    expect(uninstallMock).toHaveBeenCalledWith('managed-s1')
+    expect(legacySkillUninstallMock).not.toHaveBeenCalled()
   })
 
   it('install_from_zip / install_from_directory forward their path options', async () => {

@@ -1,10 +1,19 @@
 # Claude Code agent runtime
 
-`createClaudeCodeRuntime` adapts Claude Agent SDK 0.3.311 to the common
+`createClaudeCodeRuntime` adapts Claude Agent SDK to the common
 [runtime contract](../agent-runtime/README.md). A runtime owns one configured
 backend and one Query per native root session. Each Query has one event reader;
 root and child accesses subscribe to its independently normalized threads.
 This package contains no Electron, product database, rendering, or tool policy.
+
+## CLI installation
+
+The npm distribution bundles the patched Claude Agent SDK JavaScript and includes
+its upstream notice in `dist/LICENSE-claude-agent-sdk.md`. The host installs
+Claude Code separately and supplies its path through `localClaudeOptions` or
+`pathToClaudeCodeExecutable`. Keep the SDK chunk and `archiveWorker.mjs` beside
+the entry point. Hosts using the SDK directly for prewarming still own that
+separate dependency and its platform packages.
 
 ## Access and ownership
 
@@ -31,6 +40,8 @@ the connection without model input, optionally taking exclusive ownership of a
 matching SDK `WarmQuery` and its process-exit Promise. The host must match its
 captured configuration and credentials. Command and model discovery, permission mode, session effort and reading the settings the CLI
 loaded use the same live Query. Clearing the effort override restores the model default. The runtime owns the Query iterator.
+Native init reports the effective permission mode. Live changes require the SDK to confirm the requested mode.
+Tagged warnings, plugin load issues and lost writes produce diagnostics independently of turn completion.
 
 `claudeThread(backendId, sessionId, agentId?)` constructs a reference from established
 native identity. Hosts store the opaque `Thread.id`; they do not parse its encoding.
@@ -118,7 +129,7 @@ revision. The feed closes an observer with a gap when more than 1,000 of its pen
 Slow or failing consumers cannot block native execution. After stopping production, hosts await
 `Observation.drain()` before final archive persistence, then detach and release. `runtime.settled()`
 joins native input and background occupancy without closing the SDK; the desktop backup barrier
-then joins observation and child archive writes. The repository's SDK 0.3.311 patch forwards existing
+then joins observation and child archive writes. The repository's SDK patch forwards existing
 host-only `session_state_changed` events to the iterator, preserving SDK state bookkeeping and CLI
 behavior. Native idle releases background occupancy; a missing idle fact cannot become successful
 quiescence. Confirmed shutdown joins the source reader and final observation delivery. `stop()` alone
@@ -217,3 +228,10 @@ This is the C1 package layer of the
 The desktop driver uses this package for execution and observation. Cherry owns
 desktop contexts, approval/question callbacks, provider routes, prewarm ownership,
 billing, fork/edit, and shared message projections; child content has its own writer.
+
+Local launches and model or usage probes use the common Node launcher by default.
+Hosts can pass a custom spawn callback and its matching join callback to probes.
+The Claude SDK retains control of its protocol and shutdown sequence.
+
+The runtime accepts `placement: 'auto'` or `'isolated'`. Each query has a separate
+lease. Shutdown releases the query and still waits for process exit and SDK stream drain.

@@ -35,7 +35,7 @@ import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
 import { NUTSTORE_HOST } from '@shared/utils/nutstore'
 
-import { BackupIntervalRow, BackupRetentionRow, CompactBackupRow } from './BackupSettingsRows'
+import { BackupIntervalRow, BackupRetentionRow, BackupSyncStartRow, CompactBackupRow } from './BackupSettingsRows'
 import {
   dataSettingsFirstGroupClassName,
   dataSettingsActionsClassName,
@@ -56,6 +56,7 @@ const NutstoreSettings: FC = () => {
   const [nutstorePath, setNutstorePath] = usePreference('data.backup.nutstore.path')
   const [nutstoreSkipBackupFile, setNutstoreSkipBackupFile] = usePreference('data.backup.nutstore.skip_backup_file')
   const [nutstoreSyncInterval, setNutstoreSyncInterval] = usePreference('data.backup.nutstore.sync_interval')
+  const [nutstoreSyncStart, setNutstoreSyncStart] = usePreference('data.backup.nutstore.sync_start')
   const [nutstoreToken, setNutstoreToken] = usePreference('data.backup.nutstore.token')
 
   const [nutstoreUsername, setNutstoreUsername] = useState<string | undefined>(undefined)
@@ -323,6 +324,12 @@ const NutstoreSettings: FC = () => {
           value={nutstoreSyncInterval}
           onChange={onSyncIntervalChange}
           disabled={!isLogin}
+        />
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <BackupSyncStartRow
+          value={nutstoreSyncStart}
+          onChange={(value) => void setNutstoreSyncStart(value)}
+          disabled={!isLogin || nutstoreSyncInterval === 0}
         />
         {isLogin && nutstoreAutoSync && nutstoreSyncInterval > 0 && (
           <>

@@ -62,7 +62,8 @@ export function OpenTargetButton({
       try {
         await openTarget(target)
       } catch (error) {
-        toast.error(formatErrorMessageWithPrefix(error, t('files.error.open_path', { path: targetPath })))
+        const prefix = t('files.error.open_path', { path: targetPath })
+        toast.error(formatErrorMessageWithPrefix(error, prefix, { preservePrefix: true }))
       }
     },
     [openTarget, selectedTarget, t, targetPath]

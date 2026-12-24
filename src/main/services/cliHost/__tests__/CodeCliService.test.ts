@@ -276,8 +276,9 @@ describe('CodeCliService', () => {
       })
       skillServiceMock.uninstallBuiltinSkill.mockImplementation(async (folder: string) => installed.delete(folder))
       const { codeCliService } = await loadModules()
-      await codeCliService.reconcileCliSkills()
-      await codeCliService.reconcileCliSkills()
+      const { reconcileCliSkills } = await import('@main/services/plugins/codeMateSkills')
+      await reconcileCliSkills()
+      await reconcileCliSkills()
       for (const name of ['claude', 'codex', 'opencode']) await codeCliService.installCli({ name })
       expect([...installed].filter((folder) => retired.has(folder))).toEqual([])
       expect(installed.has('code-mate-pi')).toBe(true)
@@ -354,7 +355,8 @@ describe('CodeCliService', () => {
       })
       const { codeCliService } = await loadModules()
 
-      await codeCliService.reconcileCliSkills()
+      await codeCliService._doInit()
+      await codeCliService._doAllReady()
 
       expect(skillServiceMock.syncBuiltinSkill).not.toHaveBeenCalled()
       expect(skillServiceMock.uninstallBuiltinSkill).not.toHaveBeenCalledWith('code-mate-pi', 'code-cli:pi')

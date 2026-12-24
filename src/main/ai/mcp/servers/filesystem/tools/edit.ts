@@ -17,6 +17,7 @@ export const EditToolSchema = z.object({
 
 // Tool definition with detailed description
 export const editToolDefinition = {
+  title: 'Edit file',
   description: `Replace an exact string in a UTF-8 workspace text file. Read it first; old_string must be unique unless replace_all.`,
   inputSchema: EditToolSchema
 }

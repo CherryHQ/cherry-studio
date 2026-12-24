@@ -37,7 +37,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Cache, KeyedMutator, ScopedMutator, SWRConfiguration } from 'swr'
-import useSWR, { preload, unstable_serialize, useSWRConfig } from 'swr'
+import useSWR, { mutate as defaultSwrMutate, preload, SWRConfig, unstable_serialize, useSWRConfig } from 'swr'
 import { createCacheHelper } from 'swr/_internal'
 import type { SWRInfiniteConfiguration, SWRInfiniteKeyedMutator } from 'swr/infinite'
 import useSWRInfinite, { unstable_serialize as unstable_serialize_infinite } from 'swr/infinite'
@@ -655,6 +655,27 @@ export function useMutation<TPath extends ApiPath, TMethod extends 'POST' | 'PUT
   }
 }
 
+async function invalidateSwrCache(
+  cache: Cache,
+  mutateFn: ScopedMutator,
+  keys?: string | string[] | boolean
+): Promise<void> {
+  if (keys === true || keys === undefined) {
+    await mutateFn(() => true)
+    return
+  }
+  if (keys === false) return
+  const patterns = typeof keys === 'string' ? [keys] : keys
+  await invalidatePathPatterns(cache, mutateFn, patterns)
+}
+
+/**
+ * Invalidate SWR cache entries from non-React modules using the default global cache.
+ */
+export async function invalidateDataApiCache(keys?: string | string[] | boolean): Promise<void> {
+  await invalidateSwrCache(SWRConfig.defaultValue.cache, defaultSwrMutate, keys)
+}
+
 /**
  * Hook to invalidate SWR cache entries and trigger revalidation.
  *
@@ -689,13 +710,7 @@ export function useInvalidateCache() {
 
   const invalidate = useCallback(
     async (keys?: string | string[] | boolean): Promise<void> => {
-      if (keys === true || keys === undefined) {
-        await mutate(() => true)
-        return
-      }
-      if (keys === false) return
-      const patterns = typeof keys === 'string' ? [keys] : keys
-      await invalidatePathPatterns(cache, mutate, patterns)
+      await invalidateSwrCache(cache, mutate, keys)
     },
     [cache, mutate]
   )

@@ -65,7 +65,7 @@ vi.mock('@renderer/ipc', () => ({
 }))
 
 vi.mock('@renderer/hooks/useStreamCommands', () => ({
-  useStreamCommands: () => ({
+  useProjectedStream: () => ({
     sendMessage: state.sendMessage,
     stop: state.stopChat
   })

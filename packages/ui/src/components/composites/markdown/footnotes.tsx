@@ -19,7 +19,6 @@ export function FootnoteLink({
   node,
   ...props
 }: ComponentPropsWithoutRef<'a'> & ExtraProps & Record<string, unknown>) {
-  void node
   return (
     <a
       {...props}

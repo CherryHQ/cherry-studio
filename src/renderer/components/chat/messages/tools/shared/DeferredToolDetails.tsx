@@ -10,7 +10,7 @@ import { useOptionalMessageListActions } from '../../MessageListProvider'
 
 export function DeferredToolDetails({ resultRef }: { resultRef: DeferredToolResultRef }) {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const [cursors, setCursors] = useState([0])
   const firstRange = useToolResult(resultRef, { purpose: 'text-range', cursor: 0 })
   const cursor = cursors.at(-1) ?? 0

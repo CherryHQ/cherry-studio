@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { AccountsPortalError, type CherryAccount } from '@cherryinternal/accounts-portal/client'
 import { app, net, shell } from 'electron'
+import { retry } from 'es-toolkit'
 import type { infer as Infer, ZodType } from 'zod'
 
 import { application } from '@application'
@@ -10,6 +11,7 @@ import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
 import { SignatureClient, type SignatureHeaders, type SignatureOptions } from '@main/ai/provider/cherryai'
+import { tryGzipJsonBody } from '@main/ai/utils/gzipRequestBody'
 import {
   BaseService,
   DependsOn,
@@ -57,6 +59,7 @@ import {
   accountSnapshotSchema,
   accountPlansSchema,
   amdDesktopEntryResponseSchema,
+  cloudGatewayModelListSchema,
   cloudModelListSchema,
   exchangeDesktopAuthorizationResponseSchema,
   refreshProductSessionResponseSchema
@@ -68,13 +71,33 @@ import { createPortalSignIn } from './portalSignIn'
 const logger = loggerService.withContext('CherryCloudService')
 const ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000
 const CLOUD_CONTROL_REQUEST_TIMEOUT_MS = 30_000
+// For 60 seconds after a rotation the server returns the same tokens to the refresh token it consumed.
+// A retry sent later is refused and signs the user out, so the last one must start well before that.
+const REFRESH_RETRY_WINDOW_MS = 45_000
+const REFRESH_ATTEMPT_TIMEOUT_MS = 10_000
 const CLOUD_MODEL_SYNC_CACHE_TTL_MS = 60_000
 const PORTAL_SIGN_IN_TTL_MS = 10 * 60_000
 // `catalog=full` asks for every published model; servers keep the legacy entitled-only list for older clients.
 const CLOUD_MODEL_CATALOG_PATH = '/v1/models?limit=1000&catalog=full'
+const CLOUD_GATEWAY_CATALOG_PATH = '/v1/gateway/models'
+// Aligned with cherry-studio-cloud-api PR #359: only these POST routes accept Content-Encoding: gzip.
+const CLOUD_MODEL_INFERENCE_PATHS = new Set(['/v1/messages', '/v1/chat/completions'])
+const CLOUD_SIGNED_GZIP_MAX_UNCOMPRESSED_BYTES = 32 * 1024 * 1024
+const CLOUD_GUEST_GZIP_MAX_UNCOMPRESSED_BYTES = 4 * 1024 * 1024
+const isCloudModelInferencePost = (method: string, pathname: string) =>
+  method === 'POST' && CLOUD_MODEL_INFERENCE_PATHS.has(pathname)
+// The gateway catalog is optional: it waits at most 5 s and settles as null 1 s before the sync deadline,
+// so a stalled read never fails the entitlement sync in-app use needs.
+const CLOUD_GATEWAY_CATALOG_TIMEOUT_MS = 5_000
+const CLOUD_GATEWAY_CATALOG_DEADLINE_MARGIN_MS = 1_000
 const AMD_MODEL_PROVIDER = 'amd'
 type CloudCatalogModel = Infer<typeof cloudModelListSchema>['data'][number]
 const isAmdModel = (model: CloudCatalogModel) => model.provider === AMD_MODEL_PROVIDER
+const isStandaloneModel = (model: CloudCatalogModel) => model.standalone === true && !isAmdModel(model)
+// A refusal without a usable Retry-After holds the model only for the server's one-minute recheck window;
+// no hold outlasts a day, so a bogus header cannot block the model, and a later refusal marks it again.
+const STANDALONE_QUOTA_FALLBACK_MS = 60_000
+const STANDALONE_QUOTA_MAX_MS = 24 * 60 * 60_000
 const toModelPreview = (model: CloudCatalogModel) => ({
   id: model.id,
   display_name: model.display_name,
@@ -235,6 +258,27 @@ function isQuotaRefusal(response: Response): boolean {
   return response.status === 429 && response.headers.get('Cherry-Error-Code') === 'QUOTA_EXHAUSTED'
 }
 
+function quotaRetryAfterMs(response: Response): number {
+  const seconds = Number(response.headers.get('Retry-After'))
+  return Number.isInteger(seconds) && seconds > 0
+    ? Math.min(seconds * 1000, STANDALONE_QUOTA_MAX_MS)
+    : STANDALONE_QUOTA_FALLBACK_MS
+}
+
+function requestedModelId(body: string | undefined): string | null {
+  try {
+    const model = (JSON.parse(body ?? '') as { model?: unknown } | null)?.model
+    return typeof model === 'string' ? model : null
+  } catch {
+    return null
+  }
+}
+
+/** The longest wait before each retry: none, then 1, 2, 4, 8 and 16 seconds. */
+function refreshRetryDelayMs(attempt: number): number {
+  return attempt === 0 ? 0 : 1000 * 2 ** (attempt - 1)
+}
+
 function discardResponse(response: Response): void {
   void response.body?.cancel().catch(() => undefined)
 }
@@ -250,6 +294,16 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise
     signal.addEventListener('abort', onAbort, { once: true })
     promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
   })
+}
+
+function sessionRequiredResponse(error: CherryCloudSessionRequiredError): Response {
+  return new Response(
+    JSON.stringify({
+      type: 'error',
+      error: { type: 'authentication_error', message: error.message }
+    }),
+    { status: 401, headers: { 'Content-Type': 'application/json' } }
+  )
 }
 
 @Injectable('CherryCloudService')
@@ -270,6 +324,7 @@ export class CherryCloudService extends BaseService {
   private revision = 0
   private readonly accountRefreshQueue = new Sequencer()
   private readonly accountRefreshes = new Set<AbortController>()
+  private queuedAccountRefresh: { scopeId: string; promise: Promise<CherryCloudAccountRefreshResult> } | null = null
   private receiptReason: CherryCloudRefreshReason = 'initial'
   private accountFact: CherryCloudAccountReceipt['account'] = { freshness: 'unknown', error: null }
   private modelFact: CherryCloudAccountReceipt['models'] = { freshness: 'unknown', error: null }
@@ -287,6 +342,10 @@ export class CherryCloudService extends BaseService {
   } | null = null
   private sessionGeneration = 0
   private quotaRefusalRefresh: { scopeId: string; promise: Promise<void> } | null = null
+  private standaloneModelIds = new Set<string>()
+  /** Refused standalone models, by Cloud model ID, until the wall-clock time their own pool recovers. */
+  private readonly standaloneQuotaRefusals = new Map<string, number>()
+  private standaloneQuotaTimer: ReturnType<typeof setTimeout> | null = null
   private loopbackCallback: CherryCloudLoopbackCallback | null = null
   private pendingExpiryTimer: ReturnType<typeof setTimeout> | null = null
   private sessionExpiryTimer: ReturnType<typeof setTimeout> | null = null
@@ -441,7 +500,7 @@ export class CherryCloudService extends BaseService {
 
     try {
       const signIn = createPortalSignIn(loopbackCallback.port, operation.controller.signal)
-      const started = await signIn.beginSignIn({ forceLogin: true }).catch((error: unknown) => {
+      const started = await signIn.beginSignIn().catch((error: unknown) => {
         throw cloudSignInError(error)
       })
       this.assertLifecycleGeneration(lifecycleGeneration)
@@ -797,6 +856,8 @@ export class CherryCloudService extends BaseService {
     this.modelFact = { freshness: 'unknown', error: null }
     this.plansFact = { freshness: 'unknown', error: null }
     this.receiptReason = 'initial'
+    this.standaloneQuotaRefusals.clear()
+    this.clearStandaloneQuotaTimer()
   }
 
   private failedFact<T>(fact: CherryCloudEndpointFact<T>, error: unknown): CherryCloudEndpointFact<T> {
@@ -823,20 +884,43 @@ export class CherryCloudService extends BaseService {
     reason: Exclude<CherryCloudRefreshReason, 'models'>
     signal?: AbortSignal
   }): Promise<CherryCloudAccountRefreshResult> {
+    const interrupted = (): CherryCloudAccountRefreshResult => ({
+      outcome: !this.isCurrentScope(scopeId) ? 'superseded' : 'aborted',
+      status: this.currentStatus()
+    })
+    if (signal?.aborted) return interrupted()
+    // A late request from a previous account must not take the queued slot from the current one.
+    if (!this.isCurrentScope(scopeId)) return interrupted()
+    // A refresh that has not started yet reads after every caller asked, so later callers share it.
+    const queued = this.queuedAccountRefresh
+    const run = queued?.scopeId === scopeId ? queued.promise : this.queueAccountRefresh(scopeId, reason)
+    if (!signal) return run
+    try {
+      return await abortable(run, signal)
+    } catch (error) {
+      if (signal.aborted) return interrupted()
+      throw error
+    }
+  }
+
+  private queueAccountRefresh(
+    scopeId: string,
+    reason: Exclude<CherryCloudRefreshReason, 'models'>
+  ): Promise<CherryCloudAccountRefreshResult> {
     const controller = new AbortController()
     this.accountRefreshes.add(controller)
-    const deadline = AbortSignal.any([
-      controller.signal,
-      AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS),
-      ...(signal ? [signal] : [])
-    ])
+    let deadline = controller.signal
     const interrupted = (): CherryCloudAccountRefreshResult => ({
       outcome: !this.isCurrentScope(scopeId) ? 'superseded' : 'aborted',
       status: this.currentStatus()
     })
     const task = this.accountRefreshQueue.queue(async (): Promise<CherryCloudAccountRefreshResult> => {
+      if (this.queuedAccountRefresh?.promise === run) this.queuedAccountRefresh = null
       if (!this.isCurrentScope(scopeId)) return { outcome: 'superseded', status: this.currentStatus() }
-      if (deadline.aborted) return interrupted()
+      if (controller.signal.aborted) return interrupted()
+      // The budget starts at the head of the queue, so waiting behind a slow Cloud read cannot spend it.
+      const deadlineAt = performance.now() + CLOUD_CONTROL_REQUEST_TIMEOUT_MS
+      deadline = AbortSignal.any([controller.signal, AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)])
       await this.pruneExpiredState()
       if (!this.isCurrentScope(scopeId)) return { outcome: 'superseded', status: this.currentStatus() }
       if (!this.cloudState.session) return { outcome: 'signed-out', status: this.currentStatus() }
@@ -848,13 +932,14 @@ export class CherryCloudService extends BaseService {
             headers: { 'anthropic-version': '2023-06-01' },
             signal: deadline
           }),
-          this.getAuthenticatedJson('/api/v1/account/plans', accountPlansSchema, { signal: deadline })
+          this.getAuthenticatedJson('/api/v1/account/plans', accountPlansSchema, { signal: deadline }),
+          this.getGatewayCatalog(deadline, deadlineAt)
         ]),
         deadline
       )
       if (!this.isCurrentScope(scopeId)) return { outcome: 'superseded', status: this.currentStatus() }
       deadline.throwIfAborted()
-      const [account, catalog, plans] = results
+      const [account, catalog, plans, gatewayCatalog] = results
       const nextRevision = this.revision + 1
       const nextAccount: CherryCloudAccountReceipt['account'] =
         account.status === 'fulfilled'
@@ -868,7 +953,11 @@ export class CherryCloudService extends BaseService {
       let succeeded = results.every((result) => result.status === 'fulfilled')
       if (account.status === 'fulfilled' && catalog.status === 'fulfilled') {
         try {
-          const value = this.projectEntitledModels(account.value, catalog.value)
+          const value = this.projectEntitledModels(
+            account.value,
+            catalog.value,
+            gatewayCatalog.status === 'fulfilled' ? gatewayCatalog.value : null
+          )
           nextCache = { generation, syncedAt: performance.now(), result: value }
           nextModels = { freshness: 'fresh', value, observedRevision: nextRevision }
         } catch (error) {
@@ -896,14 +985,18 @@ export class CherryCloudService extends BaseService {
       const receipt = this.publishAccountReceipt(reason)
       return { outcome: succeeded ? 'refreshed' : 'failed', receipt }
     })
-    try {
-      return await abortable(task, deadline)
-    } catch (error) {
-      if (deadline.aborted || !this.isCurrentScope(scopeId)) return interrupted()
-      throw error
-    } finally {
-      this.accountRefreshes.delete(controller)
-    }
+    const run = (async (): Promise<CherryCloudAccountRefreshResult> => {
+      try {
+        return await abortable(task, controller.signal)
+      } catch (error) {
+        if (deadline.aborted || !this.isCurrentScope(scopeId)) return interrupted()
+        throw error
+      } finally {
+        this.accountRefreshes.delete(controller)
+      }
+    })()
+    this.queuedAccountRefresh = { scopeId, promise: run }
+    return run
   }
 
   public async startSubscription(senderId: WindowId | null): Promise<void> {
@@ -1014,6 +1107,7 @@ export class CherryCloudService extends BaseService {
   private invalidateAccountRefreshes(): void {
     for (const controller of this.accountRefreshes) controller.abort()
     this.accountRefreshes.clear()
+    this.queuedAccountRefresh = null
   }
 
   private invalidateModelSync(): void {
@@ -1029,12 +1123,18 @@ export class CherryCloudService extends BaseService {
     if (!this.isCurrentScope(scopeId)) throw new DOMException('Cherry Cloud model sync was superseded', 'AbortError')
     if (this.modelSyncPromise?.generation === generation) return this.modelSyncPromise.promise
     const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)])
+    const requestedAt = performance.now()
     const task = this.accountRefreshQueue.queue(async () => {
-      signal.throwIfAborted()
+      controller.signal.throwIfAborted()
       if (!this.isCurrentScope(scopeId)) throw new DOMException('Cherry Cloud model sync was superseded', 'AbortError')
+      // A full refresh that ran ahead in the queue has just read the same account and catalog.
+      const cached = this.modelSyncCache
+      if (cached?.generation === generation && cached.syncedAt > requestedAt) return cached.result
+      // The budget starts at the head of the queue, so waiting behind a slow Cloud read cannot spend it.
+      const deadlineAt = performance.now() + CLOUD_CONTROL_REQUEST_TIMEOUT_MS
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)])
       try {
-        const result = await abortable(this.syncEntitledModelsOnce(generation, signal), signal)
+        const result = await abortable(this.syncEntitledModelsOnce(generation, signal, deadlineAt), signal)
         signal.throwIfAborted()
         if (!this.isCurrentScope(scopeId))
           throw new DOMException('Cherry Cloud model sync was superseded', 'AbortError')
@@ -1054,7 +1154,7 @@ export class CherryCloudService extends BaseService {
         throw error
       }
     })
-    const sync = abortable(task, signal).finally(() => {
+    const sync = abortable(task, controller.signal).finally(() => {
       if (this.modelSyncPromise?.promise === sync) this.modelSyncPromise = null
     })
     this.modelSyncPromise = { controller, generation, promise: sync }
@@ -1114,38 +1214,96 @@ export class CherryCloudService extends BaseService {
     }
   }
 
+  /**
+   * The models the server opens to the API gateway; null when unreadable, so the gateway offers no Cloud model.
+   * Settles before `deadlineAt` (a `performance.now()` time) so the required reads of the same sync can publish.
+   */
+  private async getGatewayCatalog(
+    signal: AbortSignal,
+    deadlineAt: number
+  ): Promise<Infer<typeof cloudGatewayModelListSchema> | null> {
+    // AbortSignal.timeout throws RangeError on fractional delays, and performance.now() is fractional.
+    const budgetMs = Math.floor(
+      Math.min(
+        CLOUD_GATEWAY_CATALOG_TIMEOUT_MS,
+        deadlineAt - CLOUD_GATEWAY_CATALOG_DEADLINE_MARGIN_MS - performance.now()
+      )
+    )
+    if (budgetMs < 1) {
+      logger.warn('Cherry Cloud gateway model catalog skipped', { reason: 'no time left before the sync deadline' })
+      return null
+    }
+    const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(budgetMs)])
+    try {
+      if (this.cloudState.session) {
+        return await abortable(
+          this.getAuthenticatedJson(CLOUD_GATEWAY_CATALOG_PATH, cloudGatewayModelListSchema, {
+            signal: requestSignal
+          }),
+          requestSignal
+        )
+      }
+      const response = await abortable(
+        this.guestFetch(CLOUD_GATEWAY_CATALOG_PATH, { method: 'GET', signal: requestSignal }),
+        requestSignal
+      )
+      if (!response.ok) {
+        discardResponse(response)
+        throw new Error(`request failed (${response.status})`)
+      }
+      return cloudGatewayModelListSchema.parse(await abortable(response.json(), requestSignal))
+    } catch (error) {
+      if (signal.aborted) throw error
+      logger.warn('Cherry Cloud gateway model catalog unavailable', {
+        reason: error instanceof Error ? error.message : String(error)
+      })
+      return null
+    }
+  }
+
   private async syncEntitledModelsOnce(
     sessionGeneration: number,
-    signal: AbortSignal
+    signal: AbortSignal,
+    deadlineAt: number
   ): Promise<CherryCloudModelSyncResult> {
     if (!this.cloudState.session) {
-      const catalog = await this.getGuestCatalog(signal)
+      const [catalog, gatewayCatalog] = await Promise.all([
+        this.getGuestCatalog(signal),
+        this.getGatewayCatalog(signal, deadlineAt)
+      ])
       signal.throwIfAborted()
       if (this.sessionGeneration !== sessionGeneration || this.cloudState.session) {
         throw new DOMException('Cherry Cloud model sync was superseded', 'AbortError')
       }
-      const result = this.projectEntitledModels({ entitlements: [], quota_pools: [] }, catalog ?? { data: [] }, false)
+      const result = this.projectEntitledModels(
+        { entitlements: [], quota_pools: [] },
+        catalog ?? { data: [] },
+        gatewayCatalog,
+        false
+      )
       return catalog ? result : { ...result, catalogModelIds: null }
     }
 
-    const [account, catalog] = await Promise.all([
+    const [account, catalog, gatewayCatalog] = await Promise.all([
       this.getAuthenticatedJson('/api/v1/account', accountSnapshotSchema, { signal }),
       this.getAuthenticatedJson(CLOUD_MODEL_CATALOG_PATH, cloudModelListSchema, {
         headers: { 'anthropic-version': '2023-06-01' },
         signal
-      })
+      }),
+      this.getGatewayCatalog(signal, deadlineAt)
     ])
     signal.throwIfAborted()
     if (this.sessionGeneration !== sessionGeneration || !this.cloudState.session) {
       throw new DOMException('Cherry Cloud model sync was superseded', 'AbortError')
     }
 
-    return this.projectEntitledModels(account, catalog)
+    return this.projectEntitledModels(account, catalog, gatewayCatalog)
   }
 
   private projectEntitledModels(
     account: Pick<Infer<typeof accountSnapshotSchema>, 'entitlements' | 'quota_pools'>,
     catalog: Infer<typeof cloudModelListSchema>,
+    gatewayCatalog: Infer<typeof cloudGatewayModelListSchema> | null,
     signedIn = true
   ): CherryCloudModelSyncResult {
     const activeEntitlements = account.entitlements.filter((entitlement) => entitlement.status === 'active')
@@ -1164,9 +1322,17 @@ export class CherryCloudService extends BaseService {
         : model.standalone === true
           ? signedIn || model.requires_login === false
           : entitledModelIds.has(model.id)
+    this.standaloneModelIds = new Set(catalog.data.filter(isStandaloneModel).map((model) => model.id))
     const lockedAmdModels = catalog.data.filter((model) => isAmdModel(model) && model.activation_required === true)
     const signInRequiredModels = catalog.data.filter((model) => model.standalone === true && !usable(model))
     const models = catalog.data.filter(usable)
+    // Activation writes it to the chat and translate defaults, so it must be offered there.
+    const defaultModel = models.find(
+      (model) =>
+        model.is_default === true &&
+        model.available_features.includes('chat') &&
+        model.available_features.includes('translate')
+    )
     const quotaAvailableByModelId = new Map<string, boolean>()
     for (const pool of account.quota_pools) {
       // Settled usage only: remaining_units also subtracts in-flight reservations, which free up within seconds.
@@ -1175,18 +1341,27 @@ export class CherryCloudService extends BaseService {
         quotaAvailableByModelId.set(modelId, (quotaAvailableByModelId.get(modelId) ?? false) || poolAvailable)
       }
     }
+    const now = Date.now()
+    // Standalone pools never appear in the account snapshot, so only their own refusal reports them.
     const quotaExhaustedModelIds = [
       ...new Set(
         models
-          .filter((model) => quotaAvailableByModelId.get(model.id) === false)
+          .filter(
+            (model) =>
+              quotaAvailableByModelId.get(model.id) === false ||
+              (isStandaloneModel(model) && (this.standaloneQuotaRefusals.get(model.id) ?? 0) > now)
+          )
           .map((model) => createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, model.id))
       )
     ]
     const agentModelIds: CherryCloudModelSyncResult['availableModelIds']['agent'] = []
     const generalModelIds: CherryCloudModelSyncResult['availableModelIds']['general'] = []
+    const gatewayIds = new Set(gatewayCatalog?.data.map((model) => model.id))
+    const gatewayAvailableModelIds: CherryCloudModelSyncResult['entitledModelIds'] = []
     const freeModelIds: CherryCloudModelSyncResult['freeModelIds'] = []
     for (const model of models) {
       const uniqueModelId = createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, model.id)
+      if (gatewayIds.has(model.id)) gatewayAvailableModelIds.push(uniqueModelId)
       if (
         isAmdModel(model) ||
         model.standalone === true ||
@@ -1210,6 +1385,7 @@ export class CherryCloudService extends BaseService {
     return {
       entitledModelIds: models.map((model) => createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, model.id)),
       freeModelIds: [...new Set(freeModelIds)],
+      defaultModelId: defaultModel ? createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, defaultModel.id) : null,
       availableModelIds: {
         agent: [...new Set(agentModelIds)],
         general: [...new Set(generalModelIds)]
@@ -1217,7 +1393,8 @@ export class CherryCloudService extends BaseService {
       quotaExhaustedModelIds,
       amdActivationRequiredModels: lockedAmdModels.map(toModelPreview),
       signInRequiredModels: signInRequiredModels.map(toModelPreview),
-      catalogModelIds: catalog.data.map((model) => createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, model.id))
+      catalogModelIds: catalog.data.map((model) => createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, model.id)),
+      gatewayAvailableModelIds: gatewayCatalog ? gatewayAvailableModelIds : null
     }
   }
 
@@ -1377,22 +1554,25 @@ export class CherryCloudService extends BaseService {
       init?.signal?.throwIfAborted()
       if (error instanceof CherryCloudRefreshError) return error.response.clone()
       if (!(error instanceof CherryCloudSessionRequiredError)) throw error
-      return new Response(
-        JSON.stringify({
-          type: 'error',
-          error: { type: 'authentication_error', message: error.message }
-        }),
-        { status: 401, headers: { 'Content-Type': 'application/json' } }
-      )
+      return sessionRequiredResponse(error)
     }
     const url = this.resolveRequestUrl(path, session.apiOrigin)
     const headers = new Headers(init?.headers)
-    const idempotencyKey =
-      url.pathname === '/v1/messages' || url.pathname === '/v1/chat/completions'
-        ? (headers.get('Idempotency-Key') ?? createIdempotencyKey())
-        : undefined
+    const idempotencyKey = CLOUD_MODEL_INFERENCE_PATHS.has(url.pathname)
+      ? (headers.get('Idempotency-Key') ?? createIdempotencyKey())
+      : undefined
     const generation = this.sessionGeneration
-    let response = await this.signedFetch(url, init, session, { bearer: true, idempotencyKey })
+    let response: Response
+    try {
+      response = await this.signedFetch(url, init, session, {
+        bearer: true,
+        idempotencyKey,
+        expectedSessionGeneration: generation
+      })
+    } catch (error) {
+      if (error instanceof CherryCloudSessionRequiredError) return sessionRequiredResponse(error)
+      throw error
+    }
     if (isAccountDisabled(response)) {
       await this.clearSession(session, 'disabled')
       return response
@@ -1414,6 +1594,7 @@ export class CherryCloudService extends BaseService {
       this.modelSyncCache = null
     }
     if (idempotencyKey && isQuotaRefusal(response)) {
+      this.markStandaloneQuotaRefusal(init?.body, response)
       this.refreshAfterQuotaRefusal()
       return response
     }
@@ -1440,7 +1621,16 @@ export class CherryCloudService extends BaseService {
     session = this.cloudState.session
 
     discardResponse(response)
-    response = await this.signedFetch(url, init, session, { bearer: true, idempotencyKey })
+    try {
+      response = await this.signedFetch(url, init, session, {
+        bearer: true,
+        idempotencyKey,
+        expectedSessionGeneration: generation
+      })
+    } catch (error) {
+      if (error instanceof CherryCloudSessionRequiredError) return sessionRequiredResponse(error)
+      throw error
+    }
     if (requiresLogin(response)) await this.clearSession(session, signOutReason(response))
     if (
       idempotencyKey &&
@@ -1449,9 +1639,54 @@ export class CherryCloudService extends BaseService {
       this.cloudState.session
     ) {
       this.modelSyncCache = null
+      this.markStandaloneQuotaRefusal(init?.body, response)
       this.refreshAfterQuotaRefusal()
     }
     return response
+  }
+
+  /**
+   * A standalone model spends one unit of its own pool per request, so its refusal means that pool is empty.
+   * A shared plan pool may refuse only an oversized reservation; the account snapshot decides those.
+   */
+  private markStandaloneQuotaRefusal(body: string | undefined, response: Response): void {
+    const modelId = requestedModelId(body)
+    if (!modelId || !this.standaloneModelIds.has(modelId)) return
+    this.standaloneQuotaRefusals.set(modelId, Date.now() + quotaRetryAfterMs(response))
+    this.publishStandaloneQuotaRefusals('quota_refusal')
+  }
+
+  /** Drops lapsed refusals, republishes the model fact with those in force, and wakes when the next one lapses. */
+  private publishStandaloneQuotaRefusals(reason: CherryCloudRefreshReason): void {
+    const now = Date.now()
+    const lapsed = [...this.standaloneQuotaRefusals].filter(([, until]) => until <= now).map(([modelId]) => modelId)
+    for (const modelId of lapsed) this.standaloneQuotaRefusals.delete(modelId)
+    this.clearStandaloneQuotaTimer()
+    if (this.standaloneQuotaRefusals.size > 0) {
+      const next = Math.min(...this.standaloneQuotaRefusals.values())
+      this.standaloneQuotaTimer = setTimeout(() => this.publishStandaloneQuotaRefusals('models'), next - now)
+    }
+    if (reason !== 'quota_refusal' && lapsed.length === 0) return
+    this.modelSyncCache = null
+    const fact = this.modelFact
+    if (fact.freshness === 'unknown') return
+    const exhausted = new Set(fact.value.quotaExhaustedModelIds)
+    for (const modelId of lapsed) exhausted.delete(createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, modelId))
+    for (const modelId of this.standaloneQuotaRefusals.keys()) {
+      exhausted.add(createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, modelId))
+    }
+    this.modelFact = {
+      ...fact,
+      value: { ...fact.value, quotaExhaustedModelIds: [...exhausted] },
+      observedRevision: this.revision + 1
+    }
+    this.publishAccountReceipt(reason)
+  }
+
+  private clearStandaloneQuotaTimer(): void {
+    if (!this.standaloneQuotaTimer) return
+    clearTimeout(this.standaloneQuotaTimer)
+    this.standaloneQuotaTimer = null
   }
 
   /** The refusal itself is the server's verdict; the refresh only updates the snapshot, so nothing waits on it. */
@@ -1544,22 +1779,54 @@ export class CherryCloudService extends BaseService {
     return refresh
   }
 
-  private async refreshSession(session: ProductSession): Promise<ProductSession> {
+  /**
+   * Asks for new tokens until an answer arrives. The server may have rotated them even though its answer was
+   * lost: the connection dropped, or the transport resent the request and the copy was refused as a replay.
+   * Every attempt is signed anew, so the next one collects that result. Left to a later request, the old
+   * refresh token would be refused and the user signed out.
+   */
+  private async requestRefresh(session: ProductSession): Promise<Response> {
     const body = JSON.stringify({ session_id: session.sessionId, refresh_token: session.refreshToken })
     const url = new URL('/api/v1/product-sessions/refresh', session.apiOrigin)
-    const response = await this.signedFetch(
-      url,
-      {
-        method: 'POST',
-        body,
-        headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)
+    const startedAt = Date.now()
+    // Nothing can be lost while the device is offline, and waiting would only delay the error.
+    const online = net.isOnline()
+    return retry(
+      async () => {
+        if (this.cloudState.session !== session) throw new Error('Cherry Cloud session changed during refresh')
+        const response = await this.signedFetch(
+          url,
+          {
+            method: 'POST',
+            body,
+            headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(REFRESH_ATTEMPT_TIMEOUT_MS)
+          },
+          session,
+          { bearer: false }
+        )
+        if (response.status === 409 && response.headers.get('Cherry-Error-Code') === 'REQUEST_REPLAYED') {
+          throw new CherryCloudRefreshError(response)
+        }
+        return response
       },
-      session,
       {
-        bearer: false
+        delay: (attempt) => refreshRetryDelayMs(attempt) * (1 - Math.random() / 5),
+        shouldRetry: (error, attempt) => {
+          const nextAttemptAt = Date.now() - startedAt + refreshRetryDelayMs(attempt)
+          const retrying = online && this.cloudState.session === session && nextAttemptAt < REFRESH_RETRY_WINDOW_MS
+          logger.warn('Cherry Cloud session refresh got no answer', {
+            retrying,
+            reason: error instanceof Error ? error.message : String(error)
+          })
+          return retrying
+        }
       }
     )
+  }
+
+  private async refreshSession(session: ProductSession): Promise<ProductSession> {
+    const response = await this.requestRefresh(session)
     if (!response.ok) {
       if (isAccountDisabled(response)) {
         await this.clearSession(session, 'disabled')
@@ -1656,18 +1923,26 @@ export class CherryCloudService extends BaseService {
     url: URL,
     init: CherryCloudRequestInit | undefined,
     session: ProductSession,
-    options: { bearer: boolean; idempotencyKey?: string }
+    options: { bearer: boolean; idempotencyKey?: string; expectedSessionGeneration?: number }
   ): Promise<Response> {
     init?.signal?.throwIfAborted()
     if (url.origin !== new URL(session.apiOrigin).origin) throw new Error('Cherry Cloud session origin mismatch')
     const device = this.cloudState.device
     if (!device) throw new Error('Cherry Cloud device credentials are unavailable')
+    const ensureSessionActive = () => {
+      if (
+        options.expectedSessionGeneration !== undefined &&
+        (this.sessionGeneration !== options.expectedSessionGeneration || this.cloudState.session !== session)
+      ) {
+        throw new CherryCloudSessionRequiredError()
+      }
+    }
     const machineCode = this.machineCode ?? (await getMachineCode())
     init?.signal?.throwIfAborted()
     if (this.cloudState.device !== device) throw new Error('Cherry Cloud device credentials changed')
+    ensureSessionActive()
     this.machineCode = machineCode
     const method = (init?.method ?? 'GET').toUpperCase()
-    const body = Buffer.from(init?.body ?? '', 'utf8')
     const headers = new Headers(init?.headers)
     for (const name of [
       'Cherry-Device-ID',
@@ -1681,6 +1956,23 @@ export class CherryCloudService extends BaseService {
       headers.delete(name)
     }
     headers.delete('Content-Encoding')
+    const rawBytes = Buffer.from(init?.body ?? '', 'utf8')
+    let body: Uint8Array<ArrayBuffer> = rawBytes
+    if (isCloudModelInferencePost(method, url.pathname) && rawBytes.byteLength > 0) {
+      // Reuse rawBytes to avoid encoding large JSON bodies twice during compression.
+      const compressed = await tryGzipJsonBody(rawBytes, {
+        maxUncompressedBytes: CLOUD_SIGNED_GZIP_MAX_UNCOMPRESSED_BYTES,
+        signal: init?.signal
+      })
+      init?.signal?.throwIfAborted()
+      if (this.cloudState.device !== device) throw new Error('Cherry Cloud device credentials changed')
+      ensureSessionActive()
+      if (compressed !== null) {
+        body = compressed
+        headers.set('Content-Encoding', 'gzip')
+        headers.delete('Content-Length')
+      }
+    }
     headers.set('Cherry-Device-ID', session.deviceId)
     if (options.bearer) headers.set('Authorization', `Bearer ${session.accessToken}`)
     else headers.delete('Authorization')
@@ -1701,7 +1993,7 @@ export class CherryCloudService extends BaseService {
       method,
       redirect: 'error',
       headers,
-      body: body.byteLength > 0 ? Buffer.from(body) : undefined
+      body: body.byteLength > 0 ? body : undefined
     })
   }
 
@@ -1779,17 +2071,37 @@ export class CherryCloudService extends BaseService {
   /** A pre-login request: the client HMAC over method, path, query and exact body, with no session headers. */
   private async guestFetch(path: string, init: CherryCloudRequestInit): Promise<Response> {
     const url = this.resolveRequestUrl(path)
+    const method = (init.method ?? 'GET').toUpperCase()
     const headers = new Headers(init.headers)
     headers.delete('Authorization')
+    headers.delete('Content-Encoding')
     for (const name of [...headers.keys()]) if (name.toLowerCase().startsWith('cherry-')) headers.delete(name)
+    let wireBody: Uint8Array<ArrayBuffer> | null = null
+    if (isCloudModelInferencePost(method, url.pathname) && init.body) {
+      wireBody = await tryGzipJsonBody(init.body, {
+        maxUncompressedBytes: CLOUD_GUEST_GZIP_MAX_UNCOMPRESSED_BYTES,
+        signal: init.signal
+      })
+      init.signal?.throwIfAborted()
+      if (wireBody !== null) {
+        headers.set('Content-Encoding', 'gzip')
+        headers.delete('Content-Length')
+      }
+    }
     const signature = this.clientSignature({
-      method: init.method ?? 'GET',
+      method,
       path: url.pathname,
       query: url.search.slice(1),
-      body: init.body ?? ''
+      body: wireBody ?? init.body ?? ''
     })
     for (const [name, value] of Object.entries(signature)) headers.set(name, value)
-    return net.fetch(url.toString(), { ...init, headers, redirect: 'error' })
+    return net.fetch(url.toString(), {
+      ...init,
+      method,
+      headers,
+      body: wireBody ?? init.body,
+      redirect: 'error'
+    })
   }
 
   /** The pre-login client HMAC; it gates unauthenticated requests but never identifies a user. */

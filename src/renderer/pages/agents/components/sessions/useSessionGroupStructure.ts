@@ -76,7 +76,7 @@ export function useSessionGroupStructure({
     [displayMode, pinnedGroupIds, t]
   )
   const sessionSectionBy = useMemo(() => {
-    if (displayMode === 'time') return undefined
+    if (displayMode === 'time' || displayMode === 'status') return undefined
     return (session: SessionListItem) => getSessionGroupSection(sessionGroupBy(session)?.id ?? '')
   }, [displayMode, getSessionGroupSection, sessionGroupBy])
 
@@ -84,7 +84,7 @@ export function useSessionGroupStructure({
     const includeEmptyCustomGroups = !isRightPanel || filteredGroupedSessions.length > 0
     const visibleCustomGroups = includeEmptyCustomGroups ? customGroups : []
     const groupSeeds: ResourceListGroupSeed[] = []
-    if (displayMode === 'time') {
+    if (displayMode === 'time' || displayMode === 'status') {
       if (hasPinnedSessions) {
         groupSeeds.push({ id: SESSION_PINNED_GROUP_ID, label: t('selector.common.pinned_title') })
       }

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-21-button-svg-sizing.md
+2026-12-21-button-svg-sizing.md: 12bd52e5fe87d38d3e1e58b9a3d186a36de8e323
+2026-12-21-button-svg-sizing.zh.md: 00714417d26c33132b92ff5564494d4e99f04e2c

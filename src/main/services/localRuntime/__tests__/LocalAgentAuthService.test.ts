@@ -622,6 +622,140 @@ describe('subscription usage caching and backoff', () => {
     expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
   })
 
+  it('evicts cached quota on forced-refresh account mismatch within cooldown so later non-forced reads do not resurrect it', async () => {
+    const agent = agentService.createAgentWithId('cursor-forced-mismatch-cache', {
+      name: 'Cursor',
+      type: 'local',
+      model: null,
+      localRuntime: {
+        presetId: 'cursor',
+        enabled: true,
+        args: [],
+        env: {},
+        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
+      }
+    })
+    const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
+    const recovered = { status: 'available' as const, readAt: 200, windows: [] }
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'user@example.test' } })
+    mocks.readCursorQuota.mockResolvedValueOnce(snapshot).mockResolvedValueOnce(recovered)
+
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+
+    vi.advanceTimersByTime(60_000)
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'other@example.test' } })
+    await expect(quotaService.readSubscriptionUsage(agent.id, undefined, { force: true })).resolves.toEqual({
+      status: 'unavailable'
+    })
+
+    // Non-forced read within the original cooldown must not resurrect the mismatched account's cached snapshot.
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual({ status: 'unavailable' })
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(1)
+
+    // Restoring the matching account still probes immediately without backoff.
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'user@example.test' } })
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(recovered)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+  })
+
+  it('evicts last available snapshot on post-read account mismatch so a subsequent transient error cannot resurrect it', async () => {
+    const agent = agentService.createAgentWithId('cursor-post-mismatch-cache', {
+      name: 'Cursor',
+      type: 'local',
+      model: null,
+      localRuntime: {
+        presetId: 'cursor',
+        enabled: true,
+        args: [],
+        env: {},
+        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
+      }
+    })
+    const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
+    const staleRead = { status: 'available' as const, readAt: 200, windows: [] }
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'user@example.test' } })
+    mocks.readCursorQuota
+      .mockResolvedValueOnce(snapshot)
+      .mockResolvedValueOnce(staleRead)
+      .mockResolvedValueOnce({ status: 'unavailable' })
+
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+
+    vi.advanceTimersByTime(5 * 60_000)
+    mocks.readCursorAccount
+      .mockResolvedValueOnce({ status: 'signed-in', account: { id: 'user@example.test' } })
+      .mockResolvedValueOnce({ status: 'signed-in', account: { id: 'other@example.test' } })
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual({ status: 'unavailable' })
+
+    // Next read fails transiently after account matches again: must not fall back to pre-mismatch snapshot.
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual({ status: 'unavailable' })
+  })
+
+  it('preserves verified snapshot when pre-read identity lookup is inconclusive before deadline', async () => {
+    const agent = agentService.createAgentWithId('cursor-precheck-inconclusive', {
+      name: 'Cursor',
+      type: 'local',
+      model: null,
+      localRuntime: {
+        presetId: 'cursor',
+        enabled: true,
+        args: [],
+        env: {},
+        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
+      }
+    })
+    const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'user@example.test' } })
+    mocks.readCursorQuota.mockResolvedValueOnce(snapshot).mockResolvedValueOnce({ status: 'unavailable' })
+
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(5 * 60_000)
+    mocks.readCursorAccount.mockResolvedValueOnce({ status: 'unknown' })
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual({ status: 'unavailable' })
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(1)
+
+    // Later non-forced read verifies the same account while quota fails transiently: must preserve snapshot.
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+  })
+
+  it('discards unverified quota and preserves verified snapshot when post-read identity lookup is inconclusive before deadline', async () => {
+    const agent = agentService.createAgentWithId('cursor-postcheck-inconclusive', {
+      name: 'Cursor',
+      type: 'local',
+      model: null,
+      localRuntime: {
+        presetId: 'cursor',
+        enabled: true,
+        args: [],
+        env: {},
+        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
+      }
+    })
+    const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
+    const unverifiedFresh = { status: 'available' as const, readAt: 999, windows: [] }
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'user@example.test' } })
+    mocks.readCursorQuota
+      .mockResolvedValueOnce(snapshot)
+      .mockResolvedValueOnce(unverifiedFresh)
+      .mockResolvedValueOnce({ status: 'unavailable' })
+
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+
+    vi.advanceTimersByTime(5 * 60_000)
+    mocks.readCursorAccount
+      .mockResolvedValueOnce({ status: 'signed-in', account: { id: 'user@example.test' } })
+      .mockResolvedValueOnce({ status: 'unknown' })
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual({ status: 'unavailable' })
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+
+    // Later non-forced read verifies the same account while quota fails transiently: must serve preserved snapshot.
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(3)
+  })
+
   it('returns unsupported instead of throwing when reading subscription usage for a missing or deleted session', async () => {
     const agent = createCursorAgent('cursor-missing-session')
     const session = agentSessionService.create({

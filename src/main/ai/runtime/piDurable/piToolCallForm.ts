@@ -21,8 +21,9 @@ export function resolvePiToolCallForm(
       }
       return codemode ? `\`await tools.${name}({ ... })\`` : `\`${name}\``
     },
+    includeToolSignatures: codemode,
     toolCallHint: codemode
-      ? "Call these inside a `codemode` script. To see a tool's parameters, run `return await describeTool('<tool name>')` first. `describeTool` is a script global."
+      ? "In `codemode`, inspect parameters with `return await describeTool('<tool name>')`."
       : 'If these tools are not in your tool list yet, load them with `tool_search` first.'
   }
 }

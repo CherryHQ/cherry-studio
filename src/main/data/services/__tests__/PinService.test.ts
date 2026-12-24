@@ -187,6 +187,25 @@ describe('PinService', () => {
   })
 
   describe('reorder', () => {
+    it('persists and broadcasts model order, preserving it across unpin and append', () => {
+      const pin = (entityId: string) => pinService.pin({ entityType: 'model', entityId })
+      const read = () => pinService.listByEntityType('model').map((row) => row.entityId)
+      const a = pin(MODEL_ID)
+      const b = pin('anthropic::claude')
+      const c = pin('google::gemini')
+      notifyDataApiDataChangeMock.mockClear()
+      pinService.reorder(c.id, { before: a.id })
+      expect(read()).toEqual([c.entityId, a.entityId, b.entityId])
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
+        { endpoint: '/pins', kind: 'order', dimension: 'orderKey', entityIds: [c.id] },
+        { endpoint: '/pins/:id', entityIds: [c.id] }
+      ])
+      pinService.unpin(a.id)
+      expect(read()).toEqual([c.entityId, b.entityId])
+      pin(a.entityId)
+      expect(read()).toEqual([c.entityId, b.entityId, a.entityId])
+    })
+
     it("should move a pin to the first position via { position: 'first' }", async () => {
       const a = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
       const b = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_2 })

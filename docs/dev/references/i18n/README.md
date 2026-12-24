@@ -5,6 +5,7 @@ sources:
   - src/main/i18n/locales
   - scripts/i18n-sync.ts
   - scripts/i18n-check.ts
+  - scripts/i18n-renderer-keys.ts
   - scripts/i18n-key-format.ts
   - scripts/i18n-plurals.ts
   - scripts/i18n-glossary.json
@@ -126,7 +127,7 @@ Both catalogs use `en-us.json` as the source of truth by default. Set `TRANSLATI
 | Command | Purpose | Modifies files |
 |---|---|---|
 | `pnpm i18n:sync` | Synchronize every locale with the base locale and sort keys | Yes |
-| `pnpm i18n:check` | Check catalog structure, key alignment, sorting, main-process key coverage, and translated values | No |
+| `pnpm i18n:check` | Check catalog structure, key alignment, sorting, main and renderer literal key coverage, and translated values | No |
 | `pnpm i18n:unused` | Report renderer and main keys that are not referenced by source code | No |
 | `pnpm i18n:unused:check` | Fail when renderer or main keys are not referenced by source code | No |
 | `pnpm i18n:remove-unused` | Remove selected unused keys from every renderer and main locale | Yes |

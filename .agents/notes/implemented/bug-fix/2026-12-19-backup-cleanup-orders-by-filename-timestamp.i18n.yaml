@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-19-backup-cleanup-orders-by-filename-timestamp.md
+2026-12-19-backup-cleanup-orders-by-filename-timestamp.md: d8f60b1238071bd21b746bd7504d2bb4cdef440e
+2026-12-19-backup-cleanup-orders-by-filename-timestamp.zh.md: 79d688b9c126225503e4e251661d9a2ec6f0c03f

@@ -22,9 +22,7 @@ function mockRichClipboardWriteEnvironment(
     configurable: true,
     value: class {
       static supports = () => options.supportsCustomFormats ?? true
-      constructor(_items: Record<string, Blob>) {
-        void _items
-      }
+      constructor(_items: Record<string, Blob>) {}
     }
   })
   Object.defineProperty(window.navigator, 'clipboard', {
