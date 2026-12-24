@@ -2,6 +2,8 @@
 description: User-configurable same-model retry plus fallback models via ai-retry wrapModel, driven by chat.retry.* preferences
 sources:
   - src/main/ai/runtime/aiSdk/retry
+  - src/main/services/cherryCloud/auto
+  - src/main/ai/provider/deepseekOutputBudget.ts
   - src/renderer/pages/settings/ModelSettings/ModelSettings.tsx
 ---
 
@@ -33,6 +35,10 @@ After key failover, the replacement credential shares its attempt count across
 budget reduction and transient retry. Pre-content stream errors use the options
 that opened the failing stream, including any preceding reduction.
 
+If the official DeepSeek Chat Completions endpoint rejects an SDK-managed
+`max_tokens` value above the unsigned 32-bit range for `deepseek-flash`,
+the provider repair reads the output token ceiling from the model registry.
+
 For Chat Completions, a compatible host can reject the optional
 `stream_options.include_usage` field. Chat and trusted desktop Work calls
 retry once without `stream_options` when the serialized request contained the
@@ -41,8 +47,20 @@ the model attempt budget. Usage reporting can be absent on the repaired
 response. If the endpoint explicitly sets `streamOptions: false`, the first
 request already omits the field.
 
-Authenticated Claude Code Responses requests can repair an explicit HTTP 400
-rejection of the `developer` role once on the same model and credential. See
+When a Chat Completions request includes function tools and a non-empty
+`reasoning_effort` other than `none`, some relays reject the combination with
+HTTP 400. If the error explicitly recommends setting `reasoning_effort` to
+`none`, calls with request repair enabled retry once with that value within
+the existing attempt budget. The retry preserves the tools. Subsequent calls
+start with the configured effort, even for the same model and host.
+
+Chat and trusted desktop Agent/gateway requests can repair an explicit HTTP 400
+or 422 rejection of the `developer` role once on the same model and credential
+before output: Chat Completions retries with `role: 'system'` (`systemMessageMode:
+'system'`), and Responses retries with startup prompts in top-level `instructions`
+(`systemMessageMode: 'remove'`) and mid-turn text reminders as user content.
+When an endpoint's `dialect.developerRole` is disabled (or absent on a custom
+provider), Cherry avoids emitting `role: 'developer'` on the first request. See
 [the gateway's instruction placement rules](../api-gateway/README.md#streaming-response-commitment).
 
 ```text
@@ -87,10 +105,14 @@ in `buildAgentParams`, closed over that model). So for each configured fallback
 `UniqueModelId`, `buildFallbackModels`:
 
 1. Returns `[]` when retry is disabled; rejects malformed ids and skips the
-   active model and duplicates, with diagnostics for each skipped entry.
+   active model, Cherry Cloud Auto and duplicates, with diagnostics for each
+   skipped entry. Only the Auto planner turns Auto into real models, so the
+   fallback picker does not offer it either.
 2. **Capability-gates** native image, PDF, audio, and video input plus active
    tools. A fallback reuses the primary's request shape and tools/system, so it
-   must support everything that the primary preserved natively.
+   must support everything that the primary preserved natively. Astra Responses
+   video fallbacks are skipped because retry cannot install their required hosted
+   `video_read` tool into the primary agent's tool set.
 3. Runs the **same `buildAgentParams` pipeline** as the primary for that model →
    `{ sdkConfig, plugins, options }`, resolves it via
    `resolveLanguageModel(providerId, settings, modelId, plugins)` (the `plugins`
@@ -115,6 +137,12 @@ replacement key still receives the configured same-model retry for other
 retryable errors (such as 503/529) before cross-model fallback begins. A recognized
 context overflow reaches retry from the provider adapter as a non-retryable
 failure. Chat context recovery can retry with a compacted prompt.
+
+For HTTP 409 with a `Cherry-Error-Code` of `REQUEST_ALREADY_COMPLETED`,
+`REQUEST_OUTCOME_UNKNOWN` or `REQUEST_IN_PROGRESS`, the original generation
+may already have run. The provider boundary marks the error non-retryable,
+and the model wrapper also prevents cross-model fallback. An ordinary 409
+without these codes retains its SDK retry policy.
 
 ```ts
 // ai-retry's condition-based API (ai-retry/language-model). The retry STRATEGY
@@ -152,10 +180,57 @@ resolved model right before constructing the `ToolLoopAgent`.
 > handle the request shape. Per-fallback tools/system without a separate
 > `buildAgentParams` recompute would need the context-driven feature refactor
 > tracked in #16197.
+>
+> **Exception:** GPT-6.2+ OpenAI Responses fallbacks that send the system prompt
+> as a `developer` message rewrite the leading system turn to their own assembled
+> prompt (`withFallbackSystemPrompt`). Every other fallback keeps the primary's,
+> including OpenAI Codex OAuth, which sends top-level `instructions`.
 
 The `wrapModel` hook input is typed `LanguageModelV3` on purpose. The plugin
 engine validates the resolved value at its public `resolveModel` boundary
 before applying middleware, so callers never need a V3 assertion.
+
+### Cherry Cloud Auto
+
+AiService consults the generic model router registry (`src/main/ai/routing`) before
+building parameters. Cherry Cloud registers its router for
+`cherryai-subscription::auto` from `CherryCloudService` (`src/main/services/cherryCloud/auto/router.ts`).
+The Cloud policy picks the first real model the turn starts on. Its later attempts
+replace `chat.retry.fallback_model_ids`, and cross-model fallback is enabled even
+when the user turned retry off. Same-model retry keeps the user's setting; with
+zero retries the wrapper builds no same-model retry at all. Caller-owned
+requests arrive with a real model. Agent steps are routed in the gateway or in
+Pi's model binding; see
+[Cherry Cloud Auto for Agent sessions](../api-gateway/README.md#cherry-cloud-auto-for-agent-sessions).
+
+Routing sizes the turn from its messages, prompt and system prompt (the
+assistant's prompt when the request sends none). A request without an output
+limit still reserves the Anthropic `max_tokens` default on Anthropic models.
+Linked MCP servers, or any active server in automatic MCP mode, make the turn a
+tool turn.
+
+The `attemptPolicy` passed to `createRetryableWrap` carries the route's policy:
+
+- `canSwitchModel` allows cross-model fallback only for the error kinds the
+  policy lists, and only until the turn's first content. Those errors also skip
+  same-model retry, so the next model starts at once. A rate limit is never a
+  reason to switch.
+- `wrapAttempt` wraps the primary and every fallback below ai-retry with a
+  first-content gate. ai-retry also retries when a stream read rejects after
+  content, so the gate turns that rejection into an `error` part, which ai-retry
+  forwards. Empty deltas before the first content do not lock the attempt. The
+  gate also records the answering model for the turn and for the conversation's
+  stickiness.
+- `stickyModelId` names the fallback that answered. A tool loop calls the model
+  once per step, so each later step starts on that fallback, with its own call
+  options, instead of on the primary.
+
+The reply records that model. `withAnsweredModelMetadata` adds an `answeredModel`
+`message-metadata` chunk once the turn's first content arrives, and saving
+records it as `messageSnapshot.answeredModel` while `messageSnapshot.model` stays
+the model selected for the turn. The row's `modelId` stays Auto, so regenerating
+the reply selects Auto again. When every attempt fails, the snapshot keeps Auto
+without an answered model.
 
 ### Retry events → renderer
 
@@ -248,7 +323,11 @@ An explicit zero keeps HTTP gateway requests outside the wrapper.
   malformed/duplicate ids, deleted-model handling, unexpected-error
   propagation, model-specific options/plugins, and tool/media gates.
 - `src/main/ai/__tests__/AiService.test.ts` — request policy snapshot wiring,
-  native attachment detection, explicit opt-out, and embed/rerank semantics.
+  native attachment detection, explicit opt-out, Auto routing, and
+  embed/rerank semantics.
+- `src/main/services/cherryCloud/auto/__tests__/` — Auto turn plans, error
+  classification, the first-content gate, and Auto attempts through
+  `createRetryableWrap`.
 - Persistence and renderer tests verify retry parts never reach storage and
   the live spinner disappears after settlement.
 - `packages/aiCore/src/core/agents/__tests__/createAgent.test.ts` —

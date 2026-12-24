@@ -9,6 +9,7 @@ import { EmptyState } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { MarkdownHostProvider, StaticMarkdown } from '@renderer/components/markdown'
 import type { FileLocation } from '@renderer/types/fileLocation'
+import { readTextFile } from '@renderer/utils/file'
 import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import { joinPath } from '@renderer/utils/path'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
@@ -187,7 +188,7 @@ export default function MarkdownFilePreview({
             : { kind: 'file', size: sourceMetadata }
         if (cancelled || loadedMetadata?.kind !== 'file') return
 
-        const content = await window.api.fs.readText(filePath)
+        const content = await readTextFile(filePath, { detectEncoding: true })
         if (!cancelled) {
           // A completed read resets document-derived renderer state, including failed images.
           setLoadState((current) => ({

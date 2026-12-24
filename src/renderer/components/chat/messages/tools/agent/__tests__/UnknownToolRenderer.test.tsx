@@ -16,7 +16,7 @@ import { UnknownToolRenderer } from '../UnknownToolRenderer'
 
 // UnknownToolRenderer is a render function that uses hooks — invoke it inside a component's render.
 const Harness = (props: { toolName: string; input?: unknown; output?: unknown }) => (
-  <>{UnknownToolRenderer(props).children}</>
+  <>{UnknownToolRenderer(props).renderBody?.()}</>
 )
 
 describe('UnknownToolRenderer', () => {

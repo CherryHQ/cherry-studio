@@ -226,6 +226,38 @@ describe('modelListDerivedState', () => {
     ])
   })
 
+  it('keeps a Decisions model in All without assigning a capability', () => {
+    const legacy = {
+      id: 'openrouter::typesafe/jev-1.13' as const,
+      providerId: 'openrouter',
+      name: 'Jev',
+      capabilities: [],
+      supportsChat: false,
+      isEnabled: false,
+      isHidden: false,
+      supportsStreaming: true
+    }
+    const state = calculateModelListDerivedState({
+      models: [legacy],
+      searchText: '',
+      selectedFilter: 'all',
+      failedModelIds: new Set()
+    })
+    expect(state.filteredModels).toEqual([legacy])
+    expect(applyModelFilters([legacy], '', 'text')).toEqual([])
+    expect(state.capabilityModelCounts).toEqual({
+      all: 1,
+      text: 0,
+      image: 0,
+      embedding: 0,
+      audio: 0,
+      video: 0,
+      rerank: 0,
+      speech: 0,
+      transcription: 0
+    })
+  })
+
   it('derives counts and visibility', () => {
     const derivedState = calculateModelListDerivedState({
       models: models as any,

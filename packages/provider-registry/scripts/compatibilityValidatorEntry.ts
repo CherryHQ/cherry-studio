@@ -3,11 +3,13 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { REGISTRY_FILES, REGISTRY_SCHEMA_VERSION, type RegistryFileName } from '../src/registry-loader'
+import { LocalModelListSchema } from '../src/schemas/local-model'
 import { ModelListSchema } from '../src/schemas/model'
 import { ProviderListSchema } from '../src/schemas/provider'
 import { ProviderModelListSchema } from '../src/schemas/provider-models'
 
 const SCHEMAS = {
+  'local-models.json': LocalModelListSchema,
   'models.json': ModelListSchema,
   'providers.json': ProviderListSchema,
   'provider-models.json': ProviderModelListSchema

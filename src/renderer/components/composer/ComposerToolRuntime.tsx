@@ -2,7 +2,6 @@ import { Plus } from 'lucide-react'
 import React, { createContext, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Tooltip } from '@cherrystudio/ui'
 import { getAllTools, getToolsForScope } from '@renderer/components/composer/tools/builtinTools'
 import {
   ComposerToolDerivedStateProvider,
@@ -24,9 +23,11 @@ import type {
   ToolStateKey
 } from '@renderer/components/composer/tools/types'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
-import { useQuickPanel } from '@renderer/components/QuickPanel'
+import { useQuickPanel, useQuickPanelSession } from '@renderer/components/QuickPanel'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import type { Assistant } from '@renderer/types/assistant'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import { cn } from '@renderer/utils/style'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { Model } from '@shared/data/types/model'
 
@@ -214,19 +215,13 @@ export { ComposerToolDerivedStateProvider }
 
 export const ComposerToolFooterActionsSync = () => {
   const { getFooterActions, version } = useComposerToolProviderLaunchers()
-  const quickPanel = useQuickPanel()
-  const { symbol, updateFooterActions } = quickPanel
+  const { symbol, updateFooterActions } = useQuickPanel()
 
   useLayoutEffect(() => {
-    if (!symbol) {
-      updateFooterActions([])
-      return
-    }
-
-    updateFooterActions(getFooterActions(symbol))
-
-    return () => updateFooterActions([])
+    updateFooterActions(symbol ? getFooterActions(symbol) : [])
   }, [getFooterActions, symbol, updateFooterActions, version])
+
+  useLayoutEffect(() => () => updateFooterActions([]), [updateFooterActions])
 
   return null
 }
@@ -326,7 +321,7 @@ const getSortedLaunchers = (
 
 export function useComposerToolLauncherController() {
   const triggers = useComposerToolProviderLaunchers()
-  const quickPanel = useQuickPanel()
+  const { getSnapshot } = useQuickPanelSession()
 
   const getLaunchers = useCallback(
     (source?: ComposerToolLauncherActionOptions['source']) => getSortedLaunchers(triggers, source),
@@ -341,7 +336,7 @@ export function useComposerToolLauncherController() {
       }
     ) => {
       launcher.action?.({
-        quickPanel: options.quickPanel ?? quickPanel,
+        quickPanel: options.quickPanel ?? getSnapshot(),
         inputAdapter: options.inputAdapter,
         triggerInfo: options.triggerInfo,
         parentPanel: options.parentPanel,
@@ -350,7 +345,7 @@ export function useComposerToolLauncherController() {
         source: options.source
       })
     },
-    [quickPanel]
+    [getSnapshot]
   )
 
   return { getLaunchers, dispatchLauncher }
@@ -413,18 +408,17 @@ export const ComposerActiveToolControls = ({ inputAdapter }: ComposerToolMenuPro
   return (
     <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
       {activeLaunchers.map((launcher) => (
-        <Tooltip key={launcher.id} content={launcher.tooltip ?? launcher.label} placement="top" asChild>
-          <button
-            type="button"
-            className="flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 font-medium text-muted-foreground text-xs transition-[color] hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground [&_svg]:size-4"
-            data-active
-            disabled={launcher.disabled}
-            aria-label={typeof launcher.label === 'string' ? launcher.label : undefined}
-            onClick={() => dispatchLauncher(launcher, { source: 'popover', inputAdapter })}>
-            <span className="flex shrink-0 items-center justify-center text-foreground-tertiary">{launcher.icon}</span>
-            {launcher.suffix ? <span className="max-w-24 truncate">{launcher.suffix}</span> : null}
-          </button>
-        </Tooltip>
+        <button
+          key={launcher.id}
+          type="button"
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 font-medium text-muted-foreground text-xs transition-[color] hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground [&_svg]:size-4"
+          data-active
+          disabled={launcher.disabled}
+          aria-label={typeof launcher.label === 'string' ? launcher.label : undefined}
+          onClick={() => dispatchLauncher(launcher, { source: 'popover', inputAdapter })}>
+          <span className="flex shrink-0 items-center justify-center text-foreground-tertiary">{launcher.icon}</span>
+          {launcher.suffix ? <span className="max-w-24 truncate">{launcher.suffix}</span> : null}
+        </button>
       ))}
     </div>
   )
@@ -432,15 +426,23 @@ export const ComposerActiveToolControls = ({ inputAdapter }: ComposerToolMenuPro
 
 export const ComposerToolMenu = ({ unifiedPanelControl }: ComposerToolMenuProps) => {
   const { t } = useTranslation()
+  const minimalHome = useIsMinimalHome()
   if (!unifiedPanelControl?.available) return null
 
   return (
     <button
       type="button"
-      className="flex size-[30px] shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground dark:text-foreground"
+      className={cn(
+        'flex size-[30px] shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground dark:text-foreground focus-visible:bg-accent focus-visible:text-foreground',
+        minimalHome && 'bg-muted'
+      )}
       aria-label={t('settings.quickPanel.title')}
+      onMouseDown={(event) => {
+        // The editor owns panel navigation. Keep its selection and avoid a blur/refocus round trip.
+        if (event.button === 0) event.preventDefault()
+      }}
       onClick={() => unifiedPanelControl.open()}>
-      <Plus size={18} className="dark:text-current!" />
+      <Plus size={18} className="text-current" />
     </button>
   )
 }

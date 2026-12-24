@@ -21,7 +21,9 @@ import {
   getProviderAuthenticationFailure,
   isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
-import { parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
+import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
+import { isIncompleteMaxOutputTokensError, parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
@@ -29,6 +31,13 @@ import { getMessageListItemModel } from '../utils/messageListItem'
 
 const logger = loggerService.withContext('ErrorBlock')
 const HTTP_ERROR_CODES = [400, 401, 402, 403, 404, 413, 429, 500, 502, 503, 504]
+const HTTP_400_CONFLICTING_CATEGORIES: ReadonlySet<ErrorCategory> = new Set([
+  'auth',
+  'content',
+  'context_length',
+  'quota',
+  'rate_limit'
+])
 const ERROR_DESCRIPTION_COLOR = 'var(--muted-foreground)'
 const ERROR_DETAIL_COLOR = 'var(--foreground-tertiary)'
 
@@ -45,8 +54,11 @@ const ErrorBlock: React.FC<Props> = ({ partId, error, message }) => {
 function getClaudeCodeExitMessage(error: Props['error'], t: TFunction): string | undefined {
   const exit = getClaudeCodeExitInfo(error)
   if (!exit) return undefined
-  const { reference, exitCode, exitSignal } = exit
-  if (exitCode !== undefined) return t('error.claude_code_exit.code', { code: exitCode, reference })
+  const { reference, exitCode, exitSignal, exitStatusName } = exit
+  if (exitCode !== undefined) {
+    const code = exitStatusName ? `${exitCode} (${exitStatusName})` : exitCode
+    return t('error.claude_code_exit.code', { code, reference })
+  }
   if (exitSignal !== undefined) return t('error.claude_code_exit.signal', { signal: exitSignal, reference })
   return t('error.claude_code_exit.start', { reference })
 }
@@ -54,8 +66,9 @@ function getClaudeCodeExitMessage(error: Props['error'], t: TFunction): string |
 const ErrorMessage: React.FC<{
   error: Props['error']
   category: ErrorCategory
+  providerId?: string
   headingUsesAppOwnedKey?: boolean
-}> = ({ error, category, headingUsesAppOwnedKey }) => {
+}> = ({ error, category, providerId, headingUsesAppOwnedKey }) => {
   const { t, i18n } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
 
@@ -86,26 +99,25 @@ const ErrorMessage: React.FC<{
       return hasDetailKey ? t(detailFullKey, detailValues) : null
     }
 
-    const providerId =
-      error && 'providerId' in error ? ((error as Record<string, unknown>).providerId as string | undefined) : undefined
-    if (providerId && typeof providerId === 'string') {
+    if (providerId && (error?.providerId || t(i18nKey).includes('<provider>'))) {
       return (
         <Trans
           i18nKey={i18nKey}
           values={{ provider: t(getProviderLabelKey(providerId)) }}
           components={{
-            provider: navigateToRoute ? (
-              <button
-                type="button"
-                className="cursor-pointer text-link hover:underline focus-visible:underline focus-visible:outline-none"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  void navigateToRoute({ path: '/settings/provider', query: { id: providerId } })
-                }}
-              />
-            ) : (
-              <span />
-            )
+            provider:
+              navigateToRoute && !isManagedCherryProviderId(providerId) ? (
+                <button
+                  type="button"
+                  className="cursor-pointer text-link hover:underline focus-visible:underline focus-visible:outline-hidden"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    void navigateToRoute({ path: '/settings/provider', query: { id: providerId } })
+                  }}
+                />
+              ) : (
+                <span />
+              )
           }}
         />
       )
@@ -130,10 +142,12 @@ const ErrorMessage: React.FC<{
   // resolution message adds no useful recovery detail.
   if (localModelFailure) return null
 
+  // Skip generic HTTP advice that conflicts with the provider diagnosis.
   if (
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
-    !(errorStatus === 429 && category === 'quota')
+    !(errorStatus === 429 && category === 'quota') &&
+    !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category))
   ) {
     return (
       <span>
@@ -166,12 +180,15 @@ const MessageErrorInfo: React.FC<{
   const [isDiagnosing, setIsDiagnosing] = useState(false)
 
   const errorMessage = error?.message ?? undefined
-  const errorProviderId = (error as Record<string, unknown> | undefined)?.providerId as string | undefined
+  const rawErrorProviderId = error?.providerId
+  const errorProviderId = typeof rawErrorProviderId === 'string' && rawErrorProviderId ? rawErrorProviderId : undefined
   const errorI18nKey = (error as Record<string, unknown> | undefined)?.i18nKey
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
   const isOutputTruncation =
     errorI18nKey === 'output_token_limit_reached' ||
-    (!errorI18nKey && errorMessage === 'Durable response ended: length')
+    (!errorI18nKey &&
+      (errorMessage === 'Durable response ended: length' ||
+        (isAgentSessionTopic(message.topicId) && isIncompleteMaxOutputTokensError(error))))
   const appOwnedErrorKey = isOutputTruncation
     ? 'error.output_token_limit_reached'
     : typeof errorI18nKey === 'string'
@@ -182,7 +199,17 @@ const MessageErrorInfo: React.FC<{
     hasAppOwnedI18nKey && (isOutputTruncation || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
 
   const authentication = getProviderAuthenticationFailure(error)
-  const providerId = authentication?.providerId ?? getMessageListItemModel(message)?.provider ?? errorProviderId
+  const executionFailure = error?.executionFailure as { failure?: { context?: { providerId?: unknown } } } | undefined
+  const failureProviderId = executionFailure?.failure?.context?.providerId
+  const attributedFailureProviderId =
+    typeof failureProviderId === 'string' && failureProviderId && !failureProviderId.startsWith('runtime:')
+      ? failureProviderId
+      : undefined
+  const providerId =
+    authentication?.providerId ??
+    errorProviderId ??
+    getMessageListItemModel(message)?.provider ??
+    attributedFailureProviderId
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
   // A numbered 402 names the affordable budget, unlike a bare exhausted-quota
   // rejection; surface both numbers in the heading instead of the generic text.
@@ -317,7 +344,7 @@ const MessageErrorInfo: React.FC<{
   return (
     <div
       className={cn(
-        'group relative my-2 rounded-lg border border-border border-l-[3px] border-l-error-border bg-transparent px-3.5 py-3 text-[13px] transition-all duration-200',
+        'group relative my-2 rounded-lg border border-l-[3px] border-border border-l-error-border bg-transparent px-3.5 py-3 text-[13px] transition-all duration-200',
         canOpenDetail && 'cursor-pointer'
       )}
       onClick={canOpenDetail ? showErrorDetail : undefined}>
@@ -325,10 +352,9 @@ const MessageErrorInfo: React.FC<{
       {canRemoveErrorPart && (
         <button
           type="button"
-          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error"
+          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error focus-visible:opacity-100"
           onClick={onRemoveErrorPart}
-          aria-label="close"
-          title={t('common.close')}>
+          aria-label={t('common.close')}>
           <X size={14} />
         </button>
       )}
@@ -338,7 +364,7 @@ const MessageErrorInfo: React.FC<{
         <div className="flex shrink-0 items-center justify-center text-error">
           <AlertTriangle size={15} className="lucide-custom" />
         </div>
-        <div className="pr-5 font-medium text-[13px] leading-[1.4]">
+        <div className="pr-5 text-[13px] leading-[1.4] font-medium">
           {(canDiagnose && aiSummary) || localizedErrorMessage}
         </div>
       </div>
@@ -351,6 +377,7 @@ const MessageErrorInfo: React.FC<{
           {cherryCloudQuotaText || (
             <ErrorMessage
               error={error}
+              providerId={providerId}
               category={classification.category}
               headingUsesAppOwnedKey={useAppOwnedHeading}
             />

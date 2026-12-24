@@ -1,5 +1,6 @@
 packages:
   - "packages/*"
+  - "plugins/*"
   - "native/system-speech"
 
 engineStrict: true
@@ -9,10 +10,6 @@ packageExtensions:
   "langium@4.2.1":
     dependencies:
       vscode-jsonrpc: "8.2.0"
-  # Published declaration files import Shiki types, but upstream lists it only as a devDependency.
-  "streamdown@2.5.0":
-    dependencies:
-      shiki: "^4.0.0"
   # The published development export imports these but lists them only as devDependencies.
   "micromark-extension-definition-list@2.0.1":
     dependencies:
@@ -20,6 +17,15 @@ packageExtensions:
       devlop: "1.1.0"
 
 overrides:
+  # RuntimeArtifactManager installs the pinned MLX binding on demand.
+  "@mlx-node/core>@mlx-node/core-darwin-arm64": "-"
+  "@mlx-node/core>@mlx-node/core-linux-arm64-gnu": "-"
+  "@mlx-node/core>@mlx-node/core-win32-arm64-msvc": "-"
+  # remend 1.3.0 treats a backslash-escaped backtick inside a code span as escaped, so a
+  # trailing-backslash inline code span is completed with a stray backtick while streaming (#25959).
+  # 1.4.0 rewrote code-region detection against CommonMark; 1.5.x regresses balanced bold
+  # followed by full-width text (appends a stray "**"), so stay on 1.4.0.
+  remend: "1.4.0"
   # Linux x64 must stay usable without AVX/AVX2; the fork's prebuilt vec0.so requires them (#22048).
   "@aiany/sqlite-vec-linux-x64": "npm:sqlite-vec-linux-x64@0.1.9"
   picomatch: "4.0.4"
@@ -36,6 +42,8 @@ overrides:
   "@smithy/types": "4.7.1"
   # CVE-2026-54673: cross-origin redirect leaks Authorization/PRIVATE-TOKEN headers (#388, #386).
   "builder-util-runtime@<9.7.0": "9.7.0"
+  # Keep direct and transitive cross-spawn on a patched release.
+  "cross-spawn@<7.1.2": "7.1.2"
   # All consumers accept this version; one core avoids repeated nested copies in release packages.
   "@smithy/core": "3.35.0"
   "@codemirror/state": "6.5.4"
@@ -70,6 +78,8 @@ overrides:
   "tmp@>=0.2.0 <0.2.7": "0.2.7"
   tinypool: "2.2.0"
   yaml: "2.8.2"
+  # GHSA-mrhx-c7xc-m3w5 (alert #634): zod <4.6.6 memory exhaustion; the remaining copy is @mistralai/mistralai's zod 3.x.
+  "zod@<4.6.6": "4.6.6"
   sharp: "0.35.5"
   "@img/sharp-darwin-arm64": "0.35.5"
   "@img/sharp-darwin-x64": "0.35.5"
@@ -81,30 +91,36 @@ overrides:
   # transformers 4.2.0 pins 1.24.3; keep every inference path on the patched lifecycle-safe build.
   onnxruntime-node: "1.25.1"
   # Keep exactly one @ai-sdk/provider + provider-utils so `instanceof APICallError` holds
-  # across every provider package; 3.0.19 / 4.0.64 satisfies the OpenAI 3.0.137 adapter.
+  # across every provider package; 3.0.19 / 4.0.69 satisfies the OpenAI 3.0.149 adapter.
   "@ai-sdk/provider": "3.0.19"
-  "@ai-sdk/provider-utils": "4.0.64"
+  "@ai-sdk/provider-utils": "4.0.69"
   # Keep Vertex and workspace consumers on the same patched Google adapter.
-  "@ai-sdk/google": "3.0.146"
+  "@ai-sdk/google": "3.0.156"
+  # Keep every OpenAI-compatible consumer (including github-copilot-openai-compatible) on the patched build.
+  "@ai-sdk/openai-compatible": "2.0.96"
   # Keep every OpenAI consumer on the single patched build, including Azure's transitive copy.
-  "@ai-sdk/openai": "3.0.137"
+  "@ai-sdk/openai": "3.0.150"
   # Share one patched Anthropic build across direct, Bedrock, and Vertex consumers.
-  # 3.0.125 adds Sonnet 5.5; our patch preserves gateway schema and token-limit compatibility.
-  "@ai-sdk/anthropic": "3.0.125"
+  # 3.0.150 aligns with google-vertex@4.0.249 and adds Opus/Sonnet 5.6 + strict tool schema fixes.
+  "@ai-sdk/anthropic": "3.0.150"
   # Same reason: packages/aiCore and @openrouter/ai-sdk-provider peer-depend on `ai`
   # with ranges, which used to resolve to a second, unpatched copy. Pin every instance
   # to the patched build so the app runs exactly one `ai` module.
   ai: "6.0.185"
+  # Keep fetch-socks on the dual-dispatcher undici 7 line shared by Electron 45 (Node 24) and Node 26.
+  "fetch-socks>undici": "7.30.5"
+  # stdout-update 4.1.1 compiles to dist/ while keeping exports pointing to ./lib/index.js,
+  # breaking node-llama-cpp ESM imports at runtime.
+  stdout-update: "4.0.1"
 
 patchedDependencies:
+  # Cancel thumb RAF on unmount before the debounced scroll end can run.
+  "@radix-ui/react-scroll-area@1.4.0": patches/@radix-ui__react-scroll-area@1.4.0.patch
   # Preserve the parsed diagram background in the single-SVG TeaVM renderer (issue #25658).
   "@plantuml/mcp-js@0.2.4": patches/@plantuml__mcp-js@0.2.4.patch
   "@larksuiteoapi/node-sdk@1.73.0": patches/@larksuiteoapi__node-sdk@1.73.0.patch
-  # Accumulate streaming chat-completions tool-call deltas missing id and synthesize stable IDs (Issue #23741).
-  # Remove only when an upstream version tolerates first deltas without id and all repository regressions pass unpatched.
-  "@ai-sdk/mistral@3.0.30": patches/@ai-sdk__mistral@3.0.30.patch
   # Forward native idle facts so runtime observation can confirm backup quiescence.
-  "@anthropic-ai/claude-agent-sdk@0.3.311": patches/@anthropic-ai__claude-agent-sdk@0.3.311.patch
+  "@anthropic-ai/claude-agent-sdk@0.3.355": patches/@anthropic-ai__claude-agent-sdk@0.3.355.patch
   dingtalk-stream@2.1.7-beta.1: patches/dingtalk-stream@2.1.7-beta.1.patch
   "@napi-rs/system-ocr@1.2.0": patches/@napi-rs__system-ocr@1.2.0.patch
   "tesseract.js@6.0.1": patches/tesseract.js-npm-6.0.1-2562a7e46d.patch
@@ -113,22 +129,25 @@ patchedDependencies:
   "ollama-ai-provider-v2@3.3.1": patches/ollama-ai-provider-v2@3.3.1.patch
   "@opeoginni/github-copilot-openai-compatible@1.0.0": patches/@opeoginni__github-copilot-openai-compatible@1.0.0.patch
   "@ai-sdk/amazon-bedrock@4.0.96": patches/@ai-sdk__amazon-bedrock@4.0.96.patch
-  "@ai-sdk/openai@3.0.137": patches/@ai-sdk__openai@3.0.137.patch
-  "@ai-sdk/google@3.0.146": patches/@ai-sdk__google@3.0.146.patch
-  "@ai-sdk/anthropic": patches/@ai-sdk__anthropic.patch
+  # Remove when the ESM transport exposes socket creation, event and interruption hooks (#29621).
+  "@vercel/ai-sdk-openai-websocket-fetch@1.0.0": patches/@vercel__ai-sdk-openai-websocket-fetch@1.0.0.patch
   "@tiptap/extension-drag-handle@3.26.1": patches/@tiptap__extension-drag-handle@3.26.1.patch
   "@tiptap/markdown@3.26.1": patches/@tiptap__markdown@3.26.1.patch
   "@openrouter/ai-sdk-provider@2.10.0": patches/@openrouter__ai-sdk-provider@2.10.0.patch
   onnxruntime-node@1.25.1: patches/onnxruntime-node@1.25.1.patch
   sherpa-onnx-node@2.0.3: patches/sherpa-onnx-node@2.0.3.patch
+  node-llama-cpp@3.22.1: patches/node-llama-cpp@3.22.1.patch
   emoji-picker-react@4.19.1: patches/emoji-picker-react@4.19.1.patch
-  "@ai-sdk/openai-compatible@2.0.72": patches/@ai-sdk__openai-compatible@2.0.72.patch
   "@ai-sdk/open-responses@1.0.34": patches/@ai-sdk__open-responses@1.0.34.patch
   ai@6.0.185: patches/ai@6.0.185.patch
   ppu-paddle-ocr@6.0.0: patches/ppu-paddle-ocr@6.0.0.patch
   # Version-pinned: hunk targets a content-hashed dist chunk; bumps hard-fail install until key+hunk are re-derived.
-  streamdown@2.5.0: patches/streamdown@2.5.0.patch
+  streamdown@2.8.3: patches/streamdown@2.8.3.patch
   app-builder-lib@26.15.6: patches/app-builder-lib@26.15.6.patch
+  builder-util@26.15.3: patches/builder-util@26.15.3.patch
+  "@electron/asar@3.4.1": patches/@electron__asar@3.4.1.patch
+  "@electron/notarize@2.5.0": patches/@electron__notarize@2.5.0.patch
+  "@electron/osx-sign@1.3.3": patches/@electron__osx-sign@1.3.3.patch
   # Preserve Cherry's reasoning replay and gateway object transports.
   "@earendil-works/pi-ai@1.7.0": patches/@earendil-works__pi-ai@1.7.0.patch
   # #20329: preserve current animation targets when React Activity reconnects.
@@ -158,6 +177,27 @@ patchedDependencies:
   # Remove when an upstream release includes radix-ui/primitives#4296 or an equivalent fix.
   "@radix-ui/react-popover@1.1.19": patches/@radix-ui__react-popover@1.1.19.patch
   ai-retry@1.11.1: patches/ai-retry@1.11.1.patch
+  # Ignore XML processing instructions when locating EPUB container and package roots.
+  epub@2.1.1: patches/epub@2.1.1.patch
+  node-pty@1.1.0: patches/node-pty@1.1.0.patch
+  # Omit IP-literal SNI servername in ProxyAgent CONNECT handshakes (Node 26 enforces RFC 6066 / DEP0123).
+  # Remove once an upstream undici 7.x release runs util.getServerName(proxyHostname) in proxy-agent.js.
+  undici@7.30.5: patches/undici@7.30.5.patch
+  # Drop task validators after terminal reads, pushed completion or abandoned waits.
+  # Remove when the SDK handles those paths without releaseTaskOutputCheck.
+  "@modelcontextprotocol/client@2.6.0": patches/@modelcontextprotocol__client@2.6.0.patch
+  # Tolerate non-standard streaming tool_calls deltas (blank/late function.name, ID swap, cumulative args, truncated streams; #12397).
+  # @ai-sdk/xai@3.0.156 and @ai-sdk/openai@3.0.150 also tolerate unknown Responses output items/chunks and non-standard error frames (#20940).
+  # @ai-sdk/deepseek@2.0.84 and @ai-sdk/anthropic@3.0.150 also preserve DeepSeek reasoning replay (#18150).
+  "@ai-sdk/provider-utils@4.0.69": patches/@ai-sdk__provider-utils@4.0.69.patch
+  "@ai-sdk/openai-compatible@2.0.96": patches/@ai-sdk__openai-compatible@2.0.96.patch
+  "@ai-sdk/deepseek@2.0.84": patches/@ai-sdk__deepseek@2.0.84.patch
+  "@ai-sdk/xai@3.0.156": patches/@ai-sdk__xai@3.0.156.patch
+  "@ai-sdk/groq@3.0.86": patches/@ai-sdk__groq@3.0.86.patch
+  "@ai-sdk/mistral@3.0.86": patches/@ai-sdk__mistral@3.0.86.patch
+  "@ai-sdk/openai@3.0.150": patches/@ai-sdk__openai@3.0.150.patch
+  "@ai-sdk/google@3.0.156": patches/@ai-sdk__google@3.0.156.patch
+  "@ai-sdk/anthropic@3.0.150": patches/@ai-sdk__anthropic@3.0.150.patch
 
 allowBuilds:
   "@google/genai": false
@@ -173,6 +213,8 @@ allowBuilds:
   esbuild: true
   koffi: true
   msw: true
+  # Its postinstall downloads or compiles llama.cpp; the native runtime is a LocalModel artifact instead.
+  node-llama-cpp: false
   node-mac-permissions: true
   node-pty: true
   onnxruntime-node: true
@@ -195,36 +237,38 @@ supportedArchitectures:
 
 minimumReleaseAgeExclude:
   - "@ai-sdk/open-responses@1.0.34"
-  - "@ai-sdk/google-vertex@4.0.188"
-  - "@ai-sdk/google@3.0.146"
-  - "@ai-sdk/openai-compatible@2.0.72"
-  - "@ai-sdk/cerebras@2.0.78"
-  - "@ai-sdk/huggingface@1.0.74"
-  - "@ai-sdk/togetherai@2.0.78"
-  - "@ai-sdk/xai@3.0.126"
-  - "@ai-sdk/provider-utils@4.0.64"
-  - "@cherrystudio/analytics-client@1.4.0"
-  - "@ai-sdk/openai@3.0.137"
-  - "@ai-sdk/azure@3.0.116"
-  - "@ai-sdk/anthropic@3.0.125"
-  - "@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-linux-x64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-win32-x64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk@0.3.311"
-  - "@cherrystudio/computer-use-darwin-arm64@0.1.10 || 0.1.11"
-  - "@cherrystudio/computer-use-darwin-x64@0.1.10 || 0.1.11"
-  - "@cherrystudio/computer-use-win32-arm64@0.1.10 || 0.1.11"
-  - "@cherrystudio/computer-use@0.1.10 || 0.1.11"
-  - "@cherrystudio/computer-use-linux-arm64@0.1.10 || 0.1.11"
-  - "@cherrystudio/computer-use-linux-x64@0.1.10 || 0.1.11"
-  - "@cherrystudio/computer-use-win32-x64@0.1.10 || 0.1.11"
+  - "@ai-sdk/google-vertex@4.0.249"
+  - "@ai-sdk/google@3.0.156"
+  - "@ai-sdk/openai-compatible@2.0.96"
+  - "@ai-sdk/cerebras@2.0.102"
+  - "@ai-sdk/huggingface@1.0.99"
+  - "@ai-sdk/togetherai@2.0.103"
+  - "@ai-sdk/xai@3.0.156"
+  - "@ai-sdk/deepseek@2.0.84"
+  - "@ai-sdk/groq@3.0.86"
+  - "@ai-sdk/mistral@3.0.86"
+  - "@ai-sdk/provider-utils@4.0.69"
+  - "@ai-sdk/openai@3.0.150"
+  - "@ai-sdk/azure@3.0.162"
+  - "@ai-sdk/anthropic@3.0.150"
+  - "@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.355"
+  - "@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.355"
+  - "@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.355"
+  - "@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.355"
+  - "@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.355"
+  - "@anthropic-ai/claude-agent-sdk-linux-x64@0.3.355"
+  - "@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.355"
+  - "@anthropic-ai/claude-agent-sdk-win32-x64@0.3.355"
+  - "@anthropic-ai/claude-agent-sdk@0.3.355"
+  - "@cherrystudio/computer-use-darwin-arm64@0.4.2"
+  - "@cherrystudio/computer-use-darwin-x64@0.4.2"
+  - "@cherrystudio/computer-use-win32-arm64@0.4.2"
+  - "@cherrystudio/computer-use@0.4.2"
+  - "@cherrystudio/computer-use-linux-arm64@0.4.2"
+  - "@cherrystudio/computer-use-linux-x64@0.4.2"
+  - "@cherrystudio/computer-use-win32-x64@0.4.2"
   - "mediabunny@1.58.0"
-  - electron@45.2.2
+  - electron@45.8.2
   - "@pierre/diffs@1.6.1"
   - "@pierre/theming@1.0.2"
   - "@earendil-works/chord@1.7.0"
@@ -239,3 +283,8 @@ minimumReleaseAgeExclude:
   - "@earendil-works/pi-tui@1.7.0"
   - "@cherrystudio/relay-client@0.1.0"
   - "@cherrystudio/relay-protocol@0.1.0"
+  - "@cherryinternal/accounts-portal@0.3.1"
+  - "@modelcontextprotocol/client@2.6.0"
+  - "@modelcontextprotocol/core@2.6.0"
+  - "@modelcontextprotocol/server@2.6.0"
+  - "@cherrystudio/analytics-client@2.0.0"

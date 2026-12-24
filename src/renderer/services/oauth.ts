@@ -167,7 +167,7 @@ export const oauthWithAihubmix = async (setKey) => {
       }
 
       const secret = import.meta.env.RENDERER_VITE_AIHUBMIX_SECRET || ''
-      const decryptedData: any = await window.api.aes.decrypt(encryptedData, iv, secret)
+      const decryptedData = await ipcApi.request('aes.decrypt', { encryptedData, iv, secretKey: secret })
       const { api_keys } = JSON.parse(decryptedData)
       const key = api_keys?.[0]?.value
       if (typeof key !== 'string' || key.length === 0) {

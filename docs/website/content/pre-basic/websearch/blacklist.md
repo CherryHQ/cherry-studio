@@ -4,7 +4,7 @@ icon: ban
 
 # 网络搜索黑名单配置
 
-不想让某些网站出现在联网搜索的结果里？在 `设置 → 网络搜索` 的 **黑名单** 里逐条添加要屏蔽的网站即可。规则写法参考 [ublacklist](https://github.com/iorate/ublacklist)。
+不想让某些网站出现在联网搜索的结果里？打开【设置 → 工具 → 网络搜索】，在「关键词搜索」行点击「配置」，再展开「搜索结果设置」，即可在「黑名单」中逐条添加要屏蔽的网站。规则写法参考 [ublacklist](https://github.com/iorate/ublacklist)。
 
 ## 手动配置
 

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-12-astra-native-media.md
+2026-12-12-astra-native-media.md: f72101898fc84609f2d4635b591dd04f0556bfa8
+2026-12-12-astra-native-media.zh.md: 5a771490952f4755b94034f5b52a6d8a30e45de8

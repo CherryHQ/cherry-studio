@@ -11,6 +11,7 @@ import { toast } from '@renderer/services/toast'
 import type { SessionListItem, SessionWorkdirDisplayMaps } from '@renderer/utils/chat/sessionListHelpers'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { findLatestActive } from '@renderer/utils/resourceEntity'
+import type { UpdateAgentWorkspaceDto } from '@shared/data/api/schemas/agentWorkspaces'
 
 const logger = loggerService.withContext('AgentSessions')
 
@@ -35,9 +36,11 @@ export function useWorkdirGroupHandlers({
   const closeConversationTabs = useCloseConversationTabs()
   const invalidate = useInvalidateCache()
   const [deletingWorkspaceGroupId, setDeletingWorkspaceGroupId] = useState<string | null>(null)
-  const [renamingWorkspaceGroup, setRenamingWorkspaceGroup] = useState<{
-    name: string
+  const [editingWorkspaceGroup, setEditingWorkspaceGroup] = useState<{
     workspaceId: string
+    name: string
+    icon: string | null
+    path: string
   } | null>(null)
   const { trigger: updateWorkspace, isLoading: isUpdatingWorkspace } = useMutation(
     'PATCH',
@@ -111,37 +114,52 @@ export function useWorkdirGroupHandlers({
     ]
   )
 
-  const handleStartRenameWorkdirGroup = useCallback(
+  const handleStartEditWorkdirGroup = useCallback(
     (group: ResourceListGroup) => {
       const workspaceId = workdirDisplay.workspaceIdByGroupId.get(group.id)
       if (!workspaceId) return
 
-      setRenamingWorkspaceGroup({
-        name: group.label,
-        workspaceId
+      setEditingWorkspaceGroup({
+        workspaceId,
+        name: workdirDisplay.labelByGroupId.get(group.id) ?? group.label,
+        icon: workdirDisplay.iconByGroupId.get(group.id) ?? null,
+        path: workdirDisplay.pathByGroupId.get(group.id) ?? ''
       })
     },
     [workdirDisplay]
   )
 
-  const handleRenameWorkdirGroup = useCallback(
-    async (name: string) => {
-      const target = renamingWorkspaceGroup
-      const trimmedName = name.trim()
-      if (!target || !trimmedName || trimmedName === target.name.trim()) return
+  const handleUpdateWorkdirGroup = useCallback(
+    async (patch: UpdateAgentWorkspaceDto): Promise<boolean> => {
+      const target = editingWorkspaceGroup
+      if (!target) return false
+
+      const body: UpdateAgentWorkspaceDto = {}
+      if (patch.name !== undefined) {
+        const trimmedName = patch.name.trim()
+        if (!trimmedName) return false
+        if (trimmedName !== target.name.trim()) body.name = trimmedName
+      }
+      if (patch.icon !== undefined && patch.icon !== target.icon) {
+        body.icon = patch.icon
+      }
+
+      if (body.name === undefined && body.icon === undefined) return true
 
       try {
         await updateWorkspace({
-          body: { name: trimmedName },
+          body,
           params: { workspaceId: target.workspaceId }
         })
         toast.success(t('common.saved'))
+        return true
       } catch (err) {
-        logger.error('Failed to rename workspace group', { err, workspaceId: target.workspaceId })
+        logger.error('Failed to update workspace group settings', { err, workspaceId: target.workspaceId })
         toast.error(formatErrorMessageWithPrefix(err, t('agent.session.workdir.rename.error.failed')))
+        return false
       }
     },
-    [renamingWorkspaceGroup, t, updateWorkspace]
+    [editingWorkspaceGroup, t, updateWorkspace]
   )
 
   const handleOpenWorkdirGroup = useCallback(
@@ -157,12 +175,12 @@ export function useWorkdirGroupHandlers({
 
   return {
     deletingWorkspaceGroupId,
+    editingWorkspaceGroup,
     handleDeleteWorkdirGroup,
     handleOpenWorkdirGroup,
-    handleRenameWorkdirGroup,
-    handleStartRenameWorkdirGroup,
+    handleStartEditWorkdirGroup,
+    handleUpdateWorkdirGroup,
     isUpdatingWorkspace,
-    renamingWorkspaceGroup,
-    setRenamingWorkspaceGroup
+    setEditingWorkspaceGroup
   }
 }

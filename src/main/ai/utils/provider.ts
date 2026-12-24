@@ -29,6 +29,12 @@ export function getBaseUrl(provider: Provider, preferredEndpoint?: EndpointType 
     return configs[preferredEndpoint].baseUrl
   }
 
+  // BigModel serves image generation on its OpenAI-compatible host even when chat uses Anthropic.
+  if (preferredEndpoint === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION && matchesPreset(provider, SystemProviderIds.zhipu)) {
+    const imageHost = configs[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.baseUrl
+    if (imageHost) return imageHost
+  }
+
   const ep = provider.defaultChatEndpoint
   if (ep && configs[ep]?.baseUrl) {
     return configs[ep].baseUrl
@@ -49,13 +55,16 @@ export function getBaseUrl(provider: Provider, preferredEndpoint?: EndpointType 
 export function getExtraHeaders(provider: Provider): Record<string, string> {
   const headers = { ...provider.settings?.extraHeaders }
   const isTokenDance = matchesPreset(provider, SystemProviderIds.tokendance)
-  const isRadeonCloud = matchesPreset(provider, SystemProviderIds['radeon-cloud'])
+  // AMD's hosted services (China region and global Token Lab) attribute Cherry traffic via X-Source.
+  const isAmdSource =
+    matchesPreset(provider, SystemProviderIds['radeon-cloud']) ||
+    matchesPreset(provider, SystemProviderIds['amd-tokenlab'])
   const isPerplexity = matchesPreset(provider, SystemProviderIds.perplexity)
   const hasPerplexityIntegration = Object.keys(headers).some((name) => name.toLowerCase() === 'x-pplx-integration')
 
   for (const name of Object.keys(headers)) {
     const normalizedName = name.toLowerCase()
-    if ((isTokenDance && normalizedName === 'x-app-url') || (isRadeonCloud && normalizedName === 'x-source')) {
+    if ((isTokenDance && normalizedName === 'x-app-url') || (isAmdSource && normalizedName === 'x-source')) {
       delete headers[name]
     }
   }
@@ -63,7 +72,7 @@ export function getExtraHeaders(provider: Provider): Record<string, string> {
     ...(isPerplexity && !hasPerplexityIntegration ? { 'X-Pplx-Integration': 'cherry-studio' } : {}),
     ...headers,
     ...(isTokenDance ? { 'X-App-URL': TOKEN_DANCE_APP_URL } : {}),
-    ...(isRadeonCloud ? { 'X-Source': 'cherry-studio' } : {})
+    ...(isAmdSource ? { 'X-Source': 'cherry-studio' } : {})
   }
 }
 

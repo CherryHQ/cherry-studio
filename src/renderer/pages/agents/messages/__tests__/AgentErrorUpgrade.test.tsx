@@ -38,11 +38,11 @@ beforeEach(() => {
     .mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect')
         return [{ presetId: 'codex', source: 'system', path: '/bin/codex' }] as never
-      if (route === 'ai.local_agents.version') return { current: '1.0.0', latest: '2.0.0', canUpgrade } as never
+      if (route === 'ai.local_agents.version') return { current: '1.0.0', latest: '2.0.0', canUpgrade }
       if (route === 'ai.local_agents.install')
         return new Promise((resolve) => {
           finishInstall = resolve
-        }) as never
+        })
       throw new Error(`Unexpected route: ${route}`)
     })
 })
@@ -65,6 +65,17 @@ it('keeps the upgrade available after a failed install and displays its reason',
   await act(async () => finishInstall({ ok: false, reason: 'failed', detail: 'Registry unavailable' }))
   expect(screen.getByRole('alert')).toHaveTextContent('Registry unavailable')
   expect(screen.getByRole('button', { name: 'Codex CLI · 升级至 2.0.0' })).toBeEnabled()
+})
+
+it.each([
+  ['package_resolution', 'npm error code ETARGET', /包版本.*ETARGET/],
+  ['incompatible_runtime', 'npm error code EBADENGINE', /运行时.*EBADENGINE/]
+] as const)('shows %s alongside the installer detail', async (reason, detail, message) => {
+  const user = userEvent.setup()
+  render(<AgentErrorUpgrade agentId="codex" />)
+  await user.click(await screen.findByRole('button', { name: 'Codex CLI · 升级至 2.0.0' }))
+  await act(async () => finishInstall({ ok: false, reason, detail }))
+  expect(screen.getByRole('alert')).toHaveTextContent(message)
 })
 
 it('does not offer an upgrade when the installed version is current', async () => {

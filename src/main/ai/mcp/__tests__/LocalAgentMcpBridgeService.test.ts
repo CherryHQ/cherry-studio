@@ -3,6 +3,7 @@ import http from 'node:http'
 import { createInterface } from 'node:readline'
 
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -11,6 +12,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentProviderService } from '@data/services/AgentProviderService'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 import type { AutomationAccess, AutomationOwner } from '@main/services/automation/contracts'
 
@@ -19,6 +21,7 @@ import { LocalAgentMcpBridgeService } from '../LocalAgentMcpBridgeService'
 
 describe('LocalAgentMcpBridgeService', () => {
   const dbh = setupTestDatabase()
+  const present = vi.fn()
   let bridge: LocalAgentMcpBridgeService
   let terminal: Emitter<never>
   let idle: Emitter<never>
@@ -65,6 +68,11 @@ describe('LocalAgentMcpBridgeService', () => {
       }
       if (name === 'AgentSessionRuntimeService') {
         return {
+          getInteractionState: () => ({
+            currentTurn: liveMessageId ? 'interactive' : 'none',
+            userResponse: liveMessageId ? 'stream' : 'unavailable'
+          }),
+          presentLocalToolApproval: present,
           getLiveAssistantMessageId: () => liveMessageId,
           onTurnTerminal: terminal.event,
           onRuntimeIdle: idle.event
@@ -166,6 +174,33 @@ describe('LocalAgentMcpBridgeService', () => {
     shim.send({ method: 'notifications/initialized' })
   }
 
+  it('requires the host answer for each manual browser request over the leased HTTP endpoint', async () => {
+    mockBuiltinPlugins([], { 'builtin.browser': { tools: { mcp: { js: { autoApprove: false } } } } })
+    const lease = await bridge.issueBrowserLease({ sessionId: 'session-1', agentId: 'agent-1' })
+    const client = new Client({ name: 'manual', version: '1.0.0' })
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(lease.url), { requestInit: { headers: { ...lease.headers } } })
+    )
+    try {
+      for (const approved of [false, true]) {
+        present.mockClear()
+        const call = client.callTool({ name: 'js', arguments: { code: '1+1' } })
+        await vi.waitFor(() => expect(present).toHaveBeenCalledTimes(1))
+        expect(capturedAccess).toBeUndefined()
+        const [session, request] = present.mock.lastCall!
+        expect(session).toBe('session-1')
+        expect(request).toMatchObject({ toolName: 'mcp__automation__js', input: { code: '1+1' } })
+        toolApprovalRegistry.dispatch(request.approvalId, { approved })
+        const result = await call
+        expect(Boolean(result.isError)).toBe(!approved)
+      }
+      expect(capturedAccess?.browser).toBe(true)
+    } finally {
+      await client.close()
+      await lease.dispose()
+    }
+  })
+
   it('enforces Bearer token, Host, Origin, browser-only exposure, read-only propagation, and lease disposal', async () => {
     let readOnly = false
     let browserAllowed = true
@@ -242,9 +277,13 @@ describe('LocalAgentMcpBridgeService', () => {
       expect(capturedAccess).toEqual({ browser: true, computer: false, browserReadOnly: true })
 
       browserAllowed = false
-      await client.callTool({ name: 'js', arguments: { code: 'denied' } })
-      expect(capturedAccess).toEqual({ browser: false, computer: false, browserReadOnly: true })
+      capturedAccess = undefined
+      const denied = await client.callTool({ name: 'js', arguments: { code: 'denied' } })
+      expect(denied.isError).toBe(true)
+      expect(capturedAccess).toBeUndefined()
+      expect((await client.listTools()).tools).toEqual([])
 
+      browserAllowed = true
       liveMessageId = undefined
       const inactiveResult = await client.callTool({ name: 'js', arguments: { code: 'after-turn' } })
       expect(inactiveResult.isError).toBe(true)
@@ -322,6 +361,82 @@ describe('LocalAgentMcpBridgeService', () => {
       expect(shim.received.some((msg) => msg.id === 3)).toBe(false)
     } finally {
       shim.stop()
+      await lease.dispose()
+    }
+  })
+
+  it('cancels an in-flight modern (2026-07-28) tool call when the HTTP client disconnects', async () => {
+    const lease = await bridge.issueBrowserLease({ sessionId: 'session-1', agentId: 'agent-1' })
+    const url = new URL(lease.url)
+    const client = new Client(
+      { name: 'test-http-cancel', version: '1.0.0' },
+      { versionNegotiation: { mode: { pin: '2026-07-28' } } }
+    )
+    const transport = new StreamableHTTPClientTransport(url, {
+      requestInit: { headers: { ...lease.headers } }
+    })
+
+    try {
+      await client.connect(transport)
+      const pendingCall = client.callTool({ name: 'js', arguments: { code: 'block' } }).catch(() => undefined)
+      await vi.waitFor(() => expect(blockingCall.started).toBe(true))
+
+      await transport.close()
+      await vi.waitFor(() => expect(blockingCall.aborted).toBe(true))
+      await pendingCall
+
+      const followUpClient = new Client(
+        { name: 'test-http-followup', version: '1.0.0' },
+        { versionNegotiation: { mode: { pin: '2026-07-28' } } }
+      )
+      const followUpTransport = new StreamableHTTPClientTransport(url, {
+        requestInit: { headers: { ...lease.headers } }
+      })
+      try {
+        await followUpClient.connect(followUpTransport)
+        const result = await followUpClient.callTool({ name: 'js', arguments: { code: 'after-cancel' } })
+        expect(result.isError).not.toBe(true)
+      } finally {
+        await followUpTransport.close().catch(() => {})
+      }
+    } finally {
+      await transport.close().catch(() => {})
+      await lease.dispose()
+    }
+  })
+
+  it('aborts an in-flight modern (2026-07-28) tool call when its HTTP request aborts before response headers', async () => {
+    const lease = await bridge.issueBrowserLease({ sessionId: 'session-1', agentId: 'agent-1' })
+    const url = new URL(lease.url)
+    let callAbort: AbortController | undefined
+    const client = new Client(
+      { name: 'test-http-abort', version: '1.0.0' },
+      { versionNegotiation: { mode: { pin: '2026-07-28' } } }
+    )
+    const transport = new StreamableHTTPClientTransport(url, {
+      requestInit: { headers: { ...lease.headers } },
+      fetch: (input, init) => {
+        const body = typeof init?.body === 'string' ? init.body : ''
+        if (!body.includes('"code":"block"')) return globalThis.fetch(input, init)
+        callAbort = new AbortController()
+        const signal = init?.signal ? AbortSignal.any([init.signal, callAbort.signal]) : callAbort.signal
+        return globalThis.fetch(input, { ...init, signal })
+      }
+    })
+
+    try {
+      await client.connect(transport)
+      const pendingCall = client.callTool({ name: 'js', arguments: { code: 'block' } }).catch(() => undefined)
+
+      await vi.waitFor(() => expect(blockingCall.started).toBe(true))
+      callAbort!.abort()
+      await vi.waitFor(() => expect(blockingCall.aborted).toBe(true))
+      await pendingCall
+
+      const nextResult = await client.callTool({ name: 'js', arguments: { code: 'after-abort' } })
+      expect(nextResult.isError).not.toBe(true)
+    } finally {
+      await transport.close().catch(() => {})
       await lease.dispose()
     }
   })

@@ -1,10 +1,11 @@
 import { debounce } from 'es-toolkit/compat'
-import { useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { useDataChange, useInfiniteFlatItems, useInfiniteQuery, useQuery } from '@renderer/data/hooks/useDataApi'
 import type {
   AiUsageRecordGroupFilter,
   AiUsageRecordListSortBy,
+  AiUsageRecordScope,
   AiUsageRecordSortOrder,
   AiUsageRecordStatsBucket
 } from '@shared/data/api/schemas/aiUsageRecords'
@@ -29,6 +30,7 @@ const EMPTY_STATS_BUCKETS: AiUsageRecordStatsBucket[] = []
 interface UseUsageDataOptions {
   windowRange: BoundedTimeRange
   previousWindowRange: BoundedTimeRange
+  scope?: AiUsageRecordScope
   groupBy: GroupByKey
   chartMetric: UsageMetricKey
   rollup: UsageRollupKey
@@ -39,17 +41,22 @@ interface UseUsageDataOptions {
 export function useUsageData({
   windowRange,
   previousWindowRange,
+  scope,
   groupBy,
   chartMetric,
   rollup,
   topCount,
   selectedCurrency
 }: UseUsageDataOptions) {
+  const scopeParam = useMemo(() => (scope ? { scope } : {}), [scope])
   const timelineQuery = useMemo(
-    () => ({ metric: 'tokens' as const, limit: 1, ...toQueryRange(windowRange) }),
-    [windowRange]
+    () => ({ metric: 'tokens' as const, limit: 1, ...scopeParam, ...toQueryRange(windowRange) }),
+    [scopeParam, windowRange]
   )
-  const timelineQueryResult = useQuery('/ai-usage-records/timeline', { query: timelineQuery })
+  const timelineQueryResult = useQuery('/ai-usage-records/timeline', {
+    query: timelineQuery,
+    swrOptions: { keepPreviousData: false }
+  })
   const costTotals = useMemo(() => timelineQueryResult.data?.costTotals ?? [], [timelineQueryResult.data?.costTotals])
   const activeCostTotal = selectCostTotal(costTotals, selectedCurrency)
   const costCurrency = activeCostTotal?.currency
@@ -61,9 +68,10 @@ export function useUsageData({
       metric: 'tokens' as const,
       currency: queryCurrency,
       limit: 1,
+      ...scopeParam,
       ...toQueryRange(windowRange)
     }),
-    [queryCurrency, windowRange]
+    [queryCurrency, scopeParam, windowRange]
   )
   const previousOverviewStatsQuery = useMemo(
     () => ({
@@ -71,9 +79,10 @@ export function useUsageData({
       metric: 'tokens' as const,
       currency: queryCurrency,
       limit: 1,
+      ...scopeParam,
       ...toQueryRange(previousWindowRange)
     }),
-    [previousWindowRange, queryCurrency]
+    [previousWindowRange, queryCurrency, scopeParam]
   )
   const exploreQuery = useMemo(
     () => ({
@@ -81,12 +90,19 @@ export function useUsageData({
       metric: chartMetric,
       currency: queryCurrency,
       limit: topCount,
+      ...scopeParam,
       ...toQueryRange(windowRange)
     }),
-    [chartMetric, groupBy, queryCurrency, topCount, windowRange]
+    [chartMetric, groupBy, queryCurrency, scopeParam, topCount, windowRange]
   )
-  const overviewStatsResult = useQuery('/ai-usage-records/stats', { query: overviewStatsQuery })
-  const previousOverviewStatsResult = useQuery('/ai-usage-records/stats', { query: previousOverviewStatsQuery })
+  const overviewStatsResult = useQuery('/ai-usage-records/stats', {
+    query: overviewStatsQuery,
+    swrOptions: { keepPreviousData: false }
+  })
+  const previousOverviewStatsResult = useQuery('/ai-usage-records/stats', {
+    query: previousOverviewStatsQuery,
+    swrOptions: { keepPreviousData: false }
+  })
   const exploreStatsResult = useQuery('/ai-usage-records/stats', {
     query: exploreQuery,
     swrOptions: { keepPreviousData: false }
@@ -101,6 +117,9 @@ export function useUsageData({
   const refetchPreviousOverviewStats = previousOverviewStatsResult.refetch
   const refetchExploreStats = exploreStatsResult.refetch
   const refetchExploreTimeline = exploreTimelineResult.refetch
+  const refetchOverview = useCallback(() => {
+    void Promise.all([refetchTimeline(), refetchOverviewStats(), refetchPreviousOverviewStats()])
+  }, [refetchOverviewStats, refetchPreviousOverviewStats, refetchTimeline])
   const refreshUsageReadModels = useMemo(
     () =>
       debounce(() => {
@@ -114,7 +133,10 @@ export function useUsageData({
       }, USAGE_REFRESH_DEBOUNCE_MS),
     [refetchExploreStats, refetchExploreTimeline, refetchOverviewStats, refetchPreviousOverviewStats, refetchTimeline]
   )
-  useDataChange(['/ai-usage-records', '/ai-usage-records/stats', '/ai-usage-records/timeline'], refreshUsageReadModels)
+  useDataChange(
+    ['/ai-usage-records', '/ai-usage-records/stats', '/ai-usage-records/timeline', '/ai-usage-records/local'],
+    refreshUsageReadModels
+  )
   useEffect(() => () => refreshUsageReadModels.cancel(), [refreshUsageReadModels])
 
   const timelineRows = timelineQueryResult.data?.buckets ?? EMPTY_TIMELINE_BUCKETS
@@ -140,6 +162,9 @@ export function useUsageData({
     exploreOther: exploreStatsResult.data?.other ?? EMPTY_STATS_METRICS,
     timelineLoading: timelineQueryResult.isLoading && timelineQueryResult.data === undefined,
     overviewLoading: overviewStatsResult.isLoading && overviewStatsResult.data === undefined,
+    timelineError: timelineQueryResult.data === undefined ? timelineQueryResult.error : undefined,
+    overviewError: overviewStatsResult.data === undefined ? overviewStatsResult.error : undefined,
+    refetchOverview,
     exploreStatsError: exploreStatsResult.data === undefined ? exploreStatsResult.error : undefined,
     exploreStatsLoading: exploreStatsResult.isLoading && exploreStatsResult.data === undefined,
     exploreTimelineError: exploreTimelineResult.data === undefined ? exploreTimelineResult.error : undefined,
@@ -149,6 +174,7 @@ export function useUsageData({
 
 interface UseUsageEntriesDataOptions {
   windowRange: BoundedTimeRange
+  scope?: AiUsageRecordScope
   currency: Currency | undefined
   sortBy: AiUsageRecordListSortBy
   sortOrder: AiUsageRecordSortOrder
@@ -157,6 +183,7 @@ interface UseUsageEntriesDataOptions {
 
 export function useUsageEntriesData({
   windowRange,
+  scope,
   currency,
   sortBy,
   sortOrder,
@@ -167,11 +194,12 @@ export function useUsageEntriesData({
     () => ({
       sortBy,
       sortOrder,
+      ...(scope ? { scope } : {}),
       ...(sortBy === 'cost' ? { costCurrency: queryCurrency } : {}),
       ...groupFilter,
       ...toQueryRange(windowRange)
     }),
-    [groupFilter, queryCurrency, sortBy, sortOrder, windowRange]
+    [groupFilter, queryCurrency, scope, sortBy, sortOrder, windowRange]
   )
   const { pages, isLoading, isRefreshing, error, hasNext, loadNext, refresh, reset } = useInfiniteQuery(
     '/ai-usage-records',
@@ -206,19 +234,62 @@ export function useUsageEntriesData({
       }, USAGE_REFRESH_DEBOUNCE_MS),
     [refresh, reset]
   )
-  useDataChange(['/ai-usage-records'], refreshEntries)
+  useDataChange(['/ai-usage-records', '/ai-usage-records/local'], refreshEntries)
   useEffect(() => () => refreshEntries.cancel(), [refreshEntries])
 
   // Do not show previous-query rows under a newly applied filter/range if its initial fetch failed.
   const hasFailedNewQuery = Boolean(error && lastLoadedQueryKeyRef.current !== entriesQueryKey)
+  const retryLoadMore = useCallback(() => {
+    void refresh()
+  }, [refresh])
 
   return {
     entries: hasFailedNewQuery ? [] : entries,
     total: hasFailedNewQuery ? 0 : total,
     isLoading,
     isRefreshing,
-    error: hasFailedNewQuery || pages.length === 0 ? error : undefined,
+    error,
     hasNext: hasFailedNewQuery ? false : hasNext,
-    loadNext
+    loadNext,
+    retryLoadMore
   }
+}
+
+export function useLoadMoreSentinel({
+  hasNextPage,
+  isLoading,
+  disabled,
+  itemCount,
+  onLoadNext
+}: {
+  hasNextPage: boolean
+  isLoading: boolean
+  disabled?: boolean
+  itemCount: number
+  onLoadNext: () => void
+}) {
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
+  const onLoadNextRef = useRef(onLoadNext)
+  onLoadNextRef.current = onLoadNext
+
+  useEffect(() => {
+    const element = sentinelRef.current
+    if (!element || !hasNextPage || isLoading || disabled || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) {
+          observer.disconnect()
+          onLoadNextRef.current()
+        }
+      },
+      {
+        root: element.closest('[data-slot="scroll-area-viewport"]'),
+        rootMargin: '200px 0px'
+      }
+    )
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [disabled, hasNextPage, isLoading, itemCount])
+
+  return sentinelRef
 }

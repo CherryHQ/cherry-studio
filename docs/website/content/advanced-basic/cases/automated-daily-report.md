@@ -14,7 +14,7 @@ icon: newspaper
 * 已连接并限制消息范围的频道；
 * 一个工作日定时任务。
 
-<figure><img src="../../assets/e2328ba60a3ff5012831c39e.webp" alt="频道设置中的平台列表和添加入口"><figcaption><p>日报先绑定经过测试的频道，再把它选作定时任务的通知目标。</p></figcaption></figure>
+<figure><img src="../../assets/channels-overview-zh.webp" alt="频道总览和添加频道入口"><figcaption><p>日报先绑定经过测试的频道，再把它选作定时任务的通知目标。</p></figcaption></figure>
 
 <figure><img src="../../assets/401d6b23759ab97ded47c2b5.webp" alt="智能体状态面板中的子任务、后台命令和上下文用量"><figcaption><p>首次自动运行后，从智能体状态和运行记录检查任务是否真正完成。</p></figcaption></figure>
 
@@ -68,7 +68,7 @@ icon: newspaper
 | 运行失败 | 【运行历史】→【查看会话】 |
 | 文件没有生成 | 工作目录、权限请求和智能体文件工具 |
 | 消息没有送达 | 频道状态、接收目标和平台日志 |
-| 内容重复 | 是否同时启用了心跳和多个相同计划 |
+| 内容重复 | 是否启用了多个相同计划 |
 
 ## 推荐组合与完成标准
 

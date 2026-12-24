@@ -12,7 +12,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 
-import { prepareClaudeBranch, reserveClaudeBranchTx } from '../claudeContext'
+import { prepareClaudeBranch, rebuildClaudeBranch, reserveClaudeBranchTx } from '../claudeContext'
 
 const dbh = setupTestDatabase()
 let sessionId: string
@@ -148,4 +148,137 @@ it('opens a fresh Claude context instead of resuming the old transcript after a 
   expect(next.id).not.toBe(first.id)
   expect(next.nativeThreadId).not.toBe(first.nativeThreadId)
   expect(next.status).toBe('pending')
+})
+
+it('selects the newly forked Claude context when an edit-and-resend turn has a pending assistant placeholder (#28533)', () => {
+  const original = contexts.activateContext(prepareClaudeBranch(sessionId, '/test/claude', 'cc-old').id, 'cc-old', {
+    supersedeSession: false
+  }).activated
+  const u1 = messages.saveMessage({
+    sessionId,
+    contextId: original.id,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Turn 1' }] } }
+  })
+  const a1 = messages.saveMessage({
+    sessionId,
+    parentId: u1.id,
+    contextId: original.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Reply 1' }] } }
+  })
+  const forkedId = randomUUID()
+  const { pendingReply, forkedBranch } = application.get('DbService').withWriteTx((tx) => {
+    const edited = messages.saveMessage(
+      {
+        sessionId,
+        parentId: a1.id,
+        message: { role: 'user', data: { parts: [{ type: 'text', text: 'Turn 2 edited' }] } }
+      },
+      { db: tx }
+    )
+    const pendingReply = messages.saveMessage(
+      {
+        sessionId,
+        parentId: edited.id,
+        message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+      },
+      { db: tx }
+    )
+    const reserved = reserveClaudeBranchTx(tx, sessionId, edited.id, forkedId)
+    messages.stampMessageContextTx(tx, sessionId, [edited.id], reserved.id)
+    const forkedBranch = contexts.activateContextTx(tx, reserved.id, forkedId, {
+      supersedeSession: false
+    }).activated
+    return { pendingReply, forkedBranch }
+  })
+
+  expect(prepareClaudeBranch(sessionId, '/test/claude', forkedId, pendingReply.id, true)).toMatchObject({
+    id: forkedBranch.id,
+    nativeThreadId: forkedId,
+    status: 'active'
+  })
+})
+
+it('rebuilds a missing Claude edit branch against pre-edit settled history instead of falling back to the prior active thread', () => {
+  const original = contexts.activateContext(prepareClaudeBranch(sessionId, '/test/claude', 'cc-old').id, 'cc-old', {
+    supersedeSession: false
+  }).activated
+  const u1 = messages.saveMessage({
+    sessionId,
+    contextId: original.id,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Turn 1' }] } }
+  })
+  const a1 = messages.saveMessage({
+    sessionId,
+    parentId: u1.id,
+    contextId: original.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Reply 1' }] } }
+  })
+  const forkedId = randomUUID()
+  const { pendingReply, forkedBranch } = application.get('DbService').withWriteTx((tx) => {
+    const edited = messages.saveMessage(
+      {
+        sessionId,
+        parentId: a1.id,
+        message: { role: 'user', data: { parts: [{ type: 'text', text: 'Turn 2 edited' }] } }
+      },
+      { db: tx }
+    )
+    const pendingReply = messages.saveMessage(
+      {
+        sessionId,
+        parentId: edited.id,
+        message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+      },
+      { db: tx }
+    )
+    const reserved = reserveClaudeBranchTx(tx, sessionId, edited.id, forkedId)
+    messages.stampMessageContextTx(tx, sessionId, [edited.id], reserved.id)
+    const forkedBranch = contexts.activateContextTx(tx, reserved.id, forkedId, {
+      supersedeSession: false
+    }).activated
+    return { pendingReply, forkedBranch }
+  })
+
+  const rebuilt = rebuildClaudeBranch(forkedBranch, pendingReply.id)
+  expect(contexts.context(forkedBranch.id).status).toBe('reclaimable')
+  expect(rebuilt.handoffCutoffMessageId).toBe(a1.id)
+  expect(rebuilt.handoffStatus).toBe('pending')
+  expect(prepareClaudeBranch(sessionId, '/test/claude', undefined, pendingReply.id, true)).toMatchObject({
+    id: rebuilt.id,
+    nativeThreadId: rebuilt.nativeThreadId,
+    status: 'pending'
+  })
+
+  // Turn 1 edit + missing file rebuild must not produce a handoff cutoff.
+  const sTurn1 = randomUUID()
+  const workspaceId = dbh.db
+    .select({ workspaceId: agentSessionTable.workspaceId })
+    .from(agentSessionTable)
+    .where(eq(agentSessionTable.id, sessionId))
+    .get()!.workspaceId
+  dbh.db.insert(agentSessionTable).values({ id: sTurn1, workspaceId, name: 'Turn 1', orderKey: 'a1' }).run()
+  const turn1 = application.get('DbService').withWriteTx((tx) => {
+    const edited = messages.saveMessage(
+      {
+        sessionId: sTurn1,
+        message: { role: 'user', data: { parts: [{ type: 'text', text: 'Turn 1 edited' }] } }
+      },
+      { db: tx }
+    )
+    const pending = messages.saveMessage(
+      {
+        sessionId: sTurn1,
+        parentId: edited.id,
+        message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+      },
+      { db: tx }
+    )
+    const reserved = reserveClaudeBranchTx(tx, sTurn1, edited.id, randomUUID(), '/test/claude')
+    messages.stampMessageContextTx(tx, sTurn1, [edited.id], reserved.id)
+    return { pending, reserved }
+  })
+  const rebuiltTurn1 = rebuildClaudeBranch(turn1.reserved, turn1.pending.id)
+  expect(rebuiltTurn1.handoffCutoffMessageId).toBeNull()
+  expect(rebuiltTurn1.handoffStatus).toBe('none')
+  expect(prepareClaudeBranch(sTurn1, '/test/claude', undefined, turn1.pending.id, true).id).toBe(rebuiltTurn1.id)
 })

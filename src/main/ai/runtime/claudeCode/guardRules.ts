@@ -1,29 +1,22 @@
 /**
  * The Claude Code guard table — every cross-cutting conduct rule the runtime enforces on the
- * PreToolUse plane, in one place. Adding cross-cutting policy means adding a row here; fixed
- * per-tool approval belongs to the structured builtin-tool policy registry, and a rule that only
+ * PreToolUse plane, in one place. Adding cross-cutting policy means adding a row here; per-tool
+ * approval comes from the mounted MCP settings, and a rule that only
  * one Agent needs belongs to that Agent (see `builtinAgentGuardRules`).
  *
  * Severity-sorted: deny rules precede ask rules so the fold in `evaluateToolGuards` surfaces the
  * same reason deterministically that the SDK's parallel severity fold produced by race before.
  * `bypassBehavior` is the single authority on what bypassPermissions lifts: it skips the
  * interactive effect of 'skipInteractiveEffect' rules and nothing else — headless denials hold in
- * every mode except approval-required and global-install, whose `skipHeadlessDenyInBypass`
+ * every mode except global-install, whose `skipHeadlessDenyInBypass`
  * opt-outs allow unattended Full Access. A rule whose only decision is a headless
  * denial declares no `bypassBehavior`; there is no effect for bypass to skip.
  */
 
 import path from 'node:path'
 
+import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
-import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolPolicy'
-import {
-  findBuiltinToolPolicy,
-  listBuiltinToolPolicies,
-  resolveDelegationApproval,
-  resolveMcpSkillToolAccess,
-  toMcpRuntimeName
-} from '@main/ai/toolApproval/builtinToolPolicy'
 import {
   type CommandCheck,
   checkCommand,
@@ -31,17 +24,30 @@ import {
   isReadOnlyCommand
 } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
-import type { GuardHit, ToolGuardContext, ToolGuardRule } from '@main/ai/toolApproval/toolGuards'
+import { isPathWithinAllowedRoots } from '@main/ai/toolApproval/pathContainment'
+import {
+  isAllowedInReadonlyEventTurn,
+  READONLY_EVENT_TURN_BLOCK_REASON
+} from '@main/ai/toolApproval/readonlyEventPolicy'
+import {
+  type GuardHit,
+  SANDBOX_ESCAPE_GUARD_RULE,
+  type ToolGuardContext,
+  type ToolGuardRule
+} from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, USER_DATA_SQLITE_GUARD_REASON } from '@main/ai/toolApproval/userDataSqliteGuard'
+import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
+import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
+import { buildRawMcpToolName, CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import { imageExts } from '@shared/utils/file'
 
 import { BASH_NO_PROGRESS_HARD_THRESHOLD } from './bashNoProgress'
-import { isPathWithinAllowedRoots } from './pathContainment'
 import { checkSkillRuntimeDependencies, SKILL_TOOL_NAME } from './skillDependencies'
 
 export const ASK_USER_QUESTION_TOOL_NAME = 'AskUserQuestion'
+const TO_MARKDOWN_MCP_TOOL_NAME = buildRawMcpToolName(CHERRY_MCP_SERVER.FILES, TO_MARKDOWN_TOOL_NAME)
 export const HEADLESS_INTERACTIVE_TOOL_DENIAL =
   'This channel or scheduled turn has no interactive responder, so proceed without asking the user and state your assumptions instead.'
 export const GLOBAL_INSTALL_PLAN_DENIAL =
@@ -62,33 +68,25 @@ export const WORKSPACE_PATH_FIELDS = {
   Write: 'file_path'
 } as const
 
-/**
- * Runtime boundary format for the snapshot's auto-allow exceptions. The maintained source is the
- * structured policy registry; an entry counts only while its MCP server is mounted.
- */
-export function approvalRequiredRuntimeNames(mountedServers: ReadonlySet<string>): readonly string[] {
-  return listBuiltinToolPolicies({ mountedServers })
-    .filter(({ approval }) => approval !== 'auto')
-    .map(toMcpRuntimeName)
-}
-
 function shellCommand(ctx: ToolGuardContext): string | undefined {
   if (!shellToolDialect(ctx.toolName)) return undefined
   const command = ctx.input?.command
   return typeof command === 'string' && command.trim() ? command : undefined
 }
 
-const globalInstallCommand = (ctx: ToolGuardContext): GuardHit | null => {
+const globalInstallCommand = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
   const command = shellCommand(ctx)
-  if (!command) return null
-  const reason = detectGlobalInstall(command)
+  const dialect = shellToolDialect(ctx.toolName)
+  if (!command || !dialect) return null
+  const reason = await detectGlobalInstall(command, dialect)
   return reason ? { evidence: reason } : null
 }
 
-const miseMutationCommand = (ctx: ToolGuardContext): GuardHit | null => {
+const miseMutationCommand = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
   const command = shellCommand(ctx)
-  if (!command) return null
-  const reason = detectMiseMutation(command)
+  const dialect = shellToolDialect(ctx.toolName)
+  if (!command || !dialect) return null
+  const reason = await detectMiseMutation(command, dialect)
   return reason ? { evidence: reason } : null
 }
 
@@ -111,6 +109,14 @@ const unsupportedImageRead = (ctx: ToolGuardContext): GuardHit | null => {
   return { evidence: requestedPath }
 }
 
+const unsupportedDocumentRead = (ctx: ToolGuardContext): GuardHit | null => {
+  if (ctx.supportsDocuments !== false) return null
+  const requestedPath = ctx.input?.file_path
+  if (typeof requestedPath !== 'string' || !requestedPath || path.extname(requestedPath).toLowerCase() !== '.pdf')
+    return null
+  return { evidence: requestedPath }
+}
+
 const pathOutsideAllowedRoots = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
   const pathField = WORKSPACE_PATH_FIELDS[ctx.toolName as keyof typeof WORKSPACE_PATH_FIELDS]
   if (!pathField) return null
@@ -118,7 +124,15 @@ const pathOutsideAllowedRoots = async (ctx: ToolGuardContext): Promise<GuardHit 
   // Glob/Grep intentionally omit `path` to search from cwd. Let the SDK validate missing or
   // malformed required fields for the other tools rather than duplicating their schemas here.
   if (typeof requestedPath !== 'string' || !requestedPath.trim()) return null
-  if (await isPathWithinAllowedRoots(ctx.cwd, ctx.agentDataPath, requestedPath)) return null
+  const inside = await isPathWithinAllowedRoots({
+    targetPath: requestedPath,
+    basePath: ctx.cwd,
+    requiredRoots: [ctx.cwd, ctx.agentDataPath],
+    optionalRoots: ctx.skillRoots,
+    allowMissingTarget: true,
+    allowMissingRoots: true
+  })
+  if (inside) return null
   return { evidence: requestedPath }
 }
 
@@ -136,11 +150,6 @@ const bashRepeatWithoutProgress = (ctx: ToolGuardContext): GuardHit | null => {
   // Hard tier only: the soft tier (a one-shot warning at BASH_NO_PROGRESS_THRESHOLD) lives in the
   // hook plane, the same split as skill-dependency's deny/advisory halves.
   return run !== undefined && run >= BASH_NO_PROGRESS_HARD_THRESHOLD ? { evidence: String(run) } : null
-}
-
-const matchesRequiredApproval = (ctx: ToolGuardContext, bypassApproval: 'lift' | 'enforce'): GuardHit | null => {
-  const policy = findBuiltinToolPolicy(ctx.toolName, ctx.mountedServers, ctx.input)
-  return policy?.approval === 'required' && policy.bypassApproval === bypassApproval ? {} : null
 }
 
 /** Claude Code's shell tools; on Windows it may run PowerShell instead of Git Bash. */
@@ -162,6 +171,18 @@ function commandDecision(ctx: ToolGuardContext): Promise<CommandCheck> | undefin
 }
 
 const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
+  {
+    id: 'readonly-event-turn',
+    bypassBehavior: 'enforce',
+    match: {
+      when: (ctx) =>
+        ctx.interaction.readonlyEventTurn === true && !isAllowedInReadonlyEventTurn(ctx.toolName) ? {} : null
+    },
+    effect: 'deny',
+    reason: READONLY_EVENT_TURN_BLOCK_REASON
+  },
+  // First so its reason wins ties with other asks: the card must say the command leaves the sandbox.
+  SANDBOX_ESCAPE_GUARD_RULE,
   {
     id: 'command-policy-deny',
     bypassBehavior: 'enforce',
@@ -188,23 +209,17 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     headless: { predicate: 'responder-unavailable', reason: HEADLESS_INTERACTIVE_TOOL_DENIAL }
   },
   {
-    id: 'browser-tool-disabled',
+    id: 'gen-ui-subagent',
     bypassBehavior: 'enforce',
-    match: {
-      when: (ctx) =>
-        ctx.mountedServers.has('browser') && resolveBrowserToolPermission(ctx.toolName) === 'deny' ? {} : null
-    },
+    match: { when: (ctx) => (ctx.fromSubagent && isGenUiToolName(ctx.toolName) ? {} : null) },
     effect: 'deny',
-    reason: 'Agent browser control is disabled in Browser settings.'
+    reason: GEN_UI_SUBAGENT_DENIAL
   },
   {
     id: 'disabled-tool',
     bypassBehavior: 'enforce',
     match: {
-      when: (ctx) =>
-        ctx.isDisabled(ctx.toolName) || resolveMcpSkillToolAccess(ctx.toolName, ctx.input ?? {})?.enabled === false
-          ? {}
-          : null
+      when: (ctx) => (ctx.isDisabled(ctx.toolName) ? {} : null)
     },
     effect: 'deny',
     reason: (_hit, ctx) => `The ${ctx.toolName} tool is disabled for this agent.`
@@ -223,6 +238,16 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     effect: 'deny',
     reason: (hit) =>
       `The selected model does not support image input, so Read cannot open ${hit.evidence}. Use a vision-capable model or inspect the file through a text-only alternative.`
+  },
+  {
+    id: 'unsupported-document-read',
+    bypassBehavior: 'enforce',
+    match: { tool: 'Read', when: unsupportedDocumentRead },
+    effect: 'deny',
+    reason: (hit, ctx) =>
+      ctx.isDisabled(TO_MARKDOWN_MCP_TOOL_NAME)
+        ? `The selected connection does not support native PDF document input, so Read cannot open ${hit.evidence}. Inspect the file through a text-only alternative instead.`
+        : `The selected connection does not support native PDF document input, so Read cannot open ${hit.evidence}. Use ${TO_MARKDOWN_MCP_TOOL_NAME} to convert the PDF to Markdown, then Read the returned Markdown path.`
   },
   {
     // Global installs are default-blocking via approval; Full Access opts out;
@@ -309,43 +334,6 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     match: { tool: ASK_USER_QUESTION_TOOL_NAME },
     effect: 'ask',
     reason: 'AskUserQuestion requires a live user response.'
-  },
-  {
-    id: 'delegation-approval',
-    bypassBehavior: 'enforce',
-    match: {
-      when: (ctx) =>
-        findBuiltinToolPolicy(ctx.toolName, ctx.mountedServers)?.approval === 'delegation' &&
-        resolveDelegationApproval(ctx.permissionMode, ctx.interaction) !== 'allow'
-          ? {}
-          : null
-    },
-    effect: 'ask',
-    reason: (_hit, ctx) => `The ${ctx.toolName} tool requires approval in this permission mode.`,
-    headless: { predicate: 'either', reason: HEADLESS_INTERACTIVE_TOOL_DENIAL }
-  },
-  {
-    id: 'non-bypassable-approval',
-    bypassBehavior: 'enforce',
-    match: { when: (ctx) => matchesRequiredApproval(ctx, 'enforce') },
-    effect: 'ask',
-    reason: (_hit, ctx) => `The ${ctx.toolName} tool requires live per-call user approval.`,
-    headless: { predicate: 'responder-unavailable', reason: HEADLESS_INTERACTIVE_TOOL_DENIAL }
-  },
-  {
-    // The explicit per-call approval list (kb_manage / generate_image / cli_install + mounted
-    // assistant tools). The snapshot's auto-allow exceptions come from the same registry entries, so
-    // acceptEdits / default safe-tools never auto-pierce it; bypassPermissions is the one opt-out.
-    id: 'approval-required',
-    bypassBehavior: 'skipInteractiveEffect',
-    match: { when: (ctx) => matchesRequiredApproval(ctx, 'lift') },
-    effect: 'ask',
-    reason: (_hit, ctx) => `The ${ctx.toolName} tool requires per-call user approval.`,
-    headless: {
-      predicate: 'responder-unavailable',
-      reason: HEADLESS_INTERACTIVE_TOOL_DENIAL,
-      skipHeadlessDenyInBypass: true
-    }
   },
   {
     // `cwd` establishes the default SDK working directory but does not itself prevent an absolute

@@ -23,8 +23,8 @@ import {
   localAgentConfigOptions,
   resolveUnifiedLocalPermissionModes
 } from '@renderer/utils/agent/localAgentLabels'
+import { getErrorMessage } from '@renderer/utils/error'
 import { isAgentFullAccessMode } from '@shared/ai/agentPermissionMode'
-import { ACP_HOST_PERMISSION_MODE_ID } from '@shared/ai/localAgent'
 
 type PermissionMenuCard = PermissionModeCard & { value: string; nativeName?: string; nativeDescription?: string }
 
@@ -37,7 +37,7 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
   const sessionId = sessionContext?.sessionId
   const isLocal = sessionContext?.agentType === 'local'
   const localPermission = sessionContext?.localPermission
-  const localHost = localPermission?.mode?.id === ACP_HOST_PERMISSION_MODE_ID
+  const localHost = localPermission?.mode?.hostManaged === true
   const { agent } = useAgent(agentId ?? '')
   const { updateAgent } = useUpdateAgent()
   const presetId = localPermission?.providerId ? localPermission.presetId : agent?.localRuntime?.presetId
@@ -93,7 +93,7 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
       setConfigSaving(true)
       void ipcApi
         .request('ai.local_agents.set_config_option', { sessionId, configId: change.id, value: change.value })
-        .catch((error) => toast.error(String(error)))
+        .catch((error) => toast.error(getErrorMessage(error)))
         .finally(() => setConfigSaving(false))
       return true
     },

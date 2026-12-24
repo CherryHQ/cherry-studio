@@ -6,6 +6,7 @@ import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import {
   getLocalAgentModelSelection,
@@ -15,16 +16,12 @@ import {
   type LocalAgentModelSelection
 } from '@shared/ai/localAgent'
 
-import {
-  asProductMessageId,
-  resolveBranchOwnershipTx,
-  resolveExecutionTransition,
-  resolvePreTurnBranchHeadTx
-} from './threadOwnership'
+import { inspectTurnBranchTx, resolveBranchOwnershipTx, resolveExecutionTransition } from './threadOwnership'
 
 export type LocalLaunchTarget = {
   providerId: string
   model: LocalAgentModelSelection
+  sessionModelOverride?: boolean
   env: LocalAgentConfiguration['env']
   account?: LocalAgentAccount
   encryptedEnv: string | null
@@ -41,9 +38,12 @@ export type LocalLaunchTarget = {
 function resolveLocalOwnershipTx(tx: DbOrTx, sessionId: string, head?: string) {
   const anchor = head ?? getAgentSessionHead(tx, sessionId)
   if (!anchor) return undefined
-  const branchHead = resolvePreTurnBranchHeadTx(tx, sessionId, anchor)
-  const { branchContext, hasVisibleHistory } = resolveBranchOwnershipTx(tx, sessionId, branchHead, 'local')
-  return { branchHead, branchContext, hasVisibleHistory }
+  const view = inspectTurnBranchTx(tx, sessionId, anchor, 'local')
+  return {
+    branchHead: view.settledHead,
+    branchContext: view.branchContext,
+    hasVisibleHistory: view.hasVisibleHistory
+  }
 }
 
 export function resolveLocalContext(sessionId: string, head?: string) {
@@ -55,21 +55,28 @@ export function resolveLocalContext(sessionId: string, head?: string) {
   return undefined
 }
 
-export function resolveLocalLaunch(sessionId: string, agentId: string, head?: string) {
+export function resolveLocalLaunch(
+  sessionId: string,
+  agentId: string,
+  head?: string,
+  options?: { headless?: boolean }
+) {
   const binding = agentProviderService.getProjection(agentId)
   if (!binding?.enabled) return
   const providerId = binding.providerId
   const provider = agentProviderService.getProviderConfiguration(providerId)
   if (!provider) return
-  const model = getLocalAgentModelSelection(binding)
+  const db = application.get('DbService').getDb()
+  const sessionModel = !options?.headless && sessionId ? agentSessionService.getLocalModelTx(db, sessionId) : undefined
+  const model = sessionModel ?? getLocalAgentModelSelection(binding)
   const identity = {
     providerId,
     model,
+    sessionModelOverride: Boolean(sessionModel),
     env: provider.env,
     account: provider.account,
     encryptedEnv: provider.encryptedEnv
   }
-  const db = application.get('DbService').getDb()
   const ownership = sessionId ? resolveLocalOwnershipTx(db, sessionId, head) : undefined
   const plan =
     ownership &&
@@ -81,7 +88,7 @@ export function resolveLocalLaunch(sessionId: string, agentId: string, head?: st
         localProviderId: providerId
       },
       branchContext: ownership.branchContext,
-      branchHead: asProductMessageId(ownership.branchHead),
+      branchHead: ownership.branchHead,
       hasVisibleHistory: ownership.hasVisibleHistory
     })
   const target: LocalLaunchTarget =
@@ -114,7 +121,8 @@ export function resolveLocalSessionBinding(sessionId: string, agentId: string, h
 export function localBindingMatches(
   target: LocalLaunchTarget,
   binding: ReturnType<typeof agentProviderService.getBinding>,
-  browserControl: LocalAgentConfiguration['browserControl']
+  browserControl: LocalAgentConfiguration['browserControl'],
+  sessionModel?: LocalAgentModelSelection
 ): boolean {
   if (!binding?.enabled || binding.browserControl !== browserControl || target.providerId !== binding.providerId) {
     return false
@@ -126,7 +134,8 @@ export function localBindingMatches(
   ) {
     return false
   }
-  return isDeepStrictEqual(target.model, getLocalAgentModelSelection(binding))
+  if (Boolean(target.sessionModelOverride) !== Boolean(sessionModel)) return false
+  return isDeepStrictEqual(target.model, sessionModel ?? getLocalAgentModelSelection(binding))
 }
 
 export function localContext(
@@ -137,11 +146,13 @@ export function localContext(
   browserControl: LocalAgentConfiguration['browserControl'],
   nativeId?: string,
   provisional?: { id: string; nativeConfirmed: boolean },
-  db?: DbOrTx
+  db?: DbOrTx,
+  headless = false
 ) {
   const reserve = (tx: DbOrTx) => {
     const binding = agentProviderService.getBindingTx(tx, agentId)
-    if (!localBindingMatches(target, binding, browserControl)) return
+    const sessionModel = !headless ? agentSessionService.getLocalModelTx(tx, sessionId) : undefined
+    if (!localBindingMatches(target, binding, browserControl, sessionModel)) return
     const { branchContext, hasVisibleHistory } = resolveBranchOwnershipTx(tx, sessionId, anchorMessageId, 'local')
     const existing = branchContext?.row
     const replaces = target.kind === 'new' ? target.replaces : undefined

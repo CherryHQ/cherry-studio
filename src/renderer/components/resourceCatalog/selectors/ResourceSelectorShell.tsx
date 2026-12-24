@@ -260,6 +260,8 @@ function ResourceSelectorOptionRowComponent<T extends ResourceSelectorShellItem>
           <AssistantAvatarImage
             src={item.avatarSrc}
             alt={item.name}
+            size={20}
+            animated={false}
             className="size-5 shrink-0 rounded-full object-cover"
             fallback={leading}
           />
@@ -490,7 +492,7 @@ export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props
         props.onChange(id)
       }
     },
-    [isItemType, isMulti, items, props.onChange]
+    [isItemType, isMulti, items, props]
   )
 
   const handleSelectItem = useCallback(
@@ -657,7 +659,7 @@ export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props
         props.onChange([firstId])
       }
     },
-    [isItemType, isMulti, items, props.onChange, valueIds]
+    [isItemType, isMulti, items, props, valueIds]
   )
 
   const filterContent =

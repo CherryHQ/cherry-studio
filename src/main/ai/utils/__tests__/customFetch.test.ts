@@ -1,6 +1,13 @@
 import { net, session } from 'electron'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import {
+  beginProviderExchangeAttempt,
+  applyHttpTrace,
+  finishProviderExchangeAttempt,
+  readFailedHttpTrace
+} from '../../observability'
+import { clearHttpTracePayloads } from '../../observability/httpTracePayloads'
 import {
   customFetch,
   HTTP_TRACE_FINAL_BODY_SLOT,
@@ -15,6 +22,8 @@ describe('customFetch', () => {
     vi.mocked(net.fetch).mockReset()
   })
 
+  afterEach(clearHttpTracePayloads)
+
   it('delegates to net.fetch so the request uses the proxy-aware network stack', async () => {
     const response = new Response('ok')
     vi.mocked(net.fetch).mockResolvedValue(response)
@@ -24,6 +33,220 @@ describe('customFetch', () => {
 
     expect(net.fetch).toHaveBeenCalledWith('https://api.test/v1/chat', { ...init, redirect: 'manual' })
     expect(result).toBe(response)
+  })
+
+  it('associates final provider payloads with the failed execution across parallel turns', async () => {
+    const settings = () => ({
+      fetch: ((input, init) => {
+        const body = JSON.parse(String(init?.body))
+        return customFetch(input, { ...init, body: JSON.stringify({ ...body, transformed: true }) })
+      }) as typeof fetch
+    })
+    vi.mocked(net.fetch).mockImplementation(async (_input, init) => {
+      const { marker } = JSON.parse(String(init?.body))
+      return new Response(`data: ${JSON.stringify({ marker, access_token: 'private' })}\n\n`)
+    })
+    const topicId = 'parallel-topic'
+    const failed = beginProviderExchangeAttempt(topicId, 'failed', 1)
+    const successful = beginProviderExchangeAttempt(topicId, 'successful', 2)
+    const failedFetch = settings()
+    const successfulFetch = settings()
+    applyHttpTrace(failedFetch, { topicId, attempt: failed })
+    applyHttpTrace(successfulFetch, { topicId, attempt: successful })
+
+    const [failedText, successfulText] = await Promise.all(
+      [failedFetch, successfulFetch].map(async (settings, marker) => {
+        const response = await settings.fetch('https://api.test/v1/chat', {
+          method: 'POST',
+          body: JSON.stringify({ marker, max_tokens: 100 })
+        })
+        return response.text()
+      })
+    )
+    expect(failedText).toContain('"marker":0')
+    expect(successfulText).toContain('"marker":1')
+    expect(readFailedHttpTrace(topicId, 'failed', failed.reference)).toBeUndefined()
+    finishProviderExchangeAttempt(failed, true)
+    finishProviderExchangeAttempt(successful, false)
+
+    expect(readFailedHttpTrace(topicId, 'successful', successful.reference)).toBeUndefined()
+    expect(readFailedHttpTrace('other-topic', 'failed', failed.reference)).toBeUndefined()
+    expect(readFailedHttpTrace(topicId, 'failed', failed.reference)).toEqual({
+      spans: [
+        {
+          traceId: expect.any(String),
+          id: expect.any(String),
+          name: 'http.request',
+          statusCode: 200,
+          request: { status: 'complete', body: '{"marker":0,"max_tokens":100,"transformed":true}' },
+          response: { status: 'complete', body: 'data: {"marker":0,"access_token":"<redacted>"}\n\n' }
+        }
+      ]
+    })
+  })
+
+  it.each([
+    [
+      'CR-only SSE',
+      'event: error\rdata: {"error":{"message":"failed","access_token":"private","max_tokens":100}}\r\r',
+      'event: error\ndata: {"error":{"message":"failed","access_token":"<redacted>","max_tokens":100}}\n\n'
+    ],
+    [
+      'CRLF SSE',
+      'event: error\r\ndata: {"access_token":"private","max_tokens":100}\r\ndata: {broken\r\n\r\n',
+      'event: error\ndata: <omitted incomplete or non-JSON event>\n\n'
+    ],
+    [
+      'LF multiline SSE with blank-line reset',
+      'data: {"error":{"access_token":\n' +
+        ': keepalive\n' +
+        'data: "private"\n' +
+        'data: }}\n\n' +
+        'data: {"access_token":"private2","ok":true}\n\n',
+      ': keepalive\n' +
+        'data: {"error":{"access_token":"<redacted>"}}\n\n' +
+        'data: {"access_token":"<redacted>","ok":true}\n\n'
+    ],
+    [
+      'CRLF valid fragment before unparseable multiline fragment and plain JSON string event',
+      'data: {"access_token":"private"}\r\n' +
+        'data: {"secret":\r\n' +
+        'data: "private2"\r\n' +
+        'data: }\r\n\r\n' +
+        'data: "hello"\r\n\r\n',
+      'data: <omitted incomplete or non-JSON event>\n\ndata: "hello"\n\n'
+    ],
+    [
+      'LF BOM-prefixed multiline SSE',
+      '\uFEFFdata: {"error":{"message":"failed","access_token":\n' + 'data: "TOKENVALUE_ABC123"\n' + 'data: }}\n\n',
+      'data: {"error":{"message":"failed","access_token":"<redacted>"}}\n\n'
+    ],
+    [
+      'LF BOM-prefixed single-field SSE',
+      '\uFEFFdata: {"access_token":"private"}\n\n',
+      'data: {"access_token":"<redacted>"}\n\n'
+    ],
+    [
+      'CRLF unprefixed sensitive key before a standalone JSON value',
+      '  "access_token":\r\ndata: "private"\r\n\r\ndata: "hello"\r\n\r\n',
+      'data: <omitted incomplete or non-JSON event>\n\ndata: "hello"\n\n'
+    ],
+    [
+      'LF untrusted metadata and an unterminated multiline sensitive container',
+      'id: private\n' +
+        ': keepalive private\n' +
+        'event: private\n' +
+        'retry: 1234\n' +
+        'data: {"ok":true}\n\n' +
+        'data: {"env":\n' +
+        ': keepalive\n' +
+        'data: {"URL":"private"}\n' +
+        'data: }',
+      'data: {"ok":true}\n\n: keepalive\ndata: {"env":"<redacted>"}'
+    ],
+    [
+      'LF split inside a JSON string and incomplete final event',
+      'data: {"access_token":"pri\n' + 'data: vate"}\n\n' + 'data: 7\n\n' + 'data: {"secret":\n' + 'data: "private"',
+      'data: <omitted incomplete or non-JSON event>\n\n' +
+        'data: 7\n\n' +
+        'data: <omitted incomplete or non-JSON event>'
+    ]
+  ])('redacts %s failed HTTP trace payloads across line endings', async (name, rawBody, expectedBody) => {
+    vi.mocked(net.fetch).mockResolvedValue(new Response(rawBody))
+    const attempt = beginProviderExchangeAttempt('sse-eol-topic', name, 1)
+    const settings = { fetch: customFetch }
+    applyHttpTrace(settings, { topicId: 'sse-eol-topic', attempt })
+
+    const response = await settings.fetch('https://api.test/v1/chat', { method: 'POST', body: '{}' })
+    expect(Buffer.from(await response.arrayBuffer()).toString('utf8')).toBe(rawBody)
+    finishProviderExchangeAttempt(attempt, true)
+
+    expect(readFailedHttpTrace('sse-eol-topic', name, attempt.reference)?.spans[0]?.response).toEqual({
+      status: 'complete',
+      body: expectedBody
+    })
+  })
+
+  it('keeps an interrupted response partial and forwards cancellation to the provider stream', async () => {
+    const chunk = new TextEncoder().encode('data: {"delta":"received"}\n\n')
+    let cancelled = false
+    vi.mocked(net.fetch).mockResolvedValue(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(chunk)
+          },
+          cancel() {
+            cancelled = true
+          }
+        })
+      )
+    )
+    const attempt = beginProviderExchangeAttempt('partial-topic', 'failed', 1)
+    const settings = { fetch: customFetch }
+    applyHttpTrace(settings, { topicId: 'partial-topic', attempt })
+    const response = await settings.fetch('https://api.test/v1/chat', { method: 'POST', body: '{}' })
+    const reader = response.body!.getReader()
+    expect((await reader.read()).value).toEqual(chunk)
+    await reader.cancel()
+    expect(cancelled).toBe(true)
+    finishProviderExchangeAttempt(attempt, true)
+    expect(readFailedHttpTrace('partial-topic', 'failed', attempt.reference)?.spans[0]?.response).toEqual({
+      status: 'partial',
+      body: 'data: {"delta":"received"}\n\n'
+    })
+  })
+
+  it('retains all exchanges in a failed turn and captures large request and response bodies in full', async () => {
+    const full = 'x'.repeat(96 * 1024)
+    const topicId = 'long-turn'
+    const attempt = beginProviderExchangeAttempt(topicId, 'failed', 1)
+    const settings = { fetch: customFetch }
+    applyHttpTrace(settings, { topicId, attempt })
+
+    for (let index = 0; index < 9; index++) {
+      const responseBody = index === 0 ? full : String(index)
+      vi.mocked(net.fetch).mockResolvedValueOnce(new Response(responseBody))
+      const response = await settings.fetch('https://api.test/v1/chat', {
+        method: 'POST',
+        body: JSON.stringify({ prompt: responseBody })
+      })
+      expect(await response.text()).toBe(responseBody)
+    }
+    finishProviderExchangeAttempt(attempt, true)
+
+    const spans = readFailedHttpTrace(topicId, 'failed', attempt.reference)?.spans
+    expect(spans).toHaveLength(9)
+    expect(spans?.[0].request).toEqual({ status: 'complete', body: JSON.stringify({ prompt: full }) })
+    expect(spans?.[0].response).toEqual({ status: 'complete', body: full })
+  })
+
+  it('retains earlier failures across later requests and time while discarding a retried execution', async () => {
+    vi.useFakeTimers()
+    try {
+      const topicId = 'retention-topic'
+      const references = new Map<string, string>()
+      for (const messageId of ['older', 'retried', ...Array.from({ length: 17 }, (_, index) => `later-${index}`)]) {
+        vi.mocked(net.fetch).mockResolvedValue(new Response('{"error":"fixture"}', { status: 400 }))
+        const attempt = beginProviderExchangeAttempt(topicId, messageId, 1)
+        references.set(messageId, attempt.reference)
+        const settings = { fetch: customFetch }
+        applyHttpTrace(settings, { topicId, attempt })
+        await (await settings.fetch('https://api.test/v1/chat', { method: 'POST', body: '{}' })).text()
+        finishProviderExchangeAttempt(attempt, true)
+      }
+
+      const retry = beginProviderExchangeAttempt(topicId, 'retried', 2)
+      expect(readFailedHttpTrace(topicId, 'retried', references.get('retried')!)).toBeUndefined()
+      finishProviderExchangeAttempt(retry, false)
+      expect(readFailedHttpTrace(topicId, 'older', references.get('older')!)?.spans[0]?.statusCode).toBe(400)
+      vi.advanceTimersByTime(48 * 60 * 60 * 1000)
+      expect(readFailedHttpTrace(topicId, 'older', references.get('older')!)?.spans[0]?.statusCode).toBe(400)
+      clearHttpTracePayloads()
+      expect(readFailedHttpTrace(topicId, 'older', references.get('older')!)).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('converts a URL input to a string, which net.fetch requires', async () => {

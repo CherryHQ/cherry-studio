@@ -194,6 +194,26 @@ describe('agent thread ownership contracts', () => {
         hasVisibleHistory: true
       })
     ).toMatchObject({ kind: 'create_fresh', handoffCutoffMessageId: head, supersedesPriorSessionContexts: true })
+
+    // Missing/unavailable matching context -> create_fresh without superseding session contexts
+    expect(
+      resolveExecutionTransition({
+        target: targetClaude,
+        branchContext: claudeBranch,
+        branchHead: head,
+        hasVisibleHistory: true,
+        unavailableContextId: asHarnessContextId('ctx-1')
+      })
+    ).toMatchObject({ kind: 'create_fresh', handoffCutoffMessageId: head, supersedesPriorSessionContexts: false })
+    expect(
+      resolveExecutionTransition({
+        target: targetClaude,
+        branchContext: claudeBranch,
+        branchHead: head,
+        hasVisibleHistory: false,
+        unavailableContextId: asHarnessContextId('ctx-1')
+      })
+    ).toMatchObject({ kind: 'create_fresh', handoffCutoffMessageId: null, supersedesPriorSessionContexts: false })
   })
 
   it('enforces compile-time branded IDs, state narrowing, proofs, and forbidden message fields', () => {

@@ -1,24 +1,34 @@
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
+import { selectSidebarApp } from '../regression/helpers/navigation'
 import { expect, test } from './fixtures/electron.fixture'
+import { uiLocator } from './utils/uiLocator'
 
 test('numbered display math leaves a readable gap from the equation', async ({ mainWindow: page }) => {
   await page.evaluate(async (policyVersion) => {
     await window.api.preference.setMultiple({
       'app.language': 'en-US',
       'app.privacy.policy_version': policyVersion,
-      'app.onboarding.provider_setup.status': 'skipped'
+      'app.onboarding.provider_setup.status': 'skipped',
+      'topic.tab.display_mode': 'time'
     })
   }, LATEST_PRIVACY_POLICY_VERSION)
-  await page.reload({ waitUntil: 'domcontentloaded' })
 
   const topicName = 'Equation numbering regression'
-  const topicId = await page.evaluate(async (name) => {
+  await page.evaluate(async (name) => {
+    const assistant = await window.api.dataApi.request({
+      id: crypto.randomUUID(),
+      method: 'POST',
+      path: '/assistants',
+      body: { name: 'Equation fixture assistant' }
+    })
+    if (assistant.status !== 201) throw new Error(JSON.stringify(assistant))
+    const { id: assistantId } = assistant.data as { id: string }
     const topic = await window.api.dataApi.request({
       id: crypto.randomUUID(),
       method: 'POST',
       path: '/topics',
-      body: { name }
+      body: { name, assistantId }
     })
     if (topic.status !== 201) throw new Error(JSON.stringify(topic))
     const { id } = topic.data as { id: string }
@@ -33,13 +43,15 @@ test('numbered display math leaves a readable gap from the equation', async ({ m
       }
     })
     if (message.status !== 201) throw new Error(JSON.stringify(message))
-    return id
   }, topicName)
-  await page.evaluate(
-    (id) => window.api.ipcApi.request('navigation.open_route_in_main', { path: `/app/chat?topicId=${id}` }),
-    topicId
-  )
-  await page.getByRole('button', { name: topicName, exact: false }).first().click()
+
+  await page.reload()
+  await selectSidebarApp(page, 'Chat')
+  await uiLocator(page, 'chat.topic-list')
+    .filter({ visible: true })
+    .getByTestId('topic-list-row')
+    .filter({ hasText: topicName })
+    .click()
 
   const equation = page.locator('[data-ui~="chat.view"]:visible .katex-display:visible').first()
   const number = equation.locator('.katex-html > .tag')

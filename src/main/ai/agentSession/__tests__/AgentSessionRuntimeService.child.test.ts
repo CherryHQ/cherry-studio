@@ -10,6 +10,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
@@ -24,7 +25,6 @@ import type { AgentChildUpdate, AgentChildView } from '@shared/ai/agentChildProj
 import type { ProjectionNotification } from '@shared/ai/messageProjection'
 
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
-import { savedChildView } from '../childArchive'
 import { childTimelines } from '../childTimelines'
 import { validateEditedInput } from '../editInput'
 

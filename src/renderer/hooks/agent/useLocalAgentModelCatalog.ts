@@ -76,7 +76,10 @@ export function useLocalAgentModelCatalog(
           )
         )
       } catch (error) {
-        if (pending.current?.key === key) setFailure({ key, message: String(error) })
+        if (pending.current?.key === key) {
+          setFresh((current) => (current?.key === key ? undefined : current))
+          setFailure({ key, message: String(error) })
+        }
         throw error
       } finally {
         if (pending.current?.key === key) pending.current = undefined
@@ -91,6 +94,8 @@ export function useLocalAgentModelCatalog(
     if (enabled) void refresh().catch(() => {})
   }, [enabled, refresh])
 
+  const clearFresh = useCallback(() => setFresh(undefined), [])
+
   const catalog = key ? catalogs[key]?.catalog : undefined
   return {
     catalog,
@@ -98,6 +103,7 @@ export function useLocalAgentModelCatalog(
     loading: !!key && loadingKey === key,
     refreshError: failure?.key === key ? failure?.message : undefined,
     error: !catalog && failure?.key === key ? failure?.message : undefined,
-    refresh
+    refresh,
+    clearFresh
   }
 }

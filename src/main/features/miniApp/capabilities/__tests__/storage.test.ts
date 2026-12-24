@@ -116,4 +116,33 @@ describe('cherry.storage', () => {
     insertApp(A)
     expect(() => storageCapability.set(A, { key: 'k', value: 42 })).toThrow()
   })
+
+  it('returns cloneable null for unset Object.prototype keys', () => {
+    insertApp(A)
+    for (const key of ['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__']) {
+      const result = storageCapability.get(A, { key })
+      expect(result).toEqual({ value: null })
+      // oxlint-disable-next-line no-restricted-globals -- Verify Electron IPC structured cloning does not throw DataCloneError.
+      expect(structuredClone(result)).toEqual({ value: null })
+    }
+  })
+
+  it('round-trips and deletes Object.prototype keys including __proto__', () => {
+    insertApp(A)
+    storageCapability.set(A, { key: '__proto__', value: 'proto-val' })
+    storageCapability.set(A, { key: 'constructor', value: 'ctor-val' })
+
+    expect(storageCapability.get(A, { key: '__proto__' })).toEqual({ value: 'proto-val' })
+    expect(storageCapability.get(A, { key: 'constructor' })).toEqual({ value: 'ctor-val' })
+    expect(storageCapability.keys(A)).toEqual({ keys: ['__proto__', 'constructor'] })
+    expect(storageCapability.usage(A)).toMatchObject({ count: 2 })
+
+    storageCapability.delete(A, { key: '__proto__' })
+    storageCapability.delete(A, { key: 'constructor' })
+
+    expect(storageCapability.get(A, { key: '__proto__' })).toEqual({ value: null })
+    expect(storageCapability.get(A, { key: 'constructor' })).toEqual({ value: null })
+    expect(storageCapability.keys(A)).toEqual({ keys: [] })
+    expect(storageCapability.usage(A)).toMatchObject({ count: 0 })
+  })
 })

@@ -126,15 +126,19 @@ describe('ClickableFilePath', () => {
     mockPlatform.value = 'darwin'
     setInlineFilePathHomePath(undefined)
     metadata = { kind: 'file', type: 'text', mime: 'text/plain', size: 4, createdAt: 0, modifiedAt: 0 }
-    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => ({
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, input) => ({
       ok: true,
-      data: route === 'file.get_metadata' ? metadata : { content: bytes }
+      data:
+        route === 'file.read_text'
+          ? await mockReadText((input as { path: string }).path)
+          : route === 'file.get_metadata'
+            ? metadata
+            : { content: bytes }
     }))
     mockReadText.mockResolvedValue('  original text\n')
     mockSave.mockResolvedValue('/tmp/saved.ts')
     vi.stubGlobal('api', {
       ...window.api,
-      fs: { readText: mockReadText },
       file: { ...window.api.file, save: mockSave }
     })
   })

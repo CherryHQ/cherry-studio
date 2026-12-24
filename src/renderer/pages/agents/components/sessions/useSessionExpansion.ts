@@ -9,9 +9,12 @@ import type { ResourceListGroupResolver } from '@renderer/utils/chat/resourceLis
 import {
   type AgentSessionDisplayMode,
   getWorkdirPathFromSessionGroupId,
+  SESSION_STATUS_DONE_GROUP_ID,
   type SessionListItem,
   type SessionWorkdirDisplayMaps
 } from '@renderer/utils/chat/sessionListHelpers'
+
+const DEFAULT_STATUS_COLLAPSED_GROUP_IDS: readonly string[] = [SESSION_STATUS_DONE_GROUP_ID]
 
 interface UseSessionExpansionOptions {
   agentIdFilter?: string | null
@@ -42,6 +45,10 @@ export function useSessionExpansion({
     'ui.agent.session.expansion.workdir',
     'ui.window.agent.session.expansion.workdir'
   )
+  const [sessionExpansionStatus, setSessionExpansionStatus] = useWindowScopedPersistCache(
+    'ui.agent.session.expansion.status',
+    'ui.window.agent.session.expansion.status'
+  )
   const [rightPanelSessionExpansion, setRightPanelSessionExpansion] = useState<string[]>([])
   const sessionExpansion = isRightPanel
     ? rightPanelSessionExpansion
@@ -49,7 +56,9 @@ export function useSessionExpansion({
       ? sessionExpansionAgent
       : displayMode === 'workdir'
         ? sessionExpansionWorkdir
-        : sessionExpansionTime
+        : displayMode === 'status'
+          ? sessionExpansionStatus
+          : sessionExpansionTime
 
   // Ref-guarded against <Activity> re-show: hide/show re-runs this effect with
   // an unchanged filter, and the fresh [] would wipe the user's expansion state
@@ -62,6 +71,10 @@ export function useSessionExpansion({
   }, [agentIdFilter, isRightPanel])
 
   const collapsedSessionState = useMemo(() => {
+    if (displayMode === 'status') {
+      return sessionExpansion == null ? DEFAULT_STATUS_COLLAPSED_GROUP_IDS : sessionExpansion
+    }
+
     const resolvedSessionExpansion = resolveDefaultCollapsedGroupIds({
       collapsedIds: sessionExpansion,
       groupBy: sessionGroupBy,
@@ -87,9 +100,17 @@ export function useSessionExpansion({
 
       if (displayMode === 'agent') setSessionExpansionAgent(nextCollapsedIds)
       else if (displayMode === 'workdir') setSessionExpansionWorkdir(nextCollapsedIds)
+      else if (displayMode === 'status') setSessionExpansionStatus(nextCollapsedIds)
       else setSessionExpansionTime(nextCollapsedIds)
     },
-    [displayMode, isRightPanel, setSessionExpansionAgent, setSessionExpansionTime, setSessionExpansionWorkdir]
+    [
+      displayMode,
+      isRightPanel,
+      setSessionExpansionAgent,
+      setSessionExpansionStatus,
+      setSessionExpansionTime,
+      setSessionExpansionWorkdir
+    ]
   )
 
   return { collapsedSessionState, handleSessionCollapsedStateChange }

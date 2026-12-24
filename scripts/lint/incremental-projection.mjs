@@ -92,3 +92,78 @@ export default {
     }
   }
 }
+
+export const overrides = [
+  {
+    files: ['packages/agent-runtime/src/observation.ts'],
+    rules: {
+      'incremental-projection/addressed-writes': ['error', ['publishPart']]
+    }
+  },
+  {
+    files: ['packages/agent-runtime-claude-code/src/observation.ts'],
+    rules: {
+      'incremental-projection/addressed-writes': ['error', ['publish']]
+    }
+  },
+  {
+    files: ['src/main/ai/agentSession/ThreadMessageProjection.ts'],
+    rules: {
+      'incremental-projection/addressed-writes': ['error', ['stageParts']]
+    }
+  },
+  {
+    files: ['src/main/ai/streamManager/TopicMessageProjection.ts'],
+    rules: {
+      'incremental-projection/addressed-writes': ['error', ['relayAgentPart']]
+    }
+  },
+  {
+    files: ['packages/agent-runtime-claude-code/src/projection.ts'],
+    rules: {
+      'incremental-projection/addressed-writes': ['error', ['partial', 'applyResult', 'deny', 'spawnCall']]
+    }
+  },
+  {
+    files: ['packages/agent-runtime-pi-durable/src/projection.ts'],
+    rules: {
+      'incremental-projection/addressed-writes': [
+        'error',
+        ['appendPreview', 'updatePreviewParts', 'previewTools', 'commitToolResult']
+      ]
+    }
+  },
+  {
+    files: ['src/main/ai/agentSession/RootMessageProjection.ts'],
+    rules: {
+      'incremental-projection/addressed-writes': ['error', ['changePart']]
+    }
+  },
+  {
+    files: ['src/main/ai/agentSession/ChildThreadProjection.ts'],
+    rules: {
+      'incremental-projection/addressed-writes': ['error', ['applyParts']]
+    }
+  },
+  {
+    files: ['src/main/ai/messages/MessageProjection.ts'],
+    rules: {
+      'incremental-projection/addressed-writes': ['error', ['queuePart', 'publishParts']]
+    }
+  },
+  {
+    files: ['src/renderer/services/aiTransport/MessageProjectionService.ts'],
+    rules: {
+      'incremental-projection/addressed-writes': ['error', ['commitParts']]
+    }
+  },
+  {
+    files: ['src/renderer/components/chat/messages/blocks/MessagePartsRenderer.tsx'],
+    rules: {
+      'incremental-projection/addressed-writes': [
+        'error',
+        ['useAddressedMessageParts', 'AddressedProcessHistory', 'AddressedHistoryRun', 'ToolPartView']
+      ]
+    }
+  }
+]

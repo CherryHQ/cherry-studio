@@ -19,6 +19,7 @@ import {
   DialogContent,
   DialogTitle,
   DialogTrigger,
+  FloatingSurface,
   Input,
   Popover,
   PopoverContent,
@@ -106,6 +107,8 @@ export type SelectorShellProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   search?: SelectorShellSearch
+  searchEnd?: ReactNode
+  headerEnd?: ReactNode
   filterContent?: ReactNode
   multiSelect?: SelectorShellMultiSelect
   presentation?: 'popover' | 'dialog'
@@ -190,6 +193,8 @@ export function SelectorShell({
   open,
   onOpenChange,
   search,
+  searchEnd,
+  headerEnd,
   filterContent,
   multiSelect,
   bottomAction,
@@ -456,10 +461,10 @@ export function SelectorShell({
   const body = canRenderContent ? (typeof children === 'function' ? children(layout) : children) : null
 
   const panel = (
-    <div
+    <FloatingSurface
       ref={setPanelElement}
       className={cn(
-        'flex h-full max-h-[inherit] w-full flex-col overflow-hidden rounded-lg border-[0.5px] border-border bg-popover pt-1 shadow-lg',
+        'flex h-full max-h-[inherit] w-full flex-col overflow-hidden pt-1',
         !isDialog && SELECTOR_PANEL_ANIMATION_CLASS
       )}
       data-selector-shell-panel="true">
@@ -481,7 +486,7 @@ export function SelectorShell({
               aria-controls={search.ariaControls}
               className={cn(
                 'h-7 rounded-none border-0 bg-transparent! py-0 pr-6 pl-5 text-xs leading-7 shadow-none transition-none md:text-xs dark:bg-transparent!',
-                'focus-visible:border-transparent focus-visible:ring-0',
+                'focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none',
                 'placeholder:text-muted-foreground'
               )}
               data-testid={search.dataTestId}
@@ -504,26 +509,32 @@ export function SelectorShell({
               </Button>
             ) : null}
           </div>
-          {renderMultiSelectAsSearchBadge && multiSelect ? (
-            <Tooltip content={multiSelect.tooltip} delay={1500}>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={multiSelect.disabled}
-                aria-pressed={multiSelect.checked}
-                aria-label={multiSelect.ariaLabel}
-                data-testid={multiSelect.dataTestId}
-                className={cn(
-                  'h-6 min-h-6 shrink-0 rounded-md px-2 text-xs',
-                  multiSelect.checked
-                    ? 'bg-accent text-accent-foreground hover:bg-accent'
-                    : 'bg-secondary/60 hover:bg-secondary'
-                )}
-                onClick={() => multiSelect.onCheckedChange(!multiSelect.checked)}>
-                {multiSelect.label}
-              </Button>
-            </Tooltip>
+          {searchEnd || (renderMultiSelectAsSearchBadge && multiSelect) || headerEnd ? (
+            <div className="flex shrink-0 items-center gap-1.5">
+              {searchEnd}
+              {renderMultiSelectAsSearchBadge && multiSelect ? (
+                <Tooltip content={multiSelect.tooltip} delay={1500}>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={multiSelect.disabled}
+                    aria-pressed={multiSelect.checked}
+                    aria-label={multiSelect.ariaLabel}
+                    data-testid={multiSelect.dataTestId}
+                    className={cn(
+                      'h-6 min-h-6 shrink-0 rounded-md px-2 text-xs',
+                      multiSelect.checked
+                        ? 'bg-accent text-accent-foreground hover:bg-accent'
+                        : 'bg-secondary/60 hover:bg-secondary'
+                    )}
+                    onClick={() => multiSelect.onCheckedChange(!multiSelect.checked)}>
+                    {multiSelect.label}
+                  </Button>
+                </Tooltip>
+              ) : null}
+              {headerEnd}
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -531,7 +542,7 @@ export function SelectorShell({
       {hasFilterContent ? (
         <div
           ref={setFilterElement}
-          className="flex items-center justify-between gap-2 border-border-subtle border-b px-3 py-2"
+          className="flex items-center justify-between gap-2 border-border-subtle border-b px-3 py-2 animate-in fade-in-0 slide-in-from-top-1 duration-150"
           data-selector-shell-chrome="filter">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{filterContent}</div>
         </div>
@@ -597,7 +608,7 @@ export function SelectorShell({
           {footerEnd ? <div className="shrink-0 p-1">{footerEnd}</div> : null}
         </div>
       ) : null}
-    </div>
+    </FloatingSurface>
   )
 
   return (
@@ -607,9 +618,10 @@ export function SelectorShell({
           <DialogTrigger asChild>{triggerNode}</DialogTrigger>
           <DialogContent
             ref={setContentElement}
+            surface="bare"
             showCloseButton={false}
             aria-describedby={undefined}
-            className={cn('block gap-0 rounded-lg bg-transparent p-0 shadow-none', contentClassName)}
+            className={cn('block overflow-visible', contentClassName)}
             style={{
               width: toCssSize(width),
               maxWidth: 'calc(100vw - 32px)',
@@ -627,6 +639,7 @@ export function SelectorShell({
             onCloseAutoFocus={(event) => {
               if (presentationRef.current !== 'dialog') event.preventDefault()
             }}
+            onEscapeKeyDown={restContentProps.onEscapeKeyDown}
             onKeyDown={onKeyDown}
             data-selector-shell-content="true"
             data-testid={dataTestId}>
@@ -639,6 +652,7 @@ export function SelectorShell({
           <PopoverTrigger asChild>{triggerNode}</PopoverTrigger>
           {canRenderContent ? (
             <PopoverContent
+              surface="bare"
               side={side}
               align={align}
               sideOffset={sideOffset}
@@ -680,7 +694,7 @@ export function SelectorShell({
               }}
               onKeyDown={onKeyDown}
               className={cn(
-                'max-h-[var(--radix-popover-content-available-height)] w-90 overflow-visible rounded-none border-0 bg-transparent p-0 shadow-none',
+                'max-h-[var(--radix-popover-content-available-height)] w-90 overflow-visible',
                 'motion-reduce:data-[state=closed]:hidden',
                 SELECTOR_CONTENT_POSITION_CLASS,
                 contentClassName

@@ -104,6 +104,7 @@ const endpointOverrides: ProviderModelTemplate[] = [
     }
   })),
   { modelId: 'longcat-2-0', endpointTypes: ['openai-chat-completions'] },
+  { modelId: 'step-5', endpointTypes: ['openai-chat-completions'] },
   // models.dev routes Zen Go's Grok 4.5 through `@ai-sdk/openai` (Responses); the Go endpoint table
   // still prints chat/completions, so Chat stays selectable behind the Responses default (#17860).
   {
@@ -211,5 +212,15 @@ export default defineProvider({
     }
   },
   modelsDevProvider: 'opencode-go',
+  modelsDevEndpoint: (sdk) => {
+    switch (sdk) {
+      case '@ai-sdk/anthropic':
+        return 'anthropic-messages'
+      case '@ai-sdk/openai':
+        return 'openai-responses'
+      default:
+        return 'openai-chat-completions'
+    }
+  },
   modelTemplates: endpointOverrides
 })

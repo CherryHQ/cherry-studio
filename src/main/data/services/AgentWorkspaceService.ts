@@ -16,6 +16,7 @@ import { agentChannelService } from '@data/services/AgentChannelService'
 import { artifactService } from '@data/services/ArtifactService'
 import { getDataService } from '@data/services/dataServiceRegistry'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import { applyMoves, insertWithOrderKey } from '@data/services/utils/orderKey'
 import { timestampToISO } from '@data/services/utils/rowMappers'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -43,6 +44,7 @@ export function rowToAgentWorkspace(row: AgentWorkspaceRow): AgentWorkspaceEntit
     id: row.id,
     name: row.name,
     path: row.path,
+    icon: row.icon ?? null,
     type: AgentWorkspaceTypeSchema.parse(row.type),
     orderKey: row.orderKey,
     createdAt: timestampToISO(row.createdAt),
@@ -220,11 +222,14 @@ export class AgentWorkspaceService {
     }
   }
 
-  findOrCreateByPath(rawPath: string, options: { name?: string } = {}): AgentWorkspaceEntity {
+  findOrCreateByPath(rawPath: string, options: { name?: string; icon?: string | null } = {}): AgentWorkspaceEntity {
     return this.findOrCreateByPathResult(rawPath, options).workspace
   }
 
-  findOrCreateByPathResult(rawPath: string, options: { name?: string } = {}): FindOrCreateAgentWorkspaceResult {
+  findOrCreateByPathResult(
+    rawPath: string,
+    options: { name?: string; icon?: string | null } = {}
+  ): FindOrCreateAgentWorkspaceResult {
     const workspacePath = this.normalizeWorkspacePath(rawPath)
     const result = withSqliteErrors(
       () =>
@@ -241,7 +246,11 @@ export class AgentWorkspaceService {
     return { workspace: rowToAgentWorkspace(result.row), created: result.created }
   }
 
-  findOrCreateByPathTx(tx: DbOrTx, rawPath: string, options: { name?: string } = {}): AgentWorkspaceEntity {
+  findOrCreateByPathTx(
+    tx: DbOrTx,
+    rawPath: string,
+    options: { name?: string; icon?: string | null } = {}
+  ): AgentWorkspaceEntity {
     const workspacePath = this.normalizeWorkspacePath(rawPath)
     const result = withSqliteErrors(() => this.findOrCreateRowByNormalizedPathTx(tx, workspacePath, options), {
       ...defaultHandlersFor('Workspace', workspacePath),
@@ -253,7 +262,7 @@ export class AgentWorkspaceService {
   private findOrCreateRowByNormalizedPathTx(
     tx: DbOrTx,
     workspacePath: string,
-    options: { name?: string } = {}
+    options: { name?: string; icon?: string | null } = {}
   ): { row: AgentWorkspaceRow; created: boolean } {
     const [existing] = tx
       .select()
@@ -272,10 +281,11 @@ export class AgentWorkspaceService {
 
     const id = uuidv4()
     const name = options.name?.trim() || defaultWorkspaceName(workspacePath)
+    const icon = options.icon ?? null
     const row = insertWithOrderKey(
       tx,
       agentWorkspaceTable,
-      { id, name, path: workspacePath, type: AGENT_WORKSPACE_TYPE.USER },
+      { id, name, path: workspacePath, icon, type: AGENT_WORKSPACE_TYPE.USER },
       { pkColumn: agentWorkspaceTable.id, position: 'first' }
     ) as AgentWorkspaceRow
     return { row, created: true }
@@ -377,22 +387,48 @@ export class AgentWorkspaceService {
   }
 
   update(id: string, dto: UpdateAgentWorkspaceDto): AgentWorkspaceEntity {
-    const row = withSqliteErrors(
+    const patch: { name?: string; icon?: string | null } = {}
+    if (dto.name !== undefined) patch.name = normalizeWorkspaceName(dto.name)
+    if (dto.icon !== undefined) patch.icon = dto.icon
+    if (Object.keys(patch).length === 0) {
+      throw DataApiErrorFactory.validation({ name: ['At least one workspace field must be provided'] })
+    }
+    const { updated, affectedSessionIds } = withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
           this.getRowByIdTx(tx, id)
-          const [updated] = tx
+          const [row] = tx
             .update(agentWorkspaceTable)
-            .set({ name: normalizeWorkspaceName(dto.name) })
+            .set(patch)
             .where(and(eq(agentWorkspaceTable.id, id), eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.USER)))
             .returning()
             .all()
-          return updated
+          const sessionIds = row
+            ? tx
+                .select({ id: sessionsTable.id })
+                .from(sessionsTable)
+                .where(eq(sessionsTable.workspaceId, row.id))
+                .all()
+                .map((session) => session.id)
+            : []
+          return { updated: row, affectedSessionIds: sessionIds }
         }),
       defaultHandlersFor('Workspace', id)
     )
-    if (!row) throw DataApiErrorFactory.notFound('Workspace', id)
-    return rowToAgentWorkspace(row)
+    if (!updated) throw DataApiErrorFactory.notFound('Workspace', id)
+    notifyDataApiDataChange([
+      { endpoint: '/agent-workspaces', kind: 'projection', entityIds: [updated.id] },
+      { endpoint: '/agent-workspaces/:workspaceId', entityIds: [updated.id] },
+      {
+        endpoint: '/agent-sessions',
+        kind: 'projection',
+        ...(affectedSessionIds.length > 0 ? { entityIds: affectedSessionIds } : {})
+      },
+      ...(affectedSessionIds.length > 0
+        ? [{ endpoint: '/agent-sessions/:sessionId' as const, entityIds: affectedSessionIds }]
+        : [])
+    ])
+    return rowToAgentWorkspace(updated)
   }
 
   deleteByIdTx(tx: DbOrTx, id: string): void {
@@ -403,47 +439,7 @@ export class AgentWorkspaceService {
       .all()
     if (!row) throw DataApiErrorFactory.notFound('Workspace', id)
     pinService.purgeForEntityTx(tx, 'workspace', id)
-  }
-
-  /**
-   * Delete a workspace row only while nothing references it: sessions (whose
-   * FK cascades on delete), channels, and task schedules all keep the row
-   * alive. A referenced — or already missing — row is left in place.
-   *
-   * Used by cleanup paths (e.g. agent deletion dropping an auto-provisioned
-   * heartbeat workspace) where the row may have been reused by, or shared
-   * with, user data: deleting a referenced row would cascade unrelated
-   * sessions and leave dangling template references.
-   *
-   * @param expectedPath Only delete when the row still points at this owned directory.
-   * @returns Whether the row was deleted.
-   */
-  deleteIfUnreferencedTx(tx: DbOrTx, id: string, expectedPath?: string): boolean {
-    const [row] = tx
-      .select({ id: agentWorkspaceTable.id })
-      .from(agentWorkspaceTable)
-      .where(
-        and(
-          eq(agentWorkspaceTable.id, id),
-          expectedPath === undefined ? undefined : eq(agentWorkspaceTable.path, expectedPath)
-        )
-      )
-      .limit(1)
-      .all()
-    if (!row) return false
-
-    const [session] = tx
-      .select({ id: sessionsTable.id })
-      .from(sessionsTable)
-      .where(eq(sessionsTable.workspaceId, id))
-      .limit(1)
-      .all()
-    if (session) return false
-    if (agentChannelService.listWorkspaceReferencesTx(tx, id).length > 0) return false
-    if (getDataService('AgentTaskService').listWorkspaceReferencesTx(tx, id).length > 0) return false
-
-    this.deleteByIdTx(tx, id)
-    return true
+    pluginStorageService.purgeForEntityTx(tx, 'workspace', id)
   }
 
   reorder(id: string, anchor: OrderRequest): void {

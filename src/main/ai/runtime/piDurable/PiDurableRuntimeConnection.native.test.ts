@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -10,11 +10,14 @@ import { copyJson } from '@earendil-works/chord/json'
 import {
   createAssistantMessageEventStream,
   createModels,
+  fauxProvider,
+  fauxAssistantMessage,
   type AssistantMessage,
   type Usage
 } from '@earendil-works/pi-ai'
 import {
   AgentDoc,
+  type ToolExecutionApi,
   configure,
   createRegistry,
   createSession,
@@ -23,13 +26,16 @@ import {
   type ConversationId,
   type InboxState
 } from '@earendil-works/pi-durable'
+import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { trace } from '@opentelemetry/api'
 import { BasicTracerProvider } from '@opentelemetry/sdk-trace-base'
 import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import { fixtureGate } from '@test-helpers/piMcpApproval'
 import {
   assistantReply,
+  callKeyOf,
   createTestBinding,
   gate,
   MODEL,
@@ -39,8 +45,10 @@ import {
   tempDir,
   toolCallPart
 } from '@test-helpers/piTestSupport'
+import { createTestTerminalService } from '@test-helpers/terminal'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+// oxlint-disable-next-line no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { eq } from 'drizzle-orm'
 import { v7 as uuid } from 'uuid'
@@ -53,8 +61,12 @@ import type {
   DurableObservation,
   PiDurableThreadHandle
 } from '@cherrystudio/agent-runtime-pi-durable'
+import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { fileEntryTable } from '@data/db/schemas/file'
@@ -62,16 +74,22 @@ import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
+import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskService } from '@data/services/AgentTaskService'
+import { mcpServerService } from '@data/services/McpServerService'
+import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
+import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
+import { TASK_RUN_RESULT_CORRECTION } from '@main/ai/agents/taskRunResult'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
-import { savedChildView } from '@main/ai/agentSession/childArchive'
+import { AgentTaskNotificationService } from '@main/ai/agentSession/AgentTaskNotificationService'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import { createDurableBackend, openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
 import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
@@ -84,13 +102,22 @@ import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManag
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL } from '@main/ai/toolApproval/toolDecision'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { JobManager } from '@main/core/job/JobManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { SchedulerService } from '@main/core/scheduler/SchedulerService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
+import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
+import * as commandResolver from '@main/utils/commandResolver'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { getShellEnv } from '@main/utils/shellEnv'
-// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
+// oxlint-disable-next-line no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
 import { MessageProjectionService } from '@renderer/services/aiTransport/MessageProjectionService'
+import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
+import { AGENT_SESSION_FOLLOWUPS_CACHE_KEY } from '@shared/ai/agentSessionFollowups'
+import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { McpServerSchema } from '@shared/data/types/mcpServer'
@@ -99,13 +126,16 @@ import { ProviderSchema } from '@shared/data/types/provider'
 import type { SpanEntity } from '@shared/data/types/trace'
 import { withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
+import type { McpTool } from '@shared/types/mcp'
 
 import type * as AgentMcpServers from '../agentMcpServers'
 import { prepareClaudeBranch } from '../claudeCode/claudeContext'
 import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
 import { registerRuntimeDrivers } from '../registerDrivers'
 import { runtimeDriverRegistry } from '../registry'
-import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
+import { NativeContextUnavailableError } from '../types'
+import type { AgentRuntimeConnection, AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
+import { DurableBackend } from './DurableBackend'
 import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx } from './durableContext'
 import { prepareDurableDesktop } from './durableDesktop'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
@@ -113,12 +143,15 @@ import type * as GatewayBinding from './gatewayModelBinding'
 import { listPiSkillCommands } from './piCommandCatalog'
 import type * as PiConnectionSources from './piConnectionSignature'
 import type { PiConnectionSnapshot } from './piConnectionSignature'
-import type { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
+import { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
+import { buildPiMcpToolName } from './piMcpExtension'
 
 const modelId = 'test::test-model'
+const RESULT = '{"summary":"Checked 3 PRs.","report":"PR #12 needs review."}'
 
 vi.mock('@renderer/data/DataApiService', async () => {
+  // oxlint-disable-next-line no-restricted-imports -- The integration test wires the renderer IPC fixture.
   const { MockDataApiService } = await import('@test-mocks/renderer/DataApiService')
   return MockDataApiService
 })
@@ -191,7 +224,6 @@ vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.bin
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
 vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
   ...(await importOriginal<typeof AgentMcpServers>()),
-  warmAgentMcpToolCatalogs: async () => {},
   buildAgentMcpServers: mocks.mcpServers
 }))
 vi.mock('@main/utils/shellEnv', () => ({
@@ -215,6 +247,7 @@ describe('desktop Pi Durable connection', () => {
   let snapshot: PiConnectionSnapshot
   let script: ReturnType<typeof scriptedModel>
   const connections: PiDurableRuntimeConnection[] = []
+  let terminalService: Awaited<ReturnType<typeof createTestTerminalService>>
   let driver: PiDurableRuntimeDriver
 
   beforeEach(async () => {
@@ -226,14 +259,11 @@ describe('desktop Pi Durable connection', () => {
     directory = await realpath(tempDir('desktop-pi'))
     vi.mocked(application.getPath).mockImplementation((key, file) => {
       const dir = join(directory, key)
-      if (
-        key !== 'external.pi.settings_file' &&
-        key !== 'feature.agents.pi.sessions' &&
-        key !== 'feature.backup.restore.file'
-      )
+      if (!existsSync(dir) && key !== 'feature.agents.pi.sessions' && key !== 'feature.backup.restore.file')
         mkdirSync(dir, { recursive: true })
       return file ? join(dir, file) : dir
     })
+    terminalService = await createTestTerminalService()
     const agentId = uuid()
     const workspaceId = uuid()
     input = { sessionId: uuid(), agentId, modelId: modelId }
@@ -257,6 +287,13 @@ describe('desktop Pi Durable connection', () => {
       .values({ id: input.sessionId, agentId, workspaceId, name: 'Chat', orderKey: 'a0' })
       .run()
     snapshot = {
+      get builtinMcp() {
+        return builtinMcpContext(this.agent, [], {
+          sourceChannel: this.linkedChannel,
+          channels: [],
+          allowAnyOwnedChannel: false
+        })
+      },
       agent: { ...agentService.getAgent(agentId)!, model: modelId },
       session: agentSessionService.getById(input.sessionId),
       model: ModelSchema.parse({
@@ -293,8 +330,100 @@ describe('desktop Pi Durable connection', () => {
   afterEach(async () => {
     runtimeDriverRegistry.clearForTest()
     for (const connection of connections.splice(0)) await connection.close()
+    await terminalService._doStop()
     vi.restoreAllMocks()
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps a retained Bash result across control changes and failed model requests',
+    { tags: ['native/macos'] },
+    async () => {
+      const notifications = new AgentTaskNotificationService()
+      MockApplicationUtils.setService('AgentTaskNotificationService', notifications)
+      onTestFinished(async () => {
+        await notifications._doStop()
+        MockApplicationUtils.resetServices()
+      })
+      await notifications._doInit()
+      const start = vi.spyOn(terminalService, 'start')
+      snapshot.agent.disabledTools = ['shell_task_stop']
+      const desktop = await prepareDurableDesktop(input)
+      const fake = fauxProvider({ tokensPerSecond: 100000 })
+      const requests: string[] = []
+      fake.setResponses(
+        [0, 1, 2].map((step) => (context) => {
+          requests.push(JSON.stringify(context.messages))
+          return step === 0
+            ? fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'Invalid model route' })
+            : fauxAssistantMessage('Done')
+        })
+      )
+      const models = createModels()
+      models.setProvider(fake.provider)
+      const native = await Harness.open(new MemoryStorage(), { registry: desktop.registry, models }, BACKGROUND_CONTEXT)
+      try {
+        const conversation = await native.createConversation(
+          {
+            ownership: { kind: 'ownerless' },
+            agent: { ...desktop.agentConfig, model: { provider: 'faux', modelId: 'faux-1' } }
+          },
+          BACKGROUND_CONTEXT
+        )
+        snapshot.agent.disabledTools = []
+        const previous = await prepareDurableDesktop(input)
+        const bash = previous.registry
+          .snapshot()
+          .installed()
+          .flatMap((extension) => extension.tools ?? [])
+          .find((tool) => tool.name === 'bash')!
+        const api = {
+          env: previous.environment,
+          conversationId: conversation.id,
+          taskId: 'tool-task',
+          callId: 'bg',
+          output: vi.fn(),
+          retainedOutput: () => ({ text: '', truncated: false }),
+          diagnostic: vi.fn()
+        } as unknown as ToolExecutionApi
+        try {
+          await bash.execute({ command: '/bin/sleep 0.5; exit 7', run_in_background: true }, api, BACKGROUND_CONTEXT)
+          expect(start.mock.calls[0][0].launch).not.toHaveProperty('deadlineAt')
+          snapshot.agent.disabledTools = ['shell_task_stop']
+          await previous.reconcile(input, true)
+          const now = Date.now()
+          await bash.execute({ command: 'true' }, { ...api, callId: 'after-disable' }, BACKGROUND_CONTEXT)
+          expect(start.mock.calls[1][0].launch).toMatchObject({ deadlineAt: expect.any(Number) })
+          expect((start.mock.calls[1][0].launch as { deadlineAt: number }).deadlineAt).toBeGreaterThanOrEqual(
+            now + 120000
+          )
+        } finally {
+          await previous.close()
+        }
+        const { lease } = start.mock.calls[0][0]
+        await vi.waitFor(() => expect(terminalService.list(lease.conversationId)[0].cleanup).toBe('confirmed'), {
+          timeout: 5000
+        })
+        const executionId = terminalService.list(lease.conversationId)[0].id
+        native.resume()
+        for (const requestId of ['failed', 'one', 'two']) {
+          const submission = await conversation.submit(
+            { type: 'input', content: 'Status?', requestId },
+            BACKGROUND_CONTEXT
+          )
+          await submission.wait(BACKGROUND_CONTEXT)
+        }
+        expect(requests).toHaveLength(3)
+        expect(requests[0]).toContain(executionId)
+        expect(requests[1]).toContain(executionId)
+        expect(requests[2]).not.toContain(executionId)
+        const entries = await conversation.entries({ order: 'ascending' }, 100, undefined, BACKGROUND_CONTEXT)
+        expect(JSON.stringify(entries.items)).not.toContain(executionId)
+      } finally {
+        await native.close(BACKGROUND_CONTEXT)
+        await desktop.close()
+      }
+    }
+  )
 
   function useDoctorAgent() {
     vi.mocked(application.getPath).mockReturnValueOnce(join('resources', 'builtin-agents'))
@@ -303,6 +432,28 @@ describe('desktop Pi Durable connection', () => {
     dbh.db.update(agentSessionTable).set({ type: 'background' }).where(eq(agentSessionTable.id, input.sessionId)).run()
     input.headless = true
     mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+  }
+
+  async function registerBranchContextPlugin(getBranch: () => string | null) {
+    BaseService.resetInstances()
+    onTestFinished(() => BaseService.resetInstances())
+    const registry = new PluginRegistryService()
+    const provider = vi.fn(async () => {
+      const branch = getBranch()
+      return branch === null ? null : { id: 'git', content: `Current branch: ${branch}` }
+    })
+    await registry.registerPlugin(
+      defineServerPlugin({
+        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
+        id: 'fixture.git',
+        setup: (ctx) => {
+          ctx.hooks.tap(agentContextProviderHook, provider)
+        }
+      })
+    )
+    MockApplicationUtils.setService('PluginRegistryService', registry)
+    onTestFinished(() => MockApplicationUtils.resetServices())
+    return provider
   }
 
   it('runs a headless Doctor turn with a real report tool and no native file or execution tools', async () => {
@@ -318,8 +469,8 @@ describe('desktop Pi Durable connection', () => {
     })
     onTestFinished(() => MockApplicationUtils.resetServices())
     setScript([
-      assistantReply([toolCallPart('search', 'tool_search', { query: 'mcp__doctor__report', limit: 1 })], 'toolUse'),
-      assistantReply([toolCallPart('report', 'mcp__doctor__report', {})], 'toolUse'),
+      assistantReply([toolCallPart('search', 'tool_search', { query: 'mcp__app__report', limit: 1 })], 'toolUse'),
+      assistantReply([toolCallPart('report', 'mcp__app__report', {})], 'toolUse'),
       assistantReply('Diagnosis complete')
     ])
 
@@ -329,14 +480,30 @@ describe('desktop Pi Durable connection', () => {
 
     const offeredTools = script.calls[0].tools.map(({ name }) => name)
     expect(offeredTools).toContain('tool_search')
-    for (const name of ['read', 'write', 'edit', 'bash', 'powershell', 'codemode']) {
+    for (const name of [
+      'read',
+      'write',
+      'edit',
+      'bash',
+      'powershell',
+      'codemode',
+      'terminal_open',
+      'terminal_send',
+      'terminal_signal',
+      'terminal_read',
+      'terminal_list',
+      'terminal_close',
+      'shell_task_list',
+      'shell_task_read',
+      'shell_task_stop'
+    ]) {
       expect(offeredTools).not.toContain(name)
     }
-    expect(script.calls[1].tools.map(({ name }) => name)).toContain('mcp__doctor__report')
+    expect(script.calls[1].tools.map(({ name }) => name)).toContain('mcp__app__report')
     expect(script.calls[2].messages).toContainEqual(
       expect.objectContaining({
         role: 'toolResult',
-        toolName: 'mcp__doctor__report',
+        toolName: 'mcp__app__report',
         isError: false,
         content: [expect.objectContaining({ text: expect.stringContaining('diagnostic-marker') })]
       })
@@ -345,6 +512,33 @@ describe('desktop Pi Durable connection', () => {
     const completion = events.find((event) => event.type === 'turn-complete')
     expect(completion).toBeDefined()
     expect(completion?.status).toBeUndefined()
+  })
+
+  // AC6: Durable has no structured final answer, so a task run asks once more for a result it did not return.
+  it.each([
+    { name: 'asks once for a missing result', run: true, answers: ['PR #12 needs review.', RESULT], calls: 2 },
+    { name: 'lets the second answer stand', run: true, answers: ['PR #12 needs review.', 'Still prose.'], calls: 2 },
+    { name: 'accepts a valid first result', run: true, answers: [RESULT], calls: 1 },
+    { name: 'leaves other sessions alone', run: false, answers: ['PR #12 needs review.'], calls: 1 }
+  ])('$name', async ({ run, answers, calls }) => {
+    snapshot.taskRunResult = run
+    setScript([...answers, 'never requested'].map((answer) => assistantReply(answer)))
+
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Run the scheduled task') })
+    await done(events, 5000)
+
+    expect(script.calls).toHaveLength(calls)
+    if (calls === 2) {
+      expect(script.calls[1].messages).toContainEqual(
+        expect.objectContaining({ role: 'user', content: TASK_RUN_RESULT_CORRECTION })
+      )
+    }
+    const replyTexts = projected(events)
+      .filter((message) => message.role === 'assistant')
+      .flatMap((message) => message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])))
+    expect(replyTexts.at(-1)).toBe(answers[calls - 1])
+    expect(events.filter((event) => event.type === 'turn-complete')).toHaveLength(1)
   })
 
   it('stops a recovered Doctor analysis before repeating the model request', async () => {
@@ -533,7 +727,7 @@ describe('desktop Pi Durable connection', () => {
     expect(resumedRequest).not.toContain('Sibling banana')
     expect(resumedRequest.match(/Previous conversation history/g)).toHaveLength(1)
   })
-  it.each(['store', 'conversation', 'binding', 'corrupt', 'missing-tasks-table'])(
+  it.each(['store', 'conversation', 'binding', 'corrupt', 'missing-tasks-table', 'missing-durable-metadata-table'])(
     'continues from product history after losing the native %s',
     async (missing) => {
       runtimeDriverRegistry.register(driver)
@@ -557,10 +751,10 @@ describe('desktop Pi Durable connection', () => {
       } else {
         if (missing === 'store') unlinkSync(path)
         else if (missing === 'corrupt') writeFileSync(path, 'corrupted-sqlite-bytes')
-        else if (missing === 'missing-tasks-table') {
+        else if (missing === 'missing-tasks-table' || missing === 'missing-durable-metadata-table') {
           const db = new DatabaseSync(path)
           try {
-            db.exec('DROP TABLE tasks')
+            db.exec(missing === 'missing-tasks-table' ? 'DROP TABLE tasks' : 'DROP TABLE durable_metadata')
           } finally {
             db.close()
           }
@@ -569,6 +763,7 @@ describe('desktop Pi Durable connection', () => {
 
       messages.selectBranch(input.sessionId, answer.id)
       input.branchHead = answer.id
+      const damaged = missing === 'missing-durable-metadata-table' ? readFileSync(path) : undefined
       if (missing !== 'binding') await expect(driver.connect(input)).rejects.toThrow()
       input.headless = false
       setScript([assistantReply('Recovered answer')])
@@ -600,12 +795,68 @@ describe('desktop Pi Durable connection', () => {
         contexts.context(recovered.connection.contextId!).nativeThreadId
       )
       input.branchHead = recoveredAnswer.id
+      if (damaged) setScript([assistantReply('Still here')])
       const reopened = await connect()
       expect(reopened.connection.contextId).toBe(recovered.connection.contextId)
+      if (damaged) {
+        expect(contexts.context(reopened.connection.contextId!).durableStoreId).not.toBe(backend.id)
+        expect(readFileSync(path)).toEqual(damaged)
+      }
       const next = message('Continue after reopening')
       expect(await readSessionHistory(input.sessionId, next.id, reopened.connection.contextId)).toBeUndefined()
+      if (damaged) {
+        await reopened.connection.send({ message: next })
+        await savedAnswer(reopened)
+        expect(text(reopened.events)).toContain('Still here')
+        expect(readFileSync(path)).toEqual(damaged)
+      }
     }
   )
+
+  it('surfaces database diagnostics when replacement store also loses durable_metadata', async () => {
+    runtimeDriverRegistry.register(driver)
+    const reserved = prepareDurableBranch(input.sessionId)
+    const original = await createDurableBackend(reserved.durableStoreId!)
+    function damageStore(fileName: string) {
+      const path = application.getPath('feature.agents.durable.stores', fileName)
+      const db = new DatabaseSync(path)
+      try {
+        db.exec('DROP TABLE durable_metadata')
+      } finally {
+        db.close()
+      }
+      return { path, bytes: readFileSync(path) }
+    }
+
+    const damaged = damageStore(original.fileName)
+    const idle = await driver.connect(input).catch((error: unknown) => error)
+    expect(idle).toBeInstanceOf(NativeContextUnavailableError)
+    expect.soft(serializeError(idle)).toMatchObject({
+      i18nKey: 'durable_database_failed',
+      message: expect.stringContaining(damaged.path),
+      cause: expect.stringContaining('no such table: durable_metadata')
+    })
+
+    const bind = contexts.bindDurableStore.bind(contexts)
+    let replacement: ReturnType<typeof damageStore> | undefined
+    const bindings = vi.spyOn(contexts, 'bindDurableStore').mockImplementationOnce((id) => {
+      bind(id)
+      replacement = damageStore(contexts.durableStore(id).fileName)
+    })
+    input.headless = false
+    const caught = await driver.connect(input).catch((error: unknown) => error)
+    expect(caught).toBeInstanceOf(NativeContextUnavailableError)
+    expect(bindings).toHaveBeenCalledTimes(1)
+    if (!replacement) throw new Error('Expected a replacement store')
+    expect(replacement.path).not.toBe(damaged.path)
+    expect(readFileSync(damaged.path)).toEqual(damaged.bytes)
+    expect(readFileSync(replacement.path)).toEqual(replacement.bytes)
+    expect(serializeError(caught)).toMatchObject({
+      i18nKey: 'durable_database_failed',
+      message: expect.stringContaining(replacement.path),
+      cause: expect.stringContaining('no such table: durable_metadata')
+    })
+  })
 
   it('rebuilds when staged follow-up recovery hits a missing submissions table', async () => {
     runtimeDriverRegistry.register(driver)
@@ -691,6 +942,22 @@ describe('desktop Pi Durable connection', () => {
     await recovered.connection.close()
   })
 
+  it('releases workspace protection when the durable store cannot be probed', async () => {
+    const stores = join(directory, 'feature.agents.durable.stores')
+    writeFileSync(stores, 'not a directory')
+    const onStartupReleased = vi.fn()
+    try {
+      await expect(driver.connect({ ...input, onStartupReleased })).rejects.toThrow(
+        'Could not access the work session database'
+      )
+      expect(onStartupReleased).toHaveBeenCalledOnce()
+    } finally {
+      unlinkSync(stores)
+    }
+    const retry = await connect()
+    await retry.connection.close()
+  })
+
   it('does not detach or rebuild a healthy durable context when main-DB preparation fails with no such table', async () => {
     const first = await connect()
     await first.connection.send({ message: message('Remember the silver notebook') })
@@ -703,7 +970,9 @@ describe('desktop Pi Durable connection', () => {
     messages.selectBranch(input.sessionId, answer.id)
     input.branchHead = answer.id
     input.headless = false
-    await expect(driver.connect(input)).rejects.toThrow('no such table: providers')
+    const onStartupReleased = vi.fn()
+    await expect(driver.connect({ ...input, onStartupReleased })).rejects.toThrow('no such table: providers')
+    expect(onStartupReleased).toHaveBeenCalledOnce()
     expect(contexts.context(healthyContextId).status).toBe('active')
   })
 
@@ -764,16 +1033,25 @@ describe('desktop Pi Durable connection', () => {
     const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
     mocks.mcpServers.mockImplementation((...args: Parameters<typeof buildAgentMcpServers>) => {
       const servers = buildAgentMcpServers(...args)
-      return { assistant: servers.assistant }
+      return { workspace: servers.workspace }
     })
-    const desktop = await prepareDurableDesktop(input, () => {})
+    const desktop = await prepareDurableDesktop(input)
     try {
-      const tool = desktop.mcp.extension.tools!.find((tool) => tool.name === 'mcp__assistant__create_agent')!
-      const result = await tool.execute(
-        { name: 'Created Agent', instructions: 'Help with testing.' },
-        undefined as never,
-        BACKGROUND_CONTEXT
+      const tool = desktop.mcp.extension.tools!.find((tool) => tool.name === 'mcp__workspace__create_agent')!
+      const args = { name: 'Created Agent', instructions: 'Help with testing.' }
+      const thread = runtimeId<'thread'>('root')
+      const key = callKeyOf('agent-create')
+      const signal = new AbortController().signal
+      const grant = await fixtureGate(desktop.approval, thread).authorize(
+        { tool: tool.name, args, thread, key, nested: false, signal },
+        async () => false,
+        (ask) => ask()
       )
+      expect(grant).toEqual({ kind: 'granted' })
+      const result = await tool.execute(args, { conversationId: thread, taskId: key } as never, {
+        ...BACKGROUND_CONTEXT,
+        abortSignal: signal
+      })
       expect(result.isError).toBe(false)
       expect(result.details).toMatchObject({ ok: true, kind: 'agent', name: 'Created Agent' })
       const created = dbh.db
@@ -1437,7 +1715,7 @@ describe('desktop Pi Durable connection', () => {
     runtimeDriverRegistry.register(driver)
     const iterators = vi.spyOn(connection.events, Symbol.asyncIterator)
     service.adoptDurableConnection(input, root, connection)
-    return { user, root, connection, service, iterators }
+    return { user, sibling, root, connection, service, iterators }
   }
 
   it('keeps the active scoped topic, decision and stop target after selecting a recovered root', async () => {
@@ -1784,6 +2062,50 @@ describe('desktop Pi Durable connection', () => {
           })()
         }
       )
+      const storage = application.get('AgentWorkspaceStorageService')
+      const orphan = join(application.getPath('feature.agents.system_workspaces'), '2026-10-14', uuid())
+      mkdirSync(orphan, { recursive: true })
+      writeFileSync(join(orphan, 'data'), 'retained')
+      const sweep = () => storage.reclaimOrphanWorkspace(orphan, { now: Date.now() + 60000, freshnessGateMs: 0 })
+      expect(storage.cleanupStatus()).toMatchObject({ count: 0 })
+      const recoveryStart = connections.length
+      const binding = vi.spyOn(DurableBackend.prototype as unknown as { bind(): void }, 'bind')
+      binding.mockImplementationOnce(function (this: DurableBackend) {
+        vi.spyOn(this.runtime, 'shutdown').mockRejectedValueOnce(new Error('shutdown interrupted'))
+        throw new Error('binding interrupted')
+      })
+      await driver.recoverWork()
+      binding.mockRestore()
+      const unresolved = storage.listUnconfirmedUsage()
+      expect(unresolved).toHaveLength(2)
+      expect(connections).toHaveLength(recoveryStart)
+      expect(await sweep()).toContain(orphan)
+      await expect(driver.connect(input)).rejects.toBeInstanceOf(NativeContextUnavailableError)
+      expect(await driver.retryWorkspaceCleanup('unrelated')).toBe(false)
+      expect(await driver.retryWorkspaceCleanup(unresolved[0].id)).toBe(true)
+      expect(storage.listUnconfirmedUsage()).toEqual([])
+      const start = vi
+        .spyOn(PiDurableRuntimeConnection.prototype, 'start')
+        .mockRejectedValueOnce(new Error('observation failed'))
+      const shutdown = DurableBackend.prototype.shutdown
+      const stop = vi
+        .spyOn(DurableBackend.prototype, 'shutdown')
+        .mockImplementationOnce(function (this: DurableBackend) {
+          vi.spyOn(this.runtime, 'shutdown').mockRejectedValueOnce(new Error('shutdown interrupted'))
+          return shutdown.call(this)
+        })
+      try {
+        await driver.recoverWork()
+        const pending = storage.listUnconfirmedUsage()
+        expect(pending).toHaveLength(2)
+        expect(connections).toHaveLength(recoveryStart)
+        expect(await driver.retryWorkspaceCleanup(pending[0].id)).toBe(true)
+        expect(stop.mock.contexts[1]).toBe(stop.mock.contexts[0])
+        expect(storage.listUnconfirmedUsage()).toEqual([])
+      } finally {
+        start.mockRestore()
+        stop.mockRestore()
+      }
       await driver.recoverWork()
       await Promise.all([...sinks.values()].map((events) => done(events, 5000)))
       const status = async (id: string, context: string, inputId: string) => {
@@ -1806,6 +2128,18 @@ describe('desktop Pi Durable connection', () => {
       })
       expect(text(sinks.get(primaryId)!)).toContain('reply to primary prompt')
       expect(text(sinks.get(secondaryId)!)).toContain('reply to secondary prompt')
+      const recovered = connections.splice(recoveryStart)
+      expect(recovered).toHaveLength(2)
+      await recovered[0].close()
+      const last = recovered[1]
+      const owner = last['access']!.owner
+      vi.spyOn(owner.runtime, 'shutdown').mockRejectedValueOnce(new Error('shutdown interrupted'))
+      await expect(last.close()).rejects.toThrow('shutdown interrupted')
+      const pending = storage.listUnconfirmedUsage()
+      expect(pending.every((record) => last.ownsRecoveryUsage(record.id))).toBe(true)
+      expect(pending.map((record) => record.sessionId).sort()).toEqual([primaryId, secondaryId].sort())
+      await last.close()
+      expect(storage.listUnconfirmedUsage()).toEqual([])
     } finally {
       transport.createAgentObjectTransports = routes
     }
@@ -1825,6 +2159,40 @@ describe('desktop Pi Durable connection', () => {
     bindNativeInput(input.sessionId, connection.contextId!, user)
     return connection.threadInput![kind]!.submit({ inputId: runtimeId(user.id), message: user })
   }
+  it.skipIf(process.platform === 'win32')(
+    'links retained Code Mode Bash to its native terminal execution',
+    { tags: ['native/macos'] },
+    async () => {
+      const { terminalConversationId } = await import('@main/services/terminal/contracts')
+      setScript([
+        assistantReply(
+          [toolCallPart('script', 'codemode', { code: "await tools.bash({command:'printf nested-terminal'})" })],
+          'toolUse'
+        ),
+        assistantReply('finished')
+      ])
+      const { connection, events, handle } = await connect()
+      await connection.send({ message: message('run nested Bash') })
+      await connection.drainChildWrites()
+      await done(events)
+      const { resources } = terminalService.listForView(terminalConversationId.parse(input.sessionId))
+      expect(resources).toHaveLength(1)
+      const [resource] = resources
+      expect(resource.toolTaskId).toBeTruthy()
+      let nested: unknown
+      await handle.observe((event) => {
+        if (event.type === 'snapshot')
+          nested = event.messages
+            .flatMap((message) => message.parts)
+            .find((part) => part.type === 'dynamic-tool' && part.toolName === 'bash')
+      })
+      expect(nested).toMatchObject({
+        toolCallId: resource.toolCallId,
+        callProviderMetadata: { pi: { nested: true, toolTaskId: resource.toolTaskId } }
+      })
+    }
+  )
+
   async function connect() {
     const connection = await driver.connect(input)
     connections.push(connection)
@@ -1966,9 +2334,13 @@ describe('desktop Pi Durable connection', () => {
   })
 
   it.runIf(process.platform === 'win32')(
-    'runs PowerShell file commands with Unicode paths and preserves the configured PATH',
+    'runs PowerShell with Unicode paths and the configured PATH despite an invalid standalone Pi shell',
     { tags: ['native/windows'] },
     async () => {
+      const externalSettings = join(directory, 'external.pi.settings_file')
+      const settings = JSON.stringify({ shellPath: 'powershell.exe' })
+      writeFileSync(externalSettings, settings)
+      vi.spyOn(commandResolver, 'autoDiscoverGitBash').mockReturnValue(null)
       const binDirectory = join(directory, 'test bin')
       mkdirSync(binDirectory)
       writeFileSync(join(binDirectory, 'cherry-path-probe.cmd'), '@echo off\r\necho PATH probe succeeded\r\n')
@@ -2007,6 +2379,7 @@ describe('desktop Pi Durable connection', () => {
       expect(JSON.stringify(output)).toContain('PATH probe succeeded')
       expect(JSON.stringify(output)).toContain('PowerShell 正常')
       expect(output).toMatchObject({ state: 'output-available' })
+      expect(readFileSync(externalSettings, 'utf8')).toBe(settings)
     }
   )
 
@@ -2185,24 +2558,34 @@ describe('desktop Pi Durable connection', () => {
     }
   })
 
-  it('confirms a written summary for standalone compaction of a longer conversation', async () => {
-    mocks.binding.mockImplementation(async () =>
-      createTestBinding({ model: { ...MODEL, contextWindow: 1_000_000 }, stream: script.model })
-    )
-    setScript([assistantReply('First answer'), assistantReply('Second answer'), assistantReply('Compacted history')])
-    const { connection, events } = await connect()
-    await connection.send({ message: message('Original objective') })
-    await done(events)
-    events.length = 0
-    await connection.send({ message: message('Recent context '.repeat(8000)) })
-    await done(events)
+  it.each([
+    { modelLimit: 0, summaryBudget: 13_107 },
+    { modelLimit: 4096, summaryBudget: 4096 }
+  ])(
+    'writes a standalone compaction summary with a model limit of $modelLimit',
+    async ({ modelLimit, summaryBudget }) => {
+      mocks.binding.mockImplementation(async () =>
+        createTestBinding({
+          model: { ...MODEL, contextWindow: 1_000_000, maxTokens: modelLimit },
+          stream: script.model
+        })
+      )
+      setScript([assistantReply('First answer'), assistantReply('Second answer'), assistantReply('Compacted history')])
+      const { connection, events } = await connect()
+      await connection.send({ message: message('Original objective') })
+      await done(events)
+      events.length = 0
+      await connection.send({ message: message('Recent context '.repeat(8000)) })
+      await done(events)
 
-    await expect(connection.compact!()).resolves.toEqual({
-      status: 'confirmed',
-      value: { compacted: true, summary: 'Compacted history' }
-    })
-    expect(script.calls).toHaveLength(3)
-  })
+      await expect(connection.compact!()).resolves.toEqual({
+        status: 'confirmed',
+        value: { compacted: true, summary: 'Compacted history' }
+      })
+      expect(script.calls).toHaveLength(3)
+      expect(script.calls[2].maxTokens).toBe(summaryBudget)
+    }
+  )
 
   it('shows an unchanged-history reply when manual compaction has no summary to commit', async () => {
     const { connection, events } = await connect()
@@ -2262,6 +2645,9 @@ describe('desktop Pi Durable connection', () => {
       .find((part) => part.type === 'dynamic-tool' && part.toolName === 'update_goal')
     expect(completion).toMatchObject({ state: 'output-available' })
     expect(messages.inputTarget(input.sessionId, command.id)?.locallyHandled).toBeTruthy()
+    expect(events.find((event) => event.type === 'autonomous-turn-state' && event.state === 'started')).toMatchObject({
+      origin: { kind: 'goal-round', round: 1 }
+    })
     if (withHistory) {
       const firstRound = script.calls.find((call) => !call.systemPrompt.startsWith('Evaluate whether the objective'))!
       expect(JSON.stringify(firstRound.messages)).toContain('Remember mango from the imported conversation')
@@ -2403,6 +2789,429 @@ describe('desktop Pi Durable connection', () => {
     expect(toolApprovalRegistry.size()).toBe(0)
   })
 
+  describe('MCP and native file approval', () => {
+    function mountApprovalTools() {
+      const allowed = 'allowed_tool'
+      const restricted = 'restricted_tool'
+      const server = mcpServerService.create({
+        name: 'Approval Fixture',
+        isActive: true,
+        toolSettings: { [restricted]: { autoApprove: false } }
+      })
+      snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'auto' }
+      snapshot.agent.mcps = [server.id]
+      snapshot.mcpServerSnapshots = new Map([[server.id, server]])
+      const tools = [allowed, restricted].map(
+        (name): McpTool => ({
+          id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: name }),
+          name,
+          description: 'Approval fixture tool',
+          inputSchema: { type: 'object', properties: {} },
+          serverId: server.id,
+          serverName: server.name,
+          type: 'mcp'
+        })
+      )
+      mocks.catalog.mockImplementation((serverId: string) => (serverId === server.id ? tools : []))
+      const counts = { allowed: 0, restricted: 0 }
+      vi.spyOn(application.get('McpRuntimeService'), 'callTool').mockImplementation(async ({ serverId, name }) => {
+        expect(serverId).toBe(server.id)
+        if (name === allowed) counts.allowed++
+        else if (name === restricted) counts.restricted++
+        else throw new Error(`Unexpected MCP tool: ${name}`)
+        return { content: [{ type: 'text', text: `Executed ${name}` }] }
+      })
+
+      return {
+        server,
+        allowed,
+        counts,
+        allowedPiName: buildPiMcpToolName(server.id, allowed),
+        restrictedPiName: buildPiMcpToolName(server.id, restricted),
+        search: assistantReply(
+          [toolCallPart('search', 'tool_search', { query: 'approval fixture', limit: 2 })],
+          'toolUse'
+        )
+      }
+    }
+
+    beforeEach(async () => {
+      const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
+      mocks.mcpServers.mockImplementation(buildAgentMcpServers)
+      // Browser and computer automation need a live Electron session.
+      for (const key of ['app.browser.agent_control.enabled', 'app.computer_use.agent_control.enabled'] as const) {
+        const previous = MockMainPreferenceServiceUtils.getPreferenceValue(key)
+        MockMainPreferenceServiceUtils.setPreferenceValue(key, false)
+        onTestFinished(() => MockMainPreferenceServiceUtils.setPreferenceValue(key, previous))
+      }
+    })
+
+    const callTool = (id: string, name: string, args = {}) => assistantReply([toolCallPart(id, name, args)], 'toolUse')
+
+    it('exposes configuration arguments to the model when tool_search loads the deferred tool', async () => {
+      snapshot.agent.disabledTools = ['codemode']
+      const name = 'mcp__workspace__config_update'
+      setScript([callTool('search', 'tool_search', { query: name, limit: 1 }), assistantReply('Found settings')])
+      const { connection, events } = await connect()
+      await connection.send({ message: message('Find the settings tool') })
+      await done(events, 5000)
+      expect(script.calls[0].tools.some((tool) => tool.name === name)).toBe(false)
+      const loaded = script.calls[1].tools.find((tool) => tool.name === name)
+      expect(loaded?.parameters).toMatchObject({
+        properties: {
+          permissionMode: expect.any(Object),
+          instructions: expect.any(Object),
+          language: expect.any(Object)
+        }
+      })
+    })
+
+    it('denies a cron update from an adopted secondary root without a grant while the foreground is interactive', async () => {
+      const { user, sibling, root, connection, service } = await recoveredSecondaryRoot()
+      const { sessionId, agentId } = input
+      const scheduler = new SchedulerService()
+      const jobs = new JobManager()
+      const tasks = new AgentJobsService()
+      MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+      MockApplicationUtils.setService('SchedulerService', scheduler)
+      MockApplicationUtils.setService('JobManager', jobs)
+      MockApplicationUtils.setService('AgentJobsService', tasks)
+      try {
+        await scheduler._doInit()
+        await jobs._doInit()
+        await tasks._doInit()
+        const task = tasks.createTask(agentId, {
+          name: 'report',
+          prompt: 'Original instructions',
+          timeoutMinutes: 10,
+          trigger: { kind: 'interval', ms: 3_600_000 },
+          workspace: { type: 'system' }
+        })
+        const cron = 'mcp__schedules__cron'
+        const search = () => callTool('search', 'tool_search', { query: cron, limit: 1 })
+        const update = (message: string) => callTool('update', cron, { action: 'update', id: task.id, message })
+        const held = gate()
+        script = respondingModel(() => held.wait(search()))
+        const assistant = messages.saveMessage({
+          sessionId,
+          parentId: sibling.id,
+          message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+        })
+        const run = service.beginTurn({
+          ...input,
+          agentType: 'pi-durable',
+          topicId: `agent-session:${sessionId}`,
+          assistantMessageId: assistant.id,
+          userMessage: sibling
+        })
+        const signal = run.abortController.signal
+        const source = service.openTurnStream({ sessionId, turnId: run.turnId, signal })
+        const foreground = pipeMessageStream(
+          source,
+          signal,
+          { id: assistant.id, role: 'assistant' },
+          () => {},
+          () => {},
+          () => {}
+        )
+        try {
+          await held.reached
+          expect(service.getInteractionState(sessionId)).toMatchObject({
+            currentTurn: 'interactive',
+            userResponse: 'stream'
+          })
+          expect(service.getInteractionState(sessionId, root.id)).toMatchObject({
+            currentTurn: 'none',
+            userResponse: 'unavailable'
+          })
+          setScript([search(), update('Secondary instructions'), assistantReply('Secondary done')])
+          const secondary = script
+          await connection.send({ message: user })
+          await expect.poll(() => secondary.calls.length).toBe(3)
+          expect.soft(agentTaskService.getTask(agentId, task.id)?.prompt).toBe(task.prompt)
+          expect.soft(secondary.calls[2].messages).toContainEqual(
+            expect.objectContaining({
+              role: 'toolResult',
+              toolName: cron,
+              isError: true,
+              content: [
+                expect.objectContaining({
+                  text: expect.stringContaining('no active turn')
+                })
+              ]
+            })
+          )
+        } finally {
+          setScript([update('Foreground instructions'), assistantReply('Foreground done')])
+          held.open()
+          await foreground
+        }
+        expect(script.calls.at(-1)?.messages).toContainEqual(
+          expect.objectContaining({ role: 'toolResult', toolName: cron, isError: false })
+        )
+        expect(agentTaskService.getTask(agentId, task.id)?.prompt).toBe('Foreground instructions')
+      } finally {
+        await service._doDestroy()
+        await tasks._doStop()
+        await jobs._doStop()
+        await scheduler._doStop()
+        MockApplicationUtils.resetServices()
+        BaseService.resetInstances()
+      }
+    })
+
+    it('never dispatches a nested MCP call after its server is deactivated while awaiting consent', async () => {
+      const { server, counts, restrictedPiName, search } = mountApprovalTools()
+      setScript([
+        search,
+        callTool('nested', 'codemode', { code: `await tools.${restrictedPiName}({})` }),
+        assistantReply('Finished')
+      ])
+      const { connection, events } = await connect()
+      const requests = () => events.filter((event) => event.type === 'tool-approval-request')
+      await connection.send({ message: message('Call the restricted tool from codemode') })
+      await expect
+        .poll(() => requests().map((event) => event.request.toolName), APPROVAL_WAIT)
+        .toEqual([restrictedPiName])
+      mcpServerService.update(server.id, { isActive: false })
+      toolApprovalRegistry.dispatch(requests()[0].request.approvalId, { approved: true })
+      await done(events, APPROVAL_WAIT.timeout)
+      expect(events.filter((event) => event.type === 'error')).toEqual([])
+      expect(requests()).toHaveLength(1)
+      expect(toolApprovalRegistry.size()).toBe(0)
+      expect(counts.restricted).toBe(0)
+    })
+
+    it('preserves the nested parent and revokes consent across server disable and re-enable', async () => {
+      const { server, counts, restrictedPiName, search } = mountApprovalTools()
+      setScript([
+        search,
+        callTool('nested', 'codemode', { code: `await tools.${restrictedPiName}({})` }),
+        assistantReply('Finished')
+      ])
+      const { connection, events } = await connect()
+      const requests = () => events.filter((event) => event.type === 'tool-approval-request')
+      await connection.send({ message: message('Call the restricted tool from codemode') })
+      await expect.poll(() => requests().length, APPROVAL_WAIT).toBe(1)
+      const request = requests()[0].request
+      expect.soft(request.providerMetadata?.cherry?.parentToolCallId).toBe('nested')
+      mcpServerService.update(server.id, { isActive: false })
+      mcpServerService.update(server.id, { isActive: true })
+      toolApprovalRegistry.dispatch(request.approvalId, { approved: true })
+      await done(events, APPROVAL_WAIT.timeout)
+      expect(counts.restricted).toBe(0)
+      expect(toolApprovalRegistry.size()).toBe(0)
+    })
+
+    it('executes only approved MCP calls and applies saved policy changes on the same connection', async () => {
+      const { server, allowed, counts, allowedPiName, restrictedPiName, search } = mountApprovalTools()
+      setScript([
+        search,
+        callTool('allowed', allowedPiName),
+        callTool('approve-restricted', restrictedPiName),
+        callTool('deny-restricted', restrictedPiName),
+        assistantReply('Finished first turn'),
+        callTool('newly-allowed', restrictedPiName),
+        assistantReply('Finished second turn'),
+        callTool('newly-restricted', allowedPiName),
+        assistantReply('Finished third turn')
+      ])
+      const { connection, events } = await connect()
+      const approvalEvents = () => events.filter((event) => event.type === 'tool-approval-request')
+
+      await connection.send({ message: message('Use both tools') })
+      await expect.poll(() => approvalEvents().length, APPROVAL_WAIT).toBe(1)
+      expect(script.calls[1].tools.map(({ name }) => name)).toEqual(
+        expect.arrayContaining([allowedPiName, restrictedPiName])
+      )
+      expect(approvalEvents()[0].request).toMatchObject({
+        toolCallId: 'approve-restricted',
+        toolName: restrictedPiName
+      })
+      expect(counts).toEqual({ allowed: 1, restricted: 0 })
+      toolApprovalRegistry.dispatch(approvalEvents()[0].request.approvalId, { approved: true })
+
+      await expect.poll(() => approvalEvents().length, APPROVAL_WAIT).toBe(2)
+      expect(approvalEvents()[1].request).toMatchObject({
+        toolCallId: 'deny-restricted',
+        toolName: restrictedPiName
+      })
+      expect(counts.restricted).toBe(1)
+      toolApprovalRegistry.dispatch(approvalEvents()[1].request.approvalId, { approved: false })
+      await done(events, APPROVAL_WAIT.timeout)
+      expect(counts.restricted).toBe(1)
+      expect(script.calls[4].messages).toContainEqual(
+        expect.objectContaining({ role: 'toolResult', toolCallId: 'deny-restricted', isError: true })
+      )
+      expect(events.filter((event) => event.type === 'error')).toEqual([])
+      expect(approvalEvents()).toHaveLength(2)
+
+      events.length = 0
+      mcpServerService.update(server.id, { toolSettings: {} })
+      await connection.send({ message: message('Use the newly allowed tool') })
+      await done(events, APPROVAL_WAIT.timeout)
+      expect(events.filter((event) => event.type === 'error')).toEqual([])
+      expect(approvalEvents()).toHaveLength(0)
+      expect(counts.restricted).toBe(2)
+
+      events.length = 0
+      mcpServerService.update(server.id, { toolSettings: { [allowed]: { autoApprove: false } } })
+      await connection.send({ message: message('Use the newly restricted tool') })
+      await expect.poll(() => approvalEvents().length, APPROVAL_WAIT).toBe(1)
+      expect(approvalEvents()[0].request).toMatchObject({
+        toolCallId: 'newly-restricted',
+        toolName: allowedPiName
+      })
+      expect(counts.allowed).toBe(1)
+      toolApprovalRegistry.dispatch(approvalEvents()[0].request.approvalId, { approved: true })
+      await done(events, APPROVAL_WAIT.timeout)
+      expect(events.filter((event) => event.type === 'error')).toEqual([])
+      expect(approvalEvents()).toHaveLength(1)
+      expect(counts).toEqual({ allowed: 2, restricted: 2 })
+    })
+
+    it.each(['default', 'acceptEdits'] as const)(
+      'uses automatic MCP access in %s only within the current turn scope',
+      async (mode) => {
+        const { counts, allowedPiName, search } = mountApprovalTools()
+        snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: mode }
+        setScript([
+          search,
+          callTool('interactive', allowedPiName),
+          assistantReply('Done'),
+          callTool('headless', allowedPiName),
+          assistantReply('Done')
+        ])
+        const { connection, events } = await connect()
+        await connection.send({ message: message('Use the tool') })
+        await done(events, APPROVAL_WAIT.timeout)
+        expect(counts.allowed).toBe(1)
+        events.length = 0
+        mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+        await connection.send({ message: message('Use it unattended') })
+        await done(events, APPROVAL_WAIT.timeout)
+        expect(script.calls.at(-1)!.messages).toContainEqual(
+          expect.objectContaining({ role: 'toolResult', toolCallId: 'headless', isError: true })
+        )
+        expect(counts.allowed).toBe(1)
+        expect(events.filter((event) => event.type === 'error' || event.type === 'tool-approval-request')).toEqual([])
+      }
+    )
+
+    it.each(['default', 'acceptEdits', 'auto'] as const)(
+      'executes authorized headless MCP and file calls in %s',
+      async (mode) => {
+        const { server, counts, allowedPiName, restrictedPiName, search } = mountApprovalTools()
+        snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: mode }
+        input.headless = true
+        mocks.interaction.mockReturnValue({
+          currentTurn: 'headless',
+          userResponse: 'unavailable',
+          autoApproveHeadlessTools: true
+        })
+        const path = `task-${mode}.txt`
+        setScript([
+          search,
+          callTool('allowed', allowedPiName),
+          callTool('restricted', restrictedPiName),
+          callTool('nested', 'codemode', { code: `await tools.${restrictedPiName}({})` }),
+          callTool('create', 'write', { path, content: 'initial' }),
+          callTool('update', 'edit', { path, edits: [{ oldText: 'initial', newText: 'edited' }] }),
+          assistantReply('Finished')
+        ])
+        const { connection, events } = await connect()
+        await connection.send({ message: message('Use both tools and edit a new file') })
+        await done(events, APPROVAL_WAIT.timeout)
+        expect(events.filter((event) => event.type === 'error' || event.type === 'tool-approval-request')).toEqual([])
+        expect(toolApprovalRegistry.size()).toBe(0)
+        expect.soft(counts).toEqual({ allowed: 1, restricted: 0 })
+        const messages = script.calls.at(-1)!.messages
+        for (const toolCallId of ['allowed', 'create', 'update']) {
+          expect(messages).toContainEqual(expect.objectContaining({ role: 'toolResult', toolCallId, isError: false }))
+        }
+        for (const toolCallId of ['restricted', 'nested']) {
+          expect(messages).toContainEqual(
+            expect.objectContaining({
+              role: 'toolResult',
+              toolCallId,
+              isError: true,
+              content: expect.arrayContaining([
+                expect.objectContaining({ text: expect.stringContaining(MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL) })
+              ])
+            })
+          )
+        }
+        expect(readFileSync(join(directory, path), 'utf8')).toBe('edited')
+        expect(mcpServerService.getById(server.id).toolSettings?.restricted_tool.autoApprove).toBe(false)
+      }
+    )
+
+    it('keeps authorized headless writes inside native roots', async () => {
+      const outside = await realpath(tempDir('outside-pi'))
+      symlinkSync(outside, join(directory, 'escape'), process.platform === 'win32' ? 'junction' : 'dir')
+      snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+      input.headless = true
+      mocks.interaction.mockReturnValue({
+        currentTurn: 'headless',
+        userResponse: 'unavailable',
+        autoApproveHeadlessTools: true
+      })
+      setScript([
+        callTool('direct', 'write', { path: join(outside, 'direct.txt'), content: 'outside' }),
+        callTool('linked', 'write', { path: 'escape/linked.txt', content: 'outside' }),
+        assistantReply('Finished')
+      ])
+      const { connection, events } = await connect()
+      await connection.send({ message: message('Try both outside paths') })
+      await done(events, APPROVAL_WAIT.timeout)
+      for (const toolCallId of ['direct', 'linked']) {
+        expect(script.calls.at(-1)!.messages).toContainEqual(
+          expect.objectContaining({ role: 'toolResult', toolCallId, isError: true })
+        )
+        expect(existsSync(join(outside, `${toolCallId}.txt`))).toBe(false)
+      }
+      expect(events.filter((event) => event.type === 'tool-approval-request')).toEqual([])
+    })
+
+    it('returns unattended denials for direct and nested MCP calls to the next model request', async () => {
+      const { counts, allowedPiName, restrictedPiName, search } = mountApprovalTools()
+      input.headless = true
+      mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+      setScript([
+        search,
+        callTool('allowed', allowedPiName),
+        callTool('restricted', restrictedPiName),
+        callTool('nested', 'codemode', { code: `await tools.${restrictedPiName}({})` }),
+        assistantReply('Finished')
+      ])
+      const { connection, events } = await connect()
+      await connection.send({ message: message('Use both tools, including from a script') })
+      await done(events, APPROVAL_WAIT.timeout)
+
+      expect(events.filter((event) => event.type === 'error' || event.type === 'tool-approval-request')).toEqual([])
+      expect(script.calls[1].tools.map(({ name }) => name)).toEqual(
+        expect.arrayContaining([allowedPiName, restrictedPiName])
+      )
+      expect(counts).toEqual({ allowed: 1, restricted: 0 })
+      for (const [index, toolCallId, toolName] of [
+        [3, 'restricted', restrictedPiName],
+        [4, 'nested', 'codemode']
+      ] as const) {
+        expect(script.calls[index].messages).toContainEqual(
+          expect.objectContaining({
+            role: 'toolResult',
+            toolCallId,
+            toolName,
+            isError: true,
+            content: expect.arrayContaining([
+              expect.objectContaining({ text: expect.stringContaining(MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL) })
+            ])
+          })
+        )
+      }
+    })
+  })
+
   // Catches a mid-turn mode switch that only reaches the next turn: the running turn's next tool call
   // would still be approved (or skipped) under the mode the user just left.
   it.each([
@@ -2455,6 +3264,88 @@ describe('desktop Pi Durable connection', () => {
     expect(readFileSync(join(directory, 'after-switch.txt'), 'utf8')).toBe('written')
   })
 
+  it('releases a parked write approval when switching default → bypassPermissions mid-turn', async () => {
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+    setScript([
+      assistantReply([toolCallPart('write-1', 'write', { path: 'durable-released.txt', content: 'ok' })], 'toolUse'),
+      assistantReply('durable write completed')
+    ])
+    const { connection, events } = await connect()
+    await connection.send({ message: message('write file') })
+    const approvals = () => events.filter((event) => event.type === 'tool-approval-request')
+    await expect.poll(() => approvals().length, APPROVAL_WAIT).toBe(1)
+    expect(existsSync(join(directory, 'durable-released.txt'))).toBe(false)
+    expect(toolApprovalRegistry.size()).toBe(1)
+
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'bypassPermissions' }
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('patched')
+
+    await done(events, APPROVAL_WAIT.timeout)
+    expect(events.filter((event) => event.type === 'error')).toEqual([])
+    expect(toolApprovalRegistry.size()).toBe(0)
+    expect(readFileSync(join(directory, 'durable-released.txt'), 'utf8')).toBe('ok')
+  })
+
+  it('leaves a parked bash approval pending when switching default → acceptEdits mid-turn', async () => {
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+    setScript([
+      assistantReply([toolCallPart('bash-stay', 'bash', { command: 'printf kept > durable-kept.txt' })], 'toolUse'),
+      assistantReply('done')
+    ])
+    const { connection, events } = await connect()
+    await connection.send({ message: message('run bash') })
+    const approvals = () => events.filter((event) => event.type === 'tool-approval-request')
+    await expect.poll(() => approvals().length, APPROVAL_WAIT).toBe(1)
+
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'acceptEdits' }
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('patched')
+
+    expect(toolApprovalRegistry.size()).toBe(1)
+    expect(toolApprovalRegistry.peek(approvals()[0].request.approvalId)).toBeDefined()
+    expect(existsSync(join(directory, 'durable-kept.txt'))).toBe(false)
+  })
+
+  it('keeps AskUserQuestion pending when switching default → bypassPermissions mid-turn', async () => {
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+    setScript([
+      assistantReply(
+        [
+          toolCallPart('ask-keep', 'AskUserQuestion', {
+            questions: [
+              {
+                question: 'Which option?',
+                header: 'Option',
+                options: [
+                  { label: 'A', description: 'First' },
+                  { label: 'B', description: 'Second' }
+                ]
+              }
+            ]
+          })
+        ],
+        'toolUse'
+      ),
+      assistantReply('answered A')
+    ])
+    const { connection, events } = await connect()
+    await connection.send({ message: message('ask me') })
+    const approvals = () => events.filter((event) => event.type === 'tool-approval-request')
+    await expect.poll(() => approvals().length, APPROVAL_WAIT).toBe(1)
+
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'bypassPermissions' }
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('patched')
+
+    expect(toolApprovalRegistry.size()).toBe(1)
+    expect(toolApprovalRegistry.peek(approvals()[0].request.approvalId)).toBeDefined()
+
+    toolApprovalRegistry.dispatch(approvals()[0].request.approvalId, {
+      approved: true,
+      updatedInput: { answers: { 'Which option?': 'A' } }
+    })
+    await done(events, APPROVAL_WAIT.timeout)
+    expect(JSON.stringify(script.calls.at(-1)!.messages)).toContain('A')
+  })
+
   it('applies a channel override for its turn and restores Agent permissions for the next turn', async () => {
     input.permissionModeOverride = 'default'
     input.headless = true
@@ -2478,6 +3369,106 @@ describe('desktop Pi Durable connection', () => {
     await done(events)
     expect(readFileSync(join(directory, 'desktop.txt'), 'utf8')).toBe('desktop')
     expect(agentService.getAgent(input.agentId)?.configuration?.permission_mode).toBe('bypassPermissions')
+  })
+
+  it('refreshes plugin_context across idle turns and removal while preserving {{time}} and Inline UI', async () => {
+    const { buildAgentPrompt } = await vi.importActual<typeof AgentPrompt>('@main/ai/agents/prompt/buildAgentPrompt')
+    mocks.prompt.mockImplementation(buildAgentPrompt)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const initialTime = new Date(2026, 11, 14, 10, 0, 0)
+    const laterTime = new Date(2026, 11, 14, 10, 5, 0)
+    vi.setSystemTime(initialTime)
+
+    let branch: string | null = 'feat/branch-a'
+    await registerBranchContextPlugin(() => branch)
+    snapshot.agent.instructions = 'Session opened at {{time}}.'
+    expect(snapshot.linkedChannel).toBeNull()
+    expect(application.get('PreferenceService').get('chat.gen_ui.enabled')).toBe(true)
+    setScript([assistantReply('Turn 1 reply'), assistantReply('Turn 2 reply'), assistantReply('Turn 3 reply')])
+
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Turn 1') })
+    await done(events)
+    expect(script.calls[0].systemPrompt).toContain('Current branch: feat/branch-a')
+    expect(script.calls[0].systemPrompt).toContain(initialTime.toLocaleTimeString())
+    expect(script.calls[0].systemPrompt).toContain('## Inline UI')
+    expect(script.calls[0].systemPrompt).toContain('`mcp__gen_ui__render_ui`')
+    expect(script.calls[0].systemPrompt).not.toContain('<plugin_context>\n## Workspace Context from Plugins')
+
+    vi.setSystemTime(laterTime)
+    branch = 'feat/branch-b'
+    events.length = 0
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('current')
+    await connection.send({ message: message('Turn 2') })
+    await done(events)
+    expect(script.calls[1].systemPrompt).toContain('Current branch: feat/branch-b')
+    expect(script.calls[1].systemPrompt).not.toContain('Current branch: feat/branch-a')
+    expect(script.calls[1].systemPrompt).toContain(initialTime.toLocaleTimeString())
+    expect(script.calls[1].systemPrompt).not.toContain(laterTime.toLocaleTimeString())
+    expect(script.calls[1].systemPrompt).toContain('## Inline UI')
+    expect(script.calls[1].systemPrompt).toContain('`mcp__gen_ui__render_ui`')
+
+    branch = null
+    events.length = 0
+    await connection.send({ message: message('Turn 3') })
+    await done(events)
+    expect(script.calls[2].systemPrompt).not.toContain('Current branch: feat/branch-b')
+    expect(script.calls[2].systemPrompt).not.toContain('## Workspace Context from Plugins')
+    expect(script.calls[2].systemPrompt).toContain(initialTime.toLocaleTimeString())
+    expect(script.calls[2].systemPrompt).toContain('## Inline UI')
+  })
+
+  it('patches only plugin_context when transitioning between absent and present without rewriting other sections', async () => {
+    const { buildAgentPrompt } = await vi.importActual<typeof AgentPrompt>('@main/ai/agents/prompt/buildAgentPrompt')
+    mocks.prompt.mockImplementation(buildAgentPrompt)
+
+    let branch: string | null = null
+    await registerBranchContextPlugin(() => branch)
+    setScript([
+      assistantReply('Turn 1 reply'),
+      assistantReply('Turn 2 reply'),
+      assistantReply('Turn 3 reply'),
+      assistantReply('Turn 4 reply')
+    ])
+
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Turn 1') })
+    await done(events)
+    expect(script.calls[0].systemPrompt).not.toContain('## Workspace Context from Plugins')
+    expect(script.calls[0].systemPrompt).toContain('</cwd>\n\n<current_date>')
+    expect(script.calls[0].messages.filter((m) => m.role === 'system')).toHaveLength(1)
+
+    branch = 'feat/branch-b'
+    events.length = 0
+    await connection.send({ message: message('Turn 2') })
+    await done(events)
+    expect(script.calls[1].systemPrompt).toContain('Current branch: feat/branch-b')
+    const sys2 = script.calls[1].messages.filter((m) => m.role === 'system')
+    expect(sys2).toHaveLength(2)
+    expect(Object.keys(sys2[1].sections ?? {})).toEqual(['plugin_context'])
+
+    branch = null
+    events.length = 0
+    await connection.send({ message: message('Turn 3') })
+    await done(events)
+    expect(script.calls[2].systemPrompt).not.toContain('feat/branch-b')
+    expect(script.calls[2].systemPrompt).not.toContain('## Workspace Context from Plugins')
+    expect(script.calls[2].systemPrompt).toContain('</cwd>\n\n<current_date>')
+    const sys3 = script.calls[2].messages.filter((m) => m.role === 'system')
+    expect(sys3).toHaveLength(3)
+    expect(Object.keys(sys3[2].sections ?? {})).toEqual(['plugin_context'])
+
+    branch = 'feat/branch-c'
+    events.length = 0
+    await connection.send({ message: message('Turn 4') })
+    await done(events)
+    expect(script.calls[3].systemPrompt).toContain('Current branch: feat/branch-c')
+    const sys4 = script.calls[3].messages.filter((m) => m.role === 'system')
+    expect(sys4).toHaveLength(4)
+    expect(Object.keys(sys4[3].sections ?? {})).toEqual(['plugin_context'])
   })
 
   // Catches a parked approval card outliving owner shutdown while reopen must still ask again.
@@ -2780,12 +3771,15 @@ describe('desktop Pi Durable connection', () => {
       value: { found: true, input: { inputId: continuedInput.id, outcome: 'completed' } }
     })
     setScript([assistantReply('child answer after reopen')])
+    const attach = vi.spyOn(ChildThreadProjection.prototype, 'attach')
     const reopened = await connect()
+    expect(attach).not.toHaveBeenCalled()
     const restored = childTimeline(input.sessionId, 'spawn')
     expect(restored?.snapshot().contextId).toBe(contextId)
     expect(JSON.stringify(restored?.snapshot().messages)).toContain('child continued answer')
     expect(text(reopened.events)).toBe('')
     await reopened.connection.messageChild(contextId, 'continue after reopen')
+    expect(attach).toHaveBeenCalledTimes(1)
     await expect
       .poll(() => JSON.stringify(restored!.snapshot().messages), CHILD_WAIT)
       .toContain('child answer after reopen')
@@ -3018,6 +4012,30 @@ describe('desktop Pi Durable connection', () => {
     expect(nativeInputs.at(-1)).toMatchObject({
       outcome: 'failed',
       error: { code: 'model_error', message: '429: CONCURRENCY_LIMITED' }
+    })
+    expect(events.some((event) => event.type === 'turn-complete')).toBe(true)
+    const boundary = events.length
+    await connection.send({ message: message('try again') })
+    await expect.poll(() => events.slice(boundary).some((event) => event.type === 'turn-complete')).toBe(true)
+    expect(attempts).toBe(2)
+    expect(nativeInputs.at(-1)).toMatchObject({ outcome: 'completed' })
+    expect(text(events)).toContain('recovered answer')
+  })
+
+  // Durable-layer handling of a thrown provider error; the gateway stack logging is covered in gatewayModelBinding.test.ts.
+  it('reports a thrown provider TypeError and accepts the next input (#27853)', async () => {
+    let attempts = 0
+    script = respondingModel(() => {
+      if (++attempts === 1) throw new TypeError("Cannot read properties of undefined (reading 'replace')")
+      return assistantReply('recovered answer')
+    })
+    const { connection, events, nativeInputs } = await connect()
+    await connection.send({ message: message('first input') })
+    await done(events)
+    expect(attempts).toBe(1)
+    expect(nativeInputs.at(-1)).toMatchObject({
+      outcome: 'failed',
+      error: { code: 'model_error', message: expect.stringContaining("reading 'replace'") }
     })
     expect(events.some((event) => event.type === 'turn-complete')).toBe(true)
     const boundary = events.length
@@ -3294,10 +4312,10 @@ describe('desktop Pi Durable connection', () => {
     try {
       connection = await finishedChild(reply)
       const [child] = await connection['childResources']()
-      const facts = child.handle.durable.facts.bind(child.handle.durable)
-      vi.spyOn(child.handle.durable, 'facts').mockImplementation(async () => {
-        const result = await facts()
-        return result.live.idle && result.live.runEnd ? terminal.wait(result) : result
+      const runState = child.handle.durable.runState.bind(child.handle.durable)
+      vi.spyOn(child.handle.durable, 'runState').mockImplementation(async () => {
+        const state = await runState()
+        return state === 'running' || state === 'idle' ? state : terminal.wait(state)
       })
       const owner = connection['access']!.owner
       const acknowledgeChild = owner.acknowledgeChild.bind(owner)
@@ -3346,6 +4364,70 @@ describe('desktop Pi Durable connection', () => {
     flushing.open()
     await closing
     expect(view.snapshot().available).toBe(false)
+  })
+
+  // Catches a failed release handing its half-closed connection to the next connect.
+  it.each([
+    [
+      'owner shutdown',
+      (connection: PiDurableRuntimeConnection) =>
+        vi.spyOn(connection['access']!.owner, 'shutdown').mockRejectedValueOnce(new Error('release failed'))
+    ],
+    [
+      'access flush',
+      () =>
+        vi.spyOn(toolApprovalRegistry, 'abort').mockImplementationOnce(() => {
+          throw new Error('release failed')
+        })
+    ]
+  ] as const)('reopens a working connection after %s fails during close', async (_, failRelease) => {
+    const first = await connect()
+    failRelease(first.connection)
+    await expect(first.connection.close()).rejects.toThrow('release failed')
+
+    const second = await connect()
+    expect(second.connection).not.toBe(first.connection)
+    const prompt = message('After failed close')
+    await second.connection.send({ message: prompt, context: await readSessionHistory(input.sessionId, prompt.id) })
+    await savedAnswer(second)
+  })
+
+  it('rejects reconnect while a failed release keeps failing', async () => {
+    const first = await connect()
+    const shutdown = vi
+      .spyOn(first.connection['access']!.owner, 'shutdown')
+      .mockRejectedValue(new Error('release failed'))
+    try {
+      await expect(first.connection.close()).rejects.toThrow('release failed')
+      await expect(driver.connect(input)).rejects.toThrow('release failed')
+    } finally {
+      shutdown.mockRestore()
+    }
+  })
+
+  // Catches a sibling connect queued behind a release that stopped the shared owner and then failed its flush.
+  it('opens a sibling context after a queued release stops the owner and fails its flush', async () => {
+    sharedHosts()
+    const parent = await connect()
+    await parent.connection.send({ message: message('remember original') })
+    const answer = await savedAnswer(parent)
+    const forkId = await new AgentSessionForkOperations().fork(input.sessionId, answer.id)
+    vi.spyOn(toolApprovalRegistry, 'abort').mockImplementationOnce(() => {
+      throw new Error('release failed')
+    })
+    const closing = expect(parent.connection.close()).rejects.toThrow('release failed')
+    const parentSessionId = input.sessionId
+    const retryClose = vi.fn(async (connection: AgentRuntimeConnection) => connection.close())
+    input = { ...input, sessionId: forkId, retryClose }
+    const child = await connect()
+    await closing
+    expect(retryClose).toHaveBeenLastCalledWith(parent.connection, parentSessionId)
+
+    setScript([assistantReply('fork answer')])
+    await child.connection.send({ message: message('fork followup') })
+    await done(child.events)
+    expect(text(child.events)).toContain('fork answer')
+    expect(child.events.filter((event) => event.type === 'error')).toEqual([])
   })
 
   it.each(['shutdown', 'stop'] as const)('distinguishes %s from durable cancellation', async (action) => {
@@ -4009,6 +5091,115 @@ describe('desktop Pi Durable connection', () => {
     expect(events.filter((event) => event.type === 'error')).toEqual([])
   })
 
+  it('refreshes plugin_context for native queued follow-ups at the run boundary without reconcile', async () => {
+    const { buildAgentPrompt } = await vi.importActual<typeof AgentPrompt>('@main/ai/agents/prompt/buildAgentPrompt')
+    mocks.prompt.mockImplementation(buildAgentPrompt)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const initialTime = new Date(2026, 11, 14, 10, 0, 0)
+    const laterTime = new Date(2026, 11, 14, 10, 5, 0)
+    vi.setSystemTime(initialTime)
+
+    let branch: string | null = 'feat/branch-a'
+    await registerBranchContextPlugin(() => branch)
+    snapshot.agent.instructions = 'Session opened at {{time}}.'
+
+    const held = answerByInput()
+    const { connection, events, nativeInputs } = await connect()
+    await connection.send({ message: message('first') })
+    await held.reached
+    try {
+      branch = 'feat/branch-b'
+      vi.setSystemTime(laterTime)
+      const second = message('second')
+      await expect(submitBusy(connection, 'followUp', second)).resolves.toMatchObject({ status: 'acknowledged' })
+      await expect
+        .poll(() => nativeInputs.some((state) => state.nativeInput && state.facts.includes('queued')))
+        .toBe(true)
+    } finally {
+      held.open()
+    }
+    await done(events)
+
+    expect(script.calls).toHaveLength(2)
+    expect(script.calls[0].systemPrompt).toContain('Current branch: feat/branch-a')
+    expect(script.calls[0].systemPrompt).not.toContain('Current branch: feat/branch-b')
+    expect(script.calls[1].systemPrompt).toContain('Current branch: feat/branch-b')
+    expect(script.calls[1].systemPrompt).not.toContain('Current branch: feat/branch-a')
+    expect(script.calls[1].systemPrompt).toContain(initialTime.toLocaleTimeString())
+    expect(script.calls[1].systemPrompt).not.toContain(laterTime.toLocaleTimeString())
+    expect(script.calls[1].systemPrompt).toContain('## Inline UI')
+    expect(script.calls[1].systemPrompt).toContain('`mcp__gen_ui__render_ui`')
+  })
+
+  it('never collects or delivers plugin_context for sealed Agents across tool continuations and queued follow-ups', async () => {
+    const { buildAgentPrompt } = await vi.importActual<typeof AgentPrompt>('@main/ai/agents/prompt/buildAgentPrompt')
+    mocks.prompt.mockImplementation(buildAgentPrompt)
+
+    const defaultGetPath = vi.mocked(application.getPath).getMockImplementation()!
+    vi.mocked(application.getPath).mockImplementation((key, file) =>
+      key === 'feature.agents.builtin'
+        ? join(process.cwd(), 'resources', 'builtin-agents', file ?? '')
+        : defaultGetPath(key, file)
+    )
+    const defaults = loadBuiltinAgentDefaults('support', 'en-US')
+    snapshot.agent = {
+      ...snapshot.agent,
+      ...defaults,
+      configuration: { ...defaults.configuration, permission_mode: 'bypassPermissions' },
+      disabledTools: [...(defaults.disabledTools ?? [])]
+    }
+
+    let branch: string | null = 'feat/branch-a'
+    const providerSpy = await registerBranchContextPlugin(() => branch)
+    MockApplicationUtils.setService('SandboxService', {
+      probe: vi.fn(async () => ({ status: 'unavailable', checks: [], requirements: [], backend: null })),
+      start: vi.fn()
+    })
+
+    writeFileSync(join(directory, 'note.txt'), 'support note')
+    const held = gate()
+    let modelCallIndex = 0
+    script = respondingModel(async () => {
+      modelCallIndex += 1
+      if (modelCallIndex === 1) {
+        return assistantReply([toolCallPart('read-1', 'read', { path: 'note.txt' })], 'toolUse')
+      }
+      if (modelCallIndex === 2) {
+        return held.wait(assistantReply('Support reply 1'))
+      }
+      return assistantReply('Support reply 2')
+    })
+
+    const { connection, events, nativeInputs } = await connect()
+    await connection.send({ message: message('first') })
+    await held.reached
+    try {
+      branch = 'feat/branch-b'
+      const second = message('second')
+      await expect(submitBusy(connection, 'followUp', second)).resolves.toMatchObject({ status: 'acknowledged' })
+      await expect
+        .poll(() => nativeInputs.some((state) => state.nativeInput && state.facts.includes('queued')))
+        .toBe(true)
+    } finally {
+      held.open()
+    }
+    await done(events)
+
+    expect(script.calls).toHaveLength(3)
+    expect(providerSpy).not.toHaveBeenCalled()
+    for (const call of script.calls) {
+      expect(call.systemPrompt).not.toContain('feat/branch-a')
+      expect(call.systemPrompt).not.toContain('feat/branch-b')
+      expect(call.systemPrompt).not.toContain('## Workspace Context from Plugins')
+      for (const sys of call.messages.filter((m) => m.role === 'system')) {
+        expect(Object.keys(sys.sections ?? {})).not.toContain('plugin_context')
+      }
+    }
+  })
+
   it('edits a file-only queued input in place, retaining one attachment and replacing another', async () => {
     const held = answerByInput()
     const { connection, events, nativeInputs, handle } = await connect()
@@ -4079,6 +5270,59 @@ describe('desktop Pi Durable connection', () => {
     expect(nativeInputs.some((state) => state.inputId === queued.id && state.outcome === 'completed')).toBe(true)
   })
 
+  it('reconciles omitted durable defaults without rebuilding', async () => {
+    const { connection } = await connect()
+    expect(
+      await connection.reconcile({ modelId: input.modelId, reasoningEffort: 'default', serviceTier: 'standard' })
+    ).toBe('current')
+  })
+
+  it.each(['followUp', 'steer'] as const)(
+    'opens the new model once after quota failure with queued %s',
+    async (kind) => {
+      const held = gate()
+      script = respondingModel(() => held.wait({ ...assistantReply('', 'error'), errorMessage: '429 QUOTA_EXHAUSTED' }))
+      const { connection, events, nativeInputs } = await connect()
+      const first = message('first')
+      await connection.send({ message: first })
+      await held.reached
+      try {
+        await expect(submitBusy(connection, kind, message('queued'))).resolves.toMatchObject({
+          status: 'acknowledged'
+        })
+      } finally {
+        held.open()
+      }
+      await done(events)
+      expect(script.calls).toHaveLength(1)
+      expect(nativeInputs.findLast((state) => state.inputId === first.id)).toMatchObject({
+        outcome: 'failed',
+        error: { message: '429 QUOTA_EXHAUSTED' }
+      })
+      const terminal = events.filter((event) => event.type === 'turn-complete' || event.type === 'error')
+      expect(terminal).toMatchObject([
+        { type: 'turn-complete', nativeRun: { inputs: [{ inputId: first.id, outcome: 'failed' }] } }
+      ])
+      expect(terminal[0]).not.toHaveProperty('status', 'paused')
+      await connection.close()
+
+      const replacement = 'test::replacement'
+      input = { ...input, modelId: replacement, reasoningEffort: 'default', serviceTier: 'standard' }
+      snapshot = { ...snapshot, model: { ...snapshot.model, id: replacement }, signature: 'replacement' }
+      mocks.prompt.mockClear()
+      mocks.mcpServers.mockClear()
+      setScript([assistantReply('recovered answer'), assistantReply('queued answer')])
+      const reopened = await connect()
+      expect(reopened.connection.preparedFor?.(input)).toBe(true)
+      await reopened.connection.send({ message: message('try again') })
+      await done(reopened.events)
+      expect(text(reopened.events)).toContain('recovered answer')
+      expect(mocks.prompt).toHaveBeenCalledTimes(1)
+      expect(mocks.mcpServers).toHaveBeenCalledTimes(1)
+      expect(mocks.binding.mock.calls.at(-1)?.[0].modelId).toBe(replacement)
+    }
+  )
+
   it('reports a failed run while its follow-up stays queued', async () => {
     const held = gate()
     script = respondingModel(() =>
@@ -4107,8 +5351,14 @@ describe('desktop Pi Durable connection', () => {
       facts: ['accepted', 'queued']
     })
     expect(events.some((event) => event.type === 'run-started')).toBe(false)
+    expect(await drainOutcome(connection.drainChildWrites())).toBe('drained')
     await connection.close()
 
+    const storeId = contexts.context(connection.contextId!).durableStoreId!
+    contexts.markDurableStoreRecoveryCheck(storeId, true)
+    mocks.capture.mockClear()
+    await driver.recoverBackend(contexts.durableStore(storeId), new Set(), () => true)
+    expect(mocks.capture).not.toHaveBeenCalled()
     const reopened = await connect()
     await expect(reopened.connection.lookupInput(reopened.connection.contextId!, second.id)).resolves.toMatchObject({
       status: 'confirmed',
@@ -4377,6 +5627,75 @@ describe('desktop Pi Durable connection', () => {
     expect(script.calls).toHaveLength(2)
   })
 
+  it('expands an explicit skill chip for Pi while keeping the user-only skill out of discovery', async () => {
+    const { sessionId } = input
+    const skills = [
+      { name: 'ask-matt', userOnly: true },
+      { name: 'ordinary', userOnly: false }
+    ]
+    snapshot.additionalSkillPaths = skills.map(({ name, userOnly }) => {
+      const dir = join(directory, '.claude', 'skills', name)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(
+        join(dir, 'SKILL.md'),
+        `---
+name: ${name}
+description: A native test skill.
+disable-model-invocation: ${userOnly}
+---
+Instructions.
+`
+      )
+      return dir
+    })
+    setScript([assistantReply('Selected skill reply'), assistantReply('Plain text reply')])
+    const promptText = 'Use the ask-matt skill.'
+    const prompt = `${promptText} Help with this type.`
+    const descriptor = join(snapshot.additionalSkillPaths[0], 'SKILL.md')
+    const selected = messages.saveMessage({
+      sessionId,
+      message: {
+        role: 'user',
+        data: {
+          parts: [
+            {
+              type: 'text',
+              text: prompt,
+              providerMetadata: {
+                cherry: {
+                  composer: {
+                    version: 1,
+                    tokens: [
+                      { kind: 'skill', id: 'skill:ask-matt', label: 'ask-matt', promptText, index: 0, textOffset: 0 }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    })
+    const plain = message(prompt)
+    const { connection, events } = await connect()
+    await connection.send({ message: selected })
+    await done(events, 5000)
+    expect(events.filter((event) => event.type === 'error')).toEqual([])
+    const first = script.calls[0]
+    const selectedContent = first.messages.findLast(({ role }) => role === 'user')?.content
+    expect(selectedContent).toContain(JSON.stringify(descriptor))
+    expect(selectedContent).toContain('Help with this type.')
+    const available = first.systemPrompt.match(/<available_skills>([\s\S]*?)<\/available_skills>/)?.[1]
+    expect(available).toContain('<name>ordinary</name>')
+    expect(available).not.toContain('ask-matt')
+
+    await connection.send({ message: plain })
+    await expect.poll(() => events.filter((event) => event.type === 'turn-complete').length, { timeout: 5000 }).toBe(2)
+    expect(script.calls[1].messages.findLast(({ role }) => role === 'user')?.content).toBe(prompt)
+    expect(messages.getSessionMessage(sessionId, selected.id).data.parts).toEqual(selected.data.parts)
+    expect(messages.getSessionMessage(sessionId, plain.id).data.parts).toEqual(plain.data.parts)
+  })
+
   it('saves a truncated Skill reply and completes its queued follow-up independently', async () => {
     const { sessionId } = input
     const skillDir = join(directory, '.agents', 'skills', 'review')
@@ -4606,7 +5925,7 @@ describe('desktop Pi Durable connection', () => {
     }
   })
 
-  it('waits for an ordinary queued follow-up despite a paused queue in the same Durable owner', async () => {
+  it('drains writes with both failed and paused queues in the same Durable owner', async () => {
     sharedHosts()
     const sessionId = input.sessionId
     const paused = await connect()
@@ -4667,12 +5986,11 @@ describe('desktop Pi Durable connection', () => {
         ])
       })
 
-    const draining = running.connection.drainChildWrites()
-    const outcome = await drainOutcome(draining)
+    expect(await drainOutcome(running.connection.drainChildWrites())).toBe('drained')
+    expect(await nativeInbox(running.connection)).toEqual(ordinaryInbox)
     setScript([assistantReply('queued answer')])
     await running.connection.send({ message: message('continue the fork') })
-    expect(await drainOutcome(draining)).toBe('drained')
-    expect(outcome).toBe('still waiting for native writes')
+    await running.connection.drainChildWrites()
     expect(running.nativeInputs.findLast(({ inputId }) => inputId === queued.id)?.outcome).toBe('completed')
     expect(await nativeInbox(paused.connection)).toEqual(pausedInbox)
   }, 20_000)
@@ -5005,7 +6323,7 @@ describe('desktop Pi Durable connection', () => {
     await expect.poll(() => connection['releasedChildren'].size, CHILD_WAIT).toBe(1)
     expect(await connection['childResources']()).toEqual([])
     const [released] = connection['releasedChildren'].values()
-    expect(JSON.stringify(savedChildView(contexts.context(released.contextId)).messages)).toContain(
+    expect(JSON.stringify(savedChildView(contexts.context(released.contextId!)).messages)).toContain(
       'child final answer'
     )
   })
@@ -5106,5 +6424,396 @@ describe('desktop Pi Durable connection', () => {
     } finally {
       held.open()
     }
+  })
+
+  describe('/clear slash command', () => {
+    function setupServiceTurnHarness() {
+      BaseService.resetInstances()
+      const service = new AgentSessionRuntimeService()
+      const replies = new Map<string, Promise<void>>()
+      function persist(id: string, turnId: string, signal: AbortSignal, listeners: StartRuntimeTurnInput['listeners']) {
+        const source = service.openTurnStream({ sessionId: input.sessionId, turnId, signal })
+        const finished = pipeMessageStream(
+          source,
+          signal,
+          { id, role: 'assistant' },
+          () => {},
+          () => {},
+          () => {}
+        ).then(async ({ finalMessage, threw }) => {
+          for (const listener of listeners) {
+            if (threw) {
+              const error = threw.error
+              await listener.onError({ status: 'error', finalMessage, error: serializeError(error) }, error)
+            } else {
+              await listener.onDone({ status: 'success', finalMessage })
+            }
+          }
+        })
+        replies.set(id, finished)
+      }
+      MockApplicationUtils.setService('AiStreamManager', {
+        startRuntimeTurn: ({ request, abortController, listeners }: StartRuntimeTurnInput) =>
+          persist(request.messageId!, request.runtime!.turnId, abortController!.signal, listeners),
+        drainRuntimeReply: async (_topicId: string, id: string) => {
+          await replies.get(id)
+        },
+        pauseRuntimeTurn: () => {}
+      })
+      const sendTurn = async (promptText: string) => {
+        const user = message(promptText)
+        const assistant = messages.saveMessage({
+          sessionId: input.sessionId,
+          parentId: user.id,
+          message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+        })
+        const run = service.beginTurn({
+          ...input,
+          agentType: 'pi-durable',
+          topicId: `agent-session:${input.sessionId}`,
+          assistantMessageId: assistant.id,
+          userMessage: user
+        })
+        persist(assistant.id, run.turnId, run.abortController.signal, run.listeners)
+        await replies.get(assistant.id)
+        return { user, assistant }
+      }
+      return { service, sendTurn, persist, replies }
+    }
+
+    it('creates a data-clear boundary, clears caches, starts the next turn in a fresh context, and preserves pre-clear history', async () => {
+      setScript([assistantReply('Remembered alpha'), assistantReply('Clean beta')])
+      const { service, sendTurn } = setupServiceTurnHarness()
+      const cache = application.get('CacheService')
+      try {
+        await service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+
+        await sendTurn('Secret pre-clear alpha')
+        const firstContext = contexts.resolveBranchContext(
+          input.sessionId,
+          messages.captureHead(input.sessionId),
+          'pi-durable'
+        ).branchContext?.row!
+        expect(firstContext).toBeDefined()
+        expect(firstContext.status).toBe('active')
+
+        cache.setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(input.sessionId), {
+          modelId,
+          result: { status: 'confirmed', value: { model: 'test-model', revision: 'r1', basis: 'current-context' } }
+        })
+        cache.setShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId), {
+          contextId: firstContext.id,
+          status: { id: 'g1', objective: 'Old goal', phase: 'active', canResume: false }
+        })
+
+        const clearResult = await service.runSlashCommand(input.sessionId, '/clear')
+        expect(clearResult).toMatchObject({
+          accepted: true,
+          commandName: 'clear',
+          notice: { severity: 'info' }
+        })
+
+        const headAfterClear = messages.captureHead(input.sessionId)
+        const boundary = messages.getSessionMessage(input.sessionId, headAfterClear)
+        expect(boundary).toMatchObject({
+          role: 'system',
+          data: { parts: [{ type: 'data-clear', data: {} }] }
+        })
+        expect(
+          dbh.db
+            .select()
+            .from(agentSessionMessageTable)
+            .where(eq(agentSessionMessageTable.sessionId, input.sessionId))
+            .all()
+            .some((row) => JSON.stringify(row.data).includes('/clear'))
+        ).toBe(false)
+        await expect.poll(() => cache.getShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(input.sessionId))).toBeUndefined()
+        await expect.poll(() => cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId))).toBeUndefined()
+
+        const clearedContext = contexts.resolveBranchContext(input.sessionId, headAfterClear, 'pi-durable')
+          .branchContext?.row!
+        expect(clearedContext.id).not.toBe(firstContext.id)
+        expect(clearedContext.durableStoreId).toBe(firstContext.durableStoreId)
+        expect(clearedContext.nativeThreadId).not.toBe(firstContext.nativeThreadId)
+        expect(clearedContext.status).toBe('active')
+        expect(clearedContext.handoffCutoffMessageId).toBe(headAfterClear)
+        expect(clearedContext.handoffStatus).toBe('delivered')
+        expect(contexts.context(firstContext.id)).toMatchObject({
+          status: 'active',
+          nativeThreadId: firstContext.nativeThreadId
+        })
+
+        await sendTurn('Fresh post-clear beta')
+        const secondHead = messages.captureHead(input.sessionId)
+        const secondContext = contexts.resolveBranchContext(input.sessionId, secondHead, 'pi-durable').branchContext
+          ?.row!
+        expect(secondContext.id).toBe(clearedContext.id)
+        expect(contexts.context(firstContext.id).status).toBe('active')
+
+        expect(script.calls).toHaveLength(2)
+        expect(JSON.stringify(script.calls[1].messages)).toContain('Fresh post-clear beta')
+        expect(JSON.stringify(script.calls[1].messages)).not.toContain('Secret pre-clear alpha')
+        expect(JSON.stringify(script.calls[1].messages)).not.toContain('Remembered alpha')
+
+        await service.closeSession(input.sessionId)
+        expect(
+          contexts.resolveBranchContext(input.sessionId, messages.captureHead(input.sessionId), 'pi-durable')
+            .branchContext?.row.id
+        ).toBe(clearedContext.id)
+      } finally {
+        if (service.isReady) await service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    })
+
+    it('handles consecutive /clear calls in the same durable store and binds the latest context across reopen', async () => {
+      setScript([assistantReply('Before clear'), assistantReply('After double clear')])
+      const { service, sendTurn } = setupServiceTurnHarness()
+      try {
+        await service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+
+        await sendTurn('First message')
+        const storesBefore = dbh.db.select().from(agentDurableStoreTable).all().length
+
+        await expect(service.runSlashCommand(input.sessionId, '/clear')).resolves.toMatchObject({ accepted: true })
+        const firstBoundary = messages.captureHead(input.sessionId)
+        const afterFirst = contexts.resolveBranchContext(input.sessionId, firstBoundary, 'pi-durable').branchContext
+          ?.row!
+        expect(afterFirst).toMatchObject({
+          status: 'active',
+          handoffCutoffMessageId: firstBoundary,
+          handoffStatus: 'delivered'
+        })
+
+        await expect(service.runSlashCommand(input.sessionId, '/clear')).resolves.toMatchObject({ accepted: true })
+        const secondBoundary = messages.captureHead(input.sessionId)
+        expect(secondBoundary).not.toBe(firstBoundary)
+        expect(
+          dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, secondBoundary)).get()
+        ).toMatchObject({
+          role: 'system',
+          parentId: firstBoundary
+        })
+        expect(messages.getSessionMessage(input.sessionId, secondBoundary)).toMatchObject({
+          role: 'system',
+          data: { parts: [{ type: 'data-clear', data: {} }] }
+        })
+        const afterSecond = contexts.resolveBranchContext(input.sessionId, secondBoundary, 'pi-durable').branchContext
+          ?.row!
+        expect(afterSecond.id).not.toBe(afterFirst.id)
+        expect(afterSecond.nativeThreadId).not.toBe(afterFirst.nativeThreadId)
+        expect(afterSecond).toMatchObject({
+          durableStoreId: afterFirst.durableStoreId,
+          status: 'active',
+          handoffCutoffMessageId: secondBoundary,
+          handoffStatus: 'delivered'
+        })
+        expect(dbh.db.select().from(agentDurableStoreTable).all()).toHaveLength(storesBefore)
+
+        const allContexts = dbh.db
+          .select()
+          .from(agentSessionContextTable)
+          .where(eq(agentSessionContextTable.sessionId, input.sessionId))
+          .all()
+        expect(new Set(allContexts.map((row) => row.durableStoreId)).size).toBe(1)
+
+        await service.closeSession(input.sessionId)
+        expect(contexts.resolveBranchContext(input.sessionId, secondBoundary, 'pi-durable').branchContext?.row.id).toBe(
+          afterSecond.id
+        )
+
+        await sendTurn('Second message')
+        expect(script.calls).toHaveLength(2)
+        expect(JSON.stringify(script.calls[1].messages)).not.toContain('First message')
+      } finally {
+        if (service.isReady) await service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    })
+
+    it('clears an active /goal on /clear so the goal does not resurrect after reopen', async () => {
+      const { service } = setupServiceTurnHarness()
+      const cache = application.get('CacheService')
+      try {
+        await service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+
+        await expect(service.runSlashCommand(input.sessionId, '/goal Track empty session goal')).resolves.toMatchObject(
+          {
+            accepted: true
+          }
+        )
+        await expect
+          .poll(() => cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId)))
+          .toMatchObject({ status: { objective: 'Track empty session goal' } })
+        await expect
+          .poll(() => cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId)))
+          .toMatchObject({ status: { lastStop: { code: 'no_progress' } } })
+        await expect.poll(() => service.getSessionBusyState(input.sessionId, { scope: 'idle' }).busy).toBe(false)
+
+        await expect(service.runSlashCommand(input.sessionId, '/clear')).resolves.toMatchObject({ accepted: true })
+        await expect.poll(() => cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId)) ?? null).toBeNull()
+
+        const goalStatus = await service.runSlashCommand(input.sessionId, '/goal')
+        expect(goalStatus).toMatchObject({
+          accepted: true,
+          notice: { title: 'No goal is set. Use /goal <objective> to create one.' }
+        })
+
+        const clearedContext = contexts.resolveBranchContext(
+          input.sessionId,
+          messages.captureHead(input.sessionId),
+          'pi-durable'
+        ).branchContext?.row!
+        await service.closeSession(input.sessionId)
+        await service.refreshSessionGoal(input.sessionId)
+        expect(cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId)) ?? null).toBeNull()
+        await expect(driver.readGoalStatus(clearedContext)).resolves.toBeNull()
+      } finally {
+        if (service.isReady) await service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    })
+
+    it('rejects /clear while a turn is active and rejects /clear from mid-turn threadInput', async () => {
+      const held = gate()
+      script = respondingModel(() => held.wait(assistantReply('Finished active turn')))
+      const { service, persist, replies } = setupServiceTurnHarness()
+      let liveConnection: PiDurableRuntimeConnection | undefined
+      const originalConnect = PiDurableRuntimeDriver.prototype.connect
+      const connectSpy = vi
+        .spyOn(PiDurableRuntimeDriver.prototype, 'connect')
+        .mockImplementation(async function (this: PiDurableRuntimeDriver, arg) {
+          const connection = await originalConnect.call(this, arg)
+          liveConnection = connection
+          return connection
+        })
+      try {
+        await service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+
+        const user = message('Long running prompt')
+        const assistant = messages.saveMessage({
+          sessionId: input.sessionId,
+          parentId: user.id,
+          message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+        })
+        const run = service.beginTurn({
+          ...input,
+          agentType: 'pi-durable',
+          topicId: `agent-session:${input.sessionId}`,
+          assistantMessageId: assistant.id,
+          userMessage: user
+        })
+        persist(assistant.id, run.turnId, run.abortController.signal, run.listeners)
+        await held.reached
+
+        const clearResult = await service.runSlashCommand(input.sessionId, '/clear')
+        expect(clearResult).toMatchObject({
+          accepted: false,
+          notice: { severity: 'error' }
+        })
+        expect(messages.captureHead(input.sessionId)).toBe(assistant.id)
+
+        const midClearSteer = messages.saveMessage({
+          sessionId: input.sessionId,
+          stageFollowup: true,
+          message: { role: 'user', data: { parts: [{ type: 'text', text: '/clear' }] } }
+        })
+        await expect(submitBusy(liveConnection!, 'steer', midClearSteer)).resolves.toMatchObject({
+          status: 'rejected',
+          error: { code: 'unavailable' }
+        })
+        const midClearFollowUp = messages.saveMessage({
+          sessionId: input.sessionId,
+          stageFollowup: true,
+          message: { role: 'user', data: { parts: [{ type: 'text', text: '/clear' }] } }
+        })
+        await expect(submitBusy(liveConnection!, 'followUp', midClearFollowUp)).resolves.toMatchObject({
+          status: 'rejected',
+          error: { code: 'unavailable' }
+        })
+
+        held.open()
+        await replies.get(assistant.id)
+        expect(messages.getSessionMessage(input.sessionId, assistant.id)).toMatchObject({
+          status: 'success',
+          data: {
+            parts: expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'Finished active turn' })])
+          }
+        })
+      } finally {
+        connectSpy.mockRestore()
+        held.open()
+        if (service.isReady) await service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    })
+
+    it('withdraws paused durable follow-ups on /clear and starts the next turn clean', async () => {
+      const held = gate()
+      script = respondingModel((call) => {
+        const last = JSON.stringify(call.messages.findLast((entry) => entry.role === 'user'))
+        if (last.includes('After clear prompt')) return assistantReply('Clean after paused clear')
+        return held.wait(assistantReply('Stopped mid-turn'))
+      })
+      const { service, persist, replies, sendTurn } = setupServiceTurnHarness()
+      const cache = application.get('CacheService')
+      const topicId = `agent-session:${input.sessionId}`
+      try {
+        await service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+
+        const user = message('Initial prompt')
+        const assistant = messages.saveMessage({
+          sessionId: input.sessionId,
+          parentId: user.id,
+          message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+        })
+        const run = service.beginTurn({
+          ...input,
+          agentType: 'pi-durable',
+          topicId,
+          assistantMessageId: assistant.id,
+          userMessage: user
+        })
+        persist(assistant.id, run.turnId, run.abortController.signal, run.listeners)
+        await held.reached
+
+        const queued = message('Paused followup prompt')
+        service.enqueueUserMessage(input.sessionId, queued, { followUp: true })
+        await expect
+          .poll(() => cache.getShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId))?.items.map(({ id }) => id))
+          .toEqual([queued.id])
+
+        await Promise.all([service.stopSession(input.sessionId, 'user-requested'), replies.get(assistant.id)])
+        await expect
+          .poll(() => cache.getShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId)))
+          .toMatchObject({ paused: true, items: [{ id: queued.id }] })
+
+        const clearResult = await service.runSlashCommand(input.sessionId, '/clear')
+        expect(clearResult).toMatchObject({ accepted: true, notice: { severity: 'info' } })
+        await expect
+          .poll(() => cache.getShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId)))
+          .toEqual({ items: [], paused: false })
+
+        await sendTurn('After clear prompt')
+        const lastCall = script.calls.at(-1)!
+        expect(JSON.stringify(lastCall.messages)).toContain('After clear prompt')
+        expect(JSON.stringify(lastCall.messages)).not.toContain('Paused followup prompt')
+        expect(JSON.stringify(lastCall.messages)).not.toContain('Initial prompt')
+      } finally {
+        held.open()
+        if (service.isReady) await service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    }, 20_000)
   })
 })

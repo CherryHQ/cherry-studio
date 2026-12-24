@@ -23,7 +23,8 @@ function receipt(phase: CherryCloudStatus['phase'], revision = 1): CherryCloudAc
     reason: 'initial',
     account: { freshness: 'unknown', error: null },
     models: { freshness: 'unknown', error: null },
-    plans: { freshness: 'unknown', error: null }
+    plans: { freshness: 'unknown', error: null },
+    autoPolicyFollowsPlans: false
   }
 }
 function publish(next: CherryCloudAccountReceipt) {

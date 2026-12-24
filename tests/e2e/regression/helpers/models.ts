@@ -12,7 +12,10 @@ export async function selectVisibleModel(page: Page, model: string, providerId?:
   const selector = page.locator('[data-testid="model-selector-content"]:visible').last()
   await expect(selector).toBeVisible()
   const modelName = model.split('/').at(-1) ?? model
-  const search = selector.getByTestId('model-selector-search')
+  // Since #27155 the search field lives in the selector shell header, outside the testid content area.
+  const scopedSearch = selector.getByTestId('model-selector-search')
+  const search =
+    (await scopedSearch.count()) > 0 ? scopedSearch.first() : page.getByTestId('model-selector-search').last()
   await search.fill(modelName)
   // Without the provider, another provider exposing the same model id can match first.
   const option = providerId

@@ -14,6 +14,12 @@ addon lives in `native/external-app/`, with a shared Node-API bridge and platfor
 Shared binary download and Linux compatibility tooling remain in `scripts/download-binaries.js`
 and `scripts/linux-native/`, since development and standalone validation also use them.
 
+Before ASAR creation, `before-pack.js` extracts the WebAssembly bytes embedded in
+`@techstark/opencv-js` and stages `opencv.wasm` beside `opencv.js` for offline OCR.
+The build stops if the upstream loader changes. When upgrading OpenCV, check the
+loader and WASM hashes, run `pnpm test:scripts scripts/__tests__/package-contents.test.ts`,
+and verify local PaddleOCR with the packaged app offline.
+
 Release and Preview prepare external tools with
 `node scripts/release/prepare-tools.js prepare <windows|mac|linux> <all|x64|arm64>`.
 Only Windows accepts `all`, preparing x64 then arm64. The packaging hook also runs

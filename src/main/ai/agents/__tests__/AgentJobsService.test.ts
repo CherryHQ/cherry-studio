@@ -17,13 +17,16 @@ import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentChannelTable, agentChannelTaskTable } from '@data/db/schemas/agentChannel'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
-import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
+import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { jobTable } from '@data/db/schemas/job'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { agentTaskService } from '@data/services/AgentTaskService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
+import { agentTaskService, taskPauseReason, writeCircuitBreakerPaused } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
@@ -34,8 +37,6 @@ import { SchedulerService } from '@main/core/scheduler/SchedulerService'
 import type { Trigger } from '@shared/data/api/schemas/jobs'
 import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
 import type { AgentTaskForm } from '@shared/ipc/schemas/ai'
-
-import type * as HeartbeatScheduleModule from '../heartbeatSchedule'
 
 // Registering a second schedule type exercises the type guard; the dummy
 // entry is compile-time only and never enters production code.
@@ -53,30 +54,19 @@ vi.mock('@application', async () => {
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 
-// The heartbeat sync is observed, not executed: these tests are about which
-// service events reach it. Everything else in the module stays real so the
-// deletion sweep under test is the production one.
-const { syncHeartbeatScheduleMock, repairHeartbeatSchedulesMock } = vi.hoisted(() => ({
-  // Both are awaited/chained by the service, so they must return promises.
-  syncHeartbeatScheduleMock: vi.fn(async () => undefined),
-  repairHeartbeatSchedulesMock: vi.fn(async () => undefined)
-}))
-vi.mock('../heartbeatSchedule', async (importOriginal) => {
-  const actual = await importOriginal<typeof HeartbeatScheduleModule>()
-  return {
-    ...actual,
-    syncHeartbeatSchedule: syncHeartbeatScheduleMock,
-    repairHeartbeatSchedules: repairHeartbeatSchedulesMock
-  }
-})
-
 // The real handler pulls in the whole runAgentTask execution chain; the
 // service under test only needs SOME registered handler for 'agent.task'.
 vi.mock('../runAgentTask', () => ({ runAgentTask: vi.fn(async () => ({})) }))
 
 import { AgentJobsService } from '../AgentJobsService'
 import { AgentLifecycleService } from '../AgentLifecycleService'
+import {
+  AGENT_TASK_RUN_RETENTION_JOB,
+  agentTaskRunRetentionJobHandler,
+  ORPHAN_RUN_SESSION_GRACE_MS
+} from '../agentTaskRunRetentionJobHandler'
 import { runAgentTask } from '../runAgentTask'
+import { workspaceEnvironmentService } from '../WorkspaceEnvironmentService'
 
 const AGENT_ID = 'agent-1'
 const OTHER_AGENT_ID = 'agent-2'
@@ -99,7 +89,7 @@ describe('AgentJobsService', () => {
   let lifecycle: AgentLifecycleService
   const runtime = {
     isSessionBusy: () => false,
-    isSessionBusyForArchive: vi.fn(() => false),
+    isSessionBusyForArchive: vi.fn<(sessionId: string) => boolean>(() => false),
     closeSession: async () => {},
     closeSessionForArchive: vi.fn(async () => {}),
     cancelSessionForks: async () => {},
@@ -146,6 +136,9 @@ describe('AgentJobsService', () => {
     { endpoint: '/agents/:agentId/tasks', kind: 'projection', entityIds: [taskId] },
     { endpoint: '/agent-tasks/:taskId', entityIds: [taskId] },
     { endpoint: '/agents/:agentId/tasks/:taskId', entityIds: [taskId] },
+    { endpoint: '/agent-task-conversations', kind: 'membership' },
+    { endpoint: '/agent-task-runs', kind: 'projection' },
+    { endpoint: '/agent-task-runs/attention' },
     { endpoint: '/agent-workspaces', kind: 'membership' }
   ]
 
@@ -183,8 +176,13 @@ describe('AgentJobsService', () => {
             withDispatchLock: (_id: string, fn: () => unknown) => fn(),
             hasUnsettledTopicWork: () => false,
             pauseRuntimeTurn: () => {},
-            abortAndDrain: async () => {}
+            abortAndDrain: async () => {},
+            whenTerminalDispatchSettled: async () => {}
           }
+        case 'AgentWorkspaceStorageService':
+          return { restoreWorkspaces: async (_workspaces: unknown[], activate: () => unknown) => activate() }
+        case 'TerminalService':
+          return { prepareReopenConversation: async () => {}, reopenConversation: async () => {} }
         case 'AgentSessionRuntimeService':
           return runtime
         case 'AgentSessionDeliveryService':
@@ -225,7 +223,6 @@ describe('AgentJobsService', () => {
 
   beforeEach(() => {
     clearScheduleDisposables()
-    syncHeartbeatScheduleMock.mockClear()
     seedAgent(AGENT_ID)
   })
 
@@ -305,9 +302,9 @@ describe('AgentJobsService', () => {
   })
 
   it('refreshes workspace visibility after task creation, workspace changes and deletion', async () => {
-    const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/heartbeat-task-visibility')
+    const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/task-visibility')
     agentSessionService.create(
-      { agentId: AGENT_ID, name: 'Heartbeat', workspace: { type: 'user', workspaceId: workspace.id } },
+      { agentId: AGENT_ID, name: 'Background', workspace: { type: 'user', workspaceId: workspace.id } },
       'background'
     )
     let visible = agentWorkspaceService.list().map((row) => row.id)
@@ -393,7 +390,11 @@ describe('AgentJobsService', () => {
       expect(scheduler.has(`schedule:${task.id}`)).toBe(false)
 
       const hold = jobManager.pause('test manual admission')
-      vi.mocked(runAgentTask).mockResolvedValueOnce({ kind: 'skipped', result: 'Skipped (session busy)' })
+      vi.mocked(runAgentTask).mockResolvedValueOnce({
+        kind: 'skipped',
+        result: 'Skipped (disabled)',
+        reasonCode: 'owner-disabled'
+      })
       await Promise.all([service.runTask(AGENT_ID, task.id), service.runTask(AGENT_ID, task.id)])
       expect(jobService.list({ scheduleId: task.id })).toHaveLength(1)
       expect(agentTaskService.getTask(AGENT_ID, task.id)?.status).toBe('missed')
@@ -500,16 +501,17 @@ describe('AgentJobsService', () => {
       expect(jobScheduleService.listAll({ type: 'agent.task' })).toHaveLength(0)
     })
 
-    it('rejects a prompt that only trims to the heartbeat sentinel', () => {
-      // The sweep's tolerant identity reads a padded sentinel as a heartbeat
-      // row, so an ordinary task carrying one would lose its workspace.
+    // Catches a task carrying the retired heartbeat's prompt, which the next startup would convert or delete.
+    it('refuses the retired heartbeat prompt, even padded, on create and update without writing', () => {
       expect(() => service.createTask(AGENT_ID, { ...form, prompt: '  __heartbeat__  ' })).toThrow(
-        'reserved for the agent heartbeat'
+        'reserved for the retired Agent heartbeat'
       )
+      expect(jobScheduleService.listAll({ type: 'agent.task' })).toHaveLength(0)
       const task = service.createTask(AGENT_ID, form)
       expect(() => service.updateTask(AGENT_ID, task.id, { prompt: ' __heartbeat__ ' })).toThrow(
-        'reserved for the agent heartbeat'
+        'reserved for the retired Agent heartbeat'
       )
+      expect(jobScheduleService.getById(task.id)?.jobInputTemplate).toMatchObject({ prompt: form.prompt })
     })
 
     it('rejects a foreign channel before any write', () => {
@@ -537,34 +539,6 @@ describe('AgentJobsService', () => {
       const disposables = (jobManager as unknown as { scheduleDisposables: Map<string, unknown> }).scheduleDisposables
       expect(disposables.size).toBe(0)
       spy.mockRestore()
-    })
-
-    it('refuses the reserved heartbeat prompt — nothing is written', () => {
-      expect(() => service.createTask(AGENT_ID, { ...form, prompt: '__heartbeat__' })).toThrow(
-        'reserved for the agent heartbeat'
-      )
-      expect(jobScheduleService.listAll({ type: 'agent.task' })).toHaveLength(0)
-    })
-
-    it('refuses the reserved heartbeat schedule name — nothing is written', () => {
-      expect(() => service.createTask(AGENT_ID, { ...form, name: `heartbeat_${AGENT_ID}` })).toThrow(
-        'reserved for the agent heartbeat'
-      )
-      expect(jobScheduleService.listAll({ type: 'agent.task' })).toHaveLength(0)
-    })
-
-    it("refuses another agent's reserved heartbeat schedule name — the UNIQUE index is per type, not per agent", () => {
-      seedAgent(OTHER_AGENT_ID)
-      expect(() => service.createTask(AGENT_ID, { ...form, name: `heartbeat_${OTHER_AGENT_ID}` })).toThrow(
-        'reserved for the agent heartbeat'
-      )
-      expect(jobScheduleService.listAll({ type: 'agent.task' })).toHaveLength(0)
-    })
-
-    it('allows a heartbeat_-prefixed name that is not a live agent’s reserved name', () => {
-      const task = service.createTask(AGENT_ID, { ...form, name: 'heartbeat_daily' })
-
-      expect(task.name).toBe('heartbeat_daily')
     })
 
     it('rejects an invalid cron trigger up front — no row, no subscriptions, no timer', () => {
@@ -632,24 +606,6 @@ describe('AgentJobsService', () => {
       expect(updated?.name).toBe('renamed')
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledTimes(1)
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(taskProjectionEffects(task.id))
-    })
-
-    it('refuses to repoint an existing task at the reserved heartbeat prompt', () => {
-      const task = service.createTask(AGENT_ID, form)
-
-      expect(() => service.updateTask(AGENT_ID, task.id, { prompt: '__heartbeat__' })).toThrow(
-        'reserved for the agent heartbeat'
-      )
-      expect(jobScheduleService.getById(task.id)?.jobInputTemplate).toMatchObject({ prompt: form.prompt })
-    })
-
-    it('refuses to rename an existing task onto the reserved heartbeat name', () => {
-      const task = service.createTask(AGENT_ID, form)
-
-      expect(() => service.updateTask(AGENT_ID, task.id, { name: `heartbeat_${AGENT_ID}` })).toThrow(
-        'reserved for the agent heartbeat'
-      )
-      expect(jobScheduleService.getById(task.id)?.name).toBe(form.name)
     })
 
     it('drops a semantically-equal trigger from the patch — the interval phase is not reset', () => {
@@ -774,6 +730,88 @@ describe('AgentJobsService', () => {
       return jobScheduleService.getById(taskId)?.metadata?.reuse
     }
 
+    // #21190: the chosen conversation, not a new one, must receive the reports and lend its workspace.
+    it('binds a chosen conversation on create and takes its workspace', () => {
+      const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/chosen-conversation')
+      const chosen = agentSessionService.create({
+        agentId: AGENT_ID,
+        name: 'Planning',
+        workspace: { type: 'user', workspaceId: workspace.id }
+      })
+
+      const task = service.createTask(AGENT_ID, { ...form, reuseSession: true, reuseSessionId: chosen.id })
+
+      expect(task).toMatchObject({ reuseSession: true, reuseSessionId: chosen.id })
+      expect(jobScheduleService.getById(task.id)?.jobInputTemplate).toMatchObject({
+        workspace: { type: 'user', workspaceId: workspace.id }
+      })
+    })
+
+    // Catches a conversation another task binds being refused, or a background or foreign session accepted.
+    it("binds a conversation another task binds and refuses a background session or another Agent's conversation", () => {
+      const owner = service.createTask(AGENT_ID, { ...form, name: 'Inbox check', reuseSession: true })
+      const shared = bindSession(owner.id)
+      const background = agentSessionService.create(
+        { agentId: AGENT_ID, name: 'Run', workspace: { type: 'system' } },
+        'background'
+      )
+      seedAgent(OTHER_AGENT_ID)
+      const foreign = agentSessionService.create({
+        agentId: OTHER_AGENT_ID,
+        name: 'Elsewhere',
+        workspace: { type: 'system' }
+      })
+      const before = jobScheduleService.listAll().length
+
+      for (const sessionId of [background.id, foreign.id]) {
+        expect(() => service.createTask(AGENT_ID, { ...form, reuseSession: true, reuseSessionId: sessionId })).toThrow(
+          'Conversation not found'
+        )
+      }
+      expect(jobScheduleService.listAll()).toHaveLength(before)
+
+      const second = service.createTask(AGENT_ID, { ...form, reuseSession: true, reuseSessionId: shared })
+      expect(second.reuseSessionId).toBe(shared)
+      expect(agentSessionService.getByTaskScheduleId(owner.id)?.id).toBe(shared)
+    })
+
+    it('keeps binding revisions on task reads and out of command responses', async () => {
+      const chosen = agentSessionService.create({ agentId: AGENT_ID, name: 'Planning', workspace: { type: 'system' } })
+      const created = service.createTask(AGENT_ID, { ...form, reuseSession: true, reuseSessionId: chosen.id })
+      const detail = () => agentTaskService.getTaskDetail(created.id)
+      expect(created).not.toHaveProperty('reuseRevision')
+      expect(detail()?.reuseRevision).toBe(0)
+      const renamed = service.updateTask(AGENT_ID, created.id, { name: 'Renamed' })
+      expect(renamed).toMatchObject({ name: 'Renamed' })
+      expect(renamed).not.toHaveProperty('reuseRevision')
+      expect(await service.pauseTask(AGENT_ID, created.id)).not.toHaveProperty('reuseRevision')
+      expect(service.resumeTask(AGENT_ID, created.id)).not.toHaveProperty('reuseRevision')
+      expect(detail()?.reuseRevision).toBe(0)
+      service.updateTask(AGENT_ID, created.id, { reuseSession: false })
+      expect(detail()?.reuseRevision).toBe(1)
+      service.updateTask(AGENT_ID, created.id, { reuseSession: true, reuseSessionId: chosen.id })
+      expect(detail()).toMatchObject({ reuseSessionId: chosen.id, reuseRevision: 2 })
+      service.updateTask(AGENT_ID, created.id, { reuseSessionId: chosen.id })
+      expect(agentTaskService.listAllTasks().tasks.find((task) => task.id === created.id)?.reuseRevision).toBe(2)
+    })
+
+    it('rebinds to a chosen conversation on update and drops the binding on null', () => {
+      const task = service.createTask(AGENT_ID, { ...form, reuseSession: true })
+      const previous = bindSession(task.id)
+      const chosen = agentSessionService.create({ agentId: AGENT_ID, name: 'Planning', workspace: { type: 'system' } })
+
+      const rebound = service.updateTask(AGENT_ID, task.id, { reuseSessionId: chosen.id })
+      expect(rebound?.reuseSessionId).toBe(chosen.id)
+      expect(agentSessionService.getById(previous)).toMatchObject({ id: previous })
+      expect(jobScheduleService.getById(task.id)?.jobInputTemplate).toMatchObject({ reuseRevision: 1 })
+      expect(service.updateTask(AGENT_ID, task.id, { reuseSessionId: chosen.id })?.reuseSessionId).toBe(chosen.id)
+      expect(readReuse(task.id)).toMatchObject({ revision: 1 })
+
+      const cleared = service.updateTask(AGENT_ID, task.id, { reuseSessionId: null })
+      expect(cleared).toMatchObject({ reuseSession: true, reuseSessionId: null })
+      expect(readReuse(task.id)).toMatchObject({ revision: 2 })
+    })
+
     it('enables reuse without binding a session up front', () => {
       const task = service.createTask(AGENT_ID, form)
 
@@ -795,10 +833,14 @@ describe('AgentJobsService', () => {
       expect(updated?.reuseSession).toBe(false)
       expect(updated?.reuseSessionId).toBeNull()
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+        { endpoint: '/agent-sessions', kind: 'projection' },
         { endpoint: '/agent-tasks', kind: 'projection', entityIds: [task.id] },
         { endpoint: '/agents/:agentId/tasks', kind: 'projection', entityIds: [task.id] },
         { endpoint: '/agent-tasks/:taskId', entityIds: [task.id] },
         { endpoint: '/agents/:agentId/tasks/:taskId', entityIds: [task.id] },
+        { endpoint: '/agent-task-conversations', kind: 'membership' },
+        { endpoint: '/agent-task-runs', kind: 'projection' },
+        { endpoint: '/agent-task-runs/attention' },
         { endpoint: '/agent-workspaces', kind: 'membership' }
       ])
     })
@@ -911,14 +953,6 @@ describe('AgentJobsService', () => {
         unrelated: 'keep-me'
       })
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledTimes(1)
-
-      const binding = { scheduleId: task.id, reuseRevision: 0 }
-      service.releaseTaskSessionReuse({ ...binding, reuseRevision: 1 }, session.id)
-      service.releaseTaskSessionReuse(binding, 'stale-session')
-      expect(agentSessionService.getByTaskScheduleId(task.id)?.id).toBe(session.id)
-      service.releaseTaskSessionReuse(binding, session.id)
-      expect(agentSessionService.getByTaskScheduleId(task.id)).toBeNull()
-      expect(agentSessionService.listTaskSessionIds(task.id)).toContain(session.id)
     })
   })
 
@@ -936,6 +970,21 @@ describe('AgentJobsService', () => {
       const resumed = service.resumeTask(AGENT_ID, task.id)
       expect(resumed?.enabled).toBe(true)
       expect(scheduler.has(`schedule:${task.id}`)).toBe(true)
+    })
+
+    // Catches a task the breaker once paused reporting every later manual pause as the breaker's.
+    it('ends a circuit-breaker pause on resume so a later pause is the user’s', async () => {
+      const task = service.createTask(AGENT_ID, form)
+      await service.pauseTask(AGENT_ID, task.id)
+      jobScheduleService.update(task.id, {
+        metadata: writeCircuitBreakerPaused(jobScheduleService.getById(task.id)!.metadata, true)
+      })
+      expect(taskPauseReason(jobScheduleService.getById(task.id)!)).toBe('circuit-breaker')
+
+      service.resumeTask(AGENT_ID, task.id)
+      await service.pauseTask(AGENT_ID, task.id)
+
+      expect(taskPauseReason(jobScheduleService.getById(task.id)!)).toBe('user')
     })
 
     it('broadcasts the projection on a real pause and resume', async () => {
@@ -1104,70 +1153,57 @@ describe('AgentJobsService', () => {
       expect(scheduler.has(`schedule:${task.id}`)).toBe(false)
     })
 
-    it('archives every linked task conversation, cancels queued runs, and preserves ordinary and other task sessions', async () => {
+    // Catches deleting a task archiving a conversation the user did not ask to delete, or leaving its links behind.
+    it('keeps the task conversations, drops their links, cancels queued runs, and preserves other tasks', async () => {
       const task = service.createTask(AGENT_ID, form)
       const other = service.createTask(AGENT_ID, { ...form, name: 'other' })
-      const create = (name: string, scheduleId: string | null = null) =>
-        agentSessionService.create(
-          { agentId: AGENT_ID, name, workspace: { type: 'system' } },
-          'conversation',
-          scheduleId
-        )
+      const create = (name: string) =>
+        agentSessionService.create({ agentId: AGENT_ID, name, workspace: { type: 'system' } })
       const sticky = create('sticky')
-      const fresh = create('fresh', task.id)
-      const legacy = create('legacy', task.id)
+      const fresh = create('fresh')
+      const legacy = create('legacy')
       const ordinary = create('ordinary')
-      const foreign = create('foreign task', other.id)
-      dbh.db
-        .update(agentSessionTable)
-        .set({ isTaskReuseTarget: true, taskId: task.id })
-        .where(eq(agentSessionTable.id, sticky.id))
-        .run()
-      for (const [id, scheduleId, metadata, output, status] of [
-        ['fresh', task.id, { sessionId: fresh.id }, null, 'completed'],
-        ['legacy', task.id, {}, { sessionId: legacy.id }, 'completed'],
-        ['foreign', other.id, { sessionId: foreign.id }, null, 'completed'],
-        ['queued', task.id, {}, null, 'pending']
-      ] as const) {
-        dbh.db
-          .insert(jobTable)
-          .values({
-            id,
-            scheduleId,
-            metadata,
-            output,
-            status,
-            type: 'agent.task',
-            queue: 'agent',
-            input: {},
-            scheduledAt: Date.now()
+      const foreign = create('foreign task')
+      dbh.db.transaction((tx) => {
+        expect(
+          agentSessionService.bindTaskScheduleTx(tx, {
+            sessionId: sticky.id,
+            taskScheduleId: task.id,
+            expectedAgentId: AGENT_ID
           })
-          .run()
-      }
+        ).toBe(true)
+        agentTaskConversationService.linkTx(tx, task.id, fresh.id)
+        agentTaskConversationService.linkTx(tx, task.id, legacy.id)
+        agentTaskConversationService.linkTx(tx, other.id, foreign.id)
+      })
+      dbh.db
+        .insert(jobTable)
+        .values({
+          id: 'queued',
+          scheduleId: task.id,
+          metadata: {},
+          status: 'pending',
+          type: 'agent.task',
+          queue: 'agent',
+          input: {},
+          scheduledAt: Date.now()
+        })
+        .run()
+      runtime.closeSessionForArchive.mockClear()
       expect(await service.deleteTask(AGENT_ID, task.id)).toBe(true)
       expect(jobScheduleService.getById(task.id)).toBeNull()
       expect(jobService.getById('queued')?.status).toBe('cancelled')
-      for (const session of [sticky, fresh, legacy]) {
-        expect(
-          dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, session.id)).get()?.deletedAt
-        ).toEqual(expect.any(Number))
-      }
-      for (const session of [ordinary, foreign]) {
-        expect(agentSessionService.getById(session.id).id).toBe(session.id)
-      }
-      expect(jobScheduleService.getById(other.id)).not.toBeNull()
-      for (const session of [sticky, fresh, legacy]) {
-        agentSessionService.restore(session.id)
-      }
-      const restoredIds = agentSessionService
-        .listByCursor({ scope: 'ordinary', agentId: AGENT_ID })
-        .items.map((session) => session.id)
-      expect(restoredIds.sort()).toEqual([ordinary.id, sticky.id, fresh.id, legacy.id].sort())
-      expect(jobScheduleService.getById(task.id)).toBeNull()
-      expect(jobService.getById('fresh')?.metadata.sessionId).toBe(fresh.id)
-      expect(jobService.getById('legacy')?.output).toEqual({ sessionId: legacy.id })
+      expect(runtime.closeSessionForArchive).not.toHaveBeenCalled()
+      expect(
+        agentSessionService
+          .listByCursor({ agentId: AGENT_ID })
+          .items.map((session) => session.id)
+          .sort()
+      ).toEqual([sticky.id, fresh.id, legacy.id, ordinary.id, foreign.id].sort())
+      expect(dbh.db.select().from(agentTaskConversationTable).all()).toEqual([
+        expect.objectContaining({ taskId: other.id, sessionId: foreign.id })
+      ])
     })
-
     it('refuses manual runs arriving while deletion is cancelling queued jobs', async () => {
       const task = service.createTask(AGENT_ID, form)
       dbh.db
@@ -1240,58 +1276,25 @@ describe('AgentJobsService', () => {
       expect(jobService.list({ status: ['pending', 'delayed', 'running'] })).toHaveLength(0)
     })
 
-    it('waits for runtime closure before archiving task sessions', async () => {
-      const task = service.createTask(AGENT_ID, form)
-      const session = agentSessionService.create(
-        { agentId: AGENT_ID, name: 'closing task', workspace: { type: 'system' } },
-        'conversation',
-        task.id
-      )
-      let release!: () => void
-      const gate = new Promise<void>((resolve) => {
-        release = resolve
-      })
-      let entered!: () => void
-      const closing = new Promise<void>((resolve) => {
-        entered = resolve
-      })
-      runtime.isSessionBusyForArchive.mockReturnValue(true)
-      runtime.closeSessionForArchive.mockImplementationOnce(async () => {
-        entered()
-        await gate
-        runtime.isSessionBusyForArchive.mockReturnValue(false)
-      })
-      const deletion = service.deleteTask(AGENT_ID, task.id)
-      const result = deletion.then(
-        (value) => ({ value }),
-        (error) => ({ error })
-      )
-      await Promise.race([closing, result])
-      expect(jobScheduleService.getById(task.id)?.enabled).toBe(false)
-      expect(agentSessionService.getById(session.id).id).toBe(session.id)
-      release()
-      expect(await result).toEqual({ value: true })
-      expect(jobScheduleService.getById(task.id)).toBeNull()
-      expect(
-        dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, session.id)).get()?.deletedAt
-      ).toEqual(expect.any(Number))
-    })
-
     it('rolls back conversation archival if deleting the task fails', async () => {
       const task = service.createTask(AGENT_ID, form)
       const session = agentSessionService.create({ agentId: AGENT_ID, name: 'task', workspace: { type: 'system' } })
-      dbh.db
-        .update(agentSessionTable)
-        .set({ isTaskReuseTarget: true, taskId: task.id })
-        .where(eq(agentSessionTable.id, session.id))
-        .run()
+      dbh.db.transaction((tx) =>
+        agentSessionService.bindTaskScheduleTx(tx, {
+          sessionId: session.id,
+          taskScheduleId: task.id,
+          expectedAgentId: AGENT_ID
+        })
+      )
       const remove = vi.spyOn(jobScheduleService, 'deleteTx').mockImplementationOnce(() => {
         throw new Error('delete failed')
       })
-      await expect(service.deleteTask(AGENT_ID, task.id)).rejects.toThrow('delete failed')
+      await expect(service.deleteTask(AGENT_ID, task.id, { deleteConversations: true })).rejects.toThrow(
+        'delete failed'
+      )
       remove.mockRestore()
       expect(jobScheduleService.getById(task.id)?.enabled).toBe(true)
-      expect(agentSessionService.getById(session.id).id).toBe(session.id)
+      expect(agentSessionService.getByTaskScheduleId(task.id)?.id).toBe(session.id)
       expect(
         dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, session.id)).get()?.deletedAt
       ).toBeNull()
@@ -1330,353 +1333,38 @@ describe('AgentJobsService', () => {
         catchUpPolicy: { kind: 'skip-missed' }
       })
 
-      expect(await service.deleteSchedulesForAgent(AGENT_ID)).toBe(2)
+      expect(await lifecycle.deleteActiveAgentPermanently(AGENT_ID, false)).toMatchObject({ deleted: true })
 
       expect(jobScheduleService.getById(own.id)).toBeNull()
       expect(jobScheduleService.getById(malformed.id)).toBeNull()
     })
 
-    it('rolls back the Agent, schedules and workspace together before retrying a failed deletion', async () => {
-      dbh.db
-        .insert(agentWorkspaceTable)
-        .values({
-          id: 'ws-hb-busy',
-          name: 'Heartbeat — Agent agent-1',
-          path: '/tmp/hb-ws-busy',
-          type: 'user',
-          orderKey: 'ws-hb-busy'
-        })
-        .run()
+    it('rolls back the Agent and its schedules together before retrying a failed deletion', async () => {
       const first = service.createTask(AGENT_ID, form)
       const second = service.createTask(AGENT_ID, { ...form, name: 'hourly-rollup' })
-      jobManager.registerJobSchedule({
-        type: 'agent.task',
-        name: `heartbeat_${AGENT_ID}`,
-        trigger: intervalTrigger,
-        jobInputTemplate: {
-          agentId: AGENT_ID,
-          prompt: '__heartbeat__',
-          timeoutMinutes: 2,
-          workspace: { type: 'user', workspaceId: 'ws-hb-busy' },
-          reuseRevision: 0
-        },
-        catchUpPolicy: { kind: 'skip-missed' }
-      })
-
-      const spy = vi.spyOn(agentWorkspaceService, 'deleteIfUnreferencedTx').mockImplementationOnce(() => {
-        throw new Error('workspace cleanup failed')
+      const original = agentTaskService.setOwnerStateTx.bind(agentTaskService)
+      const spy = vi.spyOn(agentTaskService, 'setOwnerStateTx').mockImplementationOnce((...args) => {
+        original(...args)
+        throw new Error('schedule cleanup failed')
       })
       try {
-        await expect(lifecycle.deleteActiveAgentPermanently(AGENT_ID, false)).rejects.toThrow(
-          'workspace cleanup failed'
-        )
+        await expect(lifecycle.deleteActiveAgentPermanently(AGENT_ID, false)).rejects.toThrow('schedule cleanup failed')
       } finally {
         spy.mockRestore()
       }
 
       expect(dbh.db.select().from(agentTable).where(eq(agentTable.id, AGENT_ID)).get()).toBeDefined()
-      expect(jobScheduleService.listAll({ type: 'agent.task' })).toHaveLength(3)
+      expect(jobScheduleService.listAll({ type: 'agent.task' })).toHaveLength(2)
       expect(jobScheduleService.getById(first.id)?.enabled).toBe(true)
       expect(jobScheduleService.getById(second.id)?.enabled).toBe(true)
       expect(scheduler.has(`schedule:${first.id}`)).toBe(true)
       expect(scheduler.has(`schedule:${second.id}`)).toBe(true)
-      expect(dbh.db.select().from(agentWorkspaceTable).all()).toHaveLength(1)
 
       expect(await lifecycle.deleteActiveAgentPermanently(AGENT_ID, false)).toMatchObject({ deleted: true })
       expect(dbh.db.select().from(agentTable).where(eq(agentTable.id, AGENT_ID)).get()).toBeUndefined()
       expect(jobScheduleService.listAll({ type: 'agent.task' })).toEqual([])
-      expect(dbh.db.select().from(agentWorkspaceTable).all()).toEqual([])
       expect(scheduler.has(`schedule:${first.id}`)).toBe(false)
       expect(scheduler.has(`schedule:${second.id}`)).toBe(false)
-    })
-
-    it('deleting an agent also removes the heartbeat workspace row its schedule referenced', async () => {
-      dbh.db
-        .insert(agentWorkspaceTable)
-        .values({
-          id: 'ws-hb-1',
-          name: 'Heartbeat — Agent agent-1',
-          path: '/tmp/hb-ws-agent-1',
-          type: 'user',
-          orderKey: 'ws-hb-1'
-        })
-        .run()
-      dbh.db
-        .insert(agentWorkspaceTable)
-        .values({ id: 'ws-user-1', name: 'My workspace', path: '/tmp/user-ws', type: 'user', orderKey: 'ws-user-1' })
-        .run()
-      jobManager.registerJobSchedule({
-        type: 'agent.task',
-        name: `heartbeat_${AGENT_ID}`,
-        trigger: intervalTrigger,
-        jobInputTemplate: {
-          agentId: AGENT_ID,
-          prompt: '__heartbeat__',
-          timeoutMinutes: 2,
-          workspace: { type: 'user', workspaceId: 'ws-hb-1' },
-          reuseRevision: 0
-        },
-        catchUpPolicy: { kind: 'skip-missed' }
-      })
-
-      expect(await lifecycle.deleteActiveAgentPermanently(AGENT_ID, false)).toMatchObject({ deleted: true })
-
-      // Only the heartbeat workspace goes; an unrelated user workspace stays.
-      expect(
-        dbh.db
-          .select()
-          .from(agentWorkspaceTable)
-          .all()
-          .map((row) => row.id)
-      ).toEqual(['ws-user-1'])
-    })
-
-    it('also removes the heartbeat workspace of a whitespace-corrupted sentinel row (deletion identity matches repair)', async () => {
-      dbh.db
-        .insert(agentWorkspaceTable)
-        .values({
-          id: 'ws-hb-corr',
-          name: 'Heartbeat — Agent agent-1',
-          path: '/tmp/hb-ws-corr',
-          type: 'user',
-          orderKey: 'ws-hb-corr'
-        })
-        .run()
-      jobManager.registerJobSchedule({
-        type: 'agent.task',
-        name: `heartbeat_${AGENT_ID}__disambig0a`,
-        trigger: intervalTrigger,
-        jobInputTemplate: {
-          agentId: AGENT_ID,
-          prompt: '  __heartbeat__  ',
-          timeoutMinutes: 2,
-          workspace: { type: 'user', workspaceId: 'ws-hb-corr' },
-          reuseRevision: 0
-        },
-        catchUpPolicy: { kind: 'skip-missed' }
-      })
-
-      expect(await service.deleteSchedulesForAgent(AGENT_ID)).toBe(1)
-
-      expect(dbh.db.select().from(agentWorkspaceTable).all()).toEqual([])
-    })
-
-    it('also removes the workspace of a heartbeat row the v1 migration renamed (exact sentinel, non-reserved name)', async () => {
-      // #19568 renames all but the first v1 `heartbeat` to `task_<v1Id>`, and
-      // sync repairs such a row in place under its migrated name — the reserved
-      // name shapes alone would strand its workspace on agent deletion.
-      dbh.db
-        .insert(agentWorkspaceTable)
-        .values({
-          id: 'ws-hb-v1renamed',
-          name: 'Heartbeat — Agent agent-1',
-          path: '/tmp/hb-ws-v1renamed',
-          type: 'user',
-          orderKey: 'ws-hb-v1renamed'
-        })
-        .run()
-      jobManager.registerJobSchedule({
-        type: 'agent.task',
-        name: 'task_v1-7',
-        trigger: intervalTrigger,
-        jobInputTemplate: {
-          agentId: AGENT_ID,
-          prompt: '__heartbeat__',
-          timeoutMinutes: 2,
-          workspace: { type: 'user', workspaceId: 'ws-hb-v1renamed' },
-          reuseRevision: 0
-        },
-        catchUpPolicy: { kind: 'skip-missed' }
-      })
-
-      expect(await service.deleteSchedulesForAgent(AGENT_ID)).toBe(1)
-
-      expect(dbh.db.select().from(agentWorkspaceTable).all()).toEqual([])
-    })
-
-    it('keeps the workspace of an ordinary task whose padded-sentinel prompt sits outside the reserved names', async () => {
-      // createTask blocks new padded-sentinel prompts; a row from before that
-      // guard (or a manual write) must not have its user workspace swept.
-      dbh.db
-        .insert(agentWorkspaceTable)
-        .values({
-          id: 'ws-task-padded',
-          name: 'My task workspace',
-          path: '/tmp/task-ws-padded',
-          type: 'user',
-          orderKey: 'ws-task-padded'
-        })
-        .run()
-      jobManager.registerJobSchedule({
-        type: 'agent.task',
-        name: 'daily-report',
-        trigger: intervalTrigger,
-        jobInputTemplate: {
-          agentId: AGENT_ID,
-          prompt: '  __heartbeat__  ',
-          timeoutMinutes: 2,
-          workspace: { type: 'user', workspaceId: 'ws-task-padded' },
-          reuseRevision: 0
-        },
-        catchUpPolicy: { kind: 'skip-missed' }
-      })
-
-      expect(await service.deleteSchedulesForAgent(AGENT_ID)).toBe(1)
-
-      expect(
-        dbh.db
-          .select()
-          .from(agentWorkspaceTable)
-          .all()
-          .map((row) => row.id)
-      ).toEqual(['ws-task-padded'])
-    })
-
-    it('keeps a heartbeat workspace row that still has a session bound (no cascade)', async () => {
-      dbh.db
-        .insert(agentWorkspaceTable)
-        .values({
-          id: 'ws-hb-shared',
-          name: 'Heartbeat — Agent agent-1',
-          path: '/tmp/hb-ws-shared',
-          type: 'user',
-          orderKey: 'ws-hb-shared'
-        })
-        .run()
-      // A session bound to the row — deleting the workspace would cascade it
-      // away (agent_session.workspaceId is ON DELETE CASCADE).
-      dbh.db
-        .insert(agentSessionTable)
-        .values({ id: 'sess-1', name: 'kept session', workspaceId: 'ws-hb-shared', orderKey: 'sess-1' })
-        .run()
-      jobManager.registerJobSchedule({
-        type: 'agent.task',
-        name: `heartbeat_${AGENT_ID}`,
-        trigger: intervalTrigger,
-        jobInputTemplate: {
-          agentId: AGENT_ID,
-          prompt: '__heartbeat__',
-          timeoutMinutes: 2,
-          workspace: { type: 'user', workspaceId: 'ws-hb-shared' },
-          reuseRevision: 0
-        },
-        catchUpPolicy: { kind: 'skip-missed' }
-      })
-
-      expect(await service.deleteSchedulesForAgent(AGENT_ID)).toBe(1)
-
-      // The schedule goes, but the referenced workspace row AND its session stay.
-      expect(
-        dbh.db
-          .select()
-          .from(agentWorkspaceTable)
-          .all()
-          .map((row) => row.id)
-      ).toEqual(['ws-hb-shared'])
-      expect(
-        dbh.db
-          .select()
-          .from(agentSessionTable)
-          .all()
-          .map((row) => row.id)
-      ).toEqual(['sess-1'])
-    })
-
-    it("keeps a heartbeat workspace row referenced by another agent's task schedule", async () => {
-      seedAgent(OTHER_AGENT_ID)
-      dbh.db
-        .insert(agentWorkspaceTable)
-        .values({
-          id: 'ws-hb-shared',
-          name: 'Heartbeat — Agent agent-1',
-          path: '/tmp/hb-ws-shared',
-          type: 'user',
-          orderKey: 'ws-hb-shared'
-        })
-        .run()
-      jobManager.registerJobSchedule({
-        type: 'agent.task',
-        name: `heartbeat_${AGENT_ID}`,
-        trigger: intervalTrigger,
-        jobInputTemplate: {
-          agentId: AGENT_ID,
-          prompt: '__heartbeat__',
-          timeoutMinutes: 2,
-          workspace: { type: 'user', workspaceId: 'ws-hb-shared' },
-          reuseRevision: 0
-        },
-        catchUpPolicy: { kind: 'skip-missed' }
-      })
-      // Another agent's task pointing at the same row: deleting the row would
-      // leave this template's workspaceId dangling.
-      const foreign = service.createTask(OTHER_AGENT_ID, {
-        ...form,
-        name: 'foreign-on-shared-ws',
-        workspace: { type: 'user', workspaceId: 'ws-hb-shared' }
-      })
-
-      expect(await service.deleteSchedulesForAgent(AGENT_ID)).toBe(1)
-
-      expect(
-        dbh.db
-          .select()
-          .from(agentWorkspaceTable)
-          .all()
-          .map((row) => row.id)
-      ).toEqual(['ws-hb-shared'])
-      expect(jobScheduleService.getById(foreign.id)).not.toBeNull()
-    })
-
-    it('keeps a heartbeat workspace row referenced by a channel', async () => {
-      dbh.db
-        .insert(agentWorkspaceTable)
-        .values({
-          id: 'ws-hb-shared',
-          name: 'Heartbeat — Agent agent-1',
-          path: '/tmp/hb-ws-shared',
-          type: 'user',
-          orderKey: 'ws-hb-shared'
-        })
-        .run()
-      dbh.db
-        .insert(agentChannelTable)
-        .values({
-          id: CHANNEL_ID,
-          type: 'telegram',
-          name: 'ch on shared ws',
-          agentId: AGENT_ID,
-          workspace: { type: 'user', workspaceId: 'ws-hb-shared' },
-          config: {}
-        })
-        .run()
-      jobManager.registerJobSchedule({
-        type: 'agent.task',
-        name: `heartbeat_${AGENT_ID}`,
-        trigger: intervalTrigger,
-        jobInputTemplate: {
-          agentId: AGENT_ID,
-          prompt: '__heartbeat__',
-          timeoutMinutes: 2,
-          workspace: { type: 'user', workspaceId: 'ws-hb-shared' },
-          reuseRevision: 0
-        },
-        catchUpPolicy: { kind: 'skip-missed' }
-      })
-
-      expect(await service.deleteSchedulesForAgent(AGENT_ID)).toBe(1)
-
-      expect(
-        dbh.db
-          .select()
-          .from(agentWorkspaceTable)
-          .all()
-          .map((row) => row.id)
-      ).toEqual(['ws-hb-shared'])
-      // The channel's workspace reference is untouched.
-      expect(dbh.db.select().from(agentChannelTable).all()[0]?.workspace).toEqual({
-        type: 'user',
-        workspaceId: 'ws-hb-shared'
-      })
     })
 
     it('reconciles trashed, restored, and missing Agent schedules without deleting retained tasks', async () => {
@@ -1685,19 +1373,14 @@ describe('AgentJobsService', () => {
       const trashed = service.createTask(AGENT_ID, form)
       const missing = service.createTask(OTHER_AGENT_ID, { ...form, name: 'missing-agent-task' })
       const restored = service.createTask('agent-active', { ...form, name: 'restored-agent-task' })
-      const retained = agentSessionService.create(
-        {
-          agentId: OTHER_AGENT_ID,
-          name: 'Orphaned reuse target',
-          workspace: { type: 'system' }
-        },
-        'conversation',
-        missing.id
-      )
+      const retained = agentSessionService.create({
+        agentId: OTHER_AGENT_ID,
+        name: 'Orphaned reuse target',
+        workspace: { type: 'system' }
+      })
       dbh.db
-        .update(agentSessionTable)
-        .set({ isTaskReuseTarget: true })
-        .where(eq(agentSessionTable.id, retained.id))
+        .insert(agentTaskConversationTable)
+        .values({ taskId: missing.id, sessionId: retained.id, isBound: true, createdAt: 1, updatedAt: 1 })
         .run()
 
       dbh.db.update(agentTable).set({ deletedAt: Date.now() }).where(eq(agentTable.id, AGENT_ID)).run()
@@ -1719,9 +1402,9 @@ describe('AgentJobsService', () => {
       })
       expect(jobScheduleService.getById(missing.id)).toBeNull()
       expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, retained.id)).get()).toMatchObject({
-        taskId: null,
-        isTaskReuseTarget: false
+        deletedAt: null
       })
+      expect(dbh.db.select().from(agentTaskConversationTable).all()).toEqual([])
 
       expect(jobScheduleService.getById(restored.id)).toMatchObject({ enabled: true })
       expect(jobScheduleService.getById(restored.id)?.metadata).not.toHaveProperty('agentTrash')
@@ -1780,6 +1463,9 @@ describe('AgentJobsService', () => {
         { endpoint: '/agents/:agentId/tasks', kind: 'membership', entityIds: [enabledTask.id, pausedTask.id] },
         { endpoint: '/agent-tasks/:taskId', entityIds: [enabledTask.id, pausedTask.id] },
         { endpoint: '/agents/:agentId/tasks/:taskId', entityIds: [enabledTask.id, pausedTask.id] },
+        { endpoint: '/agent-task-conversations', kind: 'membership' },
+        { endpoint: '/agent-task-runs', kind: 'membership' },
+        { endpoint: '/agent-task-runs/attention' },
         { endpoint: '/agent-workspaces', kind: 'membership' }
       ])
 
@@ -1806,6 +1492,9 @@ describe('AgentJobsService', () => {
         { endpoint: '/agents/:agentId/tasks', kind: 'membership', entityIds: [enabledTask.id, pausedTask.id] },
         { endpoint: '/agent-tasks/:taskId', entityIds: [enabledTask.id, pausedTask.id] },
         { endpoint: '/agents/:agentId/tasks/:taskId', entityIds: [enabledTask.id, pausedTask.id] },
+        { endpoint: '/agent-task-conversations', kind: 'membership' },
+        { endpoint: '/agent-task-runs', kind: 'membership' },
+        { endpoint: '/agent-task-runs/attention' },
         { endpoint: '/agent-workspaces', kind: 'membership' }
       ])
     })
@@ -1827,6 +1516,7 @@ describe('AgentJobsService', () => {
         })
       ).toBe(true)
       expect(agentTaskService.getTask(AGENT_ID, task.id)?.reuseSessionId).toBe(session.id)
+      dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, task.id, session.id))
 
       expect((await lifecycle.archiveAgent(AGENT_ID, { archiveSessions: true })).deleted).toBe(true)
       await lifecycle.restoreAgent(AGENT_ID)
@@ -1834,11 +1524,15 @@ describe('AgentJobsService', () => {
       expect(agentTaskService.getTask(AGENT_ID, task.id)?.reuseSessionId).toBeNull()
       expect(
         dbh.db
-          .select({ isTaskReuseTarget: agentSessionTable.isTaskReuseTarget })
-          .from(agentSessionTable)
-          .where(eq(agentSessionTable.id, session.id))
-          .get()
-      ).toEqual({ isTaskReuseTarget: false })
+          .select({
+            taskId: agentTaskConversationTable.taskId,
+            isBound: agentTaskConversationTable.isBound,
+            hasDelivered: agentTaskConversationTable.hasDelivered
+          })
+          .from(agentTaskConversationTable)
+          .where(eq(agentTaskConversationTable.sessionId, session.id))
+          .all()
+      ).toEqual([{ taskId: task.id, isBound: false, hasDelivered: true }])
     })
 
     it('trashing and restoring also preserves a legacy task whose template has no workspace', async () => {
@@ -1931,11 +1625,11 @@ describe('AgentJobsService', () => {
       expect(jobScheduleService.getById(pausedTask.id)).toMatchObject({ enabled: false, name: 'paused-task' })
       expect(
         dbh.db
-          .select({ isTaskReuseTarget: agentSessionTable.isTaskReuseTarget })
-          .from(agentSessionTable)
-          .where(eq(agentSessionTable.id, session.id))
-          .get()
-      ).toEqual({ isTaskReuseTarget: false })
+          .select()
+          .from(agentTaskConversationTable)
+          .where(eq(agentTaskConversationTable.sessionId, session.id))
+          .all()
+      ).toEqual([])
     })
 
     it('repairs archived owner schedules without enabling them', async () => {
@@ -1975,6 +1669,233 @@ describe('AgentJobsService', () => {
     it('run fires an owned task', async () => {
       const task = service.createTask(AGENT_ID, form)
       expect(await service.runTask(AGENT_ID, task.id)).toBe(true)
+    })
+  })
+
+  describe('run retention', () => {
+    const DAY = 86_400_000
+    const sessionRow = (id: string) => dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, id)).get()
+    const runRows = (taskId: string) =>
+      dbh.db.select().from(agentTaskRunTable).where(eq(agentTaskRunTable.taskId, taskId)).all()
+
+    function seedRunSession(taskId: string, workspaceId?: string) {
+      return agentSessionService.create(
+        {
+          agentId: AGENT_ID,
+          name: 'run',
+          workspace: workspaceId ? { type: 'shared', workspaceId } : { type: 'system' }
+        },
+        'background',
+        taskId
+      )
+    }
+
+    function seedRun(id: string, taskId: string, values: Partial<typeof agentTaskRunTable.$inferInsert> = {}) {
+      const at = Date.now() - DAY
+      dbh.db
+        .insert(agentTaskRunTable)
+        .values({
+          id,
+          taskId,
+          agentId: AGENT_ID,
+          trigger: 'schedule',
+          status: 'completed',
+          scheduledAt: at,
+          finishedAt: at,
+          ...values
+        })
+        .run()
+    }
+
+    // Catches a deleted task leaving run sessions or records behind, failing on a run still stopping, or taking report conversations.
+    it('deletes a task with its run sessions, records and links and keeps its conversations (AC17)', async () => {
+      const task = service.createTask(AGENT_ID, form)
+      const bound = agentSessionService.create({ agentId: AGENT_ID, name: 'bound', workspace: { type: 'system' } })
+      const run = seedRunSession(task.id, bound.workspaceId)
+      const report = agentSessionService.create({
+        agentId: AGENT_ID,
+        name: 'report',
+        workspace: { type: 'shared', workspaceId: run.workspaceId }
+      })
+      dbh.db.transaction((tx) => {
+        agentSessionService.bindTaskScheduleTx(tx, {
+          sessionId: bound.id,
+          taskScheduleId: task.id,
+          expectedAgentId: AGENT_ID
+        })
+        agentTaskConversationService.linkTx(tx, task.id, report.id)
+      })
+      seedRun('run', task.id, { runSessionId: run.id, report: 'relayed', reportSessionId: report.id })
+      seedRun('missed', task.id, { status: 'missed', trigger: 'missed', missedCount: 2 })
+      runtime.isSessionBusyForArchive.mockImplementation((id) => id === run.id)
+
+      expect(await service.deleteTask(AGENT_ID, task.id)).toBe(true)
+
+      expect(sessionRow(run.id)).toBeUndefined()
+      expect(sessionRow(bound.id)?.deletedAt).toBeNull()
+      expect(sessionRow(report.id)?.deletedAt).toBeNull()
+      expect(runRows(task.id)).toEqual([])
+      expect(dbh.db.select().from(agentTaskConversationTable).all()).toEqual([])
+    })
+
+    // Catches a completed run's session waiting for the sweep, a failed one lost before its 7 days, or a busy one torn down.
+    it('deletes a completed run session right after the run and keeps failed and busy ones', async () => {
+      const task = service.createTask(AGENT_ID, form)
+      const completed = seedRunSession(task.id)
+      const failed = seedRunSession(task.id)
+      const busy = seedRunSession(task.id)
+      seedRun('completed', task.id, { runSessionId: completed.id })
+      seedRun('failed', task.id, { runSessionId: failed.id, status: 'failed' })
+      seedRun('busy', task.id, { runSessionId: busy.id })
+      runtime.isSessionBusyForArchive.mockImplementation((id: string) => id === busy.id)
+
+      notifyDataApiDataChangeMock.mockClear()
+      for (const runId of ['completed', 'failed', 'busy']) service.releaseRunSession(runId)
+      await service.drainInFlight({ timeoutMs: 5000 })
+
+      // An open run list stops offering the deleted session's process.
+      const runEffects = notifyDataApiDataChangeMock.mock.calls
+        .flatMap(([effects]) => effects)
+        .filter((effect) => effect.endpoint === '/agents/:agentId/tasks/:taskId/logs')
+      expect(runEffects).toEqual([expect.objectContaining({ kind: 'projection', entityIds: ['completed'] })])
+      expect(sessionRow(completed.id)).toBeUndefined()
+      expect(sessionRow(failed.id)).toBeDefined()
+      expect(sessionRow(busy.id)).toBeDefined()
+      expect(new Map(runRows(task.id).map((row) => [row.id, row.runSessionId]))).toEqual(
+        new Map([
+          ['completed', null],
+          ['failed', failed.id],
+          ['busy', busy.id]
+        ])
+      )
+    })
+
+    // Catches a run session's environment outliving it: nobody is asked about it, unlike a user's deletion.
+    it('releases the environment of a deleted run session that no other session uses', async () => {
+      const release = vi.spyOn(workspaceEnvironmentService, 'releaseUnreferenced').mockResolvedValue()
+      const task = service.createTask(AGENT_ID, form)
+      const run = seedRunSession(task.id)
+      dbh.db
+        .insert(agentWorkspaceEnvironmentTable)
+        .values({
+          id: 'env-run',
+          workspaceId: run.workspaceId,
+          name: 'Env',
+          path: '/tmp/env/run',
+          pluginId: 'plugin',
+          provisionerId: 'provisioner'
+        })
+        .run()
+      dbh.db.update(agentSessionTable).set({ environmentId: 'env-run' }).where(eq(agentSessionTable.id, run.id)).run()
+      seedRun('completed', task.id, { runSessionId: run.id })
+
+      service.releaseRunSession('completed')
+      await service.drainInFlight({ timeoutMs: 5000 })
+
+      expect(sessionRow(run.id)).toBeUndefined()
+      expect(release).toHaveBeenCalledWith(['env-run'])
+      release.mockRestore()
+    })
+
+    // Catches the sweep deleting a session too early, stopping at a busy one, or keeping records forever.
+    it('sweeps expired run sessions one at a time and purges old records', async () => {
+      const task = service.createTask(AGENT_ID, form)
+      const sessions = Object.fromEntries(
+        ['leftover', 'busy', 'failedOld', 'failedNew'].map((name) => [name, seedRunSession(task.id).id])
+      )
+      seedRun('a-busy', task.id, { runSessionId: sessions.busy })
+      seedRun('b-leftover', task.id, { runSessionId: sessions.leftover })
+      seedRun('c-failed-old', task.id, {
+        runSessionId: sessions.failedOld,
+        status: 'failed',
+        finishedAt: Date.now() - 8 * DAY
+      })
+      seedRun('d-failed-new', task.id, {
+        runSessionId: sessions.failedNew,
+        status: 'failed',
+        finishedAt: Date.now() - 6 * DAY
+      })
+      seedRun('e-old', task.id, { scheduledAt: Date.now() - 181 * DAY })
+      runtime.isSessionBusyForArchive.mockImplementation((id: string) => id === sessions.busy)
+      notifyDataApiDataChangeMock.mockClear()
+
+      await expect(
+        agentTaskRunRetentionJobHandler.execute({
+          jobId: 'sweep',
+          input: {},
+          signal: new AbortController().signal
+        } as never)
+      ).resolves.toEqual({ deletedSessions: 2, deferredSessions: 1, purgedRecords: 1 })
+
+      const runEffects = notifyDataApiDataChangeMock.mock.calls
+        .flatMap(([effects]) => effects)
+        .filter((effect) => effect.endpoint === '/agents/:agentId/tasks/:taskId/logs')
+        .map((effect) => [effect.kind, ...effect.entityIds])
+      expect(runEffects).toEqual([
+        ['projection', 'b-leftover'],
+        ['projection', 'c-failed-old'],
+        ['membership', 'e-old']
+      ])
+
+      expect(sessionRow(sessions.leftover)).toBeUndefined()
+      expect(sessionRow(sessions.failedOld)).toBeUndefined()
+      expect(sessionRow(sessions.busy)).toBeDefined()
+      expect(sessionRow(sessions.failedNew)).toBeDefined()
+      expect(
+        runRows(task.id)
+          .map((row) => row.id)
+          .sort()
+      ).toEqual(['a-busy', 'b-leftover', 'c-failed-old', 'd-failed-new'])
+    })
+
+    // Catches a sweep that handles one batch a day while expired sessions pile up behind it.
+    it('sweeps past a full batch of expired run sessions', async () => {
+      const task = service.createTask(AGENT_ID, form)
+      const bound = agentSessionService.create({ agentId: AGENT_ID, name: 'bound', workspace: { type: 'system' } })
+      for (let index = 0; index < 51; index++) {
+        const run = seedRunSession(task.id, bound.workspaceId)
+        seedRun(`run-${String(index).padStart(2, '0')}`, task.id, { runSessionId: run.id })
+      }
+
+      await expect(
+        agentTaskRunRetentionJobHandler.execute({
+          jobId: 'sweep',
+          input: {},
+          signal: new AbortController().signal
+        } as never)
+      ).resolves.toMatchObject({ deletedSessions: 51, deferredSessions: 0 })
+      expect(runRows(task.id).every((row) => row.runSessionId === null)).toBe(true)
+    })
+
+    // Catches crash-replaced or shutdown-skipped background run sessions no audit record links staying around forever.
+    it('sweeps orphaned unlinked background task sessions past the grace period and keeps fresh ones', async () => {
+      const task = service.createTask(AGENT_ID, form)
+      const oldOrphan = seedRunSession(task.id)
+      const freshOrphan = seedRunSession(task.id)
+      dbh.db
+        .update(agentSessionTable)
+        .set({ createdAt: Date.now() - ORPHAN_RUN_SESSION_GRACE_MS - 60_000 })
+        .where(eq(agentSessionTable.id, oldOrphan.id))
+        .run()
+
+      await expect(
+        agentTaskRunRetentionJobHandler.execute({
+          jobId: 'sweep',
+          input: {},
+          signal: new AbortController().signal
+        } as never)
+      ).resolves.toEqual({ deletedSessions: 1, deferredSessions: 0, purgedRecords: 0 })
+
+      expect(sessionRow(oldOrphan.id)).toBeUndefined()
+      expect(sessionRow(freshOrphan.id)).toBeDefined()
+    })
+
+    // Catches one more sweep schedule row on every launch.
+    it('registers the daily sweep once across launches', () => {
+      const register = (service as unknown as { registerRunRetention(): void }).registerRunRetention.bind(service)
+      register()
+      register()
+      expect(jobScheduleService.listAll({ type: AGENT_TASK_RUN_RETENTION_JOB })).toHaveLength(1)
     })
   })
 })

@@ -2,7 +2,11 @@ import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 import type { CliInstaller } from '@cherrystudio/agent-runtime/cli'
 
 export const antigravityCli = {
+  processSharing: 'unique-session-mcp',
+  capabilities: { mcpTransports: ['http', 'stdio'], resumeSemantics: { mcpServersMode: 'replace' } },
   id: 'antigravity-acp',
+  legacyCliId: 'antigravity-cli',
+  modelSupport: { endpoints: ['google-generate-content'], providerPolicy: 'gemini-with-aggregators' },
   permissionMode: {
     bypassArgs: ['acp', '--dangerously-skip-permissions'],
     values: {
@@ -46,6 +50,7 @@ export const antigravityCli = {
   },
   name: 'Google Antigravity',
   protocol: 'acp',
+  subscriptionUsage: true,
   executable: 'agy',
   managedPackage: 'google-antigravity/antigravity-cli',
   nativeCliInstall: true,
