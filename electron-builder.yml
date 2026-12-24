@@ -310,6 +310,7 @@ releaseInfo:
     - [Shortcuts] Reject inherited object property names as invalid shortcut tokens.
     - [OpenClaw] Preserve existing gateway auth tokens across restarts during model sync.
     - [Agents] Preserve unsent composer drafts when switching agents in an empty session.
+    - [Agent] Improved session switching and history scrolling performance for long sessions.
 
     💄 Improvements
     - [Interface] Refined chat and agent conversation controls, used a pen edit icon for new conversation actions, and showed prefixed file icons in workbench tabs.
@@ -366,6 +367,7 @@ releaseInfo:
     - [快捷键] 拒绝将继承的对象属性名作为快捷键令牌。
     - [OpenClaw] 模型同步时在重启和配置编辑后保留现有的网关认证令牌。
     - [智能体] 在空会话中切换 Agent 时保留输入框内未发送的草稿内容。
+    - [Agent] 优化长会话切换和历史消息滚动加载性能。
 
     💄 改进
     - [界面] 优化对话与智能体会话的控制项，新建对话操作改用画笔编辑图标，工作台标签页使用带前缀的文件图标。
