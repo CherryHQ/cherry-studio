@@ -19,6 +19,11 @@ it.skipIf(process.platform === 'win32')(
       await rm(dir, { recursive: true, force: true })
     })
     const source = `#!/usr/bin/env node
+const mode=process.argv[process.argv.indexOf('--mode')+1]
+if(!['split','gpu'].includes(mode))process.exit(1)
+for(const flag of ['--flm','--npu-model','--flm-worker','--xclbin-folder']){
+ if(process.argv.includes(flag)!==(mode==='split'))process.exit(1)
+}
 const lines=require('node:readline').createInterface({input:process.stdin})
 let calls=0
 console.log(JSON.stringify({ready:true}))
@@ -26,7 +31,7 @@ lines.on('line',line=>{
  const {prompt,inputLimit,maxTokens}=JSON.parse(line)
  if(!prompt.startsWith('<|im_start|>user')||maxTokens!==16)process.exit(1)
  if(inputLimit<8){console.log(JSON.stringify({error:'context_overflow'}));return}
- console.log(JSON.stringify({delta:'中'+ ++calls}))
+ console.log(JSON.stringify({delta:mode+'中'+ ++calls}))
  if(!prompt.includes('pause'))console.log(JSON.stringify({input:8,generated:1,length:false}))
 })
 `
@@ -53,7 +58,10 @@ lines.on('line',line=>{
       .digest('hex')
     await expect(run()).resolves.toEqual({ finishReason: 'stop', usage: { inputTokens: 8, outputTokens: 1 } })
     await run()
-    expect(emit).toHaveBeenLastCalledWith({ type: 'text', delta: '中2' })
+    expect(emit).toHaveBeenLastCalledWith({ type: 'text', delta: 'split中2' })
+    delete input.xclbin
+    await run()
+    expect(emit).toHaveBeenLastCalledWith({ type: 'text', delta: 'gpu中1' })
     await expect(
       generateExternal({ ...input, maxInputTokens: 5 }, new AbortController().signal, emit)
     ).rejects.toMatchObject({ code: 'context_overflow' })

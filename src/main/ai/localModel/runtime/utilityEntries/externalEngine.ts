@@ -76,16 +76,20 @@ async function start(input: ExternalGenerationRequest, signal: AbortSignal) {
         ...(python ? ['-u', join(dir, 'bridge.py')] : []),
         '--stdio',
         '--mode',
-        'split',
+        input.xclbin ? 'split' : 'gpu',
         '--gguf',
         input.modelPath,
-        '--npu-model',
-        join(dirname(input.modelPath), 'npu'),
-        '--xclbin-folder',
-        input.xclbin,
-        '--flm',
-        join(dir, windows ? 'flm.exe' : 'flm'),
-        ...(windows ? [] : ['--flm-worker', join(dir, 'flm-worker.so')]),
+        ...(input.xclbin
+          ? [
+              '--npu-model',
+              join(dirname(input.modelPath), 'npu'),
+              '--xclbin-folder',
+              input.xclbin,
+              '--flm',
+              join(dir, windows ? 'flm.exe' : 'flm'),
+              ...(windows ? [] : ['--flm-worker', join(dir, 'flm-worker.so')])
+            ]
+          : []),
         '--vulkan-worker',
         join(dir, windows ? 'vulkan-worker.exe' : 'vulkan-worker'),
         '--cpu-backend',
@@ -142,7 +146,7 @@ async function start(input: ExternalGenerationRequest, signal: AbortSignal) {
       clearTimeout(timeout)
       signal.removeEventListener('abort', terminate)
     }
-    return { modelPath: input.modelPath, hash: input.runtimeHash, child, next, stop, terminate }
+    return { modelPath: input.modelPath, hash: input.runtimeHash, xclbin: input.xclbin, child, next, stop, terminate }
   } catch (error) {
     await rm(root, { recursive: true, force: true })
     throw error
@@ -163,7 +167,11 @@ export async function generateExternal(
 ): Promise<LlmGenerateResult> {
   const prompt = chatml(input)
   signal.throwIfAborted()
-  if (resident?.modelPath !== input.modelPath || resident.hash !== input.runtimeHash) {
+  if (
+    resident?.modelPath !== input.modelPath ||
+    resident.hash !== input.runtimeHash ||
+    resident.xclbin !== input.xclbin
+  ) {
     await disposeExternal()
     resident = await start(input, signal)
   }

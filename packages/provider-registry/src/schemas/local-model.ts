@@ -60,13 +60,13 @@ const distribution = z.discriminatedUnion('format', [
     architecture: z.never().optional(),
     plugin: z.object({
       id: z.literal('ryzen'),
-      xclbin: z.enum(['Qwen3.5-4B-NPU2', 'Qwen3.5-9B-Acc16-NPU2']),
+      xclbin: z.enum(['Qwen3.5-4B-NPU2', 'Qwen3.5-9B-Acc16-NPU2']).optional(),
       version: z.string().regex(/^\d+\.\d+\.\d+$/),
       sha256: ggufFile.shape.sha256,
       sizeBytes: ggufFile.shape.sizeBytes,
       target: z.enum(['linux-x64', 'win32-x64'])
     }),
-    files: z.array(engineFile).min(2)
+    files: z.array(engineFile).min(1)
   }),
   z.object({
     format: z.literal('safetensors'),
@@ -125,12 +125,17 @@ export const LocalModelReleaseSchema = recommendation
     if (model.format === 'engine-v1') {
       if (
         !paths.has('model.gguf') ||
+        Boolean(model.plugin.xclbin) !== files.length > 1 ||
+        (!model.plugin.xclbin && model.plugin.version === '0.1.0') ||
         model.contextWindow > 32768 ||
         model.inputModalities.some((m) => m !== 'text') ||
         model.functionCall ||
         model.thinkingToggle
       ) {
-        ctx.addIssue({ code: 'custom', message: 'Expected a text-only runtime package, GGUF and NPU weights' })
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Expected a text-only GGUF with a GPU-capable runtime or matching NPU weights and kernel'
+        })
         return z.NEVER
       }
       return {

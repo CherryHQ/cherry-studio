@@ -66,7 +66,7 @@ export interface LlamaServerGenerationRequest extends GenerationRequest {
 export interface ExternalGenerationRequest extends GenerationRequest {
   engine: 'external'
   runtimeHash: string
-  xclbin: string
+  xclbin?: string
   tempDir: string
 }
 

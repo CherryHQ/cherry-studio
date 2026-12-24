@@ -525,6 +525,13 @@ it.each(['linux-x64', 'win32-x64'] as const)(
     expect(restored.bundle.files.at(-1)?.urls).toEqual([
       `https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v1.0.0/ryzen-hybrid-bridge-${target}.tgz`
     ])
+    const gpu = { ...release, plugin: { ...release.plugin, xclbin: undefined }, files: release.files.slice(0, 1) }
+    expect(LocalModelReleaseSchema.safeParse(gpu).success).toBe(true)
+    expect(LocalModelReleaseSchema.safeParse({ ...gpu, plugin: { ...gpu.plugin, version: '0.1.0' } }).success).toBe(
+      false
+    )
+    expect(LocalModelReleaseSchema.safeParse({ ...gpu, plugin: release.plugin }).success).toBe(false)
+    expect(LocalModelReleaseSchema.safeParse({ ...gpu, files: release.files }).success).toBe(false)
     const changed = { ...release, plugin: { ...release.plugin, version: '../other' } }
     expect(LocalModelReleaseSchema.safeParse(changed).success).toBe(false)
     platform.mockReturnValue('darwin-arm64')
