@@ -819,7 +819,7 @@ export const localModels = {
       repoLinks: ['unsloth/Qwen3.5-4B-GGUF'],
       summary: {
         'en-US': 'Higher-precision Unsloth Dynamic 4B quant balancing accuracy and speed.',
-        'zh-CN': '4B 高精度 Unsloth Dynamic 量化版，兼顾画质与响应速度。'
+        'zh-CN': '4B 高精度 Unsloth Dynamic 量化版，兼顾回答准确性与响应速度。'
       },
       thinkingToggle: true,
       vendor: 'Qwen'
