@@ -295,6 +295,37 @@ describe('local-llm language model', () => {
     })
   })
 
+  it('limits Ryzen to the named function and forwards a structured call to the SDK', async ({ onTestFinished }) => {
+    const resolve = vi.spyOn(localModels, 'resolveLocalLlmModel').mockReturnValue({
+      bundleId: 'ryzen-test',
+      name: 'Ryzen',
+      group: 'Ryzen',
+      contextWindow: 32768,
+      inputModalities: ['text'],
+      functionCall: true,
+      supportsToolChoice: true
+    })
+    onTestFinished(() => {
+      resolve.mockRestore()
+    })
+    generate.mockResolvedValue({
+      ...RESULT,
+      finishReason: 'tool-calls',
+      toolCalls: [{ name: 'lookup', params: { id: '001' } }]
+    })
+    const response = await createLocalLlmProvider()
+      .languageModel('ryzen-test')
+      .doGenerate(
+        callOptions({
+          tools: ['lookup', 'other'].map((name) => ({ type: 'function', name, inputSchema: { type: 'object' } })),
+          toolChoice: { type: 'tool', toolName: 'lookup' }
+        })
+      )
+    expect(generate.mock.calls[0][1]).toMatchObject({ requireTool: true, tools: [{ name: 'lookup' }] })
+    expect(response.warnings).toEqual([])
+    expect(response.content).toMatchObject([{ type: 'tool-call', toolName: 'lookup', input: '{"id":"001"}' }])
+  })
+
   it('allows text turns with optional Agent tools on a model without function calling', async ({ onTestFinished }) => {
     const resolve = vi.spyOn(localModels, 'resolveLocalLlmModel').mockReturnValue({
       bundleId: 'ryzen-test',

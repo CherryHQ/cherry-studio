@@ -482,7 +482,7 @@ it.each(['linux-x64', 'win32-x64'] as const)(
     const release = LocalModelReleaseSchema.parse({
       id: 'ryzen-test',
       thinkingToggle: true,
-      modelId: 'test',
+      modelId: 'qwen3-5-4b',
       name: 'test',
       group: 'test',
       format: 'engine-v1',
@@ -522,6 +522,7 @@ it.each(['linux-x64', 'win32-x64'] as const)(
     storage.restoreInstallations()
     const restored = storage.getInstallation(release.id)
     assert(restored)
+    expect(restored.llmModel.functionCall).toBe(true)
     expect(chatRuntimeDir(restored.bundle, false)).toBe(dir)
     expect(restored.bundle.files.at(-1)?.urls).toEqual([
       `https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v1.0.0/ryzen-hybrid-bridge-${target}.tgz`

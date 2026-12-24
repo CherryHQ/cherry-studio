@@ -29,6 +29,7 @@ export type LlmChatMessage =
 export interface LlmGenerateInput {
   messages: LlmChatMessage[]
   tools?: LlmTool[]
+  requireTool?: boolean
   thinking: boolean
   maxOutputTokens?: number
   sampling?: Partial<ChatModelRuntime['sampling']>

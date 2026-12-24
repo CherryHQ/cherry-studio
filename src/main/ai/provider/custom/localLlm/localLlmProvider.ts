@@ -105,17 +105,26 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
     onEvent: (event: LlmGenerateEvent) => void,
     onStart?: (warnings: SharedV3Warning[]) => void
   ): Promise<{ result: LlmGenerateResult; warnings: SharedV3Warning[] }> {
-    const warnings = unsupportedOptionWarnings(options)
     const model = resolveLocalLlmModel(this.modelId)
-    const tools = options.toolChoice?.type === 'none' ? undefined : toLlmTools(options.tools, warnings)
+    const warnings = unsupportedOptionWarnings(options, model)
+    const choice = options.toolChoice
+    const tools = choice?.type === 'none' ? undefined : toLlmTools(options.tools, warnings)
+    const selected =
+      model?.supportsToolChoice && choice?.type === 'tool'
+        ? tools?.filter((tool) => tool.name === choice.toolName)
+        : tools
+    const requireTool = choice?.type === 'tool' || choice?.type === 'required'
     const withoutToolSupport = model && !model.functionCall
-    if (withoutToolSupport && (options.toolChoice?.type === 'required' || options.toolChoice?.type === 'tool')) {
-      throw new UnsupportedFunctionalityError({ functionality: 'required tool calls for ' + model.name })
+    if (requireTool && (withoutToolSupport || !selected?.length)) {
+      throw new UnsupportedFunctionalityError({
+        functionality: 'required tool calls for ' + (model?.name ?? this.modelId)
+      })
     }
     if (withoutToolSupport && tools) warnings.push({ type: 'unsupported', feature: 'tools' })
     const input: LlmGenerateInput = {
       messages: toLlmMessages(options.prompt, model),
-      tools: withoutToolSupport ? undefined : tools,
+      tools: withoutToolSupport ? undefined : selected,
+      ...(model?.supportsToolChoice && requireTool && { requireTool }),
       thinking: isThinkingRequested(options),
       maxOutputTokens: options.maxOutputTokens,
       sampling: definedOnly({
@@ -244,9 +253,10 @@ function isThinkingRequested(options: LanguageModelV3CallOptions): boolean {
 }
 
 /** Options the local runtime does not implement; the request runs without them. */
-function unsupportedOptionWarnings(options: LanguageModelV3CallOptions): SharedV3Warning[] {
+function unsupportedOptionWarnings(options: LanguageModelV3CallOptions, model?: LocalLlmModel): SharedV3Warning[] {
   const used = {
-    toolChoice: options.toolChoice?.type === 'required' || options.toolChoice?.type === 'tool',
+    toolChoice:
+      !model?.supportsToolChoice && (options.toolChoice?.type === 'required' || options.toolChoice?.type === 'tool'),
     stopSequences: Boolean(options.stopSequences?.length),
     frequencyPenalty: options.frequencyPenalty !== undefined,
     seed: options.seed !== undefined,

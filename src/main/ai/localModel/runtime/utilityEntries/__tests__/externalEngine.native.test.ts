@@ -30,6 +30,13 @@ console.log(JSON.stringify({ready:true}))
 lines.on('line',line=>{
  const {prompt,inputLimit,maxTokens,includeDecodeTps}=JSON.parse(line)
  if(!includeDecodeTps)process.exit(1)
+ if(prompt.includes('<tools>')){
+   if(!prompt.includes('"name":"get_weather"')||!prompt.includes('<function=get_weather>')||!prompt.includes('<tool_response>')||!prompt.includes('rain'))process.exit(1)
+   const pieces=['计划</think>\\n<to','ol_call>\\n<function=get_weather>\\n<parameter=city>\\nParis\\n</parameter>\\n<parameter=days>2</parameter>\\n</function>\\n</tool_call>']
+   for(const delta of pieces)console.log(JSON.stringify({delta}))
+   console.log(JSON.stringify({input:8,generated:3,decode_tps:42.125,length:false}))
+   return
+ }
  if(!prompt.startsWith('<|im_start|>user')||maxTokens!==16)process.exit(1)
  if(prompt.includes('history') && (!prompt.includes('get_weather') || !prompt.includes('rain')))process.exit(1)
  if(inputLimit<8){console.log(JSON.stringify({error:'context_overflow'}));return}
@@ -80,6 +87,31 @@ lines.on('line',line=>{
       { type: 'text', delta: '正文' },
       { type: 'text', delta: '</think>' }
     ])
+    input.tools = [
+      {
+        name: 'get_weather',
+        parameters: {
+          type: 'object',
+          properties: { city: { type: 'string' }, days: { type: 'integer' } },
+          required: ['city']
+        }
+      }
+    ]
+    emit.mockClear()
+    await expect(run()).resolves.toMatchObject({
+      finishReason: 'tool-calls',
+      toolCalls: [{ name: 'get_weather', params: { city: 'Paris', days: 2 } }],
+      usage: { decodeTps: 42.125 }
+    })
+    expect(
+      emit.mock.calls
+        .flat()
+        .filter((e) => e.type === 'text')
+        .map((e) => e.delta)
+        .join('')
+        .trim()
+    ).toBe('')
+    delete input.tools
     delete input.xclbin
     input.messages[0].text = 'cut'
     emit.mockClear()

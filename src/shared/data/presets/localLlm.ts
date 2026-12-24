@@ -51,6 +51,7 @@ export interface LocalLlmModel {
   contextWindow: number
   inputModalities: readonly ('text' | 'image' | 'audio' | 'video')[]
   functionCall?: boolean
+  supportsToolChoice?: boolean
   thinkingToggle?: boolean
 }
 
@@ -67,13 +68,15 @@ export function localLlmCapabilities(model: LocalLlmModel): ModelCapability[] {
 export function localLlmModelFromRelease(entry: LocalModelRelease): LocalLlmModel {
   const { id, name, group, contextWindow, inputModalities, thinkingToggle } = entry
   const label = typeof name === 'string' ? name : (name['en-US'] ?? name['zh-CN'] ?? Object.values(name)[0])
+  const qwenTools = entry.engine === 'external' && ['qwen3-5-4b', 'qwen3-5-9b'].includes(entry.modelId)
   return {
     bundleId: id,
     name: label?.trim() || id,
     group,
     contextWindow,
     inputModalities,
-    functionCall: entry.functionCall,
+    functionCall: entry.functionCall ?? qwenTools,
+    ...(qwenTools && { supportsToolChoice: true }),
     ...(thinkingToggle && { thinkingToggle })
   }
 }

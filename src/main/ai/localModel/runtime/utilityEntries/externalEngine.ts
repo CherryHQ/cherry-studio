@@ -17,6 +17,7 @@ import {
   type LlmGenerateResult,
   type LlmWorkerGenerateEvent
 } from '../../capabilities/llm/protocol'
+import { qwenPrompt, qwenOutput } from './qwenTools'
 
 const eventSchema = z.union([
   z.strictObject({ ready: z.literal(true) }),
@@ -29,22 +30,6 @@ const eventSchema = z.union([
     decode_tps: z.number().nonnegative().optional()
   })
 ])
-
-function chatml(input: ExternalGenerationRequest) {
-  if (input.tools?.length) throw new Error('Ryzen supports text chat only')
-  const turns = input.messages.map((message) => {
-    if (message.role === 'user' && message.parts?.length) throw new Error('Ryzen does not support attachments')
-    if (/<\|im_(start|end)\|>/.test(message.text)) throw new Error('Unexpected ChatML delimiter')
-    const turn = `<|im_start|>${message.role}\n${message.text}<|im_end|>\n`
-    if (message.role !== 'assistant' || !message.toolCalls?.length) return turn
-    // Preserve prior Agent observations as quoted data without enabling new calls.
-    const results = message.toolCalls.map(
-      (call) => `<tool_response>\n${JSON.stringify(call).replaceAll('<', '\\u003c')}\n</tool_response>`
-    )
-    return turn + `<|im_start|>user\n${results.join('\n')}<|im_end|>\n`
-  })
-  return turns.join('') + '<|im_start|>assistant\n<think>\n' + (input.thinking ? '' : '\n</think>\n\n')
-}
 
 async function unpack(input: ExternalGenerationRequest, root: string, signal: AbortSignal) {
   const archive = join(root, 'runtime.tgz')
@@ -172,7 +157,8 @@ export async function generateExternal(
   signal: AbortSignal,
   emit: (event: LlmWorkerGenerateEvent) => void
 ): Promise<LlmGenerateResult> {
-  const prompt = chatml(input)
+  const prompt = qwenPrompt(input)
+  const output = qwenOutput(input.tools, (delta) => emit({ type: 'text', delta }))
   signal.throwIfAborted()
   if (
     resident?.modelPath !== input.modelPath ||
@@ -205,7 +191,7 @@ export async function generateExternal(
       if ('error' in event) throw Object.assign(new Error(event.error), { code: event.error })
       if ('delta' in event) {
         if (!reasoning) {
-          if (event.delta) emit({ type: 'text', delta: event.delta })
+          output.push(event.delta)
           continue
         }
         pending += event.delta
@@ -215,7 +201,7 @@ export async function generateExternal(
           reasoning = false
           const text = pending.slice(end + close.length)
           pending = ''
-          if (text) emit({ type: 'text', delta: text })
+          output.push(text)
           continue
         }
         // Hold only a possible split delimiter so the first reasoning token is delivered immediately.
@@ -225,8 +211,12 @@ export async function generateExternal(
         pending = pending.slice(pending.length - keep)
       } else if ('generated' in event) {
         if (pending) emit({ type: 'reasoning', delta: pending })
+        const toolCalls = output.finish(event.length)
+        if (input.requireTool && !event.length && !toolCalls)
+          throw new Error('Qwen did not return a valid required tool call')
         return {
-          finishReason: event.length ? 'length' : 'stop',
+          ...(toolCalls && { toolCalls }),
+          finishReason: event.length ? 'length' : toolCalls ? 'tool-calls' : 'stop',
           usage: {
             inputTokens: event.input,
             outputTokens: event.generated,
