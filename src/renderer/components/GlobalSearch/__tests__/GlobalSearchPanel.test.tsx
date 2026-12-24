@@ -136,7 +136,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       variant: _variant,
       ...props
     }: React.ComponentProps<'button'> & { variant?: string }) => {
-      void _variant
       return (
         <button type={type} {...props}>
           {children}
@@ -152,12 +151,10 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       )
     },
     DropdownMenuTrigger: ({ children, asChild: _asChild }: React.ComponentProps<'div'> & { asChild?: boolean }) => {
-      void _asChild
       const context = React.use(DropdownMenuContext)
       return <div onClick={() => context?.setOpen((open) => !open)}>{children}</div>
     },
     DropdownMenuContent: ({ children, align: _align, ...props }: React.ComponentProps<'div'> & { align?: string }) => {
-      void _align
       const context = React.use(DropdownMenuContext)
       if (!context?.open) return null
       return <div {...props}>{children}</div>

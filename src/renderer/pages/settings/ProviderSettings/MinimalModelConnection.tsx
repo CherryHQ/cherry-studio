@@ -11,13 +11,12 @@ import {
   DialogHeader,
   DialogTitle
 } from '@cherrystudio/ui'
-import { isProviderSettingsListVisibleProvider } from '@renderer/utils/providerSettings'
+import { isProviderSettingsListVisibleProvider, orderProvidersByStatus } from '@renderer/utils/providerSettings'
 import type { Provider } from '@shared/data/types/provider'
 import { isLoginBasedProvider } from '@shared/utils/provider'
 
 import { ProviderAvatar } from './components/ProviderAvatar'
 import { providerListClasses } from './primitives/ProviderSettingsPrimitives'
-import { groupProvidersByPreset, orderProvidersByStatus } from './ProviderList'
 import { getFancyProviderName, matchKeywordsInProvider } from './utils/providerDisplay'
 
 const ProviderApiSetupDialog = lazy(() => import('./ConnectionSettings/ProviderApiSetupDialog'))
@@ -34,9 +33,9 @@ export function MinimalModelConnection({
   const { t } = useTranslation()
   const [providerId, setProviderId] = useState('')
   const [setupProvider, setSetupProvider] = useState<Provider | null>(null)
-  const orderedProviders = orderProvidersByStatus(providers.filter(isProviderSettingsListVisibleProvider))
-  const options = groupProvidersByPreset(orderedProviders)
-    .flatMap((entry) => (entry.kind === 'single' ? [entry.provider] : entry.members))
+  const options = orderProvidersByStatus(
+    providers.filter((provider) => isProviderSettingsListVisibleProvider(provider))
+  )
     .filter((provider) => !provider.authOptional && !isLoginBasedProvider(provider))
     .map((provider) => {
       const label = getFancyProviderName(provider)

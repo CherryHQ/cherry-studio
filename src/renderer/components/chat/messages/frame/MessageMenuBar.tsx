@@ -25,7 +25,7 @@ import { isAgentSessionTopic, extractAgentSessionId } from '@shared/ai/agentSess
 import { useMessageParts } from '../blocks/MessagePartsContext'
 import { useOptionalMessageMountLease } from '../list/MessageMountLeaseContext'
 import {
-  useMessageListActions,
+  useMessageItemActions,
   useMessageListSelection,
   useMessageListUi,
   useMessagePriorCitationParts,
@@ -59,6 +59,8 @@ interface Props {
   onStartEditing?: (messageId: string) => void
   onMenuOpenChange?: (open: boolean) => void
   onSelectContext?: (msgId: string) => void
+  /** Shows the message time after the actions, for messages whose header does not carry it. */
+  showTime?: boolean
   variant?: 'footer' | 'header' | 'context'
   contextDetailsOnly?: boolean
 }
@@ -76,11 +78,12 @@ const MessageMenuBar: FC<Props> = (props) => {
     onStartEditing,
     onMenuOpenChange,
     onSelectContext,
+    showTime = false,
     variant = 'footer',
     contextDetailsOnly = false
   } = props
   const { t } = useTranslation()
-  const actions = useMessageListActions()
+  const actions = useMessageItemActions('menu', message)
   const selection = useMessageListSelection()
   const messageUi = useMessageListUi()
   const { getMessageSiblings } = messageUi
@@ -343,7 +346,7 @@ const MessageMenuBar: FC<Props> = (props) => {
     variant
   ])
 
-  const toolbar = (
+  const actionBar = (
     <div
       data-ui="part:message-actions"
       className={classNames(
@@ -375,6 +378,16 @@ const MessageMenuBar: FC<Props> = (props) => {
         />
       ))}
     </div>
+  )
+  const toolbar = showTime ? (
+    <div className="flex shrink-0 items-center gap-1.5">
+      {actionBar}
+      <span className="shrink-0 text-xs leading-5 text-foreground-tertiary">
+        {dayjs(message.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}
+      </span>
+    </div>
+  ) : (
+    actionBar
   )
   const tokens = showMessageTokens && <MessageTokens message={message} />
 

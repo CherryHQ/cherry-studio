@@ -10,7 +10,7 @@ import { toAgentSessionUIMessage } from '@renderer/hooks/useAgentSessionParts'
 import { ipcApi } from '@renderer/ipc'
 import { projectAgentTimeline } from '@renderer/pages/agents/messages/agentTimeline'
 import { MessageProjectionService } from '@renderer/services/aiTransport/MessageProjectionService'
-import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
+import { invalidateCachedMessageUiStates, updateCachedMessageUiState } from '@renderer/services/messageUiStateCache'
 import { readComposerFileTokenIdSuffix } from '@renderer/utils/message/composerFileTokenSource'
 import type { ChildPartPlacement, LivePartPatch } from '@shared/ai/messageProjection'
 import type { AiToolResultResponse } from '@shared/ai/transport'
@@ -81,7 +81,6 @@ vi.mock('@renderer/types/file', () => ({
 
 vi.mock('motion/react', () => {
   const Div = ({ ref, children, variants, initial, animate, style, ...props }: any) => {
-    void initial
     const target = typeof animate === 'string' ? variants?.[animate] : animate
     const opacity = target?.opacity
     const x = target?.x
@@ -705,8 +704,9 @@ describe('MessagePartsRenderer', () => {
           input: undefined
         }
         const { rerender } = renderParts([reasoning], message, {}, config)
+        expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
         expect(screen.getByTestId('process-header')).toHaveTextContent('stream.thinking')
-        expect(screen.queryByText('Checking options')).toBeNull()
+        expect(screen.getByTestId('live-process-latest-row')).toHaveTextContent('Checking options')
         expect(screen.queryByRole('status')).toBeNull()
 
         const settledReasoning = { ...reasoning, state: 'done' } satisfies CherryMessagePart
@@ -796,7 +796,8 @@ describe('MessagePartsRenderer', () => {
       const trigger = screen.getAllByRole('button', { expanded: true }).at(-1)!
       trigger.focus()
       tree.rerender(display([source, { ...steer, timeline: { replyId: source.id } }]))
-      expect(screen.queryByTestId('completed-process-trigger')).not.toBeInTheDocument()
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
       tree.rerender(display([source, steer]))
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
       expectNodeBefore(screen.getByText('I will check the log.'), screen.getByText('Steer now'))
@@ -1020,7 +1021,12 @@ describe('MessagePartsRenderer', () => {
             part: { type: 'dynamic-tool', state: 'input-available', toolCallId: 'next', toolName: 'Write', input: {} }
           }
         ])
-        expect(screen.getByTestId('live-tool-group-header')).toHaveTextContent('message.tools.labels.edit')
+        expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.getByTestId('live-tool-group-header')).not.toHaveTextContent('message.tools.labels.edit')
+        expect(within(screen.getByTestId('live-process-latest-row')).getByTestId('mock-message-tools')).toHaveAttribute(
+          'data-tool-name',
+          'Write'
+        )
         expect(oldReads).toBe(0)
         expect(
           store
@@ -1031,7 +1037,11 @@ describe('MessagePartsRenderer', () => {
         before.unmount()
         const late = mount()
         expect(screen.getAllByTestId('mock-markdown').map((node) => node.textContent)).toEqual(['A1', 'A2', 'B1'])
-        expect(screen.getByTestId('live-tool-group-header')).toHaveTextContent('message.tools.labels.edit')
+        expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
+        expect(within(screen.getByTestId('live-process-latest-row')).getByTestId('mock-message-tools')).toHaveAttribute(
+          'data-tool-name',
+          'Write'
+        )
         late.unmount()
         stop()
       }
@@ -2780,10 +2790,14 @@ describe('MessagePartsRenderer', () => {
           })
         )
         const [readHeader, editHeader] = screen.getAllByTestId('process-header')
-        const [read, edit] = screen.getAllByTestId('mock-message-tools')
         expect(screen.queryByTestId('child-tool-group')).toBeNull()
         expect(readHeader).toHaveTextContent('Processed')
         expect(editHeader).toHaveTextContent('Processing')
+        // Settled earlier group collapses automatically when the next group starts.
+        expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+        fireEvent.click(screen.getByTestId('completed-process-trigger'))
+        const [read, edit] = screen.getAllByTestId('mock-message-tools')
         expect(read).toHaveAttribute('data-tool-name', 'read')
         expect(edit).toHaveAttribute('data-tool-name', 'edit')
         expectNodeBefore(screen.getByText('First update'), read)
@@ -2850,8 +2864,10 @@ describe('MessagePartsRenderer', () => {
         screen.getByText('Second update').compareDocumentPosition(screen.getByText('Final answer')) &
           Node.DOCUMENT_POSITION_FOLLOWING
       ).toBeTruthy()
-      expect(screen.getAllByTestId('live-tool-group')).toHaveLength(2)
+      expect(screen.getAllByTestId('live-tool-group')).toHaveLength(1)
+      expect(screen.getAllByTestId('completed-process-trigger')).toHaveLength(1)
       expect(latestMainTextProps(5)?.isStreaming).toBe(true)
+      fireEvent.click(screen.getByTestId('completed-process-trigger'))
       expandCollapsedLiveToolGroups()
       expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
       expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Checking result')
@@ -2884,6 +2900,10 @@ describe('MessagePartsRenderer', () => {
       rerender(renderPartsTree(laterParts, pendingMessage, {}, agentConfig))
 
       expect(document.querySelector('[data-live-process-run]')).toBeNull()
+      // Earlier settled group collapses cleanly while the newly opened group stays expanded.
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+      fireEvent.click(screen.getByTestId('completed-process-trigger'))
       const [firstTool, secondTool] = screen.getAllByTestId('mock-message-tools')
       expectNodeBefore(firstTool, screen.getByText('answer in progress'))
       expectNodeBefore(screen.getByText('answer in progress'), secondTool)
@@ -2900,11 +2920,16 @@ describe('MessagePartsRenderer', () => {
       ] as unknown as CherryMessagePart[]
       renderParts(initialParts, pendingMessage)
 
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
       expect(screen.getByTestId('process-header')).toHaveTextContent('Processing · 1 second')
-      expect(screen.queryByTestId('mock-tool-group-content')).toBeNull()
+      expect(within(screen.getByTestId('live-process-latest-row')).getByTestId('mock-message-tools')).toHaveAttribute(
+        'data-tool-name',
+        'read'
+      )
       expect(screen.getByText('answer in progress')).toBeInTheDocument()
 
       expandClosedProcesses()
+      expect(screen.queryByTestId('live-process-latest-row')).toBeNull()
       expect(screen.getByTestId('mock-tool-group-content')).toHaveAttribute('data-count', '1')
     })
 
@@ -2955,10 +2980,15 @@ describe('MessagePartsRenderer', () => {
         msg({ status: 'pending' })
       )
 
-      expect(screen.getByTestId('live-tool-group-header')).toBeInTheDocument()
-      expect(screen.queryByTestId('mock-message-tools')).toBeNull()
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+      expect(within(screen.getByTestId('live-process-latest-row')).getByTestId('mock-message-tools')).toHaveAttribute(
+        'data-tool-name',
+        'webSearch'
+      )
 
       expandClosedProcesses()
+      expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Finding current sources')
       expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-tool-name', 'webSearch')
     })
 
@@ -3029,10 +3059,148 @@ describe('MessagePartsRenderer', () => {
       expandCollapsedLiveToolGroups()
       expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-status', 'error')
       expect(screen.getByTestId('process-header')).toHaveTextContent('stream.thinking')
-      expect(screen.getByTestId('process-header')).toHaveTextContent('1 failed')
+      expect(screen.getByTestId('process-header')).not.toHaveTextContent('1 failed')
       expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Recovering')
       expect(screen.getByTestId('mock-thinking-block')).toHaveAttribute('data-streaming', 'true')
       expect(screen.queryByTestId('mock-thinking-content')).toBeNull()
+    })
+
+    it('consolidates live intermediate commentary into one completed Processed group on settlement', () => {
+      activateTurn('streaming')
+      const agentConfig = {
+        ...defaultMessageRenderConfig,
+        expandLiveToolSteps: true,
+        keepLiveIntermediateAssistantText: true,
+        keepIntermediateAssistantText: false
+      }
+      const parts = [
+        { type: 'text', text: 'Inspecting files first.' },
+        toolPart('read-1', 'output-available', 'Read'),
+        { type: 'text', text: 'Applying the fix now.' },
+        toolPart('edit-1', 'input-available', 'Edit')
+      ] as unknown as CherryMessagePart[]
+
+      const { rerender } = renderParts(parts, msg({ status: 'pending' }), {}, agentConfig)
+
+      expect(screen.getByText('Inspecting files first.')).toBeVisible()
+      expect(screen.getByText('Applying the fix now.')).toBeVisible()
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+
+      finishTurn('done')
+      const settledParts = [
+        { type: 'text', text: 'Inspecting files first.' },
+        toolPart('read-1', 'output-available', 'Read'),
+        { type: 'text', text: 'Applying the fix now.' },
+        toolPart('edit-1', 'output-available', 'Edit'),
+        { type: 'text', text: 'Final verified answer.' }
+      ] as unknown as CherryMessagePart[]
+
+      rerender(renderPartsTree(settledParts, msg({ status: 'success' }), {}, agentConfig))
+
+      expect(screen.getAllByTestId('completed-process-trigger')).toHaveLength(1)
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.getByTestId('completed-process-trigger')).toHaveTextContent('Processed')
+      expect(screen.getByText('Final verified answer.')).toBeVisible()
+      expect(screen.queryByText('Inspecting files first.')).toBeNull()
+      expect(screen.queryByText('Applying the fix now.')).toBeNull()
+    })
+
+    it('keeps a consolidated completed group open when the user expanded a child step inside a later live group', () => {
+      activateTurn('streaming')
+      const agentConfig = {
+        ...defaultMessageRenderConfig,
+        expandLiveToolSteps: true,
+        keepLiveIntermediateAssistantText: true,
+        keepIntermediateAssistantText: false
+      }
+      const liveParts = [
+        { type: 'text', text: 'Inspecting files first.' },
+        toolPart('read-1', 'output-available', 'Read'),
+        { type: 'text', text: 'Checking tests next.' },
+        { type: 'reasoning', text: 'Inspecting failing test', state: 'done' },
+        toolPart('edit-1', 'input-available', 'Edit')
+      ] as unknown as CherryMessagePart[]
+
+      const { rerender } = renderParts(
+        liveParts,
+        msg({ status: 'pending', partIds: ['p0', 'p1', 'p2', 'p3', 'p4'] }),
+        {},
+        agentConfig
+      )
+
+      // Simulate the user actively opening a child step in the second live group before completion.
+      updateCachedMessageUiState('msg-1', (current) => ({
+        ...current,
+        disclosures: { ...current.disclosures, 'completed-process:p3\0reasoning:p3': true }
+      }))
+
+      finishTurn('done')
+      const settledParts = [
+        { type: 'text', text: 'Inspecting files first.' },
+        toolPart('read-1', 'output-available', 'Read'),
+        { type: 'text', text: 'Checking tests next.' },
+        { type: 'reasoning', text: 'Inspecting failing test', state: 'done' },
+        toolPart('edit-1', 'output-available', 'Edit'),
+        { type: 'text', text: 'Final verified answer.' }
+      ] as unknown as CherryMessagePart[]
+
+      rerender(
+        renderPartsTree(
+          settledParts,
+          msg({ status: 'success', partIds: ['p0', 'p1', 'p2', 'p3', 'p4', 'p5'] }),
+          {},
+          agentConfig
+        )
+      )
+
+      expect(screen.getAllByTestId('completed-process-trigger')).toHaveLength(1)
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Inspecting failing test')
+    })
+
+    it('unifies mid-turn model retries into the active process group header without duplicating RetryStatusBlock', () => {
+      activateTurn('streaming')
+      const retryPart = {
+        type: 'data-retry',
+        data: { state: 'retrying', modelId: 'claude-sonnet', attempt: 2, reason: 'http 503: overloaded' }
+      }
+      const parts = [toolPart('read-1', 'output-available', 'Read'), retryPart] as unknown as CherryMessagePart[]
+
+      const { rerender } = renderParts(parts, msg({ status: 'pending' }))
+
+      expect(screen.getByTestId('process-header')).toHaveTextContent('message.retry.status')
+      expect(screen.getByTestId('process-retry-reason')).toHaveTextContent('http 503: overloaded')
+      expect(screen.queryByTestId('retry-status')).toBeNull()
+
+      rerender(
+        renderPartsTree(
+          [
+            toolPart('read-1', 'output-available', 'Read'),
+            { type: 'data-retry', data: { state: 'settled' } }
+          ] as unknown as CherryMessagePart[],
+          msg({ status: 'pending' })
+        )
+      )
+
+      expect(screen.getByTestId('process-header')).toHaveTextContent('Processing')
+      expect(screen.queryByTestId('process-retry-reason')).toBeNull()
+    })
+
+    it('renders standalone RetryStatusBlock with visible reason when a retry happens before any process step', () => {
+      activateTurn('streaming')
+      renderParts(
+        [
+          {
+            type: 'data-retry',
+            data: { state: 'retrying', modelId: 'gpt-5', attempt: 1, reason: 'http 429: rate limit' }
+          }
+        ] as unknown as CherryMessagePart[],
+        msg({ status: 'pending' })
+      )
+
+      expect(screen.getByTestId('retry-status')).toBeInTheDocument()
+      expect(screen.getByTestId('retry-status-reason')).toHaveTextContent('http 429: rate limit')
     })
 
     it('treats awaiting approval as live even when the persisted message is success', () => {
@@ -3307,10 +3475,9 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
     })
 
-    it('resets a manual reasoning choice on preference changes without disturbing tool-only history', () => {
+    it('resets a manual pure-reasoning choice on preference changes without disturbing tool history', () => {
       const parts = [
         { type: 'reasoning', text: 'Check inputs', state: 'done' },
-        toolPart('read'),
         { type: 'text', text: 'Progress' },
         toolPart('edit')
       ] as CherryMessagePart[]
@@ -3415,14 +3582,18 @@ describe('MessagePartsRenderer', () => {
         { ...defaultMessageRenderConfig, expandToolSteps: false, expandLiveToolSteps: false }
       )
 
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
       expect(screen.getByTestId('process-header')).toBeInTheDocument()
-      expect(screen.queryByTestId('mock-message-tools')).toBeNull()
+      const previewTools = within(screen.getByTestId('live-process-latest-row')).getAllByTestId('mock-message-tools')
+      expect(previewTools).toHaveLength(1)
+      expect(previewTools[0]).toHaveAttribute('data-tool-name', 'edit')
 
       expandClosedProcesses()
+      expect(screen.queryByTestId('live-process-latest-row')).toBeNull()
       expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
     })
 
-    it('keeps mixed reasoning visible before any click when thinking auto-collapse is disabled', () => {
+    it('keeps mixed reasoning + tool groups auto-collapsed even when thinking auto-collapse is disabled', () => {
       renderParts(
         [
           { type: 'reasoning', text: 'Deep thought', state: 'done' },
@@ -3434,11 +3605,13 @@ describe('MessagePartsRenderer', () => {
         { ...defaultMessageRenderConfig, expandToolSteps: false, thoughtAutoCollapse: false }
       )
 
-      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
+      const trigger = screen.getByTestId('completed-process-trigger')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(trigger)
       expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Deep thought')
     })
 
-    it('applies the thinking preference even when older calls carry intent', () => {
+    it('does not let thoughtAutoCollapse reopen a mixed tool group carrying legacy intent', () => {
       const withIntent = (id: string) => ({ ...toolPart(id), input: { path: `${id}.txt`, intent: `check ${id}` } })
       const reasoning = { type: 'reasoning', text: 'Weighing the next step', state: 'done' }
       const parts = [
@@ -3465,8 +3638,94 @@ describe('MessagePartsRenderer', () => {
       expect(historyTrigger).toHaveAttribute('aria-expanded', 'false')
 
       rerender(renderPartsTree(parts, message, {}, config(false)))
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('auto-collapses an earlier settled mixed group when a new live group starts, even with thoughtAutoCollapse disabled', () => {
+      activateTurn('streaming')
+      const pendingMessage = msg({ id: 'msg-mixed-handoff', status: 'pending' })
+      const agentConfig = {
+        ...defaultMessageRenderConfig,
+        expandToolSteps: false,
+        expandLiveToolSteps: true,
+        keepLiveIntermediateAssistantText: true,
+        thoughtAutoCollapse: false
+      }
+      const firstGroupParts = [
+        { type: 'reasoning', text: 'Checking files', state: 'done' },
+        toolPart('read', 'output-available'),
+        { type: 'text', text: 'Moving to edit.' }
+      ] as unknown as CherryMessagePart[]
+
+      const { rerender } = renderParts(firstGroupParts, pendingMessage, {}, agentConfig)
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+
+      const secondGroupParts = [
+        ...firstGroupParts,
+        toolPart('edit', 'input-available')
+      ] as unknown as CherryMessagePart[]
+      rerender(renderPartsTree(secondGroupParts, pendingMessage, {}, agentConfig))
+
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+    })
+
+    it('keeps live Chat mixed reasoning + tool groups compact even when thoughtAutoCollapse is disabled', () => {
+      activateTurn('streaming')
+      renderParts(
+        [
+          { type: 'reasoning', text: 'Checking tools', state: 'done' },
+          toolPart('read', 'input-available')
+        ] as unknown as CherryMessagePart[],
+        msg({ id: 'msg-chat-mixed', status: 'pending' }),
+        {},
+        { ...defaultMessageRenderConfig, expandLiveToolSteps: false, thoughtAutoCollapse: false }
+      )
+
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('auto-expands a settled data-error group without trailing answer in the addressed live layout', async () => {
+      const ipc = projectionIpc()
+      const store = new MessageProjectionService()
+      const target = { kind: 'child', sessionId: 's-err', toolCallId: 'parent-err' } as const
+      const stop = store.subscribe(target, () => {})
+      const attachment = ipc.attachments[0]
+      const parts = [
+        toolPart('read', 'output-available'),
+        { type: 'data-error', data: { message: 'Stream aborted' } },
+        toolPart('edit', 'output-available')
+      ] as unknown as CherryMessagePart[]
+      const partIds = ['p0', 'p1', 'p2']
+      const row = { id: 'msg-addr-err', role: 'assistant' as const, parts, partIds }
+      await act(async () =>
+        attachment.resolve({
+          ...target,
+          active: true,
+          available: true,
+          canSubmit: true,
+          contextId: 'c-err',
+          revision: 0,
+          messages: [row]
+        })
+      )
+      activateTurn('streaming')
+
+      const rendered = render(
+        <ProjectionReaderProvider reader={store.partsFor(target)}>
+          {renderPartsTree(
+            parts,
+            msg({ id: 'msg-addr-err', status: 'pending', partIds, isBeforeLatestRunInput: true }),
+            {},
+            { ...defaultMessageRenderConfig, expandToolSteps: false, expandLiveToolSteps: false }
+          )}
+        </ProjectionReaderProvider>
+      )
+
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
-      expect(screen.getAllByTestId('mock-thinking-block')).toHaveLength(2)
+      expect(screen.getByTestId('process-header')).toHaveTextContent('Error')
+      rendered.unmount()
+      stop()
     })
 
     it('keeps a finished turn’s steps open when tool steps expand, until the user closes them', () => {
@@ -4219,13 +4478,12 @@ describe('MessagePartsRenderer', () => {
 
       expect(screen.getByTestId('process-header')).toHaveTextContent('Processing · 1 second')
       expect(screen.queryByTestId('child-tool-group')).toBeNull()
-      const exploreFold = screen.getByTestId('explore-tool-fold-trigger')
-      expect(exploreFold).toHaveTextContent('Read 2 files')
-      expect(exploreFold).toHaveAttribute('aria-expanded', 'false')
-      expect(screen.getAllByTestId('mock-message-tools').map((n) => n.getAttribute('data-tool-name'))).toEqual(['Edit'])
-
-      fireEvent.click(exploreFold)
-      expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(3)
+      expect(screen.queryByTestId('explore-tool-fold-trigger')).toBeNull()
+      expect(screen.getAllByTestId('mock-message-tools').map((n) => n.getAttribute('data-tool-name'))).toEqual([
+        'Read',
+        'Read',
+        'Edit'
+      ])
 
       tree.unmount()
       stop()

@@ -20,7 +20,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof Cher
 
 vi.mock('../../MessageListProvider', () => ({
   useOptionalMessageRenderConfig: () => ({ mathEnableSingleDollar: false }),
-  useOptionalMessageListActions: () => ({ navigateToRoute: mocks.navigateToRoute })
+  useOptionalMarkdownActions: () => ({ navigateToRoute: mocks.navigateToRoute })
 }))
 
 vi.mock('react-i18next', () => ({

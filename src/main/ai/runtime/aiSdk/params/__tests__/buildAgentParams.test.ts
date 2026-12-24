@@ -1063,8 +1063,8 @@ describe('buildAgentParams provider resolution', () => {
     { value: 'auto', withTools: true, expected: { type: 'auto' } },
     { value: 'any', withTools: true, expected: { type: 'any' } },
     { value: 'required', withTools: true, expected: { type: 'any' } },
-    { value: 'none', withTools: true, expected: undefined },
-    { value: 'any', withTools: true, override: 'none' as const, expected: undefined },
+    { value: 'none', withTools: true, expected: { type: 'none' } },
+    { value: 'any', withTools: true, override: 'none' as const, expected: { type: 'none' } },
     { value: 'any', withTools: true, override: 'auto' as const, expected: { type: 'auto' } },
     { value: 'any', withTools: true, streaming: true, expected: { type: 'any' } },
     { value: 'any', withTools: true, streaming: true, stepChoice: 'auto' as const, expected: { type: 'auto' } },
@@ -2606,6 +2606,138 @@ describe('buildAgentParams standard model parameters', () => {
     expect(result.options.providerOptions).toMatchObject({ anthropic: { thinking: { type: 'adaptive' } } })
     expect(result.options.maxOutputTokens).toBe(10_000)
   })
+
+  // Catches @ai-sdk/anthropic adding its 1024-token default budget on top of maxOutputTokens when thinking.type === 'enabled' omits budgetTokens (#29714).
+  it('subtracts @ai-sdk/anthropic default 1024-token budget when enabled thinking omits budgetTokens', async () => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'anthropic', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const longcatProvider = makeProvider({
+      id: 'longcat',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+          adapterFamily: 'anthropic',
+          baseUrl: 'https://api.longcat.chat/anthropic'
+        }
+      }
+    })
+    const longcatModel = makeModel({
+      id: 'longcat::LongCat-2.5',
+      providerId: 'longcat',
+      apiModelId: 'LongCat-2.5',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      contextWindow: 1_048_576,
+      maxOutputTokens: 262_144,
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'toggle' }],
+        selectableEfforts: ['none', 'auto']
+      }
+    })
+
+    // 1. Work / API Gateway callOverrides path
+    const gatewayResult = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        callOverrides: {
+          maxOutputTokens: 262_144,
+          providerOptions: { anthropic: { thinking: { type: 'enabled' } } }
+        }
+      },
+      signal: undefined,
+      provider: longcatProvider,
+      model: longcatModel
+    })
+
+    expect(gatewayResult.options.maxOutputTokens).toBe(261_120)
+
+    // Verify end-to-end against real @ai-sdk/anthropic serialization: wire max_tokens must stay <= 262144.
+    let wireBody: Record<string, unknown> | undefined
+    const sdkModel = createAnthropic({
+      apiKey: 'test',
+      baseURL: 'https://api.longcat.chat/anthropic/v1',
+      fetch: async (_url, init) => {
+        wireBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+        return new Response(
+          JSON.stringify({
+            id: 'msg_test',
+            type: 'message',
+            role: 'assistant',
+            model: 'LongCat-2.5',
+            content: [{ type: 'text', text: 'ok' }],
+            stop_reason: 'end_turn',
+            stop_sequence: null,
+            usage: { input_tokens: 1, output_tokens: 1 }
+          }),
+          { headers: { 'content-type': 'application/json' } }
+        )
+      }
+    })('LongCat-2.5')
+    await sdkModel.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      maxOutputTokens: gatewayResult.options.maxOutputTokens,
+      providerOptions: gatewayResult.options.providerOptions
+    })
+    expect(wireBody).toMatchObject({
+      max_tokens: 262_144,
+      thinking: { type: 'enabled', budget_tokens: 1024 }
+    })
+
+    // 2. Direct chat path using LongCat's toggle reasoning profile (auto vs none)
+    const autoResult = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider: longcatProvider,
+      model: longcatModel,
+      assistant: makeAssistant({ settings: { enableMaxTokens: false, reasoning_effort: 'auto' } })
+    })
+    expect(autoResult.options.providerOptions).toMatchObject({ anthropic: { thinking: { type: 'enabled' } } })
+    expect(autoResult.options.maxOutputTokens).toBe(261_120)
+
+    const offResult = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider: longcatProvider,
+      model: longcatModel,
+      assistant: makeAssistant({ settings: { enableMaxTokens: false, reasoning_effort: 'none' } })
+    })
+    expect(offResult.options.providerOptions).toMatchObject({ anthropic: { thinking: { type: 'disabled' } } })
+    expect(offResult.options.maxOutputTokens).toBe(262_144)
+  })
+
+  it('keeps explicit zero budgetTokens and non-Anthropic enabled thinking unadjusted', async () => {
+    const { provider: anthropicProvider, model: anthropicModel } = makeSetup(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 262_144)
+    const zeroBudget = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        callOverrides: {
+          maxOutputTokens: 262_144,
+          providerOptions: { anthropic: { thinking: { type: 'enabled', budgetTokens: 0 } } }
+        }
+      },
+      signal: undefined,
+      provider: anthropicProvider,
+      model: anthropicModel
+    })
+    expect(zeroBudget.options.maxOutputTokens).toBe(262_144)
+
+    const { provider: chatProvider, model: chatModel } = makeSetup(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 262_144)
+    const chatEnabled = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        callOverrides: {
+          maxOutputTokens: 262_144,
+          providerOptions: { openai: { thinking: { type: 'enabled' } } }
+        }
+      },
+      signal: undefined,
+      provider: chatProvider,
+      model: chatModel
+    })
+    expect(chatEnabled.options.maxOutputTokens).toBe(262_144)
+  })
 })
 
 describe.each(['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-opus-4-6', 'claude-sonnet-4-5'] as const)(
@@ -3438,8 +3570,22 @@ describe('buildAgentParams Gemini 4 requests', () => {
     ['gemini-4-hydrogen', 'medium'],
     ['gemini-4-hydrogen', 'high'],
     ['gemini-4-hydrogen', 'xhigh'],
-    ['gemini-4-hydrogen', undefined]
+    ['gemini-4-hydrogen', undefined],
+    ['gemini-helium', 'minimal'],
+    ['gemini-helium', 'low'],
+    ['gemini-helium', 'medium'],
+    ['gemini-helium', 'high'],
+    ['gemini-helium', undefined]
   ] as const)('serializes %s thinking=%s without sampling, budget, or explicit cache fields', async (id, effort) => {
+    const isHelium = id === 'gemini-helium'
+    const isHydrogen = id === 'gemini-4-hydrogen'
+    const selectableEfforts = [
+      ...(isHelium ? (['minimal'] as const) : []),
+      ...(['low', 'medium', 'high'] as const),
+      ...(isHydrogen ? (['xhigh'] as const) : [])
+    ]
+    const defaultEffort = isHelium || isHydrogen ? 'high' : 'medium'
+    const maxOutputTokens = isHelium ? 65_536 : 131_072
     let body: Record<string, any> | undefined
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: {
@@ -3465,7 +3611,7 @@ describe('buildAgentParams Gemini 4 requests', () => {
           temperature: 0.7,
           topP: 0.9,
           topK: 40,
-          maxOutputTokens: 131_072,
+          maxOutputTokens,
           providerOptions: { google: { cachedContent: 'cachedContents/old' } }
         }
       },
@@ -3477,15 +3623,9 @@ describe('buildAgentParams Gemini 4 requests', () => {
         apiModelId: id,
         capabilities: [MODEL_CAPABILITY.REASONING],
         reasoning: {
-          controls: [
-            {
-              kind: 'effort',
-              values: id === 'gemini-4-hydrogen' ? ['low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high'],
-              default: id === 'gemini-4-hydrogen' ? 'high' : 'medium'
-            }
-          ],
-          defaultEffort: id === 'gemini-4-hydrogen' ? 'high' : 'medium',
-          selectableEfforts: id === 'gemini-4-hydrogen' ? ['low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high']
+          controls: [{ kind: 'effort', values: selectableEfforts, default: defaultEffort }],
+          defaultEffort,
+          selectableEfforts
         }
       }),
       assistant: makeAssistant({ settings: { reasoning_effort: effort } })
@@ -3505,7 +3645,7 @@ describe('buildAgentParams Gemini 4 requests', () => {
         providerOptions: result.options.providerOptions
       })
     ).rejects.toThrow('request captured')
-    expect(body?.generationConfig).toMatchObject({ maxOutputTokens: 131_072 })
+    expect(body?.generationConfig).toMatchObject({ maxOutputTokens })
     if (effort) expect(body?.generationConfig.thinkingConfig).toMatchObject({ thinkingLevel: effort })
     else expect(body?.generationConfig).not.toHaveProperty('thinkingConfig')
     for (const name of ['temperature', 'topP', 'topK']) expect(body?.generationConfig).not.toHaveProperty(name)

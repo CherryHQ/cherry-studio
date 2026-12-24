@@ -2393,7 +2393,7 @@ export default function ComposerSurfaceRuntime({
 
   const unifiedPanelAvailable = useMemo(() => {
     // Recompute when runtime launchers register or unregister.
-    void toolLaunchersVersion
+    toolLaunchersVersion
     if (!quickPanelEnabled || (!isCompact && !quickPanelReady)) return false
 
     return hasUnifiedQuickPanelRootContent(getToolLaunchers?.() ?? [], {
@@ -2735,12 +2735,12 @@ export default function ComposerSurfaceRuntime({
                 {leftControls}
               </div>
             )}
-            <div className={cn('flex flex-row items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
+            <div className={cn('flex flex-row items-center gap-0.5', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
               {isCompact ? compactControls : null}
               <div
                 data-composer-fit-group=""
                 className={cn(
-                  'flex items-center gap-1',
+                  'flex items-center',
                   isCompact ? 'shrink-0' : '-m-[3px] min-w-0 shrink overflow-hidden p-[3px]'
                 )}>
                 {sendAccessoryElement}

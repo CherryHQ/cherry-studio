@@ -9,6 +9,7 @@ import { cn } from '@renderer/utils/style'
 
 import { useOptionalRightPanelState } from '../panes/Shell'
 import { ChatAppShell } from './ChatAppShell'
+import { ConversationTopBarLayout } from './ConversationTopBarLayout'
 import { ConversationTopBarPortalProvider } from './ConversationTopBarPortal'
 import type { ChatPanePosition } from './paneLayout'
 
@@ -23,6 +24,7 @@ export interface ConversationShellProps {
   renderMainHeader?: (topBar: ReactNode) => ReactNode
   hideLeftPane?: boolean
   topBar?: ReactNode
+  topBarCenter?: ReactNode
   topRightTool?: ReactNode
   showTopRightToolWhenPaneOpen?: boolean
   center: ReactNode
@@ -53,6 +55,7 @@ export default function ConversationShell({
   renderMainHeader,
   hideLeftPane,
   topBar,
+  topBarCenter,
   topRightTool,
   showTopRightToolWhenPaneOpen = false,
   center,
@@ -77,16 +80,18 @@ export default function ConversationShell({
     ? 'bg-(--shell-minimal-conversation-translucent)'
     : 'bg-(--shell-minimal-conversation-surface)'
 
-  const resolvedTopBar = topRightTool ? (
-    <ConversationShellTopBar
-      topRightTool={topRightTool}
-      showTopRightToolWhenPaneOpen={showTopRightToolWhenPaneOpen}
-      bottomPaneMaximized={bottomPaneMaximized}>
-      {topBar}
-    </ConversationShellTopBar>
-  ) : (
-    topBar
-  )
+  const resolvedTopBar =
+    topRightTool || topBarCenter ? (
+      <ConversationShellTopBar
+        center={topBarCenter}
+        topRightTool={topRightTool}
+        showTopRightToolWhenPaneOpen={showTopRightToolWhenPaneOpen}
+        bottomPaneMaximized={bottomPaneMaximized}>
+        {topBar}
+      </ConversationShellTopBar>
+    ) : (
+      topBar
+    )
   return (
     <div
       id={id}
@@ -134,6 +139,7 @@ export default function ConversationShell({
 }
 
 type TopBarProps = {
+  center?: ReactNode
   topRightTool?: ReactNode
   showTopRightToolWhenPaneOpen: boolean
   bottomPaneMaximized?: boolean
@@ -141,6 +147,7 @@ type TopBarProps = {
 }
 
 const ConversationShellTopBar = ({
+  center,
   topRightTool,
   showTopRightToolWhenPaneOpen,
   bottomPaneMaximized = false,
@@ -152,24 +159,25 @@ const ConversationShellTopBar = ({
   const minimalHome = useIsMinimalHome()
   const shouldShowTopRightTool = !maximized && (!open || (showTopRightToolWhenPaneOpen && !minimalHome))
   return (
-    <div data-conversation-shell-topbar className="relative flex h-fit w-full min-w-0 items-center">
-      <div data-conversation-shell-topbar-content className="min-w-0 flex-1">
-        {children}
-      </div>
-      {shouldShowTopRightTool && (
-        <div
-          data-conversation-shell-topbar-right
-          data-navbar-right-occupant
-          className={cn(
-            'z-20 flex h-(--navbar-height) shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]',
-            minimalHome && '[--muted-foreground:var(--foreground)]'
-          )}>
-          {topRightTool}
-        </div>
-      )}
-      {shouldShowTopRightTool && (
-        <div data-conversation-shell-right-spacer aria-hidden="true" className="w-2 shrink-0" />
-      )}
-    </div>
+    <ConversationTopBarLayout
+      center={center}
+      end={
+        shouldShowTopRightTool && (
+          <>
+            <div
+              data-conversation-shell-topbar-right
+              data-navbar-right-occupant
+              className={cn(
+                'z-20 flex h-(--navbar-height) shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]',
+                minimalHome && '[--muted-foreground:var(--foreground)]'
+              )}>
+              {topRightTool}
+            </div>
+            <div data-conversation-shell-right-spacer aria-hidden="true" className="w-2 shrink-0" />
+          </>
+        )
+      }>
+      {children}
+    </ConversationTopBarLayout>
   )
 }

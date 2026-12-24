@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { ArrowUpRight, MessagesSquare, Sparkle, Target, Terminal } from 'lucide-react'
+import { ArrowUpRight, MessagesSquare, Sparkle, Terminal } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -36,32 +36,18 @@ interface Props {
   isGroupContextMessage?: boolean
   showModelIdentity?: boolean
   showHeader?: boolean
+  /** Off drops the avatar column and the author name. The model, badges, and context mark stay in the header. */
+  showAuthor?: boolean
   actionsSlot?: ReactNode
   contentSlot?: ReactNode
   footerSlot?: ReactNode
-}
-
-const GoalRoundBadge: FC<{ round: number }> = ({ round }) => {
-  const { t } = useTranslation()
-  const label = t('agent.session_turn_origin.goal_round', { round })
-  const [labelRef, labelOverflows] = useTextOverflow<HTMLSpanElement>(label)
-  return (
-    <Tooltip content={label} isOpen={labelOverflows ? undefined : false}>
-      <span className="text-foreground-tertiary flex h-5 max-w-[min(18rem,45vw)] min-w-0 items-center gap-1 text-xs">
-        <Target aria-hidden="true" className="size-3.5 shrink-0" />
-        <span ref={labelRef} className="min-w-0 truncate">
-          {label}
-        </span>
-      </span>
-    </Tooltip>
-  )
 }
 
 export const AgentSessionDeliveryBadge: FC<{
   delivery: NonNullable<MessageListItem['delivery']>
 }> = ({ delivery }) => {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('frame')
   const senderSessionLabel = delivery.senderSnapshot?.sessionName.trim() || delivery.sender.sessionId
   const senderAgentLabel = delivery.senderSnapshot?.agentName.trim() || delivery.sender.agentId
   const senderLabel = t('agent.session_delivery.from', {
@@ -122,7 +108,10 @@ const LiveCherryMessageAvatar: FC<{
 }> = memo(({ message, avatar, fallback, onErrorCapture }) => {
   const liveParts = useMessageParts(message.id)
   const activityState = useOptionalMessageListItemActivityState(message)
-  const isTurnActive = activityState.isProcessing || activityState.isStreamLive || message.status === 'pending'
+  // Turn-aware flags, not raw message status: after Stop the topic turn is terminal
+  // even while a stale pending row is still being replaced by history.
+  const isTurnActive = activityState.isActiveTurnProcessing || activityState.isStreamLive
+  const isTerminalStatus = message.status === 'paused' || message.status === 'error' || message.status === 'success'
   const prevActiveRef = useRef(isTurnActive)
   const [justCompleted, setJustCompleted] = useState(false)
 
@@ -149,7 +138,7 @@ const LiveCherryMessageAvatar: FC<{
     <MessageAvatar
       avatar={avatar}
       cherryState={cherryState}
-      animated={isTurnActive || justCompleted}
+      animated={(isTurnActive && !isTerminalStatus) || justCompleted}
       fallback={fallback}
       onErrorCapture={onErrorCapture}
     />
@@ -165,12 +154,13 @@ const MessageHeader: FC<Props> = memo(
     isGroupContextMessage,
     showModelIdentity = false,
     showHeader = true,
+    showAuthor = true,
     actionsSlot,
     contentSlot,
     footerSlot
   }) => {
     const { theme } = useTheme()
-    const actions = useMessageListActions()
+    const actions = useMessageListActions('frame')
     const meta = useMessageListMeta()
     const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
     const simplified = renderConfig.presentation === 'simplified'
@@ -216,14 +206,8 @@ const MessageHeader: FC<Props> = memo(
 
     const isAssistantMessage = message.role === 'assistant'
     const delivery = message.delivery
-    const goalRound = isAssistantMessage && message.turnOrigin?.kind === 'goal-round' ? message.turnOrigin.round : null
     const headerVisible =
-      showHeader &&
-      (!simplified ||
-        goalRound !== null ||
-        (!isAssistantMessage && !!delivery) ||
-        isGroupContextMessage ||
-        !!actionsSlot)
+      showHeader && (!simplified || (!isAssistantMessage && !!delivery) || isGroupContextMessage || !!actionsSlot)
     const hiddenContentHoverClass = isAssistantMessage
       ? 'group-hover/header:opacity-100'
       : 'group-hover/message:opacity-100'
@@ -274,37 +258,37 @@ const MessageHeader: FC<Props> = memo(
     return (
       <div
         className={`${headerVisible ? 'message-header' : 'message-continuation'} group/header relative flex gap-2.5 ${hasBodySlot ? 'mb-0 items-start' : 'mb-2 items-center'}`}>
-        {!simplified &&
-          (!showHeader ? (
-            <span aria-hidden className="w-9 shrink-0" />
-          ) : message.role === 'system' ? (
-            <MessageAvatarFrame className="bg-muted text-muted-foreground">
-              <Terminal className={MESSAGE_MODEL_AVATAR_ICON_CLASS} aria-hidden="true" />
-            </MessageAvatarFrame>
-          ) : openProfile ? (
-            <button
-              type="button"
-              aria-label={t('chat.profile_pane.open', { name: isAssistantMessage ? authorName || username : username })}
-              onClick={() => void openProfile()}
-              className="shrink-0 cursor-pointer rounded-full transition-opacity hover:opacity-80">
-              {avatar}
-            </button>
-          ) : (
-            avatar
-          ))}
+        {simplified || !showAuthor ? null : !showHeader ? (
+          <span aria-hidden className="w-9 shrink-0" />
+        ) : message.role === 'system' ? (
+          <MessageAvatarFrame className="bg-muted text-muted-foreground">
+            <Terminal className={MESSAGE_MODEL_AVATAR_ICON_CLASS} aria-hidden="true" />
+          </MessageAvatarFrame>
+        ) : openProfile ? (
+          <button
+            type="button"
+            aria-label={t('chat.profile_pane.open', { name: isAssistantMessage ? authorName || username : username })}
+            onClick={() => void openProfile()}
+            className="shrink-0 cursor-pointer rounded-full transition-opacity hover:opacity-80">
+            {avatar}
+          </button>
+        ) : (
+          avatar
+        )}
         <div
           className={hasBodySlot ? 'message-body-column flex min-h-0 min-w-0 flex-1 flex-col' : 'flex min-w-0 flex-1'}>
           {headerVisible && (
             <div key="identity" className="flex w-full min-w-0 items-center gap-1.5">
-              {!simplified && (
+              {!simplified && showAuthor && (
                 <span
                   className="truncate text-[14.5px] leading-5 font-semibold"
-                  style={{ color: isBubbleStyle && theme === 'dark' ? 'white' : 'var(--foreground)' }}>
+                  style={{
+                    color: isBubbleStyle && theme === 'dark' ? 'white' : 'var(--foreground)'
+                  }}>
                   {username}
                 </span>
               )}
               {!isAssistantMessage && delivery && <AgentSessionDeliveryBadge delivery={delivery} />}
-              {goalRound !== null && <GoalRoundBadge round={goalRound} />}
               {!simplified && isAssistantMessage && showModelIdentity && displayModelName && (
                 <span className="text-foreground-tertiary flex min-w-0 shrink items-center gap-1 text-xs leading-5">
                   <span aria-hidden="true" className="shrink-0">
@@ -344,7 +328,7 @@ const MessageHeader: FC<Props> = memo(
           {contentSlot && (
             <div
               key="body"
-              className={`message-body-content min-h-0 max-w-full min-w-0 flex-1 ${headerVisible ? 'mt-2' : ''}`}>
+              className={`message-body-content min-h-0 max-w-full min-w-0 flex-1 ${headerVisible ? 'mt-2' : isMultiSelectMode ? 'pr-8' : ''}`}>
               {contentSlot}
             </div>
           )}

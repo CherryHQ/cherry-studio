@@ -187,6 +187,18 @@ describe('inferReasoningControls (ingest-time heuristics)', () => {
   })
 
   it.each([
+    'qwen3-8-flash:free',
+    'qwen/qwen3-8-flash:free',
+    'qwen3-8-flash(free)',
+    'qwen3-8-flash:cloud',
+    'kimi-k3:free'
+  ])('ignores listing suffixes when inferring controls for %s', (id) => {
+    const canonical = id.replace(/^.*\//, '').replace(/(?::free|\(free\)|:cloud)$/, '')
+    expect(inferReasoningControls(canonical)).toBeDefined()
+    expect(inferReasoningControls(id)).toEqual(inferReasoningControls(canonical))
+  })
+
+  it.each([
     'acme-reasoner-v1', // unknown family
     'deepseek-r1', // fixed reasoning — no knob
     'grok-4-fast', // the on/off knob is OpenRouter-only, not a model property

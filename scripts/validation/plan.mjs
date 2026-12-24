@@ -39,6 +39,7 @@ export const testProjects = [
   'web-search',
   'scripts',
   'agent-runtime',
+  'agent-runtime-pi',
   'agent-runtime-pi-acp',
   'agent-runtime-pi-durable',
   'agent-runtime-acp',
@@ -84,6 +85,7 @@ export const checkTasks = {
       }
     ])
   ),
+  'types-agent-runtime-pi': { group: 'types', args: ['--filter', '@cherrystudio/agent-runtime-pi', 'typecheck'] },
   'types-agent-runtime-pi-acp': {
     group: 'types',
     args: ['--filter', '@cherrystudio/agent-runtime-pi-acp', 'typecheck']
@@ -121,6 +123,7 @@ const consumers = {
   aiCore: ['aiCore', 'main', 'preload', 'renderer'],
   'agent-runtime': [
     'agent-runtime',
+    'agent-runtime-pi',
     'agent-runtime-pi-acp',
     'agent-runtime-pi-durable',
     'agent-runtime-acp',
@@ -129,6 +132,7 @@ const consumers = {
   ],
   'agent-runtime-pi-durable': ['agent-runtime-pi-durable', 'main'],
   'agent-runtime-acp': ['agent-runtime-acp', 'agent-runtime-pi-acp', 'main'],
+  'agent-runtime-pi': ['agent-runtime-pi'],
   'agent-runtime-pi-acp': ['agent-runtime-pi-acp', 'main'],
   ...Object.fromEntries(acpAdapters.map((name) => [name, ['main', 'renderer', 'shared']])),
   'agent-runtime-codex': ['agent-runtime-codex', 'shared', 'renderer', 'main'],
@@ -247,6 +251,7 @@ export function createPlan(files, fullReason) {
     for (const adapter of acpAdapters) {
       if (scope === adapter || affected.includes('agent-runtime-acp')) add('types-' + adapter, file)
     }
+    if (affected.includes('agent-runtime-pi')) add('types-agent-runtime-pi', file)
     if (affected.includes('agent-runtime-pi-acp')) add('types-agent-runtime-pi-acp', file)
     if (affected.includes('agent-runtime-acp')) add('types-agent-runtime-acp', file)
     if (affected.includes('agent-runtime')) add('types-agent-runtime', file)

@@ -15,6 +15,7 @@ export {
   buildResolvedIconTypeMenuAction,
   renderAgentEntityIcon,
   renderAssistantEntityIcon,
+  supportsAgentAvatarState,
   RESOURCE_ICON_TYPE_OPTIONS
 } from './resourceEntityIcon'
 export type {

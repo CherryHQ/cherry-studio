@@ -26,7 +26,7 @@ const auxiliaryTopicHandlers = {
 // Each negative case changes one dimension of this valid shape.
 // ============================================================================
 
-const _p1_new: HandlersFor<TopicSchemas> = {
+export const _p1_new: HandlersFor<TopicSchemas> = {
   '/topics': { GET: ok, POST: ok },
   '/topics/:id': { GET: ok, PATCH: ok, DELETE: async () => undefined },
   '/topics/latest': { GET: ok },
@@ -44,7 +44,7 @@ const _p1_new: HandlersFor<TopicSchemas> = {
 // ============================================================================
 
 // @ts-expect-error - all '/topics/:id*' paths missing
-const _n1_new: HandlersFor<TopicSchemas> = {
+export const _n1_new: HandlersFor<TopicSchemas> = {
   '/topics': { GET: ok, POST: ok }
 }
 
@@ -53,7 +53,7 @@ const _n1_new: HandlersFor<TopicSchemas> = {
 // exhaustiveness must reject this.
 // ============================================================================
 
-const _n2_new: HandlersFor<TopicSchemas> = {
+export const _n2_new: HandlersFor<TopicSchemas> = {
   '/topics': { GET: ok, POST: ok },
   // @ts-expect-error - DELETE missing on '/topics/:id'
   '/topics/:id': { GET: ok, PATCH: ok },
@@ -72,7 +72,7 @@ const _n2_new: HandlersFor<TopicSchemas> = {
 // property check must reject this.
 // ============================================================================
 
-const _n3_new: HandlersFor<TopicSchemas> = {
+export const _n3_new: HandlersFor<TopicSchemas> = {
   '/topics': { GET: ok, POST: ok },
   '/topics/:id': { GET: ok, PATCH: ok, DELETE: async () => undefined },
   '/topics/latest': { GET: ok },
@@ -93,7 +93,7 @@ const _n3_new: HandlersFor<TopicSchemas> = {
 // looked at ApiPaths would incorrectly accept it.
 // ============================================================================
 
-const _n4_new: HandlersFor<TopicSchemas> = {
+export const _n4_new: HandlersFor<TopicSchemas> = {
   '/topics': { GET: ok, POST: ok },
   '/topics/:id': { GET: ok, PATCH: ok, DELETE: async () => undefined },
   '/topics/latest': { GET: ok },
@@ -114,7 +114,7 @@ const _n4_new: HandlersFor<TopicSchemas> = {
 // rejected even though it is a valid HTTP method elsewhere.
 // ============================================================================
 
-const _n5_new: HandlersFor<TopicSchemas> = {
+export const _n5_new: HandlersFor<TopicSchemas> = {
   '/topics': {
     GET: ok,
     POST: ok,
@@ -137,12 +137,12 @@ const _n5_new: HandlersFor<TopicSchemas> = {
 // for `/topics/:id`; accessing `params.wrongKey` must be rejected.
 // ============================================================================
 
-const _n6_new: HandlersFor<TopicSchemas> = {
+export const _n6_new: HandlersFor<TopicSchemas> = {
   '/topics': { GET: ok, POST: ok },
   '/topics/:id': {
     GET: async ({ params }) => {
       // @ts-expect-error - 'wrongKey' does not exist on params (only 'id' does)
-      void params.wrongKey
+      params.wrongKey
       return {} as any
     },
     PATCH: ok,
@@ -164,12 +164,12 @@ const _n6_new: HandlersFor<TopicSchemas> = {
 // the DTO must be rejected.
 // ============================================================================
 
-const _n7_new: HandlersFor<TopicSchemas> = {
+export const _n7_new: HandlersFor<TopicSchemas> = {
   '/topics': {
     GET: ok,
     POST: async ({ body }) => {
       // @ts-expect-error - 'nonExistentField' is not part of CreateTopicDto
-      void body?.nonExistentField
+      body?.nonExistentField
       return {} as any
     }
   },
@@ -183,13 +183,3 @@ const _n7_new: HandlersFor<TopicSchemas> = {
   '/topics/order:batch': { PATCH: async () => undefined },
   ...auxiliaryTopicHandlers
 }
-
-// Prevent "declared but never used" diagnostics — these are type-level probes.
-void _p1_new
-void _n1_new
-void _n2_new
-void _n3_new
-void _n4_new
-void _n5_new
-void _n6_new
-void _n7_new

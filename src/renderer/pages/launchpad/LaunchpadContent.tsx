@@ -242,7 +242,7 @@ export function LaunchpadContent({
   const { apps, miniApps: sortedMiniApps, reorderApps } = useLaunchpadCatalog(pinned)
   const uiPluginSnapshot = useUiPluginRegistrySnapshot(uiPluginRegistry)
   const pluginPageEntries = useMemo(() => {
-    void uiPluginSnapshot.version
+    uiPluginSnapshot.version
     return uiPluginRegistry.getExtensions(appLaunchpadPageSlot)
   }, [uiPluginSnapshot.version])
   const pluginPageIds = useMemo(() => pluginPageEntries.map((entry) => entry.pluginId), [pluginPageEntries])
@@ -371,7 +371,7 @@ export function LaunchpadContent({
   )
 
   const pluginPageItems = useMemo(() => {
-    void pluginI18nVersion
+    pluginI18nVersion
     return pluginPageEntries.map((entry) => {
       const url = buildPluginPageUrl(entry.pluginId, entry.contribution.id)
       const resourceId = encodePluginPageShortcutResourceId(entry.pluginId, entry.contribution.id)

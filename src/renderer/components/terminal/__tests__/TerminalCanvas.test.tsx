@@ -530,6 +530,47 @@ it('keeps a user terminal writable without a return action when no Agent is conn
   await waitFor(() => expect(stdin).toBe('pwd'))
 })
 
+it('shows the Agent avatar and hands control to a human from the terminal footer', async () => {
+  const user = userEvent.setup()
+  controlling = false
+  current = { ...current, control: { kind: 'agent', context: resource.context } }
+  const actions: string[] = []
+  const original = window.api.ipcApi.request
+  window.api.ipcApi.request = vi.fn(async (route, payload) => {
+    if (route === 'terminal.action') actions.push((payload as InputFor<'terminal.action'>).action.kind)
+    return original(route, payload)
+  })
+  const view = render(
+    <TerminalCanvas
+      onClose={() => {}}
+      resource={current}
+      active
+      agentAvatar="https://example.com/agent.png"
+      onResource={() => {}}
+    />
+  )
+  const bar = await screen.findByTestId('terminal-control-bar')
+  expect(bar).toHaveTextContent(t('terminal.agent_active'))
+  expect(view.container.querySelector('img[src="https://example.com/agent.png"]')).not.toBeNull()
+  await user.click(screen.getByRole('button', { name: t('terminal.handover_to_human') }))
+  await waitFor(() => expect(actions).toContain('take-control'))
+})
+
+it('offers returning a user-controlled terminal to the connected Agent', async () => {
+  const user = userEvent.setup()
+  const actions: string[] = []
+  const original = window.api.ipcApi.request
+  window.api.ipcApi.request = vi.fn(async (route, payload) => {
+    if (route === 'terminal.action') actions.push((payload as InputFor<'terminal.action'>).action.kind)
+    return original(route, payload)
+  })
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  await input()
+  expect(screen.getByTestId('terminal-control-bar')).toHaveTextContent(t('terminal.user_control'))
+  await user.click(screen.getByRole('button', { name: t('terminal.return_control') }))
+  await waitFor(() => expect(actions).toContain('return-control'))
+})
+
 it('removes the return action after the Agent disconnects without disabling user input', async () => {
   render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
   const area = await input()

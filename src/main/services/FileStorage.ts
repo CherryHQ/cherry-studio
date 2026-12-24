@@ -29,7 +29,7 @@ import { t } from '@main/i18n'
 import { assertOutsideManagedStorageMutation } from '@main/services/file'
 import { getFileType } from '@main/utils/file'
 import { extractLegacyDocText } from '@main/utils/legacyDoc'
-import { checkName, getName, readTextFileWithAutoEncoding, sanitizeFilename } from '@main/utils/legacyFile'
+import { checkName, getName, readTextFileWithAutoEncoding } from '@main/utils/legacyFile'
 import { tryExtractLegacyXlsText } from '@main/utils/legacyXls'
 import type { FileMetadata } from '@shared/data/types/legacyFile'
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -348,7 +348,7 @@ class FileStorage {
     // `finalName` is deduplicated by `getName`, so it never exists on disk.
     // `exists` must report whether the *requested* name is already taken,
     // which is what the notes rename flow relies on.
-    const requestedPath = path.join(dirPath, sanitizeFilename(safeName) + (isFile ? '.md' : ''))
+    const requestedPath = path.join(dirPath, getName(dirPath, safeName, isFile, false) + (isFile ? '.md' : ''))
     const exists = fs.existsSync(requestedPath)
 
     logger.debug(`File name guard: ${fileName} -> ${finalName}, exists: ${exists}`)
