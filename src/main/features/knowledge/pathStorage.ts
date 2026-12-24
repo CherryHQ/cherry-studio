@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { t } from '@main/i18n'
 import {
   copy,
   ensureDir,
@@ -432,5 +433,5 @@ async function assertTargetAvailable(destPath: AbsoluteFilePath): Promise<void> 
     throw error
   }
 
-  throw new Error(`Knowledge file already exists: ${destPath}`)
+  throw new Error(t('knowledge.file.already_exists', { path: destPath }))
 }

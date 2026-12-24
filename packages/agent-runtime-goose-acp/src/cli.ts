@@ -1,6 +1,8 @@
 import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 
 export const gooseCli = {
+  processSharing: 'session-mcp',
+  capabilities: { mcpTransports: ['http', 'stdio'], resumeSemantics: { mcpServersMode: 'merge' } },
   id: 'goose',
   credentialScope: 'provider',
   permissionMode: {
@@ -8,6 +10,8 @@ export const gooseCli = {
     labels: { auto: 'bypassPermissions' }
   },
   modelEndpoints: ['anthropic-messages', 'openai-responses', 'openai-chat-completions'],
+  modelSupport: { endpoints: ['anthropic-messages', 'openai-responses', 'openai-chat-completions'] },
+  launchBinding: { kind: 'environment' },
   terminalArgs: ['session'],
   modelConfig: {
     tool: 'goose',

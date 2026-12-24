@@ -128,14 +128,28 @@ describe('Session tree populated branch upgrade', () => {
     applyMigrations(dbh.db, resolveMigrationsPath())
     expect(readAgentSessionPath(dbh.db, 'flat').map((row) => row.id)).toEqual(['a', 'b'])
     for (const row of before) {
+      const expected = { ...(row as Record<string, unknown>) }
+      delete expected.runtime_resume_token
       expect(dbh.sqlite.prepare('SELECT * FROM agent_session_message WHERE id = ?').get(row.id)).toMatchObject(
-        row.session_id === 'flat' ? { ...row, data: '{}', parent_id: expect.any(String) } : { ...row, data: '{}' }
+        row.session_id === 'flat'
+          ? { ...expected, data: '{}', parent_id: expect.any(String) }
+          : { ...expected, data: '{}' }
       )
     }
-    expect(dbh.sqlite.prepare("SELECT * FROM agent_session WHERE id = 'branched'").get()).toEqual({
+    expect(
+      dbh.sqlite.prepare("SELECT native_thread_id FROM agent_session_context WHERE session_id = 'flat'").all()
+    ).toEqual([])
+    const sessionAfter: Record<string, unknown> = {
       ...sessionBefore,
-      last_pos: 2
-    })
+      group_id: null,
+      last_pos: 2,
+      local_model: null,
+      environment_id: null,
+      completed_at: null
+    }
+    // 0061 moves the task reuse flag into agent_task_conversation.
+    delete sessionAfter.is_task_reuse_target
+    expect(dbh.sqlite.prepare("SELECT * FROM agent_session WHERE id = 'branched'").get()).toEqual(sessionAfter)
     expect(dbh.db.select().from(sessions).where(eq(sessions.id, 'flat')).get()).toMatchObject({
       createdAt: 10,
       updatedAt: 20,

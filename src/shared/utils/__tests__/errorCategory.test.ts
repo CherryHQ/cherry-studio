@@ -1,6 +1,58 @@
 import { describe, expect, it } from 'vitest'
 
-import { classifyErrorCategory, isProxyErrorMessage, isQuotaErrorMessage } from '../errorCategory'
+import {
+  classifyErrorCategory,
+  extractHttpStatus,
+  extractProviderRequestStatus,
+  isDashScopeModerationError,
+  isIncompleteMaxOutputTokensError,
+  isMcpErrorMessage,
+  isProxyErrorMessage,
+  isQuotaErrorMessage,
+  parseInsufficientCreditMaxTokens
+} from '../errorCategory'
+
+describe('Work incomplete output limits', () => {
+  const message = 'Incomplete response returned, reason: max_output_tokens'
+
+  it.each([
+    message,
+    ' Error: INCOMPLETE RESPONSE RETURNED (reason=max_output_tokens). ',
+    'Response incomplete: max_output_tokens',
+    'Response incomplete (reason: max_output_tokens)',
+    'Response incomplete, reason: max_output_tokens',
+    'incomplete: max_output_tokens'
+  ])('recognizes %s', (text) => {
+    expect(isIncompleteMaxOutputTokensError({ message: text, providerErrorCategory: 'unknown' })).toBe(true)
+  })
+
+  it.each([
+    'Incomplete response returned, reason: content_filter',
+    "Field 'max_output_tokens' must be at most 4096",
+    '402: This request requires more credits, or fewer max_tokens',
+    'net::ERR_INCOMPLETE_CHUNKED_ENCODING',
+    'HTTP 400: ' + message,
+    'Parameter incomplete: max_output_tokens',
+    message + ' must be at most 4096'
+  ])('rejects %s', (text) => {
+    expect(isIncompleteMaxOutputTokensError({ message: text })).toBe(false)
+  })
+
+  it.each([
+    { status: 400 },
+    { status: '401' },
+    { statusCode: 403 },
+    { statusCode: '429' },
+    { statusCode: 500 },
+    { providerErrorCategory: 'auth' },
+    { providerErrorCategory: 'network' },
+    { providerErrorCategory: 'quota' },
+    { providerErrorCategory: 'content' },
+    { providerErrorCategory: 'bad_request' }
+  ])('respects structured failures %j', (fields) => {
+    expect(isIncompleteMaxOutputTokensError({ message, ...fields })).toBe(false)
+  })
+})
 
 describe('classifyErrorCategory unusable API responses', () => {
   const text =
@@ -78,6 +130,27 @@ describe('classifyErrorCategory HTTP 400', () => {
       '400 {"message":"Unexpected role \\"tool\\". Allowed roles are \\"user\\", \\"assistant\\" or \\"system\\"","type":"invalid_request_error","code":"bad_request"}'
 
     expect(classifyErrorCategory({ text })).toBe('bad_request')
+  })
+
+  // #25617: the stream path rebuilds the provider error from chunk text, dropping the structured
+  // status; an explicit HTTP-400 marker in that text must still read as a request failure, not a
+  // stream interruption.
+  it('recovers a leading 400 marker from status-less chunk text', () => {
+    expect(
+      classifyErrorCategory({ text: '400: At most 3 image(s) may be provided in one prompt. (parameter=image)' })
+    ).toBe('bad_request')
+  })
+
+  it('recovers an HTTP-syntax 400 marker from status-less text', () => {
+    expect(classifyErrorCategory({ text: 'HTTP 400 invalid image count' })).toBe('bad_request')
+  })
+
+  it('prefers a structured status over a text marker', () => {
+    expect(classifyErrorCategory({ text: '400: rejected', status: 429 })).toBe('rate_limit')
+  })
+
+  it('leaves status-less text without an HTTP marker as unknown', () => {
+    expect(classifyErrorCategory({ text: 'At most 3 image(s) may be provided in one prompt.' })).toBe('unknown')
   })
 
   it.each([
@@ -182,13 +255,57 @@ describe('classifyErrorCategory oMLX prefill memory rejection', () => {
   })
 })
 
+describe('DashScope moderation wording', () => {
+  const sentence = 'Input text data may contain inappropriate content.'
+  const code = 'data_inspection_failed'
+  const body = JSON.stringify({
+    error: { code, param: null, message: sentence, type: code },
+    id: 'chatcmpl-<redacted>'
+  })
+  const frame = `data: ${body}`
+  const workError = `400: ${JSON.stringify({ message: frame, error: { message: frame, type: 'invalid_request_error', code: 'bad_request' } })}`
+
+  it.each([
+    sentence,
+    sentence.toUpperCase(),
+    body,
+    workError,
+    `Request declined.\n${code}\nbad_request`,
+    JSON.stringify({ error: { type: code, message: 'Request declined.' } }),
+    JSON.stringify({ message: JSON.stringify({ code }) }),
+    JSON.stringify({ message: JSON.stringify({ type: code }) })
+  ])('recognizes the rejection in %s', (text) => {
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it('recognizes the Work envelope without a structured status', () => {
+    expect(classifyErrorCategory({ text: workError })).toBe('content')
+  })
+
+  it.each([
+    'Invalid parameter: temperature',
+    'Unknown field data_inspection_failed',
+    'Unknown field data_inspection_failed_flag',
+    'Input text data is too long for field name'
+  ])('keeps validation errors as bad requests for %s', (text) => {
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it('preserves server status precedence', () => {
+    expect(classifyErrorCategory({ text: workError, status: 503 })).toBe('server')
+  })
+})
+
 describe('classifyErrorCategory content-filter rejection wording', () => {
   const report = 'This request was blocked by our content filtering policy. Please revise your message.'
+  const safetySettingsRejection =
+    "Invalid value for 'safety_settings[0].category': safety_settings are not supported for this model version."
 
   it.each([
     report,
     'AI_APICallError: This request was blocked by our content filtering policy. Please revise your message. (request id: 202610131228436002837148268d9d6lvrPR1di',
     'This request was blocked by the content filtering policy.',
+    'This request was blocked by our content filtering policy.',
     'This request was blocked by content filtering.',
     'This request was blocked by our content filter.',
     'This request was blocked by the content filter policy.',
@@ -200,11 +317,38 @@ describe('classifyErrorCategory content-filter rejection wording', () => {
     expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
   })
 
+  const sensenovaSecurityRejection = 'Inappropriate input/output rejected for security reasons'
+  const sensenovaRecordedPayload = `HTTP 400 {"error":{"message":"${sensenovaSecurityRejection}","type":"invalid_request_error","code":"18"}}`
+  const sensenovaInvalidParameterPayload =
+    'HTTP 400 {"error":{"message":"Invalid parameter","type":"invalid_request_error","code":"18"}}'
+
+  it.each([
+    sensenovaSecurityRejection,
+    'INAPPROPRIATE INPUT/OUTPUT REJECTED FOR SECURITY REASONS',
+    sensenovaRecordedPayload
+  ])('diagnoses SenseNova security rejection wording: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it('does not infer content from SenseNova invalid-parameter payload with code 18', () => {
+    const statuslessJson = '{"error":{"message":"Invalid parameter","type":"invalid_request_error","code":"18"}}'
+    expect(classifyErrorCategory({ text: sensenovaInvalidParameterPayload })).toBe('bad_request')
+    expect(classifyErrorCategory({ text: sensenovaInvalidParameterPayload, status: 400 })).toBe('bad_request')
+    expect(classifyErrorCategory({ text: statuslessJson })).toBe('bad_request')
+  })
+
+  it('does not infer content from a shortened security rejection phrase', () => {
+    expect(classifyErrorCategory({ text: 'rejected for security reasons', status: 400 })).toBe('bad_request')
+  })
+
   it.each([
     ['content filtering service timeout', 'network'],
     ['MCP server content filter failed to initialize', 'mcp'],
     ['OCR content filtering engine not initialized', 'ocr'],
     ['Failed to parse content filtering configuration', 'parse'],
+    ['Failed to parse JSON field "blocked due to safety_settings"', 'parse'],
+    ['Unexpected token in "blocked due to safety_settings"', 'parse'],
     ['MCP server blocked by our policy: executable is outside allowed workspace', 'mcp'],
     ['content moderation service timeout', 'network']
   ] as const)('preserves the diagnosis for %s', (text, category) => {
@@ -220,19 +364,69 @@ describe('classifyErrorCategory content-filter rejection wording', () => {
     'This request was blocked by our content filterable rule.',
     'This request was blocked by a content filter.',
     'This request was blocked due to content filtering.',
-    'This request was blocked\nby our content filtering policy.'
+    'This request was blocked\nby our content filtering policy.',
+    safetySettingsRejection,
+    "Invalid value for 'safety_settings[0].category': safety_settings are not supported",
+    'Invalid value for safety_settings[0].category',
+    "Invalid value for 'safety_settings[0].category'",
+    'safety_settings.category is not supported',
+    'Request was blocked due to safety_settings[0].category being invalid',
+    'Response was blocked due to safety_settings[0].category being invalid',
+    'Request was blocked due to safety_settings.category being invalid',
+    'Request was blocked due to safety_settings being invalid',
+    '{"error":{"message":"Request was blocked due to safety_settings being invalid"}}',
+    'Request was blocked due to safety settings being invalid',
+    'Response was blocked due to safety_settings being invalid',
+    'Invalid value for safety settings[0].category',
+    'Request was blocked due to safety settings.category being invalid',
+    'Request was blocked due to safety_settings [0].category being invalid',
+    'Request was blocked due to safety_settings .category being invalid',
+    'unknown field "blocked due to safety_settings"',
+    "Invalid value for 'blocked due to safety_settings'",
+    '{"blocked due to safety_settings": true}',
+    'Invalid JSON payload received. Unknown name "blocked due to safety_settings" at \'request\': Cannot find field.',
+    'Unknown field "safetySettings" in request',
+    'Unknown field "safety_setting"',
+    'Unknown field "safetySetting"',
+    'Invalid JSON payload received. Unknown name "safetySettings" at \'generation_config\'',
+    'Invalid JSON payload received. Unknown name "safetySettings" at \'generation_config\': Cannot find field.',
+    'Invalid JSON payload received. Invalid value at \'safety_settings[4].category\' (type.googleapis.com/google.ai.generativelanguage.v1beta.HarmCategory), "HARM_CATEGORY_CIVIC_INTEGRITY"'
   ])('does not infer content rejection from %s', (text) => {
     expect(classifyErrorCategory({ text })).toBe('unknown')
     expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
   })
 
-  it.each(['content_filter triggered', 'safety', 'blocked by safety'])(
-    'preserves the existing content signal %s',
-    (text) => {
-      expect(classifyErrorCategory({ text })).toBe('content')
-      expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
-    }
-  )
+  it.each([
+    'content_filter triggered',
+    'safety',
+    'blocked by safety',
+    'Your request was rejected as a result of our safety system',
+    'Candidate was blocked due to SAFETY',
+    'Response was blocked due to safety settings',
+    'Response was blocked due to safety_settings',
+    'Request was blocked due to safety_settings',
+    'Response was blocked due to safety_settings: high risk content',
+    'Response was blocked due to safety_settings (request id: req-26778)',
+    'Response was blocked due to safety settings (request id: req-26778)',
+    'Response was blocked due to safety_settings (request id: 202610131228436002837148268d9d6lvrPR1di',
+    'Response was blocked due to safety_settings.',
+    'Response was blocked due to safety_settings. (request id: req-26778)',
+    'Response was blocked due to safety_settings\n(request id: req-26778)',
+    '{"error":{"message":"Response was blocked due to safety_settings"}}',
+    'Response was blocked due to safety_settings\n\nBad Request\n\n',
+    'safety_filter',
+    'content_safety',
+    'safety_settings[0]: candidate blocked due to SAFETY'
+  ])('preserves the existing content signal %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it('preserves a SAFETY finish reason when the diagnostic names safety_settings', () => {
+    expect(classifyErrorCategory({ text: safetySettingsRejection, status: 400, finishReason: 'SAFETY' })).toBe(
+      'content'
+    )
+  })
 
   it.each(['content-filter', 'content_filter', 'SAFETY', 'RECITATION'])(
     'preserves structured finish reason %s even over HTTP 503',
@@ -398,6 +592,10 @@ describe('classifyErrorCategory provider response protocol', () => {
   it.each(phrases)('classifies %s as parse case-insensitively', (text) => {
     expect(classifyErrorCategory({ text })).toBe('parse')
     expect(classifyErrorCategory({ text: `Provider: ${text.toUpperCase()} Details` })).toBe('parse')
+  })
+
+  it('keeps an invalid JSON response in the parse diagnosis with HTTP 400', () => {
+    expect(classifyErrorCategory({ status: 400, text: 'Invalid JSON response' })).toBe('parse')
   })
 
   // "failed to parse" stays a response-side signal; only when the wording names the REQUEST
@@ -576,6 +774,16 @@ describe('credit-balance rejection classification', () => {
     expect(classifyErrorCategory({ text, status: 429 })).toBe('rate_limit')
     expect(isQuotaErrorMessage(text)).toBe(false)
   })
+
+  it('classifies an OpenRouter max_tokens reservation as quota and parses the budgets (#25536)', () => {
+    const text =
+      'This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 64571.'
+    expect(classifyErrorCategory({ text, status: 402 })).toBe('quota')
+    expect(classifyErrorCategory({ text })).toBe('quota')
+    expect(isQuotaErrorMessage(text)).toBe(true)
+    expect(parseInsufficientCreditMaxTokens(text)).toEqual({ requested: 65536, affordable: 64571 })
+    expect(parseInsufficientCreditMaxTokens('Payment Required')).toBeUndefined()
+  })
 })
 
 describe('request payload size rejection', () => {
@@ -612,6 +820,138 @@ describe('request body buffer limit', () => {
   })
 })
 
+describe('classifyErrorCategory local VRAM and memory exhaustion', () => {
+  it.each([
+    'A context size of 24 is too large for the available VRAM',
+    'A context size of 24 is too large for the available VRAM and RAM (including swap)',
+    'Not enough VRAM to fit the model with the specified settings',
+    'CUDA out of memory',
+    'Vulkan out of memory',
+    'ggml_backend_cuda: failed to allocate CUDA buffer'
+  ])('classifies %s as prefill_memory for status-less and 400 errors', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('prefill_memory')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('prefill_memory')
+  })
+
+  it('preserves structured server failure status ahead of memory exhaustion wording', () => {
+    expect(classifyErrorCategory({ text: 'CUDA out of memory', status: 503 })).toBe('server')
+  })
+})
+
+describe('provider request status recovery', () => {
+  it.each([
+    '400: Invalid image count',
+    'HTTP 400 Invalid image count',
+    'HTTP/1.1 400 Bad Request',
+    'API Error: 400 Invalid image count',
+    'HTTP 400.1',
+    'API Error: 400/429',
+    'Request rejected (400)',
+    'API error (400)'
+  ])('recovers the provider request marker: %s', (text) => {
+    expect(extractProviderRequestStatus(text)).toBe(400)
+    expect(extractHttpStatus(text)).toBe(400)
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
+  })
+
+  it.each([
+    'Error code: 400 - At most 3 image(s) may be provided in one prompt.',
+    '  eRrOr CoDe: 400: invalid request',
+    'Error code: 400'
+  ])('recovers a leading Error code marker: %s', (text) => {
+    expect(extractProviderRequestStatus(text)).toBe(400)
+    expect(extractHttpStatus(text)).toBe(400)
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
+  })
+
+  it.each([
+    'The supplied image URL returned Error code: 400',
+    'Error code: 400-01',
+    'Error code: 400-A1',
+    'Error code: 400.1',
+    'Error code: 400/abc',
+    'Error code: 4000',
+    'Error code: 400ms',
+    'exited with code 429'
+  ])('ignores an embedded marker or non-HTTP code: %s', (text) => {
+    expect(extractProviderRequestStatus(text)).toBeUndefined()
+    expect(extractHttpStatus(text)).toBeUndefined()
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+  })
+
+  it('recovers a leading 429 only as a general HTTP status', () => {
+    const text = 'Error code: 429 - Too many requests'
+    expect(extractProviderRequestStatus(text)).toBeUndefined()
+    expect(extractHttpStatus(text)).toBe(429)
+  })
+
+  it.each([
+    [409, 'unknown'],
+    [429, 'rate_limit']
+  ] as const)('prefers structured status %i over the Error code text marker', (status, category) => {
+    expect(classifyErrorCategory({ text: 'Error code: 400 - rejected', status })).toBe(category)
+  })
+
+  it.each([400, 404, 429, 500])('ignores nested resource HTTP %s in validation text', (status) => {
+    const text = `invalid_request_error: The supplied image URL returned HTTP ${status}`
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
+    expect(extractProviderRequestStatus(text)).toBeUndefined()
+  })
+
+  it('does not promote an embedded 400 without validation evidence', () => {
+    const text = 'The supplied image URL returned HTTP 400'
+    expect(extractProviderRequestStatus(text)).toBeUndefined()
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+  })
+
+  it('classifies a leading HTTP 5xx response mentioning timeout as server rather than network (#27974)', () => {
+    const text =
+      '500: {"type":"error","error":{"type":"api_error","message":"We were unable to start processing your request within the 900-second timeout limit. Please try again later."}}'
+    expect(classifyErrorCategory({ text })).toBe('server')
+    expect(classifyErrorCategory({ text: 'API Error: 503 Upstream timeout while queuing request' })).toBe('server')
+    expect(classifyErrorCategory({ text: 'Error code: 503 - Processing timeout' })).toBe('server')
+  })
+})
+
+describe('malformed tool argument JSON (#25401)', () => {
+  const truncatedAskUserQuestion =
+    'Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "宋汐承接行业打压，沈时晞承接职场施压；两人都要有地位跃升。不再加人。", "label": "就用宋汐+沈时晞（推荐）"}, {"description": "新增一位起点最低的女主，后期跃'
+
+  it.each([
+    ['write', '{"path":"draft.md","content":"unfinished markdown'],
+    ['AskUserQuestion', '{"questions":[{"label":"connection reset']
+  ])('identifies truncated %s arguments as parse, not transport', (toolName, input) => {
+    const text = `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${input}`
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it('identifies the truncated AskUserQuestion payload from the report as parse', () => {
+    expect(classifyErrorCategory({ text: truncatedAskUserQuestion })).toBe('parse')
+  })
+
+  it('identifies a stream-banner-wrapped diagnostic as parse, not stream/network', () => {
+    const text = `响应传输中断，请检查网络稳定性或重试 (${truncatedAskUserQuestion})`
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it('identifies a retry-wrapped diagnostic as parse', () => {
+    const text = `Failed after 2 attempts. Last error: ${truncatedAskUserQuestion}`
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it.each(['fetch failed', 'connection reset', 'ETIMEDOUT', 'insufficient_balance'])(
+    'keeps tool input containing "%s" as parse',
+    (keyword) => {
+      const text = `Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions":[{"label":"${keyword} truncated`
+      expect(classifyErrorCategory({ text })).toBe('parse')
+    }
+  )
+
+  it('keeps a structured 5xx ahead of the tool diagnostic', () => {
+    expect(classifyErrorCategory({ status: 503, text: truncatedAskUserQuestion })).toBe('server')
+  })
+})
+
 describe('local provider resolution failures (#25414)', () => {
   it.each([
     "Provider with id 'custom-provider-1' not found",
@@ -636,4 +976,306 @@ describe('local provider resolution failures (#25414)', () => {
       expect(classifyErrorCategory({ text: "Provider with id 'custom-1' not found", status })).toBe(expected)
     }
   )
+})
+
+describe('tool-schema validation mentioning MCP tool ids (#26754)', () => {
+  const unsafeOneOf =
+    'Tool "mcp__schema_server__unsafe" has a maxLength above 10000 inside not, if, oneOf, or a contains subschema limited by maxContains that cannot be removed safely.'
+  const unsafeReference =
+    'Tool "mcp__schema_server__unsafe" has a maxLength above 10000 in a schema with references that cannot be removed safely.'
+  const invalidMaxLength =
+    'Tool "mcp__schema_server__unsafe" has an invalid maxLength. Expected a non-negative integer.'
+
+  it.each([unsafeOneOf, unsafeReference, invalidMaxLength])(
+    'does not report a CherryIN schema rejection as an MCP connection failure: %s',
+    (text) => {
+      expect(isMcpErrorMessage(text)).toBe(false)
+      // Matches the non-MCP tool behavior: unknown without a status, bad_request with HTTP 400.
+      expect(classifyErrorCategory({ text })).toBe('unknown')
+      expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+    }
+  )
+
+  it('matches the non-MCP tool rejection behavior', () => {
+    const text =
+      'Tool "workflow" has a maxLength above 10000 inside not, if, oneOf, or a contains subschema limited by maxContains that cannot be removed safely.'
+    expect(isMcpErrorMessage(text)).toBe(false)
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it.each([
+    'MCP connection failed: ConnectionRefused (tool mcp__schema_server__unsafe)',
+    'mcp__schema_server__unsafe failed to connect: ECONNREFUSED'
+  ])('keeps a genuine MCP failure mentioning a tool id as mcp: %s', (text) => {
+    expect(isMcpErrorMessage(text)).toBe(true)
+    expect(classifyErrorCategory({ text })).toBe('mcp')
+  })
+
+  it('leaves a bare MCP tool mention without failure semantics unclassified', () => {
+    const text = 'Tool "mcp__schema_server__unsafe" finished successfully.'
+    expect(isMcpErrorMessage(text)).toBe(false)
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+  })
+})
+
+describe('HTTP/2 Chromium transport errors', () => {
+  it.each(['net::ERR_HTTP2_PROTOCOL_ERROR', 'net::ERR_HTTP2_PING_FAILED', 'net::ERR_HTTP2_SERVER_REFUSED_STREAM'])(
+    'classifies %s as stream',
+    (text) => {
+      expect(classifyErrorCategory({ text })).toBe('stream')
+    }
+  )
+})
+
+describe('quoted moderation wording echoed in parameter diagnostics (#28022)', () => {
+  const sensenova = 'Inappropriate input/output rejected for security reasons'
+  const dashscope = 'Input text data may contain inappropriate content.'
+
+  it.each([
+    `Invalid value for 'response_format': "${sensenova}"`,
+    `Invalid value for 'response_format': '${sensenova}'`,
+    `Invalid value for 'response_format': \`${sensenova}\``,
+    `Invalid value for 'response_format': “${sensenova}”`,
+    `Invalid value for 'response_format': ‘${sensenova}’`,
+    `Invalid value "${sensenova}" for parameter 'response_format'`,
+    'Invalid value for \'response_format\': "This request was \\"blocked by safety\\" policy"',
+    `参数 response_format 无效："${sensenova}"`,
+    `Invalid value for 'response_format': "This request was blocked by our content filtering policy."`,
+    `Invalid value for 'response_format': "Your request was rejected as a result of our safety system"`,
+    `Invalid value for 'response_format': "blocked by safety"`,
+    `Invalid value for 'response_format': "Request was blocked due to safety_settings"`,
+    `Invalid value for 'response_format': "Content exists risk"`,
+    `Invalid value for 'response_format': "FinishReason: SAFETY"`,
+    `Invalid value for 'response_format': "safety"`,
+    `Invalid value for 'response_format': "content_filter"`,
+    `Invalid value for 'response_format': "content_policy_violation"`,
+    'Unknown field "safety"',
+    "Invalid value for 'response_format': 'It\\'s blocked by safety'",
+    "Invalid value for 'response_format': 'It's blocked by safety'",
+    JSON.stringify({
+      detail: [
+        {
+          loc: ['body', 'response_format'],
+          msg: 'Input should be a valid dictionary',
+          input: sensenova
+        }
+      ]
+    })
+  ])('does not misclassify echoed parameter diagnostic as content: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it('keeps HTTP 400 JSON envelope quoting SenseNova refusal as bad_request', () => {
+    const text = `HTTP 400 ${JSON.stringify({
+      error: {
+        message: `Invalid value for 'response_format': "${sensenova}"`,
+        type: 'invalid_request_error',
+        param: 'response_format',
+        code: 'invalid_value'
+      }
+    })}`
+
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it.each([
+    [`Invalid value for 'response_format': "${dashscope}"`, 'unknown'],
+    [`Invalid parameter 'response_format': '${dashscope}'`, 'unknown'],
+    [`Invalid value for 'response_format': '{"message": "${dashscope}"}'`, 'unknown'],
+    [
+      JSON.stringify({
+        error: {
+          message: `Invalid value for 'response_format': "${dashscope}"`,
+          type: 'invalid_request_error',
+          param: 'response_format',
+          code: 'invalid_parameter'
+        }
+      }),
+      'bad_request'
+    ],
+    [
+      `data: ${JSON.stringify({
+        error: {
+          code: 'invalid_parameter',
+          message: `Invalid value for 'response_format': "${dashscope}"`
+        }
+      })}`,
+      'unknown'
+    ]
+  ] as const)(
+    'does not treat echoed DashScope moderation sentence as content (#28032): %s',
+    (text, statuslessCategory) => {
+      expect(isDashScopeModerationError(text.toLowerCase())).toBe(false)
+      expect(classifyErrorCategory({ text })).toBe(statuslessCategory)
+      expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+    }
+  )
+
+  it('keeps genuine DashScope moderation frames ending with trailing SSE DONE as content', () => {
+    const frame = `data: ${JSON.stringify({
+      error: { code: 'data_inspection_failed', param: null, message: dashscope, type: 'data_inspection_failed' },
+      id: 'chatcmpl-123'
+    })}\r\n\r\ndata: [DONE]`
+
+    expect(isDashScopeModerationError(frame.toLowerCase())).toBe(true)
+    expect(classifyErrorCategory({ text: frame, status: 400 })).toBe('content')
+  })
+
+  it.each([
+    "Your request can't be processed because it doesn't meet our safety policy.",
+    'Your prompt "hello world" was blocked by safety.',
+    'Your request was blocked by our "safety system".',
+    'Invalid value for \'response_format\': "foo"; Your request was blocked by our safety system.',
+    'Invalid value for \'response_format\': "foo"; Your request was blocked by our "safety system".',
+    'Invalid value for \'temperature\': -1; Generation stopped: finishReason="SAFETY"',
+    'Invalid value for \'response_format\': "foo", Generation stopped: finishReason="SAFETY"',
+    JSON.stringify({ candidates: [{ finishReason: 'SAFETY' }] }),
+    'Generation stopped: finishReason="SAFETY"',
+    JSON.stringify({ error: { code: 'invalid_parameter', message: 'Generation stopped: finishReason="SAFETY"' } }),
+    JSON.stringify({
+      error: {
+        code: 'invalid_parameter',
+        message: 'Invalid value for \'temperature\': -1; Your request was blocked by our "safety system".'
+      }
+    }),
+    'Your request was rejected for "safety" reasons',
+    JSON.stringify({ error: { code: 'data_inspection_failed', message: 'Rejected input: "hello world"' } })
+  ])('preserves genuine content classification for %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it('preserves independent moderation signals when structured parameter codes are supplied separately', () => {
+    expect(
+      classifyErrorCategory({
+        text: 'Generation stopped: finishReason="SAFETY"',
+        codes: 'invalid_parameter',
+        status: 400
+      })
+    ).toBe('content')
+    expect(
+      classifyErrorCategory({
+        text: 'Request declined.',
+        codes: 'data_inspection_failed',
+        status: 400
+      })
+    ).toBe('content')
+  })
+
+  it.each([
+    'Invalid "safety" value',
+    'Field "safety" is not supported',
+    JSON.stringify({ error: { message: 'data_inspection_failed' } }),
+    JSON.stringify({
+      error: {
+        code: 'invalid_parameter',
+        message: 'Invalid parameter: response_format\nReceived:\ndata_inspection_failed'
+      }
+    }),
+    `data: ${JSON.stringify({
+      error: {
+        code: 'invalid_parameter',
+        message: 'Invalid parameter: response_format\nReceived:\ndata_inspection_failed'
+      }
+    })}`,
+    JSON.stringify({
+      error: {
+        code: 'invalid_parameter',
+        message: 'Received:\n"code":"data_inspection_failed"'
+      }
+    })
+  ])('does not infer content when data_inspection_failed or safety appears only in validation text: %s', (text) => {
+    expect(isDashScopeModerationError(text.toLowerCase())).toBe(false)
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it('does not treat embedded data_inspection_failed message lines as codes when structured codes are supplied separately', () => {
+    expect(
+      classifyErrorCategory({
+        text: 'Invalid parameter: response_format\nReceived:\ndata_inspection_failed',
+        codes: 'invalid_parameter',
+        status: 400
+      })
+    ).toBe('bad_request')
+  })
+
+  it.each([
+    `Invalid value for 'response_format':\n"${sensenova}"`,
+    `Invalid value for 'response_format':\n  "${sensenova}"`,
+    `Invalid parameter: response_format\nReceived:\n"${sensenova}"`
+  ])('ignores newline-formatted quoted parameter echoes: %s', (text) => {
+    expect(classifyErrorCategory({ text, codes: 'invalid_parameter', status: 400 })).toBe('bad_request')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it.each([
+    `Invalid parameter: response_format; Received: "${sensenova}"`,
+    `Invalid parameter: response_format. Received: "${sensenova}"`,
+    `Invalid parameter: response_format;\nReceived: "${sensenova}"`,
+    `Invalid parameter: response_format.\nReceived:\n"${sensenova}"`,
+    JSON.stringify({
+      error: {
+        message: `Invalid parameter: response_format; Received: "${sensenova}"`,
+        type: 'invalid_request_error',
+        param: 'response_format'
+      }
+    })
+  ])('ignores semicolon/period-delimited Received parameter echoes without parameter error codes: %s', (text) => {
+    expect(classifyErrorCategory({ text, codes: 'invalid_request_error', status: 400 })).toBe('bad_request')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it('preserves moderation content when unrelated prose separates a parameter diagnostic from Received', () => {
+    expect(
+      classifyErrorCategory({
+        text: `Invalid parameter: foo. Request declined by moderation. Received: "${sensenova}"`,
+        codes: 'invalid_request_error',
+        status: 400
+      })
+    ).toBe('content')
+    expect(
+      classifyErrorCategory({
+        text: `Request declined; Received: "${sensenova}"`,
+        codes: 'invalid_request_error',
+        status: 400
+      })
+    ).toBe('content')
+    expect(
+      classifyErrorCategory({
+        text: 'Invalid parameter: foo; Generation stopped: finishReason="SAFETY"',
+        codes: 'invalid_request_error',
+        status: 400
+      })
+    ).toBe('content')
+  })
+
+  it('keeps independent moderation lines after parameter diagnostics without a continuation delimiter as content', () => {
+    expect(
+      classifyErrorCategory({
+        text: 'Invalid parameter: foo\n"SAFETY"',
+        codes: 'invalid_parameter',
+        status: 400
+      })
+    ).toBe('content')
+    expect(
+      classifyErrorCategory({
+        text: 'Invalid parameter: foo\nGeneration stopped: finishReason="SAFETY"',
+        codes: 'invalid_parameter',
+        status: 400
+      })
+    ).toBe('content')
+  })
+
+  it.each(['', 'bad_request'])('preserves standalone data_inspection_failed when codes=%j', (codes) => {
+    expect(
+      classifyErrorCategory({
+        text: 'Request declined.\ndata_inspection_failed',
+        codes,
+        status: 400
+      })
+    ).toBe('content')
+  })
 })

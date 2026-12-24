@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import type { Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 
-import { formatRuntimeCommand } from '@cherrystudio/agent-runtime'
+import { findRefusedRuntimeOption, formatRuntimeCommand, resolvePlacement } from '@cherrystudio/agent-runtime'
 import type {
   InputDraft,
   InputId,
@@ -11,22 +11,35 @@ import type {
   SubmitResult,
   Observation,
   OperationResult,
+  RuntimeCapabilities,
   Subagent,
   Thread
 } from '@cherrystudio/agent-runtime'
 
+import { normalizeClaudeCommands } from './control'
 import { isUuid, nativeIdentity, rejected, runtimeError } from './identity'
 import { ClaudeOwner } from './owner'
 import type { ClaudeProjection } from './projection'
 import type {
-  ClaudeInput,
   ClaudeCodeRuntime,
   ClaudeCodeRuntimeOptions,
+  ClaudeInput,
+  ClaudeLoadedSettings,
   ClaudeSessionOptions,
   ClaudeThreadHandle
 } from './types'
 
+// The SDK's Query implements `getSettings()`, but its type declaration omits it.
+type SettingsQuery = { getSettings(): Promise<ClaudeLoadedSettings> }
+
+export const claudeCodeCapabilities: RuntimeCapabilities = {
+  mcpTransports: ['stdio', 'http'],
+  resumeSemantics: { mcpServersMode: 'replace' }
+}
+
 export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): ClaudeCodeRuntime {
+  resolvePlacement(options.placement, 'isolated', ['isolated'])
+  const capabilities = options.capabilities ?? claudeCodeCapabilities
   options = { ...options }
   if (!path.isAbsolute(options.configDir)) throw new TypeError('Claude configuration directory must be absolute')
   const owners = new Map<string, Promise<ClaudeOwner | undefined>>()
@@ -64,6 +77,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
   ): ClaudeThreadHandle => {
     let released = false
     const observations = new Set<Observation>()
+    let skillCatalog: Promise<ReadonlySet<string>> | undefined
     const control = <T>(operation: string, invoke: (query: Query) => Promise<T>): Promise<OperationResult<T>> =>
       released || agentId
         ? Promise.resolve(rejected(operation, agentId ? 'child-control' : 'released'))
@@ -176,13 +190,29 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
           released || agentId
             ? rejected('start', agentId ? 'child-control' : 'released')
             : owner.connect(projection, warm),
-        supportedCommands: () => control('supportedCommands', (query) => query.supportedCommands()),
+        supportedCommands: (refresh) =>
+          control('supportedCommands', async (query) => {
+            if (!skillCatalog || refresh) {
+              skillCatalog = query.reloadSkills().then(
+                ({ skills }) => new Set(skills?.map(({ name }) => name)),
+                () => new Set<string>()
+              )
+            }
+            const skills = await skillCatalog
+            owner.setKnownSkills(skills)
+            return normalizeClaudeCommands(await query.supportedCommands(), skills)
+          }),
         executeCommand:
           commandInput &&
           ((command) => commandInput.submit({ inputId: command.inputId, content: formatRuntimeCommand(command) })),
         supportedModels: () => control('supportedModels', (query) => query.supportedModels()),
         setEffort: (effort) => control('setEffort', (query) => query.applyFlagSettings({ effortLevel: effort })),
-        setPermissionMode: (mode) => control('setPermissionMode', (query) => query.setPermissionMode(mode)),
+        setPermissionMode: (mode) =>
+          control('setPermissionMode', async (query) => {
+            const applied = await query.setPermissionMode(mode)
+            if (applied?.mode !== mode) throw new Error(`Claude Code did not confirm permission mode ${mode}`)
+          }),
+        settings: () => control('settings', (query) => (query as unknown as SettingsQuery).getSettings()),
         input: claudeInput,
         observe,
         archive: (options) =>
@@ -196,6 +226,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
     }
   }
   const runtime: ClaudeCodeRuntime = {
+    capabilities,
     async lookupInput(thread, inputId) {
       if (closed || thread.backendId !== options.backendId) return undefined
       const { sessionId } = nativeIdentity(thread)
@@ -203,6 +234,18 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
     },
     async create(config) {
       if (closed) return rejected('create', 'closed')
+      const refused = findRefusedRuntimeOption(capabilities, 'create', {
+        cwd: config.cwd,
+        model: config.model,
+        systemPrompt: config.systemPrompt,
+        additionalDirectories: config.additionalDirectories,
+        permissionMode: config.permissionMode,
+        effort: config.effort,
+        mcpServers: config.mcpServers
+          ? Object.entries(config.mcpServers).map(([name, server]) => ({ name, ...(server as object) }))
+          : undefined
+      })
+      if (refused) return { status: 'unsupported', error: refused }
       try {
         const sessionId = config.sessionId ?? randomUUID()
         if (!isUuid(sessionId) || owners.has(sessionId)) return rejected('create', 'invalid-session-id')
@@ -214,15 +257,30 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
         return rejected('create', 'invalid-configuration')
       }
     },
-    async open(thread: Thread) {
+    async open(thread: Thread, openOptions?: ClaudeSessionOptions) {
       if (closed) return rejected('open', 'closed')
       if (thread.backendId !== options.backendId) return rejected('open', 'backend-mismatch')
+      if (openOptions) {
+        const refused = findRefusedRuntimeOption(capabilities, 'open', {
+          cwd: openOptions.cwd,
+          model: openOptions.model,
+          systemPrompt: openOptions.systemPrompt,
+          additionalDirectories: openOptions.additionalDirectories,
+          permissionMode: openOptions.permissionMode,
+          effort: openOptions.effort,
+          mcpServers: openOptions.mcpServers
+            ? Object.entries(openOptions.mcpServers).map(([name, server]) => ({ name, ...(server as object) }))
+            : undefined
+        })
+        if (refused) return { status: 'unsupported', error: refused }
+      }
       try {
         const { sessionId, agentId } = nativeIdentity(thread)
         let pending = owners.get(sessionId)
         if (!pending) {
           pending = (async () => {
-            const config = await options.load?.({ backendId: thread.backendId, id: nativeIdentityRoot(thread) })
+            const config =
+              openOptions ?? (await options.load?.({ backendId: thread.backendId, id: nativeIdentityRoot(thread) }))
             if (!config || closed) return undefined
             const owner = build(config, sessionId, false)
             try {

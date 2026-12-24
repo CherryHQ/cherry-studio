@@ -135,7 +135,6 @@ vi.mock('@cherrystudio/ui', () => ({
     closeOnOverlayClick,
     ...props
   }: React.ComponentProps<'div'> & { closeOnOverlayClick?: boolean }) => {
-    void closeOnOverlayClick
     return <div {...props}>{children}</div>
   },
   DialogFooter: ({ children, ...props }: React.ComponentProps<'div'>) => <div {...props}>{children}</div>,
@@ -161,8 +160,8 @@ function renderPopup(source: MessageExportView) {
   return { promise }
 }
 
-async function saveNote(readExternal: ReturnType<typeof vi.fn>) {
-  Object.assign(window, { api: { file: { readExternal } } })
+async function saveNote(readNote: (path: string) => Promise<string>) {
+  mocks.ipcRequest.mockImplementationOnce(async (_route: string, input: { path: string }) => readNote(input.path))
   const note = { id: 'note-1', name: 'My note', externalPath: '/notes/my-note.md' } as NotesTreeNode
 
   render(<PopupHost />)
@@ -245,11 +244,7 @@ describe('SaveToKnowledgePopup', () => {
       }
     })
     Object.assign(window, {
-      api: {
-        file: {
-          ensureExternalEntry: vi.fn()
-        }
-      }
+      api: { file: {} }
     })
   })
 

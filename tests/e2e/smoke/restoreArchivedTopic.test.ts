@@ -6,6 +6,7 @@ import type { CreateMessageDto } from '../../../src/shared/data/api/schemas/mess
 import type { Message } from '../../../src/shared/data/types/message'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { closeElectronApp, expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
+import { openSettings } from './utils/navigation'
 
 const ASSISTANT = 'Restore E2E assistant'
 const TOPIC = 'Restore E2E topic'
@@ -115,11 +116,7 @@ test('restores an archived conversation and its messages without reloading', asy
   await page.getByRole('menuitem', { name: 'Archive', exact: true }).click()
   for (const message of MESSAGES) await expect(chat.getByText(message, { exact: true })).toBeHidden()
 
-  await page.getByRole('button', { name: 'User', exact: true }).first().click()
-  await page
-    .getByRole('dialog', { name: 'Account menu' })
-    .getByRole('button', { name: 'Settings', exact: true })
-    .click()
+  await openSettings(page)
   await page
     .locator('[data-ui~="settings.navigation"] [data-slot="menu-item"]')
     .filter({ hasText: 'Archive' })

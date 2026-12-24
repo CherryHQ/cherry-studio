@@ -23,3 +23,23 @@ export const ConversationListSortSchema = z.discriminatedUnion('by', [
   })
 ])
 export type ConversationListSort = z.infer<typeof ConversationListSortSchema>
+
+export const AGENT_SESSION_SHOW_FIELDS = ['agentAvatar', 'time', 'project', 'model'] as const
+export type AgentSessionShowField = (typeof AGENT_SESSION_SHOW_FIELDS)[number]
+
+export const AgentSessionShowConfigSchema = z.object({
+  agentAvatar: z.boolean(),
+  time: z.boolean(),
+  project: z.boolean(),
+  model: z.boolean(),
+  slots: z.record(z.string(), z.boolean()).optional()
+})
+export type AgentSessionShowConfig = z.infer<typeof AgentSessionShowConfigSchema>
+
+export const DEFAULT_AGENT_SESSION_SHOW_CONFIG: AgentSessionShowConfig = {
+  agentAvatar: true,
+  time: false,
+  project: false,
+  model: false,
+  slots: {}
+}

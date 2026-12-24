@@ -87,6 +87,7 @@ interface HomeMessageListParams {
   selectAllPagination?: MessageListSelectAllPagination
   openCitationsPanel?: MessageListActions['openCitationsPanel']
   addGeneratedImageToComposer?: MessageListActions['addGeneratedImageToComposer']
+  sendMessage?: MessageListActions['sendMessage']
   imageActionConsumer?: 'capture'
   onBindRuntime?: MessageListActions['bindRuntime']
   onStartBranchDraft?: MessageListActions['startMessageBranch']
@@ -109,6 +110,7 @@ export function useHomeMessageListProviderValue({
   selectAllPagination,
   openCitationsPanel,
   addGeneratedImageToComposer,
+  sendMessage,
   imageActionConsumer,
   onBindRuntime,
   onStartBranchDraft,
@@ -619,7 +621,11 @@ export function useHomeMessageListProviderValue({
         const wasAborted = isAbortError(error)
         if (!wasAborted) {
           logger.error('Message translation failed', error as Error)
-          toast.error(formatErrorMessageWithPrefix(error, t('translate.error.failed')))
+          const message =
+            error instanceof Error && error.message === 'translate.error.not_configured'
+              ? `${t('translate.error.failed')}: ${t('translate.error.not_configured')}`
+              : formatErrorMessageWithPrefix(error, t('translate.error.failed'))
+          toast.error(message)
         }
         // Keep already persisted text on Stop, even if the message query has not refreshed yet.
         if (
@@ -876,6 +882,7 @@ export function useHomeMessageListProviderValue({
       bindMessageGroupRuntime,
       locateMessage,
       addGeneratedImageToComposer: normalInteractionsEnabled ? addGeneratedImageToComposer : undefined,
+      sendMessage: normalInteractionsEnabled ? sendMessage : undefined,
       ...(canStartNewContext && { startNewContext }),
       saveCodeBlock,
       ...exportActions,
@@ -918,6 +925,7 @@ export function useHomeMessageListProviderValue({
       bindRuntime,
       canStartNewContext,
       addGeneratedImageToComposer,
+      sendMessage,
       copyBranchToNewTopic,
       getMessageDeleteAvailability,
       deleteMessage,
@@ -960,7 +968,7 @@ export function useHomeMessageListProviderValue({
       selectionLayer: true,
       userProfile: headerCapabilities.userProfile,
       assistantProfile: assistant
-        ? { name: assistant.name, avatar: assistant.avatarSrc ?? assistant.emoji }
+        ? { id: assistant.id, name: assistant.name, avatar: assistant.avatarSrc ?? assistant.emoji }
         : undefined,
       assistantAvatarSources,
       imageExportFileName: topic.name

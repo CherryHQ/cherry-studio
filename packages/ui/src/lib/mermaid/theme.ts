@@ -25,7 +25,16 @@ const ROLE_TOKENS: Record<string, string> = {
   'note-border': '--warning-border',
   success: '--success'
 }
-const SERIES_TOKENS = ['--chart-1', '--chart-2', '--chart-3', '--chart-4', '--chart-5']
+const SERIES_TOKENS = [
+  '--chart-1',
+  '--chart-2',
+  '--chart-3',
+  '--chart-4',
+  '--chart-5',
+  '--chart-6',
+  '--chart-7',
+  '--chart-8'
+]
 
 let probe: CanvasRenderingContext2D | null = null
 // Font rules are static once the app's styles load, so each font list is scanned once.

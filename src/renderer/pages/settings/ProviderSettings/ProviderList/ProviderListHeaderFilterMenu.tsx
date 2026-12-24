@@ -55,7 +55,7 @@ export default function ProviderListHeaderFilterMenu({
           />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-fit min-w-32 rounded-xl p-1.5">
+      <DropdownMenuContent align="end" className="w-fit min-w-32">
         <DropdownMenuRadioGroup value={filterMode}>
           {FILTER_MENU_OPTIONS.map(({ mode, labelKey }) => (
             <DropdownMenuRadioItem key={mode} value={mode} onSelect={() => onFilterChange(mode)}>

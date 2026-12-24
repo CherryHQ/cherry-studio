@@ -36,6 +36,16 @@ export interface ComposerSerializedDraft {
   tokens: ComposerSerializedToken[]
 }
 
+export function createComposerSkillCommandToken(command: string, description?: string): ComposerDraftToken {
+  return {
+    id: `skill:${command}`,
+    kind: 'skill',
+    label: command.replace(/^\/(?:skill:|\$)?/, ''),
+    description,
+    promptText: command
+  }
+}
+
 export function isSameComposerSerializedDraft(a: ComposerSerializedDraft, b: ComposerSerializedDraft) {
   if (a.text !== b.text || a.tokens.length !== b.tokens.length) return false
   return a.tokens.every((token, index) => {

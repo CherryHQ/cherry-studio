@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import type { RetryFallbackModelId } from '@shared/data/preference/preferenceTypes'
 
 import { type RecoverableModelTransportFailure, recoverableModelTransportFailure } from '../failureFacts'
@@ -7,6 +8,10 @@ export const MIN_RETRY_ATTEMPTS = 1
 export const MAX_RETRY_ATTEMPTS = 10
 
 const MAX_REQUEST_REPAIR_RETRIES = 3
+
+export const MIN_IMAGE_RETRY_ATTEMPTS = 0
+export const DEFAULT_IMAGE_MAX_RETRIES = DefaultPreferences.default['image.retry.max_attempts']
+
 const MODEL_TRANSPORT_RETRY = { maxRetries: 3, baseDelayMs: 2_000, maxDelayMs: 60_000 }
 
 export function planModelTransportRetry(
@@ -45,17 +50,42 @@ export function readRetryPolicy(): RetryPolicy {
   }
 }
 
+/** Direct image-generation retries: 0 disables (each retry may bill again). */
+export function readImageMaxRetries(): number {
+  const preferences = application.get('PreferenceService')
+  const configured = preferences.get('image.retry.max_attempts')
+  const finiteAttempts = Number.isFinite(configured) ? configured : DEFAULT_IMAGE_MAX_RETRIES
+
+  return Math.min(MAX_RETRY_ATTEMPTS, Math.max(MIN_IMAGE_RETRY_ATTEMPTS, Math.trunc(finiteAttempts)))
+}
+
 type ModelRetryPolicyInput =
   | { owner: 'chat'; maxRetries?: number; hasApiKeyFallbacks?: boolean }
-  | { owner: 'caller'; maxRetries?: number; repairRejectedRequest?: boolean; handlesTransportRetry?: boolean }
+  | {
+      owner: 'caller'
+      maxRetries?: number
+      repairRejectedRequest?: boolean
+      handlesTransportRetry?: boolean
+      allowFallbacks?: boolean
+      hasApiKeyFallbacks?: boolean
+    }
 
 export function resolveModelRetryPolicy(configured: RetryPolicy, input: ModelRetryPolicyInput) {
   const { maxRetries } = input
   if (input.owner === 'caller') {
-    const enabled = maxRetries !== undefined && maxRetries > 0
-    const maxAttempts = enabled ? Math.max(1, Math.trunc(maxRetries)) : MAX_REQUEST_REPAIR_RETRIES
+    const allowFallbacks = input.allowFallbacks === true
+    const fallbackModelIds = allowFallbacks ? configured.fallbackModelIds : []
+    const enabled =
+      (maxRetries !== undefined && maxRetries > 0) ||
+      (allowFallbacks && (fallbackModelIds.length > 0 || input.hasApiKeyFallbacks === true))
+    const maxAttempts =
+      maxRetries !== undefined && maxRetries > 0
+        ? Math.max(1, Math.trunc(maxRetries))
+        : allowFallbacks
+          ? 1
+          : MAX_REQUEST_REPAIR_RETRIES
     return {
-      retryPolicy: { ...configured, enabled, maxAttempts, fallbackModelIds: [] },
+      retryPolicy: { ...configured, enabled, maxAttempts, fallbackModelIds },
       requestRepairRetries:
         enabled || input.repairRejectedRequest ? Math.min(maxAttempts, MAX_REQUEST_REPAIR_RETRIES) : 0,
       shouldRetryError: input.handlesTransportRetry

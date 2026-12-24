@@ -20,7 +20,8 @@ vi.mock('react-i18next', () => ({
         ({
           'library.config.dialogs.create.avatar_upload': 'Image Upload',
           'library.config.dialogs.create.avatar_random': 'Random avatar',
-          'library.config.dialogs.create.avatar_remove_image': 'Remove image'
+          'library.config.dialogs.create.avatar_remove_image': 'Remove image',
+          'library.config.dialogs.create.avatar_replace_image': 'Replace image'
         }) as Record<string, string>
       )[key] ?? key
   })
@@ -93,7 +94,7 @@ describe('AgentAvatarPicker persistence', () => {
     }
     render(<Harness />)
     const user = await openPicker()
-    await user.click(screen.getByRole('button', { name: uploadLabel }))
+    await user.click(screen.getByRole('button', { name: 'Replace image' }))
     expect(screen.getByRole('textbox', { name: 'Agent name' })).not.toHaveFocus()
     expect(screen.getByLabelText(uploadLabel, { selector: 'input' })).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText(uploadLabel, { selector: 'input' }), { target: { files: [file] } })
@@ -108,11 +109,11 @@ describe('AgentAvatarPicker persistence', () => {
     await user.click(screen.getByRole('button', { name: 'Restore preview' }))
     expect(screen.getByRole('img', { name: 'Avatar' })).toHaveAttribute('src', props.avatarSrc)
     await user.click(screen.getByRole('button', { name: 'Avatar' }))
-    await user.click(screen.getByRole('button', { name: uploadLabel }))
+    await user.click(screen.getByRole('button', { name: 'Replace image' }))
     const input = screen.getByLabelText(uploadLabel, { selector: 'input' })
     // Dismiss the picker by clicking away; a file chosen afterwards must still apply.
     await user.click(screen.getByRole('textbox', { name: 'Agent name' }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: uploadLabel })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Replace image' })).not.toBeInTheDocument())
 
     fireEvent.change(input, { target: { files: [file] } })
     await waitFor(() => {
@@ -130,6 +131,7 @@ describe('AgentAvatarPicker persistence', () => {
   it('saves a rolled emoji right away and stays open for another roll', async () => {
     render(<AgentAvatarPicker {...props} />)
     const user = await openPicker()
+    await user.click(screen.getByRole('tab', { name: 'library.config.dialogs.create.avatar_emoji_tab' }))
     await user.click(screen.getByRole('button', { name: 'Random avatar' }))
     expect(ipcApi.request).toHaveBeenCalledWith('agent.set_avatar', {
       agentId: 'agent-1',

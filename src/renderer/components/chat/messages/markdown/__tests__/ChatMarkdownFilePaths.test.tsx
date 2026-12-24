@@ -20,7 +20,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof Cher
 
 vi.mock('../../MessageListProvider', () => ({
   useOptionalMessageRenderConfig: () => ({ mathEnableSingleDollar: false }),
-  useOptionalMessageListActions: () => ({ navigateToRoute: mocks.navigateToRoute })
+  useOptionalMarkdownActions: () => ({ navigateToRoute: mocks.navigateToRoute })
 }))
 
 vi.mock('react-i18next', () => ({
@@ -140,7 +140,7 @@ describe('ChatMarkdown code entries', () => {
     expect(await screen.findByRole('link', { name: expected })).toHaveAttribute('data-file-path', expected)
   })
 
-  it.each(['/app/chat', '/settings/skills', '/settings/channels', '/app/mini-app/example'])(
+  it.each(['/app/chat', '/settings/skills', '/settings/channels', '/settings/labs', '/app/mini-app/example'])(
     'routes %s through the navigation entry',
     async (path) => {
       const user = userEvent.setup()
