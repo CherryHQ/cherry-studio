@@ -40,6 +40,8 @@ const DEFAULT_MODEL = 'wire::default-model'
 const OTHER_MODEL = 'wire::other-model'
 const USER_SKILL = 'user-skill'
 const BUILTIN_SKILL = 'builtin-skill'
+const DISABLED_SKILL = 'disabled-skill'
+const DISABLED_BUILTIN_SKILL = 'disabled-builtin-skill'
 const KNOWLEDGE_BASE = '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
 
 describe('Agent create and configure tools', () => {
@@ -210,6 +212,22 @@ describe('Agent create and configure tools', () => {
           source: 'builtin',
           contentHash: 'b',
           isEnabled: true
+        },
+        {
+          id: DISABLED_SKILL,
+          name: 'Disabled',
+          folderName: 'disabled',
+          source: 'owner/repo',
+          contentHash: 'c',
+          isEnabled: false
+        },
+        {
+          id: DISABLED_BUILTIN_SKILL,
+          name: 'Disabled Built-in',
+          folderName: 'disabled-builtin',
+          source: 'builtin',
+          contentHash: 'd',
+          isEnabled: false
         }
       ])
       .run()
@@ -317,8 +335,7 @@ describe('Agent create and configure tools', () => {
     it.each([
       ['skill', { skillIds: ['missing-skill'] }, 'Unknown skill ID: missing-skill'],
       ['knowledge base', { knowledgeBaseIds: ['missing-kb'] }, 'Unknown knowledge base ID: missing-kb'],
-      ['MCP server', { mcpServerIds: ['missing-mcp'] }, 'Unknown MCP server ID: missing-mcp'],
-      ['built-in skill', { skillIds: [BUILTIN_SKILL] }, `Unknown skill ID: ${BUILTIN_SKILL}`]
+      ['MCP server', { mcpServerIds: ['missing-mcp'] }, 'Unknown MCP server ID: missing-mcp']
     ])('rejects an uninstalled %s ID without creating an Agent', async (_kind, fields, message) => {
       const result = await callBuiltinTool(assistantServer, 'create_agent', {
         name: 'Reviewer',
@@ -329,6 +346,65 @@ describe('Agent create and configure tools', () => {
       expect(result.isError).toBe(true)
       expect(toolText(result)).toContain(message)
       expect(liveAgents()).toEqual([])
+    })
+
+    it('accepts a built-in skill ID when creating an Agent', async () => {
+      const result = await callBuiltinTool(assistantServer, 'create_agent', {
+        name: 'Reviewer',
+        instructions: 'Review.',
+        skillIds: [BUILTIN_SKILL, USER_SKILL]
+      })
+
+      expect(result.isError, toolText(result)).not.toBe(true)
+      const { agentId } = result.structuredContent as { agentId: string }
+      expect(skillEnabledFor(agentId, BUILTIN_SKILL)).toBe(true)
+      expect(skillEnabledFor(agentId, USER_SKILL)).toBe(true)
+    })
+
+    it('rejects globally-disabled skills without creating an Agent', async () => {
+      for (const skillId of [DISABLED_SKILL, DISABLED_BUILTIN_SKILL]) {
+        const result = await callBuiltinTool(assistantServer, 'create_agent', {
+          name: 'Reviewer',
+          instructions: 'Review.',
+          skillIds: [skillId]
+        })
+
+        expect(result.isError).toBe(true)
+        expect(toolText(result)).toContain(`Unknown skill ID: ${skillId}`)
+      }
+      expect(liveAgents()).toEqual([])
+    })
+
+    it('previews an update carrying skillIds instead of collapsing to an unusable preview', () => {
+      seedAgent('target')
+
+      expect(
+        previewAgentConfigChange(
+          pendingApproval('mcp__assistant__update_agent', { agentId: 'target', skillIds: [USER_SKILL] })
+        )
+      ).toMatchObject({ ok: true })
+      // Builtin skills are enabled by default, so a builtin-only payload is a
+      // no-op; pairing it with a new skill proves the builtin id validates.
+      expect(
+        previewAgentConfigChange(
+          pendingApproval('mcp__assistant__update_agent', { agentId: 'target', skillIds: [USER_SKILL, BUILTIN_SKILL] })
+        )
+      ).toMatchObject({ ok: true })
+    })
+
+    it('previews a globally-disabled skill as unusable', () => {
+      seedAgent('target')
+
+      expect(
+        previewAgentConfigChange(
+          pendingApproval('mcp__assistant__update_agent', { agentId: 'target', skillIds: [DISABLED_SKILL] })
+        )
+      ).toEqual({ ok: false })
+      expect(
+        previewAgentConfigChange(
+          pendingApproval('mcp__assistant__update_agent', { agentId: 'target', skillIds: [DISABLED_BUILTIN_SKILL] })
+        )
+      ).toEqual({ ok: false })
     })
 
     it('refuses bypassPermissions', async () => {
@@ -670,6 +746,36 @@ describe('Agent create and configure tools', () => {
       expect(result.isError).toBe(true)
       expect(agentService.getAgent('target')?.description).toBe('Original description')
       expect(skillEnabledFor('target', USER_SKILL)).toBe(true)
+    })
+
+    // Catches a named built-in that validates but is dropped before the write: the stored join row must flip to enabled.
+    it('re-enables a built-in skill disabled for this Agent when it is named in skillIds', async () => {
+      seedAgent('target')
+      agentGlobalSkillService.upsertJoin('target', BUILTIN_SKILL, false)
+      expect(skillEnabledFor('target', BUILTIN_SKILL)).toBe(false)
+      expect(agentGlobalSkillService.listJoinByAgent('target')).toContainEqual({
+        skillId: BUILTIN_SKILL,
+        isEnabled: false
+      })
+
+      const approvalId = pendingApproval('mcp__assistant__update_agent', {
+        agentId: 'target',
+        skillIds: [BUILTIN_SKILL]
+      })
+      expect(previewAgentConfigChange(approvalId)).toMatchObject({
+        ok: true,
+        summary: [expect.stringContaining('Built-in')]
+      })
+      const input = prepareAgentConfigApproval(approvalId, { approved: true }).executionInput!()
+
+      const result = await callBuiltinTool(assistantServer, 'update_agent', input)
+
+      expect(result.isError, toolText(result)).not.toBe(true)
+      expect(agentGlobalSkillService.listJoinByAgent('target')).toContainEqual({
+        skillId: BUILTIN_SKILL,
+        isEnabled: true
+      })
+      expect(skillEnabledFor('target', BUILTIN_SKILL)).toBe(true)
     })
 
     // The approval shows the new resource instead of its raw arguments, which carry the whole prompt.

@@ -153,9 +153,14 @@ function resolvePermissionMode(mode: AgentPermissionMode, agentType: AgentType):
 }
 
 function listSkillCatalog(): CatalogItem[] {
+  // Match the settings UI (SkillCatalogPicker shows every globally-enabled skill
+  // including builtins): globally-enabled builtin ids validate so the config
+  // preview stays usable. Globally-disabled skills stay rejected (Unknown skill
+  // ID) because agent-scoped queries and runtime capabilities omit them, so
+  // approving them would persist a binding sessions cannot use.
   return agentGlobalSkillService
     .listAll()
-    .filter((skill) => skill.source !== 'builtin' && skill.isGlobalEnabled)
+    .filter((skill) => skill.isGlobalEnabled)
     .map(({ id, name }) => ({ id, name }))
 }
 
