@@ -35,10 +35,18 @@ const sampleOverview: RedactionOverviewStats = {
     {
       sourceType: 'gateway',
       sourceName: 'Codex',
-      checkedRequestCount: 260,
-      redactedRequestCount: 195,
-      redactedCount: 1598,
+      checkedRequestCount: 250,
+      redactedRequestCount: 185,
+      redactedCount: 1500,
       ruleOnlyCount: 5
+    },
+    {
+      sourceType: 'agent',
+      sourceName: 'Review agent',
+      checkedRequestCount: 10,
+      redactedRequestCount: 10,
+      redactedCount: 98,
+      ruleOnlyCount: 0
     },
     {
       sourceType: 'chat',
@@ -49,41 +57,33 @@ const sampleOverview: RedactionOverviewStats = {
       ruleOnlyCount: 0
     }
   ],
-  flowEdges: []
+  flowEdges: [
+    { sourceName: 'Codex', providerId: 'openai', providerName: 'OpenAI', redactedCount: 1200, requestCount: 200 },
+    { sourceName: 'Codex', providerId: 'anthropic', providerName: 'Anthropic', redactedCount: 300, requestCount: 50 },
+    { sourceName: 'Review agent', providerId: 'openai', providerName: 'OpenAI', redactedCount: 98, requestCount: 10 },
+    { sourceName: 'Cherry Chat', providerId: 'openai', providerName: 'OpenAI', redactedCount: 0, requestCount: 20 }
+  ]
 }
 
 describe('OverviewHeroCard', () => {
-  it('renders KPIs, sparkline bars, source breakdowns, and handles 7/30 day toggle and config link', async () => {
+  it('shows inspection and restoration totals, per-source results and the selected reporting period', async () => {
     const user = userEvent.setup()
     const onDaysChange = vi.fn()
-    const onToggleEnabled = vi.fn()
-    const onOpenConfig = vi.fn()
 
-    render(
-      <OverviewHeroCard
-        overview={sampleOverview}
-        days={30}
-        onDaysChange={onDaysChange}
-        enabled={true}
-        onToggleEnabled={onToggleEnabled}
-        onOpenConfig={onOpenConfig}
-      />
-    )
+    render(<OverviewHeroCard overview={sampleOverview} days={30} onDaysChange={onDaysChange} enabled />)
 
     expect(screen.getByText('1,598')).toBeInTheDocument()
+    expect(screen.getByText('OpenAI')).toBeInTheDocument()
+    expect(screen.getByText('1,298')).toBeInTheDocument()
     expect(screen.getByText('132')).toBeInTheDocument()
     expect(screen.getByText('8')).toBeInTheDocument()
-    expect(screen.getAllByTestId('redaction-sparkline-bar')).toHaveLength(3)
+    expect(screen.getByRole('img', { name: 'settings.redaction.hero.sparkline_label' })).toBeInTheDocument()
+    expect(screen.getByText('12-20')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'settings.redaction.reliability.retention.days_30' })).toBeChecked()
     expect(screen.getByText('Codex')).toBeInTheDocument()
     expect(screen.getByText('Cherry Chat')).toBeInTheDocument()
-    expect(screen.getByText(/source_summary_redacted/)).toBeInTheDocument()
+    expect(screen.getByText(/source_summary_redacted.*"checked":250.*"redacted":185.*"ruleOnly":5/)).toBeInTheDocument()
     expect(screen.getByText(/source_summary_clean/)).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'settings.redaction.hero.open_config' }))
-    expect(onOpenConfig).toHaveBeenCalledTimes(1)
-
-    await user.click(screen.getByRole('button', { name: 'settings.redaction.hero.pause_action' }))
-    expect(onToggleEnabled).toHaveBeenCalledWith(false)
 
     await user.click(screen.getByRole('radio', { name: 'settings.redaction.reliability.retention.days_7' }))
     expect(onDaysChange).toHaveBeenCalledWith(7)

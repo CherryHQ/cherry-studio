@@ -1,0 +1,40 @@
+.redaction-stream-in {
+  --redaction-position: -18;
+}
+
+.redaction-stream-out {
+  --redaction-position: -50;
+}
+
+.redaction-stream-in,
+.redaction-stream-out {
+  stroke-dashoffset: var(--redaction-position);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .redaction-stream-in {
+    animation: redaction-transit 850ms ease-in-out;
+  }
+
+  .redaction-stream-out {
+    animation: redaction-transit 850ms ease-in-out 420ms;
+  }
+
+  .redaction-bar {
+    transform-origin: bottom;
+    animation: redaction-rise 260ms ease-out;
+    transition: height 200ms ease;
+  }
+}
+
+@keyframes redaction-transit {
+  to {
+    stroke-dashoffset: calc(var(--redaction-position) - 100);
+  }
+}
+
+@keyframes redaction-rise {
+  from {
+    transform: scaleY(0);
+  }
+}

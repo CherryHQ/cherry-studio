@@ -1,207 +1,117 @@
-import { Bot, ChevronRight, Globe, MessageSquare } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { CircleDashed, Fingerprint, ListChecks, RotateCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, SegmentedControl } from '@cherrystudio/ui'
+import { Button, SegmentedControl, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
-import type {
-  RedactionOverviewStats,
-  RedactionRequestSourceType,
-  RedactionRetentionDays
-} from '@shared/data/types/redaction'
+import type { RedactionOverviewStats, RedactionRetentionDays } from '@shared/data/types/redaction'
+
+import { RedactionFlowDiagram } from './RedactionFlowDiagram'
 
 export interface OverviewHeroCardProps {
   overview: RedactionOverviewStats | undefined
   days: RedactionRetentionDays
   onDaysChange: (days: RedactionRetentionDays) => void
   enabled: boolean
-  onToggleEnabled: (enabled: boolean) => void
-  onOpenConfig: () => void
-  flowSlot?: ReactNode
+  retryOnError?: () => void
 }
 
-function formatCompactCount(count: number): string {
-  if (count >= 1000) return `${(count / 1000).toFixed(count >= 10_000 ? 0 : 1)}K`
-  return String(count)
-}
-
-function renderSourceIcon(sourceType: RedactionRequestSourceType) {
-  if (sourceType === 'gateway') return <Globe className="size-3.5 text-muted-foreground" />
-  if (sourceType === 'agent') return <Bot className="size-3.5 text-muted-foreground" />
-  return <MessageSquare className="size-3.5 text-muted-foreground" />
-}
-
-const EMPTY_SPARKLINE_TICKS = Array.from({ length: 14 }, (_, idx) => idx)
-
-export function OverviewHeroCard({
-  overview,
-  days,
-  onDaysChange,
-  enabled,
-  onToggleEnabled,
-  onOpenConfig,
-  flowSlot
-}: OverviewHeroCardProps) {
+export function OverviewHeroCard({ overview, days, onDaysChange, enabled, retryOnError }: OverviewHeroCardProps) {
   const { t } = useTranslation()
+  const range = (
+    <SegmentedControl
+      aria-label={t('settings.redaction.hero.range_label')}
+      size="sm"
+      value={String(days)}
+      options={[
+        { value: '7', label: t('settings.redaction.reliability.retention.days_7') },
+        { value: '30', label: t('settings.redaction.reliability.retention.days_30') }
+      ]}
+      onValueChange={(value) => onDaysChange(value === '7' ? 7 : 30)}
+    />
+  )
 
-  const redactedCount = overview?.redactedCount ?? 0
-  const distinctValueCount = overview?.distinctValueCount ?? 0
-  const checkedRequestCount = overview?.checkedRequestCount ?? 0
-  const restoredCount = overview?.restoredCount ?? 0
-  const unrestoredCount = overview?.unrestoredCount ?? 0
+  if (retryOnError) {
+    return (
+      <section
+        aria-label={t('settings.redaction.tabs.overview')}
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4">
+        <div role="alert" className="flex items-center gap-2 text-[13px] text-muted-foreground">
+          {t('settings.redaction.overview.load_failed')}
+          <Button variant="outline" size="sm" onClick={retryOnError}>
+            {t('common.retry')}
+          </Button>
+        </div>
+        {range}
+      </section>
+    )
+  }
+
   const timeline = overview?.timeline ?? []
-  const sources = overview?.sources ?? []
   const maxBar = Math.max(1, ...timeline.map((bucket) => bucket.redactedCount))
+  const metrics = [
+    { icon: ListChecks, label: t('settings.redaction.overview.stat_requests'), count: overview?.checkedRequestCount },
+    { icon: Fingerprint, label: t('settings.redaction.overview.stat_distinct'), count: overview?.distinctValueCount },
+    { icon: RotateCcw, label: t('settings.redaction.overview.stat_restored'), count: overview?.restoredCount },
+    {
+      icon: CircleDashed,
+      label: t('settings.redaction.hero.stat_unrestored'),
+      count: overview?.unrestoredCount,
+      warning: !!overview?.unrestoredCount
+    }
+  ]
 
   return (
-    <section className="rounded-2xl border border-border/60 bg-card px-6 py-5">
-      {/* Top heading + config link + toggle + day range switcher */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <section aria-label={t('settings.redaction.tabs.overview')} className="rounded-xl border border-border bg-card">
+      <div className="grid items-center gap-4 p-4 @[520px]/redaction:grid-cols-[minmax(10rem,32%)_minmax(0,1fr)] @[640px]/redaction:gap-6 @[640px]/redaction:p-5">
         <div className="min-w-0">
-          <h2 className="text-[15px] font-semibold tracking-tight text-foreground">
-            {t('settings.redaction.hero.title')}
-          </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">{t('settings.redaction.hero.subtitle')}</p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={onOpenConfig}
-            className="inline-flex cursor-pointer items-center gap-0.5 text-xs font-medium text-link transition-opacity hover:opacity-80">
-            <span>{t('settings.redaction.hero.open_config')}</span>
-            <ChevronRight className="size-3.5" />
-          </button>
-
-          {enabled ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 rounded-md px-3 text-xs font-normal"
-              onClick={() => onToggleEnabled(false)}>
-              {t('settings.redaction.hero.pause_action')}
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="default"
-              size="sm"
-              className="h-7 rounded-md px-3 text-xs"
-              onClick={() => onToggleEnabled(true)}>
-              {t('settings.redaction.overview.enable_cta')}
-            </Button>
-          )}
-
-          <SegmentedControl<string>
-            aria-label={t('settings.redaction.hero.range_label')}
-            size="sm"
-            value={String(days)}
-            options={[
-              { value: '7', label: t('settings.redaction.reliability.retention.days_7') },
-              { value: '30', label: t('settings.redaction.reliability.retention.days_30') }
-            ]}
-            onValueChange={(value) => onDaysChange(Number(value) as RedactionRetentionDays)}
-          />
-        </div>
-      </div>
-
-      {/* Main KPI + flow ribbon canvas */}
-      <div
-        className={cn('mt-6 grid items-center gap-8', flowSlot ? 'lg:grid-cols-[248px_minmax(0,1fr)]' : 'grid-cols-1')}>
-        <div className="flex flex-col">
-          <div className="text-[44px] leading-none font-bold tracking-tight text-foreground tabular-nums">
-            {redactedCount.toLocaleString()}
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <h2 className="text-[13px] font-medium">{t('settings.redaction.overview.stat_redacted')}</h2>
+            {range}
           </div>
-          <div className="mt-1.5 text-xs text-muted-foreground">{t('settings.redaction.overview.stat_redacted')}</div>
-
-          <div className="mt-4 flex flex-col gap-1 text-xs text-muted-foreground tabular-nums">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>
-                <strong className="font-semibold text-foreground">{formatCompactCount(distinctValueCount)}</strong>{' '}
-                {t('settings.redaction.overview.stat_distinct')}
-              </span>
-              <span>
-                <strong className="font-semibold text-foreground">{formatCompactCount(checkedRequestCount)}</strong>{' '}
-                {t('settings.redaction.overview.stat_requests')}
-              </span>
-              <span>
-                <strong className="font-semibold text-foreground">{formatCompactCount(restoredCount)}</strong>{' '}
-                {t('settings.redaction.overview.stat_restored')}
-              </span>
-            </div>
-            <div className={cn(unrestoredCount > 0 && 'text-warning-subtle-foreground')}>
-              <strong className={cn('font-semibold', unrestoredCount === 0 && 'text-foreground')}>
-                {formatCompactCount(unrestoredCount)}
-              </strong>{' '}
-              {t('settings.redaction.hero.stat_unrestored')}
-            </div>
+          <div className="mt-1 text-4xl font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]">
+            {overview?.redactedCount.toLocaleString() ?? '—'}
           </div>
-
-          <div className="mt-6 w-full max-w-[232px]">
-            <div
-              className="flex h-10 items-end gap-[3px]"
-              role="img"
-              aria-label={t('settings.redaction.hero.sparkline_label')}>
-              {timeline.length > 0
-                ? timeline.map((bucket) => {
-                    const isZero = bucket.redactedCount === 0
-                    const pct = isZero ? 0 : Math.max(18, Math.round((bucket.redactedCount / maxBar) * 100))
-                    return (
-                      <div
-                        key={bucket.date}
-                        title={`${bucket.date}: ${bucket.redactedCount}`}
-                        data-testid="redaction-sparkline-bar"
-                        className={cn(
-                          'min-w-[3px] flex-1 transition-colors',
-                          isZero
-                            ? 'h-[2px] rounded-full bg-border'
-                            : 'rounded-t-[2px] bg-muted-foreground/45 hover:bg-primary'
-                        )}
-                        style={isZero ? undefined : { height: `${pct}%` }}
-                      />
-                    )
-                  })
-                : EMPTY_SPARKLINE_TICKS.map((idx) => (
-                    <div key={idx} className="h-[2px] min-w-[3px] flex-1 rounded-full bg-border/80" />
-                  ))}
-            </div>
-            <div className="mt-1.5 flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
-              <span>{timeline.length > 0 ? timeline[0].date.slice(5) : '—'}</span>
-              <span className="text-link">{t('settings.redaction.hero.today')}</span>
-            </div>
-          </div>
-        </div>
-
-        {flowSlot && <div className="flex min-w-0 items-center">{flowSlot}</div>}
-      </div>
-
-      {/* Borderless source breakdown strip */}
-      {sources.length > 0 && (
-        <div className="mt-5 flex flex-wrap items-center gap-x-8 gap-y-3 border-t border-border/50 pt-4">
-          {sources.map((source) => (
-            <div key={`${source.sourceType}:${source.sourceName}`} className="flex items-center gap-2.5">
-              <div className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border/60 bg-background-subtle">
-                {renderSourceIcon(source.sourceType)}
-              </div>
-              <div className="flex min-w-0 flex-col">
-                <span className="truncate text-xs font-medium text-foreground">{source.sourceName}</span>
-                <span className="text-[11px] text-muted-foreground">
-                  {source.redactedCount > 0
-                    ? t('settings.redaction.hero.source_summary_redacted', {
-                        checked: formatCompactCount(source.checkedRequestCount),
-                        redacted: formatCompactCount(source.redactedRequestCount),
-                        ruleOnly: formatCompactCount(source.ruleOnlyCount)
-                      })
-                    : t('settings.redaction.hero.source_summary_clean', {
-                        checked: formatCompactCount(source.checkedRequestCount)
-                      })}
+          <div
+            role="img"
+            aria-label={t('settings.redaction.hero.sparkline_label')}
+            className="mt-3 flex h-9 items-end gap-0.5">
+            {timeline.map(({ date, redactedCount }) => (
+              <Tooltip key={date} asChild content={`${date} · ${redactedCount.toLocaleString()}`}>
+                <span className="flex h-full min-w-0 flex-1 items-end rounded-sm hover:bg-background-subtle">
+                  <span
+                    className={cn('w-full rounded-sm', redactedCount ? 'redaction-bar bg-chart-4' : 'bg-border')}
+                    style={{ height: redactedCount ? `${Math.max(8, (100 * redactedCount) / maxBar)}%` : 3 }}
+                  />
                 </span>
-              </div>
-            </div>
-          ))}
+              </Tooltip>
+            ))}
+          </div>
+          <div className="mt-1.5 flex justify-between text-[11px] text-muted-foreground tabular-nums">
+            <span>{timeline[0]?.date.slice(5) ?? '—'}</span>
+            <span>{t('settings.redaction.hero.today')}</span>
+          </div>
         </div>
-      )}
+        <RedactionFlowDiagram overview={overview} enabled={enabled} />
+      </div>
+      <dl className="grid grid-cols-2 gap-y-3 border-t border-border-subtle py-4 @[540px]/redaction:grid-cols-4">
+        {metrics.map(({ icon: Icon, label, count, warning }) => (
+          <div
+            key={label}
+            className="flex min-w-0 flex-col justify-between gap-1 px-4 even:border-l border-border-subtle @[540px]/redaction:not-first:border-l @[640px]/redaction:px-5">
+            <dt className="flex items-start gap-1.5 text-xs wrap-anywhere hyphens-auto text-muted-foreground">
+              <Icon className="mt-px size-3.5 shrink-0" aria-hidden />
+              {label}
+            </dt>
+            <dd
+              className={cn(
+                'text-lg font-semibold tabular-nums [overflow-wrap:anywhere]',
+                warning && 'text-warning-subtle-foreground'
+              )}>
+              {count?.toLocaleString() ?? '—'}
+            </dd>
+          </div>
+        ))}
+      </dl>
     </section>
   )
 }
