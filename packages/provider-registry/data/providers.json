@@ -3119,6 +3119,14 @@
           "modelsApiUrls": {
             "default": "https://api.uttapen.ir/v1/models"
           }
+        },
+        "openai-embeddings": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.uttapen.ir/v1"
+        },
+        "openai-image-generation": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.uttapen.ir/v1"
         }
       },
       "id": "uttapen",
@@ -3133,5 +3141,5 @@
       "name": "Uttapen"
     }
   ],
-  "version": "1d7e2f3a5f1103dd"
+  "version": "00213f5798a86e8b"
 }

@@ -10,6 +10,14 @@ export default defineProvider({
       adapterFamily: 'openai-compatible',
       baseUrl: 'https://api.uttapen.ir/v1',
       modelsApiUrls: { default: 'https://api.uttapen.ir/v1/models' }
+    },
+    'openai-embeddings': {
+      adapterFamily: 'openai-compatible',
+      baseUrl: 'https://api.uttapen.ir/v1'
+    },
+    'openai-image-generation': {
+      adapterFamily: 'openai-compatible',
+      baseUrl: 'https://api.uttapen.ir/v1'
     }
   },
   metadata: {

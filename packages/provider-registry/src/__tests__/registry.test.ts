@@ -83,7 +83,9 @@ describe('portable registry', () => {
           adapterFamily: 'openai-compatible',
           baseUrl: 'https://api.uttapen.ir/v1',
           modelsApiUrls: { default: 'https://api.uttapen.ir/v1/models' }
-        }
+        },
+        'openai-embeddings': { adapterFamily: 'openai-compatible', baseUrl: 'https://api.uttapen.ir/v1' },
+        'openai-image-generation': { adapterFamily: 'openai-compatible', baseUrl: 'https://api.uttapen.ir/v1' }
       },
       metadata: {
         website: {
@@ -94,7 +96,11 @@ describe('portable registry', () => {
         }
       }
     })
-    expect(Object.keys(provider?.endpointConfigs ?? {})).toEqual(['openai-chat-completions'])
+    expect(Object.keys(provider?.endpointConfigs ?? {})).toEqual([
+      'openai-chat-completions',
+      'openai-embeddings',
+      'openai-image-generation'
+    ])
     expect(provider?.modelListSource).not.toBe('registry')
     expect(provider?.authOptional).toBeFalsy()
   })
