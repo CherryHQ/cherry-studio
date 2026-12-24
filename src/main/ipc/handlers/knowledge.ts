@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { DirectoryRebuildBlockedError, KnowledgeReindexPendingError } from '@main/features/knowledge'
 import { t } from '@main/i18n'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -31,8 +32,18 @@ export const knowledgeHandlers: IpcHandlersFor<typeof knowledgeRequestSchemas> =
   'knowledge.delete_items': async ({ baseId, itemIds }) => {
     await application.get('KnowledgeService').deleteItems(baseId, itemIds)
   },
-  'knowledge.reindex_items': async ({ baseId, itemIds }) => {
-    await application.get('KnowledgeService').reindexItems(baseId, itemIds)
+  'knowledge.reindex_items': async ({ baseId, itemIds, force }) => {
+    try {
+      await application.get('KnowledgeService').reindexItems(baseId, itemIds, { force })
+    } catch (error) {
+      if (error instanceof DirectoryRebuildBlockedError) {
+        throw new IpcError(knowledgeErrorCodes.DIRECTORY_REBUILD_BLOCKED, t('knowledge.reindex.directory_blocked'))
+      }
+      if (error instanceof KnowledgeReindexPendingError) {
+        throw new IpcError(knowledgeErrorCodes.REINDEX_PENDING, t('knowledge.reindex.force_pending'))
+      }
+      throw error
+    }
   },
   'knowledge.enable_embedding_model': async ({ baseId, patch }) =>
     application.get('KnowledgeService').enableEmbeddingModel(baseId, patch),

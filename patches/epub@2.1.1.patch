@@ -1,0 +1,12 @@
+diff --git a/dist/epub.js b/dist/epub.js
+index 4e8d5cf3dcdbc2c9a8b9c09d19c451543f704ab2..a8bb6683ebaacd32ddf9d603f30bdd9275ec1c64 100644
+--- a/dist/epub.js
++++ b/dist/epub.js
+@@ -5,6 +5,7 @@ const xmlParser = new XMLParser({
+     ignoreAttributes: false,
+     attributeNamePrefix: "@_",
+     ignoreDeclaration: true,
++    ignorePiTags: true,
+ });
+ /**
+  * Parse XML string, validate it, strip the root element, and return the children.

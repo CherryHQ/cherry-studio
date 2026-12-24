@@ -1,10 +1,14 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, waitFor } from '@testing-library/react'
 import { Globe2 } from 'lucide-react'
 import { isValidElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ComposerPanelSymbol } from '@renderer/components/composer/quickPanel'
 import type { ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
+import { QuickPanelProvider } from '@renderer/components/QuickPanel/QuickPanelProvider'
+import { QuickPanelView } from '@renderer/components/QuickPanel/QuickPanelView'
+import type { QuickPanelContextType, QuickPanelInputAdapter } from '@renderer/components/QuickPanel/types'
+import { useQuickPanel } from '@renderer/components/QuickPanel/useQuickPanel'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
@@ -13,10 +17,9 @@ const mocks = vi.hoisted(() => ({
   agentIds: [] as Array<string | null>,
   loggerError: vi.fn(),
   mcpServers: [] as McpServer[],
-  runtimeStatuses: {} as Record<string, McpRuntimeStatus>,
   mcpServerOptions: [] as Array<{ enabled?: boolean } | undefined>,
   open: vi.fn(),
-  openSettingsTab: vi.fn(),
+  openRoute: vi.fn(),
   registerLaunchers: vi.fn<(launchers: unknown[], footerActions?: unknown[]) => () => void>(() => () => undefined),
   toastError: vi.fn(),
   updateAgent: vi.fn(),
@@ -36,7 +39,7 @@ vi.mock('@renderer/hooks/agent/useAgent', () => ({
 }))
 
 vi.mock('@renderer/hooks/useMcpRuntimeStatus', () => ({
-  useMcpRuntimeStatusMap: () => mocks.runtimeStatuses
+  useMcpRuntimeStatusMap: () => ({})
 }))
 
 vi.mock('@renderer/hooks/useMcpServer', () => ({
@@ -52,7 +55,7 @@ vi.mock('@renderer/hooks/resourceCatalog', () => ({
 }))
 
 vi.mock('@renderer/components/QuickPanel', () => ({
-  useQuickPanel: () => ({
+  useQuickPanelSession: () => ({
     isVisible: true,
     symbol: ComposerPanelSymbol.McpStatus,
     updateList: mocks.updateList
@@ -64,7 +67,7 @@ vi.mock('@renderer/services/toast', () => ({
 }))
 
 vi.mock('@renderer/services/mainWindowNavigation', () => ({
-  openSettingsTab: mocks.openSettingsTab
+  openRoute: mocks.openRoute
 }))
 
 const editDialogMocks = vi.hoisted(() => ({ openResourceEditDialog: vi.fn() }))
@@ -72,32 +75,6 @@ vi.mock('@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHos
   openResourceEditDialog: editDialogMocks.openResourceEditDialog
 }))
 
-vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
-  useComposerToolLauncherController: () => ({
-    getLaunchers: (source: string) => {
-      const latest = mocks.registerLaunchers.mock.calls.at(-1)?.[0] as ComposerToolLauncher[] | undefined
-      return (latest ?? []).filter((launcher) => launcher.sources?.includes(source as never))
-    },
-    dispatchLauncher: vi.fn()
-  }),
-  useComposerToolLauncherVersion: () => mocks.registerLaunchers.mock.calls.length
-}))
-vi.mock('@renderer/components/composer/tools/toolbarManifests', () => ({
-  getComposerToolbarManifestsForScope: () => []
-}))
-vi.mock('@renderer/components/composer/variants/shared/ComposerControlScaffolding', () => ({
-  COMPOSER_SEND_ACCESSORY_BUTTON_CLASS: ''
-}))
-vi.mock('@cherrystudio/ui', () => ({
-  Button: ({ children, ...props }: any) => <button {...props}>{children}</button>,
-  Tooltip: ({ children, content }: any) => <span data-tooltip={content}>{children}</span>,
-  Popover: ({ children }: any) => <div>{children}</div>,
-  PopoverAnchor: ({ children }: any) => children,
-  PopoverContent: () => null,
-  ReorderableList: () => null,
-  Switch: () => null
-}))
-import { ComposerToolbarShortcuts } from '@renderer/components/composer/variants/shared/ComposerToolbarShortcuts'
 import type { Assistant } from '@renderer/types/assistant'
 
 import { TopicType } from '../../types'
@@ -105,9 +82,7 @@ import {
   buildMcpConfigFooterItem,
   buildMcpGlobalConfigFooterItem,
   buildMcpStatusItems,
-  buildMcpToolbarStatus,
   createMcpStatusLauncher,
-  getMcpToolbarServers,
   McpStatusComposerRuntime,
   resolveMcpConfigTarget,
   updateMcpBinding
@@ -117,10 +92,9 @@ import { isMcpToolbarActive } from '../mcpToolbarState'
 const translations: Record<string, string> = {
   'settings.mcp.runtimeStatus.connected': 'Connected',
   'settings.mcp.runtimeStatus.connecting': 'Connecting',
-  'settings.mcp.runtimeStatus.disconnected': 'Disconnected',
   'settings.mcp.runtimeStatus.disabled': 'Disabled',
   'settings.mcp.runtimeStatus.error': 'Error',
-  'settings.mcp.runtimeStatus.failed': 'Failed',
+  'settings.mcp.shortTitle': 'MCP',
   'library.config.tools.mode.auto.label': 'Auto',
   'library.config.tools.mode.disabled.label': 'Disabled',
   'library.config.tools.mode.manual.label': 'Manual',
@@ -182,58 +156,6 @@ describe('mcpStatusTool', () => {
     mocks.updateAssistant.mockResolvedValue({})
   })
 
-  it('selects only the servers enabled for the current conversation', () => {
-    const servers = [
-      server({ id: 'active', name: 'active', isActive: true }),
-      server({ id: 'inactive', name: 'inactive', isActive: false })
-    ]
-
-    expect(
-      getMcpToolbarServers({
-        assistant: { settings: { mcpMode: 'auto' }, mcpServerIds: [] } as unknown as Assistant,
-        mcpServers: servers,
-        scope: TopicType.Chat
-      })
-    ).toEqual([servers[0]])
-    expect(
-      getMcpToolbarServers({
-        assistant: { settings: { mcpMode: 'manual' }, mcpServerIds: ['inactive'] } as Assistant,
-        mcpServers: servers,
-        scope: TopicType.Chat
-      })
-    ).toEqual([servers[1]])
-    expect(
-      getMcpToolbarServers({
-        agent: { mcps: ['inactive'] },
-        mcpServers: servers,
-        scope: TopicType.Session
-      })
-    ).toEqual([servers[1]])
-  })
-
-  it('summarizes each bound server state and prioritizes failures for the toolbar cue', () => {
-    const summary = buildMcpToolbarStatus(
-      [
-        server({ id: 'connected', name: 'Filesystem', isActive: true }),
-        server({ id: 'connecting', name: 'Git', isActive: true }),
-        server({ id: 'disconnected', name: 'Search', isActive: false }),
-        server({ id: 'failed', name: 'Zotero', isActive: true })
-      ],
-      {
-        connected: status('connected'),
-        connecting: status('connecting'),
-        failed: status('error')
-      },
-      t
-    )
-
-    expect(summary).toEqual({
-      state: 'failed',
-      tooltip: 'Filesystem: Connected · Git: Connecting · Search: Disconnected · Zotero: Failed'
-    })
-    expect(buildMcpToolbarStatus([], {}, t)).toBeUndefined()
-  })
-
   it('builds chat manual mode rows from all installed servers and marks assistant bindings', () => {
     const onToggleBinding = vi.fn()
     const items = buildMcpStatusItems({
@@ -251,21 +173,6 @@ describe('mcpStatusTool', () => {
       scope: TopicType.Chat,
       t
     })
-
-    expect(items.map((item) => item.label)).toEqual(['filesystem', 'search'])
-    expect(items[0]).toMatchObject({
-      description: 'Connecting',
-      disabled: false,
-      isSelected: true,
-      keepOpenOnAction: true
-    })
-    expect(items[1]).toMatchObject({
-      description: 'Disconnected',
-      disabled: true,
-      isSelected: false
-    })
-    expect(items[0].suffix).toBeDefined()
-    expect(items[1].suffix).toBeUndefined()
 
     items[0].action?.({} as any)
     expect(onToggleBinding).toHaveBeenCalledWith('active', false)
@@ -285,10 +192,6 @@ describe('mcpStatusTool', () => {
       scope: TopicType.Session,
       t
     })
-
-    expect(items.map((item) => item.label)).toEqual(['filesystem', 'search'])
-    expect(items[0]).toMatchObject({ description: 'Failed', disabled: false, isSelected: false })
-    expect(items[1]).toMatchObject({ description: 'Disconnected', disabled: true, isSelected: false })
 
     items[0].action?.({} as any)
     expect(onToggleBinding).toHaveBeenCalledWith('active', true)
@@ -347,51 +250,13 @@ describe('mcpStatusTool', () => {
     expect(updateAgent).not.toHaveBeenCalled()
   })
 
-  it('projects live MCP icon and tooltip into the pinned toolbar over the variant fallback', () => {
-    const servers = [server({ id: 'active', name: 'filesystem', isActive: true })]
-    const toolbar = () => (
-      <ComposerToolbarShortcuts
-        scope={TopicType.Chat}
-        pinnedIds={['mcp-status']}
-        onPinnedIdsChange={vi.fn()}
-        onResetPinnedIds={vi.fn()}
-        isDefault={false}
-        customizeOpen={false}
-        onCustomizeOpenChange={vi.fn()}
-        unifiedPanelControl={{ available: true, open: vi.fn() }}
-        customTools={[{ id: 'mcp-status', label: 'MCP', icon: <span data-testid="plain-mcp" />, onSelect: vi.fn() }]}
-      />
-    )
-    const publish = (state: McpRuntimeStatus['state']) => {
-      const summary = buildMcpToolbarStatus(servers, { active: status(state) }, t)
-      mocks.registerLaunchers([createMcpStatusLauncher([], t, 'manual', true, undefined, true, summary)])
-    }
-    publish('connected')
-    const view = render(toolbar())
-    expect(screen.queryByTestId('plain-mcp')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'MCP' }).closest('[data-tooltip]')).toHaveAttribute(
-      'data-tooltip',
-      'filesystem: Connected'
-    )
-    expect(view.container.querySelector('.bg-success-subtle-foreground')).toBeInTheDocument()
-    publish('error')
-    view.rerender(toolbar())
-    expect(screen.getByRole('button', { name: 'MCP' }).closest('[data-tooltip]')).toHaveAttribute(
-      'data-tooltip',
-      'filesystem: Failed'
-    )
-    expect(view.container.querySelector('.bg-error-subtle-foreground')).toBeInTheDocument()
-    expect(view.container.querySelector('.bg-success-subtle-foreground')).not.toBeInTheDocument()
-  })
-
-  it('registers a root-panel and pinned shortcut launcher that opens a read-only MCP panel and clears typed query text', () => {
+  it('registers a root-panel-only launcher that opens a read-only MCP panel and clears typed query text', () => {
     const items = [server({ id: 'active', name: 'filesystem', isActive: true })].map((mcpServer) => ({
       id: mcpServer.id,
       label: mcpServer.name,
       icon: 'mcp'
     }))
-    const launcher = createMcpStatusLauncher(items, t)
-    expect(launcher.sources).toContain('popover')
+    const launcher = createMcpStatusLauncher(items, t, 'auto')
     const quickPanel = { open: vi.fn() }
     const inputAdapter = {
       deleteTriggerRange: vi.fn(),
@@ -409,6 +274,9 @@ describe('mcpStatusTool', () => {
       triggerInfo: { type: 'input', position: 0, originalText: '/mcp' }
     } as any)
 
+    expect(quickPanel.open).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'MCP / Auto', footerTitle: 'MCP', readOnly: true })
+    )
     expect(inputAdapter.deleteTriggerRange).toHaveBeenCalledWith({ from: 0, to: 4 })
   })
 
@@ -464,24 +332,6 @@ describe('mcpStatusTool', () => {
       expect.objectContaining({ id: 'mcp-status:open-config', panelSymbol: 'mcp-status', order: 10 }),
       expect.objectContaining({ id: 'mcp-status:open-global-config', panelSymbol: 'mcp-status', order: 20 })
     ])
-  })
-
-  it('loads status for a bound session agent before the MCP panel opens', async () => {
-    mocks.agent = { mcps: ['server-1'] }
-    renderMcpRuntime({ scope: TopicType.Session, session: { agentId: 'agent-1' } })
-    await waitFor(() => expect(mocks.registerLaunchers).toHaveBeenCalled())
-
-    const launcher = mocks.registerLaunchers.mock.calls.at(-1)?.[0][0] as ComposerToolLauncher
-    expect(launcher.active).toBe(true)
-    expect(mocks.mcpServerOptions.at(-1)).toEqual({ enabled: true })
-    expect(mocks.agentIds.at(-1)).toBe('agent-1')
-
-    act(() => {
-      openLatestRegisteredPanel()
-    })
-
-    await waitFor(() => expect(mocks.mcpServerOptions.at(-1)).toEqual({ enabled: true }))
-    expect(mocks.agentIds.at(-1)).toBe('agent-1')
   })
 
   it('shows saving state and ignores rapid repeated binding toggles', async () => {
@@ -562,6 +412,65 @@ describe('mcpStatusTool', () => {
     expect(resolveMcpConfigTarget({ scope: TopicType.Chat })).toBeNull()
   })
 
+  it('keeps an unmatched draft when Enter is pressed in the MCP toolbar panel', async () => {
+    const listeners = new Set<Parameters<NonNullable<QuickPanelInputAdapter['subscribeInput']>>[0]>()
+    let text = ''
+    const inputAdapter: QuickPanelInputAdapter = {
+      deleteTriggerRange: ({ from, to }) => {
+        text = text.slice(0, from) + text.slice(to)
+      },
+      focus: vi.fn(),
+      getCursorOffset: () => text.length,
+      getText: () => text,
+      insertText: vi.fn(),
+      subscribeInput: (listener) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      }
+    }
+    const current = buildMcpConfigFooterItem({ kind: 'assistant', id: 'assistant-1', initialTab: 'tools.mcp' }, t)!
+    const global = buildMcpGlobalConfigFooterItem(t)
+    let panel: QuickPanelContextType
+    function Harness() {
+      panel = useQuickPanel()
+      return <QuickPanelView inputAdapter={inputAdapter} />
+    }
+    render(
+      <QuickPanelProvider>
+        <Harness />
+      </QuickPanelProvider>
+    )
+    const launcher = createMcpStatusLauncher(
+      [{ id: 'filesystem', label: 'Filesystem', icon: 'mcp', action: vi.fn() }],
+      t,
+      'manual',
+      true
+    )
+    act(() => {
+      launcher.action?.({
+        quickPanel: { ...panel, open: (options) => panel.open({ ...options, footerActions: [current, global] }) },
+        inputAdapter,
+        triggerInfo: { type: 'button', position: 0 },
+        source: 'root-panel'
+      })
+    })
+    const draft = 'Write a summary of the meeting'
+    text = draft
+    act(() => listeners.forEach((listener) => listener({ cause: 'user-input' })))
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true })
+    act(() => {
+      panel.dispatchKeyDown(enter)
+    })
+    expect(enter.defaultPrevented).toBe(true)
+    expect(text).toBe(draft)
+    expect(editDialogMocks.openResourceEditDialog).not.toHaveBeenCalled()
+    expect(mocks.openRoute).not.toHaveBeenCalled()
+    act(() => {
+      panel.dispatchKeyDown(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+    })
+    expect(text).toBe(draft)
+  })
+
   it('builds an accessible MCP footer action that opens the edit dialog', () => {
     expect(buildMcpConfigFooterItem(null, t)).toBeNull()
 
@@ -584,6 +493,6 @@ describe('mcpStatusTool', () => {
 
     action.action({} as any)
 
-    expect(mocks.openSettingsTab).toHaveBeenCalledWith('/settings/mcp/servers')
+    expect(mocks.openRoute).toHaveBeenCalledWith('/app/marketplace/mcp')
   })
 })

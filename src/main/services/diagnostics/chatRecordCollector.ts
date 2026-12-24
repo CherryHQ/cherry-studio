@@ -9,9 +9,12 @@ import { messageService } from '@data/services/MessageService'
 import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
 import { createAtomicWriteStream, remove } from '@main/utils/file'
-import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { buildAgentSessionTopicId, extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import type { MessageData } from '@shared/data/types/message'
+import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
+import { redactSecretText, redactSecretTokens } from '@shared/utils/redaction'
 
 import type { ChatRecordStats, DiagnosticTimeRange, DiagnosticWarning, StagedSource } from './types'
 
@@ -42,6 +45,7 @@ export interface ChatRecordCandidate {
   readonly messageId: string
   readonly messageRecord: ChatRecordReference
   readonly source: 'normal-chat' | 'agent-session'
+  readonly incident?: boolean
 }
 
 export interface ChatRecordCollection {
@@ -71,6 +75,27 @@ function contextRecord(archiveName: ChatArchiveName, key: string, entity: unknow
 function serializeRecord(reference: ChatRecordReference, entity: unknown): HydratedChatRecord {
   const data = Buffer.from(`${JSON.stringify(entity)}\n`, 'utf8')
   return { ...reference, bytes: data.length, data }
+}
+
+function redactIncidentErrors<T extends { data: MessageData }>(message: T): T {
+  const parts = message.data.parts
+  if (!parts?.some((part) => part.type === 'data-error')) return message
+  return {
+    ...message,
+    data: {
+      ...message.data,
+      parts: parts.map((part) => {
+        if (part.type !== 'data-error') return part
+        const data = JSON.parse(
+          JSON.stringify(part.data, (key, value) => {
+            if (['requestBodyValues', 'responseBody', 'responseHeaders', 'headers'].includes(key)) return undefined
+            return typeof value === 'string' ? redactSecretTokens(redactSecretText(value)) : value
+          })
+        )
+        return { ...part, data }
+      })
+    }
+  }
 }
 
 function yieldToEventLoop(): Promise<void> {
@@ -236,6 +261,87 @@ export function collectChatRecords(range: DiagnosticTimeRange, topicId?: string)
   return { candidates, warnings }
 }
 
+export function collectIncidentChatRecords(incident: DoctorAgentIncident): ChatRecordCollection & { topicId?: string } {
+  const warnings = new Set<DiagnosticWarning>()
+  const agent = isAgentSessionTopic(incident.topicId)
+  const contextId = agent ? extractAgentSessionId(incident.topicId) : incident.topicId
+  const topicId = agent ? buildAgentSessionTopicId(contextId) : contextId
+  const source = agent ? 'agent-session' : 'normal-chat'
+
+  function readAnchor() {
+    const message = agent
+      ? agentSessionMessageService.getSessionMessage(contextId, incident.messageId)
+      : messageService.getById(incident.messageId)
+    return (
+      message.role === 'assistant' &&
+      message.status === 'error' &&
+      (!('topicId' in message) || message.topicId === contextId)
+    )
+  }
+
+  function validAnchor() {
+    try {
+      return readAnchor()
+    } catch (error) {
+      if (!(isDataApiError(error) && error.code === ErrorCode.NOT_FOUND))
+        warnUnreadableChatSource(warnings, source, error)
+      return false
+    }
+  }
+
+  const available = validAnchor()
+  async function* candidates(): AsyncGenerator<ChatRecordCandidate> {
+    if (!available) return
+    try {
+      const context = agent ? agentSessionService.getById(contextId) : topicService.getById(contextId)
+      const contextReference = contextRecord(
+        agent ? 'chats/agent-sessions.jsonl' : 'chats/topics.jsonl',
+        `${source}:${contextId}`,
+        context
+      )
+      const archiveName = agent ? 'chats/agent-session-messages.jsonl' : 'chats/messages.jsonl'
+      let cursor: string | undefined
+      do {
+        // The general Agent history reader falls back to its active branch when the anchor disappears.
+        if (!validAnchor()) {
+          warnings.add('source_changed')
+          return
+        }
+        const options = { cursor, limit: CHAT_RECORD_PAGE_SIZE }
+        const page = agent
+          ? agentSessionMessageService.listSessionMessages(contextId, { ...options, messageId: incident.messageId })
+          : messageService.getBranchMessages(contextId, {
+              ...options,
+              nodeId: incident.messageId,
+              includeSiblings: false
+            })
+        for (const item of agent ? page.items : page.items.toReversed()) {
+          const message = 'message' in item ? item.message : item
+          if (message.role === 'root') continue
+          const id = `${source}:${message.id}`
+          yield {
+            contextId,
+            contextRecord: contextReference,
+            id,
+            kind: 'chatRecords',
+            latestAt: Date.parse(message.createdAt),
+            messageId: message.id,
+            messageRecord: contextRecord(archiveName, id, redactIncidentErrors(message)),
+            source,
+            incident: true
+          }
+        }
+        cursor = page.nextCursor
+        if (cursor) await yieldToEventLoop()
+      } while (cursor)
+    } catch (error) {
+      warnUnreadableChatSource(warnings, source, error)
+    }
+  }
+
+  return { topicId: available ? topicId : undefined, candidates: candidates(), warnings }
+}
+
 export function addChatRecordStats(
   stats: ChatRecordStats,
   contextRecordKeys: Set<string>,
@@ -258,14 +364,11 @@ export async function scanChatRecordStats(candidates: AsyncIterable<ChatRecordCa
 }
 
 function hydrateMessageRecord(candidate: ChatRecordCandidate): HydratedChatRecord {
-  if (candidate.source === 'normal-chat') {
-    return serializeRecord(candidate.messageRecord, messageService.getById(candidate.messageId))
-  }
-
-  return serializeRecord(
-    candidate.messageRecord,
-    agentSessionMessageService.getSessionMessage(candidate.contextId, candidate.messageId)
-  )
+  const message =
+    candidate.source === 'normal-chat'
+      ? messageService.getById(candidate.messageId)
+      : agentSessionMessageService.getSessionMessage(candidate.contextId, candidate.messageId)
+  return serializeRecord(candidate.messageRecord, candidate.incident ? redactIncidentErrors(message) : message)
 }
 
 function hydrateContextRecord(candidate: ChatRecordCandidate): HydratedChatRecord {
@@ -321,7 +424,7 @@ export async function stageChatRecords(
       writers.set(record.archiveName, state)
     }
     state.bytes += record.bytes
-    if (!state.writer.write(record.data)) await once(state.writer, 'drain')
+    if (!state.writer.write(record.data)) await Promise.race([once(state.writer, 'drain'), state.completion])
   }
 
   try {

@@ -43,7 +43,7 @@ interface SessionEntry {
 @DependsOn(['WindowManager', 'ConversationNavigationService'])
 export class BrowserSessionService extends BaseService {
   private readonly guestCleanup = new Map<number, Promise<void>>()
-  private readonly shutdown = new AbortController()
+  private shutdown = new AbortController()
   private dataOperation?: Promise<unknown>
   private readonly faviconTasks = new Set<Promise<void>>()
   private faviconCapture = new AbortController()
@@ -59,6 +59,7 @@ export class BrowserSessionService extends BaseService {
   private readonly sessions = new Map<number, SessionEntry>()
 
   protected onInit(): void {
+    this.shutdown = new AbortController()
     const guests = new Map<Electron.WebContents, () => void>()
     const ordinary = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentBrowser))
     const profiles = [
@@ -357,8 +358,8 @@ export class BrowserSessionService extends BaseService {
     const results = await Promise.allSettled([...this.servers].map((server) => server.close()))
     this.servers.clear()
     this.agentServers.clear()
-    this.agentBrowser.dispose()
-    this.topicBrowser.dispose()
+    this.agentBrowser.clear()
+    this.topicBrowser.clear()
     for (const id of this.sessions.keys()) this.remove(id, true)
     await Promise.all(this.guestCleanup.values())
     const errors = results.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []))
@@ -366,5 +367,10 @@ export class BrowserSessionService extends BaseService {
       logger.warn('Browser server shutdown failed', { errors })
       throw new AggregateError(errors, 'Failed to stop browser sessions')
     }
+  }
+
+  protected onDestroy(): void {
+    this.agentBrowser.dispose()
+    this.topicBrowser.dispose()
   }
 }

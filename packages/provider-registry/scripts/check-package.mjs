@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { build } from 'tsdown'
 
+import { nativeTypeScriptCli } from '../../../scripts/typescript-native.mjs'
+
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
-const require = createRequire(import.meta.url)
 const directory = mkdtempSync(join(tmpdir(), 'provider-registry-package-'))
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'))
@@ -22,7 +22,14 @@ try {
   const [packed] = JSON.parse(
     run(npm, ['pack', '--ignore-scripts', '--json', '--pack-destination', directory], packageRoot)
   )
-  for (const file of ['LICENSE', 'data/models.json', 'data/providers.json', 'data/provider-models.json']) {
+  for (const file of [
+    'LICENSE',
+    'data/local-models.json',
+    'data/local-runtimes.json',
+    'data/models.json',
+    'data/providers.json',
+    'data/provider-models.json'
+  ]) {
     assert(
       packed.files.some((entry) => entry.path === file),
       `Missing published file: ${file}`
@@ -39,7 +46,10 @@ try {
   ])
 
   const assertions = `
+    assert(data.bundledLocalRuntimes['mlx-node'].platforms['darwin-arm64'].entryFile.endsWith('.node'))
     const registry = core.createRegistry(data.bundledCatalog)
+    assert(data.bundledModelAssets['funasr-nano-int8'].files.some(file => file.sources.some(source => source.source === 'huggingface')))
+    assert(registry.listLocalModels().some(model=>model.format==='gguf'))
     assert.equal(registry.findProvider('openai').name, 'OpenAI')
     assert.equal(registry.findModel('gpt-6.1-sol').id, 'gpt-6-1-sol')
     assert.equal(registry.findModel('nvidia/gpt-oss-20b').id, 'gpt-oss-20b')
@@ -96,7 +106,7 @@ try {
   writeFileSync(join(directory, 'consumer.mts'), types)
   writeFileSync(join(directory, 'consumer.cts'), types)
   run(process.execPath, [
-    require.resolve('typescript/bin/tsc'),
+    nativeTypeScriptCli,
     '--noEmit',
     '--strict',
     '--module',

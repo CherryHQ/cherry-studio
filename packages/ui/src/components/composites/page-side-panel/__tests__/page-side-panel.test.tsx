@@ -63,7 +63,7 @@ describe('PageSidePanel', () => {
       expect(viewport.firstElementChild).toHaveClass('h-full')
       expect(content).toHaveClass('flex', 'flex-col', 'min-h-full')
       expect(content).not.toHaveClass('h-full')
-      expect(content).toHaveClass('py-4')
+      expect(content).toHaveClass('py-3')
     })
 
     it('lets bounded-layout consumers keep a fixed-height body so inner lists scroll on their own', () => {

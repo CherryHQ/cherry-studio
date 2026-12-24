@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 
 import type { RegressionApp } from '../RegressionApp'
@@ -69,6 +69,19 @@ export async function ensureCustomAssistant(app: RegressionApp, page: Page): Pro
   }
 
   await expect(assistant).toBeVisible()
+}
+
+export async function openAssistantEditor(page: Page, name: string): Promise<Locator> {
+  const chat = page.locator('[data-ui~="chat.view"]:visible')
+  const topics = await showConversationSidebar(chat)
+  const group = topics
+    .locator('[data-ui~="chat.group-header"][data-ui~="part:context-menu-trigger"]')
+    .filter({ has: page.getByText(name, { exact: true }) })
+  await group.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Edit Assistant', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit Assistant', exact: true })
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(name)
+  return dialog
 }
 
 export async function linkAssistantKnowledge(page: Page, name: string): Promise<void> {

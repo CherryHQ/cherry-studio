@@ -21,6 +21,7 @@ import * as z from 'zod'
 import { KB_LIST_TOOL_NAME, kbListInputSchema, kbListOutputSchema, kbTreeOutputSchema } from '@shared/ai/builtinTools'
 
 import {
+  KNOWLEDGE_LIST_TITLE,
   KNOWLEDGE_LIST_DESCRIPTION,
   knowledgeListModelOutput,
   knowledgeLookupErrorSchema,
@@ -36,6 +37,7 @@ export { KB_LIST_TOOL_NAME }
 const knowledgeListResultSchema = z.union([kbListOutputSchema, kbTreeOutputSchema, knowledgeLookupErrorSchema])
 
 const kbListTool = tool({
+  title: KNOWLEDGE_LIST_TITLE,
   description: KNOWLEDGE_LIST_DESCRIPTION,
   inputSchema: kbListInputSchema,
   outputSchema: knowledgeListResultSchema,

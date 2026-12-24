@@ -249,6 +249,9 @@ export async function notesAndExport(app: RegressionApp, initialPage: Page, test
       await dialog.getByText(label, { exact: true }).click()
       await screenshot(`MP-11 export image option ${mode}`)
       await dialog.getByRole('button', { name: 'Confirm', exact: true }).click()
+      await expect(
+        page.getByText('Successfully exported the Markdown file to the preconfigured path', { exact: true })
+      ).toBeVisible()
       await expect
         .poll(async () => (await readdir(exportDirectory)).filter((name) => name.endsWith('.md')).length)
         .toBe(1)
@@ -262,9 +265,7 @@ export async function notesAndExport(app: RegressionApp, initialPage: Page, test
       if (mode === 'folder') {
         const image = markdown.match(/!\[[^\]]*\]\(([^)]+)\)/)
         expect(image).not.toBeNull()
-        await expect
-          .poll(async () => (await readFile(resolve(exportDirectory, image![1]))).toString('base64'))
-          .toBe(png)
+        expect((await readFile(resolve(exportDirectory, image![1]))).toString('base64')).toBe(png)
       }
       await testInfo.attach(`MP-11 ${mode} exported Markdown`, { path, contentType: 'text/markdown' })
       await page.evaluate((path) => window.api.preference.set('feature.notes.path', path), exportDirectory)

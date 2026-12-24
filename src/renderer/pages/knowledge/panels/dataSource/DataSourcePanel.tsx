@@ -4,6 +4,7 @@ import { type DragEvent, useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, CircularProgress, ConfirmDialog } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useDrag } from '@renderer/hooks/useDrag'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
@@ -11,7 +12,7 @@ import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import type { KnowledgeItemSort, KnowledgeItemSortBy } from '@shared/data/api/schemas/knowledges'
 import { LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '@shared/data/presets/localEmbedding'
-import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY, type LocalModelStatus } from '@shared/data/presets/localModel'
+import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK, type LocalModelStatus } from '@shared/data/presets/localModel'
 import type { KnowledgeItem, KnowledgeItemOf, KnowledgeItemType } from '@shared/data/types/knowledge'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 
@@ -51,7 +52,7 @@ export interface DataSourcePanelProps {
   onNavigateUp?: () => void
   onDelete: (item: KnowledgeItem) => void | Promise<unknown>
   onDeleteItems: (itemIds: string[]) => void | Promise<unknown>
-  onReindex: (item: KnowledgeItem) => void | Promise<unknown>
+  onReindex: (item: KnowledgeItem, options?: { force?: boolean }) => void | Promise<unknown>
   onReindexItems: (itemIds: string[]) => void | Promise<unknown>
 }
 
@@ -155,6 +156,7 @@ interface DataSourcePanelContentProps extends DataSourcePanelProps {
 const DataSourcePanelContent = ({
   sort = null,
   onSortChange,
+  embeddingModelId,
   items,
   total = items.length,
   isLoading,
@@ -350,7 +352,7 @@ const DataSourcePanelContent = ({
     <KnowledgePanelShell
       headerClassName="shrink-0 px-3"
       header={
-        <div className="flex h-11 items-center border-border border-b">
+        <div className="flex h-11 items-center border-border border-b-[0.5px]">
           <DataSourcePanelHeader
             total={total}
             loadedCount={items.length}
@@ -390,9 +392,9 @@ const DataSourcePanelContent = ({
               <ChevronLeft className="size-4" />
               {t('knowledge.data_source.back_to_parent')}
             </Button>
-            <span className="min-w-0 truncate text-muted-foreground text-sm" title={getItemTitle(currentDirectory)}>
-              {getItemTitle(currentDirectory)}
-            </span>
+            <OverflowTitle title={getItemTitle(currentDirectory)}>
+              <span className="min-w-0 truncate text-muted-foreground text-sm">{getItemTitle(currentDirectory)}</span>
+            </OverflowTitle>
           </div>
         )}
         {localEmbeddingState && items.length === 0 && !currentDirectory ? (
@@ -410,6 +412,7 @@ const DataSourcePanelContent = ({
             key={currentDirectory?.id ?? 'root'}
             sort={sort}
             onSortChange={handleSortChange}
+            canForceReindex={Boolean(embeddingModelId)}
             items={items}
             isLoading={isLoading}
             hasMore={hasMore}
@@ -455,7 +458,7 @@ const DataSourcePanelContent = ({
 }
 
 const LocalEmbeddingDataSourcePanel = (props: DataSourcePanelProps) => {
-  const { status, percent } = useLocalModel(DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY.embedding)
+  const { status, percent } = useLocalModel(DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK.embedding)
 
   return (
     <DataSourcePanelContent {...props} localEmbeddingState={status === 'ready' ? undefined : { status, percent }} />
