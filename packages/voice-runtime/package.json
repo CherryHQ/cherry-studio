@@ -1,0 +1,50 @@
+{
+  "name": "@cherrystudio/voice-runtime",
+  "version": "0.1.0",
+  "description": "Portable zero-dependency cloud voice runtime: vendor catalog, model/voice discovery, and TTS/STT/S2S protocol adapters.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/voice-runtime"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./contracts": {
+      "types": "./dist/contracts.d.ts",
+      "default": "./dist/contracts.js"
+    },
+    "./catalog": {
+      "types": "./dist/catalog.d.ts",
+      "default": "./dist/catalog.js"
+    },
+    "./discovery": {
+      "types": "./dist/discovery.d.ts",
+      "default": "./dist/discovery.js"
+    },
+    "./adapters": {
+      "types": "./dist/adapters.d.ts",
+      "default": "./dist/adapters.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "prepublishOnly": "pnpm build",
+    "test": "vitest run",
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/voice-runtime/tsconfig.json"
+  },
+  "devDependencies": {
+    "@typescript/native": "npm:typescript@7.1.1-rc",
+    "tsdown": "0.23.8",
+    "typescript": "7.1.1-rc",
+    "vitest": "^5.1.2"
+  }
+}
