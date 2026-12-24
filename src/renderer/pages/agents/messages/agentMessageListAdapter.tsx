@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef } from 'react'
+import { type ReactNode, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { dataApiService } from '@data/DataApiService'
@@ -21,15 +21,19 @@ import {
   type MessageListRuntime,
   type MessageListSelectAllPagination,
   type MessageListState,
-  type MessageUserProfile,
   type MessageRuntime,
-  type MessageStreamingLayers
+  type MessageStreamingLayers,
+  type MessageTurnDiffStore,
+  type MessageUserProfile
 } from '@renderer/components/chat/messages/types'
 import { dispatchLocateMessage } from '@renderer/components/chat/messages/utils/dispatchLocateMessage'
 import { bindCaptureMessageImageRuntime } from '@renderer/components/chat/messages/utils/messageImageRuntimeActions'
 import { getMessageListItemModel, toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import { useProfilePaneToggle } from '@renderer/components/chat/panes/profile'
 import type { DiagnosticReportConfig } from '@renderer/components/ErrorDetailModal'
+import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
+import { useAgentSessionCompaction } from '@renderer/hooks/agent/useAgentSessionCompaction'
+import { useWorkspaceEnvironmentCatalog } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
 import { ipcApi } from '@renderer/ipc'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
@@ -39,6 +43,7 @@ import type { Topic } from '@renderer/types/topic'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
 import { PartOverrides, type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
+import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import { extractAgentSessionId } from '@shared/ai/agentSessionTopic'
 import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
@@ -49,6 +54,10 @@ import type { DoctorSubjectRef } from '@shared/types/doctor'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
+import type { ForkSource } from '../contributions/forkSession'
+import { useForkTargets } from '../contributions/forkTargets'
+import { SessionChangesContext, useChangedTurnIds } from '../diff/useSessionChanges'
+import { AgentErrorUpgrade } from './AgentErrorUpgrade'
 import AgentSessionApiRetryStatus from './AgentSessionApiRetryStatus'
 import { agentSessionForkAvailability, agentSessionForkReasonLabel } from './agentSessionFork'
 import {
@@ -64,7 +73,63 @@ const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
   return popup.show({ title, messages, processingMethod: '1' })
 }
 
+// WorkBuddy stores generated mode and clock reminders separately from the user's query.
+const workBuddyReminder =
+  /^(?:\s*(?:<system-reminder data-role="user-context">\s*<craft_mode>[^<]*<\/craft_mode>|<system-reminder data-role="additional-data">\s*<current_time>[^<]*<\/current_time>)\s*<\/system-reminder>)+\s*$/
+
+type HistoryActions = Readonly<Record<string, AgentSessionHistoryActions | undefined>>
+
+class AgentMessagePermissions {
+  constructor(private readonly topicId: string) {}
+
+  private history?: HistoryActions
+  private busy = false
+  private listeners = new Map<string, Set<() => void>>()
+
+  get(id: string) {
+    return this.history?.[id]
+  }
+
+  getSnapshot = (message: MessageListItem) => {
+    if (message.topicId !== this.topicId) return undefined
+    if (message.role === 'user') return !message.delivery && !this.busy && this.get(message.id)?.edit === null
+    if (message.role !== 'assistant' || message.isRunBoundary === false || message.status !== 'success')
+      return undefined
+    return this.get(message.sourceMessageId ?? message.id)?.fork
+  }
+
+  subscribe = (message: MessageListItem, listener: () => void) => {
+    const id = message.role === 'user' ? message.id : (message.sourceMessageId ?? message.id)
+    const listeners = this.listeners.get(id) ?? new Set<() => void>()
+    listeners.add(listener)
+    this.listeners.set(id, listeners)
+    return () => {
+      listeners.delete(listener)
+      if (!listeners.size) this.listeners.delete(id)
+    }
+  }
+
+  update(history: HistoryActions | undefined, busy: boolean) {
+    const previous = this.history
+    const wasBusy = this.busy
+    this.history = history
+    this.busy = busy
+    for (const [id, listeners] of this.listeners) {
+      const before = previous?.[id]
+      const after = history?.[id]
+      if (before?.fork === after?.fork && (!wasBusy && before?.edit === null) === (!busy && after?.edit === null))
+        continue
+      for (const listener of listeners) listener()
+    }
+  }
+}
+
 const canDeleteMessage = (message: MessageListItem): boolean => message.role !== 'assistant'
+
+const legacySetupHeaders = new Map([
+  ['claude-code', /^\[Historical local command(?: output)?\]\r?\n/],
+  ['codex', /^\[Historical (?:project instructions|environment|plugin context|app context)\]\r?\n/]
+])
 
 const agentMessageListRuntimes = new Map<string, MessageListRuntime>()
 
@@ -72,10 +137,16 @@ export function scrollAgentMessageListToEnd(topicId: string): void {
   agentMessageListRuntimes.get(topicId)?.scrollToBottom()
 }
 
+function isVisibleFallbackPart(part: CherryMessagePart): boolean {
+  if (isHiddenPart(part)) return false
+  if (part.type === 'text' || part.type === 'reasoning') return part.text.trim().length > 0
+  return true
+}
+
 function withTerminalErrorFallback(
   messages: CherryUIMessage[],
   partsByMessageId: MessagePartRows,
-  noResponseMessage: string
+  fallbackMessages: { noContent: string; interrupted: string }
 ): MessagePartRows {
   const replacements = new Map<string, CherryMessagePart[]>()
 
@@ -86,7 +157,8 @@ function withTerminalErrorFallback(
     const resolvedParts = messageProjectionService.ownsRowParts(parts)
       ? messageProjectionService.readParts(parts)
       : parts
-    const hasVisiblePart = resolvedParts.some((part) => !isHiddenPart(part))
+    const hasVisiblePart = resolvedParts.some((part) => isVisibleFallbackPart(part))
+    if (message.metadata?.provenance && hasVisiblePart) continue
     if (message.metadata?.importedHistory) {
       if (status === 'error' || !hasVisiblePart) {
         replacements.set(message.id, [
@@ -96,16 +168,21 @@ function withTerminalErrorFallback(
       }
       continue
     }
-    const needsFallback =
-      (status === 'error' && !resolvedParts.some((part) => part.type === 'data-error')) ||
-      (status === 'success' && !hasVisiblePart)
-    if (!needsFallback) continue
+    const isEmptySuccess = status === 'success' && !hasVisiblePart
+    const isMissingErrorPart = status === 'error' && !resolvedParts.some((part) => part.type === 'data-error')
+    if (!isEmptySuccess && !isMissingErrorPart) continue
 
     replacements.set(message.id, [
       ...resolvedParts,
       {
         type: 'data-error',
-        data: { name: 'AgentRuntimeError', message: noResponseMessage, stack: null }
+        data: {
+          name: 'AgentRuntimeError',
+          message: isEmptySuccess ? fallbackMessages.noContent : fallbackMessages.interrupted,
+          stack: null,
+          i18nKey: isEmptySuccess ? 'turn.no_content' : 'turn.interrupted',
+          errorSource: 'local'
+        }
       }
     ])
   }
@@ -123,13 +200,15 @@ export function locateAgentMessageInList(topicId: string, messageId: string, hig
 export type NavigateToForkSource = (input: { sourceSessionId: string; returnSessionId?: string }) => Promise<void>
 
 interface AgentMessageListParams {
+  forkSource?: ForkSource
   topic: Topic
   messages: CherryUIMessage[]
-  historyActions?: Readonly<Record<string, AgentSessionHistoryActions | undefined>>
+  historyActions?: HistoryActions
   partsByMessageId: MessagePartRows
   streamingLayers?: MessageStreamingLayers
-  assistantProfile?: MessageUserProfile & { id?: string }
+  assistantProfile?: MessageUserProfile
   assistantId?: string
+  providerErrorSettingsPath?: string
   isLoading: boolean
   hasOlder?: boolean
   loadOlder?: () => void
@@ -138,15 +217,18 @@ interface AgentMessageListParams {
   isAgentToolFlowActive?: MessageListActions['isAgentToolFlowActive']
   openAgentToolFlow?: MessageListActions['openAgentToolFlow']
   openArtifactFile?: MessageListActions['openArtifactFile']
+  openDiffReview?: MessageListActions['openDiffReview']
   openBrowserUrl?: MessageListActions['openBrowserUrl']
   openExternalUrl?: MessageListActions['openExternalUrl']
   previewInputFile?: MessageListActions['previewInputFile']
   openDiagnosticReport?: MessageListActions['openDiagnosticReport']
+  sendMessage?: MessageListActions['sendMessage']
   diagnosticReport?: DiagnosticReportConfig
   getMessageSiblings?: MessageListState['getMessageSiblings']
   setActiveBranch?: MessageListActions['setActiveBranch']
   deleteMessage?: MessageListActions['deleteMessage']
   startEditing?: (messageId: string) => Promise<void>
+  supportsNativeFork?: boolean
   editBusy?: boolean
   respondToolApproval?: MessageListActions['respondToolApproval']
   navigateToForkSource?: NavigateToForkSource
@@ -156,6 +238,7 @@ interface AgentMessageListParams {
   messageNavigation: string
   workspacePath?: string
   messageTail?: MessageListState['messageTail']
+  firstTurnActivity?: { messageId: string; content: ReactNode }
   afterMessages?: MessageListState['afterMessages']
 }
 
@@ -195,12 +278,14 @@ const requireWorkspaceFilePath = (workspacePath: string | undefined, rawPath: st
 
 export function useAgentMessageListProviderValue({
   topic,
+  forkSource,
   messages,
   historyActions,
   partsByMessageId,
   streamingLayers,
   assistantProfile,
   assistantId,
+  providerErrorSettingsPath,
   isLoading,
   hasOlder = false,
   loadOlder,
@@ -209,11 +294,13 @@ export function useAgentMessageListProviderValue({
   isAgentToolFlowActive,
   openAgentToolFlow,
   openArtifactFile,
+  openDiffReview,
   previewInputFile,
   openBrowserUrl,
   openExternalUrl,
   openDiagnosticReport,
   diagnosticReport,
+  sendMessage,
   deleteMessage,
   getMessageSiblings,
   setActiveBranch,
@@ -227,11 +314,17 @@ export function useAgentMessageListProviderValue({
   projectionTarget,
   workspacePath,
   messageTail,
+  firstTurnActivity,
   afterMessages
 }: AgentMessageListParams): MessageListProviderValue {
   const { t } = useTranslation()
   const normalInteractionsEnabled = imageActionConsumer !== 'capture'
   const sessionId = useMemo(() => extractAgentSessionId(topic.id), [topic.id])
+  useWorkspaceEnvironmentCatalog(forkSource?.workspace?.type === 'user' ? forkSource.workspaceId : null)
+  const forkTargets = useForkTargets(t, forkSource)
+  const { part: compactPart } = useAgentSessionCompaction(sessionId)
+  const runtimeControls = useSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId))
+  const pendingSteerIds = normalInteractionsEnabled ? runtimeControls?.pendingSteerIds : undefined
   const resolvedAgentId = assistantId ?? topic.assistantId
   const messageItemCacheRef = useRef(
     new WeakMap<
@@ -244,14 +337,50 @@ export function useAgentMessageListProviderValue({
     >()
   )
   const displayPartsByMessageId = useMemo(
-    () => withTerminalErrorFallback(messages, partsByMessageId, t('error.no_response')),
+    () =>
+      withTerminalErrorFallback(messages, partsByMessageId, {
+        noContent: t('error.turn.no_content'),
+        interrupted: t('error.turn.interrupted')
+      }),
     [messages, partsByMessageId, t]
   )
-  const timeline = useAgentTimeline(messages, displayPartsByMessageId, projectionTarget)
+  const visibleMessages = useMemo(() => {
+    if (hasOlder) return messages
+    const firstImportedTask = messages.findIndex(
+      ({ role, metadata }) => role === 'user' && metadata?.provenance && !metadata.provenance.isSetup
+    )
+    if (firstImportedTask <= 0) return messages
+    return messages.filter((message, index) => {
+      const provenance = message.metadata?.provenance
+      if (index >= firstImportedTask || !provenance) return true
+      if (provenance.isSetup) return false
+      if (message.role !== 'system') return true
+      // Older imports stored formatted setup text without a provenance marker.
+      const header = legacySetupHeaders.get(provenance.source)
+      if (!header) return true
+      const parts = messagePartsAt(partsByMessageId, message.id) ?? message.parts
+      return !parts?.length || !parts.every((part) => part.type === 'text' && header.test(part.text))
+    })
+  }, [hasOlder, messages, partsByMessageId])
+  const timelineMessages = useMemo(() => {
+    if (!compactPart || visibleMessages.some(({ id }) => id === compactPart.id)) return visibleMessages
+    const { parentId, ...part } = compactPart
+    const index = visibleMessages.findIndex(({ id }) => id === parentId)
+    if (index < 0) return visibleMessages
+    const marker: CherryUIMessage = { id: part.id, role: 'system', parts: [part], partIds: [part.id] }
+    return [...visibleMessages.slice(0, index + 1), marker, ...visibleMessages.slice(index + 1)]
+  }, [compactPart, visibleMessages])
+  const timeline = useAgentTimeline(timelineMessages, displayPartsByMessageId, projectionTarget)
   const sourceIds = useMemo(
     () => new Map(timeline.rows.map((row) => [row.id, row.sourceMessageId ?? row.id])),
     [timeline.rows]
   )
+  const sourceIdsRef = useRef(sourceIds)
+  const partsByMessageIdRef = useRef(partsByMessageId)
+  useLayoutEffect(() => {
+    sourceIdsRef.current = sourceIds
+    partsByMessageIdRef.current = partsByMessageId
+  }, [partsByMessageId, sourceIds])
   const partialSegments = useMemo(
     () => new Set(timeline.rows.filter((row) => row.isRunBoundary === false).map((row) => row.id)),
     [timeline.rows]
@@ -269,29 +398,50 @@ export function useAgentMessageListProviderValue({
     }
   }, [streamingLayers, timeline])
   const visibleRows = useMemo(
-    () => timeline.rows.filter(({ parts }) => !parts.length || parts.some((part) => !hasPartParentToolCallId(part))),
+    () =>
+      timeline.rows.filter(({ message, parts }) => {
+        if (!parts.length) return true
+        if (
+          message.role === 'system' &&
+          message.metadata?.provenance?.source === 'workbuddy' &&
+          parts.every((part) => part.type === 'text' && workBuddyReminder.test(part.text))
+        )
+          return false
+        return parts.some((part) => !hasPartParentToolCallId(part))
+      }),
     [timeline.rows]
   )
   const messageItems = useMemo(
     () =>
       visibleRows.map((row) => {
+        const waitingForModel = row.message.role === 'user' && pendingSteerIds?.includes(row.id)
         const cached = messageItemCacheRef.current.get(row)
-        if (cached && cached.assistantId === resolvedAgentId && cached.topicId === topic.id) return cached.item
+        if (
+          cached &&
+          cached.assistantId === resolvedAgentId &&
+          cached.topicId === topic.id &&
+          cached.item.waitingForModel === waitingForModel
+        )
+          return cached.item
         const item: MessageListItem = {
           ...toMessageListItem(row.message, { assistantId: resolvedAgentId, topicId: topic.id }),
           id: row.id,
           partIds: row.partIds,
-          presentation: row.kind,
+          ...(row.kind !== undefined && { presentation: row.kind }),
           showHeader: row.showHeader,
+          waitingForModel,
           ...(row.sourceMessageId && { parentId: null }),
           sourceMessageId: row.sourceMessageId,
+          ...(row.isFilteredSlice && { isFilteredSlice: true }),
+          isBeforeLatestRunInput: row.isBeforeLatestRunInput,
           isRunBoundary: row.isRunBoundary,
           ...(row.isRunBoundary === false && { stats: undefined })
         }
+        if (row.message.role === 'assistant' && row.message.metadata?.provenance) item.messageSnapshot = undefined
         messageItemCacheRef.current.set(row, { assistantId: resolvedAgentId, item, topicId: topic.id })
         return item
       }),
-    [resolvedAgentId, visibleRows, topic.id]
+    [resolvedAgentId, visibleRows, topic.id, pendingSteerIds]
   )
 
   const getDoctorSubject = useCallback(
@@ -329,6 +479,14 @@ export function useAgentMessageListProviderValue({
     getDoctorSubject,
     selectAllPagination
   })
+  const { navigateErrorTarget: navigateToErrorTarget } = errorActions
+  const navigateErrorTarget = useCallback<NonNullable<MessageListActions['navigateErrorTarget']>>(
+    (target) =>
+      navigateToErrorTarget?.(
+        providerErrorSettingsPath && target === '/settings/provider' ? providerErrorSettingsPath : target
+      ),
+    [navigateToErrorTarget, providerErrorSettingsPath]
+  )
   // The conversation's current Assistant / Agent, not the snapshot each message header shows.
   const toggleAuthorProfile = useProfilePaneToggle()?.toggle
 
@@ -476,18 +634,63 @@ export function useAgentMessageListProviderValue({
   const agentRenderConfig = useMemo(
     () => ({
       ...renderConfig,
-      keepIntermediateAssistantText: true,
-      expandToolSteps: false,
-      expandLiveToolSteps: true
+      keepLiveIntermediateAssistantText: true,
+      expandToolSteps: false
     }),
     [renderConfig]
   )
+
+  const sessionChangesIndex = use(SessionChangesContext)
+  const changedTurnIds = useChangedTurnIds(sessionId)
+  const turnDiffStore = useMemo<MessageTurnDiffStore | undefined>(() => {
+    if (!normalInteractionsEnabled || !openDiffReview || !changedTurnIds?.size || !sessionChangesIndex) {
+      return undefined
+    }
+    const liveIds = new Set(displayStreamingLayers?.liveMessageIds ?? [])
+    const turnIdByRowId = new Map<string, string>()
+    for (const row of visibleRows) {
+      if (row.message.role !== 'assistant' || row.kind === 'marker' || row.kind === 'interrupted') continue
+      if (row.isRunBoundary === false) continue
+      const status = row.message.metadata?.status
+      if (status === 'pending' || liveIds.has(row.id)) continue
+
+      const turnId = row.sourceMessageId ?? row.id
+      if (changedTurnIds.has(turnId)) turnIdByRowId.set(row.id, turnId)
+    }
+    if (turnIdByRowId.size === 0) return undefined
+
+    return {
+      hasTurnDiff: (messageId) => turnIdByRowId.has(messageId),
+      subscribe: (messageId, listener) => {
+        const turnId = turnIdByRowId.get(messageId)
+        return turnId ? sessionChangesIndex.subscribeKey(`turn:${turnId}`, listener) : () => {}
+      },
+      getSnapshot: (messageId) => {
+        const turnId = turnIdByRowId.get(messageId)
+        return turnId ? sessionChangesIndex.getSnapshot()?.turnById.get(turnId) : undefined
+      }
+    }
+  }, [
+    changedTurnIds,
+    displayStreamingLayers?.liveMessageIds,
+    normalInteractionsEnabled,
+    openDiffReview,
+    sessionChangesIndex,
+    visibleRows
+  ])
+
+  const messageFooters = useMemo(() => {
+    if (!firstTurnActivity || !normalInteractionsEnabled) return undefined
+    return new Map<string, ReactNode>([[firstTurnActivity.messageId, firstTurnActivity.content]])
+  }, [firstTurnActivity, normalInteractionsEnabled])
+
   const state = useMemo<MessageListState>(
     () => ({
       topic,
       getMessageSiblings: getMessageSiblings
         ? (id) => (partialSegments.has(id) ? null : getMessageSiblings(sourceIds.get(id) ?? id))
         : undefined,
+      isAgentToolFlowActive,
       messages: messageItems,
       partsByMessageId: timeline.parts,
       streamingLayers: displayStreamingLayers,
@@ -506,6 +709,8 @@ export function useAgentMessageListProviderValue({
             }
           : undefined,
       afterMessages: normalInteractionsEnabled ? afterMessages : undefined,
+      messageFooters,
+      turnDiffStore,
       isInitialLoading: isLoading && messageItems.length === 0,
       hasOlder,
       messageNavigation,
@@ -522,6 +727,7 @@ export function useAgentMessageListProviderValue({
     [
       getMessageActivityState,
       getMessageSiblings,
+      isAgentToolFlowActive,
       partialSegments,
       sourceIds,
       timeline.rows,
@@ -535,6 +741,8 @@ export function useAgentMessageListProviderValue({
       messageActivityStore,
       messageTail,
       afterMessages,
+      messageFooters,
+      turnDiffStore,
       normalInteractionsEnabled,
       timeline.parts,
       renderActiveTurnStatus,
@@ -550,25 +758,26 @@ export function useAgentMessageListProviderValue({
       void EventEmitter.emit(EVENT_NAMES.RESTORE_AGENT_COMPOSER_MESSAGE, {
         topicId: topic.id,
         messageId: message.id,
-        parts: messagePartsAt(partsByMessageId, message.id) ?? [],
+        parts: messagePartsAt(partsByMessageIdRef.current, message.id) ?? [],
         send
       }),
-    [partsByMessageId, topic.id]
+    [topic.id]
   )
 
-  const actions = useMemo<MessageListActions>(
+  const messagePermissions = useMemo(() => new AgentMessagePermissions(topic.id), [topic.id])
+  useLayoutEffect(() => {
+    messagePermissions.update(historyActions, !!editBusy)
+  }, [messagePermissions, historyActions, editBusy])
+
+  const historyCommands = useMemo<MessageListActions>(
     () => ({
       setActiveBranch: normalInteractionsEnabled ? setActiveBranch : undefined,
       resendUnsentMessage: normalInteractionsEnabled ? (message) => restoreUnsentMessage(message, true) : undefined,
       editUnsentMessage: normalInteractionsEnabled ? (message) => restoreUnsentMessage(message, false) : undefined,
       editLabel: t('agent.edit_resend.label'),
+      messagePermissions,
       canEditMessage: (message) =>
-        normalInteractionsEnabled &&
-        !!startEditing &&
-        !editBusy &&
-        historyActions?.[message.id]?.edit === null &&
-        message.role === 'user' &&
-        !message.delivery,
+        normalInteractionsEnabled && !!startEditing && messagePermissions.getSnapshot(message) === true,
       startEditing: startEditing
         ? (message) => {
             void startEditing(message.id)
@@ -578,17 +787,49 @@ export function useAgentMessageListProviderValue({
       forkSession: normalInteractionsEnabled
         ? {
             label: t('agent_session_fork.label'),
+            menu: (message) => {
+              if (!forkSource || forkSource.id !== sessionId) return undefined
+              const sourceId = message.sourceMessageId ?? message.id
+              const state = agentSessionForkAvailability(t, message, messagePermissions.get(sourceId))
+              if (!state || typeof state !== 'object' || !state.visible) return undefined
+              return forkTargets(sourceId, state.enabled, typeof state.reason === 'string' ? state.reason : undefined)
+            },
             availability: (message) =>
-              agentSessionForkAvailability(t, message, historyActions?.[message.sourceMessageId ?? message.id]),
-            run: (id) => forkSession(sourceIds.get(id) ?? id)
+              agentSessionForkAvailability(t, message, messagePermissions.get(message.sourceMessageId ?? message.id)),
+            run: (id) => forkSession(sourceIdsRef.current.get(id) ?? id)
           }
-        : undefined,
+        : undefined
+    }),
+    [
+      normalInteractionsEnabled,
+      setActiveBranch,
+      restoreUnsentMessage,
+      t,
+      messagePermissions,
+      startEditing,
+      navigateToForkSource,
+      openForkSourceSession,
+      forkSource,
+      sessionId,
+      forkTargets,
+      forkSession
+    ]
+  )
+
+  const actions = useMemo<MessageListActions>(
+    () => ({
+      ...historyCommands,
       loadOlder,
       bindRuntime,
       deleteMessage,
       canDeleteMessage,
       ...exportActions,
       ...errorActions,
+      renderLocalAgentUpgrade:
+        normalInteractionsEnabled && resolvedAgentId
+          ? () => <AgentErrorUpgrade agentId={resolvedAgentId} />
+          : undefined,
+      navigateErrorTarget: providerErrorSettingsPath ? navigateErrorTarget : errorActions.navigateErrorTarget,
       ...pickMessageLeafActions(leafCapabilities),
       openBrowserUrl,
       openExternalUrl: openExternalUrl ?? leafCapabilities.openExternalUrl,
@@ -598,7 +839,10 @@ export function useAgentMessageListProviderValue({
         ? (input) =>
             respondToolApproval({
               ...input,
-              match: { ...input.match, messageId: sourceIds.get(input.match.messageId) ?? input.match.messageId }
+              match: {
+                ...input.match,
+                messageId: sourceIdsRef.current.get(input.match.messageId) ?? input.match.messageId
+              }
             })
         : undefined,
       resolvePath,
@@ -607,9 +851,10 @@ export function useAgentMessageListProviderValue({
       openArtifactFile,
       previewInputFile,
       openDiagnosticReport: normalInteractionsEnabled ? openDiagnosticReport : undefined,
+      sendMessage: normalInteractionsEnabled ? sendMessage : undefined,
       openCitationsPanel,
-      isAgentToolFlowActive,
       openAgentToolFlow,
+      openDiffReview,
       abortTool,
       bindMessageRuntime,
       bindMessageGroupRuntime,
@@ -619,21 +864,16 @@ export function useAgentMessageListProviderValue({
       updateRenderConfig
     }),
     [
-      forkSession,
-      sourceIds,
-      setActiveBranch,
-      startEditing,
-      editBusy,
-      historyActions,
-      navigateToForkSource,
-      openForkSourceSession,
-      t,
+      historyCommands,
       abortTool,
       bindRuntime,
       bindMessageGroupRuntime,
       bindMessageRuntime,
       deleteMessage,
       errorActions,
+      navigateErrorTarget,
+      providerErrorSettingsPath,
+      resolvedAgentId,
       exportActions,
       headerCapabilities,
       toggleAuthorProfile,
@@ -648,14 +888,14 @@ export function useAgentMessageListProviderValue({
       openArtifactFile,
       previewInputFile,
       openDiagnosticReport,
+      sendMessage,
       openBrowserUrl,
       openExternalUrl,
-      isAgentToolFlowActive,
       openAgentToolFlow,
+      openDiffReview,
       openPath,
       respondToolApproval,
       resolvePath,
-      restoreUnsentMessage,
       selectionController.actions,
       updateRenderConfig
     ]

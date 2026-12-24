@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import EditNameDialog from '../EditNameDialog'
 
+vi.mock('@cherrystudio/ui', (importOriginal) => importOriginal())
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) =>
@@ -98,6 +100,55 @@ describe('EditNameDialog', () => {
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('Gamma'))
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('validates an unchanged historical long name before closing from Save or Enter', async () => {
+    const user = userEvent.setup()
+    const longName = 'A'.repeat(65)
+    render(
+      <EditNameDialog
+        open
+        title="Edit name"
+        initialName={longName}
+        onSubmit={onSubmit}
+        onOpenChange={onOpenChange}
+        validateName={(name) => (name.length > 64 ? 'Use at most 64 characters' : null)}
+      />
+    )
+
+    const dialog = within(screen.getByRole('dialog'))
+    const input = dialog.getByRole('textbox', { name: 'Name' })
+    await user.click(dialog.getByRole('button', { name: 'Save' }))
+    expect(onOpenChange).not.toHaveBeenCalled()
+    await user.click(input)
+    await user.keyboard('{Enter}')
+
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(input).toHaveValue(longName)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(dialog.getByRole('alert')).toHaveTextContent('Use at most 64 characters')
+  })
+
+  it('preserves the input on false and closes when the same name is accepted on retry', async () => {
+    const user = userEvent.setup()
+    onSubmit.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    renderDialog()
+
+    const dialog = within(screen.getByRole('dialog'))
+    const input = dialog.getByRole('textbox', { name: 'Name' })
+    const save = dialog.getByRole('button', { name: 'Save' })
+    await user.clear(input)
+    await user.type(input, 'Beta')
+    await user.click(save)
+
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Beta')
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(input).toHaveValue('Beta')
+    await user.click(save)
+
+    expect(onSubmit).toHaveBeenNthCalledWith(2, 'Beta')
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
   })
 
   it('does not submit the raw pinyin buffer when Enter confirms an IME candidate', async () => {

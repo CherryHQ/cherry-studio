@@ -9,9 +9,10 @@ import {
   parseUniqueModelId,
   type UniqueModelId
 } from '@shared/data/types/model'
-import { hasClearContextPart } from '@shared/data/types/uiParts'
+import { hasClearContextPart, isTimelineMarkerPart } from '@shared/data/types/uiParts'
 
 import type { MessageListItem } from '../types'
+import { scheduledRunFromParts } from './scheduledRunReport'
 
 export interface MessageListItemContext {
   assistantId?: string
@@ -41,6 +42,11 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     metadata.modelId ??
     (message.role === 'assistant' && model ? createUniqueModelId(model.provider, model.id) : undefined)
 
+  const scheduledRunReport = scheduledRunFromParts(message.parts)
+  const isTimelineMarker =
+    (message.role !== 'assistant' && message.parts.length === 1 && isTimelineMarkerPart(message.parts[0])) ||
+    (message.role === 'user' && Boolean(metadata.delivery?.scheduledRun))
+
   return {
     id: message.id,
     role: message.role,
@@ -49,6 +55,7 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     topicId: ctx.topicId,
     parentId: metadata.parentId ?? null,
     isContextBoundary: hasClearContextPart(message.parts) || undefined,
+    ...(isTimelineMarker ? { presentation: 'marker' as const } : {}),
     createdAt: metadata.createdAt ?? '',
     status:
       message.role === 'assistant'
@@ -59,10 +66,16 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     modelId,
     model,
     messageSnapshot,
+    ...(metadata.provenance ? { isImportedHistory: true } : {}),
     siblingsGroupId: metadata.siblingsGroupId,
     isActiveBranch: metadata.isActiveBranch,
     stats: statsFromMetadata(message.metadata),
+    localTurnUsage: metadata.localTurnUsage,
     delivery: metadata.delivery,
+    ...((metadata.wakeupKind ?? metadata.delivery?.wakeupKind)
+      ? { wakeupKind: metadata.wakeupKind ?? metadata.delivery?.wakeupKind }
+      : {}),
+    scheduledRunReport,
     turnOrigin: metadata.turnOrigin
   }
 }

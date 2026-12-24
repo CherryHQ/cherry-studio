@@ -17,8 +17,11 @@ import {
   type TaskState
 } from '@earendil-works/pi-durable'
 
-import { decodeEntry, needsReopen, type HistoryEntry } from '@cherrystudio/agent-behavior'
 import { runtimeId, type ThreadId } from '@cherrystudio/agent-runtime'
+
+import { needsReopen } from './behavior/core/driver/lifecycle'
+import { decodeEntry } from './behavior/core/entryCodec'
+import type { HistoryEntry } from './behavior/core/facts'
 
 const ctx = BACKGROUND_CONTEXT
 
@@ -28,12 +31,53 @@ export const recoveryIndex = defineDoc({
   version: 1,
   scope: 'session',
   checkpointWhen: () => false,
-  initial: (): { initialized: boolean; behavior: Record<string, true>; archives: Record<string, true> } => ({
+  initial: (): {
+    initialized: boolean
+    behavior: Record<string, true>
+    archives: Record<string, true>
+    followupProjections?: Record<string, Record<string, true>>
+  } => ({
     initialized: false,
     behavior: {},
     archives: {}
   })
 })
+
+export interface FollowupProjection {
+  threadId: string
+  inputId: string
+}
+
+export async function registerFollowupProjection(tx: Tx, { threadId, inputId }: FollowupProjection): Promise<void> {
+  const index = await tx.doc(recoveryIndex)
+  index.followupProjections ??= {}
+  index.followupProjections[threadId] = { ...index.followupProjections[threadId], [inputId]: true }
+}
+
+export async function readFollowupProjections(storage: Storage): Promise<FollowupProjection[]> {
+  const address = await storage.findDocument(
+    { scope: { kind: 'session' }, kind: recoveryIndex.definition.kind },
+    'current',
+    ctx
+  )
+  const doc = address && (await storage.document(address.id, 'current', ctx))
+  const projections = doc?.value.followupProjections
+  if (!projections || typeof projections !== 'object') return []
+  return Object.entries(projections).flatMap(([threadId, inputs]) =>
+    inputs && typeof inputs === 'object' ? Object.keys(inputs).map((inputId) => ({ threadId, inputId })) : []
+  )
+}
+
+export async function acknowledgeFollowupProjections(tx: Tx, projected: readonly FollowupProjection[]) {
+  const { followupProjections } = await tx.doc(recoveryIndex)
+  if (!followupProjections) return
+  for (const { threadId, inputId } of projected) {
+    const inputs = followupProjections[threadId]
+    if (!inputs) continue
+    delete inputs[inputId]
+    if (!Object.keys(inputs).length) delete followupProjections[threadId]
+  }
+}
 
 export interface DurableRecoveryWork {
   readonly needsInventory: boolean
@@ -69,12 +113,14 @@ async function needsBehaviorRecovery(storage: Storage, id: ConversationId) {
 
 export async function readDurableWork(
   storage: Storage,
-  hasProductHost: (root: ThreadId) => boolean = () => true
+  hasProductHost: (root: ThreadId) => boolean = () => true,
+  scope: 'all' | 'resume' = 'all'
 ): Promise<DurableRecoveryWork> {
   const archives = new Set<ConversationId>()
   const behavior = new Set<ConversationId>()
   const legacyBehavior: ThreadId[] = []
-  const ids = new Set<ConversationId>()
+  const taskConversations = new Set<ConversationId>()
+  const submissionConversations = new Set<ConversationId>()
   const pinnedModels: { conversation: ConversationId; model: ModelRef }[] = []
   const abandoned = new Set<TaskId>()
   for (const status of nonterminalTaskStates) {
@@ -82,7 +128,7 @@ export async function readDurableWork(
     do {
       const page = await storage.scanTasks({ status }, 128, cursor, ctx)
       for (const task of page.items) {
-        ids.add(task.conversationId)
+        taskConversations.add(task.conversationId)
         if (task.kind === GenerationTask.definition.name || task.kind === CompactionTask.definition.name) {
           const checkpoint = task.state.checkpoint as GenerationCheckpoint | CompactionCheckpoint | undefined
           const model =
@@ -99,11 +145,13 @@ export async function readDurableWork(
       cursor = page.next
     } while (cursor)
   }
+  // A queued submission needs the next input, not a host at startup. Tasks and archives are scanned separately.
   for (const status of ['queued', 'placed'] as const) {
+    if (scope === 'resume' && status === 'queued') continue
     let cursor: Cursor | undefined
     do {
       const page = await storage.scanSubmissions({ status }, 128, cursor, ctx)
-      for (const record of page.items) ids.add(record.conversationId)
+      for (const record of page.items) submissionConversations.add(record.conversationId)
       cursor = page.next
     } while (cursor)
   }
@@ -154,8 +202,10 @@ export async function readDurableWork(
     roots.set(thread, root)
     return root
   }
-  for (const id of ids) await resolve(id, false)
+  for (const id of taskConversations) await resolve(id, false)
   const executingRoots = new Set(roots.values())
+  // Submissions survive failed runs. Only live tasks require the original execution settings.
+  for (const id of submissionConversations) await resolve(id, false)
   for (const id of legacyBehavior) await resolve(Number(id) as ConversationId, false)
   for (const id of behavior) {
     // A behavior hint can outlive the goal or child that recorded it until the next clean close.

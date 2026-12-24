@@ -6,6 +6,7 @@ import { loggerService } from '@logger'
 import { isMcpCancellation } from '@main/ai/mcp/mcpAbort'
 import { chatErrorContext } from '@main/ai/utils/chatErrorContext'
 import { redactToShape } from '@main/ai/utils/redactToShape'
+import { stripIncompatibleSchemaPatterns } from '@main/ai/utils/toolSchema'
 import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
 import type { McpResource, McpTool } from '@shared/types/mcp'
 
@@ -42,6 +43,9 @@ function toSdkTool(tool: McpTool): Tool {
   // schema; advertising it to a v1 client would trigger its incompatible validator.
   const sdkTool: Tool = stripCatalogFields(tool)
   delete sdkTool.outputSchema
+  if (sdkTool.inputSchema && typeof sdkTool.inputSchema === 'object') {
+    sdkTool.inputSchema = stripIncompatibleSchemaPatterns(sdkTool.inputSchema)
+  }
   return sdkTool
 }
 
@@ -128,7 +132,13 @@ export function createMcpBridgeServer(
     })
     catalogSubscription ??= application.get('McpRuntimeService').onCatalogChanged(({ serverId, kind }) => {
       if (serverId !== serverConfig.id) return
-      const notification = kind === 'prompts' ? server.sendPromptListChanged() : server.sendResourceListChanged()
+      const notification =
+        kind === 'prompts'
+          ? server.sendPromptListChanged()
+          : kind === 'resources'
+            ? server.sendResourceListChanged()
+            : undefined
+      if (!notification) return
       void notification.catch((error) => logger.debug('MCP bridge catalog notification failed', { mcpId, error }))
     })
     toolsCacheSubscription ??= application.get('McpCatalogService').onToolsCacheUpdated(({ serverId }) => {
@@ -254,15 +264,26 @@ export function createMcpBridgeServer(
 
     try {
       logger.debug('MCP bridge: calling tool', { mcpId, tool: request.params.name })
-      const result = await application.get('McpRuntimeService').callTool({
-        serverId: serverConfig.id,
-        name: request.params.name,
-        args: request.params.arguments,
-        audience,
-        onProgress,
-        signal,
-        interactionContext
-      })
+      const taskService = interactionContext?.sessionId ? application.getExisting?.('McpTaskService') : undefined
+      const result = taskService
+        ? await taskService.callToolWithTaskSupport({
+            serverId: serverConfig.id,
+            name: request.params.name,
+            args: request.params.arguments,
+            audience,
+            onProgress,
+            signal,
+            interactionContext
+          })
+        : await application.get('McpRuntimeService').callTool({
+            serverId: serverConfig.id,
+            name: request.params.name,
+            args: request.params.arguments,
+            audience,
+            onProgress,
+            signal,
+            interactionContext
+          })
       return mcpLegacyResult(result)
     } catch (error) {
       if (isMcpCancellation(error, signal)) {

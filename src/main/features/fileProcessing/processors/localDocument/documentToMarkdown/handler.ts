@@ -12,6 +12,7 @@ import {
 } from '@main/utils/pdfText'
 import { FILE_PROCESSOR_PRESET_MAP } from '@shared/data/presets/fileProcessing'
 
+import { LocalOcrModelNotDownloadedError } from '../../../errors'
 import type { FileProcessingCapabilityHandler } from '../../types'
 import { ocrPdfPagesToMarkdown } from '../pdfPageOcr'
 
@@ -52,7 +53,7 @@ export const localDocumentToMarkdownHandler: FileProcessingCapabilityHandler<'do
       throw new Error(`Local document processing only supports PDF files, got ${file.ext ?? 'no extension'}`)
     }
     if (!application.get('LocalModelService').isDefaultModelReady('ocr')) {
-      throw new Error('Local OCR model is not downloaded')
+      throw new LocalOcrModelNotDownloadedError()
     }
 
     const pdfBytes = await readFile(file.path)

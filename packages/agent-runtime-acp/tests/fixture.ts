@@ -22,8 +22,7 @@ export function confirmed<T>(result: OperationResult<T>): T {
 export const configuration = { cwd: '/fixture/workspace', mcpServers: [] }
 export const input = (text = 'hello', id = text) => ({
   inputId: runtimeId<'input'>(id),
-  text,
-  whenBusy: 'reject' as const
+  text
 })
 
 export function fixture(handlers: Partial<AgentRequestHandlersByMethod> = {}, host: Partial<AcpRuntimeOptions> = {}) {
@@ -65,11 +64,13 @@ export function fixture(handlers: Partial<AgentRequestHandlersByMethod> = {}, ho
     )
     .onNotification(methods.agent.session.cancel, () => cancelled.resolve())
   if (handlers.authenticate) app.onRequest(methods.agent.authenticate, handlers.authenticate)
+  if (handlers.logout) app.onRequest(methods.agent.logout, handlers.logout)
+  if (handlers['session/resume']) app.onRequest(methods.agent.session.resume, handlers['session/resume'])
   if (handlers['session/set_mode']) app.onRequest(methods.agent.session.setMode, handlers['session/set_mode'])
   if (handlers['session/set_config_option'])
     app.onRequest(methods.agent.session.setConfigOption, handlers['session/set_config_option'])
   const peer = app.connect(ndJsonStream(incoming.writable, outgoing.readable))
-  const runtime = createAcpRuntime({
+  const options: AcpRuntimeOptions = {
     backendId: runtimeId<'backend'>('fixture'),
     connect: async () => ({
       stream: ndJsonStream(outgoing.writable, incoming.readable),
@@ -81,8 +82,10 @@ export function fixture(handlers: Partial<AgentRequestHandlersByMethod> = {}, ho
     loadConfiguration: async () => configuration,
     report: (error) => errors.push(error),
     ...host
-  })
+  }
+  const runtime = createAcpRuntime(options)
   return {
+    options,
     runtime,
     peer,
     cancelled,

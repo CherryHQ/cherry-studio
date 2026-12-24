@@ -9,6 +9,9 @@ export interface AgentTimelineRow {
   parts: CherryMessagePart[]
   partIds?: readonly string[]
   sourceMessageId?: string
+  /** True only when the source message was split into multiple or non-content timeline rows. */
+  isFilteredSlice?: boolean
+  isBeforeLatestRunInput?: boolean
   isRunBoundary?: boolean
 }
 
@@ -33,7 +36,15 @@ export function projectAgentTimeline(
   messages.forEach((message, index) => {
     const current = read(message)
     const ids = current.partIds
-    if (message.role !== 'assistant' || !ids || ids.length !== current.parts.length) {
+    if (message.role !== 'assistant' && current.parts.length === 1 && isTimelineMarkerPart(current.parts[0])) {
+      rows.push({
+        row: { id: message.id, kind: 'marker', message, parts: current.parts, partIds: ids },
+        anchor: index,
+        order: -1
+      })
+      return
+    }
+    if (message.role !== 'assistant' || message.metadata?.provenance || !ids || ids.length !== current.parts.length) {
       rows.push({ row: { id: message.id, message, parts: current.parts, partIds: ids }, anchor: index, order: -1 })
       return
     }
@@ -55,12 +66,17 @@ export function projectAgentTimeline(
       group.parts.push(part)
       group.ids.push(ids[partIndex])
     })
-    if (!groups.length && message.metadata?.status !== 'paused')
-      groups.push({ anchor: index, kind: 'content', parts: [], ids: [] })
+    const isWaitingForOutput = !groups.length && message.metadata?.status === 'pending'
+    if (!groups.length && message.metadata?.status !== 'paused') {
+      const anchor = isWaitingForOutput ? Math.max(index, latestRunInputs.get(message.id) ?? index) : index
+      groups.push({ anchor, kind: 'content', parts: [], ids: [] })
+    }
     const contents = groups.filter((group) => group.kind === 'content')
     const firstContent = contents[0]
     const visible = contents.filter((group) => group.parts.some((part) => !isHiddenPart(part)))
-    groups.forEach((group) =>
+    const latestInput = latestRunInputs.get(message.id) ?? index
+    groups.forEach((group) => {
+      const isFilteredSlice = groups.length > 1 || group.kind !== 'content'
       rows.push({
         anchor: group.anchor,
         order: index,
@@ -72,15 +88,17 @@ export function projectAgentTimeline(
                 ? message.id
                 : `${message.id}:part:${group.ids[0]}`,
           kind: group.kind,
-          showHeader: group === visible[0],
+          showHeader: isWaitingForOutput || visible.includes(group),
           message,
           parts: group.parts,
           partIds: group.ids,
           sourceMessageId: message.id,
+          ...(isFilteredSlice && { isFilteredSlice: true }),
+          isBeforeLatestRunInput: group.kind === 'content' && group.anchor < latestInput,
           isRunBoundary: group === visible.at(-1)
         }
       })
-    )
+    })
     if (message.metadata?.status === 'paused')
       rows.push({
         anchor: Math.max(groups.at(-1)?.anchor ?? index, latestRunInputs.get(message.id) ?? index),
@@ -93,6 +111,7 @@ export function projectAgentTimeline(
           parts: [],
           partIds: [],
           sourceMessageId: message.id,
+          isFilteredSlice: true,
           isRunBoundary: false
         }
       })
@@ -103,6 +122,8 @@ export function projectAgentTimeline(
       const before = old.get(row.id)
       return before &&
         before.message === row.message &&
+        before.isFilteredSlice === row.isFilteredSlice &&
+        before.isBeforeLatestRunInput === row.isBeforeLatestRunInput &&
         before.isRunBoundary === row.isRunBoundary &&
         before.kind === row.kind &&
         before.showHeader === row.showHeader &&

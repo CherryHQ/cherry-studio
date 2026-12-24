@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
@@ -73,7 +73,10 @@ export async function notesAndExport(app: RegressionApp, initialPage: Page, test
     await page.reload()
     await selectSidebarApp(page, 'Notes')
     await notes().getByRole('button', { name: 'Create a new note', exact: true }).first().click()
-    const nameInput = notes().locator('input')
+    const createdNote = notes().getByRole('treeitem', { selected: true })
+    await createdNote.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
+    const nameInput = createdNote.getByRole('textbox')
     await nameInput.fill(title)
     await nameInput.press('Enter')
     await editor().locator('.cm-content').fill(`${body}\n\n\`\`\`text\n${code}\n\`\`\``)
@@ -209,6 +212,24 @@ export async function notesAndExport(app: RegressionApp, initialPage: Page, test
     await expect(editor().locator('pre')).toHaveText(code)
     await screenshot('MP-11 completed message saved to Notes')
 
+    const navigation = notes().locator('[data-ui~="notes.navigation"]')
+    const searchTerm = 'MP11 watched directory'
+    await writeFile(join(notesDirectory, 'Orchard plot.md'), searchTerm)
+    await expect(navigation.getByText('Orchard plot', { exact: true })).toBeVisible()
+    await navigation.getByRole('button', { name: 'Search', exact: true }).click()
+    const searchBox = navigation.getByRole('textbox')
+    await searchBox.fill(searchTerm)
+    await expect(navigation.getByRole('treeitem')).toHaveCount(1)
+    await expect(navigation.getByText('Orchard plot', { exact: true })).toBeVisible()
+
+    await rename(join(notesDirectory, 'Orchard plot.md'), join(notesDirectory, 'Meadow plot.md'))
+    await writeFile(join(notesDirectory, 'Canal plot.md'), searchTerm)
+    await expect(navigation.getByText('Meadow plot', { exact: true })).toBeVisible()
+    await expect(navigation.getByText('Canal plot', { exact: true })).toBeVisible()
+    await expect(navigation.getByText('Orchard plot', { exact: true })).toHaveCount(0)
+    await expect(searchBox).toHaveValue(searchTerm)
+    await navigation.getByRole('button', { name: 'Back', exact: true }).click()
+
     for (const [mode, label] of [
       ['embed', 'Embed in file (default)'],
       ['folder', 'Export as image folder'],
@@ -228,6 +249,9 @@ export async function notesAndExport(app: RegressionApp, initialPage: Page, test
       await dialog.getByText(label, { exact: true }).click()
       await screenshot(`MP-11 export image option ${mode}`)
       await dialog.getByRole('button', { name: 'Confirm', exact: true }).click()
+      await expect(
+        page.getByText('Successfully exported the Markdown file to the preconfigured path', { exact: true })
+      ).toBeVisible()
       await expect
         .poll(async () => (await readdir(exportDirectory)).filter((name) => name.endsWith('.md')).length)
         .toBe(1)
@@ -241,9 +265,7 @@ export async function notesAndExport(app: RegressionApp, initialPage: Page, test
       if (mode === 'folder') {
         const image = markdown.match(/!\[[^\]]*\]\(([^)]+)\)/)
         expect(image).not.toBeNull()
-        await expect
-          .poll(async () => (await readFile(resolve(exportDirectory, image![1]))).toString('base64'))
-          .toBe(png)
+        expect((await readFile(resolve(exportDirectory, image![1]))).toString('base64')).toBe(png)
       }
       await testInfo.attach(`MP-11 ${mode} exported Markdown`, { path, contentType: 'text/markdown' })
       await page.evaluate((path) => window.api.preference.set('feature.notes.path', path), exportDirectory)
@@ -253,6 +275,21 @@ export async function notesAndExport(app: RegressionApp, initialPage: Page, test
       await expect(editor()).toContainText('MP11 completed answer')
       await expect(editor().locator('pre')).toHaveText(code)
       if (mode !== 'none') {
+        const srcPrefix = mode === 'embed' ? 'data:image/png;base64,' : 'file://'
+        await expect
+          .poll(() =>
+            editor()
+              .locator('img')
+              .evaluateAll(
+                (nodes, srcPrefix) =>
+                  nodes.map((node) => {
+                    const image = node as HTMLImageElement
+                    return [image.getAttribute('src')?.startsWith(srcPrefix), image.naturalWidth > 0]
+                  }),
+                srcPrefix
+              )
+          )
+          .toEqual([[true, true]])
         const images = await editor()
           .locator('img')
           .evaluateAll((nodes) =>
@@ -265,14 +302,6 @@ export async function notesAndExport(app: RegressionApp, initialPage: Page, test
           body: images.join('\n') || '(none)',
           contentType: 'text/plain'
         })
-        // The embedded export carries the pixels inline, so the editor paints them from the data URI.
-        // A folder export keeps them in a file next to the note and leaves the relative reference in
-        // the Markdown; that file is compared with the original image above.
-        expect(images).toHaveLength(1)
-        if (mode === 'embed') {
-          expect(images[0]).toContain('data:image/png;base64')
-          expect(images[0]).not.toContain('width=0')
-        }
       } else await expect(editor().locator('img')).toHaveCount(0)
       await screenshot(`MP-11 opened ${mode} export`)
     }

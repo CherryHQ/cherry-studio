@@ -475,6 +475,7 @@ describe('publish journal', () => {
 
   // Windows moves are write-through and directory handles cannot be fsynced, so production
   // skips the flush there — there is nothing to observe and nothing to tolerate.
+  // oxlint-disable-next-line native-platform/explicit-tags -- This fixture exercises POSIX directory fsync.
   it.skipIf(process.platform === 'win32')(
     'flushes the journal directory, and publishes anyway when the filesystem refuses',
     async () => {

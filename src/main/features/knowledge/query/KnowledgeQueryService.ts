@@ -8,7 +8,11 @@ import { TraceMethod } from '@main/ai/observability'
 import { extractFtsTokens } from '@main/utils/trigramFtsQuery'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { KnowledgeItem, KnowledgeItemChunk, KnowledgeSearchResult } from '@shared/data/types/knowledge'
-import { getKnowledgeItemDisplayTitle, isCompletedVectorKnowledgeBase } from '@shared/data/types/knowledge'
+import {
+  DEFAULT_KNOWLEDGE_BASE_DOCUMENT_COUNT,
+  getKnowledgeItemDisplayTitle,
+  isCompletedVectorKnowledgeBase
+} from '@shared/data/types/knowledge'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { assertBaseCanRunRuntimeOperation } from '../base/baseGuards'
@@ -68,7 +72,7 @@ export class KnowledgeQueryService {
     // BM25 is lexical only; skip the embedding round-trip when the query won't use it.
     const queryEmbedding = mode === 'bm25' ? undefined : await embedKnowledgeQuery(base, query)
 
-    const resolvedTopK = base.documentCount ?? 10
+    const resolvedTopK = base.documentCount ?? DEFAULT_KNOWLEDGE_BASE_DOCUMENT_COUNT
     const candidateLimit = Math.min(resolvedTopK * KNOWLEDGE_SEARCH_OVERFETCH_FACTOR, KNOWLEDGE_SEARCH_CANDIDATE_CAP)
 
     const vectorStoreService = application.get('KnowledgeVectorStoreService')
@@ -110,9 +114,14 @@ export class KnowledgeQueryService {
 
     const vectorStoreService = application.get('KnowledgeVectorStoreService')
     const store = vectorStoreService.getIndexStore(base)
-    const chunkGroups = await runStoreOperation(store, knowledgeBaseId, 'listItemChunks', () =>
-      leafItems.map((leafItem) => {
-        const units = store.listMaterialUnits(leafItem.id)
+    const chunkGroups = await runStoreOperation(store, knowledgeBaseId, 'listItemChunks', () => {
+      const unitsByMaterial =
+        leafItems.length === 1
+          ? new Map([[leafItems[0].id, store.listMaterialUnits(leafItems[0].id)]])
+          : store.listMaterialsUnits(leafItems.map((leafItem) => leafItem.id))
+
+      return leafItems.map((leafItem) => {
+        const units = unitsByMaterial.get(leafItem.id) ?? []
         return units.map(
           (unit): KnowledgeItemChunk => ({
             id: unit.unitId,
@@ -128,7 +137,7 @@ export class KnowledgeQueryService {
           })
         )
       })
-    )
+    })
 
     return chunkGroups.flat()
   }

@@ -16,11 +16,13 @@ vi.mock('@application', async () => {
     CherryCloudService: { isReady: true, getStatus: services.getCherryCloudStatus }
   } as never)
 })
+vi.mock('@main/services/DesktopRegionService', () => ({
+  desktopRegionService: { getEdition: () => services.edition }
+}))
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: { getByProviderId: services.getByProviderId }
 }))
 vi.mock('@main/data/services/ModelService', () => ({ modelService: { getByKey: services.getByKey } }))
-vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => services.edition }))
 
 const { cherryAccount, providerApiKey, providerModel } = await import('../provider')
 const signal = new AbortController().signal

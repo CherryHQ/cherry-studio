@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -13,8 +12,10 @@ import {
 
 import {
   cloneHistoryData,
+  leaseResource,
+  type ResourceLease,
   runtimeId,
-  type BusyPolicy,
+  type CompactThread,
   type InputFact,
   type InputId,
   type InputState,
@@ -27,6 +28,7 @@ import {
   type ThreadContextUsage,
   type SubmitResult
 } from '@cherrystudio/agent-runtime'
+import { spawnAgentChild } from '@cherrystudio/agent-runtime/stdio'
 
 import { readArchive, type NativeArchiveEntry } from './archive'
 import { normalizeContextUsage } from './contextUsage'
@@ -55,12 +57,23 @@ interface Input {
   projection: ClaudeProjection
   state: ProductInputState
 }
+interface Compaction {
+  id: ReturnType<typeof randomUUID>
+  sessionId: string
+  content: string
+  stage: 'checking' | 'queued' | 'dispatched' | 'started'
+  boundaryId?: string
+  failure?: string
+  readonly completion: ReturnType<CompactThread>
+  finish: (result: Awaited<ReturnType<CompactThread>>) => void
+}
 
-// Any explicit CLAUDE_CONFIG_DIR, even the CLI's own default, re-keys the macOS Keychain
-// credential and hides an existing `claude /login`, so only a non-default directory is passed.
+// An implicit default and an explicit CLAUDE_CONFIG_DIR can select different macOS Keychain accounts.
 function childEnvironment(env: ClaudeSessionOptions['env'], configDir: string) {
   const childEnv: Record<string, string | undefined> = { ...env, CLAUDE_CONFIG_DIR: configDir }
-  if (path.resolve(configDir) === path.join(homedir(), '.claude')) delete childEnv.CLAUDE_CONFIG_DIR
+  const home = (process.platform === 'win32' ? env?.USERPROFILE : env?.HOME) || homedir()
+  if (!env?.CLAUDE_CONFIG_DIR && path.resolve(configDir) === path.join(home, '.claude'))
+    delete childEnv.CLAUDE_CONFIG_DIR
   return childEnv
 }
 
@@ -71,6 +84,7 @@ export class ClaudeOwner {
   private readonly inputs = new Map<string, Input>()
   private readonly nativeInputIds = new Map<InputId, string>()
   private readonly queue: { input: Input; message: SDKUserMessage; resolve: (result: SubmitResult) => void }[] = []
+  private compaction?: Compaction
   private wake?: () => void
   private readonly contextWindows = new Map<string, number>()
   private contextEpoch = 0
@@ -82,7 +96,10 @@ export class ClaudeOwner {
       'input_tokens' | 'cache_read_input_tokens' | 'cache_creation_input_tokens'
     >
   > = {}
-  private sdk?: Query
+  private queryLease?: ResourceLease<Query>
+  private get sdk() {
+    return this.queryLease?.resource
+  }
   private pump?: Promise<void>
   private exited = false
   private drained = false
@@ -94,6 +111,7 @@ export class ClaudeOwner {
   private readonly archives = new Map<string, ClaudeArchive>()
   private reading?: Promise<boolean>
   private buffered?: SDKMessage[]
+  private knownSkills?: ReadonlySet<string>
 
   constructor(
     private readonly runtime: ClaudeCodeRuntimeOptions,
@@ -107,11 +125,15 @@ export class ClaudeOwner {
     this.projection(sessionId)
   }
 
+  setKnownSkills(skills: ReadonlySet<string>): void {
+    this.knownSkills = skills
+  }
+
   projection(sessionId: string, agentId?: string): ClaudeProjection {
     const thread = claudeThread(this.runtime.backendId, sessionId, agentId)
     let projection = this.projections.get(thread.id)
     if (!projection) {
-      projection = new ClaudeProjection(thread, this.report)
+      projection = new ClaudeProjection(thread, this.report, () => this.knownSkills)
       this.projections.set(thread.id, projection)
     }
     return projection
@@ -124,6 +146,19 @@ export class ClaudeOwner {
 
   private async *inputStream(): AsyncGenerator<SDKUserMessage> {
     while (!this.closing && !this.lost) {
+      const compaction = this.compaction
+      if (compaction?.stage === 'queued') {
+        compaction.stage = 'dispatched'
+        yield {
+          type: 'user',
+          uuid: compaction.id,
+          message: { role: 'user', content: compaction.content },
+          priority: 'later',
+          parent_tool_use_id: null,
+          session_id: compaction.sessionId
+        }
+        continue
+      }
       const queued = this.queue.shift()
       if (!queued) {
         await new Promise<void>((resolve) => {
@@ -178,11 +213,11 @@ export class ClaudeOwner {
     }
   }
 
-  private contextWindow(model: string): number | undefined {
+  private contextBudget(model: string) {
     const declared = this.runtime.contextWindow
     const normalize = (id: string) => id.replace(/\[1m\]$/i, '')
-    if (declared && normalize(declared.model) === normalize(model)) return declared.tokens
-    return this.contextWindows.get(model)
+    if (declared && normalize(declared.model) === normalize(model)) return declared
+    return { tokens: this.contextWindows.get(model), outputReservation: undefined }
   }
 
   async contextUsage(projection: ClaudeProjection): Promise<OperationResult<ThreadContextUsage>> {
@@ -194,15 +229,11 @@ export class ClaudeOwner {
     let result: OperationResult<ThreadContextUsage>
     try {
       const native = await this.sdk.getContextUsage()
-      const window = this.contextWindow(native.model)
-      if (window) {
-        const value = normalizeContextUsage(native, window)
-        result = {
-          status: 'confirmed',
-          value: { ...value, revision: `${this.activeSession}:${epoch}:${value.revision}` }
-        }
-      } else {
-        result = { status: 'unknown', error: runtimeError('contextUsage', 'unknown-window') }
+      const budget = this.contextBudget(native.model)
+      const value = normalizeContextUsage(native, budget.tokens, budget.outputReservation)
+      result = {
+        status: 'confirmed',
+        value: { ...value, revision: `${this.activeSession}:${epoch}:${value.revision}` }
       }
     } catch (error) {
       this.report(error)
@@ -223,14 +254,13 @@ export class ClaudeOwner {
       this.exit = warm.exited.then(() => {
         this.exited = true
       })
-    this.sdk = warm
+    const sdk = warm
       ? warm.query.query(this.inputStream())
       : query({
           prompt: this.inputStream(),
           options: {
             ...this.config,
             env: childEnvironment(this.config.env, this.runtime.configDir),
-            permissionMode: this.config.permissionMode ?? 'default',
             sessionId: this.fresh ? this.activeSession : undefined,
             resume: this.fresh ? undefined : this.activeSession,
             persistSession: true,
@@ -239,12 +269,10 @@ export class ClaudeOwner {
             spawnClaudeCodeProcess: (options) => {
               const child = nativeSpawn
                 ? nativeSpawn(options)
-                : spawn(options.command, options.args, {
+                : spawnAgentChild(options.command, options.args, {
                     cwd: options.cwd,
                     env: options.env,
-                    signal: options.signal,
-                    stdio: ['pipe', 'pipe', 'pipe'],
-                    windowsHide: true
+                    signal: options.signal
                   })
               if (!nativeSpawn && 'stderr' in child) {
                 const stderr = child.stderr as NodeJS.ReadableStream
@@ -252,19 +280,28 @@ export class ClaudeOwner {
               }
               this.exit = new Promise<void>((resolve) => {
                 const finish = () => {
+                  child.off('exit', finish)
+                  child.off('error', onError)
                   this.exited = true
                   resolve()
                 }
+                const onError = () => {
+                  if (!('pid' in child) || child.pid === undefined) finish()
+                }
                 if (child.exitCode !== null || child.signalCode) finish()
-                else child.once('exit', finish)
+                else {
+                  child.once('exit', finish)
+                  child.once('error', onError)
+                }
               })
               return child
             }
           }
         })
+    this.queryLease = leaseResource('isolated', { ownership: 'owned', resource: sdk, close: async () => sdk.close() })
     this.pump = (async () => {
       try {
-        for await (const message of this.sdk!) {
+        for await (const message of sdk) {
           if (this.buffered) this.buffered.push(message)
           else await this.consume(message)
         }
@@ -294,13 +331,13 @@ export class ClaudeOwner {
     projection: ClaudeProjection,
     inputId: InputId,
     content: SDKUserMessage['message']['content'],
-    policy: BusyPolicy
+    policy: 'steer' | 'follow-up'
   ): Promise<SubmitResult> {
     const refuse = (code: string, status: 'rejected' | 'unsupported' = 'rejected'): Promise<SubmitResult> =>
       Promise.resolve({ status, inputId, error: runtimeError('submit', code) })
     if (this.closing || this.lost || this.resetFrom || projection.thread.id !== this.activeSession)
       return refuse('closed')
-    if (policy !== 'steer' && policy !== 'follow-up') return refuse('busy-policy', 'unsupported')
+    if (this.compaction) return refuse('compacting')
     if (this.inputs.has(inputId) || this.nativeInputIds.has(inputId)) return refuse('duplicate-input')
     if (typeof content === 'string' ? !content.trim() : !content.length) return refuse('empty-input')
     try {
@@ -326,13 +363,117 @@ export class ClaudeOwner {
         parent_tool_use_id: null,
         session_id: this.activeSession
       }
-      if (policy !== 'steer') projection.control.beginTurn()
+      if (policy !== 'steer') projection.control.startForegroundInput(uuid)
       if (uuid !== inputId) this.nativeInputIds.set(inputId, uuid)
       this.inputs.set(uuid, input)
       this.queue.push({ input, message, resolve })
       projection.publish([{ type: 'input.changed', input: input.state }])
       this.wake?.()
     })
+  }
+
+  async compact(projection: ClaudeProjection, instructions?: string): ReturnType<CompactThread> {
+    const state = projection.control.snapshot
+    if (this.compaction || this.queue.length || state.active || state.backgroundWorkActive)
+      return rejected('compact', 'busy')
+    if (this.connect(projection).status !== 'confirmed') return rejected('compact', 'closed')
+    const { promise, resolve } = Promise.withResolvers<Awaited<ReturnType<CompactThread>>>()
+    const operation: Compaction = {
+      id: randomUUID(),
+      sessionId: this.activeSession,
+      content: instructions ? `/compact ${instructions}` : '/compact',
+      stage: 'checking',
+      completion: promise,
+      finish: (result) => {
+        if (this.compaction !== operation) return
+        this.compaction = undefined
+        resolve(result)
+      }
+    }
+    this.compaction = operation
+    void this.sdk!.reinitialize()
+      .then(({ commands }) => {
+        if (this.compaction !== operation) return
+        const matches = commands.filter(({ name }) => name === 'compact')
+        if (!matches.length || matches.some(({ builtin }) => builtin !== true)) {
+          operation.finish({ status: 'unsupported', error: runtimeError('compact', 'unavailable') })
+          return
+        }
+        operation.stage = 'queued'
+        this.wake?.()
+      })
+      .catch((error) => {
+        this.report(error)
+        operation.finish(rejected('compact', 'command-discovery-failed'))
+      })
+    return promise
+  }
+
+  private async compactionSummary(sessionId: string, boundaryId: string): Promise<string | undefined> {
+    const archive = await readArchive(this.runtime.configDir, this.config.cwd, sessionId, boundaryId).catch((error) =>
+      this.report(error)
+    )
+    return archive?.compactionSummary
+  }
+
+  private async consumeCompaction(message: SDKMessage | ClaudeCommandLifecycle): Promise<boolean> {
+    const operation = this.compaction
+    if (
+      !operation ||
+      !('session_id' in message) ||
+      message.session_id !== operation.sessionId ||
+      ('agent_id' in message && message.agent_id) ||
+      ('parent_tool_use_id' in message && message.parent_tool_use_id)
+    )
+      return false
+    if (message.type === 'system' && message.subtype === 'commands_changed' && !operation.boundaryId) {
+      if (operation.stage === 'checking' || operation.stage === 'queued')
+        operation.finish(rejected('compact', 'command-changed'))
+      else operation.failure = 'command-changed'
+      return false
+    }
+    if (operation.stage !== 'dispatched' && operation.stage !== 'started') return false
+    if (isCommandLifecycle(message)) {
+      if (message.command_uuid !== operation.id) return false
+      if (message.state === 'started') operation.stage = 'started'
+      if (message.state === 'cancelled' || message.state === 'discarded' || message.state === 'refused')
+        operation.finish(rejected('compact', message.state))
+      return true
+    }
+    if (message.type === 'result' && message.user_message_uuid === operation.id) {
+      this.projection(operation.sessionId).publishCompactionUsage(message)
+      const failure =
+        operation.failure ?? (message.is_error || message.subtype !== 'success' ? 'native-result-error' : undefined)
+      if (failure) operation.finish(rejected('compact', failure))
+      else if (operation.boundaryId) {
+        const summary = await this.compactionSummary(operation.sessionId, operation.boundaryId)
+        operation.finish({ status: 'confirmed', value: summary ? { summary } : undefined })
+      } else if (operation.stage === 'started' && message.subtype === 'success' && message.local_command)
+        operation.finish(rejected('compact', 'not-compacted'))
+      else operation.finish({ status: 'unknown', error: runtimeError('compact', 'missing-compaction-boundary') })
+      return true
+    }
+    // Standalone compaction owns root summary traffic until its command result.
+    if (message.type === 'assistant' || message.type === 'stream_event') {
+      this.projection(operation.sessionId).publishCompactionUsage(message)
+      return true
+    }
+    if (message.type === 'user') return true
+    if (message.type !== 'system' || operation.stage !== 'started') return false
+    if (message.subtype === 'status' && message.compact_result === 'failed') operation.failure ??= 'native-failed'
+    if (message.subtype === 'compact_boundary' && message.compact_metadata.trigger === 'manual') {
+      operation.boundaryId = message.uuid
+      this.contextEpoch++
+      this.projection(operation.sessionId).publish([
+        { type: 'context.changed', result: { status: 'unknown', error: runtimeError('contextUsage', 'compacted') } }
+      ])
+      return true
+    }
+    return (
+      message.subtype === 'local_command_output' ||
+      (message.subtype === 'status' &&
+        (message.status === 'compacting' || message.status === 'requesting' || !!message.compact_result))
+    )
   }
 
   private inputFacts(
@@ -347,6 +488,13 @@ export class ClaudeOwner {
   }
 
   private failPending(): void {
+    const compaction = this.compaction
+    if (compaction)
+      compaction.finish(
+        compaction.stage === 'checking' || compaction.stage === 'queued'
+          ? rejected('compact', 'closed')
+          : { status: 'unknown', error: runtimeError('compact', 'disconnected') }
+      )
     for (const { input, resolve } of this.queue.splice(0))
       resolve({ ...rejected('submit', 'not-dispatched'), inputId: input.state.inputId })
     for (const input of this.inputs.values()) {
@@ -446,6 +594,7 @@ export class ClaudeOwner {
   }
 
   private async consume(message: SDKMessage | ClaudeCommandLifecycle): Promise<void> {
+    if (await this.consumeCompaction(message)) return
     if (isCommandLifecycle(message)) {
       const input = this.inputs.get(message.command_uuid)
       if (input) {
@@ -462,8 +611,7 @@ export class ClaudeOwner {
           case 'refused':
             break
           default: {
-            const exhaustive: never = message
-            void exhaustive
+            message satisfies never
           }
         }
         input.projection.publish([], { source: 'live', message })
@@ -532,7 +680,7 @@ export class ClaudeOwner {
       const usage =
         event.type === 'message_start' ? event.message.usage : event.type === 'message_delta' ? event.usage : undefined
       const model = this.contextModel ?? this.config.model
-      const window = model ? this.contextWindow(model) : undefined
+      const budget = model ? this.contextBudget(model) : undefined
       if (event.type === 'message_start') this.liveInputUsage = {}
       if (usage) {
         for (const key of ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'] as const)
@@ -542,14 +690,17 @@ export class ClaudeOwner {
         (this.liveInputUsage.input_tokens ?? 0) +
         (this.liveInputUsage.cache_read_input_tokens ?? 0) +
         (this.liveInputUsage.cache_creation_input_tokens ?? 0)
-      if ((event.type === 'message_start' || event.type === 'message_delta') && model && window && tokens > 0)
+      if ((event.type === 'message_start' || event.type === 'message_delta') && model && tokens > 0)
         events.push({
           type: 'context.changed',
           result: {
             status: 'confirmed',
             value: {
               model,
-              contextWindow: window,
+              ...(budget?.tokens !== undefined && { contextWindow: budget.tokens }),
+              ...(budget?.outputReservation !== undefined && {
+                outputReservation: { tokens: budget.outputReservation, precision: 'reported' as const }
+              }),
               revision: `${this.activeSession}:${this.contextEpoch}:${message.uuid}`,
               basis: 'last-request',
               used: { tokens, precision: 'reported' }
@@ -617,14 +768,14 @@ export class ClaudeOwner {
         case 'elicitation_complete':
         case 'mirror_error':
         case 'informational':
+        case 'session_writes_lost':
           break
         default: {
-          const exhaustive: never = message
-          void exhaustive
+          message satisfies never
         }
       }
     } else if (message.type === 'result') {
-      const content = projection.result(message)
+      const content = projection.result(message, !!commandInput)
       if (content.length) {
         events.push(...content)
       }
@@ -639,12 +790,12 @@ export class ClaudeOwner {
         case 'prompt_suggestion':
           break
         default: {
-          const exhaustive: never = message
-          void exhaustive
+          message satisfies never
         }
       }
     }
     const steers: string[] = []
+    const boundaryInputUuids: string[] = []
     const requesting = message.type === 'system' && message.subtype === 'status' && message.status === 'requesting'
     if (message.type === 'assistant' || message.type === 'stream_event' || message.type === 'result' || requesting) {
       // Request membership precedes streamed content; reply UUIDs may still describe the original turn.
@@ -658,6 +809,7 @@ export class ClaudeOwner {
         if (typeof uuid !== 'string') continue
         const input = this.inputs.get(uuid)
         if (!input) continue
+        boundaryInputUuids.push(uuid)
         if (input.steer && !input.boundary) {
           input.boundary = true
           steers.push(input.state.inputId)
@@ -683,13 +835,22 @@ export class ClaudeOwner {
     projection.publish(
       events,
       { source: 'live', message },
-      steers.length ? [{ type: 'input-boundary', inputIds: steers }] : []
+      steers.length ? [{ type: 'input-boundary', inputIds: steers }] : [],
+      compactedContext && message.type === 'system' && message.subtype === 'compact_boundary'
+        ? await this.compactionSummary(message.session_id, message.uuid)
+        : undefined,
+      steers.length ? boundaryInputUuids : undefined
     )
   }
 
   async interrupt(projection: ClaudeProjection) {
     if (this.closing || this.lost || this.resetFrom || projection.thread.id !== this.activeSession)
       return rejected('interrupt', 'closed')
+    const compaction = this.compaction
+    if (compaction?.stage === 'checking' || compaction?.stage === 'queued') {
+      compaction.finish(rejected('compact', 'cancelled'))
+      return { status: 'confirmed' as const, value: undefined }
+    }
     if (!this.sdk) return { status: 'confirmed' as const, value: undefined }
     try {
       const receipt = await this.sdk.interrupt()
@@ -788,6 +949,7 @@ export class ClaudeOwner {
   }
 
   async settled(): Promise<void> {
+    await this.compaction?.completion
     let observation: Observation | undefined
     try {
       await new Promise<void>((resolve, reject) => {
@@ -817,18 +979,22 @@ export class ClaudeOwner {
     this.closing = true
     this.wake?.()
     this.failPending()
-    this.sdk?.close()
+    await this.queryLease?.release()
     if (this.sdk) {
       let timeout: ReturnType<typeof setTimeout> | undefined
       await Promise.race([
-        Promise.all([this.pump, this.exit]),
+        (async () => {
+          await this.pump
+          await this.exit
+        })(),
         new Promise<void>((resolve) => {
-          // SDK 0.3.311 escalates after 2s + 5s; allow exit delivery and source drain afterward.
+          // The SDK escalates after 2s + 5s. Allow exit delivery and source drain afterward.
           timeout = setTimeout(resolve, 10_000)
         })
       ])
       clearTimeout(timeout)
-      if (!this.exited) return { status: 'unknown', error: runtimeError('shutdown', 'process-exit-unconfirmed') }
+      if (this.exit && !this.exited)
+        return { status: 'unknown', error: runtimeError('shutdown', 'process-exit-unconfirmed') }
       if (!this.drained) return { status: 'unknown', error: runtimeError('shutdown', 'source-drain-unconfirmed') }
       for (const sessionId of new Set([...this.projections.keys()].map((id) => id.split('/')[0]))) {
         try {

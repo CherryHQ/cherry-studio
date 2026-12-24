@@ -7,6 +7,7 @@ import { useAddKnowledgeItems } from '@renderer/hooks/useKnowledgeItems'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import { readTextFile } from '@renderer/utils/file'
 import {
   type KnowledgeFileItemData,
   resolveFileEntryDataFromFile,
@@ -180,7 +181,7 @@ const AddKnowledgeItemDialog = ({ open, onOpenChange }: AddKnowledgeItemDialogPr
         selectedNotes.map(async (note) => {
           // Name the note in the failure so a read error (e.g. it was moved or
           // deleted while the dialog was open) points at the specific source.
-          const content = await window.api.file.readExternal(note.externalPath).catch((cause) => {
+          const content = await readTextFile(note.externalPath).catch((cause) => {
             throw new Error(`${note.name}: ${cause instanceof Error ? cause.message : String(cause)}`)
           })
           return { type: 'note' as const, data: { source: note.name, content } }
@@ -319,7 +320,7 @@ const AddKnowledgeItemDialog = ({ open, onOpenChange }: AddKnowledgeItemDialogPr
 
   const collectDirectoryInputs = useCallback(async (): Promise<KnowledgeAddItemInput[] | null> => {
     const session = sessionRef.current
-    const directoryPath = await window.api.file.selectFolder()
+    const directoryPath = await ipcApi.request('file.select_folder', {})
 
     if (!directoryPath) {
       return null
@@ -489,7 +490,8 @@ const AddKnowledgeItemDialog = ({ open, onOpenChange }: AddKnowledgeItemDialogPr
         <Dialog open={open} onOpenChange={handleOpenChange}>
           <DialogContent closeOnOverlayClick={false} size="lg" className="flex max-h-[70vh] flex-col overflow-hidden">
             <AddKnowledgeItemDialogHeader title={t('knowledge.data_source.add_dialog.title')} />
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pr-1">
+            {/* The cancelled 3px top and left padding keeps control halos inside the body's overflow clip. */}
+            <div className="-mt-[3px] -ml-[3px] flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pt-[3px] pr-1 pl-[3px]">
               {activeSource === 'url' && urlAcceptedCount !== null ? (
                 <p role="status" className="mb-2 shrink-0 text-xs text-muted-foreground">
                   {t('knowledge.data_source.add_dialog.url.partial_success', {

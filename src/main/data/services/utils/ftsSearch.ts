@@ -20,6 +20,11 @@ export type SearchCursor = {
 }
 
 export type SearchFetchContext = {
+  /** Whether at least one term has an indexable FTS5 MATCH fragment. When false, callers can skip joining the FTS table. */
+  hasIndexedFts: boolean
+  /** Builds the combined SQL filter predicates against the caller's searchable_text column (and optional FTS alias). */
+  buildConditions: (textColumn: SQL, ftsColumn?: SQL) => SQL[]
+  /** Legacy compatibility array targeting `fts.searchable_text`. */
   ftsConditions: SQL[]
   cursor: SearchCursor | undefined
   createdAtFromMs: number | undefined
@@ -53,6 +58,8 @@ type SearchWithCursorOptions<Row, PublicItem> = {
   maxCandidates?: number
   cursorConfig: CursorConfig
   fetchRows: (context: SearchFetchContext) => Row[]
+  /** When supplied, advances the keyset cursor between chunks instead of re-running with growing OFFSET. */
+  getRowCursor?: (row: Row) => SearchCursor
   getSearchableText: (row: Row) => string
   buildSnippet: BuildSnippet
   mapRow: (row: Row, context: SearchMapContext) => SearchMappedItem<PublicItem>
@@ -77,10 +84,46 @@ export function encodeSearchCursor(createdAt: number, id: string): string {
   return encodeCursor(createdAt, id)
 }
 
-export function buildFtsLikePattern(term: string): string {
-  // Keep LIKE free of ESCAPE so SQLite can use the trigram FTS LIKE index;
-  // regex validation below preserves literal substring semantics.
-  return `%${term}%`
+type CompiledTermCondition = {
+  indexedFragment?: string
+  wildcard?: string
+  regexSource?: string
+}
+
+function compileTermCondition(term: string, regex: RegExp): CompiledTermCondition {
+  // FTS5 uses older Unicode case tables. Only use a literal fragment whose case it can match reliably.
+  const fragment = term.split(/[\p{Cased}--\p{ASCII}]|\0/v).find((part) => [...part].length >= 3)
+  const wildcard = term.match(/[%_]/)?.[0]
+  if (wildcard) {
+    // Markdown can split the visible term. The literal wildcard must still occur in the source.
+    return { wildcard, regexSource: regex.source }
+  }
+  if (!fragment) return { regexSource: regex.source }
+  return fragment === term ? { indexedFragment: fragment } : { indexedFragment: fragment, regexSource: regex.source }
+}
+
+function buildSearchConditions(
+  compiledTerms: readonly CompiledTermCondition[],
+  textColumn: SQL,
+  ftsColumn: SQL = sql`fts.searchable_text`
+): SQL[] {
+  const conditions: SQL[] = []
+  const fragments = compiledTerms.flatMap((t) => (t.indexedFragment ? [t.indexedFragment] : []))
+  if (fragments.length > 0) {
+    // Combine all indexable fragments into a single FTS5 MATCH expression instead of multiple MATCH clauses.
+    const combinedMatch = fragments.map((f) => `"${f.replaceAll('"', '""')}"`).join(' ')
+    conditions.push(sql`${ftsColumn} MATCH ${combinedMatch}`)
+  }
+  for (const term of compiledTerms) {
+    if (term.wildcard && term.regexSource) {
+      conditions.push(
+        sql`(instr(${textColumn}, ${term.wildcard}) > 0 AND search_regexp(${term.regexSource}, ${textColumn}))`
+      )
+    } else if (term.regexSource) {
+      conditions.push(sql`search_regexp(${term.regexSource}, ${textColumn})`)
+    }
+  }
+  return conditions
 }
 
 export function getCreatedAtFromMs(createdAtFrom: string | undefined): number | undefined {
@@ -97,6 +140,7 @@ export function searchWithCursor<Row, PublicItem>({
   maxCandidates = FTS_SEARCH_MAX_CANDIDATES,
   cursorConfig,
   fetchRows,
+  getRowCursor,
   getSearchableText,
   buildSnippet,
   mapRow
@@ -107,25 +151,38 @@ export function searchWithCursor<Row, PublicItem>({
   const matchMode: KeywordMatchMode = 'substring'
   const fetchLimit = limit + 1
   const regexes = buildKeywordRegexes(terms, { matchMode, flags: 'i' })
-  const ftsConditions = terms.map((term) => sql`fts.searchable_text LIKE ${buildFtsLikePattern(term)}`)
-  const cursor = rawCursor !== undefined ? decodeSearchCursor(rawCursor, cursorConfig) : undefined
+  const compiledTerms = terms.map((term, index) => compileTermCondition(term, regexes[index]))
+  const hasIndexedFts = compiledTerms.some((t) => t.indexedFragment !== undefined)
+  const buildConditions = (textColumn: SQL, ftsColumn?: SQL) =>
+    buildSearchConditions(compiledTerms, textColumn, ftsColumn)
+  const ftsConditions = buildConditions(sql`fts.searchable_text`, sql`fts.searchable_text`)
+  let scanCursor = rawCursor !== undefined ? decodeSearchCursor(rawCursor, cursorConfig) : undefined
   const createdAtFromMs = getCreatedAtFromMs(createdAtFrom)
   const results: Array<SearchMappedItem<PublicItem>> = []
   let offset = 0
   let scannedCandidates = 0
+  // Only the first chunk fits the page. Each chunk can re-run the whole match, so small later ones
+  // would multiply that cost when most candidates fail regex validation.
+  let chunkSize = Math.min(FTS_SEARCH_CHUNK_SIZE, fetchLimit)
 
   while (results.length < fetchLimit) {
     const rows = fetchRows({
+      hasIndexedFts,
+      buildConditions,
       ftsConditions,
-      cursor,
+      cursor: scanCursor,
       createdAtFromMs,
       offset,
-      chunkSize: FTS_SEARCH_CHUNK_SIZE
+      chunkSize
     })
 
     if (rows.length === 0) break
     scannedCandidates += rows.length
-    offset += rows.length
+    if (getRowCursor) {
+      scanCursor = getRowCursor(rows.at(-1)!)
+    } else {
+      offset += rows.length
+    }
 
     for (const row of rows) {
       const searchableText = getSearchableText(row)
@@ -158,6 +215,9 @@ export function searchWithCursor<Row, PublicItem>({
       })
       break
     }
+
+    if (rows.length < chunkSize) break
+    chunkSize = FTS_SEARCH_CHUNK_SIZE
   }
 
   const itemsWithCursor = results.slice(0, limit)

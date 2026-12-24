@@ -8,6 +8,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
@@ -16,6 +17,7 @@ import { BaseService, LifecycleManager, ServiceContainer } from '@main/core/life
 import { deriveRootSpanId } from '@shared/data/types/trace'
 
 import { prepareClaudeBranch } from '../claudeContext'
+import * as diagnostics from '../processExitDiagnostics'
 
 const { startupMock, buildWarmRequestMock, traceModeEnabledMock, prepareTraceMock } = vi.hoisted(() => ({
   startupMock: vi.fn(),
@@ -436,6 +438,11 @@ describe('ClaudeCodeWarmQueryManager', () => {
       startupMock.mockResolvedValueOnce(warmQuery())
       const preparing = manager.prewarmAgentSession('session-1')
       await entered.promise
+      const storage = application.get('AgentWorkspaceStorageService')
+      expect(storage.acquireUsage).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 'session-1', cwd: '/test/work' })
+      )
+      expect(storage.releaseUsage).not.toHaveBeenCalled()
       let closed = false
       const closing = (scope === 'all' ? manager.closeAll() : manager.close('session-1')).then(() => {
         closed = true
@@ -446,6 +453,7 @@ describe('ClaudeCodeWarmQueryManager', () => {
         resume.resolve()
         await preparing
         await closing
+        expect(storage.releaseUsage).toHaveBeenCalledOnce()
         expect(await manager.consume({ key: 'session-1', options: { model: 'sonnet' } })).toBeUndefined()
         await packWorkspaceDirectory(workspace, `${workspace}.tar.gz`)
         await rm(workspace, { recursive: true })
@@ -492,14 +500,42 @@ describe('ClaudeCodeWarmQueryManager', () => {
     }
   )
 
+  it.each([false, true])('holds the workspace until CLI exit after startup rejection=%s', async (reject) => {
+    const manager = new ClaudeCodeWarmQueryManager()
+    const exit = createDeferred<void>()
+    const warm = warmQuery()
+    const storage = application.get('AgentWorkspaceStorageService')
+    vi.spyOn(diagnostics, 'createClaudeCodeProcessDiagnostics').mockReturnValueOnce({
+      reference: 'delayed',
+      exited: exit.promise
+    })
+    buildWarmRequestMock.mockResolvedValueOnce({ key: 'session-1', options: { model: 'sonnet' } })
+    if (reject) startupMock.mockRejectedValueOnce(new Error('startup failed'))
+    else startupMock.mockResolvedValueOnce(warm)
+    await manager.prewarmAgentSession('session-1')
+    const closing = manager.close('session-1')
+    await vi.advanceTimersByTimeAsync(0)
+    if (!reject) expect(warm.close).toHaveBeenCalled()
+    expect(storage.releaseUsage).not.toHaveBeenCalled()
+    exit.resolve()
+    await closing
+    expect(storage.releaseUsage).toHaveBeenCalledOnce()
+  })
+
   it('blocks storage shutdown after failed disposal and retries the same resource', async () => {
     const manager = new ClaudeCodeWarmQueryManager()
     const warm = warmQuery()
     warm[Symbol.asyncDispose].mockRejectedValueOnce(new Error('process still alive'))
     startupMock.mockResolvedValueOnce(warm)
-    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet' } })
+    buildWarmRequestMock.mockResolvedValueOnce({ key: 'session-1', options: { model: 'sonnet' } })
+    await manager.prewarmAgentSession('session-1')
+    const storage = application.get('AgentWorkspaceStorageService')
+    const usage = await vi.mocked(storage.acquireUsage).mock.results[0].value
     await expect(manager.close('session-1')).rejects.toThrow('process still alive')
-    await expect(manager.close('session-1')).resolves.toBeUndefined()
+    expect(storage.markUsageUnconfirmed).toHaveBeenCalledWith(usage)
+    expect(storage.releaseUsage).not.toHaveBeenCalled()
+    expect(await manager.retryWorkspaceCleanup(usage)).toBe(true)
+    expect(storage.releaseUsage).toHaveBeenCalledWith(usage)
     expect(warm[Symbol.asyncDispose]).toHaveBeenCalledTimes(2)
   })
 
@@ -509,7 +545,7 @@ describe('ClaudeCodeWarmQueryManager', () => {
   ] as const)('prewarms a %s native identity with the matching SDK operation', async (state, expected) => {
     const manager = new ClaudeCodeWarmQueryManager()
     const context = prepareClaudeBranch('session-1', '/test/claude', 'native-root')
-    if (state === 'bound') contexts.bindContext(context.id, 'native-root')
+    if (state === 'bound') contexts.activateContext(context.id, 'native-root', { supersedeSession: false })
     buildWarmRequestMock.mockResolvedValueOnce({
       key: 'session-1',
       options: { model: 'sonnet', env: { CLAUDE_CONFIG_DIR: '/test/claude' } }
@@ -561,7 +597,7 @@ describe('ClaudeCodeWarmQueryManager', () => {
     const resume = 'e659f18e-cfec-4a88-b4eb-f78a73103922'
     const env = { CLAUDE_CONFIG_DIR: '/test/claude', ANTHROPIC_BASE_URL: 'https://api.example.com' }
     const context = prepareClaudeBranch('session-1', '/test/claude', resume)
-    contexts.bindContext(context.id, resume)
+    contexts.activateContext(context.id, resume, { supersedeSession: false })
     const manager = new ClaudeCodeWarmQueryManager()
     const warm = warmQuery()
     buildWarmRequestMock.mockResolvedValueOnce({

@@ -8,7 +8,7 @@ import {
 import { toModelMessages } from '@main/ai/messages/messageRules'
 import { resolveProviderAiSdkConfig } from '@main/ai/provider/config'
 import { resolveEffectiveEndpoint, resolveWireModelId } from '@main/ai/provider/endpoint'
-import { getReplayEndpoint } from '@main/ai/provider/replayRoute'
+import { getReplayEndpoint } from '@main/ai/replay/routePolicy'
 import { resolveModelTokenDialect, type TokenDialect } from '@main/ai/tokens/dialect'
 import { countToolDefs, estimateModelMessagesFootprint } from '@main/ai/tokens/footprint'
 import { getTextTokenizer } from '@main/ai/tokens/profiles'

@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { internalEventRegistry } from '@main/ai/mcp/events/internalEventRegistry'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { UpdateKnowledgeBaseDto } from '@shared/data/api/schemas/knowledges'
 import type {
@@ -21,7 +22,7 @@ import { KnowledgeBaseAdminService } from './base/KnowledgeBaseAdminService'
 import type { OrphanBaseArtifactsInspection } from './base/orphanBaseArtifacts'
 import { preflightKnowledgePaths } from './ingestion/filePreflight'
 import { FileProcessingWaitManager } from './ingestion/FileProcessingWaitManager'
-import { KnowledgeIngestionService } from './ingestion/KnowledgeIngestionService'
+import { KnowledgeIngestionService, type KnowledgeReindexOptions } from './ingestion/KnowledgeIngestionService'
 import type {
   KnowledgeConceptContent,
   KnowledgeConceptGrep,
@@ -38,6 +39,12 @@ import { createPrepareRootJobHandler } from './tasks/prepareRootJobHandler'
 import { createReindexSubtreeJobHandler } from './tasks/reindexSubtreeJobHandler'
 import type { KnowledgeBaseDiscoveryOptions, KnowledgeBaseDiscoveryPage } from './types'
 
+declare module '@main/ai/mcp/events/internalEventRegistry' {
+  interface CherryInternalEventRegistry {
+    'knowledge.index_ready': { baseId: string; itemId: string; name?: string }
+  }
+}
+
 /**
  * Facade of the knowledge feature: registers the job handlers, runs boot-time
  * recovery, and delegates every public operation to the module that owns it —
@@ -46,7 +53,7 @@ import type { KnowledgeBaseDiscoveryOptions, KnowledgeBaseDiscoveryPage } from '
  */
 @Injectable('KnowledgeService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['KnowledgeVectorStoreService', 'JobManager', 'FileProcessingService', 'WebSearchService'])
+@DependsOn(['KnowledgeVectorStoreService', 'JobManager', 'FileProcessingService'])
 export class KnowledgeService extends BaseService {
   private readonly knowledgeLockManager = new KeyedMutex()
   private readonly fileProcessingWaits = new FileProcessingWaitManager()
@@ -61,6 +68,14 @@ export class KnowledgeService extends BaseService {
 
   protected onInit(): void {
     const jobManager = application.get('JobManager')
+    const indexReadyPublisher = internalEventRegistry.registerEvent({
+      name: 'knowledge.index_ready',
+      title: 'Knowledge Base Item Indexed',
+      description: 'Emitted when a knowledge base document finishes processing and is ready to query.',
+      delivery: ['push', 'poll'],
+      defaultPollIntervalMs: 2_000
+    })
+    this.registerDisposable(indexReadyPublisher)
     jobManager.registerHandler(
       'knowledge.copy-sources',
       createCopySourcesJobHandler(this.knowledgeLockManager, this.ingestionService)
@@ -69,7 +84,10 @@ export class KnowledgeService extends BaseService {
       'knowledge.prepare-root',
       createPrepareRootJobHandler(this.knowledgeLockManager, this.ingestionService)
     )
-    jobManager.registerHandler('knowledge.index-documents', createIndexDocumentsJobHandler(this.knowledgeLockManager))
+    jobManager.registerHandler(
+      'knowledge.index-documents',
+      createIndexDocumentsJobHandler(this.knowledgeLockManager, (payload) => indexReadyPublisher.emit(payload))
+    )
     jobManager.registerHandler(
       'knowledge.check-file-processing-result',
       createCheckFileProcessingResultJobHandler(this.knowledgeLockManager, this.ingestionService)
@@ -138,8 +156,8 @@ export class KnowledgeService extends BaseService {
     await this.ingestionService.deleteItems(baseId, itemIds)
   }
 
-  async reindexItems(baseId: string, itemIds: string[]): Promise<void> {
-    await this.ingestionService.reindexItems(baseId, itemIds)
+  async reindexItems(baseId: string, itemIds: string[], options?: KnowledgeReindexOptions): Promise<void> {
+    await this.ingestionService.reindexItems(baseId, itemIds, options)
   }
 
   /** Configure an embedding model on a BM25-only base and backfill embeddings in place (see KnowledgeIngestionService.enableEmbeddingModel). */

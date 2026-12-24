@@ -67,3 +67,49 @@ registries can be legitimate exact expectations. A mock call can prove an extern
 absence; a small reviewed snapshot can describe a wire contract. Neither is grounds for automatic
 deletion. Frontend-specific rules, including layout and snapshot exceptions, remain in the
 [Frontend Testing Guidelines](./frontend-testing.md).
+
+## Fault evidence for new or materially changed business tests
+
+A test that cannot fail for the reason its title claims is false coverage. For each new or
+materially changed business-logic test, the change must show all three of the following:
+
+1. An independent contract source: a data-integrity invariant, a public consumer's requirement, an
+   external protocol, an accessibility requirement, or a concrete observed regression. The
+   implementation's current output is not a contract source.
+2. A plausible faulty implementation: a realistic mistake a future change could make, named
+   concretely (for example, "pagination ignores `offset`" or "seeding overwrites customized rows").
+3. The assertion that distinguishes it: verified as correct implementation passes, deliberate fault
+   fails at the intended assertion, restored implementation passes. A compilation or import failure
+   does not count as the fault failing the test, and the temporary fault must never be committed.
+
+Record this evidence in the pull request (a short list per scenario is enough); do not add
+boilerplate comments to every test. When trimming assertions from an existing test, re-check that
+the remaining case still establishes the contract its title claims, and report the actual scope of
+the tests and lint or docs checks run.
+
+Persistence, permission, and race scenarios are high risk: their fault evidence needs independent
+verification. A second reviewer or agent responding "looks covered" without re-running the fault or
+inspecting the distinguishing assertion is not sufficient evidence.
+
+Decision record: [business-test fault evidence](../../../../.agents/notes/implemented/testing/2026-11-29-business-test-fault-evidence.md).
+
+## Optional scroll-sync mutation pilot
+
+After installing the repository's pinned dependencies, run from the repository root:
+
+```sh
+npm exec --yes --package=@stryker-mutator/core@10.1.1 --package=@stryker-mutator/vitest-runner@10.1.1 -- stryker run stryker.conf.mjs --reporters clear-text,json
+```
+
+This supplies both pinned Stryker packages without adding them to the manifest or lockfile. The
+command and runner compatibility were verified on a disposable copy of the actual production,
+selected test and pilot configuration files. It does not validate the full application workspace.
+The JSON report is written to `reports/mutation/mutation.json`; inspect each surviving or uncovered
+mutant rather than treating the aggregate score as a verdict.
+
+The bounded pilot produced 42 mutants: 29 killed, zero survived, 13 uncovered, zero errors. The
+uncovered mutants are in `createInputScrollHandler`, which the selected suite does not call. The
+Vitest runner collects per-test coverage even when Stryker's `coverageAnalysis` is set to `off`,
+so that setting has been removed. Uncovered mutants are not executed against the suite. These
+results establish 100% of covered mutants killed, not complete coverage of `scrollSync.ts`.
+The pilot remains opt-in, with no CI job or repository-wide score target.

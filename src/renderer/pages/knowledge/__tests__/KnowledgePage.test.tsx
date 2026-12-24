@@ -2014,15 +2014,16 @@ describe('KnowledgePage', () => {
       const directory = new File(['folder'], 'FolderDropFixture')
       const plain = new File(['text'], 'plain.md')
       const select = vi.fn()
-      const selectFolder = vi.fn().mockResolvedValue('/picked/NewFolder')
       Object.assign(window.api.file, {
         select,
-        selectFolder,
         getPathForFile: (file: File) => `/host/${file.name}`
       })
       let firstAdd = true
       const request = vi.mocked(window.api.ipcApi.request)
       request.mockImplementation(async (route, input) => {
+        if (route === 'file.select_folder') {
+          return { ok: true, data: '/picked/NewFolder' }
+        }
         if (route === 'knowledge.preflight_files') {
           const { paths } = input as { paths: string[] }
           return {
@@ -2078,7 +2079,7 @@ describe('KnowledgePage', () => {
         })
       )
       expect(select).not.toHaveBeenCalled()
-      expect(selectFolder).not.toHaveBeenCalled()
+      expect(request).not.toHaveBeenCalledWith('file.select_folder', expect.anything())
       if (outcome === 'conflict cancel') {
         await user.click(await screen.findByRole('button', { name: '取消' }))
       }

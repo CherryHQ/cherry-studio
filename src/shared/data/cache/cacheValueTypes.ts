@@ -1,5 +1,6 @@
 import type { UpdateInfo } from 'builder-util-runtime'
 
+import type { LocalAgentModelCatalog } from '@shared/ai/localAgent'
 import type { DoctorState } from '@shared/types/doctor'
 import type { DoctorAgentState } from '@shared/types/doctorAgent'
 import type { AbsoluteFilePath, FileType } from '@shared/types/file'
@@ -10,7 +11,8 @@ import type { AgentSessionApiRetryState } from '../../ai/agentSessionApiRetry'
 import type { AgentSessionBackgroundTasks, AgentSessionTaskEvents } from '../../ai/agentSessionBackgroundTasks'
 import type { AgentSessionCompactionState } from '../../ai/agentSessionCompaction'
 import type { AgentSessionContextUsage } from '../../ai/agentSessionContextUsage'
-import type { AgentSessionSlashCommand } from '../../ai/agentSessionSlashCommands'
+import type { AgentSessionCostSnapshot } from '../../ai/agentSessionCost'
+import type { AgentCommandIntent, AgentSessionSlashCommand } from '../../ai/agentSessionSlashCommands'
 import type { AutonomousTurnOrigin } from '../../ai/agentSessionTurnOrigin'
 import type { McpServer } from '../types/mcpServer'
 import type { UniqueModelId } from '../types/model'
@@ -44,6 +46,8 @@ export type McpRuntimeStatus = {
   lastError?: string
   /** Set while `connecting` waits for the user to finish OAuth in the browser. */
   authorizing?: boolean
+  /** Set when `error` requires explicit user OAuth sign-in. */
+  authRequired?: boolean
 }
 
 /**
@@ -180,6 +184,7 @@ export interface CacheChatComposerDraft extends CacheComposerDraftBase {
 }
 
 export interface CacheAgentComposerDraft extends CacheComposerDraftBase {
+  commandIntent?: AgentCommandIntent
   workspaceKey: string
   agentId: string
   shouldValidateSkills?: boolean
@@ -215,6 +220,7 @@ export type CachePaintingGenerationState = {
   progress: number | null
 }
 
+export type CacheAgentSessionCost = AgentSessionCostSnapshot | null
 export type CacheAgentSessionContextUsage = AgentSessionContextUsage | null
 export type CacheAgentSessionCompactionState = AgentSessionCompactionState | null
 export type CacheAgentSessionApiRetryState = AgentSessionApiRetryState | null
@@ -261,5 +267,20 @@ export type CacheMiniAppAttention = {
 
 /** System Doctor run state; see `@shared/types/doctor`. */
 export type CacheDoctorState = DoctorState
+
+export interface LocalAgentModelCacheEntry {
+  catalog: LocalAgentModelCatalog
+  updatedAt: number
+}
 /** Doctor Agent analysis state; see `@shared/types/doctorAgent`. */
 export type CacheDoctorAgentState = DoctorAgentState
+
+/** Restorable layout and active keys per Agent session workbench. */
+export interface AgentWorkbenchSessionTabGroups {
+  rightKeys?: string[]
+  bottomKeys?: string[]
+  rightActiveKey?: string | null
+  bottomActiveKey?: string | null
+  rightOpen?: boolean
+  bottomOpen?: boolean
+}

@@ -75,7 +75,7 @@ export default openaiCompatible({
         }
       }
     })),
-    ...['glm-5.3', 'glm-5.3-flash'].map((apiModelId) => ({
+    ...['glm-5.3', 'glm-5.3-flash', 'glm-5.4'].map((apiModelId) => ({
       apiModelId,
       parameterSupport: glmSamplingParameterSupport,
       reasoningContracts: {
@@ -86,6 +86,7 @@ export default openaiCompatible({
       }
     })),
     {
+      endpointTypes: ['openai-image-generation'],
       imageGeneration: {
         modes: {
           generate: {
@@ -107,6 +108,7 @@ export default openaiCompatible({
       apiModelId: 'cogview-4'
     },
     {
+      endpointTypes: ['openai-image-generation'],
       imageGeneration: {
         modes: {
           generate: {

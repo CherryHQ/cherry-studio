@@ -1,19 +1,24 @@
-import { memo, useMemo } from 'react'
+import { memo, useEffect, useMemo } from 'react'
 
+import { BackgroundShellProvider } from '@renderer/components/chat/messages/blocks/BackgroundShellContext'
+import { MESSAGE_AVATAR_SIZE } from '@renderer/components/chat/messages/frame/MessageAvatar'
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
-import { AskUserQuestionOptimisticInputProvider } from '@renderer/components/chat/messages/tools/agent'
+import { AskUserQuestionOptimisticInputProvider } from '@renderer/components/chat/messages/tools/agent/AskUserQuestionOptimisticContext'
 import type { MessageListState } from '@renderer/components/chat/messages/types'
 import type {
   MessageListActions,
   MessageListSelectAllPagination,
   MessageStreamingLayers
 } from '@renderer/components/chat/messages/types'
+import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
+import { useAgentWorkspaceProvisioning } from '@renderer/hooks/agent/useAgentWorkspaceProvisioning'
 import { useSession } from '@renderer/hooks/agent/useSession'
 import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
+import { ipcApi } from '@renderer/ipc'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import { type Topic, TopicType } from '@renderer/types/topic'
@@ -26,6 +31,7 @@ import type { CherryUIMessage } from '@shared/data/types/message'
 import { type NavigateToForkSource, useAgentMessageListProviderValue } from '../messages/agentMessageListAdapter'
 import { AgentPendingAttachments } from '../messages/AgentPendingAttachments'
 import AgentSessionBackgroundTasks from '../messages/AgentSessionBackgroundTasks'
+import { WorkspaceProvisioningCard } from './WorkspaceProvisioningCard'
 
 type Props = {
   agentId?: string
@@ -48,9 +54,11 @@ type Props = {
   isAgentToolFlowActive?: MessageListActions['isAgentToolFlowActive']
   openAgentToolFlow?: MessageListActions['openAgentToolFlow']
   openArtifactFile?: MessageListActions['openArtifactFile']
+  openDiffReview?: MessageListActions['openDiffReview']
   openBrowserUrl?: MessageListActions['openBrowserUrl']
   openExternalUrl?: MessageListActions['openExternalUrl']
   openDiagnosticReport?: MessageListActions['openDiagnosticReport']
+  sendMessage?: MessageListActions['sendMessage']
   previewInputFile?: MessageListActions['previewInputFile']
   getMessageSiblings?: MessageListState['getMessageSiblings']
   setActiveBranch?: MessageListActions['setActiveBranch']
@@ -59,7 +67,10 @@ type Props = {
   editBusy?: boolean
   respondToolApproval?: MessageListActions['respondToolApproval']
   navigateToForkSource?: NavigateToForkSource
+  onLocalRestoreChecked?: (unavailable: boolean) => void
 }
+
+const EMPTY_OPTIMISTIC_ASK_USER_INPUTS: Readonly<Record<string, unknown>> = Object.freeze({})
 
 const AgentSessionMessages = ({
   agentId,
@@ -70,7 +81,7 @@ const AgentSessionMessages = ({
   activeAgent,
   partsByMessageId,
   streamingLayers,
-  optimisticAskUserQuestionInputsByToolCallId = {},
+  optimisticAskUserQuestionInputsByToolCallId = EMPTY_OPTIMISTIC_ASK_USER_INPUTS,
   isLoading,
   hasOlder = false,
   loadOlder,
@@ -79,9 +90,11 @@ const AgentSessionMessages = ({
   isAgentToolFlowActive,
   openAgentToolFlow,
   openArtifactFile,
+  openDiffReview,
   openBrowserUrl,
   openExternalUrl,
   openDiagnosticReport,
+  sendMessage,
   previewInputFile,
   deleteMessage,
   getMessageSiblings,
@@ -89,9 +102,19 @@ const AgentSessionMessages = ({
   startEditing,
   editBusy,
   respondToolApproval,
-  navigateToForkSource
+  navigateToForkSource,
+  onLocalRestoreChecked
 }: Props) => {
   const { session } = useSession(sessionId)
+  useEffect(() => {
+    if (!onLocalRestoreChecked) return
+    onLocalRestoreChecked(false)
+    return ipcApi.on('ai.local_agents.session_updated', (event) => {
+      if (event.sessionId !== sessionId || (!event.info && !event.restoreUnavailable)) return
+      onLocalRestoreChecked(event.restoreUnavailable === true)
+    })
+  }, [sessionId, onLocalRestoreChecked])
+
   const sessionTopicId = useMemo(() => buildAgentSessionTopicId(sessionId), [sessionId])
   const streamTopicId = useAgentSessionStreamTopic(sessionId)
   const target = useMemo(() => ({ kind: 'topic' as const, topicId: streamTopicId }), [streamTopicId])
@@ -109,7 +132,10 @@ const AgentSessionMessages = ({
         ? {
             id: activeAgent.id,
             name: activeAgent.name,
-            avatar: getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc)
+            avatarIcon: activeAgent.localRuntime ? (
+              <LocalAgentIcon presetId={activeAgent.localRuntime.presetId} size={MESSAGE_AVATAR_SIZE} />
+            ) : undefined,
+            avatar: getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc, activeAgent.id)
           }
         : undefined,
     [activeAgent]
@@ -150,12 +176,34 @@ const AgentSessionMessages = ({
   const diagnosticReport = useMemo(() => ({ location: 'agent' }), [])
 
   const messageIds = useStableStringArray(messages.map((message) => message.id))
+  const { activity } = useAgentWorkspaceProvisioning(sessionId)
+  const pendingActivity = messages.length === 0 ? activity : undefined
   const afterMessages = useMemo(
-    () => <AgentPendingAttachments key={sessionId} sessionId={sessionId} messageIds={messageIds} />,
-    [messageIds, sessionId]
+    () => (
+      <>
+        {pendingActivity && (
+          <WorkspaceProvisioningCard key={pendingActivity.status} sessionId={sessionId} activity={pendingActivity} />
+        )}
+        <AgentPendingAttachments key={sessionId} sessionId={sessionId} messageIds={messageIds} />
+      </>
+    ),
+    [messageIds, pendingActivity, sessionId]
+  )
+  const firstMessageId = !hasOlder && messages[0]?.role === 'user' ? messages[0].id : undefined
+  const firstTurnActivity = useMemo(
+    () =>
+      activity?.status === 'completed' && firstMessageId
+        ? {
+            messageId: firstMessageId,
+            content: <WorkspaceProvisioningCard sessionId={sessionId} activity={activity} />
+          }
+        : undefined,
+    [activity, firstMessageId, sessionId]
   )
   const messageList = useAgentMessageListProviderValue({
+    firstTurnActivity,
     topic: derivedTopic,
+    forkSource: session,
     projectionTarget: target,
     messages,
     historyActions,
@@ -163,6 +211,11 @@ const AgentSessionMessages = ({
     streamingLayers,
     assistantProfile,
     assistantId: agentId,
+    supportsNativeFork: !!activeAgent && activeAgent.type !== 'local',
+    providerErrorSettingsPath:
+      activeAgent?.type === 'local'
+        ? `/settings/local-agents?id=${encodeURIComponent(activeAgent.localRuntime?.presetId ?? activeAgent.id)}`
+        : undefined,
     isLoading,
     hasOlder,
     loadOlder,
@@ -171,9 +224,11 @@ const AgentSessionMessages = ({
     isAgentToolFlowActive,
     openAgentToolFlow,
     openArtifactFile,
+    openDiffReview,
     openBrowserUrl,
     openExternalUrl,
     openDiagnosticReport,
+    sendMessage,
     diagnosticReport,
     previewInputFile,
     getMessageSiblings,
@@ -185,7 +240,7 @@ const AgentSessionMessages = ({
     navigateToForkSource,
     scrollToBottomOnSend: true,
     messageNavigation,
-    workspacePath: workspacePath ?? session?.workspace?.path,
+    workspacePath: workspacePath ?? (session ? (session.environment?.path ?? session.workspace?.path) : undefined),
     messageTail,
     afterMessages
   })
@@ -194,7 +249,13 @@ const AgentSessionMessages = ({
     <AskUserQuestionOptimisticInputProvider value={optimisticAskUserQuestionInputsByToolCallId}>
       <ProjectionReaderProvider reader={partReader}>
         <MessageListProvider value={messageList} taskRows={partsByMessageId} taskTarget={target}>
-          <MessageList enableSearch />
+          <BackgroundShellProvider
+            sessionId={sessionId}
+            messageIds={messageIds}
+            rows={partsByMessageId}
+            target={target}>
+            <MessageList enableSearch showAiDisclaimer />
+          </BackgroundShellProvider>
         </MessageListProvider>
       </ProjectionReaderProvider>
     </AskUserQuestionOptimisticInputProvider>

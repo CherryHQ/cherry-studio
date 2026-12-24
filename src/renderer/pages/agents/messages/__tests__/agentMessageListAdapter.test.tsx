@@ -1,4 +1,5 @@
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
+import { MockUseCache } from '@test-mocks/renderer/useCache'
 import { act, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -95,6 +96,7 @@ vi.mock('@renderer/ipc', () => ({
 }))
 
 vi.mock('@data/hooks/useCache', () => ({
+  ...MockUseCache,
   useCache: (key: string) => {
     if (key === 'chat.multi_select_mode') return [true, cacheHookMocks.setMultiSelectMode]
     if (key === 'chat.selected_message_ids')
@@ -133,6 +135,7 @@ const renderConfiguration = vi.hoisted(() => ({
     codeFancyBlock: true,
     thoughtAutoCollapse: true,
     keepIntermediateAssistantText: false,
+    expandLiveToolSteps: false,
     mathEnableSingleDollar: false,
     showMessageOutline: false,
     multiModelMessageStyle: 'horizontal',
@@ -223,6 +226,26 @@ describe('useAgentMessageListProviderValue', () => {
       modifiedAt: 0,
       mime: 'application/octet-stream'
     })
+  })
+
+  it.each([
+    ['/settings/provider', '/settings/local-agents?id=poolside', '/settings/local-agents?id=poolside'],
+    ['/settings/provider?id=openai', '/settings/local-agents?id=poolside', '/settings/provider?id=openai'],
+    ['/settings/general', '/settings/local-agents?id=poolside', '/settings/general'],
+    ['/settings/provider?id=anthropic', undefined, '/settings/provider?id=anthropic']
+  ])('routes recovery from %s to the owning settings page', (target, providerErrorSettingsPath, expected) => {
+    const { result } = renderHook(() =>
+      useAgentMessageListProviderValue({
+        topic: { id: 'agent-session:source', assistantId: 'agent-1', name: 'Source', messages: [] } as unknown as Topic,
+        messages: [],
+        partsByMessageId: {},
+        isLoading: false,
+        messageNavigation: 'anchor',
+        providerErrorSettingsPath
+      })
+    )
+    void result.current.actions.navigateErrorTarget?.(target)
+    expect(errorActionsMock.navigateErrorTarget).toHaveBeenCalledWith(expected)
   })
 
   it('allows fork only at the final display segment and addresses the durable Run', async () => {
@@ -319,7 +342,7 @@ describe('useAgentMessageListProviderValue', () => {
     )
   })
 
-  it('keys Agent lists by session topic while keeping tool steps collapsed', () => {
+  it('keys Agent lists by session topic with live tool steps expanded and completed steps collapsed', () => {
     const topic = { id: 'agent-session:first', assistantId: 'agent-1', name: 'First', messages: [] } as unknown as Topic
     const { result, rerender } = renderHook(
       ({ activeTopic }) =>
@@ -334,11 +357,11 @@ describe('useAgentMessageListProviderValue', () => {
     )
     expect(result.current.state.listKey).toBe('agent-session:first')
     expect(result.current.state.renderConfig.expandToolSteps).toBe(false)
-    expect(result.current.state.renderConfig.expandLiveToolSteps).toBe(true)
+    expect(result.current.state.renderConfig.expandLiveToolSteps).toBe(false)
     rerender({ activeTopic: { ...topic, id: 'agent-session:second' } })
     expect(result.current.state.listKey).toBe('agent-session:second')
     expect(result.current.state.renderConfig.expandToolSteps).toBe(false)
-    expect(result.current.state.renderConfig.expandLiveToolSteps).toBe(true)
+    expect(result.current.state.renderConfig.expandLiveToolSteps).toBe(false)
   })
 
   it('keeps historical avatars current until their agent is deleted', () => {
@@ -548,6 +571,163 @@ describe('useAgentMessageListProviderValue', () => {
       })
     )
     expect(result.current.actions.openForkSourceSession).toBeUndefined()
+  })
+
+  it('uses the current Agent for imported authors while retaining source models and native author snapshots', () => {
+    const snapshot = {
+      id: 'source-session',
+      name: 'Conversation title',
+      emoji: '📄',
+      model: { id: 'source-model', name: 'Source model', provider: 'source-provider' }
+    }
+    const messages: CherryUIMessage[] = [
+      {
+        id: 'imported',
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'Historical answer' }],
+        metadata: {
+          status: 'success',
+          messageSnapshot: snapshot,
+          provenance: { source: 'codex', sourceOrder: 2 }
+        }
+      },
+      { id: 'native', role: 'assistant', parts: [], metadata: { messageSnapshot: snapshot } }
+    ]
+    const { result, rerender } = renderHook(
+      ({ profile }) =>
+        useAgentMessageListProviderValue({
+          topic: {
+            id: 'agent-session:source',
+            assistantId: 'agent-1',
+            name: 'Conversation title',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+            lastActivityAt: '2026-01-01T00:00:00.000Z',
+            messages: []
+          },
+          messages,
+          partsByMessageId: {},
+          assistantProfile: profile,
+          messageNavigation: 'anchor',
+          isLoading: false
+        }),
+      { initialProps: { profile: { name: 'Current Agent', avatar: '🤖' } } }
+    )
+    const imported = result.current.state.messages[0]
+    expect(imported.messageSnapshot).toBeUndefined()
+    expect(imported.model).toEqual(snapshot.model)
+    expect(result.current.meta.assistantProfile).toEqual({ name: 'Current Agent', avatar: '🤖' })
+    expect(result.current.state.messages[1].messageSnapshot).toEqual(snapshot)
+    rerender({ profile: { name: 'Renamed Agent', avatar: '🍒' } })
+    expect(result.current.meta.assistantProfile).toEqual({ name: 'Renamed Agent', avatar: '🍒' })
+    expect(result.current.state.messages[0]).toBe(imported)
+    expect(messages[0].metadata?.messageSnapshot).toEqual(snapshot)
+  })
+
+  it('hides generated WorkBuddy mode and clock reminders while keeping user quotations and other system context', () => {
+    const reminder =
+      '<system-reminder data-role="user-context">\n<craft_mode>You are now in Agent mode.</craft_mode>\n</system-reminder>\n<system-reminder data-role="additional-data"><current_time>Thursday, November 5</current_time></system-reminder>'
+    const row = (id: string, role: CherryUIMessage['role'], text: string): CherryUIMessage => ({
+      id,
+      role,
+      parts: [{ type: 'text', text }],
+      metadata: { provenance: { source: 'workbuddy', sourceOrder: 1 } }
+    })
+    const messages = [
+      row('task', 'user', 'Start'),
+      row('generated', 'system', reminder),
+      row('quoted', 'user', reminder),
+      row('other', 'system', reminder + ' More context')
+    ]
+    const { result } = renderHook(() =>
+      useAgentMessageListProviderValue({
+        topic: {
+          id: 'agent-session:source',
+          assistantId: 'agent-1',
+          name: 'Source',
+          messages: [],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          lastActivityAt: '2026-01-01T00:00:00.000Z'
+        },
+        messages,
+        partsByMessageId: {},
+        isLoading: false,
+        messageNavigation: 'anchor'
+      })
+    )
+    expect(result.current.state.messages.map((message) => message.id)).toEqual(['task', 'quoted', 'other'])
+  })
+  it('hides only the imported preamble at the actual start, keeping mid-turn pages and normal messages', () => {
+    const imported = (id: string, role: CherryUIMessage['role'], text: string): CherryUIMessage => ({
+      id,
+      role,
+      parts: [{ type: 'text', text }],
+      metadata: { provenance: { source: 'claude-code', sourceOrder: 1 } }
+    })
+    const preamble = imported('context', 'system', '[Historical local command]\n\n/model')
+    const setup: CherryUIMessage = {
+      ...imported('setup', 'user', 'Generated setup'),
+      metadata: { provenance: { source: 'claude-code', sourceOrder: 1, isSetup: true } }
+    }
+    const user = imported('user', 'user', 'Explain this project')
+    const answer = imported('answer', 'assistant', 'Project explanation')
+    const laterContext = imported('later-context', 'system', 'Later context')
+    const native: CherryUIMessage = {
+      id: 'native',
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Background task' }]
+    }
+    const messages = [native, preamble, setup, user, answer, laterContext]
+    const { result, rerender } = renderHook(
+      ({ hasOlder, history }) =>
+        useAgentMessageListProviderValue({
+          topic: {
+            id: 'agent-session:source',
+            assistantId: 'agent-1',
+            name: 'Source',
+            messages: [],
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+            lastActivityAt: '2026-01-01T00:00:00.000Z'
+          },
+          messages: history,
+          partsByMessageId: {},
+          isLoading: false,
+          messageNavigation: 'anchor',
+          hasOlder
+        }),
+      { initialProps: { hasOlder: true, history: messages } }
+    )
+    expect(result.current.state.messages.map((message) => message.id)).toEqual(messages.map((message) => message.id))
+    rerender({ hasOlder: false, history: messages })
+    expect(result.current.state.messages.map((message) => message.id)).toEqual([
+      'native',
+      'user',
+      'answer',
+      'later-context'
+    ])
+    expect(messages.map((message) => message.id)).toEqual([
+      'native',
+      'context',
+      'setup',
+      'user',
+      'answer',
+      'later-context'
+    ])
+    const followUp: CherryUIMessage = { id: 'follow-up', role: 'user', parts: [{ type: 'text', text: 'Continue' }] }
+    rerender({ hasOlder: false, history: [setup, answer, followUp] })
+    expect(result.current.state.messages.map((message) => message.id)).toEqual(['setup', 'answer', 'follow-up'])
+    const toolResult = imported('tool-result', 'system', '[Historical tool result: Read]\n\nfile contents')
+    const note = imported('note', 'system', 'Earlier session activity')
+    rerender({ hasOlder: false, history: [setup, toolResult, note, answer, user, followUp] })
+    expect(result.current.state.messages.map((message) => message.id)).toEqual([
+      'tool-result',
+      'note',
+      'answer',
+      'user',
+      'follow-up'
+    ])
   })
 
   it('adapts CherryUIMessage input and injects supported agent capabilities', async () => {
@@ -769,7 +949,7 @@ describe('useAgentMessageListProviderValue', () => {
     })
   })
 
-  it('keeps intermediate assistant text visible in Agent sessions', () => {
+  it('keeps intermediate text visible while running and folds completed Agent turns by preference', () => {
     const topic = {
       id: 'agent-session:session-1',
       assistantId: 'agent-1',
@@ -794,9 +974,10 @@ describe('useAgentMessageListProviderValue', () => {
 
     render(<Probe />)
 
-    expect(value?.state.renderConfig.keepIntermediateAssistantText).toBe(true)
+    expect(value?.state.renderConfig.keepLiveIntermediateAssistantText).toBe(true)
+    expect(value?.state.renderConfig.keepIntermediateAssistantText).toBe(false)
     expect(value?.state.renderConfig.expandToolSteps).toBe(false)
-    expect(value?.state.renderConfig.expandLiveToolSteps).toBe(true)
+    expect(value?.state.renderConfig.expandLiveToolSteps).toBe(false)
   })
 
   it('keeps the Agent render configuration stable across streamed deltas and refreshes changed preferences', () => {
@@ -827,12 +1008,13 @@ describe('useAgentMessageListProviderValue', () => {
       expect(result.current.state.renderConfig).toBe(initial)
     }
     const previous = renderConfiguration.renderConfig
-    renderConfiguration.renderConfig = { ...previous, fontSize: 18 }
+    renderConfiguration.renderConfig = { ...previous, fontSize: 18, expandLiveToolSteps: true }
     try {
       rerender({ messages: [] })
       expect(result.current.state.renderConfig).not.toBe(initial)
       expect(result.current.state.renderConfig.fontSize).toBe(18)
-      expect(result.current.state.renderConfig.keepIntermediateAssistantText).toBe(true)
+      expect(result.current.state.renderConfig.keepLiveIntermediateAssistantText).toBe(true)
+      expect(result.current.state.renderConfig.keepIntermediateAssistantText).toBe(false)
       expect(result.current.state.renderConfig.expandToolSteps).toBe(false)
       expect(result.current.state.renderConfig.expandLiveToolSteps).toBe(true)
     } finally {
@@ -914,24 +1096,94 @@ describe('useAgentMessageListProviderValue', () => {
       )
     }
     expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-error')).toEqual([
-      expect.objectContaining({ type: 'data-error', data: expect.objectContaining({ message: expect.any(String) }) })
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({
+          i18nKey: 'turn.interrupted',
+          errorSource: 'local',
+          message: expect.any(String)
+        })
+      })
     ])
     expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-empty-success')).toEqual([
-      expect.objectContaining({ type: 'data-error', data: expect.objectContaining({ message: expect.any(String) }) })
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local', message: expect.any(String) })
+      })
     ])
     expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-pending')).toEqual([])
     expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-hidden-success')).toEqual([
       expect.objectContaining({ type: 'data-agent-task-event' }),
-      expect.objectContaining({ type: 'data-error', data: expect.objectContaining({ message: expect.any(String) }) })
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local', message: expect.any(String) })
+      })
     ])
     expect(messagePartsAt(value?.state.streamingLayers?.historyPartsByMessageId, 'assistant-error')).toEqual([
-      expect.objectContaining({ type: 'data-error', data: expect.objectContaining({ message: expect.any(String) }) })
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({
+          i18nKey: 'turn.interrupted',
+          errorSource: 'local',
+          message: expect.any(String)
+        })
+      })
     ])
     expect(messagePartsAt(value?.state.streamingLayers?.historyPartsByMessageId, 'assistant-hidden-success')).toEqual([
       expect.objectContaining({ type: 'data-agent-task-event' }),
-      expect.objectContaining({ type: 'data-error', data: expect.objectContaining({ message: expect.any(String) }) })
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local', message: expect.any(String) })
+      })
     ])
     expect(value?.state.streamingLayers?.liveMessageIds).toEqual([])
+  })
+
+  it('treats whitespace-only text and reasoning in legacy success rows as empty and attaches turn.no_content', () => {
+    const topic = {
+      id: 'agent-session:session-whitespace',
+      assistantId: 'agent-1',
+      name: 'Agent session',
+      lastActivityAt: '2026-01-01T00:00:00.000Z',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      messages: []
+    } as Topic
+    const messages = [
+      {
+        id: 'assistant-blank-text',
+        role: 'assistant',
+        parts: [
+          { type: 'reasoning', text: '   ', state: 'done' },
+          { type: 'text', text: '\n\t  ', state: 'done' }
+        ],
+        metadata: { createdAt: '2026-01-01T00:00:00.000Z', status: 'success' }
+      }
+    ] as CherryUIMessage[]
+    const partsByMessageId = { 'assistant-blank-text': messages[0].parts }
+    let value: MessageListProviderValue | undefined
+
+    const Probe = () => {
+      value = useAgentMessageListProviderValue({
+        topic,
+        messages,
+        partsByMessageId,
+        isLoading: false,
+        messageNavigation: 'none'
+      })
+      return null
+    }
+
+    render(<Probe />)
+
+    expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-blank-text')).toEqual([
+      { type: 'reasoning', text: '   ', state: 'done' },
+      { type: 'text', text: '\n\t  ', state: 'done' },
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local' })
+      })
+    ])
   })
 
   describe('Agent delete presentation policy', () => {

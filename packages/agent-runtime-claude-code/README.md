@@ -1,12 +1,26 @@
 # Claude Code agent runtime
 
-`createClaudeCodeRuntime` adapts Claude Agent SDK 0.3.311 to the common
+`createClaudeCodeRuntime` adapts Claude Agent SDK to the common
 [runtime contract](../agent-runtime/README.md). A runtime owns one configured
 backend and one Query per native root session. Each Query has one event reader;
 root and child accesses subscribe to its independently normalized threads.
 This package contains no Electron, product database, rendering, or tool policy.
 
+## CLI installation
+
+The npm distribution bundles the patched Claude Agent SDK JavaScript and includes
+its upstream notice in `dist/LICENSE-claude-agent-sdk.md`. The host installs
+Claude Code separately and supplies its path through `localClaudeOptions` or
+`pathToClaudeCodeExecutable`. Keep the SDK chunk and `archiveWorker.mjs` beside
+the entry point. Hosts using the SDK directly for prewarming still own that
+separate dependency and its platform packages.
+
 ## Access and ownership
+
+For a local CLI, desktop chat and Settings pass the resolved installation, workspace,
+environment and extra arguments to this package. `localClaudeOptions` configures
+the SDK launch. `probeClaudeModels` reads the initialization catalog without
+sending input or creating a transcript, then closes the query and joins its process.
 
 Pass a stable `backendId`, an absolute `configDir`, and optionally a `load(root)`
 callback returning materialized native options for a saved root. The host owns
@@ -14,8 +28,8 @@ the backend namespace and must not create competing runtimes over the same files
 `onError` forwards diagnostics to the host's logger. No credentials are logged.
 
 `create(options)` requires an absolute `cwd` and reserves the native session ID
-before starting execution. Native permission mode defaults to `default`; explicit
-modes and native hooks/callbacks pass through. `open(thread)` validates the backend
+before starting execution. The CLI resolves its permission mode from the selected settings
+unless the host supplies an explicit mode. Native hooks and callbacks pass through. `open(thread)` validates the backend
 and existing native storage. Opening and observing do not run a model. The first
 root submission starts or resumes its Query. Concurrent opens share that owner.
 Opening reports `native-storage-missing` when the archive is absent and
@@ -24,9 +38,10 @@ Opening reports `native-storage-missing` when the archive is absent and
 The host may supply a reserved `sessionId` to `create`. `claude.start()` initializes
 the connection without model input, optionally taking exclusive ownership of a
 matching SDK `WarmQuery` and its process-exit Promise. The host must match its
-captured configuration and credentials. Command discovery and
-permission-mode updates use typed native methods on `claude`, without exposing
-the Query iterator to a second reader.
+captured configuration and credentials. Command and model discovery, permission mode, session effort and reading the settings the CLI
+loaded use the same live Query. Clearing the effort override restores the model default. The runtime owns the Query iterator.
+Native init reports the effective permission mode. Live changes require the SDK to confirm the requested mode.
+Tagged warnings, plugin load issues and lost writes produce diagnostics independently of turn completion.
 
 `claudeThread(backendId, sessionId, agentId?)` constructs a reference from established
 native identity. Hosts store the opaque `Thread.id`; they do not parse its encoding.
@@ -59,8 +74,9 @@ by a newer read, model change, reset or shutdown cannot overwrite that newer sta
 
 ## Input and control
 
-Root `input.submit` supports `steer` and `follow-up`, mapped to native `next` and
-`later` priority. Busy `reject` is unsupported because the SDK exposes no atomic
+Root `input.steer.submit` and `input.followUp.submit` map to native `next` and
+`later` priority. The SDK queue is volatile. Both operations accept structured content through
+`claude.input`. Busy rejection is unsupported because the SDK exposes no atomic
 rejection operation. Steering can become a later turn when no tool boundary remains.
 Native Agent/SendMessage own child continuation; no direct child send is fabricated.
 
@@ -71,7 +87,12 @@ establishes completion, failure, interruption, or an unanswered outcome. Several
 inputs can share one response. Process loss leaves uncertain delivery uncompleted
 and never triggers automatic resubmission.
 
-Slash commands use native input. Correlated local completion adds `locally-handled`;
+Root `compact()` verifies the built-in command on the live Query. It confirms
+completion from the command's native lifecycle, manual boundary and matching result.
+The command creates no product input.
+
+The `/commands` export declares live discovery and fallback metadata. `claude.executeCommand(invocation)`
+uses native input and returns its submission receipt. Correlated local completion adds `locally-handled`;
 uncorrelated command output is not assigned to the oldest pending input. On reset,
 old root access becomes unwritable. A new thread is bound only from authoritative
 native init/result session identity, using the existing Query. The reset event's
@@ -108,7 +129,7 @@ revision. The feed closes an observer with a gap when more than 1,000 of its pen
 Slow or failing consumers cannot block native execution. After stopping production, hosts await
 `Observation.drain()` before final archive persistence, then detach and release. `runtime.settled()`
 joins native input and background occupancy without closing the SDK; the desktop backup barrier
-then joins observation and child archive writes. The repository's SDK 0.3.311 patch forwards existing
+then joins observation and child archive writes. The repository's SDK patch forwards existing
 host-only `session_state_changed` events to the iterator, preserving SDK state bookkeeping and CLI
 behavior. Native idle releases background occupancy; a missing idle fact cannot become successful
 quiescence. Confirmed shutdown joins the source reader and final observation delivery. `stop()` alone
@@ -207,3 +228,10 @@ This is the C1 package layer of the
 The desktop driver uses this package for execution and observation. Cherry owns
 desktop contexts, approval/question callbacks, provider routes, prewarm ownership,
 billing, fork/edit, and shared message projections; child content has its own writer.
+
+Local launches and model or usage probes use the common Node launcher by default.
+Hosts can pass a custom spawn callback and its matching join callback to probes.
+The Claude SDK retains control of its protocol and shutdown sequence.
+
+The runtime accepts `placement: 'auto'` or `'isolated'`. Each query has a separate
+lease. Shutdown releases the query and still waits for process exit and SDK stream drain.

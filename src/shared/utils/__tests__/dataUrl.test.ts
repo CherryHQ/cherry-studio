@@ -3,6 +3,13 @@ import { describe, expect, it } from 'vitest'
 import { isBase64ImageDataUrl, isDataUrl, parseDataUrl } from '../dataUrl'
 
 describe('parseDataUrl', () => {
+  it('accepts mixed-case schemes and media types without changing the payload', () => {
+    const url = 'DaTa:IMAGE/PNG;BASE64,AbCd'
+    expect(isDataUrl(url)).toBe(true)
+    expect(parseDataUrl(url)).toEqual({ mediaType: 'image/png', isBase64: true, data: 'AbCd' })
+    expect(isBase64ImageDataUrl(url)).toBe(true)
+  })
+
   it('parses a standard base64 image data URL', () => {
     const result = parseDataUrl('data:image/png;base64,iVBORw0KGgo=')
     expect(result).toEqual({

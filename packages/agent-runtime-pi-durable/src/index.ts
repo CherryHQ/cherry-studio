@@ -1,16 +1,30 @@
-export { acknowledgeChildArchive, readDurableWork, recoveryIndex, type DurableRecoveryWork } from './recovery'
+export {
+  acknowledgeChildArchive,
+  acknowledgeFollowupProjections,
+  nonterminalTaskStates,
+  readDurableWork,
+  readFollowupProjections,
+  recoveryIndex,
+  type DurableRecoveryWork,
+  type FollowupProjection
+} from './recovery'
 export { readDurableInput } from './inputLookup'
+export { readDurableGoalStatus } from './goalStatus'
 export { areDurableInputsAbsent, readDurableReply } from './replyHistory'
-export { createPiDurableRuntime } from './runtime'
+export type { ThreadHost as DurableThreadHost } from './behavior/ports/host'
+export type { CallRef } from './behavior/core/hostFacts'
+export type { BehaviorEvent, SubagentView } from './behavior/core/decisions'
+export { createPiDurableRuntime, piDurableRuntimeCapabilities } from './runtime'
 export type {
   PiDurableRuntime,
   PiDurableRuntimeOptions,
-  PiDurableRuntimeBehavior,
   PiDurableThreadHandle,
   PiDurableSessionOptions,
-  PiDurableArchive
+  ShellTaskContinuationDraft,
+  ShellTaskLookupResult,
+  ShellTaskSubmitResult
 } from './runtime'
 
 export type { DurableObservation } from './projection'
 
-export type { DurableFollowup, DurableFollowupChange } from './followups'
+export { followupEdit, followupSteerPlacement, type DurableFollowup, type DurableFollowupEdit } from './followups'

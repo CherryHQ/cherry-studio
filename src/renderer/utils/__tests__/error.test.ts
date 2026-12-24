@@ -2,6 +2,7 @@ import { APICallError, NoSuchToolError, RetryError } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
 import { isSerializedAiSdkErrorUnion } from '@renderer/types/error'
+import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -10,7 +11,7 @@ import {
   formatAiSdkError,
   formatErrorMessage,
   formatErrorMessageWithPrefix,
-  getErrorDetails,
+  formatZodError,
   getErrorMessage,
   isAbortError,
   isTimeoutError,
@@ -23,6 +24,14 @@ import { classifyError } from '../errorClassifier'
 vi.mock('i18next', () => ({ t: (key: string) => key }))
 
 describe('error', () => {
+  it.each([
+    ['添加项目失败。', '添加项目失败: detail'],
+    ['Failed to add project.', 'Failed to add project: detail'],
+    ['Waiting... ', 'Waiting...: detail']
+  ])('normalizes the error prefix %s', (prefix, expected) => {
+    expect(formatErrorMessageWithPrefix(new Error('detail'), prefix)).toBe(expected)
+  })
+
   it.each(['responseBody', 'data'] as const)('preserves quota diagnosis after sanitizing %s', (field) => {
     for (const signal of [{ type: 'insufficient_quota' }, { code: 'billing_hard_limit_reached' }]) {
       const payload = { error: signal, prompt: 'private prompt' }
@@ -75,41 +84,35 @@ describe('error', () => {
     )
   })
 
-  describe('getErrorDetails', () => {
-    it('should handle null or non-object values', () => {
-      expect(getErrorDetails(null)).toBeNull()
-      expect(getErrorDetails('string error')).toBe('string error')
-      expect(getErrorDetails(123)).toBe(123)
+  describe('formatZodError', () => {
+    // Regression: a root-level issue carries an empty `path`, so the field-path separator used
+    // to become the first character of the MCP install/import warning (": Invalid input: ...").
+    it.each([
+      ['null', 'expected object, received null'],
+      ['[]', 'expected object, received array']
+    ])('reports a root value mismatch for %s without a leading path separator', (input, expected) => {
+      const validated = safeValidateMcpConfig(JSON.parse(input))
+
+      expect(validated.error?.issues).toMatchObject([{ path: [] }])
+      const formatted = formatZodError(validated.error!)
+      expect(formatted).not.toMatch(/^\s*:/)
+      expect(formatted).toContain(expected)
+      expect(formatted.startsWith('Invalid input')).toBe(true)
     })
 
-    it('should extract properties from Error objects', () => {
-      const error = new Error('Test error')
-      const result = getErrorDetails(error)
+    it('keeps the leading path separator for issues that do name a field path', () => {
+      const validated = safeValidateMcpConfig({ mcpServers: { '@cherry/kling': { type: 'inMemory' } } })
 
-      expect(result.message).toBe('Test error')
-      expect(result.stack).toBeDefined()
+      expect(formatZodError(validated.error!)).toBe(
+        `${validated.error!.issues[0].path.join('.')}: ${validated.error!.issues[0].message}`
+      )
     })
 
-    it('should skip function properties', () => {
-      const objWithFunction = {
-        prop: 'value',
-        func: () => 'function'
-      }
+    it('drops the root separator while keeping the title prefix', () => {
+      const validated = safeValidateMcpConfig(null)
+      const title = 'settings.mcp.addServer.importFrom.invalid'
 
-      const result = getErrorDetails(objWithFunction)
-      expect(result.prop).toBe('value')
-      expect(result.func).toBeUndefined()
-    })
-
-    it('should handle nested objects', () => {
-      const nestedError = {
-        message: 'Outer error',
-        cause: new Error('Inner error')
-      }
-
-      const result = getErrorDetails(nestedError)
-      expect(result.message).toBe('Outer error')
-      expect(result.cause.message).toBe('Inner error')
+      expect(formatZodError(validated.error!, title)).toBe(`${title}: \nInvalid input: expected object, received null`)
     })
   })
 

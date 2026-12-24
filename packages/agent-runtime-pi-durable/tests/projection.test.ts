@@ -5,12 +5,21 @@ import type {
   EntryId,
   EntryRecord,
   LiveState,
+  SubmissionId,
   TaskId
 } from '@earendil-works/pi-durable'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { isLivePartInput, runtimeId, ThreadFeed, type ObservationPayload } from '@cherrystudio/agent-runtime'
+import {
+  isLivePartInput,
+  runtimeId,
+  ThreadFeed,
+  type InputState,
+  type ObservationPayload
+} from '@cherrystudio/agent-runtime'
 
+import { ENTRY_KINDS } from '../src/behavior/core/facts'
+import { HistoryFold } from '../src/behavior/history'
 import { previewTextAppends } from '../src/previewTextAppends'
 import { DurableProjection, type DurableObservation } from '../src/projection'
 
@@ -44,6 +53,26 @@ function setup(initial: ConversationView) {
 const live = (attempt = 1): LiveState => ({
   run: { taskId, inputs: [], turns: 0 },
   generation: { attempt, message: JSON.parse(JSON.stringify(fauxAssistantMessage('same text'))) }
+})
+
+it('restores a model retry for new observers and clears it when the same run resumes', async () => {
+  const active = live()
+  const { projection, update } = setup(
+    view([], {
+      run: active.run,
+      generation: { attempt: 1, retry: { at: 20_000, error: 'Network suspended', model: 'fixture', nextAttempt: 2 } }
+    })
+  )
+  const activity: unknown[] = []
+  const observation = projection.feed.observe((event) => {
+    if (event.type === 'snapshot' || event.type === 'activity.changed') activity.push(event.activity)
+  })
+  update(view([], { run: active.run, generation: { attempt: 2 } }))
+  await observation.drain()
+  expect(activity).toEqual([
+    { state: 'active', modelRetry: { modelId: 'fixture', attempt: 2, reason: 'Network suspended' } },
+    { state: 'active' }
+  ])
 })
 
 it('renders committed and live assistant content without reading archive response IDs', () => {
@@ -100,6 +129,31 @@ it('restores input history in one snapshot and resumes only the unfinished place
   expect(events.filter((event) => event.type === 'input.changed')).toEqual([])
   expect(projection.feed.snapshot.inputs.map((input) => input.inputId)).toEqual(['finished', active, 'next'])
   expect(batches[0]?.resumedInput).toBe(active)
+})
+
+it('reports the goal round of the current turn and clears it on a new user turn', async () => {
+  const { projection } = setup(view([]))
+  const observed: DurableObservation[] = []
+  const observation = projection.observe((batch) => {
+    observed.push(batch)
+  })
+  await observation.drain()
+  const round = { id: 'goal-round-1', goalId: 'goal-1', revision: 1, round: 1, kind: 'work' as const }
+  const fold = new HistoryFold(conversationId)
+  fold.addEntry({ id: 1 as EntryId, conversationId, kind: ENTRY_KINDS.goalRound, data: round })
+  fold.addEntry({ ...entry(2, 'Working'), data: { runId: taskId } })
+  projection.update(view([], live()), undefined, fold)
+  await observation.drain()
+  expect(observed.at(-1)?.turnOrigin).toEqual({ kind: 'goal-round', round: 1 })
+  fold.addEntry({
+    id: 3 as EntryId,
+    conversationId,
+    kind: 'pi.user',
+    model: [{ role: 'user', content: 'Next', timestamp: 1 }]
+  })
+  projection.update(view([entry(4, 'Next answer')]), undefined, fold)
+  await observation.drain()
+  expect(observed.at(-1)?.turnOrigin).toBeUndefined()
 })
 
 it('reuses the prior preview when a restarted task replays the same generation attempt', async () => {
@@ -222,9 +276,7 @@ it('publishes admission and input facts without reading the transcript', async (
     }
   })
   const inputId = runtimeId<'input'>('queued')
-  projection.beginAdmission(inputId)
   projection.input({ inputId, facts: ['accepted', 'queued'] })
-  projection.endAdmission(inputId, true)
   await expect
     .poll(() => events.at(-1))
     .toMatchObject({
@@ -343,7 +395,7 @@ it('copies only messages that live progress or a later result changes, and rebui
   const result: EntryRecord = {
     id: 11 as EntryId,
     conversationId,
-    kind: 'pi.tool_result',
+    kind: 'pi.tool-result',
     byTaskId: 8 as TaskId,
     model: [
       {
@@ -429,7 +481,7 @@ describe('Durable preview identity', () => {
           parentTaskId: taskId,
           taskId: 8 as TaskId,
           callId: 'child',
-          name: 'read',
+          name: 'bash',
           status: 'running',
           arguments: {},
           output: 'first'
@@ -441,7 +493,11 @@ describe('Durable preview identity', () => {
       update(view([parent], { ...active, nestedTools: [{ ...active.nestedTools![0], output }] }))
       const parts = projection.feed.snapshot.messages[0].parts
       expect(parts).toHaveLength(2)
-      expect(parts[1]).toMatchObject({ toolCallId: 'child', output: { content: [{ text: output }] } })
+      expect(parts[1]).toMatchObject({
+        toolCallId: 'child',
+        callProviderMetadata: { pi: { toolTaskId: '8' } },
+        output: { content: [{ text: output }] }
+      })
     }
   })
 
@@ -458,7 +514,10 @@ describe('Durable preview identity', () => {
           toolCallId: 'parent',
           toolName: 'script',
           content: [{ type: 'text', text }],
-          nestedCalls: { complete: true, calls: [{ id: 'parent/key', name: 'read', status: 'ok', result: text }] },
+          nestedCalls: {
+            complete: true,
+            calls: [{ id: 'parent/key', toolTaskId: String(id), name: 'bash', status: 'ok', result: text }]
+          },
           isError: false,
           timestamp: 0
         }
@@ -475,7 +534,7 @@ describe('Durable preview identity', () => {
     expect(newer.parts).toMatchObject([
       { type: 'text', text: 'next' },
       { toolCallId: 'parent', state: 'output-available' },
-      { toolCallId: 'parent/key', output: 'second' }
+      { toolCallId: 'parent/key', callProviderMetadata: { pi: { toolTaskId: '4' } }, output: 'second' }
     ])
   })
 
@@ -613,7 +672,7 @@ describe('Durable preview identity', () => {
         {
           id: 11 as EntryId,
           conversationId,
-          kind: 'pi.tool_result',
+          kind: 'pi.tool-result',
           byTaskId: 8 as TaskId,
           model: [
             {
@@ -790,7 +849,7 @@ describe('Durable observation deltas', () => {
     const result: EntryRecord = {
       id: 11 as EntryId,
       conversationId,
-      kind: 'pi.tool_result',
+      kind: 'pi.tool-result',
       byTaskId: 8 as TaskId,
       model: [{ role: 'toolResult', toolCallId: 'call', toolName: 'echo', content: [], isError: false, timestamp: 0 }]
     }
@@ -847,30 +906,55 @@ describe('Durable observation deltas', () => {
     expect(events[gap + 1]?.type).toBe('snapshot')
   })
 
-  // Catches a completion lost with the snapshot that used to carry it, or delivered before the input it reports.
-  it('delivers completion on the last frame of its update', async () => {
+  it('settles only the previous run when the next run starts in the same commit', async () => {
     const { projection } = setup(view([]))
     const batches: DurableObservation[] = []
     const observation = projection.observe((batch) => {
       batches.push(batch)
     })
-    const inputId = runtimeId<'input'>('quiet')
-    projection.update(view([]), { type: 'commit', revision: 1, changes: [{ inputId, facts: ['accepted', 'queued'] }] })
-    projection.update(view([]), {
+    const first: InputState = {
+      inputId: runtimeId('first'),
+      nativeInput: { session: projection.ref, id: runtimeId('5') },
+      facts: ['accepted', 'placed']
+    }
+    const second: InputState = {
+      inputId: runtimeId('second'),
+      nativeInput: { session: projection.ref, id: runtimeId('8') },
+      facts: ['accepted', 'placed']
+    }
+    const next = 9 as TaskId
+    projection.update(view([], { run: { id: taskId, taskId, inputs: [5 as SubmissionId], turns: 0 } }), {
       type: 'commit',
-      revision: 2,
-      changes: [{ inputId, facts: ['accepted', 'placed'], outcome: 'completed' }]
+      changes: [first, { ...second, facts: ['accepted', 'queued'] }]
     })
-    projection.beginAdmission(runtimeId<'input'>('admitted'))
-    projection.endAdmission(runtimeId<'input'>('admitted'), true)
+    const answered = { ...first, outcome: 'completed' as const }
+    projection.update(
+      view([entry(10, 'First answer')], { run: { id: next, taskId: next, inputs: [8 as SubmissionId], turns: 0 } }),
+      { type: 'commit', changes: [answered, second] }
+    )
+    const secondAnswer = { ...second, outcome: 'completed' as const }
+    projection.update(view([entry(10, 'First answer'), entry(11, 'Second answer', next)]), {
+      type: 'commit',
+      changes: [secondAnswer]
+    })
     await observation.drain()
     const completed = batches.filter((batch) => batch.completion)
-    expect(completed.map((batch) => batch.events.map((event) => event.type))).toEqual([
-      ['input.changed'],
-      ['activity.changed']
+    expect(completed.map((batch) => batch.completion)).toEqual([
+      { inputs: [answered], nextRunId: next },
+      { inputs: [secondAnswer], entryId: '11' }
     ])
-    expect(completed[0].completion?.inputs).toMatchObject([{ inputId, outcome: 'completed' }])
-    expect(batches.filter((batch) => batch.events.some((event) => event.type === 'snapshot'))).toHaveLength(1)
+    expect(
+      batches
+        .slice(0, batches.indexOf(completed[0]) + 1)
+        .some((batch) =>
+          batch.events.some(
+            (event) =>
+              event.type === 'input.changed' &&
+              event.input.inputId === first.inputId &&
+              event.input.outcome === 'completed'
+          )
+        )
+    ).toBe(true)
   })
 })
 
@@ -936,7 +1020,6 @@ it('retains exact input answer positions while another native Run remains active
   const inputId = runtimeId<'input'>('answered-input')
   projection.update(view([entry(11, 'A final answer')], live()), {
     type: 'commit',
-    revision: 1,
     changes: [{ inputId, facts: ['accepted', 'placed'], outcome: 'completed' }],
     answers: [{ inputId, entryId: '11' }]
   })
@@ -951,4 +1034,55 @@ it('retains exact input answer positions while another native Run remains active
   })
   await vi.waitFor(() => expect(reopened[0]?.answers).toEqual([{ inputId, entryId: '11' }]))
   await reattached.stop()
+})
+
+it('keeps the completed and live Bash task identities distinct before the first output', () => {
+  const assistant = fauxAssistantMessage(fauxToolCall('bash', {}, { id: 'same' }), { stopReason: 'toolUse' })
+  const result: EntryRecord = {
+    ...entry(11, ''),
+    kind: 'pi.tool-result',
+    byTaskId: 8 as TaskId,
+    model: [{ role: 'toolResult', toolCallId: 'same', toolName: 'bash', content: [], isError: false, timestamp: 0 }]
+  }
+  const { projection } = setup(
+    view([{ ...entry(10, ''), model: [assistant] }, result, { ...entry(12, ''), model: [assistant] }], {
+      run: live().run,
+      tools: [{ callId: 'same', name: 'bash', status: 'running', taskId: 9 as TaskId }]
+    })
+  )
+  expect(projection.feed.snapshot.messages.map((message) => message.parts[0])).toMatchObject(
+    ['8', '9'].map((toolTaskId) => ({ toolCallId: 'same', callProviderMetadata: { pi: { toolTaskId } } }))
+  )
+})
+
+it('projects only dialogue entries and omits compaction summaries, resets and internal markers', () => {
+  const userText = (id: number, kind: string, text: string): EntryRecord => ({
+    id: id as EntryId,
+    conversationId,
+    kind,
+    model: [{ role: 'user', content: [{ type: 'text', text }], timestamp: id }]
+  })
+  const entries: EntryRecord[] = [
+    userText(1, 'cherry.imported-history', 'Imported context'),
+    userText(2, 'cherry.reference-context', 'Reference context'),
+    userText(3, 'pi.user', 'Native user message'),
+    userText(4, 'cherry.user-input', 'Product user message'),
+    userText(5, ENTRY_KINDS.subagentMessage, 'Subagent task prompt'),
+    entry(6, 'Assistant reply'),
+    userText(
+      7,
+      'pi.compaction',
+      'The conversation history before this point was compacted into the following summary:\n\n<summary>\nFolded history\n</summary>'
+    ),
+    userText(8, 'pi.reset', 'Reset handoff summary'),
+    userText(9, ENTRY_KINDS.goalRound, 'Autonomous goal round'),
+    userText(10, ENTRY_KINDS.subagentNotification, 'Subagent completed notification'),
+    userText(11, ENTRY_KINDS.subagentStatus, 'Subagent status marker'),
+    userText(12, ENTRY_KINDS.shellTaskNotification, 'Shell wakeup notification')
+  ]
+  const { projection } = setup(view(entries))
+  const texts = projection.feed.snapshot.messages.flatMap((message) =>
+    message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : []))
+  )
+  expect(texts).toEqual(['Native user message', 'Product user message', 'Subagent task prompt', 'Assistant reply'])
 })

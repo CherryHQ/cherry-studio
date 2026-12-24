@@ -1,6 +1,7 @@
 import { APICallError, RetryError } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { generateImage as aiCoreGenerateImage } from '@cherrystudio/ai-core'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
@@ -8,8 +9,8 @@ import { AgentSessionForkError } from '@main/ai/runtime/fork/checkpoint'
 import { AiStreamAdmissionError } from '@main/ai/streamManager'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import { aiErrorCodes } from '@shared/ipc/errors/ai'
-import { IpcError } from '@shared/ipc/errors/IpcError'
+import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
+import { IpcError, type SerializedIpcError } from '@shared/ipc/errors/IpcError'
 
 const {
   appGetMock,
@@ -21,6 +22,7 @@ const {
   createBuiltinAssistantSession,
   createBuiltinSkillSession,
   createBuiltinSupportSession,
+  localAgentAuthService,
   openRequestPath
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
@@ -36,6 +38,11 @@ const {
   createBuiltinAssistantSession: vi.fn(),
   createBuiltinSkillSession: vi.fn(),
   createBuiltinSupportSession: vi.fn(),
+  localAgentAuthService: {
+    invalidateAgentSubscriptionUsage: vi.fn(),
+    onLocalAgentEnabled: vi.fn(),
+    onLocalAgentDisabled: vi.fn()
+  },
   openRequestPath: vi.fn()
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
@@ -95,9 +102,13 @@ const claudeCodeWarmQueryManager = { prewarmAgentSession: vi.fn() }
 const agentSessionRuntimeService = { listSessionCommands: vi.fn(), forkSession: vi.fn() }
 const agentLifecycleService = {
   archiveSessions: vi.fn(),
+  deleteActiveSessionsPermanently: vi.fn(),
   restoreSession: vi.fn(),
+  reassignSession: vi.fn(),
+  restoreAgent: vi.fn(),
   reuseOrCreateSession: vi.fn(),
   archiveAgent: vi.fn(),
+  deleteActiveAgentPermanently: vi.fn(),
   archiveAgentSessions: vi.fn(),
   deleteWorkspace: vi.fn()
 }
@@ -148,6 +159,8 @@ beforeEach(() => {
         return windowManager
       case 'FileManager':
         return fileManager
+      case 'LocalAgentAuthService':
+        return localAgentAuthService
       case 'IpcApiService':
         return ipcApiService
       default:
@@ -161,18 +174,25 @@ beforeEach(() => {
 const ctx = { senderId: 'w1' }
 
 describe('aiHandlers', () => {
-  it('forwards a native fork request with only the source session and checkpoint message', async () => {
+  it('forwards a native fork request with its target and cancellation identity', async () => {
     agentSessionRuntimeService.forkSession.mockResolvedValue('child')
     await expect(
       aiHandlers['ai.agent.session.fork'](
         {
           sourceSessionId: 'source',
-          messageId: 'selected'
+          messageId: 'selected',
+          targetEnvironment: { kind: 'workspace-root' },
+          operationId: 'operation'
         },
         ctx
       )
     ).resolves.toEqual({ sessionId: 'child' })
-    expect(agentSessionRuntimeService.forkSession).toHaveBeenCalledWith('source', 'selected')
+    expect(agentSessionRuntimeService.forkSession).toHaveBeenCalledWith(
+      'source',
+      'selected',
+      { kind: 'workspace-root' },
+      'operation'
+    )
   })
 
   it.each([
@@ -199,12 +219,27 @@ describe('aiHandlers', () => {
   })
 
   it('delegates mixed-effect Session deletion to the delivery owner', async () => {
-    agentLifecycleService.archiveSessions.mockResolvedValue({ deletedIds: ['session-1'] })
+    agentLifecycleService.archiveSessions.mockResolvedValue({
+      deletedIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
 
     await expect(aiHandlers['ai.agent.session.delete']({ sessionIds: ['session-1'] }, ctx)).resolves.toEqual({
       deletedIds: ['session-1']
     })
     expect(agentLifecycleService.archiveSessions).toHaveBeenCalledWith(['session-1'])
+  })
+
+  it('projects internal cleanup details out of permanent Session deletion', async () => {
+    agentLifecycleService.deleteActiveSessionsPermanently.mockResolvedValue({
+      deletedIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
+
+    await expect(
+      aiHandlers['ai.agent.session.delete_permanently']({ sessionIds: ['session-1'] }, ctx)
+    ).resolves.toEqual({ deletedIds: ['session-1'] })
+    expect(agentLifecycleService.deleteActiveSessionsPermanently).toHaveBeenCalledWith(['session-1'])
   })
 
   it('delegates Session restoration to the delivery owner', async () => {
@@ -215,6 +250,37 @@ describe('aiHandlers', () => {
     expect(agentLifecycleService.restoreSession).toHaveBeenCalledWith('session-1')
   })
 
+  it('reassigns a Session agent through the lifecycle service', async () => {
+    const reassigned = { id: 'session-1', agentId: 'agent-2' }
+    agentLifecycleService.reassignSession.mockResolvedValue(reassigned)
+
+    await expect(
+      aiHandlers['ai.agent.session.reassign']({ sessionId: 'session-1', agentId: 'agent-2' }, ctx)
+    ).resolves.toBe(reassigned)
+    expect(agentLifecycleService.reassignSession).toHaveBeenCalledWith('session-1', { agentId: 'agent-2' })
+  })
+
+  it.each([
+    [
+      'a busy Session',
+      DataApiErrorFactory.resourceLocked('Agent session', 'session-1', 'unsettled work'),
+      aiErrorCodes.AI_AGENT_SESSION_REASSIGN_REJECTED
+    ],
+    [
+      'a disabled local target Agent',
+      DataApiErrorFactory.invalidOperation('change agent', 'Local agent is disabled'),
+      aiErrorCodes.AI_AGENT_SESSION_REASSIGN_REJECTED
+    ],
+    ['a missing target Agent', DataApiErrorFactory.notFound('Agent', 'agent-2'), aiErrorCodes.AI_AGENT_NOT_FOUND],
+    ['a missing Session', DataApiErrorFactory.notFound('Session', 'session-1'), aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND]
+  ])('keeps reassignment of %s an expected, branchable rejection', async (_case, error, code) => {
+    agentLifecycleService.reassignSession.mockRejectedValue(error)
+
+    await expect(
+      aiHandlers['ai.agent.session.reassign']({ sessionId: 'session-1', agentId: 'agent-2' }, ctx)
+    ).rejects.toMatchObject({ code, message: error.message })
+  })
+
   it('preserves a branchable error when Session restoration loses the lifecycle race', async () => {
     agentLifecycleService.restoreSession.mockRejectedValue(DataApiErrorFactory.notFound('Session', 'session-1'))
 
@@ -223,14 +289,31 @@ describe('aiHandlers', () => {
     })
   })
 
-  it('delegates mixed-effect Agent deletion to the delivery owner', async () => {
-    agentLifecycleService.archiveAgent.mockResolvedValue({ deleted: true, deletedSessionIds: ['session-1'] })
+  it('projects strict output fields on Agent deletion routes', async () => {
+    agentLifecycleService.archiveAgent.mockResolvedValue({
+      deleted: true,
+      deletedSessionIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
 
     await expect(aiHandlers['ai.agent.delete']({ agentId: 'agent-1', deleteSessions: true }, ctx)).resolves.toEqual({
       deleted: true,
       deletedSessionIds: ['session-1']
     })
     expect(agentLifecycleService.archiveAgent).toHaveBeenCalledWith('agent-1', { archiveSessions: true })
+
+    agentLifecycleService.deleteActiveAgentPermanently.mockResolvedValue({
+      deleted: true,
+      deletedSessionIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
+    await expect(
+      aiHandlers['ai.agent.delete_permanently']({ agentId: 'agent-1', deleteSessions: true }, ctx)
+    ).resolves.toEqual({
+      deleted: true,
+      deletedSessionIds: ['session-1']
+    })
+    expect(agentLifecycleService.deleteActiveAgentPermanently).toHaveBeenCalledWith('agent-1', true)
   })
 
   it('delegates mixed-effect Agent Session deletion to the delivery owner', async () => {
@@ -338,6 +421,67 @@ describe('aiHandlers', () => {
     expect(aiService.runImageRequest).toHaveBeenCalledWith('r1', payload)
     expect(result).toBe(out)
   })
+
+  it.each([504, 503])(
+    'preserves the safe terminal status after real image SDK retries (terminal %s)',
+    async (status) => {
+      const secret = 'test-only-private-provider-detail'
+      const onFetch = vi.fn(async () =>
+        Response.json(
+          { error: { message: 'Provider unavailable' }, trace: secret },
+          { status, headers: { 'retry-after': '0', 'x-fixture-private': secret } }
+        )
+      )
+      if (status === 503) {
+        onFetch.mockResolvedValueOnce(
+          Response.json(
+            { error: { message: 'Gateway timeout' } },
+            {
+              status: 504,
+              headers: { 'retry-after': '0' }
+            }
+          )
+        )
+      }
+      aiService.runImageRequest.mockImplementationOnce(() =>
+        aiCoreGenerateImage(
+          'openai-compatible',
+          {
+            name: 'fixture',
+            baseURL: 'https://image-fixture.invalid/v1',
+            apiKey: 'fixture-only',
+            fetch: onFetch
+          },
+          { model: 'test-image', prompt: secret, maxRetries: 2, onProviderCallStart: () => () => undefined }
+        )
+      )
+      const outcome: unknown = await aiHandlers['ai.image.generate'](
+        {
+          requestId: 'image-timeout',
+          payload: {
+            uniqueModelId: 'fixture::test-image',
+            prompt: secret,
+            paramValues: {},
+            cleanupPolicy: 'delete_when_unreferenced'
+          }
+        },
+        ctx
+      ).catch((error: unknown) => error)
+      expect(onFetch).toHaveBeenCalledTimes(3)
+      expect(outcome).toBeInstanceOf(IpcError)
+      if (!(outcome instanceof IpcError)) throw new Error('Expected the AI IPC error envelope')
+      const wire = JSON.stringify(outcome.toJSON())
+      const envelope = JSON.parse(wire) as SerializedIpcError
+      const detail = aiErrorDetail(IpcError.fromJSON(envelope))
+      expect(detail).toMatchObject({
+        name: 'AI_RetryError',
+        reason: 'maxRetriesExceeded',
+        lastError: { name: 'AI_APICallError', statusCode: status, responseBody: null, responseHeaders: null },
+        errors: [{ statusCode: 504 }, { statusCode: status }, { statusCode: status }]
+      })
+      expect(wire).not.toContain(secret)
+    }
+  )
 
   it('abort_image delegates to AiService.abortRequest and resolves void', async () => {
     const result = await aiHandlers['ai.image.abort']({ requestId: 'r1' }, ctx)
@@ -801,7 +945,12 @@ describe('aiHandlers — agent sessions & tasks', () => {
     createAgent.mockResolvedValue(agent)
 
     await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(agent)
-    expect(createAgent).toHaveBeenCalledWith(request, ctx)
+    expect(createAgent).toHaveBeenCalledWith(request)
+
+    const localAgent = { id: 'agent-local', type: 'local' as const, localRuntime: { enabled: true } }
+    createAgent.mockResolvedValue(localAgent)
+    await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(localAgent)
+    expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
   })
 
   // Relative paths reported by a session's tools are resolved against that session's workspace,
@@ -950,11 +1099,32 @@ describe('aiHandlers — agent task commands', () => {
     expect(error.code).toBe(aiErrorCodes.AI_AGENT_TASK_NOT_FOUND)
   })
 
-  it('delete resolves void on success and maps false to AI_AGENT_TASK_NOT_FOUND', async () => {
+  // Catches the handler dropping the choice to also delete the task's related conversations.
+  it.each([undefined, false, true])('delete forwards deleteConversations %s and resolves void', async (choice) => {
     agentJobsService.deleteTask.mockResolvedValueOnce(true)
-    expect(await aiHandlers['ai.agent.task.delete']({ agentId: 'agent-1', taskId: 'task-1' }, ctx)).toBeUndefined()
-    expect(agentJobsService.deleteTask).toHaveBeenCalledWith('agent-1', 'task-1')
+    const input = {
+      agentId: 'agent-1',
+      taskId: 'task-1',
+      ...(choice === undefined ? {} : { deleteConversations: choice })
+    }
+    expect(await aiHandlers['ai.agent.task.delete'](input, ctx)).toBeUndefined()
+    expect(agentJobsService.deleteTask).toHaveBeenCalledWith('agent-1', 'task-1', { deleteConversations: choice })
+  })
 
+  // Catches a conversation still replying surfacing as a generic failure instead of the archive-busy message.
+  it('delete maps a conversation that blocks archiving to a branchable IPC error', async () => {
+    agentJobsService.deleteTask.mockRejectedValueOnce(new AgentSessionArchiveBusyError(['session-a']))
+    const error = await aiHandlers['ai.agent.task.delete'](
+      { agentId: 'agent-1', taskId: 'task-1', deleteConversations: true },
+      ctx
+    ).catch((caught) => caught)
+    expect(error).toMatchObject({
+      code: aiErrorCodes.AI_AGENT_SESSION_ARCHIVE_BUSY,
+      data: { sessionIds: ['session-a'] }
+    })
+  })
+
+  it('delete maps false to AI_AGENT_TASK_NOT_FOUND', async () => {
     agentJobsService.deleteTask.mockResolvedValueOnce(false)
     const error = await aiHandlers['ai.agent.task.delete']({ agentId: 'agent-1', taskId: 'gone' }, ctx).catch((e) => e)
     expect(error).toBeInstanceOf(IpcError)

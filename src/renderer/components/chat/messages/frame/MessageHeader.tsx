@@ -1,24 +1,30 @@
 import dayjs from 'dayjs'
-import { ArrowUpRight, MousePointerClick, Sparkle, Target } from 'lucide-react'
+import { ArrowUpRight, MessagesSquare, Sparkle, Terminal } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
-import { memo, useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox, Tooltip } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
+import { deriveCherryIpStateFromMessage } from '@renderer/components/Avatar/deriveCherryIpState'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { useTheme } from '@renderer/hooks/useTheme'
 import type { Model } from '@renderer/types/model'
 import { getModelLogoRef } from '@renderer/utils/model'
 import { firstLetter, removeLeadingEmoji } from '@renderer/utils/naming'
+import { isCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
+import { useMessageParts } from '../blocks/MessagePartsContext'
 import {
   useMessageListActions,
   useMessageListMeta,
   useMessageListSelection,
   useMessageRenderConfig,
-  useOptionalMessageListActions
+  useOptionalMessageListActions,
+  useOptionalMessageListItemActivityState
 } from '../MessageListProvider'
+import { getSessionDeliveryProblem } from '../tools/agent/sessionDeliveryStatus'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
 import MessageAvatar, { MESSAGE_MODEL_AVATAR_ICON_CLASS, MessageAvatarFrame } from './MessageAvatar'
@@ -30,39 +36,35 @@ interface Props {
   isGroupContextMessage?: boolean
   showModelIdentity?: boolean
   showHeader?: boolean
+  /** Off drops the avatar column and the author name. The model, badges, and context mark stay in the header. */
+  showAuthor?: boolean
   actionsSlot?: ReactNode
   contentSlot?: ReactNode
   footerSlot?: ReactNode
-}
-
-const GoalRoundBadge: FC<{ round: number }> = ({ round }) => {
-  const { t } = useTranslation()
-  const label = t('agent.session_turn_origin.goal_round', { round })
-  return (
-    <Tooltip content={label}>
-      <span className="text-foreground-tertiary flex h-5 max-w-[min(18rem,45vw)] min-w-0 items-center gap-1 text-xs">
-        <Target aria-hidden="true" className="size-3.5 shrink-0" />
-        <span className="min-w-0 truncate">{label}</span>
-      </span>
-    </Tooltip>
-  )
 }
 
 export const AgentSessionDeliveryBadge: FC<{
   delivery: NonNullable<MessageListItem['delivery']>
 }> = ({ delivery }) => {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('frame')
   const senderSessionLabel = delivery.senderSnapshot?.sessionName.trim() || delivery.sender.sessionId
   const senderAgentLabel = delivery.senderSnapshot?.agentName.trim() || delivery.sender.agentId
   const senderLabel = t('agent.session_delivery.from', {
     agent: senderAgentLabel,
     session: senderSessionLabel
   })
+  const [senderRef, senderOverflows] = useTextOverflow<HTMLSpanElement>(senderLabel)
+  const failureLabel = getSessionDeliveryProblem(delivery.status, delivery.outcome, t)
+  const failureReason = failureLabel ? delivery.error?.message : undefined
+  const label = failureLabel ? `${senderLabel} · ${failureLabel}` : senderLabel
   const content = (
     <>
-      <MousePointerClick aria-hidden="true" className="size-3.5 shrink-0" />
-      <span className="min-w-0 truncate">{senderLabel}</span>
+      <MessagesSquare aria-hidden="true" className="size-3.5 shrink-0" />
+      <span ref={senderRef} className="min-w-0 truncate">
+        {senderLabel}
+      </span>
+      {failureLabel && <span className="shrink-0 text-xs text-error">{failureLabel}</span>}
       {actions?.navigateToRoute ? <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" /> : null}
     </>
   )
@@ -73,12 +75,15 @@ export const AgentSessionDeliveryBadge: FC<{
   }
 
   return (
-    <Tooltip content={senderLabel}>
+    <Tooltip
+      content={failureReason ? `${label} · ${failureReason}` : label}
+      isOpen={senderOverflows || failureReason ? undefined : false}>
       {actions?.navigateToRoute ? (
         <button
           type="button"
-          aria-label={senderLabel}
-          className="text-foreground-tertiary hover:text-link focus-visible:text-link flex h-5 max-w-[min(18rem,45vw)] cursor-pointer items-center gap-1 text-xs hover:underline focus-visible:underline focus-visible:outline-none"
+          aria-label={label}
+          aria-description={failureReason}
+          className="text-foreground-tertiary hover:text-link focus-visible:text-link flex h-5 max-w-[min(18rem,45vw)] cursor-pointer items-center gap-1 text-xs hover:underline focus-visible:underline focus-visible:outline-hidden"
           onClick={openSenderSession}>
           {content}
         </button>
@@ -91,6 +96,57 @@ export const AgentSessionDeliveryBadge: FC<{
   )
 }
 
+/**
+ * Leaf component that subscribes to live streaming parts and turn activity ONLY
+ * when the assistant message renders a Cherry IP preset avatar.
+ */
+const LiveCherryMessageAvatar: FC<{
+  message: MessageListItem
+  avatar: string
+  fallback: string
+  onErrorCapture: () => void
+}> = memo(({ message, avatar, fallback, onErrorCapture }) => {
+  const liveParts = useMessageParts(message.id)
+  const activityState = useOptionalMessageListItemActivityState(message)
+  // Turn-aware flags, not raw message status: after Stop the topic turn is terminal
+  // even while a stale pending row is still being replaced by history.
+  const isTurnActive = activityState.isActiveTurnProcessing || activityState.isStreamLive
+  const isTerminalStatus = message.status === 'paused' || message.status === 'error' || message.status === 'success'
+  const prevActiveRef = useRef(isTurnActive)
+  const [justCompleted, setJustCompleted] = useState(false)
+
+  useEffect(() => {
+    const wasActive = prevActiveRef.current
+    prevActiveRef.current = isTurnActive
+    if (wasActive && !isTurnActive && message.status !== 'error' && message.status !== 'paused') {
+      setJustCompleted(true)
+      const timer = setTimeout(() => setJustCompleted(false), 3500)
+      return () => clearTimeout(timer)
+    }
+    if (isTurnActive || message.status === 'error' || message.status === 'paused') {
+      setJustCompleted(false)
+    }
+    return undefined
+  }, [isTurnActive, message.status])
+
+  const cherryState = useMemo(
+    () => deriveCherryIpStateFromMessage(message.status, liveParts, justCompleted, isTurnActive),
+    [message.status, liveParts, justCompleted, isTurnActive]
+  )
+
+  return (
+    <MessageAvatar
+      avatar={avatar}
+      cherryState={cherryState}
+      animated={(isTurnActive && !isTerminalStatus) || justCompleted}
+      fallback={fallback}
+      onErrorCapture={onErrorCapture}
+    />
+  )
+})
+
+LiveCherryMessageAvatar.displayName = 'LiveCherryMessageAvatar'
+
 const MessageHeader: FC<Props> = memo(
   ({
     model,
@@ -98,12 +154,13 @@ const MessageHeader: FC<Props> = memo(
     isGroupContextMessage,
     showModelIdentity = false,
     showHeader = true,
+    showAuthor = true,
     actionsSlot,
     contentSlot,
     footerSlot
   }) => {
     const { theme } = useTheme()
-    const actions = useMessageListActions()
+    const actions = useMessageListActions('frame')
     const meta = useMessageListMeta()
     const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
     const selection = useMessageListSelection()
@@ -112,7 +169,6 @@ const MessageHeader: FC<Props> = memo(
     const { t } = useTranslation()
     const messageStyle = renderConfig.messageStyle
     const isBubbleStyle = messageStyle === 'bubble'
-    const userAvatar = meta.userProfile?.avatar ?? ''
 
     const isMultiSelectMode = selection?.isMultiSelectMode ?? false
     const selectedMessageIds = selection?.selectedMessageIds
@@ -127,6 +183,8 @@ const MessageHeader: FC<Props> = memo(
     // Names remain historical; adapters may supply current avatars for authors that still exist.
     const authorSnapshot = message.messageSnapshot
     const authorName = authorSnapshot ? authorSnapshot.name : assistantProfile?.name
+    const authorIcon =
+      !authorSnapshot || authorSnapshot.id === assistantProfile?.id ? assistantProfile?.avatarIcon : undefined
     const snapshotAvatarSrc = authorSnapshot?.avatarFileId
       ? meta.assistantAvatarSources?.get(authorSnapshot.avatarFileId)
       : undefined
@@ -137,6 +195,7 @@ const MessageHeader: FC<Props> = memo(
     const avatarKey = `${message.id}:${avatarSource}`
     const authorAvatar = failedAvatarKey === avatarKey ? authorSnapshot?.emoji : avatarSource
     const getUserName = useCallback(() => {
+      if (message.role === 'system') return t('chat.message.system')
       if (message.role === 'assistant') {
         return authorName || displayModel?.name || displayModel?.id || ''
       }
@@ -156,20 +215,27 @@ const MessageHeader: FC<Props> = memo(
     const username = useMemo(() => removeLeadingEmoji(getUserName()), [getUserName])
     const avatarName = useMemo(() => firstLetter(authorName ?? username ?? '').toUpperCase(), [authorName, username])
 
-    const openUserProfile = useCallback(() => {
-      void actions.openUserProfile?.()
-    }, [actions])
-
-    const canOpenUserProfile = !!actions.openUserProfile
     const hasBodySlot = !!contentSlot || !!footerSlot
-    const toggleAuthorProfile = isAssistantMessage ? actions.toggleAuthorProfile : undefined
+    const openProfile = isAssistantMessage ? actions.toggleAuthorProfile : actions.openUserProfile
 
-    const assistantAvatar = authorAvatar ? (
-      <MessageAvatar
-        avatar={authorAvatar}
-        fallback={authorSnapshot?.emoji || avatarName}
-        onErrorCapture={() => setFailedAvatarKey(avatarKey)}
-      />
+    const isPresetAvatar = isAssistantMessage && isCherryIpAvatar(authorAvatar)
+    const assistantAvatar = authorIcon ? (
+      <MessageAvatarFrame>{authorIcon}</MessageAvatarFrame>
+    ) : authorAvatar ? (
+      isPresetAvatar ? (
+        <LiveCherryMessageAvatar
+          message={message}
+          avatar={authorAvatar}
+          fallback={authorSnapshot?.emoji || avatarName}
+          onErrorCapture={() => setFailedAvatarKey(avatarKey)}
+        />
+      ) : (
+        <MessageAvatar
+          avatar={authorAvatar}
+          fallback={authorSnapshot?.emoji || avatarName}
+          onErrorCapture={() => setFailedAvatarKey(avatarKey)}
+        />
+      )
     ) : ModelIcon ? (
       <MessageAvatarFrame className="bg-background">
         <ModelIcon className={MESSAGE_MODEL_AVATAR_ICON_CLASS} aria-hidden="true" />
@@ -184,39 +250,42 @@ const MessageHeader: FC<Props> = memo(
       />
     )
 
+    const avatar = isAssistantMessage ? assistantAvatar : <MessageAvatar avatar={meta.userProfile?.avatar} />
+
     return (
       <div
         className={`${showHeader ? 'message-header' : 'message-continuation'} group/header relative flex gap-2.5 ${hasBodySlot ? 'mb-0 items-start' : 'mb-2 items-center'}`}>
-        {!showHeader ? (
-          <span aria-hidden className="w-8 shrink-0" />
-        ) : toggleAuthorProfile ? (
+        {!showAuthor ? null : !showHeader ? (
+          <span aria-hidden className="w-9 shrink-0" />
+        ) : message.role === 'system' ? (
+          <MessageAvatarFrame className="bg-muted text-muted-foreground">
+            <Terminal className={MESSAGE_MODEL_AVATAR_ICON_CLASS} aria-hidden="true" />
+          </MessageAvatarFrame>
+        ) : openProfile ? (
           <button
             type="button"
-            aria-label={t('chat.profile_pane.open', { name: authorName || username })}
-            onClick={toggleAuthorProfile}
-            className="shrink-0 cursor-pointer rounded-full outline-none transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring">
-            {assistantAvatar}
+            aria-label={t('chat.profile_pane.open', { name: isAssistantMessage ? authorName || username : username })}
+            onClick={() => void openProfile()}
+            className="shrink-0 cursor-pointer rounded-full transition-opacity hover:opacity-80">
+            {avatar}
           </button>
-        ) : isAssistantMessage ? (
-          assistantAvatar
         ) : (
-          <MessageAvatar avatar={userAvatar} onClick={canOpenUserProfile ? openUserProfile : undefined} />
+          avatar
         )}
         <div
           className={hasBodySlot ? 'message-body-column flex min-h-0 min-w-0 flex-1 flex-col' : 'flex min-w-0 flex-1'}>
           {showHeader && (
             <div key="identity" className="flex w-full min-w-0 items-center gap-1.5">
-              <span
-                className="truncate text-sm leading-5 font-semibold"
-                style={{
-                  color: isBubbleStyle && theme === 'dark' ? 'white' : 'var(--foreground)'
-                }}>
-                {username}
-              </span>
-              {!isAssistantMessage && delivery && <AgentSessionDeliveryBadge delivery={delivery} />}
-              {isAssistantMessage && message.turnOrigin?.kind === 'goal-round' && (
-                <GoalRoundBadge round={message.turnOrigin.round} />
+              {showAuthor && (
+                <span
+                  className="truncate text-[14.5px] leading-5 font-semibold"
+                  style={{
+                    color: isBubbleStyle && theme === 'dark' ? 'white' : 'var(--foreground)'
+                  }}>
+                  {username}
+                </span>
               )}
+              {!isAssistantMessage && delivery && <AgentSessionDeliveryBadge delivery={delivery} />}
               {isAssistantMessage && showModelIdentity && displayModelName && (
                 <span className="text-foreground-tertiary flex min-w-0 shrink items-center gap-1 text-xs leading-5">
                   <span aria-hidden="true" className="shrink-0">
@@ -254,7 +323,7 @@ const MessageHeader: FC<Props> = memo(
           {contentSlot && (
             <div
               key="body"
-              className={`message-body-content min-h-0 max-w-full min-w-0 flex-1 ${showHeader ? 'mt-2' : ''}`}>
+              className={`message-body-content min-h-0 max-w-full min-w-0 flex-1 ${showHeader ? 'mt-2' : isMultiSelectMode ? 'pr-8' : ''}`}>
               {contentSlot}
             </div>
           )}

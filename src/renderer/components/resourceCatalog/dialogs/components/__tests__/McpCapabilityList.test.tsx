@@ -5,12 +5,14 @@ import { useState } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { toast } from '@renderer/services/toast'
+import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
 import { McpCapabilityList } from '../McpCapabilityList'
 
 const { mcp, installPreset, toastError } = vi.hoisted(() => ({
-  mcp: { servers: [] as Partial<McpServer>[], addMcpServer: vi.fn() },
+  mcp: { servers: [] as Partial<McpServer>[], addMcpServer: vi.fn(), importMcpServers: vi.fn(), importError: vi.fn() },
   installPreset: vi.fn(),
   toastError: vi.fn()
 }))
@@ -20,7 +22,12 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }))
 vi.mock('@renderer/hooks/useMcpServer', () => ({
-  useMcpServers: () => ({ mcpServers: mcp.servers, addMcpServer: mcp.addMcpServer, isLoading: false })
+  useMcpServers: () => ({
+    mcpServers: mcp.servers,
+    addMcpServer: mcp.addMcpServer,
+    importMcpServers: mcp.importMcpServers,
+    isLoading: false
+  })
 }))
 vi.mock('@renderer/hooks/useMcpRuntimeStatus', () => ({ useMcpRuntimeStatusMap: () => ({}) }))
 vi.mock('@renderer/services/toast', () => ({ toast: { error: toastError, success: vi.fn() } }))
@@ -47,7 +54,7 @@ vi.mock('@renderer/components/mcp/AddMcpServerModal', () => ({
   }) =>
     visible ? (
       <div role="dialog" aria-label={`import ${initialImportMethod}`}>
-        <button type="button" onClick={() => void onSuccess([{ name: 'A' }, { name: 'B' }])}>
+        <button type="button" onClick={() => void onSuccess([{ name: 'A' }, { name: 'B' }]).catch(mcp.importError)}>
           import two
         </button>
       </div>
@@ -88,6 +95,9 @@ describe('McpCapabilityList', () => {
     mcp.servers = [{ id: 'mcp-github', name: 'GitHub', type: 'stdio', isActive: true }]
     MockUseDataApiUtils.resetMocks()
     mcp.addMcpServer.mockReset()
+    mcp.importMcpServers.mockReset()
+    mcp.importError.mockReset()
+    vi.mocked(toast.success).mockClear()
     installPreset.mockReset()
     MockUseDataApiUtils.mockMutationWithTrigger('POST', '/mcp-servers/install-preset', installPreset)
     toastError.mockReset()
@@ -178,13 +188,30 @@ describe('McpCapabilityList', () => {
 
   it('binds every server imported from JSON', async () => {
     const user = userEvent.setup()
-    mcp.addMcpServer.mockImplementation(async (dto: { name: string }) => ({ ...dto, id: `mcp-${dto.name}` }))
+    mcp.importMcpServers.mockResolvedValue([{ id: 'mcp-A' }, { id: 'mcp-B' }])
     render(<Harness />)
 
     await user.click(screen.getByRole('button', { name: 'library.config.tools.add_mcp' }))
     await user.click(screen.getByRole('menuitem', { name: 'settings.mcp.addServer.importFrom.json' }))
     await user.click(screen.getByRole('button', { name: 'import two' }))
 
-    await waitFor(() => expect(screen.getByTestId('selected')).toHaveTextContent('mcp-A,mcp-B'))
+    expect(mcp.importMcpServers).toHaveBeenCalledExactlyOnceWith([{ name: 'A' }, { name: 'B' }])
+    expect(screen.getByTestId('selected')).toHaveTextContent('mcp-A,mcp-B')
+    expect(screen.queryByRole('dialog', { name: 'import json' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the import open without binding any IDs on conflict', async () => {
+    const user = userEvent.setup()
+    const conflict = DataApiErrorFactory.create(ErrorCode.CONFLICT, 'Duplicate server')
+    mcp.importMcpServers.mockRejectedValue(conflict)
+    render(<Harness />)
+    await user.click(screen.getByRole('button', { name: 'library.config.tools.add_mcp' }))
+    await user.click(screen.getByRole('menuitem', { name: 'settings.mcp.addServer.importFrom.json' }))
+    await user.click(screen.getByRole('button', { name: 'import two' }))
+
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(mcp.importError).toHaveBeenCalledWith(conflict)
+    expect(screen.getByRole('dialog', { name: 'import json' })).toBeVisible()
+    expect(screen.getByTestId('selected')).toBeEmptyDOMElement()
   })
 })

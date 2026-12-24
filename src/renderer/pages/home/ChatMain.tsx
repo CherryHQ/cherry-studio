@@ -1,4 +1,4 @@
-import type { FC } from 'react'
+import { type FC, memo } from 'react'
 
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
@@ -29,6 +29,7 @@ interface ChatMainProps {
   selectAllPagination?: MessageListSelectAllPagination
   openCitationsPanel?: MessageListActions['openCitationsPanel']
   addGeneratedImageToComposer?: MessageListActions['addGeneratedImageToComposer']
+  sendMessage?: MessageListActions['sendMessage']
   onStartBranchDraft?: MessageListActions['startMessageBranch']
   messageHead?: MessageListState['messageHead']
   afterMessages?: MessageListState['afterMessages']
@@ -48,6 +49,7 @@ const ChatMain: FC<ChatMainProps> = ({
   selectAllPagination,
   openCitationsPanel,
   addGeneratedImageToComposer,
+  sendMessage,
   onStartBranchDraft,
   messageHead,
   afterMessages
@@ -66,15 +68,16 @@ const ChatMain: FC<ChatMainProps> = ({
     selectAllPagination,
     openCitationsPanel,
     addGeneratedImageToComposer,
+    sendMessage,
     onStartBranchDraft,
     messageHead,
     afterMessages
   })
   return (
     <MessageListProvider value={value}>
-      <MessageList enableSearch />
+      <MessageList enableSearch showAiDisclaimer />
     </MessageListProvider>
   )
 }
 
-export default ChatMain
+export default memo(ChatMain)

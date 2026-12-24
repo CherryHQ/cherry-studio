@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { loggerService } from '@logger'
+import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import type { Message } from '@shared/data/types/message'
 
@@ -10,7 +11,7 @@ const logger = loggerService.withContext('historyRows')
 
 type Row = Pick<Message, 'id' | 'status'>
 export type HistorySlot = { page: number; item: number; sibling?: number }
-type HistoryRead = 'written' | 'pending'
+type HistoryRead = 'written' | 'pending' | 'not-found'
 type Read = { newer?: Promise<HistoryRead> }
 const pageReads = new WeakMap<object, Map<string, Read>>()
 
@@ -24,6 +25,8 @@ type Membership = { kind: 'row'; row: Row } | { kind: 'excluded' | 'unknown' }
 export interface ReplyHistory {
   /** Changes on a new branch page, while addressed writes retain their layout. */
   layout?: object
+  /** Changes when membership is invalidated, including when revalidation keeps the same pages. */
+  membershipChange?: object
   lookup(id: string): Membership
   refreshRow(id: string): Promise<HistoryRead>
 }
@@ -63,6 +66,7 @@ export function useHistoryRowUpdates<
     [request]
   )
   const [coverage, setCoverage] = useState<{ owner: typeof request; ids: Set<string>; first: object; last: object }>()
+  const [membershipChange, setMembershipChange] = useState<object>()
   const verifyMembership = useCallback(
     (ids: readonly string[], { invalidate = false, append = false } = {}) => {
       const current = request.pending
@@ -114,6 +118,10 @@ export function useHistoryRowUpdates<
   const complete = covered && !pages[pages.length - 1].nextCursor
   const has = useMemo(() => (id: string) => positions.has(id), [positions])
   const updates = useMemo(() => {
+    const readAvailable = (id: string) =>
+      read(id).catch((error) => {
+        if (!isDataApiResourceNotFoundError(error, 'Message')) throw error
+      })
     const get = (id: string) => {
       const position = positions.get(id)
       return position && pages[position.page] && rows.get(pages[position.page].items, position)
@@ -133,9 +141,10 @@ export function useHistoryRowUpdates<
       const ticket: Read = {}
       const previous = requests.get(id)
       requests.set(id, ticket)
-      const request = read(id)
+      const request = readAvailable(id)
         .then(async (row) => {
           if (ticket.newer) return ticket.newer
+          if (!row) return 'not-found' as const
           if (row.id !== id) throw new Error('History row identity changed')
           let applied = false
           await write(page, ({ items }) => {
@@ -154,27 +163,45 @@ export function useHistoryRowUpdates<
       if (previous) previous.newer = request
       return request
     }
-    return { get, refreshRow }
+    return { get, readAvailable, refreshRow }
   }, [positions, pages, read, rows, write])
   const replyHistory = useMemo<ReplyHistory>(
     () => ({
       layout: pages.length ? positions : undefined,
+      membershipChange,
       lookup(id) {
         const row = updates.get(id)
         if (row && !excludedSiblings.has(id)) return { kind: 'row', row }
         if (covered && coverage?.ids.has(id) && (complete || excludedSiblings.has(id))) return { kind: 'excluded' }
         return { kind: 'unknown' }
       },
-      refreshRow(id) {
-        return has(id) && !excludedSiblings.has(id)
-          ? updates.refreshRow(id)
-          : verifyMembership([id]).then(() => 'pending')
+      async refreshRow(id) {
+        if (has(id) && !excludedSiblings.has(id)) return updates.refreshRow(id)
+        const membership = verifyMembership([id]).catch((error) =>
+          logger.warn('Could not refresh history membership', { error })
+        )
+        // The detail response can confirm deletion even when a partial branch refresh fails.
+        if (!(await updates.readAvailable(id))) return 'not-found'
+        await membership
+        return 'pending'
       }
     }),
-    [updates, pages.length, positions, covered, coverage, excludedSiblings, complete, has, verifyMembership]
+    [
+      updates,
+      pages.length,
+      positions,
+      membershipChange,
+      covered,
+      coverage,
+      excludedSiblings,
+      complete,
+      has,
+      verifyMembership
+    ]
   )
   const onChange = (effects: readonly DataApiDataChangeEffect[]) => {
     if (effects.some((effect) => effect.kind !== 'projection' || !effect.entityIds)) {
+      if (effects.some((effect) => effect.kind === 'membership')) setMembershipChange({})
       void verifyMembership(
         effects.flatMap((effect) => effect.entityIds ?? []),
         {
