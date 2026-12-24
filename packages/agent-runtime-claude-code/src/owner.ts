@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -13,6 +12,8 @@ import {
 
 import {
   cloneHistoryData,
+  leaseResource,
+  type ResourceLease,
   runtimeId,
   type CompactThread,
   type InputFact,
@@ -27,6 +28,7 @@ import {
   type ThreadContextUsage,
   type SubmitResult
 } from '@cherrystudio/agent-runtime'
+import { spawnAgentChild } from '@cherrystudio/agent-runtime/stdio'
 
 import { readArchive, type NativeArchiveEntry } from './archive'
 import { normalizeContextUsage } from './contextUsage'
@@ -94,7 +96,10 @@ export class ClaudeOwner {
       'input_tokens' | 'cache_read_input_tokens' | 'cache_creation_input_tokens'
     >
   > = {}
-  private sdk?: Query
+  private queryLease?: ResourceLease<Query>
+  private get sdk() {
+    return this.queryLease?.resource
+  }
   private pump?: Promise<void>
   private exited = false
   private drained = false
@@ -249,7 +254,7 @@ export class ClaudeOwner {
       this.exit = warm.exited.then(() => {
         this.exited = true
       })
-    this.sdk = warm
+    const sdk = warm
       ? warm.query.query(this.inputStream())
       : query({
           prompt: this.inputStream(),
@@ -264,12 +269,10 @@ export class ClaudeOwner {
             spawnClaudeCodeProcess: (options) => {
               const child = nativeSpawn
                 ? nativeSpawn(options)
-                : spawn(options.command, options.args, {
+                : spawnAgentChild(options.command, options.args, {
                     cwd: options.cwd,
                     env: options.env,
-                    signal: options.signal,
-                    stdio: ['pipe', 'pipe', 'pipe'],
-                    windowsHide: true
+                    signal: options.signal
                   })
               if (!nativeSpawn && 'stderr' in child) {
                 const stderr = child.stderr as NodeJS.ReadableStream
@@ -295,9 +298,10 @@ export class ClaudeOwner {
             }
           }
         })
+    this.queryLease = leaseResource('isolated', { ownership: 'owned', resource: sdk, close: async () => sdk.close() })
     this.pump = (async () => {
       try {
-        for await (const message of this.sdk!) {
+        for await (const message of sdk) {
           if (this.buffered) this.buffered.push(message)
           else await this.consume(message)
         }
@@ -359,7 +363,7 @@ export class ClaudeOwner {
         parent_tool_use_id: null,
         session_id: this.activeSession
       }
-      if (policy !== 'steer') projection.control.beginTurn()
+      if (policy !== 'steer') projection.control.startForegroundInput(uuid)
       if (uuid !== inputId) this.nativeInputIds.set(inputId, uuid)
       this.inputs.set(uuid, input)
       this.queue.push({ input, message, resolve })
@@ -607,8 +611,7 @@ export class ClaudeOwner {
           case 'refused':
             break
           default: {
-            const exhaustive: never = message
-            void exhaustive
+            message satisfies never
           }
         }
         input.projection.publish([], { source: 'live', message })
@@ -768,8 +771,7 @@ export class ClaudeOwner {
         case 'session_writes_lost':
           break
         default: {
-          const exhaustive: never = message
-          void exhaustive
+          message satisfies never
         }
       }
     } else if (message.type === 'result') {
@@ -788,12 +790,12 @@ export class ClaudeOwner {
         case 'prompt_suggestion':
           break
         default: {
-          const exhaustive: never = message
-          void exhaustive
+          message satisfies never
         }
       }
     }
     const steers: string[] = []
+    const boundaryInputUuids: string[] = []
     const requesting = message.type === 'system' && message.subtype === 'status' && message.status === 'requesting'
     if (message.type === 'assistant' || message.type === 'stream_event' || message.type === 'result' || requesting) {
       // Request membership precedes streamed content; reply UUIDs may still describe the original turn.
@@ -807,6 +809,7 @@ export class ClaudeOwner {
         if (typeof uuid !== 'string') continue
         const input = this.inputs.get(uuid)
         if (!input) continue
+        boundaryInputUuids.push(uuid)
         if (input.steer && !input.boundary) {
           input.boundary = true
           steers.push(input.state.inputId)
@@ -835,7 +838,8 @@ export class ClaudeOwner {
       steers.length ? [{ type: 'input-boundary', inputIds: steers }] : [],
       compactedContext && message.type === 'system' && message.subtype === 'compact_boundary'
         ? await this.compactionSummary(message.session_id, message.uuid)
-        : undefined
+        : undefined,
+      steers.length ? boundaryInputUuids : undefined
     )
   }
 
@@ -975,7 +979,7 @@ export class ClaudeOwner {
     this.closing = true
     this.wake?.()
     this.failPending()
-    this.sdk?.close()
+    await this.queryLease?.release()
     if (this.sdk) {
       let timeout: ReturnType<typeof setTimeout> | undefined
       await Promise.race([
