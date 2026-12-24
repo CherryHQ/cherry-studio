@@ -7360,7 +7360,7 @@
   "settings.redaction.exemptions.providers.desc": "Selected providers bypass redaction even when enabled.",
   "settings.redaction.exemptions.providers.title": "Exempt providers",
   "settings.redaction.exemptions.title": "Exemptions",
-  "settings.redaction.flow.center_caption": "Dados ocultados neste dispositivo",
+  "settings.redaction.flow.center_caption": "Cherry Studio · Ocultação local",
   "settings.redaction.flow.cloud_providers": "Fornecedores de serviços na nuvem",
   "settings.redaction.flow.more_items": "Mais {{count}}",
   "settings.redaction.hero.pause_action": "Pausar o mascaramento",

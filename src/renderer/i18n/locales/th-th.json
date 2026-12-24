@@ -7359,7 +7359,7 @@
   "settings.redaction.exemptions.providers.desc": "Selected providers bypass redaction even when enabled.",
   "settings.redaction.exemptions.providers.title": "Exempt providers",
   "settings.redaction.exemptions.title": "Exemptions",
-  "settings.redaction.flow.center_caption": "ปกปิดข้อมูลแล้วในอุปกรณ์นี้",
+  "settings.redaction.flow.center_caption": "Cherry Studio · ปกปิดข้อมูลในอุปกรณ์",
   "settings.redaction.flow.cloud_providers": "ผู้ให้บริการคลาวด์",
   "settings.redaction.flow.more_items": "อีก {{count}} รายการ",
   "settings.redaction.hero.pause_action": "หยุดปกปิดข้อมูลชั่วคราว",

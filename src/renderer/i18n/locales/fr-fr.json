@@ -7360,7 +7360,7 @@
   "settings.redaction.exemptions.providers.desc": "Les fournisseurs sélectionnés contournent le masquage même lorsqu’il est actif.",
   "settings.redaction.exemptions.providers.title": "Fournisseurs exemptés",
   "settings.redaction.exemptions.title": "Exemptions",
-  "settings.redaction.flow.center_caption": "Masqué localement sur cet appareil",
+  "settings.redaction.flow.center_caption": "Cherry Studio · Masquage local",
   "settings.redaction.flow.cloud_providers": "Fournisseurs cloud",
   "settings.redaction.flow.more_items": "+{{count}} autres",
   "settings.redaction.hero.pause_action": "Suspendre le masquage",

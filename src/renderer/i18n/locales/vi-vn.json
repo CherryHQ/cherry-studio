@@ -7359,7 +7359,7 @@
   "settings.redaction.exemptions.providers.desc": "Selected providers bypass redaction even when enabled.",
   "settings.redaction.exemptions.providers.title": "Exempt providers",
   "settings.redaction.exemptions.title": "Exemptions",
-  "settings.redaction.flow.center_caption": "Đã ẩn dữ liệu ngay trên thiết bị này",
+  "settings.redaction.flow.center_caption": "Cherry Studio · Ẩn dữ liệu trên thiết bị",
   "settings.redaction.flow.cloud_providers": "Nhà cung cấp đám mây",
   "settings.redaction.flow.more_items": "Thêm {{count}} mục",
   "settings.redaction.hero.pause_action": "Tạm dừng che dữ liệu",

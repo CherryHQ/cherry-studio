@@ -1,0 +1,149 @@
+@keyframes cherry-redaction-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cherry-redaction-bar-rise {
+  from {
+    opacity: 0.25;
+    transform: scaleY(0);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+@keyframes cherry-flow-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes cherry-gate-axis-in {
+  from {
+    opacity: 0;
+    transform: scaleY(0.2);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+@keyframes cherry-gate-badge-in {
+  from {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes cherry-gate-scan {
+  from {
+    transform: translateY(-44px);
+  }
+  to {
+    transform: translateY(44px);
+  }
+}
+
+@keyframes cherry-gate-ripple {
+  from {
+    opacity: 0.55;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.65);
+  }
+}
+
+@keyframes cherry-particles-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.cherry-redaction-fade-up {
+  animation: cherry-redaction-fade-up 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cherry-redaction-bar-rise {
+  transform-origin: bottom center;
+  animation: cherry-redaction-bar-rise 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cherry-flow-draw-left {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: cherry-flow-draw 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cherry-flow-draw-right {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: cherry-flow-draw 580ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cherry-gate-axis-in {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cherry-gate-axis-in 380ms cubic-bezier(0.22, 1, 0.36, 1) 260ms both;
+}
+
+.cherry-gate-badge-in {
+  animation: cherry-gate-badge-in 380ms cubic-bezier(0.22, 1, 0.36, 1) 340ms both;
+}
+
+.cherry-gate-scan {
+  animation: cherry-gate-scan 3.2s ease-in-out infinite alternate;
+}
+
+.cherry-gate-ripple {
+  animation: cherry-gate-ripple 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cherry-particles-layer {
+  opacity: 0;
+  animation: cherry-particles-reveal 420ms ease-out 760ms forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cherry-redaction-fade-up,
+  .cherry-redaction-bar-rise,
+  .cherry-gate-axis-in,
+  .cherry-gate-badge-in,
+  .cherry-gate-scan,
+  .cherry-gate-ripple,
+  .cherry-particles-layer {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+
+  .cherry-gate-ripple {
+    opacity: 0;
+  }
+
+  .cherry-flow-draw-left,
+  .cherry-flow-draw-right {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}

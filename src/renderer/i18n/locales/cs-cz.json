@@ -7365,7 +7365,7 @@
   "settings.redaction.exemptions.providers.desc": "Selected providers bypass redaction even when enabled.",
   "settings.redaction.exemptions.providers.title": "Exempt providers",
   "settings.redaction.exemptions.title": "Exemptions",
-  "settings.redaction.flow.center_caption": "Maskováno přímo v tomto zařízení",
+  "settings.redaction.flow.center_caption": "Cherry Studio · Maskování v zařízení",
   "settings.redaction.flow.cloud_providers": "Poskytovatelé cloudu",
   "settings.redaction.flow.more_items": "+{{count}} dalších",
   "settings.redaction.hero.pause_action": "Pozastavit maskování",
