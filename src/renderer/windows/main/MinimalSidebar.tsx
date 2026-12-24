@@ -38,8 +38,7 @@ export function MinimalSidebarToggle({
     <div
       className={cn(
         'absolute top-7 left-2 z-20 -translate-y-1/2 [-webkit-app-region:no-drag]',
-        isMac && !fullscreen && 'top-5.75',
-        isWin && 'top-[calc(env(titlebar-area-height,var(--app-top-chrome-height))/2)]'
+        (isWin || (isMac && !fullscreen)) && 'top-[calc(env(titlebar-area-height,var(--app-top-chrome-height))/2)]'
       )}
       style={
         fullscreen
@@ -74,8 +73,8 @@ export function MinimalSidebarHeader({
     <div
       className={cn(
         'flex h-14 shrink-0 items-center px-3 [-webkit-app-region:drag]',
-        isMac && !fullscreen && 'h-11.5 pl-[max(80px,env(titlebar-area-x))]',
-        isWin && 'h-[env(titlebar-area-height,var(--app-top-chrome-height))]',
+        isMac && !fullscreen && 'pl-[max(80px,env(titlebar-area-x))]',
+        (isWin || (isMac && !fullscreen)) && 'h-[env(titlebar-area-height,var(--app-top-chrome-height))]',
         hasLeadingWindowControls && !fullscreen && 'h-22 items-end pb-1'
       )}>
       <div className="size-[30px] shrink-0 [-webkit-app-region:no-drag]" />

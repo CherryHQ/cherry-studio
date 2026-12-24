@@ -50,7 +50,7 @@ export function MainWindowShell() {
       <CommandTooltip command="app.search" label={t('globalSearch.open')} placement="bottom" delay={800}>
         <NavbarIcon
           tone="conversation"
-          className="[&_svg]:!size-4"
+          className="[&>svg]:!size-4"
           aria-label={t('globalSearch.open')}
           onClick={() => void GlobalSearchPopup.show()}>
           <Search strokeWidth={1.7} />
@@ -69,9 +69,9 @@ export function MainWindowShell() {
     <header
       className={cn(
         'flex shrink-0 items-center gap-2 px-2 [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]',
-        isHome ? (isMac && !fullscreen ? 'h-11.5' : 'h-14') : 'h-11',
+        isHome ? 'h-14' : 'h-11',
         (!isHome || isWin) && 'border-b-[0.5px] border-border',
-        isWin && 'h-[env(titlebar-area-height,var(--app-top-chrome-height))]',
+        (isWin || (isMac && !fullscreen)) && 'h-[env(titlebar-area-height,var(--app-top-chrome-height))]',
         isHome && 'gap-0 transition-[padding-left] duration-300 ease-in-out motion-reduce:transition-none'
       )}
       style={

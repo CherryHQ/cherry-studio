@@ -10,6 +10,7 @@ import { TabIdContext } from '@renderer/hooks/tab'
 import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 
 import { ChatAppShell } from '../ChatAppShell'
+import ConversationShell from '../ConversationShell'
 import {
   getRightPaneWidthPolicy,
   RESOURCE_LIST_PANE_COLLAPSE_DRAG_THRESHOLD,
@@ -165,6 +166,33 @@ describe('ChatAppShell', () => {
     document.documentElement.style.removeProperty('--assistants-width')
     vi.restoreAllMocks()
     globalThis.ResizeObserver = originalResizeObserver
+  })
+
+  it('keeps the sidebar toggle in the minimal conversation header when the right pane opens', () => {
+    const view = () => (
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'home' }}>
+        <TabIdContext value="home">
+          <ConversationShell
+            renderMainHeader={(bar) => <header>{bar}</header>}
+            center={<section />}
+            topRightTool={<button type="button">Toggle sidebar</button>}
+            showTopRightToolWhenPaneOpen
+            rightPane={<aside />}
+          />
+        </TabIdContext>
+      </MinimalModeContext>
+    )
+    const { rerender } = render(view())
+    const toggle = screen.getByRole('button', { name: 'Toggle sidebar' })
+    rightPanelStateMock.current = {
+      presentationOpen: true,
+      presentationMaximized: false,
+      layoutAnimationPending: false
+    }
+    rerender(view())
+
+    expect(screen.getByRole('banner')).toContainElement(toggle)
+    expect(toggle).toBeVisible()
   })
 
   it('keeps the Windows minimal-mode toolbar above both the conversation and the right pane', () => {

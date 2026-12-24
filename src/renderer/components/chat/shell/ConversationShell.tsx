@@ -157,7 +157,7 @@ const ConversationShellTopBar = ({
   const maximized = (presentationState?.presentationMaximized ?? false) || bottomPaneMaximized
   const open = presentationState?.presentationOpen ?? false
   const minimalHome = useIsMinimalHome()
-  const shouldShowTopRightTool = !maximized && (!open || (showTopRightToolWhenPaneOpen && !minimalHome))
+  const shouldShowTopRightTool = !maximized && (!open || showTopRightToolWhenPaneOpen)
   return (
     <ConversationTopBarLayout
       center={center}

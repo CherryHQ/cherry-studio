@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea } from '@cherrystudio/ui'
 import { OverviewDisclosureContext } from '@renderer/components/chat/agent/useOverviewDisclosure'
-import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { cn } from '@renderer/utils/style'
 
 import { useOptionalSessionMcpActivity } from './SessionMcpConnectorsSection'
@@ -95,7 +94,6 @@ export function AgentSessionDetailsToggle({
 }) {
   const { t } = useTranslation()
   const state = useAgentSessionDetails()
-  const minimalHome = useIsMinimalHome()
   const sessionMcpActivity = useOptionalSessionMcpActivity()
   const candidates = [indicator, state.indicator, sessionMcpActivity?.indicator]
   const effectiveIndicator: 'warning' | 'active' | null = candidates.includes('warning')
@@ -108,14 +106,13 @@ export function AgentSessionDetailsToggle({
   const button = (
     <Button
       ref={state.triggerRef}
-      size={minimalHome ? 'icon-navbar' : 'icon-sm'}
+      size="icon-sm"
       variant="ghost"
       aria-label={label}
       data-onboarding-target={state.showProjectGuide ? 'agent-project-overview' : undefined}
       className={cn(
         'relative text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground',
-        buttonClassName,
-        minimalHome && '[&_svg]:!size-3.5'
+        buttonClassName
       )}>
       <Info className="size-3.5" />
       {effectiveIndicator && (
