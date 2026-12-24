@@ -74,6 +74,7 @@ import type { ImageGenerationMode, ListedModels } from '@shared/data/types/model
 import { ENDPOINT_TYPE, type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { Base64String, CreateInternalEntryIpcParams, UrlString } from '@shared/types/file'
+import { getEffectiveMcpMode } from '@shared/utils/mcp'
 import {
   getRawModelId,
   isEmbeddingModel,
@@ -107,6 +108,14 @@ import { resolveEffectiveEndpoint, resolveEmbeddingEndpoint, resolveWireModelId 
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
 import { resolveSdkConfig } from './provider/sdkConfig'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from './replay/routePolicy'
+import {
+  measureTurnMessages,
+  modelRouterRegistry,
+  type ModelTurnRoute,
+  routeRetryOptions,
+  routeRetryPolicy,
+  withAnsweredModelMetadata
+} from './routing'
 import type {
   AgentLoopHooks,
   NativeFileSupport,
@@ -119,10 +128,12 @@ import {
   buildApiKeyFallbackModels,
   buildFallbackModels,
   createRetryableWrap,
+  type FallbackResolver,
   readImageMaxRetries,
   readRetryPolicy,
   recoverableModelTransportFailure,
-  resolveModelRetryPolicy
+  resolveModelRetryPolicy,
+  type RetryPolicy
 } from './runtime/aiSdk'
 import { skillService } from './skills/SkillService'
 import type { AiStreamSource } from './streamManager'
@@ -130,6 +141,7 @@ import { type MessageRuntimeTimingSink } from './streamManager'
 import { resolveModelTokenDialect } from './tokens/dialect'
 import { registerBuiltinTools } from './tools/adapters/aiSdk/builtin/registerBuiltinTools'
 import type { RequestContext } from './tools/adapters/aiSdk/context'
+import { resolveServersForAssistant } from './tools/adapters/aiSdk/mcp/resolveAssistantMcpTools'
 import type {
   AiChatRequest,
   AiRequest,
@@ -220,24 +232,40 @@ function sourceSnapshotForAssistant(assistant: Assistant | undefined): SourceSna
 }
 
 function createCallerRetryWrap(
-  request: Pick<AiChatRequest, 'requestOptions' | 'repairRejectedRequest' | 'replayProviderState'>,
+  request: Pick<
+    AiChatRequest,
+    'requestOptions' | 'repairRejectedRequest' | 'replayProviderState' | 'allowCallerFallbacks'
+  >,
   onRetryEvent?: Parameters<typeof createRetryableWrap>[0]['onRetryEvent'],
-  handlesTransportRetry?: boolean
+  handlesTransportRetry?: boolean,
+  callerFallbacks?: {
+    apiKeyFallbacks: FallbackResolver[]
+    buildFallbacks: (retryPolicy: RetryPolicy) => FallbackResolver[]
+    onFallbackActivated?: Parameters<typeof createRetryableWrap>[0]['onFallbackActivated']
+    onPrimaryActivated?: Parameters<typeof createRetryableWrap>[0]['onPrimaryActivated']
+  }
 ): ReturnType<typeof createRetryableWrap> {
   const maxRetries = request.requestOptions?.maxRetries
-  const { repairRejectedRequest } = request
-  if (!(maxRetries !== undefined && maxRetries > 0) && !repairRejectedRequest) return undefined
+  const { repairRejectedRequest, allowCallerFallbacks } = request
+  if (!(maxRetries !== undefined && maxRetries > 0) && !repairRejectedRequest && !allowCallerFallbacks) return undefined
+  const apiKeyFallbacks = allowCallerFallbacks ? (callerFallbacks?.apiKeyFallbacks ?? []) : []
   const policy = resolveModelRetryPolicy(readRetryPolicy(), {
     owner: 'caller',
     maxRetries,
     repairRejectedRequest,
-    handlesTransportRetry
+    handlesTransportRetry,
+    allowFallbacks: allowCallerFallbacks,
+    hasApiKeyFallbacks: apiKeyFallbacks.length > 0
   })
+  const fallbacks = allowCallerFallbacks ? (callerFallbacks?.buildFallbacks(policy.retryPolicy) ?? []) : []
   return createRetryableWrap({
     ...policy,
-    fallbacks: [],
+    apiKeyFallbacks,
+    fallbacks,
     onRetryEvent,
-    repairResponsesDeveloperRole: repairRejectedRequest && request.replayProviderState
+    onFallbackActivated: callerFallbacks?.onFallbackActivated,
+    onPrimaryActivated: callerFallbacks?.onPrimaryActivated,
+    labelClaudeCodeRuntimeContext: Boolean(request.replayProviderState)
   })
 }
 
@@ -674,6 +702,12 @@ export interface AiRerankResult {
 
 // ── Service ────────────────────────────────────────────────────────
 
+/** Whether the assistant's MCP mode offers any server; automatic mode offers every active one, linked or not. */
+function offersMcpServers(assistant: Assistant): boolean {
+  const mode = getEffectiveMcpMode(assistant)
+  return mode !== 'disabled' && resolveServersForAssistant(assistant, mode).length > 0
+}
+
 /**
  * Lifecycle AI service. See `docs/dev/references/ai/core-architecture.md`.
  *
@@ -681,6 +715,7 @@ export interface AiRerankResult {
  * `runExecutionLoop` looks AiService up at runtime, and every `send()`
  * caller routes through AiService first.
  */
+
 @Injectable('AiService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn([
@@ -923,6 +958,8 @@ export class AiService extends BaseService {
     extraFeatures: readonly RequestFeature[],
     reportTransportFailure?: (error: unknown) => void
   ): Promise<AiStreamSource> {
+    const route = await this.routeTurn(request, { messages: request.messages })
+    if (route) request = { ...request, uniqueModelId: route.uniqueModelId }
     const repairUsagePlugins: { current?: AiPlugin[] } = {}
     const {
       sdkConfig,
@@ -1037,7 +1074,58 @@ export class AiService extends BaseService {
         ? createCallerRetryWrap(
             request,
             (event) => agentRef.current?.write({ type: 'data-retry', id: 'retry', data: event }),
-            !!reportTransportFailure
+            !!reportTransportFailure,
+            request.allowCallerFallbacks
+              ? {
+                  apiKeyFallbacks: buildApiKeyFallbackModels({
+                    request,
+                    provider,
+                    model,
+                    assistant,
+                    signal,
+                    extraFeatures,
+                    primaryCredentialReceipt: credentialReceipt,
+                    createUsagePlugin: (fallbackReceipt) =>
+                      createAiUsagePlugin(
+                        () => createAiUsageCaptureContext({ ...usageContext(), credentialReceipt: fallbackReceipt }),
+                        request.usageContext?.recordInvocation
+                      )
+                  }),
+                  buildFallbacks: (retryPolicy) =>
+                    buildFallbackModels({
+                      request,
+                      assistant,
+                      signal,
+                      primaryUniqueModelId: model.id,
+                      primaryHasTools: !!tools && Object.keys(tools).length > 0,
+                      requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
+                      extraFeatures,
+                      retryPolicy,
+                      createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
+                        createAiUsagePlugin(
+                          createCaptureContext({
+                            provider,
+                            model,
+                            sdkModelId,
+                            credentialReceipt,
+                            source: usageContext().source,
+                            messageRef: usageContext().messageRef
+                          }),
+                          request.usageContext?.recordInvocation
+                        )
+                    }),
+                  onFallbackActivated: (fallback) => {
+                    activeErrorContext = fallback.providerId
+                      ? { providerId: fallback.providerId, modelId: fallback.modelId ?? fallback.model.modelId }
+                      : primaryErrorContext
+                    activeRepairToolCall = fallback.repairToolCall ?? options.repairToolCall
+                  },
+                  onPrimaryActivated: () => {
+                    activeErrorContext = primaryErrorContext
+                    activeRepairToolCall = options.repairToolCall
+                  }
+                }
+              : undefined
           )
         : undefined
     let sdkMaxRetries = wrapModel ? 0 : options.maxRetries
@@ -1056,18 +1144,21 @@ export class AiService extends BaseService {
             request.usageContext?.recordInvocation
           )
       })
-      const { retryPolicy, requestRepairRetries } = resolveModelRetryPolicy(readRetryPolicy(), {
+      const resolvedRetry = resolveModelRetryPolicy(readRetryPolicy(), {
         owner: 'chat',
         maxRetries: request.requestOptions?.maxRetries,
         hasApiKeyFallbacks: apiKeyFallbacks.length > 0
       })
+      const { requestRepairRetries } = resolvedRetry
+      const retryPolicy = route ? routeRetryPolicy(resolvedRetry.retryPolicy, route) : resolvedRetry.retryPolicy
       if (retryPolicy.enabled || apiKeyFallbacks.length > 0) sdkMaxRetries = 0
       wrapModel = createRetryableWrap({
         primaryReplayRouteId,
-        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
+        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model, provider),
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
+        ...(route && routeRetryOptions(route, model.id)),
         primaryToolChoice: { endpointType, model },
         hasPersistedOutputs: () =>
           Boolean(
@@ -1120,9 +1211,11 @@ export class AiService extends BaseService {
       wrapModel = createRetryableWrap({
         primaryReplayRouteId,
         ...resolveModelRetryPolicy(readRetryPolicy(), { owner: 'chat', maxRetries: 0 }),
-        fallbacks: []
+        fallbacks: [],
+        attemptPolicy: route && { wrapAttempt: (base) => route.wrapAttempt(base, model.id) }
       })
     }
+    if (route && !wrapModel) wrapModel = (base) => route.wrapAttempt(base, model.id)
 
     const agent = new Agent({
       contextOwner: request.contextOwner,
@@ -1168,7 +1261,8 @@ export class AiService extends BaseService {
     })
     agentRef.current = agent
 
-    return { kind: 'chunks', stream: agent.stream(effectiveMessages, signal) }
+    const stream = agent.stream(effectiveMessages, signal)
+    return { kind: 'chunks', stream: route ? withAnsweredModelMetadata(stream, route) : stream }
   }
 
   private async withRuntimeActivity<T>(reason: string, operation: () => Promise<T>): Promise<T> {
@@ -1245,6 +1339,12 @@ export class AiService extends BaseService {
   ): Promise<AiGenerateResult> {
     logger.info('generateText started', { assistantId: request.assistantId })
     const signal = request.requestOptions?.signal
+    const route = await this.routeTurn(request, {
+      messages: request.messages,
+      prompt: request.prompt,
+      system: request.system
+    })
+    if (route) request = { ...request, uniqueModelId: route.uniqueModelId }
     // Model messages go directly to generation, not the UI-message context scanner.
     const { messages, ...parameterRequest } = request
 
@@ -1297,18 +1397,21 @@ export class AiService extends BaseService {
             createAiUsageCaptureContext({ ...usageContext(), credentialReceipt: fallbackReceipt })
           )
       })
-      const { retryPolicy, requestRepairRetries } = resolveModelRetryPolicy(readRetryPolicy(), {
+      const resolvedRetry = resolveModelRetryPolicy(readRetryPolicy(), {
         owner: 'chat',
         maxRetries: request.requestOptions?.maxRetries,
         hasApiKeyFallbacks: apiKeyFallbacks.length > 0
       })
+      const { requestRepairRetries } = resolvedRetry
+      const retryPolicy = route ? routeRetryPolicy(resolvedRetry.retryPolicy, route) : resolvedRetry.retryPolicy
       if (retryPolicy.enabled || apiKeyFallbacks.length > 0) sdkMaxRetries = 0
       wrapModel = createRetryableWrap({
         primaryReplayRouteId,
-        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
+        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model, provider),
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
+        ...(route && routeRetryOptions(route, model.id)),
         primaryToolChoice: { endpointType, model },
         hasPersistedOutputs: () => Boolean((options.context as RequestContext | undefined)?.persistedOutputPaths?.size),
         diagnosticContext: { assistantId: request.assistantId },
@@ -1346,9 +1449,11 @@ export class AiService extends BaseService {
       wrapModel = createRetryableWrap({
         primaryReplayRouteId,
         ...resolveModelRetryPolicy(readRetryPolicy(), { owner: 'chat', maxRetries: 0 }),
-        fallbacks: []
+        fallbacks: [],
+        attemptPolicy: route && { wrapAttempt: (base) => route.wrapAttempt(base, model.id) }
       })
     }
+    if (route && !wrapModel) wrapModel = (base) => route.wrapAttempt(base, model.id)
 
     // Same media gating as the streaming path — `agent.generate` hands `ModelMessage[]` to the
     // SDK as-is, so without these the structured tool-result media the converter produces would
@@ -2131,7 +2236,7 @@ export class AiService extends BaseService {
         const textRequest = {
           ...probeRequest,
           // A health check has no topic; each probe is its own conversation.
-          conversation: { id: `check:${randomUUID()}` },
+          conversation: { id: `check:${randomUUID()}`, singleShot: true },
           system: 'test',
           prompt: 'hi',
           reasoningEffort: useServerReasoningDefault ? undefined : ('none' as const)
@@ -2165,6 +2270,49 @@ export class AiService extends BaseService {
     )
     applyHttpTrace(sdkConfig.providerSettings, { modelName: model.name ?? model.id })
     return { provider, model, assistant, sdkConfig, credentialReceipt }
+  }
+
+  /**
+   * Routes a model selection that has a registered router to the real models the turn tries; undefined for any
+   * other model. Caller-owned requests (the gateway) keep their model.
+   */
+  private async routeTurn(
+    request: AsInProcess<AiChatRequest>,
+    content: { messages: ReadonlyArray<unknown> | undefined; prompt?: string; system?: string }
+  ): Promise<ModelTurnRoute | undefined> {
+    if (request.resolvedModel || request.contextOwner === 'caller') return undefined
+    const requestedRouter = request.uniqueModelId ? modelRouterRegistry.get(request.uniqueModelId) : undefined
+    if (request.uniqueModelId && !requestedRouter) return undefined
+    let assistant: Assistant | undefined
+    try {
+      assistant = request.assistantId ? assistantDataService.getById(request.assistantId) : undefined
+    } catch {
+      assistant = undefined
+    }
+    const router = requestedRouter ?? (assistant?.modelId ? modelRouterRegistry.get(assistant.modelId) : undefined)
+    if (!router) return undefined
+
+    const settings = assistant?.settings
+    // Tools the user turned on for this turn; built-in helpers alone do not make a turn an agent turn.
+    const usesTools =
+      !request.disableTools &&
+      Boolean(
+        request.mcpToolIds?.length ||
+        request.knowledgeBaseIds?.length ||
+        assistant?.knowledgeBaseIds.length ||
+        settings?.enableWebSearch ||
+        settings?.enableGenerateImage ||
+        (assistant && offersMcpServers(assistant))
+      )
+    return router.route({
+      conversationId: request.conversation.topicId ?? request.conversation.id,
+      agent: request.tokenUsageSource === 'agent',
+      content: measureTurnMessages(content.messages, content.prompt, content.system ?? assistant?.prompt),
+      usesTools,
+      reasoningEffort: request.reasoningEffort ?? settings?.reasoning_effort,
+      maxOutputTokens:
+        request.callOverrides?.maxOutputTokens ?? (settings?.enableMaxTokens ? settings.maxTokens : undefined)
+    })
   }
 
   private async buildAgentParamsFor(
