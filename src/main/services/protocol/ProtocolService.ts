@@ -317,12 +317,12 @@ NoDisplay=true
 
 /**
  * Escapes an executable path for the `Exec` key per the freedesktop Desktop Entry Specification:
- * enclose in double quotes, escape `\`, `"`, `` ` ``, and `$` with `\`, and double `%` field codes.
+ * quote the command argument, then escape the desktop-entry string itself.
  */
 function escapeDesktopExecArg(filePath: string): string {
   if (/[\r\n]/.test(filePath)) {
     throw new Error('Desktop entry Exec path must not contain newlines')
   }
   const escaped = filePath.replace(/[\\"`$]/g, '\\$&').replaceAll('%', '%%')
-  return `"${escaped}"`
+  return `"${escaped}"`.replaceAll('\\', '\\\\')
 }
