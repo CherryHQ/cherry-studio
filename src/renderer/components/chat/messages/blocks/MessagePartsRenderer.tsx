@@ -143,17 +143,10 @@ import MessageProcessGroup from './MessageProcessGroup'
 import { type CellRange, PartRange, PartRuns, reconcileResultCells } from './PartRange'
 import PlaceholderBlock, { type PlaceholderStatus } from './PlaceholderBlock'
 import RetryStatusBlock from './RetryStatusBlock'
-import {
-  hasPendingShellClassifications,
-  type ShellCommandClassificationInput,
-  subscribeNextShellClassification,
-  usePreheatedShellPrograms
-} from './shellCommandProgram'
 import { SubtasksSection } from './SubtasksSection'
 import ThinkingBlock, { ThinkingBlockContent } from './ThinkingBlock'
-import { ToolBlockGroupContent, ToolBlockGroupRow, ToolSubFold } from './ToolBlockGroup'
+import { AddressedShellRun, ToolBlockGroupContent, ToolBlockGroupRow, ToolSubFold } from './ToolBlockGroup'
 import { digestCompletedTools } from './toolGroupDigest'
-import { extractClassifiableShellInput } from './toolGroupFold'
 import TranslationBlock from './TranslationBlock'
 
 const logger = loggerService.withContext('MessagePartsRenderer')
@@ -2206,11 +2199,8 @@ const AddressedHistoryRun = React.memo(function AddressedHistoryRun({
     (unit: ProcessDisplayUnit) => {
       if (unit.kind === 'entry') return renderEntry(unit.entry)
       if (unit.items.size <= 1) return renderToolRow(unit.first)
-      return (
-        <ToolSubFold key={unit.key} summary={unit.summary} firstItem={unit.first} items={unit.items}>
-          {() => <PartRange range={unit.items} render={renderToolRow} />}
-        </ToolSubFold>
-      )
+      if (unit.kind === 'shell-run') return <AddressedShellRun key={unit.key} items={unit.items} />
+      return <ToolSubFold key={unit.key} summary={unit.summary} firstItem={unit.first} items={unit.items} />
     },
     [renderEntry]
   )
@@ -2461,8 +2451,6 @@ function collectPartSubagentOwnership(part: CherryMessagePart | undefined, partI
     : EMPTY_SUBAGENT_OWNERSHIP
 }
 
-const EMPTY_SHELL_INPUTS: readonly ShellCommandClassificationInput[] = Object.freeze([])
-
 function useAddressedMessageParts(
   row: ProjectionRowReader | undefined,
   reader: ProjectionPartReader | undefined,
@@ -2474,7 +2462,6 @@ function useAddressedMessageParts(
   const hoistFiles = !!(openFile || previewInputFile || previewFile)
   const isBackgroundPart = useBackgroundShellPartMatcher()
   const hasTaskList = !!openAgentToolFlow && !hideProcessDetails
-  const [shellRevision, setShellRevision] = React.useState(0)
   const tree = React.useSyncExternalStore(row?.subscribe ?? noSubscription, row?.getSnapshot ?? noLayout)
   const foldSubagents = useMemo(
     () =>
@@ -2581,7 +2568,6 @@ function useAddressedMessageParts(
             : 'content'
         return { layout: result, first: meaningful, last: meaningful }
       }),
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- re-evaluate addressed folds once main-process tree-sitter classification lands
     [
       hasTaskList,
       hideProcessDetails,
@@ -2590,16 +2576,10 @@ function useAddressedMessageParts(
       keepIntermediateAssistantText,
       ownSubagentIds,
       reader,
-      isBackgroundPart,
-      shellRevision
+      isBackgroundPart
     ]
   )
   const layout = tree && project(tree)
-  const needsShellRefresh = Boolean(tree) && hasPendingShellClassifications()
-  React.useEffect(() => {
-    if (!needsShellRefresh) return
-    return subscribeNextShellClassification(() => setShellRevision((value) => value + 1))
-  }, [needsShellRefresh, tree])
   const auxiliary = useMemo(() => collect(layout?.side), [layout?.side])
   const sideParts = useMemo(() => auxiliary.map((entry) => entry.part), [auxiliary])
   return { layout, auxiliary, sideParts }
@@ -2609,7 +2589,6 @@ const MessagePartsRenderer: React.FC<Props> = ({ message, hoistAttachments }) =>
   const messageParts = useMessageParts(message.id)
   const { isActiveTurnProcessing, isStreamLive } = useMessageListItemActivityState(message)
   const priorCitationParts = useMessagePriorCitationParts(message.id)
-  const isBackgroundPart = useBackgroundShellPartMatcher()
   const {
     collapseCompletedToolHistory,
     keepIntermediateAssistantText,
@@ -2644,21 +2623,6 @@ const MessagePartsRenderer: React.FC<Props> = ({ message, hoistAttachments }) =>
         : messageParts,
     [isActiveTurnProcessing, messageParts]
   )
-  // Preheat completed shell classifications while the outer group is still collapsed so expanding is instant.
-  const shellInputs = useMemo(() => {
-    if (message.role !== 'assistant' || isActiveTurnProcessing) return EMPTY_SHELL_INPUTS
-    const inputs: ShellCommandClassificationInput[] = []
-    for (let i = 0; i < currentParts.length; i++) {
-      const part = currentParts[i]
-      if (!isToolUIPart(part)) continue
-      const view = getCachedToolProjection(part, `${message.id}-part-${i}`).view
-      if (!view) continue
-      const shell = extractClassifiableShellInput(view, isBackgroundPart(part))
-      if (shell) inputs.push(shell)
-    }
-    return inputs.length ? inputs : EMPTY_SHELL_INPUTS
-  }, [currentParts, isActiveTurnProcessing, isBackgroundPart, message.id, message.role])
-  usePreheatedShellPrograms(shellInputs)
   return (
     <ProjectionPartContext value={isActiveTurnProcessing ? reader : undefined}>
       <MessagePartsRendererContent

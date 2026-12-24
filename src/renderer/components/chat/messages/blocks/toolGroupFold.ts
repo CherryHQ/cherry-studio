@@ -47,6 +47,7 @@ const EMPTY_LIST: readonly string[] = Object.freeze([])
 const MAX_PREVIEW_SAMPLES = 8
 const MAX_DISPLAY_PREVIEWS = 3
 const MAX_LABEL_LENGTH = 28
+const MAX_SHELL_COMMAND_LENGTH = 16 * 1024
 
 function truncateLabel(value: string, maxLength = MAX_LABEL_LENGTH): string {
   const trimmed = value.trim()
@@ -127,22 +128,85 @@ function detectShellDialect(view: ToolCallView): ShellCommandDialect {
   return 'bash'
 }
 
+function hasTrailingBackgroundOperator(trimmed: string): boolean {
+  // Reject commands ending with an unescaped single `&` (not `&&` or `2>&1`).
+  return /(?:^|[^&>])&\s*$/.test(trimmed)
+}
+
+function extractClassifiableShellCommand(
+  view: ToolCallView,
+  isBackground: boolean,
+  bucket: ReturnType<typeof classifyToolActivity>['bucket']
+): ShellCommandClassificationInput | undefined {
+  if (isBackground || isToolCallError(view) || view.execution.phase !== 'done') return undefined
+  if (bucket !== 'shell') return undefined
+  const command = extractShellCommandText(view.canonical, view.input)?.trim()
+  // Reject multi-line scripts, trailing background `&`, and payloads exceeding the IPC schema limit.
+  if (!command || command.length > MAX_SHELL_COMMAND_LENGTH || /[\r\n]/.test(command)) return undefined
+  const dialect = detectShellDialect(view)
+  if (dialect === 'bash' && hasTrailingBackgroundOperator(command)) return undefined
+  return { command, dialect }
+}
+
 /** Extracts the shell command & dialect eligible for main-process tree-sitter classification. */
 export function extractClassifiableShellInput(
   view: ToolCallView,
   isBackground = false
 ): ShellCommandClassificationInput | undefined {
   if (isBackground || isToolCallError(view) || view.execution.phase !== 'done') return undefined
-  if (classifyToolActivity(view).bucket !== 'shell') return undefined
-  const command = extractShellCommandText(view.canonical, view.input)
-  if (!command) return undefined
-  return { command, dialect: detectShellDialect(view) }
+  return extractClassifiableShellCommand(view, isBackground, classifyToolActivity(view).bucket)
+}
+
+/**
+ * Collects classifiable shell commands that belong to a contiguous run of 2+
+ * completed non-background shell items. Isolated singletons can never fold.
+ */
+export function collectAdjacentShellInputs(
+  items: readonly ToolRenderItem[],
+  isBackgroundItem?: (item: ToolRenderItem) => boolean
+): ShellCommandClassificationInput[] {
+  const result: ShellCommandClassificationInput[] = []
+  let pendingFirst: ShellCommandClassificationInput | undefined
+  let inRun = false
+
+  for (const item of items) {
+    const shell = extractClassifiableShellInput(item.view, isBackgroundItem?.(item) ?? false)
+    if (!shell) {
+      pendingFirst = undefined
+      inRun = false
+      continue
+    }
+    if (inRun) {
+      result.push(shell)
+    } else if (pendingFirst) {
+      result.push(pendingFirst, shell)
+      pendingFirst = undefined
+      inRun = true
+    } else {
+      pendingFirst = shell
+    }
+  }
+
+  return result
+}
+
+function dedupeLimited(values: readonly string[], limit?: number): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const value of values) {
+    if (!value || seen.has(value)) continue
+    seen.add(value)
+    result.push(value)
+    if (limit !== undefined && result.length >= limit) break
+  }
+  return result
 }
 
 function mergeUnique(left: readonly string[], right: readonly string[], limit?: number): readonly string[] {
   if (!left.length) return limit ? right.slice(0, limit) : right
   if (!right.length) return left
   if (limit !== undefined && left.length >= limit) return left
+  if (right.length === 1 && left.includes(right[0])) return left
   const seen = new Set(left)
   let next: string[] | undefined
   for (const item of right) {
@@ -172,22 +236,12 @@ function isRunningPhase(phase: ToolCallView['execution']['phase']): boolean {
   return phase === 'running' || phase === 'streaming-input'
 }
 
-/**
- * Classifies a tool item into its mergeable sub-fold summary, or returns `undefined`
- * when the item must remain standalone (edits, subagents, errors, approvals,
- * background commands, active shell commands, or mixed/opaque shell scripts).
- */
-export function summarizeToolSubFoldItem(item: ToolRenderItem, isBackground = false): ToolSubFoldSummary | undefined {
-  if (isBackground) return undefined
-  const { view } = item
-  if (isToolCallError(view)) return undefined
-
-  const { phase } = view.execution
-  if (phase === 'awaiting-approval' || phase === 'denied' || phase === 'aborted') return undefined
-  if (view.canonical?.kind === 'ask_user_question') return undefined
-
-  const { bucket, paths } = classifyToolActivity(view)
-  const running = isRunningPhase(phase)
+function summarizeNonShellSubFold(
+  view: ToolCallView,
+  activity: ReturnType<typeof classifyToolActivity>,
+  running: boolean
+): ToolSubFoldSummary | undefined {
+  const { bucket, paths } = activity
 
   if (bucket === 'read' || bucket === 'search') {
     const kind: ToolSubFoldKind = { type: 'explore' }
@@ -233,30 +287,6 @@ export function summarizeToolSubFoldItem(item: ToolRenderItem, isBackground = fa
     }
   }
 
-  if (bucket === 'shell') {
-    // Keep live foreground shell rows standalone so users can inspect running command output.
-    const shellInput = extractClassifiableShellInput(view, isBackground)
-    if (!shellInput) return undefined
-    const extracted = getCachedShellCommandProgram(shellInput.command, shellInput.dialect)
-    if (!extracted) return undefined
-    const kind: ToolSubFoldKind = { type: 'shell', program: extracted.program }
-    return {
-      kind,
-      key: getToolSubFoldKey(kind),
-      total: 1,
-      runningCount: 0,
-      readCount: 0,
-      readPaths: EMPTY_LIST,
-      readAnonCount: 0,
-      searchCount: 0,
-      searchQueries: EMPTY_LIST,
-      webCount: 0,
-      webTargets: EMPTY_LIST,
-      mcpToolNames: EMPTY_LIST,
-      shellDetails: extracted.detail ? [extracted.detail] : EMPTY_LIST
-    }
-  }
-
   if (bucket === 'extension' && view.identity.mcp?.serverId) {
     const { serverId, serverName, connector, title, toolName } = view.identity.mcp
     const kind: ToolSubFoldKind = {
@@ -287,6 +317,74 @@ export function summarizeToolSubFoldItem(item: ToolRenderItem, isBackground = fa
   return undefined
 }
 
+/**
+ * Pure classification for the incremental addressed layout tree: non-shell foldable
+ * tools merge directly as `subfold`, while completed single-line shell tools group into
+ * a `shell-run` that only classifies via IPC when 2+ shells are contiguous and expanded.
+ */
+export function classifyAddressedProcessTool(
+  item: ToolRenderItem,
+  isBackground = false
+): { readonly kind: 'shell-run' } | { readonly kind: 'subfold'; readonly summary: ToolSubFoldSummary } | undefined {
+  if (isBackground) return undefined
+  const { view } = item
+  if (isToolCallError(view)) return undefined
+
+  const { phase } = view.execution
+  if (phase === 'awaiting-approval' || phase === 'denied' || phase === 'aborted') return undefined
+  if (view.canonical?.kind === 'ask_user_question') return undefined
+
+  const activity = classifyToolActivity(view)
+  if (activity.bucket === 'shell') {
+    return extractClassifiableShellCommand(view, isBackground, 'shell') ? { kind: 'shell-run' } : undefined
+  }
+
+  const summary = summarizeNonShellSubFold(view, activity, isRunningPhase(phase))
+  return summary ? { kind: 'subfold', summary } : undefined
+}
+
+/**
+ * Classifies a tool item into its mergeable sub-fold summary, or returns `undefined`
+ * when the item must remain standalone (edits, subagents, errors, approvals,
+ * background commands, active shell commands, or mixed/opaque shell scripts).
+ */
+export function summarizeToolSubFoldItem(item: ToolRenderItem, isBackground = false): ToolSubFoldSummary | undefined {
+  if (isBackground) return undefined
+  const { view } = item
+  if (isToolCallError(view)) return undefined
+
+  const { phase } = view.execution
+  if (phase === 'awaiting-approval' || phase === 'denied' || phase === 'aborted') return undefined
+  if (view.canonical?.kind === 'ask_user_question') return undefined
+
+  const activity = classifyToolActivity(view)
+  if (activity.bucket === 'shell') {
+    // Keep live foreground shell rows standalone so users can inspect running command output.
+    const shellInput = extractClassifiableShellCommand(view, isBackground, 'shell')
+    if (!shellInput) return undefined
+    const extracted = getCachedShellCommandProgram(shellInput.command, shellInput.dialect)
+    if (!extracted) return undefined
+    const kind: ToolSubFoldKind = { type: 'shell', program: extracted.program }
+    return {
+      kind,
+      key: getToolSubFoldKey(kind),
+      total: 1,
+      runningCount: 0,
+      readCount: 0,
+      readPaths: EMPTY_LIST,
+      readAnonCount: 0,
+      searchCount: 0,
+      searchQueries: EMPTY_LIST,
+      webCount: 0,
+      webTargets: EMPTY_LIST,
+      mcpToolNames: EMPTY_LIST,
+      shellDetails: extracted.detail ? [extracted.detail] : EMPTY_LIST
+    }
+  }
+
+  return summarizeNonShellSubFold(view, activity, isRunningPhase(phase))
+}
+
 export function canMergeToolSubFolds(left: ToolSubFoldSummary, right: ToolSubFoldSummary): boolean {
   return left.key === right.key
 }
@@ -311,6 +409,64 @@ export function mergeToolSubFoldSummary(left: ToolSubFoldSummary, right: ToolSub
   }
 }
 
+function appendUnique(target: Set<string>, values: readonly string[], limit?: number): void {
+  for (const value of values) {
+    if (limit !== undefined && target.size >= limit) return
+    target.add(value)
+  }
+}
+
+function mergeRunSummaries(summaries: readonly ToolSubFoldSummary[]): ToolSubFoldSummary {
+  if (summaries.length === 1) return summaries[0]
+  if (summaries.length === 2) return mergeToolSubFoldSummary(summaries[0], summaries[1])
+
+  const first = summaries[0]
+  let total = 0
+  let runningCount = 0
+  let activeDetail: string | undefined
+  let readCount = 0
+  let readAnonCount = 0
+  let searchCount = 0
+  let webCount = 0
+  const readPaths = new Set<string>()
+  const searchQueries = new Set<string>()
+  const webTargets = new Set<string>()
+  const mcpToolNames = new Set<string>()
+  const shellDetails = new Set<string>()
+
+  for (const item of summaries) {
+    total += item.total
+    runningCount += item.runningCount
+    if (item.activeDetail !== undefined) activeDetail = item.activeDetail
+    readCount += item.readCount
+    readAnonCount += item.readAnonCount
+    searchCount += item.searchCount
+    webCount += item.webCount
+    appendUnique(readPaths, item.readPaths)
+    appendUnique(searchQueries, item.searchQueries, MAX_PREVIEW_SAMPLES)
+    appendUnique(webTargets, item.webTargets, MAX_PREVIEW_SAMPLES)
+    appendUnique(mcpToolNames, item.mcpToolNames, MAX_PREVIEW_SAMPLES)
+    appendUnique(shellDetails, item.shellDetails, MAX_PREVIEW_SAMPLES)
+  }
+
+  return {
+    kind: first.kind,
+    key: first.key,
+    total,
+    runningCount,
+    ...(activeDetail !== undefined ? { activeDetail } : {}),
+    readCount,
+    readPaths: readPaths.size ? Array.from(readPaths) : EMPTY_LIST,
+    readAnonCount,
+    searchCount,
+    searchQueries: searchQueries.size ? Array.from(searchQueries) : EMPTY_LIST,
+    webCount,
+    webTargets: webTargets.size ? Array.from(webTargets) : EMPTY_LIST,
+    mcpToolNames: mcpToolNames.size ? Array.from(mcpToolNames) : EMPTY_LIST,
+    shellDetails: shellDetails.size ? Array.from(shellDetails) : EMPTY_LIST
+  }
+}
+
 /** Groups adjacent compatible items into sub-folds. Singleton runs stay ungrouped (`kind: 'single'`). */
 export function foldToolItems(
   items: readonly ToolRenderItem[],
@@ -320,19 +476,20 @@ export function foldToolItems(
   let index = 0
   while (index < items.length) {
     const first = items[index]
-    let summary = summarizeToolSubFoldItem(first, isBackgroundItem?.(first) ?? false)
-    if (!summary) {
+    const firstSummary = summarizeToolSubFoldItem(first, isBackgroundItem?.(first) ?? false)
+    if (!firstSummary) {
       folds.push({ kind: 'single', key: first.id, item: first })
       index++
       continue
     }
 
+    const runSummaries: ToolSubFoldSummary[] = [firstSummary]
     let end = index + 1
     while (end < items.length) {
       const next = items[end]
       const nextSummary = summarizeToolSubFoldItem(next, isBackgroundItem?.(next) ?? false)
-      if (!nextSummary || !canMergeToolSubFolds(summary, nextSummary)) break
-      summary = mergeToolSubFoldSummary(summary, nextSummary)
+      if (!nextSummary || !canMergeToolSubFolds(firstSummary, nextSummary)) break
+      runSummaries.push(nextSummary)
       end++
     }
 
@@ -343,7 +500,7 @@ export function foldToolItems(
         kind: 'subfold',
         key: first.id,
         items: items.slice(index, end),
-        summary
+        summary: mergeRunSummaries(runSummaries)
       })
     }
     index = end
@@ -371,9 +528,17 @@ export function formatToolSubFoldDisplay(
   const { kind } = summary
 
   if (kind.type === 'explore') {
-    const readFileNames = mergeUnique(summary.readPaths.map(basenameOfPath), EMPTY_LIST)
     const uniqueFileCount = summary.readPaths.length
     const effectiveReadCount = uniqueFileCount + summary.readAnonCount
+    const readFileNames: string[] = []
+    const seenNames = new Set<string>()
+    for (const filePath of summary.readPaths) {
+      const name = basenameOfPath(filePath)
+      if (!name || seenNames.has(name)) continue
+      seenNames.add(name)
+      readFileNames.push(name)
+      if (readFileNames.length >= MAX_DISPLAY_PREVIEWS) break
+    }
 
     if (summary.searchCount === 0) {
       if (uniqueFileCount === 1 && summary.readAnonCount === 0 && summary.readCount >= 2) {
@@ -408,7 +573,10 @@ export function formatToolSubFoldDisplay(
       effectiveReadCount > 0 ? t('message.tools.digest.readFiles', { count: effectiveReadCount }) : undefined
     const searchPart = t('message.tools.digest.searches', { count: summary.searchCount })
     const primary = readPart ? `${readPart}${t('message.tools.digest.separator')}${searchPart}` : searchPart
-    const mixedSamples = mergeUnique(readFileNames.slice(0, 2), summary.searchQueries.slice(0, 1), MAX_DISPLAY_PREVIEWS)
+    const mixedSamples = dedupeLimited(
+      [...readFileNames.slice(0, 2), ...summary.searchQueries.slice(0, 1)],
+      MAX_DISPLAY_PREVIEWS
+    )
     const preview =
       summary.runningCount > 0 && summary.activeDetail
         ? summary.activeDetail

@@ -211,6 +211,26 @@ describe('ToolBlockGroupContent', () => {
     })
     spy.mockRestore()
   })
+
+  it('skips shell classification IPC for isolated singletons and multi-line or oversized scripts', async () => {
+    const spy = vi.spyOn(ipcApi, 'request')
+
+    render(
+      <ToolBlockGroupContent
+        items={[
+          makeItem('g1', { name: 'Bash', phase: 'done', input: { command: 'git status' } }),
+          makeItem('e1', { name: 'Edit', phase: 'done', input: { file_path: 'a.ts' } }),
+          makeItem('g2', { name: 'Bash', phase: 'done', input: { command: 'git status\ngit diff' } }),
+          makeItem('g3', { name: 'Bash', phase: 'done', input: { command: `echo ${'x'.repeat(17 * 1024)}` } })
+        ]}
+      />
+    )
+
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(spy).not.toHaveBeenCalled()
+    spy.mockRestore()
+  })
 })
 
 it('promotes adjacent reads into a calm sub-fold, pins parent open when sub-fold opens, and persists across remount', () => {

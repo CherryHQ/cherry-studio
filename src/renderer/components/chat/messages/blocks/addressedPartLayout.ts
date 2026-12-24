@@ -11,8 +11,8 @@ import type { PlaceholderStatus } from './PlaceholderBlock'
 import { digestToolItem, mergeToolGroupDigest, type ToolGroupDigest } from './toolGroupDigest'
 import {
   canMergeToolSubFolds,
+  classifyAddressedProcessTool,
   mergeToolSubFoldSummary,
-  summarizeToolSubFoldItem,
   type ToolSubFoldSummary
 } from './toolGroupFold'
 
@@ -26,6 +26,12 @@ export type ProcessDisplayUnit =
       readonly kind: 'tool-subfold'
       readonly key: string
       readonly summary: ToolSubFoldSummary
+      readonly first: ToolRenderItem
+      readonly items: Range<ToolRenderItem>
+    }
+  | {
+      readonly kind: 'shell-run'
+      readonly key: string
       readonly first: ToolRenderItem
       readonly items: Range<ToolRenderItem>
     }
@@ -67,6 +73,14 @@ export interface PartLayout {
 }
 
 function joinDisplayUnits(left: ProcessDisplayUnit, right: ProcessDisplayUnit): ProcessDisplayUnit | undefined {
+  if (left.kind === 'shell-run' && right.kind === 'shell-run') {
+    return {
+      kind: 'shell-run',
+      key: left.key,
+      first: left.first,
+      items: concat(left.items, right.items)!
+    }
+  }
   if (
     left.kind !== 'tool-subfold' ||
     right.kind !== 'tool-subfold' ||
@@ -171,14 +185,16 @@ export function layoutPart(
   const isBackground = isToolUIPart(part) && Boolean(isBackgroundProcessPart?.(part))
   const hasUnsettledPart = isUnsettledProcessPart(part, tool, isBackgroundProcessPart)
   const digest = tool && !isBackground ? digestToolItem(tool) : undefined
-  const subfoldSummary = kind === 'process' && tool ? summarizeToolSubFoldItem(tool, isBackground) : undefined
+  const classified = kind === 'process' && tool ? classifyAddressedProcessTool(tool, isBackground) : undefined
   const displayUnits: Runs<ProcessDisplayUnit> | undefined =
     kind === 'process'
       ? {
           first:
-            subfoldSummary && tool
-              ? { kind: 'tool-subfold', key, summary: subfoldSummary, first: tool, items: single(key, tool) }
-              : { kind: 'entry', key, entry }
+            classified?.kind === 'subfold' && tool
+              ? { kind: 'tool-subfold', key, summary: classified.summary, first: tool, items: single(key, tool) }
+              : classified?.kind === 'shell-run' && tool
+                ? { kind: 'shell-run', key, first: tool, items: single(key, tool) }
+                : { kind: 'entry', key, entry }
         }
       : undefined
   const run: HistoryRun = {

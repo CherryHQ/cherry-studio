@@ -4,6 +4,7 @@ import i18n from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
+import { ipcApi } from '@renderer/ipc'
 import { MessageProjectionService } from '@renderer/services/aiTransport/MessageProjectionService'
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 import { WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
@@ -444,4 +445,39 @@ it('separates settled same-type sub-folds across commentary paragraphs while fol
   expect(subfolds[1]).toHaveTextContent('status, diff')
   // Edit remains flat and directly visible without a sub-fold.
   expect(screen.getByText('a.ts', { selector: 'span' })).toBeVisible()
+})
+
+it('defers addressed shell IPC while live group is collapsed and folds adjacent same-program Bash on expand', async () => {
+  const parts = [
+    { ...shell, toolCallId: 'g1', preliminary: false, input: { command: 'git status' }, output: 'clean' },
+    { ...shell, toolCallId: 'g2', preliminary: false, input: { command: 'cd /repo && git diff' }, output: '' }
+  ] as CherryMessagePart[]
+  const { reader, stop } = await project(parts)
+  const spy = vi.spyOn(ipcApi, 'request').mockResolvedValueOnce([
+    { program: 'git', detail: 'status' },
+    { program: 'git', detail: 'diff' }
+  ] as never)
+  try {
+    render(
+      <ProjectionReaderProvider reader={reader}>
+        {tree(parts, { live: true, expandLiveToolSteps: false })}
+      </ProjectionReaderProvider>
+    )
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(spy).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByTestId('live-tool-group-header'))
+    await waitFor(() => {
+      const subfold = screen.getByTestId('tool-subfold-trigger')
+      expect(subfold).toHaveTextContent(
+        i18n.t('message.tools.digest.shellProgramCommands', { program: 'git', count: 2 })
+      )
+      expect(subfold).toHaveTextContent('status, diff')
+    })
+    expect(spy).toHaveBeenCalledTimes(1)
+  } finally {
+    spy.mockRestore()
+    stop()
+  }
 })

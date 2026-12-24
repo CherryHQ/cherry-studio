@@ -8,6 +8,7 @@ import type { ToolRenderItem } from '../../tools/toolResponse'
 import { clearShellCommandProgramCache, seedShellCommandProgramCache } from '../shellCommandProgram'
 import {
   canMergeToolSubFolds,
+  collectAdjacentShellInputs,
   foldToolItems,
   formatToolSubFoldDisplay,
   mergeToolSubFoldSummary,
@@ -202,5 +203,38 @@ describe('toolGroupFold', () => {
     expect(left.readPaths).toEqual(['src/a.ts', 'src/b.ts'])
     expect(left.readCount).toBe(3)
     expect(left.searchCount).toBe(1)
+  })
+
+  it('deduplicates identical basenames from different directories in explore previews', () => {
+    const folds = foldToolItems([
+      makeItem('r1', { canonical: { kind: 'read', filePath: 'src/a/index.ts' } }),
+      makeItem('r2', { canonical: { kind: 'read', filePath: 'src/b/index.ts' } })
+    ])
+    expect(folds).toHaveLength(1)
+    if (folds[0].kind === 'subfold') {
+      expect(formatToolSubFoldDisplay(folds[0].summary, t)).toEqual({
+        primary: 'Read 2 files',
+        preview: 'index.ts +1'
+      })
+    }
+  })
+
+  it('only collects contiguous 2+ single-line bounded shell commands for IPC classification', () => {
+    const oversized = `echo ${'x'.repeat(17 * 1024)}`
+    const inputs = collectAdjacentShellInputs([
+      makeItem('s-solo', { name: 'Bash', canonical: { kind: 'shell', command: 'git status' } }),
+      makeItem('e1', { canonical: { kind: 'edit', filePath: 'src/a.ts' } }),
+      makeItem('s-multi', { name: 'Bash', canonical: { kind: 'shell', command: 'git status\ngit diff' } }),
+      makeItem('s-big', { name: 'Bash', canonical: { kind: 'shell', command: oversized } }),
+      makeItem('s-bg', { name: 'Bash', canonical: { kind: 'shell', command: 'sleep 10 &' } }),
+      makeItem('s1', { name: 'Bash', canonical: { kind: 'shell', command: 'git status' } }),
+      makeItem('s2', { name: 'Bash', canonical: { kind: 'shell', command: 'git diff' } }),
+      makeItem('s3', { name: 'Bash', canonical: { kind: 'shell', command: 'git log -n 5' } })
+    ])
+    expect(inputs).toEqual([
+      { command: 'git status', dialect: 'bash' },
+      { command: 'git diff', dialect: 'bash' },
+      { command: 'git log -n 5', dialect: 'bash' }
+    ])
   })
 })

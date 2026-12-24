@@ -5,7 +5,6 @@ import { ipcApi } from '@renderer/ipc'
 import {
   clearShellCommandProgramCache,
   getCachedShellCommandProgram,
-  hasCachedShellCommandProgram,
   preheatShellCommandPrograms,
   seedShellCommandProgramCache
 } from '../shellCommandProgram'
@@ -28,7 +27,6 @@ describe('shellCommandProgram renderer cache & IPC preheat', () => {
       .mockResolvedValueOnce([{ program: 'git', detail: 'status' }, { program: 'git', detail: 'diff' }, null] as never)
 
     expect(getCachedShellCommandProgram('git status')).toBeUndefined()
-    expect(hasCachedShellCommandProgram('git status')).toBe(false)
 
     const changed = await preheatShellCommandPrograms([
       { command: 'git status' },
@@ -50,10 +48,12 @@ describe('shellCommandProgram renderer cache & IPC preheat', () => {
     expect(getCachedShellCommandProgram('git status')).toEqual({ program: 'git', detail: 'status' })
     expect(getCachedShellCommandProgram('cd /repo && git diff')).toEqual({ program: 'git', detail: 'diff' })
     expect(getCachedShellCommandProgram('pnpm lint && git status')).toBeUndefined()
-    expect(hasCachedShellCommandProgram('pnpm lint && git status')).toBe(true)
 
-    // Already-cached commands issue no further IPC requests.
-    const second = await preheatShellCommandPrograms([{ command: 'git status' }])
+    // Already-cached commands (including null classifications) issue no further IPC requests.
+    const second = await preheatShellCommandPrograms([
+      { command: 'git status' },
+      { command: 'pnpm lint && git status' }
+    ])
     expect(second).toBe(false)
     expect(requestMock).toHaveBeenCalledTimes(1)
   })

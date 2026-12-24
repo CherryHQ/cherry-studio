@@ -17,7 +17,6 @@ const MAX_BATCH_SIZE = 128
 const cache = new Map<string, ShellCommandProgram | null>()
 const pending = new Map<string, { command: string; dialect: ShellCommandDialect }>()
 const inflight = new Map<string, Promise<void>>()
-const missWaiters = new Set<() => void>()
 let pendingFlushPromise: Promise<void> | undefined
 
 function makeCacheKey(command: string, dialect: ShellCommandDialect): string {
@@ -56,7 +55,6 @@ function scheduleFlush(): Promise<void> {
       }
 
       const run = async () => {
-        let resolvedNonNull = false
         for (let offset = 0; offset < entries.length; offset += MAX_BATCH_SIZE) {
           const chunk = entries.slice(offset, offset + MAX_BATCH_SIZE)
           try {
@@ -65,20 +63,13 @@ function scheduleFlush(): Promise<void> {
             })
             for (let i = 0; i < chunk.length; i++) {
               const [key] = chunk[i]
-              const value = results[i] ?? null
-              if (value) resolvedNonNull = true
-              cacheSet(key, value)
+              cacheSet(key, results[i] ?? null)
             }
           } catch {
             // Leave entries uncached if IPC is unavailable (e.g. non-Electron test hosts).
           } finally {
             for (const [key] of chunk) inflight.delete(key)
           }
-        }
-        if (resolvedNonNull && missWaiters.size > 0) {
-          const waiters = [...missWaiters]
-          missWaiters.clear()
-          for (const notify of waiters) notify()
         }
         resolve()
       }
@@ -90,46 +81,17 @@ function scheduleFlush(): Promise<void> {
   return pendingFlushPromise
 }
 
-export function hasCachedShellCommandProgram(
-  command: string | undefined,
-  dialect: ShellCommandDialect = 'bash'
-): boolean {
-  const trimmed = command?.trim()
-  if (!trimmed) return true
-  return cache.has(makeCacheKey(trimmed, dialect))
-}
-
 /**
- * Synchronously reads a cached main-process tree-sitter shell classification.
- * On a cache miss, schedules a microtask-batched IPC lookup and returns `undefined`.
+ * Pure synchronous lookup of a cached main-process tree-sitter shell classification.
+ * Returns `undefined` on a cache miss or when the command is not foldable.
  */
 export function getCachedShellCommandProgram(
   command: string | undefined,
-  dialect: ShellCommandDialect = 'bash',
-  enqueueOnMiss = true
+  dialect: ShellCommandDialect = 'bash'
 ): ShellCommandProgram | undefined {
   const trimmed = command?.trim()
   if (!trimmed) return undefined
-  const key = makeCacheKey(trimmed, dialect)
-  const value = cacheGet(key)
-  if (value !== undefined) return value ?? undefined
-  if (enqueueOnMiss && !inflight.has(key) && !pending.has(key)) {
-    pending.set(key, { command: trimmed, dialect })
-    void scheduleFlush()
-  }
-  return undefined
-}
-
-/** Registers a one-shot callback invoked when the next non-null shell classification batch lands. */
-export function subscribeNextShellClassification(notify: () => void): () => void {
-  missWaiters.add(notify)
-  return () => {
-    missWaiters.delete(notify)
-  }
-}
-
-export function hasPendingShellClassifications(): boolean {
-  return pending.size > 0 || inflight.size > 0
+  return cacheGet(makeCacheKey(trimmed, dialect)) ?? undefined
 }
 
 /**
@@ -177,16 +139,18 @@ export async function preheatShellCommandPrograms(
 export function usePreheatedShellPrograms(inputs: readonly ShellCommandClassificationInput[]): number {
   const [revision, setRevision] = useState(0)
 
-  const missingKey = inputs
-    .map((item) => {
+  let missingKey = ''
+  if (inputs.length) {
+    const seen = new Set<string>()
+    for (const item of inputs) {
       const trimmed = item.command.trim()
-      if (!trimmed) return ''
-      const dialect = item.dialect ?? 'bash'
-      const key = makeCacheKey(trimmed, dialect)
-      return cache.has(key) ? '' : key
-    })
-    .filter(Boolean)
-    .join('\n')
+      if (!trimmed) continue
+      const key = makeCacheKey(trimmed, item.dialect ?? 'bash')
+      if (cache.has(key) || seen.has(key)) continue
+      seen.add(key)
+      missingKey = missingKey ? `${missingKey}\n${key}` : key
+    }
+  }
 
   useEffect(() => {
     if (!missingKey) return
@@ -220,6 +184,5 @@ export function clearShellCommandProgramCache(): void {
   cache.clear()
   pending.clear()
   inflight.clear()
-  missWaiters.clear()
   pendingFlushPromise = undefined
 }

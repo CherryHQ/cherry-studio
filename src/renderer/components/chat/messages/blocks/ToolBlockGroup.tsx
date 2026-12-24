@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
-import type { Range } from '@renderer/utils/message/projectionRange'
+import { collect, type Range } from '@renderer/utils/message/projectionRange'
 
 import ToolPartRenderer from '../tools/frame/ToolPartRenderer'
 import { projectToolCall } from '../tools/model/projectToolCall'
@@ -14,11 +14,13 @@ import { useBackgroundShellPartMatcher } from './BackgroundShellContext'
 import BlockErrorFallback from './BlockErrorFallback'
 import { ToolPartScopeProvider, useMessagePartsScopeId } from './MessagePartsContext'
 import { ProcessDisclosure } from './MessageProcessGroup'
-import { type ShellCommandClassificationInput, usePreheatedShellPrograms } from './shellCommandProgram'
+import { PartRange } from './PartRange'
+import { usePreheatedShellPrograms } from './shellCommandProgram'
 import {
-  extractClassifiableShellInput,
+  collectAdjacentShellInputs,
   foldToolItems,
   formatToolSubFoldDisplay,
+  type ToolDisplayFold,
   type ToolSubFoldSummary
 } from './toolGroupFold'
 
@@ -91,16 +93,16 @@ function SubFoldIcon({ summary }: { summary: ToolSubFoldSummary }) {
   return <FileSearch aria-hidden="true" className={iconClassName} />
 }
 
+const renderToolRow = (item: ToolRenderItem) => <ToolBlockGroupRow key={item.id} item={item} />
+
 export const ToolSubFold = React.memo(function ToolSubFold({
   summary,
   firstItem,
-  items,
-  children
+  items
 }: {
   summary: ToolSubFoldSummary
   firstItem: ToolRenderItem
   items: readonly ToolRenderItem[] | Range<ToolRenderItem>
-  children: () => React.ReactNode
 }) {
   const { t } = useTranslation()
   const containsChild = React.useCallback(
@@ -108,6 +110,15 @@ export const ToolSubFold = React.memo(function ToolSubFold({
       const colon = leafKey.indexOf(':')
       return colon >= 0 && containsToolLeaf(items, leafKey.slice(colon + 1))
     },
+    [items]
+  )
+  const renderItems = React.useCallback(
+    () =>
+      'item' in items || 'left' in items ? (
+        <PartRange range={items} render={renderToolRow} />
+      ) : (
+        items.map((item) => <ToolBlockGroupRow key={item.id} item={item} />)
+      ),
     [items]
   )
   const { primary, preview } = formatToolSubFoldDisplay(summary, t, firstItem)
@@ -129,40 +140,53 @@ export const ToolSubFold = React.memo(function ToolSubFold({
           {preview && <span className="min-w-0 truncate text-foreground-tertiary">{preview}</span>}
         </span>
       )}>
-      {children}
+      {renderItems}
     </ProcessDisclosure>
   )
 })
 
+function useFoldedToolItems(
+  items: readonly ToolRenderItem[],
+  isBackgroundItem?: (item: ToolRenderItem) => boolean
+): ToolDisplayFold[] {
+  const shellInputs = React.useMemo(
+    () => collectAdjacentShellInputs(items, isBackgroundItem),
+    [isBackgroundItem, items]
+  )
+  const shellRevision = usePreheatedShellPrograms(shellInputs)
+  return React.useMemo(
+    () => foldToolItems(items, isBackgroundItem),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- re-evaluate folds once main-process tree-sitter classification lands
+    [isBackgroundItem, items, shellRevision]
+  )
+}
+
+function renderToolFold(fold: ToolDisplayFold): React.ReactNode {
+  return fold.kind === 'single' ? (
+    <ToolBlockGroupRow key={fold.key} item={fold.item} />
+  ) : (
+    <ToolSubFold key={fold.key} summary={fold.summary} firstItem={fold.items[0]} items={fold.items} />
+  )
+}
+
+/**
+ * Classifies and folds a contiguous run of 2+ completed single-line shell tools
+ * inside an expanded addressed live process group without invalidating `foldLayout`.
+ */
+export const AddressedShellRun = React.memo(function AddressedShellRun({ items }: { items: Range<ToolRenderItem> }) {
+  const list = React.useMemo(() => collect(items), [items])
+  const folds = useFoldedToolItems(list)
+  return <>{folds.map(renderToolFold)}</>
+})
+
 export const ToolBlockGroupContent = React.memo(function ToolBlockGroupContent({ items }: { items: ToolRenderItem[] }) {
   const isBackgroundPart = useBackgroundShellPartMatcher()
-  const shellInputs = React.useMemo(() => {
-    const inputs: ShellCommandClassificationInput[] = []
-    for (const item of items) {
-      const shell = extractClassifiableShellInput(item.view, !!item.part && isBackgroundPart(item.part))
-      if (shell) inputs.push(shell)
-    }
-    return inputs
-  }, [isBackgroundPart, items])
-  const shellRevision = usePreheatedShellPrograms(shellInputs)
-  const folds = React.useMemo(
-    () => foldToolItems(items, (item) => !!item.part && isBackgroundPart(item.part)),
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- re-evaluate folds once main-process tree-sitter classification lands
-    [isBackgroundPart, items, shellRevision]
+  const isBackgroundItem = React.useCallback(
+    (item: ToolRenderItem) => !!item.part && isBackgroundPart(item.part),
+    [isBackgroundPart]
   )
-  return (
-    <div className="tool-block-group-content flex w-full flex-col gap-2">
-      {folds.map((fold) =>
-        fold.kind === 'single' ? (
-          <ToolBlockGroupRow key={fold.key} item={fold.item} />
-        ) : (
-          <ToolSubFold key={fold.key} summary={fold.summary} firstItem={fold.items[0]} items={fold.items}>
-            {() => fold.items.map((item) => <ToolBlockGroupRow key={item.id} item={item} />)}
-          </ToolSubFold>
-        )
-      )}
-    </div>
-  )
+  const folds = useFoldedToolItems(items, isBackgroundItem)
+  return <div className="tool-block-group-content flex w-full flex-col gap-2">{folds.map(renderToolFold)}</div>
 })
 
 const ScopedToolItem = React.memo(function ScopedToolItem({ item }: { item: ToolRenderItem }) {
