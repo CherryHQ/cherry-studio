@@ -363,6 +363,8 @@ export class DurableProjection {
         : this.acceptInputFacts(previousState.inputs, publication?.changes ?? [])
     const live = view.docs['pi.live'] as LiveState | undefined
     const completion = publication && this.advanceRun(live?.run, inputs, publication.type, view.entries.at(-1)?.id)
+    // Pi puts the current head marker first. A new boundary hides history without retracting its messages.
+    const headChanged = view.entries[0]?.head !== this.committed?.entries[0]?.head
     const content = this.committedContent(view.entries)
     const generation = live?.generation
     const previous = this.preview
@@ -415,11 +417,11 @@ export class DurableProjection {
           modelRetry: { modelId: retry.model, attempt: retry.nextAttempt, reason: retry.error }
         })
     }
-    // A run start sends a snapshot so observers see its inputs and activity in one frame; so do the first
-    // publication and a reset. Other updates carry only changes.
+    // A run start sends a snapshot so observers see its inputs and activity in one frame.
     const messages =
       publication?.type === 'snapshot' ||
       reset ||
+      headChanged ||
       (previousState.activity.state !== 'active' && activity.state === 'active') ||
       previousState.activity.state === 'unknown'
         ? undefined
