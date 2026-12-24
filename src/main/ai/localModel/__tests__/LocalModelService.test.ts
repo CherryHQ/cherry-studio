@@ -3,7 +3,7 @@ import os from 'node:os'
 
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, type TestContext, vi } from 'vitest'
 
 import { LocalModelReleaseSchema } from '@cherrystudio/provider-registry'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
@@ -303,6 +303,26 @@ it('reports the machine the fit ratings were computed for, falling back to CPU w
   expect(host.engines).toContainEqual({ backend: host.backend, status: 'available' })
 })
 
+async function stubRadeonHost(
+  onTestFinished: TestContext['onTestFinished'],
+  { gpuName, platform, total, free }: { gpuName: string; platform: string; total: number; free: number }
+) {
+  const gib = 1024 ** 3
+  const acceleration = await import('../acquisition/llamaAcceleration')
+  vi.stubGlobal('process', { ...process, platform, arch: 'x64', availableMemory: () => free * gib })
+  const mocks = [
+    vi.spyOn(os, 'totalmem').mockReturnValue(total * gib),
+    vi.spyOn(acceleration, 'detectLlamaAcceleration').mockResolvedValue('vulkan'),
+    vi.spyOn(acceleration, 'availableLlamaAccelerators').mockReturnValue(['vulkan']),
+    vi.spyOn(acceleration, 'readGpu').mockResolvedValue({ name: gpuName, vendor: 'amd' }),
+    vi.spyOn(acceleration, 'readLlamaGpuMemory').mockResolvedValue({ kind: 'shared' })
+  ]
+  onTestFinished(() => {
+    for (const mock of mocks) mock.mockRestore()
+    vi.unstubAllGlobals()
+  })
+}
+
 it.for([
   {
     gpuName: 'Strix [Radeon 880M / 890M]',
@@ -321,20 +341,7 @@ it.for([
 ])(
   'ranks only fitting desktop presets on $gpuName',
   async ({ gpuName, platform, total, free, expected }, { onTestFinished }) => {
-    const gib = 1024 ** 3
-    const acceleration = await import('../acquisition/llamaAcceleration')
-    vi.stubGlobal('process', { ...process, platform, arch: 'x64', availableMemory: () => free * gib })
-    const mocks = [
-      vi.spyOn(os, 'totalmem').mockReturnValue(total * gib),
-      vi.spyOn(acceleration, 'detectLlamaAcceleration').mockResolvedValue('vulkan'),
-      vi.spyOn(acceleration, 'availableLlamaAccelerators').mockReturnValue(['vulkan']),
-      vi.spyOn(acceleration, 'readGpu').mockResolvedValue({ name: gpuName, vendor: 'amd' }),
-      vi.spyOn(acceleration, 'readLlamaGpuMemory').mockResolvedValue({ kind: 'shared' })
-    ]
-    onTestFinished(() => {
-      for (const mock of mocks) mock.mockRestore()
-      vi.unstubAllGlobals()
-    })
+    await stubRadeonHost(onTestFinished, { gpuName, platform, total, free })
     const { models } = await localModelService.listModels()
     const choices = models
       .filter((model) => model.memory?.fit === 'recommended')
@@ -350,16 +357,13 @@ it.for([
 
 it('does not charge an already loaded model against its own remaining free memory', async ({ onTestFinished }) => {
   const id = 'qwen3.6-35b-a3b-iq4_xs'
-  vi.stubGlobal('process', { ...process, platform: 'linux', arch: 'x64', availableMemory: () => 1024 ** 3 })
-  onTestFinished(() => {
-    vi.unstubAllGlobals()
-  })
-  const { releaseId, release } = chatCandidates().get(id)!.bundle
+  await stubRadeonHost(onTestFinished, { gpuName: 'Radeon 890M', platform: 'linux', total: 58, free: 1 })
+  const { releaseId } = chatCandidates().get(id)!.bundle
   const memory = {
     mode: 'balanced',
     fit: 'recommended',
     slots: 4,
-    contextSize: release.contextSize,
+    contextSize: 32_768,
     backend: 'vulkan',
     bytes: 22 * 1024 ** 3,
     budgetBytes: 27 * 1024 ** 3
@@ -384,13 +388,22 @@ it('does not charge an already loaded model against its own remaining free memor
   }
 })
 
-it('keeps cloud priorities within the current unified-memory budget', async ({ onTestFinished }) => {
-  vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', availableMemory: () => 15 * 1024 ** 3 })
-  const total = vi.spyOn(os, 'totalmem').mockReturnValue(32 * 1024 ** 3)
+function stubMetalHost(onTestFinished: TestContext['onTestFinished'], totalGiB: number, freeGiB: number) {
+  vi.stubGlobal('process', {
+    ...process,
+    platform: 'darwin',
+    arch: 'arm64',
+    availableMemory: () => freeGiB * 1024 ** 3
+  })
+  const total = vi.spyOn(os, 'totalmem').mockReturnValue(totalGiB * 1024 ** 3)
   onTestFinished(() => {
     total.mockRestore()
     vi.unstubAllGlobals()
   })
+}
+
+it('keeps cloud priorities within the current unified-memory budget', async ({ onTestFinished }) => {
+  stubMetalHost(onTestFinished, 32, 15)
   const cachedSpy = vi.spyOn(recommendations, 'recommendationsFor').mockReturnValueOnce(
     new Map([
       ['qwen3.5-9b-q4_k_m', { id: 'qwen3.5-9b-q4_k_m', fit: 'recommended', priority: 1, contextSize: 32_768 }],
@@ -424,12 +437,7 @@ it('keeps cloud priorities within the current unified-memory budget', async ({ o
 })
 
 it('withdraws the MiniCPM5 recommendation while another app consumes unified memory', async ({ onTestFinished }) => {
-  vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', availableMemory: () => 6 * 1024 ** 3 })
-  onTestFinished(() => {
-    vi.unstubAllGlobals()
-  })
-  const total = vi.spyOn(os, 'totalmem').mockReturnValue(32 * 1024 ** 3)
-  onTestFinished(() => total.mockRestore())
+  stubMetalHost(onTestFinished, 32, 6)
   const { models, host } = await localModelService.listModels()
   expect(host.availableBytes).toBe(6 * 1024 ** 3)
   expect(models.find(({ id }) => id === 'minicpm5-15b-a2.5b-q4_k_m')).toMatchObject({
@@ -447,12 +455,7 @@ it('lists Qwen4 quantizations without a hardware recommendation and evaluates th
 })
 
 it('includes dynamic cloud GGUF models in listModels and resolves their bundle status', async ({ onTestFinished }) => {
-  vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', availableMemory: () => 64 * 1024 ** 3 })
-  const total = vi.spyOn(os, 'totalmem').mockReturnValue(96 * 1024 ** 3)
-  onTestFinished(() => {
-    total.mockRestore()
-    vi.unstubAllGlobals()
-  })
+  stubMetalHost(onTestFinished, 96, 64)
   const dynamicId = 'qwen4-35b-a3b-ud-q4_k_m'
   const release = LocalModelReleaseSchema.parse({
     modelId: 'qwen4',
@@ -541,6 +544,7 @@ it('reads the new candidate when a dynamic model changes while idle', async () =
 it('lists independent releases and refreshes metadata only for matching weights and settings', async ({
   onTestFinished
 }) => {
+  stubMetalHost(onTestFinished, 32, 15)
   const source = chatCandidates().get('lfm2.5-1.2b-q4_k_m')!.bundle.release
   const id = 'versioned-gguf'
   const release = { ...source, id, preset: false }
