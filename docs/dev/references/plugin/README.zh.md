@@ -33,3 +33,9 @@ sources:
 应用目前通过静态导入注册 VCS 和 GitHub 的[服务端入口](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)和 [UI 入口](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)，由[应用构建配置](../../../../electron.vite.config.ts)解析工作区模块。声明 peer 本身不会将模块排除在构建产物之外，也不会提供运行时加载机制。
 
 [外部插件包加载器](../../../../src/main/features/plugins/PluginManagerService.ts)从 `plugin.json` 读取 UI 扩展声明，不会为已安装的 UI 插件解析任意 npm 导入。若要独立分发，插件需要自行打包内部依赖，并通过兼容的宿主解析共享模块及其子路径。
+
+## 不变量
+
+- `INV-PLUGIN-01` — `@cherrystudio/plugin-sdk` 仅暴露封闭的宿主自有子路径导出，保持 `src/shared`、`src/ui` 与 `src/server` 与禁止的运行时或宿主导入隔离，并使其直接依赖与 `pnpm-lock.yaml` 保持一致。（执行保障：`packages/plugin-sdk/tests/boundary/dependencies.test.ts`）
+- `INV-PLUGIN-02` — 内置插件（`plugins/vcs`、`plugins/github`）强制执行独立的服务端与 UI TypeScript 边界：不允许使用宿主路径别名，服务端入口禁用 DOM 全局对象，UI 入口禁用 Node 全局对象。（执行保障：`plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts`、`plugins/github/src/server/__tests__/moduleBoundaries.test.ts`）
+- `INV-PLUGIN-03` — `PluginManagerService` 将官方插件安装授权绑定到单个发起者、访问摘要与提交哈希，拒绝过期或已撤销的预览，并拒绝覆盖磁盘上冲突的归档字节。（执行保障：`src/main/features/plugins/__tests__/PluginManagerService.test.ts`）

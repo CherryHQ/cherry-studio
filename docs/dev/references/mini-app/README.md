@@ -8,9 +8,18 @@ sources:
 
 # Mini App Reference
 
+English | [中文](README.zh.md)
+
 A **mini app** is a static web app shipped as a `.miniapp` package (a zip with a `manifest.json` at its root). Cherry Studio installs it locally, serves it from `cherry-miniapp://<appId>/` inside a sandboxed `<webview>`, and exposes host capabilities through one global: `window.cherry`.
 
 This is the author-facing contract. It describes what you can call, what is enforced, and what will not work — not how the host implements it.
+
+## Invariants
+
+- `INV-MINI-APP-01` — Mini apps execute inside an opaque-origin `<webview>` whose network policy allows only the app's own `cherry-miniapp://<appId>/` origin (plus guest DevTools frontend), blocks all direct external hosts, and cancels all browser downloads. (Enforced by: `src/main/features/miniApp/runtime/__tests__/network.test.ts`, `src/main/features/miniApp/runtime/__tests__/protocol.test.ts`)
+- `INV-MINI-APP-02` — `cherry.d.ts`, `MINI_APP_METHODS`, and the guest preload bridge expose the exact same routed method set and frozen `CherryErrorName` error set without drift. (Enforced by: `src/main/features/miniApp/runtime/__tests__/apiSurface.test.ts`, `src/preload/__tests__/miniAppBridge.test.ts`)
+- `INV-MINI-APP-03` — Every gated `window.cherry.*` capability requires a matching manifest declaration and active user grant; permission diffs surface newly required capabilities and added network hosts before updates apply. (Enforced by: `src/main/features/miniApp/__tests__/grants.test.ts`, `src/main/features/miniApp/runtime/__tests__/bridge.test.ts`)
+- `INV-MINI-APP-04` — Permission changes, updates, and uninstalls run under `withAppQuiesced`, which marks the app quiescing first, rejects new capability calls and re-attaches, evicts or destroys active guests, and always clears the quiescing mark in cleanup. (Enforced by: `src/main/features/miniApp/runtime/__tests__/MiniAppRuntimeService.quiesce.test.ts`)
 
 ## Documents
 

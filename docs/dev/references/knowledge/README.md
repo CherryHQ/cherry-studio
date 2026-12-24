@@ -8,9 +8,17 @@ sources:
 
 # Knowledge Reference
 
+English | [中文](README.zh.md)
+
 This is the entry point for the current Knowledge domain: SQLite-backed base
 and item state, Knowledge-owned source files, per-base derived indexes, durable
 ingestion jobs, renderer IPC, and agent retrieval tools.
+
+## Invariants
+
+- `INV-KNOWLEDGE-01` — Knowledge item storage normalizes and validates relative source paths as POSIX paths so traversal segments or backslashes cannot escape the knowledge base storage boundary. (Enforced by: `src/main/features/knowledge/__tests__/pathStorage.test.ts`, `src/main/features/knowledge/__tests__/pathStorage.win32.test.ts`)
+- `INV-KNOWLEDGE-02` — Adding items resolves conflicts per item type and source key (keying URL items on raw URLs and applying last-wins deduplication within a batch) before mutating or replacing existing entries. (Enforced by: `src/main/features/knowledge/ingestion/__tests__/addConflicts.test.ts`)
+- `INV-KNOWLEDGE-03` — Subtree deletion rolls back ancestor and descendant database state atomically when any rollup update fails, preserving deletion rows for durable job retry until all blocked descendants clear. (Enforced by: `src/main/features/knowledge/tasks/__tests__/deleteSubtreeJobHandler.integration.test.ts`)
 
 | Document | What it covers |
 |---|---|

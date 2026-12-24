@@ -3,13 +3,5 @@
   "defaults": {
     "domainReadmeMaxWords": 1500
   },
-  "baselines": {
-    "docs/dev/references/binary-manager/README.md": 4063,
-    "docs/dev/references/chat/README.md": 2428,
-    "docs/dev/references/data/README.md": 1505,
-    "docs/dev/references/i18n/README.md": 1581,
-    "docs/dev/references/logging/README.md": 3170,
-    "docs/dev/references/utility-process/README.md": 1653,
-    "docs/dev/references/window-manager/README.md": 1903
-  }
+  "baselines": {}
 }

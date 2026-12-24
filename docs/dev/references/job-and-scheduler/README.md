@@ -7,7 +7,15 @@ sources:
 
 # Job & Scheduler
 
+English | [中文](README.zh.md)
+
 Cherry Studio unified background job + time-scheduling system.
+
+## Invariants
+
+- `INV-JOB-01` — Startup recovery honors each job's persisted recovery policy (`abandon`, `retry`, `singleton`) and never resets or cancels jobs already executing in the current process, preventing double-dispatch across the quiet window. (Enforced by: `src/main/core/job/__tests__/JobManager.integration.test.ts`, `src/main/core/job/runtime/__tests__/recovery.test.ts`)
+- `INV-JOB-02` — Queue concurrency caps count only `running` rows under serialized write transactions (`DbService.withWriteTx`), while resource serialization across restarts requires a handler-owned Layer 3 business mutex rather than queue `concurrency=1` alone. (Enforced by: `src/main/core/job/__tests__/JobManager.integration.test.ts`, `src/main/core/job/__tests__/JobManager.pause.test.ts`)
+- `INV-JOB-03` — `SchedulerService` enforces unique schedule IDs (re-registration replaces the previous entry), keeps unregistration idempotent, and disposes owned timers cleanly on unregister or service stop. (Enforced by: `src/main/core/scheduler/__tests__/SchedulerService.test.ts`)
 
 | Doc | What it covers | Audience |
 |---|---|---|

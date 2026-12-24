@@ -8,7 +8,15 @@ sources:
 
 # Testing Reference
 
+English | [中文](README.zh.md)
+
 Testing policy and harnesses for Cherry Studio: what makes a test worth writing and how to exercise each layer of the app, from renderer UI down to the SQLite data layer.
+
+## Invariants
+
+- `INV-TESTING-01` — SQLite-backed main-process tests use `setupTestDatabase()` with production migrations, `PRAGMA foreign_keys = ON`, FTS5 virtual tables, and clean per-test table truncation rather than hand-rolled schemas. (Enforced by: `tests/helpers/db/__tests__/testDatabase.test.ts`)
+- `INV-TESTING-02` — Populated-database migration tests replay production migrations against realistic seeded databases to verify schema upgrades preserve existing data without corruption. (Enforced by: `src/main/data/db/__tests__/applyMigrations.populated.test.ts`)
+- `INV-TESTING-03` — AI pipeline integration tests exercise real local HTTP wire traffic through `setupAiPipeline` and isolate fixtures and recorded requests across tests rather than asserting against fixture-only mocks. (Enforced by: `tests/helpers/ai/__tests__/setupAiPipeline.test.ts`)
 
 | Document | Purpose |
 | --- | --- |

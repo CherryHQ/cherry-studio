@@ -6,9 +6,17 @@ sources:
 
 # Performance Diagnostics
 
+English | [中文](README.zh.md)
+
 Opt-in performance instrumentation for the main process, gated by the `CS_DIAGNOSTICS` env var. Default off → zero overhead in a normal run.
 
 The facility lives in [`src/main/core/diagnostics.ts`](../../../../src/main/core/diagnostics.ts); individual probes live next to the code they measure and check the same `DIAGNOSTICS_ENABLED` flag.
+
+## Invariants
+
+- `INV-DIAGNOSTICS-01` — Main-process performance instrumentation is strictly opt-in behind `DIAGNOSTICS_ENABLED` (`CS_DIAGNOSTICS`); when unset, normal runs incur zero diagnostic overhead and emit no profiler or slow-event output. (Enforced by: `src/main/core/diagnostics.ts#DIAGNOSTICS_ENABLED`, `src/main/data/api/core/__tests__/ApiServer.test.ts`)
+- `INV-DIAGNOSTICS-02` — All slow-event thresholds are centralized in `SLOW_THRESHOLD_MS` (`dbQuery`, `ipcHandler`, `dataApiRequest`), and DataApi diagnostics record only monotonic request duration without leaking dev-only handler timings in production. (Enforced by: `src/main/core/diagnostics.ts#SLOW_THRESHOLD_MS`, `src/main/data/api/core/__tests__/ApiServer.test.ts`)
+- `INV-DIAGNOSTICS-03` — `CpuProfiler` samples at 1000µs and always disconnects its V8 inspector session in a `finally` block, while `EventLoopLagSampler` unrefs its timer so instrumentation never keeps the process alive. (Enforced by: `src/main/core/diagnostics.ts#CpuProfiler`, `src/main/core/diagnostics.ts#EventLoopLagSampler`)
 
 ## Enable
 

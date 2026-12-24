@@ -13,15 +13,22 @@ sources:
 
 # Process Manager
 
-`ProcessManager` is a business service under `src/main/services/process/`, not part of the core lifecycle infrastructure. It owns external child processes started directly by Cherry Studio, provides a registry of `ChildProcessHandle` instances, and participates in the lifecycle system as the shutdown safety net for handles that remain active when the application stops.
+English | [中文](README.zh.md)
 
-Readiness probes, configuration rollback, diagnostics, and discovery of externally started processes stay in the business service. Those behaviors differ by executable and are not part of the generic process lifecycle.
+`ProcessManager` is a business service under `src/main/services/process/`, not part of core lifecycle infrastructure. It owns external child processes started directly by Cherry Studio, provides a registry of `ChildProcessHandle` instances, and acts as the lifecycle shutdown safety net for handles still active on app stop.
+
+Readiness probes, configuration rollback, diagnostics, and discovery of externally started processes stay in each business service.
+
+## Invariants
+
+- `INV-PROCESS-MANAGER-01` — `ProcessManager` enforces unique registration IDs, rejects new registrations and starts once shutdown begins, and never lets a retired handle remove a replacement registered under the same ID. (Enforced by: `src/main/services/process/__tests__/ProcessManager.test.ts`)
+- `INV-PROCESS-MANAGER-02` — `ChildProcessHandle` treats `Starting` as a real in-flight state: concurrent `start()` calls join the same transition without spawning duplicate children, and `stop()` during shell-environment resolution cancels launch before spawn. (Enforced by: `src/main/services/process/__tests__/ChildProcessHandle.test.ts`)
+- `INV-PROCESS-MANAGER-03` — `ProcessManager.spawn()` preserves caller-prepared environments verbatim without re-merging shell variables and releases the handle on exit without waiting for inherited stdio streams to close. (Enforced by: `src/main/services/process/__tests__/ProcessManager.test.ts`)
+- `INV-PROCESS-MANAGER-04` — Shutdown enforces the single `killTimeoutMs` total deadline across graceful and forced process-tree termination so one stuck child cannot exceed the lifecycle shutdown budget. (Enforced by: `src/main/services/process/__tests__/ChildProcessHandle.test.ts`, `src/main/utils/__tests__/processRunner.killProcessTree.test.ts`)
 
 ## Scope
 
-Each host owns a separate instance of [`ProcessRegistry`](../../../../src/main/utils/ProcessRegistry.ts). The registry enforces unique IDs, releases only the matching entry, and closes admission before dispatching shutdown. It has no Electron or application-container dependencies. The owner supplies the stop operation and decides what confirms cleanup.
-
-Main uses the following layers:
+Each host owns a separate [`ProcessRegistry`](../../../../src/main/utils/ProcessRegistry.ts) instance. It enforces unique IDs, releases only the matching entry, and closes admission before dispatching shutdown, with no Electron or container dependencies. The owner supplies the stop operation and decides what confirms cleanup.
 
 ```text
 ProcessManager (lifecycle service)
@@ -30,7 +37,7 @@ ProcessManager (lifecycle service)
               └── Node.js ChildProcess created through crossPlatformSpawn()
 ```
 
-Current production owners are:
+Current production owners:
 
 | Owner | Managed process | Owner-specific responsibility |
 | --- | --- | --- |
@@ -41,11 +48,11 @@ Current production owners are:
 | `HermesDashboardService` | Hermes Dashboard | Health polling and `HERMES_HOME` projection |
 | `DeepSeekHarnessService` | DeepSeek Harness Web UI | Readiness output parsing, credentials, and configuration rollback |
 
-The module does not own processes whose lifecycle is already controlled by another subsystem. For example, MCP SDK transports own their stdio children, and the Claude Agent SDK owns Claude Code spawning and cancellation.
+This module does not own processes controlled by another subsystem (e.g., MCP SDK stdio transports or Claude Agent SDK Claude Code processes).
 
 ## Public API
 
-Consumers import through the process barrel:
+Import through the process barrel:
 
 ```ts
 import { type ChildProcessHandle, type ProcessLogChunk, ProcessState } from '@main/services/process'
@@ -53,10 +60,7 @@ import { type ChildProcessHandle, type ProcessLogChunk, ProcessState } from '@ma
 
 ### Services with a prepared environment
 
-CodeBuddy Web UI, local agent Web UIs, OpenClaw, Hermes Dashboard and DeepSeek Harness use `ProcessManager.spawn(id, command, args, options)`.
-It registers the child and returns its Node.js streams immediately so the owner can observe readiness and drain diagnostics.
-The supplied environment is complete. Merging the shell environment again would restore credentials or proxy settings the owner removed.
-The manager releases the registration on startup failure or exit. OpenClaw retains its gateway-specific force-stop and port checks.
+CodeBuddy Web UI, local agent Web UIs, OpenClaw, Hermes Dashboard, and DeepSeek Harness use `ProcessManager.spawn(id, command, args, options)`. It registers the child and returns Node.js streams immediately so the owner can observe readiness and drain diagnostics. The supplied environment is complete — re-merging the shell environment would restore credentials or proxy settings the owner removed. The manager releases the registration on startup failure or exit; OpenClaw retains its gateway-specific force-stop and port checks.
 
 ### Registration options
 
@@ -75,11 +79,11 @@ interface ChildProcessOptions {
 }
 ```
 
-- `id` is unique within `ProcessManager` until the handle is unregistered.
-- `env` is merged over the user's shell environment. An `undefined` value explicitly removes that variable from the spawned environment.
+- `id` is unique within `ProcessManager` until unregistered.
+- `env` merges over the user's shell environment; `undefined` explicitly removes that variable.
 - `detached` enables process-tree termination and calls `unref()` after spawn.
-- `killTimeoutMs` is the total graceful-plus-forced termination budget. The default is 4 seconds so shutdown remains inside the lifecycle service ceiling.
-- `skipOnStop` excludes a handle from the manager's application-shutdown sweep. The owning service must provide another reliable owner before using it.
+- `killTimeoutMs` is the total graceful-plus-forced termination budget (default 4 seconds to stay within the lifecycle ceiling).
+- `skipOnStop` excludes a handle from application-shutdown sweep; the owning service must provide another reliable owner.
 
 ### Handle surface
 
@@ -90,21 +94,18 @@ readonly id: string
 readonly state: ProcessState
 readonly pid: number | undefined
 readonly skipOnStop: boolean
-
 start(): Promise<void>
 stop(): Promise<void>
 restart(): Promise<void>
-
 onStarted?: (pid: number) => void
 onExited?: (code: number | null, signal: NodeJS.Signals | null) => void
 onError?: (error: Error) => void
 onLog?: (chunk: ProcessLogChunk) => void
 ```
 
-Each `ProcessLogChunk` carries one decoded stdout or stderr data event. It may contain part of a line or several lines. Output can drain after exit until the next start. Events from a previous launch cannot change the replacement process or feed its logs.
+Each `ProcessLogChunk` carries one decoded stdout/stderr data event (partial line or multiple lines). Output may drain after exit until the next start; events from a previous launch cannot mutate the replacement process or feed its logs.
 
-Callbacks belong to the individual handle. `ProcessManager` does not publish a global process event hub. Registering
-`onError` also makes that consumer responsible for logging any error detail, so it can redact process-specific secrets.
+Callbacks belong to each handle — `ProcessManager` has no global process event hub. Registering `onError` makes the consumer responsible for logging error details so it can redact process-specific secrets.
 
 ## State Model
 
@@ -116,33 +117,24 @@ Idle ── start ──> Starting ── spawn ──> Running ── stop ─�
 Stopped / Crashed ── start ──> Starting
 ```
 
-`Starting` is a real in-flight state, not a log-only transition:
+`Starting` is a real in-flight state:
 
 - Concurrent `start()` calls join the same promise and cannot create two children.
-- `start()` resolves only after the child emits `spawn` and rejects on startup `error`.
-- `stop()` called while shell-environment resolution is pending cancels startup before spawn. If launch has already begun, it joins the start transition and then stops the spawned child.
-- `unregister()` called during startup joins the transition before deciding whether removal is safe.
+- `start()` resolves only after `spawn` and rejects on startup `error`.
+- `stop()` during shell-environment resolution cancels startup before spawn; once launch begins, it joins `start()` and then stops the spawned child.
+- `unregister()` during startup joins the transition before deciding whether removal is safe.
 
 An exit while stopping produces `Stopped`. A non-zero exit outside an intentional stop produces `Crashed`; a clean exit produces `Stopped`.
 
 ## Registration and Ownership
 
-Register a handle before starting it:
+Register a handle before starting it, attach callbacks, and always stop + unregister on startup or readiness failure:
 
 ```ts
 const pm = application.get('ProcessManager')
-const handle = pm.register({
-  id: 'example-server',
-  command: executablePath,
-  args: ['serve'],
-  cwd: workingDirectory,
-  detached: !isWin,
-  stdio: ['ignore', 'pipe', 'pipe']
-})
-
-handle.onLog = (chunk) => captureStartupDiagnostic(chunk)
-handle.onExited = (code, signal) => handleUnexpectedExit(code, signal)
-
+const handle = pm.register({ id: 'example-server', command, args: ['serve'], detached: !isWin })
+handle.onLog = captureStartupDiagnostic
+handle.onExited = handleUnexpectedExit
 try {
   await handle.start()
   await waitForServiceReady()
@@ -157,32 +149,32 @@ The registry is the ownership boundary:
 
 1. `register()` rejects duplicate IDs.
 2. Once `ProcessManager` begins stopping, it rejects new registrations and registered handles reject new starts.
-3. The business service starts the handle and performs process-specific readiness checks.
-4. A failed spawn, failed readiness check, or normal service stop must end with the inactive handle unregistered.
-5. `unregister()` waits for a pending start. It rejects removal if the handle is still active and never removes a replacement with the same ID.
-6. `ProcessManager.onStop()` stops every active registered handle that is not marked `skipOnStop`.
+3. The business service starts the handle and runs process-specific readiness checks.
+4. Failed spawn, failed readiness, or normal stop must end with the inactive handle unregistered.
+5. `unregister()` waits for a pending start, rejects removal if still active, and never removes a replacement with the same ID.
+6. `ProcessManager.onStop()` stops every active registered handle not marked `skipOnStop`.
 
-Do not leave a failed-readiness child registered. A later retry would correctly fail duplicate-ID registration even if the old child remained alive. A service may unregister an unexpected terminal exit immediately or clean up the terminal handle before its next registration attempt.
+Do not leave a failed-readiness child registered, or a later retry will reject duplicate-ID registration. A service may unregister an unexpected terminal exit immediately or before its next registration attempt.
 
 ## Shutdown Contract
 
 `stop()` is idempotent and joins an in-flight stop. For a running process it:
 
 1. Enters `Stopping`.
-2. Sends graceful termination and waits for 75% of `killTimeoutMs`.
-3. Sends forced termination if necessary.
+2. Sends graceful termination and waits up to 75% of `killTimeoutMs`.
+3. Sends forced termination if still alive.
 4. Uses only the remaining time in the original total deadline to confirm exit.
 5. Rejects if forced termination or exit remains unconfirmed at the deadline.
 
-The stop promise settles after the child emits `exit`, with `close` retained as a fallback. Lifecycle completion does not wait for inherited stdout or stderr held open by a descendant; buffered output can still arrive until those streams close. A startup error ends the launch. After spawn, an error reports a failed operation and the handle retains ownership until exit or close. A stop timeout leaves the handle available for retry. The deadline covers both signal delivery (including Windows `taskkill`) and the exit wait.
+`stop()` settles on `exit`, with `close` as fallback, without waiting for inherited stdout/stderr held open by descendants (buffered output can still arrive until streams close). A startup error ends the launch; post-spawn errors retain ownership until exit or close, and a stop timeout leaves the handle retryable. The deadline covers both signal delivery (including Windows `taskkill`) and the exit wait.
 
-On Windows, and for detached children on other platforms, termination targets the process tree. Prepared launches set `forceOnWindows` to skip the graceful wait for headless console trees. Non-detached Unix children receive `SIGTERM` followed by `SIGKILL`.
+On Windows and for detached children elsewhere, termination targets the process tree; prepared launches set `forceOnWindows` to skip the graceful wait for headless console trees. Non-detached Unix children receive `SIGTERM` then `SIGKILL`.
 
-The manager logs a stop failure and continues stopping the remaining handles so one stuck executable does not prevent cleanup attempts for the others.
+The manager logs a stop failure and continues stopping remaining handles so one stuck executable does not block cleanup of others.
 
 ## Service Integration
 
-A lifecycle service that owns a managed process should declare the same-phase dependency and retain the returned handle when it needs status or callbacks:
+Lifecycle services owning a managed process declare `@DependsOn(['ProcessManager'])` in the same phase, stop/unregister any existing handle before registering a new one, and clean up on stop:
 
 ```ts
 @Injectable('ExampleService')
@@ -194,20 +186,14 @@ export class ExampleService extends BaseService {
   async startServer(): Promise<void> {
     const pm = application.get('ProcessManager')
     const existing = pm.get('example-server')
-    if (existing) {
-      await existing.stop()
-      await pm.unregister(existing.id)
-    }
-
-    const handle = pm.register({ id: 'example-server', command: executablePath })
-    this.handle = handle
-    await handle.start()
+    if (existing) { await existing.stop(); await pm.unregister(existing.id) }
+    this.handle = pm.register({ id: 'example-server', command: executablePath })
+    await this.handle.start()
   }
 
   async stopServer(): Promise<void> {
     const handle = this.handle
     if (!handle) return
-
     await handle.stop()
     await application.get('ProcessManager').unregister(handle.id)
     if (this.handle === handle) this.handle = null
@@ -215,11 +201,11 @@ export class ExampleService extends BaseService {
 }
 ```
 
-Use the manager only for the generic spawn and shutdown contract. Keep protocol readiness, output interpretation, retries, and external-process fallback in the owning service.
+Keep protocol readiness, output parsing, retries, and external-process fallback in the owning service.
 
 ## Utility Processes
 
-[Utility Process Manager](../utility-process/README.md) owns Electron utility processes, including their typed requests and ready handshake. External child processes use `ProcessManager`.
+[Utility Process Manager](../utility-process/README.md) owns Electron utility processes (typed requests and ready handshake); external child processes use `ProcessManager`.
 
 ## Checklist
 
