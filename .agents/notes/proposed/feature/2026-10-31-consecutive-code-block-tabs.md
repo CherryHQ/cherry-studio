@@ -10,7 +10,7 @@ Chat renders consecutive code blocks vertically, so readers must scroll between 
 
 `ChatMarkdownRuntime` supplies chat renderers to `AppMarkdown`. Streaming Markdown splits the source before running Markdown plugins, so grouping only within an individual parsed fragment cannot group consecutive top-level fences reliably. The streaming partition and Markdown grouping must agree.
 
-This is a new composition decision alongside [code-block viewing and editing](../architecture/2026-10-26-message-code-block-surfaces.md); it does not replace that note's editor, highlighting, or state ownership.
+This is a new composition decision alongside [code-block viewing and editing](../../implemented/architecture/2026-10-26-message-code-block-surfaces.md); it does not replace that note's editor, highlighting, or state ownership.
 
 ## Proposal
 

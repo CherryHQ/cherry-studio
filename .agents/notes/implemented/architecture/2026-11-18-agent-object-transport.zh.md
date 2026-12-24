@@ -8,7 +8,7 @@ Status: implemented
 
 Pi 和 Pi Durable 在主进程运行，却通过 Cherry 内部 HTTP 网关调用模型。Pi 原生 provider 序列化请求并解析 SSE，网关则在 Cherry 唯一的 AI SDK 执行管线外解析请求并序列化事件。
 
-[Harness 边界决策](../../proposed/architecture/2026-10-17-agent-harness-boundaries.md) 删除了自定义 Pi-to-AI-SDK 模型端口，避免 Cherry 维护原生重放、工具与流语义。删除内部编解码必须保留这条协议边界。
+[Harness 边界决策](2026-10-17-agent-harness-boundaries.md) 删除了自定义 Pi-to-AI-SDK 模型端口，避免 Cherry 维护原生重放、工具与流语义。删除内部编解码必须保留这条协议边界。
 
 ## Decision
 

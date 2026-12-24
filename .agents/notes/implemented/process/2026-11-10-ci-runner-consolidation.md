@@ -22,7 +22,7 @@ Use [Nightly CI Repair](../../../../.github/workflows/nightly-ci-repair.yml) for
 
 Treat the generated documentation source index as documentation rather than an unknown full-validation input. Local plans retain platform selection for native, mixed, and infrastructure changes. Hosted platform validation selects the sandbox matrix and its required gate.
 
-This supersedes only the initial main/renderer shard baseline in the [validation proposal](../../proposed/process/2026-10-01-ci-and-local-validation.md).
+This supersedes only the initial main/renderer shard baseline in the [validation proposal](2026-10-01-ci-and-local-validation.md).
 
 ## Alternatives considered
 

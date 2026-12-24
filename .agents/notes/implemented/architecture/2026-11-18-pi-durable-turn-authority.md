@@ -6,7 +6,7 @@ English | [中文](2026-11-18-pi-durable-turn-authority.zh.md)
 
 ## Problem
 
-Pi Durable records each input's lifecycle durably. That record covers admission, placement, the native input queue, the outcome (`completed`, `aborted`, `failed`, or `unanswered` with a reason), the user stop record, and recovery after reopening. The [runtime contract](../../proposed/architecture/2026-10-17-agent-runtime-contract.md) already treats the terminal outcome as native evidence that the host consumes, and the [Durable adapter](../../../../packages/agent-runtime-pi-durable/README.md) implements no second scheduler or queue.
+Pi Durable records each input's lifecycle durably. That record covers admission, placement, the native input queue, the outcome (`completed`, `aborted`, `failed`, or `unanswered` with a reason), the user stop record, and recovery after reopening. The [runtime contract](2026-10-17-agent-runtime-contract.md) already treats the terminal outcome as native evidence that the host consumes, and the [Durable adapter](../../../../packages/agent-runtime-pi-durable/README.md) implements no second scheduler or queue.
 
 The desktop host did not follow that division of responsibility. `pi-durable` connects through the same `AgentRuntimeConnection` and per-turn stream as Claude Code and non-durable Pi, whose execution ends with Main. For those runtimes, the in-memory state machine in [AgentSessionRuntimeService](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts) is the only record of a turn. For `pi-durable`, the same machine sat above a durable authority and decided the following again, in volatile memory:
 

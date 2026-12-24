@@ -6,7 +6,7 @@ Status: proposed
 
 ## Problem
 
-`@cherrystudio/sandbox` 的传输与租约升级以及无头 `SandboxService` 拆分已在[沙盒插件宿主基础](../../implemented/architecture/2026-12-02-sandbox-plugin-host-foundation.md)落地，[PluginRegistryService](../../../../src/main/services/plugins/PluginRegistryService.ts) 与[服务端插件 SDK](../../../../packages/plugin-sdk/src/server/index.ts) 也已服务于 Bucket 0 同进程插件。[模块边界与统一插件系统](2026-12-02-plugin-module-boundaries.md) 与 [通用插件持久化](2026-12-03-plugin-persistence.md) 定义了 Bucket 1、Bucket 2..k 与 `CapabilityRouter` 的顶层边界，但在第三方沙盒插件真正交付前仍存在四处具体实现缺口：
+`@cherrystudio/sandbox` 的传输与租约升级以及无头 `SandboxService` 拆分已在[沙盒插件宿主基础](../../implemented/architecture/2026-12-02-sandbox-plugin-host-foundation.md)落地，[PluginRegistryService](../../../../src/main/services/plugins/PluginRegistryService.ts) 与[服务端插件 SDK](../../../../packages/plugin-sdk/src/server/index.ts) 也已服务于 Bucket 0 同进程插件。[模块边界与统一插件系统](2026-12-02-plugin-module-boundaries.md) 与 [通用插件持久化](../../implemented/architecture/2026-12-03-plugin-persistence.md) 定义了 Bucket 1、Bucket 2..k 与 `CapabilityRouter` 的顶层边界，但在第三方沙盒插件真正交付前仍存在四处具体实现缺口：
 
 1. **缺少 Bucket 1 的运行时、服务依赖图与打包设计**：主进程服务依赖拓扑（`ProxyService`、`SandboxService`、`PluginHostService`、`PluginRegistryService`）、`PluginExecutionRuntime`、沙盒内 `ExtHostSupervisor`、每插件 `worker_threads` 引导以及经 `extraResources` 分发的产物尚无具体落地方案。
 2. **缺少跨平台应用层 Egress Broker 设计**：`PluginNetworkBroker` 尚缺基于 Node `fetch`（`undici`）并衔接 [ProxyService](../../../../src/main/services/proxy/ProxyService.ts) 与 [NodeProxyBackend](../../../../src/main/services/proxy/NodeProxyBackend.ts) 的完整流水线、零 TOCTOU DNS/SSRF 防护、宿主侧凭据注入与带信用背压的流式传输方案。
@@ -161,7 +161,7 @@ export interface PluginExecutionRuntime {
   1. 在 `import` 任何插件代码前清理宿主机 `process.env`。
   2. 注册同步 Node 24 `module.registerHooks({ resolve })` 拦截 `child_process`、`worker_threads`、`cluster`、`inspector`、`v8`，将 `@cherrystudio/plugin-sdk` 固定到内联 SDK，并强制路径不逃逸出 `pluginRoot`。
   3. 基于 `MessagePort` 初始化 `PortRpcClient`（使用 V8 Structured Clone 并支持 `Uint8Array` 零拷贝传输）。
-  4. 将 `globalThis.fetch` 替换为经 `cap.network.fetch`/`cap.network.stream` 代理的受限实现，构造符合[服务端插件 SDK](../../../../packages/plugin-sdk/src/server/index.ts) 的远程 `ServerPluginContext`——在 Worker 内复用 `PluginRpcRouterRegistry` 执行 oRPC 校验与路由、本地 `hookMap`、全异步能力代理（严禁同步阻塞 RPC，避免按[通用插件持久化](2026-12-03-plugin-persistence.md)所述锁死主进程事件循环与 SQLite 写锁）、`DisposableStore` 与 LIFO `asyncCleanups`。
+  4. 将 `globalThis.fetch` 替换为经 `cap.network.fetch`/`cap.network.stream` 代理的受限实现，构造符合[服务端插件 SDK](../../../../packages/plugin-sdk/src/server/index.ts) 的远程 `ServerPluginContext`——在 Worker 内复用 `PluginRpcRouterRegistry` 执行 oRPC 校验与路由、本地 `hookMap`、全异步能力代理（严禁同步阻塞 RPC，避免按[通用插件持久化](../../implemented/architecture/2026-12-03-plugin-persistence.md)所述锁死主进程事件循环与 SQLite 写锁）、`DisposableStore` 与 LIFO `asyncCleanups`。
   5. 响应 `worker.activate`、`worker.rpc.call`、`worker.hook.invoke` 与 `worker.dispose`。
 
 | 通信通道 | 传输方式 | 方向与方法 |
@@ -296,7 +296,7 @@ export type PluginLifecycleState =
 4. **配额、并发与取消传播**：执行每插件并发与载荷预算限制，并端到端透传 `AbortSignal`。
 5. **错误脱敏与审计**：返回剥离了宿主堆栈与真实路径的 `PluginError`，并向活动日志写入有界审计元数据。
 
-第 1 期仅内置基础能力集合（`plugin.log`、`plugin.event`、`cap.cache.*`、`cap.storage.*`、`cap.network.fetch` 与 `cap.network.stream`），其中 `cap.storage.*` 对接[通用插件持久化](2026-12-03-plugin-persistence.md)定义的异步 KV/实体/批量持久化契约（在进入 `DbService.withWriteTx` 前保持零 `await` 同步 `generation` 围栏）。`cap.secrets.*` 及更高层领域能力（`cap.ai.*`、`cap.search.*` 等）随各自 Spec 落地通过 IoC 渐进接入。
+第 1 期仅内置基础能力集合（`plugin.log`、`plugin.event`、`cap.cache.*`、`cap.storage.*`、`cap.network.fetch` 与 `cap.network.stream`），其中 `cap.storage.*` 对接[通用插件持久化](../../implemented/architecture/2026-12-03-plugin-persistence.md)定义的异步 KV/实体/批量持久化契约（在进入 `DbService.withWriteTx` 前保持零 `await` 同步 `generation` 围栏）。`cap.secrets.*` 及更高层领域能力（`cap.ai.*`、`cap.search.*` 等）随各自 Spec 落地通过 IoC 渐进接入。
 
 所有校验、类型收窄与错误归一化只在四道系统边界执行一次；内部纯领域模块信任已校验类型，不做重复判空也不引入 Electron 依赖：
 

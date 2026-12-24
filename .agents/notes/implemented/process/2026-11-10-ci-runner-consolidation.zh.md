@@ -22,7 +22,7 @@ PR 和 `main` 推送执行计划选中的静态检查和仓库校验。PR 选中
 
 将生成的文档来源索引视为文档。本地计划继续为原生、混合和基础设施改动判断平台验证范围。托管平台验证选择 Sandbox 矩阵并由必需门禁校验。
 
-本决策仅取代[验证提案](../../proposed/process/2026-10-01-ci-and-local-validation.md)中 main/renderer 的初始分片基线。
+本决策仅取代[验证提案](2026-10-01-ci-and-local-validation.md)中 main/renderer 的初始分片基线。
 
 ## Alternatives considered
 

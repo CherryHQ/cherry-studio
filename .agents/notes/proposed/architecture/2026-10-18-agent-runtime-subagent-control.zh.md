@@ -4,15 +4,15 @@ Status: proposed
 
 [English](2026-10-18-agent-runtime-subagent-control.md) | 中文
 
-旧 Pi 执行器的源码／测试链接固定在收缩前的 `46d76e4`，仅保留历史证据。现行实现及测试归属见[运行时边界收缩方案](../simplification/2026-11-05-agent-runtime-boundary-ownership.md)第 11 节；这些旧入口已退出生产路径。
+旧 Pi 执行器的源码／测试链接固定在收缩前的 `46d76e4`，仅保留历史证据。现行实现及测试归属见[运行时边界收缩方案](../../implemented/simplification/2026-11-05-agent-runtime-boundary-ownership.md)第 11 节；这些旧入口已退出生产路径。
 
 ## Problem
 
 Cherry 需要观察子智能体、管理委派工作，并在 harness 支持时继续与子智能体对话。有些 harness 只暴露任务结果，有些则提供可独立访问的会话。发现、观察、输入和取消是相互独立的能力。
 
-此前运行时契约要求 `Delegation.child` 和 `ThreadHandle.submit` 必须存在，无法直接表达没有公开子会话的关系，或只能观察的 child 访问。[当前契约](2026-10-17-agent-runtime-contract.md)已实现可选子上下文与输入入口，并通过所有者接通 Pi child 输入。本文记录已实现部分及剩余控制方案，不表示已经接入桌面应用。
+此前运行时契约要求 `Delegation.child` 和 `ThreadHandle.submit` 必须存在，无法直接表达没有公开子会话的关系，或只能观察的 child 访问。[当前契约](../../implemented/architecture/2026-10-17-agent-runtime-contract.md)已实现可选子上下文与输入入口，并通过所有者接通 Pi child 输入。本文记录已实现部分及剩余控制方案，不表示已经接入桌面应用。
 
-[跨 harness 补充调研](../testing/2026-10-17-agent-harness-evidence.md#subagent-comparison-and-design-consequences)发现，此前 `Delegation` 观察并不一致地标识一次任务。Pi 用触发工具调用与 child 组合身份；Durable 用会话的 owner task 与 child 组合身份。在 Durable 后台示例中，这个 owner 是长期保留的 anchor，不是每条消息的 reporter。两个适配器现在都暴露稳定的父子关系，不再将其当作任务身份。
+[跨 harness 补充调研](../../implemented/testing/2026-10-17-agent-harness-evidence.md#subagent-comparison-and-design-consequences)发现，此前 `Delegation` 观察并不一致地标识一次任务。Pi 用触发工具调用与 child 组合身份；Durable 用会话的 owner task 与 child 组合身份。在 Durable 后台示例中，这个 owner 是长期保留的 anchor，不是每条消息的 reporter。两个适配器现在都暴露稳定的父子关系，不再将其当作任务身份。
 
 [AgentSessionDeliveryService](../../../../src/main/ai/agentSession/AgentSessionDeliveryService.ts) 负责 Cherry 产品会话之间的消息投递。创建会话并投递第一条消息，不会因此建立子智能体的所有权、取消传播和资源清理语义。它不是子智能体控制器。
 
@@ -22,13 +22,13 @@ Cherry 需要观察子智能体、管理委派工作，并在 harness 支持时�
 
 当前接入主线是三个 runtime 包的访问、输入、独立观察和资源边界。子智能体发现、观察与可选输入属于这条主线。通用 spawn/stop 是独立的后续控制扩展，不阻塞现有契约的接入；先在本文记录方向，保持 proposed 且尚未实现。跨 harness 编排也留在后续工作中。
 
-[桌面实现方案](2026-10-17-agent-runtime-contract.md#desktop-integration-implementation-plan)维护 P0–P4 顺序、输入关联门槛、上下文/输入持久化、独立 child 投影和冷启动恢复验收。本文继续维护后续控制契约。[社区编排样本](../testing/2026-10-17-agent-harness-evidence.md#community-orchestration-sample-pi-durable-subagents)为边界提供参考，不替换 Cherry 的 Pi 所有者，也不向公共包增加调度器。
+[桌面实现方案](../../implemented/architecture/2026-10-17-agent-runtime-contract.md#desktop-integration-implementation-plan)维护 P0–P4 顺序、输入关联门槛、上下文/输入持久化、独立 child 投影和冷启动恢复验收。本文继续维护后续控制契约。[社区编排样本](../../implemented/testing/2026-10-17-agent-harness-evidence.md#community-orchestration-sample-pi-durable-subagents)为边界提供参考，不替换 Cherry 的 Pi 所有者，也不向公共包增加调度器。
 
 ### 保留我们自己的 Pi 子智能体扩展
 
 继续使用 `packages/agent-runtime-pi` 中现有的子智能体实现。Cherry 有自己的 UI，当前选择不承担社区插件的 TUI 集成和终端交互假设带来的接入工作。这是一项集成决策，不表示所有社区插件都依赖 TUI 或无法无界面运行。社区实现仍可作为参考；若要改变该选择，需要针对具体可复用的执行接口，独立于其展示层进行评估。
 
-[Pi 子智能体扩展](https://github.com/CherryHQ/cherry-studio/blob/46d76e46c03d1d1f19da4ccf03cea27e24c11180/packages/agent-runtime-pi/src/subagent.ts)拥有子会话创建、续接、运行跟踪和结果交付职责，继续复用 Pi 原生会话、工具、执行循环和存储。Cherry 负责展示、权限和产品配置；扩展与公共运行时包不能依赖终端组件或 Cherry renderer 代码。[后台子智能体文档](../feature/2026-10-14-agent-runtime-background-subagent.md)维护 Pi 专属行为。
+[Pi 子智能体扩展](https://github.com/CherryHQ/cherry-studio/blob/46d76e46c03d1d1f19da4ccf03cea27e24c11180/packages/agent-runtime-pi/src/subagent.ts)拥有子会话创建、续接、运行跟踪和结果交付职责，继续复用 Pi 原生会话、工具、执行循环和存储。Cherry 负责展示、权限和产品配置；扩展与公共运行时包不能依赖终端组件或 Cherry renderer 代码。[后台子智能体文档](../../implemented/feature/2026-10-14-agent-runtime-background-subagent.md)维护 Pi 专属行为。
 
 ### 分开父子关系、上下文与分配的工作
 

@@ -25,7 +25,7 @@ Cherry Studio 统一后台任务与定时调度系统。
 | [handler-authoring.md](./handler-authoring.md) | 如何编写 JobHandler（恢复 / 重试 / 补跑 / 进度） | 处理器作者 |
 | [migration-checklist.md](./migration-checklist.md) | 现有服务迁移分步检查清单 | 服务迁移者 |
 | [scheduled-tasks-page.md](./scheduled-tasks-page.md) | 定时任务页面用法、会话选择、分页与快捷键升级 | 功能贡献者 |
-| [定时任务页面规范](../../../../.agents/notes/proposed/feature/2026-10-31-scheduled-tasks-page.md) | 提案：独立侧边栏页面、任务分组与关联会话 | 产品与实现贡献者 |
+| [定时任务页面规范](../../../../.agents/notes/implemented/feature/2026-10-31-scheduled-tasks-page.md) | 提案：独立侧边栏页面、任务分组与关联会话 | 产品与实现贡献者 |
 
 ## 快速导航
 

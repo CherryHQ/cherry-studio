@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-22-terminal-command-blocks.md
+2026-11-22-terminal-command-blocks.md: a96d734cf8892e4f444db712c3f6ec9731b442a2
+2026-11-22-terminal-command-blocks.zh.md: e62288a79a95ba9b1bfb25c334456c7df9e45096

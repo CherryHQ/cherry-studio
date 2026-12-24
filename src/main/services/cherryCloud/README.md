@@ -37,7 +37,7 @@ Closing that sender prevents the portal without cancelling shared
 authentication. A submitted browser action is not replayed after an uncertain
 result.
 
-The [ownership Spec](../../../../.agents/notes/proposed/architecture/2026-11-08-cherry-cloud-ownership-convergence.md)
+The [ownership Spec](../../../../.agents/notes/implemented/architecture/2026-11-08-cherry-cloud-ownership-convergence.md)
 records the preservation boundary, deliberate fixes and offline verification limits.
 
 ## Returning to the desktop
@@ -151,7 +151,7 @@ the pending decision; a signed-out first receipt does not, because a restored
 session may follow one. Main checks and writes those defaults in one synchronous
 step, so a choice the user saves meanwhile is never overwritten. See the
 [default model note](../../../../.agents/notes/archived/feature/2026-12-07-cloud-default-model-on-subscription.md)
-and the [Auto policy Spec](../../../../.agents/notes/proposed/feature/2026-12-16-cloud-auto-model-policy.md).
+and the [Auto policy Spec](../../../../.agents/notes/implemented/feature/2026-12-16-cloud-auto-model-policy.md).
 
 ## Auto model policy
 
@@ -180,7 +180,7 @@ started after the latest plans read answered. Main republishes the receipt with
 its current reason when that read answers, even with an unchanged policy, so
 the renderer can tell a policy read after a plan change from an older one. A
 failed, backed-off or aborted read leaves it false. See the
-[Auto policy Spec](../../../../.agents/notes/proposed/feature/2026-12-16-cloud-auto-model-policy.md).
+[Auto policy Spec](../../../../.agents/notes/implemented/feature/2026-12-16-cloud-auto-model-policy.md).
 
 While the policy is enabled, the virtual `cherryai-subscription::auto` model
 is offered like a Cloud model. A read that returns an enabled policy keeps a
@@ -210,7 +210,7 @@ before the sync deadline (which starts when the sync reaches the head of the
 queue), sets the field
 to null. That opens no Cloud model to the gateway without failing or delaying
 the rest of the sync beyond that bound. See the
-[gateway catalog Spec](../../../../.agents/notes/proposed/feature/2026-12-06-cloud-gateway-model-catalog.md).
+[gateway catalog Spec](../../../../.agents/notes/implemented/feature/2026-12-06-cloud-gateway-model-catalog.md).
 
 ## Signed-out request signing
 

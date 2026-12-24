@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-09-local-agent-delegation.md
+2026-11-09-local-agent-delegation.md: a7b22808a6fc6e58e443ad4a8547df0cd517c241
+2026-11-09-local-agent-delegation.zh.md: 1c9d6ddf46c5b0bf04721a70b386d81f9fb9aae7

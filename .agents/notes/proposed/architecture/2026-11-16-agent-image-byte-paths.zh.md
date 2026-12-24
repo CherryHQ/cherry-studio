@@ -12,7 +12,7 @@ Status: proposed
 
 **观察链路每次变化都重新发布整个历史。**
 
-- Durable 收到每一个原生 view 值都会调用 `DurableProjection.update`，包括只在内存中、尚未落盘的进度预览（[runtime](../../../../packages/agent-runtime-pi-durable/src/runtime.ts) 的 attach 回调）。每次调用都会从全部活动 entry 新建一个 `ContentProjection`，为每张图片重新生成 data URL，再发布一份完整 `snapshot`（[projection](../../../../packages/agent-runtime-pi-durable/src/projection.ts)、[content](../../../../packages/agent-runtime-pi-durable/src/content.ts)）。`input`、`beginAdmission`、`endAdmission` 只改输入状态，走的也是同一条路径。Pi 和 ACP 已经在发布 `message.upsert`；[运行时契约](2026-10-17-agent-runtime-contract.md) 规定的也是"首帧快照、之后增量"，只有 Durable 在常态下每次都发全量快照。
+- Durable 收到每一个原生 view 值都会调用 `DurableProjection.update`，包括只在内存中、尚未落盘的进度预览（[runtime](../../../../packages/agent-runtime-pi-durable/src/runtime.ts) 的 attach 回调）。每次调用都会从全部活动 entry 新建一个 `ContentProjection`，为每张图片重新生成 data URL，再发布一份完整 `snapshot`（[projection](../../../../packages/agent-runtime-pi-durable/src/projection.ts)、[content](../../../../packages/agent-runtime-pi-durable/src/content.ts)）。`input`、`beginAdmission`、`endAdmission` 只改输入状态，走的也是同一条路径。Pi 和 ACP 已经在发布 `message.upsert`；[运行时契约](../../implemented/architecture/2026-10-17-agent-runtime-contract.md) 规定的也是"首帧快照、之后增量"，只有 Durable 在常态下每次都发全量快照。
 - [`ThreadFeed`](../../../../packages/agent-runtime/src/observation.ts) 对每个发布的事件复制一次，再为每个观察者各复制一次，并为每个观察者维护帧队列。标记为关键的帧还要额外捕获一份完整的恢复快照；溢出恢复时，用保留的快照和当前快照替换队列。#24500 按条数和估算字节数限制这个积压，关键帧超出预算时以 `source-lost` 关闭观察。它的估算对每一帧都把共享的图片字符串重复计算一次。因此在图片密集的会话中，慢观察者只要积压两个终态帧就会被以 `source-lost` 关闭，Durable turn 随之失败，尽管这两帧在内存中共享同一张图片。
 - Main 会归约每个快照里的每一条消息。[ThreadMessageProjection](../../../../src/main/ai/agentSession/ThreadMessageProjection.ts) 对每条消息都做投影、装饰和深比较；[RootMessageProjection](../../../../src/main/ai/agentSession/RootMessageProjection.ts) 先深比较累积的 parts，再把整条产品回复重新发布给实时 controller 或 `replaceMessageParts`。
 
@@ -83,7 +83,7 @@ P1 不改变任何观察事件、顺序规则或投递次数。它部分取代 #
 - 用每个观察者的合并机制（脏消息 ID + 有序事实队列）取代帧队列，并让 Durable 发布 upsert：暂缓。各帧共享值之后，一个积压帧只占指针而不是历史。合并还会改变投递次数、completion 顺序和恢复语义，而这些已经由 #24500 和回复归属工作验证过。
 - 裁剪或降采样历史图片：否决，因为这会改变模型看到的上下文。
 - 对历史图片使用 provider 文件 API（Anthropic、OpenAI、Gemini 的文件 ID）：暂缓。它能进一步缩小请求，但依赖 provider 支持，上传的生命周期和隐私问题也需要产品决策。
-- 自定义 Pi `streamSimple`，把 Pi 上下文直接转成 Cherry 消息：暂不采用。它能去掉最多的副本，但会重新引入 [harness 边界](2026-10-17-agent-harness-boundaries.md) 决策已经删除的那类进程内专用模型协议，还需要重新实现 thinking 回放、工具配对、cache control 和重试错误形状。
+- 自定义 Pi `streamSimple`，把 Pi 上下文直接转成 Cherry 消息：暂不采用。它能去掉最多的副本，但会重新引入 [harness 边界](../../implemented/architecture/2026-10-17-agent-harness-boundaries.md) 决策已经删除的那类进程内专用模型协议，还需要重新实现 thinking 回放、工具配对、cache control 和重试错误形状。
 - 把原生运行时移到 utility process：暂缓。它能限制 OOM 的影响范围，但不减少副本。P1 完成后观察流量会变得很小，届时评估这一项的成本会低得多。
 - 进程内派发原生模型调用、不走回环 socket，并把 Pi 的请求对象直接交给网关、不再解析请求体：暂缓。它们省掉的副本在每次调用结束后就释放，只在多个子代理同时调用时抬高内存峰值；而进程内路径必须精确复刻网关的鉴权、错误信封和取消行为。如果 AC7 显示请求路径的内存峰值仍有问题，再重新评估。
 

@@ -16,7 +16,7 @@ Office 通过全局技能同步分发。每个 Cherry 工具服务器都会注�
 
 浏览器控制、电脑控制和 Gen UI 各自沿用原设置中的开关。插件页和设置页读写同一条偏好，已有用户选择继续生效。浏览器和电脑控制共享 automation 服务器，分别声明各自的技能和工具组。Gen UI 仍由会话和渠道条件决定是否提供。
 
-内置插件的启停规则取代[插件生命周期提案](../../proposed/architecture/2026-12-16-plugin-ownership-and-lifecycle.md)中的相应约定。SQLite 通过 `plugin` 保存插件状态，通过 `plugin_component` 保存组件选择。浏览器、电脑控制和 Gen UI 沿用上文的功能开关。仅外部安装包有 `plugin_installation` 记录。移除未发布的两个插件偏好键。
+内置插件的启停规则取代[插件生命周期提案](2026-12-16-plugin-ownership-and-lifecycle.md)中的相应约定。SQLite 通过 `plugin` 保存插件状态，通过 `plugin_component` 保存组件选择。浏览器、电脑控制和 Gen UI 沿用上文的功能开关。仅外部安装包有 `plugin_installation` 记录。移除未发布的两个插件偏好键。
 
 每个 MCP 组件拥有独立的逻辑服务器 ID。`mcp_tool` 按服务器 ID 和工具名保存设置。浏览器和电脑控制可分别启停 `automation.js` 和 `automation.reset`。每个共享工具只有一份审批设置，由浏览器组件持有，在任一组件修改都对双方生效。停用其中一个组件会保留另一个组件的访问权限和共享审批选择。主进程合并默认值与用户设置，通过 DataApi 提供结果。会话工具不会作为外部连接再次挂载。标题、描述和参数结构来自工具发现。
 
