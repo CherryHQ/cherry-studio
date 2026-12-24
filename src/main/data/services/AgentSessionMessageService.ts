@@ -3632,6 +3632,9 @@ export class AgentSessionMessageService {
         state: sql<string | null>`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.state') END`,
         approvalId: sql<string | null>`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.approval.id') END`,
         approved: sql<0 | 1 | null>`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.approval.approved') END`,
+        approvalReason: sql<
+          string | null
+        >`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.approval.reason') END`,
         taskToolUseId: sql<
           string | null
         >`CASE WHEN ${task} THEN json_extract(${parts.payload}, '$.data.toolUseId') END`,

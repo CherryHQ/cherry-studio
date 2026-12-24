@@ -324,12 +324,49 @@ describe('local-llm language model', () => {
     })
   })
 
-  it('keeps the reply text-only after the user declines an Agent action, then restores tools', async () => {
+  it('stops a local decline without feedback before another inference can contradict it', async () => {
+    vi.mocked(application.get('AgentSessionRuntimeService').getInteractionState).mockReturnValueOnce({
+      currentTurn: 'interactive',
+      userResponse: 'stream',
+      localToolRefusal: 'stop'
+    })
+    const parts = await readStream(
+      callOptions({
+        providerOptions: { 'local-llm': { agentSessionId: 'active' } },
+        prompt: [
+          { role: 'user', content: [{ type: 'text', text: 'Submit the update for approval' }] },
+          {
+            role: 'assistant',
+            content: [{ type: 'tool-call', toolName: 'write', toolCallId: 'refused', input: { path: 'count.tsv' } }]
+          },
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool-result',
+                toolName: 'write',
+                toolCallId: 'refused',
+                output: { type: 'error-text', value: 'Tool call blocked' }
+              }
+            ]
+          }
+        ]
+      })
+    )
+    expect(generate).not.toHaveBeenCalled()
+    expect(parts.map((part) => part.type)).toEqual(['stream-start', 'finish'])
+    expect(parts.at(-1)).toMatchObject({
+      finishReason: { unified: 'stop' },
+      usage: { inputTokens: { total: 0 }, outputTokens: { total: 0 } }
+    })
+  })
+
+  it('keeps a denial with feedback text-only and restores tools on the next turn', async () => {
     generate.mockResolvedValue(RESULT)
     vi.mocked(application.get('AgentSessionRuntimeService').getInteractionState).mockReturnValueOnce({
       currentTurn: 'interactive',
       userResponse: 'stream',
-      localToolsDenied: true
+      localToolRefusal: 'text-only'
     })
     const options = callOptions({
       providerOptions: { 'local-llm': { agentSessionId: 'active' } },

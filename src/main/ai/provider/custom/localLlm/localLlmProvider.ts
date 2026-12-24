@@ -112,10 +112,16 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
   ): Promise<{ result: LlmGenerateResult; warnings: SharedV3Warning[] }> {
     const warnings = unsupportedOptionWarnings(options)
     const sessionId = options.providerOptions?.[LOCAL_LLM_PROVIDER_ID]?.agentSessionId
-    const textOnly =
-      options.toolChoice?.type === 'none' ||
-      (typeof sessionId === 'string' &&
-        application.get('AgentSessionRuntimeService').getInteractionState(sessionId).localToolsDenied)
+    const refusal =
+      !this.utilityTask && typeof sessionId === 'string'
+        ? application.get('AgentSessionRuntimeService').getInteractionState(sessionId).localToolRefusal
+        : undefined
+    // The approval card already records the result. A second inference can contradict a final refusal.
+    if (refusal === 'stop' && options.prompt.at(-1)?.role === 'tool') {
+      onStart?.(warnings)
+      return { result: { finishReason: 'stop', usage: { inputTokens: 0, outputTokens: 0 } }, warnings }
+    }
+    const textOnly = options.toolChoice?.type === 'none' || !!refusal
     const input: LlmGenerateInput = {
       messages: toLlmMessages(options.prompt, resolveLocalLlmModel(this.modelId)),
       tools: textOnly ? undefined : toLlmTools(options.tools, warnings),

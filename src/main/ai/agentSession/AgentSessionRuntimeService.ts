@@ -180,6 +180,7 @@ import {
   type ResolvedApproval,
   toolApprovalRegistry
 } from '../toolApproval/ToolApprovalRegistry'
+import type { ToolGuardInteractionState } from '../toolApproval/toolGuards'
 import type { ApprovalRequestedEvent, InProcessUsageContext } from '../types'
 import {
   type AgentSessionRuntimeConnectionTarget,
@@ -359,16 +360,10 @@ export interface AgentSessionRuntimeSnapshot {
   activeToolCount: number
 }
 
-export interface AgentSessionInteractionState {
-  localToolsDenied?: boolean
-  autoApproveHeadlessTools?: boolean
-  readonlyEventTurn?: boolean
-  currentTurn: 'none' | 'interactive' | 'headless'
-  userResponse: 'unavailable' | 'stream' | 'message'
-}
+export type AgentSessionInteractionState = ToolGuardInteractionState
 
 type AgentSessionRun = {
-  localToolsDenied?: boolean
+  localToolRefusal?: AgentSessionInteractionState['localToolRefusal']
   localTurnUsage?: LocalAgentTurnUsage
   taskIds: readonly string[]
   inputOutcomes?: Map<string, NativeInputState>
@@ -895,14 +890,16 @@ export class AgentSessionRuntimeService extends BaseService {
     contextId: string | undefined,
     toolCallId: string,
     approvalId: string,
-    approved: boolean
+    approved: boolean,
+    reason?: string
   ): void {
     const entry = this.entryForContext(sessionId, contextId)
     if (entry) {
       getAgentSessionRuntimeNativeTurn(entry.runtimeState)?.projection?.resolveToolApproval(
         toolCallId,
         approvalId,
-        approved
+        approved,
+        reason
       )
     }
     application
@@ -2866,7 +2863,7 @@ export class AgentSessionRuntimeService extends BaseService {
       ...(!decision.approved && { reasonSource: 'user' as const })
     })
     if (!dispatched) return { ok: false, reason: 'rejected' }
-    // A local model may try the same refused action with a different tool. Finish this reply in text.
+    // A local model may retry a refused action with another tool. Only user feedback needs a reply.
     if (!decision.approved) {
       const entry = this.entryForContext(dispatched.sessionId, dispatched.contextId)
       const turn = entry?.agentType === 'pi-durable' ? this.liveTurn(entry) : undefined
@@ -2875,7 +2872,7 @@ export class AgentSessionRuntimeService extends BaseService {
         isUniqueModelId(turn.modelId) &&
         parseUniqueModelId(turn.modelId).providerId === LOCAL_LLM_PROVIDER_ID
       ) {
-        turn.localToolsDenied = true
+        turn.localToolRefusal = decision.reason?.trim() ? 'text-only' : 'stop'
       }
     }
     this.presentedApprovals.delete(approvalId)
@@ -2886,7 +2883,8 @@ export class AgentSessionRuntimeService extends BaseService {
         dispatched.contextId,
         dispatched.toolCallId,
         approvalId,
-        guardedDecision.approved
+        guardedDecision.approved,
+        decision.approved ? undefined : decision.reason
       )
     }
     return { ok: true, ...(decision.approved && !guardedDecision.approved && { approved: false }) }
@@ -5717,12 +5715,12 @@ export class AgentSessionRuntimeService extends BaseService {
     const turn = this.liveTurn(entry)
     const execution = entry.runtimeState.execution
     const currentTurn = turn ? (turn.headless === true ? 'headless' : 'interactive') : 'none'
-    const local = turn?.localToolsDenied ? { localToolsDenied: true } : undefined
+    const local = turn?.localToolRefusal ? { localToolRefusal: turn.localToolRefusal } : undefined
     if (execution.kind === 'run-handoff') {
       const replyTurn = execution.reply.turn
       return {
         currentTurn,
-        ...(replyTurn.localToolsDenied && { localToolsDenied: true }),
+        ...(replyTurn.localToolRefusal && { localToolRefusal: replyTurn.localToolRefusal }),
         userResponse: replyTurn.headless ? 'unavailable' : 'stream',
         ...(replyTurn.headless === true && replyTurn.autoApproveHeadlessTools === true
           ? { autoApproveHeadlessTools: true }

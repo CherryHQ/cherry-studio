@@ -435,7 +435,11 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     let denied = true
     const { handler, emitted } = buildGate({
       getPermissionMode: () => 'auto',
-      getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream', localToolsDenied: denied })
+      getInteractionState: () => ({
+        currentTurn: 'interactive',
+        userResponse: 'stream',
+        localToolRefusal: denied ? 'stop' : undefined
+      })
     })
     const command = toolEvent('bash', { command: 'echo 13 > output.txt' })
     await expect(handler(command, extCtx)).resolves.toMatchObject({

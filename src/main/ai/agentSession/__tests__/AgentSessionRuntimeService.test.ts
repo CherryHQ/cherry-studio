@@ -1755,29 +1755,37 @@ describe('AgentSessionRuntimeService', () => {
   })
 
   describe('respondToolApproval', () => {
-    it.each([true, false])('limits an explicit refusal to the current local reply (local: %s)', (local) => {
-      const service = new AgentSessionRuntimeService()
-      const input = {
-        ...baseTurnInput,
-        agentType: 'pi-durable',
-        modelId: local ? localLlmUniqueModelId('qwen3.5-9b-q4_0') : baseTurnInput.modelId
+    it.each([
+      { local: true, reason: undefined, expected: 'stop' },
+      { local: true, reason: '  ', expected: 'stop' },
+      { local: true, reason: 'Explain the change without writing.', expected: 'text-only' },
+      { local: false, reason: undefined, expected: undefined }
+    ])(
+      'limits an explicit refusal to the current local reply (local: $local, reason: $reason)',
+      ({ local, reason, expected }) => {
+        const service = new AgentSessionRuntimeService()
+        const input = {
+          ...baseTurnInput,
+          agentType: 'pi-durable',
+          modelId: local ? localLlmUniqueModelId('qwen3.5-9b-q4_0') : baseTurnInput.modelId
+        }
+        service.beginTurn(input)
+        toolApprovalRegistry.register({
+          approvalId: 'decline-write',
+          sessionId: input.sessionId,
+          toolCallId: 'tool-write',
+          toolName: 'write',
+          originalInput: { path: 'result.txt', content: '13' },
+          resolve: vi.fn()
+        })
+        expect(service.respondToolApproval('decline-write', { approved: false, reason })).toEqual({ ok: true })
+        expect(service.getInteractionState(input.sessionId).localToolRefusal).toBe(expected)
+        service.markTurnTerminal(input.sessionId, 'success')
+        service.beginTurn({ ...input, assistantMessageId: 'next-reply' })
+        expect(service.getInteractionState(input.sessionId).localToolRefusal).toBeUndefined()
+        service.markTurnTerminal(input.sessionId, 'success')
       }
-      service.beginTurn(input)
-      toolApprovalRegistry.register({
-        approvalId: 'decline-write',
-        sessionId: input.sessionId,
-        toolCallId: 'tool-write',
-        toolName: 'write',
-        originalInput: { path: 'result.txt', content: '13' },
-        resolve: vi.fn()
-      })
-      expect(service.respondToolApproval('decline-write', { approved: false })).toEqual({ ok: true })
-      expect(service.getInteractionState(input.sessionId).localToolsDenied).toBe(local ? true : undefined)
-      service.markTurnTerminal(input.sessionId, 'success')
-      service.beginTurn({ ...input, assistantMessageId: 'next-reply' })
-      expect(service.getInteractionState(input.sessionId).localToolsDenied).toBeUndefined()
-      service.markTurnTerminal(input.sessionId, 'success')
-    })
+    )
 
     it('clears the live awaiting-approval anchor as soon as the decision is dispatched', () => {
       const resolve = vi.fn()
