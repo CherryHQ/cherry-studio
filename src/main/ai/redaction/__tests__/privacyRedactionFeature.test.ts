@@ -232,4 +232,108 @@ describe('privacyRedactionFeature', () => {
     ).toThrow(RedactionBlockedError)
     expect(spy).toHaveBeenCalled()
   })
+
+  it('integrates L3 local NER hits, prefers L1/L2 on overlaps, and degrades to L1/L2 on timeout', async () => {
+    const l3Settings: RedactionSettings = {
+      ...DEFAULT_REDACTION_SETTINGS,
+      enabled: true,
+      layers: { secrets: true, rules: true, localModel: true }
+    }
+    const text = 'Contact 张三 at alice@example.com'
+
+    const l3Spy = vi.spyOn(redactionService, 'detectLocalModelSpansBatch').mockResolvedValueOnce({
+      spansByText: [
+        [
+          {
+            start: text.indexOf('张三'),
+            end: text.indexOf('张三') + 2,
+            value: '张三',
+            layer: 'local_model',
+            category: 'person',
+            confidence: 0.93
+          },
+          // Overlapping email should lose to L2 rule detector.
+          {
+            start: text.indexOf('alice@example.com'),
+            end: text.indexOf('alice@example.com') + 'alice@example.com'.length,
+            value: 'alice@example.com',
+            layer: 'local_model',
+            category: 'email',
+            confidence: 0.95
+          }
+        ]
+      ],
+      degraded: false,
+      degradedReason: null
+    })
+
+    const middleware = createPrivacyRedactionMiddleware(
+      { ...baseContext, requestId: 'req-l3-1', sessionId: 'topic-l3-1' },
+      () => l3Settings
+    )
+    const transformed = await middleware.transformParams!({
+      params: { prompt: [{ role: 'user', content: [{ type: 'text', text }] }] }
+    } as never)
+    const outText = JSON.stringify(transformed.prompt)
+    expect(outText).toContain('[CS_PERSON_1]')
+    expect(outText).toContain('[CS_EMAIL_1]')
+    expect(outText).not.toContain('张三')
+
+    const { stream } = await middleware.wrapStream!({
+      doStream: async () => ({
+        stream: makeStream([
+          { type: 'text-start', id: 't1' },
+          { type: 'text-delta', id: 't1', delta: 'Hi [CS_PERSON_1] ([CS_EMAIL_1])' },
+          { type: 'text-end', id: 't1' },
+          {
+            type: 'finish',
+            finishReason: { unified: 'stop', raw: undefined },
+            usage: { inputTokens: { total: 5 }, outputTokens: { total: 5 } } as never
+          }
+        ])
+      })
+    } as never)
+    const reader = stream.getReader()
+    const chunks: string[] = []
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      if (value.type === 'text-delta') chunks.push(value.delta)
+    }
+    expect(chunks.join('')).toBe('Hi 张三 (alice@example.com)')
+    const lastAudit = mockAuditEnqueue.mock.calls.at(-1)?.[0]
+    expect(lastAudit.status).toBe('redacted')
+    expect(lastAudit.hits.find((h: { placeholder: string }) => h.placeholder === '[CS_PERSON_1]')?.layer).toBe(
+      'local_model'
+    )
+    expect(lastAudit.hits.find((h: { placeholder: string }) => h.placeholder === '[CS_EMAIL_1]')?.layer).toBe('rule')
+    expect(mockBroadcastLive.mock.calls.at(-1)?.[0].localModelHits).toBe(1)
+
+    l3Spy.mockRestore()
+
+    // Timeout / error in fail-open mode still lets L1/L2 protect the request and marks degraded.
+    const timeoutRes = await redactionService.redactTextsSafe([text], 'topic-l3-degraded', l3Settings, {
+      localModelDetector: async () => {
+        throw new Error('Local redaction inference timed out (150ms)')
+      }
+    })
+    expect(timeoutRes.degraded).toBe(true)
+    expect(timeoutRes.degradedReason).toContain('timed out')
+    expect(timeoutRes.results[0].redactedText).toContain('[CS_EMAIL_1]')
+    expect(timeoutRes.results[0].redactedText).toContain('张三')
+
+    // Fail-closed blocks when L3 fails.
+    await expect(
+      redactionService.redactTextsSafe(
+        [text],
+        'topic-l3-closed',
+        { ...l3Settings, failureMode: 'fail-closed' },
+        {
+          localModelDetector: async () => {
+            throw new Error('Local redaction inference timed out (150ms)')
+          }
+        }
+      )
+    ).rejects.toThrow(RedactionBlockedError)
+  })
 })
