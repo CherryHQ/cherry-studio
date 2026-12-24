@@ -38,6 +38,7 @@ import { CHERRYIN_API_KEY_URL, oauthWithCherryIn } from '@renderer/services/oaut
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { isWin } from '@renderer/utils/platform'
+import { cn } from '@renderer/utils/style'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import type { OnboardingProviderSetupStatus } from '@shared/data/preference/preferenceTypes'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, isManagedCherryProviderId } from '@shared/data/presets/cherryai'
@@ -395,7 +396,7 @@ export default function OnboardingPage({
       <div
         className="drag flex h-[var(--app-top-chrome-height)] shrink-0 items-stretch justify-end"
         style={isWin ? { minHeight: 'env(titlebar-area-height, 0px)' } : undefined}>
-        <div className="nodrag mr-2 flex items-center gap-1">
+        <div className={cn('nodrag flex items-center gap-1', isWin ? 'mr-1' : 'mr-2')}>
           <div data-onboarding-language-select="" className="nodrag">
             <Select value={displayLanguage} onValueChange={handleLanguageChange}>
               <SelectTrigger

@@ -27,6 +27,7 @@ import { createUniqueModelId, type UniqueModelId } from '@shared/data/types/mode
 import { makeProvider } from '../../../__tests__/fixtures'
 import type * as RequestContextSettingsModule from '../../../contextBuild/resolveRequestContextSettings'
 import type * as Observability from '../../../observability'
+import { createTaskTokenBudgetReachedError } from '../../../runtime/aiSdk/loop/toolLoopTermination'
 import type { RequestScope } from '../../../runtime/aiSdk/params/scope'
 import { ToolRegistry } from '../../../tools/adapters/aiSdk/registry'
 
@@ -750,6 +751,23 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
       fakeMsg('u3', 'user', BIG)
     ])
   }
+
+  // A task-budget refusal raised mid-fold (one billed chunk exhausted the
+  // cap, so the guard refused the next) is terminal, not a compaction failure
+  // to degrade from: serving the un-compacted history would open a billed
+  // main call past the cap. The fold must settle its anchor as failed and
+  // propagate the canonical budget error out of the dispatch preparation.
+  it('2h. a task-budget refusal from the turn-start fold propagates instead of serving un-compacted history', async () => {
+    fiveBigTurns()
+    compressionOn()
+    mockSummarizeModelMessages.mockRejectedValueOnce(createTaskTokenBudgetReachedError())
+
+    await expect(makeHistory('u3')).rejects.toMatchObject({ i18nKey: 'task_token_budget_reached' })
+
+    expect(mockSetCompactionSummary).not.toHaveBeenCalled()
+    const anchors = capturedChunks.filter((chunk) => chunk.type === 'data-compaction-anchor')
+    expect(anchors.map((chunk) => chunk.data.status)).toEqual(['compacting', 'failed'])
+  })
 
   it.each(['reply', 'error'])('projects and archives a failed turn-start fold on desktop %s', async (outcome) => {
     const { AiStreamManager } = await import('../../AiStreamManager')

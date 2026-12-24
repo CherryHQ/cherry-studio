@@ -938,6 +938,7 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
             items={listItems}
             getItemKey={(item) => (Array.isArray(item) ? item[0] : item.key)}
             estimateSize={data.estimateSize}
+            fillInitialViewport={renderConfig.presentation === 'simplified'}
             overscan={data.overscan}
             topPadding={topPadding}
             bottomPadding={bottomPadding}
