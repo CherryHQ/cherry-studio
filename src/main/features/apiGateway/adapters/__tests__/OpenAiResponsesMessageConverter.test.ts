@@ -1017,4 +1017,54 @@ describe('OpenAiResponsesMessageConverter.toAiSdkTools blank names', () => {
       namespace: 'mcp__automation'
     })
   })
+
+  it('forwards tool_choice, parallel_tool_calls, and reasoning.summary in stream and provider options', () => {
+    const converter = new OpenAiResponsesMessageConverter()
+    expect(
+      converter.extractStreamOptions({
+        model: 'openai:gpt-5.6',
+        input: 'hi',
+        tool_choice: { type: 'function', name: 'search_docs' }
+      }).toolChoice
+    ).toEqual({ type: 'tool', toolName: 'search_docs' })
+
+    expect(
+      converter.extractStreamOptions({
+        model: 'openai:gpt-5.6',
+        input: 'hi',
+        tool_choice: 'required'
+      }).toolChoice
+    ).toBe('required')
+
+    const provider = {
+      id: 'openai',
+      name: 'OpenAI',
+      apiKeys: [],
+      authType: 'api-key',
+      reportsActualCost: false,
+      settings: {},
+      isEnabled: true
+    } as Parameters<OpenAiResponsesMessageConverter['extractProviderOptions']>[0]
+    const model = {
+      id: 'openai::gpt-5.6',
+      providerId: 'openai',
+      apiModelId: 'gpt-5.6',
+      name: 'gpt-5.6',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } as Parameters<OpenAiResponsesMessageConverter['extractProviderOptions']>[1]
+
+    expect(
+      converter.extractProviderOptions(provider, model, {
+        model: 'openai:gpt-5.6',
+        input: 'hi',
+        reasoning: { summary: 'detailed' },
+        parallel_tool_calls: false
+      })
+    ).toMatchObject({
+      openai: { reasoningSummary: 'detailed', parallelToolCalls: false }
+    })
+  })
 })

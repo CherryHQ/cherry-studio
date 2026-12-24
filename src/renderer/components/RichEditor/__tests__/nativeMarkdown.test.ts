@@ -443,7 +443,6 @@ describe('backslash math markdown contract', () => {
         .markdownTokenizer!.tokenize
       const lexer = {
         blockTokens: (_source: string) => {
-          void _source
           throw new Error('tokenizer failure')
         }
       }

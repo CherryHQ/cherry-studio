@@ -64,6 +64,17 @@ export default defineCreator({
         cacheWrite: { currency: 'USD', perMillionTokens: input }
       }
     })),
+    // Kimi Code subscription model: https://www.kimi.com/code/docs/en/kimi-code/models.html
+    {
+      id: 'k3.2-flash',
+      name: 'Kimi K3.2 Flash',
+      family: 'kimi-k3.2',
+      capabilities: ['reasoning', 'function-call', 'image-recognition', 'video-recognition'],
+      inputModalities: ['text', 'image', 'video'],
+      outputModalities: ['text'],
+      contextWindow: 1_048_576,
+      reasoning: { controls: [{ kind: 'effort', values: K3_EFFORTS, default: 'high' }] }
+    },
     // TokenHub-served K2.8 Preview (1M context, multimodal, always-on reasoning via
     // reasoning_effort low/high/max, default max). No upstream listing carries it yet,
     // so the full metadata is hand-listed here.
@@ -114,6 +125,7 @@ export default defineCreator({
     }
   ],
   reasoningFamilies: [
+    { pattern: '^k3[.-]2-flash$', effort: K3_EFFORTS, toggle: false },
     { pattern: '^kimi-k3[.-]1-pro(?:-highspeed)?$', effort: K3_EFFORTS, toggle: false },
     // K2.7-code only accepts thinking type 'enabled' (platform.kimi.com
     // claude-code guide: requests without it are rejected) — always-on, the

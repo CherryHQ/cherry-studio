@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto'
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SignatureClient } from '../cherryai'
@@ -39,6 +41,25 @@ describe('SignatureClient', () => {
       'X-Client-ID': 'test-client',
       'X-Timestamp': '1750000000',
       'X-Signature': '89fdf838e8f1504e1af28c33f8b64c0699e61d14405d9f946c9cdb89138a2992'
+    })
+  })
+
+  it('hashes raw Uint8Array bytes without JSON serialization', () => {
+    const client = new SignatureClient('test-client', 'test-secret')
+    const rawBody = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0xff, 0x80, 0x01])
+    const expectedPrefix = 'POST\n/v1/chat/completions\n\ntest-client\n1750000000\n'
+    const expected = createHmac('sha256', 'test-secret').update(expectedPrefix).update(rawBody).digest('hex')
+
+    expect(
+      client.generateSignature({
+        method: 'POST',
+        path: '/v1/chat/completions',
+        body: rawBody
+      })
+    ).toEqual({
+      'X-Client-ID': 'test-client',
+      'X-Timestamp': '1750000000',
+      'X-Signature': expected
     })
   })
 

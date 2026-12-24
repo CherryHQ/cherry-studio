@@ -1,8 +1,9 @@
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
-import { Activity, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { DialogPortalContainerProvider, PortalContainerProvider } from '@cherrystudio/ui'
 import { CommandFocusScope } from '@renderer/components/command'
+import { KeepAliveActivity } from '@renderer/components/layout/KeepAliveActivity'
 import { RouteErrorFallback } from '@renderer/components/layout/RouteErrorFallback'
 import { TabIdProvider } from '@renderer/components/layout/TabIdProvider'
 import { routeTree } from '@renderer/routeTree.gen'
@@ -104,6 +105,7 @@ interface TabRouteSlotProps {
   isActive: boolean
   isSlotSelected: boolean
   startCovered: boolean
+  preload: boolean
   onSlotUrlChange: TabUrlChange
   onCrossSlotNavigate: TabUrlChange
 }
@@ -117,6 +119,7 @@ const TabRouteSlot = ({
   isActive,
   isSlotSelected,
   startCovered,
+  preload,
   onSlotUrlChange,
   onCrossSlotNavigate
 }: TabRouteSlotProps) => {
@@ -155,6 +158,11 @@ const TabRouteSlot = ({
     return router
   })
   const [isResolving, setIsResolving] = useState(startCovered)
+
+  useEffect(() => {
+    // Hidden Activity defers RouterProvider effects, so warm the selected route ahead of time.
+    if (preload) void router.load()
+  }, [preload, router])
 
   useEffect(() => {
     const syncResolvedState = () => {
@@ -224,7 +232,7 @@ const TabRouteSlot = ({
 
   return (
     <CommandFocusScope rootRef={contentRef} active={isActive && !isResolving}>
-      <Activity mode={isActive ? 'visible' : 'hidden'}>
+      <KeepAliveActivity mode={isActive ? 'visible' : 'hidden'}>
         <TabIdProvider tabId={tabId} isActive={isActive} isRouteReady={!isResolving}>
           {/* This slot's content root is the portal target for overlays and PageSidePanel
             scoped to the slot (`relative` anchors the scoped panel's absolute layout), so a
@@ -242,7 +250,7 @@ const TabRouteSlot = ({
             </PortalContainerProvider>
           </div>
         </TabIdProvider>
-      </Activity>
+      </KeepAliveActivity>
     </CommandFocusScope>
   )
 }
@@ -252,6 +260,7 @@ interface TabRouterProps {
   isActive: boolean
   onUrlChange: TabUrlChange
   keepAliveRoutes?: readonly TabKeepAliveRoute[]
+  preload?: boolean
 }
 
 /**
@@ -270,6 +279,7 @@ export const TabRouter = ({
   tab,
   isActive,
   onUrlChange,
+  preload = false,
   keepAliveRoutes = DEFAULT_KEEP_ALIVE_ROUTES
 }: TabRouterProps) => {
   const [pendingCrossSlotUrl, setPendingCrossSlotUrl] = useState<{ baseTabUrl: string; nextUrl: string } | null>(null)
@@ -329,6 +339,7 @@ export const TabRouter = ({
             isActive={isActive && isSlotSelected}
             isSlotSelected={isSlotSelected}
             startCovered={entry.startCovered}
+            preload={preload && isSlotSelected}
             onSlotUrlChange={handleSlotUrlChange}
             onCrossSlotNavigate={handleCrossSlotNavigate}
           />
@@ -345,6 +356,7 @@ export const TabRouter = ({
           isActive={isActive}
           isSlotSelected
           startCovered={false}
+          preload={preload}
           onSlotUrlChange={handleSlotUrlChange}
           onCrossSlotNavigate={handleCrossSlotNavigate}
         />

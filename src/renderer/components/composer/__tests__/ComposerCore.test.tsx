@@ -53,11 +53,14 @@ function renderComposer(overrides: readonly ComposerOverride[], onMount: () => v
 }
 
 describe('ComposerCore', () => {
-  it('keeps both groups of normal tools inert only during a decision and restores the send action', () => {
+  it.each([true, false])('only shows inert tools for a decision with text input (input: %s)', (withInput) => {
     const decision: ComposerOverride = {
       id: 'permission',
       render: () => (
-        <DecisionDock title="Permission" actions={<button type="button">Deny</button>}>
+        <DecisionDock
+          title="Permission"
+          input={withInput ? { 'aria-label': 'Feedback' } : undefined}
+          actions={<button type="button">Deny</button>}>
           Run command?
         </DecisionDock>
       )
@@ -80,12 +83,20 @@ describe('ComposerCore', () => {
       )
     }
     const view = render(composer([decision]))
-    for (const label of ['Attach', 'Model']) {
-      const tool = screen.getByText(label)
-      expect(tool.closest('[inert]')).toHaveAttribute('aria-disabled', 'true')
-      expect(tool.closest('[aria-hidden=true]')).toBeNull()
+    if (withInput) {
+      for (const label of ['Attach', 'Model']) {
+        const tool = screen.getByText(label)
+        expect(tool.closest('[inert]')).toHaveAttribute('aria-disabled', 'true')
+        expect(tool.closest('[aria-hidden=true]')).toBeNull()
+      }
+      expect(screen.queryByText('Send')).toBeNull()
+    } else {
+      for (const label of ['Attach', 'Model', 'Send']) {
+        expect(screen.getByText(label).closest('[aria-hidden=true]')).not.toBeNull()
+      }
+      fireEvent.click(screen.getByRole('button', { expanded: true }))
+      expect(screen.getByRole('button', { name: 'Deny' })).toBeVisible()
     }
-    expect(screen.queryByText('Send')).toBeNull()
     expect(screen.getByText('Deny').closest('[inert]')).toBeNull()
     view.rerender(composer([]))
     for (const label of ['Attach', 'Model', 'Send']) expect(screen.getByText(label).closest('[inert]')).toBeNull()

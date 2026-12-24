@@ -28,8 +28,7 @@ import {
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-  Tooltip
+  DropdownMenuTrigger
 } from '@cherrystudio/ui'
 import { useMultiplePreferences } from '@data/hooks/usePreference'
 
@@ -84,13 +83,11 @@ export function TerminalDropdownMenu({ actions, scope, onCloseAutoFocus }: Termi
   const { t } = useTranslation()
   return (
     <DropdownMenu>
-      <Tooltip content={t('common.more')}>
-        <DropdownMenuTrigger asChild>
-          <Button size="icon-sm" variant="ghost" aria-label={t('common.more')} className="shrink-0">
-            <MoreHorizontal className="size-4" />
-          </Button>
-        </DropdownMenuTrigger>
-      </Tooltip>
+      <DropdownMenuTrigger asChild>
+        <Button size="icon-sm" variant="ghost" aria-label={t('common.more')} className="shrink-0">
+          <MoreHorizontal className="size-4" />
+        </Button>
+      </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={onCloseAutoFocus}>
         <TerminalMenuItems kind="dropdown" actions={actions} scope={scope} />
       </DropdownMenuContent>

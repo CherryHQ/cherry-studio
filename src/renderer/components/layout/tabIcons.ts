@@ -1,4 +1,5 @@
 import {
+  Activity,
   Blocks,
   Bot,
   Code,
@@ -41,7 +42,9 @@ export const ROUTE_ICONS: Record<string, IconComponent> = {
   '/app/mini-app': LayoutGrid,
   '/app/launchpad': Rocket,
   '/app/api-gateway': SIDEBAR_ICON_COMPONENTS.api_gateway,
-  '/app/usage': SIDEBAR_ICON_COMPONENTS.usage,
+  '/app/phone-remote': SIDEBAR_ICON_COMPONENTS.phone_remote,
+  '/app/usage': Activity,
+  '/app/archive': SIDEBAR_ICON_COMPONENTS.archive,
   '/app/knowledge': FileSearch,
   '/app/file-preview': ScanSearch,
   '/app/files': Folder,

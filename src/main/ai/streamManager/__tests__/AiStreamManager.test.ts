@@ -697,6 +697,9 @@ describe('AiStreamManager', () => {
     await vi.waitFor(() => expect(view?.messages[0]?.parts[0]).toMatchObject({ state: 'approval-requested' }))
     expect(mgr.resolveToolApproval(topicId, 'call', 'approval', true)).toBe(true)
     expect(view?.messages[0]?.parts[0]).toMatchObject({ state: 'approval-responded', approval: { approved: true } })
+    expect(view?.messages[0]?.metadata?.stats?.runtimeTiming?.spans).toContainEqual(
+      expect.objectContaining({ kind: 'approval-wait', toolCallId: 'call', completedAt: expect.any(Number) })
+    )
     feed.close()
     sender.emit('destroyed')
   })
@@ -4395,7 +4398,7 @@ describe('AiStreamManager', () => {
       const sender = Object.assign(new EventEmitter(), {
         isDestroyed: () => false
       }) as unknown as Electron.WebContents
-      const view = await mgr.attachProjection(sender, 'a', 'subscription', () => undefined)
+      await mgr.attachProjection(sender, 'a', 'subscription', () => undefined)
       startSingle(mgr, {
         topicId: 'a',
         modelId: 'provider-a::model-a',
@@ -4416,7 +4419,6 @@ describe('AiStreamManager', () => {
       })
       mgr.detachProjection(sender, 'subscription')
       sender.emit('destroyed')
-      void view
     })
 
     it.each([400, 404, 429, 500])(
@@ -4430,7 +4432,7 @@ describe('AiStreamManager', () => {
         const sender = Object.assign(new EventEmitter(), {
           isDestroyed: () => false
         }) as unknown as Electron.WebContents
-        const view = await mgr.attachProjection(sender, 'a', 'subscription', () => undefined)
+        await mgr.attachProjection(sender, 'a', 'subscription', () => undefined)
         startSingle(mgr, {
           topicId: 'a',
           modelId: 'provider-a::model-a',
@@ -4450,7 +4452,6 @@ describe('AiStreamManager', () => {
         })
         mgr.detachProjection(sender, 'subscription')
         sender.emit('destroyed')
-        void view
       }
     )
 

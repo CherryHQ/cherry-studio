@@ -168,11 +168,7 @@ function Header({ actions, children, className, count, icon, ref, title, ...prop
   return (
     <div
       ref={ref}
-      className={cn(
-        'relative z-10 flex shrink-0 flex-col gap-1 px-1.5 [&+*]:[--list-overlap:2rem]',
-        presentationClassNames.header,
-        className
-      )}
+      className={cn('flex shrink-0 flex-col gap-1 px-1.5', presentationClassNames.header, className)}
       {...props}>
       {(title || actions) && (
         <div className="flex h-5 items-center gap-1.5">
@@ -245,7 +241,7 @@ function HeaderActionButton({
       size={size}
       variant={variant}
       className={cn(
-        'text-muted-foreground! leading-none hover:bg-muted hover:text-foreground! focus-visible:bg-muted focus-visible:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&_svg]:size-4!',
+        'text-muted-foreground! leading-none hover:bg-muted hover:text-foreground! focus-visible:bg-muted focus-visible:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&>svg]:size-4!',
         className
       )}
       {...props}
@@ -338,7 +334,6 @@ function SectionCollapseActionButton({
   type = 'button',
   ...props
 }: SectionCollapseActionButtonProps) {
-  void alwaysVisible
   const actions = useResourceListActions()
   const view = useResourceListView()
   const section = view.sections.find((candidate) => candidate.section.id === sectionId)
@@ -663,6 +658,107 @@ function ItemActions({ active, children, className, pinned, ref, ...props }: Ite
   )
 }
 
+const ITEM_TRAILING_SLOT_LAYER_CLASS =
+  'pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-150 empty:hidden no-hover:static no-hover:inset-auto no-hover:opacity-100!'
+
+const ITEM_TRAILING_SLOT_HOVER_BASE_LAYER_CLASS =
+  'absolute inset-0 flex items-center justify-center transition-opacity duration-150 empty:hidden no-hover:static no-hover:inset-auto no-hover:opacity-100!'
+
+const ITEM_TRAILING_SLOT_BASE_YIELD_CLASS =
+  'group-hover:opacity-0 group-has-[[data-slot=hover-card-trigger][data-state=open]]:opacity-0 group-has-[[data-resource-list-item-actions]:focus-within]:opacity-0 group-has-[[data-resource-list-item-actions][data-active=true]]:opacity-0'
+
+const ITEM_TRAILING_SLOT_ACTIONS_VISIBILITY_CLASS =
+  'pointer-events-none opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[[data-slot=hover-card-trigger][data-state=open]]:pointer-events-auto group-has-[[data-slot=hover-card-trigger][data-state=open]]:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 data-[active=true]:pointer-events-auto data-[active=true]:opacity-100 data-[pinned=true]:pointer-events-auto data-[pinned=true]:opacity-100 no-hover:static no-hover:inset-auto no-hover:pointer-events-auto no-hover:opacity-100'
+
+const ITEM_TRAILING_SLOT_ACTIONS_CLASS = cn(
+  'absolute inset-0 flex items-center justify-center',
+  ITEM_TRAILING_SLOT_ACTIONS_VISIBILITY_CLASS
+)
+
+const ITEM_TRAILING_SLOT_ACTIONS_BEFORE_CLASS = cn(
+  'absolute inset-y-0 right-full mr-0.5 flex items-center justify-center',
+  ITEM_TRAILING_SLOT_ACTIONS_VISIBILITY_CLASS
+)
+
+type ItemTrailingSlotProps = Omit<ComponentProps<'span'>, 'children'> & {
+  active?: boolean
+  pinned?: boolean
+  /** Keep the base layer visible and hoverable, placing row actions just before the slot. */
+  baseHoverPriority?: boolean
+  /** Replaces the base content and row actions while a shortcut hint is held. */
+  hint?: ReactNode
+  /** Persistent at-rest content such as a status indicator or a fallback icon. */
+  children?: ReactNode
+  /** Row actions revealed on hover, focus, or active state. */
+  actions?: ReactNode
+  ref?: Ref<HTMLSpanElement>
+}
+
+function ItemTrailingSlot({
+  active,
+  pinned,
+  baseHoverPriority = false,
+  hint,
+  children,
+  actions,
+  className,
+  ref,
+  ...props
+}: ItemTrailingSlotProps) {
+  const hasHint = hint != null
+  const hasActions = actions != null
+  // A pinned rail stays expanded at rest, so its base content sits beside it instead of beneath it.
+  const flowLayout = Boolean(pinned) && !hasHint
+
+  return (
+    <span
+      ref={ref}
+      data-resource-list-trailing-slot="true"
+      className={cn(
+        'relative flex shrink-0 items-center justify-center',
+        flowLayout ? 'gap-1' : 'size-5 -mr-1 group-has-[[data-resource-list-leading-slot=true]]:mr-0',
+        'no-hover:h-auto no-hover:w-auto no-hover:gap-1',
+        className
+      )}
+      {...props}>
+      {hasHint ? (
+        <span
+          data-resource-list-trailing-slot-layer="hint"
+          className={cn(ITEM_TRAILING_SLOT_LAYER_CLASS, 'no-hover:w-auto')}>
+          {hint}
+        </span>
+      ) : (
+        <>
+          {children != null && (
+            <span
+              data-resource-list-trailing-slot-layer="base"
+              className={cn(
+                baseHoverPriority ? ITEM_TRAILING_SLOT_HOVER_BASE_LAYER_CLASS : ITEM_TRAILING_SLOT_LAYER_CLASS,
+                !baseHoverPriority && hasActions && ITEM_TRAILING_SLOT_BASE_YIELD_CLASS,
+                flowLayout && 'static'
+              )}>
+              {children}
+            </span>
+          )}
+          {hasActions && (
+            <span
+              data-resource-list-trailing-slot-layer="actions"
+              data-resource-list-item-actions="true"
+              data-active={active || undefined}
+              data-pinned={pinned || undefined}
+              className={cn(
+                baseHoverPriority ? ITEM_TRAILING_SLOT_ACTIONS_BEFORE_CLASS : ITEM_TRAILING_SLOT_ACTIONS_CLASS,
+                flowLayout && 'static'
+              )}>
+              {actions}
+            </span>
+          )}
+        </>
+      )}
+    </span>
+  )
+}
+
 type BodyProps<T extends ResourceListItemBase> = {
   draggable?: boolean
   emptyFallback?: ReactNode
@@ -806,6 +902,7 @@ const ResourceList = {
   Item,
   ItemAction,
   ItemActions,
+  ItemTrailingSlot,
   ItemLeadingSlot,
   ItemTitle,
   RenameField,

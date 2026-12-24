@@ -59,4 +59,16 @@ describe('getProviderDisplayName', () => {
 
     expect(getProviderDisplayName(provider)).toBe('My Local LLM')
   })
+
+  it('returns the localized label for built-in local model providers', () => {
+    const localLlm = makeProvider({ id: 'local-llm', presetProviderId: 'local-llm', name: 'Local Models' })
+    const localEmbedding = makeProvider({
+      id: 'local-embedding',
+      presetProviderId: 'local-embedding',
+      name: 'Local Embedding'
+    })
+
+    expect(getProviderDisplayName(localLlm)).toBe('Label(local-llm)')
+    expect(getProviderDisplayName(localEmbedding)).toBe('Label(local-embedding)')
+  })
 })

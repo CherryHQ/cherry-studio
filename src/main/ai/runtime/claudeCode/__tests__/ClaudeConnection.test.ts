@@ -360,9 +360,9 @@ it('binds browser permissions to the session mode and releases its lease', async
   const browser = vi.mocked(acquireLocalAgentBrowserLease).mock.calls[0][0]
   expect(options.mcpServers?.automation).toMatchObject({ type: 'http', url: 'http://localhost/mcp' })
   expect(spawn.mock.calls[0][0].args.join(' ')).not.toContain('browser-lease-secret')
-  expect(browser.isReadOnly()).toBe(false)
+  expect(browser.permissionMode()).not.toBe('plan')
   await connection.setMode('claude-mode', 'plan')
-  expect(browser.isReadOnly()).toBe(true)
+  expect(browser.permissionMode()).toBe('plan')
   await connection.close()
   expect(dispose).toHaveBeenCalledTimes(1)
 })
