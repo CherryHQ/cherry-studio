@@ -44,7 +44,7 @@ const baseSession: AgentSessionEntity = {
 const existingEnvironment: AgentWorkspaceEnvironmentEntity = {
   id: 'env-1',
   workspaceId: 'ws-1',
-  name: 'project (feat/demo)',
+  name: 'feat/demo',
   path: '/tmp/worktrees/project-feat-demo',
   pluginId: 'vcs',
   provisionerId: 'worktree',

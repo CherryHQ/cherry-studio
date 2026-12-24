@@ -202,8 +202,8 @@ export function WorkspaceEnvironmentComposerBar({
   )
 
   return (
-    <div className="flex min-w-0 items-center justify-between gap-2">
-      <div className="flex min-w-0 items-center gap-1.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <div className="flex min-w-0 max-w-full items-center gap-1.5 [&>button]:min-w-0 [&>button]:shrink">
         {leadingControl}
         {leadingControl && workspaceId !== null && hasModeChoices ? (
           <span aria-hidden className="h-3.5 w-px shrink-0 bg-border/70" />
@@ -257,7 +257,7 @@ export function WorkspaceEnvironmentComposerBar({
       </div>
 
       {workspaceId !== null ? (
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 basis-20 grow items-center justify-end gap-1.5 empty:hidden [&>*]:min-w-0 [&>*]:shrink">
           {operationId !== null ? (
             <span className="flex items-center gap-1 text-xs text-muted-foreground">
               {progress ? (

@@ -91,6 +91,19 @@ it('orders running, failed and pending tasks first and keeps finished tasks behi
   expect(missingKeys).toEqual([])
 })
 
+it('shows the project name and worktree environment name on separate rows', () => {
+  render(
+    <AgentSessionDetailsSections
+      workspaceName="Project"
+      environmentName="cherry/worktree-f9a4e4"
+      workspacePath="/worktrees/cherry-worktree-f9a4e4"
+      status={status([])}
+    />
+  )
+  expect(screen.getByText('Project')).toBeVisible()
+  expect(screen.getByText('cherry/worktree-f9a4e4')).toBeVisible()
+})
+
 it('keeps subagent details off the row and exposes the summary on keyboard focus', async () => {
   render(
     <AgentSessionDetailsSections
