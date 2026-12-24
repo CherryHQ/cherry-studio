@@ -17,23 +17,21 @@ const mocks = vi.hoisted(() => ({
   cancelTask: vi.fn()
 }))
 
-vi.mock('@application', () => ({
-  application: {
-    get: (name: string) => {
-      if (name === 'PreferenceService') return { get: () => false }
-      if (name === 'FileManager') return { read: mocks.fileRead }
-      if (name === 'FileProcessingService') {
-        return {
-          startTask: mocks.startTask,
-          cancelTask: mocks.cancelTask
-        }
-      }
-      if (name === 'AgentSessionRuntimeService') return { getMcpInteractionHost: () => undefined }
-      throw new Error(`Unexpected application.get(${name})`)
-    },
-    getPath: (_key: string, suffix = '') => path.join(osTempRoot(), suffix)
-  }
-}))
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const result = mockApplicationFactory({
+    PreferenceService: { get: () => false },
+    FileManager: { read: mocks.fileRead },
+    AgentSessionRuntimeService: { getMcpInteractionHost: () => undefined }
+  })
+  const get = result.application.get.getMockImplementation()!
+  result.application.get.mockImplementation((name: string) => {
+    if (name === 'FileProcessingService') return { startTask: mocks.startTask, cancelTask: mocks.cancelTask }
+    return get(name)
+  })
+  result.application.getPath.mockImplementation((_key: string, suffix = '') => path.join(osTempRoot(), suffix))
+  return result
+})
 
 let currentTempRoot = ''
 function osTempRoot() {
