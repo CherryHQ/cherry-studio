@@ -40,6 +40,7 @@ import {
   describeChatBundle,
   findBuiltinBundle,
   sameChatRelease,
+  runtimeUpgrade,
   type ChatModelRecord,
   type ModelBundle
 } from './installation/modelBundles'
@@ -334,18 +335,30 @@ export class LocalModelService extends BaseService {
 
   async download(
     id: LocalModelBundleId,
-    resolvePreference: ResolveDownloadSourcePreference
+    resolvePreference: ResolveDownloadSourcePreference,
+    runtimeOnly = false
   ): Promise<LocalModelDownloadResult> {
     if (this.state === LifecycleState.Stopping || this.isStopped || this.isDestroyed) return 'cancelled'
     const current = this.operations.get(id)
     if (current) {
       if (current.phase === 'removing') throw new Error(`Local model bundle ${id} is being removed.`)
-      if (current.phase === 'installing') return current.promise
+      if (current.phase === 'installing' && !runtimeOnly) return current.promise
       await current.promise.catch(() => {})
-      return this.download(id, resolvePreference)
+      return this.download(id, resolvePreference, runtimeOnly)
     }
 
+    const installed = localModelStorageService.getInstallation(id)?.bundle
+    const available = chatCandidates().get(id)?.bundle
+    const upgrade = runtimeUpgrade(installed, available)
+    if (
+      runtimeOnly &&
+      (!upgrade || localModelStorageService.pendingBundleFiles(upgrade).some((file) => file.key !== 'runtime'))
+    ) {
+      throw new Error('No compatible runtime update available')
+    }
     const bundle =
+      upgrade ??
+      (installed?.weightsDir && installed.releaseId === available?.releaseId ? installed : undefined) ??
       findBuiltinBundle(id) ??
       chatCandidates().get(id)?.bundle ??
       localModelStorageService.getPendingInstallation(id)?.bundle
@@ -379,7 +392,12 @@ export class LocalModelService extends BaseService {
     const replacing = previous && target.task === 'llm' && !sameChatRelease(previous.bundle, target)
     const result = await installBundle({
       replaceRelease: replacing
-        ? (commit) => application.get('LlmInferenceService').replaceModelThen(target.id, controller.signal, commit)
+        ? (commit) => {
+            const service = application.get('LlmInferenceService')
+            return target.task === 'llm' && target.weightsDir
+              ? service.replaceRuntime(target.id, controller.signal, commit)
+              : service.replaceModelThen(target.id, controller.signal, commit)
+          }
         : undefined,
       target,
       signal: controller.signal,

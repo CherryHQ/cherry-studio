@@ -19,6 +19,10 @@ export async function disposeMlx() {
   await previous?.model.dispose()
 }
 
+export async function loadMlx(input: MlxGenerationRequest) {
+  return load(input.bindingPath, path.dirname(input.modelPath), input.runtime.maxContextSize)
+}
+
 async function load(binding: string, dir: string, context: number) {
   if (loaded?.dir === dir && loaded.context === context) return loaded
   await disposeMlx()
@@ -79,11 +83,7 @@ export async function generateMlx(
       }
     }
   }))
-  const { model, tokenizer } = await load(
-    input.bindingPath,
-    path.dirname(input.modelPath),
-    input.runtime.maxContextSize
-  )
+  const { model, tokenizer } = await loadMlx(input)
   signal.throwIfAborted()
   const { effectiveWindowTokens: effectiveContextSize } = model.contextLimits()
   emit({ type: 'context_info', effectiveContextSize })

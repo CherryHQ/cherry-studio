@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 
+import { gt } from 'semver'
+
 import type { LocalModelRelease, BundleFile, ModelProvenance } from '@cherrystudio/provider-registry'
 import { bundledModelAssets } from '@cherrystudio/provider-registry/data'
 import type { PathKey } from '@main/core/paths/pathRegistry'
@@ -36,6 +38,7 @@ interface BundleBase {
 type BuiltinBundle = BundleBase & NativeBinding
 
 export interface ChatBundle extends BundleBase, ChatBinding {
+  weightsDir?: string
   releaseId: string
   release: LocalModelRelease
   installDirKey: 'feature.llm.models'
@@ -142,7 +145,23 @@ function chatReleaseId(entry: LocalModelRelease) {
   })
 }
 
-export function materializeChatModel(entry: LocalModelRelease): ChatModelRecord {
+export function runtimeUpgrade(installed?: ChatBundle, available?: ChatBundle) {
+  const next = available?.release
+  const current = installed?.release
+  if (
+    !installed ||
+    current?.engine !== 'external' ||
+    next?.engine !== 'external' ||
+    current.plugin.target !== next.plugin.target ||
+    current.plugin.xclbin !== next.plugin.xclbin ||
+    !gt(next.plugin.version, current.plugin.version) ||
+    chatReleaseId({ ...current, plugin: next.plugin }) !== available?.releaseId
+  )
+    return
+  return materializeChatModel(next, installed.installSubdir).bundle
+}
+
+export function materializeChatModel(entry: LocalModelRelease, weightsDir?: string): ChatModelRecord {
   const files: BundleFile[] = entry.files.map((file) => ({
     ...file,
     minBytes: file.sizeBytes,
@@ -154,7 +173,7 @@ export function materializeChatModel(entry: LocalModelRelease): ChatModelRecord 
     const name = `ryzen-hybrid-bridge-${entry.plugin.target}`
     files.push({
       key: 'runtime',
-      relPath: 'runtime.tgz',
+      relPath: weightsDir ? `runtimes/${sha256}.tgz` : 'runtime.tgz',
       sha256,
       sizeBytes,
       minBytes: sizeBytes,
@@ -167,7 +186,8 @@ export function materializeChatModel(entry: LocalModelRelease): ChatModelRecord 
     task: 'llm',
     installDirKey: 'feature.llm.models',
     rootSubdir: entry.id,
-    installSubdir: digest(files.map(({ relPath, sha256 }) => [relPath, sha256])),
+    ...(weightsDir && { weightsDir }),
+    installSubdir: weightsDir ?? digest(files.map(({ relPath, sha256 }) => [relPath, sha256])),
     releaseId: chatReleaseId(entry),
     release: entry,
     provenance: entry.provenance,

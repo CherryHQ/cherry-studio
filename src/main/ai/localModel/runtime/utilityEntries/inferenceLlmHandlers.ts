@@ -21,9 +21,9 @@ import type {
   UtilityProcessLogger
 } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
 
-import { disposeExternal, generateExternal } from './externalEngine'
-import { disposeMlx, generateMlx } from './mlxChat'
-import { generateMultimodal, stopMultimodalServer } from './multimodalServer'
+import { disposeExternal, generateExternal, loadExternal } from './externalEngine'
+import { disposeMlx, generateMlx, loadMlx } from './mlxChat'
+import { generateMultimodal, stopMultimodalServer, loadServer } from './multimodalServer'
 
 interface LoadedModel {
   modelPath: string
@@ -287,6 +287,28 @@ function contextOverflowError(message: string): Error {
 }
 
 export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
+  load(input, { signal }) {
+    const run = queue.then(async () => {
+      signal.throwIfAborted()
+      switch (input.engine) {
+        case 'external':
+          await loadExternal(input, signal)
+          break
+        case 'mlx':
+          await loadMlx(input)
+          break
+        case 'llama-server':
+          await loadServer(input, signal)
+          break
+        case 'node-llama-cpp':
+          await loadSequence(input.modelPath, input.runtime.maxContextSize, signal)
+          break
+      }
+      signal.throwIfAborted()
+    })
+    queue = run.catch(() => undefined)
+    return run
+  },
   generate(input, { signal, emit }) {
     const run = queue.then(async (): Promise<LlmGenerateResult> => {
       signal.throwIfAborted()

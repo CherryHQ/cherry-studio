@@ -22,6 +22,7 @@ vi.mock('@application', async () => {
   factory.application.get.mockImplementation((name: string) => {
     if (name === 'UtilityProcessManager') {
       return {
+        isProcessReady: () => true,
         register: vi.fn(),
         client: () => ({
           request: clientRequestMock,
@@ -93,6 +94,35 @@ const service = new LlmInferenceService()
 beforeEach(async () => {
   await service.terminate()
   vi.clearAllMocks()
+})
+
+it('loads without generating, ignores stale unload and releases only the requested model', async () => {
+  clientRequestMock.mockResolvedValueOnce(undefined)
+  await service.load(MODEL_A)
+  expect(clientRequestMock.mock.calls[0][0]).toBe('load')
+  expect(service.residency()).toEqual({ id: MODEL_A, state: 'loaded' })
+  await service.unload(MODEL_B)
+  expect(clientStopMock).not.toHaveBeenCalled()
+  await service.unload(MODEL_A)
+  expect(clientStopMock).toHaveBeenCalledOnce()
+  expect(service.residency()).toBeNull()
+})
+
+it('reloads after commit only when the updated model was resident', async () => {
+  const commit = vi.fn(async () => undefined)
+  await service.replaceRuntime(MODEL_A, new AbortController().signal, commit)
+  expect(clientRequestMock).not.toHaveBeenCalled()
+  await service.load(MODEL_A)
+  await service.replaceRuntime(MODEL_A, new AbortController().signal, commit)
+  expect(clientStopMock.mock.invocationCallOrder[0]).toBeLessThan(commit.mock.invocationCallOrder[1])
+  expect(clientRequestMock.mock.invocationCallOrder[1]).toBeGreaterThan(commit.mock.invocationCallOrder[1])
+  expect(service.residency()?.state).toBe('loaded')
+})
+
+it('does not report a failed load as resident', async () => {
+  clientRequestMock.mockRejectedValueOnce(new Error('allocation failed'))
+  await expect(service.load(MODEL_A)).rejects.toThrow('allocation failed')
+  expect(service.residency()).toBeNull()
 })
 
 describe('LlmInferenceService effectiveContextSize tracking', () => {

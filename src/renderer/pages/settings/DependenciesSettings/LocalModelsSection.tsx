@@ -22,7 +22,7 @@ import {
   X
 } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { ModelTask } from '@cherrystudio/provider-registry'
@@ -460,7 +460,10 @@ const FitBadge: FC<{ fit: LocalChatModelFit }> = ({ fit }) => {
   )
 }
 
+type Residency = OutputFor<'local_model.get_loaded_models'>
 interface ModelRowProps extends ListedModel {
+  residency: Residency
+  refresh: (catalog?: boolean) => void
   /** Shown as the row's subtitle when the group mixes capabilities. */
   showTask: boolean
   onCreateAgent: (modelId: UniqueModelId) => void
@@ -472,6 +475,8 @@ const ModelRow: FC<ModelRowProps> = ({
   task,
   weightBytes,
   versions,
+  residency,
+  refresh,
   display,
   memory,
   showTask,
@@ -513,6 +518,23 @@ const ModelRow: FC<ModelRowProps> = ({
       : (versions?.installed ?? versions?.pending ?? versions?.available)
   const isChat = task === 'llm'
   const ready = status === 'ready'
+  const state = residency?.id === id ? residency.state : undefined
+  const busy = residency?.state === 'loading' || residency?.state === 'running'
+  const [pending, setPending] = useState(false)
+  const manage = async (
+    route: 'local_model.load' | 'local_model.unload' | 'local_model.cancel_load' | 'local_model.update_runtime'
+  ) => {
+    setPending(true)
+    try {
+      await ipcApi.request(route, { id })
+    } catch (error) {
+      logger.warn('Local model operation failed', error as Error)
+      toast.error(t('common.error'))
+    } finally {
+      setPending(false)
+      refresh(route === 'local_model.update_runtime')
+    }
+  }
   const downloading = status === 'downloading'
   const retrying = status === 'error'
   const fit = isChat ? (status === 'unsupported' ? 'not_recommended' : (memory?.fit ?? 'unverified')) : null
@@ -555,7 +577,16 @@ const ModelRow: FC<ModelRowProps> = ({
     statusLine = (
       <span className="inline-flex max-w-full min-w-0 items-center gap-1.5">
         <Check className="size-3.5 shrink-0 text-success" aria-hidden="true" />
-        <span className="text-success-subtle-foreground">{t('settings.dependencies.localModels.status.ready')}</span>
+        <span className="text-success-subtle-foreground">
+          {state === 'loading'
+            ? t('common.loading')
+            : state === 'running'
+              ? t('settings.dependencies.localModels.running')
+              : state === 'loaded'
+                ? t('settings.dependencies.localModels.loaded')
+                : t('settings.dependencies.localModels.status.ready')}
+        </span>
+        {versions?.installed?.runtimeVersion && <span>· Ryzen v{versions.installed.runtimeVersion}</span>}
         {sizeText && <span className="truncate text-muted-foreground">· {sizeText}</span>}
       </span>
     )
@@ -684,6 +715,29 @@ const ModelRow: FC<ModelRowProps> = ({
         </div>
 
         <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5 self-center">
+          {ready && isChat && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8"
+              disabled={removing || (state !== 'loading' && (busy || pending))}
+              onClick={() =>
+                void manage(
+                  state === 'loading'
+                    ? 'local_model.cancel_load'
+                    : state === 'loaded'
+                      ? 'local_model.unload'
+                      : 'local_model.load'
+                )
+              }>
+              {state === 'loading'
+                ? t('common.cancel')
+                : state === 'loaded' || state === 'running'
+                  ? t('settings.dependencies.localModels.unload')
+                  : t('settings.dependencies.localModels.load')}
+            </Button>
+          )}
           {downloading ? (
             <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => void cancel()}>
               <X className="size-3.5" aria-hidden="true" />
@@ -708,6 +762,14 @@ const ModelRow: FC<ModelRowProps> = ({
                 </DropdownMenuTrigger>
               </Tooltip>
               <DropdownMenuContent align="end">
+                {ready && versions?.runtimeUpdate && (
+                  <DropdownMenuItem
+                    disabled={busy || pending}
+                    onSelect={() => void manage('local_model.update_runtime')}>
+                    <RefreshCw />
+                    {t('settings.dependencies.localModels.updateRuntime')} · v{versions.available?.runtimeVersion}
+                  </DropdownMenuItem>
+                )}
                 {ready && isChat && (
                   <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
                     <SlidersHorizontal />
@@ -733,6 +795,7 @@ const ModelRow: FC<ModelRowProps> = ({
                   <>
                     {(isChat || sources.length > 0) && <DropdownMenuSeparator />}
                     <DropdownMenuItem
+                      disabled={isChat && (pending || Boolean(state && busy))}
                       variant="destructive"
                       onSelect={() => void uninstall({ speechRecognition: task === 'asr' })}>
                       <Trash2 />
@@ -764,6 +827,33 @@ const LocalModelsSection: FC = () => {
   const [agentModel, setAgentModel] = useState<UniqueModelId | null>(null)
   const agentCreated = useRef(false)
   const [loading, setLoading] = useState(true)
+  const [residency, setResidency] = useState<Residency>(null)
+  const [revision, setRevision] = useState(0)
+  const sample = useRef(0)
+  const refresh = useCallback((catalog = false) => {
+    const sequence = ++sample.current
+    if (catalog) setRevision((v) => v + 1)
+    void ipcApi
+      .request('local_model.get_loaded_models')
+      .then((current) => {
+        if (sample.current === sequence)
+          setResidency((previous) =>
+            previous?.id === current?.id && previous?.state === current?.state ? previous : current
+          )
+      })
+      .catch(() => {
+        if (sample.current === sequence) setResidency(null)
+      })
+  }, [])
+  useEffect(() => {
+    refresh()
+    const timer = setInterval(() => {
+      if (!document.hidden) refresh()
+    }, 1500)
+    return () => {
+      clearInterval(timer)
+    }
+  }, [refresh])
   const [models, setModels] = useState<ListedModel[]>([])
   const [host, setHost] = useState<Host>()
   const [tab, setTab] = useState<CategoryTab>('all')
@@ -791,7 +881,7 @@ const LocalModelsSection: FC = () => {
     return () => {
       mounted = false
     }
-  }, [registryRevision])
+  }, [registryRevision, revision])
 
   const unsupported =
     models.length > 0 && models.every((model) => model.task !== 'llm' && statusOf(model.id) === 'unsupported')
@@ -855,6 +945,8 @@ const LocalModelsSection: FC = () => {
       <ModelRow
         key={model.id}
         {...model}
+        residency={residency}
+        refresh={refresh}
         showTask={activeTab === 'audio'}
         onCreateAgent={(modelId) => {
           // One wizard at a time: a download finishing meanwhile only reports that it is ready.

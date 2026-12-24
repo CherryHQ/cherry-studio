@@ -6,7 +6,7 @@ import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { currentPlatformKey } from '../acquisition/runtimeArtifacts'
 import { localModelStorageService } from './LocalModelStorageService'
-import { type ChatModelRecord, LOCAL_MODEL_BUNDLES, materializeChatModel } from './modelBundles'
+import { type ChatModelRecord, LOCAL_MODEL_BUNDLES, materializeChatModel, runtimeUpgrade } from './modelBundles'
 
 const presets = bundledLocalModels.models.filter((entry) => entry.preset)
 
@@ -49,6 +49,7 @@ function summarizeRelease(record?: ChatModelRecord) {
   const { releaseId, release } = record.bundle
   return {
     releaseId,
+    ...(release.engine === 'external' && { runtimeVersion: release.plugin.version }),
     capabilities: localLlmCapabilities(record.llmModel),
     engine: release.engine,
     contextSize: release.contextSize,
@@ -58,6 +59,7 @@ function summarizeRelease(record?: ChatModelRecord) {
 
 export function summarizeChatVersions({ available, installed, pending }: ReturnType<typeof chatVersions>) {
   return {
+    ...(runtimeUpgrade(installed?.bundle, available?.bundle) && { runtimeUpdate: true }),
     available: summarizeRelease(available),
     installed: summarizeRelease(installed),
     pending: summarizeRelease(pending)

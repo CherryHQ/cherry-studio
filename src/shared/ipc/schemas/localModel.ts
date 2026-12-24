@@ -30,6 +30,7 @@ const bundleIdSchema = z.string().refine(isValidLocalModelBundleId, 'Invalid loc
 const bundleInput = z.object({ id: bundleIdSchema })
 
 const chatRelease = z.object({
+  runtimeVersion: z.string().optional(),
   releaseId: z.string(),
   capabilities: ModelSchema.shape.capabilities,
   engine: z.enum(['llama-server', 'node-llama-cpp', 'mlx', 'external']),
@@ -39,6 +40,14 @@ const chatRelease = z.object({
 
 // ── Request: renderer→main calls (zod values, always parsed) ──
 export const localModelRequestSchemas = {
+  'local_model.load': defineRoute({ input: bundleInput, output: z.void() }),
+  'local_model.unload': defineRoute({ input: bundleInput, output: z.void() }),
+  'local_model.cancel_load': defineRoute({ input: bundleInput, output: z.void() }),
+  'local_model.get_loaded_models': defineRoute({
+    input: z.void(),
+    output: z.object({ id: bundleIdSchema, state: z.enum(['loading', 'running', 'loaded']) }).nullable()
+  }),
+  'local_model.update_runtime': defineRoute({ input: bundleInput, output: z.enum(LOCAL_MODEL_DOWNLOAD_RESULTS) }),
   'local_model.get_chat_settings': defineRoute({
     input: bundleInput,
     output: z.object({
@@ -100,6 +109,7 @@ export const localModelRequestSchemas = {
           weightBytes: z.number().optional(),
           versions: z
             .object({
+              runtimeUpdate: z.boolean().optional(),
               installed: chatRelease.optional(),
               pending: chatRelease.optional(),
               available: chatRelease.optional()

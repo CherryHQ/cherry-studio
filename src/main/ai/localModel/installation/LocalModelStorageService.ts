@@ -27,6 +27,10 @@ import {
 const logger = loggerService.withContext('LocalModelStorageService')
 
 const manifestSchema = z.object({
+  weightsDir: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   release: LocalModelReleaseSchema,
   runtimes: z.array(
     z.object({
@@ -46,7 +50,7 @@ function parseInstallation(raw: string, id: string, state: 'installed' | 'pendin
   // A saved manifest must already be normalized. Applying Registry defaults could change the installed release.
   if (!isDeepStrictEqual(saved, manifest)) throw new Error('Expected a normalized installation manifest')
   if (manifest.release.id !== id) throw new Error('Release ID does not match its directory')
-  const record = materializeChatModel(manifest.release)
+  const record = materializeChatModel(manifest.release, manifest.weightsDir)
   const artifacts = requiredArtifacts(record.bundle.runtime)
   if (
     manifest.runtimes.length !== artifacts.length ||
@@ -151,9 +155,14 @@ export class LocalModelStorageService {
   async beginRelease(bundle: ChatBundle): Promise<void> {
     const root = this.bundleRootDir(bundle)
     const manifest = {
+      ...(bundle.weightsDir && { weightsDir: bundle.weightsDir }),
       release: bundle.release,
       runtimes: requiredArtifacts(bundle.runtime).map((id) => ({ id, version: getSharedArtifact(id).version })),
-      verified: { ...this.installationFor(bundle)?.manifest.verified }
+      verified: Object.fromEntries(
+        Object.entries(this.installationFor(bundle)?.manifest.verified ?? {}).filter(([name]) =>
+          bundle.files.some((file) => file.relPath === name)
+        )
+      )
     } satisfies Manifest
     await fs.promises.mkdir(root, { recursive: true })
     await atomicWriteFile(AbsoluteFilePathSchema.parse(path.join(root, 'pending.json')), JSON.stringify(manifest))

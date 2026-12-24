@@ -630,6 +630,54 @@ describe('LocalModelsSection', () => {
     ).toBeDisabled()
   })
 
+  it('updates the runtime without requesting a model download or opening the wizard', async () => {
+    const id = 'ryzen-test'
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list')
+        return {
+          models: [
+            {
+              id,
+              task: 'llm',
+              display: { name: 'Ryzen' },
+              versions: {
+                installed: { capabilities: [], contextSize: 32768, runtimeVersion: '0.1.2' },
+                available: { capabilities: [], contextSize: 32768, runtimeVersion: '0.1.3' },
+                runtimeUpdate: true
+              }
+            }
+          ]
+        }
+      if (route === 'local_model.update_runtime') return 'ready'
+      if (route === 'local_model.get_loaded_models') return null
+      return { status: 'ready' }
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    render(<LocalModelsSection />)
+    await userEvent.click(await screen.findByRole('button', { name: /common\.more/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: /updateRuntime.*0.1.3/ }))
+    expect(mockRequest).toHaveBeenCalledWith('local_model.update_runtime', { id })
+    expect(mockRequest).not.toHaveBeenCalledWith('local_model.download', { id })
+  })
+
+  it('loads and releases a downloaded model without removing its files', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    let loaded = false
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { models: [{ id, task: 'llm' }] }
+      if (route === 'local_model.load') loaded = true
+      if (route === 'local_model.unload') loaded = false
+      if (route === 'local_model.get_loaded_models') return loaded ? { id, state: 'loaded' } : null
+      return { status: 'ready' }
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    render(<LocalModelsSection />)
+    await userEvent.click(await screen.findByRole('button', { name: 'settings.dependencies.localModels.load' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'settings.dependencies.localModels.unload' }))
+    expect(await screen.findByRole('button', { name: 'settings.dependencies.localModels.load' })).toBeEnabled()
+    expect(mockRequest).not.toHaveBeenCalledWith('local_model.remove', { id })
+  })
+
   it.each([true, false])('opens the wizard for the selected model (already installed: %s)', async (installed) => {
     const chat = 'qwen3.5-4b-q4_k_m'
     const status = installed ? 'ready' : 'not_downloaded'

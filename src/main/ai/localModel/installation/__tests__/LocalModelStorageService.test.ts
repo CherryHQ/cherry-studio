@@ -10,7 +10,7 @@ import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 
 import * as runtimeArtifacts from '../../acquisition/runtimeArtifacts'
-import { materializeChatModel, type ModelBundle } from '../modelBundles'
+import { materializeChatModel, runtimeUpgrade, type ModelBundle } from '../modelBundles'
 import { chatCandidates, chatVersions } from '../modelResolution'
 import { chatRuntimeDir, chatDownloadSize } from '../modelResources'
 import { runtimeArtifactManager } from '../RuntimeArtifactManager'
@@ -527,6 +527,28 @@ it.each(['linux-x64', 'win32-x64'] as const)(
     expect(restored.bundle.files.at(-1)?.urls).toEqual([
       `https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v1.0.0/ryzen-hybrid-bridge-${target}.tgz`
     ])
+    const updated = {
+      ...release,
+      plugin: { ...release.plugin, version: '1.0.1', sha256: createHash('sha256').update('updated').digest('hex') }
+    }
+    const upgrade = runtimeUpgrade(restored.bundle, materializeChatModel(updated).bundle)
+    assert(upgrade)
+    expect(storage.bundleInstallDir(upgrade)).toBe(dir)
+    expect(storage.pendingBundleFiles(upgrade).map((file) => file.key)).toEqual(['runtime'])
+    await storage.beginRelease(upgrade)
+    const archive = upgrade.files.at(-1)!
+    mkdirSync(path.dirname(path.join(dir, archive.relPath)), { recursive: true })
+    writeFileSync(path.join(dir, archive.relPath), 'updated')
+    await storage.recordVerifiedFile(upgrade, archive)
+    storage.restoreInstallations()
+    expect(storage.getInstallation(release.id)?.bundle.releaseId).toBe(bundle.releaseId)
+    const staged = storage.getPendingInstallation(release.id)!.bundle
+    await storage.commitRelease(staged)
+    storage.restoreInstallations()
+    const active = storage.getInstallation(release.id)!.bundle
+    expect(active.releaseId).toBe(upgrade.releaseId)
+    expect(chatRuntimeDir(active, false)).toBe(dir)
+    expect(runtimeUpgrade(active, restored.bundle)).toBeUndefined()
     const gpu = { ...release, plugin: { ...release.plugin, xclbin: undefined }, files: release.files.slice(0, 1) }
     expect(LocalModelReleaseSchema.safeParse(gpu).success).toBe(true)
     expect(LocalModelReleaseSchema.safeParse({ ...gpu, plugin: { ...gpu.plugin, version: '0.1.0' } }).success).toBe(

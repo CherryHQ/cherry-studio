@@ -67,6 +67,7 @@ export interface LlamaServerGenerationRequest extends GenerationRequest {
 
 export interface ExternalGenerationRequest extends GenerationRequest {
   engine: 'external'
+  runtimePath?: string
   runtimeHash: string
   xclbin?: string
   tempDir: string
@@ -80,6 +81,7 @@ export type LlmGenerationRequest =
 
 export type LlmInferenceContract = {
   methods: {
+    load: UtilityProcessMethod<LlmGenerationRequest, void>
     generate: UtilityProcessMethod<LlmGenerationRequest, LlmGenerateResult, LlmWorkerGenerateEvent>
   }
 }

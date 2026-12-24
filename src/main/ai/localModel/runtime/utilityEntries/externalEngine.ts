@@ -34,7 +34,7 @@ const eventSchema = z.union([
 async function unpack(input: ExternalGenerationRequest, root: string, signal: AbortSignal) {
   const archive = join(root, 'runtime.tgz')
   const hash = createHash('sha256')
-  const source = createReadStream(join(dirname(input.modelPath), 'runtime.tgz'))
+  const source = createReadStream(input.runtimePath ?? join(dirname(input.modelPath), 'runtime.tgz'))
   source.on('data', (chunk) => hash.update(chunk))
   await pipeline(source, createWriteStream(archive, { flags: 'wx' }), { signal })
   if (hash.digest('hex') !== input.runtimeHash) throw new Error('Engine archive digest mismatch')
@@ -153,6 +153,21 @@ export async function disposeExternal() {
   await previous?.stop()
 }
 
+export async function loadExternal(input: ExternalGenerationRequest, signal: AbortSignal) {
+  signal.throwIfAborted()
+  if (
+    resident?.modelPath !== input.modelPath ||
+    resident.child.exitCode !== null ||
+    resident.child.signalCode !== null ||
+    resident.hash !== input.runtimeHash ||
+    resident.xclbin !== input.xclbin
+  ) {
+    await disposeExternal()
+    resident = await start(input, signal)
+  }
+  return resident
+}
+
 export async function generateExternal(
   input: ExternalGenerationRequest,
   signal: AbortSignal,
@@ -160,16 +175,7 @@ export async function generateExternal(
 ): Promise<LlmGenerateResult> {
   const prompt = qwenPrompt(input)
   const output = qwenOutput(input.tools, (delta) => emit({ type: 'text', delta }))
-  signal.throwIfAborted()
-  if (
-    resident?.modelPath !== input.modelPath ||
-    resident.hash !== input.runtimeHash ||
-    resident.xclbin !== input.xclbin
-  ) {
-    await disposeExternal()
-    resident = await start(input, signal)
-  }
-  const current = resident
+  const current = await loadExternal(input, signal)
   const context = input.runtime.maxContextSize
   signal.addEventListener('abort', current.terminate, { once: true })
   try {

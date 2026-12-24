@@ -64,7 +64,7 @@ export function formatLlamaServerExitDiagnostic(lines: string[]): string {
   return joined.length > DIAGNOSTIC_CHAR_LIMIT ? `${joined.slice(0, DIAGNOSTIC_CHAR_LIMIT)}…` : joined
 }
 
-async function loadServer(input: LlamaServerGenerationRequest, signal: AbortSignal) {
+export async function loadServer(input: LlamaServerGenerationRequest, signal: AbortSignal) {
   if (
     resident?.model === input.modelPath &&
     resident.context === input.runtime.maxContextSize &&
