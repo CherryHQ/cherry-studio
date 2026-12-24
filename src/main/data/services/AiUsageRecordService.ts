@@ -146,6 +146,7 @@ export interface RecordAiInvocationInput {
     timeFirstTokenMs?: number
     timeCompletionMs?: number
     timeThinkingMs?: number
+    decodeTps?: number
   }
   completedAt: number
 }
@@ -202,6 +203,7 @@ interface AiUsageRecordMetricCursor {
 }
 
 function getTokensPerSecond(row: AiUsageRecordReadModelRow): number | null {
+  if (row.decodeTps) return row.decodeTps
   if (
     row.outputTokens === null ||
     row.outputTokens <= 0 ||
@@ -344,6 +346,7 @@ function rowToRecord(row: AiUsageRecordReadModelRow): AiUsageRecordEntry {
     timeFirstTokenMs: row.timeFirstTokenMs,
     timeCompletionMs: row.timeCompletionMs,
     timeThinkingMs: row.timeThinkingMs,
+    decodeTps: row.decodeTps,
     createdAt: timestampToISO(row.createdAt)
   }
 }
@@ -968,6 +971,7 @@ type UnifiedRawRow = {
   time_first_token_ms: number | null
   time_completion_ms: number | null
   time_thinking_ms: number | null
+  decode_tps: number | null
   created_at: number
 }
 
@@ -1015,6 +1019,7 @@ function unifiedRawToRow(raw: UnifiedRawRow): AiUsageRecordReadModelRow {
     timeFirstTokenMs: raw.time_first_token_ms,
     timeCompletionMs: raw.time_completion_ms,
     timeThinkingMs: raw.time_thinking_ms,
+    decodeTps: raw.decode_tps,
     createdAt: raw.created_at
   }
 }
@@ -1056,7 +1061,7 @@ function buildLocalAgentUsageCte(range: { from?: number; to?: number }): SQL {
       input_tokens, output_tokens, total_tokens, reasoning_tokens,
       no_cache_tokens, cache_read_tokens, cache_write_tokens, image_count,
       cost, cost_currency, cost_source, cost_breakdown, pricing_snapshot,
-      time_first_token_ms, time_completion_ms, time_thinking_ms, created_at
+      time_first_token_ms, time_completion_ms, time_thinking_ms, decode_tps, created_at
     FROM ai_usage_record
     WHERE ${usageRecordWhere}
     UNION ALL
@@ -1110,6 +1115,7 @@ function buildLocalAgentUsageCte(range: { from?: number; to?: number }): SQL {
       NULL AS time_first_token_ms,
       NULL AS time_completion_ms,
       NULL AS time_thinking_ms,
+      NULL AS decode_tps,
       CAST(m.data ->> '$.localTurnUsage.reportedAt' AS INTEGER) AS created_at
     FROM agent_session_message m
     JOIN agent_session s ON s.id = m.session_id
@@ -1245,6 +1251,7 @@ function listLocalAgentAiUsageRecords(query: AiUsageRecordListServiceQuery): AiU
 
   const filterWhere = filterConditions.length > 0 ? sql.join(filterConditions, sql` AND `) : sql`1 = 1`
   const tokensPerSecond = sql`CASE
+    WHEN decode_tps > 0 THEN decode_tps
     WHEN output_tokens IS NULL OR output_tokens <= 0 OR time_completion_ms IS NULL OR time_completion_ms <= 0
     THEN NULL
     ELSE output_tokens / (
@@ -1588,6 +1595,7 @@ function listAiUsageRecords(query: AiUsageRecordListServiceQuery): AiUsageRecord
   }
   const filterWhere = filterConditions.length > 0 ? and(...filterConditions) : undefined
   const tokensPerSecond = sql<number>`CASE
+    WHEN ${aiUsageRecordTable.decodeTps} > 0 THEN ${aiUsageRecordTable.decodeTps}
     WHEN ${aiUsageRecordTable.outputTokens} IS NULL
       OR ${aiUsageRecordTable.outputTokens} <= 0
       OR ${aiUsageRecordTable.timeCompletionMs} IS NULL
@@ -2100,6 +2108,10 @@ function getMessageUsageProjectionTx(db: DbOrTx, ref: MessageRef): MessageUsageP
   let measuredOutputTokens = 0
   let generationDurationMs = 0
   let measuredInvocationCount = 0
+  let decodeIntervals = 0
+  let decodeSeconds = 0
+  let nativeCount = 0
+  let nativeRate: number | undefined
   const costs = new Map<
     string,
     {
@@ -2120,6 +2132,12 @@ function getMessageUsageProjectionTx(db: DbOrTx, ref: MessageRef): MessageUsageP
         measuredOutputTokens += row.outputTokens
         generationDurationMs += duration
         measuredInvocationCount += 1
+        if (row.decodeTps && row.outputTokens > 1) {
+          nativeCount++
+          nativeRate = row.decodeTps
+          decodeIntervals += row.outputTokens - 1
+          decodeSeconds += (row.outputTokens - 1) / row.decodeTps
+        }
       }
     }
 
@@ -2167,6 +2185,9 @@ function getMessageUsageProjectionTx(db: DbOrTx, ref: MessageRef): MessageUsageP
     ...(measuredInvocationCount > 0
       ? {
           providerPerformance: {
+            ...(nativeCount === measuredInvocationCount && decodeSeconds > 0
+              ? { decodeTps: nativeCount === 1 ? nativeRate : decodeIntervals / decodeSeconds }
+              : {}),
             measuredOutputTokens,
             generationDurationMs
           }
@@ -2357,6 +2378,8 @@ function invocationToRow(input: RecordAiInvocationInput): InsertAiUsageRecordRow
     pricingSnapshot,
     timeFirstTokenMs: optionalCount(metrics?.timeFirstTokenMs, 'timeFirstTokenMs'),
     timeCompletionMs: optionalCount(metrics?.timeCompletionMs, 'timeCompletionMs'),
+    decodeTps:
+      metrics?.decodeTps && Number.isFinite(metrics.decodeTps) && metrics.decodeTps > 0 ? metrics.decodeTps : null,
     timeThinkingMs: optionalCount(metrics?.timeThinkingMs, 'timeThinkingMs'),
     createdAt: completedAt
   }

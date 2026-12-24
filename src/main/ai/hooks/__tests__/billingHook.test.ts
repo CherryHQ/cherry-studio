@@ -62,6 +62,18 @@ describe('createLanguageUsageMiddleware', () => {
     vi.spyOn(crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000001')
   })
 
+  it.each(['local-llm', 'remote'])('captures native throughput only for local inference (%s)', async (providerId) => {
+    const middleware = createLanguageUsageMiddleware({ ...context, providerId })
+    const result = {
+      usage: { ...usage, raw: { decode_tps: 42.125 } },
+      content: [],
+      finishReason: { unified: 'stop', raw: 'stop' },
+      warnings: []
+    }
+    await middleware.wrapGenerate!({ doGenerate: async () => result } as never)
+    expect(recordInvocation.mock.calls[0][0].metrics.decodeTps).toBe(providerId === 'local-llm' ? 42.125 : undefined)
+  })
+
   it('records generate completion without inventing TTFT', async () => {
     const now = vi.spyOn(performance, 'now').mockReturnValueOnce(10).mockReturnValueOnce(35)
     const middleware = createLanguageUsageMiddleware(context)

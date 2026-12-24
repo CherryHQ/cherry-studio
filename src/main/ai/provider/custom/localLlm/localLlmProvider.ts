@@ -263,7 +263,8 @@ function toFinishReason(result: LlmGenerateResult): LanguageModelV3FinishReason 
 function toUsage({ usage }: LlmGenerateResult): LanguageModelV3Usage {
   return {
     inputTokens: { total: usage.inputTokens, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
-    outputTokens: { total: usage.outputTokens, text: undefined, reasoning: undefined }
+    outputTokens: { total: usage.outputTokens, text: undefined, reasoning: undefined },
+    ...(usage.decodeTps ? { raw: { decode_tps: usage.decodeTps } } : {})
   }
 }
 

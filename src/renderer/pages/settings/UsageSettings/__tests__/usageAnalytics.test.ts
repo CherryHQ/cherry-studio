@@ -2,7 +2,18 @@ import { describe, expect, it } from 'vitest'
 
 import type { AiUsageRecordStatsResponse } from '@shared/data/api/schemas/aiUsageRecords'
 
-import { buildTotalChartSeries, EMPTY_STATS_METRICS, type UsageMetricKey } from '../usageAnalytics'
+import {
+  getGenerationTokensPerSecond,
+  buildTotalChartSeries,
+  EMPTY_STATS_METRICS,
+  type UsageMetricKey
+} from '../usageAnalytics'
+
+it('prefers native TPS while keeping the elapsed-time fallback', () => {
+  const entry = { outputTokens: 20, timeFirstTokenMs: 100, timeCompletionMs: 1100 }
+  expect(getGenerationTokensPerSecond({ ...entry, decodeTps: 42.125 })).toBe(42.125)
+  expect(getGenerationTokensPerSecond(entry)).toBe(20)
+})
 
 const stats: AiUsageRecordStatsResponse = {
   buckets: [

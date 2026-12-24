@@ -46,6 +46,7 @@ export type MessageId = z.infer<typeof MessageIdSchema>
  * `runtimeTiming` is absent.
  */
 const MessageProviderPerformanceSchema = z.strictObject({
+  decodeTps: z.number().positive().optional(),
   measuredOutputTokens: z.number().nonnegative(),
   generationDurationMs: z.number().nonnegative()
 })

@@ -1,0 +1,1 @@
+ALTER TABLE `ai_usage_record` ADD `decode_tps` real;

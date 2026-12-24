@@ -40,7 +40,7 @@ export type LlmWorkerGenerateEvent = LlmGenerateEvent | { type: 'context_info'; 
 export interface LlmGenerateResult {
   finishReason: 'stop' | 'length' | 'tool-calls' | 'other'
   toolCalls?: LlmToolCall[]
-  usage: { inputTokens: number; outputTokens: number }
+  usage: { inputTokens: number; outputTokens: number; decodeTps?: number }
   /** Actual allocated context window when `node-llama-cpp` shrinks it to fit memory. */
   effectiveContextSize?: number
 }

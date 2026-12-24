@@ -143,6 +143,19 @@ describe('message performance view model', () => {
     expect(otherDuration).toBe(400)
   })
 
+  it('keeps native decode speed separate from end-to-end throughput', () => {
+    const stats: MessageStats = {
+      outputTokens: 100,
+      runtimeTiming: { startedAt: 0, completedAt: 5000, spans: [] },
+      providerPerformance: { measuredOutputTokens: 100, generationDurationMs: 4000, decodeTps: 42.125 }
+    }
+    expect(getMessageModelTokensPerSecond(stats)).toBe(42.125)
+    expect(buildMessagePerformanceViewModel(stats)).toMatchObject({
+      modelTokensPerSecond: 42.125,
+      endToEndTokensPerSecond: 20
+    })
+  })
+
   it('adapts legacy scalar timing through the same view model', () => {
     const stats: MessageStats = {
       outputTokens: 100,

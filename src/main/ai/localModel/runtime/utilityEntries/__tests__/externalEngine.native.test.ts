@@ -28,14 +28,15 @@ const lines=require('node:readline').createInterface({input:process.stdin})
 let calls=0
 console.log(JSON.stringify({ready:true}))
 lines.on('line',line=>{
- const {prompt,inputLimit,maxTokens}=JSON.parse(line)
+ const {prompt,inputLimit,maxTokens,includeDecodeTps}=JSON.parse(line)
+ if(!includeDecodeTps)process.exit(1)
  if(!prompt.startsWith('<|im_start|>user')||maxTokens!==16)process.exit(1)
  if(inputLimit<8){console.log(JSON.stringify({error:'context_overflow'}));return}
  if(prompt.endsWith('<think>\\n')){
    for(const delta of (prompt.includes('cut')?['途中</th']:['思考</th','ink>正文','</think>'])){
      console.log(JSON.stringify({delta}))
    }
-   console.log(JSON.stringify({input:8,generated:3,length:prompt.includes('cut')}))
+   console.log(JSON.stringify({input:8,generated:3,decode_tps:42.125,length:prompt.includes('cut')}))
    return
  }
  console.log(JSON.stringify({delta:mode+'中'+ ++calls}))
@@ -77,7 +78,7 @@ lines.on('line',line=>{
     delete input.xclbin
     input.messages[0].text = 'cut'
     emit.mockClear()
-    await expect(run()).resolves.toMatchObject({ finishReason: 'length' })
+    await expect(run()).resolves.toMatchObject({ finishReason: 'length', usage: { decodeTps: 42.125 } })
     expect(emit.mock.calls.flat().map((event) => event.type)).not.toContain('text')
     expect(
       emit.mock.calls

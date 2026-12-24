@@ -22,7 +22,12 @@ const eventSchema = z.union([
   z.strictObject({ ready: z.literal(true) }),
   z.strictObject({ delta: z.string() }),
   z.strictObject({ error: z.literal(LLM_CONTEXT_OVERFLOW) }),
-  z.strictObject({ input: z.int().nonnegative(), generated: z.int().nonnegative(), length: z.boolean() })
+  z.strictObject({
+    input: z.int().nonnegative(),
+    generated: z.int().nonnegative(),
+    length: z.boolean(),
+    decode_tps: z.number().nonnegative().optional()
+  })
 ])
 
 function chatml(input: ExternalGenerationRequest) {
@@ -183,6 +188,7 @@ export async function generateExternal(
     current.child.stdin.write(
       JSON.stringify({
         prompt,
+        includeDecodeTps: true,
         context,
         inputLimit: Math.min(input.maxInputTokens ?? context, context),
         maxTokens: Math.min(input.maxOutputTokens ?? context, context)
@@ -219,7 +225,11 @@ export async function generateExternal(
         if (pending) emit({ type: 'reasoning', delta: pending })
         return {
           finishReason: event.length ? 'length' : 'stop',
-          usage: { inputTokens: event.input, outputTokens: event.generated }
+          usage: {
+            inputTokens: event.input,
+            outputTokens: event.generated,
+            ...(event.decode_tps ? { decodeTps: event.decode_tps } : {})
+          }
         }
       } else throw new Error('Unexpected Ryzen event')
     }
