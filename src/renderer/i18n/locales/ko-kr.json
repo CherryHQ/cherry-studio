@@ -5840,7 +5840,7 @@
   "settings.dependencies.localModels.summary.gemma-4-e4b-it-q4_0": "도구에 구조화된 데이터를 전달할 수 있어 양식 처리 등에 적합합니다.",
   "settings.dependencies.localModels.summary.gpt-oss-20b-mxfp4": "단계적으로 추론해 도구로 데이터를 확인하고 결과를 요약합니다.",
   "settings.dependencies.localModels.summary.kokoro-multi-lang-v1.1": "중국어와 영어가 섞인 문장을 읽는 음성 합성.",
-  "settings.dependencies.localModels.summary.lfm2.5-1.2b-q4_k_m": "크기가 작아 CPU만 있는 노트북에서 간단한 로컬 도구를 시험하기에 적합합니다.",
+  "settings.dependencies.localModels.summary.lfm2.5-1.2b-q4_k_m": "짧은 대화에 적합한 경량 모델입니다. 여러 단계에 걸쳐 도구를 사용하려면 더 큰 모델을 선택하세요.",
   "settings.dependencies.localModels.summary.pp-ocrv6-medium": "이미지와 스캔본의 텍스트를 인식합니다.",
   "settings.dependencies.localModels.summary.qwen3-asr-1.7b-8bit": "여러 언어를 지원하는 음성 인식.",
   "settings.dependencies.localModels.summary.qwen3-embedding-0.6b": "지식 베이스용 문서 벡터를 오프라인으로 생성합니다.",

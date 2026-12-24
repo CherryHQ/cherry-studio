@@ -344,16 +344,17 @@ function normalizeSearchText(value: string): string {
 
 function resolveLocalizedText(
   value: string | Record<string, string> | undefined,
-  language: string
+  language: string,
+  fallback?: string
 ): string | undefined {
   if (typeof value === 'string') return value
-  if (!value) return undefined
+  if (!value) return fallback
   const lower = language.toLowerCase()
   const prefix = lower.split(/[-_]/)[0]
   const exact = Object.entries(value).find(([key]) => key.toLowerCase() === lower)?.[1]
   if (exact) return exact
   const prefixed = prefix ? Object.entries(value).find(([key]) => key.toLowerCase().startsWith(prefix))?.[1] : undefined
-  return prefixed ?? value['zh-CN'] ?? value['en-US'] ?? Object.values(value)[0]
+  return fallback ?? prefixed ?? value['en-US'] ?? value['zh-CN'] ?? Object.values(value)[0]
 }
 
 /**
@@ -461,12 +462,21 @@ function useLocalModelRow(id: LocalModelBundleId, name: string, onCreateAgent?: 
   }
 }
 
-function useDisplayName() {
+function useModelDisplay() {
   const { t, i18n } = useTranslation()
+  const language = i18n?.language ?? 'en-US'
   return (id: LocalModelBundleId, display?: ListedModel['display']) => {
     const card = builtinCardFor(id)
-    if (card) return 'name' in card ? card.name : t(card.nameKey)
-    return resolveLocalizedText(display?.name, i18n?.language ?? 'en-US') ?? id
+    const name = card && ('name' in card ? card.name : t(card.nameKey))
+    const summary = card && 'summaryKey' in card ? t(card.summaryKey) : undefined
+    return {
+      name: resolveLocalizedText(display?.name, language, name) ?? id,
+      summary: resolveLocalizedText(display?.summary, language, summary),
+      vendor: display?.vendor ?? (card && 'vendor' in card ? card.vendor : undefined),
+      quant: display?.quant ?? (card && 'quant' in card ? card.quant : undefined),
+      sources: display?.repoLinks ?? card?.sources ?? [],
+      alias: card && 'searchAliasKey' in card ? t(card.searchAliasKey) : undefined
+    }
   }
 }
 
@@ -514,18 +524,10 @@ const ModelRow: FC<ModelRowProps> = ({
   onRefresh,
   onFreeSpace
 }) => {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const card = builtinCardFor(id)
-  const name = useDisplayName()(id, display)
+  const { name, vendor, quant, summary, sources } = useModelDisplay()(id, display)
   const { removing, uninstall } = useUninstallLocalModel(id, name)
-  const vendor = (card && 'vendor' in card ? card.vendor : undefined) ?? display?.vendor
-  const quant = (card && 'quant' in card ? card.quant : undefined) ?? display?.quant
-  const summary =
-    card && 'summaryKey' in card
-      ? t(card.summaryKey)
-      : resolveLocalizedText(display?.summary, i18n?.language ?? 'en-US')
-  const sources = card ? card.sources : (display?.repoLinks ?? [])
   const {
     status,
     isStatusResolved,
@@ -881,9 +883,9 @@ const ModelRow: FC<ModelRowProps> = ({
  * Language models come first; each remaining task renders in its own group.
  */
 const LocalModelsSection: FC = () => {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const navigate = useNavigate()
-  const displayName = useDisplayName()
+  const modelDisplay = useModelDisplay()
   const [agentModel, setAgentModel] = useState<UniqueModelId | null>(null)
   const agentCreated = useRef(false)
   const [revision, setRevision] = useState(0)
@@ -953,17 +955,8 @@ const LocalModelsSection: FC = () => {
     (statusOf(model.id) === 'unsupported' || model.memory?.fit === 'not_recommended')
   const matchesQuery = (model: ListedModel) => {
     if (!rawQuery) return true
-    const card = builtinCardFor(model.id)
-    const haystack = [
-      model.id,
-      displayName(model.id, model.display),
-      card && 'searchAliasKey' in card ? t(card.searchAliasKey) : '',
-      (card && 'vendor' in card ? card.vendor : undefined) ?? model.display?.vendor ?? '',
-      (card && 'quant' in card ? card.quant : undefined) ?? model.display?.quant ?? '',
-      card && 'summaryKey' in card
-        ? t(card.summaryKey)
-        : (resolveLocalizedText(model.display?.summary, i18n?.language ?? 'en-US') ?? '')
-    ].join(' ')
+    const { name, alias, vendor, quant, summary } = modelDisplay(model.id, model.display)
+    const haystack = [model.id, name, alias, vendor, quant, summary].join(' ')
     return (
       haystack.toLowerCase().includes(rawQuery) ||
       (normalizedQuery.length > 0 && normalizeSearchText(haystack).includes(normalizedQuery))
@@ -987,7 +980,7 @@ const LocalModelsSection: FC = () => {
           if (agentModel) {
             toast.success(
               t('settings.dependencies.localModels.toast.readyToUse', {
-                name: displayName(model.id, model.display)
+                name: modelDisplay(model.id, model.display).name
               })
             )
             return
@@ -1168,7 +1161,7 @@ const LocalModelsSection: FC = () => {
               if (bundle) {
                 toast.info(
                   t('settings.dependencies.localModels.toast.notCreated', {
-                    name: displayName(bundle.id, bundle.display)
+                    name: modelDisplay(bundle.id, bundle.display).name
                   })
                 )
               }

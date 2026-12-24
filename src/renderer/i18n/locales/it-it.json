@@ -5840,7 +5840,7 @@
   "settings.dependencies.localModels.summary.gemma-4-e4b-it-q4_0": "Gli input strutturati per gli strumenti sono adatti ad attività come l’elaborazione di moduli.",
   "settings.dependencies.localModels.summary.gpt-oss-20b-mxfp4": "Ragiona passo dopo passo per verificare i dati con gli strumenti e riassumere i risultati.",
   "settings.dependencies.localModels.summary.kokoro-multi-lang-v1.1": "Sintesi vocale che legge cinese e inglese misti.",
-  "settings.dependencies.localModels.summary.lfm2.5-1.2b-q4_k_m": "Un modello leggero per provare semplici strumenti locali su un portatile con la sola CPU.",
+  "settings.dependencies.localModels.summary.lfm2.5-1.2b-q4_k_m": "Modello leggero per brevi conversazioni. Per usare strumenti in più passaggi, scegli un modello più grande.",
   "settings.dependencies.localModels.summary.pp-ocrv6-medium": "Riconosce il testo in immagini e scansioni.",
   "settings.dependencies.localModels.summary.qwen3-asr-1.7b-8bit": "Riconoscimento vocale multilingue.",
   "settings.dependencies.localModels.summary.qwen3-embedding-0.6b": "Genera offline i vettori dei documenti per le basi di conoscenza.",

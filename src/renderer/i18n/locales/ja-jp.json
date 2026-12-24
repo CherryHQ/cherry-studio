@@ -5840,7 +5840,7 @@
   "settings.dependencies.localModels.summary.gemma-4-e4b-it-q4_0": "関数呼び出しに対応し、フォームの内容をツールで処理する用途に適しています。",
   "settings.dependencies.localModels.summary.gpt-oss-20b-mxfp4": "段階的に推論し、ツールでデータを確認して結果をまとめる用途に適しています。",
   "settings.dependencies.localModels.summary.kokoro-multi-lang-v1.1": "中国語と英語の混在文を読み上げる音声合成。",
-  "settings.dependencies.localModels.summary.lfm2.5-1.2b-q4_k_m": "軽量で、CPU のみのノート PC で簡単なローカルツールを試すのに適しています。",
+  "settings.dependencies.localModels.summary.lfm2.5-1.2b-q4_k_m": "短い会話向けの軽量モデルです。複数の手順でツールを使う場合は、より大きなモデルを選んでください。",
   "settings.dependencies.localModels.summary.pp-ocrv6-medium": "画像やスキャンの文字を認識します。",
   "settings.dependencies.localModels.summary.qwen3-asr-1.7b-8bit": "多言語に対応した音声認識。",
   "settings.dependencies.localModels.summary.qwen3-embedding-0.6b": "ナレッジベース用の文書ベクトルをオフラインで生成します。",

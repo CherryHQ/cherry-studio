@@ -5840,7 +5840,7 @@
   "settings.dependencies.localModels.summary.gemma-4-e4b-it-q4_0": "Strukturierte Werkzeugaufrufe eignen sich zur Verarbeitung von Formularen.",
   "settings.dependencies.localModels.summary.gpt-oss-20b-mxfp4": "Prüft Daten schrittweise mit Werkzeugen und fasst Ergebnisse zusammen.",
   "settings.dependencies.localModels.summary.kokoro-multi-lang-v1.1": "Sprachsynthese für gemischtes Chinesisch und Englisch.",
-  "settings.dependencies.localModels.summary.lfm2.5-1.2b-q4_k_m": "Kleine Modelldateien für einfache lokale Werkzeuge auf einem Laptop ohne GPU.",
+  "settings.dependencies.localModels.summary.lfm2.5-1.2b-q4_k_m": "Kleines Modell für kurze Chats. Für mehrstufige Werkzeugaufrufe empfiehlt sich ein größeres Modell.",
   "settings.dependencies.localModels.summary.pp-ocrv6-medium": "Erkennt Text in Bildern und Scans.",
   "settings.dependencies.localModels.summary.qwen3-asr-1.7b-8bit": "Spracherkennung für mehrere Sprachen.",
   "settings.dependencies.localModels.summary.qwen3-embedding-0.6b": "Erstellt Dokumentvektoren für Wissensdatenbanken offline.",

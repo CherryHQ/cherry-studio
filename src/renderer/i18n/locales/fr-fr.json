@@ -5840,7 +5840,7 @@
   "settings.dependencies.localModels.summary.gemma-4-e4b-it-q4_0": "Les appels structurés conviennent au traitement de formulaires.",
   "settings.dependencies.localModels.summary.gpt-oss-20b-mxfp4": "Le raisonnement par étapes aide à vérifier des données avec des outils et à en faire la synthèse.",
   "settings.dependencies.localModels.summary.kokoro-multi-lang-v1.1": "Synthèse vocale lisant le chinois et l'anglais mélangés.",
-  "settings.dependencies.localModels.summary.lfm2.5-1.2b-q4_k_m": "Modèle léger pour tester des outils simples sur un portable sans GPU.",
+  "settings.dependencies.localModels.summary.lfm2.5-1.2b-q4_k_m": "Modèle léger pour les échanges courts. Pour utiliser des outils en plusieurs étapes, choisissez un modèle plus grand.",
   "settings.dependencies.localModels.summary.pp-ocrv6-medium": "Reconnaît le texte des images et des numérisations.",
   "settings.dependencies.localModels.summary.qwen3-asr-1.7b-8bit": "Reconnaissance vocale multilingue.",
   "settings.dependencies.localModels.summary.qwen3-embedding-0.6b": "Génère hors ligne les vecteurs de documents des bases de connaissances.",

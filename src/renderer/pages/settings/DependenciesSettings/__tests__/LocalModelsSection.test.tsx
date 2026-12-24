@@ -920,6 +920,35 @@ describe('LocalModelsSection', () => {
     expect(orderedNames).toEqual(['gpt-oss-20b', 'Qwen3.5 9B', 'Qwen3.5 4B', 'LFM2.5-1.2B-Instruct'])
   })
 
+  it('renders and searches the selected release metadata even when its ID has a built-in card', async () => {
+    const user = userEvent.setup()
+    const id = 'lfm2.5-1.2b-q4_k_m'
+    const display = {
+      name: 'Liquid Instruct',
+      vendor: 'Liquid AI',
+      quant: 'Q5_K_M',
+      summary: { 'en-US': 'For short chats.' },
+      repoLinks: ['LiquidAI/current']
+    }
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? { host: HOST, models: [{ id, task: 'llm', display, memory: { fit: 'runnable' } }] }
+        : undefined
+    )
+    render(<LocalModelsSection />)
+    const row = await screen.findByRole('listitem')
+    expect(within(row).getByText('For short chats.')).toBeInTheDocument()
+    expect(within(row).getByText('Liquid Instruct')).toBeInTheDocument()
+    expect(within(row).getByText('Q5_K_M')).toBeInTheDocument()
+    await user.type(screen.getByRole('searchbox'), 'short chats')
+    expect(screen.getByRole('listitem')).toBeInTheDocument()
+    await user.click(within(row).getByRole('button', { name: /more/i }))
+    expect(await screen.findByRole('menuitem', { name: 'LiquidAI/current' })).toHaveAttribute(
+      'href',
+      'https://huggingface.co/LiquidAI/current'
+    )
+  })
+
   it('renders and searches dynamic cloud models missing from static MODEL_CARDS', async () => {
     const user = userEvent.setup()
     mockRequest.mockImplementation(async (route) =>

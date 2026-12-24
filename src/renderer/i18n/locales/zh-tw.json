@@ -5840,7 +5840,7 @@
   "settings.dependencies.localModels.summary.gemma-4-e4b-it-q4_0": "支援函式呼叫，適合把表單內容交給本機工具處理。",
   "settings.dependencies.localModels.summary.gpt-oss-20b-mxfp4": "擅長逐步推理，適合用工具核對資料後整理結論。",
   "settings.dependencies.localModels.summary.kokoro-multi-lang-v1.1": "支援中英文混讀的語音合成。",
-  "settings.dependencies.localModels.summary.lfm2.5-1.2b-q4_k_m": "檔案小，適合在僅有 CPU 的筆電上試用簡單的本機工具。",
+  "settings.dependencies.localModels.summary.lfm2.5-1.2b-q4_k_m": "適合簡短對話。需要多步驟工具呼叫時，建議選擇更大的模型。",
   "settings.dependencies.localModels.summary.pp-ocrv6-medium": "辨識圖片和掃描件中的文字。",
   "settings.dependencies.localModels.summary.qwen3-asr-1.7b-8bit": "支援多種語言的語音辨識。",
   "settings.dependencies.localModels.summary.qwen3-embedding-0.6b": "為知識庫離線產生文件向量。",
