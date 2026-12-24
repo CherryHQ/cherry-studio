@@ -2803,6 +2803,7 @@
   "library.config.agent.prompt.block.language": "Idioma de respuesta",
   "library.config.agent.prompt.block.memories": "Memorias",
   "library.config.agent.prompt.block.pictures": "Imágenes",
+  "library.config.agent.prompt.block.progress_commentary": "Comentarios de progreso",
   "library.config.agent.prompt.block.project_context": "Instrucciones del espacio de trabajo",
   "library.config.agent.prompt.block.report_artifacts": "Informar entregables",
   "library.config.agent.prompt.block.skills": "Habilidades",

@@ -50,6 +50,7 @@ import {
   convertReferencesToCitations
 } from '@renderer/utils/partsToBlocks'
 import type { CompactionAnchorData } from '@shared/ai/compaction'
+import { isCommentaryTextPart } from '@shared/ai/messagePhase'
 import type { FileHandle } from '@shared/data/types/file'
 import type { CherryMessagePart, ContentReference, ReasoningUIPart } from '@shared/data/types/message'
 import {
@@ -1667,7 +1668,12 @@ const MessageProcessLayout = React.memo(function MessageProcessLayout({
               retry={position === boundary ? activeRetry : undefined}
               hasTrailingAnswer={items
                 .slice(position + 1)
-                .some((next) => next.kind === 'part' && isSubstantiveAnswerPart(next.entry.part))}
+                .some(
+                  (next) =>
+                    next.kind === 'part' &&
+                    isSubstantiveAnswerPart(next.entry.part) &&
+                    !isCommentaryTextPart(next.entry.part)
+                )}
               entries={item.entries}
               collapseHistory={collapseHistory}
               message={message}
@@ -2496,7 +2502,8 @@ function useAddressedMessageParts(
         const entry: AddressedEntry = { key: partId, part }
         const source = isCitationSourcePart(part)
         if (hideProcessDetails && isProcessDetailPart(part)) {
-          const process = part.type === 'reasoning' || isToolUIPart(part) ? 'process' : undefined
+          const process =
+            part.type === 'reasoning' || isToolUIPart(part) || isCommentaryTextPart(part) ? 'process' : undefined
           return { layout: source ? { side: single(partId, entry) } : EMPTY_LAYOUT, first: process, last: process }
         }
         if (part.type === 'data-retry') return { layout: { side: single(partId, entry) } }
@@ -2524,6 +2531,7 @@ function useAddressedMessageParts(
         const report = !!view && isReportArtifactsToolResponse(view)
         const role = classifyMessagePart(part, { keepIntermediateAssistantText })
         const isSubagentMsg = role === 'subagent-message'
+        const isProcessCommentary = !hideProcessDetails && role === 'process' && part.type === 'text'
         const historyKind = getPartHistoryKind(part, report)
         const kind = hideProcessDetails && historyKind === 'process' ? 'content' : historyKind
         const visible = !blank && !report && visiblePart(part, partId)
@@ -2532,7 +2540,7 @@ function useAddressedMessageParts(
           kind,
           !report && role === 'inline',
           tool,
-          isSubagentMsg,
+          isSubagentMsg || isProcessCommentary,
           visible && kind !== 'barrier'
         )
         if (isAskUserQuestionPart(part) && isWaitingQuestion(tool)) result.waitingForInput = true
@@ -2559,7 +2567,10 @@ function useAddressedMessageParts(
             layout: result,
             beforeProcess: ellipsis && part.state !== 'streaming' ? { lastBody: partId } : undefined
           }
-        const meaningful = part.type === 'reasoning' || isToolUIPart(part) || isSubagentMsg ? 'process' : 'content'
+        const meaningful =
+          part.type === 'reasoning' || isToolUIPart(part) || isSubagentMsg || isProcessCommentary
+            ? 'process'
+            : 'content'
         return { layout: result, first: meaningful, last: meaningful }
       }),
     [
