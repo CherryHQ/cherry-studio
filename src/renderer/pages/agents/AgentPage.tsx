@@ -609,7 +609,10 @@ const AgentPage = () => {
         visibleSession?.agentId === agentId && isUserWorkspaceSession(visibleSession)
           ? visibleSession.workspaceId
           : undefined
-      return resolveEmptySession(agentId, workspaceId ? { type: AGENT_WORKSPACE_TYPE.USER, workspaceId } : undefined)
+      return resolveEmptySession(
+        agentId,
+        workspaceId ? { workspace: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId } } : undefined
+      )
     },
     [resolveEmptySession, visibleSession]
   )
