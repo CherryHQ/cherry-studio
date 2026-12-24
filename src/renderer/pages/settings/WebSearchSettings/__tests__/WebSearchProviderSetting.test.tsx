@@ -142,14 +142,18 @@ function createProps(entry = createEntry()) {
 describe('WebSearchProviderSetting', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    ipcRequestMock.mockResolvedValue({ results: [] })
+    ipcRequestMock.mockImplementation(async (route, input) =>
+      route === 'vault.secret.reveal'
+        ? { value: input.secretKey.endsWith('k1') ? 'model-key-a' : 'model-key-b' }
+        : { results: [] }
+    )
   })
 
   it('persists the current draft when the API key list button is clicked', async () => {
     const props = createProps()
     render(<WebSearchProviderSetting {...props} />)
 
-    fireEvent.change(screen.getByPlaceholderText('settings.provider.api_key.label'), {
+    fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), {
       target: { value: 'key-a,key-b' }
     })
     fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api.key.list.open' }))
@@ -182,7 +186,7 @@ describe('WebSearchProviderSetting', () => {
       id: 'deepseek',
       name: 'DeepSeek',
       type: 'api',
-      apiKeys: ['stale-key'],
+      apiKeys: ['••••••••'],
       capabilities: [{ feature: 'searchKeywords' as const, apiHost: 'https://api.deepseek.com' }],
       engines: [],
       basicAuthUsername: '',
@@ -192,14 +196,14 @@ describe('WebSearchProviderSetting', () => {
     it('replaces the web search keys and the unsaved draft with the model provider keys', async () => {
       MockUseDataApiUtils.mockQueryData('/providers/:providerId/api-keys', {
         keys: [
-          { id: 'k1', key: 'model-key-a', isEnabled: true },
-          { id: 'k2', key: 'model-key-b', isEnabled: true }
+          { id: 'k1', hasKey: true, maskedKey: '••••••••', isEnabled: true },
+          { id: 'k2', hasKey: true, maskedKey: '••••••••', isEnabled: true }
         ]
       })
       const props = createProps(createEntry({ provider: deepseekProvider }))
       render(<WebSearchProviderSetting {...props} />)
 
-      fireEvent.change(screen.getByPlaceholderText('settings.provider.api_key.label'), {
+      fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), {
         target: { value: 'draft-key' }
       })
       fireEvent.click(screen.getByRole('button', { name: 'settings.tool.websearch.sync_provider_api_keys' }))
@@ -207,19 +211,19 @@ describe('WebSearchProviderSetting', () => {
       await waitFor(() => {
         expect(props.onSetApiKeys).toHaveBeenCalledWith('deepseek', ['model-key-a', 'model-key-b'])
       })
-      expect(screen.getByPlaceholderText('settings.provider.api_key.label')).toHaveValue('model-key-a, model-key-b')
+      expect(screen.getByLabelText('settings.provider.api_key.label')).toHaveValue('')
       expect(toast.success).toHaveBeenCalledWith('settings.tool.websearch.sync_provider_api_keys_success')
     })
 
     it('keeps the draft when saving the synced keys fails', async () => {
       MockUseDataApiUtils.mockQueryData('/providers/:providerId/api-keys', {
-        keys: [{ id: 'k1', key: 'model-key-a', isEnabled: true }]
+        keys: [{ id: 'k1', hasKey: true, maskedKey: '••••••••', isEnabled: true }]
       })
       const props = createProps(createEntry({ provider: deepseekProvider }))
       props.onSetApiKeys.mockRejectedValueOnce(new Error('persist failed'))
       render(<WebSearchProviderSetting {...props} />)
 
-      fireEvent.change(screen.getByPlaceholderText('settings.provider.api_key.label'), {
+      fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), {
         target: { value: 'draft-key' }
       })
       fireEvent.click(screen.getByRole('button', { name: 'settings.tool.websearch.sync_provider_api_keys' }))
@@ -227,7 +231,7 @@ describe('WebSearchProviderSetting', () => {
       await waitFor(() => {
         expect(toast.error).toHaveBeenCalledWith('settings.tool.websearch.errors.save_failed')
       })
-      expect(screen.getByPlaceholderText('settings.provider.api_key.label')).toHaveValue('draft-key')
+      expect(screen.getByLabelText('settings.provider.api_key.label')).toHaveValue('draft-key')
       expect(toast.success).not.toHaveBeenCalled()
     })
 
@@ -235,7 +239,7 @@ describe('WebSearchProviderSetting', () => {
       MockUseDataApiUtils.mockQueryData('/providers/:providerId/api-keys', { keys: [] })
       render(<WebSearchProviderSetting {...createProps(createEntry({ provider: deepseekProvider }))} />)
 
-      expect(screen.getByPlaceholderText('settings.provider.api_key.label')).toBeInTheDocument()
+      expect(screen.getByLabelText('settings.provider.api_key.label')).toBeInTheDocument()
       expect(
         screen.queryByRole('button', { name: 'settings.tool.websearch.sync_provider_api_keys' })
       ).not.toBeInTheDocument()
@@ -243,7 +247,7 @@ describe('WebSearchProviderSetting', () => {
 
     it('does not offer sync for providers without a matching model provider', () => {
       MockUseDataApiUtils.mockQueryData('/providers/:providerId/api-keys', {
-        keys: [{ id: 'k1', key: 'model-key-a', isEnabled: true }]
+        keys: [{ id: 'k1', hasKey: true, maskedKey: '••••••••', isEnabled: true }]
       })
       render(<WebSearchProviderSetting {...createProps()} />)
 
@@ -359,17 +363,17 @@ describe('WebSearchProviderSetting', () => {
       }
     })
     rerender(<WebSearchProviderSetting {...props} entry={updatedEntry} />)
-    fireEvent.blur(screen.getByPlaceholderText('settings.provider.api_key.label'))
+    fireEvent.blur(screen.getByLabelText('settings.provider.api_key.label'))
 
     expect(props.onSetApiKeys).not.toHaveBeenCalled()
-    expect(screen.getByPlaceholderText('settings.provider.api_key.label')).toHaveValue('key-a, key-b')
+    expect(screen.getByLabelText('settings.provider.api_key.label')).toHaveValue('key-a, key-b')
   })
 
   it('keeps dirty inline API key drafts when provider updates externally', () => {
     const props = createProps()
     const { rerender } = render(<WebSearchProviderSetting {...props} />)
 
-    fireEvent.change(screen.getByPlaceholderText('settings.provider.api_key.label'), {
+    fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), {
       target: { value: 'draft-key' }
     })
 
@@ -381,7 +385,7 @@ describe('WebSearchProviderSetting', () => {
     })
     rerender(<WebSearchProviderSetting {...props} entry={updatedEntry} />)
 
-    expect(screen.getByPlaceholderText('settings.provider.api_key.label')).toHaveValue('draft-key')
+    expect(screen.getByLabelText('settings.provider.api_key.label')).toHaveValue('draft-key')
   })
 
   it('saves dirty drafts before checking and stops the check when persistence fails', async () => {
@@ -389,7 +393,7 @@ describe('WebSearchProviderSetting', () => {
     props.onUpdateProvider.mockRejectedValueOnce(new Error('persist failed'))
     render(<WebSearchProviderSetting {...props} />)
 
-    fireEvent.change(screen.getByPlaceholderText('settings.provider.api_key.label'), {
+    fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), {
       target: { value: 'key-b' }
     })
     fireEvent.click(screen.getByRole('button', { name: 'settings.tool.websearch.check' }))
@@ -430,10 +434,10 @@ describe('WebSearchProviderSetting', () => {
     rerender(<WebSearchProviderSetting {...props} entry={updatedEntry} entries={[updatedEntry]} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api.key.list.open' }))
-    fireEvent.blur(screen.getByPlaceholderText('settings.provider.api_key.label'))
+    fireEvent.blur(screen.getByLabelText('settings.provider.api_key.label'))
 
     await waitFor(() => {
-      expect(screen.getByPlaceholderText('settings.provider.api_key.label')).toHaveValue('AA\\\\\\\\BB')
+      expect(screen.getByLabelText('settings.provider.api_key.label')).toHaveValue('AA\\\\\\\\BB')
     })
     expect(props.onSetApiKeys).not.toHaveBeenCalled()
   })
@@ -450,7 +454,7 @@ describe('WebSearchProviderSetting', () => {
     render(<WebSearchProviderSetting {...props} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api.key.list.open' }))
-    fireEvent.blur(screen.getByPlaceholderText('settings.provider.api_key.label'))
+    fireEvent.blur(screen.getByLabelText('settings.provider.api_key.label'))
     fireEvent.click(screen.getByRole('button', { name: 'settings.tool.websearch.check' }))
 
     await waitFor(() => {

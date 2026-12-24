@@ -4,7 +4,8 @@ const { nutstoreService } = vi.hoisted(() => ({
   nutstoreService: {
     getNutstoreSSOUrl: vi.fn(),
     decryptToken: vi.fn(),
-    getDirectoryContents: vi.fn()
+    getSavedNutstoreAccount: vi.fn(),
+    listSavedNutstoreDirectory: vi.fn()
   }
 }))
 vi.mock('@main/services/nutstore/NutstoreService', () => nutstoreService)
@@ -18,24 +19,33 @@ beforeEach(() => {
 })
 
 describe('nutstoreHandlers', () => {
-  it('get_directory_contents lists the requested path with the WebDAV credential', async () => {
+  it('get_directory_contents delegates the path to the saved account', async () => {
     const entries = [
       { filename: '/backups', basename: 'backups', lastmod: '', size: 0, type: 'directory' as const, etag: null }
     ]
-    nutstoreService.getDirectoryContents.mockResolvedValue(entries)
+    nutstoreService.listSavedNutstoreDirectory.mockResolvedValue(entries)
 
-    await expect(
-      nutstoreHandlers['nutstore.get_directory_contents']({ token: 'dXNlcjpwYXNz', path: '/cherry-studio' }, ctx)
-    ).resolves.toBe(entries)
-    expect(nutstoreService.getDirectoryContents).toHaveBeenCalledWith('dXNlcjpwYXNz', '/cherry-studio')
+    await expect(nutstoreHandlers['nutstore.get_directory_contents']({ path: '/cherry-studio' }, ctx)).resolves.toBe(
+      entries
+    )
+    expect(nutstoreService.listSavedNutstoreDirectory).toHaveBeenCalledWith('/cherry-studio')
   })
 
-  it('decrypt_token passes the stored token through and keeps null for an undecryptable one', async () => {
+  it('decrypt_token exposes account identity without returning the WebDAV access token', async () => {
     const account = { username: 'user', userid: '1', access_token: 'access' }
     nutstoreService.decryptToken.mockResolvedValueOnce(account).mockResolvedValueOnce(null)
 
-    await expect(nutstoreHandlers['nutstore.decrypt_token']('encrypted', ctx)).resolves.toBe(account)
+    await expect(nutstoreHandlers['nutstore.decrypt_token']('encrypted', ctx)).resolves.toEqual({
+      username: 'user',
+      userid: '1'
+    })
     await expect(nutstoreHandlers['nutstore.decrypt_token']('garbage', ctx)).resolves.toBeNull()
     expect(nutstoreService.decryptToken.mock.calls).toEqual([['encrypted'], ['garbage']])
+
+    nutstoreService.getSavedNutstoreAccount.mockResolvedValue(account)
+    await expect(nutstoreHandlers['nutstore.decrypt_token'](undefined, ctx)).resolves.toEqual({
+      username: 'user',
+      userid: '1'
+    })
   })
 })

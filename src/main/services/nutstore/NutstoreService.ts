@@ -5,6 +5,7 @@ import { isNil, partial } from 'es-toolkit/compat'
 import { XMLParser } from 'fast-xml-parser'
 import { type FileStat } from 'webdav'
 
+import { application } from '@application'
 import { loggerService } from '@logger'
 import { NUTSTORE_HOST } from '@shared/utils/nutstore'
 
@@ -49,10 +50,22 @@ export async function decryptToken(token: string) {
       s: token
     })
     return JSON.parse(decrypted) as OAuthResponse
-  } catch (error) {
-    logger.error('Failed to decrypt token:', error as Error)
+  } catch {
+    logger.error('Failed to decrypt Nutstore token')
     return null
   }
+}
+
+export async function getSavedNutstoreAccount() {
+  const token = application.get('PreferenceService').get('data.backup.nutstore.token')
+  return token ? decryptToken(token) : null
+}
+
+export async function listSavedNutstoreDirectory(target: string): Promise<FileStat[]> {
+  const account = await getSavedNutstoreAccount()
+  if (!account) throw new Error('Nutstore credentials are unavailable')
+  const token = Buffer.from(`${account.username}:${account.access_token}`).toString('base64')
+  return getDirectoryContents(token, target)
 }
 
 export async function getDirectoryContents(token: string, target: string): Promise<FileStat[]> {
@@ -64,8 +77,11 @@ export async function getDirectoryContents(token: string, target: string): Promi
   let currentUrl = `${NUTSTORE_HOST}${target}`
 
   while (true) {
+    if (new URL(currentUrl).origin !== new URL(NUTSTORE_HOST).origin)
+      throw new Error('Unexpected Nutstore directory origin')
     const response = await net.fetch(currentUrl, {
       method: 'PROPFIND',
+      redirect: 'error',
       headers: {
         Authorization: `Basic ${token}`,
         'Content-Type': 'application/xml',

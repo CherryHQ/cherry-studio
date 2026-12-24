@@ -40,6 +40,9 @@ class TestFileManager {
     Object.assign(this, defaultServiceInstances.FileManager)
   }
 }
+@Injectable('VaultService')
+class TestVaultService extends BaseService {}
+
 @Injectable('PowerService')
 class TestPowerService {}
 
@@ -66,7 +69,7 @@ vi.mock('@data/services/AgentService', () => ({
 vi.mock('@data/services/AgentChannelService', () => ({
   agentChannelService: {
     listChannels: vi.fn().mockReturnValue([]),
-    getChannel: vi.fn(),
+    getChannelWithSecrets: vi.fn(),
     updateChannel: vi.fn(),
     addActiveChatId: vi.fn()
   }
@@ -140,7 +143,7 @@ describe('ChannelManager', () => {
     vi.mocked(channelService.listChannels).mockImplementation((filters) =>
       filters?.agentId ? rows.filter((row) => row.agentId === filters.agentId) : rows
     )
-    vi.mocked(channelService.getChannel).mockImplementation(
+    vi.mocked(channelService.getChannelWithSecrets).mockImplementation(
       (channelId) => rows.find((row) => row.id === channelId) ?? null
     )
     vi.mocked(loadChannelAdapter).mockImplementation(async (channel, agentId) => {
@@ -160,6 +163,7 @@ describe('ChannelManager', () => {
     container.register(TestWindowManager)
     container.register(TestFileManager)
     container.register(TestPowerService)
+    container.register(TestVaultService)
     container.register(ChannelManager)
     manager = container.get(ChannelManager)
   })
@@ -168,6 +172,36 @@ describe('ChannelManager', () => {
     if (manager && !manager.isStopped) await manager._doStop()
     BaseService.resetInstances()
     ServiceContainer.reset()
+  })
+
+  it('defers connecting saved channels until the vault unlocks', async () => {
+    let locked = true
+    let unlock: (() => Promise<void>) | undefined
+    const vault = {
+      get isLocked() {
+        return locked
+      },
+      registerOnUnlocked: (callback: () => Promise<void>) => {
+        unlock = callback
+        return () => {
+          unlock = undefined
+        }
+      }
+    }
+    const existing = vi
+      .spyOn(application, 'getExisting')
+      .mockImplementation((name) => (name === 'VaultService' ? (vault as never) : undefined))
+    try {
+      rows = [makeChannel({ isActive: true })]
+      await manager._doInit()
+      expect(loadChannelAdapter).not.toHaveBeenCalled()
+      locked = false
+      await unlock!()
+      await vi.waitFor(() => expect(manager.getAdapter('ch-1')).toBeDefined())
+      expect(loadChannelAdapter).toHaveBeenCalledOnce()
+    } finally {
+      existing.mockRestore()
+    }
   })
 
   it('routes each QR attempt to its sole owner and ignores other windows and stale cancellations', async () => {
@@ -218,7 +252,7 @@ describe('ChannelManager', () => {
     expect(window.listenerCount('closed')).toBe(0)
   })
 
-  it('publishes unclaimed Feishu QR confirmations to Settings with the legacy credentials payload', async () => {
+  it('publishes unclaimed Feishu QR confirmations without credentials', async () => {
     rows = [makeChannel({ type: 'feishu', config: {} })]
     await manager.start()
     await vi.waitFor(() => expect(manager.getAdapter('ch-1')).toBeDefined())
@@ -229,7 +263,7 @@ describe('ChannelManager', () => {
     expect(application.get('IpcApiService').broadcastToType).toHaveBeenCalledWith(
       WindowType.Main,
       'channel.feishu.qr_login',
-      data
+      { channelId: data.channelId, status: data.status, url: data.url, appId: data.appId }
     )
   })
 

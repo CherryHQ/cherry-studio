@@ -27,9 +27,11 @@ import {
   HelpTooltip
 } from '@cherrystudio/ui'
 import CopyButton from '@renderer/components/CopyButton'
+import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import type { FeishuChannelConfig, FeishuDomain } from '@renderer/types/agent'
 import { cn } from '@renderer/utils/style'
+import { isCredentialPlaceholder, vaultAddress } from '@renderer/utils/vaultCredentials'
 
 import { ChannelPermissionMode } from './ChannelPermissionMode'
 import type { ChannelFormProps } from './channelTypes'
@@ -78,13 +80,25 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
   const idsKey = chatIdsConfig.configKey ?? 'allowed_chat_ids'
 
   const [fieldValues, setFieldValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(fields.map((f) => [f.key, (cfg[f.key] as string) ?? '']))
+    Object.fromEntries(
+      fields.map((f) => [
+        f.key,
+        isCredentialPlaceholder(String(cfg[f.key] ?? '')) ? '' : ((cfg[f.key] as string) ?? '')
+      ])
+    )
   )
   const savedChatIds = ((cfg[idsKey] as string[]) ?? []).join(', ')
   const [chatIds, setChatIds] = useState(savedChatIds)
 
   useEffect(() => {
-    setFieldValues(Object.fromEntries(fields.map((f) => [f.key, (cfg[f.key] as string) ?? ''])))
+    setFieldValues(
+      Object.fromEntries(
+        fields.map((f) => [
+          f.key,
+          isCredentialPlaceholder(String(cfg[f.key] ?? '')) ? '' : ((cfg[f.key] as string) ?? '')
+        ])
+      )
+    )
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(fields.map(({ key }) => [key, cfg[key]]))])
 
@@ -95,6 +109,7 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
   const saveField = useCallback(
     (key: string, value: string) => {
       const trimmed = value.trim()
+      if (!trimmed && isCredentialPlaceholder(String(cfg[key] ?? ''))) return
       if (trimmed !== ((cfg[key] as string) ?? '')) {
         onConfigChange(patchConfig ? { configPatch: { [key]: trimmed } } : { config: { ...cfg, [key]: trimmed } })
       }
@@ -126,9 +141,14 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
               value={fieldValues[field.key] ?? ''}
               onChange={(e) => setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
               onBlur={() => saveField(field.key, fieldValues[field.key] ?? '')}
-              placeholder={field.placeholder}
               className="h-8 text-sm"
+              placeholder={
+                isCredentialPlaceholder(String(cfg[field.key] ?? '')) ? String(cfg[field.key]) : field.placeholder
+              }
             />
+            {isCredentialPlaceholder(String(cfg[field.key] ?? '')) && (
+              <VaultSecretActions key={channel.id} address={vaultAddress('channels', channel.id, field.key)} />
+            )}
           </div>
         ))}
         {extraContent}

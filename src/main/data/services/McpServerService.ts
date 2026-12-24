@@ -6,7 +6,7 @@
  * - Listing with optional filters (isActive, type)
  */
 
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 import { and, asc, eq, getTableColumns, inArray, type SQL, sql } from 'drizzle-orm'
 import { isEqual, omit } from 'es-toolkit/compat'
@@ -19,6 +19,10 @@ import { type PluginComponentRow, pluginComponentTable } from '@data/db/schemas/
 import type { DbOrTx, DbType } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
+import { projectVaultField, readVaultField, storeVaultField } from '@data/vault/vaultFields'
+import { maskedVaultSecret } from '@data/vault/vaultMask'
+import { mapMcpCredentials } from '@data/vault/vaultMigration'
+import { encodeSecretKey, isVaultRef } from '@data/vault/vaultRefs'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { defaultAppHeaders, mergeHeaders } from '@main/utils/http'
@@ -65,12 +69,60 @@ function rowToMcpServer(
 
 function serversFromRowsTx(
   tx: DbOrTx,
-  rows: { server: typeof mcpServerTable.$inferSelect; component: PluginComponentRow | null }[]
+  rows: { server: typeof mcpServerTable.$inferSelect; component: PluginComponentRow | null }[],
+  runtime = false
 ) {
   return mcpToolService.hydrateTx(
     tx,
-    rows.map(({ server, component }) => rowToMcpServer(server, component))
+    rows.map(({ server, component }) =>
+      rowToMcpServer(
+        {
+          ...server,
+          ...mapMcpCredentials(server, (path, schema, value) =>
+            runtime
+              ? readVaultField(tx, 'mcp', [server.id, ...path], value)
+              : value && (schema === 'mcp.url' || schema === 'mcp.arg')
+                ? maskedVaultSecret
+                : projectVaultField('mcp', [server.id, ...path], value)
+          )
+        },
+        component
+      )
+    )
   )
+}
+
+function storeMcpFields<T extends Parameters<typeof mapMcpCredentials>[0]>(
+  tx: DbOrTx,
+  id: string,
+  fields: T,
+  previous?: typeof mcpServerTable.$inferSelect
+): T {
+  const stored = new Map<string, string>()
+  if (previous) {
+    // Limit removal to fields supplied by this patch.
+    const affected = Object.fromEntries(
+      Object.entries(previous).filter(([name]) => Object.hasOwn(fields, name) && fields[name as keyof T] !== undefined)
+    )
+    mapMcpCredentials(affected, (path, _schema, value) => {
+      stored.set(encodeSecretKey(path), value)
+      return value
+    })
+  }
+  const encrypted = mapMcpCredentials(
+    fields,
+    (path, schema, value) => {
+      const key = encodeSecretKey(path)
+      const old = stored.get(key)
+      stored.delete(key)
+      return storeVaultField(tx, 'mcp', [id, ...path], schema, value, old)
+    },
+    (path) => stored.has(encodeSecretKey(path))
+  )
+  for (const [key, value] of stored) {
+    if (isVaultRef(value)) application.get('VaultService').deleteTx(tx, 'mcp', encodeSecretKey([id]) + '/' + key)
+  }
+  return { ...fields, ...encrypted }
 }
 
 export interface PluginProjectedMcpServerInput {
@@ -198,6 +250,7 @@ export interface PluginMcpChanges {
 export interface McpServerChange {
   readonly serverId: string
   readonly kind: 'updated' | 'projected' | 'deleted'
+  readonly reconnect?: boolean
 }
 
 export class McpServerService {
@@ -234,14 +287,24 @@ export class McpServerService {
     return this.readById(this.db, id)
   }
 
-  private readById(db: DbOrTx, id: string): McpServer {
+  getByIdWithSecrets(id: string): McpServer {
+    return this.getByIdWithSecretsTx(this.db, id)
+  }
+
+  getByIdWithSecretsTx(tx: DbOrTx, id: string): McpServer {
+    const vault = application.getExisting('VaultService')
+    if (vault?.isLocked) vault.assertWritable()
+    return this.readById(tx, id, true)
+  }
+
+  private readById(db: DbOrTx, id: string, runtime = false): McpServer {
     const [row] = this.selectWithComponent(db, eq(mcpServerTable.id, id)).limit(1).all()
 
     if (!row) {
       throw DataApiErrorFactory.notFound('McpServer', id)
     }
 
-    return serversFromRowsTx(db, [row])[0]
+    return serversFromRowsTx(db, [row], runtime)[0]
   }
 
   /**
@@ -311,7 +374,8 @@ export class McpServerService {
       tx,
       this.selectWithComponent(tx, eq(mcpServerTable.name, name))
         .orderBy(asc(mcpServerTable.createdAt), asc(mcpServerTable.id))
-        .all()
+        .all(),
+      true
     )
   }
 
@@ -393,9 +457,16 @@ export class McpServerService {
 
   private insertTx(tx: DbOrTx, dto: CreateMcpServerDto) {
     const { toolSettings, ...values } = sanitizeClientServerDto(dto)
+    const id = randomUUID()
     const row = tx
       .insert(mcpServerTable)
-      .values({ ...values, isSession: false, sortOrder: values.sortOrder ?? 0, isActive: values.isActive ?? false })
+      .values({
+        ...storeMcpFields(tx, id, values),
+        id,
+        isSession: false,
+        sortOrder: values.sortOrder ?? 0,
+        isActive: values.isActive ?? false
+      })
       .returning({ id: mcpServerTable.id })
       .get()
     if (toolSettings) mcpToolService.replaceTx(tx, row.id, toolSettings)
@@ -454,16 +525,22 @@ export class McpServerService {
       const existing = this.readById(tx, id)
       this.validateName(dto.name ?? existing.name)
       const { toolSettings, isActive, ...fields } = sanitizeClientServerDto(dto)
+      const previous = tx.select().from(mcpServerTable).where(eq(mcpServerTable.id, id)).get()
       const managed = isActive !== undefined && pluginComponentService.setEnabledByTargetTx(tx, 'mcp', id, isActive)
       tx.update(mcpServerTable)
-        .set({ ...fields, isActive: managed ? undefined : isActive, updatedAt: Date.now() })
+        .set({
+          ...storeMcpFields(tx, id, fields, previous),
+          isActive: managed ? undefined : isActive,
+          updatedAt: Date.now()
+        })
         .where(eq(mcpServerTable.id, id))
         .run()
       if (toolSettings) mcpToolService.replaceTx(tx, id, toolSettings)
       return this.readById(tx, id)
     })
 
-    this.notifyAvailabilityChanged([id], 'updated')
+    const reconnect = ['env', 'headers', 'baseUrl', 'args'].some((key) => Object.hasOwn(dto, key))
+    this.notifyAvailabilityChanged([id], 'updated', reconnect)
     logger.info('Updated MCP server', { id, changes: Object.keys(dto) })
 
     return result
@@ -472,9 +549,17 @@ export class McpServerService {
   /** Internal-only transaction helpers for plugin-projected MCP rows (`sourcePluginId` stays off client DTOs). */
   createPluginProjectedTx(tx: DbOrTx, input: PluginProjectedMcpServerInput): McpServer {
     this.validateName(input.name)
+    const id = randomUUID()
     const [row] = tx
       .insert(mcpServerTable)
       .values({
+        id,
+        ...storeMcpFields(tx, id, {
+          args: input.args ? [...input.args] : null,
+          env: input.env ? { ...input.env } : null,
+          baseUrl: input.baseUrl ?? null,
+          headers: input.headers ? { ...input.headers } : null
+        }),
         name: input.name,
         type: input.type,
         isActive: input.isActive,
@@ -484,11 +569,7 @@ export class McpServerService {
         providerUrl: input.providerUrl ?? null,
         tags: input.tags ? [...input.tags] : null,
         command: input.command ?? null,
-        args: input.args ? [...input.args] : null,
-        env: input.env ? { ...input.env } : null,
         cwd: input.cwd ?? null,
-        baseUrl: input.baseUrl ?? null,
-        headers: input.headers ? { ...input.headers } : null,
         reference: input.reference ?? null,
         installSource: 'plugin',
         sortOrder: 0
@@ -501,9 +582,21 @@ export class McpServerService {
   /** Replace all package-managed fields explicitly (setting omitted ones to NULL) while keeping user settings. */
   updatePluginProjectedTx(tx: DbOrTx, id: string, input: PluginProjectedMcpServerInput): McpServer {
     this.validateName(input.name)
+    const previous = tx.select().from(mcpServerTable).where(eq(mcpServerTable.id, id)).get()
     const [row] = tx
       .update(mcpServerTable)
       .set({
+        ...storeMcpFields(
+          tx,
+          id,
+          {
+            args: input.args ? [...input.args] : null,
+            env: input.env ? { ...input.env } : null,
+            baseUrl: input.baseUrl ?? null,
+            headers: input.headers ? { ...input.headers } : null
+          },
+          previous
+        ),
         name: input.name,
         type: input.type,
         description: input.description ?? null,
@@ -512,11 +605,7 @@ export class McpServerService {
         providerUrl: input.providerUrl ?? null,
         tags: input.tags ? [...input.tags] : null,
         command: input.command ?? null,
-        args: input.args ? [...input.args] : null,
-        env: input.env ? { ...input.env } : null,
         cwd: input.cwd ?? null,
-        baseUrl: input.baseUrl ?? null,
-        headers: input.headers ? { ...input.headers } : null,
         reference: input.reference ?? null,
         installSource: 'plugin',
         updatedAt: Date.now()
@@ -534,17 +623,18 @@ export class McpServerService {
     const affectedAgentIds = agentService.removeMcpFromAllAgentsTx(tx, id)
     pluginComponentService.deleteByTargetTx(tx, 'mcp', id)
     tx.delete(mcpServerTable).where(eq(mcpServerTable.id, id)).run()
+    application.get('VaultService').deletePrefixTx(tx, 'mcp', encodeSecretKey([id]))
     return affectedAgentIds
   }
 
-  notifyAvailabilityChanged(ids: readonly string[], kind: 'updated' | 'projected'): void {
+  notifyAvailabilityChanged(ids: readonly string[], kind: 'updated' | 'projected', reconnect = false): void {
     if (!ids.length) return
     notifyDataApiDataChange([
       { endpoint: '/mcp-servers', kind: 'membership', entityIds: ids },
       { endpoint: '/mcp-servers', kind: 'projection', entityIds: ids },
       { endpoint: '/mcp-servers/:id', entityIds: ids }
     ])
-    for (const serverId of ids) this._onChanged.fire({ serverId, kind })
+    for (const serverId of ids) this._onChanged.fire({ serverId, kind, ...(reconnect ? { reconnect } : {}) })
   }
 
   notifyDeleted(id: string, affectedAgentIds: readonly string[]): void {

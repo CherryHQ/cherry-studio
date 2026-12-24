@@ -186,6 +186,7 @@ const createScheduleState = (): ScheduleState => ({
 @Injectable('AutoBackupService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn([
+  'VaultService',
   'SchedulerService',
   'WindowManager',
   'ChannelManager',
@@ -226,6 +227,15 @@ export class AutoBackupService extends BaseService {
     }
 
     const preferenceService = application.get('PreferenceService')
+    const vault = application.getExisting('VaultService')
+    if (vault)
+      this.registerDisposable(
+        vault.registerOnUnlocked(() => {
+          for (const type of AUTO_BACKUP_TYPES) {
+            if (type !== 'local') this.restartSchedule(type, 'startup')
+          }
+        })
+      )
     this.registerDisposable(
       preferenceService.subscribeMultipleChanges(Object.values(WATCHED_PREFERENCES).flat(), (key) => {
         const type = AUTO_BACKUP_TYPES.find((candidate) => WATCHED_PREFERENCES[candidate].includes(key))
@@ -304,7 +314,7 @@ export class AutoBackupService extends BaseService {
   }
 
   private scheduleNext(type: AutoBackupType, mode: ScheduleMode, generation: number, delayOverride?: number): void {
-    if (!this.isCurrent(type, generation)) return
+    if (!this.isCurrent(type, generation) || this.isRemoteVaultLocked(type)) return
 
     this.unregisterSchedule(type)
     const settings = this.getScheduleSettings(type)
@@ -646,7 +656,12 @@ export class AutoBackupService extends BaseService {
     }
   }
 
+  private isRemoteVaultLocked(type: AutoBackupType): boolean {
+    return type !== 'local' && application.getExisting('VaultService')?.isLocked === true
+  }
+
   private isEnabled(type: AutoBackupType, generation: number): boolean {
+    if (this.isRemoteVaultLocked(type)) return false
     const settings = this.getScheduleSettings(type)
     return this.isCurrent(type, generation) && settings.enabled && settings.intervalMs > 0
   }

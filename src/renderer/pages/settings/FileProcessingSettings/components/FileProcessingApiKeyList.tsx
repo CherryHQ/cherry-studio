@@ -1,4 +1,4 @@
-import { Check, Copy, Minus, Plus, X } from 'lucide-react'
+import { Check, Minus, Plus, X } from 'lucide-react'
 import type { FC } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -7,9 +7,11 @@ import { ScrollArea, HelpTooltip } from '@cherrystudio/ui'
 import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import EditIcon from '@renderer/components/icons/EditIcon'
+import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
 import { createPopup, popup, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
+import { preferenceAddress, isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
 import type { FileProcessorId } from '@shared/data/preference/preferenceTypes'
 
 import {
@@ -20,26 +22,6 @@ import type { ApiKeyValidity } from '../utils/fileProcessingApiKeys'
 
 const logger = loggerService.withContext('FileProcessingApiKeyList')
 
-function maskFileProcessingApiKey(key: string): string {
-  if (!key) {
-    return ''
-  }
-
-  if (key.length > 24) {
-    return `${key.slice(0, 8)}****${key.slice(-8)}`
-  }
-
-  if (key.length > 16) {
-    return `${key.slice(0, 4)}****${key.slice(-4)}`
-  }
-
-  if (key.length > 8) {
-    return `${key.slice(0, 2)}****${key.slice(-2)}`
-  }
-
-  return key
-}
-
 interface FileProcessingApiKeyListProps {
   processorId: FileProcessorId
   apiKeys: string[]
@@ -47,17 +29,18 @@ interface FileProcessingApiKeyListProps {
 }
 
 interface FileProcessingApiKeyItemProps {
+  processorId: string
   item: ApiKeyListItem
   onUpdate: (newKey: string) => Promise<ApiKeyValidity>
   onRemove: () => Promise<void>
 }
 
-const FileProcessingApiKeyItem: FC<FileProcessingApiKeyItemProps> = ({ item, onUpdate, onRemove }) => {
+const FileProcessingApiKeyItem: FC<FileProcessingApiKeyItemProps> = ({ processorId, item, onUpdate, onRemove }) => {
   const { t } = useTranslation()
   const [isEditing, setIsEditing] = useState(item.isNew || !item.key.trim())
-  const [editValue, setEditValue] = useState(item.key)
+  const [editValue, setEditValue] = useState(isCredentialPlaceholder(item.key) ? '' : item.key)
   const inputRef = useRef<HTMLInputElement>(null)
-  const hasUnsavedChanges = editValue.trim() !== item.key.trim()
+  const hasUnsavedChanges = !!editValue.trim() && editValue.trim() !== item.key.trim()
 
   useEffect(() => {
     if (isEditing) {
@@ -66,7 +49,7 @@ const FileProcessingApiKeyItem: FC<FileProcessingApiKeyItemProps> = ({ item, onU
   }, [isEditing])
 
   useEffect(() => {
-    setEditValue(item.key)
+    setEditValue(isCredentialPlaceholder(item.key) ? '' : item.key)
     setIsEditing(item.isNew || !item.key.trim())
   }, [item.isNew, item.key])
 
@@ -91,18 +74,8 @@ const FileProcessingApiKeyItem: FC<FileProcessingApiKeyItemProps> = ({ item, onU
       return
     }
 
-    setEditValue(item.key)
+    setEditValue(isCredentialPlaceholder(item.key) ? '' : item.key)
     setIsEditing(false)
-  }
-
-  const handleCopy = () => {
-    navigator.clipboard
-      .writeText(item.key)
-      .then(() => toast.success(t('common.copied')))
-      .catch((error) => {
-        logger.error('Failed to copy file processing API key', error as Error)
-        toast.error(t('common.copy_failed'))
-      })
   }
 
   const handleRemove = async () => {
@@ -162,24 +135,16 @@ const FileProcessingApiKeyItem: FC<FileProcessingApiKeyItemProps> = ({ item, onU
         </>
       ) : (
         <>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-auto min-w-0 flex-1 justify-start rounded-none px-0 py-0 text-left text-sm leading-tight text-muted-foreground shadow-none hover:bg-transparent hover:text-foreground"
-            onClick={handleCopy}>
-            <span className="min-w-0 truncate">{maskFileProcessingApiKey(item.key)}</span>
-          </Button>
+          <span className="min-w-0 truncate">{isCredentialPlaceholder(item.key) ? item.key : '••••••••'}</span>
           <div className="flex shrink-0 items-center gap-0.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('common.copy')}
-              onClick={handleCopy}
-              className="text-muted-foreground">
-              <Copy className="size-3.5" />
-            </Button>
+            <VaultSecretActions
+              address={preferenceAddress(
+                'feature.file_processing.overrides',
+                processorId,
+                'apiKeys',
+                String(item.index)
+              )}
+            />
             <Button
               type="button"
               variant="ghost"
@@ -225,6 +190,7 @@ export const FileProcessingApiKeyList: FC<FileProcessingApiKeyListProps> = ({ pr
               {displayItems.map((item) => (
                 <FileProcessingApiKeyItem
                   key={item.id}
+                  processorId={processorId}
                   item={item}
                   onUpdate={(key) => updateListItem(item, key)}
                   onRemove={() => removeListItem(item)}

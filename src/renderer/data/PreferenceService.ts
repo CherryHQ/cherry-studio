@@ -8,6 +8,7 @@ import type {
   UnifiedPreferenceType
 } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
+import { isSensitivePreference } from '@shared/data/preference/vaultPreferences'
 
 const logger = loggerService.withContext('PreferenceService')
 
@@ -85,7 +86,7 @@ export class PreferenceService {
       if (!isEqual(oldValue, value)) {
         this.cache[key] = value
         this.notifyChangeListeners(key)
-        logger.debug(`Preference ${key} updated to:`, { value })
+        logger.debug(`Preference ${key} updated`)
       }
     })
   }
@@ -188,12 +189,12 @@ export class PreferenceService {
     const originalValue = isFirst ? this.cache[key] : existingState.originalValue
 
     // Update cache immediately for responsive UI
-    this.cache[key] = value
-    this.notifyChangeListeners(key)
+    if (!isSensitivePreference(key)) this.applyStoredValue(key, value)
+    const version = this.pushVersions.get(key)
 
     // Track optimistic state with proper original value protection
     this.optimisticValues.set(key, {
-      value,
+      value: isSensitivePreference(key) ? undefined : value,
       originalValue, // Use real original value (from first request) or current if first
       timestamp: Date.now(),
       requestId,
@@ -204,14 +205,17 @@ export class PreferenceService {
 
     // Attempt to persist to main process
     try {
-      await window.api.preference.set(key, value)
+      const stored = await window.api.preference.set(key, value)
+      if (this.optimisticValues.get(key)?.requestId === requestId && this.pushVersions.get(key) === version) {
+        this.applyStoredValue(key, stored)
+      }
       // Success: confirm optimistic update
       this.confirmOptimistic(key, requestId)
       logger.debug(`Optimistic update for ${key} (${requestId}) confirmed`)
     } catch (error) {
       // Failure: rollback optimistic update
       this.rollbackOptimistic(key, requestId)
-      logger.error(`Optimistic update failed for ${key} (${requestId}), rolling back:`, error as Error)
+      logger.error(`Optimistic update failed for ${key} (${requestId}), rolling back`)
       throw error
     }
   }
@@ -228,15 +232,14 @@ export class PreferenceService {
     value: UnifiedPreferenceType[K]
   ): Promise<void> {
     try {
-      await window.api.preference.set(key, value)
-
-      // Update local cache after successful database update
-      this.cache[key] = value
-      this.notifyChangeListeners(key)
+      const version = this.pushVersions.get(key)
+      const stored = await window.api.preference.set(key, value)
+      if (this.pushVersions.get(key) === version)
+        this.applyStoredValue(key, stored === undefined && !isSensitivePreference(key) ? value : stored)
 
       logger.debug(`Pessimistic update for ${key} completed`)
     } catch (error) {
-      logger.error(`Pessimistic update failed for ${key}:`, error as Error)
+      logger.error(`Pessimistic update failed for ${key}`)
       throw error
     }
   }
@@ -251,6 +254,13 @@ export class PreferenceService {
       return value
     } catch {
       return undefined
+    }
+  }
+
+  private applyStoredValue(key: string, value: unknown): void {
+    if (value !== undefined && !isEqual(this.cache[key], value)) {
+      this.cache[key] = value
+      this.notifyChangeListeners(key)
     }
   }
 
@@ -361,9 +371,9 @@ export class PreferenceService {
 
     // Update cache immediately and track original values
     for (const [key, value] of Object.entries(updates)) {
-      this.cache[key as UnifiedPreferenceKeyType] = value
-      this.notifyChangeListeners(key)
+      if (!isSensitivePreference(key)) this.applyStoredValue(key, value)
     }
+    const versions = new Map(keysToUpdate.map((key) => [key, this.pushVersions.get(key)]))
 
     // Track optimistic states for all keys with proper original value protection
     const timestamp = Date.now()
@@ -372,7 +382,7 @@ export class PreferenceService {
       const isFirst = !existingState
 
       this.optimisticValues.set(key, {
-        value: updates[key],
+        value: isSensitivePreference(key) ? undefined : updates[key],
         originalValue: originalValues[key], // Use protected original value
         timestamp,
         requestId: `${batchRequestId}_${key}`, // Unique ID per key in batch
@@ -384,16 +394,23 @@ export class PreferenceService {
 
     // Attempt to persist to main process
     try {
-      await window.api.preference.setMultiple(updates)
-      // Success: confirm all optimistic updates
-      keysToUpdate.forEach((key) => this.confirmOptimistic(key, `${batchRequestId}_${key}`))
+      const stored = await window.api.preference.setMultiple(updates)
+      for (const key of keysToUpdate) {
+        const requestId = `${batchRequestId}_${key}`
+        if (
+          this.optimisticValues.get(key)?.requestId === requestId &&
+          this.pushVersions.get(key) === versions.get(key)
+        ) {
+          this.applyStoredValue(key, stored?.[key])
+        }
+        this.confirmOptimistic(key, requestId)
+      }
       logger.debug(`Optimistic batch update confirmed for ${keysToUpdate.length} preferences (${batchRequestId})`)
     } catch (error) {
       // Failure: rollback all optimistic updates
       keysToUpdate.forEach((key) => this.rollbackOptimistic(key, `${batchRequestId}_${key}`))
       logger.error(
-        `Optimistic batch update failed, rolling back ${keysToUpdate.length} preferences (${batchRequestId}):`,
-        error as Error
+        `Optimistic batch update failed, rolling back ${keysToUpdate.length} preferences (${batchRequestId})`
       )
       throw error
     }
@@ -406,17 +423,20 @@ export class PreferenceService {
    */
   private async setMultiplePessimistic(updates: Partial<UnifiedPreferenceType>): Promise<void> {
     try {
-      await window.api.preference.setMultiple(updates)
-
-      // Update local cache for all updated values after successful database update
-      for (const [key, value] of Object.entries(updates)) {
-        this.cache[key as UnifiedPreferenceKeyType] = value
-        this.notifyChangeListeners(key)
+      const keys = Object.keys(updates) as UnifiedPreferenceKeyType[]
+      const versions = new Map(keys.map((key) => [key, this.pushVersions.get(key)]))
+      const stored = await window.api.preference.setMultiple(updates)
+      for (const key of keys) {
+        if (this.pushVersions.get(key) !== versions.get(key)) continue
+        this.applyStoredValue(
+          key,
+          stored?.[key] === undefined && !isSensitivePreference(key) ? updates[key] : stored?.[key]
+        )
       }
 
       logger.debug(`Pessimistic batch update completed for ${Object.keys(updates).length} preferences`)
     } catch (error) {
-      logger.error(`Pessimistic batch update failed:`, error as Error)
+      logger.error(`Pessimistic batch update failed`)
       throw error
     }
   }

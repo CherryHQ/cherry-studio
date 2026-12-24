@@ -79,7 +79,7 @@ export function pickFirstEnabledApiKey(apiKeys: ApiKeyEntry[] | undefined): stri
 export function createPaintingProviderRuntime(
   provider: Provider | undefined,
   providerId: string,
-  apiKey: string,
+  apiKey: string | (() => Promise<string>),
   presetEndpointConfigs?: Provider['endpointConfigs'] | null
 ): PaintingProviderRuntime {
   return {
@@ -90,6 +90,6 @@ export function createPaintingProviderRuntime(
     endpointConfigs: provider?.endpointConfigs,
     isEnabled: provider?.isEnabled ?? false,
     apiHost: resolvePaintingApiHost(provider, presetEndpointConfigs),
-    getApiKey: async () => apiKey
+    getApiKey: typeof apiKey === 'string' ? async () => apiKey : apiKey
   }
 }

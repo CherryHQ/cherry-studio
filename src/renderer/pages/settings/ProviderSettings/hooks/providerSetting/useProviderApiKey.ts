@@ -7,6 +7,7 @@ import { useProvider, useProviderApiKeys, useProviderMutations } from '@renderer
 import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
 import { formatApiKeys, joinApiKeyString, splitApiKeyString } from '@renderer/utils/api'
+import { asMaskedEntry } from '@renderer/utils/vaultCredentials'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
 import type { ApiKeysData } from './types'
@@ -83,7 +84,7 @@ export function mergeProviderApiKeyEntries(value: string, existingKeys: readonly
 function createApiKeyValue(serverApiKey: string): ApiKeyValue {
   return {
     serverApiKey,
-    inputApiKey: serverApiKey,
+    inputApiKey: '',
     hasPendingSync: false
   }
 }
@@ -119,7 +120,10 @@ export function useProviderApiKey(providerId: string) {
   const { data: apiKeysData } = useProviderApiKeys(providerId)
   const { updateApiKeys } = useProviderMutations(providerId)
 
-  const serverApiKey = useMemo(() => getEnabledApiKeyString(apiKeysData), [apiKeysData])
+  const serverApiKey = useMemo(
+    () => getEnabledApiKeyString({ keys: apiKeysData?.keys.map(asMaskedEntry) ?? [] }),
+    [apiKeysData]
+  )
   const [value, setValue] = useState<ApiKeyValue>(() => createApiKeyValue(serverApiKey))
   const previousProviderIdRef = useRef(providerId)
   const valueRef = useRef(value)
@@ -127,14 +131,14 @@ export function useProviderApiKey(providerId: string) {
 
   const saveApiKey = useCallback(
     async (value: string) => {
-      if (!provider) {
+      if (!provider || !value.trim()) {
         return
       }
       if (parseProviderApiKeys(value).some((key) => [...key].some((character) => character.charCodeAt(0) > 0xff))) {
         throw new Error('API key contains characters unsupported by HTTP headers')
       }
 
-      await updateApiKeys(mergeProviderApiKeyEntries(value, apiKeysData?.keys ?? []))
+      await updateApiKeys(mergeProviderApiKeyEntries(value, apiKeysData?.keys.map(asMaskedEntry) ?? []))
     },
     [apiKeysData, provider, updateApiKeys]
   )
@@ -179,7 +183,7 @@ export function useProviderApiKey(providerId: string) {
   const setInputApiKey = useCallback(
     (nextInputApiKey: string) => {
       const normalizedInputApiKey = toEnabledApiKeyString(nextInputApiKey)
-      const hasPendingSync = normalizedInputApiKey !== valueRef.current.serverApiKey
+      const hasPendingSync = !!normalizedInputApiKey && normalizedInputApiKey !== valueRef.current.serverApiKey
 
       setValue((previousValue) => {
         const nextValue = {
@@ -212,6 +216,9 @@ export function useProviderApiKey(providerId: string) {
 
     try {
       await saveApiKeyRef.current(normalizedInputApiKey)
+      setValue((current) =>
+        current.inputApiKey === currentValue.inputApiKey ? createApiKeyValue(current.serverApiKey) : current
+      )
     } catch (error) {
       logger.error('Failed to save API keys', error as Error)
       toast.error(i18n.t('settings.provider.api_key.save_failed'))

@@ -115,7 +115,9 @@ function inheritZhipuModelProviderApiKeys(provider: WebSearchProvider): WebSearc
 
   let modelProviderKeys: string[] = []
   try {
-    modelProviderKeys = trimStringList(providerService.getApiKeys('zhipu', { enabled: true }).map((entry) => entry.key))
+    modelProviderKeys = trimStringList(
+      providerService.getApiKeysForRuntime('zhipu', { enabled: true }).map((entry) => entry.key)
+    )
   } catch {
     // No Zhipu model provider row: the user simply has not configured Zhipu at all.
     return { ...provider, apiKeys: [] }

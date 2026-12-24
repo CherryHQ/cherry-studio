@@ -14,6 +14,7 @@ import {
   SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
+import { PreferenceSecretInput } from '@renderer/components/vault/PreferenceSecretInput'
 import { WebdavBackupManager } from '@renderer/components/WebdavBackupManager'
 import { useWebdavBackupModal, WebdavBackupModal } from '@renderer/components/WebdavModals'
 import { useBackupSyncState } from '@renderer/hooks/useBackupSyncState'
@@ -38,7 +39,7 @@ const WebDavSettings: FC = () => {
   const [webdavDisableStream, setWebdavDisableStream] = usePreference('data.backup.webdav.disable_stream')
   const [webdavHost, setWebdavHost] = usePreference('data.backup.webdav.host')
   const [webdavMaxBackups, setWebdavMaxBackups] = usePreference('data.backup.webdav.max_backups')
-  const [webdavPass, setWebdavPass] = usePreference('data.backup.webdav.pass')
+  const [webdavPass] = usePreference('data.backup.webdav.pass')
   const [webdavPath, setWebdavPath] = usePreference('data.backup.webdav.path')
   const [webdavSkipBackupFile, setWebdavSkipBackupFile] = usePreference('data.backup.webdav.skip_backup_file')
   const [webdavSyncInterval, setWebdavSyncInterval] = usePreference('data.backup.webdav.sync_interval')
@@ -142,14 +143,10 @@ const WebDavSettings: FC = () => {
         <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-webdav-password" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.webdav.password')}</SettingRowTitle>
-          <Input
-            aria-label={t('settings.data.webdav.password')}
-            type="password"
-            placeholder={t('settings.data.webdav.password')}
-            value={webdavPass}
-            onChange={(e) => setWebdavPass(e.target.value)}
+          <PreferenceSecretInput
+            name="data.backup.webdav.pass"
+            label={t('settings.data.webdav.password')}
             className={dataSettingsInputClassName}
-            onBlur={() => setWebdavPass(webdavPass || '')}
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />

@@ -60,7 +60,6 @@ const NutstoreSettings: FC = () => {
   const [nutstoreToken, setNutstoreToken] = usePreference('data.backup.nutstore.token')
 
   const [nutstoreUsername, setNutstoreUsername] = useState<string | undefined>(undefined)
-  const [nutstorePass, setNutstorePass] = useState<string | undefined>(undefined)
   // const [storagePath, setStoragePath] = useState<string | undefined>(nutstorePath)
   const [checkConnectionLoading, setCheckConnectionLoading] = useState(false)
   const [nsConnected, setNsConnected] = useState<boolean>(false)
@@ -81,17 +80,16 @@ const NutstoreSettings: FC = () => {
       return
     }
 
-    void setNutstoreToken(nutstoreToken)
+    await setNutstoreToken(nutstoreToken).catch(() => toast.error(t('settings.vault.operationFailed')))
   }, [nutstoreSsoHandler, setNutstoreToken, t])
 
   useEffect(() => {
     async function decryptTokenEffect() {
       if (nutstoreToken) {
-        const decrypted = await ipcApi.request('nutstore.decrypt_token', nutstoreToken)
+        const decrypted = await ipcApi.request('nutstore.decrypt_token', undefined)
 
         if (decrypted) {
           setNutstoreUsername(decrypted.username)
-          setNutstorePass(decrypted.access_token)
           if (!nutstorePath) {
             void setNutstorePath('/cherry-studio')
             // setStoragePath('/cherry-studio')
@@ -99,7 +97,7 @@ const NutstoreSettings: FC = () => {
         }
       }
     }
-    void decryptTokenEffect()
+    void decryptTokenEffect().catch(() => setNutstoreUsername(''))
   }, [nutstoreToken, setNutstorePath, nutstorePath])
 
   const handleLayout = useCallback(async () => {
@@ -163,17 +161,9 @@ const NutstoreSettings: FC = () => {
       return
     }
 
-    const result = await ipcApi.request('nutstore.decrypt_token', nutstoreToken)
-
-    if (!result) {
-      return
-    }
-
     const targetPath = await NutstorePathPopup.show({
       ls: async (target: string) => {
-        const { username, access_token } = result
-        const token = window.btoa(`${username}:${access_token}`)
-        const items = await ipcApi.request('nutstore.get_directory_contents', { token, path: target })
+        const items = await ipcApi.request('nutstore.get_directory_contents', { path: target })
         return items.map(fileStatToStatModel)
       },
       mkdirs: async (path) => {
@@ -373,7 +363,6 @@ const NutstoreSettings: FC = () => {
         webdavConfig={{
           webdavHost: NUTSTORE_HOST,
           webdavUser: nutstoreUsername,
-          webdavPass: nutstorePass,
           webdavPath: nutstorePath
         }}
         restoreMethod={restoreFromNutstore}

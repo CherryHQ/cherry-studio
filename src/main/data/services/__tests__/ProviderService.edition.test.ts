@@ -32,7 +32,7 @@ vi.mock('@cherrystudio/provider-registry/node', () => {
 })
 
 describe('ProviderService desktop catalog', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
 
   it('lists an unconfigured region-scoped preset and allows creating a provider from it', () => {
     dbh.db

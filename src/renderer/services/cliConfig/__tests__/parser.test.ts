@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { dataApiService } from '@data/DataApiService'
 import { CLI_CONFIG_FILE_SPECS } from '@shared/cliConfig'
 import type { CliConfigFileDraft, CliConfigTarget } from '@shared/cliConfig'
-import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
+import type { Provider } from '@shared/data/types/provider'
 import { CodeCli } from '@shared/types/codeCli'
 
 import { extractConfigFromCliConfigDraft, extractConnectionFromCliConfigDraft, readCliConfigDraft } from '../index'
@@ -25,7 +25,7 @@ function mockGet(handlers: Record<string, () => unknown>) {
   })
 }
 
-const enabledKey: ApiKeyEntry = { id: 'k1', key: 'sk-secret', isEnabled: true }
+const enabledKey = { id: 'k1', hasKey: true, maskedKey: '••••••••1234', isEnabled: true }
 
 const anthropicProvider = {
   id: 'anthropic',
@@ -89,7 +89,7 @@ describe('extractConnectionFromCliConfigDraft', () => {
 
   it.each(cases)('round-trips baseUrl/apiKey/model for %s', async (_name, cliTool, provider, model, baseUrl) => {
     const files = await buildDraft(cliTool, provider, model)
-    expect(extractConnectionFromCliConfigDraft(cliTool, files)).toEqual({ baseUrl, apiKey: 'sk-secret', model })
+    expect(extractConnectionFromCliConfigDraft(cliTool, files)).toEqual({ baseUrl, apiKey: '••••••••', model })
   })
 
   it('returns null for an unknown tool', () => {

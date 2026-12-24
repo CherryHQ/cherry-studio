@@ -11,32 +11,29 @@ import {
   SettingRowTitle,
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
+import { PreferenceSecretInput } from '@renderer/components/vault/PreferenceSecretInput'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessage } from '@renderer/utils/error'
+import { preferenceAddress, revealCredential } from '@renderer/utils/vaultCredentials'
 
 import {
   dataSettingsFirstGroupClassName,
   dataSettingsInputClassName,
-  dataSettingsFieldActionsClassName,
-  dataSettingsInlineInputClassName
+  dataSettingsFieldActionsClassName
 } from './dataSettingsStyles'
 
 const logger = loggerService.withContext('JoplinSettings')
 
 const JoplinSettings: FC = () => {
-  const [joplinToken, setJoplinToken] = usePreference('data.integration.joplin.token')
+  const [joplinTokenSummary] = usePreference('data.integration.joplin.token')
   const [joplinUrl, setJoplinUrl] = usePreference('data.integration.joplin.url')
   const [joplinExportReasoning, setJoplinExportReasoning] = usePreference('data.integration.joplin.export_reasoning')
 
   const { t } = useTranslation()
   const { theme } = useTheme()
-
-  const handleJoplinTokenChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    void setJoplinToken(e.target.value)
-  }
 
   const handleJoplinUrlChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     void setJoplinUrl(e.target.value)
@@ -52,7 +49,7 @@ const JoplinSettings: FC = () => {
 
   const handleJoplinConnectionCheck = async () => {
     try {
-      if (!joplinToken) {
+      if (!joplinTokenSummary) {
         toast.error(t('settings.data.joplin.check.empty_token'))
         return
       }
@@ -61,6 +58,7 @@ const JoplinSettings: FC = () => {
         return
       }
 
+      const joplinToken = await revealCredential(preferenceAddress('data.integration.joplin.token'))
       const response = await fetch(`${joplinUrl}notes?limit=1&token=${joplinToken}`)
 
       const data = await response.json()
@@ -113,14 +111,10 @@ const JoplinSettings: FC = () => {
             />
           </SettingRowTitle>
           <RowFlex className={dataSettingsFieldActionsClassName}>
-            <Input
-              aria-label={t('settings.data.joplin.token')}
-              type="password"
-              value={joplinToken || ''}
-              onChange={handleJoplinTokenChange}
-              onBlur={handleJoplinTokenChange}
-              placeholder={t('settings.data.joplin.token_placeholder')}
-              className={dataSettingsInlineInputClassName}
+            <PreferenceSecretInput
+              name="data.integration.joplin.token"
+              label={t('settings.data.joplin.token')}
+              className={dataSettingsInputClassName}
             />
             <Button onClick={handleJoplinConnectionCheck} variant="outline" className="h-8 shrink-0">
               {t('settings.data.joplin.check.button')}

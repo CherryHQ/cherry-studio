@@ -33,7 +33,7 @@ describe('useProviderApiKey', () => {
       provider: { id: 'openai', isEnabled: true }
     })
     useProviderApiKeysMock.mockImplementation(() => ({
-      data: apiKeysData
+      data: { keys: apiKeysData?.keys.map(({ key, ...item }) => ({ ...item, hasKey: true, maskedKey: key })) }
     }))
     useProviderMutationsMock.mockReturnValue({
       updateApiKeys: updateApiKeysMock
@@ -65,14 +65,14 @@ describe('useProviderApiKey', () => {
       keys: [{ id: 'k1', key: 'sk-latest', isEnabled: true }]
     }
     rerender()
-    expect(result.current.inputApiKey).toBe('sk-latest')
+    expect(result.current.inputApiKey).toBe('')
     expect(result.current.hasPendingSync).toBe(false)
 
     apiKeysData = {
       keys: [{ id: 'k1', key: 'sk-remote-change', isEnabled: true }]
     }
     rerender()
-    expect(result.current.inputApiKey).toBe('sk-remote-change')
+    expect(result.current.inputApiKey).toBe('')
     expect(result.current.serverApiKey).toBe('sk-remote-change')
   })
 
@@ -171,6 +171,13 @@ describe('useProviderApiKey', () => {
     expect(updateApiKeysMock).toHaveBeenCalledWith([{ id: expect.any(String), key: 'sk-now', isEnabled: true }])
   })
 
+  it('retains the saved key when the edit is blank', async () => {
+    apiKeysData = { keys: [{ id: 'one', key: '••••••••', isEnabled: true }] }
+    const { result } = renderHook(() => useProviderApiKey('openai'))
+    act(() => result.current.setInputApiKey('  '))
+    await act(async () => result.current.commitInputApiKeyNow())
+    expect(updateApiKeysMock).not.toHaveBeenCalled()
+  })
   it('reports immediate commit failures without clearing pending sync state', async () => {
     updateApiKeysMock.mockRejectedValueOnce(new Error('network down'))
     const { result } = renderHook(() => useProviderApiKey('openai'))

@@ -1,3 +1,5 @@
+const request = vi.hoisted(() => vi.fn())
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request } }))
 import { renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -48,9 +50,7 @@ describe('useApiGatewayProvider gateway lifecycle', () => {
     'reads the persisted key even when the renderer cache contains %s',
     async (cachedKey) => {
       vi.mocked(preferenceService.get).mockResolvedValue(cachedKey)
-      vi.mocked(window.api.preference.get)
-        .mockResolvedValueOnce('cs-sk-generated')
-        .mockResolvedValueOnce('cs-sk-rotated')
+      request.mockResolvedValueOnce({ value: 'cs-sk-generated' }).mockResolvedValueOnce({ value: 'cs-sk-rotated' })
       const { result } = renderHook(() => useApiGatewayProvider())
 
       await expect(result.current!.getApiKey()).resolves.toBe('cs-sk-generated')
@@ -59,14 +59,14 @@ describe('useApiGatewayProvider gateway lifecycle', () => {
   )
 
   it('rejects a missing persisted key rather than using the old displayed key', async () => {
-    vi.mocked(window.api.preference.get).mockResolvedValue(null)
+    request.mockResolvedValue({ value: '' })
     const { result } = renderHook(() => useApiGatewayProvider())
     await expect(result.current!.getApiKey()).rejects.toThrow('Unified Gateway did not provide a key')
   })
 
   it('propagates a failed persisted read rather than falling back to the renderer cache', async () => {
     vi.mocked(preferenceService.get).mockResolvedValue('cs-sk-old')
-    vi.mocked(window.api.preference.get).mockRejectedValue(new Error('IPC unavailable'))
+    request.mockRejectedValue(new Error('IPC unavailable'))
     const { result } = renderHook(() => useApiGatewayProvider())
     await expect(result.current!.getApiKey()).rejects.toThrow('IPC unavailable')
   })

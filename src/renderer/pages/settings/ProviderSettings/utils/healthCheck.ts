@@ -3,6 +3,8 @@ import { ipcApi } from '@renderer/ipc'
 import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
 import type { SerializedError } from '@renderer/types/error'
 import { serializeHealthCheckError } from '@renderer/utils/error'
+import { isCredentialPlaceholder, vaultAddress, revealCredential } from '@renderer/utils/vaultCredentials'
+import { parseUniqueModelId } from '@shared/data/types/model'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
 import {
@@ -90,7 +92,14 @@ export async function checkModelWithMultipleKeys(
     credentials.map(async (credential) => {
       signal?.throwIfAborted()
       try {
-        const apiKey = credential.kind === 'api-key' ? credential.entry.key : credential.key
+        const apiKey =
+          credential.kind === 'api-key'
+            ? isCredentialPlaceholder(credential.entry.key)
+              ? await revealCredential(
+                  vaultAddress('providers', parseUniqueModelId(model.id).providerId, 'api-keys', credential.entry.id)
+                )
+              : credential.entry.key
+            : credential.key
         const { latency } = await checkApi(model.id, { apiKey, timeout, signal })
         return {
           kind: 'ok',

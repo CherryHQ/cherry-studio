@@ -54,7 +54,7 @@ export const providerHandlers: HandlersFor<ProviderSchemas> = {
   '/providers/:providerId/api-keys': {
     GET: async ({ params, query }) => {
       const parsed = ListProviderApiKeysQuerySchema.parse(query ?? {})
-      const keys = providerService.getApiKeys(params.providerId, parsed)
+      const keys = providerService.listApiKeyMetadata(params.providerId, parsed)
       return { keys }
     },
 
@@ -70,19 +70,7 @@ export const providerHandlers: HandlersFor<ProviderSchemas> = {
   },
 
   '/providers/:providerId/auth-config': {
-    GET: async ({ params }) => {
-      const authConfig = providerService.getAuthConfig(params.providerId)
-      // OAuth secrets never need to leave the main process — the renderer uses
-      // `oauth.has_token` for the signed-in boolean. Whitelist only the
-      // non-secret metadata (deny-by-default, so a future field can't leak a
-      // secret by accident), while other auth kinds (iam-gcp/aws) still return
-      // their config for the settings UI that edits them.
-      if (authConfig?.type === 'oauth') {
-        const { type, clientId, accountId, expiresAt } = authConfig
-        return { type, clientId, accountId, expiresAt }
-      }
-      return authConfig
-    }
+    GET: async ({ params }) => providerService.getAuthConfigMetadata(params.providerId)
   },
 
   '/providers/:providerId/preset': {

@@ -115,6 +115,9 @@ export const MockApplicationUtils = {
   setService(name: string, service: unknown): void {
     serviceOverrides.set(name, service)
   },
+  clearService(name: string): void {
+    serviceOverrides.delete(name)
+  },
   resetServices(): void {
     serviceOverrides.clear()
   }

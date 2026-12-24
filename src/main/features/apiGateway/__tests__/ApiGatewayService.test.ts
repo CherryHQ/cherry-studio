@@ -1,7 +1,9 @@
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { BaseService } from '@main/core/lifecycle'
+import { VaultLockedError } from '@main/services/vault/VaultService'
 import type { AdvertisedRemoteEndpoint } from '@shared/data/preference/preferenceTypes'
 
 /**
@@ -171,6 +173,43 @@ async function startInternalGateway(service: ApiGatewayService, sessionId?: stri
   startResolvers.at(-1)!()
   return pending
 }
+
+it('leaves the key slot untouched while locked and starts after vault recovery', async () => {
+  let isLocked = true
+  let recover: (() => Promise<void>) | undefined
+  MockApplicationUtils.setService('VaultService', {
+    get isLocked() {
+      return isLocked
+    },
+    registerOnUnlocked: (callback: () => Promise<void>) => {
+      recover = callback
+      return () => {
+        recover = undefined
+      }
+    },
+    assertWritable: () => {
+      throw new VaultLockedError()
+    }
+  })
+  const service = new ApiGatewayService()
+  captured.enabledPreference = true
+  try {
+    await service._doInit()
+    expect(mockStart).not.toHaveBeenCalled()
+    await expect(service.ensureValidApiKey()).rejects.toThrow(VaultLockedError)
+    expect(mockPreferenceSet).not.toHaveBeenCalled()
+    isLocked = false
+    const recovered = recover!()
+    await vi.waitFor(() => expect(startResolvers).toHaveLength(1))
+    startResolvers[0]()
+    await recovered
+    expect(service.isRunning()).toBe(true)
+    expect(mockPreferenceSet).not.toHaveBeenCalled()
+  } finally {
+    await service._doStop()
+    MockApplicationUtils.clearService('VaultService')
+  }
+})
 
 const CHAT_SCOPE = { paths: ['/v1/chat/completions'], model: 'openai:gpt-4o' }
 

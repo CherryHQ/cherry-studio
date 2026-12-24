@@ -30,7 +30,7 @@ const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataCha
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 
 describe('ProviderService.delete — preset protection boundary', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
 
   beforeEach(() => vi.stubEnv('CHERRY_EDITION', 'global'))
 

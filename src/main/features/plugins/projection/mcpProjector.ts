@@ -109,7 +109,12 @@ export function applyPluginMcpProjectionTx(
 
   const removed = existing
     .filter((server) => !desiredIds.has(server.id) && !preservedTargetIds.has(server.id))
-    .map((server) => ({ server, affectedAgentIds: mcpServerService.deleteTx(tx, server.id) }))
+    .map((server) => ({
+      server: server.baseUrl
+        ? { ...server, baseUrl: mcpServerService.getByIdWithSecretsTx(tx, server.id).baseUrl }
+        : server,
+      affectedAgentIds: mcpServerService.deleteTx(tx, server.id)
+    }))
 
   pluginComponentService.syncKindTx(tx, pluginId, 'mcp', componentEntries)
 

@@ -1,4 +1,5 @@
 import { handleGuarded } from '@main/core/security/guardedIpc'
+import { savedS3Config, savedWebDavConfig } from '@main/services/backupCredentials'
 import { runManualBackup } from '@main/services/backupNotifications'
 import {
   listDirectory as searchListDirectory,
@@ -37,14 +38,24 @@ export async function registerIpc() {
   )
   handleGuarded(IpcChannel.Backup_Restore, backupManager.restore.bind(backupManager))
   handleGuarded(IpcChannel.Backup_BackupToWebdav, async (event, config) => {
-    const { result, cleanupError } = await runManualBackup(() => backupManager.backupToWebdav(event, config))
+    const { result, cleanupError } = await runManualBackup(async () =>
+      backupManager.backupToWebdav(event, await savedWebDavConfig(config))
+    )
     return { result, cleanupFailed: cleanupError !== null }
   })
-  handleGuarded(IpcChannel.Backup_RestoreFromWebdav, backupManager.restoreFromWebdav.bind(backupManager))
-  handleGuarded(IpcChannel.Backup_ListWebdavFiles, backupManager.listWebdavFiles.bind(backupManager))
+  handleGuarded(IpcChannel.Backup_RestoreFromWebdav, async (event, config) =>
+    backupManager.restoreFromWebdav(event, await savedWebDavConfig(config))
+  )
+  handleGuarded(IpcChannel.Backup_ListWebdavFiles, async (event, config) =>
+    backupManager.listWebdavFiles(event, await savedWebDavConfig(config))
+  )
   handleGuarded(IpcChannel.Backup_CheckConnection, backupManager.checkConnection.bind(backupManager))
-  handleGuarded(IpcChannel.Backup_CreateDirectory, backupManager.createDirectory.bind(backupManager))
-  handleGuarded(IpcChannel.Backup_DeleteWebdavFile, backupManager.deleteWebdavFile.bind(backupManager))
+  handleGuarded(IpcChannel.Backup_CreateDirectory, async (event, config, path, options) =>
+    backupManager.createDirectory(event, await savedWebDavConfig(config), path, options)
+  )
+  handleGuarded(IpcChannel.Backup_DeleteWebdavFile, async (event, name, config) =>
+    backupManager.deleteWebdavFile(event, name, await savedWebDavConfig(config))
+  )
   handleGuarded(IpcChannel.Backup_BackupToLocalDir, async (event, fileName, config) => {
     const { result, cleanupError } = await runManualBackup(() =>
       backupManager.backupToLocalDir(event, fileName, config)
@@ -55,12 +66,18 @@ export async function registerIpc() {
   handleGuarded(IpcChannel.Backup_ListLocalBackupFiles, backupManager.listLocalBackupFiles.bind(backupManager))
   handleGuarded(IpcChannel.Backup_DeleteLocalBackupFile, backupManager.deleteLocalBackupFile.bind(backupManager))
   handleGuarded(IpcChannel.Backup_BackupToS3, async (event, config) => {
-    const { result, cleanupError } = await runManualBackup(() => backupManager.backupToS3(event, config))
+    const { result, cleanupError } = await runManualBackup(() =>
+      backupManager.backupToS3(event, savedS3Config(config.fileName))
+    )
     return { result, cleanupFailed: cleanupError !== null }
   })
-  handleGuarded(IpcChannel.Backup_RestoreFromS3, backupManager.restoreFromS3.bind(backupManager))
-  handleGuarded(IpcChannel.Backup_ListS3Files, backupManager.listS3Files.bind(backupManager))
-  handleGuarded(IpcChannel.Backup_DeleteS3File, backupManager.deleteS3File.bind(backupManager))
+  handleGuarded(IpcChannel.Backup_RestoreFromS3, (event, config) =>
+    backupManager.restoreFromS3(event, savedS3Config(config.fileName))
+  )
+  handleGuarded(IpcChannel.Backup_ListS3Files, (event) => backupManager.listS3Files(event, savedS3Config()))
+  handleGuarded(IpcChannel.Backup_DeleteS3File, (event, name) =>
+    backupManager.deleteS3File(event, name, savedS3Config())
+  )
 
   // file
   handleGuarded(IpcChannel.File_Open, fileManager.open.bind(fileManager))

@@ -33,7 +33,9 @@ vi.mock('@logger', () => ({
 
 vi.mock('@renderer/hooks/useProvider', () => ({
   useProviderApiKeys: () => ({
-    data: { keys: mockKeys }
+    data: {
+      keys: mockKeys.map(({ id, isEnabled, label }) => ({ id, isEnabled, label, maskedKey: '••••••••', hasKey: true }))
+    }
   }),
   useProviderMutations: () => ({
     addApiKey: addApiKeyMock,
@@ -89,7 +91,7 @@ describe('ProviderApiKeyListDrawer', () => {
     render(<ProviderApiKeyListDrawer providerId="openai" open onClose={vi.fn()} />)
 
     fireEvent.click(screen.getAllByRole('button', { name: 'common.edit' })[0])
-    fireEvent.change(screen.getByPlaceholderText('settings.provider.api.key.new_key.placeholder'), {
+    fireEvent.change(screen.getByPlaceholderText('••••••••'), {
       target: { value: 'sk-rotated' }
     })
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
@@ -140,13 +142,13 @@ describe('ProviderApiKeyListDrawer', () => {
     await user.click(screen.getByRole('button', { name: 'common.edit' }))
     const input = screen.getByLabelText('settings.provider.api_key.label')
     expect(input).toHaveProperty('type', 'password')
-    expect(input).toHaveValue('sk-original')
+    expect(input).toHaveValue('')
     await user.click(screen.getByRole('button', { name: 'settings.provider.api_key.show_key' }))
     expect(input).toHaveProperty('type', 'text')
-    expect(input).toHaveValue('sk-original')
+    expect(input).toHaveValue('')
     await user.click(screen.getByRole('button', { name: 'settings.provider.api_key.hide_key' }))
     expect(input).toHaveProperty('type', 'password')
-    expect(input).toHaveValue('sk-original')
+    expect(input).toHaveValue('')
     expectNoMutations()
   })
 
@@ -167,7 +169,7 @@ describe('ProviderApiKeyListDrawer', () => {
     await user.click(screen.getAllByRole('button', { name: 'common.edit' })[0])
     await reveal()
     await user.click(screen.getByRole('button', { name: 'common.edit' }))
-    expect(input()).toHaveValue('sk-second')
+    expect(input()).toHaveValue('')
     expect(input()).toHaveProperty('type', 'password')
 
     await reveal()
@@ -197,36 +199,17 @@ describe('ProviderApiKeyListDrawer', () => {
     await user.type(label, 'Backup')
     await user.click(screen.getByRole('button', { name: 'common.save' }))
 
-    expect(updateApiKeyMock).toHaveBeenCalledExactlyOnceWith('key-2', { key: 'sk-original', label: 'Backup' })
+    expect(updateApiKeyMock).toHaveBeenCalledExactlyOnceWith('key-2', { label: 'Backup' })
   })
 
-  it('keeps empty and duplicate drafts masked and editable after warning', async () => {
+  it('rejects a blank new key', async () => {
     const user = userEvent.setup()
-    mockKeys = [
-      { id: 'key-1', key: 'sk-original', isEnabled: true },
-      { id: 'key-2', key: 'sk-other', isEnabled: true }
-    ]
     render(<ProviderApiKeyListDrawer providerId="openai" open onClose={vi.fn()} />)
-
-    await user.click(screen.getAllByRole('button', { name: 'common.edit' })[0])
-    const input = screen.getByLabelText('settings.provider.api_key.label')
-    for (const [value, warning] of [
-      ['   ', 'settings.provider.api.key.error.empty'],
-      [' sk-other ', 'settings.provider.api.key.error.duplicate']
-    ]) {
-      await user.clear(input)
-      await user.type(input, value)
-      await user.click(screen.getByRole('button', { name: 'common.save' }))
-      expect(toast.warning).toHaveBeenLastCalledWith(warning)
-      expectNoMutations()
-      expect(input).toHaveProperty('type', 'password')
-      expect(input).toHaveValue(value)
-      expect(input).toBeEnabled()
-    }
-    await user.type(input, 'fixed')
-    expect(input).toHaveValue(' sk-other fixed')
+    await user.click(screen.getByRole('button', { name: 'settings.provider.api_setup.add_key' }))
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(toast.warning).toHaveBeenCalledWith('settings.provider.api.key.error.empty')
+    expectNoMutations()
   })
-
   it('masks a new key while typing and pasting and trims only on save', async () => {
     const user = userEvent.setup()
     render(<ProviderApiKeyListDrawer providerId="openai" open onClose={vi.fn()} />)

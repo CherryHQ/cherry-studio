@@ -5,8 +5,10 @@ import { useTranslation } from 'react-i18next'
 
 import { Input, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, Textarea, HelpTooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
 import { useProvider, useProviderAuthConfig, useProviderMutations } from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
+import { revealCredential, vaultAddress } from '@renderer/utils/vaultCredentials'
 import { DEFAULT_VERTEX_AI_LOCATIONS, parseVertexAIServiceAccountJson } from '@renderer/utils/vertexAi'
 
 import { ProviderHelpLink, ProviderSettingsSubtitle } from '../primitives/ProviderSettingsPrimitives'
@@ -75,6 +77,20 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
 
   const apiKeyWebsite = provider?.websites?.apiKey
 
+  async function editedCredentials() {
+    if (!localPrivateKey && !localClientEmail) return undefined
+    if (gcpConfig?.hasSecret && (!localPrivateKey || !localClientEmail)) {
+      const stored = JSON.parse(
+        await revealCredential(vaultAddress('providers', providerId, 'auth-config'))
+      ).credentials
+      return {
+        ...stored,
+        privateKey: localPrivateKey || stored.privateKey,
+        clientEmail: localClientEmail || stored.clientEmail
+      }
+    }
+    return { privateKey: localPrivateKey, clientEmail: localClientEmail }
+  }
   const saveAuthConfig = async () => {
     activeSaveRequestsRef.current++
     try {
@@ -82,10 +98,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
         type: 'iam-gcp' as const,
         project: localProjectId,
         location: localLocation,
-        credentials: {
-          privateKey: localPrivateKey,
-          clientEmail: localClientEmail
-        }
+        credentials: await editedCredentials()
       })
       if (activeSaveRequestsRef.current === 1) {
         isDraftDirtyRef.current = false
@@ -222,10 +235,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
         type: 'iam-gcp' as const,
         project: localProjectId,
         location: trimmedLocation,
-        credentials: {
-          privateKey: localPrivateKey,
-          clientEmail: localClientEmail
-        }
+        credentials: await editedCredentials()
       })
       if (activeSaveRequestsRef.current === 1) {
         isDraftDirtyRef.current = false
@@ -257,6 +267,9 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
       <div className="mt-1.5 flex items-baseline gap-1.5">
         <ProviderSettingsSubtitle className="mt-0 flex items-center gap-1.5">
           {t('settings.provider.vertex_ai.service_account.json_input')}
+          {gcpConfig?.hasSecret && (
+            <VaultSecretActions address={vaultAddress('providers', providerId, 'auth-config')} />
+          )}
           <HelpTooltip
             content={
               serviceAccountJsonError
@@ -274,7 +287,11 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
       <Textarea.Input
         className="mt-1.5 min-h-10 w-full px-3 py-1.5 text-sm"
         value={serviceAccountJson}
-        placeholder={t('settings.provider.vertex_ai.service_account.json_input_placeholder')}
+        placeholder={
+          gcpConfig?.hasSecret
+            ? t('settings.vault.secretSet')
+            : t('settings.provider.vertex_ai.service_account.json_input_placeholder')
+        }
         onChange={handleServiceAccountJsonChange}
         onBlur={handleServiceAccountJsonBlur}
         spellCheck={false}
@@ -289,7 +306,11 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
           className="w-full pr-10"
           type={showClientEmail ? 'text' : 'password'}
           value={localClientEmail}
-          placeholder={t('settings.provider.vertex_ai.service_account.client_email_placeholder')}
+          placeholder={
+            gcpConfig?.hasSecret
+              ? t('settings.vault.secretSet')
+              : t('settings.provider.vertex_ai.service_account.client_email_placeholder')
+          }
           onChange={(e) => {
             markDraftDirty()
             setLocalClientEmail(e.target.value)
@@ -318,7 +339,11 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
             } as React.CSSProperties
           }
           value={localPrivateKey}
-          placeholder={t('settings.provider.vertex_ai.service_account.private_key_placeholder')}
+          placeholder={
+            gcpConfig?.hasSecret
+              ? t('settings.vault.secretSet')
+              : t('settings.provider.vertex_ai.service_account.private_key_placeholder')
+          }
           onChange={(e) => {
             markDraftDirty()
             setLocalPrivateKey(e.target.value)

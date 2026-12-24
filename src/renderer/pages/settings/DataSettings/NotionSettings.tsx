@@ -12,33 +12,30 @@ import {
   SettingRowTitle,
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
+import { PreferenceSecretInput } from '@renderer/components/vault/PreferenceSecretInput'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessage } from '@renderer/utils/error'
+import { preferenceAddress, revealCredential } from '@renderer/utils/vaultCredentials'
 
 import {
   dataSettingsFieldActionsClassName,
   dataSettingsFirstGroupClassName,
-  dataSettingsInlineInputClassName,
   dataSettingsInputClassName
 } from './dataSettingsStyles'
 
 const logger = loggerService.withContext('NotionSettings')
 
 const NotionSettings: FC = () => {
-  const [notionApiKey, setNotionApiKey] = usePreference('data.integration.notion.api_key')
+  const [notionApiKeySummary] = usePreference('data.integration.notion.api_key')
   const [notionDatabaseID, setNotionDatabaseID] = usePreference('data.integration.notion.database_id')
   const [notionPageNameKey, setNotionPageNameKey] = usePreference('data.integration.notion.page_name_key')
   const [notionExportReasoning, setNotionExportReasoning] = usePreference('data.integration.notion.export_reasoning')
 
   const { t, i18n } = useTranslation()
   const { theme } = useTheme()
-
-  const handleNotionTokenChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    void setNotionApiKey(e.target.value)
-  }
 
   const handleNotionDatabaseIdChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     void setNotionDatabaseID(e.target.value)
@@ -49,7 +46,7 @@ const NotionSettings: FC = () => {
   }
 
   const handleNotionConnectionCheck = async () => {
-    if (!notionApiKey?.trim()) {
+    if (!notionApiKeySummary?.trim()) {
       toast.error(t('settings.data.notion.check.empty_api_key'))
       return
     }
@@ -59,6 +56,7 @@ const NotionSettings: FC = () => {
     }
 
     try {
+      const notionApiKey = await revealCredential(preferenceAddress('data.integration.notion.api_key'))
       const notion = new Client({ auth: notionApiKey })
       const result = await notion.databases.retrieve({
         database_id: notionDatabaseID
@@ -131,14 +129,10 @@ const NotionSettings: FC = () => {
         <SettingRow id="setting-data-notion-api-key" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.notion.api_key')}</SettingRowTitle>
           <RowFlex className={dataSettingsFieldActionsClassName}>
-            <Input
-              aria-label={t('settings.data.notion.api_key')}
-              type="password"
-              value={notionApiKey || ''}
-              onChange={handleNotionTokenChange}
-              onBlur={handleNotionTokenChange}
-              placeholder={t('settings.data.notion.api_key_placeholder')}
-              className={dataSettingsInlineInputClassName}
+            <PreferenceSecretInput
+              name="data.integration.notion.api_key"
+              label={t('settings.data.notion.api_key')}
+              className={dataSettingsInputClassName}
             />
             <Button onClick={handleNotionConnectionCheck} variant="outline" className="h-8 shrink-0">
               {t('settings.data.notion.check.button')}

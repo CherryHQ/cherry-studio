@@ -28,7 +28,7 @@ describe('useWebSearch', () => {
       zhipu: { apiKeys: [] }
     })
     MockUseDataApiUtils.mockQueryData('/providers/:providerId/api-keys', {
-      keys: [{ id: 'zhipu-key', key: ' model-provider-key ', isEnabled: true }]
+      keys: [{ id: 'zhipu-key', hasKey: true, maskedKey: ' model-provider-key ', isEnabled: true }]
     })
 
     const { result } = renderHook(() => useWebSearchProviders())
@@ -41,7 +41,7 @@ describe('useWebSearch', () => {
       zhipu: { apiKeys: ['stale-web-search-key'] }
     })
     MockUseDataApiUtils.mockQueryData('/providers/:providerId/api-keys', {
-      keys: [{ id: 'zhipu-key', key: 'current-model-provider-key', isEnabled: true }]
+      keys: [{ id: 'zhipu-key', hasKey: true, maskedKey: 'current-model-provider-key', isEnabled: true }]
     })
 
     const { result } = renderHook(() => useWebSearchProviders())

@@ -57,6 +57,7 @@ import { toolResultRequestSchemas } from './toolResult'
 import { traceRequestSchemas } from './trace'
 import { type TranslateEventSchemas, translateRequestSchemas } from './translate'
 import { trashRequestSchemas } from './trash'
+import { type VaultEventSchemas, vaultRequestSchemas } from './vault'
 import { type VoiceEventSchemas, voiceRequestSchemas } from './voice'
 import { type WebSearchEventSchemas, webSearchRequestSchemas } from './webSearch'
 import { type WebviewEventSchemas, webviewRequestSchemas } from './webview'
@@ -74,6 +75,7 @@ export const ipcRequestSchemas = {
   ...aiRequestSchemas,
   ...agentRequestSchemas,
   ...voiceRequestSchemas,
+  ...vaultRequestSchemas,
   ...apiGatewayRequestSchemas,
   ...analyticsRequestSchemas,
   ...appRequestSchemas,
@@ -168,6 +170,7 @@ export type IpcEventSchemas = AgentEventSchemas &
   TabEventSchemas &
   TranslateEventSchemas &
   VoiceEventSchemas &
+  VaultEventSchemas &
   WebSearchEventSchemas &
   WebviewEventSchemas &
   WindowEventSchemas

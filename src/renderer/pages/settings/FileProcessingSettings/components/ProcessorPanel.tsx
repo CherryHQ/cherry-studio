@@ -35,6 +35,7 @@ import {
 import { toast } from '@renderer/services/toast'
 import { formatApiKeys, joinApiKeyString, splitApiKeyString, validateApiHost } from '@renderer/utils/api'
 import { cn } from '@renderer/utils/style'
+import { vaultMask, isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
 import type { FileProcessorFeature, FileProcessorId } from '@shared/data/preference/preferenceTypes'
 import { FILE_PROCESSOR_LOCAL_MODEL, type DocumentToMarkdownCapability } from '@shared/data/presets/fileProcessing'
 
@@ -162,20 +163,23 @@ export function ProcessorPanel({
   )
 
   const handleApiKeysBlur = useCallback(async () => {
-    await persist(() => onSetApiKeys(processor.id, splitApiKeyString(formatApiKeys(apiKeysInput))), 'save API keys')
+    if (!apiKeysInput.trim() || isCredentialPlaceholder(apiKeysInput)) return
+    const keys = splitApiKeyString(formatApiKeys(apiKeysInput))
+    if (await persist(() => onSetApiKeys(processor.id, keys), 'save API keys'))
+      setApiKeysInput(joinApiKeyString(keys.map(() => vaultMask)))
   }, [apiKeysInput, onSetApiKeys, persist, processor.id])
 
   const openApiKeyList = useCallback(async () => {
     await FileProcessingApiKeyListPopup.show({
       processorId: processor.id,
-      apiKeys: splitApiKeyString(formatApiKeys(apiKeysInput)),
+      apiKeys: apiKeysInput.trim() ? splitApiKeyString(formatApiKeys(apiKeysInput)) : (processor.apiKeys ?? []),
       onSetApiKeys: async (processorId, apiKeys) => {
         await onSetApiKeys(processorId, apiKeys)
-        setApiKeysInput(joinApiKeyString(apiKeys))
+        setApiKeysInput(joinApiKeyString(apiKeys.map(() => vaultMask)))
       },
       title: `${processorName} ${t('settings.provider.api.key.list.title')}`
     })
-  }, [apiKeysInput, onSetApiKeys, processor.id, processorName, t])
+  }, [apiKeysInput, onSetApiKeys, processor.apiKeys, processor.id, processorName, t])
 
   const handleApiHostBlur = useCallback(async () => {
     const trimmedApiHost = apiHostInput.trim()
@@ -305,10 +309,14 @@ export function ProcessorPanel({
               <Input
                 type="password"
                 aria-label={t('settings.tool.file_processing.fields.api_key')}
-                value={apiKeysInput}
+                value={isCredentialPlaceholder(apiKeysInput) ? '' : apiKeysInput}
                 onChange={(event) => setApiKeysInput(event.target.value)}
                 onBlur={() => void handleApiKeysBlur()}
-                placeholder={t('settings.tool.file_processing.fields.api_key')}
+                placeholder={
+                  isCredentialPlaceholder(apiKeysInput)
+                    ? apiKeysInput
+                    : t('settings.tool.file_processing.fields.api_key')
+                }
                 spellCheck={false}
                 className="h-8 flex-1 text-left"
               />

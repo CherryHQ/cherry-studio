@@ -17,7 +17,7 @@ import { ENDPOINT_TYPE } from '@shared/data/types/model'
 vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => 'global' }))
 
 describe('ProviderService AiOnly read-time registry merge (#21168)', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
 
   beforeEach(() => {
     const getPath = vi.mocked(application.getPath).getMockImplementation()

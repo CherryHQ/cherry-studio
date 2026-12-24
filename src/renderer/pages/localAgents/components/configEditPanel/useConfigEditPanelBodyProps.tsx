@@ -7,6 +7,7 @@ import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/
 import { useCloseBeforeAction } from '@renderer/hooks/useCloseBeforeAction'
 import { getProviderDisplayName, useProviderApiKeys } from '@renderer/hooks/useProvider'
 import { useTheme } from '@renderer/hooks/useTheme'
+import { vaultMask } from '@renderer/utils/vaultCredentials'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 import { CodeCli, isApiGatewayProviderId } from '@shared/types/codeCli'
 
@@ -38,13 +39,12 @@ export function useConfigEditPanelBodyProps({
   const onSettingsNavigate = useCloseBeforeAction(onClose)
   const isGateway = isApiGatewayProviderId(provider.id)
 
-  // The gateway id has no DataApi api-keys record (the query 404s); feed the gateway secret directly
-  // so the managed/foreign match resolves against the real key and the initial-load gate isn't stalled.
+  // The gateway has no provider record. Match previews using its masked credential.
   const apiKeys: ApiKeyEntry[] | undefined = isGateway
     ? gateway?.apiKey
-      ? [{ id: 'gateway', key: gateway.apiKey, isEnabled: true }]
+      ? [{ id: 'gateway', key: vaultMask, isEnabled: true }]
       : []
-    : apiKeysData?.keys
+    : apiKeysData?.keys.map(({ id, isEnabled }) => ({ id, isEnabled, key: vaultMask }))
   const modelsById = isGateway ? gatewayModels : undefined
 
   const {

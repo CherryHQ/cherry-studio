@@ -11,6 +11,7 @@ import {
   DialogTitle
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { BackupRecoveryHint } from '@renderer/components/vault/BackupRecoveryHint'
 import { getBackupProgressLabelKey } from '@renderer/i18n/label'
 import { backup } from '@renderer/services/BackupService'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
@@ -103,6 +104,7 @@ const PopupContainer: React.FC<Props> = ({ forceFullBackup = false, open, resolv
             <div>{getProgressText()}</div>
           </div>
         )}
+        <BackupRecoveryHint />
         <DialogFooter>
           <Button variant="outline" disabled={isDisabled} onClick={onCancel}>
             {t('common.cancel')}

@@ -58,6 +58,7 @@ import { toolResultHandlers } from './toolResult'
 import { traceHandlers } from './trace'
 import { translateHandlers } from './translate'
 import { trashHandlers } from './trash'
+import { vaultHandlers } from './vault'
 import { voiceHandlers } from './voice'
 import { webSearchHandlers } from './webSearch'
 import { webviewHandlers } from './webview'
@@ -77,6 +78,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...aiHandlers,
   ...agentHandlers,
   ...voiceHandlers,
+  ...vaultHandlers,
   ...apiGatewayHandlers,
   ...analyticsHandlers,
   ...appHandlers,

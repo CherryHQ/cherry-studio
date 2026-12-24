@@ -25,6 +25,7 @@ import {
   SettingRowTitle,
   SettingSubtitle
 } from '@renderer/components/SettingsPrimitives'
+import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
 import type { WebSearchBasicAuthPatch } from '@renderer/hooks/useWebSearch'
 import {
   settingsControlClasses,
@@ -34,6 +35,8 @@ import {
 import { toast } from '@renderer/services/toast'
 import { formatApiKeys, joinApiKeyString, splitApiKeyString, withoutTrailingSlash } from '@renderer/utils/api'
 import { cn } from '@renderer/utils/style'
+import { preferenceAddress, isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
+import { vaultAddress, revealCredential } from '@renderer/utils/vaultCredentials'
 import {
   getWebSearchProviderApiKeyWebsite,
   getWebSearchProviderDescriptionKey,
@@ -112,7 +115,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
   const [apiKeyListOpen, setApiKeyListOpen] = useState(false)
   const apiKeysDraft = useMemo(() => normalizeApiKeysInput(apiKeysInput), [apiKeysInput])
   const apiKeysDraftSignature = useMemo(() => apiKeysToSignature(apiKeysDraft), [apiKeysDraft])
-  const apiKeysDirty = apiKeysDraftSignature !== apiKeysBaseline
+  const apiKeysDirty = !!apiKeysDraftSignature && apiKeysDraftSignature !== apiKeysBaseline
 
   const savedApiHost = entry.providerCapability.apiHost ?? ''
   const [apiHostInput, setApiHostInput] = useState(savedApiHost)
@@ -173,7 +176,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
     enabled: syncsLlmProviderApiKey
   })
   const llmProviderApiKeys = useMemo(
-    () => llmProviderApiKeyEntries?.keys.map(({ key }) => key) ?? [],
+    () => llmProviderApiKeyEntries?.keys.filter((item) => item.hasKey && item.isEnabled) ?? [],
     [llmProviderApiKeyEntries]
   )
   const showApiKeySettings =
@@ -299,15 +302,23 @@ export const WebSearchProviderSetting: FC<Props> = ({
 
   const syncApiKeysFromLlmProvider = async () => {
     const saved = await persist(
-      () => onSetApiKeys(provider.id, llmProviderApiKeys),
+      async () =>
+        onSetApiKeys(
+          provider.id,
+          await Promise.all(
+            llmProviderApiKeys.map((item) =>
+              revealCredential(vaultAddress('providers', provider.id, 'api-keys', item.id))
+            )
+          )
+        ),
       'Failed to sync web search API keys from model provider'
     )
     if (!saved.ok) {
       return
     }
 
-    setApiKeysInput(apiKeysToInput(llmProviderApiKeys))
-    setApiKeysBaseline(apiKeysToSignature(llmProviderApiKeys))
+    setApiKeysInput('')
+    setApiKeysBaseline('')
     toast.success(t('settings.tool.websearch.sync_provider_api_keys_success'))
   }
 
@@ -412,8 +423,10 @@ export const WebSearchProviderSetting: FC<Props> = ({
               <Input
                 type="password"
                 aria-label={t('settings.provider.api_key.label')}
-                value={apiKeysInput}
-                placeholder={t('settings.provider.api_key.label')}
+                value={isCredentialPlaceholder(apiKeysInput) ? '' : apiKeysInput}
+                placeholder={
+                  isCredentialPlaceholder(savedApiKeysInput) ? savedApiKeysInput : t('settings.provider.api_key.label')
+                }
                 onChange={(e) => setApiKeysInput(e.target.value)}
                 onBlur={() => void persist(commitApiKeysDraft, 'Failed to save web search API keys')}
                 spellCheck={false}
@@ -502,11 +515,20 @@ export const WebSearchProviderSetting: FC<Props> = ({
               type="password"
               className={fieldClassName}
               disabled={!normalizedBasicAuthUsernameInput}
-              value={basicAuthPasswordInput}
-              placeholder={t('settings.provider.basic_auth.password.tip')}
+              value={isCredentialPlaceholder(basicAuthPasswordInput) ? '' : basicAuthPasswordInput}
+              placeholder={
+                isCredentialPlaceholder(savedBasicAuthPassword)
+                  ? savedBasicAuthPassword
+                  : t('settings.provider.basic_auth.password.tip')
+              }
               onChange={(e) => setBasicAuthPasswordInput(e.target.value)}
               onBlur={() => void persist(commitBasicAuthDraft, 'Failed to save web search basic auth password')}
             />
+            {savedBasicAuthPassword && (
+              <VaultSecretActions
+                address={preferenceAddress('chat.web_search.provider_overrides', provider.id, 'basicAuthPassword')}
+              />
+            )}
           </SettingRow>
           <SettingDivider className={settingsFlatDividerClassName} />
         </>

@@ -526,8 +526,12 @@
       "sources": ["packages/provider-registry","src/main/data/services/ProviderRegistryService.ts"]
     },
     {
+      "path": "docs/dev/references/security/credential-vault.md",
+      "sources": ["src/main/data/vault","src/main/services/vault"]
+    },
+    {
       "path": "docs/dev/references/security/README.md",
-      "sources": ["src/main/utils/remoteFetch.ts","src/main/utils/remoteUrlSafety.ts"]
+      "sources": ["src/main/data/vault","src/main/services/vault","src/main/utils/remoteFetch.ts","src/main/utils/remoteUrlSafety.ts"]
     },
     {
       "path": "docs/dev/references/security/remote-fetch.md",

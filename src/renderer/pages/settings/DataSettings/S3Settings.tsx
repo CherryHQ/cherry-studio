@@ -17,6 +17,7 @@ import {
   SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
+import { PreferenceSecretInput } from '@renderer/components/vault/PreferenceSecretInput'
 import { useBackupSyncState } from '@renderer/hooks/useBackupSyncState'
 import { useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -37,8 +38,8 @@ const S3Settings: FC = () => {
   const [s3Endpoint, setS3Endpoint] = usePreference('data.backup.s3.endpoint')
   const [s3Region, setS3Region] = usePreference('data.backup.s3.region')
   const [s3Bucket, setS3Bucket] = usePreference('data.backup.s3.bucket')
-  const [s3AccessKeyId, setS3AccessKeyId] = usePreference('data.backup.s3.access_key_id')
-  const [s3SecretAccessKey, setS3SecretAccessKey] = usePreference('data.backup.s3.secret_access_key')
+  const [s3AccessKeyId] = usePreference('data.backup.s3.access_key_id')
+  const [s3SecretAccessKey] = usePreference('data.backup.s3.secret_access_key')
   const [s3Root, setS3Root] = usePreference('data.backup.s3.root')
   const [s3SkipBackupFile, setS3SkipBackupFile] = usePreference('data.backup.s3.skip_backup_file')
   const [s3SyncInterval, setS3SyncInterval] = usePreference('data.backup.s3.sync_interval')
@@ -179,26 +180,19 @@ const S3Settings: FC = () => {
         <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-s3-access-key" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.s3.accessKeyId.label')}</SettingRowTitle>
-          <Input
-            aria-label={t('settings.data.s3.accessKeyId.label')}
-            placeholder={t('settings.data.s3.accessKeyId.placeholder')}
-            value={s3AccessKeyId}
-            onChange={(e) => setS3AccessKeyId(e.target.value)}
+          <PreferenceSecretInput
+            name="data.backup.s3.access_key_id"
+            label={t('settings.data.s3.accessKeyId.label')}
             className={dataSettingsInputClassName}
-            onBlur={(e) => setS3AccessKeyId(e.target.value)}
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
           <SettingRowTitle>{t('settings.data.s3.secretAccessKey.label')}</SettingRowTitle>
-          <Input
-            aria-label={t('settings.data.s3.secretAccessKey.label')}
-            type="password"
-            placeholder={t('settings.data.s3.secretAccessKey.placeholder')}
-            value={s3SecretAccessKey}
-            onChange={(e) => setS3SecretAccessKey(e.target.value)}
+          <PreferenceSecretInput
+            name="data.backup.s3.secret_access_key"
+            label={t('settings.data.s3.secretAccessKey.label')}
             className={dataSettingsInputClassName}
-            onBlur={(e) => setS3SecretAccessKey(e.target.value)}
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />

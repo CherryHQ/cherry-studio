@@ -59,6 +59,11 @@ vi.mock('notion-helper', () => {
 
 // Mock window.api
 beforeEach(() => {
+  imageCaptureMocks.request.mockImplementation(async (route: string) =>
+    route === 'vault.secret.reveal'
+      ? { value: await preferenceService.get('data.integration.notion.api_key') }
+      : undefined
+  )
   Object.defineProperty(window, 'api', {
     value: {
       file: {

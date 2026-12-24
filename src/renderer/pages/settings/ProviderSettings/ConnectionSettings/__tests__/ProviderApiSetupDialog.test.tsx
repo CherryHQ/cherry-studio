@@ -98,7 +98,9 @@ vi.mock('@renderer/hooks/useProvider', () => ({
     enableProvider: enableProviderMock
   }),
   useProviderApiKeys: () => ({
-    data: storedApiKeysUnavailable ? undefined : { keys: storedApiKeys },
+    data: storedApiKeysUnavailable
+      ? undefined
+      : { keys: storedApiKeys.map(({ id, isEnabled }) => ({ id, isEnabled, maskedKey: '••••••••', hasKey: true })) },
     isLoading: storedApiKeysLoading
   })
 }))
@@ -277,7 +279,7 @@ describe('ProviderApiSetupDialog', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
   })
 
-  it('prefills saved keys when the key flow is opened for editing', async () => {
+  it('shows a placeholder when the key flow is opened for editing', async () => {
     storedApiKeys = [
       { id: 'saved-key', key: 'sk-existing', isEnabled: true },
       { id: 'disabled-key', key: 'sk-disabled', isEnabled: false }
@@ -285,14 +287,14 @@ describe('ProviderApiSetupDialog', () => {
 
     render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
 
-    const apiKeyInput = await screen.findByDisplayValue('sk-existing')
+    const apiKeyInput = await screen.findByPlaceholderText('••••••••')
     fireEvent.change(apiKeyInput, { target: { value: 'sk-replacement' } })
     fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.save_and_close' }))
 
     await waitFor(() =>
       expect(updateApiKeysMock).toHaveBeenCalledWith([
         { id: 'saved-key', key: 'sk-replacement', isEnabled: true },
-        { id: 'disabled-key', key: 'sk-disabled', isEnabled: false }
+        { id: 'disabled-key', key: '••••••••', isEnabled: false }
       ])
     )
     expect(fetchResolvedProviderModelsMock).not.toHaveBeenCalled()
@@ -508,12 +510,12 @@ describe('ProviderApiSetupDialog', () => {
 
     await screen.findByRole('alert')
     expect(screen.queryByText(/sk-existing/)).not.toBeInTheDocument()
-    expect(screen.getByRole('alert')).toHaveTextContent('••••')
+    expect(screen.getByRole('alert')).not.toHaveTextContent('401 rejected')
     expect(screen.getByRole('button', { name: 'settings.provider.api_setup.edit_key' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'common.back' }))
     const apiKeyInput = screen.getByLabelText('settings.provider.api_key.label')
-    expect(apiKeyInput).toHaveValue('sk-existing')
+    expect(apiKeyInput).toHaveValue('')
 
     await user.clear(apiKeyInput)
     await user.type(apiKeyInput, 'sk-replacement')
@@ -632,7 +634,7 @@ describe('ProviderApiSetupDialog', () => {
     expect(enableProviderMock).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: 'settings.provider.api_setup.verify_and_enable' }))
-    await screen.findByText(/storage unavailable/)
+    await screen.findByText(/settings\.provider\.api_setup\.enable_failed/)
     expect(checkApiMock).toHaveBeenCalledTimes(2)
     expect(enableProviderMock).toHaveBeenCalledTimes(1)
 

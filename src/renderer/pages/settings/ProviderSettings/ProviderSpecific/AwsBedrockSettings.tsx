@@ -5,8 +5,10 @@ import { useTranslation } from 'react-i18next'
 
 import { ControlRow, Input, Label, RadioGroup, RadioGroupItem, RowFlex, HelpTooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
-import { useProvider, useProviderAuthConfig } from '@renderer/hooks/useProvider'
+import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
+import { useProvider, useProviderApiKeys, useProviderAuthConfig } from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
+import { vaultAddress } from '@renderer/utils/vaultCredentials'
 
 import { useAuthenticationApiKey } from '../hooks/providerSetting/useAuthenticationApiKey'
 import {
@@ -25,7 +27,8 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
   const { t } = useTranslation()
   const { provider, updateAuthConfig } = useProvider(providerId)
   const { data: authConfig } = useProviderAuthConfig(providerId)
-  const { inputApiKey, setInputApiKey, commitInputApiKeyNow } = useAuthenticationApiKey()
+  const { inputApiKey, setInputApiKey, commitInputApiKeyNow, serverApiKey } = useAuthenticationApiKey()
+  const primary = useProviderApiKeys(providerId).data?.keys.find((item) => item.isEnabled)
 
   const isIamMode = provider?.authType === 'iam-aws'
   const iamConfig = authConfig?.type === 'iam-aws' ? authConfig : null
@@ -171,11 +174,17 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
           <ProviderSettingsSubtitle className="mt-4 flex items-center gap-1.5">
             {t('settings.provider.aws-bedrock.access_key_id')}
             <HelpTooltip content={t('settings.provider.aws-bedrock.access_key_id_help')} />
+            {iamConfig?.hasSecret && (
+              <VaultSecretActions address={vaultAddress('providers', providerId, 'auth-config')} />
+            )}
           </ProviderSettingsSubtitle>
           <Input
             className="mt-1.5 w-full"
+            type="password"
             value={localAccessKeyId}
-            placeholder={t('settings.provider.aws-bedrock.access_key_id')}
+            placeholder={
+              iamConfig?.hasSecret ? t('settings.vault.secretSet') : t('settings.provider.aws-bedrock.access_key_id')
+            }
             onChange={(e) => {
               markIamDraftDirty()
               setLocalAccessKeyId(e.target.value)
@@ -190,7 +199,11 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
             className="mt-1.5 w-full"
             type="password"
             value={localSecretAccessKey}
-            placeholder={t('settings.provider.aws-bedrock.secret_access_key')}
+            placeholder={
+              iamConfig?.hasSecret
+                ? t('settings.vault.secretSet')
+                : t('settings.provider.aws-bedrock.secret_access_key')
+            }
             onChange={(e) => {
               markIamDraftDirty()
               setLocalSecretAccessKey(e.target.value)
@@ -216,11 +229,12 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
             {t('settings.provider.aws-bedrock.api_key')}
             <HelpTooltip content={t('settings.provider.aws-bedrock.api_key_help')} />
           </ProviderSettingsSubtitle>
+          {primary && <VaultSecretActions address={vaultAddress('providers', providerId, 'api-keys', primary.id)} />}
           <Input
             className="mt-1.5 w-full"
             type="password"
             value={inputApiKey}
-            placeholder={t('settings.provider.aws-bedrock.api_key')}
+            placeholder={serverApiKey || t('settings.provider.aws-bedrock.api_key')}
             onChange={(e) => setInputApiKey(e.target.value)}
             onBlur={() => void commitInputApiKeyNow()}
             spellCheck={false}

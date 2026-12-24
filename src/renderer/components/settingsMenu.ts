@@ -23,6 +23,7 @@ import {
   ScanText,
   Search,
   Settings2,
+  ShieldCheck,
   Terminal,
   TextCursorInput,
   UserRound,
@@ -164,6 +165,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/data',
     titleKey: 'settings.data.title',
     icon: createElement(HardDrive),
+    groupKey: 'settings.menuGroups.personal'
+  },
+  {
+    route: '/settings/security',
+    titleKey: 'settings.vault.title',
+    icon: createElement(ShieldCheck),
     groupKey: 'settings.menuGroups.personal'
   },
   {

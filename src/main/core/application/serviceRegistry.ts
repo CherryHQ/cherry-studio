@@ -115,6 +115,7 @@ import { ThemeService } from '@main/services/ThemeService'
 import { TrashService } from '@main/services/trash'
 import { TrayService } from '@main/services/TrayService'
 import { UsageBudgetNotificationService } from '@main/services/UsageBudgetNotificationService'
+import { VaultService } from '@main/services/vault/VaultService'
 import { WebviewService } from '@main/services/webview'
 
 /**
@@ -264,7 +265,8 @@ export const services = {
   CherryInModelSyncService,
   SchedulerService,
   JobManager,
-  TrashService
+  TrashService,
+  VaultService
 } as const
 
 /** Auto-derived service name to instance type mapping */

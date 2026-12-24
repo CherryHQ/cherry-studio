@@ -14,7 +14,7 @@ vi.mock('../../params/buildAgentParams', () => ({
 
 const getApiKeys = vi.fn()
 vi.mock('@main/data/services/ProviderService', () => ({
-  providerService: { getApiKeys: (...args: unknown[]) => getApiKeys(...args) }
+  providerService: { getApiKeysForRuntime: (...args: unknown[]) => getApiKeys(...args) }
 }))
 
 const { buildApiKeyFallbackModels } = await import('../buildApiKeyFallbackModels')

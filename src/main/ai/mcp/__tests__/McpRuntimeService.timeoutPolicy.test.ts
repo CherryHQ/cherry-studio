@@ -22,7 +22,7 @@ vi.mock('@application', async () => {
 
 const getByIdMock = vi.fn<(id: string) => McpServerEntity>()
 vi.mock('@data/services/McpServerService', () => ({
-  mcpServerService: { getById: (id: string) => getByIdMock(id) }
+  mcpServerService: { getById: (id: string) => getByIdMock(id), getByIdWithSecrets: (id: string) => getByIdMock(id) }
 }))
 
 const { McpRuntimeService } = await import('../McpRuntimeService')

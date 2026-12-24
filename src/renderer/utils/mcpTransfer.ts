@@ -1,4 +1,5 @@
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
+import { isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { isBuiltinMcpServerName } from '@shared/utils/mcp'
 
@@ -39,7 +40,8 @@ export function serializeMcpServersForExport(servers: readonly McpServer[]): str
             name: server.name,
             type: server.type ?? (server.baseUrl ? 'sse' : 'stdio'),
             description: server.description,
-            url: server.baseUrl,
+            url:
+              server.baseUrl && isCredentialPlaceholder(server.baseUrl) ? 'https://example.invalid/' : server.baseUrl,
             command: server.command,
             cwd: server.cwd,
             registryUrl: server.registryUrl,
@@ -68,5 +70,9 @@ export function serializeMcpServersForExport(servers: readonly McpServer[]): str
   if (!parsed.success || Object.keys(parsed.data.mcpServers).length !== eligible.length) {
     throw new Error('invalid_mcp_export')
   }
-  return JSON.stringify(payload, null, 2)
+  return JSON.stringify(
+    payload,
+    (_, value) => (typeof value === 'string' && isCredentialPlaceholder(value) ? '' : value),
+    2
+  )
 }

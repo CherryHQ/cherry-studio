@@ -69,7 +69,7 @@ function seedModel(providerId: string, modelId: string): string {
 }
 
 describe('PluginStorageService', () => {
-  setupTestDatabase()
+  setupTestDatabase({ vault: true })
 
   beforeEach(() => {
     const db = application.get('DbService').getDb()
@@ -287,6 +287,9 @@ describe('PluginStorageService', () => {
       pluginStorageService.setSecret(PLUGIN_A, 'token', 'secret-value')
       pluginStorageService.setKv(PLUGIN_B, 'k1', 2)
 
+      const row = application.get('DbService').getDb().select().from(pluginSecretTable).get()
+      expect(row?.secretValue).toMatch(/^__cherry_vault_v1__:/)
+
       // Default purgeForPlugin keeps secrets and does not touch other plugins
       pluginStorageService.purgeForPlugin(PLUGIN_A)
       expect(pluginStorageService.getKv(PLUGIN_A, 'k1')).toBeUndefined()
@@ -299,6 +302,7 @@ describe('PluginStorageService', () => {
       expect(pluginStorageService.getSecret(PLUGIN_A, 'token')).toBeUndefined()
       expect(pluginStorageService.hasSecret(PLUGIN_A, 'token')).toBe(false)
       expect(pluginStorageService.listSecretKeys(PLUGIN_A)).toEqual([])
+      expect(application.get('VaultService').listSecrets()).toEqual([])
     })
 
     it('cascades plugin deletion to kv, entity state, and secrets via foreign keys', () => {

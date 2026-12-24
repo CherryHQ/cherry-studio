@@ -88,7 +88,7 @@ export async function loadMcpApp({ topicId, messageId, toolCallId }: InputFor<'m
       mode === 'disabled' ||
       !resolveServersForAssistant(assistant, mode).some((source) => source.id === server.id) ||
       !server.isActive ||
-      runtime.getServerKey(server) !== app.serverKey ||
+      runtime.getTaskServerIdentity(server.id)?.serverKey !== app.serverKey ||
       isMcpResourceAccessDisabled(server) ||
       !mcpToolService.resolveExternal(server, { name: app.toolName }).enabled
     ) {

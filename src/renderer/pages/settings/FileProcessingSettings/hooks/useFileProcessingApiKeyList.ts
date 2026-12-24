@@ -1,12 +1,13 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { vaultMask } from '@renderer/utils/vaultCredentials'
 import type { FileProcessorId } from '@shared/data/preference/preferenceTypes'
 
+import { removeStoredApiKey } from '../../utils/apiKeys'
 import {
   type ApiKeyValidity,
   normalizeFileProcessingApiKeys,
-  removeFileProcessingApiKey,
   replaceFileProcessingApiKey,
   validateFileProcessingApiKey
 } from '../utils/fileProcessingApiKeys'
@@ -41,7 +42,7 @@ export function useFileProcessingApiKeyList({
     async (nextKeys: string[]) => {
       const normalizedKeys = normalizeFileProcessingApiKeys(nextKeys)
       await onSetApiKeys(processorId, normalizedKeys)
-      setKeys(normalizedKeys)
+      setKeys(normalizedKeys.map(() => vaultMask))
     },
     [onSetApiKeys, processorId]
   )
@@ -97,12 +98,12 @@ export function useFileProcessingApiKeyList({
 
   const removeKey = useCallback(
     async (index: number) => {
-      const nextKeys = removeFileProcessingApiKey(keys, index)
+      const nextKeys = await removeStoredApiKey(keys, index, 'feature.file_processing.overrides', processorId)
       if (nextKeys) {
         await updateKeys(nextKeys)
       }
     },
-    [keys, updateKeys]
+    [keys, updateKeys, processorId]
   )
 
   const updateListItem = useCallback(

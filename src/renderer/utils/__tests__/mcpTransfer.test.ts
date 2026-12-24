@@ -296,3 +296,26 @@ it('imports legacy tool lists without losing overlapping restrictions', () => {
     edit: { autoApprove: false }
   })
 })
+
+it('exports empty credential slots without vault references or masked hints', () => {
+  const output = serializeMcpServersForExport([
+    server('sample', {
+      type: 'stdio',
+      command: 'run',
+      args: ['--token', '••••••••1234'],
+      env: { TOKEN: '__cherry_vault_v1__:mcp/x/env/TOKEN' },
+      headers: { Authorization: '••••••••' }
+    })
+  ])
+  expect(JSON.parse(output).mcpServers.sample).toMatchObject({
+    args: ['--token', ''],
+    env: { TOKEN: '' },
+    headers: { Authorization: '' }
+  })
+})
+
+it('keeps masked remote URLs importable without exposing a credential', () => {
+  const output = serializeMcpServersForExport([server('remote', { type: 'sse', baseUrl: '••••••••' })])
+  expect(JSON.parse(output).mcpServers.remote.url).toBe('https://example.invalid/')
+  expect(safeValidateMcpConfig(JSON.parse(output)).success).toBe(true)
+})

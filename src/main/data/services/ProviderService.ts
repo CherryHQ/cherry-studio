@@ -15,7 +15,7 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import type { InsertUserProviderRow, UserProviderRow } from '@data/db/schemas/userProvider'
 import { type StoredEndpointConfigOverride, userProviderTable } from '@data/db/schemas/userProvider'
 import { type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
-import type { DbType } from '@data/db/types'
+import type { DbOrTx, DbType } from '@data/db/types'
 import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
 import {
   clearSessionsUsingLocalModelsTx,
@@ -32,6 +32,10 @@ import {
   type LogoBindInput,
   reconcileLogoSlotTx
 } from '@data/services/utils/singleFileRef'
+import { projectVaultField, readVaultField, storeVaultField } from '@data/vault/vaultFields'
+import { maskedVaultSecret } from '@data/vault/vaultMask'
+import { authReference, authSchema, makeStoredAuthConfig, projectAuthConfig } from '@data/vault/vaultMigration'
+import { encodeSecretKey, isVaultRef } from '@data/vault/vaultRefs'
 import { loggerService } from '@logger'
 import { DataApiError, DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { OrderBatchRequest, OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
@@ -51,6 +55,7 @@ import { DEFAULT_PROVIDER_SETTINGS } from '@shared/data/types/provider'
 import { ProviderBillingSchema } from '@shared/data/types/providerBilling'
 import { maskApiKey } from '@shared/utils/api'
 import { resolveEndpointDialect } from '@shared/utils/provider'
+import { isSensitiveKey } from '@shared/utils/redaction'
 
 import { isRetiredProvider } from '../retiredProviders'
 
@@ -203,6 +208,147 @@ function normalizeApiKeyEntries(apiKeys: ApiKeyEntry[]): ApiKeyEntry[] {
   })
 }
 
+function providerKeyPath(providerId: string, keyId: string): string[] {
+  return [providerId, 'api-keys', keyId]
+}
+
+function runtimeApiKeys(tx: DbOrTx, row: UserProviderRow): ApiKeyEntry[] {
+  const vault = application.getExisting('VaultService')
+  if (vault?.isLocked) vault.assertWritable()
+  return (row.apiKeys ?? []).map((entry) => ({
+    ...entry,
+    key: readVaultField(tx, 'providers', providerKeyPath(row.providerId, entry.id), entry.key)
+  }))
+}
+
+function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[], previous: ApiKeyEntry[] = []) {
+  const prior = new Map(previous.map((entry) => [entry.id, entry.key]))
+  const normalized = normalizeApiKeyEntries(
+    entries.map((entry) => ({
+      ...entry,
+      key: (() => {
+        const current = prior.get(entry.id)
+        const input = entry.key.trim()
+        if (
+          current &&
+          (!input ||
+            input === current ||
+            input === projectVaultField('providers', providerKeyPath(providerId, entry.id), current))
+        ) {
+          return readVaultField(tx, 'providers', providerKeyPath(providerId, entry.id), current)
+        }
+        return input
+      })()
+    }))
+  )
+  const result = normalized.map((entry) => {
+    const path = providerKeyPath(providerId, entry.id)
+    const old = prior.get(entry.id)
+    prior.delete(entry.id)
+    const key =
+      old && isVaultRef(old) && entry.key === readVaultField(tx, 'providers', path, old)
+        ? old
+        : storeVaultField(tx, 'providers', path, 'provider.api-key', entry.key, old)
+    return { ...entry, key: key! }
+  })
+  for (const [id, value] of prior) {
+    if (isVaultRef(value))
+      application.get('VaultService').deleteTx(tx, 'providers', encodeSecretKey(providerKeyPath(providerId, id)))
+  }
+  return result
+}
+
+function readProviderAuth(tx: DbOrTx, providerId: string, auth: AuthConfig | null): AuthConfig | null {
+  const ref = authReference(auth)
+  return ref ? (JSON.parse(readVaultField(tx, 'providers', [providerId, 'auth-config'], ref)) as AuthConfig) : auth
+}
+
+function containsVaultPlaceholder(value: unknown): boolean {
+  if (typeof value === 'string') return isVaultRef(value) || value.startsWith(maskedVaultSecret)
+  if (typeof value === 'object' && value !== null) return Object.values(value).some(containsVaultPlaceholder)
+  return false
+}
+
+function storeProviderAuth(
+  tx: DbOrTx,
+  providerId: string,
+  auth: AuthConfig | null,
+  previous: AuthConfig | null = null
+) {
+  const path = [providerId, 'auth-config']
+  const priorRef = authReference(previous)
+  if (authReference(auth)) throw DataApiErrorFactory.validation({ authConfig: ['Stored references are not accepted'] })
+  if (auth?.type === 'iam-aws' && previous?.type === 'iam-aws' && priorRef) {
+    const current = readProviderAuth(tx, providerId, previous)
+    if (current?.type === 'iam-aws')
+      auth = {
+        ...auth,
+        accessKeyId:
+          auth.accessKeyId === undefined || auth.accessKeyId === '' || auth.accessKeyId === maskedVaultSecret
+            ? current.accessKeyId
+            : auth.accessKeyId,
+        secretAccessKey:
+          auth.secretAccessKey === undefined ||
+          auth.secretAccessKey === '' ||
+          auth.secretAccessKey === maskedVaultSecret
+            ? current.secretAccessKey
+            : auth.secretAccessKey
+      }
+  }
+  if (auth?.type === 'iam-gcp' && auth.credentials === undefined && previous?.type === 'iam-gcp' && priorRef) {
+    const current = readProviderAuth(tx, providerId, previous)
+    if (current?.type === 'iam-gcp') auth = { ...auth, credentials: current.credentials }
+  }
+  const schema = auth && authSchema(auth)
+  if (auth && schema) {
+    if (containsVaultPlaceholder(auth))
+      throw DataApiErrorFactory.validation({
+        authConfig: ['A stored credential cannot be copied from a reference or mask']
+      })
+    const ref = storeVaultField(tx, 'providers', path, schema, JSON.stringify(auth), priorRef)
+    return makeStoredAuthConfig(auth, ref!)
+  }
+  if (priorRef) application.get('VaultService').deleteTx(tx, 'providers', encodeSecretKey(path))
+  return auth
+}
+
+function mapProviderHeaders(
+  providerId: string,
+  settings: ProviderSettings | null,
+  visit: (path: string[], value: string) => string
+): ProviderSettings | null {
+  if (!settings?.extraHeaders) return settings
+  return {
+    ...settings,
+    extraHeaders: Object.fromEntries(
+      Object.entries(settings.extraHeaders).map(([name, value]) => [
+        name,
+        isSensitiveKey(name) ? visit([providerId, 'headers', name], value) : value
+      ])
+    )
+  }
+}
+
+function storeProviderSettings(
+  tx: DbOrTx,
+  id: string,
+  settings: ProviderSettings | null,
+  previous: ProviderSettings | null = null
+) {
+  const old = previous?.extraHeaders ?? {}
+  const stored = mapProviderHeaders(
+    id,
+    settings,
+    (path, value) => storeVaultField(tx, 'providers', path, 'provider.header', value, old[path[2]]) ?? ''
+  )
+  for (const [key, value] of Object.entries(old)) {
+    if (isVaultRef(value) && !Object.hasOwn(stored?.extraHeaders ?? {}, key)) {
+      application.get('VaultService').deleteTx(tx, 'providers', encodeSecretKey([id, 'headers', key]))
+    }
+  }
+  return stored
+}
+
 function toResolvedProviderApiKey(
   value: string,
   attribution: 'explicit' | 'matched',
@@ -283,7 +429,8 @@ function projectEndpointConfigOverrides(
 function rowToRuntimeProvider(
   row: UserProviderRow,
   metadata?: ProviderDisplayMetadata,
-  preloadedLogoFileId?: FileEntryId | null
+  preloadedLogoFileId?: FileEntryId | null,
+  runtimeDb?: DbOrTx
 ): Provider {
   const providerRegistryService = getDataService('ProviderRegistryService')
   const presetMetadata =
@@ -302,7 +449,9 @@ function rowToRuntimeProvider(
   // Merge settings
   const settings: ProviderSettings = {
     ...DEFAULT_PROVIDER_SETTINGS,
-    ...row.providerSettings
+    ...mapProviderHeaders(row.providerId, row.providerSettings, (path, value) =>
+      runtimeDb ? readVaultField(runtimeDb, 'providers', path, value) : projectVaultField('providers', path, value)
+    )
   }
 
   // An uploaded logo's file id lives in the ref table (single source of truth);
@@ -476,6 +625,16 @@ class ProviderService {
    * Get a provider by its provider ID
    */
   getByProviderId(providerId: string): Provider {
+    return this.readProvider(providerId, false)
+  }
+
+  getByProviderIdForRuntime(providerId: string): Provider {
+    const vault = application.getExisting('VaultService')
+    if (vault?.isLocked) vault.assertWritable()
+    return this.readProvider(providerId, true)
+  }
+
+  private readProvider(providerId: string, runtime: boolean): Provider {
     const db = application.get('DbService').getDb()
     const [result] = db
       .select({
@@ -490,7 +649,7 @@ class ProviderService {
 
     assertProviderAvailable(result?.provider, providerId)
 
-    return rowToRuntimeProvider(result.provider, undefined, result.logoFileId ?? null)
+    return rowToRuntimeProvider(result.provider, undefined, result.logoFileId ?? null, runtime ? db : undefined)
   }
 
   /**
@@ -528,9 +687,9 @@ class ProviderService {
             logoKey: logoCols.logoKey,
             endpointConfigs,
             defaultChatEndpoint,
-            apiKeys: dto.apiKeys ?? [],
-            authConfig: dto.authConfig ?? null,
-            providerSettings: dto.providerSettings ?? null,
+            apiKeys: storeProviderKeys(tx, dto.providerId, dto.apiKeys ?? []),
+            authConfig: storeProviderAuth(tx, dto.providerId, dto.authConfig ?? null),
+            providerSettings: storeProviderSettings(tx, dto.providerId, dto.providerSettings ?? null),
             isEnabled: false
           }
           return insertWithOrderKey(tx, userProviderTable, values, {
@@ -569,6 +728,7 @@ class ProviderService {
         .select({
           ...providerAvailabilityColumns,
           endpointConfigs: userProviderTable.endpointConfigs,
+          authConfig: userProviderTable.authConfig,
           providerSettings: userProviderTable.providerSettings
         })
         .from(userProviderTable)
@@ -596,7 +756,8 @@ class ProviderService {
           current.endpointConfigs
         )
       }
-      if (dto.authConfig !== undefined) updates.authConfig = dto.authConfig
+      if (dto.authConfig !== undefined)
+        updates.authConfig = storeProviderAuth(tx, providerId, dto.authConfig, current.authConfig)
       const presetMetadata =
         dto.defaultChatEndpoint !== undefined
           ? getDataService('ProviderRegistryService').getProviderDisplayMetadata(providerId, current.presetProviderId)
@@ -614,6 +775,12 @@ class ProviderService {
           dto.providerSettings
         ) as Partial<ProviderSettings>
         if (updates.providerSettings?.billing) ProviderBillingSchema.parse(updates.providerSettings.billing)
+        updates.providerSettings = storeProviderSettings(
+          tx,
+          providerId,
+          updates.providerSettings,
+          current.providerSettings
+        )
       }
 
       if (dto.isEnabled !== undefined) updates.isEnabled = dto.isEnabled
@@ -650,14 +817,20 @@ class ProviderService {
     logger.info('Batch upserted providers', { insertedCount })
   }
 
-  batchUpsertTx(tx: Pick<DbType, 'select' | 'insert'>, providers: NewUserProviderInput[]): number {
+  batchUpsertTx(tx: DbOrTx, providers: NewUserProviderInput[]): number {
     const existing = tx.select({ providerId: userProviderTable.providerId }).from(userProviderTable).all()
     const existingIds = new Set(existing.map((row) => row.providerId))
     const newProviders = providers.filter((provider) => !existingIds.has(provider.providerId))
 
     if (newProviders.length === 0) return 0
 
-    insertManyWithOrderKey(tx, userProviderTable, newProviders, {
+    const stored = newProviders.map((row) => ({
+      ...row,
+      apiKeys: storeProviderKeys(tx, row.providerId, row.apiKeys ?? []),
+      authConfig: storeProviderAuth(tx, row.providerId, row.authConfig ?? null),
+      providerSettings: storeProviderSettings(tx, row.providerId, row.providerSettings ?? null)
+    }))
+    insertManyWithOrderKey(tx, userProviderTable, stored, {
       pkColumn: userProviderTable.providerId
     })
     return newProviders.length
@@ -675,8 +848,11 @@ class ProviderService {
 
     assertProviderAvailable(row, providerId)
 
-    const allKeys = row.apiKeys ?? []
+    const allKeys = runtimeApiKeys(db, row)
     if (override !== undefined) {
+      if (override.startsWith(maskedVaultSecret) || isVaultRef(override)) {
+        throw DataApiErrorFactory.validation({ key: ['A stored credential must be selected by the provider'] })
+      }
       const matched = allKeys.find((entry) => entry.key === override)
       return matched ? toResolvedProviderApiKey(override, 'matched', matched) : unknownCredential(override)
     }
@@ -724,26 +900,53 @@ class ProviderService {
    * iteration, rotation consumers); omit it to get all keys (settings management
    * UI that needs to preserve disabled entries).
    */
-  getApiKeys(providerId: string, options: { enabled?: boolean } = {}): ApiKeyEntry[] {
+  getApiKeysForRuntime(providerId: string, options: { enabled?: boolean } = {}): ApiKeyEntry[] {
     const db = application.get('DbService').getDb()
     const [row] = db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).limit(1).all()
 
     assertProviderAvailable(row, providerId)
 
-    const apiKeys = row.apiKeys ?? []
+    const apiKeys = runtimeApiKeys(db, row)
     return options.enabled ? apiKeys.filter((k) => k.isEnabled) : apiKeys
   }
 
   /**
    * Get full auth config (includes sensitive credentials).
    */
-  getAuthConfig(providerId: string): AuthConfig | null {
+  getAuthConfigForRuntime(providerId: string): AuthConfig | null {
     const db = application.get('DbService').getDb()
     const [row] = db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).limit(1).all()
 
     assertProviderAvailable(row, providerId)
 
-    return row.authConfig ?? null
+    const vault = application.getExisting('VaultService')
+    if (vault?.isLocked) vault.assertWritable()
+    return readProviderAuth(db, providerId, row.authConfig)
+  }
+
+  listApiKeyMetadata(providerId: string, { enabled }: { enabled?: boolean } = {}) {
+    const db = application.get('DbService').getDb()
+    const row = db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
+    assertProviderAvailable(row, providerId)
+    return (row.apiKeys ?? [])
+      .filter((entry) => !enabled || entry.isEnabled)
+      .map(({ id, key, label, isEnabled }) => ({
+        id,
+        label,
+        isEnabled,
+        maskedKey: projectVaultField('providers', providerKeyPath(providerId, id), key),
+        hasKey: true as const
+      }))
+  }
+
+  getAuthConfigMetadata(providerId: string) {
+    const db = application.get('DbService').getDb()
+    const row = db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
+    assertProviderAvailable(row, providerId)
+    const auth = projectAuthConfig(row.authConfig)
+    return auth
+      ? { ...auth, hasSecret: Boolean(authReference(row.authConfig) || (row.authConfig && authSchema(row.authConfig))) }
+      : null
   }
 
   /**
@@ -767,7 +970,7 @@ class ProviderService {
       const existingKeys = row.apiKeys ?? []
 
       // Skip if key value already exists
-      if (existingKeys.some((k) => k.key === key)) {
+      if (runtimeApiKeys(tx, row).some((entry) => entry.key === key.trim())) {
         return { provider: rowToRuntimeProvider(row), added: false }
       }
 
@@ -778,7 +981,7 @@ class ProviderService {
         isEnabled: true
       }
 
-      const updatedKeys = [...existingKeys, newEntry]
+      const updatedKeys = storeProviderKeys(tx, providerId, [...existingKeys, newEntry], existingKeys)
 
       const [updated] = tx
         .update(userProviderTable)
@@ -808,7 +1011,7 @@ class ProviderService {
     const db = application.get('DbService').getDb()
     const provider = db.transaction((tx) => {
       const [current] = tx
-        .select(providerAvailabilityColumns)
+        .select()
         .from(userProviderTable)
         .where(eq(userProviderTable.providerId, providerId))
         .limit(1)
@@ -816,7 +1019,7 @@ class ProviderService {
 
       assertProviderAvailable(current, providerId)
 
-      const normalizedApiKeys = normalizeApiKeyEntries(apiKeys)
+      const normalizedApiKeys = storeProviderKeys(tx, providerId, apiKeys, current.apiKeys ?? [])
       const [row] = tx
         .update(userProviderTable)
         .set({ apiKeys: normalizedApiKeys })
@@ -869,14 +1072,6 @@ class ProviderService {
       }
 
       const nextKeyValue = updates.key?.trim()
-      if (updates.key !== undefined && !nextKeyValue) {
-        throw DataApiErrorFactory.validation({ key: ['API key cannot be empty'] })
-      }
-
-      if (nextKeyValue && existingKeys.some((entry, index) => index !== keyIndex && entry.key === nextKeyValue)) {
-        throw DataApiErrorFactory.conflict('API key already exists', 'API key')
-      }
-
       const updatedKeys = existingKeys.map((entry, index) => {
         if (index !== keyIndex) {
           return entry
@@ -901,7 +1096,7 @@ class ProviderService {
 
       const [updated] = tx
         .update(userProviderTable)
-        .set({ apiKeys: updatedKeys })
+        .set({ apiKeys: nextKeyValue ? storeProviderKeys(tx, providerId, updatedKeys, existingKeys) : updatedKeys })
         .where(eq(userProviderTable.providerId, providerId))
         .returning()
         .all()
@@ -938,6 +1133,10 @@ class ProviderService {
         throw DataApiErrorFactory.notFound('API key', keyId)
       }
 
+      const removed = existingKeys.find((entry) => entry.id === keyId)
+      if (removed && isVaultRef(removed.key)) {
+        application.get('VaultService').deleteTx(tx, 'providers', encodeSecretKey(providerKeyPath(providerId, keyId)))
+      }
       const [updated] = tx
         .update(userProviderTable)
         .set({ apiKeys: updatedKeys })
@@ -1015,6 +1214,7 @@ class ProviderService {
         throw DataApiErrorFactory.notFound('Provider', providerId)
       }
 
+      application.get('VaultService').deletePrefixTx(tx, 'providers', encodeSecretKey([providerId]))
       return models.length
     })
 

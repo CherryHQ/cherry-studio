@@ -93,7 +93,13 @@ export const useWebSearchProviders = () => {
 
       return {
         ...preset,
-        apiKeys: preset.id === 'zhipu' ? trimStringList(zhipuModelApiKeys?.keys.map(({ key }) => key) ?? []) : apiKeys,
+        apiKeys:
+          preset.id === 'zhipu'
+            ? trimStringList(
+                zhipuModelApiKeys?.keys.filter((item) => item.isEnabled && item.hasKey).map((item) => item.maskedKey) ??
+                  []
+              )
+            : apiKeys,
         capabilities: preset.capabilities.map((capability) => {
           const capabilityOverride = override?.capabilities?.[capability.feature]
 

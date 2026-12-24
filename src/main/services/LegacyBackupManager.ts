@@ -17,6 +17,7 @@
  *   loads at startup, and those bundled libraries are only needed by backup.
  * --------------------------------------------------------------------------
  */
+
 import { randomUUID } from 'node:crypto'
 import type { Stats } from 'node:fs'
 import { Transform } from 'node:stream'
@@ -63,7 +64,9 @@ import {
 import type { FailureFacts } from '@shared/types/errorReporting'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorReporting'
+import { NUTSTORE_HOST } from '@shared/utils/nutstore'
 
+import { s3ConnectionDraft, savedWebDavConfig, webDavConnectionDraft } from './backupCredentials'
 import type S3Storage from './S3Storage'
 import type WebDav from './WebDav'
 
@@ -1908,8 +1911,14 @@ class BackupManager {
    * @returns True if connection is successful
    */
   async checkConnection(_: Electron.IpcMainInvokeEvent, webdavConfig: WebDavConfig) {
-    const webdavClient = await this.getWebDavInstance(webdavConfig)
+    const webdavClient = await this.getWebDavInstance(webDavConnectionDraft(webdavConfig))
     return await webdavClient.checkConnection()
+  }
+
+  async checkNutstoreConnection(): Promise<boolean> {
+    const config = await savedWebDavConfig({ webdavHost: NUTSTORE_HOST })
+    const client = await this.getWebDavInstance({ ...config, webdavPath: '/' })
+    return await client.checkConnection()
   }
 
   /**
@@ -2080,8 +2089,8 @@ class BackupManager {
    * @param s3Config - S3 configuration to test
    * @returns True if connection is successful
    */
-  async checkS3Connection(_: Electron.IpcMainInvokeEvent, s3Config: S3Config) {
-    const s3Client = await this.getS3Storage(s3Config)
+  async checkS3Connection(s3Config: S3Config) {
+    const s3Client = await this.getS3Storage(s3ConnectionDraft(s3Config))
     return await s3Client.checkConnection()
   }
 

@@ -51,6 +51,7 @@ vi.mock('../../primitives/ProviderSettingsPrimitives', () => ({
 }))
 
 vi.mock('@renderer/hooks/useProvider', () => ({
+  useProviderApiKeys: () => ({ data: { keys: [] } }),
   useProvider: (...args: any[]) => useProviderMock(...args),
   useProviderAuthConfig: (...args: any[]) => useProviderAuthConfigMock(...args)
 }))

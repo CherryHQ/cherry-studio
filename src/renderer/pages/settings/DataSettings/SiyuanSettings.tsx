@@ -11,23 +11,24 @@ import {
   SettingRowTitle,
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
+import { PreferenceSecretInput } from '@renderer/components/vault/PreferenceSecretInput'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import { preferenceAddress, revealCredential } from '@renderer/utils/vaultCredentials'
 
 import {
   dataSettingsFirstGroupClassName,
   dataSettingsInputClassName,
-  dataSettingsFieldActionsClassName,
-  dataSettingsInlineInputClassName
+  dataSettingsFieldActionsClassName
 } from './dataSettingsStyles'
 
 const logger = loggerService.withContext('SiyuanSettings')
 
 const SiyuanSettings: FC = () => {
   const [siyuanApiUrl, setSiyuanApiUrl] = usePreference('data.integration.siyuan.api_url')
-  const [siyuanToken, setSiyuanToken] = usePreference('data.integration.siyuan.token')
+  const [siyuanTokenSummary] = usePreference('data.integration.siyuan.token')
   const [siyuanBoxId, setSiyuanBoxId] = usePreference('data.integration.siyuan.box_id')
   const [siyuanRootPath, setSiyuanRootPath] = usePreference('data.integration.siyuan.root_path')
 
@@ -36,10 +37,6 @@ const SiyuanSettings: FC = () => {
 
   const handleApiUrlChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     void setSiyuanApiUrl(e.target.value)
-  }
-
-  const handleTokenChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    void setSiyuanToken(e.target.value)
   }
 
   const handleBoxIdChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -60,11 +57,12 @@ const SiyuanSettings: FC = () => {
 
   const handleCheckConnection = async () => {
     try {
-      if (!siyuanApiUrl || !siyuanToken) {
+      if (!siyuanApiUrl || !siyuanTokenSummary) {
         toast.error(t('settings.data.siyuan.check.empty_config'))
         return
       }
 
+      const siyuanToken = await revealCredential(preferenceAddress('data.integration.siyuan.token'))
       const response = await fetch(`${siyuanApiUrl}/api/notebook/lsNotebooks`, {
         method: 'POST',
         headers: {
@@ -118,14 +116,10 @@ const SiyuanSettings: FC = () => {
             />
           </SettingRowTitle>
           <RowFlex className={dataSettingsFieldActionsClassName}>
-            <Input
-              aria-label={t('settings.data.siyuan.token.label')}
-              type="password"
-              value={siyuanToken || ''}
-              onChange={handleTokenChange}
-              onBlur={handleTokenChange}
-              placeholder={t('settings.data.siyuan.token_placeholder')}
-              className={dataSettingsInlineInputClassName}
+            <PreferenceSecretInput
+              name="data.integration.siyuan.token"
+              label={t('settings.data.siyuan.token.label')}
+              className={dataSettingsInputClassName}
             />
             <Button onClick={handleCheckConnection} variant="outline" className="h-8 shrink-0">
               {t('settings.data.siyuan.check.button')}

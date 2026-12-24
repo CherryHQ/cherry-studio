@@ -28,7 +28,7 @@ const { resolveApiKeyMock, getAuthConfigMock, getByProviderIdMock } = vi.hoisted
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: {
     resolveApiKey: resolveApiKeyMock,
-    getAuthConfig: getAuthConfigMock,
+    getAuthConfigForRuntime: getAuthConfigMock,
     getByProviderId: getByProviderIdMock
   }
 }))
