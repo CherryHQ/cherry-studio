@@ -153,6 +153,16 @@ Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/ui-composition
 
 The shadcn plugin is installed and enforces `shadcn/no-restyle` contracts on floating menu surfaces (`DropdownMenuContent`, `DropdownMenuSubContent`, `ContextMenuContent`, `ContextMenuSubContent`), `PopoverContent`, `Switch`, `Checkbox`, `RadioGroupItem`, `ControlRow`, and `ControlSlot`, preventing consumers from overriding shared radius, shadow, border, ring, background, padding (for menus), switch dimensions, manual vertical alignment offsets (`m-*`, `mt-*`, `mb-*`, `my-*`, `translate-y-*`, `self-*`) on `Checkbox` and `RadioGroupItem`, `items-*` overrides on `ControlRow`, or height/alignment/offset overrides on `ControlSlot` via `className`. Align inline controls with `ControlRow` or `ControlSlot` from `@cherrystudio/ui`. Use `surface="bare"` on `PopoverContent` when rendering a custom surface inside. `no-raw-colors` and `no-unknown-classes` remain disabled while existing callers are audited incrementally. The ScrollArea padding and UI composition rules remain errors. Re-enabling shadcn warnings will block CI under `--deny-warnings`. Exact class exceptions retained in `oxlint.config.mts` cover existing global CSS and DOM hooks; they do not allow arbitrary Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks, not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
 
+## Tool media persistence boundary
+
+`tool-media-boundary.mjs` keeps agent-session message persistence behind `AgentSessionMessageWriter` so tool-media externalization cannot be forgotten on a new write path:
+
+- `tool-media/no-raw-message-write` rejects direct calls to `saveMessage`, `saveMessagesTx`, `saveMessageTx`, `saveCompletedMessageParts`, and `replaceMessageParts` outside `AgentSessionMessageService` and the writer. Use either a `*WithDeferredToolMedia` writer (synchronous save plus post-save externalization) or `preparePersistedMessageParts` + `savePreparedMessagesTx` (pre-save externalization).
+- `tool-media/no-persisted-parts-cast` rejects casting to `PersistedMessageParts` outside the writer; the brand is only produced by the writer's preparation helpers.
+- `tool-media/no-raw-message-table-sql` rejects raw SQL against `agent_session_message*` / `agent_session_tool_output` outside `src/main/data/`. Add a method to `AgentSessionMessageService` instead.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/tool-media-boundary.test.ts`.
+
 ## Import layout
 
 Oxlint's `import/first` keeps imports before exports and other statements.

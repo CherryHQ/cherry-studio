@@ -487,9 +487,10 @@ const ChatContentInner: FC<InnerProps> = ({
 
   const activeDisplayMessages = activeSlotSnapshot.chatMainProps.messages
   const isEmptyConversation = !activeSlotSnapshot.chatMainProps.isInitialLoading && activeDisplayMessages.length === 0
-  // Deleting the last reply leaves a prompt with neither a greeting nor a reply avatar.
+  // Keep the profile reachable before a reply avatar is available.
   const needsProfileShortcut =
-    activeDisplayMessages.length > 0 && !activeDisplayMessages.some((message) => message.role === 'assistant')
+    isEmptyConversation ||
+    (activeDisplayMessages.length > 0 && !activeDisplayMessages.some((message) => message.role === 'assistant'))
   const main = (
     <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       {needsProfileShortcut && assistant?.name && (
@@ -502,14 +503,11 @@ const ChatContentInner: FC<InnerProps> = ({
         </ConversationTopBarPortal>
       )}
       {isEmptyConversation && (
-        <div className="pointer-events-none absolute inset-0 z-10">
-          <ConversationGreeting
-            avatar={assistant?.avatarSrc ?? assistant?.emoji}
-            fallbackEmoji={assistant?.emoji}
-            profileName={assistant?.name}
-            title={t('chat.home.welcome_title')}
-          />
-        </div>
+        <ConversationGreeting
+          avatar={assistant?.avatarSrc ?? assistant?.emoji}
+          fallbackEmoji={assistant?.emoji}
+          title={t('chat.home.welcome_title')}
+        />
       )}
       {renderedTopicIds.map((slotTopicId) => {
         const isSlotActive = slotTopicId === topic.id

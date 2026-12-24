@@ -2,8 +2,8 @@
  * Auto-generated icon exports
  * Do not edit manually
  *
- * Generated at: 2026-12-01T10:34:12.623Z
- * Total icons: 50
+ * Generated at: 2026-12-24T10:59:13.207Z
+ * Total icons: 51
  */
 
 export { AddCategory } from './add-category'
@@ -41,6 +41,7 @@ export { JunieCli } from './junie-cli'
 export { KiloCli } from './kilo-cli'
 export { KimiCli } from './kimi-cli'
 export { KiroCli } from './kiro-cli'
+export { MakiCli } from './maki-cli'
 export { MessageAi1 } from './message-ai-1'
 export { MessageBalloonAi1 } from './message-balloon-ai-1'
 export { MistralVibeCli } from './mistral-vibe-cli'

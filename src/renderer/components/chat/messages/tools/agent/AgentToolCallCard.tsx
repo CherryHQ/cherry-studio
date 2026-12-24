@@ -16,7 +16,7 @@ import {
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
-import { BackgroundLabel, BackgroundShellContext } from '../../blocks/BackgroundShellContext'
+import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
 import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
@@ -360,7 +360,7 @@ export function AgentToolCallCard({
   const background = shell && toolCallId && use(BackgroundShellContext).has(toolCallId)
   const statusIndicator =
     background && !hasError ? (
-      <BackgroundLabel id={toolCallId}>{t('message.tools.agent_background')}</BackgroundLabel>
+      <span className="shrink-0 text-xs">{t('message.tools.agent_background')}</span>
     ) : canonicalTool?.turnEnded ||
       (shell && isPlainRecord(output) && 'backgroundTaskId' in output && output.backgroundTaskId) ? (
       <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
@@ -375,7 +375,7 @@ export function AgentToolCallCard({
   const compactPreview = use(CompactLivePreviewContext)
   const isLiveStreaming = isStreaming && !canonicalTool?.turnEnded
   const showPreview =
-    !compactPreview && !canonicalTool?.turnEnded && (isStreaming || phase === 'running' || (background && !hasError))
+    !compactPreview && !canonicalTool?.turnEnded && !background && (isStreaming || phase === 'running')
 
   return (
     <ToolRowFrame

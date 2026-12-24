@@ -342,7 +342,13 @@ export function NotificationCenterButton({
   )
 }
 
-export function NotificationCenterProvider({ children }: { children: ReactNode }) {
+export function NotificationCenterProvider({
+  children,
+  hasTabBar = true
+}: {
+  children: ReactNode
+  hasTabBar?: boolean
+}) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [side, setSide] = useState<DrawerSide>('left')
@@ -392,10 +398,10 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
         data-notification-viewport
         className="pointer-events-none fixed z-50 overflow-hidden rounded-[12px]"
         style={{
-          left: 'var(--notification-left, 0px)',
-          top: 'var(--app-top-chrome-height)',
-          bottom: '6px',
-          right: '6px'
+          left: hasTabBar ? 'var(--notification-left, 0px)' : 0,
+          top: hasTabBar ? 'var(--app-top-chrome-height)' : 0,
+          bottom: hasTabBar ? '6px' : 0,
+          right: hasTabBar ? '6px' : 0
         }}
       />
       <Drawer open={open} onOpenChange={changeOpen} direction={side} modal={false}>
@@ -426,8 +432,11 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
               returnFocus.current = false
             }
           }}>
-          <div className="flex shrink-0 flex-wrap items-center gap-2 pt-4 pr-3 pb-2 pl-5">
-            <DrawerTitle className="mr-auto min-w-0 text-base leading-6 font-semibold wrap-anywhere">
+          <div
+            className={`flex shrink-0 items-center gap-2 ${hasTabBar ? 'px-6 pt-3 pb-1' : 'h-(--app-top-chrome-height) px-4'}`}
+            style={!hasTabBar && side === 'left' ? { paddingLeft: 'max(16px, env(titlebar-area-x, 0px))' } : undefined}>
+            <DrawerTitle
+              className={`mr-auto min-w-0 wrap-anywhere ${hasTabBar ? 'text-base leading-6 font-semibold' : 'text-sm font-medium'}`}>
               {t('notification.center.title')}
             </DrawerTitle>
             <Button
