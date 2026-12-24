@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 
-import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import { v4 as uuid } from 'uuid'
 
 import { application } from '@application'
@@ -379,6 +379,36 @@ class AgentSessionContextService {
         )`
       )
       .all()
+  }
+
+  /** Reclaimable Claude Code contexts that still reference a native thread id to retry during sweep. */
+  reclaimableClaudeContexts(): AgentSessionContextRow[] {
+    return application
+      .get('DbService')
+      .getDb()
+      .select()
+      .from(contexts)
+      .where(
+        and(
+          eq(contexts.runtimeKind, 'claude-code'),
+          eq(contexts.status, 'reclaimable'),
+          isNotNull(contexts.nativeThreadId)
+        )
+      )
+      .all()
+  }
+
+  /** Clear `nativeThreadId` once its reclaimable transcript artifacts are confirmed absent/unlinked on disk. */
+  clearReclaimedNativeThreadId(contextId: string, nativeThreadId: string): void {
+    application
+      .get('DbService')
+      .getDb()
+      .update(contexts)
+      .set({ nativeThreadId: null, updatedAt: Date.now() })
+      .where(
+        and(eq(contexts.id, contextId), eq(contexts.status, 'reclaimable'), eq(contexts.nativeThreadId, nativeThreadId))
+      )
+      .run()
   }
 
   deleteUnreferencedDurableStore(durableStoreId: string): void {

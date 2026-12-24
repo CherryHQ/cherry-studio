@@ -59,6 +59,26 @@ function extractClaudeSessionToken(entry: Dirent): string | null {
   return candidate && isUuid(candidate) ? candidate : null
 }
 
+/** System workspace slugs end with `-system-YYYY-MM-DD-<sessionId>` (1:1 with an `agent_session`). */
+const SYSTEM_WORKSPACE_PROJECT_SUFFIX =
+  /-system-\d{4}-\d{2}-\d{2}-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+
+function extractSystemWorkspaceSessionId(projectDirName: string): string | null {
+  const match = SYSTEM_WORKSPACE_PROJECT_SUFFIX.exec(projectDirName)
+  return match ? match[1].toLowerCase() : null
+}
+
+function isLiveClaudeTokenClaimed(token: string): boolean {
+  if (!application.isReady()) return false
+  if (application.get('AgentSessionRuntimeService')?.listClaimedResumeTokens?.().has(token)) return true
+  try {
+    if (application.get('ClaudeCodeWarmQueryManager')?.listClaimedResumeTokens?.().has(token)) return true
+  } catch {
+    // Warm query manager may be unregistered in isolated unit tests.
+  }
+  return false
+}
+
 class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly workspaceRelocation = claudeWorkspaceRelocation
   readonly type = 'claude-code'
@@ -117,16 +137,45 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     const projectsRoot = application.getPath('feature.agents.claude.projects')
     const removed: string[] = []
 
+    const survivingLower = options.survivingSessionIds
+      ? new Set([...options.survivingSessionIds].map((id) => id.toLowerCase()))
+      : undefined
+
     for (const projectEntry of await listEntries(projectsRoot)) {
       if (!projectEntry.isDirectory()) continue
       const projectDir = path.resolve(projectsRoot, projectEntry.name)
+      const systemSessionId = extractSystemWorkspaceSessionId(projectEntry.name)
+      const isSurvivingSystemSession = Boolean(systemSessionId && survivingLower?.has(systemSessionId))
       const seenTokens = new Set<string>()
+      let removedFromProject = false
       for (const entry of await listEntries(projectDir)) {
         const token = extractClaudeSessionToken(entry)
         if (!token || seenTokens.has(token) || keptResumeTokens.has(token)) continue
         seenTokens.add(token)
+        if (isSurvivingSystemSession) {
+          // Explicitly reclaimable contexts were already handled by the positive-set pass;
+          // an untracked token under a live system-workspace session signals a DB/disk desync, so preserve it.
+          logger.warn('Preserving untracked Claude transcript under surviving system workspace session', {
+            sessionId: systemSessionId,
+            projectDir,
+            token
+          })
+          continue
+        }
         for (const target of [path.resolve(projectDir, `${token}.jsonl`), path.resolve(projectDir, token)]) {
-          if (await reclaimStale(target, options)) removed.push(target)
+          if (await reclaimStale(target, options)) {
+            removed.push(target)
+            removedFromProject = true
+          }
+        }
+      }
+      if (!removedFromProject) continue
+      try {
+        await fs.rmdir(projectDir)
+        removed.push(projectDir)
+      } catch (error) {
+        if (!['ENOTEMPTY', 'ENOENT'].includes((error as NodeJS.ErrnoException).code ?? '')) {
+          logger.warn('Failed to remove empty Claude project directory', { projectDir, error })
         }
       }
     }
@@ -172,11 +221,7 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   /** Scoped autoGC for an explicitly reclaimable Claude transcript outside the send hot path. */
   async reclaimTranscript(contextId: string, nativeThreadId: string, configDir?: string | null): Promise<string[]> {
     if (hasPendingRestore() || !isSafeSinglePathSegment(nativeThreadId)) return []
-    const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
-    if (
-      contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
-      runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
-    ) {
+    if (contexts.isNativeThreadClaimed('claude-code', nativeThreadId) || isLiveClaudeTokenClaimed(nativeThreadId)) {
       return []
     }
     const roots = new Set<string>([application.getPath('feature.agents.claude.projects')])
@@ -193,10 +238,12 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
       roots.add(path.join(resolvedConfigDir, 'projects'))
     }
     const removed: string[] = []
+    let hadError = false
     for (const projectsRoot of roots) {
       for (const projectEntry of await listEntries(projectsRoot)) {
         if (!projectEntry.isDirectory()) continue
         const projectDir = path.resolve(projectsRoot, projectEntry.name)
+        let removedFromProject = false
         const jsonlTarget = path.resolve(projectDir, `${nativeThreadId}.jsonl`)
         if (isDirectChildPath(projectDir, jsonlTarget)) {
           try {
@@ -205,15 +252,21 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
               if (
                 hasPendingRestore() ||
                 contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
-                runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
+                isLiveClaudeTokenClaimed(nativeThreadId)
               ) {
                 return removed
               }
               const proof = mintVerifiedStorageReclaim(asHarnessContextId(contextId), 'claude-code', jsonlTarget)
-              if (await unlinkVerifiedStorage(proof)) removed.push(jsonlTarget)
+              if (await unlinkVerifiedStorage(proof)) {
+                removed.push(jsonlTarget)
+                removedFromProject = true
+              } else {
+                hadError = true
+              }
             }
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+              hadError = true
               logger.warn('Failed to reclaim Claude transcript file — retained for sweep', { jsonlTarget, error })
             }
           }
@@ -226,19 +279,41 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
               if (
                 hasPendingRestore() ||
                 contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
-                runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
+                isLiveClaudeTokenClaimed(nativeThreadId)
               ) {
                 return removed
               }
               const proof = mintVerifiedStorageReclaim(asHarnessContextId(contextId), 'claude-code', subagentDir)
-              if (await unlinkVerifiedStorage(proof)) removed.push(subagentDir)
+              if (await unlinkVerifiedStorage(proof)) {
+                removed.push(subagentDir)
+                removedFromProject = true
+              } else {
+                hadError = true
+              }
             }
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+              hadError = true
               logger.warn('Failed to reclaim Claude subagent dir — retained for sweep', { subagentDir, error })
             }
           }
         }
+        if (removedFromProject) {
+          try {
+            await fs.rmdir(projectDir)
+          } catch (error) {
+            if (!['ENOTEMPTY', 'ENOENT'].includes((error as NodeJS.ErrnoException).code ?? '')) {
+              logger.warn('Failed to remove empty Claude project directory', { projectDir, error })
+            }
+          }
+        }
+      }
+    }
+    if (!hadError) {
+      try {
+        contexts.clearReclaimedNativeThreadId(contextId, nativeThreadId)
+      } catch {
+        // Context row may already be deleted or unavailable in isolated tests.
       }
     }
     return removed

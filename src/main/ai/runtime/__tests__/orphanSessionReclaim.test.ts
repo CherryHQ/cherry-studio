@@ -102,6 +102,26 @@ describe('claude-code reclaimOrphanSessions', () => {
     expect(existsSync(userHome)).toBe(true)
   })
 
+  it('preserves untracked UUID transcripts inside a surviving system-workspace project dir, and reclaims them once purged', async () => {
+    const survivingSessionId = 'eacfd105-924e-4bec-940a-8f471027f98d'
+    const purgedSessionId = '77777777-7777-4777-8777-777777777777'
+    const liveProjectSlug = `-Users-alice-Data-Agents-system-2026-10-11-${survivingSessionId}`
+    const purgedProjectSlug = `-Users-alice-Data-Agents-system-2026-10-11-${purgedSessionId}`
+    const liveTranscript = seedFile(`${projects}/${liveProjectSlug}/${GONE_ID}.jsonl`)
+    const purgedTranscript = seedFile(`${projects}/${purgedProjectSlug}/${OTHER_ID}.jsonl`)
+    const purgedProjectDir = path.join(root, projects, purgedProjectSlug)
+
+    const { removed } = await claudeDriver().reclaimOrphanSessions!(new Set(), {
+      ...OPTIONS,
+      survivingSessionIds: new Set([survivingSessionId])
+    })
+
+    expect(existsSync(liveTranscript)).toBe(true)
+    expect(existsSync(purgedTranscript)).toBe(false)
+    expect(existsSync(purgedProjectDir)).toBe(false)
+    expect(removed).toEqual([purgedTranscript, purgedProjectDir])
+  })
+
   it('no-ops when the runtime was never used', async () => {
     await expect(claudeDriver().reclaimOrphanSessions!(new Set(), OPTIONS)).resolves.toEqual({ removed: [] })
   })

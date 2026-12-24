@@ -570,4 +570,6 @@ export interface OrphanSessionReclaimOptions {
   /** Artifacts modified within this window are presumed in-flight and skipped. */
   freshnessGateMs: number
   now: number
+  /** Surviving `agent_session` IDs (live and trashed) so fallback sweeps never silently wipe live system-workspace sessions. */
+  survivingSessionIds?: ReadonlySet<string>
 }

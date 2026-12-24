@@ -102,6 +102,29 @@ describe('ClaudeCodeWarmQueryManager', () => {
     expect(warm.close).not.toHaveBeenCalled()
   })
 
+  it('tracks claimed resume and session tokens across parked, closing, and failed-teardown warm queries', async () => {
+    const manager = new ClaudeCodeWarmQueryManager()
+    const closeGate = createDeferred<void>()
+    const parkedWarm = warmQuery(closeGate.promise)
+    const failedWarm = warmQuery(Promise.reject(new Error('dispose failed')))
+    startupMock.mockResolvedValueOnce(parkedWarm).mockResolvedValueOnce(failedWarm)
+
+    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet', resume: 'resume-warm-1' } })
+    await manager.prewarm({ key: 'session-2', options: { model: 'sonnet', sessionId: 'fresh-warm-2' } })
+    expect(manager.listClaimedResumeTokens()).toEqual(new Set(['resume-warm-1', 'fresh-warm-2']))
+
+    // Closing entry stays claimed until teardown finishes.
+    const closing = manager.close('session-1')
+    expect(manager.listClaimedResumeTokens().has('resume-warm-1')).toBe(true)
+    closeGate.resolve()
+    await closing
+    expect(manager.listClaimedResumeTokens().has('resume-warm-1')).toBe(false)
+
+    // Failed teardown keeps its token claimed until a retry succeeds.
+    await expect(manager.close('session-2')).rejects.toThrow('dispose failed')
+    expect(manager.listClaimedResumeTokens()).toEqual(new Set(['fresh-warm-2']))
+  })
+
   it('keeps process diagnostics isolated between warm queries', async () => {
     const manager = new ClaudeCodeWarmQueryManager()
     startupMock.mockResolvedValueOnce(warmQuery()).mockResolvedValueOnce(warmQuery())

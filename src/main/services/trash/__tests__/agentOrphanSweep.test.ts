@@ -13,6 +13,7 @@ import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { loggerService } from '@logger'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
+import { registerRuntimeDrivers } from '@main/ai/runtime/registerDrivers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentSessionRuntimeDriver } from '@main/ai/runtime/types'
 import { BaseService } from '@main/core/lifecycle'
@@ -45,6 +46,7 @@ describe('sweepAgentOrphans', () => {
   const applicationGet = application.get as Mock
   const originalApplicationGet = applicationGet.getMockImplementation()!
   const runtimeClaimedResumeTokens = new Set<string>()
+  const warmClaimedResumeTokens = new Set<string>()
   let storage: AgentWorkspaceStorageService
   let root: string
   let workspacesRoot: string
@@ -55,6 +57,7 @@ describe('sweepAgentOrphans', () => {
     MockApplicationUtils.setService('AgentWorkspaceStorageService', storage)
     restoreJournalMock.hasPendingRestore.mockReturnValue(false)
     runtimeClaimedResumeTokens.clear()
+    warmClaimedResumeTokens.clear()
     closeSessionForArchive.mockResolvedValue(undefined)
     applicationGet.mockImplementation((name: string) => {
       if (name === 'AgentSessionRuntimeService') {
@@ -62,6 +65,11 @@ describe('sweepAgentOrphans', () => {
           listClaimedResumeTokens: () => new Set(runtimeClaimedResumeTokens),
           cancelSessionForks: async () => {},
           closeSessionForArchive
+        }
+      }
+      if (name === 'ClaudeCodeWarmQueryManager') {
+        return {
+          listClaimedResumeTokens: () => new Set(warmClaimedResumeTokens)
         }
       }
       return originalApplicationGet(name)
@@ -72,6 +80,7 @@ describe('sweepAgentOrphans', () => {
     ;(application.getPath as Mock).mockImplementation((key: string, file?: string) => {
       if (key === 'feature.agents.data') return file ? path.join(root, file) : root
       if (key === 'feature.agents.system_workspaces') return workspacesRoot
+      if (key === 'feature.agents.claude.projects') return path.join(root, '.claude', 'projects')
       return `/mock/${key}`
     })
   })
@@ -314,6 +323,94 @@ describe('sweepAgentOrphans', () => {
       } finally {
         infoSpy.mockRestore()
       }
+    })
+
+    it('includes ClaudeCodeWarmQueryManager claimed tokens in keptResumeTokens and retries reclaimable Claude contexts', async () => {
+      const warmToken = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+      const reclaimableToken = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+      warmClaimedResumeTokens.add(warmToken)
+      await seedSessionWithToken('session-live', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc')
+      const reclaimableCtx = dbh.db
+        .insert(agentSessionContextTable)
+        .values({
+          sessionId: 'session-live',
+          runtimeKind: 'claude-code',
+          runtimeMeta: { configDir: '/tmp/session-live' },
+          nativeThreadId: reclaimableToken,
+          status: 'reclaimable'
+        })
+        .returning()
+        .get()
+
+      let seenTokens: ReadonlySet<string> | undefined
+      let seenSurviving: ReadonlySet<string> | undefined
+      const reclaimTranscript = vi.fn(async () => ['/tmp/retried-claude.jsonl'])
+      runtimeDriverRegistry.register({
+        type: 'claude-code',
+        validateSession: vi.fn(),
+        connect: vi.fn(),
+        reclaimTranscript,
+        reclaimOrphanSessions: async (tokens, options) => {
+          seenTokens = tokens
+          seenSurviving = options.survivingSessionIds
+          return { removed: [] }
+        }
+      })
+
+      const { removed } = await sweepAgentOrphans()
+
+      expect(seenTokens?.has(warmToken)).toBe(true)
+      expect(seenTokens?.has('cccccccc-cccc-4ccc-8ccc-cccccccccccc')).toBe(true)
+      expect(seenTokens?.has(reclaimableToken)).toBe(false)
+      expect(seenSurviving?.has('session-live')).toBe(true)
+      expect(reclaimTranscript).toHaveBeenCalledWith(reclaimableCtx.id, reclaimableToken, '/tmp/session-live')
+      expect(removed).toContain('/tmp/retried-claude.jsonl')
+    })
+
+    it('reclaims explicitly reclaimable Claude transcripts via DB retry while preserving untracked transcripts under a live system-workspace session', async () => {
+      registerRuntimeDrivers()
+      const liveSessionId = 'eacfd105-924e-4bec-940a-8f471027f98d'
+      const activeToken = '11111111-1111-4111-8111-111111111111'
+      const reclaimableToken = '22222222-2222-4222-8222-222222222222'
+      const untrackedToken = '33333333-3333-4333-8333-333333333333'
+      await seedSessionWithToken(liveSessionId, activeToken)
+      const reclaimableCtx = dbh.db
+        .insert(agentSessionContextTable)
+        .values({
+          sessionId: liveSessionId,
+          runtimeKind: 'claude-code',
+          nativeThreadId: reclaimableToken,
+          status: 'reclaimable'
+        })
+        .returning()
+        .get()
+
+      const projectDir = path.join(root, '.claude', 'projects', `-tmp-Agents-system-2026-10-11-${liveSessionId}`)
+      mkdirSync(projectDir, { recursive: true })
+      const activeFile = path.join(projectDir, `${activeToken}.jsonl`)
+      const reclaimableFile = path.join(projectDir, `${reclaimableToken}.jsonl`)
+      const untrackedFile = path.join(projectDir, `${untrackedToken}.jsonl`)
+      const memoryFile = path.join(projectDir, 'memory', 'MEMORY.md')
+      mkdirSync(path.dirname(memoryFile), { recursive: true })
+      for (const file of [activeFile, reclaimableFile, untrackedFile, memoryFile]) {
+        writeFileSync(file, '{"type":"user"}\n')
+        makeStale(file)
+      }
+
+      const { removed } = await sweepAgentOrphans()
+
+      expect(removed).toContain(reclaimableFile)
+      expect(existsSync(reclaimableFile)).toBe(false)
+      expect(existsSync(activeFile)).toBe(true)
+      expect(existsSync(untrackedFile)).toBe(true)
+      expect(existsSync(memoryFile)).toBe(true)
+      // Once confirmed unlinked, nativeThreadId is cleared so future sweeps skip the already-reclaimed row.
+      const updated = dbh.db
+        .select()
+        .from(agentSessionContextTable)
+        .all()
+        .find((row) => row.id === reclaimableCtx.id)
+      expect(updated?.nativeThreadId).toBeNull()
     })
   })
 })
