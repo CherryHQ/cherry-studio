@@ -80,6 +80,7 @@
     "agentSessionSidebarBadgeSlot",
     "agentWorkspaceInlineStatusSlot",
     "agentWorkspaceProvisionerOptionsSlot",
+    "agentWorkspaceSettingsSlot",
     "agentWorkspaceSourceSlot",
     "useAgentSessionActions",
     "useAgentSessionScope"
