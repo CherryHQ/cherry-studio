@@ -98,6 +98,7 @@ vi.mock('react-i18next', () => ({
         'settings.menuGroups.quickAccess': '快捷入口',
         'settings.model': '默认模型',
         'settings.provider.title': zhCN['settings.provider.title'],
+        'settings.redaction.title': zhCN['settings.redaction.title'],
         'settings.computerUse.title': '电脑操作',
         'settings.browser.title': '浏览器',
         'settings.genUi.title': '界面组件',
@@ -367,6 +368,7 @@ describe('SettingsPage', () => {
       ['网络搜索', '/settings/websearch'],
       ['文档解析', '/settings/file-processing'],
       ['OCR', '/settings/ocr'],
+      ['脱敏', '/settings/redaction'],
       ['本地工具', '/settings/dependencies']
     ]
     expect(menu.getAllByRole('button').map((button) => button.textContent)).toEqual(
