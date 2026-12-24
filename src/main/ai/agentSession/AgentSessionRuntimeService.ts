@@ -1,8 +1,9 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { isDeepStrictEqual } from 'node:util'
 
 import { type Span, SpanStatusCode } from '@opentelemetry/api'
 import { isToolUIPart } from 'ai'
-import { v7 as uuidv7 } from 'uuid'
+import { v5 as uuidv5, v7 as uuidv7 } from 'uuid'
 
 import { application } from '@application'
 import { hasProductInputId, runtimeId, type SubmitResult } from '@cherrystudio/agent-runtime'
@@ -128,7 +129,12 @@ import {
   type ServiceTierSelection,
   type UniqueModelId
 } from '@shared/data/types/model'
-import { type AgentTaskEventPartData, getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
+import {
+  type AgentTaskEventPartData,
+  getKnowledgeBaseIdsFromParts,
+  type VoiceSessionPartData,
+  withCherryMeta
+} from '@shared/data/types/uiParts'
 import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
@@ -687,6 +693,7 @@ export class AgentSessionRuntimeService extends BaseService {
   readonly onRuntimeIdle: Event<{ sessionId: string }> = this._onRuntimeIdle.event
   private runtimeActivity?: Disposable
   private readonly entries = new Map<string, AgentSessionRuntimeEntry>()
+  private readonly queuedInput = new AsyncLocalStorage<{ id?: string }>()
   private readonly closingSessions = new Map<
     string,
     { promise: Promise<void>; resumeToken?: string; branchHead?: string; entry?: AgentSessionRuntimeEntry }
@@ -2060,6 +2067,13 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
+  // Durable follow-ups have no visible reservation. Capture the saved ID in this dispatch only.
+  async captureQueuedInput<T>(dispatch: () => Promise<T>) {
+    const input: { id?: string } = {}
+    const response = await this.queuedInput.run(input, dispatch)
+    return { response, queuedInputId: input.id }
+  }
+
   enqueueUserMessage(
     sessionId: string,
     message: AgentSessionMessageEntity,
@@ -2080,6 +2094,8 @@ export class AgentSessionRuntimeService extends BaseService {
     this.assertSessionWritable(sessionId)
     const entry = this.entries.get(sessionId)
     if (!entry || entry.pendingInputs?.has(message.id)) return
+    const queued = this.queuedInput.getStore()
+    if (queued) queued.id = message.id
 
     this.clearIdleTimer(entry)
     const headless = opts.headless === true
@@ -2603,6 +2619,125 @@ export class AgentSessionRuntimeService extends BaseService {
       resumeToken: entry.lastResumeToken,
       activeToolCount: turn?.activeToolIds.size ?? 0
     }
+  }
+
+  readVoiceContext(sessionId: string, firstWork?: { markerId: string; replyId: string }) {
+    const db = application.get('DbService').getDb()
+    const expectedHeadId = firstWork?.replyId ?? getAgentSessionHead(db, sessionId)
+    const context = expectedHeadId
+      ? childContexts.resolveBranchContextTx(db, sessionId, expectedHeadId, undefined, firstWork?.markerId)
+          .branchContext
+      : undefined
+    return { expectedContextId: context?.row.id ?? null, expectedHeadId }
+  }
+
+  isVoiceContextCurrent(
+    sessionId: string,
+    expected: { expectedContextId: string | null; expectedHeadId: string | null }
+  ) {
+    const db = application.get('DbService').getDb()
+    const head = getAgentSessionHead(db, sessionId)
+    if (!head) return expected.expectedHeadId === null && expected.expectedContextId === null
+    const branch = childContexts.resolveBranchContextTx(db, sessionId, head, undefined, expected.expectedHeadId)
+    return agentSessionMessageService.isReferenceContextCompatibleTx(
+      expected.expectedHeadId,
+      expected.expectedContextId,
+      branch.branchContext?.row.id ?? null,
+      Boolean(branch.staleAnchor)
+    )
+  }
+
+  private saveReference(input: Parameters<typeof agentSessionMessageService.saveReferenceMessage>[0]) {
+    const saved = agentSessionMessageService.saveReferenceMessage(input)
+    const entry = this.entries.get(input.sessionId)
+    if (saved?.saved && entry && (!entry.branchHead || entry.branchHead === saved.parentId)) {
+      entry.branchHead = saved.id
+    }
+    return saved
+  }
+
+  /**
+   * Append a lightweight timeline divider marking when a realtime voice session started or stopped.
+   * Never enters pi-durable context.
+   */
+  recordVoiceSessionMarker(
+    input: {
+      sessionId: string
+      expectedContextId?: string | null
+      expectedHeadId?: string | null
+      requestId?: string
+    } & VoiceSessionPartData
+  ): { messageId: string } | null {
+    if (this.isWriteQuiesced || this.isShuttingDown) return null
+    try {
+      this.assertSessionWritable(input.sessionId)
+    } catch {
+      return null
+    }
+    const { sessionId, expectedContextId, expectedHeadId, requestId, ...data } = input
+    const saved = this.saveReference({
+      sessionId,
+      expectedContextId,
+      expectedHeadId,
+      message: {
+        ...(requestId && { id: uuidv5(JSON.stringify([sessionId, requestId, data.status]), uuidv5.URL) }),
+        role: 'system',
+        status: 'success',
+        data: { parts: [{ type: 'data-voice-session', data }] }
+      }
+    })
+    return saved ? { messageId: saved.id } : null
+  }
+
+  /**
+   * Persist or update a single realtime voice turn directly in the timeline.
+   * Tagged with `voiceTurn` metadata and never bound or synced into pi-durable.
+   */
+  recordVoiceTurn(input: {
+    sessionId: string
+    expectedContextId?: string | null
+    expectedHeadId?: string | null
+    callId: string
+    turnId: string
+    role: 'user' | 'assistant'
+    text: string
+    interrupted?: boolean
+    modelId?: UniqueModelId | null
+    modelName?: string
+  }): { messageId: string } | null {
+    if (this.isWriteQuiesced || this.isShuttingDown) return null
+    const text = input.text.trim()
+    if (!text) return null
+    try {
+      this.assertSessionWritable(input.sessionId)
+    } catch {
+      return null
+    }
+    const part = withCherryMeta(
+      { type: 'text' as const, text },
+      {
+        voiceTurn: {
+          callId: input.callId,
+          turnId: input.turnId,
+          ...(input.role === 'assistant' && input.modelName && { modelName: input.modelName }),
+          ...(input.interrupted && { interrupted: true })
+        }
+      }
+    )
+    const saved = this.saveReference({
+      sessionId: input.sessionId,
+      expectedContextId: input.expectedContextId,
+      expectedHeadId: input.expectedHeadId,
+      upsert: true,
+      message: {
+        id: uuidv5(JSON.stringify([input.sessionId, 'cherry.voice.turn', input.callId, input.turnId]), uuidv5.URL),
+        role: input.role,
+        status: 'success',
+        data: { parts: [part] },
+        ...(input.role === 'assistant' && input.modelId && { modelId: input.modelId })
+      }
+    })
+    return saved ? { messageId: saved.id } : null
   }
 
   // ── Write quiesce (backup restore) ───────────────────────────────

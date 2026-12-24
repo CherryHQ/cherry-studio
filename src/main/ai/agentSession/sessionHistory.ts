@@ -9,6 +9,7 @@ import { matchImportedToolText } from '@data/services/importedHistoryText'
 import { spliceTextAtKey } from '@main/ai/contextBuild/toolOutputStore'
 import { isPersistedToolOutput, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { isVoiceOnlyMessageParts } from '@shared/data/types/uiParts'
 
 function formatToolExcerpt({ head, tail }: Pick<ReturnType<typeof computeHeadTailExcerpt>, 'head' | 'tail'>) {
   return `${head}\n[Historical tool output truncated; middle omitted]\n${tail}`
@@ -74,6 +75,8 @@ export async function readSessionHistory(
       }
       continue
     }
+    // Realtime voice turns are timeline-only and must never enter pi-durable model history.
+    if (isVoiceOnlyMessageParts(row.data.parts)) continue
     const parts = (row.data.parts ?? []).map((part) => {
       if (part.type === 'file') files.push(part)
       if (!isToolUIPart(part)) return part

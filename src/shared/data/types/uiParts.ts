@@ -112,6 +112,19 @@ export interface KnowledgeScopePartData {
 /** Context boundary marker. Hidden from both the transcript and the model. */
 export type ClearPartData = Record<string, never>
 
+/** Realtime voice session timeline divider (started or stopped). */
+export type VoiceSessionPartData =
+  | {
+      status: 'started'
+      startedAt: number
+    }
+  | {
+      status: 'stopped'
+      startedAt: number
+      endedAt: number
+      durationMs: number
+    }
+
 /** The runtime could not resume the prior CLI conversation and continued on a fresh one. */
 export type ConversationResetPartData = Record<string, never>
 
@@ -165,6 +178,7 @@ export type CherryDataPartTypes = {
   'conversation-reset': ConversationResetPartData
   'agent-task-event': AgentTaskEventPartData
   'agent-session-fork': { sourceSessionId: string }
+  'voice-session': VoiceSessionPartData
   'knowledge-scope': KnowledgeScopePartData
   'scheduled-run-report': ScheduledRunReportPartData
   clear: ClearPartData
@@ -186,6 +200,14 @@ export interface CherrySubagentMessageMeta {
   recipientTitle?: string
 }
 
+/** Metadata attached to text parts created by realtime voice turns (excluded from pi-durable history). */
+export interface CherryVoiceTurnMeta {
+  callId: string
+  turnId: string
+  modelName?: string
+  interrupted?: boolean
+}
+
 /** Cherry metadata on a TextUIPart. */
 export interface CherryTextMeta {
   /** Content references (citations, mentions). */
@@ -196,6 +218,10 @@ export interface CherryTextMeta {
   parentToolCallId?: string
   /** Inter-session / subagent message envelope carried on standard text parts. */
   subagentMessage?: CherrySubagentMessageMeta
+  /** Marks a realtime voice user/assistant turn persisted in the timeline (never fed to pi-durable). */
+  voiceTurn?: CherryVoiceTurnMeta
+  /** Hidden from UI message rendering while remaining available for model context. */
+  hidden?: boolean
 }
 
 /** Cherry metadata on a ReasoningUIPart. */
@@ -358,11 +384,20 @@ export const CherrySubagentMessageMetaSchema: z.ZodType<CherrySubagentMessageMet
   recipientTitle: z.string().optional()
 })
 
+export const CherryVoiceTurnMetaSchema: z.ZodType<CherryVoiceTurnMeta> = z.object({
+  callId: z.string().min(1),
+  turnId: z.string().min(1),
+  modelName: z.string().optional(),
+  interrupted: z.boolean().optional()
+})
+
 export const CherryTextMetaSchema: z.ZodType<CherryTextMeta> = z.object({
   references: z.array(z.unknown()).optional(),
   composer: ComposerMessageSnapshotSchema.optional(),
   parentToolCallId: z.string().optional(),
   subagentMessage: CherrySubagentMessageMetaSchema.optional(),
+  voiceTurn: CherryVoiceTurnMetaSchema.optional(),
+  hidden: z.boolean().optional(),
   reasoning: z.boolean().optional()
 })
 
@@ -491,6 +526,7 @@ const STATIC_PART_HIDDEN = {
   'data-conversation-reset': false,
   'data-agent-task-event': true,
   'data-agent-session-fork': false,
+  'data-voice-session': false,
   'data-knowledge-scope': true,
   'data-scheduled-run-report': true,
   'data-clear': true,
@@ -513,6 +549,8 @@ export function isTimelineMarkerPart(part: CherryMessagePart): boolean {
   switch (part.type) {
     case 'data-compaction-anchor':
       return part.data.phase !== 'in-loop'
+    case 'data-voice-session':
+      return true
     case SCHEDULED_RUN_REPORT_PART_TYPE:
       return true
     default:
@@ -685,4 +723,21 @@ export function buildCherryProviderMetadata(
     ...base,
     cherry: { ...existingCherry, ...(patch as unknown as JSONObject) }
   }
+}
+
+export function readVoiceTurnMeta(part: CherryMessagePart): CherryVoiceTurnMeta | undefined {
+  if (part.type !== 'text') return undefined
+  const raw = (part.providerMetadata?.cherry as Record<string, unknown> | undefined)?.voiceTurn
+  if (!raw || typeof raw !== 'object') return undefined
+  const parsed = CherryVoiceTurnMetaSchema.safeParse(raw)
+  return parsed.success ? parsed.data : undefined
+}
+
+export function isVoiceTurnPart(part: CherryMessagePart): boolean {
+  return readVoiceTurnMeta(part) !== undefined
+}
+
+export function isVoiceOnlyMessageParts(parts: readonly CherryMessagePart[] | undefined): boolean {
+  if (!parts?.length) return false
+  return parts.every((part) => part.type === 'data-voice-session' || isVoiceTurnPart(part))
 }

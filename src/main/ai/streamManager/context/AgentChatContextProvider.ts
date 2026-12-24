@@ -502,6 +502,9 @@ export class AgentChatContextProvider implements ChatContextProvider {
     }
 
     await runtime.prepareBranch(validated.sessionId, validated.deliveryMessage?.id ?? validated.parentMessageId)
+    if (req.validateDispatchContext && !req.validateDispatchContext()) {
+      throw DataApiErrorFactory.resourceLocked('Session', validated.sessionId, 'branch changed before dispatch')
+    }
     if (runtime.isSlashCommandPending(validated.sessionId))
       throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a pending slash command')
 

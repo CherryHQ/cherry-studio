@@ -32,6 +32,7 @@ export interface BranchContextRow {
 }
 
 export interface BranchContextResolution {
+  readonly staleAnchor?: true
   readonly branchContext: BranchContextRow | undefined
   readonly hasVisibleHistory: boolean
 }
@@ -63,7 +64,8 @@ class AgentSessionContextService {
     tx: DbOrTx,
     sessionId: string,
     branchHeadId: string,
-    preferredKind?: AgentSessionContextRuntimeKind
+    preferredKind?: AgentSessionContextRuntimeKind,
+    expectedHeadId?: string | null
   ): BranchContextResolution {
     const pathRows = tx.all<{
       id: string
@@ -109,6 +111,14 @@ class AgentSessionContextService {
     const hasVisibleHistory = pathRows.some(
       (row) => row.stopHere === 0 && (row.role === 'user' || row.role === 'assistant')
     )
+
+    // A cold branch has no native context ID. Its anchor must still be reachable without crossing /clear.
+    if (
+      expectedHeadId !== undefined &&
+      !pathRows.some((row) => (expectedHeadId === null ? row.role === 'root' : row.id === expectedHeadId))
+    ) {
+      return { branchContext: undefined, hasVisibleHistory, staleAnchor: true }
+    }
 
     let contextRow: AgentSessionContextRow | undefined
     if (pathRows.length > 0) {

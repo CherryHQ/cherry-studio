@@ -48,6 +48,15 @@ export function conversationParts(origin: string, attachment: string, forkSource
       }
     },
     clear: { type: 'data-clear', data: {} },
+    'voice-session': {
+      type: 'data-voice-session',
+      data: {
+        status: 'stopped',
+        startedAt: 1_700_000_000_000,
+        endedAt: 1_700_000_045_000,
+        durationMs: 45_000
+      }
+    },
     code: {
       type: 'data-code',
       data: {

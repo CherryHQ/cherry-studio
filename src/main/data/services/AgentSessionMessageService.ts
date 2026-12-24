@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 import { isDataUIPart, isToolUIPart } from 'ai'
 import {
@@ -1636,6 +1637,96 @@ export class AgentSessionMessageService {
     })
   }
 
+  isReferenceContextCompatibleTx(
+    expectedHeadId: string | null | undefined,
+    expectedContextId: string | null | undefined,
+    contextId: string | null,
+    staleAnchor: boolean
+  ): boolean {
+    if (staleAnchor) return false
+    if (expectedContextId === undefined) return true
+    if (contextId === expectedContextId) return true
+    // Allow a cold branch (null) to promote into its first context: resolveBranchContextTx already
+    // terminates at data-clear boundaries, so staleAnchor === false guarantees no /clear after expectedHeadId.
+    if (expectedContextId === null && contextId !== null) {
+      return expectedHeadId !== undefined
+    }
+    return false
+  }
+
+  saveReferenceMessage(input: {
+    sessionId: string
+    expectedContextId?: string | null
+    expectedHeadId?: string | null
+    message: SaveAgentSessionMessageDto
+    upsert?: boolean
+  }) {
+    const { sessionId, expectedContextId, expectedHeadId, message } = input
+    const result = application.get('DbService').withWriteTx((tx) => {
+      this.assertActiveSession(tx, sessionId)
+      const head = getAgentSessionHead(tx, sessionId) ?? ensureAgentSessionRootTx(tx, sessionId)
+      const { branchContext, staleAnchor } = agentSessionContextService.resolveBranchContextTx(
+        tx,
+        sessionId,
+        head,
+        undefined,
+        expectedHeadId
+      )
+      const context = branchContext?.row
+      if (
+        !this.isReferenceContextCompatibleTx(
+          expectedHeadId,
+          expectedContextId,
+          context?.id ?? null,
+          Boolean(staleAnchor)
+        )
+      )
+        return null
+      const existing = message.id && this.findExistingMessageRow(tx, sessionId, message.id)
+      if (existing) {
+        if (input.upsert && message.data.parts && !isDeepStrictEqual(existing.data.parts, message.data.parts)) {
+          const updatedAt = Date.now()
+          const body = MessagePartBody.fromFreshParts(message.data.parts)
+          const stored = splitAgentSessionMessageData({ ...existing.data, parts: [...body.parts()] })
+          tx.update(sessionMessagesTable)
+            .set({ data: stored.data, updatedAt })
+            .where(and(eq(sessionMessagesTable.id, existing.id), eq(sessionMessagesTable.sessionId, sessionId)))
+            .run()
+          replaceAgentSessionMessagePartsTx(tx, {
+            sessionId,
+            messageId: existing.id,
+            body,
+            timestampMs: updatedAt
+          })
+          agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
+          return { id: existing.id, saved: undefined, updated: true }
+        }
+        return { id: existing.id, saved: undefined, updated: false }
+      }
+      // Timeline-only reference messages (e.g. realtime voice turns/markers) are never bound to a native context.
+      const saved = this.saveMessageTx(tx, {
+        sessionId,
+        parentId: head,
+        contextId: undefined,
+        message: { ...message, status: 'success' }
+      })
+      return { id: saved.entity.id, parentId: head, saved, updated: false }
+    })
+    if (result?.saved) this.publishSavedMessage(sessionId, result.saved, true)
+    else if (result?.updated) {
+      notifyDataApiDataChange([
+        {
+          endpoint: '/agent-sessions/:sessionId/messages',
+          kind: 'projection',
+          routeParams: { sessionId },
+          entityIds: [result.id]
+        }
+      ])
+      agentSessionService.notifySessionUpdated(sessionId)
+    }
+    return result
+  }
+
   persistContextBoundary<T>(sessionId: string, parentId: string, bind: (tx: DbOrTx, anchor: string) => T) {
     const { context, saved } = application.get('DbService').withWriteTx((tx) => {
       const head = getAgentSessionHead(tx, sessionId) ?? ensureAgentSessionRootTx(tx, sessionId)
@@ -2342,7 +2433,7 @@ export class AgentSessionMessageService {
    */
   hasSessionMessages(sessionId: string, excludingMessageId?: string): boolean {
     const database = application.get('DbService').getDb()
-    return (
+    const hasConversationRow =
       database
         .select({ id: sessionMessagesTable.id })
         .from(sessionMessagesTable)
@@ -2350,12 +2441,41 @@ export class AgentSessionMessageService {
           and(
             eq(sessionMessagesTable.sessionId, sessionId),
             ne(sessionMessagesTable.role, 'root'),
+            ne(sessionMessagesTable.role, 'system'),
             excludingMessageId ? ne(sessionMessagesTable.id, excludingMessageId) : undefined
           )
         )
         .limit(1)
         .all().length > 0
-    )
+    if (hasConversationRow) return true
+    const systemRows = database
+      .select({ id: sessionMessagesTable.id })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          eq(sessionMessagesTable.role, 'system'),
+          excludingMessageId ? ne(sessionMessagesTable.id, excludingMessageId) : undefined
+        )
+      )
+      .all()
+    if (!systemRows.length) return false
+    const systemIds = systemRows.map((row) => row.id)
+    const partsByMessageId = new Map<string, CherryMessagePart[]>()
+    for (const partRow of database
+      .select({ messageId: sessionMessagePartsTable.messageId, payload: sessionMessagePartsTable.payload })
+      .from(sessionMessagePartsTable)
+      .where(inArray(sessionMessagePartsTable.messageId, systemIds))
+      .all()) {
+      const list = partsByMessageId.get(partRow.messageId) ?? []
+      list.push(partRow.payload)
+      partsByMessageId.set(partRow.messageId, list)
+    }
+    return systemIds.some((id) => {
+      const parts = partsByMessageId.get(id) ?? []
+      // Empty voice call lifecycle markers must not suppress first-turn auto-naming.
+      return !parts.length || !parts.every((part) => part.type === 'data-voice-session')
+    })
   }
 
   hasSessionMessage(sessionId: string, messageId: string): boolean {

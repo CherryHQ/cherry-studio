@@ -80,6 +80,8 @@ const runtime = {
   broadcastToType: vi.fn(),
   send: vi.fn(),
   preventSleepDispose: vi.fn(),
+  recordVoiceTurn: vi.fn(),
+  recordVoiceSessionMarker: vi.fn(),
   sleepHolds: new Set<symbol>(),
   permissionCheck: undefined as ((...args: any[]) => boolean) | null | undefined,
   permissionRequest: undefined as ((...args: any[]) => void) | null | undefined
@@ -227,6 +229,15 @@ describe('VoiceSessionService file and admission contract', () => {
             }
           }
         }
+      if (name === 'AgentSessionRuntimeService') {
+        return {
+          readVoiceContext: () => ({ expectedContextId: null, expectedHeadId: null }),
+          isVoiceContextCurrent: () => true,
+          onTurnTerminal: () => ({ dispose: vi.fn() }),
+          recordVoiceSessionMarker: runtime.recordVoiceSessionMarker,
+          recordVoiceTurn: runtime.recordVoiceTurn
+        }
+      }
       return defaultServiceInstances[name as keyof typeof defaultServiceInstances]
     }) as typeof application.get)
     vi.mocked(application.getPath).mockImplementation((key, filename) => {
@@ -785,6 +796,225 @@ describe('VoiceSessionService file and admission contract', () => {
     expect(wasAborted).toBe(false)
     expect(retained).not.toBeNull()
     expect(await transcriptionOutcome).toBe('retained transcript')
+  })
+
+  const startRealtime = (caller: VoiceOwner, sessionId = randomUUID(), topicId?: string) =>
+    service.startRealtime(caller, {
+      sessionId,
+      modelId: createUniqueModelId('openai', 'gpt-realtime'),
+      ...(topicId && { topicId })
+    })
+
+  function mockRealtimeProvider() {
+    vi.spyOn(modelService, 'getByKey').mockReturnValue(
+      makeModel({
+        id: createUniqueModelId('openai', 'gpt-realtime'),
+        capabilities: [MODEL_CAPABILITY.REALTIME]
+      })
+    )
+    vi.spyOn(providerService, 'getByProviderId').mockReturnValue(
+      makeProvider({
+        id: 'openai',
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.openai.com/v1' } }
+      })
+    )
+    vi.spyOn(providerService, 'getRotatedApiKey').mockReturnValue('private-server-key')
+    vi.mocked(customFetch).mockImplementation(async () => new Response('{"value":"ek_call"}'))
+  }
+
+  it('grants audio permission only to the active Realtime owner and rejects video or competing calls', async () => {
+    mockRealtimeProvider()
+    const other = owner()
+    const sessionId = randomUUID()
+    const trusted = { isMainFrame: true, requestingUrl: pathToFileURL(path.join(root, 'renderer', 'index.html')).href }
+    const media = (caller: VoiceOwner, details: typeof trusted, mediaTypes: readonly string[] = ['audio']) => {
+      const callback = vi.fn()
+      runtime.permissionRequest!(caller.webContents, 'media', callback, { ...details, mediaTypes })
+      return callback.mock.calls[0][0]
+    }
+    expect(media(a, trusted)).toBe(false)
+    await expect(startRealtime(a, sessionId)).resolves.toMatchObject({ transport: 'webrtc' })
+    expect(media(a, trusted, ['audio'])).toBe(true)
+    expect(media(a, trusted, ['video'])).toBe(false)
+    expect(media(a, trusted, ['audio', 'video'])).toBe(false)
+    expect(media(other, trusted)).toBe(false)
+    expect(media(a, { ...trusted, requestingUrl: 'https://untrusted.test' })).toBe(false)
+    await expect(startRealtime(other)).rejects.toMatchObject({ reason: 'busy' })
+    await expect(
+      service.startRecording(other, { sessionId: randomUUID(), requestId: randomUUID() })
+    ).rejects.toMatchObject({ reason: 'busy' })
+    await expect(service.endRealtime(other, { sessionId })).rejects.toMatchObject({ reason: 'forbidden_owner' })
+    await expect(service.endRealtime(a, { sessionId })).resolves.toEqual({})
+    expect(media(a, trusted)).toBe(false)
+    expect(runtime.sleepHolds.size).toBe(0)
+    await service.startRecording(other, { sessionId: randomUUID(), requestId: randomUUID() })
+    await expect(startRealtime(a)).rejects.toMatchObject({ reason: 'busy' })
+  })
+
+  it('stops existing playback and releases its temporary output before admitting Realtime', async () => {
+    mockRealtimeProvider()
+    const playback = await speech(a)
+    const caller = owner()
+    await expect(startRealtime(caller)).resolves.toMatchObject({ transport: 'webrtc' })
+    expect(runtime.send).toHaveBeenCalledWith(
+      a.windowId,
+      'ai.voice.session_event',
+      expect.objectContaining({ type: 'command', command: 'stop', sessionId: playback.input.sessionId })
+    )
+    expect((await outputResponse(playback.result.output.id)).status).toBe(404)
+    expect(runtime.sleepHolds.size).toBe(1)
+  })
+
+  it('cancels pending client-secret setup on suspend without taking a new lease', async () => {
+    mockRealtimeProvider()
+    const pending = Promise.withResolvers<Response>()
+    vi.mocked(customFetch).mockReturnValueOnce(pending.promise)
+    const sessionId = randomUUID()
+    const starting = startRealtime(a, sessionId)
+    const aborted = expect(starting).rejects.toMatchObject({ reason: 'aborted' })
+    await vi.waitFor(() => expect(vi.mocked(customFetch).mock.lastCall?.[0]).toContain('realtime/client_secrets'))
+    const signal = vi.mocked(customFetch).mock.lastCall?.[1]?.signal
+    powerEvents.emit('suspend')
+    expect(signal?.aborted).toBe(true)
+    pending.resolve(new Response('{"value":"ek_late"}'))
+    await aborted
+    expect(runtime.sleepHolds.size).toBe(0)
+  })
+
+  it.each(['discard', 'destroyed', 'suspend', 'stop'] as const)(
+    'terminates an admitted Realtime call on %s',
+    async (reason) => {
+      mockRealtimeProvider()
+      const sessionId = randomUUID()
+      await startRealtime(a, sessionId)
+      expect(runtime.sleepHolds.size).toBe(1)
+      if (reason === 'suspend') powerEvents.emit('suspend')
+      if (reason === 'destroyed') (a.webContents as unknown as EventEmitter).emit('destroyed')
+      if (reason === 'discard') await service.discard(a, sessionId)
+      if (reason === 'stop') await service._doStop()
+      await vi.waitFor(() =>
+        expect(runtime.send).toHaveBeenCalledWith(a.windowId, 'ai.voice.realtime_event', {
+          sessionId,
+          event: { type: 'closed' }
+        })
+      )
+      expect(runtime.sleepHolds.size).toBe(0)
+    }
+  )
+
+  it('persists passed turns once via endRealtime without double-persisting on session close', async () => {
+    mockRealtimeProvider()
+    runtime.recordVoiceTurn.mockReset().mockReturnValue({ messageId: 'msg-turn-1' })
+    runtime.recordVoiceSessionMarker
+      .mockReset()
+      .mockReturnValueOnce({ messageId: 'msg-start' })
+      .mockReturnValue({ messageId: 'msg-voice-1' })
+    const sessionId = randomUUID()
+    await startRealtime(a, sessionId, `agent-session:${sessionId}`)
+    await expect(
+      service.endRealtime(a, {
+        sessionId,
+        turns: [{ id: 'turn-1', role: 'user', text: 'Summarize changes', timestamp: 1 }]
+      })
+    ).resolves.toEqual({ persistedMessageId: 'msg-voice-1' })
+    expect(runtime.recordVoiceTurn).toHaveBeenCalledTimes(1)
+    expect(runtime.recordVoiceTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId, callId: sessionId, turnId: 'turn-1', text: 'Summarize changes' })
+    )
+    expect(runtime.recordVoiceSessionMarker).toHaveBeenCalledTimes(2)
+    expect(runtime.recordVoiceSessionMarker).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId, status: 'stopped' })
+    )
+  })
+
+  it('revokes the call before persisting storage and retries a failed archive cleanly', async () => {
+    mockRealtimeProvider()
+    runtime.recordVoiceTurn.mockReset().mockReturnValue({ messageId: 'msg-turn-1' })
+    let revokedBeforePersist = false
+    let sleepClearedBeforePersist = false
+    const sessionId = randomUUID()
+    runtime.recordVoiceSessionMarker
+      .mockReset()
+      .mockReturnValueOnce({ messageId: 'msg-start' })
+      .mockImplementationOnce(() => {
+        try {
+          void service.controlRealtimeWork(a, { sessionId, action: 'stop' })
+        } catch {
+          revokedBeforePersist = true
+        }
+        sleepClearedBeforePersist = runtime.sleepHolds.size === 0
+        return null
+      })
+    await startRealtime(a, sessionId, `agent-session:${sessionId}`)
+    const ending = service.endRealtime(a, {
+      sessionId,
+      turns: [{ id: 'u', role: 'user', text: 'hello', timestamp: 1 }]
+    })
+    await expect(ending).resolves.toMatchObject({ persistFailed: true })
+    expect(revokedBeforePersist).toBe(true)
+    expect(sleepClearedBeforePersist).toBe(true)
+    const original = runtime.recordVoiceSessionMarker.mock.lastCall![0]
+    await expect(service.endRealtime(owner(), { sessionId })).rejects.toMatchObject({ reason: 'forbidden_owner' })
+    runtime.recordVoiceSessionMarker.mockReturnValueOnce({ messageId: 'msg-saved' })
+    await expect(service.endRealtime(a, { sessionId })).resolves.toEqual({
+      persistedMessageId: 'msg-saved'
+    })
+    expect(runtime.recordVoiceSessionMarker.mock.lastCall![0]).toMatchObject({
+      sessionId: original.sessionId,
+      requestId: original.requestId,
+      status: 'stopped'
+    })
+  })
+
+  it('keeps just five failed archives, retries cleanly and never reacquires a capture lease', async () => {
+    mockRealtimeProvider()
+    runtime.recordVoiceTurn.mockReset().mockReturnValue({ messageId: 'msg-turn' })
+    runtime.recordVoiceSessionMarker
+      .mockReset()
+      .mockImplementation((input: { status: string }) =>
+        input.status === 'started' ? { messageId: 'msg-start' } : null
+      )
+    const ids = Array.from({ length: 6 }, () => randomUUID())
+    for (const sessionId of ids) {
+      await startRealtime(a, sessionId, `agent-session:${sessionId}`)
+      await expect(
+        service.endRealtime(a, {
+          sessionId,
+          turns: [{ id: 'user', role: 'user', text: sessionId, timestamp: 1 }]
+        })
+      ).resolves.toEqual({ persistFailed: true })
+    }
+    await expect(service.endRealtime(a, { sessionId: ids[0] })).rejects.toThrow()
+    const sessionId = ids[1]
+    runtime.recordVoiceSessionMarker.mockReturnValueOnce({ messageId: 'saved' })
+    await expect(service.endRealtime(a, { sessionId })).resolves.toEqual({ persistedMessageId: 'saved' })
+    await expect(service.endRealtime(a, { sessionId })).rejects.toMatchObject({ reason: 'invalid_request' })
+    expect(runtime.sleepHolds.size).toBe(0)
+  })
+
+  it('persists incrementally recorded turns on unexpected teardown', async () => {
+    mockRealtimeProvider()
+    runtime.recordVoiceTurn.mockReset().mockReturnValue({ messageId: 'msg-turn-1' })
+    runtime.recordVoiceSessionMarker.mockReset().mockReturnValue({ messageId: 'msg-crash-1' })
+    const sessionId = randomUUID()
+    await startRealtime(a, sessionId, `agent-session:${sessionId}`)
+    service.recordRealtimeTurn(a, {
+      sessionId,
+      turn: { id: 'turn-rtc-1', role: 'user', text: 'Remember this before closing', timestamp: 1 }
+    })
+    ;(a.webContents as unknown as EventEmitter).emit('destroyed')
+    await vi.waitFor(() =>
+      expect(runtime.recordVoiceSessionMarker).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId, status: 'stopped' })
+      )
+    )
+    expect(runtime.recordVoiceTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId,
+        turnId: 'turn-rtc-1',
+        text: 'Remember this before closing'
+      })
+    )
   })
 
   it('allows microphone capture only for the current recording owner and exact trusted audio request', async () => {
@@ -2495,4 +2725,50 @@ describe('VoiceSessionService file and admission contract', () => {
     await expect(pendingLookup).rejects.toMatchObject({ reason: 'aborted' })
     expect(stalledSignal?.aborted).toBe(true)
   })
+
+  it.each([WindowType.SelectionAgent, WindowType.QuickAssistant])(
+    'rejects startRealtime from non-conversation %s windows',
+    async (type) => {
+      managedWindows.get(a.windowId)!.type = type
+      await expect(
+        service.startRealtime(a, {
+          sessionId: randomUUID(),
+          modelId: createUniqueModelId('openai', 'gpt-realtime'),
+          preferWebRtc: true
+        })
+      ).rejects.toMatchObject({ reason: 'forbidden_owner' })
+    }
+  )
+
+  it.each([WindowType.Main, WindowType.SubWindow])(
+    'allows startRealtime from conversation %s windows',
+    async (type) => {
+      const subOwner = owner()
+      managedWindows.get(subOwner.windowId)!.type = type
+      const realtimeConnect = vi.fn(async () => ({ sessionId: 'rt-ok', transport: 'ws' as const }))
+      const realtimeMod = await import('../realtimeSession')
+      const spy = vi.spyOn(realtimeMod, 'createRealtimeSession').mockReturnValue({
+        connect: realtimeConnect,
+        sendAudio: vi.fn(),
+        interrupt: vi.fn(),
+        work: vi.fn(),
+        recordTurn: vi.fn(),
+        archive: undefined,
+        persist: vi.fn(() => ({})),
+        close: vi.fn(async () => undefined)
+      })
+      try {
+        await expect(
+          service.startRealtime(subOwner, {
+            sessionId: 'rt-ok',
+            modelId: createUniqueModelId('openai', 'gpt-realtime'),
+            preferWebRtc: false
+          })
+        ).resolves.toEqual({ sessionId: 'rt-ok', transport: 'ws' })
+        expect(realtimeConnect).toHaveBeenCalledTimes(1)
+      } finally {
+        spy.mockRestore()
+      }
+    }
+  )
 })

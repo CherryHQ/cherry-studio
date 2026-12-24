@@ -35,3 +35,6 @@ export type { AutoReadCompletion, AutoReadResult } from './AutoReadService'
 
 export { enumerateAudioDeviceGroups, enumerateMicrophones, subscribeMicrophoneChanges } from './microphoneDevices'
 export type { MicrophoneDevice } from './microphoneDevices'
+
+export { RealtimeVoiceController } from './RealtimeVoiceController'
+export type { RealtimeVoiceOptions, RealtimeVoiceSnapshot } from './RealtimeVoiceController'
