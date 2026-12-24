@@ -26,7 +26,6 @@ const originalResizeObserver = globalThis.ResizeObserver
 vi.mock('@cherrystudio/ui', () => ({
   Button: ({ children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string; size?: string }) => {
     const { variant, size, type = 'button', ...buttonProps } = props
-    void size
 
     return (
       <button type={type} data-variant={variant} {...buttonProps}>
@@ -34,6 +33,11 @@ vi.mock('@cherrystudio/ui', () => ({
       </button>
     )
   },
+  FloatingSurface: ({ children, ref, ...props }: React.ComponentProps<'div'>) => (
+    <div ref={ref} data-slot="floating-surface" {...props}>
+      {children}
+    </div>
+  ),
   Input: ({ ref, ...props }: InputHTMLAttributes<HTMLInputElement> & { ref?: RefObject<HTMLInputElement | null> }) => (
     <input ref={ref} {...props} />
   ),
@@ -51,6 +55,7 @@ vi.mock('@cherrystudio/ui', () => ({
     collisionPadding,
     portalContainer,
     forceMount,
+    surface,
     onInteractOutside,
     ...props
   }: {
@@ -62,10 +67,10 @@ vi.mock('@cherrystudio/ui', () => ({
     collisionPadding?: number
     portalContainer?: unknown
     forceMount?: unknown
+    surface?: string
     onInteractOutside?: (event: unknown) => void
   }) => {
     popoverContentProps.push({ align, side, sideOffset, collisionPadding, portalContainer })
-    void forceMount
     if (onInteractOutside) interactOutsideHandlers.push(onInteractOutside)
     const event = {
       preventDefault: vi.fn(() => {

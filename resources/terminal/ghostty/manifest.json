@@ -1,0 +1,8 @@
+{
+  "ghosttyRevision": "90c60853de95b1131cb560f443e429b22950bf1f",
+  "zigVersion": "0.17.1",
+  "sha256": {
+    "ghostty-vt.wasm": "6a652c7f16eddc4b4edcf05410cb7c290cca8c52590a73f925450e4f9136f51a",
+    "ghostty-write-pty.wasm": "9de9e1bf2d583f06a2a14bba69a7a9a91f729f2f2d7f7a0c3bd80ccd61e1f10e"
+  }
+}

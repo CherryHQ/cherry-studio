@@ -19,6 +19,7 @@ import { binaryRequestSchemas } from '@shared/ipc/schemas/binary'
 import { BinaryManager } from '../BinaryManager'
 
 vi.mock('@main/utils/commandResolver', () => ({
+  findAllCommandsInEnv: vi.fn(async () => []),
   findCommandInShellEnv: vi.fn(async () => null),
   findExecutable: vi.fn(() => null),
   findMiseExecutable: vi.fn(async () => null)
@@ -343,7 +344,7 @@ describe('BinaryManager installed sizes', () => {
   it('M6 caps scans across batches at two, dedupes flights and leaves snapshots and install unblocked', async () => {
     const fd = await install('fd')
     const gh = await install('gh')
-    const rtk = await install('rtk')
+    const rg = await install('rg')
     const release = deferred()
     const twoReached = deferred()
     const opendir = fsp.opendir.bind(fsp)
@@ -367,18 +368,18 @@ describe('BinaryManager installed sizes', () => {
     const first = manager.getToolInstalledSizes(['fd', 'gh'])
     await twoReached.promise
     const duplicate = manager.getToolInstalledSizes(['fd'])
-    const queued = manager.getToolInstalledSizes(['rtk'])
+    const queued = manager.getToolInstalledSizes(['rg'])
     await vi.waitFor(() => expect((manager as any).installedSizeFlights.size).toBe(3))
     expect((await manager.getToolSnapshots(['fd'])).fd.availability.source).toBe('mise')
     await manager.installByName({ name: 'fd', targetVersion: '2.0.0' })
     release.resolve()
     expect(await first).toEqual({ fd: null, gh: null })
     expect(await duplicate).toEqual({ fd: null })
-    expect(await queued).toEqual({ rtk: null })
+    expect(await queued).toEqual({ rg: null })
     expect(maximum).toBe(2)
     expect(opened.filter((candidate) => candidate === fd)).toHaveLength(1)
     expect(opened).toContain(gh)
-    expect(opened).not.toContain(rtk)
+    expect(opened).not.toContain(rg)
     expect(await manager.getToolInstalledSizes(['fd'])).toEqual({ fd: 21 })
   })
 

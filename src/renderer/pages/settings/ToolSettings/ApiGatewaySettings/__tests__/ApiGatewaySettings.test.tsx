@@ -54,13 +54,8 @@ vi.mock('@renderer/components/CopyButton', () => ({
     textToCopy: string
     successFeedback?: 'toast' | 'icon'
   }) => {
-    void successFeedback
     return <button type="button" data-copy-text={textToCopy} {...props} />
   }
-}))
-
-vi.mock('@renderer/components/icons/GatewayIcon', () => ({
-  GatewayIcon: () => <span />
 }))
 
 vi.mock('@renderer/components/SettingsPrimitives', async (importOriginal) => ({
@@ -118,7 +113,6 @@ describe('ApiGatewaySettings', () => {
     useApiGatewayMock.mockReturnValue({ ...gatewayState(), setApiGatewayConfig })
     render(<ApiGatewaySettings />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     const field = screen.getByLabelText('apiGateway.fields.port.label')
     fireEvent.change(field, { target: { value } })
     fireEvent.blur(field)
@@ -133,7 +127,6 @@ describe('ApiGatewaySettings', () => {
     useApiGatewayMock.mockReturnValue({ ...gatewayState(), setApiGatewayConfig })
     render(<ApiGatewaySettings />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     const field = screen.getByLabelText('apiGateway.fields.port.label')
     fireEvent.change(field, { target: { value: '' } })
     fireEvent.blur(field)
@@ -148,7 +141,6 @@ describe('ApiGatewaySettings', () => {
     useApiGatewayMock.mockReturnValue({ ...gatewayState(), setApiGatewayConfig })
     render(<ApiGatewaySettings />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     const field = screen.getByLabelText('apiGateway.fields.port.label')
     fireEvent.change(field, { target: { value: '8080' } })
     fireEvent.blur(field)

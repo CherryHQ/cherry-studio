@@ -277,6 +277,14 @@ describe('Browser data cleanup', () => {
     expect(browserHistoryService.list({ offset: 0, limit: 10 }).items).toEqual([])
   })
 
+  it('accepts browser data operations again after a lifecycle restart', async () => {
+    browserHistoryService.record({ url: 'https://example.com/', title: 'Existing visit', visitedAt: 1 })
+    await service._doStop()
+    await service._doInit()
+    await service.clearData('history')
+    expect(browserHistoryService.list({ offset: 0, limit: 10 }).items).toEqual([])
+  })
+
   it('clears rebuildable agent-browser caches while preserving persistent website data', async () => {
     const profile = session.fromPartition('persist:agent-browser')
     const data = new Set(['http', 'cacheStorage', 'shader', 'code', 'cookies', 'indexedDB', 'localStorage'])

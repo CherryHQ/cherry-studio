@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 
 import { Avatar, AvatarFallback, EmojiIcon, Skeleton } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
-import { SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
+import { MetricSparkline, SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
@@ -142,40 +142,6 @@ export function MetricStripSkeleton() {
           <Skeleton className="h-20 rounded-md" />
         </div>
       ))}
-    </div>
-  )
-}
-
-export function MetricSparkline({ values }: { values: number[] }) {
-  const recentValues = values.slice(-64)
-  const maxValue = Math.max(...recentValues, 0)
-  const minValue = Math.min(...recentValues, maxValue)
-  const width = 48
-  const height = 32
-  const xStep = recentValues.length > 1 ? width / (recentValues.length - 1) : width
-
-  const points = recentValues
-    .map((value, index) => {
-      const ratio = maxValue === minValue ? 0.5 : (value - minValue) / (maxValue - minValue)
-      const x = index * xStep
-      const y = height - ratio * (height - 4) - 2
-
-      return `${x},${y}`
-    })
-    .join(' ')
-
-  return (
-    <div className="flex h-8 w-12 shrink-0 items-center" aria-hidden>
-      <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="h-8 w-full text-primary">
-        <polyline
-          points={points}
-          fill="none"
-          stroke="currentColor"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          strokeWidth="2"
-        />
-      </svg>
     </div>
   )
 }
