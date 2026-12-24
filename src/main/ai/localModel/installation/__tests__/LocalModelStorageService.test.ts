@@ -61,7 +61,10 @@ afterEach(() => {
 })
 
 describe('GGUF installation identity', () => {
-  const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+  const source = LocalModelReleaseSchema.parse({
+    ...bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!,
+    engine: 'node-llama-cpp'
+  })
   const storage = localModelStorageService
   function release(contents: string) {
     return {
@@ -432,6 +435,7 @@ describe('chatDownloadSize', () => {
 
     expect(chatDownloadSize(chatBundle, [])).toEqual({
       weights: total,
+      downloadPlan: { weights: total, projector: 0, decoder: 0, runtime: 0, accelerator: 0 },
       archives: 0,
       extracted: 0
     })
@@ -444,6 +448,7 @@ describe('chatDownloadSize', () => {
     )
     expect(chatDownloadSize(chatBundle, [])).toEqual({
       weights: total - chunkBytes,
+      downloadPlan: { weights: total - chunkBytes, projector: 0, decoder: 0, runtime: 0, accelerator: 0 },
       archives: 0,
       extracted: 0
     })
@@ -454,6 +459,7 @@ describe('chatDownloadSize', () => {
     )
     expect(chatDownloadSize(chatBundle, [])).toEqual({
       weights: total,
+      downloadPlan: { weights: total, projector: 0, decoder: 0, runtime: 0, accelerator: 0 },
       archives: 0,
       extracted: 0
     })

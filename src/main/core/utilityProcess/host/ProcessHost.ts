@@ -167,6 +167,10 @@ export class ProcessHost<Contract extends UtilityProcessContract, InitData> {
 
   // ─── Public API (mirrored 1:1 by UtilityProcessClient) ───
 
+  get isRunning(): boolean {
+    return this.live?.phase === 'ready'
+  }
+
   async request<M extends keyof Contract['methods'] & string>(
     method: M,
     input: Contract['methods'][M]['input'],

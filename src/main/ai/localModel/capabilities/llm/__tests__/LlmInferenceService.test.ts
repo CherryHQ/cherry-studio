@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { LocalModelReleaseSchema } from '@cherrystudio/provider-registry'
+
+import { materializeChatModel } from '../../../installation/modelBundles'
 import { chatCandidates } from '../../../installation/modelResolution'
 import type * as ChatSettingsModule from '../chatSettings'
+import type * as HardwareModule from '../hardware'
 
 const { clientRequestMock, clientStopMock, clientWithStoppedMock, clientSetIdleTimeoutMock } = vi.hoisted(() => ({
   clientRequestMock: vi.fn(),
@@ -23,6 +27,7 @@ vi.mock('@application', async () => {
     if (name === 'UtilityProcessManager') {
       return {
         register: vi.fn(),
+        isRunning: () => true,
         client: () => ({
           request: clientRequestMock,
           stop: clientStopMock,
@@ -37,15 +42,26 @@ vi.mock('@application', async () => {
   return factory
 })
 
-vi.mock('../../../acquisition/llamaAcceleration', () => ({ detectLlamaAcceleration: async () => 'cuda' }))
+const probe = vi.hoisted(() => vi.fn())
+vi.mock('../hardware', async (original) => ({
+  ...(await original<typeof HardwareModule>()),
+  probeChatHost: probe
+}))
+vi.mock('../../../acquisition/llamaAcceleration', () => ({ availableLlamaAccelerators: () => ['cuda', 'vulkan'] }))
 const hasAccelerator = vi.hoisted(() => vi.fn(() => false))
 
 vi.mock('../../../installation/LocalModelStorageService', () => ({
   localModelStorageService: {
-    getInstallation: (id: string) =>
-      id === MLX_MODEL || id === MODEL_A || id === MODEL_B || id === 'lfm2.5-1.2b-q4_k_m'
-        ? chatCandidates().get(id)
-        : undefined,
+    getInstallation: (id: string) => {
+      if (id === 'lfm2.5-1.2b-q4_k_m') {
+        // Existing text-only installations remain pinned to their original engine.
+        return materializeChatModel(
+          LocalModelReleaseSchema.parse({ ...chatCandidates().get(id)!.bundle.release, engine: 'node-llama-cpp' })
+        )
+      }
+      if (id === MLX_MODEL || id === MODEL_A || id === MODEL_B) return chatCandidates().get(id)
+      return undefined
+    },
     isCommitted: () => true,
     resolveInstalledDir: () => '/models/chat'
   }
@@ -87,7 +103,7 @@ vi.mock('../chatSettings', async (importOriginal) => {
   }
 })
 
-const { LlmInferenceService, llmInferenceProcess } = await import('../LlmInferenceService')
+const { LlmInferenceService } = await import('../LlmInferenceService')
 const service = new LlmInferenceService()
 
 beforeEach(async () => {
@@ -108,7 +124,10 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
     expect(input.bindingPath).toBe(engine === 'mlx' ? '/bins/mlx-node' : undefined)
     expect(input.executable).toBe(engine === 'llama-server' ? '/bins/llama-server' : undefined)
     if (engine === 'mlx') expect(input.modelPath).toMatch(/model\.safetensors$/)
-    if (engine === 'llama-server') expect(input.projector).toMatch(/mmproj/i)
+    if (engine === 'llama-server') {
+      expect(input.projector).toMatch(/mmproj/i)
+      expect(input.imageMinTokens).toBe(512)
+    }
   })
 
   it('rejects an available but uncommitted chat model before launching inference', async () => {
@@ -118,29 +137,27 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
     expect(clientRequestMock).not.toHaveBeenCalled()
   })
 
-  it('restarts once on the next request when CUDA becomes complete for the resident model', async () => {
-    const platform = process.platform
-    Object.defineProperty(process, 'platform', { value: 'linux' })
-    try {
-      const backends: unknown[] = []
-      clientRequestMock.mockImplementation(async () => {
-        if (backends.length === clientStopMock.mock.calls.length)
-          backends.push((await llmInferenceProcess.createInitData!()).backend)
-        return { finishReason: 'stop' }
-      })
-      const generate = () =>
-        service.generate('lfm2.5-1.2b-q4_k_m', { messages: [], thinking: false }, { onEvent: vi.fn() })
-      await generate()
-      hasAccelerator.mockReturnValue(true)
-      await generate()
-      await generate()
-      expect(clientStopMock).toHaveBeenCalledOnce()
-      expect(backends).toEqual([false, 'cuda'])
-    } finally {
-      Object.defineProperty(process, 'platform', { value: platform })
+  it('checks the live budget at allocation time and requires the selected accelerator', async ({ onTestFinished }) => {
+    vi.stubGlobal('process', { ...process, platform: 'linux', arch: 'x64' })
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
       hasAccelerator.mockReturnValue(false)
       clientRequestMock.mockReset()
-    }
+    })
+    const gpu = { kind: 'dedicated', totalBytes: 16 * 1024 ** 3, freeBytes: 8 * 1024 ** 3 }
+    probe.mockResolvedValue({ backend: 'cuda', gpuMemory: gpu })
+    clientRequestMock.mockImplementation(async (_method, _input, options) => {
+      const plan = await options.onHostCall('prepareLoad')
+      expect(plan.backend).toBe('cuda')
+      return { finishReason: 'stop' }
+    })
+    const generate = () =>
+      service.generate('lfm2.5-1.2b-q4_k_m', { messages: [], thinking: false }, { onEvent: vi.fn() })
+    await expect(generate()).rejects.toThrow(/accelerator|runtime/i)
+    hasAccelerator.mockReturnValue(true)
+    await expect(generate()).resolves.toMatchObject({ finishReason: 'stop' })
+    gpu.freeBytes = 0
+    await expect(generate()).rejects.toThrow(/budget/i)
   })
 
   it('publishes capped context size on allocation even if the first prompt fails, and does not leak context_info to callers', async () => {

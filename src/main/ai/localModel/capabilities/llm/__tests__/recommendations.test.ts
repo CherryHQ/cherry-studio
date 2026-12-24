@@ -5,6 +5,7 @@ import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 import {
   type RecommendationHost,
   type OfficialProfile,
+  bestQuants,
   matchOfficialProfile,
   resolveEffectiveChatFit,
   recommendationsFor
@@ -173,35 +174,14 @@ describe('matchOfficialProfile', () => {
   })
 })
 
-describe('resolveEffectiveChatFit', () => {
-  it('prefers cloud fit unless raw weights hit physical memory limit, and falls back locally when cloud fit is absent', () => {
-    expect(
-      resolveEffectiveChatFit({
-        cloudFit: 'recommended',
-        localFit: 'unverified',
-        weightBytes: 3_400_000_000,
-        totalMemoryPoolBytes: 34_000_000_000
-      })
-    ).toEqual({ fit: 'recommended', fitSource: 'cloud' })
-
-    expect(
-      resolveEffectiveChatFit({
-        cloudFit: 'recommended',
-        localFit: 'not_recommended',
-        weightBytes: 40_000_000_000,
-        totalMemoryPoolBytes: 34_000_000_000
-      })
-    ).toEqual({ fit: 'not_recommended', fitSource: 'cloud' })
-
-    expect(
-      resolveEffectiveChatFit({
-        cloudFit: null,
-        localFit: 'runnable',
-        weightBytes: 6_000_000_000,
-        totalMemoryPoolBytes: 34_000_000_000
-      })
-    ).toEqual({ fit: 'runnable', fitSource: 'local' })
+it('uses cloud ratings only within local safety and certainty limits', () => {
+  expect(resolveEffectiveChatFit('unverified', 'recommended')).toEqual({ fit: 'unverified', fitSource: 'local' })
+  expect(resolveEffectiveChatFit('not_recommended', 'recommended')).toEqual({
+    fit: 'not_recommended',
+    fitSource: 'local'
   })
+  expect(resolveEffectiveChatFit('recommended', 'runnable')).toEqual({ fit: 'runnable', fitSource: 'cloud' })
+  expect(resolveEffectiveChatFit('runnable', null)).toEqual({ fit: 'runnable', fitSource: 'local' })
 })
 
 it('recommends the text-only MiniCPM5 release on a matching offline host', () => {
@@ -222,5 +202,21 @@ it('matches amd-890m-64g on linux x64 and prioritizes its top recommendations', 
   const recs = recommendationsFor(host, bundledLocalModels)
   expect(recs.get('qwen3.6-35b-a3b-iq4_xs')).toMatchObject({ fit: 'recommended', priority: 1 })
   expect(recs.get('qwen3.5-4b-ud-q4_k_xl')).toMatchObject({ fit: 'recommended', priority: 2 })
-  expect(recs.get('lfm2.5-1.2b-q4_k_m')?.priority).toBeUndefined()
+  const small = recs.get('lfm2.5-1.2b-q4_k_m')
+  expect(small?.priority).toBeUndefined()
+  expect(small?.fit).toBe('runnable')
+})
+
+it('selects one compatible quant per model and rejects low-bit releases even with top priority', () => {
+  const base = { modelId: 'example', tuned: false, mlx: false, weightBytes: 100 }
+  expect([
+    ...bestQuants([
+      { ...base, id: 'best', quant: 'UD-IQ2_XS', priority: 1 },
+      { ...base, id: 'example-iq1_s', priority: 1 },
+      { ...base, id: 'light', quant: 'Q3', weightBytes: 50 },
+      { ...base, id: 'standard', quant: 'Q4' },
+      { ...base, id: 'other', modelId: 'second', quant: 'Q6' },
+      { ...base, id: 'apple', modelId: 'second', quant: '4bit', mlx: true }
+    ])
+  ]).toEqual(['apple', 'standard'])
 })

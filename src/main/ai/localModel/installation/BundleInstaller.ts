@@ -27,6 +27,8 @@ interface InstallationAttempt {
   resolvePreference: ResolveDownloadSourcePreference
   onProgress: PublishLocalModelStatus
   startupSweep?: Promise<void>
+  cpuOnly?: boolean
+  repairAccelerator?: boolean
   replaceRelease?: (commit: () => Promise<void>) => Promise<void>
 }
 
@@ -62,7 +64,7 @@ export async function installBundle(attempt: InstallationAttempt): Promise<Insta
 
   let installed = false
   try {
-    if (target.task === 'llm') localModelStorageService.finishAttempt(target)
+    if (target.task === 'llm' && !attempt.repairAccelerator) localModelStorageService.finishAttempt(target)
     installed =
       localModelStorageService.scanBundleFiles(target).status === 'installed' &&
       localModelStorageService.isCommitted(target) &&
@@ -72,6 +74,7 @@ export async function installBundle(attempt: InstallationAttempt): Promise<Insta
   }
   releaseReservations?.()
 
+  if (attempt.repairAccelerator && signal.aborted) return { kind: 'cancelled', target }
   if (installed && (!failure || signal.aborted)) return { kind: 'installed', target }
   if (signal.aborted) {
     return { kind: 'cancelled', target }
@@ -113,9 +116,13 @@ async function performDownload(
 ): Promise<void> {
   const { target: bundle, signal, onProgress } = attempt
   const pending = localModelStorageService.pendingBundleFiles(bundle)
-  const backend = bundle.task === 'llm' ? await detectLlamaAcceleration() : undefined
+  const backend =
+    bundle.task === 'llm' && !attempt.cpuOnly ? await detectLlamaAcceleration(bundle.runtime.engine) : undefined
   signal.throwIfAborted()
   const plans = runtimeArtifactManager.plan(requiredArtifacts(bundle.runtime), backend)
+  if (attempt.repairAccelerator && (pending.length || !backend || !runtimeReady(bundle))) {
+    throw new Error('Cannot repair acceleration without the installed release')
+  }
   if (bundle.task === 'llm') {
     await checkChatDownloadSpace(bundle, pending, plans)
     signal.throwIfAborted()
@@ -133,14 +140,17 @@ async function performDownload(
   }
   const advance = (fraction: number) => report({ percent: Math.round((100 * fraction) / totalWeight) })
 
-  for (const plan of plans) {
+  for (const [index, plan] of plans.entries()) {
     signal.throwIfAborted()
-    report({ stage: 'runtime' })
+    report({ stage: 'runtime', runtimePercent: Math.round((100 * index) / plans.length) })
     const base = doneWeight
     await runtimeArtifactManager.ensure(
       plan,
       signal,
-      (fraction) => advance(base + SHARED_ARTIFACT_WEIGHT * fraction),
+      (fraction) => {
+        progress.runtimePercent = Math.round((100 * (index + fraction)) / plans.length)
+        advance(base + SHARED_ARTIFACT_WEIGHT * fraction)
+      },
       registryOrder
     )
     doneWeight += SHARED_ARTIFACT_WEIGHT
@@ -148,21 +158,24 @@ async function performDownload(
   }
 
   signal.throwIfAborted()
+  if (attempt.repairAccelerator) return
   if (bundle.task === 'llm') await localModelStorageService.beginRelease(bundle)
   if (pending.length > 0) {
     signal.throwIfAborted()
-    report({ stage: 'weights' })
     const base = doneWeight
+    let resumedWeight = 0
     const installDir = localModelStorageService.bundleInstallDir(bundle)
     const totalPendingBytes = pending.every((file) => 'sizeBytes' in file && file.sizeBytes !== undefined)
       ? pending.reduce((sum, file) => {
           const size = 'sizeBytes' in file && file.sizeBytes !== undefined ? file.sizeBytes : 0
           const reusable = file.derivation
             ? 0
-            : Math.min(size, resumablePartialBytesSync(path.join(installDir, file.relPath), file.sha256))
-          return sum + Math.max(0, size - reusable)
+            : resumablePartialBytesSync(path.join(installDir, file.relPath), file.sha256, undefined, size)
+          if (size > 0) resumedWeight += file.weight * (reusable / size)
+          return sum + size - reusable
         }, 0)
       : undefined
+    report({ stage: 'weights', percent: Math.round((100 * (base + resumedWeight)) / totalWeight) })
     const samples: Array<{ at: number; bytes: number }> = []
     let reusableTransferredBytes = 0
     let lastSpeedPublishAt = 0

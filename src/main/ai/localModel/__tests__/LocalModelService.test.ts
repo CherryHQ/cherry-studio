@@ -22,6 +22,7 @@ import { chatCandidates } from '../installation/modelResolution'
 import type * as ResourcesModule from '../installation/modelResources'
 import type * as RuntimeModule from '../installation/RuntimeArtifactManager'
 
+const residentPlan = vi.hoisted(() => vi.fn())
 const EMBEDDING = 'qwen3-embedding-0.6b'
 const OCR = 'pp-ocrv6-medium'
 const ASR = 'funasr-nano-int8'
@@ -91,6 +92,7 @@ vi.mock('@application', async () => {
       return { removeModelThen: (_id: string, after: () => Promise<unknown>) => terminateOcrRuntime(after) }
     if (name === 'LlmInferenceService')
       return {
+        getResidentPlan: residentPlan,
         removeModelThen: (_id: string, after: () => Promise<unknown>) => after(),
         replaceModelThen: (_id: string, _signal: AbortSignal, commit: () => Promise<void>) => commit()
       }
@@ -297,21 +299,102 @@ it('reports the machine the fit ratings were computed for, falling back to CPU w
     gpuVendor: 'amd',
     npu: 'Test NPU'
   })
-  // Exactly one engine is in use, and it is the backend the ratings were computed for.
-  expect(host.engines.filter(({ status }) => status === 'active')).toEqual([
-    { backend: host.backend, status: 'active' }
-  ])
+  expect(host.engines.filter(({ status }) => status === 'active')).toEqual([])
+  expect(host.engines).toContainEqual({ backend: host.backend, status: 'available' })
 })
 
-it('prefers cached cloud recommendations with OOM safety floor, falls back locally for unrated models', async () => {
+it.for([
+  {
+    gpuName: 'Strix [Radeon 880M / 890M]',
+    platform: 'linux',
+    total: 58,
+    free: 36,
+    expected: ['qwen3.6-35b-a3b-iq4_xs', 'qwen3.5-4b-ud-q4_k_xl', 'qwen3.5-9b-q4_0']
+  },
+  {
+    gpuName: 'Radeon 880M',
+    platform: 'win32',
+    total: 31,
+    free: 12,
+    expected: ['qwen3.5-4b-ud-iq3_xxs', 'qwen3.5-9b-q4_0']
+  }
+])(
+  'ranks only fitting desktop presets on $gpuName',
+  async ({ gpuName, platform, total, free, expected }, { onTestFinished }) => {
+    const gib = 1024 ** 3
+    const acceleration = await import('../acquisition/llamaAcceleration')
+    vi.stubGlobal('process', { ...process, platform, arch: 'x64', availableMemory: () => free * gib })
+    const mocks = [
+      vi.spyOn(os, 'totalmem').mockReturnValue(total * gib),
+      vi.spyOn(acceleration, 'detectLlamaAcceleration').mockResolvedValue('vulkan'),
+      vi.spyOn(acceleration, 'availableLlamaAccelerators').mockReturnValue(['vulkan']),
+      vi.spyOn(acceleration, 'readGpu').mockResolvedValue({ name: gpuName, vendor: 'amd' }),
+      vi.spyOn(acceleration, 'readLlamaGpuMemory').mockResolvedValue({ kind: 'shared' })
+    ]
+    onTestFinished(() => {
+      for (const mock of mocks) mock.mockRestore()
+      vi.unstubAllGlobals()
+    })
+    const { models } = await localModelService.listModels()
+    const choices = models
+      .filter((model) => model.memory?.fit === 'recommended')
+      .sort((a, b) => (a.priority ?? Infinity) - (b.priority ?? Infinity))
+    expect(choices.map((model) => model.id)).toEqual(expected)
+    expect(choices.every((model) => model.memory?.backend === 'vulkan' && model.memory.contextSize === 32768)).toBe(
+      true
+    )
+    if (total === 31)
+      expect(models.find((model) => model.id === 'gemma-4-12b-it-q4_k_m')?.memory?.fit).toBe('not_recommended')
+  }
+)
+
+it('does not charge an already loaded model against its own remaining free memory', async ({ onTestFinished }) => {
+  const id = 'qwen3.6-35b-a3b-iq4_xs'
+  vi.stubGlobal('process', { ...process, platform: 'linux', arch: 'x64', availableMemory: () => 1024 ** 3 })
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  const { releaseId, release } = chatCandidates().get(id)!.bundle
+  const memory = {
+    mode: 'balanced',
+    fit: 'recommended',
+    slots: 4,
+    contextSize: release.contextSize,
+    backend: 'vulkan',
+    bytes: 22 * 1024 ** 3,
+    budgetBytes: 27 * 1024 ** 3
+  }
+  residentPlan.mockReturnValueOnce({ id, releaseId, memory })
+  const running = await localModelService.listModels()
+  expect(running.host.engines).toContainEqual({ backend: 'vulkan', status: 'active' })
+  expect(running.models.find((model) => model.id === id)?.memory).toMatchObject({
+    bytes: memory.bytes,
+    slots: 4,
+    backend: 'vulkan',
+    budgetBytes: memory.budgetBytes
+  })
+  for (const plan of [
+    undefined,
+    { id, releaseId: 'old', memory },
+    { id, releaseId, memory: { ...memory, contextSize: 4096 } }
+  ]) {
+    residentPlan.mockReturnValueOnce(plan)
+    const { models } = await localModelService.listModels()
+    expect(models.find((model) => model.id === id)?.memory?.fit).toBe('not_recommended')
+  }
+})
+
+it('keeps cloud priorities within the current unified-memory budget', async ({ onTestFinished }) => {
+  vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', availableMemory: () => 15 * 1024 ** 3 })
+  const total = vi.spyOn(os, 'totalmem').mockReturnValue(32 * 1024 ** 3)
+  onTestFinished(() => {
+    total.mockRestore()
+    vi.unstubAllGlobals()
+  })
   const cachedSpy = vi.spyOn(recommendations, 'recommendationsFor').mockReturnValueOnce(
     new Map([
       ['qwen3.5-9b-q4_k_m', { id: 'qwen3.5-9b-q4_k_m', fit: 'recommended', priority: 1, contextSize: 32_768 }],
-      [
-        // Weight (~102 GB) exceeds host memory unless running on a 128 GB+ machine; OOM guard overrides if smaller.
-        'gpt-oss-20b-mxfp4',
-        { id: 'gpt-oss-20b-mxfp4', fit: 'recommended', priority: 2 }
-      ]
+      ['gpt-oss-20b-mxfp4', { id: 'gpt-oss-20b-mxfp4', fit: 'recommended', priority: 2 }]
     ])
   )
 
@@ -337,11 +420,10 @@ it('prefers cached cloud recommendations with OOM safety floor, falls back local
   expect(unratedFourB).toMatchObject({ fitSource: 'local' })
 
   const twentyB = models.find((m) => m.id === 'gpt-oss-20b-mxfp4')
-  const expectedTwentyBFit = 12_109_566_624 >= os.totalmem() ? 'not_recommended' : 'recommended'
-  expect(twentyB).toMatchObject({ memory: { fit: expectedTwentyBFit } })
+  expect(twentyB).toMatchObject({ priority: undefined, fitSource: 'local', memory: { fit: 'not_recommended' } })
 })
 
-it('keeps the MiniCPM5 rating stable when other apps consume unified memory', async ({ onTestFinished }) => {
+it('withdraws the MiniCPM5 recommendation while another app consumes unified memory', async ({ onTestFinished }) => {
   vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', availableMemory: () => 6 * 1024 ** 3 })
   onTestFinished(() => {
     vi.unstubAllGlobals()
@@ -352,7 +434,7 @@ it('keeps the MiniCPM5 rating stable when other apps consume unified memory', as
   expect(host.availableBytes).toBe(6 * 1024 ** 3)
   expect(models.find(({ id }) => id === 'minicpm5-15b-a2.5b-q4_k_m')).toMatchObject({
     fitSource: 'local',
-    memory: { fit: 'recommended' }
+    memory: { fit: 'not_recommended' }
   })
 })
 
@@ -365,6 +447,12 @@ it('lists Qwen4 quantizations without a hardware recommendation and evaluates th
 })
 
 it('includes dynamic cloud GGUF models in listModels and resolves their bundle status', async ({ onTestFinished }) => {
+  vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', availableMemory: () => 64 * 1024 ** 3 })
+  const total = vi.spyOn(os, 'totalmem').mockReturnValue(96 * 1024 ** 3)
+  onTestFinished(() => {
+    total.mockRestore()
+    vi.unstubAllGlobals()
+  })
   const dynamicId = 'qwen4-35b-a3b-ud-q4_k_m'
   const release = LocalModelReleaseSchema.parse({
     modelId: 'qwen4',
@@ -468,7 +556,7 @@ it('lists independent releases and refreshes metadata only for matching weights 
     const output = localModelRequestSchemas['local_model.list'].output.parse(await localModelService.listModels())
     return output.models.find((model) => model.id === id)!
   }
-  const renamed = { ...release, name: 'New label', priority: 5, repoLinks: ['new/repo'] }
+  const renamed = { ...release, name: 'New label', fit: 'recommended' as const, priority: 5, repoLinks: ['new/repo'] }
   const same = await list([renamed])
   expect(same.display?.name).toBe(renamed.name)
   expect(same.priority).toBe(5)
@@ -498,7 +586,7 @@ it('lists independent releases and refreshes metadata only for matching weights 
 it('resumes a withdrawn download without using a committed release as a new download source', async () => {
   const source = chatCandidates().get('lfm2.5-1.2b-q4_k_m')!.bundle.release
   const id = 'withdrawn-gguf'
-  const installed = materializeChatModel({ ...source, id })
+  const installed = materializeChatModel(LocalModelReleaseSchema.parse({ ...source, id, engine: 'node-llama-cpp' }))
   const pending = materializeChatModel(LocalModelReleaseSchema.parse({ ...source, id, engine: 'llama-server' }))
   getInstallation.mockReturnValue(installed)
   const preference = vi.fn(async () => 'global-first' as const)
@@ -514,7 +602,7 @@ it('resumes a withdrawn download without using a committed release as a new down
   expect(scanBundleFiles).toHaveBeenLastCalledWith(installed.bundle)
 })
 
-it('reports CPU fallback only while the preferred GPU runtime is incomplete', async () => {
+it('retains hardware recommendations before the accelerator has downloaded', async () => {
   const acceleration = await import('../acquisition/llamaAcceleration')
   const { runtimeArtifactManager } = await import('../installation/RuntimeArtifactManager')
   const platform = process.platform
@@ -523,7 +611,7 @@ it('reports CPU fallback only while the preferred GPU runtime is incomplete', as
   const available = vi.spyOn(acceleration, 'availableLlamaAccelerators').mockReturnValue(['cuda'])
   const installed = vi.spyOn(runtimeArtifactManager, 'hasAccelerator').mockReturnValue(false)
   try {
-    expect((await localModelService.listModels()).host).toMatchObject({ backend: 'cpu', fellBackToCpu: true })
+    expect((await localModelService.listModels()).host).toMatchObject({ backend: 'cuda', fellBackToCpu: false })
     installed.mockReturnValue(true)
     expect((await localModelService.listModels()).host).toMatchObject({ backend: 'cuda', fellBackToCpu: false })
   } finally {
@@ -709,6 +797,49 @@ describe('installation coordination', () => {
     expect(localModelService.isModelReady(id)).toBe(true)
   })
 
+  it.for(['cancel', 'fail'])(
+    'keeps installed weights usable after GPU repair %s',
+    async (action, { onTestFinished }) => {
+      const id = 'lfm2.5-1.2b-q4_k_m'
+      const installed = chatCandidates().get(id)!
+      getInstallation.mockImplementation((key) => (key === id ? installed : undefined))
+      onDisk({ [id]: INSTALLED })
+      const { runtimeArtifactManager } = await import('../installation/RuntimeArtifactManager')
+      const { getRuntimeRelease, getSharedArtifact } = await import('../acquisition/runtimeArtifacts')
+      const artifact = getSharedArtifact('node-llama-cpp')
+      const archive = getRuntimeRelease(artifact)!.base
+      const plan = vi
+        .spyOn(runtimeArtifactManager, 'plan')
+        .mockReturnValue([{ artifact, steps: [{ archive, required: false }] }])
+      onTestFinished(() => {
+        plan.mockRestore()
+      })
+      const attempt = localModelService.download(
+        id,
+        async () => {
+          throw Object.assign(new Error('disk full'), { code: 'ENOSPC' })
+        },
+        { repairAccelerator: true }
+      )
+      if (action === 'cancel') {
+        await localModelService.cancel(id)
+        await expect(attempt).resolves.toBe('cancelled')
+      } else {
+        await expect(attempt).rejects.toThrow('disk full')
+        expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[id]?.errorCode).toBe(
+          'insufficient_disk'
+        )
+      }
+      expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[id]).toMatchObject({
+        status: 'ready',
+        percent: 100,
+        missingAccelerator: true
+      })
+      expect(localModelService.isModelReady(id)).toBe(true)
+      expect(localModelService.refreshStatus(id)).toEqual({ status: 'ready', missingAccelerator: true })
+    }
+  )
+
   it('shares cancellation across callers and clears the interruption after removal', async () => {
     const preference = vi.fn(() => new Promise<never>(() => {}))
     const first = localModelService.download(OCR, preference)
@@ -861,11 +992,33 @@ describe('installation coordination', () => {
 })
 
 describe('shared artifact cleanup', () => {
+  it('quotes only missing bytes for a runtime update and rejects a superseded release before transferring', async () => {
+    const id = 'lfm2.5-1.2b-q4_k_m'
+    const next = chatCandidates().get(id)!
+    const old = materializeChatModel(
+      LocalModelReleaseSchema.parse({ ...next.bundle.release, engine: 'node-llama-cpp' })
+    )
+    getInstallation.mockImplementation((key) => (key === id ? old : undefined))
+    localInstallationIds.mockReturnValue([id])
+    onDisk({ [id]: INSTALLED })
+    chatDownloadSize.mockReturnValue({ weights: 0, archives: 2400, extracted: 8000 })
+    const { models } = localModelRequestSchemas['local_model.list'].output.parse(await localModelService.listModels())
+    expect(models.find((model) => model.id === id)).toMatchObject({
+      updateBytes: 2400,
+      versions: { installed: { releaseId: old.bundle.releaseId }, available: { releaseId: next.bundle.releaseId } }
+    })
+    const preference = vi.fn(async () => 'global-first' as const)
+    await expect(localModelService.download(id, preference, { releaseId: old.bundle.releaseId })).rejects.toThrow(
+      /changed/
+    )
+    expect(preference).not.toHaveBeenCalled()
+  })
+
   it('collects the previous engine after a successful replacement', async () => {
     const id = 'lfm2.5-1.2b-q4_k_m'
     const target = chatCandidates().get(id)!
     const old = materializeChatModel(
-      LocalModelReleaseSchema.parse({ ...target.bundle.release, engine: 'llama-server' })
+      LocalModelReleaseSchema.parse({ ...target.bundle.release, engine: 'node-llama-cpp' })
     )
     getInstallation.mockImplementation((key) => (key === id ? old : undefined))
     onDisk({ [id]: INSTALLED })
@@ -876,7 +1029,7 @@ describe('shared artifact cleanup', () => {
     })
     await expect(localModelService.download(id, async () => 'global-first')).resolves.toBe('ready')
     expect(getInstallation(id)).toBe(target)
-    expect(removeArtifactIfUnused).toHaveBeenCalledWith('llama-server')
+    expect(removeArtifactIfUnused).toHaveBeenCalledWith('node-llama-cpp')
   })
 
   it('drops a runtime once no model has files on disk', async () => {

@@ -13,15 +13,23 @@ export const localModelHandlers: IpcHandlersFor<typeof localModelRequestSchemas>
       .getEffectiveContextSize(id, result.settings.contextSize)
     return effectiveContextSize !== undefined ? { ...result, effectiveContextSize } : result
   },
-  'local_model.set_chat_settings': async ({ id, settings }) => setLocalChatSettings(id, settings),
+  'local_model.set_chat_settings': async ({ id, settings }) => {
+    await setLocalChatSettings(id, settings)
+    if (settings.contextSize !== undefined || settings.memoryMode !== undefined) {
+      await application.get('LlmInferenceService').releaseStaleModel(id)
+    }
+  },
   'local_model.get_available_memory': async () => process.availableMemory(),
-  'local_model.get_runtime_info': async () => application.get('LocalModelService').getRuntimeInfo(),
+  'local_model.get_runtime_info': async () => ({
+    ...application.get('LocalModelService').getRuntimeInfo(),
+    activeChat: application.get('LlmInferenceService').getObservedRuntime()
+  }),
   'local_model.list': () => application.get('LocalModelService').listModels(),
   'local_model.get_status': async ({ id }) => application.get('LocalModelService').refreshStatus(id),
-  'local_model.download': async ({ id }) => ({
+  'local_model.download': async ({ id, ...options }) => ({
     result: await application
       .get('LocalModelService')
-      .download(id, () => resolveDownloadSourcePreference(regionService))
+      .download(id, () => resolveDownloadSourcePreference(regionService), options)
   }),
   'local_model.cancel': async ({ id }) => application.get('LocalModelService').cancel(id),
   'local_model.remove': async ({ id }) => application.get('LocalModelService').remove(id)

@@ -24,8 +24,19 @@ vi.mock('undici', () => ({
   }
 }))
 
-const { formatLlamaServerExitDiagnostic, generateMultimodal, stopMultimodalServer } =
-  await import('../multimodalServer')
+const {
+  formatLlamaServerExitDiagnostic,
+  generateMultimodal: generate,
+  stopMultimodalServer
+} = await import('../multimodalServer')
+
+function generateMultimodal(
+  input: LlamaServerGenerationRequest,
+  signal: AbortSignal,
+  emit: Parameters<typeof generate>[2]
+) {
+  return generate(input, signal, emit, async () => ({ backend: 'cpu', slots: 1 }))
+}
 
 function makeChildProcess() {
   const proc = new EventEmitter() as EventEmitter & {
@@ -58,6 +69,7 @@ const REQUEST: LlamaServerGenerationRequest = {
   engine: 'llama-server',
   executable: '/tmp/llama-server',
   projector: '/tmp/mmproj.gguf',
+  imageMinTokens: 512,
   ffmpegDir: '/tmp/ffmpeg'
 }
 
@@ -69,6 +81,118 @@ beforeEach(async () => {
 })
 
 describe('multimodalServer', () => {
+  it('recovers a reasoning-only stop after a tool result without exposing thought text or repeating the tool', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const requests: Record<string, unknown>[] = []
+    agentRequestMock.mockImplementation(async ({ path, body }) => {
+      if (path === '/props')
+        return { statusCode: 200, body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }) } }
+      const request = JSON.parse(body)
+      requests.push(request)
+      const delta = requests.length === 1 ? { reasoning_content: 'private draft' } : { content: '13' }
+      const frame = {
+        choices: [{ delta, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 200, completion_tokens: requests.length === 1 ? 20 : 1 }
+      }
+      return {
+        statusCode: 200,
+        body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+      }
+    })
+    const emit = vi.fn()
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        messages: [{ role: 'assistant', text: '', toolCalls: [{ name: 'read', params: {}, result: '18 - 5' }] }],
+        thinking: true,
+        maxOutputTokens: 128
+      },
+      new AbortController().signal,
+      emit
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22381\n')
+    const result = await run
+    expect(requests.map((r) => r.chat_template_kwargs)).toEqual([{ enable_thinking: true }, { enable_thinking: false }])
+    expect(requests[1]).toMatchObject({ id_slot: 0, max_tokens: 108 })
+    expect(emit.mock.calls.map(([event]) => event).filter((event) => event.type !== 'context_info')).toEqual([
+      { type: 'reasoning', delta: 'private draft' },
+      { type: 'text', delta: '13' }
+    ])
+    expect(result.usage).toEqual({ inputTokens: 200, outputTokens: 21 })
+    expect(result.finishReason).toBe('stop')
+  })
+
+  it('reserves a separate title slot, reports real input progress and only loads the selected CUDA plugin', async ({
+    onTestFinished
+  }) => {
+    vi.stubEnv('GGML_BACKEND_PATH', '/unrelated')
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+    })
+    const child = makeChildProcess()
+    spawnMock.mockReturnValue(child)
+    const cuda = { runtimeDir: '/gpu/libs', plugin: '/gpu/backend/libggml-cuda.so' }
+    const prepare = vi.fn(async () => ({ backend: 'cuda' as const, slots: 4, cuda }))
+    const requests: Record<string, unknown>[] = []
+    const pending = Promise.withResolvers<void>()
+    agentRequestMock.mockImplementation(async ({ path, body }) => {
+      if (path === '/props') return { statusCode: 503, body: { dump: async () => {} } }
+      const request = JSON.parse(body)
+      requests.push(request)
+      if (request.id_slot === 0) await pending.promise
+      const sse =
+        'data: {"prompt_progress":{"processed":60,"cache":40,"total":80}}\n\ndata: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+      return { statusCode: 200, body: Readable.from([Buffer.from(sse)]) }
+    })
+    const signal = new AbortController().signal
+    const emit = vi.fn()
+    const first = generate({ ...REQUEST, thinking: true }, signal, emit, prepare)
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce())
+    child.stderr.write(
+      'using device CUDA0 (NVIDIA)\noffloaded 33/33 layers to GPU\nserver is listening on http://127.0.0.1:12345\n'
+    )
+    await vi.waitFor(() => expect(requests).toHaveLength(1))
+    await generate({ ...REQUEST, utilityTask: true }, signal, vi.fn(), prepare)
+    await generate(REQUEST, signal, vi.fn(), prepare)
+    pending.resolve()
+    await first
+    expect(prepare).toHaveBeenCalledOnce()
+    const [, args, opts] = spawnMock.mock.calls[0]
+    expect(args).toEqual(expect.arrayContaining(['CUDA0', 'all', '--parallel', '4', '32768']))
+    expect(args).toContain('--image-min-tokens')
+    expect(args[args.indexOf('--image-min-tokens') + 1]).toBe('512')
+    expect(opts.env.GGML_BACKEND_PATH).toBe(cuda.plugin)
+    expect(process.env.GGML_BACKEND_PATH).toBe('/unrelated')
+    expect(requests.map((req) => req.id_slot)).toEqual([0, 3, 1])
+    expect(requests[0]).toMatchObject({ return_progress: true, chat_template_kwargs: { enable_thinking: true } })
+    expect(requests[1]).toMatchObject({ chat_template_kwargs: { enable_thinking: false } })
+    expect(emit.mock.calls.map(([event]) => event)).toEqual([
+      { type: 'context_info', effectiveContextSize: undefined, backend: 'cuda', slots: 4, gpuLayers: 33 },
+      { type: 'prefill', percent: 75 },
+      { type: 'text', delta: 'ok' }
+    ])
+  })
+
+  it.each([
+    'using device Vulkan0\noffloaded 10/33 layers to GPU',
+    'using device CUDA0\noffloaded 33/33 layers to GPU',
+    'CPU only'
+  ])('rejects a server that did not fully offload to Vulkan (%s)', async (output) => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const completion = generate(REQUEST, new AbortController().signal, vi.fn(), async () => ({
+      backend: 'vulkan',
+      slots: 1
+    }))
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce())
+    child.stderr.write(output + '\nserver is listening on http://127.0.0.1:12345\n')
+    await expect(completion).rejects.toMatchObject({ code: 'offload_failed' })
+    expect(child.kill).toHaveBeenCalled()
+    expect(agentRequestMock).not.toHaveBeenCalled()
+  })
+
   it('does not cache a destroyed connection when the child exits during the /props probe', async () => {
     const firstChild = makeChildProcess()
     const secondChild = makeChildProcess()
@@ -111,7 +235,7 @@ describe('multimodalServer', () => {
 
     expect(result.effectiveContextSize).toBe(4096)
     expect(events).toEqual([
-      { type: 'context_info', effectiveContextSize: 4096 },
+      { type: 'context_info', effectiveContextSize: 4096, backend: 'cpu', slots: 1 },
       { type: 'text', delta: 'ok' }
     ])
   })
@@ -143,6 +267,7 @@ describe('multimodalServer', () => {
     const spawnedArgs = spawnMock.mock.calls[0][1] as string[]
     expect(spawnedArgs).toContain('--model')
     expect(spawnedArgs).not.toContain('--mmproj')
+    expect(spawnedArgs).not.toContain('--image-min-tokens')
     expect(spawnedArgs).not.toContain('--video-ffmpeg-dir')
   })
 

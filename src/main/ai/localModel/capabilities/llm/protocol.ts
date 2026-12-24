@@ -6,6 +6,7 @@ import type { ChatModelRuntime } from '../../runtime/modelRuntime'
 
 /** `code` of the error a generation fails with when the prompt does not fit the model's context. */
 export const LLM_CONTEXT_OVERFLOW = 'context_overflow'
+export const LLM_OFFLOAD_FAILED = 'offload_failed'
 
 export interface LlmToolCall {
   name: string
@@ -30,18 +31,32 @@ export interface LlmGenerateInput {
   messages: LlmChatMessage[]
   tools?: LlmTool[]
   thinking: boolean
+  utilityTask?: boolean
   maxOutputTokens?: number
   sampling?: Partial<ChatModelRuntime['sampling']>
 }
 
 export type LlmGenerateEvent = { type: 'text' | 'reasoning'; delta: string }
-export type LlmWorkerGenerateEvent = LlmGenerateEvent | { type: 'context_info'; effectiveContextSize: number }
+export interface LlmLoadPlan {
+  backend: 'cpu' | 'metal' | 'cuda' | 'vulkan'
+  slots: number
+  cuda?: { runtimeDir: string; plugin: string }
+}
+export type PrepareLlmLoad = () => Promise<LlmLoadPlan>
+export type LlmContextInfo = {
+  type: 'context_info'
+  effectiveContextSize?: number
+  backend: LlmLoadPlan['backend']
+  slots: number
+  gpuLayers?: number
+}
+export type LlmWorkerGenerateEvent = LlmGenerateEvent | LlmContextInfo | { type: 'prefill'; percent: number }
 
 export interface LlmGenerateResult {
   finishReason: 'stop' | 'length' | 'tool-calls' | 'other'
   toolCalls?: LlmToolCall[]
   usage: { inputTokens: number; outputTokens: number }
-  /** Actual allocated context window when `node-llama-cpp` shrinks it to fit memory. */
+  /** Actual per-request context reported by the runtime. */
   effectiveContextSize?: number
 }
 
@@ -60,6 +75,7 @@ export interface LlamaServerGenerationRequest extends GenerationRequest {
   engine: 'llama-server'
   executable: string
   projector?: string
+  imageMinTokens?: number
   ffmpegDir?: string
 }
 
@@ -75,7 +91,6 @@ export type LlmInferenceContract = {
 }
 
 export interface LlmInitData {
-  backend: false | 'metal' | 'cuda' | 'vulkan'
   appPath: string
   /** Directory holding the node-llama-cpp `<platform>/llama-addon.node` folders. */
   binsDir: string

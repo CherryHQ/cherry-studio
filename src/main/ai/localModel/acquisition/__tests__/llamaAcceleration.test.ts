@@ -8,7 +8,7 @@ const { graphics, execFile } = vi.hoisted(() => ({ graphics: vi.fn(), execFile: 
 vi.mock('systeminformation', () => ({ graphics }))
 vi.mock('node:child_process', () => ({ execFile }))
 
-const { hasWindowsCudaLibraries, readLlamaGpuMemory } = await import('../llamaAcceleration')
+const { hasWindowsCudaLibraries, readLlamaGpuMemory, supportsBundledCuda } = await import('../llamaAcceleration')
 
 /** `readGpu` / `readMetalWorkingSetBytes` cache per-run results, so each case needs a fresh module. */
 async function freshModule() {
@@ -57,6 +57,18 @@ it.each([
 
 const ADAPTER = { bus: 'PCIe', vram: 0, vramDynamic: false }
 const INTEL_IGPU = { ...ADAPTER, vendor: 'Intel Corporation', model: 'Intel UHD Graphics' }
+
+it('can use packaged CUDA on a driver-only NVIDIA system and ignores stale or virtual devices', () => {
+  const gpu = { ...ADAPTER, vendor: 'NVIDIA', model: 'GeForce RTX 5080', memoryTotal: 16384, driverVersion: '572.16' }
+  expect(supportsBundledCuda([INTEL_IGPU, gpu], 'win32')).toBe(true)
+  expect(supportsBundledCuda([gpu], 'linux')).toBe(true)
+  expect(supportsBundledCuda([{ ...gpu, driverVersion: '551.23' }], 'win32')).toBe(false)
+  expect(supportsBundledCuda([{ ...gpu, driverVersion: '551.61' }], 'win32')).toBe(true)
+  expect(supportsBundledCuda([{ ...gpu, driverVersion: '570.12' }], 'linux')).toBe(false)
+  expect(supportsBundledCuda([{ ...gpu, driverVersion: '570.26.01' }], 'linux')).toBe(true)
+  expect(supportsBundledCuda([{ ...gpu, driverVersion: '535.23' }], 'linux')).toBe(false)
+  expect(supportsBundledCuda([{ ...gpu, model: 'Virtual Display' }], 'win32')).toBe(false)
+})
 
 it('names the GPU the accelerated runtime targets rather than the first display adapter', async () => {
   const { readGpu } = await freshModule()

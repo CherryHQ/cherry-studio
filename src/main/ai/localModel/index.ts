@@ -11,7 +11,7 @@ export type {
   LlmToolCall,
   LlmUserPart
 } from './capabilities/llm/protocol'
-export { LLM_CONTEXT_OVERFLOW } from './capabilities/llm/protocol'
+export { LLM_CONTEXT_OVERFLOW, LLM_OFFLOAD_FAILED } from './capabilities/llm/protocol'
 export { LlmInferenceService } from './capabilities/llm/LlmInferenceService'
 export { getLocalChatSettings, resolveLocalLlmModel, setLocalChatSettings } from './capabilities/llm/chatSettings'
 export { OcrInferenceService } from './capabilities/ocr/OcrInferenceService'

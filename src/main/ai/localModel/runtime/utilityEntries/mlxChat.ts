@@ -8,6 +8,7 @@ import {
   LLM_CONTEXT_OVERFLOW,
   type LlmGenerateResult,
   type MlxGenerationRequest,
+  type PrepareLlmLoad,
   type LlmWorkerGenerateEvent
 } from '../../capabilities/llm/protocol'
 
@@ -19,9 +20,10 @@ export async function disposeMlx() {
   await previous?.model.dispose()
 }
 
-async function load(binding: string, dir: string, context: number) {
+async function load(binding: string, dir: string, context: number, prepare: PrepareLlmLoad) {
   if (loaded?.dir === dir && loaded.context === context) return loaded
   await disposeMlx()
+  await prepare()
   const native = createRequire(binding)(binding) as typeof MlxCore
   const tokenizer = await native.Qwen3Tokenizer.fromPretrained(path.join(dir, 'tokenizer.json'))
   const model = await native.Qwen35Model.load(dir, { maxContextTokens: context })
@@ -64,7 +66,8 @@ function chatMessages(input: MlxGenerationRequest): ChatMessage[] {
 export async function generateMlx(
   input: MlxGenerationRequest,
   signal: AbortSignal,
-  emit: (event: LlmWorkerGenerateEvent) => void
+  emit: (event: LlmWorkerGenerateEvent) => void,
+  prepare: PrepareLlmLoad
 ): Promise<LlmGenerateResult> {
   const messages = chatMessages(input)
   const tools: ToolDefinition[] | undefined = input.tools?.map(({ name, description, parameters }) => ({
@@ -82,11 +85,12 @@ export async function generateMlx(
   const { model, tokenizer } = await load(
     input.bindingPath,
     path.dirname(input.modelPath),
-    input.runtime.maxContextSize
+    input.runtime.maxContextSize,
+    prepare
   )
   signal.throwIfAborted()
   const { effectiveWindowTokens: effectiveContextSize } = model.contextLimits()
-  emit({ type: 'context_info', effectiveContextSize })
+  emit({ type: 'context_info', effectiveContextSize, backend: 'metal', slots: 1 })
   const prompt = await tokenizer.applyChatTemplate(messages, true, tools, input.thinking)
   const count = await model.expandedPromptTokenCount(prompt, messages)
   const limit = Math.min(input.maxInputTokens ?? effectiveContextSize, effectiveContextSize - 1)

@@ -33,6 +33,7 @@ import { requiredArtifacts } from './modelRuntime'
 @DependsOn(['UtilityProcessManager'])
 export abstract class InferenceServiceBase<Contract extends UtilityProcessContract> extends BaseService {
   private readonly queue = new PQueue({ concurrency: 1 })
+  private readonly parallelRequests = new Set<Promise<unknown>>()
   private shutdown = new AbortController()
   protected residentModelId: LocalModelBundleId | null = null
   private readonly removingModels = new Set<LocalModelBundleId>()
@@ -72,9 +73,29 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     modelId: LocalModelBundleId,
     method: M,
     prepareInput: () => Contract['methods'][M]['input'],
-    options: UtilityProcessRequestOptions<Contract['methods'][M]['event']> = {}
+    options: UtilityProcessRequestOptions<Contract['methods'][M]['event']> & {
+      parallel?: boolean
+      priority?: number
+    } = {}
   ): Promise<Contract['methods'][M]['output']> {
-    return this.enqueue(modelId, options.signal, async () => this.request(method, prepareInput(), options))
+    const { parallel, priority, ...requestOptions } = options
+    // Only llama-server supports independent sequences. Keep admission and replacements serialized.
+    const { result } = await this.enqueue(
+      modelId,
+      options.signal,
+      async () => {
+        const result = this.request(method, prepareInput(), requestOptions)
+        if (!parallel) await result
+        else {
+          this.parallelRequests.add(result)
+          const done = () => this.parallelRequests.delete(result)
+          void result.then(done, done)
+        }
+        return { result }
+      },
+      priority
+    )
+    return result
   }
 
   protected openStream<M extends keyof UtilityProcessStreams<Contract> & string>(
@@ -112,7 +133,8 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
   private async enqueue<T>(
     modelId: LocalModelBundleId,
     signal: AbortSignal | undefined,
-    operation: () => Promise<T>
+    operation: () => Promise<T>,
+    priority = 0
   ): Promise<T> {
     const bundle = this.inferenceBundle(modelId)
     const unsupportedArtifact = requiredArtifacts(bundle.runtime).find((id) => !runtimeArtifactManager.isSupported(id))
@@ -127,21 +149,27 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     const dispatchSignal = signal ? AbortSignal.any([signal, this.shutdown.signal]) : this.shutdown.signal
     dispatchSignal.throwIfAborted()
     // PQueue adds void only for its own signal cancellation; this queue handles cancellation inside the task.
-    return (await this.queue.add(async () => {
-      dispatchSignal.throwIfAborted()
-      this.assertModelAvailable(modelId, generation)
-      const profile = await this.runtimeProfileId(modelId)
-      dispatchSignal.throwIfAborted()
-      this.assertModelAvailable(modelId, generation)
-      if (this.residentModelId !== null && (this.residentModelId !== modelId || this.launchedProfileId !== profile)) {
-        await this.terminate()
-      }
-      dispatchSignal.throwIfAborted()
-      this.assertModelAvailable(modelId, generation)
-      this.launchedProfileId = profile
-      this.residentModelId = modelId
-      return operation()
-    })) as T
+    return (await this.queue.add(
+      async () => {
+        dispatchSignal.throwIfAborted()
+        this.assertModelAvailable(modelId, generation)
+        const profile = await this.runtimeProfileId(modelId)
+        dispatchSignal.throwIfAborted()
+        this.assertModelAvailable(modelId, generation)
+        if (this.residentModelId !== null && (this.residentModelId !== modelId || this.launchedProfileId !== profile)) {
+          await Promise.allSettled(this.parallelRequests)
+          dispatchSignal.throwIfAborted()
+          this.assertModelAvailable(modelId, generation)
+          await this.terminate()
+        }
+        dispatchSignal.throwIfAborted()
+        this.assertModelAvailable(modelId, generation)
+        this.launchedProfileId = profile
+        this.residentModelId = modelId
+        return operation()
+      },
+      { priority }
+    )) as T
   }
 
   private async request<M extends keyof Contract['methods'] & string>(
@@ -161,6 +189,20 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     return this.definition.resolveRuntimeProfile?.(modelId).id ?? null
   }
 
+  /** Release an obsolete allocation before refreshing recommendations. Never interrupt an active turn. */
+  async releaseStaleModel(modelId: LocalModelBundleId): Promise<void> {
+    if (this.residentModelId !== modelId || this.queue.pending || this.parallelRequests.size) return
+    await this.queue.add(async () => {
+      if (
+        this.residentModelId === modelId &&
+        !this.parallelRequests.size &&
+        this.launchedProfileId !== (await this.runtimeProfileId(modelId))
+      ) {
+        await this.terminate()
+      }
+    })
+  }
+
   async terminate(): Promise<void> {
     await this.client.stop()
     this.residentModelId = null
@@ -178,7 +220,11 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
         // Cancellation may skip a queued replacement, but must not detach a commit in progress.
         signal.removeEventListener('abort', cancel)
         signal.throwIfAborted()
-        if (this.residentModelId === modelId) await this.terminate()
+        if (this.residentModelId === modelId) {
+          await Promise.allSettled(this.parallelRequests)
+          signal.throwIfAborted()
+          await this.terminate()
+        }
         signal.throwIfAborted()
         await commit()
       })

@@ -499,6 +499,8 @@ describe('chat download space preflight with resumable partials', () => {
         detail: { errorCode: 'insufficient_disk' }
       })
       expect(downloadBundleFiles).toHaveBeenCalledOnce()
+      // A resumed 8/20 MiB download must show 40% while waiting for the new mirror's first byte.
+      expect(publishStatus.mock.calls.find(([snapshot]) => snapshot.stage === 'weights')?.[0].percent).toBe(40)
     } finally {
       statfsOverride.freeBytes = undefined
     }

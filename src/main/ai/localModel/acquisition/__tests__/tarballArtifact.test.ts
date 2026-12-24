@@ -415,9 +415,17 @@ describe('shared artifact acquisition', () => {
     const meta = (sha256: string) =>
       fs.writeFileSync(part + '.json', JSON.stringify({ sha256, total, chunkBytes, completed: [0] }))
     meta('0'.repeat(64))
-    expect(runtimeArtifactManager.downloadSize(plans)).toEqual({ archives: total, extracted: 123 })
+    expect(runtimeArtifactManager.downloadSize(plans)).toEqual({
+      archives: total,
+      extracted: 123,
+      breakdown: { runtime: total, decoder: 0, accelerator: 0 }
+    })
     meta(archive.tarballSha256)
-    expect(runtimeArtifactManager.downloadSize(plans)).toEqual({ archives: chunkBytes, extracted: 123 })
+    expect(runtimeArtifactManager.downloadSize(plans)).toEqual({
+      archives: chunkBytes,
+      extracted: 123,
+      breakdown: { runtime: chunkBytes, decoder: 0, accelerator: 0 }
+    })
     const space = vi.spyOn(fs.promises, 'statfs').mockResolvedValue({ bavail: chunkBytes, bsize: 1 } as fs.StatsFs)
     try {
       await expect(ensure()).rejects.toMatchObject({ code: 'ENOSPC' })
@@ -464,7 +472,8 @@ describe('shared artifact acquisition', () => {
     expect(runtimeArtifactManager.plan([id], 'cuda')).toHaveLength(1)
     expect(runtimeArtifactManager.downloadSize(runtimeArtifactManager.plan([id], 'cuda'))).toEqual({
       archives: library.downloadBytes,
-      extracted: library.installedBytes
+      extracted: library.installedBytes,
+      breakdown: { runtime: 0, decoder: 0, accelerator: library.downloadBytes }
     })
     await writeArchive(library)
     expect(runtimeArtifactManager.plan([id], 'cuda')).toHaveLength(0)

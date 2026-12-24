@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type { MlxGenerationRequest } from '../../capabilities/llm/protocol'
-import { disposeMlx, generateMlx } from '../utilityEntries/mlxChat'
+import { disposeMlx, generateMlx as generate } from '../utilityEntries/mlxChat'
 
 let binding: string
 const request: MlxGenerationRequest = {
@@ -54,7 +54,7 @@ it('streams reasoning and text once and returns parsed calls without exposing sp
   const emit = vi.fn()
   const result = await generateMlx(request, new AbortController().signal, emit)
   expect(emit.mock.calls.flat()).toEqual([
-    { type: 'context_info', effectiveContextSize: 4096 },
+    { type: 'context_info', effectiveContextSize: 4096, backend: 'metal', slots: 1 },
     { type: 'reasoning', delta: 'thinking' },
     { type: 'text', delta: 'Checking' }
   ])
@@ -79,3 +79,7 @@ it('cancels even when the signal arrives before native code returns the stream h
     })
   ).rejects.toMatchObject({ name: 'AbortError' })
 })
+
+function generateMlx(input: MlxGenerationRequest, signal: AbortSignal, emit: Parameters<typeof generate>[2]) {
+  return generate(input, signal, emit, async () => ({ backend: 'metal', slots: 1 }))
+}
