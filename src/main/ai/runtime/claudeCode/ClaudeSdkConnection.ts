@@ -42,6 +42,7 @@ import {
   withAgentContext,
   wrapAgentSessionDeliveryContent
 } from '@main/ai/runtime/agentUserContent'
+import { STANDARD_NATIVE_IMAGE_MIME_TYPES } from '@main/ai/runtime/aiSdk'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { probeReadable } from '@main/utils/file'
@@ -1191,7 +1192,13 @@ async function materializeUserContent(
     const attachments = supportsAttachmentReads ? turnAttachments : collectFileAttachments([userMessage])
     const [prepared] = await prepareChatMessages([userMessage], {
       attachments,
-      nativeSupport: { image: supportsImages, pdf: false, audio: false, video: false },
+      nativeSupport: {
+        image: supportsImages,
+        imageMimeTypes: STANDARD_NATIVE_IMAGE_MIME_TYPES,
+        pdf: false,
+        audio: false,
+        video: false
+      },
       isToolCapable: supportsAttachmentReads,
       // Keep unroutable image parts (unlisted ext, failed inline, or unreadable OCR) for local-path fallback.
       keepUnroutableFileParts: true

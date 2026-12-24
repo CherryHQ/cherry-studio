@@ -22,6 +22,7 @@ import mime from 'mime'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { read as fsRead } from '@main/utils/file'
+import { transcodeToPng } from '@main/utils/image'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -228,10 +229,63 @@ function hasJpegMultiPictureFormat(bytes: Buffer): boolean {
  * same signature. Add the provider/model strategy input then — callers won't
  * need to change.
  */
-export async function materializeNativeFilePart(part: FileUIPart): Promise<FileUIPart | null> {
+export interface MaterializeNativeFileOptions {
+  readonly supportedImageMimeTypes?: ReadonlySet<string>
+}
+
+function canonicalizeImageMime(mediaType: string): string {
+  const lower = mediaType.trim().toLowerCase()
+  return lower === 'image/jpg' ? 'image/jpeg' : lower
+}
+
+function decodeBase64DataUrl(url: string): Buffer | null {
+  const commaIdx = url.indexOf(',')
+  if (commaIdx === -1) return null
+  const header = url.slice(5, commaIdx).toLowerCase()
+  if (!header.includes(';base64')) return null
+  return Buffer.from(url.slice(commaIdx + 1), 'base64')
+}
+
+export async function materializeNativeFilePart(
+  part: FileUIPart,
+  options?: MaterializeNativeFileOptions
+): Promise<FileUIPart | null> {
   const materialized = await materializeInner(part)
   if (materialized === null) return null
-  const normalized = sanitizeFilePartMediaType(materialized)
+  let normalized = sanitizeFilePartMediaType(materialized)
+  const canonicalMime = canonicalizeImageMime(normalized.mediaType)
+
+  if (
+    options?.supportedImageMimeTypes &&
+    canonicalMime.startsWith('image/') &&
+    canonicalMime !== 'image/*' &&
+    !options.supportedImageMimeTypes.has(canonicalMime)
+  ) {
+    const bytes = normalized.url.startsWith('data:') ? decodeBase64DataUrl(normalized.url) : null
+    if (!bytes || !options.supportedImageMimeTypes.has('image/png')) {
+      logger.warn('Rejected unsupported native image format', {
+        mediaType: normalized.mediaType,
+        filename: normalized.filename
+      })
+      return null
+    }
+    try {
+      const pngBytes = await transcodeToPng(bytes)
+      normalized = {
+        ...normalized,
+        mediaType: 'image/png',
+        url: `data:image/png;base64,${Buffer.from(pngBytes).toString('base64')}`
+      }
+    } catch (error) {
+      logger.warn('Failed to transcode unsupported native image to PNG', {
+        mediaType: normalized.mediaType,
+        filename: normalized.filename,
+        error
+      })
+      return null
+    }
+  }
+
   // Validate only locally available formats in this contract. Do not fetch
   // remote URLs or reject other formats merely because this decoder lacks them.
   if (!/^image\/(?:png|jpeg|webp|gif)$/i.test(normalized.mediaType) || !normalized.url.startsWith('data:'))

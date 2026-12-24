@@ -227,7 +227,9 @@ async function prepareChatMessage<T extends UIMessage>(
   const kept: UIMessage['parts'] = []
   const composerFileTokenIds = collectComposerFileTokenIds(message)
   const inlineNative = async (part: FileUIPart): Promise<boolean> => {
-    const inlined = await materializeNativeFilePart(part)
+    const inlined = await materializeNativeFilePart(part, {
+      supportedImageMimeTypes: ctx.nativeSupport.imageMimeTypes
+    })
     if (!inlined) return false
     kept.push(audioOmission(inlined, ctx.nativeSupport) ?? inlined)
     return true
@@ -244,7 +246,9 @@ async function prepareChatMessage<T extends UIMessage>(
       // Legacy / gateway part — eager materialization, but do not let media
       // bypass the native-support gate applied to first-party attachments.
       const name = part.filename ?? 'file'
-      const inlined = await materializeNativeFilePart(part)
+      const inlined = await materializeNativeFilePart(part, {
+        supportedImageMimeTypes: ctx.nativeSupport.imageMimeTypes
+      })
       if (!inlined) {
         logger.warn('Dropped unresolved legacy file part; degrading to note', { messageId: message.id })
         kept.push(noteOf(name))
