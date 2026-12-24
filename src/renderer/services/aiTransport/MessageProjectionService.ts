@@ -2,6 +2,7 @@ import { loggerService } from '@logger'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
 import type { ProjectionPartReader, ProjectionLayoutReader, MessageTextChange } from '@renderer/types/message'
+import { isCommentaryTextPart } from '@shared/ai/messagePhase'
 import {
   applyMessageProjectionUpdate,
   type ProjectionNotification,
@@ -227,7 +228,7 @@ export class MessageProjectionService {
         row: entry.rows.get(messageId)!,
         value,
         layout: { partId: id },
-        text: value.type === 'text',
+        text: value.type === 'text' && !isCommentaryTextPart(value),
         awaitingText: (value.type === 'text' || value.type === 'reasoning') && !value.text.trim()
       }
       if (placement.pos !== undefined) slot.row.layout!.append(slot)
@@ -242,6 +243,7 @@ export class MessageProjectionService {
       if (entry.layoutObservers.size && edits.layout.has(id))
         selected.set(id, { before: edits.inserted.has(id) ? undefined : slot.value, after: value, row: slot.row.id })
       slot.value = value
+      slot.text = value.type === 'text' && !isCommentaryTextPart(value)
       entry.pendingRows.add(slot.row.id)
       this.partReferences.set(value, { target, id: slot.id })
       const layout = edits.layout.has(id) && slot.row.layout
@@ -255,6 +257,7 @@ export class MessageProjectionService {
     if (selected.size) for (const observer of entry.layoutObservers) observer(selected)
     for (const id of edits.changes.keys()) for (const listener of entry.subscriptions.get(id) ?? []) listener()
     for (const change of edits.text) {
+      if (!entry.parts.get(change.partId)?.text) continue
       if (change.type === 'text-open') change.afterTextPartId = textAnchors.get(change.partId)
       for (const listener of entry.textListeners) listener(change)
     }

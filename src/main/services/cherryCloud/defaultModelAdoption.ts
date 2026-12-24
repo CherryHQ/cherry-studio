@@ -9,9 +9,9 @@ const DEFAULT_MODEL_KEYS = {
 } as const
 
 /**
- * Moves defaults still on a Cherry-provided model to the catalog default a new plan unlocks, and fills unset chat
- * and translate defaults. An unset quick assistant model already follows the chat default, so it stays unset;
- * Translate has no such fallback. Resolves whether any default changed.
+ * Moves defaults still on a Cherry-provided model to the Cloud catalog default the main window adopts after a
+ * sign-in, and fills unset chat and translate defaults. An unset quick assistant model already follows the chat
+ * default, so it stays unset; Translate has no such fallback. Resolves whether any default changed.
  */
 export async function adoptCloudDefaultModel(defaultModelId: UniqueModelId): Promise<boolean> {
   const preferences = application.get('PreferenceService')

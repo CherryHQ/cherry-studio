@@ -35,6 +35,19 @@ it('shares refresh, revalidates a 304 after restart and retains the last signed 
   expect(fetch).toHaveBeenCalledTimes(4)
 })
 
+it('keeps a pending refresh cancelled across reopen without clearing the new refresh', async () => {
+  const { client, fetch, releases } = await fixture()
+  const c = client()
+  const previous = c.refresh()
+  c.close()
+  c.reopen()
+  const current = c.refresh()
+  await expect(previous).rejects.toMatchObject({ name: 'AbortError' })
+  expect(c.refresh()).toBe(current)
+  await expect(current).resolves.toEqual(releases)
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
 it('rejects redirects, oversized responses and altered registry bytes before unpacking', async () => {
   const { client, fetch, id, releases, assets } = await fixture()
   const c = client()

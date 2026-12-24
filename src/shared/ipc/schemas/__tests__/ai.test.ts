@@ -237,6 +237,9 @@ describe('ai.agent.session.fork IPC schema', () => {
     expect(forkSession.safeParse({ ...input, targetEnvironment: { ...targetEnvironment, path: '/tmp' } }).success).toBe(
       false
     )
+    for (const removed of [{ kind: 'workspace-root' }, { kind: 'existing', environmentId: input.messageId }]) {
+      expect(forkSession.safeParse({ ...input, targetEnvironment: removed }).success).toBe(false)
+    }
     expect(forkSession.safeParse({ ...input, allowHistoryRebuild: true }).success).toBe(false)
   })
 })

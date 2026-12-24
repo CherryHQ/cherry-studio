@@ -79,6 +79,7 @@ describe('ComposerFollowupQueueService', () => {
   let windows: ReturnType<typeof createWindowManager>
   let statusListeners: Map<string, (value: unknown) => void>
   let createInternalEntry: ReturnType<typeof vi.fn>
+  let deliveryKick: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
     agentWorkspace.path = '/workspace'
@@ -99,6 +100,8 @@ describe('ComposerFollowupQueueService', () => {
     dispatch = vi.fn(async () => ({ mode: 'started' }))
     createInternalEntry = vi.fn(async () => ({ id: 'entry-1' }))
     windows = createWindowManager()
+    deliveryKick = vi.fn()
+    MockApplicationUtils.setService('AgentSessionDeliveryService', { kick: deliveryKick })
     MockApplicationUtils.setService('AiStreamManager', { dispatch })
     MockApplicationUtils.setService('WindowManager', windows.manager)
     MockApplicationUtils.setService('FileManager', {
@@ -175,6 +178,22 @@ describe('ComposerFollowupQueueService', () => {
     await flush()
 
     expect(dispatch.mock.calls[0][1]).toHaveProperty('modelPrompts', [])
+  })
+
+  it('lets composer follow-ups own the next turn and wakes deliveries once they no longer block', () => {
+    const agentTopicId = 'agent-session:agent-session-1'
+    const item = service.enqueue({ topicId: agentTopicId, draft, payload: payload() })
+
+    expect(service.hasRunnableItemsForSession('agent-session-1')).toBe(true)
+    expect(deliveryKick).not.toHaveBeenCalled()
+
+    service.setPaused(agentTopicId, true)
+    expect(service.hasRunnableItemsForSession('agent-session-1')).toBe(false)
+    expect(deliveryKick).toHaveBeenCalledWith('agent-session-1')
+
+    deliveryKick.mockClear()
+    service.remove(agentTopicId, item.id)
+    expect(deliveryKick).toHaveBeenCalledWith('agent-session-1')
   })
 
   it('resolves concurrent cross-window edit and remove operations in main memory', () => {

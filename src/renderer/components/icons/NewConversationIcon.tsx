@@ -1,30 +1,20 @@
-import type { SVGProps } from 'react'
+import { SquarePen } from 'lucide-react'
+import type { ComponentProps } from 'react'
 
 import { cn } from '@renderer/utils/style'
 
-type NewConversationIconProps = SVGProps<SVGSVGElement> & {
-  size?: number | string
-}
+type NewConversationIconProps = ComponentProps<typeof SquarePen>
 
-const baseProps = {
-  xmlns: 'http://www.w3.org/2000/svg',
-  viewBox: '0 0 24 24',
-  fill: 'none',
-  stroke: 'currentColor',
-  strokeWidth: 1.8,
-  strokeLinecap: 'round',
-  strokeLinejoin: 'round',
-  'aria-hidden': true
-} as const
+// SquarePen's artwork spans 21/24 units, so it reads larger than nearby lucide icons (~20/24).
+const OPTICAL_SCALE = 0.95
 
-export default function NewConversationIcon({ size = 24, className, ...props }: NewConversationIconProps) {
+export default function NewConversationIcon({ className, style, ...props }: NewConversationIconProps) {
   return (
-    <svg width={size} height={size} {...baseProps} {...props} className={cn('new-conversation-icon', className)}>
-      <g transform="translate(12 12) scale(1.1) translate(-12 -12)">
-        <path d="M13 4H6a2 2 0 0 0-2 2v13l4-3h10a2 2 0 0 0 2-2v-3" />
-        <path d="M18 3.5v5" />
-        <path d="M15.5 6h5" />
-      </g>
-    </svg>
+    <SquarePen
+      aria-hidden
+      className={cn('new-conversation-icon', className)}
+      {...props}
+      style={{ transform: `scale(${OPTICAL_SCALE})`, transformOrigin: 'center', ...style }}
+    />
   )
 }

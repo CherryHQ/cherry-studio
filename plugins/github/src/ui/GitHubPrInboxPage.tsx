@@ -21,7 +21,6 @@ import {
   User,
   UserCheck,
   UserX,
-  X,
   XCircle
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -97,7 +96,14 @@ import { GitHubPrPrimaryAction, GitHubPrUpdateBranch } from './GitHubPrHeaderCon
 import { EditButton, InlineMarkdownEditor, InlineTitleEditor } from './GitHubPrInlineEditors'
 import { GitHubPrLabelPicker, GitHubPrReviewerPicker } from './GitHubPrMetaPickers'
 import { GitHubPrStackBar, type PrRefTarget } from './GitHubPrStackBar'
-import { formatRelativeTime, GitHubLabelBadge, MERGED_TEXT_CLASS, PrStateIcon, SmallAvatar } from './githubVisuals'
+import {
+  formatRelativeTime,
+  GitHubDetailTab,
+  GitHubLabelBadge,
+  MERGED_TEXT_CLASS,
+  PrStateIcon,
+  SmallAvatar
+} from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { DEFAULT_PR_CLIENT_FILTERS, extractPrFilterFacets, filterPrItems, type PrClientFilters } from './prFilterLogic'
 import type { PendingReviewComment } from './prReviewDraftStore'
@@ -1889,32 +1895,17 @@ export function GitHubPrInboxPage() {
             {openTabs.length > 0 && (
               <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-background-subtle px-3">
                 {openTabs.map((tab) => {
-                  const isCurrent = tab.key === activeKey
                   const tabDetail = detailsByKey[tab.key]
                   return (
-                    <div
+                    <GitHubDetailTab
                       key={tab.key}
-                      className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${
-                        isCurrent
-                          ? 'border-border bg-background font-medium text-foreground shadow-2xs'
-                          : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
-                      }`}>
-                      <button type="button" onClick={() => setActiveKey(tab.key)} className="flex items-center gap-1.5">
-                        <PrStateIcon state={tabDetail?.state ?? 'OPEN'} isDraft={tabDetail?.isDraft ?? false} />
-                        <span className="font-mono">#{tab.number}</span>
-                      </button>
-                      <Tooltip content={t('inbox.close_tab')} asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t('inbox.close_tab')}
-                          onClick={() => closePrTab(tab.key)}
-                          className="size-4 rounded-sm text-muted-foreground hover:text-foreground">
-                          <X className="size-3" />
-                        </Button>
-                      </Tooltip>
-                    </div>
+                      number={tab.number}
+                      isActive={tab.key === activeKey}
+                      closeLabel={t('inbox.close_tab')}
+                      onSelect={() => setActiveKey(tab.key)}
+                      onClose={() => closePrTab(tab.key)}
+                      icon={<PrStateIcon state={tabDetail?.state ?? 'OPEN'} isDraft={tabDetail?.isDraft ?? false} />}
+                    />
                   )
                 })}
               </div>

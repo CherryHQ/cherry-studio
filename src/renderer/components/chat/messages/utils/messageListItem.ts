@@ -29,11 +29,12 @@ function statsFromMetadata(metadata: CherryUIMessage['metadata']): MessageStats 
 export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItemContext): MessageListItem {
   const metadata = message.metadata ?? {}
   const messageSnapshot = metadata.messageSnapshot
-  // The snapshot IS the producing author (model nested). Model priority: the frozen author's model →
-  // the row's own frozen `modelId`. Both are captured at send time, so switching the live model or
-  // assistant never moves a past message's header.
+  // The snapshot IS the producing author (model nested). Display priority: the model that answered →
+  // the selected snapshot model → the row's own frozen `modelId`. All are frozen at send time, so
+  // switching the live model or assistant never moves a past message's header.
   const author = messageSnapshot
-  let model = author?.model
+  // Display the model that answered, while `messageSnapshot.model` keeps the model the user selected.
+  let model = author?.answeredModel ?? author?.model
   if (!model && metadata.modelId && isUniqueModelId(metadata.modelId)) {
     const { providerId, modelId } = parseUniqueModelId(metadata.modelId)
     model = { id: modelId, name: modelId, provider: providerId }
@@ -113,7 +114,11 @@ export function getDirectAssistantModelsByUserId(messages: MessageListItem[]): M
   for (const message of messages) {
     if (message.role !== 'assistant' || !message.parentId) continue
 
-    const model = getMessageListItemModel(message)
+    // A routed reply was selected as its routing model (Cherry Cloud Auto), not the model that answered.
+    const selectedModel = message.messageSnapshot?.answeredModel ? message.messageSnapshot.model : undefined
+    const model = selectedModel
+      ? { ...selectedModel, group: selectedModel.group ?? '' }
+      : getMessageListItemModel(message)
     const uniqueModelId = model
       ? resolveUniqueModelId(message.modelId, { provider: model.provider, id: model.id })
       : undefined
