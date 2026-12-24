@@ -33,8 +33,8 @@ const TASK_HOOKS: Record<ModelTask, (modelId: LocalModelBundleId) => TaskHooks> 
   llm: (modelId) => ({
     terminateRuntimeThen: (after) => application.get('LlmInferenceService').removeModelThen(modelId, after)
   }),
-  redaction: () => ({
-    terminateRuntimeThen: (after) => after(),
+  redaction: (modelId) => ({
+    terminateRuntimeThen: (after) => application.get('RedactionInferenceService').removeModelThen(modelId, after),
     afterRemove: demoteRedactionLocalModel
   })
 }
