@@ -1,3 +1,5 @@
+import { isToolUIPart } from 'ai'
+
 import { concat, foldLayout, single, type Range } from '@renderer/utils/message/projectionRange'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -92,8 +94,13 @@ const joinSections = (a?: Runs<HistorySection>, b?: Runs<HistorySection>) =>
 
 export const EMPTY_LAYOUT: PartLayout = {}
 
-export function isUnsettledProcessPart(part: CherryMessagePart, tool?: ToolRenderItem): boolean {
+export function isUnsettledProcessPart(
+  part: CherryMessagePart,
+  tool?: ToolRenderItem,
+  isBackgroundProcessPart?: (part: CherryMessagePart) => boolean
+): boolean {
   if (part.type === 'reasoning') return part.state === 'streaming'
+  if (isToolUIPart(part) && isBackgroundProcessPart?.(part)) return false
   const phase = tool?.view.execution.phase
   return phase === 'streaming-input' || phase === 'running' || phase === 'awaiting-approval'
 }
@@ -123,12 +130,13 @@ export function layoutPart(
   keepInline: boolean,
   tool?: ToolRenderItem,
   sealAsProcess = false,
-  previewable = kind !== 'barrier'
+  previewable = kind !== 'barrier',
+  isBackgroundProcessPart?: (part: CherryMessagePart) => boolean
 ): PartLayout {
   const { key, part } = entry
   const entries = single(key, entry)
-  const hasUnsettledPart = isUnsettledProcessPart(part, tool)
-  const digest = tool ? digestToolItem(tool) : undefined
+  const hasUnsettledPart = isUnsettledProcessPart(part, tool, isBackgroundProcessPart)
+  const digest = tool && !isBackgroundProcessPart?.(part) ? digestToolItem(tool) : undefined
   const run: HistoryRun = {
     key,
     kind,

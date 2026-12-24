@@ -311,6 +311,7 @@ vi.mock('../components/AgentRightPane', () => {
       BottomViewport: () => null,
       Shortcuts: () => <button type="button">Shortcuts</button>
     },
+    AgentComposerStatusCapsule: () => null,
     AgentTaskProgressCapsule: () => null,
     useAgentRightPaneActions: () => ({
       canOpenAgentToolFlow: true,

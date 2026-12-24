@@ -3,6 +3,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { formatWorkspaceEnvironmentName } from '@cherrystudio/plugin-sdk/ui/agent'
 import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
 import { Button, Checkbox, ConfirmDialog, ControlRow, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
@@ -83,9 +84,10 @@ import { AgentChatNavbar } from './components/AgentChatNavbar'
 import AgentCitationsPanel from './components/AgentCitationsPanel'
 import {
   type AgentFileNavigationRequest,
+  AgentComposerStatusCapsule,
   AgentRightPane,
-  AgentTaskProgressCapsule,
   useAgentRightPaneActions,
+  useOptionalAgentRightPaneActions,
   useOptionalAgentWorkbench
 } from './components/AgentRightPane'
 import {
@@ -955,6 +957,7 @@ const AgentChatSessionCenter = ({
   const { t } = useTranslation()
   const minimalHome = useIsMinimalHome()
   const profile = useProfilePaneToggle()
+  const rightPaneActions = useOptionalAgentRightPaneActions()
   const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
   const userWorkspaceId = getUserWorkspaceId(session)
   const environmentBarData = useWorkspaceEnvironmentBarData(isEmptyConversation ? userWorkspaceId : null)
@@ -1081,11 +1084,7 @@ const AgentChatSessionCenter = ({
           <WorkspaceControl
             workspace={
               session.workspace && session.environment
-                ? {
-                    ...session.workspace,
-                    name: session.environment.name,
-                    path: session.environment.path
-                  }
+                ? { ...session.workspace, path: session.environment.path }
                 : session.workspace
             }
             workspaceId={session.workspace?.type === 'system' ? null : session.workspaceId}
@@ -1146,7 +1145,13 @@ const AgentChatSessionCenter = ({
 
   const composer = (
     <div className="flex w-full flex-col">
-      {!isMultiSelectMode && <AgentTaskProgressCapsule />}
+      {!isMultiSelectMode && (
+        <AgentComposerStatusCapsule
+          sessionId={sessionId}
+          streaming={runtime.isPending}
+          onOpenToolFlow={rightPaneActions?.canOpenAgentToolFlow ? rightPaneActions.openAgentToolFlow : undefined}
+        />
+      )}
       {checkingRestore ? (
         <p className="px-4 py-3 text-center text-sm text-muted-foreground" role="status">
           {t('common.loading')}
@@ -1323,7 +1328,10 @@ function AgentChatLayout({
       isMessageHistoryLoading={isMessageHistoryLoading}
       workspaceId={sessionSnapshot?.workspaceId}
       workspacePath={sessionSnapshot ? getSessionWorkingDirectory(sessionSnapshot) : undefined}
-      workspaceName={sessionSnapshot?.environment?.name ?? sessionSnapshot?.workspace?.name}
+      workspaceName={sessionSnapshot?.workspace?.name}
+      environmentName={
+        sessionSnapshot?.environment ? formatWorkspaceEnvironmentName(sessionSnapshot.environment.name) : undefined
+      }
       workspaceType={sessionSnapshot?.workspace?.type}
       messages={messages}
       hasOlder={hasOlder}

@@ -50,6 +50,7 @@ vi.mock('../components/AgentRightPane', () => ({
     BottomViewport: () => null,
     Shortcuts: () => null
   },
+  AgentComposerStatusCapsule: () => null,
   AgentTaskProgressCapsule: () => null,
   useOptionalAgentRightPaneActions: () => undefined,
   useOptionalAgentWorkbench: () => null
@@ -266,7 +267,7 @@ describe('AgentChat top-bar controls', () => {
     expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
   })
 
-  it('shows the bound environment only in the empty conversation composer', () => {
+  it('keeps the workspace name in the composer when bound to an environment', () => {
     const envBootstrap: AgentConversationBootstrap = {
       ...bootstrap,
       session: {
@@ -277,7 +278,7 @@ describe('AgentChat top-bar controls', () => {
           workspaceId: workspace.id,
           pluginId: 'builtin.vcs',
           provisionerId: 'worktree',
-          name: 'My workspace (pr/42)',
+          name: 'pr/42',
           path: '/worktrees/pr-42',
           releasedAt: null,
           createdAt: timestamp,
@@ -298,6 +299,6 @@ describe('AgentChat top-bar controls', () => {
 
     const topBar = within(screen.getByRole('banner'))
     expect(topBar.queryByText('My workspace (pr/42)')).not.toBeInTheDocument()
-    expect(within(screen.getByRole('main')).getByRole('button', { name: 'My workspace (pr/42)' })).toBeEnabled()
+    expect(within(screen.getByRole('main')).getByRole('button', { name: 'My workspace' })).toBeEnabled()
   })
 })
