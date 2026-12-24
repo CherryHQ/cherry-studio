@@ -16,6 +16,20 @@
       "successor": "src/main/features/apiGateway/ApiGatewayService.ts (@quirk internal-gateway-eacces-bind); docs/dev/references/api-gateway/README.md (INV-API-GATEWAY-07)"
     },
     {
+      "path": ".agents/notes/archived/bug-fix/2026-10-31-funasr-compat-decoder.md",
+      "sha256": "cc03142f4fc5c1391ead8486bf1d1104dd7315ef001bcb79b12c3015c52b1846",
+      "archivedAt": "2026-12-25",
+      "disposition": "B2",
+      "successor": "docs/dev/references/ai/README.md#INV-AI-07"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-10-31-funasr-compat-decoder.zh.md",
+      "sha256": "459879a964652f3479416224977d999ce1cc46ac9ec8d21106d3ebfe0489331c",
+      "archivedAt": "2026-12-25",
+      "disposition": "B2",
+      "successor": "docs/dev/references/ai/README.md#INV-AI-07"
+    },
+    {
       "path": ".agents/notes/archived/bug-fix/2026-11-02-claude-code-linux-session-bus.md",
       "sha256": "d3036287a45f5b495a5d7d0b613326223b898a00c50accfa1698274684166608",
       "archivedAt": "2026-12-25",
@@ -30,6 +44,34 @@
       "successor": "src/main/ai/runtime/claudeCode/environment.ts (@quirk linux-zypak-session-bus); docs/dev/references/ai/README.md (INV-AI-06)"
     },
     {
+      "path": ".agents/notes/archived/bug-fix/2026-11-09-gateway-caller-context.md",
+      "sha256": "2ab6e8078e165cc4a2006e22ee10cdd76bdaa670977d62c6297ca3e539a9cbdd",
+      "archivedAt": "2026-12-25",
+      "disposition": "B2",
+      "successor": "docs/dev/references/api-gateway/README.md#INV-API-GATEWAY-02"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-11-09-gateway-caller-context.zh.md",
+      "sha256": "c2220fce82ddc6a63e299f742a20f59df5056a84534861a8c7dd6eaef7c8873f",
+      "archivedAt": "2026-12-25",
+      "disposition": "B2",
+      "successor": "docs/dev/references/api-gateway/README.md#INV-API-GATEWAY-02"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-11-16-gateway-sdk-argument-errors.md",
+      "sha256": "966df0a0f2ccb6a0fe61194869b1a1f51a91012664f4a3f4519d34605bf95977",
+      "archivedAt": "2026-12-25",
+      "disposition": "B1",
+      "successor": "src/main/features/apiGateway/errors.ts:287 (@quirk sdk-invalid-argument-statusless)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-11-16-gateway-sdk-argument-errors.zh.md",
+      "sha256": "3c004df566d9177449e682624b2b7e14f5c17b9d80056ec6bf7d1e527a147e6f",
+      "archivedAt": "2026-12-25",
+      "disposition": "B1",
+      "successor": "src/main/features/apiGateway/errors.ts:287 (@quirk sdk-invalid-argument-statusless)"
+    },
+    {
       "path": ".agents/notes/archived/bug-fix/2026-11-24-omlx-prefill-memory.md",
       "sha256": "712ffc7c98293a100b1b664425c11af5a3ddbdfd9615c21a8717d91f1d5afb3d",
       "archivedAt": "2026-12-25",
@@ -42,6 +84,48 @@
       "archivedAt": "2026-12-25",
       "disposition": "B1",
       "successor": "src/shared/utils/errorCategory.ts (@quirk omlx-prefill-memory-safety-wording)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-11-30-claude-code-steer-placement.md",
+      "sha256": "ac1ab3b3a7f51705519e236482eed6d329b98dd15cd1651c0486e325a9b620d0",
+      "archivedAt": "2026-12-25",
+      "disposition": "B1",
+      "successor": "src/main/features/apiGateway/utils/inlineSystemMessages.ts:86 (@quirk claude-code-inline-system-reminder)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-11-30-claude-code-steer-placement.zh.md",
+      "sha256": "d579370e775cef3d6da490d2ea5d95d2e852d5192b546dc8e7049491d5ba72b5",
+      "archivedAt": "2026-12-25",
+      "disposition": "B1",
+      "successor": "src/main/features/apiGateway/utils/inlineSystemMessages.ts:86 (@quirk claude-code-inline-system-reminder)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-12-gemini-orphan-function-response-id.md",
+      "sha256": "afd743c97dfe000d50b25c20c2a582d25eebc738de140b0fdc9222d45e357809",
+      "archivedAt": "2026-12-25",
+      "disposition": "B1",
+      "successor": "src/main/features/apiGateway/adapters/converters/GeminiMessageConverter.ts:312 (@quirk gemini-orphan-function-response-id)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-12-gemini-orphan-function-response-id.zh.md",
+      "sha256": "0de8301631bdf0a6cfc654a754521531edb79d4297da436337136de24660d2fc",
+      "archivedAt": "2026-12-25",
+      "disposition": "B1",
+      "successor": "src/main/features/apiGateway/adapters/converters/GeminiMessageConverter.ts:312 (@quirk gemini-orphan-function-response-id)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-12-responses-usage-details.md",
+      "sha256": "6656c14d48adc52b85f76bc050166eb88bf22dfb595597c3bdc7f270e9342927",
+      "archivedAt": "2026-12-25",
+      "disposition": "B1",
+      "successor": "src/main/features/apiGateway/adapters/stream/AiSdkToOpenAiResponsesSse.ts:176 (@quirk responses-usage-details-required)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-12-responses-usage-details.zh.md",
+      "sha256": "e8add9bea872385225e4d02938508b01c31ece1d1e73459f3f12b77eddc202bf",
+      "archivedAt": "2026-12-25",
+      "disposition": "B1",
+      "successor": "src/main/features/apiGateway/adapters/stream/AiSdkToOpenAiResponsesSse.ts:176 (@quirk responses-usage-details-required)"
     }
   ]
 }
