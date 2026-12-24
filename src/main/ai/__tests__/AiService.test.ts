@@ -1,8 +1,10 @@
-import { EventEmitter } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { Readable } from 'node:stream'
 
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import type { CreateMessageRequestParamsBase } from '@modelcontextprotocol/client'
@@ -20,9 +22,10 @@ import {
   RetryError,
   streamText
 } from 'ai'
-import { net } from 'electron'
+import { net, session } from 'electron'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { WebSocketServer } from 'ws'
 
 import { ImageResponseContractError } from '@main/ai/imageResponseContractError'
 import { serializeError } from '@main/ai/utils/serializeError'
@@ -69,12 +72,10 @@ const mockProviderGetRotatedApiKey = vi.fn()
 const mockProviderResolveApiKey = vi.fn()
 const mockModelGetByKey = vi.fn()
 const mockCreateRetryableWrap = vi.fn<typeof createRetryableWrap>(() => undefined)
-const mockBuildFallbackModels = vi.fn((options?: unknown) => {
-  void options
+const mockBuildFallbackModels = vi.fn((_options?: unknown) => {
   return [] as unknown[]
 })
-const mockBuildApiKeyFallbackModels = vi.fn((options?: unknown) => {
-  void options
+const mockBuildApiKeyFallbackModels = vi.fn((_options?: unknown) => {
   return [] as unknown[]
 })
 const mockReadRetryPolicy = vi.fn<typeof readRetryPolicy>(() => ({
@@ -359,6 +360,95 @@ describe('AiService', () => {
     // tests override with mockRejectedValueOnce to exercise the failure path.
     mockRecordRequest.mockResolvedValue(undefined)
   })
+
+  it('checks Codex over sticky SSE before the deadline even when upgraded sockets stay silent', async () => {
+    const { customFetch } = await import('../utils/customFetch')
+    const { OAuthRuntimeService } = await import('@main/services/oauth/runtime/OAuthRuntimeService')
+    const oauth = new OAuthRuntimeService()
+    const token = vi.spyOn(oauth, 'getValidAccessToken').mockResolvedValue({ accessToken: 'test', accountId: 'acct' })
+    mockApplicationGet.mockImplementation(
+      (name: keyof typeof defaultServiceInstances) =>
+        ({
+          ...defaultServiceInstances,
+          OAuthRuntimeService: oauth,
+          ProxyService: { appliedProxyKey: 'direct' },
+          CacheService: { getPersist: () => ({ checkedAt: Date.now() }) }
+        })[name]
+    )
+    const received = vi.fn()
+    const server = createServer((req, res) => {
+      received(req.headers)
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      const item = { type: 'message', id: 'msg' }
+      for (const event of [
+        { type: 'response.output_item.added', output_index: 0, item },
+        { type: 'response.output_text.delta', item_id: item.id, delta: 'OK' },
+        { type: 'response.output_item.done', output_index: 0, item },
+        {
+          type: 'response.completed',
+          response: { id: 'r', status: 'completed', usage: { input_tokens: 1, output_tokens: 1 } }
+        }
+      ])
+        res.write('data: ' + JSON.stringify(event) + '\n\n')
+      res.end()
+    })
+    const ws = new WebSocketServer({ server })
+    const upgraded = vi.fn()
+    ws.on('connection', upgraded)
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const baseUrl = 'http://127.0.0.1:' + (server.address() as { port: number }).port
+    const id = 'openai-codex'
+    const endpoint = ENDPOINT_TYPE.OPENAI_RESPONSES
+    const model = makeModel({
+      id: 'openai-codex::gpt-6.3-astra',
+      providerId: id,
+      apiModelId: 'gpt-6.3-astra',
+      endpointTypes: [endpoint]
+    })
+    mockModelGetByKey.mockReturnValue(model)
+    mockProviderGetByProviderId.mockReturnValue(
+      makeProvider({
+        id,
+        presetProviderId: id,
+        authType: 'oauth',
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: { [endpoint]: { baseUrl } },
+        settings: { ...makeProvider().settings, extraHeaders: { 'Session-Id': 'configured' } }
+      })
+    )
+    const previousProxy = session.defaultSession.resolveProxy
+    Object.assign(session.defaultSession, { resolveProxy: vi.fn().mockResolvedValue('DIRECT') })
+    vi.mocked(customFetch).mockImplementationOnce((input, init) => fetch(input, init))
+    mockCreateAgent.mockImplementationOnce(({ providerSettings, modelId }) => ({
+      stream: (options: Parameters<typeof streamText>[0]) =>
+        streamText({
+          ...options,
+          model: createOpenAI(providerSettings).responses(modelId),
+          maxRetries: 0,
+          onError: () => {}
+        })
+    }))
+    try {
+      const result = createService().checkModel({ uniqueModelId: model.id, requestOptions: { maxRetries: 0 } })
+      await expect(result).resolves.toEqual({ latency: expect.any(Number) })
+      expect((await result).latency).toBeLessThan(15000)
+      expect(upgraded).not.toHaveBeenCalled()
+      expect(ws.clients.size).toBe(0)
+      expect(received).toHaveBeenCalledTimes(1)
+      const headers = received.mock.calls[0][0]
+      expect(headers['session-id']).toBe('configured')
+      expect(headers['x-cherry-codex-topic']).toBeUndefined()
+      expect(headers['x-client-request-id']).toBe(headers['session-id'])
+    } finally {
+      session.defaultSession.resolveProxy = previousProxy
+      token.mockRestore()
+      vi.mocked(customFetch).mockReset()
+      for (const client of ws.clients) client.terminate()
+      ws.close()
+      server.close()
+    }
+  }, 20000)
 
   it.each([
     ['ordinary chat', undefined, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, [], true, 2],

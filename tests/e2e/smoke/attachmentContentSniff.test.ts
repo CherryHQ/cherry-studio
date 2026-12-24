@@ -162,7 +162,7 @@ test('normal Chat content-sniffs unknown text attachments and rejects unknown bi
             await page.getByRole('button', { name: /^Upload attachment\b/ }).click()
           }
           if (fixture.text === null) {
-            await expect(page.getByText('1 files are not supported', { exact: true })).toBeVisible()
+            await expect(page.getByText('1 file is not supported', { exact: true })).toBeVisible()
             await expect(composer.getByText(fixture.name, { exact: true })).toHaveCount(0)
             await expect(editor).toHaveText(prompt)
             return

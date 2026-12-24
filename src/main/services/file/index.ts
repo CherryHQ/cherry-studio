@@ -40,6 +40,7 @@ export type {
 export { FileManager } from './FileManager'
 export { classifyFileFailure } from './failureFacts'
 export { FileEditService } from './FileEditService'
+export { FileSaveStreamService } from './FileSaveStreamService'
 export { ContentCommittedMetadataPendingError, StaleVersionError } from './FileManager'
 export { DirectoryTreeManager, DirectoryTreeStoppedError, type TreeOwner } from './tree/DirectoryTreeManager'
 

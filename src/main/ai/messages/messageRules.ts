@@ -186,11 +186,16 @@ export function sanitizeDynamicToolNames<T extends UIMessage>(messages: T[], too
   messages.forEach((message, messageIndex) => {
     let parts: T['parts'] | undefined
     message.parts.forEach((part, partIndex) => {
+      // Drop malformed static tool parts whose stripped tool name is empty or whitespace-only (e.g. `tool-`).
+      if (part.type.startsWith('tool-') && part.type.slice('tool-'.length).trim().length === 0) {
+        parts ??= message.parts.slice(0, partIndex)
+        return
+      }
       if (part.type !== 'dynamic-tool') {
         parts?.push(part)
         return
       }
-      if (part.toolName.length === 0) {
+      if (typeof part.toolName !== 'string' || part.toolName.trim().length === 0) {
         parts ??= message.parts.slice(0, partIndex)
         return
       }

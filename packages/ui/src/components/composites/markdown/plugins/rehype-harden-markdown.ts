@@ -4,7 +4,9 @@ import type { Position } from 'unist'
 import { visit } from 'unist-util-visit'
 
 type MarkdownFile = Parameters<Transformer>[1]
-export type HardenPlugin = (options: Record<string, unknown>) => (tree: Root, file: MarkdownFile) => Root
+export type HardenPlugin = (
+  options: Record<string, unknown>
+) => (tree: Root, file: MarkdownFile) => Root | undefined | void
 
 function imageSource(src: string, preserveRelative: boolean) {
   if (/^(?:\/|[a-z][a-z0-9+.-]*:)/i.test(src)) return src
@@ -35,7 +37,8 @@ export function rehypeHardenMarkdown({ harden, preserveRelativeImageSrcs }: Opti
       delete node.properties.dataCherryPosition
       if (node.position) node.properties.dataCherryPosition = positions.push(node.position) - 1
     })
-    const result = harden(tree, file)
+    // Unified transformers may mutate in place and return undefined.
+    const result = harden(tree, file) ?? tree
     if (positions.length) {
       visit(result, 'element', (node) => {
         if (!positionedTags.has(node.tagName)) return

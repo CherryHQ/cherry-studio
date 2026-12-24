@@ -25,7 +25,7 @@ describe('generate_image in an Assistant topic', () => {
     const tool = createGenerateImageToolEntry().buildTool!({
       mcpToolIds: new Set(),
       paintingModel: { uniqueModelId: 'openai::gpt-image-1', support: null }
-    })
+    })!
     const options: ToolExecutionOptions = {
       toolCallId: 'call-1',
       messages: [],
