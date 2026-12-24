@@ -620,7 +620,9 @@ Agent Sessions communicate through the same host-owned message and runtime path;
 processes never connect to one another. A delivery is an ordinary `agent_session_message` in the
 receiver Session plus Main-authored routing and lifecycle metadata. The database records work still
 owed. `AgentSessionDeliveryService` schedules directly from durable `accepted` rows; delivery never
-enters the runtime's process-local follow-up queue.
+enters the runtime's process-local follow-up queue. An accepted delivery also yields while the
+Session's composer follow-up queue has runnable items: draining, pausing, or emptying that queue
+wakes delivery scheduling again.
 
 ### Tool contract
 
@@ -1350,6 +1352,10 @@ reopening native compaction history. Electron acceptance is checked separately.
 
 `piBehaviorHost.ts` implements the Pi Durable adapter's `DurableThreadHost` for one root.
 `DurableBackend` resolves that root by thread and owns the common settings and output store.
+When a user reconnects, live tasks in the root or its descendants retain the saved execution
+settings. Queued inputs alone require no startup host. Main still reconciles pending input
+projections and checks for live tasks, unfinished behavior and unacknowledged child archives.
+Opening the owning session restores its queue under the current settings when no tasks remain.
 The connection queries `hasGoal()` and `runState()` through the adapter. It does not read the behavior ledger.
 Approvals and questions use existing cards; a person's answer stays in their
 message parts, and the shared rules read a denial only from the call's blocked
@@ -1424,7 +1430,8 @@ windows release their subscriptions. Archive reconciliation preserves product ID
 and orders evidenced rows by committed native history followed by live content, correcting saved
 parent links when necessary; rows outside current native/live coverage remain retained in place.
 
-A reopened root restores durable child state without starting execution. Saved output remains
+A reopened root restores child origins from its snapshot. It opens writers for children with
+recovery work before scheduling resumes. An archived child opens on demand when it receives input. Saved output remains
 readable when native access cannot be restored. A child's native initialization failure is isolated
 from the parent and healthy siblings and leaves completed task results unchanged. Successful root
 opening clears startup failure state while keeping diagnostics in the log. Child input goes through that owner;
@@ -1760,11 +1767,10 @@ after their entry is removed. Native projection refreshes replace saved bodies s
 terminal writes belong to `AiStreamManager`'s drain. Child input is rejected while paused or shutting
 down. The runtime registers admitted child input and queue changes (Resume, Save, and cancel edit)
 before dispatch and waits for them before draining the owning connection. In write-quiesce mode,
-native queued follow-ups at a confirmed user-action boundary remain in the snapshot without counting
-as stragglers. Each submission ID must match a follow-up in its own conversation's inbox. That inbox
-must record either `followUpsPaused` or `followUpsDeferred` with an `editHold` on the first queued
-follow-up. Missing inboxes, mismatched IDs, and other modes still require settlement. The connection
-settles native work, awaits queued observation delivery and in-flight callbacks, then reads committed
+the connection waits for live native tasks (including background children) and tracked runtime
+operations. Submissions can remain queued in the snapshot until the next user action, including
+steers and follow-ups retained after a failed run. Once native work settles, the connection
+awaits queued observation delivery and in-flight callbacks, then reads committed
 archives and performs the final flush. The barrier covers work continuing after an input
 acknowledgement and the final projection flush and native archive acknowledgement of child threads
 being released. No projection writer may run after that flush until resume. Closing also detaches
