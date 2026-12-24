@@ -95,6 +95,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
 
   const messageFont = renderConfig.messageFont
   const fontSize = renderConfig.fontSize
+  const simplified = renderConfig.presentation === 'simplified'
   const messageStyle = renderConfig.messageStyle
 
   const messageContainerRef = useRef<HTMLDivElement>(null)
@@ -147,14 +148,17 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const isUserBubbleMessage =
     messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode && !isDeliveredAgentMessage && !mcpWakeup
   const isAuthorHidden =
+    !simplified &&
     !renderConfig.showMessageHeader &&
     messageStyle === 'bubble' &&
     (isAssistantMessage || (isUserMessage && isMultiSelectMode))
   // Side-by-side replies and selection still need the model, and deliveries their sender, to tell messages apart.
   const isHeaderHidden =
     isAuthorHidden && (isUserMessage ? !message.delivery : !isMultiSelectMode && !(isGrouped && showModelIdentity))
-  const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false
-  const showUserFooterActions = showMenuBar && !isAssistantMessage && !isMultiSelectMode && !isUserBubbleMessage
+  const showContextMenu = simplified && !isMultiSelectMode && !isEditing && (showMenuBar || isAssistantMessage)
+  const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false && !simplified
+  const showUserFooterActions =
+    showMenuBar && !isAssistantMessage && !isMultiSelectMode && !isUserBubbleMessage && !simplified
   const keepAssistantFooterVisible = isLatestAssistantMessage || isMessageMenuOpen
   const assistantFooterVisibilityClass = keepAssistantFooterVisible
     ? 'opacity-100'
@@ -281,7 +285,12 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       ) : (
         <div
           data-ui="part:message-content"
-          className={messageContentClassName}
+          className={cn(
+            messageContentClassName,
+            simplified &&
+              isAssistantMessage &&
+              'message-assistant-bubble w-fit rounded-3xl bg-muted/60 px-4 py-3 empty:hidden [&_.markdown>p:last-child]:mb-0!'
+          )}
           style={{ ...messageContentStyle, overflowY: 'visible' }}>
           {messageBody}
         </div>
@@ -357,11 +366,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           'message-user': isUserMessage && !isDeliveredAgentMessage,
           'message-delivered': isDeliveredAgentMessage,
           'message-system': message.role === 'system',
+          'pt-4 pb-1.5': simplified && isUserBubbleMessage,
           'bg-muted px-3 pb-2 opacity-70 outline-offset-[-1px] [outline:1px_solid_var(--border)]': isEditing,
-          'cursor-pointer': isMultiSelectMode
+          'cursor-pointer': isMultiSelectMode,
+          'focus-visible:inset-ring-1 focus-visible:inset-ring-ring': showContextMenu
         })
       )}
       aria-disabled={isEditing ? true : undefined}
+      tabIndex={showContextMenu ? 0 : undefined}
       ref={messageContainerRef}
       onClickCapture={handleMessageSelectClick}>
       {mcpWakeup ? (
@@ -385,6 +397,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
         />
       ) : isUserBubbleMessage ? (
         <UserBubbleMessage
+          simplified={simplified}
           message={message}
           isLastMessage={isLastMessage}
           isGrouped={isGrouped}
@@ -407,6 +420,20 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           showAuthor={!isAuthorHidden}
           contentSlot={plainMessageContent}
           footerSlot={userFooter ?? assistantFooter}
+        />
+      )}
+      {showContextMenu && (
+        <MessageMenuBar
+          message={message}
+          isLastMessage={isLastMessage}
+          isAssistantMessage={isAssistantMessage}
+          isGrouped={isGrouped}
+          isProcessing={isProcessing}
+          messageContainerRef={messageContainerRef as React.RefObject<HTMLDivElement>}
+          onStartEditing={canStartEditing ? handleStartEditing : undefined}
+          onSelectContext={onSelectContext}
+          variant="context"
+          contextDetailsOnly={!showMenuBar || (isAssistantMessage && message.isRunBoundary === false)}
         />
       )}
       {isUserMessage && !isMultiSelectMode && !isEditing && messageFooter}
@@ -599,6 +626,7 @@ const DeliveredAgentMessage = ({
 }
 
 const UserBubbleMessage = ({
+  simplified,
   message,
   isLastMessage,
   isGrouped,
@@ -610,6 +638,7 @@ const UserBubbleMessage = ({
   fontSize,
   isEditing
 }: {
+  simplified: boolean
   message: MessageListItem
   isLastMessage: boolean
   isGrouped?: boolean
@@ -648,7 +677,10 @@ const UserBubbleMessage = ({
         )}
         <div
           data-ui="part:message-content"
-          className="message-content-container mt-0 max-w-full self-end rounded-[10px] bg-[var(--chat-user)] px-4 py-2.5 empty:hidden has-[.code-block]:w-full [&_.block-wrapper:last-child>*:last-child]:mb-0! [&_.markdown>p:last-child]:mb-0!"
+          className={cn(
+            'message-content-container mt-0 max-w-full self-end rounded-[10px] bg-[var(--chat-user)] px-4 py-2.5 empty:hidden has-[.code-block]:w-full [&_.block-wrapper:last-child>*:last-child]:mb-0! [&_.markdown>p:last-child]:mb-0!',
+            simplified && 'message-user-bubble-emphasized rounded-3xl text-foreground'
+          )}
           style={{
             fontFamily: messageFont === 'serif' ? 'var(--font-family-serif)' : 'var(--font-family)',
             fontSize,
@@ -660,7 +692,7 @@ const UserBubbleMessage = ({
         </div>
         <UserMessageNotice message={message} />
       </MessageUserLayout>
-      {!isEditing && (
+      {!isEditing && !simplified && (
         <div className="MessageFooter relative mt-1 flex min-h-6.5 w-full max-w-full items-center justify-end text-xs leading-none text-foreground-tertiary">
           <div className={cn(USER_MESSAGE_FOOTER_ACTIONS_CLASS, 'justify-end')}>
             <span className="shrink-0">{dayjs(message.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}</span>

@@ -125,8 +125,8 @@ const settingsContentPaddingClassName =
   'px-2 py-4 @lg/settings:px-4 @lg/settings:py-5 @2xl/settings:px-6 @2xl/settings:py-6'
 
 const settingsContentWidthClassName: Record<SettingsContentWidth, string> = {
-  form: 'max-w-3xl',
-  wide: 'max-w-5xl'
+  form: 'max-w-[var(--settings-content-max-width,var(--container-3xl))]',
+  wide: 'max-w-[var(--settings-content-max-width,var(--container-5xl))]'
 }
 
 // Shared settings content column; pages with internal split layouts own their containers.

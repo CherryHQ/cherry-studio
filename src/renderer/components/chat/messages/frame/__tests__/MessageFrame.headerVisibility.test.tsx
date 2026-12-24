@@ -22,8 +22,14 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
-// The real header and action bar are rendered: each owns the time in one of the two states.
-it.each([true, false])('shows the time once and the goal round with message headers %s', (showMessageHeader) => {
+const cases = [
+  { showMessageHeader: true, presentation: 'standard' },
+  { showMessageHeader: false, presentation: 'standard' },
+  { showMessageHeader: true, presentation: 'simplified' }
+] as const
+
+it.each(cases)('shows one goal round ($presentation, header $showMessageHeader)', (config) => {
+  const { showMessageHeader, presentation } = config
   const message: MessageListItem = {
     id: 'assistant-1',
     role: 'assistant',
@@ -44,7 +50,7 @@ it.each([true, false])('shows the time once and the goal round with message head
       overscan: 0,
       loadOlderDelayMs: 0,
       loadingResetDelayMs: 0,
-      renderConfig: { ...defaultMessageRenderConfig, messageStyle: 'bubble', showMessageHeader },
+      renderConfig: { ...defaultMessageRenderConfig, messageStyle: 'bubble', showMessageHeader, presentation },
       selection: { enabled: false, isMultiSelectMode: false, selectedMessageIds: [] },
       menuConfig: defaultMessageMenuConfig,
       getMessageUiState: () => ({}),
@@ -60,6 +66,6 @@ it.each([true, false])('shows the time once and the goal round with message head
     </MessageListProvider>
   )
 
-  expect(screen.getAllByText('01/01 09:30')).toHaveLength(1)
+  expect(screen.queryAllByText('01/01 09:30')).toHaveLength(presentation === 'simplified' ? 0 : 1)
   expect(screen.getAllByText('agent.session_turn_origin.goal_round 2')).toHaveLength(1)
 })
