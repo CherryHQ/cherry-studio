@@ -26,7 +26,7 @@ const eventSchema = z.union([
 ])
 
 function chatml(input: ExternalGenerationRequest) {
-  if (input.tools?.length || input.thinking) throw new Error('Ryzen supports text chat only')
+  if (input.tools?.length) throw new Error('Ryzen supports text chat only')
   const turns = input.messages.map((message) => {
     if (
       (message.role === 'assistant' && message.toolCalls?.length) ||
@@ -36,7 +36,7 @@ function chatml(input: ExternalGenerationRequest) {
     if (/<\|im_(start|end)\|>/.test(message.text)) throw new Error('Unexpected ChatML delimiter')
     return `<|im_start|>${message.role}\n${message.text}<|im_end|>\n`
   })
-  return turns.join('') + '<|im_start|>assistant\n<think>\n\n</think>\n\n'
+  return turns.join('') + '<|im_start|>assistant\n<think>\n' + (input.thinking ? '' : '\n</think>\n\n')
 }
 
 async function unpack(input: ExternalGenerationRequest, root: string, signal: AbortSignal) {
@@ -188,17 +188,40 @@ export async function generateExternal(
         maxTokens: Math.min(input.maxOutputTokens ?? context, context)
       }) + '\n'
     )
+    let reasoning = input.thinking
+    let pending = ''
+    const close = '</think>'
     for (;;) {
       const event = await current.next()
       signal.throwIfAborted()
       if ('error' in event) throw Object.assign(new Error(event.error), { code: event.error })
-      if ('delta' in event) emit({ type: 'text', delta: event.delta })
-      else if ('generated' in event)
+      if ('delta' in event) {
+        if (!reasoning) {
+          if (event.delta) emit({ type: 'text', delta: event.delta })
+          continue
+        }
+        pending += event.delta
+        const end = pending.indexOf(close)
+        if (end >= 0) {
+          if (end) emit({ type: 'reasoning', delta: pending.slice(0, end) })
+          reasoning = false
+          const text = pending.slice(end + close.length)
+          pending = ''
+          if (text) emit({ type: 'text', delta: text })
+          continue
+        }
+        // Hold only a possible split delimiter so the first reasoning token is delivered immediately.
+        let keep = Math.min(pending.length, close.length - 1)
+        while (keep && !pending.endsWith(close.slice(0, keep))) keep--
+        if (pending.length > keep) emit({ type: 'reasoning', delta: pending.slice(0, pending.length - keep) })
+        pending = pending.slice(pending.length - keep)
+      } else if ('generated' in event) {
+        if (pending) emit({ type: 'reasoning', delta: pending })
         return {
           finishReason: event.length ? 'length' : 'stop',
           usage: { inputTokens: event.input, outputTokens: event.generated }
         }
-      else throw new Error('Unexpected Ryzen event')
+      } else throw new Error('Unexpected Ryzen event')
     }
   } catch (error) {
     current.terminate()

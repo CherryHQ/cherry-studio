@@ -31,6 +31,13 @@ lines.on('line',line=>{
  const {prompt,inputLimit,maxTokens}=JSON.parse(line)
  if(!prompt.startsWith('<|im_start|>user')||maxTokens!==16)process.exit(1)
  if(inputLimit<8){console.log(JSON.stringify({error:'context_overflow'}));return}
+ if(prompt.endsWith('<think>\\n')){
+   for(const delta of (prompt.includes('cut')?['途中</th']:['思考</th','ink>正文','</think>'])){
+     console.log(JSON.stringify({delta}))
+   }
+   console.log(JSON.stringify({input:8,generated:3,length:prompt.includes('cut')}))
+   return
+ }
  console.log(JSON.stringify({delta:mode+'中'+ ++calls}))
  if(!prompt.includes('pause'))console.log(JSON.stringify({input:8,generated:1,length:false}))
 })
@@ -59,7 +66,27 @@ lines.on('line',line=>{
     await expect(run()).resolves.toEqual({ finishReason: 'stop', usage: { inputTokens: 8, outputTokens: 1 } })
     await run()
     expect(emit).toHaveBeenLastCalledWith({ type: 'text', delta: 'split中2' })
+    input.thinking = true
+    emit.mockClear()
+    await run()
+    expect(emit.mock.calls.flat()).toEqual([
+      { type: 'reasoning', delta: '思考' },
+      { type: 'text', delta: '正文' },
+      { type: 'text', delta: '</think>' }
+    ])
     delete input.xclbin
+    input.messages[0].text = 'cut'
+    emit.mockClear()
+    await expect(run()).resolves.toMatchObject({ finishReason: 'length' })
+    expect(emit.mock.calls.flat().map((event) => event.type)).not.toContain('text')
+    expect(
+      emit.mock.calls
+        .flat()
+        .map((event) => event.delta)
+        .join('')
+    ).toBe('途中</th')
+    input.thinking = false
+    input.messages[0].text = 'hello'
     await run()
     expect(emit).toHaveBeenLastCalledWith({ type: 'text', delta: 'gpu中1' })
     await expect(

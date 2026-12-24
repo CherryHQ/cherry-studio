@@ -129,8 +129,7 @@ export const LocalModelReleaseSchema = recommendation
         (!model.plugin.xclbin && model.plugin.version === '0.1.0') ||
         model.contextWindow > 32768 ||
         model.inputModalities.some((m) => m !== 'text') ||
-        model.functionCall ||
-        model.thinkingToggle
+        model.functionCall
       ) {
         ctx.addIssue({
           code: 'custom',

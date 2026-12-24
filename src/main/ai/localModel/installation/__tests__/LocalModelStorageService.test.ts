@@ -481,6 +481,7 @@ it.each(['linux-x64', 'win32-x64'] as const)(
     const contents = ['model', 'npu', 'runtime']
     const release = LocalModelReleaseSchema.parse({
       id: 'ryzen-test',
+      thinkingToggle: true,
       modelId: 'test',
       name: 'test',
       group: 'test',

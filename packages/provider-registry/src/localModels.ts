@@ -25,7 +25,47 @@ const mlxQwen = {
   revision: 'da28692b5f139cb0ec58a356b437486b7dac7462'
 }
 
+const ryzenRuntimes = [
+  {
+    target: 'linux-x64',
+    sizeBytes: 110170681,
+    sha256: '8d8c848652ad324dfc6cc33c07a77c512f295fa45e9ecdfd74b49d76ddf1683d'
+  },
+  {
+    target: 'win32-x64',
+    sizeBytes: 69097753,
+    sha256: '399ef5b5936daac96fa08f60e544b93e6662190396d99fbca252331dfeddd645'
+  }
+]
+
 export const localModels = {
+  engineModels: ryzenRuntimes.map((runtime) => ({
+    id: `ryzen-qwen3.5-4b-ud-iq2_xxs-${runtime.target}`,
+    modelId: 'qwen3-5-4b',
+    name: 'Qwen3.5 4B (Ryzen Vulkan)',
+    group: 'Ryzen Hybrid Bridge',
+    vendor: 'Qwen',
+    quant: 'UD-IQ2_XXS',
+    format: 'engine-v1',
+    engine: 'external',
+    plugin: { id: 'ryzen', version: '0.1.1', ...runtime },
+    contextWindow: 32768,
+    inputModalities: ['text'],
+    thinkingToggle: true,
+    files: [
+      {
+        relPath: 'model.gguf',
+        sizeBytes: 1520217248,
+        sha256: '4c1ba794e8d6098f4fb6482b4db6e880c80b5ee0b4c64d8668afaf9541163677',
+        sources: sources(
+          'unsloth/Qwen3.5-4B-GGUF',
+          'e87f176479d0855a907a41277aca2f8ee7a09523',
+          '167b4afc359863325cb4164418c715421b4e9118',
+          'huggingface'
+        ).map((source) => ({ ...source, remoteFile: 'Qwen3.5-4B-UD-IQ2_XXS.gguf' }))
+      }
+    ]
+  })),
   models: [
     {
       contextSize: 32768,

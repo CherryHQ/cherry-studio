@@ -1,4 +1,100 @@
 {
+  "engineModels": [
+    {
+      "contextWindow": 32768,
+      "engine": "external",
+      "files": [
+        {
+          "relPath": "model.gguf",
+          "sha256": "4c1ba794e8d6098f4fb6482b4db6e880c80b5ee0b4c64d8668afaf9541163677",
+          "sizeBytes": 1520217248,
+          "sources": [
+            {
+              "remoteFile": "Qwen3.5-4B-UD-IQ2_XXS.gguf",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "huggingface"
+            },
+            {
+              "remoteFile": "Qwen3.5-4B-UD-IQ2_XXS.gguf",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "hf-mirror"
+            },
+            {
+              "remoteFile": "Qwen3.5-4B-UD-IQ2_XXS.gguf",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "source": "modelscope"
+            }
+          ]
+        }
+      ],
+      "format": "engine-v1",
+      "group": "Ryzen Hybrid Bridge",
+      "id": "ryzen-qwen3.5-4b-ud-iq2_xxs-linux-x64",
+      "inputModalities": ["text"],
+      "modelId": "qwen3-5-4b",
+      "name": "Qwen3.5 4B (Ryzen Vulkan)",
+      "plugin": {
+        "id": "ryzen",
+        "sha256": "8d8c848652ad324dfc6cc33c07a77c512f295fa45e9ecdfd74b49d76ddf1683d",
+        "sizeBytes": 110170681,
+        "target": "linux-x64",
+        "version": "0.1.1"
+      },
+      "quant": "UD-IQ2_XXS",
+      "thinkingToggle": true,
+      "vendor": "Qwen"
+    },
+    {
+      "contextWindow": 32768,
+      "engine": "external",
+      "files": [
+        {
+          "relPath": "model.gguf",
+          "sha256": "4c1ba794e8d6098f4fb6482b4db6e880c80b5ee0b4c64d8668afaf9541163677",
+          "sizeBytes": 1520217248,
+          "sources": [
+            {
+              "remoteFile": "Qwen3.5-4B-UD-IQ2_XXS.gguf",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "huggingface"
+            },
+            {
+              "remoteFile": "Qwen3.5-4B-UD-IQ2_XXS.gguf",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "hf-mirror"
+            },
+            {
+              "remoteFile": "Qwen3.5-4B-UD-IQ2_XXS.gguf",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "source": "modelscope"
+            }
+          ]
+        }
+      ],
+      "format": "engine-v1",
+      "group": "Ryzen Hybrid Bridge",
+      "id": "ryzen-qwen3.5-4b-ud-iq2_xxs-win32-x64",
+      "inputModalities": ["text"],
+      "modelId": "qwen3-5-4b",
+      "name": "Qwen3.5 4B (Ryzen Vulkan)",
+      "plugin": {
+        "id": "ryzen",
+        "sha256": "399ef5b5936daac96fa08f60e544b93e6662190396d99fbca252331dfeddd645",
+        "sizeBytes": 69097753,
+        "target": "win32-x64",
+        "version": "0.1.1"
+      },
+      "quant": "UD-IQ2_XXS",
+      "thinkingToggle": true,
+      "vendor": "Qwen"
+    }
+  ],
   "models": [
     {
       "contextSize": 32768,
@@ -1794,5 +1890,5 @@
       "profileId": "intel-arc-b60-24g"
     }
   ],
-  "version": "67d55037f972bb58"
+  "version": "07cb0a7f31bf8f24"
 }
