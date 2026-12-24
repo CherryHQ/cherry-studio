@@ -12,10 +12,11 @@ import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 
 import { RedactionSettings as RedactionSettingsPage } from '../RedactionSettings'
 
-const { mockIpcRequest, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
+const { mockIpcRequest, mockToastSuccess, mockToastError, mockUseLocalModel } = vi.hoisted(() => ({
   mockIpcRequest: vi.fn(),
   mockToastSuccess: vi.fn(),
-  mockToastError: vi.fn()
+  mockToastError: vi.fn(),
+  mockUseLocalModel: vi.fn()
 }))
 
 vi.unmock('@cherrystudio/ui')
@@ -23,6 +24,15 @@ vi.unmock('react-i18next')
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mockIpcRequest, on: vi.fn(() => () => {}) } }))
 vi.mock('@renderer/services/toast', () => ({
   toast: { success: mockToastSuccess, error: mockToastError }
+}))
+
+vi.mock('@renderer/hooks/useLocalModel', () => ({
+  useLocalModel: () => mockUseLocalModel()
+}))
+vi.mock('@renderer/hooks/useProvider', () => ({
+  useProviders: () => ({
+    providers: [{ id: 'openai', name: 'OpenAI' }]
+  })
 }))
 
 const i18n = createInstance()
@@ -40,6 +50,13 @@ describe('RedactionSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockIpcRequest.mockResolvedValue(undefined)
+    mockUseLocalModel.mockReturnValue({
+      status: 'not_downloaded',
+      percent: 0,
+      download: vi.fn(async () => true),
+      cancel: vi.fn(async () => {}),
+      remove: vi.fn(async () => ({ removed: true }))
+    })
     MockUsePreferenceUtils.setPreferenceValue('feature.redaction.settings', {
       ...DEFAULT_REDACTION_SETTINGS,
       enabled: false,
@@ -105,6 +122,58 @@ describe('RedactionSettings', () => {
     expect(
       screen.getByRole('radio', { name: en['settings.redaction.reliability.failure_mode.fail_open'] })
     ).toBeChecked()
+  })
+
+  it('handles local NER model download, progress cancel, ready toggle, and remove lifecycle', async () => {
+    const user = userEvent.setup()
+    const download = vi.fn(async () => true)
+    const cancel = vi.fn(async () => {})
+    const remove = vi.fn(async () => ({ removed: true }))
+
+    MockUsePreferenceUtils.setPreferenceValue('feature.redaction.settings', {
+      ...DEFAULT_REDACTION_SETTINGS,
+      enabled: true,
+      layers: { ...DEFAULT_REDACTION_SETTINGS.layers, localModel: false }
+    })
+    mockUseLocalModel.mockReturnValue({ status: 'not_downloaded', percent: 0, download, cancel, remove })
+
+    const { rerender } = render(page())
+    await user.click(screen.getByRole('button', { name: en['settings.redaction.layers.local_model.download_model'] }))
+    expect(download).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('switch', { name: en['settings.redaction.layers.local_model.title'] })).toBeDisabled()
+
+    mockUseLocalModel.mockReturnValue({ status: 'downloading', percent: 42, download, cancel, remove })
+    rerender(page())
+    expect(screen.getAllByText('42%').length).toBeGreaterThanOrEqual(1)
+    await user.click(screen.getByRole('button', { name: en['settings.dependencies.localModels.cancel'] }))
+    expect(cancel).toHaveBeenCalledTimes(1)
+
+    mockUseLocalModel.mockReturnValue({ status: 'ready', percent: 100, download, cancel, remove })
+    rerender(page())
+    const localModelSwitch = screen.getByRole('switch', { name: en['settings.redaction.layers.local_model.title'] })
+    expect(localModelSwitch).toBeEnabled()
+    await user.click(localModelSwitch)
+    expect(mockIpcRequest).toHaveBeenCalledWith('redaction.update_settings', {
+      action: 'setLayer',
+      layer: 'localModel',
+      enabled: true
+    })
+    MockUsePreferenceUtils.simulateExternalPreferenceChange('feature.redaction.settings', {
+      ...DEFAULT_REDACTION_SETTINGS,
+      enabled: true,
+      retentionDays: 30,
+      layers: { ...DEFAULT_REDACTION_SETTINGS.layers, localModel: true }
+    })
+
+    await user.click(screen.getByRole('button', { name: en['settings.redaction.layers.local_model.remove_model'] }))
+    await waitFor(() => {
+      expect(remove).toHaveBeenCalledTimes(1)
+      expect(mockIpcRequest).toHaveBeenCalledWith('redaction.update_settings', {
+        action: 'setLayer',
+        layer: 'localModel',
+        enabled: false
+      })
+    })
   })
 
   it('validates regex syntax and preserves pattern whitespace across a failed save and retry', async () => {
