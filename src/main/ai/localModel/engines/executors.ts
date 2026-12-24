@@ -1,12 +1,12 @@
-import type { LlmGenerateResult, LlmGenerationRequest, LlmWorkerGenerateEvent } from '../capabilities/llm/protocol'
+import type { LlmGenerateResult, LlmWorkerGenerateEvent } from '../capabilities/llm/protocol'
 import { generateMultimodal, stopMultimodalServer, loadServer } from './llamaServer/executor'
 import { disposeMlx, generateMlx, loadMlx } from './mlx/executor'
 import { disposeLlamaCpp, generateLlamaCpp, loadSequence } from './nodeLlamaCpp/executor'
+import type { RequestByEngine } from './registry'
 import { createRyzenSession } from './ryzenHybridBridge/executor'
 
 export { initializeLlm } from './nodeLlamaCpp/executor'
-type Engine = LlmGenerationRequest['engine']
-type RequestByEngine = { [K in Engine]: Extract<LlmGenerationRequest, { engine: K }> }
+type Engine = keyof RequestByEngine
 export interface ModelSession<T> {
   matches?(input: T): boolean
   valid(): boolean
@@ -33,11 +33,7 @@ function nativeSession<T>(
 }
 
 const engines: { [K in Engine]: EngineRuntime<RequestByEngine[K]> } = {
-  'node-llama-cpp': nativeSession(
-    (input, signal) => loadSequence(input.modelPath, input.runtime.maxContextSize, signal),
-    generateLlamaCpp,
-    disposeLlamaCpp
-  ),
+  'node-llama-cpp': nativeSession(loadSequence, generateLlamaCpp, disposeLlamaCpp),
   'llama-server': nativeSession(loadServer, generateMultimodal, stopMultimodalServer),
   mlx: nativeSession(loadMlx, generateMlx, disposeMlx),
   'ryzen-hybrid-bridge': createRyzenSession

@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
+
+import { materializeChatModel } from '../../../installation/modelBundles'
 import { chatCandidates } from '../../../installation/modelResolution'
+import { resolveExecutionPlan } from '../../../runtime/executionPlan'
 import type * as ChatSettingsModule from '../chatSettings'
 
 const { clientRequestMock, clientStopMock, clientWithStoppedMock, clientSetIdleTimeoutMock } = vi.hoisted(() => ({
@@ -90,13 +94,43 @@ vi.mock('../chatSettings', async (importOriginal) => {
   }
 })
 
-const { LlmInferenceService, llmInferenceProcess } = await import('../LlmInferenceService')
+const { LlmInferenceService } = await import('../LlmInferenceService')
 const service = new LlmInferenceService()
 
 beforeEach(async () => {
   await service.terminate()
   idle.minutes = 10
   vi.clearAllMocks()
+})
+
+it('resolves Vulkan and split execution from the same GGUF with separate dependency sets', async () => {
+  const release = bundledLocalModels.engineModels?.find((model) => model.engine === 'ryzen-hybrid-bridge')
+  if (!release || release.engine !== 'ryzen-hybrid-bridge') throw new Error('Missing Ryzen release')
+  const { getLocalChatSettings } = await import('../chatSettings')
+  const modelPath = '/models/chat/model.gguf'
+  const plan = (selected: typeof release) =>
+    resolveExecutionPlan({
+      bundle: materializeChatModel(selected).bundle,
+      profile: selected.engine,
+      modelDir: '/models/chat',
+      modelPath,
+      settings: getLocalChatSettings(selected.id).settings,
+      input: { messages: [], thinking: false },
+      entryPath: () => {
+        throw new Error('Ryzen must not load native llama.cpp bindings')
+      },
+      archive: () => ({ runtimePath: '/runtime.tgz', runtimeHash: selected.runtime.sha256, tempDir: '/temp' })
+    })
+  expect(plan(release)).toMatchObject({ modelPath, placement: { mode: 'gpu' } })
+  const hybrid = plan({
+    ...release,
+    xclbin: 'Qwen3.5-4B-NPU2',
+    files: [...release.files, { ...release.files[0], key: 'npu/model.bin', relPath: 'npu/model.bin' }]
+  })
+  expect(hybrid).toMatchObject({
+    modelPath,
+    placement: { mode: 'split', xclbin: 'Qwen3.5-4B-NPU2', npuPath: expect.stringMatching(/chat[\\/]npu$/) }
+  })
 })
 
 it('disables idle release for zero and restores the next model timeout on load', async () => {
@@ -165,12 +199,7 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
     const platform = process.platform
     Object.defineProperty(process, 'platform', { value: 'linux' })
     try {
-      const backends: unknown[] = []
-      clientRequestMock.mockImplementation(async () => {
-        if (backends.length === clientStopMock.mock.calls.length)
-          backends.push((await llmInferenceProcess.createInitData!()).backend)
-        return { finishReason: 'stop' }
-      })
+      clientRequestMock.mockResolvedValue({ finishReason: 'stop' })
       const generate = () =>
         service.generate('lfm2.5-1.2b-q4_k_m', { messages: [], thinking: false }, { onEvent: vi.fn() })
       await generate()
@@ -178,7 +207,7 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
       await generate()
       await generate()
       expect(clientStopMock).toHaveBeenCalledOnce()
-      expect(backends).toEqual([false, 'cuda'])
+      expect(clientRequestMock.mock.calls.map(([, input]) => input.backend)).toEqual([false, 'cuda', 'cuda'])
     } finally {
       Object.defineProperty(process, 'platform', { value: platform })
       hasAccelerator.mockReturnValue(false)

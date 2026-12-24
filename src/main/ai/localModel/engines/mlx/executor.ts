@@ -7,9 +7,9 @@ import type { ChatMessage, ChatStreamChunk, Qwen35Model, Qwen3Tokenizer, ToolDef
 import {
   LLM_CONTEXT_OVERFLOW,
   type LlmGenerateResult,
-  type MlxGenerationRequest,
   type LlmWorkerGenerateEvent
 } from '../../capabilities/llm/protocol'
+import type { MlxGenerationRequest } from './adapter'
 
 let loaded: { dir: string; context: number; model: Qwen35Model; tokenizer: Qwen3Tokenizer } | undefined
 

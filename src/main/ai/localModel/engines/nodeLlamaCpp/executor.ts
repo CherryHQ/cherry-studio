@@ -10,12 +10,13 @@ import {
   type LlmChatMessage,
   type LlmGenerateInput,
   type LlmGenerateResult,
-  type LlmGenerationRequest,
   type LlmWorkerGenerateEvent,
   type LlmInitData
 } from '@main/ai/localModel/capabilities/llm/protocol'
 import { toGbnfJsonSchema, toToolArguments } from '@main/ai/localModel/capabilities/llm/toolSchema'
 import type { UtilityProcessLogger } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
+
+import type { LlamaGenerationRequest } from './adapter'
 
 interface LoadedModel {
   modelPath: string
@@ -26,7 +27,6 @@ interface LoadedModel {
 let appPath: string
 let logger: UtilityProcessLogger
 let runtime: typeof NodeLlamaCpp | undefined
-let backend: LlmInitData['backend']
 let llama: Llama | undefined
 let loaded: LoadedModel | undefined
 const FINISH_REASONS = {
@@ -40,9 +40,7 @@ const FINISH_REASONS = {
 
 export function initializeLlm(data: LlmInitData, context: { logger: UtilityProcessLogger }): void {
   appPath = data.appPath
-  backend = data.backend
   logger = context.logger
-  process.env.CHERRY_NODE_LLAMA_CPP_BINS_DIR = data.binsDir
 }
 
 export async function disposeLlamaCpp(): Promise<void> {
@@ -164,11 +162,13 @@ export async function loadModelWithContext<TContext extends LlmLoaderContext, TM
   }
 }
 
-export async function loadSequence(
-  modelPath: string,
-  maxContextSize: number,
-  signal: AbortSignal
-): Promise<LlamaContextSequence> {
+export async function loadSequence(input: LlamaGenerationRequest, signal: AbortSignal): Promise<LlamaContextSequence> {
+  const {
+    backend,
+    modelPath,
+    runtime: { maxContextSize }
+  } = input
+  if (!runtime) process.env.CHERRY_NODE_LLAMA_CPP_BINS_DIR = input.binsDir
   if (loaded && loaded.modelPath !== modelPath) {
     await loaded.model.dispose()
     loaded = undefined
@@ -273,14 +273,14 @@ function contextOverflowError(message: string): Error {
 }
 
 export async function generateLlamaCpp(
-  input: Extract<LlmGenerationRequest, { engine: 'node-llama-cpp' }>,
+  input: LlamaGenerationRequest,
   signal: AbortSignal,
   emit: (event: LlmWorkerGenerateEvent) => void
 ): Promise<LlmGenerateResult> {
   if (input.messages.some((message) => message.role === 'user' && message.parts)) {
     throw new Error('This local model only supports text input')
   }
-  const sequence = await loadSequence(input.modelPath, input.runtime.maxContextSize, signal)
+  const sequence = await loadSequence(input, signal)
   signal.throwIfAborted()
   emit({ type: 'context_info', effectiveContextSize: sequence.contextSize })
   const sampling = { ...input.runtime.sampling, ...input.sampling }

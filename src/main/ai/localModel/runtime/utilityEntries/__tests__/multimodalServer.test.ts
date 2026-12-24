@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { classifyErrorCategory } from '@shared/utils/errorCategory'
 
-import type { LlamaServerGenerationRequest } from '../../../capabilities/llm/protocol'
+import type { LlamaServerGenerationRequest } from '../../../engines/llamaServer/adapter'
 
 const { spawnMock, agentRequestMock, agentDestroyMock } = vi.hoisted(() => ({
   spawnMock: vi.fn(),

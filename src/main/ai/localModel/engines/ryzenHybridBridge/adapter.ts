@@ -1,4 +1,16 @@
+import path from 'node:path'
+
+import type { GenerationRequest } from '../../capabilities/llm/protocol'
 import type { EngineDefinition } from '../types'
+
+export interface RyzenGenerationRequest extends GenerationRequest {
+  engine: 'ryzen-hybrid-bridge'
+  template: 'qwen3.5'
+  runtimePath: string
+  runtimeHash: string
+  placement: { mode: 'gpu' } | { mode: 'split'; xclbin: string; npuPath: string }
+  tempDir: string
+}
 
 export default {
   artifacts: () => [],
@@ -16,7 +28,7 @@ export default {
       ...(!['0.1.0', '0.1.1', '0.1.2'].includes(release.runtime.version) && { supportsGenerationControls: true })
     }
   },
-  prepare: ({ bundle, request, archive }) => {
+  prepare: ({ bundle, request, archive }): RyzenGenerationRequest => {
     const release = bundle.release
     if (release.engine !== 'ryzen-hybrid-bridge') throw new Error('Invalid Ryzen release')
     return {
@@ -24,7 +36,9 @@ export default {
       engine: release.engine,
       ...archive(),
       template: release.template ?? 'qwen3.5',
-      xclbin: release.xclbin
+      placement: release.xclbin
+        ? { mode: 'split', xclbin: release.xclbin, npuPath: path.join(path.dirname(request.modelPath), 'npu') }
+        : { mode: 'gpu' }
     }
   }
-} satisfies EngineDefinition
+} satisfies EngineDefinition<RyzenGenerationRequest>

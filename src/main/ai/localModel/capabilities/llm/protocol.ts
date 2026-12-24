@@ -2,6 +2,7 @@ import type { JSONSchema7 } from '@ai-sdk/provider'
 
 import type { UtilityProcessMethod } from '@main/core/utilityProcess/types'
 
+import type { RequestByEngine } from '../../engines/registry'
 import type { ChatModelRuntime } from '../../runtime/modelRuntime'
 
 /** `code` of the error a generation fails with when the prompt does not fit the model's context. */
@@ -57,32 +58,7 @@ export interface GenerationRequest extends LlmGenerateInput {
   maxInputTokens?: number
 }
 
-export interface MlxGenerationRequest extends GenerationRequest {
-  engine: 'mlx'
-  bindingPath: string
-}
-
-export interface LlamaServerGenerationRequest extends GenerationRequest {
-  engine: 'llama-server'
-  executable: string
-  projector?: string
-  ffmpegDir?: string
-}
-
-export interface RyzenGenerationRequest extends GenerationRequest {
-  engine: 'ryzen-hybrid-bridge'
-  template: 'qwen3.5'
-  runtimePath: string
-  runtimeHash: string
-  xclbin?: string
-  tempDir: string
-}
-
-export type LlmGenerationRequest =
-  | RyzenGenerationRequest
-  | MlxGenerationRequest
-  | LlamaServerGenerationRequest
-  | (GenerationRequest & { engine: 'node-llama-cpp' })
+export type LlmGenerationRequest = RequestByEngine[keyof RequestByEngine]
 
 export type LlmInferenceContract = {
   methods: {
@@ -92,8 +68,5 @@ export type LlmInferenceContract = {
 }
 
 export interface LlmInitData {
-  backend: false | 'metal' | 'cuda' | 'vulkan'
   appPath: string
-  /** Directory holding the node-llama-cpp `<platform>/llama-addon.node` folders. */
-  binsDir: string
 }

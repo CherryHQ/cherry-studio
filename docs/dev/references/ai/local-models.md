@@ -175,7 +175,9 @@ Storage restores each manifest independently. Both manifests must already contai
 
 Runtime IDs must match the release. Each verification record must reference a declared file and match its expected size. A committed manifest must cover every file. A pending manifest can cover a subset. Releases with identical weights can reuse those files while keeping their inference settings separate until commit.
 
-The LLM worker registers one adapter per engine. Explicit loading and generation share a queue and release the previous engine before switching. Each adapter owns its model state and native protocol.
+Each main-process adapter defines its own request type. The registry derives the worker request union from the adapters and checks that each executor handles its matching request. Explicit loading and generation share a queue and release the previous engine before switching. The worker executor owns the native protocol and session.
+
+Removal invalidates queued requests and replacements for the affected model. The queue checks the model generation again after stopping the previous worker and before publishing a replacement. Cancellation can skip a queued replacement. Once the manifest commit starts, subsequent requests wait for it to finish.
 
 ### Ryzen Hybrid Bridge
 
@@ -558,12 +560,15 @@ rather than on a user's machine.
 The `inference.llm` utility process owns the local chat runtime. LlmInferenceService reads the engine
 from the installed release and sends a typed request. The worker dispatches on `engine` only.
 MLX requires a binding path. The llama.cpp server requires an executable and accepts an optional
-projector and video decoder directory. The in-process node-llama-cpp engine uses the worker's
-initialization data. Rebuild the utility process with `pnpm build:utility-process` and restart
+projector and video decoder directory. Only the node-llama-cpp adapter probes for its acceleration
+backend. The same selection drives worker reuse and the backend sent with the native binary directory.
+The Ryzen adapter requests Vulkan for a standalone GGUF and split execution for a release with
+verified NPU files and a kernel selection. Missing NPU weights block that hybrid release.
+Rebuild the utility process with `pnpm build:utility-process` and restart
 Electron after changing this protocol.
 
 GGUF releases of Qwen3.5, Qwen3.6, Qwen3.8 and Gemma 4 that include a multimodal projector
-use the pinned llama.cpp server. The text-only [Ryzen release](#ryzen-hybrid-bridge) uses its own stdio worker. The worker starts one
+use the pinned llama.cpp server. The text-only [Ryzen release](#ryzen-hybrid-bridge) uses its own stdio worker. The llama.cpp server executor starts one
 authenticated server on loopback. Its stdin is tied to the worker lifetime. Windows and Linux
 x64 use the Vulkan build with CPU backends. Apple Silicon uses Metal. The installer verifies
 both the runtime archive and the projector. Retries reuse verified files within the same file set. A replacement uses its own directory while the previous installation remains available. The same installation downloads pinned `ffmpeg` and `ffprobe` binaries into the application toolchain.

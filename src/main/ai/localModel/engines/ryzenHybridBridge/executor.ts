@@ -2,8 +2,9 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { isDeepStrictEqual } from 'node:util'
 
 import * as z from 'zod'
 
@@ -11,11 +12,11 @@ import { terminateProcessTree } from '@cherrystudio/agent-runtime/stdio'
 
 import {
   LLM_CONTEXT_OVERFLOW,
-  type RyzenGenerationRequest,
   type LlmGenerateResult,
   type LlmWorkerGenerateEvent
 } from '../../capabilities/llm/protocol'
 import { unpackRuntime } from '../../runtime/utilityEntries/runtimeArchive'
+import type { RyzenGenerationRequest } from './adapter'
 import { qwenTemplate } from './templates/qwen35'
 
 const eventSchema = z.union([
@@ -45,15 +46,15 @@ async function start(input: RyzenGenerationRequest, signal: AbortSignal) {
         '--stdio',
         '--prefix-cache',
         '--mode',
-        input.xclbin ? 'split' : 'gpu',
+        input.placement.mode,
         '--gguf',
         input.modelPath,
-        ...(input.xclbin
+        ...(input.placement.mode === 'split'
           ? [
               '--npu-model',
-              join(dirname(input.modelPath), 'npu'),
+              input.placement.npuPath,
               '--xclbin-folder',
-              input.xclbin,
+              input.placement.xclbin,
               '--flm',
               join(dir, windows ? 'flm.exe' : 'flm'),
               ...(windows ? [] : ['--flm-worker', join(dir, 'flm-worker.so')])
@@ -123,7 +124,7 @@ async function start(input: RyzenGenerationRequest, signal: AbortSignal) {
 }
 
 export async function createRyzenSession(initial: RyzenGenerationRequest, signal: AbortSignal) {
-  const { runtimeHash, xclbin, template: templateId } = initial
+  const { runtimeHash, placement, template: templateId } = initial
   const current = await start(initial, signal)
   let stopped = false
   let running = false
@@ -137,7 +138,9 @@ export async function createRyzenSession(initial: RyzenGenerationRequest, signal
   })
   return {
     matches: (input: RyzenGenerationRequest) =>
-      runtimeHash === input.runtimeHash && xclbin === input.xclbin && templateId === input.template,
+      runtimeHash === input.runtimeHash &&
+      isDeepStrictEqual(placement, input.placement) &&
+      templateId === input.template,
     valid: () => !stopped && current.child.exitCode === null && current.child.signalCode === null,
     dispose: async () => {
       if (!stopped) {

@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import type { MlxGenerationRequest } from '../../capabilities/llm/protocol'
+import type { MlxGenerationRequest } from '../../engines/mlx/adapter'
 import { disposeMlx, generateMlx } from '../../engines/mlx/executor'
 
 let binding: string

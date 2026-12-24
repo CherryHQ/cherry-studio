@@ -1,5 +1,3 @@
-import path from 'node:path'
-
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -8,7 +6,6 @@ import { t } from '@main/i18n'
 import { DEFAULT_IDLE_UNLOAD_MINUTES } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
-import { detectLlamaAcceleration } from '../../acquisition/llamaAcceleration'
 import { engineDefinitions } from '../../engines/registry'
 import { localModelStorageService } from '../../installation/LocalModelStorageService'
 import { bundleFile } from '../../installation/modelBundles'
@@ -28,25 +25,13 @@ import type {
 
 const logger = loggerService.withContext('LlmInferenceService')
 
-async function resolveBackend(): Promise<LlmInitData['backend']> {
-  if (process.platform === 'darwin') return 'metal'
-  const acceleration = await detectLlamaAcceleration()
-  return acceleration && runtimeArtifactManager.hasAccelerator('node-llama-cpp', acceleration) ? acceleration : false
-}
-
 export const llmInferenceProcess = defineUtilityProcess<LlmInferenceContract, LlmInitData>({
   id: 'inference.llm',
   entry: 'inference-llm',
   cancellation: 'cooperative',
   // Agent turns pause for tool execution; reloading the weights after each pause costs seconds.
   idleTimeoutMs: DEFAULT_IDLE_UNLOAD_MINUTES * 60_000,
-  createInitData: async () => {
-    return {
-      appPath: application.getPath('app.root'),
-      binsDir: path.dirname(path.dirname(runtimeArtifactManager.entryPath('node-llama-cpp'))),
-      backend: await resolveBackend()
-    }
-  }
+  createInitData: () => ({ appPath: application.getPath('app.root') })
 })
 
 @Injectable('LlmInferenceService')
@@ -60,7 +45,7 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
 
   protected override async runtimeProfileId(modelId: LocalModelBundleId) {
     const { engine } = this.inferenceBundle(modelId).runtime
-    return engineDefinitions[engine].profile?.(resolveBackend) ?? engine
+    return engineDefinitions[engine].profile?.(runtimeArtifactManager) ?? engine
   }
 
   protected override onWorkerStopped(): void {
@@ -155,6 +140,7 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     const modelDir = dependencies.dir
     const settings = getLocalChatSettings(modelId).settings
     const plan = resolveExecutionPlan({
+      profile: this.launchedProfileId,
       bundle,
       modelDir,
       settings,

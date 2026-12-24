@@ -11,9 +11,9 @@ import {
   LLM_CONTEXT_OVERFLOW,
   type LlmChatMessage,
   type LlmGenerateResult,
-  type LlamaServerGenerationRequest,
   type LlmWorkerGenerateEvent
 } from '../../capabilities/llm/protocol'
+import type { LlamaServerGenerationRequest } from './adapter'
 
 interface ResidentServer {
   executable: string

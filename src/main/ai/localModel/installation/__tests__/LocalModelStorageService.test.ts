@@ -581,6 +581,13 @@ it.each(['linux-x64', 'win32-x64'] as const)(
     expect(runtimeUpgrade(active, restored.bundle)).toBeUndefined()
     await runtimeArtifactManager.sweepArchives(storage.referencedArchives())
     expect(existsSync(storage.bundleFilePath(active, archive))).toBe(true)
+    await storage.restoreRelease(restored)
+    storage.restoreInstallations()
+    const recovered = storage.getInstallation(release.id)!.bundle
+    expect(recovered.releaseId).toBe(bundle.releaseId)
+    expect(chatRuntimeDir(recovered, false)).toBe(dir)
+    rmSync(path.join(dir, 'npu/model.bin'))
+    expect(resolveChatDependencies(recovered, false)).toEqual({ status: 'missing_files', missing: ['npu/model.bin'] })
     const gpu = { ...release, xclbin: undefined, files: release.files.slice(0, 1) }
     expect(LocalModelReleaseSchema.safeParse(gpu).success).toBe(true)
     expect(LocalModelReleaseSchema.safeParse({ ...gpu, runtime: { ...gpu.runtime, version: '0.1.0' } }).success).toBe(

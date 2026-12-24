@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { create } from 'tar'
 import { expect, it, vi } from 'vitest'
 
-import type { RyzenGenerationRequest } from '../../../capabilities/llm/protocol'
+import type { RyzenGenerationRequest } from '../../../engines/ryzenHybridBridge/adapter'
 import { disposeLlm, llmHandlers } from '../inferenceLlmHandlers'
 
 it.skipIf(process.platform === 'win32')(
@@ -65,7 +65,7 @@ lines.on('line',line=>{
       modelPath: join(dir, 'model.gguf'),
       runtimePath: file,
       tempDir: join(dir, 'temp'),
-      xclbin: 'Qwen3.5-4B-NPU2',
+      placement: { mode: 'split', xclbin: 'Qwen3.5-4B-NPU2', npuPath: join(dir, 'npu') },
       runtimeHash: '0'.repeat(64),
       runtime: { maxContextSize: 16, sampling: { temperature: 0.7, topK: 20, topP: 0.9, presencePenalty: 0.5 } },
       sampling: { temperature: 0, frequencyPenalty: 0.2, seed: 42, minP: 0.05 },
@@ -130,7 +130,7 @@ lines.on('line',line=>{
         .trim()
     ).toBe('')
     delete input.tools
-    delete input.xclbin
+    input.placement = { mode: 'gpu' }
     input.messages[0].text = 'cut'
     emit.mockClear()
     await expect(run()).resolves.toMatchObject({ finishReason: 'length', usage: { inputTokens: 8, outputTokens: 3 } })
