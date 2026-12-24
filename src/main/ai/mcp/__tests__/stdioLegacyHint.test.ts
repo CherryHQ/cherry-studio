@@ -59,23 +59,24 @@ describe('legacy stdio discovery', () => {
   it('does not loop or retain a failed prior when automatic discovery also fails', async () => {
     await open()
     const error = new SdkError(SdkErrorCode.ConnectionClosed, 'closed')
-    connect.mockRejectedValue(error)
+    connect.mockRejectedValueOnce(new ProtocolError(-32601, 'initialize not supported')).mockRejectedValue(error)
     await expect(open()).rejects.toBe(error)
     connect.mockResolvedValue(legacy)
     await open()
     expect(connect.mock.calls).toEqual([[false], [true], [false], [false]])
   })
 
-  it.each([new Error('launch failed'), new SdkError(SdkErrorCode.RequestTimeout, 'timed out')])(
-    'does not retry %s',
-    async (error) => {
-      await open()
-      connect.mockRejectedValueOnce(error)
-      await expect(open()).rejects.toBe(error)
-      await open()
-      expect(connect.mock.calls).toEqual([[false], [true], [false]])
-    }
-  )
+  it.each([
+    new Error('launch failed'),
+    new SdkError(SdkErrorCode.ConnectionClosed, 'closed'),
+    new SdkError(SdkErrorCode.RequestTimeout, 'timed out')
+  ])('does not retry %s', async (error) => {
+    await open()
+    connect.mockRejectedValueOnce(error)
+    await expect(open()).rejects.toBe(error)
+    await open()
+    expect(connect.mock.calls).toEqual([[false], [true], [false]])
+  })
 
   it('bounds stored hints and prunes expired records', async () => {
     const cache = application.get('CacheService')

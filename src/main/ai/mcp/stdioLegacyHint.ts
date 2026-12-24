@@ -13,10 +13,10 @@ const MAX_ENTRIES = 128
 function isHandshakeRejection(error: unknown): boolean {
   return (
     ProtocolError.isInstance(error) ||
+    // The SDK throws a plain Error for an otherwise valid initialize result with a non-legacy version.
+    (error instanceof Error && error.message.startsWith("Server's protocol version is not supported: ")) ||
     (SdkError.isInstance(error) &&
-      [SdkErrorCode.ConnectionClosed, SdkErrorCode.InvalidResult, SdkErrorCode.EraNegotiationFailed].includes(
-        error.code
-      ))
+      (error.code === SdkErrorCode.InvalidResult || error.code === SdkErrorCode.EraNegotiationFailed))
   )
 }
 

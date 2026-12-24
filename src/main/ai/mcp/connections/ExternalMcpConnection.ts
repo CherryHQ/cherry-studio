@@ -594,14 +594,23 @@ export async function createExternalMcpConnection({
     let connection = createClient(appVersion, events, versionMode)
     activeConnection = connection
     let transport = await createTransport(candidate)
+    const stdio = transport instanceof StdioClientTransport ? transport : undefined
+    const { signal } = initialAuthorization
+    // The SDK's disposable probe ignores the request signal, but observes close() on the session transport.
+    const stopProbe = () => void stdio?.close().catch(() => undefined)
     try {
+      if (stdio) {
+        signal.throwIfAborted()
+        signal.addEventListener('abort', stopProbe, { once: true })
+      }
       await authProvider.withAuthorizationFlow(() =>
         connection.connect(transport, {
           timeout: connectTimeoutMs,
-          signal: initialAuthorization.signal,
+          signal,
           prior: usePrior ? { kind: 'legacy' } : undefined
         })
       )
+      if (stdio) signal.throwIfAborted()
       return { connection, authenticated: false }
     } catch (error) {
       if (
@@ -626,7 +635,10 @@ export async function createExternalMcpConnection({
         }
       }
       await connection.close().catch(() => undefined)
+      if (stdio) signal.throwIfAborted()
       throw error
+    } finally {
+      if (stdio) signal.removeEventListener('abort', stopProbe)
     }
   }
 

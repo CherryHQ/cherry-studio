@@ -1404,3 +1404,91 @@ describe('ExternalMcpConnection OAuth + fallback composition', () => {
     ).rejects.toThrow(/static Authorization header/i)
   })
 })
+
+describe('cached stdio handshake', () => {
+  it.each(['version mismatch', 'exit', 'deadline', 'cancel'] as const)(
+    'handles %s after learning a legacy server',
+    async (scenario) => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-upgrade-'))
+      const trace = path.join(dir, 'trace')
+      const script = `
+        const fs = require('node:fs')
+        const trace = process.argv[1]
+        const record = value => fs.appendFileSync(trace, value + '\\n')
+        record('spawn')
+        const upgraded = fs.existsSync(trace + '.upgrade')
+        const scenario = process.argv[2]
+        if (upgraded && scenario === 'exit') process.exit(1)
+        require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+          const { method, id } = JSON.parse(line)
+          if (id == null) return
+          record(method)
+          const send = payload => console.log(JSON.stringify({ jsonrpc: '2.0', id, ...payload }))
+          const unsupported = { error: { code: -32601, message: 'Method not found' } }
+          if (method === 'server/discover') {
+            if (!upgraded) return send(unsupported)
+            const reply = () => send({ result: { supportedVersions: ['2026-07-28'], capabilities: {} } })
+            if (scenario === 'deadline') {
+              fs.writeFileSync(trace + '.pid', String(process.pid))
+              return setTimeout(reply, 2500)
+            }
+            reply()
+          } else if (method === 'initialize') {
+            if (upgraded && scenario === 'deadline') return send(unsupported)
+            send({ result: { protocolVersion: upgraded ? '2026-07-28' : '2025-03-26',
+              capabilities: {}, serverInfo: { name: 'fixture', version: '1' } } })
+          }
+        })
+      `
+      const controller = new AbortController()
+      const open = (connectTimeoutMs: number) =>
+        createExternalMcpConnection({
+          server: {
+            id: dir,
+            name: 'fixture',
+            type: 'stdio',
+            isActive: true,
+            command: process.execPath,
+            args: ['-e', script, trace, scenario]
+          },
+          stdioServerKey: dir,
+          signal: controller.signal,
+          appVersion: '1',
+          events,
+          log: createLog(),
+          connectTimeoutMs
+        })
+      try {
+        const first = await open(10000)
+        await first.close()
+        await fs.writeFile(trace, '')
+        await fs.writeFile(trace + '.upgrade', '')
+        const reconnect = open(scenario === 'deadline' ? 1500 : 10000).then(async (connection) => {
+          const era = connection.era
+          await connection.close()
+          return era
+        })
+        const launches = async () => (await fs.readFile(trace, 'utf8')).trim().split('\n')
+        if (scenario === 'cancel') {
+          controller.abort()
+          await expect(reconnect).rejects.toMatchObject({ name: 'AbortError' })
+          expect(await fs.readFile(trace, 'utf8')).toBe('')
+        } else if (scenario === 'exit') {
+          await expect(reconnect).rejects.toMatchObject({ code: SdkErrorCode.ConnectionClosed })
+          expect(await launches()).toEqual(['spawn'])
+        } else if (scenario === 'deadline') {
+          await expect(reconnect).rejects.toMatchObject({ name: 'TimeoutError' })
+          expect(await launches()).toEqual(['spawn', 'initialize', 'spawn', 'server/discover'])
+          const pid = Number(await fs.readFile(trace + '.pid', 'utf8'))
+          expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+        } else {
+          await expect(reconnect).resolves.toBe('modern')
+          expect(await launches()).toEqual(['spawn', 'initialize', 'spawn', 'server/discover', 'spawn'])
+        }
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true })
+      }
+    },
+    20000
+  )
+})
