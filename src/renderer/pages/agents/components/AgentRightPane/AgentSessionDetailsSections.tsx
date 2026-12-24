@@ -3,6 +3,7 @@ import {
   CheckCircle,
   Circle,
   CircleStop,
+  Copy,
   FolderOpen,
   Gauge,
   ChartPie,
@@ -454,6 +455,7 @@ export function AgentSessionDetailsSections({
   sessionId,
   workspacePath,
   workspaceName,
+  environmentName,
   workspaceType,
   navigation = [],
   subscription,
@@ -498,6 +500,7 @@ export function AgentSessionDetailsSections({
   sessionId?: string
   workspacePath?: string
   workspaceName?: string
+  environmentName?: string
   workspaceType?: AgentWorkspaceType
   navigation?: (AgentDetailsSectionConfig & { label: string; icon: ReactNode; content: ReactNode })[]
   subscription?: ReactNode
@@ -539,25 +542,39 @@ export function AgentSessionDetailsSections({
     context: { label: t('agent.right_pane.info.context'), icon: <Gauge className="size-4" /> }
   }
   const content: Record<string, ReactNode> = {
-    workspace: workspaceLabel && (
-      <div className="flex min-w-0 items-center gap-2 px-3 py-1">
-        <Tooltip asChild content={workspacePath || workspaceLabel}>
-          <span
-            tabIndex={0}
-            className="-ms-2 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 focus-visible:bg-accent">
-            <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
-            <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{workspaceLabel}</span>
-          </span>
-        </Tooltip>
-        {workspacePath && (
-          <OpenTargetButton
-            targetPath={workspacePath}
-            pathKind="directory"
-            className="h-7 shrink-0"
-            menuAction="select"
-            primaryShortcut={<CommandShortcut command="agent.workspace.open" />}
-            menuContentProps={{ className: 'w-70 max-w-[calc(100vw_-_24px)]', alignOffset: -16 }}
-          />
+    workspace: (workspaceLabel || environmentName) && (
+      <div className="flex min-w-0 flex-col gap-0.5 px-3 py-1">
+        {workspaceLabel && (
+          <div className="flex min-w-0 items-center gap-2">
+            <Tooltip asChild content={workspaceLabel}>
+              <span
+                tabIndex={0}
+                className="-ms-2 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 focus-visible:bg-accent">
+                <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+                <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{workspaceLabel}</span>
+              </span>
+            </Tooltip>
+            {workspacePath && (
+              <OpenTargetButton
+                targetPath={workspacePath}
+                pathKind="directory"
+                className="h-7 shrink-0"
+                menuAction="select"
+                primaryShortcut={<CommandShortcut command="agent.workspace.open" />}
+                menuContentProps={{ className: 'w-70 max-w-[calc(100vw_-_24px)]', alignOffset: -16 }}
+              />
+            )}
+          </div>
+        )}
+        {environmentName && (
+          <Tooltip asChild content={workspacePath || environmentName}>
+            <span
+              tabIndex={0}
+              className="-ms-2 flex h-7 min-w-0 items-center gap-2 rounded-md px-2 focus-visible:bg-accent">
+              <Copy className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+              <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{environmentName}</span>
+            </span>
+          </Tooltip>
         )}
       </div>
     ),
