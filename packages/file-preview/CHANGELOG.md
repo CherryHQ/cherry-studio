@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.5.11
+
+### Patch Changes
+
+- [#30003](https://github.com/CherryHQ/cherry-studio/pull/30003) [`a92f466`](https://github.com/CherryHQ/cherry-studio/commit/a92f4664dc53cfc09ee1fce23b6661a5e2d90663) Thanks [@DeJeune](https://github.com/DeJeune)! - Keep image previews locked to the preview viewport height so large raster and SVG images remain centered instead of expanding the scroll container vertically.
+
 ## 0.5.10
 
 ### Patch Changes
