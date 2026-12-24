@@ -184,7 +184,7 @@ function Advanced({ host }: { host: Host }) {
               {installed && id === 'onnxruntime-node' && (
                 <span className="text-muted-foreground">{backends[enabled ? info.onnxProvider : 'cpu']}</span>
               )}
-              {installed && id === 'node-llama-cpp' && (
+              {installed && host.backend && id === host.activeEngine && (
                 <span className="text-muted-foreground">{backends[host.backend]}</span>
               )}
               <span className={cn(!installed && 'text-muted-foreground')}>

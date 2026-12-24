@@ -3,13 +3,26 @@ import type { LocalChatSettings } from '@shared/data/presets/localLlm'
 import type { LlmGenerationRequest } from '../capabilities/llm/protocol'
 import { engineDefinitions } from '../engines/registry'
 import type { EngineContext, LocalCallOptions } from '../engines/types'
-import { describeChatBundle } from '../installation/modelBundles'
+import { type ChatBundle, describeChatBundle } from '../installation/modelBundles'
 
-type PlanInput = Omit<EngineContext, 'request'> & {
+type PlanInput = Omit<EngineContext, 'request' | 'target'> & {
   stream?: boolean
   modelPath: string
   settings: LocalChatSettings
   input: LocalCallOptions
+}
+
+export function resolveChatPlan(bundle: ChatBundle, settings: LocalChatSettings, profile: string | null) {
+  const { idleUnloadMinutes, contextSize, maxInputTokens, maxOutputTokens, ...sampling } = settings
+  const runtime = bundle.runtime.config
+  const target = engineDefinitions[bundle.runtime.engine].target(bundle.release, profile)
+  return {
+    target,
+    idleUnloadMinutes,
+    maxInputTokens,
+    maxOutputTokens,
+    runtime: { ...runtime, maxContextSize: contextSize, sampling: { ...runtime.sampling, ...sampling } }
+  }
 }
 
 // Resolve against the committed release inside the inference queue, never a refreshed catalog candidate.
@@ -35,8 +48,7 @@ export function resolveExecutionPlan({
   }
   if ((input.toolChoice?.type === 'tool' || input.toolChoice?.type === 'required') && !llmModel.functionCall)
     throw new Error(`${bundle.id} does not support required tools`)
-  const { idleUnloadMinutes: _idle, contextSize, maxInputTokens, maxOutputTokens, ...sampling } = settings
-  const runtime = bundle.runtime.config
+  const { target, runtime, maxInputTokens, maxOutputTokens } = resolveChatPlan(bundle, settings, context.profile)
   const request = {
     ...input,
     stream,
@@ -45,7 +57,7 @@ export function resolveExecutionPlan({
     maxInputTokens: maxInputTokens || undefined,
     maxOutputTokens:
       maxOutputTokens > 0 ? Math.min(input.maxOutputTokens ?? maxOutputTokens, maxOutputTokens) : input.maxOutputTokens,
-    runtime: { ...runtime, maxContextSize: contextSize, sampling: { ...runtime.sampling, ...sampling } }
+    runtime
   }
-  return engineDefinitions[bundle.runtime.engine].prepare({ ...context, request })
+  return engineDefinitions[bundle.runtime.engine].prepare({ ...context, target, request })
 }

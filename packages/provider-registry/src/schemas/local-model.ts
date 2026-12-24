@@ -9,6 +9,7 @@ const id = z
   .refine((value) => !value.includes('..'))
 const text = z.union([z.string().min(1), z.record(z.string(), z.string())])
 const fit = z.enum(['recommended', 'runnable', 'not_recommended', 'unverified'])
+const backend = z.enum(['metal', 'cuda', 'vulkan', 'cpu'])
 const recommendation = z.object({
   id,
   fit: fit.nullish(),
@@ -54,6 +55,20 @@ export const localModelMetadata = z.object({
 export const LocalModelReleaseSchema = recommendation
   .extend({
     preset: z.boolean().optional(),
+    memoryBytes: z
+      .object({ backend, minContext: z.int().positive(), maxContext: z.int().positive() })
+      .refine(({ minContext, maxContext }) => minContext <= maxContext)
+      .optional(),
+    agentTrial: z
+      .object({
+        cpu: z.string().min(1),
+        memoryBytes: z.int().positive(),
+        engineVersion: z.string().min(1),
+        backend,
+        medianFirstTokenMs: z.number().nonnegative().optional(),
+        medianTokensPerSecond: z.number().nonnegative().optional()
+      })
+      .optional(),
     modelId: z.string().min(1),
     name: text,
     summary: text.optional(),

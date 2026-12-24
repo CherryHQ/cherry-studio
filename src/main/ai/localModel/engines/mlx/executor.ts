@@ -81,7 +81,6 @@ export async function generateMlx(
   const { model, tokenizer } = await loadMlx(input)
   signal.throwIfAborted()
   const { effectiveWindowTokens: effectiveContextSize } = model.contextLimits()
-  emit({ type: 'context_info', effectiveContextSize })
   const prompt = await tokenizer.applyChatTemplate(messages, true, tools, thinking(input))
   const count = await model.expandedPromptTokenCount(prompt, messages)
   const limit = Math.min(input.maxInputTokens ?? effectiveContextSize, effectiveContextSize - 1)
@@ -142,4 +141,11 @@ export async function generateMlx(
   }
 }
 
-export default nativeSession<MlxGenerationRequest>(loadMlx, generateMlx, disposeMlx)
+export default nativeSession<MlxGenerationRequest>(
+  async (input) => {
+    const { model } = await loadMlx(input)
+    return { engine: input.engine, backend: 'metal', effectiveContextSize: model.contextLimits().effectiveWindowTokens }
+  },
+  generateMlx,
+  disposeMlx
+)

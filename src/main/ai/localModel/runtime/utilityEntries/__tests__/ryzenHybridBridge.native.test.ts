@@ -174,7 +174,9 @@ lines.on('line',line=>{
       { type: 'text', text: '\n' },
       { type: 'tool-call', toolName: 'get_weather', input: '{"city":"Paris","days":2}', toolCallId: expect.any(String) }
     ])
-    expect(emit).not.toHaveBeenCalled()
+    expect(emit.mock.calls.flat()).toEqual([
+      { type: 'session_info', session: { engine: input.engine, backend: 'vulkan', placement: 'split' } }
+    ])
     delete input.tools
     input.placement = { mode: 'gpu' }
     input.prompt[0] = { role: 'user', content: [{ type: 'text', text: 'cut' }] }
@@ -202,7 +204,11 @@ lines.on('line',line=>{
     await expect(llmHandlers.generate({ ...input, maxInputTokens: 5 }, context)).rejects.toMatchObject({
       code: 'context_overflow'
     })
-    await llmHandlers.load(input, context)
+    await expect(llmHandlers.load(input, context)).resolves.toMatchObject({
+      engine: input.engine,
+      backend: 'vulkan',
+      placement: 'gpu'
+    })
     expect(await readdir(input.tempDir)).toHaveLength(1)
     // Switching on explicit load must release the old bridge even if the new binding fails.
     await expect(
@@ -216,7 +222,13 @@ lines.on('line',line=>{
     const abort = new AbortController()
     input.prompt[0] = { role: 'user', content: [{ type: 'text', text: 'pause' }] }
     await expect(
-      llmHandlers.generate(input, { ...context, signal: abort.signal, emit: () => abort.abort() })
+      llmHandlers.generate(input, {
+        ...context,
+        signal: abort.signal,
+        emit: (event) => {
+          if (event.type !== 'session_info') abort.abort()
+        }
+      })
     ).rejects.toMatchObject({
       name: 'AbortError'
     })

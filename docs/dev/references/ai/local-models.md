@@ -103,6 +103,8 @@ src/main/ai/localModel/
 
 ## Model definitions and desktop installation
 
+A logical model owns its identity, native context limit and default capabilities. Each variant owns one format, quantization and set of files. Its engine bindings declare release IDs, execution defaults and capability overrides. Several engines can reference the same weights. The generator expands platform-specific bindings against compatible runtime archives and emits the two v5 release lists.
+
 Provider Registry publishes GGUF and MLX candidates in `local-models.json`. The bundled snapshot marks default chat entries with `preset`. Hardware profiles rank candidates without hiding other variants. LocalModelService joins the catalog with Storage by bundle ID, keeping local installations visible even if a candidate disappears.
 
 Under `feature.llm.models`, new standalone GGUF installations use `.weights/<sha256>/model.gguf`. The installer serializes downloads for each destination and verifies the digest before reuse. Existing bundle-local files and partial downloads keep their paths. Multi-file models retain their relative paths under `<bundle-id>/<file-set-digest>` so loaders can find adjacent files. The file-set digest covers the ordered relative paths and SHA-256 values.
@@ -180,7 +182,9 @@ Runtime IDs must match the release. Each verification record must reference a de
 
 Put each engine in a directory named after its camel-cased ID, for example `nodeLlamaCpp/` for `node-llama-cpp`. The main process discovers `*/adapter.ts` eagerly for synchronous artifact, capability and release queries. Each adapter extends `RequestByEngine` with its request type. The worker discovers `*/executor.ts` separately and loads the selected module on first use. Its default export opens a session. Keep hardware probes and application services out of the worker import graph.
 
-Explicit loading and generation share a queue and release the previous engine before switching. The worker executor owns the native protocol and session.
+Explicit loading and generation share a queue and release the previous engine before switching. The worker executor owns the native protocol and session. It returns session information on load and sends `session_info` during generation. The inference service clears the previous observation on replacement, unload or worker exit. Settings shows an active backend only when the resident session reports it. Hardware detection and installed archives describe availability.
+
+Executors report what they can observe. The node binding reports allocated GPU layers, effective context and any CPU fallback reason. MLX reports Metal and its effective window. The server reports context from its properties and leaves the backend unknown. Ryzen reports the selected Vulkan or hybrid mode, without inferring a layer count.
 
 Removal invalidates queued requests and replacements for the affected model. The queue checks the model generation again after stopping the previous worker and before publishing a replacement. Cancellation can skip a queued replacement. Once the manifest commit starts, subsequent requests wait for it to finish.
 
@@ -541,7 +545,7 @@ described below.
 
 ## Adding a model
 
-Hardware profiles select a preferred variant by `modelId`, format and quantization. Generation requires one matching release and emits its ID for v5 readers. At startup, on registry updates and when listing models, the desktop evaluates supported releases against local memory. A profile can lower a local rating. It cannot promote an unverified, oversized or unsupported release.
+Hardware profiles select a preferred variant by `modelId`, format and quantization. Specify the engine when multiple bindings match. Generation filters runtime targets by platform and architecture, requires one matching release and emits its ID for v5 readers. At startup, on registry updates and when listing models, the desktop evaluates supported releases against local memory. A profile can lower a local rating. It cannot promote an unverified, oversized or unsupported release.
 
 Within the same `modelId`, prefer recommended over runnable releases, then the specified variant, then the smallest download. A substitute inherits only the priority. Its rating, context and engine remain its own. A retired ID without a model reference is ignored. Ranking never changes an installation or the selected chat model.
 
@@ -626,7 +630,9 @@ are long:
 
 The main process rates models using total system RAM and dedicated GPU capacity. Live free memory is shown separately and does not change the rating or block downloads. This check makes no network requests. Model size includes the projector for multimodal bundles. A matching tool-loop trial takes precedence. Its **Recommended** rating requires 20% free headroom, median time to first token at most five seconds and generation of at least ten tokens per second.
 
-Without a matching trial, the rating estimates capacity. When no backend-specific estimate exists, the budget includes the model file sizes plus the larger of 2 GiB or half the weight size for context and working buffers. A GPU fit with 20% headroom is **Recommended**. A CPU or split RAM/VRAM fit is **Usable**. Dedicated GPU backends also reserve 2 GiB of host RAM. Shared GPU memory counts once. A model whose weights cannot fit in the physical memory pools is **Incompatible**. When the dedicated GPU capacity is unknown, free VRAM alone cannot establish a rating. Insufficient information or uncertain headroom leaves the rating **Unverified**.
+The list and the load path resolve the same engine target and context settings. A saved context overrides the profile default for that release. The installed release stays authoritative for inference. A smaller window allocated by the worker is reported separately.
+
+For backend-specific memory measurements, the estimate interpolates between the 8,192-token and default windows. Otherwise it starts with weight bytes plus the larger of 2 GiB or half the weight size at 32,768 tokens. Half that allowance scales with context. An estimate alone can qualify as **Usable**. **Recommended** requires matching trial evidence. Dedicated GPUs reserve 2 GiB of host RAM. GPU-only placement uses the device budget, and shared memory counts once. Hybrid placement remains **Unverified** without a reliable memory breakdown. Weights that exceed physical capacity are **Incompatible**.
 
 The historical Qwen3.5 4B Metal trial used node-llama-cpp. Multimodal bundles use size-based ratings until measurements exist for the current runtime.
 

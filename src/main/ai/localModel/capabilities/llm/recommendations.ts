@@ -1,4 +1,4 @@
-import type { LocalModelCatalog } from '@cherrystudio/provider-registry'
+import type { LocalModelCatalog, LocalModelRelease } from '@cherrystudio/provider-registry'
 import { loggerService } from '@logger'
 import type { LocalChatModelFit } from '@shared/data/presets/localModel'
 
@@ -64,6 +64,14 @@ export function resolveEffectiveChatFit(localFit: LocalChatModelFit, cloudFit?: 
     : { fit: localFit, fitSource: 'local' as const }
 }
 
+export function profileSettings(profile: OfficialProfile | null, release: LocalModelRelease) {
+  const exact = profile?.models.find((m) => m.id === release.id && (!m.modelId || m.modelId === release.modelId))
+  return {
+    fit: exact?.fit ?? release.fit,
+    contextSize: Math.min(exact?.contextSize ?? release.contextSize, release.contextWindow)
+  }
+}
+
 export function recommendationsFor(
   host: RecommendationHost,
   snapshot: LocalModelCatalog,
@@ -75,14 +83,13 @@ export function recommendationsFor(
   const candidates = releases.flatMap((release) => {
     const local = localFits.get(release.id)
     if (!local) return []
-    const exact = profile?.models.find((m) => m.id === release.id && (!m.modelId || m.modelId === release.modelId))
-    const cloudFit = exact?.fit ?? release.fit
+    const { fit: cloudFit, contextSize } = profileSettings(profile, release)
     const { fit } = resolveEffectiveChatFit(local, cloudFit)
     const eligible = fit === 'recommended' || fit === 'runnable'
     overrides.set(release.id, {
       id: release.id,
       fit: cloudFit,
-      contextSize: release.contextSize,
+      contextSize,
       priority: eligible ? release.priority : undefined
     })
     if (!profile || !eligible) return []
@@ -113,7 +120,6 @@ export function recommendationsFor(
       priority: preference.priority ?? base.priority,
       ...(selected.id === preference.id && {
         fit: preference.fit ?? base.fit ?? 'recommended',
-        contextSize: Math.min(preference.contextSize ?? selected.contextSize, selected.contextWindow),
         reason: preference.reason
       })
     })

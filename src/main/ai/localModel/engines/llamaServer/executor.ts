@@ -258,9 +258,6 @@ export async function generateMultimodal(
 ): Promise<LanguageModelV3GenerateResult> {
   const output = generationOutput(input.stream, emit)
   const server = await loadServer(input, signal)
-  if (server.effectiveContextSize !== undefined) {
-    emit({ type: 'context_info', effectiveContextSize: server.effectiveContextSize })
-  }
   const sampling = { ...input.runtime.sampling, ...samplingOverrides(input) }
   const prompt = {
     messages: chatMessages(input.prompt),
@@ -356,4 +353,12 @@ export async function generateMultimodal(
   throw new Error('Local multimodal runtime disconnected before completing the response')
 }
 
-export default nativeSession<LlamaServerGenerationRequest>(loadServer, generateMultimodal, stopMultimodalServer)
+export default nativeSession<LlamaServerGenerationRequest>(
+  async (input, signal) => {
+    const server = await loadServer(input, signal)
+    return { engine: input.engine, effectiveContextSize: server.effectiveContextSize }
+  },
+  generateMultimodal,
+  stopMultimodalServer,
+  () => resident !== undefined
+)

@@ -23,6 +23,7 @@ export interface RyzenGenerationRequest extends GenerationRequest {
 
 export default {
   id,
+  target: (release) => ({ backend: 'vulkan', placement: release.engine === id && release.xclbin ? 'split' : 'gpu' }),
   artifacts: () => [],
   abortDisposesSession: true,
   releaseOptions: (release) =>
@@ -34,7 +35,7 @@ export default {
       ...(!['0.1.0', '0.1.1', '0.1.2'].includes(release.runtime.version) && { supportsGenerationControls: true })
     }
   },
-  prepare: ({ bundle, request, archive }): RyzenGenerationRequest => {
+  prepare: ({ bundle, request, archive, target }): RyzenGenerationRequest => {
     const release = bundle.release
     if (release.engine !== id) throw new Error('Invalid Ryzen release')
     return {
@@ -42,9 +43,10 @@ export default {
       engine: release.engine,
       ...archive(),
       template: release.template,
-      placement: release.xclbin
-        ? { mode: 'split', xclbin: release.xclbin, npuPath: path.join(path.dirname(request.modelPath), 'npu') }
-        : { mode: 'gpu' }
+      placement:
+        target.placement === 'split' && release.xclbin
+          ? { mode: 'split', xclbin: release.xclbin, npuPath: path.join(path.dirname(request.modelPath), 'npu') }
+          : { mode: 'gpu' }
     }
   }
 } satisfies EngineDefinition<RyzenGenerationRequest>

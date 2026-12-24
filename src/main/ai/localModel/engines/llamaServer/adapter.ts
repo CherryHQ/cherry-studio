@@ -19,6 +19,7 @@ export interface LlamaServerGenerationRequest extends GenerationRequest {
 
 export default {
   id,
+  target: () => ({ backend: 'auto' }),
   artifacts: (projector, video) => (projector && video ? ['llama-server', 'ffmpeg'] : ['llama-server']),
   prepare: ({ bundle, modelDir, request, entryPath }): LlamaServerGenerationRequest => {
     const { projector } = bundle.runtime

@@ -2,11 +2,21 @@ import type * as z from 'zod'
 
 import type { LocalModelReleaseSchema } from '../schemas/local-model'
 
-export type LocalVariant = Exclude<z.input<typeof LocalModelReleaseSchema>, { runtime: unknown }>
-type EngineVariant = Extract<z.input<typeof LocalModelReleaseSchema>, { runtime: unknown }>
-export type EngineModel = Pick<EngineVariant, 'modelId' | 'quant' | 'format' | 'files' | 'vendor'> & {
-  engines: (Omit<EngineVariant, 'runtime' | 'engine' | 'modelId' | 'quant' | 'format' | 'files' | 'vendor'> & {
-    engine: EngineVariant['engine']
-    compatible: string
-  })[]
-}
+type Release = z.input<typeof LocalModelReleaseSchema>
+type Family = Pick<Release, 'modelId' | 'vendor' | 'contextWindow' | 'inputModalities' | 'functionCall'>
+type Weights = Pick<Release, 'format' | 'quant' | 'files'>
+type Binding<R extends Release> = Omit<R, keyof Family | keyof Weights | 'runtime' | 'engine'> &
+  Partial<Pick<Family, 'contextWindow' | 'inputModalities' | 'functionCall'>> & {
+    engine: NonNullable<R['engine']>
+  }
+
+type EngineBinding = Binding<Extract<Release, { runtime: unknown }>> & { compatible: string }
+type GgufBinding = Binding<Extract<Release, { format: 'gguf'; runtime?: never }>>
+type MlxBinding = Binding<Extract<Release, { format: 'safetensors' }>>
+
+export type LocalVariant = Weights &
+  (
+    | { format: 'gguf'; bindings: [GgufBinding | EngineBinding, ...(GgufBinding | EngineBinding)[]] }
+    | { format: 'safetensors'; bindings: [MlxBinding, ...MlxBinding[]] }
+  )
+export type LocalModel = Family & { variants: LocalVariant[] }

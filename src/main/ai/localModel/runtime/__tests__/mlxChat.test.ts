@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type { MlxGenerationRequest } from '../../engines/mlx/adapter'
-import { disposeMlx, generateMlx } from '../../engines/mlx/executor'
+import openMlx, { disposeMlx, generateMlx } from '../../engines/mlx/executor'
 
 let binding: string
 const request: MlxGenerationRequest = {
@@ -54,9 +54,10 @@ afterEach(async () => {
 
 it('streams reasoning and text once and returns parsed calls without exposing split tool markup', async () => {
   const emit = vi.fn()
-  const result = await generateMlx(request, new AbortController().signal, emit)
+  const session = await openMlx(request, new AbortController().signal)
+  expect(session.info).toEqual({ engine: 'mlx', backend: 'metal', effectiveContextSize: 4096 })
+  const result = await session.generate(request, new AbortController().signal, emit)
   expect(emit.mock.calls.flat()).toMatchObject([
-    { type: 'context_info', effectiveContextSize: 4096 },
     { type: 'reasoning-start' },
     { type: 'reasoning-delta', delta: 'thinking' },
     { type: 'reasoning-end' },
@@ -72,7 +73,7 @@ it('streams reasoning and text once and returns parsed calls without exposing sp
 it('collects ordered SDK content without duplicating deltas in non-streaming mode', async () => {
   const emit = vi.fn()
   const result = await generateMlx({ ...request, stream: false }, new AbortController().signal, emit)
-  expect(emit.mock.calls.flat()).toEqual([{ type: 'context_info', effectiveContextSize: 4096 }])
+  expect(emit).not.toHaveBeenCalled()
   expect(result.content).toEqual([
     { type: 'reasoning', text: 'thinking' },
     { type: 'text', text: 'Checking' },

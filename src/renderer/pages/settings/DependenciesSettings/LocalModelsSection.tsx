@@ -1,4 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
+import { isEqual } from 'es-toolkit/compat'
 import {
   type LucideIcon,
   Boxes,
@@ -807,7 +808,14 @@ const ModelRow: FC<ModelRowProps> = ({
             </DropdownMenu>
           )}
           {settingsOpen && ready && (
-            <LocalModelSettingsDrawer modelId={id} name={name} onClose={() => setSettingsOpen(false)} />
+            <LocalModelSettingsDrawer
+              modelId={id}
+              name={name}
+              onClose={() => {
+                setSettingsOpen(false)
+                refresh(true)
+              }}
+            />
           )}
         </div>
       </SettingRow>
@@ -836,10 +844,7 @@ const LocalModelsSection: FC = () => {
     void ipcApi
       .request('local_model.get_loaded_models')
       .then((current) => {
-        if (sample.current === sequence)
-          setResidency((previous) =>
-            previous?.id === current?.id && previous?.state === current?.state ? previous : current
-          )
+        if (sample.current === sequence) setResidency((previous) => (isEqual(previous, current) ? previous : current))
       })
       .catch(() => {
         if (sample.current === sequence) setResidency(null)
@@ -881,7 +886,7 @@ const LocalModelsSection: FC = () => {
     return () => {
       mounted = false
     }
-  }, [registryRevision, revision])
+  }, [registryRevision, revision, residency?.session])
 
   const unsupported =
     models.length > 0 && models.every((model) => model.task !== 'llm' && statusOf(model.id) === 'unsupported')

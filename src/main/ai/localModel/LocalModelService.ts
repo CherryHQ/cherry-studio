@@ -20,19 +20,21 @@ import {
   detectLlamaAcceleration,
   availableLlamaAccelerators,
   readGpu,
-  readLlamaGpuMemory,
   readMetalWorkingSetBytes
 } from './acquisition/llamaAcceleration'
 import { readNpuName } from './acquisition/npuDetection'
 import { getSharedArtifact, isArtifactSupported } from './acquisition/runtimeArtifacts'
-import { setChatRecommendations } from './capabilities/llm/chatSettings'
-import { type ChatModelHost, chatModelMemoryFit } from './capabilities/llm/memoryFit'
+import { resolveChatSettings, setChatRecommendations } from './capabilities/llm/chatSettings'
+import { type ChatModelHost, assessChatMemory } from './capabilities/llm/memoryFit'
 import {
   type RecommendationHost,
   recommendationsFor,
+  matchOfficialProfile,
+  profileSettings,
   resolveEffectiveChatFit
 } from './capabilities/llm/recommendations'
 import { taskHooksFor } from './capabilities/taskHooks'
+import { engineDefinitions } from './engines/registry'
 import { installBundle, type ResolveDownloadSourcePreference } from './installation/BundleInstaller'
 import { localModelStorageService } from './installation/LocalModelStorageService'
 import {
@@ -41,7 +43,6 @@ import {
   findBuiltinBundle,
   sameChatRelease,
   runtimeUpgrade,
-  type ChatBundle,
   type ChatModelRecord,
   type ModelBundle
 } from './installation/modelBundles'
@@ -62,6 +63,7 @@ import {
   type InstallationInterruption
 } from './installation/modelResources'
 import { runtimeArtifactManager } from './installation/RuntimeArtifactManager'
+import { resolveChatPlan } from './runtime/executionPlan'
 import { resolveLocalInferenceProfile } from './runtime/inferenceAcceleration'
 import { requiredArtifacts } from './runtime/modelRuntime'
 
@@ -70,9 +72,14 @@ const logger = loggerService.withContext('LocalModelService')
 type ChatBackend = ChatModelHost['backend']
 
 /** Every backend this platform can run chat models on, and which one is in use. */
-function chatBackends(active: ChatBackend) {
+function chatBackends(active: ChatBackend | undefined, fellBackToCpu: boolean) {
   if (process.platform === 'darwin') {
-    return { engines: [{ backend: 'metal' as const, status: 'active' as const }], fellBackToCpu: false }
+    return {
+      engines: [
+        { backend: 'metal' as const, status: active === 'metal' ? ('active' as const) : ('available' as const) }
+      ],
+      fellBackToCpu
+    }
   }
   const usable = availableLlamaAccelerators()
   const engines = (['cuda', 'vulkan', 'cpu'] as const).map((backend) => ({
@@ -84,7 +91,7 @@ function chatBackends(active: ChatBackend) {
           ? ('available' as const)
           : ('notApplicable' as const)
   }))
-  return { engines, fellBackToCpu: active === 'cpu' && usable.length > 0 }
+  return { engines, fellBackToCpu }
 }
 
 /** Free space on the volume chat model weights download to; the directory may not exist yet. */
@@ -102,10 +109,18 @@ async function freeBytesForChatModels(): Promise<number | undefined> {
   }
 }
 
-type HostContext = { host: Omit<ChatModelHost, 'engineVersion'>; cloudHost: RecommendationHost }
+type HostContext = {
+  host: Omit<ChatModelHost, 'engineVersion' | 'backend'> & {
+    detectedBackend: ChatBackend
+    profiles: ReadonlyMap<string, string>
+  }
+  cloudHost: RecommendationHost
+}
 
-function estimateChatFit(bundle: ChatBundle, host: HostContext['host']) {
-  if (!isBundleSupported(bundle)) return 'unverified'
+function assessChat(record: ChatModelRecord, host: HostContext['host'], cloudContext?: number) {
+  const { bundle } = record
+  const { settings } = resolveChatSettings(record, cloudContext)
+  const { target, runtime } = resolveChatPlan(bundle, settings, host.profiles.get(bundle.runtime.engine) ?? null)
   const artifact = requiredArtifacts(bundle.runtime)[0]
   const engineVersion = artifact
     ? getSharedArtifact(artifact).version
@@ -113,7 +128,19 @@ function estimateChatFit(bundle: ChatBundle, host: HostContext['host']) {
       ? bundle.release.runtime.version
       : ''
   const weightBytes = bundle.release.files.reduce((sum, file) => sum + file.sizeBytes, 0)
-  return chatModelMemoryFit(bundle.runtime.config, { ...host, engineVersion }, weightBytes)
+  const backend = target.backend === 'auto' ? host.detectedBackend : target.backend
+  const assessment = assessChatMemory(
+    bundle.runtime.config,
+    { ...host, backend, engineVersion },
+    weightBytes,
+    runtime.maxContextSize,
+    target.placement
+  )
+  return {
+    ...assessment,
+    contextSize: runtime.maxContextSize,
+    fit: isBundleSupported(bundle) ? assessment.fit : ('unverified' as const)
+  }
 }
 
 interface DownloadOperation {
@@ -141,10 +168,17 @@ export class LocalModelService extends BaseService {
     this.recommendationHost = context
     const snapshot = currentSnapshot()
     const candidates = chatCandidates(snapshot)
-    const fits = new Map([...candidates].map(([id, { bundle }]) => [id, estimateChatFit(bundle, context.host)]))
+    const profile = matchOfficialProfile(context.cloudHost, snapshot.officialProfiles)
+    const assessments = new Map(
+      [...candidates].map(([id, record]) => {
+        const { contextSize } = profileSettings(profile, record.bundle.release)
+        return [id, assessChat(record, context.host, contextSize)]
+      })
+    )
+    const fits = new Map([...assessments].map(([id, assessment]) => [id, assessment.fit]))
     const overrides = recommendationsFor(context.cloudHost, snapshot, fits)
     setChatRecommendations(overrides)
-    return { candidates, overrides, fits }
+    return { candidates, overrides, assessments }
   }
 
   private chats(candidates = chatCandidates()) {
@@ -220,24 +254,27 @@ export class LocalModelService extends BaseService {
 
   private async probeHostContext() {
     const preferred = await detectLlamaAcceleration()
-    const acceleration =
-      preferred &&
-      runtimeArtifactManager.isReady('node-llama-cpp') &&
-      !runtimeArtifactManager.hasAccelerator('node-llama-cpp', preferred)
-        ? undefined
-        : preferred
-    const [gpuMemory, gpu, npu, diskFreeBytes, metalWorkingSetBytes] = await Promise.all([
-      readLlamaGpuMemory(acceleration),
+    const [gpu, npu, diskFreeBytes, metalWorkingSetBytes, profiles] = await Promise.all([
       readGpu(preferred),
       readNpuName(),
       freeBytesForChatModels(),
-      process.platform === 'darwin' ? readMetalWorkingSetBytes() : Promise.resolve(undefined)
+      process.platform === 'darwin' ? readMetalWorkingSetBytes() : Promise.resolve(undefined),
+      Promise.all(
+        Object.values(engineDefinitions).map(
+          async (engine) =>
+            [
+              engine.id,
+              (await engine.profile?.(runtimeArtifactManager, { accelerator: preferred })) ?? engine.id
+            ] as const
+        )
+      )
     ])
-    const host: Omit<ChatModelHost, 'engineVersion'> = {
-      gpuMemory,
+    const host: HostContext['host'] = {
+      detectedBackend: process.platform === 'darwin' ? 'metal' : (preferred ?? 'cpu'),
+      gpuMemory: gpu?.memory,
       totalBytes: os.totalmem(),
       cpu: os.cpus()[0]?.model ?? '',
-      backend: process.platform === 'darwin' ? 'metal' : (acceleration ?? 'cpu')
+      profiles: new Map(profiles)
     }
     const cloudHost: RecommendationHost = {
       platform: process.platform,
@@ -248,16 +285,16 @@ export class LocalModelService extends BaseService {
       vramBytes:
         process.platform === 'darwin'
           ? (metalWorkingSetBytes ?? null)
-          : host.gpuMemory?.kind === 'dedicated'
-            ? (host.gpuMemory.totalBytes ?? gpu?.dedicatedVramBytes ?? null)
-            : (gpu?.dedicatedVramBytes ?? null)
+          : gpu?.memory?.kind === 'dedicated'
+            ? (gpu.memory.totalBytes ?? null)
+            : null
     }
     return { host, gpu, npu, diskFreeBytes, cloudHost }
   }
 
   async listModels() {
     const { host, gpu, npu, diskFreeBytes, cloudHost } = await this.probeHostContext()
-    const { candidates, overrides, fits } = this.recommendations({ host, cloudHost })
+    const { candidates, overrides, assessments } = this.recommendations({ host, cloudHost })
 
     const bundleEntries: Array<{
       id: LocalModelBundleId
@@ -276,8 +313,8 @@ export class LocalModelService extends BaseService {
       const { available } = versions
       const current = available && sameChatRelease(bundle, available.bundle) ? available : undefined
       const cloudEntry = current && overrides.get(id)
-      const chat = bundle.runtime.config
-      const localFit = (current && fits.get(id)) ?? estimateChatFit(bundle, host)
+      const assessment = (current && assessments.get(id)) ?? assessChat(describeChatBundle(bundle), host)
+      const localFit = assessment.fit
       const { fit, fitSource } = resolveEffectiveChatFit(localFit, cloudEntry?.fit)
       return {
         id,
@@ -289,20 +326,20 @@ export class LocalModelService extends BaseService {
         fitSource,
         display: current?.display ?? display,
         memory: {
-          bytes: chat.memoryBytes?.maxContext,
-          contextSize: cloudEntry?.contextSize ?? chat.maxContextSize,
+          bytes: assessment.bytes,
+          contextSize: assessment.contextSize,
+          pressure: assessment.pressure,
           fit
         }
       }
     })
     // The same snapshot the fit ratings were computed from, so the page can explain them.
-    const { cpu, totalBytes, backend } = host
+    const { cpu, totalBytes } = host
+    const session = application.get('LlmInferenceService').residency()?.session
+    const backend = session?.backend
     // Metal's working set and shared GPU memory both draw from system RAM.
     const dedicated = host.gpuMemory?.kind === 'dedicated' ? host.gpuMemory : undefined
-    const vramBytes =
-      process.platform === 'darwin' || host.gpuMemory?.kind === 'shared'
-        ? undefined
-        : (dedicated?.totalBytes ?? gpu?.dedicatedVramBytes)
+    const vramBytes = process.platform === 'darwin' ? undefined : dedicated?.totalBytes
     return {
       host: {
         platform: process.platform,
@@ -316,7 +353,8 @@ export class LocalModelService extends BaseService {
         availableBytes: process.availableMemory(),
         diskFreeBytes,
         backend,
-        ...chatBackends(backend)
+        activeEngine: session?.engine,
+        ...chatBackends(backend, !!session?.fallbackReason)
       },
       models
     }

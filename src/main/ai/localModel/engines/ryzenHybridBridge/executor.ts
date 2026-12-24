@@ -140,6 +140,7 @@ export default async function createRyzenSession(initial: RyzenGenerationRequest
     })
   })
   return {
+    info: { engine: initial.engine, backend: 'vulkan' as const, placement: placement.mode },
     matches: (input: RyzenGenerationRequest) =>
       runtimeHash === input.runtimeHash &&
       isDeepStrictEqual(placement, input.placement) &&

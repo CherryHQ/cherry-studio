@@ -38,6 +38,16 @@ const chatRelease = z.object({
   weightBytes: z.number()
 })
 
+const sessionInfo = z.object({
+  engine: z.string().min(1),
+  backend: z.enum(['cpu', 'cuda', 'vulkan', 'metal']).optional(),
+  effectiveContextSize: z.int32().positive().optional(),
+  gpuLayers: z.int32().nonnegative().optional(),
+  placement: z.enum(['gpu', 'split']).optional(),
+  fallbackReason: z.enum(['initialization', 'allocation', 'no_gpu_layers']).optional()
+})
+export type LocalSessionInfo = z.infer<typeof sessionInfo>
+
 // ── Request: renderer→main calls (zod values, always parsed) ──
 export const localModelRequestSchemas = {
   'local_model.load': defineRoute({ input: bundleInput, output: z.void() }),
@@ -45,7 +55,9 @@ export const localModelRequestSchemas = {
   'local_model.cancel_load': defineRoute({ input: bundleInput, output: z.void() }),
   'local_model.get_loaded_models': defineRoute({
     input: z.void(),
-    output: z.object({ id: bundleIdSchema, state: z.enum(['loading', 'running', 'loaded']) }).nullable()
+    output: z
+      .object({ id: bundleIdSchema, state: z.enum(['loading', 'running', 'loaded']), session: sessionInfo.optional() })
+      .nullable()
   }),
   'local_model.update_runtime': defineRoute({ input: bundleInput, output: z.enum(LOCAL_MODEL_DOWNLOAD_RESULTS) }),
   'local_model.get_chat_settings': defineRoute({
@@ -91,7 +103,8 @@ export const localModelRequestSchemas = {
         totalBytes: z.number(),
         availableBytes: z.number(),
         diskFreeBytes: z.number().optional(),
-        backend: z.enum(['metal', 'cpu', 'cuda', 'vulkan']),
+        backend: z.enum(['metal', 'cpu', 'cuda', 'vulkan']).optional(),
+        activeEngine: z.string().optional(),
         /** Every chat backend for this platform; `notApplicable` ones cannot run on this machine. */
         engines: z.array(
           z.object({
@@ -130,6 +143,7 @@ export const localModelRequestSchemas = {
           memory: z
             .object({
               bytes: z.number().optional(),
+              pressure: z.boolean().optional(),
               contextSize: z.number().optional(),
               fit: z.enum(LOCAL_CHAT_MODEL_FITS)
             })

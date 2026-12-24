@@ -33,6 +33,7 @@ let logger: UtilityProcessLogger
 let runtime: typeof NodeLlamaCpp | undefined
 let llama: Llama | undefined
 let loaded: LoadedModel | undefined
+let fallbackReason: 'initialization' | 'allocation' | undefined
 const FINISH_REASONS = {
   eogToken: 'stop',
   stopGenerationTrigger: 'stop',
@@ -50,6 +51,7 @@ export function initializeLlm(data: LlmInitData, context: { logger: UtilityProce
 export async function disposeLlamaCpp(): Promise<void> {
   const previous = loaded
   loaded = undefined
+  fallbackReason = undefined
   await previous?.model.dispose()
   await llama?.dispose()
   llama = undefined
@@ -112,7 +114,7 @@ export async function loadModelWithContext<TContext extends LlmLoaderContext, TM
   maxContextSize: number,
   signal: AbortSignal,
   log: Pick<UtilityProcessLogger, 'warn'>
-): Promise<{ model: TModel; llamaContext: TContext }> {
+): Promise<{ model: TModel; llamaContext: TContext; retried?: boolean }> {
   let usedGpu = llamaInstance.gpu !== false
   let creatingContext = false
 
@@ -160,7 +162,7 @@ export async function loadModelWithContext<TContext extends LlmLoaderContext, TM
         maxContextSize,
         error: String(error)
       })
-      return await loadFresh(0)
+      return { ...(await loadFresh(0)), retried: true }
     }
     throw error
   }
@@ -191,8 +193,10 @@ export async function loadSequence(input: LlamaGenerationRequest, signal: AbortS
     try {
       llama = await runtime.getLlama(options)
     } catch (error) {
+      signal.throwIfAborted()
       if (backend !== 'cuda' && backend !== 'vulkan') throw error
       logger.warn('GPU runtime failed to initialize; using CPU', { backend, error: String(error) })
+      fallbackReason = 'initialization'
       llama = await runtime.getLlama({ ...options, gpu: false })
     }
   }
@@ -227,7 +231,8 @@ export async function loadSequence(input: LlamaGenerationRequest, signal: AbortS
     }
   }
 
-  const { model, llamaContext } = await loadModelWithContext(llama, modelPath, maxContextSize, signal, logger)
+  const { model, llamaContext, retried } = await loadModelWithContext(llama, modelPath, maxContextSize, signal, logger)
+  if (retried) fallbackReason = 'allocation'
   const sequence = llamaContext.getSequence()
   loaded = {
     modelPath,
@@ -301,7 +306,6 @@ export async function generateLlamaCpp(
   }
   const sequence = await loadSequence(input, signal)
   signal.throwIfAborted()
-  emit({ type: 'context_info', effectiveContextSize: sequence.contextSize })
   const sampling = { ...input.runtime.sampling, ...samplingOverrides(input) }
   const enableThinking = thinking(input)
   // The model's own chat wrapper opens a thought segment on every reply, and LlamaChat checkpoints
@@ -373,4 +377,19 @@ export async function generateLlamaCpp(
   }
 }
 
-export default nativeSession<LlamaGenerationRequest>(loadSequence, generateLlamaCpp, disposeLlamaCpp)
+export default nativeSession<LlamaGenerationRequest>(
+  async (input, signal) => {
+    const sequence = await loadSequence(input, signal)
+    const gpuLayers = loaded!.model.gpuLayers
+    const backend = gpuLayers > 0 && llama?.gpu ? llama.gpu : 'cpu'
+    return {
+      engine: input.engine,
+      backend,
+      gpuLayers,
+      effectiveContextSize: sequence.contextSize,
+      fallbackReason: backend === 'cpu' && input.backend ? (fallbackReason ?? 'no_gpu_layers') : undefined
+    }
+  },
+  generateLlamaCpp,
+  disposeLlamaCpp
+)

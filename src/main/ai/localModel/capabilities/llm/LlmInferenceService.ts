@@ -7,6 +7,7 @@ import { defineUtilityProcess } from '@main/core/utilityProcess/defineUtilityPro
 import { t } from '@main/i18n'
 import { DEFAULT_IDLE_UNLOAD_MINUTES } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
+import type { LocalSessionInfo } from '@shared/ipc/schemas/localModel'
 
 import { engineDefinitions } from '../../engines/registry'
 import type { LocalCallOptions } from '../../engines/types'
@@ -33,7 +34,7 @@ export const llmInferenceProcess = defineUtilityProcess<LlmInferenceContract, Ll
 @Injectable('LlmInferenceService')
 @ServicePhase(Phase.WhenReady)
 export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContract> {
-  private readonly effectiveContexts = new Map<LocalModelBundleId, { configured: number; effective: number }>()
+  private observation?: { configured: number; session: LocalSessionInfo }
 
   constructor() {
     super(llmInferenceProcess, 'llm')
@@ -46,12 +47,14 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
 
   protected override onWorkerStopped(): void {
     this.active = undefined
-    this.effectiveContexts.clear()
+    this.observation = undefined
   }
 
   getEffectiveContextSize(modelId: LocalModelBundleId, configuredContextSize: number): number | undefined {
-    const entry = this.effectiveContexts.get(modelId)
-    return entry?.configured === configuredContextSize ? entry.effective : undefined
+    const current = this.residency()
+    return current?.id === modelId && this.observation?.configured === configuredContextSize
+      ? current.session?.effectiveContextSize
+      : undefined
   }
 
   protected onReady(): void {
@@ -74,7 +77,7 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     if (!this.residentModelId || !this.active) return null
     if (this.active === 'loaded' && !application.get('UtilityProcessManager').isProcessReady(llmInferenceProcess.id))
       return null
-    return { id: this.residentModelId, state: this.active }
+    return { id: this.residentModelId, state: this.active, session: this.observation?.session }
   }
 
   cancelLoad(id: string) {
@@ -106,11 +109,13 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
   private async loadResident(modelId: LocalModelBundleId) {
     const controller = new AbortController()
     this.residentModelId = modelId
+    this.observation = undefined
     this.loading = { id: modelId, controller }
     this.active = 'loading'
     try {
       const input = this.prepare(modelId, { prompt: [] })
-      await this.request('load', input, { signal: controller.signal })
+      const session = await this.request('load', input, { signal: controller.signal })
+      this.observation = { configured: input.runtime.maxContextSize, session }
       controller.signal.throwIfAborted()
       this.active = 'loaded'
     } catch (error) {
@@ -165,7 +170,8 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     return this.enqueue(modelId, options.signal, async () => {
       const request = this.prepare(modelId, input, !!options.onEvent)
       const configuredContextSize = request.runtime.maxContextSize
-      let loaded = this.active === 'loaded'
+      let loaded = false
+      this.observation = undefined
       this.active = 'running'
       try {
         const result = await this.request('generate', request, {
@@ -173,15 +179,12 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
           onEvent: (event) => {
             if (event.type === 'session_lost') {
               loaded = false
-              this.effectiveContexts.delete(modelId)
+              this.observation = undefined
               return
             }
-            if (event.type === 'context_info') {
+            if (event.type === 'session_info') {
               loaded = true
-              this.effectiveContexts.set(modelId, {
-                configured: configuredContextSize,
-                effective: event.effectiveContextSize
-              })
+              this.observation = { configured: configuredContextSize, session: event.session }
               return
             }
             options.onEvent?.(event)
@@ -194,6 +197,7 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
           loaded && !(options.signal?.aborted && engineDefinitions[request.engine].abortDisposesSession)
             ? 'loaded'
             : undefined
+        if (!this.active) this.observation = undefined
         throw error
       }
     })

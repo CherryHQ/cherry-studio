@@ -160,15 +160,18 @@ it('disables idle release for zero and restores the next model timeout on load',
 })
 
 it('loads without generating, ignores stale unload and releases only the requested model', async () => {
-  clientRequestMock.mockResolvedValueOnce(undefined)
+  const session = { engine: 'llama-server', effectiveContextSize: 8192 }
+  clientRequestMock.mockResolvedValueOnce(session)
   await service.load(MODEL_A)
+  expect(service.getEffectiveContextSize(MODEL_A, CONFIGURED_CTX)).toBe(8192)
   expect(clientRequestMock.mock.calls[0][0]).toBe('load')
-  expect(service.residency()).toEqual({ id: MODEL_A, state: 'loaded' })
+  expect(service.residency()).toEqual({ id: MODEL_A, state: 'loaded', session })
   await service.unload(MODEL_B)
   expect(clientStopMock).not.toHaveBeenCalled()
   await service.unload(MODEL_A)
   expect(clientStopMock).toHaveBeenCalledOnce()
   expect(service.residency()).toBeNull()
+  expect(service.getEffectiveContextSize(MODEL_A, CONFIGURED_CTX)).toBeUndefined()
 })
 
 it('reloads after commit only when the updated model was resident', async () => {
@@ -229,11 +232,11 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
     }
   })
 
-  it('publishes capped context size on allocation even if the first prompt fails, and does not leak context_info to callers', async () => {
+  it('publishes capped context size on allocation even if the first prompt fails, and does not leak session_info to callers', async () => {
     const forwarded: unknown[] = []
     clientRequestMock.mockImplementationOnce(
       async (_method: string, _input: unknown, options: { onEvent?: (event: unknown) => void }) => {
-        options.onEvent?.({ type: 'context_info', effectiveContextSize: 16_384 })
+        options.onEvent?.({ type: 'session_info', session: { engine: 'llama-server', effectiveContextSize: 16_384 } })
         options.onEvent?.({ type: 'text-delta', id: '0', delta: 'hi' })
         throw new Error('prompt overflow')
       }
@@ -255,13 +258,16 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
     clientRequestMock
       .mockImplementationOnce(
         async (_method: string, _input: unknown, options: { onEvent?: (event: unknown) => void }) => {
-          options.onEvent?.({ type: 'context_info', effectiveContextSize: 12_288 })
+          options.onEvent?.({ type: 'session_info', session: { engine: 'llama-server', effectiveContextSize: 12_288 } })
           return result
         }
       )
       .mockImplementationOnce(
         async (_method: string, _input: unknown, options: { onEvent?: (event: unknown) => void }) => {
-          options.onEvent?.({ type: 'context_info', effectiveContextSize: CONFIGURED_CTX })
+          options.onEvent?.({
+            type: 'session_info',
+            session: { engine: 'llama-server', effectiveContextSize: CONFIGURED_CTX }
+          })
           return result
         }
       )

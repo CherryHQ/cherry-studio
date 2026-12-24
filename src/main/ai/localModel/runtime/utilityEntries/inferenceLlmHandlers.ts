@@ -37,10 +37,11 @@ function runWithSession<T>(
 
 export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
   load(input, { signal }) {
-    return runWithSession(input, signal, async () => undefined)
+    return runWithSession(input, signal, async (session) => session.info)
   },
   generate(input, { signal, emit }) {
     return runWithSession(input, signal, async (session) => {
+      emit({ type: 'session_info', session: session.info })
       try {
         return await session.generate(input, signal, emit)
       } finally {

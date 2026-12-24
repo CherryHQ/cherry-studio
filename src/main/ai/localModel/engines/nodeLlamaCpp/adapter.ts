@@ -19,19 +19,26 @@ export interface LlamaGenerationRequest extends GenerationRequest {
 export default {
   id,
   artifacts: () => ['node-llama-cpp'],
-  profile: async (artifacts) => {
+  profile: async (artifacts, preview) => {
     if (process.platform === 'darwin') return 'metal'
-    const { detectLlamaAcceleration } = await import('../../acquisition/llamaAcceleration')
-    const acceleration = await detectLlamaAcceleration()
-    return acceleration && artifacts.hasAccelerator('node-llama-cpp', acceleration) ? acceleration : 'cpu'
+    const acceleration = preview
+      ? preview.accelerator
+      : await (await import('../../acquisition/llamaAcceleration')).detectLlamaAcceleration()
+    if (!acceleration) return 'cpu'
+    if (preview && !artifacts.isReady(id)) return acceleration
+    return artifacts.hasAccelerator(id, acceleration) ? acceleration : 'cpu'
   },
-  prepare: ({ request, profile, entryPath }): LlamaGenerationRequest => {
+  target: (_release, profile) => {
     if (profile !== 'cpu' && profile !== 'metal' && profile !== 'cuda' && profile !== 'vulkan')
       throw new Error('Missing llama.cpp backend')
+    return { backend: profile }
+  },
+  prepare: ({ request, target, entryPath }): LlamaGenerationRequest => {
+    if (target.backend === 'auto') throw new Error('Missing llama.cpp backend')
     return {
       ...request,
       engine: id,
-      backend: profile === 'cpu' ? false : profile,
+      backend: target.backend === 'cpu' ? false : target.backend,
       binsDir: path.dirname(path.dirname(entryPath('node-llama-cpp')))
     }
   }

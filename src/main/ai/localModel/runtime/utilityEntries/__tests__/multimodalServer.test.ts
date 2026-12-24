@@ -111,7 +111,10 @@ describe('multimodalServer', () => {
     const result = await secondRun
 
     expect(result.content).toEqual([{ type: 'text', text: 'ok' }])
-    expect(events).toEqual([{ type: 'context_info', effectiveContextSize: 4096 }])
+    expect(events).toEqual([])
+    const { default: open } = await import('../../../engines/llamaServer/executor')
+    const session = await open(REQUEST, new AbortController().signal)
+    expect(session.info).toEqual({ engine: 'llama-server', effectiveContextSize: 4096 })
   })
 
   it('omits --mmproj and --video-ffmpeg-dir for text-only llama-server requests', async () => {

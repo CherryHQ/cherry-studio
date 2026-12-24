@@ -15,6 +15,7 @@ export interface MlxGenerationRequest extends GenerationRequest {
 
 export default {
   id,
+  target: () => ({ backend: 'metal' }),
   artifacts: () => ['mlx-node'],
   prepare: ({ request, entryPath }): MlxGenerationRequest => ({
     ...request,

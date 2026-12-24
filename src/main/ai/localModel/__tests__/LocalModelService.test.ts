@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 
@@ -23,13 +24,16 @@ import { chatCandidates } from '../installation/modelResolution'
 import type * as ResourcesModule from '../installation/modelResources'
 import type * as RuntimeModule from '../installation/RuntimeArtifactManager'
 
+const observed = vi.hoisted(() => ({
+  current: null as null | { session: { engine: string; backend: string; fallbackReason?: string } }
+}))
+
 const EMBEDDING = 'qwen3-embedding-0.6b'
 const OCR = 'pp-ocrv6-medium'
 const ASR = 'funasr-nano-int8'
 
 vi.mock('../acquisition/llamaAcceleration', () => ({
   detectLlamaAcceleration: async () => undefined,
-  readLlamaGpuMemory: async () => undefined,
   readMetalWorkingSetBytes: async () => (process.platform === 'darwin' ? 25_769_803_776 : undefined),
   readGpu: async () => ({ name: 'Test GPU', vendor: 'amd' }),
   availableLlamaAccelerators: () => []
@@ -92,6 +96,7 @@ vi.mock('@application', async () => {
       return { removeModelThen: (_id: string, after: () => Promise<unknown>) => terminateOcrRuntime(after) }
     if (name === 'LlmInferenceService')
       return {
+        residency: () => observed.current,
         removeModelThen: (_id: string, after: () => Promise<unknown>) => after(),
         replaceModelThen: (_id: string, _signal: AbortSignal, commit: () => Promise<void>) => commit()
       }
@@ -290,7 +295,7 @@ it('reports only supported inference runtimes and checks installations independe
 it('reports the machine the fit ratings were computed for, falling back to CPU without an accelerator', async () => {
   const { host } = await localModelService.listModels()
   expect(host.totalBytes).toBe(os.totalmem())
-  expect(host.backend).toBe(process.platform === 'darwin' ? 'metal' : 'cpu')
+  expect(host.backend).toBeUndefined()
   expect(host).toMatchObject({
     platform: process.platform,
     arch: process.arch,
@@ -298,10 +303,24 @@ it('reports the machine the fit ratings were computed for, falling back to CPU w
     gpuVendor: 'amd',
     npu: 'Test NPU'
   })
-  // Exactly one engine is in use, and it is the backend the ratings were computed for.
-  expect(host.engines.filter(({ status }) => status === 'active')).toEqual([
-    { backend: host.backend, status: 'active' }
-  ])
+  expect(host.engines.filter(({ status }) => status === 'active')).toEqual([])
+})
+
+it('assesses the same explicit context that the inference plan receives', async () => {
+  const id = 'qwen3.5-4b-q4_k_m'
+  const { getLocalChatSettings, setLocalChatSettings } = await import('../capabilities/llm/chatSettings')
+  const { resolveChatPlan } = await import('../runtime/executionPlan')
+  const { chatCandidates } = await import('../installation/modelResolution')
+  const assess = async (contextSize: number) => {
+    await setLocalChatSettings(id, { contextSize })
+    const entry = (await localModelService.listModels()).models.find((m) => m.id === id)
+    assert(entry?.task === 'llm')
+    const plan = resolveChatPlan(chatCandidates().get(id)!.bundle, getLocalChatSettings(id).settings, null)
+    expect(plan.runtime.maxContextSize).toBe(contextSize)
+    expect(entry.memory.contextSize).toBe(plan.runtime.maxContextSize)
+    return entry.memory.bytes!
+  }
+  expect(await assess(4096)).toBeLessThan(await assess(32768))
 })
 
 it('withholds priority from oversized weights and keeps the local CPU rating for runnable releases', async ({
@@ -334,7 +353,7 @@ it('withholds priority from oversized weights and keeps the local CPU rating for
   expect(models.find((m) => m.id === 'qwen3.5-4b-q4_k_m')).toMatchObject({
     priority: 2,
     fitSource: 'local',
-    memory: { fit: 'runnable', contextSize: 16384 }
+    memory: { fit: 'runnable', contextSize: 32768 }
   })
 })
 
@@ -349,7 +368,7 @@ it('keeps the MiniCPM5 rating stable when other apps consume unified memory', as
   expect(host.availableBytes).toBe(6 * 1024 ** 3)
   expect(models.find(({ id }) => id === 'minicpm5-15b-a2.5b-q4_k_m')).toMatchObject({
     fitSource: 'local',
-    memory: { fit: 'recommended' }
+    memory: { fit: 'runnable' }
   })
 })
 
@@ -404,7 +423,7 @@ it('includes dynamic cloud GGUF models in listModels and resolves their bundle s
     task: 'llm',
     weightBytes: 19_000_000_000,
     priority: 1,
-    fitSource: 'cloud',
+    fitSource: 'local',
     display: { vendor: 'Qwen', quant: 'UD-Q4_K_M' }
   })
   expect(localModelService.refreshStatus(dynamicId)).toEqual({ status: 'not_downloaded' })
@@ -517,24 +536,19 @@ it('resumes a withdrawn download without using a committed release as a new down
   expect(scanBundleFiles).toHaveBeenLastCalledWith(installed.bundle)
 })
 
-it('reports CPU fallback only while the preferred GPU runtime is incomplete', async () => {
-  const acceleration = await import('../acquisition/llamaAcceleration')
-  const { runtimeArtifactManager } = await import('../installation/RuntimeArtifactManager')
-  const platform = process.platform
-  Object.defineProperty(process, 'platform', { value: 'linux' })
-  const detected = vi.spyOn(acceleration, 'detectLlamaAcceleration').mockResolvedValue('cuda')
-  const available = vi.spyOn(acceleration, 'availableLlamaAccelerators').mockReturnValue(['cuda'])
-  const installed = vi.spyOn(runtimeArtifactManager, 'hasAccelerator').mockReturnValue(false)
-  try {
-    expect((await localModelService.listModels()).host).toMatchObject({ backend: 'cpu', fellBackToCpu: true })
-    installed.mockReturnValue(true)
-    expect((await localModelService.listModels()).host).toMatchObject({ backend: 'cuda', fellBackToCpu: false })
-  } finally {
-    installed.mockRestore()
-    available.mockRestore()
-    detected.mockRestore()
-    Object.defineProperty(process, 'platform', { value: platform })
-  }
+it('marks only an observed session active and clears its fallback after unload', async ({ onTestFinished }) => {
+  vi.stubGlobal('process', { ...process, platform: 'linux' })
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+    observed.current = null
+  })
+  observed.current = { session: { engine: 'node-llama-cpp', backend: 'cpu', fallbackReason: 'allocation' } }
+  expect((await localModelService.listModels()).host).toMatchObject({ backend: 'cpu', fellBackToCpu: true })
+  observed.current = { session: { engine: 'ryzen-hybrid-bridge', backend: 'vulkan' } }
+  const { host } = await localModelService.listModels()
+  expect(host.engines.filter((e) => e.status === 'active')).toEqual([{ backend: 'vulkan', status: 'active' }])
+  observed.current = null
+  expect((await localModelService.listModels()).host).toMatchObject({ backend: undefined, fellBackToCpu: false })
 })
 
 it('keeps shared GPU memory out of the dedicated VRAM display and preserves a zero free reading', async ({
@@ -542,26 +556,26 @@ it('keeps shared GPU memory out of the dedicated VRAM display and preserves a ze
 }) => {
   const acceleration = await import('../acquisition/llamaAcceleration')
   vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'x64' })
-  const gpu = vi.spyOn(acceleration, 'readGpu').mockResolvedValue({ name: 'Test GPU', dedicatedVramBytes: 4096 })
-  const memory = vi.spyOn(acceleration, 'readLlamaGpuMemory')
+  const gpu = vi
+    .spyOn(acceleration, 'readGpu')
+    .mockResolvedValue({ name: 'Test GPU', memory: { kind: 'dedicated', totalBytes: 4096 } })
   onTestFinished(() => {
     gpu.mockRestore()
-    memory.mockRestore()
     vi.unstubAllGlobals()
   })
-  memory.mockResolvedValueOnce({ kind: 'shared' })
+  gpu.mockResolvedValueOnce({ name: 'Test GPU', memory: { kind: 'shared' } })
   expect((await localModelService.listModels()).host.vram).toBeUndefined()
-  memory.mockResolvedValueOnce({ kind: 'dedicated', totalBytes: 8192, freeBytes: 0 })
+  gpu.mockResolvedValueOnce({ name: 'Test GPU', memory: { kind: 'dedicated', totalBytes: 8192, freeBytes: 0 } })
   expect((await localModelService.listModels()).host.vram).toEqual({ totalBytes: 8192, freeBytes: 0 })
   expect((await localModelService.listModels()).host.vram).toEqual({ totalBytes: 4096 })
 })
 
-it('passes dedicated GPU VRAM from readGpu when readLlamaGpuMemory is unavailable (Intel Arc Pro B60)', async () => {
+it('passes capacity from the selected GPU without a llama accelerator (Intel Arc Pro B60)', async () => {
   const accelMod = await import('../acquisition/llamaAcceleration')
   const readGpuSpy = vi.spyOn(accelMod, 'readGpu').mockResolvedValueOnce({
     name: 'Intel Arc Pro B60',
     vendor: 'intel',
-    dedicatedVramBytes: 24 * 1024 ** 3
+    memory: { kind: 'dedicated', totalBytes: 24 * 1024 ** 3 }
   })
   const cachedSpy = vi.spyOn(recommendations, 'recommendationsFor').mockReturnValueOnce(new Map())
 

@@ -12,16 +12,8 @@ export interface ChatModelRuntime {
   sampling: LocalModelRelease['sampling']
   /** Memory the weights plus context need with {@link maxContextSize} and with an 8k context, as
    * node-llama-cpp's GgufInsights estimates for the pinned weights on Metal. Re-measure when they change. */
-  memoryBytes?: { maxContext: number; minContext: number }
-  /** Verified tool-loop evidence for this model revision, backend and full context. */
-  agentTrial?: {
-    cpu: string
-    memoryBytes: number
-    engineVersion: string
-    backend: 'metal'
-    medianFirstTokenMs?: number
-    medianTokensPerSecond?: number
-  }
+  memoryBytes?: LocalModelRelease['memoryBytes']
+  agentTrial?: LocalModelRelease['agentTrial']
 }
 
 type Binding<Task extends ModelTask, Runtime> = { task: Task; runtime: Runtime }
@@ -47,7 +39,12 @@ type ModelRuntime = NativeBinding['runtime'] | ChatRuntime
 export function chatRuntime(release: LocalModelRelease): ChatRuntime {
   return {
     engine: release.engine,
-    config: { maxContextSize: release.contextSize, sampling: release.sampling },
+    config: {
+      maxContextSize: release.contextSize,
+      sampling: release.sampling,
+      memoryBytes: release.memoryBytes,
+      agentTrial: release.agentTrial
+    },
     projector: release.files.find((file) => file.key === 'projector')?.relPath
   }
 }

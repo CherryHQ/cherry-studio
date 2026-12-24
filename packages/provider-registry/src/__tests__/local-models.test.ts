@@ -5,8 +5,8 @@ import runtimeData from '../../data/local-runtimes.json'
 import { stampAndSerialize } from '../../scripts/catalogSerialization.mjs'
 import { engineRuntimes } from '../engines'
 import { resolveHardwareProfiles } from '../hardware-profiles'
-import { expandEngineModels } from '../local-models/expand'
-import { qwenEngineModels } from '../local-models/qwen'
+import { expandLocalModels } from '../local-models/expand'
+import { qwen } from '../local-models/qwen'
 import { localModels } from '../localModels'
 import { localRuntimes } from '../localRuntimes'
 import { LocalModelListSchema, LocalModelReleaseSchema } from '../schemas/local-model'
@@ -53,13 +53,46 @@ describe('local releases', () => {
     expect(LocalModelReleaseSchema.parse({ ...release, functionCall: false }).functionCall).toBe(false)
   })
 
+  it('shares the same variant across engines and resolves a targeted hardware preference', () => {
+    const [family] = qwen.filter((m) => m.modelId === 'qwen3-5-4b')
+    const variant = family.variants.find((v) => v.quant === 'UD-IQ2_XXS')!
+    const portable = {
+      engine: 'node-llama-cpp' as const,
+      id: 'portable',
+      name: 'Qwen',
+      group: 'Qwen',
+      inputModalities: ['text' as const]
+    }
+    const releases = expandLocalModels([
+      { ...family, variants: [{ ...variant, format: 'gguf', bindings: [portable, ...variant.bindings] }] }
+    ])
+    expect(releases.models).toHaveLength(1)
+    expect(releases.engineModels).toHaveLength(2)
+    expect(releases.engineModels[0].files).toEqual(releases.models[0].files)
+    const [profile] = resolveHardwareProfiles(
+      [...releases.models, ...releases.engineModels],
+      [
+        {
+          profileId: 'test',
+          match: { platform: 'win32', arch: 'x64' },
+          models: [
+            {
+              variant: { modelId: family.modelId, format: 'gguf', quant: variant.quant, engine: 'ryzen-hybrid-bridge' }
+            }
+          ]
+        }
+      ]
+    )
+    expect(profile.models[0].id).toBe('ryzen-qwen3.5-4b-ud-iq2_xxs-win32-x64')
+  })
+
   it('builds only compatible platform releases and rejects an unresolved engine binding at publication', () => {
     const [linux, windows] = engineRuntimes
     const archives = [linux, { ...windows, version: '0.10.0' }]
-    expect(expandEngineModels(qwenEngineModels, archives).map((m) => m.id)).toEqual([
+    expect(expandLocalModels(qwen, archives).engineModels.map((m) => m.id)).toEqual([
       'ryzen-qwen3.5-4b-ud-iq2_xxs-linux-x64'
     ])
-    expect(() => expandEngineModels(qwenEngineModels, archives.slice(1))).toThrow('No compatible runtime')
+    expect(() => expandLocalModels(qwen, archives.slice(1))).toThrow('No compatible runtime')
   })
 
   it('normalizes split weights and download defaults once, including after a manifest round trip', () => {
@@ -67,6 +100,7 @@ describe('local releases', () => {
     const file = { sizeBytes: 42, sha256: 'a'.repeat(64), sources: [source] }
     const release = LocalModelReleaseSchema.parse({
       ...data.models[0],
+      engine: undefined,
       inputModalities: ['text', 'image'],
       contextWindow: 8192,
       contextSize: undefined,
