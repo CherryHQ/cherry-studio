@@ -12,6 +12,7 @@ import { shell } from 'electron'
 import {
   leaseResource,
   runtimeId,
+  type InputId,
   type OperationResult,
   type RuntimeCommand,
   type RuntimeCommandInvocation
@@ -431,6 +432,18 @@ export class AcpConnection extends LocalConnection {
     return super.getSupportedCommands()
   }
 
+  private placeSteer(inputId: InputId, turn: AbortSignal): boolean {
+    const contextId = this.contextId
+    if (!this.active || turn.aborted || this.turnAbort.signal !== turn || this.closed || !contextId) return false
+    this.endContent()
+    this.messageId = undefined
+    this.events.push({ type: 'input-state', contextId, input: { inputId, facts: ['accepted', 'placed'] } })
+    this.events.push({ type: 'steer-boundary', inputIds: [inputId] })
+    this.resetPlans()
+    this.continueSource()
+    return true
+  }
+
   get threadInput(): AgentRuntimeInput | undefined {
     const steer = this.session?.acp.steer
     if (!steer || this.headless || !this.active) return
@@ -446,7 +459,13 @@ export class AcpConnection extends LocalConnection {
               inputId,
               error: { operation: 'steer', code: 'no-active-turn', message: 'ACP turn already ended' }
             }
-          return steer.submit({ inputId, content })
+          const result = await steer.submit({ inputId, content })
+          if (result.status === 'acknowledged' && result.facts.includes('placed')) {
+            if (!this.placeSteer(inputId, turn)) {
+              return { ...result, facts: result.facts.filter((fact) => fact !== 'placed') }
+            }
+          }
+          return result
         }
       }
     }
