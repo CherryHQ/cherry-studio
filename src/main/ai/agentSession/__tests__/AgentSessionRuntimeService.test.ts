@@ -732,6 +732,7 @@ describe('AgentSessionRuntimeService', () => {
       if (name === 'WindowManager') return { ...defaultServiceInstances.WindowManager, getWindow: mocks.getWindow }
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast, send: vi.fn(), broadcastToType: vi.fn() }
       if (name === 'ComposerFollowupQueueService') return defaultServiceInstances.ComposerFollowupQueueService
+      if (name === 'JobManager') return { registerHandler: vi.fn(), enqueue: vi.fn() }
       throw new Error(`Unexpected application.get(${name})`)
     })
   })
