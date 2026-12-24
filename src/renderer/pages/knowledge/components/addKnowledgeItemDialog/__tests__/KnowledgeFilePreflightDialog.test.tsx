@@ -17,7 +17,8 @@ vi.mock('@cherrystudio/ui', () => ({
   DialogHeader: ({ children }: { children: React.ReactNode }) => <header>{children}</header>,
   DialogFooter: ({ children }: { children: React.ReactNode }) => <footer>{children}</footer>,
   DialogTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>,
-  DialogDescription: ({ children }: { children: React.ReactNode }) => <p>{children}</p>
+  DialogDescription: ({ children }: { children: React.ReactNode }) => <p>{children}</p>,
+  ScrollArea: ({ children }: { children: React.ReactNode }) => <div>{children}</div>
 }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 const failed: KnowledgeFilePreflight = {
