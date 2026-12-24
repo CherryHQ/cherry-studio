@@ -1,5 +1,6 @@
 import p_302ai from './302ai'
 import p_aihubmix from './aihubmix'
+import p_ainestra from './ainestra'
 import p_aionly from './aionly'
 import p_alayanew from './alayanew'
 import p_amd_tokenlab from './amd-tokenlab'
@@ -143,5 +144,6 @@ export const PROVIDERS: Provider[] = [
   p_mimo,
   p_zai,
   p_minimax_global,
-  p_commandcode
+  p_commandcode,
+  p_ainestra
 ]

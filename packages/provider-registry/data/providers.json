@@ -3107,7 +3107,39 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Ainestra Cloud - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.ainestracloud.com"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.ainestracloud.com/v1",
+          "modelsApiUrls": {
+            "default": "https://api.ainestracloud.com/v1/models"
+          }
+        },
+        "openai-responses": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.ainestracloud.com/v1"
+        }
+      },
+      "id": "ainestra",
+      "metadata": {
+        "website": {
+          "apiKey": "https://api.ainestracloud.com/keys",
+          "docs": "https://ainestracloud.com/apps/cherry-studio/",
+          "models": "https://ainestracloud.com/models/",
+          "official": "https://ainestracloud.com/"
+        }
+      },
+      "name": "Ainestra Cloud"
     }
   ],
-  "version": "cb03111d996b1479"
+  "version": "3a6b0cbe8e4f19f5"
 }
