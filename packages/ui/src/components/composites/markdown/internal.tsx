@@ -26,6 +26,7 @@ import {
 import type { Pluggable } from 'unified'
 
 import { MarkdownBlockContext } from './context'
+import { EngineMarkdown } from './engine-markdown'
 import { FootnoteLink, FootnoteSection } from './footnotes'
 import { rehypeHeadingIds, rehypePrefixSvgReferences, rehypePreserveAnchorTargets } from './plugins'
 import { rehypeFootnotes } from './plugins/rehype-footnotes'
@@ -132,6 +133,7 @@ export interface MarkdownCoreProps {
   parseIncompleteMarkdown?: boolean
   BlockComponent?: ComponentType<BlockProps>
   parseMarkdownIntoBlocksFn?: (source: string) => string[]
+  incrementalEngine?: boolean
   className?: string
   disallowedElements?: readonly string[]
   /** Override the default 'Footnotes' label (for i18n). */
@@ -154,6 +156,7 @@ export function MarkdownCore({
   parseIncompleteMarkdown,
   BlockComponent = MarkdownBlock,
   parseMarkdownIntoBlocksFn,
+  incrementalEngine = false,
   className,
   disallowedElements = DISALLOWED_ELEMENTS,
   footnoteLabel = 'Footnotes',
@@ -256,26 +259,40 @@ export function MarkdownCore({
   return (
     <MarkdownBlockContext value={markdownCtx}>
       <div className={['markdown', className].filter(Boolean).join(' ')}>
-        <Streamdown
-          BlockComponent={BlockComponent}
-          codeBlockMaxHeight={0}
-          tableMaxHeight={0}
-          mode={mode}
-          plugins={plugins}
-          rehypePlugins={rehypePlugins}
-          remarkPlugins={remarkPlugins}
-          components={renderedComponents}
-          disallowedElements={disallowedElements}
-          urlTransform={urlTransform}
-          parseIncompleteMarkdown={parseIncompleteMarkdown}
-          parseMarkdownIntoBlocksFn={parseMarkdownIntoBlocksFn}
-          normalizeHtmlIndentation
-          remarkRehypeOptions={remarkRehypeOptions}
-          animated={animated || undefined}
-          // Streamdown also uses this flag to mark the last fence incomplete, independently of animated spans.
-          isAnimating={mode === 'streaming' && !!parseIncompleteMarkdown}>
-          {children}
-        </Streamdown>
+        {mode === 'streaming' && incrementalEngine ? (
+          <EngineMarkdown
+            components={renderedComponents}
+            disallowedElements={disallowedElements}
+            parseIncompleteMarkdown={parseIncompleteMarkdown}
+            plugins={plugins}
+            rehypePlugins={rehypePlugins}
+            remarkPlugins={remarkPlugins}
+            remarkRehypeOptions={remarkRehypeOptions}
+            urlTransform={urlTransform}>
+            {children}
+          </EngineMarkdown>
+        ) : (
+          <Streamdown
+            BlockComponent={BlockComponent}
+            codeBlockMaxHeight={0}
+            tableMaxHeight={0}
+            mode={mode}
+            plugins={plugins}
+            rehypePlugins={rehypePlugins}
+            remarkPlugins={remarkPlugins}
+            components={renderedComponents}
+            disallowedElements={disallowedElements}
+            urlTransform={urlTransform}
+            parseIncompleteMarkdown={parseIncompleteMarkdown}
+            parseMarkdownIntoBlocksFn={parseMarkdownIntoBlocksFn}
+            normalizeHtmlIndentation
+            remarkRehypeOptions={remarkRehypeOptions}
+            animated={animated || undefined}
+            // Streamdown also uses this flag to mark the last fence incomplete, independently of animated spans.
+            isAnimating={mode === 'streaming' && !!parseIncompleteMarkdown}>
+            {children}
+          </Streamdown>
+        )}
       </div>
     </MarkdownBlockContext>
   )

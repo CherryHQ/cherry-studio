@@ -9,7 +9,8 @@ import { MarkdownLinkRenderer, useMarkdownComponents } from '../MarkdownRenderer
 vi.mock('@cherrystudio/ui', () => ({
   HoverCard: ({ children }: PropsWithChildren) => children,
   HoverCardContent: ({ children }: PropsWithChildren) => children,
-  HoverCardTrigger: ({ children }: PropsWithChildren) => children
+  HoverCardTrigger: ({ children }: PropsWithChildren) => children,
+  useMarkdownCodeFenceIncomplete: () => undefined
 }))
 
 vi.mock('@renderer/components/CodeBlockView/CodeBlockView', () => ({

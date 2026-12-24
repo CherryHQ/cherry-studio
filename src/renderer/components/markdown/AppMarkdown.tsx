@@ -136,7 +136,8 @@ function MarkdownContent({
           animated={false}
           parseIncompleteMarkdown={isStreaming}
           BlockComponent={components?.p || components?.table || components?.tbody ? undefined : StreamingBlock}
-          parseMarkdownIntoBlocksFn={parseBlocks}>
+          parseMarkdownIntoBlocksFn={parseBlocks}
+          incrementalEngine>
           {content}
         </StreamingMarkdown>
       ) : (

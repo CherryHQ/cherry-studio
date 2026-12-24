@@ -13,7 +13,13 @@
  * once at app entry to pick up Streamdown / KaTeX / remark-alert CSS.
  */
 
-export { MarkdownBlockContext, type MarkdownBlockContextValue, useMarkdownBlockContext } from './context'
+export {
+  MarkdownBlockContext,
+  type MarkdownBlockContextValue,
+  MarkdownCodeFenceContext,
+  useMarkdownBlockContext,
+  useMarkdownCodeFenceIncomplete
+} from './context'
 export { Markdown, type MarkdownProps } from './markdown'
 export * from './plugins'
 export { withChatPlugins, withFullMarkdown, withMermaid } from './mermaid-presets'

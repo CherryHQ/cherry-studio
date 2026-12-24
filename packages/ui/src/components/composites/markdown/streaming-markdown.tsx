@@ -22,6 +22,7 @@ export interface StreamingMarkdownProps {
   BlockComponent?: ComponentType<BlockProps>
   /** Keep custom syntax intact when splitting the stream into renderable blocks. */
   parseMarkdownIntoBlocksFn?: (source: string) => string[]
+  incrementalEngine?: boolean
   /** Preserve local file hrefs for a custom anchor while retaining URL hardening. */
   preserveFileLinkHrefs?: boolean
   /** Extra href schemes permitted by the caller. */
@@ -52,6 +53,7 @@ export function StreamingMarkdown({
   parseIncompleteMarkdown = true,
   BlockComponent,
   parseMarkdownIntoBlocksFn,
+  incrementalEngine,
   preserveFileLinkHrefs,
   additionalLinkProtocols,
   preserveRelativeImageSrcs
@@ -70,6 +72,7 @@ export function StreamingMarkdown({
       BlockComponent={BlockComponent}
       parseIncompleteMarkdown={parseIncompleteMarkdown}
       parseMarkdownIntoBlocksFn={parseMarkdownIntoBlocksFn}
+      incrementalEngine={incrementalEngine}
       components={components}
       plugins={plugins}
       extraRehypePlugins={rehypePlugins}
