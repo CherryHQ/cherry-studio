@@ -2,8 +2,7 @@ import { first } from 'es-toolkit/compat'
 import type { FC, ReactNode } from 'react'
 
 import { Avatar, AvatarFallback } from '@cherrystudio/ui'
-import { useIcon } from '@cherrystudio/ui/icons'
-import { getModelLogoRef } from '@renderer/utils/model'
+import { useModelLogo } from '@renderer/components/icons/useModelLogo'
 import { cn } from '@renderer/utils/style'
 
 /**
@@ -26,7 +25,7 @@ interface Props {
 }
 
 const ModelAvatar: FC<Props> = ({ model, size, className, fallback }) => {
-  const Icon = useIcon(getModelLogoRef(model))
+  const Icon = useModelLogo(model)
   if (Icon) {
     return <Icon.Avatar size={size} className={className} />
   }

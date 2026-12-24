@@ -84,13 +84,14 @@ export function useCherryCloudModelAvailability(enabled = true) {
       isModelFree: (model: Pick<Model, 'id' | 'providerId'>) =>
         isManagedCherryAiProviderId(model.providerId) || freeModelIds.has(model.id),
       isModelUnavailable: access.isUnavailable,
-      getModelDescription: (model: Pick<Model, 'id' | 'providerId'>): string | undefined => {
+      getModelDescription: (model: Pick<Model, 'id' | 'providerId' | 'description'>): string | undefined => {
         if (!isManagedCherryCloudModel(model.providerId)) return undefined
         const isFree = freeModelIds.has(model.id)
         if (access.isUnavailable(model)) {
           return t(isFree ? 'models.detail.free_quota_exhausted' : 'models.detail.quota_exhausted')
         }
-        if (!isFree) return undefined
+        // Cloud's own text, such as Auto's description from its policy.
+        if (!isFree) return model.description || undefined
         return t(
           access.isHidden(model, false)
             ? 'models.detail.limited_time_free_agent_only'

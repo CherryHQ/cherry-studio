@@ -15,7 +15,8 @@ function snapshot(scopeId: string, revision: number): CherryCloudAccountReceipt 
     reason: 'initial',
     account: { freshness: 'unknown', error: null },
     models: { freshness: 'unknown', error: null },
-    plans: { freshness: 'unknown', error: null }
+    plans: { freshness: 'unknown', error: null },
+    autoPolicyFollowsPlans: false
   }
 }
 function publish(receipt: CherryCloudAccountReceipt) {

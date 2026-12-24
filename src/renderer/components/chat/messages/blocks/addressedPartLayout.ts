@@ -1,7 +1,7 @@
 import { concat, foldLayout, single, type Range } from '@renderer/utils/message/projectionRange'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { hasSessionHeaderTarget, isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
+import { isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
 import type { ToolCallView } from '../tools/model/toolCallView'
 import type { ToolRenderItem } from '../tools/toolResponse'
 import { joinRuns, type Runs } from './livePartRanges'
@@ -143,10 +143,7 @@ export function layoutPart(
         kind: 'process',
         runs: { first: run },
         hasUnsettledPart,
-        shortcuts:
-          tool && isCherrySessionToolResponse(tool.view) && hasSessionHeaderTarget(tool.view)
-            ? single(key, tool.view)
-            : undefined,
+        shortcuts: tool && isCherrySessionToolResponse(tool.view) ? single(key, tool.view) : undefined,
         hasReasoning: part.type === 'reasoning',
         hasTools: Boolean(tool),
         hasError: part.type === 'data-error',

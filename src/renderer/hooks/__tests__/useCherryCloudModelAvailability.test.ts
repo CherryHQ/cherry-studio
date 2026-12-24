@@ -31,7 +31,8 @@ vi.mock('@renderer/ipc', async () => {
       reason: 'models' as const,
       account: { freshness: 'unknown' as const, error: null },
       models: { freshness: 'unknown' as const, error: null },
-      plans: { freshness: 'unknown' as const, error: null }
+      plans: { freshness: 'unknown' as const, error: null },
+      autoPolicyFollowsPlans: false
     }
   }
   return {
@@ -118,6 +119,7 @@ function snapshot(overrides: Partial<CherryCloudModelSyncResult> = {}): CherryCl
     signInRequiredModels: [],
     catalogModelIds: null,
     gatewayAvailableModelIds: null,
+    autoPolicy: null,
     ...overrides
   }
 }
@@ -247,6 +249,14 @@ describe('useCherryCloudModelAvailability', () => {
     expect(result.current.getModelDescription(exhaustedPaid)).toBe('models.detail.quota_exhausted')
     expect(result.current.getModelDescription(paid)).toBeUndefined()
     expect(result.current.getModelDescription(regular)).toBeUndefined()
+    // Auto's description comes from its policy; a quota notice still takes precedence.
+    expect(result.current.getModelDescription({ ...paid, description: '按当前任务自动选择模型' })).toBe(
+      '按当前任务自动选择模型'
+    )
+    expect(result.current.getModelDescription({ ...exhaustedPaid, description: 'Auto' })).toBe(
+      'models.detail.quota_exhausted'
+    )
+    expect(result.current.getModelDescription({ ...regular, description: 'OpenAI' })).toBeUndefined()
   })
 
   it('locks a Cloud model only once a snapshot says this module cannot use it', async () => {

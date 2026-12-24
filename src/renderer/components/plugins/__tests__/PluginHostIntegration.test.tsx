@@ -23,6 +23,7 @@ import {
   useWindow
 } from '@cherrystudio/plugin-sdk/ui'
 import {
+  agentDiffSourcePoint,
   agentRightPanelSlot,
   agentSessionDetailsSlot,
   agentSessionHeaderSlot,
@@ -1665,6 +1666,9 @@ describe('Renderer plugin host bridges', () => {
       expect(registry.getSettingsPage('builtin.github')?.contribution.titleKey).toBe('plugin.title')
       expect(registry.getPluginIcon('builtin.vcs')?.svgIcon).toBeTruthy()
       expect(registry.getPluginIcon('builtin.github')?.svgIcon).toBeTruthy()
+      // Git contributes diff scopes into the host Changes panel instead of registering a duplicate right panel.
+      expect(registry.getExtensions(agentRightPanelSlot).some((entry) => entry.pluginId === 'builtin.vcs')).toBe(false)
+      expect(registry.getExtensions(agentDiffSourcePoint).some((entry) => entry.pluginId === 'builtin.vcs')).toBe(true)
       expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([
         expect.objectContaining({
           pluginId: 'builtin.vcs',
