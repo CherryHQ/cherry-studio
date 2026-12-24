@@ -248,7 +248,6 @@ minimumReleaseAgeExclude:
   - "@ai-sdk/groq@3.0.86"
   - "@ai-sdk/mistral@3.0.86"
   - "@ai-sdk/provider-utils@4.0.69"
-  - "@cherrystudio/analytics-client@1.4.0"
   - "@ai-sdk/openai@3.0.150"
   - "@ai-sdk/azure@3.0.162"
   - "@ai-sdk/anthropic@3.0.150"
@@ -288,3 +287,4 @@ minimumReleaseAgeExclude:
   - "@modelcontextprotocol/client@2.6.0"
   - "@modelcontextprotocol/core@2.6.0"
   - "@modelcontextprotocol/server@2.6.0"
+  - "@cherrystudio/analytics-client@2.0.0"

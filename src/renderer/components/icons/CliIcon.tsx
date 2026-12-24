@@ -28,6 +28,7 @@ import {
   GithubCopilotCli,
   KimiCli,
   KiroCli,
+  MakiCli,
   TraeCli,
   OpenaiCodex,
   OpenCode,
@@ -88,7 +89,8 @@ const CLI_ARTWORK_COMPONENTS: Record<CliIconAsset, IconComponent> = {
   'general/cursor-cli': CursorCli,
   'general/kiro-cli': KiroCli,
   'general/trae-cli': TraeCli,
-  'general/atomcode-cli': AtomcodeCli
+  'general/atomcode-cli': AtomcodeCli,
+  'general/maki-cli': MakiCli
 }
 
 function cliTool<T extends CodeCli>(value: T, label: string) {

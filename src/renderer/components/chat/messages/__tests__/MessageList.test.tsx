@@ -422,6 +422,24 @@ describe('MessageList', () => {
     expect(messageListSearchMock.props?.messages.map((message) => message.id)).toEqual(['sent'])
   })
 
+  it('filters accepted cross-Session deliveries from the transcript but keeps delivering rows', () => {
+    const base = createMessage('delivery', 'user')
+    const accepted: MessageListItem = {
+      ...base,
+      id: 'queued-delivery',
+      delivery: { status: 'accepted' } as unknown as MessageListItem['delivery']
+    }
+    const delivering: MessageListItem = {
+      ...base,
+      id: 'running-delivery',
+      delivery: { status: 'delivering' } as unknown as MessageListItem['delivery']
+    }
+    renderMessageList([accepted, delivering])
+
+    expect(screen.queryByTestId('message-node-queued-delivery')).not.toBeInTheDocument()
+    expect(screen.getByTestId('message-node-running-delivery')).toBeInTheDocument()
+  })
+
   beforeEach(() => {
     scrollToBottom.mockClear()
     scrollToTop.mockClear()

@@ -83,6 +83,11 @@ const AFTER_MESSAGES = { key: 'after-messages' } as const
 const EMPTY_LIVE_MESSAGE_IDS: readonly string[] = []
 const EMPTY_PARTS_BY_MESSAGE_ID: Record<string, CherryMessagePart[]> = {}
 
+/** Accepted deliveries are queued in main until the target Session is idle. */
+function isQueuedSessionDeliveryMessage(message: MessageListItem): boolean {
+  return message.role === 'user' && message.delivery?.status === 'accepted'
+}
+
 interface ActiveMessageOutline {
   messageId: string
   multiModelMessageStyle: MultiModelMessageStyle
@@ -248,9 +253,13 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
     messageNavigation
   } = data
   const historicalProcessCache = useRef(new WeakMap<MessageListItem, MessageListItem>())
-  const messages = useMemo(
+  const hydratedMessages = useMemo(
     () => withHistoricalProcessGroups(data.messages, partsByMessageId, historicalProcessCache.current),
     [data.messages, partsByMessageId]
+  )
+  const messages = useMemo(
+    () => hydratedMessages.filter((message) => !isQueuedSessionDeliveryMessage(message)),
+    [hydratedMessages]
   )
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   const { setTimeoutTimer, clearTimeoutTimer } = useTimer()

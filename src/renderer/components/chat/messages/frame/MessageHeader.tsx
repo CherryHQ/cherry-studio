@@ -5,13 +5,12 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox, Tooltip } from '@cherrystudio/ui'
-import { useIcon } from '@cherrystudio/ui/icons'
 import { deriveCherryIpStateFromMessage } from '@renderer/components/Avatar/deriveCherryIpState'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
+import { useModelLogo } from '@renderer/components/icons/useModelLogo'
 import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { useTheme } from '@renderer/hooks/useTheme'
 import type { Model } from '@renderer/types/model'
-import { getModelLogoRef } from '@renderer/utils/model'
 import { firstLetter, removeLeadingEmoji } from '@renderer/utils/naming'
 import { isCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
@@ -179,7 +178,7 @@ const MessageHeader: FC<Props> = memo(
     const messageModel = useMemo(() => getMessageListItemModel(message), [message])
     const displayModel = messageModel ?? model
     const displayModelName = displayModel?.name || displayModel?.id
-    const ModelIcon = useIcon(useMemo(() => getModelLogoRef(displayModel), [displayModel]))
+    const ModelIcon = useModelLogo(displayModel)
 
     // Names remain historical; adapters may supply current avatars for authors that still exist.
     const authorSnapshot = message.messageSnapshot
@@ -319,7 +318,7 @@ const MessageHeader: FC<Props> = memo(
               )}
               {actionsSlot && (
                 <div
-                  className={`message-header-actions pointer-events-none ml-auto flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 focus-within:pointer-events-auto focus-within:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100 ${hiddenActionsHoverClass}`}>
+                  className={`message-header-actions pointer-events-none ml-auto flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 focus-within:pointer-events-auto focus-within:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100 empty:hidden ${hiddenActionsHoverClass}`}>
                   {actionsSlot}
                 </div>
               )}

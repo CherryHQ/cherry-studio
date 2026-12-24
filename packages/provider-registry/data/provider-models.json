@@ -41924,6 +41924,47 @@
       }
     },
     {
+      "apiModelId": "tencent/hy4.1-flash",
+      "limits": {
+        "maxOutputTokens": 65536
+      },
+      "modelId": "hy4-1-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0015
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.035
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.1405
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["high", "none"]
+              },
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["high", "none"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "tencent/hy4-flash",
       "modelId": "hy4-flash",
       "pricing": {
@@ -62253,5 +62294,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "7e4faa3be9dee506"
+  "version": "14b22fcf8e4a3795"
 }
