@@ -473,7 +473,7 @@ const AgentChat = ({
       isEmptyConversation,
       firstMessageId
     )
-  }, [activeUserWorkspaceId, isEmptyConversation, sessionSnapshot, firstMessageId])
+  }, [activeUserWorkspaceId, firstMessageId, isEmptyConversation, provisioning.activity?.status, sessionSnapshot])
 
   const liveSessionRef = useRef({
     session: sessionSnapshot ?? null,
