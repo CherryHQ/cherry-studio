@@ -2,12 +2,24 @@ import * as fs from 'fs'
 import * as path from 'path'
 
 /**
- * Checks all internal markdown links in docs/ and src/ README files.
- * Validates that relative links point to existing files.
- * Exits with code 1 if any broken links are found.
+ * Checks internal markdown links in Markdown files outside `tsconfig.docs.json`
+ * (governed references, guidelines, glossary, implemented/rejected Agent Notes are
+ * compile-checked by `pnpm docs:check-types`; pass `--all` to scan every file).
  */
 
 const ROOT = path.resolve(__dirname, '../..')
+
+export function isGovernedByDocsTypecheck(repoRelPath: string): boolean {
+  const p = repoRelPath.replaceAll('\\', '/')
+  return (
+    p === 'docs/dev/glossary.md' ||
+    p === 'docs/dev/glossary.zh.md' ||
+    p.startsWith('docs/dev/references/') ||
+    p.startsWith('docs/dev/guidelines/') ||
+    p.startsWith('.agents/notes/implemented/') ||
+    p.startsWith('.agents/notes/rejected/')
+  )
+}
 
 // Markdown link pattern: [text](url) — exclude external URLs and anchors-only
 const LINK_RE = /\[(?:[^\]]*)\]\(([^)]+)\)/g
@@ -86,6 +98,7 @@ function checkFile(filePath: string): BrokenLink[] {
 }
 
 function main() {
+  const includeGoverned = process.argv.includes('--all')
   const scanDirs = ['docs', 'src', 'packages', '.agents'].map((d) => path.join(ROOT, d)).filter((d) => fs.existsSync(d))
 
   let allFiles: string[] = []
@@ -97,8 +110,10 @@ function main() {
   const rootMdFiles = fs.readdirSync(ROOT).filter((f) => f.endsWith('.md') && fs.statSync(path.join(ROOT, f)).isFile())
   allFiles.push(...rootMdFiles.map((f) => path.join(ROOT, f)))
 
-  // Deduplicate
-  allFiles = [...new Set(allFiles)]
+  // Deduplicate and skip files already compile-checked by `pnpm docs:check-types` unless `--all` is passed.
+  allFiles = [...new Set(allFiles)].filter(
+    (file) => includeGoverned || !isGovernedByDocsTypecheck(path.relative(ROOT, file))
+  )
 
   console.log(`Checking ${allFiles.length} markdown files for broken links...`)
 

@@ -7,6 +7,7 @@
   "author": "support@cherry-ai.com",
   "main": "./out/main/main.js",
   "scripts": {
+    "agent-notes:archive": "tsx scripts/docsGovernance/archive-agent-note.ts",
     "agent-notes:check-transition": "tsx scripts/docsGovernance/verify-agent-note-transitions.ts",
     "analyze:main": "VISUALIZER_MAIN=true pnpm build",
     "analyze:renderer": "VISUALIZER_RENDERER=true pnpm build",
@@ -56,7 +57,7 @@
     "dev:watch": "pnpm run build:agent-runtimes && pnpm prepare:system-speech && pnpm rebuild:electron && pnpm download:binaries && pnpm run build:utility-process && dotenv electron-vite dev -- -w",
     "docs:affected": "node scripts/docsGovernance/find-affected-docs.mjs",
     "docs:budgets": "tsx scripts/docsGovernance/doc-budgets.ts",
-    "docs:check": "pnpm docs:check-links && pnpm docs:check-structure && pnpm docs:check-frontmatter && pnpm docs:check-notes && pnpm docs:check-archived && pnpm docs:check-pairing && pnpm docs:check-terminology && pnpm docs:check-index",
+    "docs:check": "pnpm docs:check-links && pnpm docs:check-structure && pnpm docs:check-frontmatter && pnpm docs:check-notes && pnpm docs:check-archived && pnpm docs:check-pairing && pnpm docs:check-terminology && pnpm docs:check-index && pnpm docs:budgets && pnpm docs:check-types",
     "docs:check-archived": "tsx scripts/docsGovernance/verify-archived-agent-notes.ts",
     "docs:check-frontmatter": "tsx scripts/docsGovernance/verify-doc-frontmatter.ts",
     "docs:check-index": "tsx scripts/docsGovernance/gen-doc-index.ts --check",

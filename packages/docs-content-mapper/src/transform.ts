@@ -2,7 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import matter from 'gray-matter'
-import type { Code, Definition, InlineCode, Link, Paragraph } from 'mdast'
+import type { Code, Definition, Image, InlineCode, Link, Paragraph } from 'mdast'
 import remarkGfm from 'remark-gfm'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
@@ -346,6 +346,13 @@ export function transformMarkdown(ctx: TransformContext): TransformResult {
   })
 
   visit(tree, 'definition', (node: Definition) => {
+    const start = node.position?.start.offset
+    const end = node.position?.end.offset
+    if (start === undefined || end === undefined) return
+    checkLinkTarget(node.url, bodyOffset + start, end - start)
+  })
+
+  visit(tree, 'image', (node: Image) => {
     const start = node.position?.start.offset
     const end = node.position?.end.offset
     if (start === undefined || end === undefined) return

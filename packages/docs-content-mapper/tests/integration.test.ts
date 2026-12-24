@@ -249,6 +249,30 @@ Broken ref on same file: \`@ref src/domain/types.ts#MissingExport\`.
     expect(res.output).toContain('MissingExport')
   })
 
+  it('achieves negative-fixture parity with legacy link and frontmatter-source checks (AC11)', () => {
+    const dir = createFixtureProject({
+      'src/existing.ts': 'export const ok = 1\n',
+      'docs/dev/references/parity/README.md': `---
+description: Negative parity fixture
+sources:
+  - src/existing.ts
+  - src/deleted-source.ts
+---
+
+# Parity Fixture
+
+- Broken relative doc link: [gone](./missing-child.md)
+- Broken relative image link: ![diagram](./missing-diagram.png)
+`
+    })
+
+    const res = runTsc(dir)
+    expect(res.status).not.toBe(0)
+    expect(res.output).toContain('deleted-source.ts')
+    expect(res.output).toContain('missing-child.md')
+    expect(res.output).toContain('missing-diagram.png')
+  })
+
   it('keeps tsconfig.docs.json decoupled from root tsconfig.json references (INV-CTX-01)', () => {
     const rootTsconfig = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tsconfig.json'), 'utf8')) as {
       references?: Array<{ path: string }>
