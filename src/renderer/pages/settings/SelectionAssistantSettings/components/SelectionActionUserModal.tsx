@@ -1,4 +1,4 @@
-import { CircleHelp, Dices, ExternalLink, OctagonX } from 'lucide-react'
+import { CircleHelp, Dices, ArrowUpRight, OctagonX } from 'lucide-react'
 import { DynamicIcon, iconNames } from 'lucide-react/dynamic'
 import type React from 'react'
 import type { FC } from 'react'
@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Alert,
   Button,
+  ControlRow,
   Dialog,
   DialogContent,
   DialogFooter,
@@ -166,7 +167,7 @@ const SelectionActionUserModal: FC<SelectionActionUserModalProps> = ({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-xs text-link">
                     {t('selection.settings.user_modal.icon.view_all')}
-                    <ExternalLink size={12} />
+                    <ArrowUpRight size={12} />
                   </a>
                   <Tooltip content={t('selection.settings.user_modal.icon.random')}>
                     <DiceButton
@@ -218,18 +219,15 @@ const SelectionActionUserModal: FC<SelectionActionUserModalProps> = ({
                   }
                 }}
                 className="flex flex-row gap-4">
-                <label className="flex items-center gap-2 text-sm">
-                  <RadioGroupItem value={SELECTION_ACTION_RUNNER.DEFAULT} />
+                <ControlRow control={<RadioGroupItem value={SELECTION_ACTION_RUNNER.DEFAULT} />}>
                   {t('selection.settings.user_modal.model.default')}
-                </label>
-                <label className="flex items-center gap-2 text-sm">
-                  <RadioGroupItem value={SELECTION_ACTION_RUNNER.ASSISTANT} />
+                </ControlRow>
+                <ControlRow control={<RadioGroupItem value={SELECTION_ACTION_RUNNER.ASSISTANT} />}>
                   {t('selection.settings.user_modal.model.assistant')}
-                </label>
-                <label className="flex items-center gap-2 text-sm">
-                  <RadioGroupItem value={SELECTION_ACTION_RUNNER.AGENT} />
+                </ControlRow>
+                <ControlRow control={<RadioGroupItem value={SELECTION_ACTION_RUNNER.AGENT} />}>
                   {t('selection.settings.user_modal.model.agent')}
-                </label>
+                </ControlRow>
               </RadioGroup>
             </div>
           </ModalSection>

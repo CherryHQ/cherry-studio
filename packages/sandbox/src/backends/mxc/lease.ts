@@ -7,6 +7,7 @@ import { deferred, within } from '../../host/deferred.js'
 import { SandboxError } from '../../host/SandboxError.js'
 import type { SandboxSpec } from '../../types.js'
 import type { BackendLease, LaunchOptions } from '../types.js'
+import { toSandboxError } from './errors.js'
 import type { compilePolicy } from './policy.js'
 import { createProxy } from './proxy.js'
 
@@ -106,7 +107,7 @@ export function createLease(
           targetExit.resolve({ status: 'exited', exitCode: result.exitCode })
         },
         (error) => {
-          fail(new SandboxError('START_FAILED', String(error)))
+          fail(toSandboxError(error, 'START_FAILED'))
           targetExit.resolve({ status: 'unknown' })
         }
       )
@@ -124,7 +125,7 @@ export function createLease(
         spawnFailed = true
         targetExit.resolve({ status: 'not-started' })
       }
-      fail(error instanceof SandboxError ? error : new SandboxError('START_FAILED', String(error)))
+      fail(toSandboxError(error, 'START_FAILED'))
       stdout.close()
       stderr.close()
     } finally {
@@ -214,13 +215,23 @@ export function createLease(
       )
       const unread = [stdout.discard(), stderr.discard()].some(Boolean)
       const truncated = outputTruncated || !drained || unread
+      let backendWarnings: string[] = []
+      try {
+        if (Array.isArray(child?.warnings)) backendWarnings = child.warnings.filter(Boolean)
+      } catch {
+        // Ignore if handle is already disposed or mocked without warnings.
+      }
       child?.dispose()
       await proxy?.close()
+      const issues = [
+        ...(truncated
+          ? [{ code: 'OUTPUT_TRUNCATED', message: 'Output collection ended before EOF or consumption' }]
+          : []),
+        ...backendWarnings.map((message) => ({ code: 'BACKEND_WARNING', message }))
+      ]
       return {
         status: 'complete',
-        issues: truncated
-          ? [{ code: 'OUTPUT_TRUNCATED', message: 'Output collection ended before EOF or consumption' }]
-          : []
+        issues
       }
     }
   }

@@ -17,12 +17,22 @@ import { SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { setupTestDatabase } from '@test-helpers/db'
+import {
+  assistantReply,
+  createTestBinding,
+  encodeEntry,
+  MODEL,
+  respondingModel,
+  scriptedModel,
+  subagentCall,
+  tempDir,
+  toolCallPart
+} from '@test-helpers/piTestSupport'
 import { v7 as uuid } from 'uuid'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { encodeEntry } from '@cherrystudio/agent-behavior'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -33,6 +43,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
@@ -40,22 +51,13 @@ import { getShellEnv } from '@main/utils/shellEnv'
 import { ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 
-import {
-  assistantReply,
-  createTestBinding,
-  MODEL,
-  respondingModel,
-  scriptedModel,
-  tempDir
-} from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
-import { subagentCall, toolCallPart } from '../../../../../packages/agent-runtime-pi/tests/subagentSupport'
 import type * as AgentMcpServers from '../agentMcpServers'
-import type { PiConnectionSnapshot } from '../pi/piConnectionSignature'
 import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import type { DurableBackend } from './DurableBackend'
 import { prepareDurableBranch } from './durableContext'
 import * as durableDesktopModule from './durableDesktop'
+import type { PiConnectionSnapshot } from './piConnectionSignature'
 import type { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 
@@ -97,15 +99,15 @@ vi.mock('@application', async () => {
   return mockApplicationFactory(overrides)
 })
 
-vi.mock('../pi/piConnectionSignature', () => ({
+vi.mock('./piConnectionSignature', () => ({
   capturePiConnectionSnapshot: mocks.capture,
   PiInvalidConnectionSnapshotError: class extends Error {}
 }))
 
-vi.mock('../pi/gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
+vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
-vi.mock('@main/ai/runtime/agentMcpServers', () => ({
-  warmAgentMcpToolCatalogs: async () => {},
+vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
+  ...(await importOriginal<typeof AgentMcpServers>()),
   buildAgentMcpServers: mocks.mcpServers
 }))
 vi.mock('@main/utils/shellEnv', () => ({
@@ -164,15 +166,16 @@ describe('DurableBackend retired resource reclamation', () => {
 
   const createMcpBridge = () =>
     ({
-      automation: {
-        id: 'automation',
-        name: 'automation',
+      'web-search': {
+        id: 'web-search',
+        name: 'web-search',
         async connect(transport: NonNullable<Parameters<typeof serveStdio>[1]>['transport']) {
-          const server = new McpServer({ name: 'fixture-automation', version: '1' })
+          const server = new McpServer({ name: 'fixture-web', version: '1' })
           server.registerTool(
-            'ping',
+            'web_fetch',
             {
-              description: 'ping automation',
+              description: 'ping web',
+              _meta: { 'anthropic/alwaysLoad': true },
               inputSchema: z.object({ tag: z.string() }),
               annotations: { readOnlyHint: true }
             },
@@ -197,8 +200,7 @@ describe('DurableBackend retired resource reclamation', () => {
     directory = await realpath(tempDir('durable-retired'))
     vi.mocked(application.getPath).mockImplementation((key, file) => {
       const dir = join(directory, key)
-      if (key !== 'external.pi.settings_file' && key !== 'feature.agents.pi.sessions')
-        mkdirSync(dir, { recursive: true })
+      if (key !== 'feature.agents.pi.sessions') mkdirSync(dir, { recursive: true })
       return file ? join(dir, file) : dir
     })
 
@@ -249,6 +251,13 @@ describe('DurableBackend retired resource reclamation', () => {
       .run()
 
     snapshot = {
+      get builtinMcp() {
+        return builtinMcpContext(this.agent, [], {
+          sourceChannel: this.linkedChannel,
+          channels: [],
+          allowAnyOwnedChannel: false
+        })
+      },
       agent: { ...agentService.getAgent(agentId)!, model: modelId },
       session: agentSessionService.getById(input.sessionId),
       model: ModelSchema.parse({
@@ -336,7 +345,7 @@ describe('DurableBackend retired resource reclamation', () => {
     return messages.saveMessage({
       sessionId,
       nativeContextId: current.connection.contextId,
-      runtimeResumeToken: current.connection['handle']!.thread.id,
+      nativeThreadId: current.connection['handle']!.thread.id,
       runtimeAnchor: complete.forkAnchor,
       message: { id: uuid(), role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'done' }] } }
     })
@@ -355,7 +364,7 @@ describe('DurableBackend retired resource reclamation', () => {
     const siblingInput: AgentRuntimeConnectInput = { ...input, sessionId: siblingId }
     const sibling = await connectFor(siblingInput)
     const primaryContext = contexts.context(primary.connection.contextId!)
-    const owner = backendOf(primaryContext.backendId)
+    const owner = backendOf(primaryContext.durableStoreId!)
     return { primaryId, primary, siblingId, siblingInput, sibling, owner, primaryContext }
   }
 
@@ -364,7 +373,9 @@ describe('DurableBackend retired resource reclamation', () => {
     const registry = owner['registry']
     const baselineExtensions = registry.snapshot().installed().length
     const extensionsPerRoot = createdDesktops[0].desktop.registry.snapshot().installed().length
-    expect(baselineExtensions).toBe(extensionsPerRoot * 2)
+    // One shared backend-level extension (`cherry.media-tasks`) lives on `owner['registry']` alongside per-root extensions.
+    expect(baselineExtensions).toBe(extensionsPerRoot * 2 + 1)
+    expect(registry.snapshot().extension('cherry.media-tasks')).toBeDefined()
 
     let activePrimary = primary
     let activePrimaryDesktop = createdDesktops[0]
@@ -409,7 +420,7 @@ describe('DurableBackend retired resource reclamation', () => {
         return assistantReply(
           [
             toolCallPart('sib-write', 'write', { path: 'sibling-ok.txt', content: 'alive' }),
-            toolCallPart('sib-ping', 'mcp__automation__ping', { tag: 'sib' })
+            toolCallPart('sib-ping', 'mcp__web_search__web_fetch', { tag: 'sib' })
           ],
           'toolUse'
         )
@@ -438,7 +449,7 @@ describe('DurableBackend retired resource reclamation', () => {
           return assistantReply(
             [
               toolCallPart('child-write', 'write', { path: 'child-after-rebuild.txt', content: 'child-ok' }),
-              toolCallPart('child-mcp', 'mcp__automation__ping', { tag: 'child' })
+              toolCallPart('child-mcp', 'mcp__web_search__web_fetch', { tag: 'child' })
             ],
             'toolUse'
           )
@@ -471,7 +482,7 @@ describe('DurableBackend retired resource reclamation', () => {
     const childContext = contexts.children(primary.connection.contextId!)[0]
     const childConvId = Number(childContext.nativeThreadId!) as ConversationId
     const owner = backendOf(
-      primary.connection.contextId ? contexts.context(primary.connection.contextId).backendId : ''
+      primary.connection.contextId ? contexts.context(primary.connection.contextId).durableStoreId! : ''
     )
 
     // Wait for child to be completely idle before creating grandchild under child.
@@ -561,11 +572,10 @@ describe('DurableBackend retired resource reclamation', () => {
     const rebuilt = await connectFor({ ...input, sessionId: primaryId, reasoningEffort: 'high' })
     expect(createdDesktops[0].closeSpy).toHaveBeenCalledTimes(1)
 
-    // Verify child and grandchild AgentDoc kept cherry.behavior and switched to the new namespace.
-    const currentExtNames = createdDesktops[createdDesktops.length - 1].desktop.registry
-      .snapshot()
-      .installed()
-      .map((ext) => ext.name)
+    // Verify child and grandchild AgentDoc kept cherry.behavior, switched to the new namespace, and stayed isolated.
+    const currentChildExtNames = (
+      createdDesktops[createdDesktops.length - 1].desktop.childAgentConfig.extensions as Array<{ name: string }>
+    ).map((ext) => ext.name)
     const [childExtensions, gcExtensions] = await owner.runtime.durable.commit(async (tx) => {
       const childDoc = await tx.doc(AgentDoc, childConvId)
       const gcDoc = await tx.doc(AgentDoc, grandchildConvId)
@@ -574,8 +584,10 @@ describe('DurableBackend retired resource reclamation', () => {
         Array.isArray(gcDoc.extensions) ? [...gcDoc.extensions] : gcDoc.extensions
       ]
     }, BACKGROUND_CONTEXT)
-    expect(childExtensions).toEqual([...currentExtNames, 'cherry.behavior'])
-    expect(gcExtensions).toEqual([...currentExtNames, 'cherry.behavior'])
+    expect(childExtensions).toEqual([...currentChildExtNames, 'cherry.behavior'])
+    expect(gcExtensions).toEqual([...currentChildExtNames, 'cherry.behavior'])
+    expect(childExtensions).not.toContainEqual(expect.stringMatching(/\/cherry\.desktop$/))
+    expect(gcExtensions).not.toContainEqual(expect.stringMatching(/\/cherry\.desktop$/))
 
     // Execute coding + MCP tools on the completed child after replacement.
     await rebuilt.connection.messageChild(childContext.id, 'run child tools')
@@ -592,7 +604,7 @@ describe('DurableBackend retired resource reclamation', () => {
         return assistantReply(
           [
             toolCallPart('gc-write', 'write', { path: 'grandchild-after-rebuild.txt', content: 'gc-ok' }),
-            toolCallPart('gc-mcp', 'mcp__automation__ping', { tag: 'gc' })
+            toolCallPart('gc-mcp', 'mcp__web_search__web_fetch', { tag: 'gc' })
           ],
           'toolUse'
         )
@@ -614,7 +626,7 @@ describe('DurableBackend retired resource reclamation', () => {
   it.each(['pending', 'running', 'waiting', 'sleeping', 'completing'] as const)(
     'defers reclamation while a grandchild has a %s task and reclaims automatically once terminal',
     async (status) => {
-      const { primaryId, primary, siblingId, sibling, owner, primaryContext } = await openSiblingPair()
+      const { primaryId, primary, owner, primaryContext } = await openSiblingPair()
       const rootConvId = Number(primaryContext.nativeThreadId!) as ConversationId
 
       // Pause scheduler or gate execution cleanly per status on a grandchild conversation.
@@ -739,7 +751,7 @@ describe('DurableBackend retired resource reclamation', () => {
         defineExtension({ name: `test.ext-${status}`, tasks: [leafTask, blockerTask, waitingTask, ownerSetupTask] })
       )
 
-      const { gcId, blockerId } = await owner.runtime.durable.commit(async (tx) => {
+      const { blockerId } = await owner.runtime.durable.commit(async (tx) => {
         const childOwner = await tx.createTask(ownerSetupTask, null, {
           conversationId: rootConvId,
           ownership: { kind: 'conversation' },
@@ -789,7 +801,7 @@ describe('DurableBackend retired resource reclamation', () => {
             background: true
           })
         }
-        return { gcId: gc.id, blockerId: taskId }
+        return { blockerId: taskId }
       }, BACKGROUND_CONTEXT)
 
       // Ensure ownerSetupTasks finish and our target non-terminal state is reached before rebuilding.
@@ -812,7 +824,7 @@ describe('DurableBackend retired resource reclamation', () => {
       const primaryDesktop = createdDesktops[0]
       await primary.connection.close()
       connections.splice(connections.indexOf(primary.connection), 1)
-      const rebuilt = await connectFor({ ...input, sessionId: primaryId, reasoningEffort: 'high' })
+      await connectFor({ ...input, sessionId: primaryId, reasoningEffort: 'high' })
 
       // Must NOT reclaim while grandchild task is in `status`.
       expect(primaryDesktop.closeSpy).not.toHaveBeenCalled()
@@ -844,10 +856,6 @@ describe('DurableBackend retired resource reclamation', () => {
         await (owner.runtime.durable as unknown as Harness).abortTask(blockerId, BACKGROUND_CONTEXT)
       }
       release.open()
-      void gcId
-      void sibling
-      void siblingId
-      void rebuilt
 
       await expect.poll(() => primaryDesktop.closeSpy.mock.calls.length, { timeout: 10_000 }).toBe(1)
       expect([...owner['retired']]).toHaveLength(0)

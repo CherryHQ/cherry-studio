@@ -29,8 +29,11 @@ import { Emitter } from '@main/core/lifecycle'
 import { AgentSessionCostSnapshotSchema } from '@shared/ai/agentSessionCost'
 import {
   LocalAgentTurnUsageSchema,
+  type LocalAgentUsageAgentSummary,
   type LocalAgentUsageQuery,
-  type LocalAgentUsageResponse
+  type LocalAgentUsageResponse,
+  type LocalAgentUsageSummaryQuery,
+  type LocalAgentUsageSummaryResponse
 } from '@shared/ai/localAgentUsage'
 import type {
   AiUsageRecordGroupBy,
@@ -38,6 +41,7 @@ import type {
   AiUsageRecordListQuery,
   AiUsageRecordListResponse,
   AiUsageRecordMetric,
+  AiUsageRecordScope,
   AiUsageRecordStatsBucket,
   AiUsageRecordStatsGroupIdentity,
   AiUsageRecordStatsMetrics,
@@ -48,6 +52,7 @@ import type {
   AiUsageRecordTimelineResponse
 } from '@shared/data/api/schemas/aiUsageRecords'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
+import { getLocalAgentPreset } from '@shared/data/presets/localAgents'
 import {
   type AiUsageCostBreakdown,
   type AiUsagePricingSnapshot,
@@ -55,6 +60,7 @@ import {
   type AiUsageRecordAuthMethod,
   type AiUsageRecordCostSource,
   type AiUsageRecordEntry,
+  type AiUsageRecordEntryKind,
   type AiUsageRecordMessageKind,
   type AiUsageRecordModality,
   type AiUsageRecordSourceType,
@@ -67,6 +73,7 @@ import type {
   MessageStats
 } from '@shared/data/types/message'
 import type { Currency } from '@shared/data/types/model'
+import { settleCherryInPricingSnapshot } from '@shared/utils/providerBilling'
 import { computeLanguageCost } from '@shared/utils/usagePricing'
 
 import { asNumericKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
@@ -125,8 +132,11 @@ export interface RecordAiInvocationInput {
     noCacheTokens?: number
     cacheReadTokens?: number
     cacheWriteTokens?: number
+    /** Duration-weighted writes for cost calculation only. */
+    cacheWriteBillableTokens?: number
   }
   imageCount?: number
+  localEstimate?: { amount: number; breakdown: AiUsageCostBreakdown } | null
   providerCost?: {
     amount: number
     currency: Currency
@@ -177,8 +187,10 @@ export type MessageUsageProjection = Pick<
 
 const cursorLogger = loggerService.withContext('DataApi:AiUsageRecordCursor')
 
-type AiUsageRecordListServiceQuery = Omit<AiUsageRecordListQuery, 'sortBy' | 'sortOrder'> &
-  Partial<Pick<AiUsageRecordListQuery, 'sortBy' | 'sortOrder'>>
+type AiUsageRecordListServiceQuery = Omit<AiUsageRecordListQuery, 'sortBy' | 'sortOrder' | 'scope'> &
+  Partial<Pick<AiUsageRecordListQuery, 'sortBy' | 'sortOrder' | 'scope'>>
+type AiUsageRecordStatsServiceQuery = Omit<AiUsageRecordStatsQuery, 'scope'> & { scope?: AiUsageRecordScope }
+type AiUsageRecordTimelineServiceQuery = Omit<AiUsageRecordTimelineQuery, 'scope'> & { scope?: AiUsageRecordScope }
 
 type AiUsageRecordListSortBy = NonNullable<AiUsageRecordListServiceQuery['sortBy']>
 type AiUsageRecordListSortOrder = NonNullable<AiUsageRecordListServiceQuery['sortOrder']>
@@ -189,7 +201,7 @@ interface AiUsageRecordMetricCursor {
   id: string
 }
 
-function getTokensPerSecond(row: AiUsageRecordRow): number | null {
+function getTokensPerSecond(row: AiUsageRecordReadModelRow): number | null {
   if (
     row.outputTokens === null ||
     row.outputTokens <= 0 ||
@@ -207,7 +219,7 @@ function getTokensPerSecond(row: AiUsageRecordRow): number | null {
 }
 
 function getListSortValue(
-  row: AiUsageRecordRow,
+  row: AiUsageRecordReadModelRow,
   sortBy: AiUsageRecordListSortBy,
   costCurrency?: Currency
 ): number | null {
@@ -260,11 +272,13 @@ function decodeMetricCursor(raw: string | undefined): AiUsageRecordMetricCursor 
 function metricCursorWhere(
   sortExpression: SQLWrapper,
   sortOrder: AiUsageRecordListSortOrder,
-  cursor: AiUsageRecordMetricCursor
+  cursor: AiUsageRecordMetricCursor,
+  createdAtCol: SQLWrapper = aiUsageRecordTable.createdAt,
+  idCol: SQLWrapper = aiUsageRecordTable.id
 ): SQL {
   const afterTie = or(
-    lt(aiUsageRecordTable.createdAt, cursor.createdAt),
-    and(eq(aiUsageRecordTable.createdAt, cursor.createdAt), gt(aiUsageRecordTable.id, cursor.id))
+    lt(createdAtCol, cursor.createdAt),
+    and(eq(createdAtCol, cursor.createdAt), gt(idCol, cursor.id))
   )!
 
   if (cursor.value === null) {
@@ -280,7 +294,19 @@ function metricCursorWhere(
 
 type GroupDimension = AiUsageRecordGroupBy | undefined
 
-function rowToRecord(row: AiUsageRecordRow): AiUsageRecordEntry {
+const LOCAL_AGENT_PROVIDER_PREFIX = 'local-agent:'
+
+function resolveLocalAgentProviderName(providerId: string | null, providerName: string | null): string | null {
+  if (!providerId?.startsWith(LOCAL_AGENT_PROVIDER_PREFIX)) return providerName
+  const presetId = providerId.slice(LOCAL_AGENT_PROVIDER_PREFIX.length)
+  return getLocalAgentPreset(presetId)?.name ?? providerName
+}
+
+type AiUsageRecordReadModelRow = Omit<AiUsageRecordRow, 'recordKind'> & {
+  recordKind: AiUsageRecordEntryKind
+}
+
+function rowToRecord(row: AiUsageRecordReadModelRow): AiUsageRecordEntry {
   return {
     id: row.id,
     requestId: row.requestId,
@@ -289,7 +315,7 @@ function rowToRecord(row: AiUsageRecordRow): AiUsageRecordEntry {
     messageKind: row.messageKind,
     messageId: row.messageId,
     providerId: row.providerId,
-    providerName: row.providerName,
+    providerName: resolveLocalAgentProviderName(row.providerId, row.providerName),
     sourceType: row.sourceType,
     sourceId: row.sourceId,
     sourceName: row.sourceName,
@@ -382,7 +408,7 @@ function toGroupIdentity(row: GroupIdentityRow, groupBy: GroupDimension): AiUsag
         }
       : {
           providerId: row.providerId,
-          providerName: row.providerName
+          providerName: resolveLocalAgentProviderName(row.providerId, row.providerName)
         }),
     ...(groupBy === 'apiKey'
       ? {
@@ -398,18 +424,19 @@ function toGroupIdentity(row: GroupIdentityRow, groupBy: GroupDimension): AiUsag
 }
 
 function toStatsGroupIdentity(row: GroupIdentityRow, groupBy: AiUsageRecordGroupBy): AiUsageRecordStatsGroupIdentity {
+  const providerName = resolveLocalAgentProviderName(row.providerId, row.providerName)
   switch (groupBy) {
     case 'provider':
       return {
         groupBy,
         providerId: row.providerId,
-        providerName: row.providerName
+        providerName
       }
     case 'apiKey':
       return {
         groupBy,
         providerId: row.providerId,
-        providerName: row.providerName,
+        providerName,
         apiKeyId: row.apiKeyId,
         apiKeyLabel: row.apiKeyLabel,
         apiKeyMasked: row.apiKeyMasked,
@@ -420,7 +447,7 @@ function toStatsGroupIdentity(row: GroupIdentityRow, groupBy: AiUsageRecordGroup
       return {
         groupBy,
         providerId: row.providerId,
-        providerName: row.providerName,
+        providerName,
         modelId: row.modelId
       }
     case 'source':
@@ -472,6 +499,7 @@ function metricsSelect(currency: Currency | undefined) {
     totalCacheWriteTokens: sql<number>`coalesce(sum(${aiUsageRecordTable.cacheWriteTokens}), 0)`,
     recordCount: sql<number>`count(*)`,
     requestCount: sql<number>`coalesce(sum(${aiUsageRecordTable.requestCount}), 0)`,
+    turnCount: sql<number>`0`,
     estimatedRequestCount: sql<number>`coalesce(sum(
       CASE WHEN ${aiUsageRecordTable.recordKind} = 'legacy-aggregate'
         THEN ${aiUsageRecordTable.requestCount} ELSE 0 END
@@ -499,6 +527,7 @@ function toMetrics(row: MetricsRow, currency: Currency | undefined): AiUsageReco
     totalCacheWriteTokens: row.totalCacheWriteTokens,
     recordCount: row.recordCount,
     requestCount: row.requestCount,
+    turnCount: row.turnCount,
     estimatedRequestCount: row.estimatedRequestCount,
     unpricedRequestCount: row.unpricedRequestCount
   }
@@ -521,6 +550,7 @@ function subtractMetrics(
     totalCacheWriteTokens: Math.max(0, total.totalCacheWriteTokens - sum((bucket) => bucket.totalCacheWriteTokens)),
     recordCount: Math.max(0, total.recordCount - sum((bucket) => bucket.recordCount)),
     requestCount: Math.max(0, total.requestCount - sum((bucket) => bucket.requestCount)),
+    turnCount: Math.max(0, total.turnCount - sum((bucket) => bucket.turnCount)),
     estimatedRequestCount: Math.max(0, total.estimatedRequestCount - sum((bucket) => bucket.estimatedRequestCount)),
     unpricedRequestCount: Math.max(0, total.unpricedRequestCount - sum((bucket) => bucket.unpricedRequestCount))
   }
@@ -537,46 +567,80 @@ function aggregateOrder(metric: AiUsageRecordMetric, currency: Currency | undefi
   }
 }
 
+/** Matches historical turns that already have a provider invocation linked to the same agent-session message. */
+function hasProviderUsageForMessageSql(messageIdSql: SQL): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM ai_usage_record r
+    WHERE r.message_kind = 'agent-session'
+      AND r.message_id = ${messageIdSql}
+      AND (r.provider_id IS NULL OR NOT (r.provider_id >= 'local-agent:' AND r.provider_id < 'local-agent;'))
+  )`
+}
+
 /** Read bounded native observations without turning turn summaries into provider invocations. */
 function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageResponse {
   const db = application.get('DbService').getDb()
   const field = query.scope === 'turn' ? 'localTurnUsage' : 'localSessionCost'
+  // Literal paths: SQLite matches the local-usage expression indexes only against constants, never bound params.
+  const path = (suffix = '') => sql.raw(`'$.${field}${suffix}'`)
   const cursor = decodeListCursor(query.cursor, asNumericKey, 'local-agent-usage')
   const ordering = keysetOrdering(sql`reportedAt`, sql`scope || ':' || id`, { major: 'desc', tie: 'desc' })
+  const filterConditions: SQL[] = []
+  if (cursor) filterConditions.push(ordering.where(cursor))
+  if (query.agentKey) filterConditions.push(sql`agentKey = ${query.agentKey}`)
+  if (query.agentName) filterConditions.push(sql`agentName = ${query.agentName}`)
+  const whereClause = filterConditions.length > 0 ? sql.join(filterConditions, sql` AND `) : sql`1 = 1`
   const rows = db.all<{
     id: string
     sessionId: string | null
     sessionName: string | null
+    agentKey: string
     agentName: string | null
     model: string | null
     reportedAt: number
     payload: string
+    hasProviderLink: number
     scope: 'turn' | 'legacy-turn' | 'session-cost'
   }>(sql`
     WITH native AS (
-      SELECT m.id, m.session_id AS sessionId, s.name AS sessionName, json_extract(m.message_snapshot, '$.name') AS agentName,
-        json_extract(m.data, ${`$.${field}.model`}) AS model,
-        json_extract(m.data, ${`$.${field}.reportedAt`}) AS reportedAt,
-        json_extract(m.data, ${`$.${field}`}) AS payload,
+      SELECT m.id, m.session_id AS sessionId, s.name AS sessionName,
+        COALESCE('agent:' || json_extract(m.message_snapshot, '$.id'), 'agent:' || s.agent_id, 'session:' || s.id) AS agentKey,
+        COALESCE(a.name, json_extract(m.message_snapshot, '$.name'), ap.preset_id, json_extract(m.message_snapshot, '$.id'), s.agent_id) AS agentName,
+        json_extract(m.data, ${path('.model')}) AS model,
+        m.data ->> ${path('.reportedAt')} AS reportedAt,
+        json_extract(m.data, ${path()}) AS payload,
+        CASE WHEN ${query.scope} = 'turn' AND ${hasProviderUsageForMessageSql(sql`m.id`)} THEN 1 ELSE 0 END AS hasProviderLink,
         ${query.scope} AS scope,
         row_number() OVER (
-          PARTITION BY COALESCE(s.agent_id, s.id), json_extract(m.data, ${`$.${field}.nativeSessionId`}),
+          PARTITION BY COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id, s.id), json_extract(m.data, ${path('.nativeSessionId')}),
             CASE WHEN ${query.scope} = 'turn' THEN m.id ELSE '' END
-          ORDER BY json_extract(m.data, ${`$.${field}.reportedAt`}) DESC, m.id DESC
+          ORDER BY m.data ->> ${path('.reportedAt')} DESC, m.id DESC
         ) AS rank
-      FROM agent_session_message m JOIN agent_session s ON s.id = m.session_id
-      WHERE json_extract(m.data, ${`$.${field}.reportedAt`}) BETWEEN ${query.from} AND ${query.to}
-        AND (${query.scope} = 'session-cost' OR m.role = 'assistant') AND json_type(m.data, ${`$.${field}`}) = 'object'
+      FROM agent_session_message m
+      JOIN agent_session s ON s.id = m.session_id
+      LEFT JOIN agent a ON a.id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
+      LEFT JOIN agent_provider_binding apb ON apb.agent_id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
+      LEFT JOIN agent_provider ap ON ap.id = apb.provider_id
+      WHERE m.data ->> ${path('.reportedAt')} BETWEEN ${query.from} AND ${query.to}
+        AND (${query.scope} = 'session-cost' OR m.role = 'assistant')
+        AND json_valid(m.data) AND json_type(m.data, ${path()}) = 'object'
     ), observations AS (
-      SELECT id, sessionId, sessionName, agentName, model, reportedAt, payload, scope FROM native WHERE rank = 1
+      SELECT id, sessionId, sessionName, agentKey, agentName, model, reportedAt, payload, hasProviderLink, scope FROM native WHERE rank = 1
       UNION ALL
-      SELECT id, NULL, NULL, source_name, model_name, created_at,
-        json_object('inputTokens', input_tokens, 'outputTokens', output_tokens, 'totalTokens', total_tokens),
+      SELECT r.id, NULL, NULL,
+        COALESCE('agent:' || r.source_id, 'legacy:' || r.provider_id || ':' || COALESCE(r.source_name, r.provider_name, 'unknown')),
+        COALESCE(a.name, r.source_name, r.provider_name, r.provider_id),
+        r.model_name, r.created_at,
+        json_object('inputTokens', r.input_tokens, 'outputTokens', r.output_tokens, 'totalTokens', r.total_tokens),
+        0,
         'legacy-turn'
-      FROM ai_usage_record WHERE ${query.scope} = 'turn'
-        AND provider_id LIKE 'local-agent:%' AND created_at BETWEEN ${query.from} AND ${query.to}
+      FROM ai_usage_record r
+      LEFT JOIN agent a ON a.id = r.source_id
+      WHERE ${query.scope} = 'turn'
+        AND r.provider_id >= 'local-agent:' AND r.provider_id < 'local-agent;' AND r.created_at BETWEEN ${query.from} AND ${query.to}
     )
-    SELECT * FROM observations WHERE ${cursor ? ordering.where(cursor) : sql`1 = 1`}
+    SELECT * FROM observations
+    WHERE ${whereClause}
     ORDER BY ${sql.join(ordering.orderBy, sql`, `)} LIMIT ${query.limit + 1}
   `)
   return {
@@ -584,7 +648,7 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
       rows.length > query.limit
         ? encodeCursor(rows[query.limit - 1].reportedAt, `${rows[query.limit - 1].scope}:${rows[query.limit - 1].id}`)
         : undefined,
-    items: rows.slice(0, query.limit).map(({ payload, ...row }) => {
+    items: rows.slice(0, query.limit).map(({ payload, agentKey: _, hasProviderLink, ...row }) => {
       const value: unknown = JSON.parse(payload)
       const summary = LocalAgentTurnUsageSchema.safeParse(value)
       const cost = AgentSessionCostSnapshotSchema.safeParse(value)
@@ -597,16 +661,894 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
           legacyTokens: typeof legacy.totalTokens === 'number' ? legacy.totalTokens : null
         }
       }
-      return { ...row, summary: summary.success ? summary.data : null, cost: cost.success ? cost.data.cost : null }
+      const normalizedSummary =
+        summary.success && hasProviderLink === 1 && summary.data.correlation !== 'gateway'
+          ? { ...summary.data, correlation: 'gateway' as const }
+          : summary.success
+            ? summary.data
+            : null
+      return { ...row, summary: normalizedSummary, cost: cost.success ? cost.data.cost : null }
     })
   }
+}
+
+function getLocalAgentUsageSummary(query: LocalAgentUsageSummaryQuery): LocalAgentUsageSummaryResponse {
+  const db = application.get('DbService').getDb()
+  // Literal paths preserve SQLite expression-index matching on agent_session_message.
+  const turnRows = db.all<{
+    agentKey: string
+    agentName: string | null
+    presetId: string | null
+    model: string | null
+    correlation: string
+    turnCount: number
+    totalTokens: number
+    inputTokens: number
+    outputTokens: number
+    noCacheTokens: number
+    cacheReadTokens: number
+    cacheWriteTokens: number
+    lastReportedAt: number
+  }>(sql`
+    WITH raw_turns AS (
+      SELECT
+        COALESCE('agent:' || json_extract(m.message_snapshot, '$.id'), 'agent:' || s.agent_id, 'session:' || s.id) AS agentKey,
+        COALESCE(a.name, json_extract(m.message_snapshot, '$.name'), ap.preset_id, json_extract(m.message_snapshot, '$.id'), s.agent_id) AS agentName,
+        ap.preset_id AS presetId,
+        json_extract(m.data, '$.localTurnUsage.model') AS model,
+        CASE
+          WHEN COALESCE(json_extract(m.data, '$.localTurnUsage.correlation'), 'unknown') = 'gateway'
+            OR ${hasProviderUsageForMessageSql(sql`m.id`)}
+          THEN 'gateway'
+          ELSE 'unknown'
+        END AS correlation,
+        COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.totalTokens') AS INTEGER), 0) AS totalTokens,
+        COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.inputTokens') AS INTEGER), 0) AS inputTokens,
+        COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.outputTokens') AS INTEGER), 0) AS outputTokens,
+        COALESCE(
+          CASE
+            WHEN json_extract(m.data, '$.localTurnUsage.usage.noCacheTokens') IS NOT NULL
+              THEN CAST(json_extract(m.data, '$.localTurnUsage.usage.noCacheTokens') AS INTEGER)
+            WHEN json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') IS NOT NULL
+              OR json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') IS NOT NULL
+              THEN MAX(
+                0,
+                COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.inputTokens') AS INTEGER), 0)
+                - COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0)
+                - COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0)
+              )
+            ELSE 0
+          END,
+          0
+        ) AS noCacheTokens,
+        COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0) AS cacheReadTokens,
+        COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0) AS cacheWriteTokens,
+        CAST(m.data ->> '$.localTurnUsage.reportedAt' AS INTEGER) AS reportedAt
+      FROM agent_session_message m
+      JOIN agent_session s ON s.id = m.session_id
+      LEFT JOIN agent a ON a.id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
+      LEFT JOIN agent_provider_binding apb ON apb.agent_id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
+      LEFT JOIN agent_provider ap ON ap.id = apb.provider_id
+      WHERE m.data ->> '$.localTurnUsage.reportedAt' BETWEEN ${query.from} AND ${query.to}
+        AND m.role = 'assistant'
+        AND json_valid(m.data) AND json_type(m.data, '$.localTurnUsage') = 'object'
+      UNION ALL
+      SELECT
+        COALESCE('agent:' || r.source_id, 'legacy:' || r.provider_id || ':' || COALESCE(r.source_name, r.provider_name, 'unknown')) AS agentKey,
+        COALESCE(a.name, r.source_name, r.provider_name, r.provider_id) AS agentName,
+        CASE WHEN r.provider_id LIKE 'local-agent:%' THEN substr(r.provider_id, 13) ELSE NULL END AS presetId,
+        r.model_name AS model,
+        'unknown' AS correlation,
+        COALESCE(r.total_tokens, COALESCE(r.input_tokens, 0) + COALESCE(r.output_tokens, 0), 0) AS totalTokens,
+        COALESCE(r.input_tokens, 0) AS inputTokens,
+        COALESCE(r.output_tokens, 0) AS outputTokens,
+        COALESCE(r.no_cache_tokens, 0) AS noCacheTokens,
+        COALESCE(r.cache_read_tokens, 0) AS cacheReadTokens,
+        COALESCE(r.cache_write_tokens, 0) AS cacheWriteTokens,
+        r.created_at AS reportedAt
+      FROM ai_usage_record r
+      LEFT JOIN agent a ON a.id = r.source_id
+      WHERE r.provider_id >= 'local-agent:' AND r.provider_id < 'local-agent;'
+        AND r.created_at BETWEEN ${query.from} AND ${query.to}
+    )
+    SELECT
+      agentKey,
+      max(agentName) AS agentName,
+      max(presetId) AS presetId,
+      model,
+      correlation,
+      count(*) AS turnCount,
+      sum(totalTokens) AS totalTokens,
+      sum(inputTokens) AS inputTokens,
+      sum(outputTokens) AS outputTokens,
+      sum(noCacheTokens) AS noCacheTokens,
+      sum(cacheReadTokens) AS cacheReadTokens,
+      sum(cacheWriteTokens) AS cacheWriteTokens,
+      max(reportedAt) AS lastReportedAt
+    FROM raw_turns
+    GROUP BY agentKey, model, correlation
+  `)
+
+  const costRows = db.all<{
+    agentKey: string
+    agentName: string | null
+    presetId: string | null
+    currency: string
+    amount: number
+    sessionCount: number
+    lastReportedAt: number
+  }>(sql`
+    WITH latest_costs AS (
+      SELECT
+        COALESCE('agent:' || json_extract(m.message_snapshot, '$.id'), 'agent:' || s.agent_id, 'session:' || s.id) AS agentKey,
+        COALESCE(a.name, json_extract(m.message_snapshot, '$.name'), ap.preset_id, json_extract(m.message_snapshot, '$.id'), s.agent_id) AS agentName,
+        ap.preset_id AS presetId,
+        json_extract(m.data, '$.localSessionCost.cost.currency') AS currency,
+        CAST(json_extract(m.data, '$.localSessionCost.cost.amount') AS REAL) AS amount,
+        CAST(m.data ->> '$.localSessionCost.reportedAt' AS INTEGER) AS reportedAt,
+        row_number() OVER (
+          PARTITION BY COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id, s.id), json_extract(m.data, '$.localSessionCost.nativeSessionId')
+          ORDER BY m.data ->> '$.localSessionCost.reportedAt' DESC, m.id DESC
+        ) AS rank
+      FROM agent_session_message m
+      JOIN agent_session s ON s.id = m.session_id
+      LEFT JOIN agent a ON a.id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
+      LEFT JOIN agent_provider_binding apb ON apb.agent_id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
+      LEFT JOIN agent_provider ap ON ap.id = apb.provider_id
+      WHERE m.data ->> '$.localSessionCost.reportedAt' BETWEEN ${query.from} AND ${query.to}
+        AND json_valid(m.data) AND json_type(m.data, '$.localSessionCost') = 'object'
+    )
+    SELECT
+      agentKey,
+      max(agentName) AS agentName,
+      max(presetId) AS presetId,
+      currency,
+      sum(amount) AS amount,
+      count(*) AS sessionCount,
+      max(reportedAt) AS lastReportedAt
+    FROM latest_costs
+    WHERE rank = 1 AND currency IS NOT NULL AND amount IS NOT NULL
+    GROUP BY agentKey, currency
+  `)
+
+  const byAgent = new Map<
+    string,
+    {
+      agent: LocalAgentUsageAgentSummary
+      models: Map<string, { turnCount: number; totalTokens: number }>
+    }
+  >()
+
+  const getOrCreate = (agentKey: string, agentName: string | null, presetId: string | null, lastReportedAt: number) => {
+    let bucket = byAgent.get(agentKey)
+    if (!bucket) {
+      const displayName = agentName ?? (presetId ? (getLocalAgentPreset(presetId)?.name ?? presetId) : agentKey)
+      bucket = {
+        agent: {
+          agentKey,
+          agentName: displayName,
+          presetId,
+          turnCount: 0,
+          nativeTurnCount: 0,
+          gatewayTurnCount: 0,
+          totalTokens: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          noCacheTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          models: [],
+          sessionCosts: [],
+          lastReportedAt
+        },
+        models: new Map()
+      }
+      byAgent.set(agentKey, bucket)
+    } else {
+      if (!bucket.agent.presetId && presetId) bucket.agent.presetId = presetId
+      if (lastReportedAt > bucket.agent.lastReportedAt) {
+        bucket.agent.lastReportedAt = lastReportedAt
+        if (agentName) bucket.agent.agentName = agentName
+      }
+    }
+    return bucket
+  }
+
+  for (const row of turnRows) {
+    const bucket = getOrCreate(row.agentKey, row.agentName, row.presetId, row.lastReportedAt)
+    bucket.agent.turnCount += row.turnCount
+    if (row.correlation === 'gateway') bucket.agent.gatewayTurnCount += row.turnCount
+    else bucket.agent.nativeTurnCount += row.turnCount
+    bucket.agent.totalTokens += row.totalTokens
+    bucket.agent.inputTokens += row.inputTokens
+    bucket.agent.outputTokens += row.outputTokens
+    bucket.agent.noCacheTokens += row.noCacheTokens
+    bucket.agent.cacheReadTokens += row.cacheReadTokens
+    bucket.agent.cacheWriteTokens += row.cacheWriteTokens
+
+    if (row.model) {
+      const existing = bucket.models.get(row.model)
+      if (existing) {
+        existing.turnCount += row.turnCount
+        existing.totalTokens += row.totalTokens
+      } else {
+        bucket.models.set(row.model, { turnCount: row.turnCount, totalTokens: row.totalTokens })
+      }
+    }
+  }
+
+  for (const row of costRows) {
+    const bucket = getOrCreate(row.agentKey, row.agentName, row.presetId, row.lastReportedAt)
+    bucket.agent.sessionCosts.push({
+      currency: row.currency,
+      amount: row.amount,
+      sessionCount: row.sessionCount
+    })
+  }
+
+  const agents = Array.from(byAgent.values())
+    .map(({ agent, models }) => ({
+      ...agent,
+      models: Array.from(models.entries())
+        .map(([model, stats]) => ({ model, ...stats }))
+        .sort((a, b) => b.totalTokens - a.totalTokens || b.turnCount - a.turnCount),
+      sessionCosts: agent.sessionCosts.sort((a, b) => a.currency.localeCompare(b.currency))
+    }))
+    .sort((a, b) => b.totalTokens - a.totalTokens || b.lastReportedAt - a.lastReportedAt)
+
+  const totals = agents.reduce(
+    (acc, agent) => ({
+      agentCount: acc.agentCount + 1,
+      turnCount: acc.turnCount + agent.turnCount,
+      totalTokens: acc.totalTokens + agent.totalTokens,
+      inputTokens: acc.inputTokens + agent.inputTokens,
+      outputTokens: acc.outputTokens + agent.outputTokens,
+      noCacheTokens: acc.noCacheTokens + agent.noCacheTokens,
+      cacheReadTokens: acc.cacheReadTokens + agent.cacheReadTokens,
+      cacheWriteTokens: acc.cacheWriteTokens + agent.cacheWriteTokens
+    }),
+    {
+      agentCount: 0,
+      turnCount: 0,
+      totalTokens: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      noCacheTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0
+    }
+  )
+
+  return { totals, agents }
 }
 
 function nullableIdentity(column: AnySQLiteColumn, value: string | null): SQL {
   return value === null ? isNull(column) : eq(column, value)
 }
 
+function nullableSqlIdentity(column: SQL, value: string | null): SQL {
+  return value === null ? sql`${column} IS NULL` : sql`${column} = ${value}`
+}
+
+type UnifiedRawRow = {
+  id: string
+  request_id: string
+  record_kind: AiUsageRecordEntryKind
+  request_count: number
+  turn_count: number
+  message_kind: AiUsageRecordRow['messageKind']
+  message_id: string | null
+  provider_id: string | null
+  provider_name: string | null
+  model_id: string | null
+  model_name: string | null
+  source_type: AiUsageRecordRow['sourceType']
+  source_id: string | null
+  source_name: string | null
+  source_icon: string | null
+  modality: AiUsageRecordRow['modality']
+  api_key_id: string | null
+  api_key_label: string | null
+  api_key_masked: string | null
+  api_key_attribution: AiUsageRecordRow['apiKeyAttribution']
+  auth_method: AiUsageRecordRow['authMethod']
+  input_tokens: number | null
+  output_tokens: number | null
+  total_tokens: number | null
+  reasoning_tokens: number | null
+  no_cache_tokens: number | null
+  cache_read_tokens: number | null
+  cache_write_tokens: number | null
+  image_count: number | null
+  cost: number | null
+  cost_currency: AiUsageRecordRow['costCurrency']
+  cost_source: AiUsageRecordRow['costSource']
+  cost_breakdown: string | AiUsageCostBreakdown | null
+  pricing_snapshot: string | AiUsagePricingSnapshot | null
+  time_first_token_ms: number | null
+  time_completion_ms: number | null
+  time_thinking_ms: number | null
+  created_at: number
+}
+
+function parseJsonColumn<T>(value: string | T | null): T | null {
+  if (value === null) return null
+  if (typeof value !== 'string') return value
+  return JSON.parse(value) as T
+}
+
+function unifiedRawToRow(raw: UnifiedRawRow): AiUsageRecordReadModelRow {
+  return {
+    id: raw.id,
+    requestId: raw.request_id,
+    recordKind: raw.record_kind,
+    requestCount: raw.request_count,
+    messageKind: raw.message_kind,
+    messageId: raw.message_id,
+    providerId: raw.provider_id,
+    providerName: raw.provider_name,
+    modelId: raw.model_id,
+    modelName: raw.model_name,
+    sourceType: raw.source_type,
+    sourceId: raw.source_id,
+    sourceName: raw.source_name,
+    sourceIcon: raw.source_icon,
+    modality: raw.modality,
+    apiKeyId: raw.api_key_id,
+    apiKeyLabel: raw.api_key_label,
+    apiKeyMasked: raw.api_key_masked,
+    apiKeyAttribution: raw.api_key_attribution,
+    authMethod: raw.auth_method,
+    inputTokens: raw.input_tokens,
+    outputTokens: raw.output_tokens,
+    totalTokens: raw.total_tokens,
+    reasoningTokens: raw.reasoning_tokens,
+    noCacheTokens: raw.no_cache_tokens,
+    cacheReadTokens: raw.cache_read_tokens,
+    cacheWriteTokens: raw.cache_write_tokens,
+    imageCount: raw.image_count,
+    cost: raw.cost,
+    costCurrency: raw.cost_currency,
+    costSource: raw.cost_source,
+    costBreakdown: parseJsonColumn<AiUsageCostBreakdown>(raw.cost_breakdown),
+    pricingSnapshot: parseJsonColumn<AiUsagePricingSnapshot>(raw.pricing_snapshot),
+    timeFirstTokenMs: raw.time_first_token_ms,
+    timeCompletionMs: raw.time_completion_ms,
+    timeThinkingMs: raw.time_thinking_ms,
+    createdAt: raw.created_at
+  }
+}
+
+/**
+ * Local-agent SQLite CTE combining legacy `local-agent:*` rows and deduplicated non-gateway turns.
+ * Gateway-correlated turns are excluded because provider-scope records own that traffic.
+ */
+function buildLocalAgentUsageCte(range: { from?: number; to?: number }): SQL {
+  const usageRecordRange: SQL[] = [sql`provider_id >= 'local-agent:' AND provider_id < 'local-agent;'`]
+  if (range.from !== undefined) usageRecordRange.push(sql`created_at >= ${range.from}`)
+  if (range.to !== undefined) usageRecordRange.push(sql`created_at <= ${range.to}`)
+  const usageRecordWhere = sql.join(usageRecordRange, sql` AND `)
+
+  // Literal JSON paths preserve SQLite matching against `agent_session_message_local_turn_usage_idx`.
+  const nativeRange: SQL[] = [
+    sql`m.role = 'assistant'`,
+    sql`json_valid(m.data) AND json_type(m.data, '$.localTurnUsage') = 'object'`,
+    sql`COALESCE(json_extract(m.data, '$.localTurnUsage.correlation'), 'unknown') != 'gateway'`,
+    sql`NOT ${hasProviderUsageForMessageSql(sql`m.id`)}`
+  ]
+  if (range.from !== undefined && range.to !== undefined) {
+    nativeRange.push(sql`m.data ->> '$.localTurnUsage.reportedAt' BETWEEN ${range.from} AND ${range.to}`)
+  } else {
+    if (range.from !== undefined) nativeRange.push(sql`m.data ->> '$.localTurnUsage.reportedAt' >= ${range.from}`)
+    if (range.to !== undefined) nativeRange.push(sql`m.data ->> '$.localTurnUsage.reportedAt' <= ${range.to}`)
+  }
+
+  return sql`WITH unified_usage AS (
+    SELECT
+      id, request_id,
+      'local-turn' AS record_kind,
+      0 AS request_count,
+      1 AS turn_count,
+      message_kind, message_id,
+      provider_id, provider_name, model_id, model_name,
+      source_type, source_id, source_name, source_icon, modality,
+      api_key_id, api_key_label, api_key_masked, api_key_attribution, auth_method,
+      input_tokens, output_tokens, total_tokens, reasoning_tokens,
+      no_cache_tokens, cache_read_tokens, cache_write_tokens, image_count,
+      cost, cost_currency, cost_source, cost_breakdown, pricing_snapshot,
+      time_first_token_ms, time_completion_ms, time_thinking_ms, created_at
+    FROM ai_usage_record
+    WHERE ${usageRecordWhere}
+    UNION ALL
+    SELECT
+      m.id AS id,
+      'local-turn:' || m.id AS request_id,
+      'local-turn' AS record_kind,
+      0 AS request_count,
+      1 AS turn_count,
+      'agent-session' AS message_kind,
+      m.id AS message_id,
+      'local-agent:' || COALESCE(ap.preset_id, json_extract(m.message_snapshot, '$.id'), s.agent_id, 'unknown') AS provider_id,
+      COALESCE(ap.preset_id, json_extract(m.message_snapshot, '$.name'), a.name) AS provider_name,
+      json_extract(m.data, '$.localTurnUsage.model') AS model_id,
+      json_extract(m.data, '$.localTurnUsage.model') AS model_name,
+      'agent' AS source_type,
+      COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id) AS source_id,
+      COALESCE(json_extract(m.message_snapshot, '$.name'), a.name) AS source_name,
+      json_extract(m.message_snapshot, '$.emoji') AS source_icon,
+      'language' AS modality,
+      NULL AS api_key_id,
+      NULL AS api_key_label,
+      NULL AS api_key_masked,
+      'auth' AS api_key_attribution,
+      'external-cli' AS auth_method,
+      CAST(json_extract(m.data, '$.localTurnUsage.usage.inputTokens') AS INTEGER) AS input_tokens,
+      CAST(json_extract(m.data, '$.localTurnUsage.usage.outputTokens') AS INTEGER) AS output_tokens,
+      CAST(json_extract(m.data, '$.localTurnUsage.usage.totalTokens') AS INTEGER) AS total_tokens,
+      CAST(json_extract(m.data, '$.localTurnUsage.usage.reasoningTokens') AS INTEGER) AS reasoning_tokens,
+      CASE
+        WHEN json_extract(m.data, '$.localTurnUsage.usage.noCacheTokens') IS NOT NULL
+          THEN CAST(json_extract(m.data, '$.localTurnUsage.usage.noCacheTokens') AS INTEGER)
+        WHEN json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') IS NOT NULL
+          OR json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') IS NOT NULL
+          THEN MAX(
+            0,
+            COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.inputTokens') AS INTEGER), 0)
+            - COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0)
+            - COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0)
+          )
+        ELSE NULL
+      END AS no_cache_tokens,
+      CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER) AS cache_read_tokens,
+      CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER) AS cache_write_tokens,
+      NULL AS image_count,
+      NULL AS cost,
+      NULL AS cost_currency,
+      NULL AS cost_source,
+      NULL AS cost_breakdown,
+      NULL AS pricing_snapshot,
+      NULL AS time_first_token_ms,
+      NULL AS time_completion_ms,
+      NULL AS time_thinking_ms,
+      CAST(m.data ->> '$.localTurnUsage.reportedAt' AS INTEGER) AS created_at
+    FROM agent_session_message m
+    JOIN agent_session s ON s.id = m.session_id
+    LEFT JOIN agent a ON a.id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
+    LEFT JOIN agent_provider_binding apb ON apb.agent_id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
+    LEFT JOIN agent_provider ap ON ap.id = apb.provider_id
+    WHERE ${sql.join(nativeRange, sql` AND `)}
+  )`
+}
+
+function unifiedTotalTokensValue(): SQL {
+  return sql`CASE
+    WHEN total_tokens IS NOT NULL THEN total_tokens
+    WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL
+      THEN coalesce(input_tokens, 0) + coalesce(output_tokens, 0)
+    ELSE NULL
+  END`
+}
+
+function unifiedScopedCostSum(currency: Currency | undefined): SQL {
+  return currency ? sql`coalesce(sum(CASE WHEN cost_currency = ${currency} THEN cost ELSE 0 END), 0)` : sql`0`
+}
+
+function unifiedAggregateOrder(metric: AiUsageRecordMetric, currency: Currency | undefined): SQL {
+  switch (metric) {
+    case 'requests':
+      return sql`coalesce(sum(request_count), 0) + coalesce(sum(turn_count), 0)`
+    case 'cost':
+      return unifiedScopedCostSum(currency)
+    case 'tokens':
+      return sql`coalesce(sum(${unifiedTotalTokensValue()}), 0)`
+  }
+}
+
+function unifiedGroupColumnsSql(groupBy: GroupDimension): SQL[] {
+  switch (groupBy) {
+    case 'provider':
+      return [sql`provider_id`]
+    case 'apiKey':
+      return [sql`provider_id`, sql`api_key_id`, sql`api_key_attribution`, sql`auth_method`]
+    case 'model':
+      return [sql`provider_id`, sql`model_id`]
+    case 'source':
+      return [sql`source_type`, sql`source_id`]
+    default:
+      return []
+  }
+}
+
+function unifiedGroupSelectSql(groupBy: GroupDimension): SQL {
+  const bySource = groupBy === 'source'
+  const byProvider = groupBy !== undefined && !bySource
+  const byApiKey = groupBy === 'apiKey'
+  return sql`
+    ${byProvider ? sql`provider_id` : sql`NULL`} AS providerId,
+    ${byProvider ? sql`max(provider_name)` : sql`NULL`} AS providerName,
+    ${bySource ? sql`source_type` : sql`NULL`} AS sourceType,
+    ${bySource ? sql`source_id` : sql`NULL`} AS sourceId,
+    ${bySource ? sql`max(source_name)` : sql`NULL`} AS sourceName,
+    ${bySource ? sql`max(source_icon)` : sql`NULL`} AS sourceIcon,
+    ${byApiKey ? sql`api_key_id` : sql`NULL`} AS apiKeyId,
+    ${groupBy === 'model' ? sql`model_id` : sql`NULL`} AS modelId,
+    ${byApiKey ? sql`max(api_key_label)` : sql`NULL`} AS apiKeyLabel,
+    ${byApiKey ? sql`max(api_key_masked)` : sql`NULL`} AS apiKeyMasked,
+    ${byApiKey ? sql`api_key_attribution` : sql`NULL`} AS apiKeyAttribution,
+    ${byApiKey ? sql`auth_method` : sql`NULL`} AS authMethod
+  `
+}
+
+function unifiedMetricsSelectSql(currency: Currency | undefined): SQL {
+  return sql`
+    ${unifiedScopedCostSum(currency)} AS totalCost,
+    coalesce(sum(input_tokens), 0) AS totalInputTokens,
+    coalesce(sum(output_tokens), 0) AS totalOutputTokens,
+    coalesce(sum(${unifiedTotalTokensValue()}), 0) AS totalTokens,
+    coalesce(sum(no_cache_tokens), 0) AS totalNoCacheTokens,
+    coalesce(sum(cache_read_tokens), 0) AS totalCacheReadTokens,
+    coalesce(sum(cache_write_tokens), 0) AS totalCacheWriteTokens,
+    count(*) AS recordCount,
+    coalesce(sum(request_count), 0) AS requestCount,
+    coalesce(sum(turn_count), 0) AS turnCount,
+    coalesce(sum(CASE WHEN record_kind = 'legacy-aggregate' THEN request_count ELSE 0 END), 0) AS estimatedRequestCount,
+    coalesce(sum(CASE WHEN cost IS NULL THEN request_count ELSE 0 END), 0) AS unpricedRequestCount
+  `
+}
+
+function unifiedTopGroupCondition(groupBy: AiUsageRecordGroupBy, buckets: AiUsageRecordStatsBucket[]): SQL | undefined {
+  const conditions = buckets.flatMap((bucket): SQL[] => {
+    if (bucket.groupBy !== groupBy) return []
+    switch (bucket.groupBy) {
+      case 'provider':
+        return [nullableSqlIdentity(sql`provider_id`, bucket.providerId)]
+      case 'model':
+        return [
+          sql`(${nullableSqlIdentity(sql`provider_id`, bucket.providerId)} AND ${nullableSqlIdentity(sql`model_id`, bucket.modelId)})`
+        ]
+      case 'source':
+        return [
+          sql`(${nullableSqlIdentity(sql`source_type`, bucket.sourceType)} AND ${nullableSqlIdentity(sql`source_id`, bucket.sourceId)})`
+        ]
+      case 'apiKey':
+        return [
+          sql`(${nullableSqlIdentity(sql`provider_id`, bucket.providerId)}
+            AND ${nullableSqlIdentity(sql`api_key_id`, bucket.apiKeyId)}
+            AND api_key_attribution = ${bucket.apiKeyAttribution}
+            AND ${nullableSqlIdentity(sql`auth_method`, bucket.authMethod)})`
+        ]
+    }
+  })
+  return conditions.length > 0 ? sql`(${sql.join(conditions, sql` OR `)})` : undefined
+}
+
+function listLocalAgentAiUsageRecords(query: AiUsageRecordListServiceQuery): AiUsageRecordListResponse {
+  const db = application.get('DbService').getDb()
+  const { limit } = query
+  const sortBy = query.sortBy ?? 'createdAt'
+  const sortOrder = query.sortOrder ?? 'desc'
+  const cte = buildLocalAgentUsageCte({ from: query.from, to: query.to })
+
+  const filterConditions: SQL[] = []
+  if (query.messageKind !== undefined && query.messageId !== undefined) {
+    filterConditions.push(sql`message_kind = ${query.messageKind}`, sql`message_id = ${query.messageId}`)
+  }
+  if (query.providerId !== undefined) filterConditions.push(nullableSqlIdentity(sql`provider_id`, query.providerId))
+  if (query.modelId !== undefined) filterConditions.push(nullableSqlIdentity(sql`model_id`, query.modelId))
+  if (query.sourceType !== undefined) filterConditions.push(nullableSqlIdentity(sql`source_type`, query.sourceType))
+  if (query.sourceId !== undefined) filterConditions.push(nullableSqlIdentity(sql`source_id`, query.sourceId))
+  if (query.apiKeyId !== undefined) filterConditions.push(nullableSqlIdentity(sql`api_key_id`, query.apiKeyId))
+  if (query.apiKeyAttribution !== undefined) {
+    filterConditions.push(sql`api_key_attribution = ${query.apiKeyAttribution}`)
+  }
+  if (query.authMethod !== undefined) filterConditions.push(nullableSqlIdentity(sql`auth_method`, query.authMethod))
+
+  const filterWhere = filterConditions.length > 0 ? sql.join(filterConditions, sql` AND `) : sql`1 = 1`
+  const tokensPerSecond = sql`CASE
+    WHEN output_tokens IS NULL OR output_tokens <= 0 OR time_completion_ms IS NULL OR time_completion_ms <= 0
+    THEN NULL
+    ELSE output_tokens / (
+      (CASE
+        WHEN time_first_token_ms IS NOT NULL AND time_first_token_ms < time_completion_ms
+        THEN time_completion_ms - time_first_token_ms
+        ELSE time_completion_ms
+      END) / 1000.0
+    )
+  END`
+  const totalTokens = unifiedTotalTokensValue()
+  const scopedCost = query.costCurrency
+    ? sql`CASE WHEN cost_currency = ${query.costCurrency} THEN cost ELSE NULL END`
+    : sql`cost`
+  const sortExpression =
+    sortBy === 'totalTokens'
+      ? totalTokens
+      : sortBy === 'cost'
+        ? scopedCost
+        : sortBy === 'timeFirstTokenMs'
+          ? sql`time_first_token_ms`
+          : sortBy === 'tokensPerSecond'
+            ? tokensPerSecond
+            : sql`created_at`
+
+  const sortsByCreatedAt = sortBy === 'createdAt'
+  const createdAtCol = sql`created_at`
+  const idCol = sql`id`
+  const createdAtOrdering = keysetOrdering(createdAtCol, idCol, { major: sortOrder, tie: 'asc' })
+  const orderTerms: SQL[] = sortsByCreatedAt
+    ? createdAtOrdering.orderBy
+    : [
+        sql`${sortExpression} IS NULL`,
+        sortOrder === 'asc' ? sql`${sortExpression} ASC` : sql`${sortExpression} DESC`,
+        sql`created_at DESC`,
+        sql`id ASC`
+      ]
+
+  const conditions = [...filterConditions]
+  if (sortsByCreatedAt) {
+    const cursor = decodeListCursor(query.cursor, asNumericKey, 'ai-usage-record')
+    if (cursor) conditions.push(createdAtOrdering.where(cursor))
+  } else {
+    const cursor = decodeMetricCursor(query.cursor)
+    if (cursor) conditions.push(metricCursorWhere(sortExpression, sortOrder, cursor, createdAtCol, idCol))
+  }
+  const where = conditions.length > 0 ? sql.join(conditions, sql` AND `) : sql`1 = 1`
+
+  const rawRows = db.all<UnifiedRawRow>(sql`
+    ${cte}
+    SELECT * FROM unified_usage
+    WHERE ${where}
+    ORDER BY ${sql.join(orderTerms, sql`, `)}
+    LIMIT ${limit + 1}
+  `)
+  const countRow = db.get<{ count: number }>(sql`
+    ${cte}
+    SELECT count(*) AS count FROM unified_usage
+    WHERE ${filterWhere}
+  `)
+  const rows = rawRows.map(unifiedRawToRow)
+  const pageRows = rows.slice(0, limit)
+  const tail = pageRows.at(-1)
+
+  return {
+    items: pageRows.map(rowToRecord),
+    total: countRow?.count ?? 0,
+    nextCursor:
+      rows.length > limit && tail
+        ? sortsByCreatedAt
+          ? encodeCursor(tail.createdAt, tail.id)
+          : encodeMetricCursor({
+              value: getListSortValue(tail, sortBy, query.costCurrency),
+              createdAt: tail.createdAt,
+              id: tail.id
+            })
+        : undefined
+  }
+}
+
+function getTopLocalAgentStatsBuckets(query: AiUsageRecordStatsServiceQuery): AiUsageRecordStatsBucket[] {
+  const db = application.get('DbService').getDb()
+  const cte = buildLocalAgentUsageCte(query)
+  const groupCols = unifiedGroupColumnsSql(query.groupBy)
+
+  const rows = db.all<GroupIdentityRow & MetricsRow>(sql`
+    ${cte}
+    SELECT
+      ${unifiedGroupSelectSql(query.groupBy)},
+      ${unifiedMetricsSelectSql(query.currency)}
+    FROM unified_usage
+    GROUP BY ${sql.join(groupCols, sql`, `)}
+    ORDER BY ${unifiedAggregateOrder(query.metric, query.currency)} DESC
+    LIMIT ${query.limit}
+  `)
+
+  return rows.map((row) => ({
+    ...toStatsGroupIdentity(row, query.groupBy),
+    ...toMetrics(row, query.currency)
+  }))
+}
+
+function getLocalAgentAiUsageRecordStats(query: AiUsageRecordStatsServiceQuery): AiUsageRecordStatsResponse {
+  const db = application.get('DbService').getDb()
+  const cte = buildLocalAgentUsageCte(query)
+  const buckets = getTopLocalAgentStatsBuckets(query)
+  const totalRow = db.get<MetricsRow>(sql`
+    ${cte}
+    SELECT ${unifiedMetricsSelectSql(query.currency)}
+    FROM unified_usage
+  `)
+  const totals = toMetrics(totalRow, query.currency)
+
+  return {
+    buckets,
+    totals,
+    other: subtractMetrics(totals, buckets)
+  }
+}
+
+function getLocalAgentAiUsageRecordTimeline(query: AiUsageRecordTimelineServiceQuery): AiUsageRecordTimelineResponse {
+  const db = application.get('DbService').getDb()
+  const cte = buildLocalAgentUsageCte(query)
+  const dayBucket = sql`date(created_at / 1000, 'unixepoch', 'localtime')`
+
+  const dailyByCurrencyRows = db.all<
+    {
+      date: string
+      currency: Currency | null
+      currencyCost: number
+    } & Omit<MetricsRow, 'totalInputTokens' | 'totalOutputTokens'>
+  >(sql`
+    ${cte}
+    SELECT
+      ${dayBucket} AS date,
+      cost_currency AS currency,
+      coalesce(sum(cost), 0) AS currencyCost,
+      ${unifiedScopedCostSum(query.currency)} AS totalCost,
+      coalesce(sum(${unifiedTotalTokensValue()}), 0) AS totalTokens,
+      coalesce(sum(no_cache_tokens), 0) AS totalNoCacheTokens,
+      coalesce(sum(cache_read_tokens), 0) AS totalCacheReadTokens,
+      coalesce(sum(cache_write_tokens), 0) AS totalCacheWriteTokens,
+      count(*) AS recordCount,
+      coalesce(sum(request_count), 0) AS requestCount,
+      coalesce(sum(turn_count), 0) AS turnCount,
+      coalesce(sum(CASE WHEN record_kind = 'legacy-aggregate' THEN request_count ELSE 0 END), 0) AS estimatedRequestCount,
+      coalesce(sum(CASE WHEN cost IS NULL THEN request_count ELSE 0 END), 0) AS unpricedRequestCount
+    FROM unified_usage
+    GROUP BY ${dayBucket}, cost_currency
+    ORDER BY ${dayBucket} ASC, cost_currency ASC
+  `)
+
+  const dailyCosts: AiUsageRecordTimelineResponse['dailyCosts'] = []
+  const dailyTotalsByDate = new Map<
+    string,
+    {
+      date: string
+      totalCost: number
+      totalTokens: number
+      totalNoCacheTokens: number
+      totalCacheReadTokens: number
+      totalCacheWriteTokens: number
+      recordCount: number
+      requestCount: number
+      turnCount: number
+      estimatedRequestCount: number
+      unpricedRequestCount: number
+    }
+  >()
+  for (const row of dailyByCurrencyRows) {
+    if (row.currency !== null) {
+      dailyCosts.push({ date: row.date, currency: row.currency, total: row.currencyCost })
+    }
+    const existing = dailyTotalsByDate.get(row.date)
+    if (existing) {
+      existing.totalCost += row.totalCost
+      existing.totalTokens += row.totalTokens
+      existing.totalNoCacheTokens += row.totalNoCacheTokens
+      existing.totalCacheReadTokens += row.totalCacheReadTokens
+      existing.totalCacheWriteTokens += row.totalCacheWriteTokens
+      existing.recordCount += row.recordCount
+      existing.requestCount += row.requestCount
+      existing.turnCount += row.turnCount
+      existing.estimatedRequestCount += row.estimatedRequestCount
+      existing.unpricedRequestCount += row.unpricedRequestCount
+    } else {
+      dailyTotalsByDate.set(row.date, {
+        date: row.date,
+        totalCost: row.totalCost,
+        totalTokens: row.totalTokens,
+        totalNoCacheTokens: row.totalNoCacheTokens,
+        totalCacheReadTokens: row.totalCacheReadTokens,
+        totalCacheWriteTokens: row.totalCacheWriteTokens,
+        recordCount: row.recordCount,
+        requestCount: row.requestCount,
+        turnCount: row.turnCount,
+        estimatedRequestCount: row.estimatedRequestCount,
+        unpricedRequestCount: row.unpricedRequestCount
+      })
+    }
+  }
+  const dailyTotals = Array.from(dailyTotalsByDate.values())
+  const costTotals = Array.from(
+    dailyCosts.reduce((totals, item) => {
+      totals.set(item.currency, (totals.get(item.currency) ?? 0) + item.total)
+      return totals
+    }, new Map<Currency, number>()),
+    ([currency, total]) => ({ currency, total })
+  ).sort((a, b) => a.currency.localeCompare(b.currency))
+  const ungrouped = dailyTotals.map(
+    (row): AiUsageRecordTimelineBucket => ({
+      date: row.date,
+      ...toTimelineMetrics(row, query.currency)
+    })
+  )
+
+  if (!query.groupBy || dailyTotals.length === 0) {
+    return { buckets: ungrouped, costTotals, dailyCosts }
+  }
+
+  const topBuckets = getTopLocalAgentStatsBuckets({
+    groupBy: query.groupBy,
+    metric: query.metric,
+    currency: query.currency,
+    limit: query.limit,
+    from: query.from,
+    to: query.to,
+    scope: 'local-agent'
+  })
+  const identityWhere = unifiedTopGroupCondition(query.groupBy, topBuckets)
+  if (!identityWhere) {
+    return { buckets: [], costTotals, dailyCosts }
+  }
+
+  const groupCols = unifiedGroupColumnsSql(query.groupBy)
+  const selectedRows = db.all<
+    { date: string } & GroupIdentityRow & Omit<MetricsRow, 'totalInputTokens' | 'totalOutputTokens'>
+  >(sql`
+    ${cte}
+    SELECT
+      ${dayBucket} AS date,
+      ${unifiedGroupSelectSql(query.groupBy)},
+      ${unifiedScopedCostSum(query.currency)} AS totalCost,
+      coalesce(sum(${unifiedTotalTokensValue()}), 0) AS totalTokens,
+      coalesce(sum(no_cache_tokens), 0) AS totalNoCacheTokens,
+      coalesce(sum(cache_read_tokens), 0) AS totalCacheReadTokens,
+      coalesce(sum(cache_write_tokens), 0) AS totalCacheWriteTokens,
+      count(*) AS recordCount,
+      coalesce(sum(request_count), 0) AS requestCount,
+      coalesce(sum(turn_count), 0) AS turnCount,
+      coalesce(sum(CASE WHEN record_kind = 'legacy-aggregate' THEN request_count ELSE 0 END), 0) AS estimatedRequestCount,
+      coalesce(sum(CASE WHEN cost IS NULL THEN request_count ELSE 0 END), 0) AS unpricedRequestCount
+    FROM unified_usage
+    WHERE ${identityWhere}
+    GROUP BY ${dayBucket}, ${sql.join(groupCols, sql`, `)}
+    ORDER BY ${dayBucket} ASC
+  `)
+
+  const selected = selectedRows.map(
+    (row): AiUsageRecordTimelineBucket => ({
+      ...toGroupIdentity(row, query.groupBy),
+      date: row.date,
+      ...toTimelineMetrics(row, query.currency)
+    })
+  )
+  const selectedByDate = new Map<string, AiUsageRecordTimelineBucket[]>()
+  for (const bucket of selected) {
+    const dateBuckets = selectedByDate.get(bucket.date) ?? []
+    dateBuckets.push(bucket)
+    selectedByDate.set(bucket.date, dateBuckets)
+  }
+
+  const other = ungrouped.flatMap((total): AiUsageRecordTimelineBucket[] => {
+    const dateBuckets = selectedByDate.get(total.date) ?? []
+    const sum = (read: (bucket: AiUsageRecordTimelineBucket) => number) =>
+      dateBuckets.reduce((value, bucket) => value + read(bucket), 0)
+    const recordCount = Math.max(0, total.recordCount - sum((bucket) => bucket.recordCount))
+    if (recordCount === 0) return []
+
+    return [
+      {
+        date: total.date,
+        costCurrency: total.costCurrency,
+        totalCost: Math.max(0, total.totalCost - sum((bucket) => bucket.totalCost)),
+        totalTokens: Math.max(0, total.totalTokens - sum((bucket) => bucket.totalTokens)),
+        totalNoCacheTokens: Math.max(0, total.totalNoCacheTokens - sum((bucket) => bucket.totalNoCacheTokens)),
+        totalCacheReadTokens: Math.max(0, total.totalCacheReadTokens - sum((bucket) => bucket.totalCacheReadTokens)),
+        totalCacheWriteTokens: Math.max(0, total.totalCacheWriteTokens - sum((bucket) => bucket.totalCacheWriteTokens)),
+        recordCount,
+        requestCount: Math.max(0, total.requestCount - sum((bucket) => bucket.requestCount)),
+        turnCount: Math.max(0, total.turnCount - sum((bucket) => bucket.turnCount)),
+        estimatedRequestCount: Math.max(0, total.estimatedRequestCount - sum((bucket) => bucket.estimatedRequestCount)),
+        unpricedRequestCount: Math.max(0, total.unpricedRequestCount - sum((bucket) => bucket.unpricedRequestCount)),
+        isOther: true
+      }
+    ]
+  })
+
+  return { buckets: [...selected, ...other], costTotals, dailyCosts }
+}
+
 function listAiUsageRecords(query: AiUsageRecordListServiceQuery): AiUsageRecordListResponse {
+  const scope = query.scope ?? 'provider'
+  if (scope === 'local-agent') return listLocalAgentAiUsageRecords(query)
   const db = application.get('DbService').getDb()
   const { limit } = query
   const sortBy = query.sortBy ?? 'createdAt'
@@ -728,7 +1670,7 @@ function listAiUsageRecords(query: AiUsageRecordListServiceQuery): AiUsageRecord
   }
 }
 
-function getAiUsageRecordStats(query: AiUsageRecordStatsQuery): AiUsageRecordStatsResponse {
+function getTopStatsBuckets(query: AiUsageRecordStatsServiceQuery): AiUsageRecordStatsBucket[] {
   const db = application.get('DbService').getDb()
   const where = and(...rangeConditions(query))
 
@@ -743,12 +1685,21 @@ function getAiUsageRecordStats(query: AiUsageRecordStatsQuery): AiUsageRecordSta
     .orderBy(desc(aggregateOrder(query.metric, query.currency)))
     .limit(query.limit)
     .all()
-  const [totalRow] = db.select(metricsSelect(query.currency)).from(aiUsageRecordTable).where(where).all()
 
-  const buckets: AiUsageRecordStatsBucket[] = rows.map((row) => ({
+  return rows.map((row) => ({
     ...toStatsGroupIdentity(row, query.groupBy),
     ...toMetrics(row, query.currency)
   }))
+}
+
+function getAiUsageRecordStats(query: AiUsageRecordStatsServiceQuery): AiUsageRecordStatsResponse {
+  const scope = query.scope ?? 'provider'
+  if (scope === 'local-agent') return getLocalAgentAiUsageRecordStats(query)
+  const db = application.get('DbService').getDb()
+  const where = and(...rangeConditions(query))
+
+  const buckets = getTopStatsBuckets(query)
+  const [totalRow] = db.select(metricsSelect(query.currency)).from(aiUsageRecordTable).where(where).all()
   const totals = toMetrics(totalRow, query.currency)
 
   return {
@@ -805,6 +1756,7 @@ function toTimelineMetrics(
     totalCacheWriteTokens: number
     recordCount: number
     requestCount: number
+    turnCount: number
     estimatedRequestCount: number
     unpricedRequestCount: number
   },
@@ -819,12 +1771,15 @@ function toTimelineMetrics(
     totalCacheWriteTokens: row.totalCacheWriteTokens,
     recordCount: row.recordCount,
     requestCount: row.requestCount,
+    turnCount: row.turnCount,
     estimatedRequestCount: row.estimatedRequestCount,
     unpricedRequestCount: row.unpricedRequestCount
   }
 }
 
-function getAiUsageRecordTimeline(query: AiUsageRecordTimelineQuery): AiUsageRecordTimelineResponse {
+function getAiUsageRecordTimeline(query: AiUsageRecordTimelineServiceQuery): AiUsageRecordTimelineResponse {
+  const scope = query.scope ?? 'provider'
+  if (scope === 'local-agent') return getLocalAgentAiUsageRecordTimeline(query)
   const db = application.get('DbService').getDb()
   const baseConditions = rangeConditions(query)
   const where = and(...baseConditions)
@@ -837,6 +1792,7 @@ function getAiUsageRecordTimeline(query: AiUsageRecordTimelineQuery): AiUsageRec
     totalCacheWriteTokens: sql<number>`coalesce(sum(${aiUsageRecordTable.cacheWriteTokens}), 0)`,
     recordCount: sql<number>`count(*)`,
     requestCount: sql<number>`coalesce(sum(${aiUsageRecordTable.requestCount}), 0)`,
+    turnCount: sql<number>`0`,
     estimatedRequestCount: sql<number>`coalesce(sum(
       CASE WHEN ${aiUsageRecordTable.recordKind} = 'legacy-aggregate'
         THEN ${aiUsageRecordTable.requestCount} ELSE 0 END
@@ -847,28 +1803,69 @@ function getAiUsageRecordTimeline(query: AiUsageRecordTimelineQuery): AiUsageRec
     ), 0)`
   }
 
-  const dailyTotals = db
-    .select({ date: dayBucket, ...timelineMetrics })
-    .from(aiUsageRecordTable)
-    .where(where)
-    .groupBy(dayBucket)
-    .orderBy(asc(dayBucket))
-    .all()
-  const dailyCostRows = db
+  const dailyByCurrencyRows = db
     .select({
       date: dayBucket,
       currency: aiUsageRecordTable.costCurrency,
-      total: sql<number>`coalesce(sum(${aiUsageRecordTable.cost}), 0)`
+      currencyCost: sql<number>`coalesce(sum(${aiUsageRecordTable.cost}), 0)`,
+      ...timelineMetrics
     })
     .from(aiUsageRecordTable)
-    .where(and(where, isNotNull(aiUsageRecordTable.costCurrency)))
+    .where(where)
     .groupBy(dayBucket, aiUsageRecordTable.costCurrency)
     .orderBy(asc(dayBucket), asc(aiUsageRecordTable.costCurrency))
     .all()
 
-  const dailyCosts = dailyCostRows.flatMap((row) =>
-    row.currency === null ? [] : [{ date: row.date, currency: row.currency, total: row.total }]
-  )
+  const dailyCosts: AiUsageRecordTimelineResponse['dailyCosts'] = []
+  const dailyTotalsByDate = new Map<
+    string,
+    {
+      date: string
+      totalCost: number
+      totalTokens: number
+      totalNoCacheTokens: number
+      totalCacheReadTokens: number
+      totalCacheWriteTokens: number
+      recordCount: number
+      requestCount: number
+      turnCount: number
+      estimatedRequestCount: number
+      unpricedRequestCount: number
+    }
+  >()
+  for (const row of dailyByCurrencyRows) {
+    if (row.currency !== null) {
+      dailyCosts.push({ date: row.date, currency: row.currency, total: row.currencyCost })
+    }
+    const existing = dailyTotalsByDate.get(row.date)
+    if (existing) {
+      existing.totalCost += row.totalCost
+      existing.totalTokens += row.totalTokens
+      existing.totalNoCacheTokens += row.totalNoCacheTokens
+      existing.totalCacheReadTokens += row.totalCacheReadTokens
+      existing.totalCacheWriteTokens += row.totalCacheWriteTokens
+      existing.recordCount += row.recordCount
+      existing.requestCount += row.requestCount
+      existing.turnCount += row.turnCount
+      existing.estimatedRequestCount += row.estimatedRequestCount
+      existing.unpricedRequestCount += row.unpricedRequestCount
+    } else {
+      dailyTotalsByDate.set(row.date, {
+        date: row.date,
+        totalCost: row.totalCost,
+        totalTokens: row.totalTokens,
+        totalNoCacheTokens: row.totalNoCacheTokens,
+        totalCacheReadTokens: row.totalCacheReadTokens,
+        totalCacheWriteTokens: row.totalCacheWriteTokens,
+        recordCount: row.recordCount,
+        requestCount: row.requestCount,
+        turnCount: row.turnCount,
+        estimatedRequestCount: row.estimatedRequestCount,
+        unpricedRequestCount: row.unpricedRequestCount
+      })
+    }
+  }
+  const dailyTotals = Array.from(dailyTotalsByDate.values())
   const costTotals = Array.from(
     dailyCosts.reduce((totals, item) => {
       totals.set(item.currency, (totals.get(item.currency) ?? 0) + item.total)
@@ -887,7 +1884,7 @@ function getAiUsageRecordTimeline(query: AiUsageRecordTimelineQuery): AiUsageRec
     return { buckets: ungrouped, costTotals, dailyCosts }
   }
 
-  const top = getAiUsageRecordStats({
+  const topBuckets = getTopStatsBuckets({
     groupBy: query.groupBy,
     metric: query.metric,
     currency: query.currency,
@@ -895,7 +1892,7 @@ function getAiUsageRecordTimeline(query: AiUsageRecordTimelineQuery): AiUsageRec
     from: query.from,
     to: query.to
   })
-  const identityWhere = topGroupCondition(query.groupBy, top.buckets)
+  const identityWhere = topGroupCondition(query.groupBy, topBuckets)
   if (!identityWhere) {
     return { buckets: [], costTotals, dailyCosts }
   }
@@ -944,6 +1941,7 @@ function getAiUsageRecordTimeline(query: AiUsageRecordTimelineQuery): AiUsageRec
         totalCacheWriteTokens: Math.max(0, total.totalCacheWriteTokens - sum((bucket) => bucket.totalCacheWriteTokens)),
         recordCount,
         requestCount: Math.max(0, total.requestCount - sum((bucket) => bucket.requestCount)),
+        turnCount: Math.max(0, total.turnCount - sum((bucket) => bucket.turnCount)),
         estimatedRequestCount: Math.max(0, total.estimatedRequestCount - sum((bucket) => bucket.estimatedRequestCount)),
         unpricedRequestCount: Math.max(0, total.unpricedRequestCount - sum((bucket) => bucket.unpricedRequestCount)),
         isOther: true
@@ -1260,6 +2258,7 @@ function computedCost(
 ): { amount: number; breakdown: AiUsageCostBreakdown } | undefined {
   if (!pricing) return undefined
 
+  if (input.localEstimate !== undefined) return input.localEstimate ?? undefined
   if (input.modality === 'image') {
     if (!pricing.perImage || pricing.perImage.unit !== 'image' || input.imageCount === undefined) return undefined
     const amount = input.imageCount * pricing.perImage.price
@@ -1269,6 +2268,14 @@ function computedCost(
 
   const usage = input.usage
   if (!usage) return undefined
+  const cacheWriteBillableTokens = pricing.billing?.source === 'cherryin' ? usage.cacheWriteBillableTokens : undefined
+  if (
+    pricing.billing?.source === 'cherryin' &&
+    (usage.cacheWriteTokens ?? 0) > 0 &&
+    cacheWriteBillableTokens === undefined
+  ) {
+    return undefined
+  }
   const computed = computeLanguageCost(
     {
       inputTokens: usage.inputTokens,
@@ -1276,7 +2283,8 @@ function computedCost(
       inputTokenDetails: {
         noCacheTokens: usage.noCacheTokens,
         cacheReadTokens: usage.cacheReadTokens,
-        cacheWriteTokens: usage.cacheWriteTokens
+        cacheWriteTokens: usage.cacheWriteTokens,
+        cacheWriteBillableTokens
       }
     },
     pricing
@@ -1297,6 +2305,8 @@ function completeProviderBreakdown(
 
 function invocationToRow(input: RecordAiInvocationInput): InsertAiUsageRecordRow {
   const { context, usage, metrics } = input
+  const completedAt = requiredTimestamp(input.completedAt, 'completedAt')
+  const pricingSnapshot = settleCherryInPricingSnapshot(context.pricingSnapshot, context.modelId, completedAt)
   const providerCost =
     context.trustProviderReportedCost &&
     input.providerCost &&
@@ -1304,7 +2314,7 @@ function invocationToRow(input: RecordAiInvocationInput): InsertAiUsageRecordRow
     input.providerCost.amount >= 0
       ? input.providerCost
       : undefined
-  const localCost = providerCost ? undefined : computedCost(input, context.pricingSnapshot)
+  const localCost = providerCost ? undefined : computedCost(input, pricingSnapshot)
   const cost = providerCost?.amount ?? localCost?.amount
   const credential = context.credentialReceipt
 
@@ -1339,16 +2349,16 @@ function invocationToRow(input: RecordAiInvocationInput): InsertAiUsageRecordRow
     cacheWriteTokens: optionalCount(usage?.cacheWriteTokens, 'cacheWriteTokens'),
     imageCount: input.modality === 'image' ? optionalCount(input.imageCount ?? 0, 'imageCount') : null,
     cost: cost ?? null,
-    costCurrency: providerCost?.currency ?? (localCost ? context.pricingSnapshot?.currency : null) ?? null,
+    costCurrency: providerCost?.currency ?? (localCost ? pricingSnapshot?.currency : null) ?? null,
     costSource: providerCost ? 'provider' : localCost ? 'computed' : null,
     costBreakdown: providerCost
       ? completeProviderBreakdown(providerCost.amount, providerCost.breakdown)
       : (localCost?.breakdown ?? null),
-    pricingSnapshot: context.pricingSnapshot,
+    pricingSnapshot,
     timeFirstTokenMs: optionalCount(metrics?.timeFirstTokenMs, 'timeFirstTokenMs'),
     timeCompletionMs: optionalCount(metrics?.timeCompletionMs, 'timeCompletionMs'),
     timeThinkingMs: optionalCount(metrics?.timeThinkingMs, 'timeThinkingMs'),
-    createdAt: requiredTimestamp(input.completedAt, 'completedAt')
+    createdAt: completedAt
   }
 }
 
@@ -1485,6 +2495,7 @@ function messageReadModelEffects(refs: readonly MessageReadModelTarget[]): DataA
 
 export class AiUsageRecordService {
   readonly listLocalUsage = listLocalAgentUsage
+  readonly localUsageSummary = getLocalAgentUsageSummary
   private readonly invocationsRecorded = new Emitter<void>()
   readonly onInvocationsRecorded = this.invocationsRecorded.event
 
@@ -1556,7 +2567,7 @@ export class AiUsageRecordService {
     return listAiUsageRecords(query)
   }
 
-  stats(query: AiUsageRecordStatsQuery): AiUsageRecordStatsResponse {
+  stats(query: AiUsageRecordStatsServiceQuery): AiUsageRecordStatsResponse {
     return getAiUsageRecordStats(query)
   }
 
@@ -1575,7 +2586,7 @@ export class AiUsageRecordService {
     return row.totalTokens
   }
 
-  timeline(query: AiUsageRecordTimelineQuery): AiUsageRecordTimelineResponse {
+  timeline(query: AiUsageRecordTimelineServiceQuery): AiUsageRecordTimelineResponse {
     return getAiUsageRecordTimeline(query)
   }
 }

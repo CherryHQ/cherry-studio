@@ -5,15 +5,18 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
 import { agentDataDirectoryPath } from '@main/ai/agents/agentDataDirectory'
-import { resolveAutomationAccess } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveAutomationAccess, resolveAgentMcpToolExposure } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { loadBuiltinAgentDefinition } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { isAutomationSkillAvailable } from '@main/ai/skills/automationSkills'
 import { skillService } from '@main/ai/skills/SkillService'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import { automationPreferences, genUiPlugin, allowsBuiltinSkill } from '@main/services/plugins/builtinAgentPlugins'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { AGENT_INSTRUCTIONS_SLOT } from '@shared/ai/agentPromptSections'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
+import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 import type {
   AgentPromptBlockPreview,
   AgentPromptInstructionsDraft,
@@ -22,9 +25,8 @@ import type {
 } from '@shared/ipc/schemas/agent'
 
 import { buildClaudeAgentPrompt } from './claudeCode'
-import { buildPiAgentPrompt } from './pi/piPrompt'
-import { loadPiSdk } from './pi/piSdk'
 import { buildDurablePrompt } from './piDurable/durablePrompt'
+import { loadPiSdk } from './piDurable/piSdk'
 
 /** A new Agent has no ID yet; its data directory is shown with this placeholder. */
 const NEW_AGENT_ID = '{agent-id}'
@@ -55,14 +57,23 @@ export function resolveAgentPromptInstructions({
   return replacePromptVariables(instructions, modelName)
 }
 
-async function resolvePreviewWorkspace(agentId: string | undefined, sessionId: string | undefined): Promise<string> {
-  if (sessionId) return getPreviewSession(agentId, sessionId).workspace.path
+async function resolvePreviewWorkspace(
+  agentId: string | undefined,
+  sessionId: string | undefined
+): Promise<{ cwd: string; workspaceType: AgentWorkspaceType }> {
+  if (sessionId) {
+    const session = getPreviewSession(agentId, sessionId)
+    return { cwd: getSessionWorkingDirectory(session), workspaceType: session.workspace.type }
+  }
 
-  const latest = agentId ? agentSessionService.getLatestActive({ agentId })?.workspace.path : undefined
-  if (latest && (await stat(latest).catch(() => undefined))?.isDirectory()) return latest
+  const latestSession = agentId ? agentSessionService.getLatestActive({ agentId }) : null
+  const latest = latestSession ? getSessionWorkingDirectory(latestSession) : undefined
+  if (latestSession && latest && (await stat(latest).catch(() => undefined))?.isDirectory()) {
+    return { cwd: latest, workspaceType: latestSession.workspace.type }
+  }
   const root = application.getPath('feature.agents.system_workspaces')
   await mkdir(root, { recursive: true })
-  return root
+  return { cwd: root, workspaceType: AGENT_WORKSPACE_TYPE.SYSTEM }
 }
 
 export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): Promise<AgentSystemPromptPreview> {
@@ -70,8 +81,8 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
   if (draft.agentId && !stored) throw new Error(`Agent not found: ${draft.agentId}`)
 
   const agent = {
-    type: stored?.type ?? draft.agentType ?? 'pi-durable',
     name: stored?.name ?? '',
+    type: stored?.type ?? draft.agentType ?? 'pi-durable',
     disabledTools: draft.disabledTools,
     knowledgeBaseIds: draft.knowledgeBaseIds,
     instructions: draft.instructions,
@@ -84,7 +95,7 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
       prompt_overrides: undefined
     }
   }
-  const cwd = await resolvePreviewWorkspace(stored?.id, draft.sessionId)
+  const { cwd, workspaceType } = await resolvePreviewWorkspace(stored?.id, draft.sessionId)
   const agentDataPath = agentDataDirectoryPath(application.getPath('feature.agents.data'), stored?.id ?? NEW_AGENT_ID)
   const builtinRole = stored?.configuration?.builtin_role
   const builtinInstructions = builtinRole ? loadBuiltinAgentDefinition(builtinRole)?.instructions : undefined
@@ -92,10 +103,11 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
     agent,
     agentDataPath,
     effectiveLanguage: getEffectiveAgentLanguage(agent),
+    genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference),
     instructionsSlot: AGENT_INSTRUCTIONS_SLOT
   }
   if (agent.type === 'claude-code') {
-    const { blocks } = await buildClaudeAgentPrompt({ ...options, cwd })
+    const { blocks } = await buildClaudeAgentPrompt({ ...options, cwd, workspaceType })
     return {
       blocks: blocks.some((block) => block.key === 'cwd')
         ? blocks
@@ -110,20 +122,15 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
     disabledTools: new Set(draft.disabledTools.map(normalizePiDisabledToolId)),
     knowledgeBaseScope: resolveKnowledgeBaseScope(draft.knowledgeBaseIds, undefined)
   }
-  if (agent.type === 'pi') {
-    const { blocks } = await buildPiAgentPrompt({ ...piOptions, workspacePath: cwd })
-    return { blocks: [{ key: 'cwd', kind: 'live', text: cwd }, ...blocks], builtinInstructions }
-  }
 
-  const preferences = application.get('PreferenceService')
   const access = resolveAutomationAccess(
     { configuration: agent.configuration, disabledTools: draft.disabledTools },
     {
       channelLinked: false,
-      browserEnabled: preferences.get('app.browser.agent_control.enabled'),
-      computerUseEnabled: preferences.get('app.computer_use.agent_control.enabled')
+      ...automationPreferences()
     }
   )
+  const { hostTools } = resolveAgentMcpToolExposure(agent, { channelLinked: false })
   const selectedSkillIds = new Set(draft.skillIds)
   const [skills, workspaceSkillPaths, pi] = await Promise.all([
     skillService.list(),
@@ -135,11 +142,13 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
     (skill) =>
       skill.isGlobalEnabled &&
       (selectedSkillIds.has(skill.id) || (!stored && skill.source === 'builtin')) &&
+      allowsBuiltinSkill(skill, draft.disabledTools, hostTools) &&
       isAutomationSkillAvailable(skill, access)
   )
   const prompt = await buildDurablePrompt(pi, {
     ...piOptions,
     cwd,
+    workspaceType,
     skillPaths: [
       ...enabledSkills.map((skill) => skillService.getInstalledSkillDirectory(skill)),
       ...workspaceSkillPaths
@@ -150,7 +159,10 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
   for (const section of prompt.sections) {
     const content = await section.render()
     const text = typeof content === 'object' ? content.text : content
-    if (text !== undefined) live.push({ key: section.key, kind: 'live', text })
+    const untagged = 'tag' in section && section.tag === false
+    if (text !== undefined && (!untagged || text.length > 0)) {
+      live.push({ key: section.key, kind: 'live', text })
+    }
   }
   return { blocks: [...live, ...prompt.blocks], builtinInstructions }
 }

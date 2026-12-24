@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, readUIMessageStream, type UIMessageChunk } from 'ai'
+import Database from 'better-sqlite3'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AiService } from '@main/ai/AiService'
@@ -56,6 +57,7 @@ class FakeListener implements StreamListener {
   onDoneImpl?: (result: StreamDoneResult) => void | Promise<void>
   onPausedImpl?: (result: StreamPausedResult) => void | Promise<void>
   onErrorImpl?: (result: StreamErrorResult) => void | Promise<void>
+  onApprovalResolved?: (approvalId: string, toolCallId: string, approved: boolean) => void
 
   constructor(id: string, terminalPhase?: 'persistence' | 'cleanup') {
     this.id = id
@@ -346,6 +348,46 @@ describe('AiStreamManager', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('keeps the exchange that requested approval when the resumed turn fails before a provider call', async () => {
+    const { createHttpTraceFetch, resolveHttpTraceAttempt, readFailedHttpTrace } =
+      await import('@main/ai/observability')
+    const topicId = 'approval-trace'
+    const messageId = 'same-reply'
+    const modelId = 'provider::model'
+    const request = { ...req(topicId), messageId }
+    const before = new FakeListener('before-approval')
+    const after = new FakeListener('after-approval')
+    const feed = controlledStream()
+    mockStreamText.mockImplementationOnce(async () => {
+      const attempt = resolveHttpTraceAttempt(topicId, messageId)
+      const fetch = createHttpTraceFetch(async () => new Response('approval tool call'), { topicId, attempt })
+      await (await fetch('https://provider.test/chat', { method: 'POST', body: 'before approval' })).text()
+      return feed.stream
+    })
+    mockStreamText.mockRejectedValueOnce(new Error('failed before calling provider'))
+
+    startSingle(mgr, { topicId, modelId, request, listeners: [before], isPersistentConversation: true })
+    mgr.onChunk(topicId, modelId, { type: 'tool-approval-request', toolCallId: 'write', approvalId: 'confirm' })
+    feed.close()
+    await vi.waitFor(() => expect(mgr.inspect(topicId)?.status).toBe('awaiting-approval'))
+    await vi.waitFor(() => expect(before.doneResults).toHaveLength(1))
+
+    mgr.send({
+      topicId,
+      models: [{ modelId, request }],
+      listeners: [after],
+      isPersistentConversation: true,
+      resumeApproval: true
+    })
+    await vi.waitFor(() => expect(after.errorResults).toHaveLength(1))
+    const id = after.errorResults[0].error.traceAttemptId
+    assert(typeof id === 'string')
+    expect(readFailedHttpTrace(topicId, messageId, id)?.spans[0]).toMatchObject({
+      request: { body: 'before approval' },
+      response: { body: 'approval tool call' }
+    })
   })
 
   // The projection terminal must follow the archive barrier and contain the SDK's final accumulated text.
@@ -655,6 +697,9 @@ describe('AiStreamManager', () => {
     await vi.waitFor(() => expect(view?.messages[0]?.parts[0]).toMatchObject({ state: 'approval-requested' }))
     expect(mgr.resolveToolApproval(topicId, 'call', 'approval', true)).toBe(true)
     expect(view?.messages[0]?.parts[0]).toMatchObject({ state: 'approval-responded', approval: { approved: true } })
+    expect(view?.messages[0]?.metadata?.stats?.runtimeTiming?.spans).toContainEqual(
+      expect.objectContaining({ kind: 'approval-wait', toolCallId: 'call', completedAt: expect.any(Number) })
+    )
     feed.close()
     sender.emit('destroyed')
   })
@@ -733,6 +778,19 @@ describe('AiStreamManager', () => {
       })
 
       expect(mockStreamText).toHaveBeenCalledWith(expect.objectContaining({ utilityTask: true }))
+    })
+
+    it('keeps the Agent conversation without an active usage record', () => {
+      mgr.streamPrompt({
+        streamId: 'gateway-request-1',
+        conversationId: 'session-1',
+        uniqueModelId: 'provider-a::model-a',
+        prompt: 'hello',
+        listener: new FakeListener('gateway:request-1')
+      })
+      expect(mockStreamText).toHaveBeenCalledWith(
+        expect.objectContaining({ conversation: { id: 'session-1', topicId: 'gateway-request-1' } })
+      )
     })
 
     it('keeps a trusted Agent SDK call in its agent session conversation', () => {
@@ -3211,6 +3269,33 @@ describe('AiStreamManager', () => {
       expect(resumed?.awaitingApprovalAnchors).toHaveLength(0)
     })
 
+    it('notifies alive listeners via onApprovalResolved and isolates listener exceptions', () => {
+      const broken = new FakeListener('remote:broken')
+      broken.onApprovalResolved = () => {
+        throw new Error('listener boom')
+      }
+      const healthy = new FakeListener('remote:healthy')
+      const resolved = vi.fn()
+      healthy.onApprovalResolved = resolved
+
+      startSingle(mgr, {
+        topicId: 'a',
+        modelId: 'provider-a::model-a',
+        request: req('a'),
+        listeners: [broken, healthy]
+      })
+      mgr.onChunk('a', 'provider-a::model-a', {
+        type: 'tool-approval-request',
+        toolCallId: 'tc-1',
+        approvalId: 'approval-1'
+      } as unknown as UIMessageChunk)
+
+      expect(mgr.resolveToolApproval('a', 'tc-1', 'approval-1', true)).toBe(true)
+      expect(resolved).toHaveBeenCalledExactlyOnceWith('approval-1', 'tc-1', true)
+      const status = sharedCacheStore.get('topic.stream.statuses.a') as any
+      expect(status?.awaitingApprovalAnchors).toHaveLength(0)
+    })
+
     it('retires only the owning approval without a decision or input replay', async () => {
       const listener = new FakeListener('retirement')
       startSingle(mgr, {
@@ -4304,6 +4389,72 @@ describe('AiStreamManager', () => {
       }
     )
 
+    it('recovers the provider HTTP status from chunk text so a 400 is not relabeled as a stream error', async () => {
+      vi.useRealTimers()
+      const errorText = '400: At most 3 image(s) may be provided in one prompt. (parameter=image)'
+      const controlled = controlledStream()
+      mockStreamText.mockResolvedValueOnce(controlled.stream)
+      const listener = new FakeListener('l:a')
+      const sender = Object.assign(new EventEmitter(), {
+        isDestroyed: () => false
+      }) as unknown as Electron.WebContents
+      await mgr.attachProjection(sender, 'a', 'subscription', () => undefined)
+      startSingle(mgr, {
+        topicId: 'a',
+        modelId: 'provider-a::model-a',
+        request: req('a'),
+        listeners: [listener]
+      })
+      controlled.enqueue({ type: 'start', messageId: 'reply' })
+      controlled.enqueue({ type: 'error', errorText })
+      controlled.close()
+
+      await vi.waitFor(() => expect(listener.errorResults).toHaveLength(1))
+      expect(listener.errorResults[0].error).toEqual({
+        name: 'StreamError',
+        message: errorText,
+        stack: null,
+        streamStage: 'response-stream',
+        statusCode: 400
+      })
+      mgr.detachProjection(sender, 'subscription')
+      sender.emit('destroyed')
+    })
+
+    it.each([400, 404, 429, 500])(
+      'does not promote nested image-resource HTTP %s into provider status',
+      async (status) => {
+        vi.useRealTimers()
+        const errorText = `invalid_request_error: The supplied image URL returned HTTP ${status}`
+        const controlled = controlledStream()
+        mockStreamText.mockResolvedValueOnce(controlled.stream)
+        const listener = new FakeListener('l:a')
+        const sender = Object.assign(new EventEmitter(), {
+          isDestroyed: () => false
+        }) as unknown as Electron.WebContents
+        await mgr.attachProjection(sender, 'a', 'subscription', () => undefined)
+        startSingle(mgr, {
+          topicId: 'a',
+          modelId: 'provider-a::model-a',
+          request: req('a'),
+          listeners: [listener]
+        })
+        controlled.enqueue({ type: 'start', messageId: 'reply' })
+        controlled.enqueue({ type: 'error', errorText })
+        controlled.close()
+
+        await vi.waitFor(() => expect(listener.errorResults).toHaveLength(1))
+        expect(listener.errorResults[0].error).toEqual({
+          name: 'StreamError',
+          message: errorText,
+          stack: null,
+          streamStage: 'response-stream'
+        })
+        mgr.detachProjection(sender, 'subscription')
+        sender.emit('destroyed')
+      }
+    )
+
     it('keeps app-owned guidance when lossy chunk text precedes a typed rejection', async () => {
       vi.useRealTimers()
       const typedError = Object.assign(new Error('Missing finish reason'), {
@@ -4337,6 +4488,37 @@ describe('AiStreamManager', () => {
         i18nKey: 'missing_finish_reason',
         providerId: 'provider-a',
         modelId: 'model-a',
+        streamStage: 'response-stream'
+      })
+    })
+
+    it('keeps a local SQLite cause when the stream also reports a generic error chunk', async () => {
+      vi.useRealTimers()
+      const cause = new Database.SqliteError('no such column: "created_at"', 'SQLITE_ERROR')
+      let sentError = false
+      mockStreamText.mockResolvedValueOnce(
+        new ReadableStream({
+          pull(controller) {
+            if (sentError) controller.error(new Error('Failed query: private SQL and values', { cause }))
+            else {
+              sentError = true
+              controller.enqueue({ type: 'error', errorText: 'Response interrupted' })
+            }
+          }
+        })
+      )
+      const listener = new FakeListener('l:a')
+      startSingle(mgr, {
+        topicId: 'a',
+        modelId: 'provider-a::model-a',
+        request: req('a'),
+        listeners: [listener]
+      })
+
+      await vi.waitFor(() => expect(listener.errorResults).toHaveLength(1))
+      expect(listener.errorResults[0].error).toMatchObject({
+        message: '[SQLITE_ERROR] no such column: "created_at"',
+        errorSource: 'local',
         streamStage: 'response-stream'
       })
     })
@@ -5430,6 +5612,57 @@ describe('AiStreamManager', () => {
       // Grace-period cleanup is silent.
       vi.advanceTimersByTime(31_000)
       expect(deltas().length).toBe(deltasBeforeCleanup + 1)
+    })
+  })
+
+  describe('empty-turn downgrade propagation (P2)', () => {
+    it('propagates PersistenceListener empty-turn downgrade as onError, marks execution error, and fires unsuccessful event', async () => {
+      const observer = new FakeListener('observer')
+      const unsuccessful = vi.fn()
+      const dispose = mgr.onConversationUnsuccessful(unsuccessful)
+      const persisted: PersistAssistantInput[] = []
+      const persistence = new PersistenceListener({
+        topicId: 'empty-turn',
+        modelId: 'provider-a::model-a',
+        backend: {
+          kind: 'sqlite',
+          canPersistEmptyTerminal: true,
+          persistAssistant: (input) => {
+            persisted.push(input)
+            return { messageId: 'assistant-empty' }
+          }
+        },
+        onPersistFailed: vi.fn()
+      })
+
+      startSingle(mgr, {
+        topicId: 'empty-turn',
+        modelId: 'provider-a::model-a',
+        request: req('empty-turn'),
+        listeners: [persistence, observer],
+        isPersistentConversation: true
+      })
+
+      await mgr.onExecutionDone('empty-turn', 'provider-a::model-a')
+      dispose.dispose()
+
+      expect(persisted).toHaveLength(1)
+      expect(persisted[0].status).toBe('error')
+      expect(observer.doneResults).toEqual([])
+      expect(observer.errorResults).toHaveLength(1)
+      expect(observer.errorResults[0].error).toMatchObject({
+        i18nKey: 'turn.no_content',
+        errorSource: 'local'
+      })
+      expect(observer.errorResults[0].isTopicDone).toBe(true)
+      expect(mgr.inspect('empty-turn')?.status).toBe('error')
+      expect(mgr.inspect('empty-turn')?.executions[0].status).toBe('error')
+      expect(unsuccessful).toHaveBeenCalledWith(
+        expect.objectContaining({
+          topicId: 'empty-turn',
+          status: 'failed'
+        })
+      )
     })
   })
 })

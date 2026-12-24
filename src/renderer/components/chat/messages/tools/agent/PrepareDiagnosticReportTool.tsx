@@ -4,11 +4,11 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@cherrystudio/ui'
 import { useOptionalMessageListActions } from '@renderer/components/chat/messages/MessageListProvider'
 
-import type { PrepareDiagnosticReportResult } from './prepareDiagnosticReportResult'
+import type { PrepareDiagnosticReportResult } from '../model/prepareDiagnosticReportResult'
 
 export function PrepareDiagnosticReportTool({ result }: { readonly result: PrepareDiagnosticReportResult }) {
   const { t } = useTranslation()
-  const openReport = useOptionalMessageListActions()?.openDiagnosticReport
+  const openReport = useOptionalMessageListActions('tool')?.openDiagnosticReport
 
   return (
     <div className="my-1 flex min-h-12 max-w-full items-center gap-3 rounded-lg border border-border bg-background px-3 py-2">

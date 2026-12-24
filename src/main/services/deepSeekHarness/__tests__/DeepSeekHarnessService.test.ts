@@ -29,8 +29,10 @@ const mocks = vi.hoisted(() => ({
   writeConfig: vi.fn(),
   rollbackConfig: vi.fn(),
   providerGet: vi.fn(),
+  providerList: vi.fn(),
   providerGetApiKeys: vi.fn(),
   modelGet: vi.fn(),
+  modelList: vi.fn(),
   gatewayStart: vi.fn(),
   gatewayEnsureKey: vi.fn(),
   gatewayGetConfig: vi.fn(),
@@ -46,9 +48,13 @@ vi.mock('node:child_process', async (importOriginal) => ({
 }))
 vi.mock('@application', () => ({ application: { get: mocks.appGet, getPath: mocks.appGetPath } }))
 vi.mock('@data/services/ProviderService', () => ({
-  providerService: { getByProviderId: mocks.providerGet, getApiKeys: mocks.providerGetApiKeys }
+  providerService: {
+    getByProviderId: mocks.providerGet,
+    getApiKeys: mocks.providerGetApiKeys,
+    list: mocks.providerList
+  }
 }))
-vi.mock('@data/services/ModelService', () => ({ modelService: { getByKey: mocks.modelGet } }))
+vi.mock('@data/services/ModelService', () => ({ modelService: { getByKey: mocks.modelGet, list: mocks.modelList } }))
 vi.mock('@main/core/platform', () => ({
   get isWin() {
     return mocks.isWin
@@ -83,6 +89,11 @@ vi.mock('../config', async () => {
 const { DeepSeekHarnessService } = await import('../DeepSeekHarnessService')
 
 class FakeChild extends EventEmitter {
+  override once(event: string, listener: (...args: unknown[]) => void): this {
+    if (event === 'spawn' && this.pid) queueMicrotask(() => this.emit('spawn'))
+    return super.once(event, listener)
+  }
+
   stdout = new PassThrough()
   stderr = new PassThrough()
   pid: number
@@ -133,12 +144,16 @@ const startInput = {
   permissionMode: 'workspace-write' as const
 }
 
+const { ProcessManager } = await import('@main/services/process')
+let processManager: InstanceType<typeof ProcessManager>
+
 describe('DeepSeekHarnessService', () => {
   const children: FakeChild[] = []
   let processKill: MockInstance<typeof process.kill>
 
   beforeEach(() => {
     BaseService.resetInstances()
+    processManager = new ProcessManager()
     vi.clearAllMocks()
     mocks.isWin = false
     children.length = 0
@@ -157,6 +172,7 @@ describe('DeepSeekHarnessService', () => {
       ) => callback(null, '', '')
     )
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'BinaryManager') {
         return {
           getToolSnapshots: vi.fn(async () => ({
@@ -178,6 +194,8 @@ describe('DeepSeekHarnessService', () => {
       throw new Error(`Unexpected application.get(${name})`)
     })
     mocks.providerGet.mockReturnValue(provider)
+    mocks.providerList.mockReturnValue([provider])
+    mocks.modelList.mockReturnValue([model])
     mocks.providerGetApiKeys.mockReturnValue([{ id: 'key', key: 'sk-direct', isEnabled: true }])
     mocks.modelGet.mockReturnValue(model)
     mocks.writeConfig.mockResolvedValue({
@@ -398,9 +416,50 @@ describe('DeepSeekHarnessService', () => {
       '/mock/home/.dsh',
       expect.objectContaining({ modelId: 'claude-sonnet' })
     )
+    expect(mocks.writeConfig.mock.calls[0][1]).not.toHaveProperty('supportsDeveloperRole')
     expect(mocks.spawn).not.toHaveBeenCalled()
     expect(service.getStatus()).toEqual({ status: 'stopped' })
   })
+
+  it.each([false, true])(
+    'propagates endpoint dialect.developerRole (%s) into direct DSH OpenAI projections',
+    async (developerRole) => {
+      const openAiProvider = {
+        ...provider,
+        id: 'relay',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example/v1',
+            ...(developerRole ? { dialect: { developerRole: true } } : {})
+          }
+        }
+      }
+      const openAiModel = {
+        ...model,
+        id: 'relay::deepseek-r1',
+        providerId: 'relay',
+        apiModelId: 'deepseek-r1',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      }
+      mocks.providerGet.mockReturnValue(openAiProvider)
+      mocks.modelGet.mockReturnValue(openAiModel)
+
+      await new DeepSeekHarnessService().applyModel({
+        ...startInput,
+        uniqueModelId: 'relay::deepseek-r1'
+      })
+
+      expect(mocks.writeConfig).toHaveBeenCalledWith(
+        '/mock/home/.dsh',
+        expect.objectContaining({
+          protocol: 'openai-completions',
+          modelId: 'deepseek-r1',
+          supportsDeveloperRole: developerRole
+        })
+      )
+    }
+  )
 
   async function withGatewayHome(
     run: (context: {
@@ -506,6 +565,89 @@ describe('DeepSeekHarnessService', () => {
       await second!.gateway!.dispose()
 
       await expect(service.prepareAgent()).rejects.toThrow(t('deepseek_harness.gateway_requires_default_profile'))
+    })
+  })
+
+  it('prepares session-scoped gateway or native overrides without mutating global preferences or enabling modelSwitch', async () => {
+    await withGatewayHome(async ({ home, preferences }) => {
+      const pollutedProfile = [
+        USER_PROFILE,
+        `      ${route}:`,
+        '        apiKeyEnv: CHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY',
+        '        models:',
+        '          - id: openai:legacy-model',
+        '            name: Legacy'
+      ].join('\n')
+      await writeFile(path.join(home, 'cordis.patch.yml'), pollutedProfile)
+      const saved = {
+        [CodeCli.DEEPSEEK_HARNESS]: {
+          current: CLI_API_GATEWAY_PROVIDER_ID,
+          providers: {
+            [CLI_API_GATEWAY_PROVIDER_ID]: { modelId: 'anthropic::previous' as const, config: { agentPreset: 'code' } }
+          }
+        }
+      }
+      await preferences.set('feature.code_cli.configs', saved)
+      const service = new DeepSeekHarnessService()
+      const other = { ...model, id: 'anthropic::other', apiModelId: 'other', name: 'Other model' }
+      mocks.modelList.mockReturnValue([other, model])
+
+      const cherry = await service.prepareAgent('session-cherry', {
+        kind: 'cherry',
+        modelId: startInput.uniqueModelId
+      })
+      expect(cherry?.nativeModel).toBe(JSON.stringify([route, 'anthropic:claude-sonnet']))
+      expect(cherry?.gateway?.modelSwitch).toBeUndefined()
+      expect(cherry?.gateway?.contextWindow).toBe(model.contextWindow)
+      const overlay = parse(await readFile(cherry!.gateway!.patchPath, 'utf8'))
+      expect(overlay[0]).toEqual({ id: 'acp', config: { provider: route, model: 'anthropic:claude-sonnet' } })
+      expect(overlay[1].config.providers[route].models.map((entry: { id: string }) => entry.id)).toEqual([
+        'anthropic:claude-sonnet'
+      ])
+      expect(overlay[1].config.providers['another-route']).toEqual({
+        api: 'openai-responses',
+        baseURL: 'https://example.org'
+      })
+      expect(preferences.get('feature.code_cli.configs')).toEqual(saved)
+      expect(await readFile(path.join(home, 'cordis.patch.yml'), 'utf8')).toBe(pollutedProfile)
+      await cherry!.gateway!.dispose()
+
+      const native = await service.prepareAgent('session-native', {
+        kind: 'native',
+        modelId: '["deepseek","deepseek-chat"]'
+      })
+      expect(native).toBeUndefined()
+      expect(mocks.writeConfig).not.toHaveBeenCalled()
+    })
+  })
+
+  it('keeps an available historical model in the ACP catalog when the selected model changes', async () => {
+    await withGatewayHome(async () => {
+      const previous = {
+        ...model,
+        id: 'anthropic::previous',
+        apiModelId: 'previous',
+        name: 'Previous model',
+        contextWindow: 0,
+        reasoning: { selectableEfforts: ['high', 'ultra'] }
+      }
+      mocks.modelList.mockReturnValue([previous, model])
+      const service = new DeepSeekHarnessService()
+      await service.selectGatewayModel(startInput.uniqueModelId)
+      const launch = await service.prepareAgent('resume')
+      try {
+        const [acp, llm] = parse(await readFile(launch!.gateway!.patchPath, 'utf8'))
+        expect(acp.config).toMatchObject({ model: 'anthropic:claude-sonnet' })
+        expect(llm.config.providers[route].models).toEqual(
+          expect.arrayContaining([
+            { id: 'anthropic:previous', name: 'Previous model', input: ['text'], reasoningEfforts: { high: 'high' } },
+            expect.objectContaining({ id: 'anthropic:claude-sonnet' })
+          ])
+        )
+        expect(mocks.gatewayCreateScoped.mock.lastCall?.[0]).toMatchObject({ model: 'anthropic:claude-sonnet' })
+      } finally {
+        await launch?.gateway?.dispose()
+      }
     })
   })
 
@@ -757,6 +899,8 @@ describe('DeepSeekHarnessService', () => {
 
   it('terminates the complete Windows process tree before accepting wrapper exit', async () => {
     mocks.isWin = true
+    // The shared runtime reads the Node platform directly when terminating the process tree.
+    vi.stubGlobal('process', Object.create(process, { platform: { value: 'win32' } }))
     const child = spawnChild((process) => process.stdout.write('dsh web: http://127.0.0.1:43123\n'))
     mocks.execFile.mockImplementationOnce(
       (
@@ -776,8 +920,8 @@ describe('DeepSeekHarnessService', () => {
 
     expect(mocks.execFile).toHaveBeenCalledWith(
       'taskkill',
-      ['/PID', String(child.pid), '/T'],
-      { windowsHide: true },
+      ['/PID', String(child.pid), '/T', '/F'],
+      { windowsHide: true, timeout: expect.any(Number), killSignal: 'SIGKILL' },
       expect.any(Function)
     )
     expect(processKill).not.toHaveBeenCalled()
