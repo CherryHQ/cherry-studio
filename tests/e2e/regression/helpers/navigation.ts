@@ -1,6 +1,8 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 
+import en from '../../../../src/renderer/i18n/locales/en-us.json'
+
 const globalSidebar = (page: Page) => page.locator('#app-sidebar')
 
 export async function resizeGlobalSidebar(page: Page, width: number): Promise<number> {
@@ -121,9 +123,13 @@ export async function dismissOnboarding(page: Page): Promise<void> {
   })
 }
 
+export function launchpadApps(page: Page): Locator {
+  return page.getByRole('region', { name: en['launchpad.apps'], exact: true })
+}
+
 export async function openLaunchpad(page: Page): Promise<void> {
   await dismissOnboarding(page)
-  if (await page.getByRole('heading', { name: 'Apps', exact: true }).isVisible()) return
+  if (await launchpadApps(page).isVisible()) return
   await leaveSettings(page)
   const tabBar = page.locator('[data-ui~="app.tab-bar"]')
   const tabBarLaunchpad = tabBar.locator(
@@ -141,7 +147,7 @@ export async function openLaunchpad(page: Page): Promise<void> {
       .and(page.locator('button'))
       .click()
   }
-  await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible()
+  await expect(launchpadApps(page)).toBeVisible()
 }
 
 export async function openLaunchpadApp(page: Page, name: string): Promise<void> {
@@ -151,10 +157,10 @@ export async function openLaunchpadApp(page: Page, name: string): Promise<void> 
 
 export async function openMarketplace(page: Page): Promise<Locator> {
   await openLaunchpad(page)
-  const apps = page
-    .locator('[data-ui~="app.content"] section:visible')
-    .filter({ has: page.getByRole('heading', { name: 'Apps', exact: true }) })
-  await apps.getByRole('button', { name: 'Extensions', exact: true }).and(page.locator('button')).click()
+  await launchpadApps(page)
+    .getByRole('button', { name: en['extensions.title'], exact: true })
+    .and(page.locator('button'))
+    .click()
   const marketplace = page.getByTestId('marketplace-page').filter({ visible: true })
   await expect(marketplace).toBeVisible()
   return marketplace
