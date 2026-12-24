@@ -1207,6 +1207,39 @@ describe('createWorktreeProvisioner with settings', () => {
     expect(sh(repo, 'rev-parse', '--verify', `refs/heads/${created.state.branch}`)).toBe(detachedSha)
   })
 
+  it('counts unpushed commits in one rev-list pass without per-ref ancestry scans', async () => {
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const created = (await p.provision(
+      { parentPath: repo, options: { branch: 'feat/unpushed-scan' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+    await writeFile(path.join(created.path, 'unpushed.txt'), 'unpushed')
+    sh(created.path, 'add', '.')
+    sh(created.path, 'commit', '-m', 'unpushed commit')
+
+    const gitCommands: string[][] = []
+    const observedGit: Git = {
+      ...git,
+      run: async (args, options) => {
+        gitCommands.push([...args])
+        return git.run(args, options)
+      }
+    }
+    const inspected = await createWorktreeProvisioner({
+      git: observedGit,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    }).inspectRelease({ path: created.path, state: created.state }, call())
+
+    expect(inspected.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }])
+    expect(gitCommands.some((args) => args.includes('--contains'))).toBe(false)
+    expect(gitCommands.filter((args) => args[0] === 'rev-list' && args[1] === '--count')).toHaveLength(1)
+  })
+
   // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates POSIX directory symlinks without Developer Mode.
   it.skipIf(process.platform === 'win32')(
     'rejects preexisting live or dangling repository-bucket symlinks before creating the branch or checkout',
