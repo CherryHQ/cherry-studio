@@ -1,9 +1,6 @@
-import { createHmac, randomUUID } from 'node:crypto'
-
 import { and, eq } from 'drizzle-orm'
 import { BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { isEqual } from 'es-toolkit/compat'
-import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -205,44 +202,6 @@ type ResolvedPreferenceKey =
 @ServicePhase(Phase.BeforeReady)
 @DependsOn(['DbService'])
 export class PreferenceService extends BaseService {
-  #installationSeed?: string
-
-  /** The application exposes only the public UUID, never the profile seed. */
-  installationId(scope: string): string | undefined {
-    if (!this.#installationSeed) return
-    const digest = createHmac('sha256', this.#installationSeed).update(scope).digest()
-    return uuidv4({ random: digest.subarray(0, 16) })
-  }
-
-  private loadInstallationId(value: unknown) {
-    const service = application.get('DbService')
-    let stored = value
-    if (stored === '' && service.createdProfile) {
-      const seed = 'profile-v1:' + randomUUID()
-      const saved = service
-        .getDb()
-        .update(preferenceTable)
-        .set({ value: seed })
-        .where(
-          and(
-            eq(preferenceTable.scope, DefaultScope),
-            eq(preferenceTable.key, 'app.user.id'),
-            eq(preferenceTable.value, '')
-          )
-        )
-        .run()
-      if (saved.changes === 1) stored = seed
-    }
-    if (
-      typeof stored === 'string' &&
-      /^profile-v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(stored)
-    ) {
-      this.#installationSeed = stored
-      return this.installationId('public')
-    }
-    return stored
-  }
-
   private windowSubscriptions = new Map<number, Set<string>>() // windowId -> Set<keys>
   private cache: PreferenceDefaultScopeType = { ...DefaultPreferences.default }
 
@@ -265,7 +224,7 @@ export class PreferenceService extends BaseService {
       for (const result of results) {
         const key = result.key
         if (key in this.cache) {
-          this.cache[key] = key === 'app.user.id' ? this.loadInstallationId(result.value) : result.value
+          this.cache[key] = result.value
         }
       }
 

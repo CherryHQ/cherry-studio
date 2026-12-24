@@ -17,6 +17,3 @@ export function hasAnalyticsConsent(client?: string) {
 }
 
 export const analyticsOrigin = () => (app.isPackaged ? 'https://analytics.cherry-ai.com' : 'http://127.0.0.1:39843')
-
-export const assignmentId = (key: string) =>
-  application.get('PreferenceService').installationId('experiment/' + key) ?? ''

@@ -87,7 +87,6 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
     PreferenceService: {
-      installationId: () => undefined,
       subscribeChange: vi.fn((key: string, cb: (value: never) => void) => {
         captured.prefHandlers[key] = cb
         return () => {}

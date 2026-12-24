@@ -1,8 +1,8 @@
-import { type ExperimentDefinition, ExperimentRegistry } from '@cherrystudio/analytics-client/node'
+import { clientAssignmentId, type ExperimentDefinition, ExperimentRegistry } from '@cherrystudio/analytics-client/node'
 import { loggerService } from '@logger'
 import { getClientId } from '@main/utils/systemInfo'
 
-import { assignmentId, experimentAttributes, experimentHints, analyticsOrigin, hasAnalyticsConsent } from '../config'
+import { experimentAttributes, experimentHints, analyticsOrigin, hasAnalyticsConsent } from '../config'
 
 const definitions = import.meta.glob<ExperimentDefinition>('./*.experiment.ts', { eager: true, import: 'default' })
 
@@ -13,7 +13,7 @@ export const experimentHost = {
   origin: analyticsOrigin,
   attributes: experimentAttributes,
   hints: experimentHints,
-  assignmentId
+  assignmentId: (scope: string) => clientAssignmentId(getClientId(), scope)
 }
 
 export function createExperiments() {

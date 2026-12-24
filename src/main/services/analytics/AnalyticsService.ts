@@ -128,9 +128,7 @@ export class AnalyticsService extends BaseService implements Activatable {
 
     try {
       this.experiments.connect(this.client.experiments, {
-        resume:
-          !!application.get('PreferenceService').installationId('public') &&
-          !application.get('DbService').createdProfile,
+        resume: !application.get('DbService').createdProfile,
         notice: 'usage-v1',
         consented: () => !revokeController.signal.aborted && this.desiredEnabled && hasAnalyticsConsent(clientId)
       })

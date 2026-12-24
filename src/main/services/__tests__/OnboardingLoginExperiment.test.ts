@@ -33,7 +33,6 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   const mocked = mockApplicationFactory({
     PreferenceService: {
-      installationId: () => '119f4522-5c84-4a6b-999a-fb0f2a7f2431',
       subscribeChange: () => () => {},
       get: (k: string) =>
         ({
@@ -241,6 +240,24 @@ describe('login experiment', () => {
     ctx.fresh = false
     client.prefetch()
     expect(server).not.toHaveBeenCalled()
+  })
+
+  it('does not request a catalog for a returning global profile with no eligible experiments', async () => {
+    BaseService.resetInstances()
+    ctx.fresh = false
+    ctx.consent = true
+    vi.mocked(desktopRegionService.getEdition).mockReturnValue('global')
+    const service = new AnalyticsService()
+    try {
+      await service._doInit()
+      await service.experiments.observe('foreground')
+      expect(
+        server.mock.calls.filter(([url]) => url.includes('/api/configs') || url.includes('/api/experiments'))
+      ).toEqual([])
+    } finally {
+      await service._doStop()
+      vi.mocked(desktopRegionService.getEdition).mockReturnValue('cn')
+    }
   })
 
   it('refreshes a stale startup hint when the window opens late', async () => {
@@ -464,7 +481,9 @@ describe('login experiment', () => {
     ctx.consent = true
     expect(await client.decide('accept')).toBe('cherryin')
     expect(server.mock.calls[1][0]).toBe('http://127.0.0.1:39843/api/experiments/decide')
-    expect(JSON.parse(String(server.mock.calls[1][1].body)).experiments[0].revision).toBe(4)
+    const request = JSON.parse(String(server.mock.calls[1][1].body))
+    expect(request.client_id).toBe(ctx.client)
+    expect(request.experiments[0]).toMatchObject({ revision: 4, assignment_id: '7d2cbd90-2baf-428c-91ab-4940014063d3' })
   })
 
   it('honors a server rollback on the first B decision without a second request', async () => {
@@ -654,6 +673,7 @@ it('recovers through one read-only request, delivers foreground during startup a
   ctx.fresh = false
   ctx.consent = true
   const key = 'cherrystudio.onboarding-login'
+  const expectedId = '7d2cbd90-2baf-428c-91ab-4940014063d3'
   server.mockImplementation(async (url, init) => {
     if (url.includes('/api/configs'))
       return Response.json({ configs: { experiments: { [key]: { ...remote, dedicated: true, observing: true } } } })
@@ -679,7 +699,7 @@ it('recovers through one read-only request, delivers foreground during startup a
     {
       client_id: ctx.client,
       consented: true,
-      resume: [{ key, assignment_id: '119f4522-5c84-4a6b-999a-fb0f2a7f2431', usage_notice: 'login-usage-20261218' }]
+      resume: [{ key, assignment_id: expectedId, usage_notice: 'login-usage-20261218' }]
     }
   ])
   await service._doStop()
