@@ -83,8 +83,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       variant,
       ...props
     }: React.ButtonHTMLAttributes<HTMLButtonElement> & { size?: string; variant?: string }) => {
-      void size
-      void variant
       return (
         <button type="button" {...props}>
           {children}
