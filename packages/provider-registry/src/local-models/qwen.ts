@@ -20,6 +20,7 @@ export const qwenEngineModels = [
         name: 'Qwen3.5 4B (Ryzen Vulkan)',
         group: 'Ryzen Hybrid Bridge',
         template: 'qwen3.5',
+        functionCall: true,
         contextWindow: 32768,
         inputModalities: ['text'],
         thinkingToggle: true

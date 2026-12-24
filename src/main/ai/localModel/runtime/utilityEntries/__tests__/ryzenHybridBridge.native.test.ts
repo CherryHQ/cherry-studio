@@ -9,6 +9,11 @@ import { expect, it, vi } from 'vitest'
 import type { RyzenGenerationRequest } from '../../../engines/ryzenHybridBridge/adapter'
 import { disposeLlm, llmHandlers } from '../inferenceLlmHandlers'
 
+// A broken, unrelated binding must not prevent a Ryzen session from starting.
+vi.mock('../../../engines/nodeLlamaCpp/executor', () => {
+  throw new Error('Unexpected llama.cpp executor import')
+})
+
 it.skipIf(process.platform === 'win32')(
   'verifies a native package, reuses the bridge and releases its process on cancellation',
   { tags: ['native/macos'] },

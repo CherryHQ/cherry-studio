@@ -1,7 +1,8 @@
 import type { UtilityProcessHandlers } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
 
 import type { LlmGenerationRequest, LlmInferenceContract } from '../../capabilities/llm/protocol'
-import { openSession, type ModelSession } from '../../engines/executors'
+import { openSession } from '../../engines/executors'
+import type { ModelSession } from '../../engines/session'
 export { initializeLlm } from '../../engines/executors'
 
 // Requests share a single context sequence.
@@ -25,7 +26,7 @@ function runWithSession<T>(
     if (resident?.key !== key || !resident.session.valid() || resident.session.matches?.(input) === false) {
       await disposeLlm()
       signal.throwIfAborted()
-      resident = { key, session: await openSession(input.engine, input, signal) }
+      resident = { key, session: await openSession(input, signal) }
     }
     signal.throwIfAborted()
     return action(resident.session)

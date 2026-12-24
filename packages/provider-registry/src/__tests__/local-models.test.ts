@@ -45,6 +45,15 @@ describe('local releases', () => {
     const legacy = { ...radeon, label: '旧标签' }
     expect(LocalModelListSchema.parse({ ...data, officialProfiles: [legacy] }).officialProfiles[0].label).toBe('旧标签')
   })
+  it('restores known preview templates without assigning Qwen to an unrelated model', () => {
+    const [release] = LocalModelListSchema.parse(data).engineModels!
+    const preview = { ...release, template: undefined, functionCall: undefined }
+    expect(LocalModelReleaseSchema.parse(preview)).toMatchObject({ template: 'qwen3.5', functionCall: true })
+    expect(LocalModelReleaseSchema.safeParse({ ...preview, modelId: 'other' }).success).toBe(false)
+    expect(LocalModelReleaseSchema.safeParse({ ...release, template: 'unknown' }).success).toBe(false)
+    expect(LocalModelReleaseSchema.parse({ ...release, functionCall: false }).functionCall).toBe(false)
+  })
+
   it('builds only compatible platform releases and rejects an unresolved engine binding at publication', () => {
     const [linux, windows] = engineRuntimes
     const archives = [linux, { ...windows, version: '0.10.0' }]

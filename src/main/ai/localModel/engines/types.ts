@@ -29,7 +29,9 @@ export type EngineContext = {
   archive: () => { runtimePath: string; runtimeHash: string; tempDir: string }
 }
 
-export interface EngineDefinition<T extends GenerationRequest> {
+export interface EngineDefinition<T extends GenerationRequest & { engine: LocalModelRelease['engine'] }> {
+  id: T['engine']
+  previousRelease?: (release: LocalModelRelease, original: object) => unknown
   releaseOptions?: (release: LocalModelRelease) => unknown
   abortDisposesSession?: boolean
   artifacts: (projector?: string, video?: boolean) => readonly ChatArtifact[]

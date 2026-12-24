@@ -35,12 +35,14 @@ const distribution = z.union([
     format: z.literal('safetensors'),
     engine: z.literal('mlx'),
     architecture: z.literal('qwen3_5'),
+    functionCall: z.boolean().optional(),
     files: z.array(mlxFile).length(mlxFiles.size)
   }),
   z.object({
     format: z.literal('gguf'),
     engine: z.enum(['llama-server', 'node-llama-cpp']).optional(),
     architecture: z.never().optional(),
+    functionCall: z.boolean().optional(),
     files: z.array(ggufFile).min(1)
   })
 ])
@@ -60,7 +62,6 @@ export const LocalModelReleaseSchema = recommendation
     repoLinks: z.array(z.string()).optional(),
     group: z.string().min(1),
     ...localModelMetadata.shape,
-    functionCall: z.boolean().optional(),
     thinkingToggle: z.boolean().optional(),
     tunedFor: z.enum(['amd', 'nvidia', 'intel', 'apple']).nullish(),
     sampling: z

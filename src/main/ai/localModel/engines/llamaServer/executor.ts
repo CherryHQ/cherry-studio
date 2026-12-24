@@ -22,6 +22,7 @@ import {
   toolDefinition,
   messageText
 } from '../sdk'
+import { nativeSession } from '../session'
 import type { LlamaServerGenerationRequest } from './adapter'
 
 interface ResidentServer {
@@ -354,3 +355,5 @@ export async function generateMultimodal(
   }
   throw new Error('Local multimodal runtime disconnected before completing the response')
 }
+
+export default nativeSession<LlamaServerGenerationRequest>(loadServer, generateMultimodal, stopMultimodalServer)

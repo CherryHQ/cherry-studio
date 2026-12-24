@@ -66,7 +66,8 @@ const distribution = z
     z.object({
       contextWindow: z.number().max(32768),
       inputModalities: z.array(z.literal('text')),
-      functionCall: z.literal(false).optional()
+      modelId: z.string().min(1),
+      functionCall: z.boolean().optional()
     })
   )
   .refine(
@@ -76,10 +77,21 @@ const distribution = z
       (model.xclbin || model.runtime.version !== '0.1.0'),
     'Expected a text-only GGUF with a GPU-capable runtime or matching NPU weights and kernel'
   )
-  .transform((model) => ({
-    ...model,
-    files: model.files.map((file) => ({ ...file, key: file.relPath === 'model.gguf' ? 'weights' : file.relPath }))
-  }))
+  .transform((model, ctx) => {
+    // Early preview installations predate explicit template metadata.
+    const preview = model.modelId === 'qwen3-5-4b' || model.modelId === 'qwen3-5-9b'
+    const template = model.template ?? (preview ? 'qwen3.5' : undefined)
+    if (!template) {
+      ctx.addIssue({ code: 'custom', path: ['template'], message: 'Missing Ryzen chat template' })
+      return z.NEVER
+    }
+    return {
+      ...model,
+      template,
+      functionCall: model.functionCall ?? preview,
+      files: model.files.map((file) => ({ ...file, key: file.relPath === 'model.gguf' ? 'weights' : file.relPath }))
+    }
+  })
 
 export default {
   distribution,

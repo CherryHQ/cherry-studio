@@ -12,6 +12,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { resumablePartialBytesSync } from '../acquisition/downloadEngine'
 import { getSharedArtifact, type SharedArtifactId } from '../acquisition/runtimeArtifacts'
+import { engineDefinitions } from '../engines/registry'
 import { requiredArtifacts } from '../runtime/modelRuntime'
 import {
   type ChatBundle,
@@ -51,13 +52,14 @@ function parseInstallation(raw: string, id: string, state: 'installed' | 'pendin
   const manifest = manifestSchema.parse(saved)
   // A saved manifest must already be normalized. Applying Registry defaults could change the installed release.
   if (!isDeepStrictEqual(saved, manifest)) {
-    if (manifest.release.engine !== 'ryzen-hybrid-bridge')
+    const { release } = manifest
+    const previous = engineDefinitions[release.engine].previousRelease?.(
+      release,
+      (saved as { release: object }).release
+    )
+    if (!previous || !isDeepStrictEqual(saved, { ...manifest, release: previous })) {
       throw new Error('Expected a normalized installation manifest')
-    const { runtime, xclbin, ...release } = manifest.release
-    const { version, target, sizeBytes, sha256 } = runtime
-    const plugin = { id: 'ryzen', version, target, sizeBytes, sha256, ...(xclbin && { xclbin }) }
-    const legacy = { ...manifest, release: { ...release, format: 'engine-v1', engine: 'external', plugin } }
-    if (!isDeepStrictEqual(saved, legacy)) throw new Error('Expected a normalized installation manifest')
+    }
   }
   if (manifest.release.id !== id) throw new Error('Release ID does not match its directory')
   const record = materializeChatModel(manifest.release, manifest.weightsDir)

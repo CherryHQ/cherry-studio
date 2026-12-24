@@ -122,8 +122,12 @@ async function start(input: RyzenGenerationRequest, signal: AbortSignal) {
   }
 }
 
-export async function createRyzenSession(initial: RyzenGenerationRequest, signal: AbortSignal) {
+const templates = { 'qwen3.5': qwenTemplate }
+
+export default async function createRyzenSession(initial: RyzenGenerationRequest, signal: AbortSignal) {
   const { runtimeHash, placement, template: templateId } = initial
+  const render = templates[templateId]
+  if (!render) throw new Error(`Unsupported Ryzen template: ${templateId}`)
   const current = await start(initial, signal)
   let stopped = false
   let running = false
@@ -153,7 +157,7 @@ export async function createRyzenSession(initial: RyzenGenerationRequest, signal
       emit: (event: LlmWorkerGenerateEvent) => void
     ): Promise<LanguageModelV3GenerateResult> {
       const output = generationOutput(input.stream, emit)
-      const template = qwenTemplate(input, output.delta)
+      const template = render(input, output.delta)
       const minP = input.providerOptions?.[LOCAL_LLM_PROVIDER_ID]?.minP
       const context = input.runtime.maxContextSize
       running = true

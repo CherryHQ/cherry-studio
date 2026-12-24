@@ -31,6 +31,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Ryzen Hybrid Bridge",
       "id": "ryzen-qwen3.5-4b-ud-iq2_xxs-linux-x64",
       "inputModalities": ["text"],
@@ -76,6 +77,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Ryzen Hybrid Bridge",
       "id": "ryzen-qwen3.5-4b-ud-iq2_xxs-win32-x64",
       "inputModalities": ["text"],
@@ -1912,5 +1914,5 @@
       "profileId": "intel-arc-b60-24g"
     }
   ],
-  "version": "e3cfecb20797415c"
+  "version": "2557412ff9ae4182"
 }

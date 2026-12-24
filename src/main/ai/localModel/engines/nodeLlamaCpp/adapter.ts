@@ -2,13 +2,22 @@ import path from 'node:path'
 
 import type { EngineDefinition, GenerationRequest } from '../types'
 
+const id = 'node-llama-cpp'
+
+declare module '../registry' {
+  interface RequestByEngine {
+    [id]: LlamaGenerationRequest
+  }
+}
+
 export interface LlamaGenerationRequest extends GenerationRequest {
-  engine: 'node-llama-cpp'
+  engine: typeof id
   backend: false | 'metal' | 'cuda' | 'vulkan'
   binsDir: string
 }
 
 export default {
+  id,
   artifacts: () => ['node-llama-cpp'],
   profile: async (artifacts) => {
     if (process.platform === 'darwin') return 'metal'
@@ -21,7 +30,7 @@ export default {
       throw new Error('Missing llama.cpp backend')
     return {
       ...request,
-      engine: 'node-llama-cpp',
+      engine: id,
       backend: profile === 'cpu' ? false : profile,
       binsDir: path.dirname(path.dirname(entryPath('node-llama-cpp')))
     }

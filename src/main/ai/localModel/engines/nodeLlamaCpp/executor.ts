@@ -19,6 +19,7 @@ import { toGbnfJsonSchema, toToolArguments } from '@main/ai/localModel/capabilit
 import type { UtilityProcessLogger } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
 
 import { generationOutput, samplingOverrides, thinking, toolCall, toolResults, messageText } from '../sdk'
+import { nativeSession } from '../session'
 import type { LlamaGenerationRequest } from './adapter'
 
 interface LoadedModel {
@@ -371,3 +372,5 @@ export async function generateLlamaCpp(
     chat.dispose({ disposeSequence: false })
   }
 }
+
+export default nativeSession<LlamaGenerationRequest>(loadSequence, generateLlamaCpp, disposeLlamaCpp)

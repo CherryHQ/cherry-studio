@@ -524,7 +524,12 @@ it.each(['linux-x64', 'win32-x64'] as const)(
     await storage.commitRelease(bundle)
     const filename = path.join(storage.bundleRootDir(bundle), 'manifest.json')
     const saved = JSON.parse(readFileSync(filename, 'utf8'))
-    const { runtime, xclbin, ...legacy } = saved.release
+    const { runtime, xclbin, template, functionCall, ...legacy } = saved.release
+    expect(functionCall).toBe(true)
+    expect(template).toBe('qwen3.5')
+    writeFileSync(filename, JSON.stringify({ ...saved, release: { ...legacy, runtime, xclbin } }))
+    storage.restoreInstallations()
+    expect(storage.getInstallation(release.id)?.bundle.releaseId).toBe(bundle.releaseId)
     const { version, target: platformTarget, sizeBytes, sha256 } = runtime
     saved.release = {
       ...legacy,

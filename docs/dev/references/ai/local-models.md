@@ -73,7 +73,7 @@ src/main/ai/localModel/
 │   └── tarballArtifact.ts         ← npm-published native runtimes
 ├── engines/
 │   ├── types.ts, registry.ts      ← main-process engine contracts and adapter selection
-│   ├── executors.ts               ← worker-side session dispatch
+│   ├── executors.ts, session.ts   ← lazy executor loading and session lifecycle
 │   ├── sdk.ts                     ← shared SDK output and native formatting helpers
 │   └── <engine>/                 ← adapter.ts, executor.ts and engine-specific templates
 ├── installation/
@@ -178,11 +178,15 @@ Storage restores each manifest independently. Both manifests must already contai
 
 Runtime IDs must match the release. Each verification record must reference a declared file and match its expected size. A committed manifest must cover every file. A pending manifest can cover a subset. Releases with identical weights can reuse those files while keeping their inference settings separate until commit.
 
-Each main-process adapter defines its own request type. The registry derives the worker request union from the adapters and checks that each executor handles its matching request. Explicit loading and generation share a queue and release the previous engine before switching. The worker executor owns the native protocol and session.
+Put each engine in a directory named after its camel-cased ID, for example `nodeLlamaCpp/` for `node-llama-cpp`. The main process discovers `*/adapter.ts` eagerly for synchronous artifact, capability and release queries. Each adapter extends `RequestByEngine` with its request type. The worker discovers `*/executor.ts` separately and loads the selected module on first use. Its default export opens a session. Keep hardware probes and application services out of the worker import graph.
+
+Explicit loading and generation share a queue and release the previous engine before switching. The worker executor owns the native protocol and session.
 
 Removal invalidates queued requests and replacements for the affected model. The queue checks the model generation again after stopping the previous worker and before publishing a replacement. Cancellation can skip a queued replacement. Once the manifest commit starts, subsequent requests wait for it to finish.
 
 ### Ryzen Hybrid Bridge
+
+The engine binding declares `template` and `functionCall`. Registry restores omitted fields for Qwen3.5 4B and 9B preview installations. An explicit `false` disables tool calls. A different model with no template or an unknown template fails validation before launch.
 
 The optional `engineModels` list in `local-models.json` keeps native releases separate from the older GGUF and MLX catalog. Linux and Windows x64 clients download assets from [Ryzen Hybrid Bridge releases](https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases). For catalog version `0.1.0`, attach `ryzen-hybrid-bridge-linux-x64.tgz` and `ryzen-hybrid-bridge-win32-x64.tgz` to tag `v0.1.0`. Each tarball contains a top-level `package/` directory. No `package.json` is required. The catalog supplies the runtime URL, archive size and SHA-256. The client restricts Ryzen downloads to the upstream GitHub release path. Compatible runtime updates reuse the installed weights. The model installer commits the archive and a single GGUF together with any matching NPU files. New installations share a verified runtime by SHA-256. Older per-model archives remain readable. Startup removes unreferenced shared archives. A failed activation of a resident model restores its previous manifest and attempts to reload it. A cold start verifies a private copy and unpacks it under the app temp directory. Allow space for the copy and extracted files.
 

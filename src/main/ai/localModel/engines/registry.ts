@@ -1,19 +1,19 @@
+import { camelCase } from 'es-toolkit/string'
+
 import type { LocalModelRelease } from '@cherrystudio/provider-registry'
 
-import llamaServer from './llamaServer/adapter'
-import mlx from './mlx/adapter'
-import nodeLlamaCpp from './nodeLlamaCpp/adapter'
-import ryzenHybridBridge from './ryzenHybridBridge/adapter'
 import type { EngineDefinition } from './types'
 
-const adapters = {
-  'node-llama-cpp': nodeLlamaCpp,
-  mlx: mlx,
-  'llama-server': llamaServer,
-  'ryzen-hybrid-bridge': ryzenHybridBridge
-}
+// Each adapter registers its request here through declaration merging.
+export interface RequestByEngine {}
 
-export type RequestByEngine = { [K in keyof typeof adapters]: ReturnType<(typeof adapters)[K]['prepare']> }
-export const engineDefinitions: {
-  [K in LocalModelRelease['engine']]: EngineDefinition<RequestByEngine[K] & { engine: K }>
-} = adapters
+type Definitions = { [K in LocalModelRelease['engine']]: EngineDefinition<RequestByEngine[K]> }
+const adapters = import.meta.glob<Definitions[keyof Definitions]>('./*/adapter.ts', { eager: true, import: 'default' })
+
+export const engineDefinitions = Object.fromEntries(
+  Object.entries(adapters).map(([path, adapter]) => {
+    if (path !== `./${camelCase(adapter.id)}/adapter.ts`)
+      throw new Error(`Unexpected adapter path for ${adapter.id}: ${path}`)
+    return [adapter.id, adapter]
+  })
+) as Definitions

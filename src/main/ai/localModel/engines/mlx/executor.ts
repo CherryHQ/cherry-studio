@@ -7,6 +7,7 @@ import type { ChatMessage, ChatStreamChunk, Qwen35Model, Qwen3Tokenizer, ToolDef
 
 import { LLM_CONTEXT_OVERFLOW, type LlmWorkerGenerateEvent } from '../../capabilities/llm/protocol'
 import { generationOutput, samplingOverrides, thinking, toolCall, toolResultText, messageText } from '../sdk'
+import { nativeSession } from '../session'
 import type { MlxGenerationRequest } from './adapter'
 
 let loaded: { dir: string; context: number; model: Qwen35Model; tokenizer: Qwen3Tokenizer } | undefined
@@ -140,3 +141,5 @@ export async function generateMlx(
     signal.removeEventListener('abort', cancel)
   }
 }
+
+export default nativeSession<MlxGenerationRequest>(loadMlx, generateMlx, disposeMlx)

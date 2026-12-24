@@ -123,7 +123,11 @@ it('resolves Vulkan and split execution from the same GGUF with separate depende
       },
       archive: () => ({ runtimePath: '/runtime.tgz', runtimeHash: selected.runtime.sha256, tempDir: '/temp' })
     })
-  expect(plan(release)).toMatchObject({ modelPath, placement: { mode: 'gpu' } })
+  expect(plan(release)).toMatchObject({ modelPath, template: release.template, placement: { mode: 'gpu' } })
+  expect(materializeChatModel({ ...release, functionCall: false }).llmModel).toMatchObject({
+    functionCall: false,
+    supportsToolChoice: false
+  })
   const hybrid = plan({
     ...release,
     xclbin: 'Qwen3.5-4B-NPU2',
