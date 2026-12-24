@@ -41,7 +41,7 @@ export function GitChangesSection({
   renderSection
 }: {
   readonly scope: AgentSessionScope
-  readonly renderSection?: (body: ReactNode, count?: number) => ReactNode
+  readonly renderSection?: (body: ReactNode, count?: ReactNode) => ReactNode
 }) {
   const { t } = usePluginTranslation()
   const windowApi = useWindow()
@@ -245,5 +245,14 @@ export function GitChangesSection({
       </div>
     </div>
   )
-  return renderSection ? renderSection(body, files.length) : body
+  const count =
+    totals.additions > 0 || totals.deletions > 0 ? (
+      <span className="inline-flex items-center gap-1 tabular-nums">
+        {totals.additions > 0 && <span className="text-success">+{totals.additions}</span>}
+        {totals.deletions > 0 && <span className="text-destructive">−{totals.deletions}</span>}
+      </span>
+    ) : (
+      files.length
+    )
+  return renderSection ? renderSection(body, count) : body
 }

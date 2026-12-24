@@ -126,6 +126,25 @@ describe('GitChangesSection', () => {
     cleanup()
   })
 
+  it('passes red/green line totals to the host section header', async () => {
+    render(
+      <GitChangesSection
+        scope={sessionScope}
+        renderSection={(body, count) => (
+          <div data-testid="changes-section">
+            {count}
+            {body}
+          </div>
+        )}
+      />
+    )
+    await act(async () => {})
+
+    const section = screen.getByTestId('changes-section')
+    expect(section.querySelector('.text-success')?.textContent).toBe('+3')
+    expect(section.querySelector('.text-destructive')?.textContent).toBe('−1')
+  })
+
   it('opens the host diff review panel scoped to the selected working file', async () => {
     render(<GitChangesSection scope={sessionScope} />)
     await act(async () => {})

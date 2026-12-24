@@ -48,7 +48,7 @@ export function GitHubPrSummarySection({
   renderSection
 }: {
   readonly scope: AgentSessionScope
-  readonly renderSection?: (body: ReactNode, count?: number) => ReactNode
+  readonly renderSection?: (body: ReactNode, count?: ReactNode) => ReactNode
 }) {
   const { t } = usePluginTranslation()
   const client = usePluginRpcClient<GitHubRpcContract>()
