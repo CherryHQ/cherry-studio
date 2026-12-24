@@ -8,8 +8,8 @@ import type { ChatBundle, ModelBundle } from './modelBundles'
 import { runtimeArtifactManager, type RuntimeInstallPlan } from './RuntimeArtifactManager'
 
 export function isBundleSupported(bundle: ModelBundle) {
-  if (bundle.task === 'llm' && bundle.runtime.engine === 'external')
-    return bundle.release.engine === 'external' && bundle.release.plugin.target === currentPlatformKey()
+  if (bundle.task === 'llm' && 'runtime' in bundle.release)
+    return bundle.release.runtime.target === currentPlatformKey()
   return requiredArtifacts(bundle.runtime).every((id) => runtimeArtifactManager.isSupported(id))
 }
 

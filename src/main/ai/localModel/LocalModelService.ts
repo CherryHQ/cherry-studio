@@ -263,8 +263,8 @@ export class LocalModelService extends BaseService {
           ...host,
           engineVersion: artifact
             ? getSharedArtifact(artifact).version
-            : bundle.release.engine === 'external'
-              ? bundle.release.plugin.version
+            : 'runtime' in bundle.release
+              ? bundle.release.runtime.version
               : ''
         },
         weightBytes

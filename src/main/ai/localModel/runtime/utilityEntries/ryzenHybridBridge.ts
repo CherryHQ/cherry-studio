@@ -1,11 +1,9 @@
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { createReadStream, createWriteStream, existsSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { pipeline } from 'node:stream/promises'
 
 import * as z from 'zod'
 
@@ -13,11 +11,12 @@ import { terminateProcessTree } from '@cherrystudio/agent-runtime/stdio'
 
 import {
   LLM_CONTEXT_OVERFLOW,
-  type ExternalGenerationRequest,
+  type RyzenGenerationRequest,
   type LlmGenerateResult,
   type LlmWorkerGenerateEvent
 } from '../../capabilities/llm/protocol'
 import { qwenPrompt, qwenOutput } from './qwenTools'
+import { unpackRuntime } from './runtimeArchive'
 
 const eventSchema = z.union([
   z.strictObject({ ready: z.literal(true) }),
@@ -31,33 +30,11 @@ const eventSchema = z.union([
   })
 ])
 
-async function unpack(input: ExternalGenerationRequest, root: string, signal: AbortSignal) {
-  const archive = join(root, 'runtime.tgz')
-  const hash = createHash('sha256')
-  const source = createReadStream(input.runtimePath ?? join(dirname(input.modelPath), 'runtime.tgz'))
-  source.on('data', (chunk) => hash.update(chunk))
-  await pipeline(source, createWriteStream(archive, { flags: 'wx' }), { signal })
-  if (hash.digest('hex') !== input.runtimeHash) throw new Error('Engine archive digest mismatch')
-  const { extract } = await import('tar')
-  // Only the verified private copy is extracted. The package contains regular files and directories.
-  await extract({
-    cwd: root,
-    file: archive,
-    strict: true,
-    filter: (name, entry) =>
-      'type' in entry &&
-      (entry.type === 'File' || entry.type === 'Directory') &&
-      name.startsWith('package/') &&
-      !name.split('/').includes('..')
-  })
-  await rm(archive)
-}
-
-async function start(input: ExternalGenerationRequest, signal: AbortSignal) {
+async function start(input: RyzenGenerationRequest, signal: AbortSignal) {
   await mkdir(input.tempDir, { recursive: true })
   const root = await mkdtemp(join(input.tempDir, 'ryzen-'))
   try {
-    await unpack(input, root, signal)
+    await unpackRuntime(input, root, signal)
     signal.throwIfAborted()
     const dir = join(root, 'package')
     const windows = process.platform === 'win32'
@@ -147,13 +124,13 @@ async function start(input: ExternalGenerationRequest, signal: AbortSignal) {
 }
 
 let resident: Awaited<ReturnType<typeof start>> | undefined
-export async function disposeExternal() {
+export async function disposeRyzen() {
   const previous = resident
   resident = undefined
   await previous?.stop()
 }
 
-export async function loadExternal(input: ExternalGenerationRequest, signal: AbortSignal) {
+export async function loadRyzen(input: RyzenGenerationRequest, signal: AbortSignal) {
   signal.throwIfAborted()
   if (
     resident?.modelPath !== input.modelPath ||
@@ -162,20 +139,20 @@ export async function loadExternal(input: ExternalGenerationRequest, signal: Abo
     resident.hash !== input.runtimeHash ||
     resident.xclbin !== input.xclbin
   ) {
-    await disposeExternal()
+    await disposeRyzen()
     resident = await start(input, signal)
   }
   return resident
 }
 
-export async function generateExternal(
-  input: ExternalGenerationRequest,
+export async function generateRyzen(
+  input: RyzenGenerationRequest,
   signal: AbortSignal,
   emit: (event: LlmWorkerGenerateEvent) => void
 ): Promise<LlmGenerateResult> {
   const prompt = qwenPrompt(input)
   const output = qwenOutput(input.tools, (delta) => emit({ type: 'text', delta }))
-  const current = await loadExternal(input, signal)
+  const current = await loadRyzen(input, signal)
   const context = input.runtime.maxContextSize
   signal.addEventListener('abort', current.terminate, { once: true })
   try {
@@ -239,7 +216,7 @@ export async function generateExternal(
     }
   } catch (error) {
     current.terminate()
-    await disposeExternal()
+    await disposeRyzen()
     signal.throwIfAborted()
     throw error
   } finally {

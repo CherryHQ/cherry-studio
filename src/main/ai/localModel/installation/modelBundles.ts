@@ -135,7 +135,7 @@ function chatReleaseId(entry: LocalModelRelease) {
     architecture: entry.architecture,
     files: entry.files.map(({ key, relPath, sha256, sizeBytes }) => [key, relPath, sha256, sizeBytes]),
     engine: entry.engine,
-    ...(entry.engine === 'external' && { plugin: entry.plugin }),
+    ...('runtime' in entry && { runtime: { ...entry.runtime, url: undefined }, xclbin: entry.xclbin }),
     contextWindow: entry.contextWindow,
     contextSize: entry.contextSize,
     inputModalities: [...new Set(entry.inputModalities)].sort(),
@@ -145,17 +145,35 @@ function chatReleaseId(entry: LocalModelRelease) {
   })
 }
 
+function runtimeBundleFile(
+  runtime: { url: string; sha256: string; sizeBytes: number },
+  upgrading: boolean
+): BundleFile {
+  const { url, sha256, sizeBytes } = runtime
+  return {
+    key: 'runtime',
+    relPath: upgrading ? `runtimes/${sha256}.tgz` : 'runtime.tgz',
+    sha256,
+    sizeBytes,
+    minBytes: sizeBytes,
+    weight: Math.ceil(sizeBytes / 1_000_000),
+    urls: [url]
+  }
+}
+
 export function runtimeUpgrade(installed?: ChatBundle, available?: ChatBundle) {
   const next = available?.release
   const current = installed?.release
   if (
     !installed ||
-    current?.engine !== 'external' ||
-    next?.engine !== 'external' ||
-    current.plugin.target !== next.plugin.target ||
-    current.plugin.xclbin !== next.plugin.xclbin ||
-    !gt(next.plugin.version, current.plugin.version) ||
-    chatReleaseId({ ...current, plugin: next.plugin }) !== available?.releaseId
+    !current ||
+    !next ||
+    !('runtime' in current) ||
+    !('runtime' in next) ||
+    current.engine !== next.engine ||
+    current.runtime.target !== next.runtime.target ||
+    !gt(next.runtime.version, current.runtime.version) ||
+    chatReleaseId({ ...current, runtime: next.runtime }) !== available?.releaseId
   )
     return
   return materializeChatModel(next, installed.installSubdir).bundle
@@ -167,20 +185,7 @@ export function materializeChatModel(entry: LocalModelRelease, weightsDir?: stri
     minBytes: file.sizeBytes,
     weight: Math.ceil(file.sizeBytes / 1_000_000)
   }))
-  if (entry.engine === 'external') {
-    const { version, sha256, sizeBytes } = entry.plugin
-    // The catalog selects a version but never controls the executable origin or asset name.
-    const name = `ryzen-hybrid-bridge-${entry.plugin.target}`
-    files.push({
-      key: 'runtime',
-      relPath: weightsDir ? `runtimes/${sha256}.tgz` : 'runtime.tgz',
-      sha256,
-      sizeBytes,
-      minBytes: sizeBytes,
-      weight: Math.ceil(sizeBytes / 1_000_000),
-      urls: [`https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v${version}/${name}.tgz`]
-    })
-  }
+  if ('runtime' in entry) files.push(runtimeBundleFile(entry.runtime, Boolean(weightsDir)))
   const bundle: ChatBundle = {
     id: entry.id,
     task: 'llm',

@@ -25,6 +25,7 @@ const mlxQwen = {
   revision: 'da28692b5f139cb0ec58a356b437486b7dac7462'
 }
 
+const ryzenVersion = '0.1.2'
 const ryzenRuntimes = [
   {
     target: 'linux-x64',
@@ -46,9 +47,13 @@ export const localModels = {
     group: 'Ryzen Hybrid Bridge',
     vendor: 'Qwen',
     quant: 'UD-IQ2_XXS',
-    format: 'engine-v1',
-    engine: 'external',
-    plugin: { id: 'ryzen', version: '0.1.2', ...runtime },
+    format: 'gguf',
+    engine: 'ryzen-hybrid-bridge',
+    runtime: {
+      version: ryzenVersion,
+      ...runtime,
+      url: `https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v${ryzenVersion}/ryzen-hybrid-bridge-${runtime.target}.tgz`
+    },
     contextWindow: 32768,
     inputModalities: ['text'],
     thinkingToggle: true,

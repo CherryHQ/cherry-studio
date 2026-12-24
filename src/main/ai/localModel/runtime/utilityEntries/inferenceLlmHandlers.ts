@@ -21,9 +21,9 @@ import type {
   UtilityProcessLogger
 } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
 
-import { disposeExternal, generateExternal, loadExternal } from './externalEngine'
 import { disposeMlx, generateMlx, loadMlx } from './mlxChat'
 import { generateMultimodal, stopMultimodalServer, loadServer } from './multimodalServer'
+import { disposeRyzen, generateRyzen, loadRyzen } from './ryzenHybridBridge'
 
 interface LoadedModel {
   modelPath: string
@@ -56,10 +56,7 @@ export function initializeLlm(data: LlmInitData, context: { logger: UtilityProce
   process.env.CHERRY_NODE_LLAMA_CPP_BINS_DIR = data.binsDir
 }
 
-export async function disposeLlm(): Promise<void> {
-  await disposeExternal()
-  await stopMultimodalServer()
-  await disposeMlx()
+async function disposeLlamaCpp(): Promise<void> {
   const previous = loaded
   loaded = undefined
   await previous?.model.dispose()
@@ -286,57 +283,58 @@ function contextOverflowError(message: string): Error {
   return Object.assign(new Error(message), { code: LLM_CONTEXT_OVERFLOW })
 }
 
+type Engine = LlmGenerationRequest['engine']
+type RequestByEngine = { [K in Engine]: Extract<LlmGenerationRequest, { engine: K }> }
+interface EngineAdapter<T> {
+  load(input: T, signal: AbortSignal): Promise<unknown>
+  generate(input: T, signal: AbortSignal, emit: (event: LlmWorkerGenerateEvent) => void): Promise<LlmGenerateResult>
+  unload(): Promise<void>
+}
+
+const engines: { [K in Engine]: EngineAdapter<RequestByEngine[K]> } = {
+  'node-llama-cpp': {
+    load: (input, signal) => loadSequence(input.modelPath, input.runtime.maxContextSize, signal),
+    generate: generateLlamaCpp,
+    unload: disposeLlamaCpp
+  },
+  'llama-server': { load: loadServer, generate: generateMultimodal, unload: stopMultimodalServer },
+  mlx: { load: loadMlx, generate: generateMlx, unload: disposeMlx },
+  'ryzen-hybrid-bridge': { load: loadRyzen, generate: generateRyzen, unload: disposeRyzen }
+}
+
+let activeEngine: Engine | undefined
+
+export async function disposeLlm(): Promise<void> {
+  if (!activeEngine) return
+  await engines[activeEngine].unload()
+  activeEngine = undefined
+}
+
+function runWithEngine<K extends Engine, T>(
+  key: K,
+  signal: AbortSignal,
+  action: (engine: EngineAdapter<RequestByEngine[K]>) => Promise<T>
+): Promise<T> {
+  const run = queue.then(async () => {
+    signal.throwIfAborted()
+    if (activeEngine !== key) await disposeLlm()
+    signal.throwIfAborted()
+    activeEngine = key
+    return action(engines[key])
+  })
+  queue = run.catch(() => undefined)
+  return run
+}
+
 export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
   load(input, { signal }) {
-    const run = queue.then(async () => {
-      signal.throwIfAborted()
-      switch (input.engine) {
-        case 'external':
-          await loadExternal(input, signal)
-          break
-        case 'mlx':
-          await loadMlx(input)
-          break
-        case 'llama-server':
-          await loadServer(input, signal)
-          break
-        case 'node-llama-cpp':
-          await loadSequence(input.modelPath, input.runtime.maxContextSize, signal)
-          break
-      }
+    return runWithEngine(input.engine, signal, async (engine) => {
+      await engine.load(input, signal)
       signal.throwIfAborted()
     })
-    queue = run.catch(() => undefined)
-    return run
   },
   generate(input, { signal, emit }) {
-    const run = queue.then(async (): Promise<LlmGenerateResult> => {
-      signal.throwIfAborted()
-      if (input.engine !== 'external') await disposeExternal()
-      switch (input.engine) {
-        case 'external':
-          if (loaded || llama) await disposeLlm()
-          else {
-            await disposeMlx()
-            await stopMultimodalServer()
-          }
-          return generateExternal(input, signal, emit)
-        case 'mlx':
-          if (loaded) await disposeLlm()
-          else await stopMultimodalServer()
-          return generateMlx(input, signal, emit)
-        case 'llama-server':
-          if (loaded) await disposeLlm()
-          else await disposeMlx()
-          return generateMultimodal(input, signal, emit)
-        case 'node-llama-cpp':
-          await disposeMlx()
-          await stopMultimodalServer()
-          return generateLlamaCpp(input, signal, emit)
-      }
-    })
-    queue = run.catch(() => undefined)
-    return run
+    return runWithEngine(input.engine, signal, (engine) => engine.generate(input, signal, emit))
   }
 }
 

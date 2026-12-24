@@ -504,7 +504,7 @@ it.each(['linux-x64', 'win32-x64'] as const)(
         sources: [{ source: 'huggingface', repo: 'test/model', revision: 'test' }]
       }))
     })
-    assert(release.engine === 'external')
+    assert(release.engine === 'ryzen-hybrid-bridge')
     const catalog = { models: [], officialProfiles: [], version: 'test', engineModels: [release] }
     const record = chatCandidates(LocalModelListSchema.parse(catalog)).get(release.id)
     assert(record)
@@ -519,6 +519,17 @@ it.each(['linux-x64', 'win32-x64'] as const)(
       await storage.recordVerifiedFile(bundle, file)
     }
     await storage.commitRelease(bundle)
+    const filename = path.join(storage.bundleRootDir(bundle), 'manifest.json')
+    const saved = JSON.parse(readFileSync(filename, 'utf8'))
+    const { runtime, xclbin, ...legacy } = saved.release
+    const { version, target: platformTarget, sizeBytes, sha256 } = runtime
+    saved.release = {
+      ...legacy,
+      format: 'engine-v1',
+      engine: 'external',
+      plugin: { id: 'ryzen', version, target: platformTarget, sizeBytes, sha256, xclbin }
+    }
+    writeFileSync(filename, JSON.stringify(saved))
     storage.restoreInstallations()
     const restored = storage.getInstallation(release.id)
     assert(restored)
@@ -529,7 +540,7 @@ it.each(['linux-x64', 'win32-x64'] as const)(
     ])
     const updated = {
       ...release,
-      plugin: { ...release.plugin, version: '1.0.1', sha256: createHash('sha256').update('updated').digest('hex') }
+      runtime: { ...release.runtime, version: '1.0.1', sha256: createHash('sha256').update('updated').digest('hex') }
     }
     const upgrade = runtimeUpgrade(restored.bundle, materializeChatModel(updated).bundle)
     assert(upgrade)
@@ -549,14 +560,18 @@ it.each(['linux-x64', 'win32-x64'] as const)(
     expect(active.releaseId).toBe(upgrade.releaseId)
     expect(chatRuntimeDir(active, false)).toBe(dir)
     expect(runtimeUpgrade(active, restored.bundle)).toBeUndefined()
-    const gpu = { ...release, plugin: { ...release.plugin, xclbin: undefined }, files: release.files.slice(0, 1) }
+    const gpu = { ...release, xclbin: undefined, files: release.files.slice(0, 1) }
     expect(LocalModelReleaseSchema.safeParse(gpu).success).toBe(true)
-    expect(LocalModelReleaseSchema.safeParse({ ...gpu, plugin: { ...gpu.plugin, version: '0.1.0' } }).success).toBe(
+    expect(LocalModelReleaseSchema.safeParse({ ...gpu, runtime: { ...gpu.runtime, version: '0.1.0' } }).success).toBe(
       false
     )
-    expect(LocalModelReleaseSchema.safeParse({ ...gpu, plugin: release.plugin }).success).toBe(false)
+    expect(LocalModelReleaseSchema.safeParse({ ...gpu, xclbin: release.xclbin }).success).toBe(false)
     expect(LocalModelReleaseSchema.safeParse({ ...gpu, files: release.files }).success).toBe(false)
-    const changed = { ...release, plugin: { ...release.plugin, version: '../other' } }
+    expect(
+      LocalModelReleaseSchema.safeParse({ ...gpu, runtime: { ...gpu.runtime, url: 'https://example.org/runtime.tgz' } })
+        .success
+    ).toBe(false)
+    const changed = { ...release, runtime: { ...release.runtime, version: '../other' } }
     expect(LocalModelReleaseSchema.safeParse(changed).success).toBe(false)
     platform.mockReturnValue('darwin-arm64')
     expect(chatRuntimeDir(restored.bundle, false)).toBeNull()

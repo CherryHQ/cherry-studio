@@ -157,15 +157,15 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     }
     const { engine, projector } = bundle.runtime
     switch (engine) {
-      case 'external': {
+      case 'ryzen-hybrid-bridge': {
         const release = bundle.release
-        if (release.engine !== 'external') throw new Error('Invalid external release')
+        if (release.engine !== 'ryzen-hybrid-bridge') throw new Error('Invalid Ryzen release')
         return {
           ...request,
           engine,
           runtimePath: path.join(modelDir, bundleFile(bundle, 'runtime').relPath),
           runtimeHash: bundleFile(bundle, 'runtime').sha256,
-          xclbin: release.plugin.xclbin,
+          xclbin: release.xclbin,
           tempDir: application.getPath('app.temp')
         }
       }
@@ -220,7 +220,7 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
         this.active = 'loaded'
         return result
       } catch (error) {
-        this.active = loaded && request.engine !== 'external' ? 'loaded' : undefined
+        this.active = loaded && request.engine !== 'ryzen-hybrid-bridge' ? 'loaded' : undefined
         throw error
       }
     })

@@ -48,7 +48,15 @@ function parseInstallation(raw: string, id: string, state: 'installed' | 'pendin
   const saved: unknown = JSON.parse(raw)
   const manifest = manifestSchema.parse(saved)
   // A saved manifest must already be normalized. Applying Registry defaults could change the installed release.
-  if (!isDeepStrictEqual(saved, manifest)) throw new Error('Expected a normalized installation manifest')
+  if (!isDeepStrictEqual(saved, manifest)) {
+    if (manifest.release.engine !== 'ryzen-hybrid-bridge')
+      throw new Error('Expected a normalized installation manifest')
+    const { runtime, xclbin, ...release } = manifest.release
+    const { version, target, sizeBytes, sha256 } = runtime
+    const plugin = { id: 'ryzen', version, target, sizeBytes, sha256, ...(xclbin && { xclbin }) }
+    const legacy = { ...manifest, release: { ...release, format: 'engine-v1', engine: 'external', plugin } }
+    if (!isDeepStrictEqual(saved, legacy)) throw new Error('Expected a normalized installation manifest')
+  }
   if (manifest.release.id !== id) throw new Error('Release ID does not match its directory')
   const record = materializeChatModel(manifest.release, manifest.weightsDir)
   const artifacts = requiredArtifacts(record.bundle.runtime)

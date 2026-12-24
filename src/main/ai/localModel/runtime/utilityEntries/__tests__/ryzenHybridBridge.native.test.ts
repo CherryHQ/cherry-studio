@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { create } from 'tar'
 import { expect, it, vi } from 'vitest'
 
-import type { ExternalGenerationRequest } from '../../../capabilities/llm/protocol'
-import { disposeExternal, generateExternal } from '../externalEngine'
+import type { RyzenGenerationRequest } from '../../../capabilities/llm/protocol'
+import { disposeLlm, llmHandlers } from '../inferenceLlmHandlers'
 
 it.skipIf(process.platform === 'win32')(
   'verifies a native package, reuses the bridge and releases its process on cancellation',
@@ -15,7 +15,7 @@ it.skipIf(process.platform === 'win32')(
   async ({ onTestFinished }) => {
     const dir = await mkdtemp(join(tmpdir(), 'engine-'))
     onTestFinished(async () => {
-      await disposeExternal()
+      await disposeLlm()
       await rm(dir, { recursive: true, force: true })
     })
     const source = `#!/usr/bin/env node
@@ -58,9 +58,10 @@ lines.on('line',line=>{
     await writeFile(join(dir, 'package', 'bridge'), source, { mode: 0o755 })
     const file = join(dir, 'runtime.tgz')
     await create({ file, cwd: dir, gzip: true }, ['package'])
-    const input: ExternalGenerationRequest = {
-      engine: 'external',
+    const input: RyzenGenerationRequest = {
+      engine: 'ryzen-hybrid-bridge',
       modelPath: join(dir, 'model.gguf'),
+      runtimePath: file,
       tempDir: join(dir, 'temp'),
       xclbin: 'Qwen3.5-4B-NPU2',
       runtimeHash: '0'.repeat(64),
@@ -72,7 +73,13 @@ lines.on('line',line=>{
       maxInputTokens: 10
     }
     const emit = vi.fn()
-    const run = () => generateExternal(input, new AbortController().signal, emit)
+    const context = {
+      signal: new AbortController().signal,
+      emit,
+      callHost: vi.fn(),
+      logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    }
+    const run = () => llmHandlers.generate(input, context)
     await expect(run()).rejects.toThrow('digest mismatch')
     input.runtimeHash = createHash('sha256')
       .update(await readFile(file))
@@ -132,12 +139,21 @@ lines.on('line',line=>{
     input.messages[0].text = 'hello'
     await run()
     expect(emit).toHaveBeenLastCalledWith({ type: 'text', delta: 'gpu中1' })
+    await expect(llmHandlers.generate({ ...input, maxInputTokens: 5 }, context)).rejects.toMatchObject({
+      code: 'context_overflow'
+    })
+    await llmHandlers.load(input, context)
+    expect(await readdir(input.tempDir)).toHaveLength(1)
+    // Switching on explicit load must release the old bridge even if the new binding fails.
     await expect(
-      generateExternal({ ...input, maxInputTokens: 5 }, new AbortController().signal, emit)
-    ).rejects.toMatchObject({ code: 'context_overflow' })
+      llmHandlers.load({ ...input, engine: 'mlx', bindingPath: join(dir, 'missing.cjs') }, context)
+    ).rejects.toThrow('missing.cjs')
+    expect(await readdir(input.tempDir)).toEqual([])
     const abort = new AbortController()
     input.messages[0].text = 'pause'
-    await expect(generateExternal(input, abort.signal, () => abort.abort())).rejects.toMatchObject({
+    await expect(
+      llmHandlers.generate(input, { ...context, signal: abort.signal, emit: () => abort.abort() })
+    ).rejects.toMatchObject({
       name: 'AbortError'
     })
     expect(await readdir(input.tempDir)).toEqual([])

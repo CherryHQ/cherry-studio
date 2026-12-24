@@ -24,7 +24,7 @@ export function chatCandidates(snapshot = currentSnapshot()) {
   for (const entry of [
     ...presets,
     ...snapshot.models,
-    ...(snapshot.engineModels ?? []).filter((entry) => entry.plugin.target === currentPlatformKey())
+    ...(snapshot.engineModels ?? []).filter((entry) => entry.runtime.target === currentPlatformKey())
   ]) {
     if (!Object.hasOwn(LOCAL_MODEL_BUNDLES, entry.id)) records.set(entry.id, materializeChatModel(entry))
   }
@@ -49,7 +49,7 @@ function summarizeRelease(record?: ChatModelRecord) {
   const { releaseId, release } = record.bundle
   return {
     releaseId,
-    ...(release.engine === 'external' && { runtimeVersion: release.plugin.version }),
+    ...('runtime' in release && { runtimeVersion: release.runtime.version }),
     capabilities: localLlmCapabilities(record.llmModel),
     engine: release.engine,
     contextSize: release.contextSize,

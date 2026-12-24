@@ -53,21 +53,52 @@ const mlxFile = ggufFile.extend({ relPath: z.string().refine((name) => mlxFiles.
 const engineFile = ggufFile.extend({
   relPath: z.string().regex(/^(?:model\.gguf|npu(?:\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)+)$/)
 })
-const distribution = z.discriminatedUnion('format', [
-  z.object({
+const runtimeArchive = z.object({
+  version: z.string().regex(/^\d+\.\d+\.\d+$/),
+  sha256: ggufFile.shape.sha256,
+  sizeBytes: ggufFile.shape.sizeBytes,
+  target: z.enum(['linux-x64', 'win32-x64'])
+})
+const xclbin = z.enum(['Qwen3.5-4B-NPU2', 'Qwen3.5-9B-Acc16-NPU2']).optional()
+const ryzen = z.object({
+  format: z.literal('gguf'),
+  engine: z.literal('ryzen-hybrid-bridge'),
+  architecture: z.never().optional(),
+  xclbin,
+  runtime: runtimeArchive.extend({
+    url: z
+      .string()
+      .regex(
+        /^https:\/\/github\.com\/lianshuang-photo\/ryzen-hybrid-bridge\/releases\/download\/v\d+\.\d+\.\d+\/[\w.-]+\.tgz$/
+      )
+  }),
+  files: z.array(engineFile).min(1)
+})
+
+// Preview catalogs and saved installations used a plugin envelope.
+const legacyRyzen = z
+  .object({
     format: z.literal('engine-v1'),
     engine: z.literal('external'),
-    architecture: z.never().optional(),
-    plugin: z.object({
-      id: z.literal('ryzen'),
-      xclbin: z.enum(['Qwen3.5-4B-NPU2', 'Qwen3.5-9B-Acc16-NPU2']).optional(),
-      version: z.string().regex(/^\d+\.\d+\.\d+$/),
-      sha256: ggufFile.shape.sha256,
-      sizeBytes: ggufFile.shape.sizeBytes,
-      target: z.enum(['linux-x64', 'win32-x64'])
-    }),
-    files: z.array(engineFile).min(1)
-  }),
+    plugin: runtimeArchive.extend({ id: z.literal('ryzen'), xclbin }),
+    files: ryzen.shape.files
+  })
+  .transform(
+    ({ plugin, files }): z.infer<typeof ryzen> => ({
+      engine: 'ryzen-hybrid-bridge' as const,
+      format: 'gguf' as const,
+      ...(plugin.xclbin && { xclbin: plugin.xclbin }),
+      runtime: {
+        ...runtimeArchive.parse(plugin),
+        url: `https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v${plugin.version}/ryzen-hybrid-bridge-${plugin.target}.tgz`
+      },
+      files
+    })
+  )
+
+const distribution = z.union([
+  ryzen,
+  legacyRyzen,
   z.object({
     format: z.literal('safetensors'),
     engine: z.literal('mlx'),
@@ -122,11 +153,11 @@ export const LocalModelReleaseSchema = recommendation
     const repoLinks = model.repoLinks?.length
       ? model.repoLinks
       : [...new Set(files.flatMap((file) => file.sources.map((source) => source.repo)))]
-    if (model.format === 'engine-v1') {
+    if (model.engine === 'ryzen-hybrid-bridge') {
       if (
         !paths.has('model.gguf') ||
-        Boolean(model.plugin.xclbin) !== files.length > 1 ||
-        (!model.plugin.xclbin && model.plugin.version === '0.1.0') ||
+        Boolean(model.xclbin) !== files.length > 1 ||
+        (!model.xclbin && model.runtime.version === '0.1.0') ||
         model.contextWindow > 32768 ||
         model.inputModalities.some((m) => m !== 'text') ||
         model.functionCall
@@ -216,8 +247,8 @@ const profile = z.object({
 export const LocalModelListSchema = z
   .object({
     version: z.string().min(1),
-    models: z.array(LocalModelReleaseSchema.refine((m): boolean => m.engine !== 'external')),
-    engineModels: z.array(LocalModelReleaseSchema.refine((m) => m.engine === 'external')).optional(),
+    models: z.array(LocalModelReleaseSchema.refine((m): boolean => !('runtime' in m))),
+    engineModels: z.array(LocalModelReleaseSchema.refine((m) => 'runtime' in m)).optional(),
     officialProfiles: z.array(profile)
   })
   .refine(({ models, engineModels = [], officialProfiles }) => {

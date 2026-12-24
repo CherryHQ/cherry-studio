@@ -1,6 +1,6 @@
 import Ajv from 'ajv'
 
-import type { ExternalGenerationRequest, LlmTool, LlmToolCall } from '../../capabilities/llm/protocol'
+import type { LlmGenerateInput, LlmTool, LlmToolCall } from '../../capabilities/llm/protocol'
 
 const opening = '<tool_call>'
 
@@ -15,7 +15,7 @@ function historyCall({ name, params }: LlmToolCall) {
   return `<tool_call>\n<function=${quoted(name)}>\n${fields.join('')}</function>\n</tool_call>`
 }
 
-export function qwenPrompt(input: ExternalGenerationRequest) {
+export function qwenPrompt(input: LlmGenerateInput) {
   const messages = [...input.messages]
   let system = ''
   if (input.tools?.length) {
@@ -42,7 +42,8 @@ Include all required parameters. Use JSON for arrays and objects.${instructions 
   }
   const lastUser = messages.findLastIndex((message) => message.role === 'user')
   for (const message of input.messages) {
-    if (message.role === 'user' && message.parts?.length) throw new Error('Ryzen does not support attachments')
+    if (message.role === 'user' && message.parts?.length)
+      throw new Error('The Qwen text template does not support attachments')
     if (/<\|im_(start|end)\|>/.test(message.text)) throw new Error('Unexpected ChatML delimiter')
   }
   const turns = messages.map((message, index) => {

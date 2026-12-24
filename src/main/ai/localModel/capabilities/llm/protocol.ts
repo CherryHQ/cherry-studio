@@ -65,16 +65,16 @@ export interface LlamaServerGenerationRequest extends GenerationRequest {
   ffmpegDir?: string
 }
 
-export interface ExternalGenerationRequest extends GenerationRequest {
-  engine: 'external'
-  runtimePath?: string
+export interface RyzenGenerationRequest extends GenerationRequest {
+  engine: 'ryzen-hybrid-bridge'
+  runtimePath: string
   runtimeHash: string
   xclbin?: string
   tempDir: string
 }
 
 export type LlmGenerationRequest =
-  | ExternalGenerationRequest
+  | RyzenGenerationRequest
   | MlxGenerationRequest
   | LlamaServerGenerationRequest
   | (GenerationRequest & { engine: 'node-llama-cpp' })

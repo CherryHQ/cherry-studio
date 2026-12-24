@@ -33,7 +33,7 @@ const chatRelease = z.object({
   runtimeVersion: z.string().optional(),
   releaseId: z.string(),
   capabilities: ModelSchema.shape.capabilities,
-  engine: z.enum(['llama-server', 'node-llama-cpp', 'mlx', 'external']),
+  engine: z.enum(['llama-server', 'node-llama-cpp', 'mlx', 'ryzen-hybrid-bridge']),
   contextSize: z.number(),
   weightBytes: z.number()
 })

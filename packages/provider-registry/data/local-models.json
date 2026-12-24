@@ -2,7 +2,7 @@
   "engineModels": [
     {
       "contextWindow": 32768,
-      "engine": "external",
+      "engine": "ryzen-hybrid-bridge",
       "files": [
         {
           "relPath": "model.gguf",
@@ -30,26 +30,26 @@
           ]
         }
       ],
-      "format": "engine-v1",
+      "format": "gguf",
       "group": "Ryzen Hybrid Bridge",
       "id": "ryzen-qwen3.5-4b-ud-iq2_xxs-linux-x64",
       "inputModalities": ["text"],
       "modelId": "qwen3-5-4b",
       "name": "Qwen3.5 4B (Ryzen Vulkan)",
-      "plugin": {
-        "id": "ryzen",
+      "quant": "UD-IQ2_XXS",
+      "runtime": {
         "sha256": "5dec97eb676226f5d2a73c30bc7287c6dba383eaa013f7d0fd1a945b913d72b0",
         "sizeBytes": 110174099,
         "target": "linux-x64",
+        "url": "https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v0.1.2/ryzen-hybrid-bridge-linux-x64.tgz",
         "version": "0.1.2"
       },
-      "quant": "UD-IQ2_XXS",
       "thinkingToggle": true,
       "vendor": "Qwen"
     },
     {
       "contextWindow": 32768,
-      "engine": "external",
+      "engine": "ryzen-hybrid-bridge",
       "files": [
         {
           "relPath": "model.gguf",
@@ -77,20 +77,20 @@
           ]
         }
       ],
-      "format": "engine-v1",
+      "format": "gguf",
       "group": "Ryzen Hybrid Bridge",
       "id": "ryzen-qwen3.5-4b-ud-iq2_xxs-win32-x64",
       "inputModalities": ["text"],
       "modelId": "qwen3-5-4b",
       "name": "Qwen3.5 4B (Ryzen Vulkan)",
-      "plugin": {
-        "id": "ryzen",
+      "quant": "UD-IQ2_XXS",
+      "runtime": {
         "sha256": "0f1774a275e612239d773f599efe11ada75ce3214e69e69ffe9a8d46b5696a17",
         "sizeBytes": 70387649,
         "target": "win32-x64",
+        "url": "https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v0.1.2/ryzen-hybrid-bridge-win32-x64.tgz",
         "version": "0.1.2"
       },
-      "quant": "UD-IQ2_XXS",
       "thinkingToggle": true,
       "vendor": "Qwen"
     }
@@ -1890,5 +1890,5 @@
       "profileId": "intel-arc-b60-24g"
     }
   ],
-  "version": "0974bc13a343fd2c"
+  "version": "90829f043a80035c"
 }

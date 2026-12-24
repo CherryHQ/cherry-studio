@@ -56,14 +56,14 @@ export function videoDecoder(runtime: ChatRuntime) {
 
 type ChatArtifacts =
   | readonly []
-  | readonly [Exclude<ChatRuntime['engine'], 'mlx' | 'external'> | 'mlx-node']
+  | readonly [Exclude<ChatRuntime['engine'], 'mlx' | 'ryzen-hybrid-bridge'> | 'mlx-node']
   | readonly ['llama-server', 'ffmpeg']
 
 export function requiredArtifacts(runtime: ChatRuntime, needsVideo?: boolean): ChatArtifacts
 export function requiredArtifacts(runtime: ModelRuntime): readonly SharedArtifactId[]
 export function requiredArtifacts(runtime: ModelRuntime, needsVideo = true): readonly SharedArtifactId[] {
   switch (runtime.engine) {
-    case 'external':
+    case 'ryzen-hybrid-bridge':
       return []
     case 'transformers':
     case 'paddle-ocr':
