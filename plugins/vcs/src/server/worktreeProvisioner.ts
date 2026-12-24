@@ -448,7 +448,7 @@ export function createWorktreeProvisioner(deps: {
         const canonicalWorktreePath = await realpath(worktreePath).catch(() => worktreePath)
         return {
           path: canonicalWorktreePath,
-          name: `${path.basename(repo.root)} (${branch})`,
+          name: branch,
           state
         }
       } finally {

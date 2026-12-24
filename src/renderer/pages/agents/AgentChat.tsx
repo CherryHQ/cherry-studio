@@ -3,6 +3,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { formatWorkspaceEnvironmentName } from '@cherrystudio/plugin-sdk/ui/agent'
 import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
 import { Button, Checkbox, ConfirmDialog, ControlRow, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
@@ -1117,11 +1118,7 @@ const AgentChatSessionCenter = ({
                   <WorkspaceControl
                     workspace={
                       session.workspace && session.environment
-                        ? {
-                            ...session.workspace,
-                            name: session.environment.name,
-                            path: session.environment.path
-                          }
+                        ? { ...session.workspace, path: session.environment.path }
                         : session.workspace
                     }
                     workspaceId={session.workspace?.type === 'system' ? null : session.workspaceId}
@@ -1290,7 +1287,10 @@ function AgentChatLayout({
       isMessageHistoryLoading={isMessageHistoryLoading}
       workspaceId={sessionSnapshot?.workspaceId}
       workspacePath={sessionSnapshot ? getSessionWorkingDirectory(sessionSnapshot) : undefined}
-      workspaceName={sessionSnapshot?.environment?.name ?? sessionSnapshot?.workspace?.name}
+      workspaceName={sessionSnapshot?.workspace?.name}
+      environmentName={
+        sessionSnapshot?.environment ? formatWorkspaceEnvironmentName(sessionSnapshot.environment.name) : undefined
+      }
       workspaceType={sessionSnapshot?.workspace?.type}
       messages={messages}
       hasOlder={hasOlder}
