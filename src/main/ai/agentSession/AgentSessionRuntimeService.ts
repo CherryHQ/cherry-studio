@@ -21,6 +21,11 @@ import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
 import { type IdleShellWakeupClaim, type ShellWakeupOwner } from '@main/ai/agentSession/shellCompletion'
 import {
+  createToolMediaBackfillJobHandler,
+  enqueueToolMediaBackfill,
+  TOOL_MEDIA_BACKFILL_JOB
+} from '@main/ai/agentSession/tasks/toolMediaBackfillJobHandler'
+import {
   externalizePersistedAgentSessionToolMedia,
   hasInlineToolOutputMedia
 } from '@main/ai/contextBuild/toolMediaStore'
@@ -719,6 +724,7 @@ export class AgentSessionRuntimeService extends BaseService {
 
   protected override onAllReady(): Promise<void> {
     this.recoveryDue = true
+    enqueueToolMediaBackfill()
     return this.resumeRecovery().finally(() => this.startupRecovery.resolve())
   }
 
@@ -776,6 +782,7 @@ export class AgentSessionRuntimeService extends BaseService {
     // Populate the AI runtime driver registry at a controlled lifecycle point (WhenReady, before
     // any agent session runs) instead of relying on an import-time side effect.
     registerRuntimeDrivers()
+    application.get('JobManager').registerHandler(TOOL_MEDIA_BACKFILL_JOB, createToolMediaBackfillJobHandler())
     this.blockedRecovery = await relocateSystemWorkspaces()
     this.registerDisposable(
       application.get('PluginRegistryService').onDidActivate((pluginId) => {
