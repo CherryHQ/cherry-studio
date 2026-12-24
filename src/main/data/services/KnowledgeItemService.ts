@@ -1026,6 +1026,7 @@ export class KnowledgeItemService {
           id: knowledgeItemTable.id,
           type: knowledgeItemTable.type,
           status: knowledgeItemTable.status,
+          data: knowledgeItemTable.data,
           error: knowledgeItemTable.error,
           groupId: knowledgeItemTable.groupId
         })
