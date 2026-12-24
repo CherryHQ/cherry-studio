@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c96f2db6-cbcb-49fe-b9d2-7bfb839f7fd1",
+  "id": "e759f2af-1e32-46e3-a4ff-588143d93be9",
   "prevId": "826f6c7a-5990-4e85-8135-7214d2877755",
   "tables": {
     "agent": {
@@ -2000,6 +2000,15 @@
           "isUnique": false,
           "where": "\"agent_session_message\".\"reply_id\" IS NOT NULL"
         },
+        "agent_session_message_session_pos_idx": {
+          "name": "agent_session_message_session_pos_idx",
+          "columns": [
+            "session_id",
+            "pos"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_message\".\"pos\" IS NOT NULL"
+        },
         "agent_session_message_pending_reply_idx": {
           "name": "agent_session_message_pending_reply_idx",
           "columns": [
@@ -3257,13 +3266,6 @@
         "time_thinking_ms": {
           "name": "time_thinking_ms",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "decode_tps": {
-          "name": "decode_tps",
-          "type": "real",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

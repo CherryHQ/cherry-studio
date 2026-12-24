@@ -1,17 +1,48 @@
 import { platform } from '@renderer/utils/platform'
-import { AGENT_RUNTIME_CAPABILITIES, type AgentRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
-import { CLAUDE_KNOWLEDGE_TOOL_NAMES } from '@shared/ai/claudecode/toolRegistry'
+import { getAgentNativeTools } from '@shared/ai/agentNativeTools'
+import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import {
+  BUILTIN_PLUGIN_TOOL_CATALOG,
+  BUILTIN_PLUGIN_TOOL_GROUPS,
+  type BuiltinPluginToolPreference
+} from '@shared/ai/builtinPluginTools'
+import type { ClaudeToolCategory } from '@shared/ai/claudecode/toolRegistry'
+import { buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentType } from '@shared/data/types/agent'
+import type { SettingsPath } from '@shared/data/types/settingsPath'
 
-const knowledgeTools = AGENT_RUNTIME_CAPABILITIES['claude-code']
-  .builtinTools()
-  .filter((tool) => CLAUDE_KNOWLEDGE_TOOL_NAMES.has(tool.id))
+export interface AgentBuiltinToolRow {
+  id: string
+  pluginId?: string
+  labelKey: string
+  descriptionKey: string
+  labelFallback?: string
+  descriptionFallback?: string
+  category?: ClaudeToolCategory
+  kind?: 'group'
+  groupTitleKey?: string
+  preference?: BuiltinPluginToolPreference
+  settingsPath?: SettingsPath
+}
 
-/** Settings catalog for the runtime and the agent's configured knowledge bindings. */
-export function getAgentBuiltinTools(agentType: AgentType, hasKnowledgeScope: boolean) {
-  const caps: AgentRuntimeCapabilities = AGENT_RUNTIME_CAPABILITIES[agentType]
-  const tools = caps.builtinTools(platform)
-  if (!caps.knowledgeBases) return tools
-  if (!hasKnowledgeScope) return tools.filter((tool) => !CLAUDE_KNOWLEDGE_TOOL_NAMES.has(tool.id))
-  return [...tools, ...knowledgeTools.filter(({ id }) => !tools.some((tool) => tool.id === id))]
+/** Edit-dialog catalog: runtime-native tools plus tools from Cherry's built-in plugins. */
+export function getAgentBuiltinTools(agentType: AgentType, hasKnowledgeScope: boolean): AgentBuiltinToolRow[] {
+  const caps = AGENT_RUNTIME_CAPABILITIES[agentType]
+  const native: AgentBuiltinToolRow[] = getAgentNativeTools(agentType, platform)
+  if (!caps.mcp && !caps.knowledgeBases) return native
+
+  const groups: AgentBuiltinToolRow[] = BUILTIN_PLUGIN_TOOL_GROUPS.map((group) => ({ ...group }))
+  const pluginTools: AgentBuiltinToolRow[] = BUILTIN_PLUGIN_TOOL_CATALOG.filter(
+    (entry) => entry.exposure === 'user' && (hasKnowledgeScope || !entry.requiresKnowledgeScope)
+  ).map((entry) => ({
+    id: buildRawMcpToolName(entry.server, entry.tool),
+    labelKey: entry.labelKey ?? `agent.tools.builtin.${entry.tool}.label`,
+    descriptionKey: entry.descriptionKey ?? `agent.tools.builtin.${entry.tool}.description`,
+    labelFallback: entry.tool,
+    category: entry.category,
+    preference: entry.preference,
+    settingsPath: entry.settingsPath
+  }))
+
+  return [...groups, ...native, ...pluginTools]
 }
