@@ -1,5 +1,6 @@
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { APICallError, type LanguageModelMiddleware } from 'ai'
+import { isPlainObject } from 'es-toolkit'
 
 import { definePlugin, isContextOverflowError } from '@cherrystudio/ai-core'
 import { getSafeProviderErrorMessage, ProviderContextOverflowError } from '@shared/ai/providerError'
@@ -29,6 +30,60 @@ function isCloudQuotaExhausted(error: unknown): error is APICallError {
   }
 }
 
+const permanentRequestShapePatterns = [
+  /\b(?:is\s+)?(?:not\s+supported|unsupported)\s+(?:by|for|in)\s+[a-z0-9_.-]+(?:[- ]compatible)?\s+conversion\b/i,
+  /\b(?:unsupported|unrecognized|invalid)\s+[\w"'`.-]+(?:\s+[\w"'`.-]+){0,6}\s+(?:by|for|in)\s+[a-z0-9_.-]+(?:[- ]compatible)?\s+conversion\b/i,
+  /\b(?:(?:claude|anthropic|openai|gemini|google|provider|server[- ]side|built[- ]?in)\s+)*tool\s+type\s+["'`]?[a-z0-9_.:-]+["'`]?\s+(?:is\s+)?(?:not\s+supported|unsupported|invalid|unknown|unrecognized)\b/i,
+  /\b(?:unsupported|unknown|unrecognized|invalid)\s+(?:(?:claude|anthropic|openai|gemini|google|provider|server[- ]side|built[- ]?in)\s+)*tool\s+type\b/i
+]
+
+function extractProviderErrorMessages(error: APICallError): string[] {
+  const messages: string[] = []
+  function add(value: unknown) {
+    if (typeof value === 'string' && value) {
+      messages.push(
+        value
+          .slice(0, 4_096)
+          .replace(/[“”]/g, '"')
+          .replace(/[‘’]/g, "'")
+      )
+    }
+  }
+
+  function addFields(payload: unknown) {
+    if (!isPlainObject(payload)) return
+    if (isPlainObject(payload.error)) add(payload.error.message)
+    add(payload.message)
+    if (isPlainObject(payload.detail)) {
+      if (isPlainObject(payload.detail.error)) add(payload.detail.error.message)
+      add(payload.detail.message)
+    }
+    add(payload.msg)
+    add(payload.detail)
+    add(payload.error)
+  }
+
+  add(error.message)
+  add(getSafeProviderErrorMessage(error))
+  addFields(error.data)
+  const body = error.responseBody
+  if (body && body.length <= 16_384) {
+    try {
+      addFields(JSON.parse(body))
+    } catch {
+      add(body)
+    }
+  }
+  return messages
+}
+
+export function isPermanentRequestShapeRejection(error: unknown): error is APICallError {
+  if (!APICallError.isInstance(error) || (error.statusCode !== 500 && error.statusCode !== 501)) return false
+  return extractProviderErrorMessages(error).some((message) =>
+    permanentRequestShapePatterns.some((pattern) => pattern.test(message))
+  )
+}
+
 export function normalizeProviderError(error: unknown): unknown {
   if (
     error instanceof TypeError &&
@@ -42,8 +97,8 @@ export function normalizeProviderError(error: unknown): unknown {
     })
   }
   // Replaying accepted work risks duplication, and transient retries cannot replenish quota.
-  if (isCloudGenerationConflict(error) || isCloudQuotaExhausted(error)) {
-    return new APICallError({ ...error, message: error.message, isRetryable: false })
+  if (isCloudGenerationConflict(error) || isCloudQuotaExhausted(error) || isPermanentRequestShapeRejection(error)) {
+    return new APICallError({ ...error, message: error.message, cause: error.cause, isRetryable: false })
   }
   if (error instanceof ProviderContextOverflowError || !isContextOverflowError(error)) return error
 

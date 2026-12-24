@@ -3,7 +3,7 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, generateText, type ModelMessage, wrapLanguageModel } from 'ai'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { resolveLanguageModel } from '@cherrystudio/ai-core'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
@@ -1762,4 +1762,101 @@ describe('createRetryableWrap', () => {
       })
     }
   )
+})
+
+describe('same-model request shape rejections', () => {
+  const message = 'Claude server-side tool type "web_search_20250305" is not supported by OpenAI-compatible conversion'
+  const retryPolicy = policy({ backoffEnabled: true })
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it.each(['doStream', 'doGenerate', 'SDK generateText'] as const)(
+    'sends a conversion rejection only once through %s',
+    async (method) => {
+      const fetch = vi.fn(async () => Response.json({ error: { message } }, { status: 500 }))
+      const provider = createOpenAICompatible({ name: 'relay', baseURL: 'https://relay.test/v1', fetch })
+      const model = wrapLanguageModel({
+        model: provider.chatModel('chat'),
+        middleware: providerErrorBoundaryMiddleware
+      })
+      const onRetryEvent = vi.fn()
+      const wrap = createRetryableWrap({ fallbacks: [], retryPolicy, onRetryEvent })!
+      const result =
+        method === 'SDK generateText'
+          ? generateText({ model, prompt: 'Hello', maxRetries: 2 })
+          : wrap(model)[method]({ prompt: [] })
+      const failure = Promise.resolve(result).catch(getTerminalModelError)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(onRetryEvent).not.toHaveBeenCalledWith(expect.objectContaining({ state: 'retrying' }))
+      expect(await failure).toMatchObject({ statusCode: 500, isRetryable: false })
+    }
+  )
+
+  it.each(['doStream', 'doGenerate'] as const)(
+    'stops a bare model after one conversion rejection in %s',
+    async (method) => {
+      const request = vi.fn().mockRejectedValue(budgetError(message, {}, 500))
+      const wrap = createRetryableWrap({ fallbacks: [], retryPolicy })!
+      const failure = Promise.resolve(
+        wrap(makeFakeLanguageModel('chat', request, request))[method]({ prompt: [] })
+      ).catch(getTerminalModelError)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(await failure).toMatchObject({ statusCode: 500, message })
+    }
+  )
+
+  it('stops on a conversion rejection before the first content part', async () => {
+    const doStream = vi.fn(async () => streamResult([{ type: 'error', error: budgetError(message, {}, 500) }]))
+    const model = wrapLanguageModel({
+      model: makeFakeLanguageModel('chat', vi.fn(), doStream),
+      middleware: providerErrorBoundaryMiddleware
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy })!
+    const result = await wrap(model).doStream({ prompt: [] })
+    const collected = collectStream(result.stream)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(doStream).toHaveBeenCalledTimes(1)
+    expect(await collected).toContainEqual({
+      type: 'error',
+      error: expect.objectContaining({ statusCode: 500, isRetryable: false })
+    })
+  })
+
+  it.each([
+    [400, 'Bad request', [0]],
+    [429, 'Rate limited', [0, 1600, 3200]],
+    [500, 'Internal Server Error', [0, 2000, 6000]],
+    [503, 'Upstream server error', [0, 2000, 6000]],
+    [undefined, 'Network error', [0, 2000, 6000]]
+  ] as const)('preserves attempt timing for %s %s', async (statusCode, reason, expected) => {
+    const attempts: number[] = []
+    const start = Date.now()
+    const request = vi.fn(async () => {
+      attempts.push(Date.now() - start)
+      throw new APICallError({
+        url: 'https://relay.test/v1',
+        requestBodyValues: {},
+        message: reason,
+        statusCode,
+        responseHeaders: statusCode === 429 ? { 'retry-after': '1.6' } : undefined,
+        isRetryable: statusCode === undefined ? true : undefined
+      })
+    })
+    const model = wrapLanguageModel({
+      model: makeFakeLanguageModel('chat', request),
+      middleware: providerErrorBoundaryMiddleware
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy })!
+    const failure = Promise.resolve(wrap(model).doGenerate({ prompt: [] })).catch(getTerminalModelError)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(attempts).toEqual(expected)
+    expect(await failure).toMatchObject({ message: reason })
+  })
 })
