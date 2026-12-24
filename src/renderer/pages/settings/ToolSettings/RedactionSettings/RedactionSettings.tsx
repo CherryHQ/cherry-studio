@@ -7,7 +7,9 @@ import { SettingsContentColumn, SettingsPageHeader } from '@renderer/components/
 import { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
 import type { RedactionRetentionDays } from '@shared/data/types/redaction'
 
+import { MechanismDemoCard } from './MechanismDemoCard'
 import { OverviewHeroCard } from './OverviewHeroCard'
+import { RedactionFlowDiagram } from './RedactionFlowDiagram'
 import { RulesConfigTab } from './RulesConfigTab'
 
 type RedactionTab = 'overview' | 'config'
@@ -57,7 +59,9 @@ export function RedactionSettings() {
               onDaysChange={setOverviewDays}
               enabled={settings.enabled}
               onToggleEnabled={(checked) => void controller.setEnabled(checked)}
+              flowSlot={<RedactionFlowDiagram edges={overview?.flowEdges ?? []} />}
             />
+            <MechanismDemoCard />
           </div>
         </TabsContent>
 
