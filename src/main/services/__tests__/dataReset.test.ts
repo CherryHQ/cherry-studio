@@ -283,6 +283,7 @@ function stubFs(listing: string[] | Error = DEFAULT_LISTING) {
 
   const realpathSync = Object.assign(vi.fn(), { native: realpathNativeMock })
   const fsMock = {
+    existsSync: (file: string) => fsCtl.files.has(file),
     appendFileSync: appendFileSyncMock,
     readdirSync: readdirSyncMock,
     rmSync: rmSyncMock,
