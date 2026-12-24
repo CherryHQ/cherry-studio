@@ -97,6 +97,7 @@ import { TopicMessageProjection } from './TopicMessageProjection'
 import type { AiStreamSource } from './types'
 import type {
   ActiveStream,
+  AgentPartChange,
   AiStreamManagerConfig,
   CherryUIMessage,
   ConversationCompletedEvent,
@@ -125,6 +126,20 @@ function isMeaningfulPart(part: CherryMessagePart): boolean {
     case 'source-document':
       return part.title.length > 0
     default:
+      return false
+  }
+}
+
+function isMeaningfulPartChange(change: AgentPartChange): boolean {
+  switch (change.type) {
+    case 'part-append':
+      return change.text.length > 0
+    case 'part-correct':
+    case 'part-add':
+    case 'part-put':
+      return isMeaningfulPart(change.part)
+    case 'part-open':
+    case 'part-finish':
       return false
   }
 }
@@ -2547,6 +2562,7 @@ export class AiStreamManager extends BaseService {
       exec.startupDeadline = { deadline, reason, expired: false, agentSessionId: runtime.sessionId }
     }
     const deadline = exec.startupDeadline?.deadline
+    const preparationPhases = new Set<string>()
     const snapshotApprovalToolCallIds = new Set<string>()
     let approvalPreparation = false
     const syncApprovalPreparation = () => {
@@ -2584,6 +2600,7 @@ export class AiStreamManager extends BaseService {
     }
     const finishToolApproval = (toolCallId: string) => {
       exec.pendingApprovalToolCallIds?.delete(toolCallId)
+      snapshotApprovalToolCallIds.delete(toolCallId)
       exec.runtimeTiming.finishApproval({ toolCallId })
     }
     const publishMessage = (message: CherryUIMessage) => {
@@ -2596,7 +2613,9 @@ export class AiStreamManager extends BaseService {
           }
         }
       }
-      if (exec.sourceKind === 'messages' && message.parts.some(isMeaningfulPart)) deadline?.notifyOutput()
+      if (exec.sourceKind === 'messages' && preparationPhases.size === 0 && message.parts.some(isMeaningfulPart)) {
+        deadline?.notifyOutput()
+      }
       const current = withResolvedApprovals(withCompactionAnchors(message, exec), exec)
       if (exec.sourceKind !== 'messages') exec.finalMessage = current
       this.projections.get(topicId)?.accumulate(modelId, exec.attemptId, current)
@@ -2618,19 +2637,16 @@ export class AiStreamManager extends BaseService {
         ...request,
         requestOptions: { ...request.requestOptions, signal },
         runtimeTimingSink: exec.runtimeTiming.sink,
-        preparationSink: (() => {
-          const phases = new Set<string>()
-          return (phase, active) => {
-            if (exec.terminalClaimed || phases.has(phase) === active) return
-            if (active) {
-              phases.add(phase)
-              deadline?.beginPreparation('preparation')
-            } else {
-              phases.delete(phase)
-              deadline?.endPreparation('preparation')
-            }
+        preparationSink: (phase, active) => {
+          if (exec.terminalClaimed || preparationPhases.has(phase) === active) return
+          if (active) {
+            preparationPhases.add(phase)
+            deadline?.beginPreparation('preparation')
+          } else {
+            preparationPhases.delete(phase)
+            deadline?.endPreparation('preparation')
           }
-        })(),
+        },
         // Compaction runs deep inside param-build / the tool loop, where the
         // turn's chunk sink isn't reachable; hand it down as a closure (same
         // shape as runtimeTimingSink) so the UI can show "compacting".
@@ -2721,6 +2737,7 @@ export class AiStreamManager extends BaseService {
         },
         (change) => {
           if (exec.terminalClaimed) return
+          if (preparationPhases.size === 0 && isMeaningfulPartChange(change)) deadline?.notifyOutput()
           resetIdle()
           const active = this.activeStreams.get(topicId)
           const projection = this.projections.get(topicId)

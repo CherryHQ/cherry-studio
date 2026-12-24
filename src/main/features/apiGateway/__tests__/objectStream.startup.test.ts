@@ -5,13 +5,16 @@ import type { StreamListener } from '@main/ai/streamManager/types'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { createUniqueModelId, ENDPOINT_TYPE } from '@shared/data/types/model'
 
-const { mockStreamPrompt, mockAbort, mockGetProvider, mockListModels, captured } = vi.hoisted(() => ({
-  mockStreamPrompt: vi.fn(),
-  mockAbort: vi.fn(),
-  mockGetProvider: vi.fn(),
-  mockListModels: vi.fn(),
-  captured: { listener: undefined as StreamListener | undefined }
-}))
+const { mockStreamPrompt, mockNotifyUpstreamOutput, mockAbort, mockGetProvider, mockListModels, captured } = vi.hoisted(
+  () => ({
+    mockStreamPrompt: vi.fn(),
+    mockNotifyUpstreamOutput: vi.fn(),
+    mockAbort: vi.fn(),
+    mockGetProvider: vi.fn(),
+    mockListModels: vi.fn(),
+    captured: { listener: undefined as StreamListener | undefined }
+  })
+)
 
 vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => 'global' }))
 
@@ -72,7 +75,11 @@ beforeEach(() => {
   mockStreamPrompt.mockImplementation((opts: { listener: StreamListener }) => {
     captured.listener = opts.listener
   })
-  MockApplicationUtils.setService('AiStreamManager', { streamPrompt: mockStreamPrompt, abort: mockAbort })
+  MockApplicationUtils.setService('AiStreamManager', {
+    streamPrompt: mockStreamPrompt,
+    notifyUpstreamOutput: mockNotifyUpstreamOutput,
+    abort: mockAbort
+  })
 })
 
 afterEach(() => MockApplicationUtils.resetServices())
@@ -505,5 +512,50 @@ describe('createGatewayObjectTransports (tool-input-error & file startup commitm
       await expect(collectEvents(response.events)).rejects.toThrow()
       expect(listener.isAlive?.()).toBe(false)
     }
+  })
+
+  it('reports buffered meaningful tool-input-delta chunks on google-generative-ai and ignores non-output chunks', async () => {
+    const transports = createGatewayObjectTransports({
+      agentContext: {
+        ...agentContext,
+        resolveUsage: () => ({
+          agentSessionId: 'session-1',
+          assistantMessageId: 'assistant-1',
+          source: null
+        })
+      }
+    })
+    const pending = transports['google-generative-ai']({ model: 'openai:gpt-4', contents: [] }, {})
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const listener = captured.listener!
+
+    for (const chunk of [
+      { type: 'start' as const },
+      { type: 'text-start' as const, id: 't1' },
+      { type: 'text-delta' as const, id: 't1', delta: '' },
+      { type: 'tool-input-delta' as const, toolCallId: 'call-1', inputTextDelta: '' },
+      { type: 'data-status' as const, data: { status: 'retrying' } }
+    ]) {
+      listener.onChunk(chunk)
+    }
+    expect(mockNotifyUpstreamOutput).not.toHaveBeenCalled()
+
+    listener.onChunk({ type: 'tool-input-start', toolCallId: 'call-1', toolName: 'Write' })
+    listener.onChunk({ type: 'tool-input-delta', toolCallId: 'call-1', inputTextDelta: '{"content":"part' })
+    expect(mockNotifyUpstreamOutput).toHaveBeenCalledTimes(1)
+    expect(mockNotifyUpstreamOutput).toHaveBeenCalledWith({
+      agentSessionId: 'session-1',
+      assistantMessageId: 'assistant-1'
+    })
+
+    listener.onChunk({
+      type: 'tool-input-available',
+      toolCallId: 'call-1',
+      toolName: 'Write',
+      input: { content: 'part' }
+    })
+    const response = await waitStartup(pending)
+    await listener.onDone({} as any)
+    await collectEvents(response.events)
   })
 })

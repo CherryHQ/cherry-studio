@@ -72,7 +72,7 @@ test('Agent turns fail visibly when headers arrive without meaningful output', a
     const created = await page.evaluate(
       ({ name, model }) =>
         window.api.ipcApi.request('ai.agent.create', {
-          type: 'pi',
+          type: 'pi-durable',
           name,
           model,
           instructions: 'Answer briefly without using tools.'

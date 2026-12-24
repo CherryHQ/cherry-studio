@@ -3923,6 +3923,7 @@ describe('AiStreamManager', () => {
           kind === 'chunks'
             ? chunks.enqueue(chunk)
             : messages.enqueue({ type: 'control', chunk: chunk as AgentControlChunk }),
+        part: (change: AgentPartChange) => content.fire(change),
         parts: (parts: CherryUIMessage['parts']) => {
           entries = parts.map((payload, pos) => ({
             partId: `part-${pos}`,
@@ -4582,6 +4583,245 @@ describe('AiStreamManager', () => {
         expect(listener.pausedResults).toHaveLength(0)
       }
     )
+
+    it('retires a messages deadline on live part-open/part-append without snapshots or controls', async () => {
+      const input = feed('messages')
+      const controller = new AbortController()
+      const listener = launch(input.source, agentRequest(), controller)
+      await vi.advanceTimersByTimeAsync(1_000)
+      input.part({ type: 'part-open', partId: 'p1', kind: 'text', messageId: 'reply', pos: 0 })
+      input.part({ type: 'part-append', partId: 'p1', text: 'working...' })
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(controller.signal.aborted).toBe(false)
+      expect(listener.errorResults).toHaveLength(0)
+      expect(listener.pausedResults).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(30 * 60_000 - 90_000)
+      expect(controller.signal.aborted).toBe(false)
+      expect(listener.errorResults).toHaveLength(0)
+      expect(listener.pausedResults).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(90 * 60_000 - 1)
+      expect(listener.pausedResults).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(1)
+      await flushUntil(() => listener.pausedResults.length === 1)
+      expect(listener.errorResults).toHaveLength(0)
+      expect(listener.doneResults).toHaveLength(0)
+    })
+
+    it('does not disarm startup on non-meaningful live part changes', async () => {
+      const input = feed('messages')
+      const listener = launch(input.source)
+      await flushUntil(() => startupExecution().sourceKind === 'messages')
+      const nonMeaningful: AgentPartChange[] = [
+        { type: 'part-open', partId: 't1', kind: 'text', messageId: 'reply', pos: 0 },
+        { type: 'part-open', partId: 'r1', kind: 'reasoning', messageId: 'reply', pos: 1 },
+        { type: 'part-append', partId: 't1', text: '' },
+        { type: 'part-finish', partId: 't1' },
+        { type: 'part-correct', partId: 't1', part: { type: 'text', text: '' } },
+        { type: 'part-correct', partId: 'r1', part: { type: 'reasoning', text: '' } },
+        {
+          type: 'part-add',
+          partId: 'd1',
+          archiveMessageId: 'reply',
+          placement: { messageId: 'reply', pos: 2 },
+          part: { type: 'data-clear', data: {} }
+        },
+        {
+          type: 'part-put',
+          partId: 'd1',
+          archiveMessageId: 'reply',
+          part: { type: 'data-clear', data: {} }
+        },
+        {
+          type: 'part-add',
+          partId: 'tool-stream',
+          archiveMessageId: 'reply',
+          placement: { messageId: 'reply', pos: 3 },
+          part: {
+            type: 'dynamic-tool',
+            toolName: 'Read',
+            toolCallId: 'call-1',
+            state: 'input-streaming',
+            input: undefined
+          }
+        },
+        {
+          type: 'part-put',
+          partId: 'tool-approval',
+          archiveMessageId: 'reply',
+          part: {
+            type: 'dynamic-tool',
+            toolName: 'Read',
+            toolCallId: 'call-2',
+            state: 'approval-requested',
+            input: {},
+            approval: { id: 'approval' }
+          }
+        }
+      ]
+      for (const change of nonMeaningful) input.part(change)
+      await vi.advanceTimersByTimeAsync(90_000)
+      await flushUntil(() => listener.errorResults.length === 1)
+      expectTimeout(listener)
+    })
+
+    it.each<[string, AgentPartChange]>([
+      ['part-correct text', { type: 'part-correct', partId: 't1', part: { type: 'text', text: ' ' } }],
+      ['part-correct reasoning', { type: 'part-correct', partId: 'r1', part: { type: 'reasoning', text: 'thought' } }],
+      [
+        'part-add dynamic-tool input-available',
+        {
+          type: 'part-add',
+          partId: 'tool-1',
+          archiveMessageId: 'reply',
+          placement: { messageId: 'reply', pos: 0 },
+          part: { type: 'dynamic-tool', toolName: 'Read', toolCallId: 'call-1', state: 'input-available', input: {} }
+        }
+      ],
+      [
+        'part-put dynamic-tool output-available',
+        {
+          type: 'part-put',
+          partId: 'tool-1',
+          archiveMessageId: 'reply',
+          part: {
+            type: 'dynamic-tool',
+            toolName: 'Read',
+            toolCallId: 'call-1',
+            state: 'output-available',
+            input: {},
+            output: ''
+          }
+        }
+      ],
+      [
+        'part-add dynamic-tool input-streaming with input',
+        {
+          type: 'part-add',
+          partId: 'tool-2',
+          archiveMessageId: 'reply',
+          placement: { messageId: 'reply', pos: 1 },
+          part: { type: 'dynamic-tool', toolName: 'Read', toolCallId: 'call-2', state: 'input-streaming', input: null }
+        }
+      ],
+      [
+        'part-add file',
+        {
+          type: 'part-add',
+          partId: 'f1',
+          archiveMessageId: 'reply',
+          placement: { messageId: 'reply', pos: 2 },
+          part: { type: 'file', mediaType: 'text/plain', url: 'data:text/plain,hello' }
+        }
+      ],
+      [
+        'part-add source-url',
+        {
+          type: 'part-add',
+          partId: 'su1',
+          archiveMessageId: 'reply',
+          placement: { messageId: 'reply', pos: 3 },
+          part: { type: 'source-url', sourceId: 's', url: 'https://example.com' }
+        }
+      ],
+      [
+        'part-put source-document',
+        {
+          type: 'part-put',
+          partId: 'sd1',
+          archiveMessageId: 'reply',
+          part: { type: 'source-document', sourceId: 'd', mediaType: 'text/plain', title: 'Document' }
+        }
+      ],
+      [
+        'part-put with terminalPatch',
+        {
+          type: 'part-put',
+          partId: 'tool-3',
+          archiveMessageId: 'reply',
+          part: {
+            type: 'dynamic-tool',
+            toolName: 'Read',
+            toolCallId: 'call-3',
+            state: 'output-available',
+            input: {},
+            output: 'ok'
+          },
+          terminalPatch: {
+            type: 'part-tool-terminal',
+            partId: 'tool-3',
+            delta: { toolCallId: 'call-3', terminalId: 'term-1', drop: 0, append: 'ok', truncated: false }
+          }
+        }
+      ]
+    ])('disarms startup on meaningful live %s', async (_label, change) => {
+      const input = feed('messages')
+      const listener = launch(input.source)
+      await flushUntil(() => startupExecution().sourceKind === 'messages')
+      input.part(change)
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(listener.errorResults).toHaveLength(0)
+      expect(listener.pausedResults).toHaveLength(0)
+      input.close()
+      await flushUntil(() => listener.doneResults.length === 1)
+    })
+
+    it('ignores live part-append and snapshot output during compaction preparation', async () => {
+      const input = feed('messages')
+      const controller = new AbortController()
+      const listener = launch(input.source, agentRequest(), controller)
+      await flushUntil(() => startupExecution().sourceKind === 'messages')
+      const sink = mockStreamText.mock.calls[0][0].preparationSink!
+      await vi.advanceTimersByTimeAsync(40_000)
+      sink('compaction', true)
+      input.part({ type: 'part-append', partId: 'p1', text: 'compaction summary' })
+      input.parts([{ type: 'text', text: 'compaction summary' }])
+      await vi.advanceTimersByTimeAsync(100_000)
+      expect(listener.errorResults).toHaveLength(0)
+      expect(controller.signal.aborted).toBe(false)
+      sink('compaction', false)
+      await vi.advanceTimersByTimeAsync(49_999)
+      expect(listener.errorResults).toHaveLength(0)
+      expect(controller.signal.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await flushUntil(() => listener.errorResults.length === 1)
+      expectTimeout(listener)
+    })
+
+    it.each<[string, AgentPartChange]>([
+      [
+        'part-put output-available',
+        {
+          type: 'part-put',
+          partId: 'tool',
+          archiveMessageId: 'reply',
+          part: {
+            type: 'dynamic-tool',
+            toolName: 'Read',
+            toolCallId: 'call',
+            state: 'output-available',
+            input: {},
+            output: 'ok'
+          }
+        }
+      ],
+      ['part-append text', { type: 'part-append', partId: 'p1', text: 'resumed' }]
+    ])('disarms startup on live %s while suspended only by snapshot approval', async (_label, change) => {
+      const input = feed('messages')
+      const listener = launch(input.source)
+      await vi.advanceTimersByTimeAsync(30_000)
+      input.parts(approvalParts)
+      await vi.advanceTimersByTimeAsync(1_000)
+      const notifyOutput = vi.spyOn(startupExecution().startupDeadline!.deadline, 'notifyOutput')
+      input.part(change)
+      expect(notifyOutput).toHaveBeenCalledTimes(1)
+      // Clear snapshot suspension so survival proves the live change disarmed the deadline.
+      input.parts([])
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(listener.errorResults).toHaveLength(0)
+      expect(listener.pausedResults).toHaveLength(0)
+      input.close()
+      await flushUntil(() => listener.doneResults.length === 1)
+    })
   })
 
   describe('idle timeout', () => {

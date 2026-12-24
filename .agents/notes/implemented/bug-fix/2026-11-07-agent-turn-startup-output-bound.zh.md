@@ -14,9 +14,9 @@ Status: implemented
 
 `AiStreamManager` 仅为 `runtime.kind === 'agent-session'` 且没有显式 `requestOptions.timeout` 的执行提供首次有效输出前的 90 秒预算。单调时钟起点为执行的 `startedAt`，包含执行循环设置截止计时器之前已经流逝的时间。数据源获取和消费都与中止信号竞争；迟到的数据源会被取消而不被消费，不配合取消的操作不能延迟可见失败。
 
-明确的有效输出白名单接受非空且不裁剪空白的文本、推理和工具输入增量；工具输入、审批控制和结果事件，包括合法的空输入或空结果；以及可用的文件或来源 URL、文档标题。权威消息部分采用对应内容检查。管理控制、边界、空的开始事件或骨架、`data-*` 部分和心跳都不会终止启动计时。正常完成的空响应仍为成功。有效输出永久终止启动计时，保留既有空闲策略。
+明确的有效输出白名单接受非空且不裁剪空白的文本、推理和工具输入增量；工具输入、审批控制和结果事件，包括合法的空输入或空结果；以及可用的文件或来源 URL、文档标题。消息源对权威快照和实时 `AgentPartChange` 事件（`part-append`、`part-correct`、`part-add`、`part-put`）采用对应内容检查，同时忽略 `part-open`、`part-finish`、空载荷、`data-*` 部分、无输入的 `input-streaming` 以及仅投影的 `approval-requested` 部分。管理控制、边界、空的开始事件或骨架、`data-*` 部分和心跳都不会终止启动计时。正常完成的空响应仍为成功。有效输出永久终止启动计时，保留既有空闲策略。
 
-原生智能体推理穿过进程内网关时，线协议无法表达的上游进度（增量工具参数）会在进程内回传给持有启动期限的执行。网关与执行侧共用同一有效输出判定表，避免仍在产出的模型因协议转换缓冲而被误判超时。准备阶段的推理（回复之前跑的压缩摘要）因此不会解除期限：预算被准备阶段暂停期间到达的进度一律不计，准备结束后续用剩余预算。
+原生智能体推理穿过进程内网关（包括 HTTP 代理流和对象传输）时，线协议无法表达的上游进度（增量工具参数）会在进程内回传给持有启动期限的执行。网关与执行侧共用同一有效输出判定表，避免仍在产出的模型因协议转换缓冲而被误判超时。准备阶段的推理（回复之前跑的压缩摘要）因此不会解除期限：连接或压缩准备阶段暂停预算期间到达的进度一律不计（涵盖上游通知及消息源的实时/快照输出），准备结束后续用剩余预算。
 
 连接建立、压缩和待处理审批暂停剩余启动预算。所有重叠或重复的准备阶段共用累计 120 分钟上限；准备结束后继续使用剩余额度，不会刷新预算，累计额度耗尽后即使仍在准备，也恢复倒计时。准备 sink 是可选的进程内回调。权威快照中的 `approval-requested` 仅提供暂停计时所需的工具调用记录：它不算输出、不发布审批、不更改审批计时器，也不创建待处理或已发布的审批锚点。既有控制块路径仍是唯一的审批发布路径。
 
@@ -41,5 +41,7 @@ Status: implemented
 - Regression — `src/main/features/apiGateway/__tests__/proxyStream.startupBoundary.test.ts`：同一次运行里的真实网关与真实 manager——91 条被缓冲的工具参数增量让零 chunk 的智能体执行越过预算仍存活，同一 fixture 在上游无输出时仍在 90 秒到期。
 - Regression — `src/main/ai/streamManager/__tests__/AiStreamManager.test.ts`：受限的数据源获取和消费、有效输出、仅快照审批的暂停且不发布、不改变计时、不留下终态锚点、真实审批发布且快照不重复发布、错误分类、单次终态派发、迟到数据源取消、显式覆盖值以及输出后的空闲行为。
 - Regression — `src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.handoff.test.ts`：连接及压缩的成对报告、重放和清理、错误持久化以及原生关闭归属。
+- Regression — `src/main/ai/streamManager/__tests__/AiStreamManager.test.ts`：在无快照且无控制块时，实时 `AgentPartChange`（`onPartChange`）通过 `part-open`/`part-append`、`part-correct`、`part-add` 和 `part-put`（含 `terminalPatch`）解除启动期限；非有效实时 patch 仍在 90 秒超时；压缩准备期间忽略实时 `part-append` 与快照输出，而仅由审批快照暂停时实时 `part-put`（`output-available`）或 `part-append` 仍可解除期限。
+- Regression — `src/main/features/apiGateway/__tests__/objectStream.startup.test.ts`：对象传输网关请求将缓冲的有效 `tool-input-delta` 块连同会话和助手身份上报给 `notifyUpstreamOutput`，并忽略非输出块。
 - Regression — `src/main/utils/__tests__/withIdleTimeout.test.ts`：首个读取一直等待及既有逐项空闲契约；`src/main/ai/runtime/aiSdk/loop/__tests__/agentLoop.test.ts` 和 `src/main/features/apiGateway/__tests__/proxyStream.stream.test.ts`：受影响调用方的覆盖。两组指定测试分别通过 266 项和 127 项。
-- Electron — `tests/e2e/smoke/agentStartupOutputBound.test.ts`：在隔离 profile 下针对已构建应用的真实运行 1.7 分钟通过。真实模拟 SSE 响应在发出响应头和空助手增量后保持打开，Agent 轮次在 90,484 ms 后显示 `An error occurred / Request timed out`，处理中占位符消失，填写但不发送恢复草稿后 Send 可用，随后 5 秒内只观察到一次推理请求。截图与 `{ requestCount: 1, errorText, elapsedMs }` JSON 随运行结果一并留存。
+- Electron — `tests/e2e/smoke/agentStartupOutputBound.test.ts`：已更新为 `type: 'pi-durable'`（匹配当前 Agent schema）并通过 `pnpm typecheck:e2e`。由于当前 worktree 不存在已构建的 `out/` 应用，当前 head 未运行隔离 Electron 冒烟测试（NOT RUN）。
