@@ -322,6 +322,76 @@ describe('GitHubPrRightPanel', () => {
     expect(mockWorkspaceStatus).toHaveBeenCalledTimes(2)
   })
 
+  it('lets an admin choose an allowed merge method for a blocked force merge after confirmation', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ prDefaultMergeMethod: 'squash' }))
+    mockPrDetail.mockResolvedValue(
+      makeDetail({ mergeStateStatus: 'BLOCKED', viewerIsAdmin: true, allowedMergeMethods: ['squash', 'rebase'] })
+    )
+    mockMerge.mockResolvedValueOnce({ ok: true, status: 'merged' })
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('#50')).toBeTruthy())
+
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'pr.merge.button' }).disabled).toBe(false)
+    const rebaseItem = screen.getByRole<HTMLButtonElement>('button', { name: /pr\.merge\.rebase/ })
+    expect(rebaseItem.disabled).toBe(false)
+
+    fireEvent.click(rebaseItem)
+    expect(screen.getByTestId('mock-dialog')).toBeTruthy()
+    expect(screen.getByText(/pr\.merge\.force_confirm_description/)).toBeTruthy()
+    fireEvent.click(screen.getAllByRole('button', { name: 'pr.merge.force_button' }).at(-1)!)
+
+    await waitFor(() =>
+      expect(mockMerge).toHaveBeenCalledWith({
+        workspacePath: '/ws',
+        number: 50,
+        method: 'rebase',
+        deleteBranch: true,
+        expectedRepo: { host: 'github.com', owner: 'CherryHQ', repo: 'cherry-studio' },
+        bypassBranchProtection: true
+      })
+    )
+  })
+
+  it('disables merge methods the repository does not allow during admin force merge', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ prDefaultMergeMethod: 'squash' }))
+    mockPrDetail.mockResolvedValue(
+      makeDetail({ mergeStateStatus: 'BLOCKED', viewerIsAdmin: true, allowedMergeMethods: ['merge'] })
+    )
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('#50')).toBeTruthy())
+
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /pr\.merge\.squash/ }).disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /pr\.merge\.rebase/ }).disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /pr\.merge\.merge/ }).disabled).toBe(false)
+  })
+
+  it('keeps a blocked merge disabled for non-admins', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ prDefaultMergeMethod: 'squash' }))
+    mockPrDetail.mockResolvedValue(
+      makeDetail({ mergeStateStatus: 'BLOCKED', viewerIsAdmin: false, allowedMergeMethods: ['squash', 'rebase'] })
+    )
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('#50')).toBeTruthy())
+
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'pr.merge.button' }).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'pr.merge.force_button' })).toBeNull()
+  })
+
+  it('does not offer admin bypass for a blocked draft PR', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ prDefaultMergeMethod: 'squash' }))
+    mockPrDetail.mockResolvedValue(
+      makeDetail({ isDraft: true, mergeStateStatus: 'BLOCKED', viewerIsAdmin: true, allowedMergeMethods: ['squash'] })
+    )
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('#50')).toBeTruthy())
+
+    expect(screen.queryByRole('button', { name: 'pr.merge.force_button' })).toBeNull()
+  })
+
   it('reports cleanupWarning when PR merge succeeds with local branch cleanup failure', async () => {
     mockWorkspaceStatus.mockResolvedValue(makeStatus({ prDefaultMergeMethod: 'squash' }))
     mockPrDetail.mockResolvedValue(makeDetail({ allowedMergeMethods: ['squash', 'rebase'] }))

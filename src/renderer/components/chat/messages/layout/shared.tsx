@@ -29,7 +29,6 @@ export const MessagesContainer = ({
   $right,
   ...props
 }: ComponentPropsWithoutRef<'div'> & ContainerProps) => {
-  void $right
   return (
     <div
       data-ui="chat.message-list"
@@ -40,7 +39,15 @@ export const MessagesContainer = ({
 }
 
 /** The body is independent of the history, actions and tool state of the surrounding message. */
-export function MessageBody({ bubble, children }: { bubble?: boolean; children: ReactNode }) {
+export function MessageBody({
+  bubble,
+  className,
+  children
+}: {
+  bubble?: boolean
+  className?: string
+  children: ReactNode
+}) {
   const { messageFont, fontSize } = useMessageRenderConfig()
   return (
     <div
@@ -49,7 +56,8 @@ export function MessageBody({ bubble, children }: { bubble?: boolean; children: 
         'message-content-container mt-0 max-w-full',
         bubble
           ? 'self-end rounded-[10px] bg-[var(--chat-user)] px-4 py-2.5 empty:hidden has-[.code-block]:w-full [&_.block-wrapper:last-child>*:last-child]:mb-0! [&_.markdown>p:last-child]:mb-0!'
-          : 'min-h-0'
+          : 'min-h-0',
+        className
       )}
       style={{
         fontFamily: messageFont === 'serif' ? 'var(--font-family-serif)' : 'var(--font-family)',

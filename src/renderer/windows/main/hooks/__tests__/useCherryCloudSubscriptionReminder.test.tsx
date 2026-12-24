@@ -4,7 +4,6 @@ import type { ReactNode } from 'react'
 import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { dataApiService } from '@data/DataApiService'
 import { toast } from '@renderer/services/toast'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type {
@@ -208,85 +207,7 @@ describe('useCherryCloudSubscriptionReminder', () => {
     await act(async () => Promise.resolve())
     expect(toast.success).not.toHaveBeenCalled()
   })
-  async function activateWithAdoption(adopted: boolean, name = 'Auto Router', adoption?: Promise<boolean>) {
-    const fallback = request.getMockImplementation()!
-    request.mockImplementation(async (route, input) =>
-      route === 'cherry_cloud.default_model.adopt'
-        ? { ok: true, data: adoption ? await adoption : adopted }
-        : fallback(route, input)
-    )
-    vi.mocked(dataApiService.get).mockImplementation(async (path: string) =>
-      path === '/models/cherryai-subscription::auto' ? { name } : undefined
-    )
-    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
-    await waitFor(() =>
-      expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
-    )
-    await act(async () => Promise.resolve())
-    defaultModelId = 'cherryai-subscription::auto'
-    mockPreferenceState.set('chat.default_model_id', adopted ? defaultModelId : null)
-    mockPreferenceState.set('feature.translate.model_id', adopted ? defaultModelId : null)
-    mockPreferenceState.set('feature.quick_assistant.model_id', null)
-    plans = paid('Plus')
-    await returnFromBrowser()
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Plus 已生效'))
-    expect(request).toHaveBeenCalledWith('cherry_cloud.default_model.adopt', { modelId: 'cherryai-subscription::auto' })
-  }
-  it('names the adopted model when main reports that a default changed', async () => {
-    await activateWithAdoption(true)
-    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('默认模型已切换为 Auto Router'))
-  })
-  it.each(['', '   '])('names the adopted model by ID when its display name is %j', async (name) => {
-    await activateWithAdoption(true, name)
-    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('默认模型已切换为 auto'))
-  })
-  it('shows no model notice when main reports that no default changed', async () => {
-    await activateWithAdoption(false)
-    await act(async () => Promise.resolve())
-    expect(toast.info).not.toHaveBeenCalled()
-  })
-  it.each([null, 'feature.translate.model_id', 'feature.quick_assistant.model_id'] as const)(
-    'checks defaults again after a delayed model lookup (remaining cloud default: %s)',
-    async (remaining) => {
-      const lookup = Promise.withResolvers<{ name: string }>()
-      vi.mocked(dataApiService.get).mockImplementationOnce(() => lookup.promise)
-      await activateWithAdoption(true)
-      expect(dataApiService.get).toHaveBeenCalledWith('/models/cherryai-subscription::auto')
-      mockPreferenceState.set('chat.default_model_id', 'openai::gpt-4o-mini')
-      mockPreferenceState.set('feature.translate.model_id', 'openai::gpt-4o-mini')
-      if (remaining) mockPreferenceState.set(remaining, defaultModelId)
-      await returnFromBrowser()
-      await act(async () => {
-        lookup.resolve({ name: 'Auto Router' })
-        await lookup.promise
-      })
-
-      if (remaining) expect(toast.info).toHaveBeenCalledWith('默认模型已切换为 Auto Router')
-      else expect(toast.info).not.toHaveBeenCalled()
-      expect(mockPreferenceState.get('chat.default_model_id')).toBe('openai::gpt-4o-mini')
-    }
-  )
-  it.each(['adoption', 'lookup'] as const)(
-    'discards a previous account notice after sign-out during %s',
-    async (stage) => {
-      const adoption = Promise.withResolvers<boolean>()
-      const lookup = Promise.withResolvers<{ name: string }>()
-      if (stage === 'lookup') vi.mocked(dataApiService.get).mockImplementationOnce(() => lookup.promise)
-      await activateWithAdoption(true, 'Auto Router', stage === 'adoption' ? adoption.promise : undefined)
-      status = { phase: 'signed-out', accountId: null, displayName: null, scopeId: 'out', revision: ++revision }
-      act(() => {
-        const next = receipt('initial', false)
-        listeners.forEach((listener) => listener(next))
-      })
-      await act(async () => {
-        adoption.resolve(true)
-        lookup.resolve({ name: 'Auto Router' })
-        await Promise.all([adoption.promise, lookup.promise])
-      })
-      expect(toast.info).not.toHaveBeenCalled()
-    }
-  )
-  it('leaves defaults alone when the account was already paid at sign-in', async () => {
+  it('does not adopt for a paid session that was already signed in when the window opened', async () => {
     defaultModelId = 'cherryai-subscription::auto'
     plans = paid('Plus')
     renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
@@ -296,6 +217,167 @@ describe('useCherryCloudSubscriptionReminder', () => {
     await returnFromBrowser()
     await act(async () => Promise.resolve())
     expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.default_model.adopt')).toBe(false)
+    expect(toast.info).not.toHaveBeenCalled()
+  })
+})
+
+describe('useCherryCloudSubscriptionReminder sign-in default model', () => {
+  const AUTO: UniqueModelId = 'cherryai-subscription::auto'
+  const adoptCalls = () => request.mock.calls.filter(([route]) => route === 'cherry_cloud.default_model.adopt')
+  const emit = (next: CherryCloudAccountReceipt) =>
+    act(() => {
+      listeners.forEach((listener) => listener(next))
+    })
+  // Main resets model facts at sign-in, so the signed-in receipt carries none until the first sync.
+  const withoutModels = (next: CherryCloudAccountReceipt): CherryCloudAccountReceipt => ({
+    ...next,
+    models: { freshness: 'unknown', error: null }
+  })
+
+  beforeEach(() => {
+    status = { phase: 'signed-out', accountId: null, displayName: null, scopeId: 'out', revision: 0 }
+    const fallback = request.getMockImplementation()!
+    request.mockImplementation(async (route, input) =>
+      route === 'cherry_cloud.default_model.adopt' ? { ok: true, data: true } : fallback(route, input)
+    )
+  })
+
+  async function mountSignedOut() {
+    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+    await waitFor(() => expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.get')).toBe(true))
+    await act(async () => Promise.resolve())
+  }
+  async function signIn(scopeId = 'login-1', authorize = true) {
+    if (authorize) {
+      status = { phase: 'authorizing', accountId: null, displayName: null, scopeId: 'out', revision: 0 }
+      emit(withoutModels(receipt('initial', false)))
+    }
+    status = { ...signedIn('account-1'), scopeId }
+    emit(withoutModels(receipt('initial', false)))
+    await waitFor(() =>
+      expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
+    )
+    await act(async () => Promise.resolve())
+  }
+
+  it('silently adopts the catalog default once the first fresh models arrive after a sign-in', async () => {
+    defaultModelId = AUTO
+    await mountSignedOut()
+    expect(adoptCalls()).toHaveLength(0)
+
+    await signIn()
+
+    await waitFor(() => expect(adoptCalls()).toEqual([['cherry_cloud.default_model.adopt', { modelId: AUTO }]]))
+    await returnFromBrowser()
+    await act(async () => Promise.resolve())
+    expect(adoptCalls()).toHaveLength(1)
+    expect(toast.info).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('silently adopts once when a paid account signs in', async () => {
+    defaultModelId = AUTO
+    plans = paid('Plus')
+    await mountSignedOut()
+
+    await signIn()
+
+    await waitFor(() => expect(adoptCalls()).toEqual([['cherry_cloud.default_model.adopt', { modelId: AUTO }]]))
+    await returnFromBrowser()
+    await act(async () => Promise.resolve())
+    expect(adoptCalls()).toHaveLength(1)
+    expect(toast.info).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('keeps a default the user changed while the sign-in waited for fresh models', async () => {
+    mockPreferenceState.set('chat.default_model_id', 'cherryai::qwen')
+    await mountSignedOut()
+    await signIn()
+    mockPreferenceState.set('chat.default_model_id', 'cherryai-subscription::glm-flash')
+    defaultModelId = AUTO
+    await returnFromBrowser()
+    await act(async () => Promise.resolve())
+
+    expect(request.mock.calls.filter(([route]) => route === 'cherry_cloud.account.refresh').length).toBeGreaterThan(1)
+    expect(adoptCalls()).toHaveLength(0)
+  })
+
+  it('does not adopt when the user signs out before the first fresh models arrive', async () => {
+    await mountSignedOut()
+    await signIn()
+    status = { phase: 'signed-out', accountId: null, displayName: null, scopeId: 'out', revision: 0 }
+    emit(withoutModels(receipt('initial', false)))
+    // A late fresh receipt for the abandoned sign-in scope.
+    defaultModelId = AUTO
+    status = { ...signedIn('account-1'), scopeId: 'login-1' }
+    emit(receipt('notification'))
+    await act(async () => Promise.resolve())
+
+    expect(adoptCalls()).toHaveLength(0)
+  })
+
+  it('does not adopt for a session restored after the window first saw it signed out', async () => {
+    defaultModelId = AUTO
+    await mountSignedOut()
+    await signIn('restored', false)
+    await returnFromBrowser()
+    await act(async () => Promise.resolve())
+    expect(adoptCalls()).toHaveLength(0)
+  })
+
+  it('skips the sign-in when its first fresh models report no default', async () => {
+    await mountSignedOut()
+    await signIn()
+    emit({
+      ...receipt('notification'),
+      models: {
+        freshness: 'fresh',
+        observedRevision: revision,
+        value: {
+          entitledModelIds: [],
+          freeModelIds: [],
+          defaultModelId: null,
+          availableModelIds: { agent: [], general: [] },
+          quotaExhaustedModelIds: [],
+          amdActivationRequiredModels: [],
+          signInRequiredModels: [],
+          catalogModelIds: [],
+          gatewayAvailableModelIds: []
+        }
+      }
+    })
+    defaultModelId = AUTO
+    await returnFromBrowser()
+    await act(async () => Promise.resolve())
+    expect(adoptCalls()).toHaveLength(0)
+  })
+
+  it('adopts once, silently, when the first fresh receipt after a sign-in also activates a plan', async () => {
+    await mountSignedOut()
+    await signIn()
+    defaultModelId = AUTO
+    plans = paid('Plus')
+    emit(receipt('notification'))
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Plus 已生效'))
+    expect(adoptCalls()).toEqual([['cherry_cloud.default_model.adopt', { modelId: AUTO }]])
+    expect(toast.info).not.toHaveBeenCalled()
+  })
+
+  it('keeps defaults and shows only the plan notice when a plan activates without a sign-in', async () => {
+    status = signedIn('account-1')
+    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+    await waitFor(() =>
+      expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
+    )
+    await act(async () => Promise.resolve())
+    defaultModelId = AUTO
+    plans = paid('Plus')
+    await returnFromBrowser()
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Plus 已生效'))
+    expect(adoptCalls()).toHaveLength(0)
     expect(toast.info).not.toHaveBeenCalled()
   })
 })

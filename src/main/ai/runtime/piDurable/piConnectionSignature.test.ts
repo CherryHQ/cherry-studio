@@ -491,6 +491,30 @@ describe('capturePiConnectionSnapshot', () => {
     await expect(capturePiConnectionSnapshot('session-1', agent.id)).rejects.toThrow('Invalid Pi session snapshot')
   })
 
+  it('hands the global Context Management threshold to an ordinary session', async () => {
+    const initial = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(initial.compactionPercent).toBe(80)
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.threshold_percent', 60)
+    const lowered = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(lowered.compactionPercent).toBe(60)
+    expect(lowered.signature).not.toBe(initial.signature)
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.threshold_percent', 80)
+  })
+
+  it('leaves the threshold unset while context management or auto-compression is off', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.enabled', false)
+    const compressOff = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(compressOff.compactionPercent).toBeUndefined()
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.enabled', true)
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.enabled', false)
+    const contextOff = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(contextOff.compactionPercent).toBeUndefined()
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.enabled', true)
+  })
+
   it('keeps the object connection when the unrelated HTTP listener changes', async () => {
     const before = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     mocks.gatewayOrigin = 'http://127.0.0.1:9001'

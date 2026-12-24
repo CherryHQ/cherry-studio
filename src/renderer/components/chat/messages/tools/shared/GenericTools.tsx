@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
 import { SkeletonSpan } from '@renderer/components/Skeleton/InlineSkeleton'
-import { technical, StreamText } from '@renderer/components/StreamText'
+import { sourceCode, StreamText } from '@renderer/components/StreamText'
 import { formatFileSize } from '@renderer/utils/file'
 
 import type { ToolExecutionState } from '../model/toolCallView'
@@ -18,7 +18,7 @@ export { SkeletonSpan }
 
 export function ToolText({ text, live }: { text: string; live?: boolean }) {
   const streaming = useIsStreaming()
-  return <StreamText source={text} live={live ?? streaming} settings={technical} />
+  return <StreamText source={text} live={live ?? streaming} settings={sourceCode} />
 }
 
 /**
@@ -140,7 +140,7 @@ export function ToolStatusIndicator({
   const getStatusInfo = (): { label: string; icon?: ReactNode; color: StatusColor } | null => {
     switch (status) {
       case 'streaming':
-        return { label: t('message.tools.streaming', 'Streaming'), color: 'primary' }
+        return null
       case 'waiting':
         return { label: t('message.tools.pending', 'Awaiting Approval'), color: 'warning' }
       case 'pending':

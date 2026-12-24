@@ -16,15 +16,29 @@ const CODE_TO_SOURCE: readonly TerminalOutputSource[] = ['terminal', 'stdout', '
 const FILL_BYTE = [0x00, 0x55, 0xaa] as const
 
 export class TerminalCapture {
-  private readonly bytes: Uint8Array
+  private bytes: Uint8Array
   private length = 0
   private end = 0
+  private released = false
   private singleSource: TerminalOutputSource | undefined
   // Pack 4 x 2-bit source tags per byte (0=terminal, 1=stdout, 2=stderr) aligned 1:1 with the ring.
   private sourceBits: Uint8Array | undefined
 
   constructor(private readonly capacity = 2 * 1024 * 1024) {
     this.bytes = new Uint8Array(capacity)
+  }
+
+  /** Release the backing ring while preserving the terminal cursor for bounded history reads. */
+  release(): void {
+    if (this.released) return
+    this.released = true
+    this.bytes = new Uint8Array(0)
+    this.length = 0
+    this.sourceBits = undefined
+  }
+
+  get isReleased(): boolean {
+    return this.released
   }
 
   reset(cursor: number): void {
@@ -67,7 +81,7 @@ export class TerminalCapture {
   }
 
   append(data: Uint8Array, source: TerminalOutputSource = 'terminal'): void {
-    if (!data.byteLength) return
+    if (this.released || !data.byteLength) return
     const retained = data.subarray(Math.max(0, data.byteLength - this.capacity))
     this.end += data.byteLength
     const offset = (this.end - retained.byteLength) % this.capacity
@@ -98,6 +112,15 @@ export class TerminalCapture {
     if (!Number.isSafeInteger(cursor) || cursor < 0 || (commandEnd === undefined && cursor > this.end))
       throw new Error('Invalid terminal output cursor')
     if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('Invalid terminal output limit')
+    if (this.released) {
+      return {
+        start: this.end,
+        next: this.end,
+        end: this.end,
+        truncated: cursor < this.end,
+        data: new Uint8Array(0)
+      }
+    }
     const start = Math.min(commandEnd ?? this.end, Math.max(cursor, this.end - this.length))
     const size = Math.max(0, Math.min(this.end - start, (commandEnd ?? this.end) - start, 60 * 1024, limit))
     const data = new Uint8Array(size)
@@ -112,6 +135,16 @@ export class TerminalCapture {
     if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > this.end)
       throw new Error('Invalid terminal output cursor')
     if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('Invalid terminal output limit')
+    if (this.released) {
+      return {
+        start: this.end,
+        next: this.end,
+        end: this.end,
+        truncated: cursor < this.end,
+        data: new Uint8Array(0),
+        source: 'terminal'
+      }
+    }
 
     const start = Math.max(cursor, this.end - this.length)
     const maxSize = Math.max(0, Math.min(this.end - start, 60 * 1024, limit))

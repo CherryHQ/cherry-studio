@@ -119,10 +119,12 @@ import {
   buildApiKeyFallbackModels,
   buildFallbackModels,
   createRetryableWrap,
+  type FallbackResolver,
   readImageMaxRetries,
   readRetryPolicy,
   recoverableModelTransportFailure,
-  resolveModelRetryPolicy
+  resolveModelRetryPolicy,
+  type RetryPolicy
 } from './runtime/aiSdk'
 import { skillService } from './skills/SkillService'
 import type { AiStreamSource } from './streamManager'
@@ -221,24 +223,40 @@ function sourceSnapshotForAssistant(assistant: Assistant | undefined): SourceSna
 }
 
 function createCallerRetryWrap(
-  request: Pick<AsInProcess<AiChatRequest>, 'requestOptions' | 'repairRejectedRequest' | 'replayProviderState'>,
+  request: Pick<
+    AsInProcess<AiChatRequest>,
+    'requestOptions' | 'repairRejectedRequest' | 'replayProviderState' | 'allowCallerFallbacks'
+  >,
   onRetryEvent?: Parameters<typeof createRetryableWrap>[0]['onRetryEvent'],
-  handlesTransportRetry?: boolean
+  handlesTransportRetry?: boolean,
+  callerFallbacks?: {
+    apiKeyFallbacks: FallbackResolver[]
+    buildFallbacks: (retryPolicy: RetryPolicy) => FallbackResolver[]
+    onFallbackActivated?: Parameters<typeof createRetryableWrap>[0]['onFallbackActivated']
+    onPrimaryActivated?: Parameters<typeof createRetryableWrap>[0]['onPrimaryActivated']
+  }
 ): ReturnType<typeof createRetryableWrap> {
   const maxRetries = request.requestOptions?.maxRetries
-  const { repairRejectedRequest } = request
-  if (!(maxRetries !== undefined && maxRetries > 0) && !repairRejectedRequest) return undefined
+  const { repairRejectedRequest, allowCallerFallbacks } = request
+  if (!(maxRetries !== undefined && maxRetries > 0) && !repairRejectedRequest && !allowCallerFallbacks) return undefined
+  const apiKeyFallbacks = allowCallerFallbacks ? (callerFallbacks?.apiKeyFallbacks ?? []) : []
   const policy = resolveModelRetryPolicy(readRetryPolicy(), {
     owner: 'caller',
     maxRetries,
     repairRejectedRequest,
-    handlesTransportRetry
+    handlesTransportRetry,
+    allowFallbacks: allowCallerFallbacks,
+    hasApiKeyFallbacks: apiKeyFallbacks.length > 0
   })
+  const fallbacks = allowCallerFallbacks ? (callerFallbacks?.buildFallbacks(policy.retryPolicy) ?? []) : []
   return createRetryableWrap({
     ...policy,
-    fallbacks: [],
+    apiKeyFallbacks,
+    fallbacks,
     onRetryEvent,
     privateDiagnostics: request.requestOptions?.privateDiagnostics,
+    onFallbackActivated: callerFallbacks?.onFallbackActivated,
+    onPrimaryActivated: callerFallbacks?.onPrimaryActivated,
     labelClaudeCodeRuntimeContext: Boolean(request.replayProviderState)
   })
 }
@@ -1041,7 +1059,58 @@ export class AiService extends BaseService {
         ? createCallerRetryWrap(
             request,
             (event) => agentRef.current?.write({ type: 'data-retry', id: 'retry', data: event }),
-            !!reportTransportFailure
+            !!reportTransportFailure,
+            request.allowCallerFallbacks
+              ? {
+                  apiKeyFallbacks: buildApiKeyFallbackModels({
+                    request,
+                    provider,
+                    model,
+                    assistant,
+                    signal,
+                    extraFeatures,
+                    primaryCredentialReceipt: credentialReceipt,
+                    createUsagePlugin: (fallbackReceipt) =>
+                      createAiUsagePlugin(
+                        () => createAiUsageCaptureContext({ ...usageContext(), credentialReceipt: fallbackReceipt }),
+                        request.usageContext?.recordInvocation
+                      )
+                  }),
+                  buildFallbacks: (retryPolicy) =>
+                    buildFallbackModels({
+                      request,
+                      assistant,
+                      signal,
+                      primaryUniqueModelId: model.id,
+                      primaryHasTools: !!tools && Object.keys(tools).length > 0,
+                      requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
+                      extraFeatures,
+                      retryPolicy,
+                      createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
+                        createAiUsagePlugin(
+                          createCaptureContext({
+                            provider,
+                            model,
+                            sdkModelId,
+                            credentialReceipt,
+                            source: usageContext().source,
+                            messageRef: usageContext().messageRef
+                          }),
+                          request.usageContext?.recordInvocation
+                        )
+                    }),
+                  onFallbackActivated: (fallback) => {
+                    activeErrorContext = fallback.providerId
+                      ? { providerId: fallback.providerId, modelId: fallback.modelId ?? fallback.model.modelId }
+                      : primaryErrorContext
+                    activeRepairToolCall = fallback.repairToolCall ?? options.repairToolCall
+                  },
+                  onPrimaryActivated: () => {
+                    activeErrorContext = primaryErrorContext
+                    activeRepairToolCall = options.repairToolCall
+                  }
+                }
+              : undefined
           )
         : undefined
     let sdkMaxRetries = wrapModel ? 0 : options.maxRetries
@@ -1068,7 +1137,7 @@ export class AiService extends BaseService {
       if (retryPolicy.enabled || apiKeyFallbacks.length > 0) sdkMaxRetries = 0
       wrapModel = createRetryableWrap({
         primaryReplayRouteId,
-        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
+        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model, provider),
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
@@ -1310,7 +1379,7 @@ export class AiService extends BaseService {
       if (retryPolicy.enabled || apiKeyFallbacks.length > 0) sdkMaxRetries = 0
       wrapModel = createRetryableWrap({
         primaryReplayRouteId,
-        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
+        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model, provider),
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,

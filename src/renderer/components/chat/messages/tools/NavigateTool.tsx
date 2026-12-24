@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { getNodeText } from '@renderer/utils/reactNodeText'
 
-import { useOptionalMessageListActions } from '../MessageListProvider'
+import { useOptionalMarkdownActions } from '../MessageListProvider'
 import type { MessageListActions } from '../types'
 export { isKnownNavigationPath } from '@shared/utils/navigationPath'
 
@@ -195,7 +195,7 @@ export function NavigateToolInline({
         : ''
   const isSuccess = outputText.includes('Navigate link created')
 
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMarkdownActions()
   const navigateToRoute = onNavigate ?? actions?.navigateToRoute
 
   const handleClick = () => {

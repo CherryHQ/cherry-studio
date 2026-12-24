@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 
+import { CompactLivePreviewContext } from '../../../hooks/useMessageDisclosureState'
 import { AgentToolsType } from '../../shared/agentToolTypes'
 import { AgentToolCallCard } from '../AgentToolCallCard'
 import { GlobTool } from '../GlobTool'
@@ -156,6 +157,25 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     await user.click(screen.getByRole('button'))
     rerender(shell(log + 'next'))
     expect(screen.getByText(/next/)).toBeVisible()
+    expect(screen.queryByTestId('terminal-output')).toBeNull()
+  })
+
+  it('keeps a streaming Bash command single-line without the 6-line preview inside CompactLivePreviewContext', () => {
+    render(
+      <CompactLivePreviewContext value={true}>
+        <AgentToolCallCard
+          toolCallId="compact-live"
+          toolName={AgentToolsType.Bash}
+          input={{ command: 'pnpm test:renderer' }}
+          output={'line 1\nline 2\nline 3\nlast preview line\n'}
+          status="invoking"
+          isStreaming
+        />
+      </CompactLivePreviewContext>
+    )
+
+    expect(screen.getByTestId('tool-command-preview')).toHaveTextContent('pnpm test:renderer')
+    expect(screen.queryByText(/last preview line/)).toBeNull()
     expect(screen.queryByTestId('terminal-output')).toBeNull()
   })
 
@@ -413,4 +433,17 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(links[1]).toHaveAttribute('data-path', '/repo/src/main.ts')
     expect(screen.getByText('message.tools.truncated')).toBeInTheDocument()
   })
+})
+
+it('links one Pi edit to its changed lines and leaves multiple or failed edits unanchored', () => {
+  const entry = { oldString: 'keep\nold\nend', newString: 'keep\nnew\nmore\nend', newStartLine: 6 }
+  const call = { kind: 'multi_edit' as const, filePath: '/repo/settings.ts', edits: [entry] }
+  const { rerender } = render(<>{resolveCanonicalToolPresentation(call)?.headerLink}</>)
+  const link = screen.getByTestId('clickable-file-path')
+  expect(link).toHaveTextContent(/^settings.ts$/)
+  expect(link).toHaveAttribute('data-line', '7')
+  rerender(<>{resolveCanonicalToolPresentation({ ...call, edits: [entry, entry] })?.headerLink}</>)
+  expect(link).toHaveAttribute('data-line', '')
+  rerender(<>{resolveCanonicalToolPresentation(call, { hasError: true })?.headerLink}</>)
+  expect(link).toHaveAttribute('data-line', '')
 })

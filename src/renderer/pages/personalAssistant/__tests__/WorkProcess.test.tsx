@@ -118,7 +118,7 @@ it('shows completed work independently of delivery and exposes only recorded act
   expect(screen.getByText('Completed')).toBeVisible()
   expect(screen.getByText('Check totals')).toBeVisible()
   expect(screen.getByText('Compile appendix')).toBeVisible()
-  expect(await screen.findByText('/tmp/report.md')).toBeVisible()
+  expect(await screen.findByText('report.md')).toBeVisible()
   expect(await screen.findByText('/tmp/source.md')).toBeVisible()
   expect(screen.queryByRole('link', { name: /source.md/ })).not.toBeInTheDocument()
   expect(screen.queryByText(/Private|Resolve this here/)).not.toBeInTheDocument()

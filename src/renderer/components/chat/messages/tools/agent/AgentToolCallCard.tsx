@@ -17,6 +17,7 @@ import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transpor
 import { isPlainRecord } from '@shared/utils/type'
 
 import { BackgroundLabel, BackgroundShellContext } from '../../blocks/BackgroundShellContext'
+import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
 import type { ToolExecutionState } from '../model/toolCallView'
@@ -180,7 +181,7 @@ export function AgentToolCallCard({
   )
   const deferredOutput = useToolOutputReference(rawOutput, toolCallId)
   const output = isDeferredToolOutput(rawOutput) || isPersistedToolOutput(rawOutput) ? undefined : rawOutput
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const { t } = useTranslation()
   const displayStatus = status === 'invoking' && canonicalTool?.status === 'pending' ? 'pending' : status
   const openToolFlow =
@@ -373,8 +374,10 @@ export function AgentToolCallCard({
       <ToolStatusIndicator status={displayStatus ?? status} hasError={hasError} errorText={errorText} />
     ) : null
 
+  const compactPreview = use(CompactLivePreviewContext)
   const isLiveStreaming = isStreaming && !canonicalTool?.turnEnded
-  const showPreview = !canonicalTool?.turnEnded && (isStreaming || phase === 'running' || (background && !hasError))
+  const showPreview =
+    !compactPreview && !canonicalTool?.turnEnded && (isStreaming || phase === 'running' || (background && !hasError))
 
   return (
     <ToolRowFrame
@@ -386,7 +389,8 @@ export function AgentToolCallCard({
       isStreaming={isLiveStreaming}
       disclosureKey={toolCallId ? `agent-tool:${toolCallId}` : undefined}
       defaultExpanded={
-        presentation.key === AgentToolsType.ExitPlanMode || (isStreaming && toolName === AgentToolsType.Workflow)
+        !compactPreview &&
+        (presentation.key === AgentToolsType.ExitPlanMode || (isStreaming && toolName === AgentToolsType.Workflow))
       }
       expandable={canShowInlineDetails}
       errorText={hasError ? errorText : undefined}

@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { LoaderCircle } from 'lucide-react'
+import { LoaderCircle, Target } from 'lucide-react'
 import type { FC } from 'react'
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -26,6 +26,7 @@ import { MessageBody } from '../layout/shared'
 import { useScrollRuntimeNavigation } from '../list/ScrollOwnershipContext'
 import SiblingNavigator from '../list/SiblingNavigator'
 import {
+  useMessageItemActions,
   useMessageListActions,
   useMessageListEditingId,
   useMessageListItemActivityState,
@@ -35,6 +36,7 @@ import {
 } from '../MessageListProvider'
 import { getSessionDeliveryProblem } from '../tools/agent/sessionDeliveryStatus'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
+import { highlightLocatedMessage, LOCATE_HIGHLIGHT_DELAY_MS } from '../utils/dispatchLocateMessage'
 import { getMessageListItemModel } from '../utils/messageListItem'
 import { getScheduledRunReport } from '../utils/scheduledRunReport'
 import MessageAttachments from './MessageAttachments'
@@ -87,7 +89,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   messageFooter
 }) => {
   const { t } = useTranslation()
-  const actions = useMessageListActions()
+  const actions = useMessageItemActions('frame', message)
   const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
   const selection = useMessageListSelection()
   const messageUi = useMessageListUiSelectors()
@@ -99,6 +101,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
 
   const messageFont = renderConfig.messageFont
   const fontSize = renderConfig.fontSize
+  const simplified = renderConfig.presentation === 'simplified'
   const messageStyle = renderConfig.messageStyle
 
   const messageContainerRef = useRef<HTMLDivElement>(null)
@@ -150,8 +153,19 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       : null
   const isUserBubbleMessage =
     messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode && !isDeliveredAgentMessage && !mcpWakeup
-  const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false
-  const showUserFooterActions = showMenuBar && !isAssistantMessage && !isMultiSelectMode && !isUserBubbleMessage
+  const isAuthorHidden =
+    !simplified &&
+    !renderConfig.showMessageHeader &&
+    messageStyle === 'bubble' &&
+    (isAssistantMessage || (isUserMessage && isMultiSelectMode))
+  // Side-by-side replies and selection still need the model, and deliveries their sender, to tell messages apart.
+  const isHeaderHidden =
+    isAuthorHidden && (isUserMessage ? !message.delivery : !isMultiSelectMode && !(isGrouped && showModelIdentity))
+  const showContextMenu =
+    simplified && !hideMenuBar && !isMultiSelectMode && !isEditing && (showMenuBar || isAssistantMessage)
+  const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false && !simplified
+  const showUserFooterActions =
+    showMenuBar && !isAssistantMessage && !isMultiSelectMode && !isUserBubbleMessage && !simplified
   const keepAssistantFooterVisible = isLatestAssistantMessage || isMessageMenuOpen
   const assistantFooterVisibilityClass = keepAssistantFooterVisible
     ? 'opacity-100'
@@ -168,17 +182,9 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           setTimeoutTimer(
             'messageHighlightHandler',
             () => {
-              const classList = messageContainerRef.current?.classList
-              classList?.add('animation-locate-highlight')
-
-              const handleAnimationEnd = () => {
-                classList?.remove('animation-locate-highlight')
-                messageContainerRef.current?.removeEventListener('animationend', handleAnimationEnd)
-              }
-
-              messageContainerRef.current?.addEventListener('animationend', handleAnimationEnd)
+              if (messageContainerRef.current) highlightLocatedMessage(messageContainerRef.current)
             },
-            500
+            LOCATE_HIGHLIGHT_DELAY_MS
           )
         }
       }
@@ -268,6 +274,9 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
 
   const plainMessageContent = (
     <>
+      {isAssistantMessage && message.turnOrigin?.kind === 'goal-round' && (
+        <GoalRoundLabel round={message.turnOrigin.round} />
+      )}
       {isHorizontalMultiModelLayout ? (
         <ScrollArea
           data-ui="part:message-content"
@@ -277,7 +286,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           {messageBody}
         </ScrollArea>
       ) : (
-        <MessageBody>{messageBody}</MessageBody>
+        <MessageBody
+          className={
+            simplified && isAssistantMessage
+              ? 'message-assistant-bubble w-fit rounded-3xl bg-muted/60 px-4 py-3 empty:hidden [&_.markdown>p:last-child]:mb-0!'
+              : undefined
+          }>
+          {messageBody}
+        </MessageBody>
       )}
       {isAssistantMessage ? (
         <>
@@ -333,6 +349,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           onStartEditing={hasEditCapability ? handleStartEditing : undefined}
           onMenuOpenChange={setIsMessageMenuOpen}
           onSelectContext={onSelectContext}
+          showTime={isHeaderHidden}
         />
       </HorizontalScrollContainer>
       <SiblingNavigator messageId={message.id} />
@@ -351,11 +368,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           'message-user': isUserMessage && !isDeliveredAgentMessage,
           'message-delivered': isDeliveredAgentMessage,
           'message-system': message.role === 'system',
+          'pt-4 pb-1.5': simplified && isUserBubbleMessage,
           'bg-muted px-3 pb-2 opacity-70 outline-offset-[-1px] [outline:1px_solid_var(--border)]': isEditing,
-          'cursor-pointer': isMultiSelectMode
+          'cursor-pointer': isMultiSelectMode,
+          'focus-visible:inset-ring-1 focus-visible:inset-ring-ring': showContextMenu
         })
       )}
       aria-disabled={isEditing ? true : undefined}
+      tabIndex={showContextMenu ? 0 : undefined}
       ref={messageContainerRef}
       onClickCapture={handleMessageSelectClick}>
       {mcpWakeup ? (
@@ -379,6 +399,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
         />
       ) : isUserBubbleMessage ? (
         <UserBubbleMessage
+          simplified={simplified}
           message={message}
           contentSlot={contentSlot}
           isLastMessage={isLastMessage}
@@ -387,7 +408,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           messageContainerRef={messageContainerRef as React.RefObject<HTMLDivElement>}
           onStartEditing={canStartEditing ? handleStartEditing : undefined}
           onSelectContext={onSelectContext}
-          showFooter={!isEditing && !hideMenuBar}
+          showFooter={!isEditing && !hideMenuBar && !simplified}
         />
       ) : (
         <MessageHeader
@@ -395,10 +416,25 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           model={model}
           key={model ? createUniqueModelId(model.provider, model.id) : ''}
           isGroupContextMessage={isGroupContextMessage}
-          showModelIdentity={showModelIdentity}
-          showHeader={message.showHeader}
+          showModelIdentity={showModelIdentity || isAuthorHidden}
+          showHeader={isHeaderHidden ? false : message.showHeader}
+          showAuthor={!isAuthorHidden}
           contentSlot={plainMessageContent}
           footerSlot={userFooter ?? assistantFooter}
+        />
+      )}
+      {showContextMenu && (
+        <MessageMenuBar
+          message={message}
+          isLastMessage={isLastMessage}
+          isAssistantMessage={isAssistantMessage}
+          isGrouped={isGrouped}
+          isProcessing={isProcessing}
+          messageContainerRef={messageContainerRef as React.RefObject<HTMLDivElement>}
+          onStartEditing={canStartEditing ? handleStartEditing : undefined}
+          onSelectContext={onSelectContext}
+          variant="context"
+          contextDetailsOnly={!showMenuBar || (isAssistantMessage && message.isRunBoundary === false)}
         />
       )}
       {isUserMessage && !isMultiSelectMode && !isEditing && messageFooter}
@@ -419,9 +455,20 @@ const MessageItem: FC<Props> = ({ message, messageParts, ...props }) => {
 
 export default memo(MessageItem)
 
+/** Sits with the content because it explains a reply that has no user message above it, with or without a header. */
+const GoalRoundLabel: FC<{ round: number }> = ({ round }) => {
+  const { t } = useTranslation()
+  return (
+    <div className="mb-1 flex min-h-5 items-center gap-1 text-xs text-foreground-tertiary">
+      <Target aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className="min-w-0 truncate">{t('agent.session_turn_origin.goal_round', { round })}</span>
+    </div>
+  )
+}
+
 const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
   const { t } = useTranslation()
-  const { resendUnsentMessage, editUnsentMessage } = useMessageListActions()
+  const { resendUnsentMessage, editUnsentMessage } = useMessageListActions('frame')
   if (message.role === 'user' && message.status !== 'paused' && message.waitingForModel)
     return (
       <div role="status" className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -469,7 +516,7 @@ const DeliveredAgentMessage = ({
   fontSize: number
 }) => {
   const { t } = useTranslation()
-  const actions = useMessageListActions()
+  const actions = useMessageListActions('frame')
   const messageParts = useMessageParts(message.id)
   const hoistNonImageFiles = !!(actions.previewInputFile || actions.previewFile || actions.openFile)
   const attachments = getHoistedAttachments(messageParts, message.id, hoistNonImageFiles)
@@ -580,6 +627,7 @@ const DeliveredAgentMessage = ({
 }
 
 const UserBubbleMessage = ({
+  simplified,
   message,
   contentSlot,
   isLastMessage,
@@ -590,6 +638,7 @@ const UserBubbleMessage = ({
   onSelectContext,
   showFooter
 }: {
+  simplified: boolean
   message: MessageListItem
   contentSlot?: React.ReactNode
   isLastMessage: boolean
@@ -601,7 +650,7 @@ const UserBubbleMessage = ({
   showFooter: boolean
 }) => {
   const messageParts = useMessageParts(message.id)
-  const { openFile, previewFile, previewInputFile } = useMessageListActions()
+  const { openFile, previewFile, previewInputFile } = useMessageListActions('frame')
   const hoistNonImageFiles = !!(previewInputFile || previewFile || openFile)
   const attachments = getHoistedAttachments(messageParts, message.id, hoistNonImageFiles)
 
@@ -625,7 +674,9 @@ const UserBubbleMessage = ({
             ))}
           </div>
         )}
-        <MessageBody bubble>
+        <MessageBody
+          bubble
+          className={simplified ? 'message-user-bubble-emphasized rounded-3xl text-foreground' : undefined}>
           <MessageErrorBoundary>
             {contentSlot ?? <MessageContent message={message} hoistAttachments />}
           </MessageErrorBoundary>

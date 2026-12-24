@@ -12,7 +12,7 @@ import type { ToolResultLinkData } from './toolResultLinks'
 
 export function ToolResultLink({ url, isImage, name }: ToolResultLinkData) {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const inspectOnly = use(ToolInspectionContext)
   const [failedSource, setFailedSource] = useState<string | null>(null)
   const { data: imageSource } = useSWRImmutable(

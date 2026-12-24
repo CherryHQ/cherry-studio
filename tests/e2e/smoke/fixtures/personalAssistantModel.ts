@@ -8,6 +8,8 @@ import { type MockChatRequest, startMockChatServer } from '../../../helpers/http
 export const paTools = {
   list: 'mcp__workspace__list_work',
   dispatch: 'mcp__workspace__dispatch_work',
+  cancel: 'mcp__workspace__cancel_work',
+  cron: 'mcp__schedules__cron',
   publish: 'mcp__workspace__send_to_user',
   render: 'mcp__gen_ui__render_ui',
   read: 'mcp__files__read_file',

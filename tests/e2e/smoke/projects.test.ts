@@ -7,7 +7,7 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import * as z from 'zod'
 
 import type { AssistantConversation, ProjectScope } from '../../../src/shared/data/api/schemas/personalAssistant'
-import { openLaunchpad, selectSidebarApp } from '../regression/helpers/navigation'
+import { launchpadAppButton, selectSidebarApp } from '../regression/helpers/navigation'
 import { expect } from './fixtures/electron.fixture'
 import {
   assertOriginalBranch,
@@ -122,11 +122,8 @@ async function captureProjects(page: Page, name: string) {
 }
 
 async function setupProjectsShortcut(page: Page) {
-  await openLaunchpad(page)
-  await uiLocator(page, 'app.content')
-    .locator('button[data-dnd-row-control]')
-    .and(page.getByRole('button', { name: 'Projects', exact: true }))
-    .click({ button: 'right' })
+  const projects = await launchpadAppButton(page, 'Projects')
+  await projects.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Add to Sidebar', exact: true }).click()
   await expect(uiLocator(page, 'app.sidebar').getByLabel('Projects', { exact: true })).toBeVisible()
   await openProjects(page)
@@ -619,7 +616,7 @@ async function createProjectReminder(
   await send(page, prompt)
   const turn = await model.user('receive a future project reminder request', prompt)
   const request = modelInputId(inspectRequest(turn).currentUserText)
-  const plan = await callTool(model, turn, 'save a scoped plan alongside the work', 'mcp__cherry_tools__cron', {
+  const plan = await callTool(model, turn, 'save a scoped plan alongside the work', paTools.cron, {
     action: 'add',
     input_id: request,
     owner: 'project',
@@ -676,7 +673,7 @@ test('cancels running work from the project conversation that assigned it', asyn
   const { work } = toolJson(listed.request, listed.call, workListShape)
   expect(work).toHaveLength(1)
   const { delivery_id } = work[0]
-  const cancel = 'mcp__cherry_tools__cancel_work'
+  const cancel = paTools.cancel
   expect(listed.request.body.tools).toEqual(
     expect.arrayContaining([expect.objectContaining({ function: expect.objectContaining({ name: cancel }) })])
   )
@@ -905,7 +902,7 @@ async function checkReminderAwareness(
     if (!isOwner) {
       expect(rows()[0].owned).toBeNull()
     }
-    const status = await callTool(model, turn, 'read direct project status', 'mcp__cherry_tools__cron', {
+    const status = await callTool(model, turn, 'read direct project status', paTools.cron, {
       action: 'runs'
     })
     const facts = toolJson(
@@ -934,7 +931,7 @@ async function checkReminderAwareness(
         model,
         next,
         'attempt to pause the plan from the project coordinator',
-        'mcp__cherry_tools__cron',
+        paTools.cron,
         {
           action: 'pause',
           input_id: request,

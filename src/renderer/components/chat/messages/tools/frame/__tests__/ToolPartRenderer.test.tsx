@@ -24,6 +24,10 @@ const mockState = vi.hoisted(() => ({
 }))
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
+  useOptionalMessageFileActions: () => ({
+    notifyError: mockState.notifyError,
+    openArtifactFile: mockState.openArtifactFile
+  }),
   useOptionalMessageListActions: () => ({
     copyText: mockState.copyText,
     notifyError: mockState.notifyError,

@@ -193,7 +193,9 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
   const numbers = new Intl.NumberFormat(language)
   const when = (value: string | number) => planTime(value, plan.timezone, language)
   const summary =
-    plan.trigger.kind === 'once' ? (when(plan.trigger.at) ?? t('common.none')) : getTriggerSummary(plan.trigger, t)
+    plan.trigger.kind === 'once'
+      ? (when(plan.trigger.at) ?? t('common.none'))
+      : getTriggerSummary(plan.trigger, t, language)
   const staleDraft = !!draft && (draft.base.revision !== plan.revision || conflictRevision === draft.base.revision)
   const canReview = !!draft && draft.base.revision !== plan.revision
   const removeStale = removeRevision !== undefined && removeRevision !== plan.revision

@@ -12,7 +12,8 @@ import type {
   MessageListMeta,
   MessageListProviderValue,
   MessageMenuConfig,
-  MessageRenderConfig
+  MessageRenderConfig,
+  MessageUserProfile
 } from './types'
 import { defaultMessageRenderConfig } from './types'
 
@@ -27,6 +28,7 @@ interface MessageContentProviderProps {
   actions?: MessageListActions
   meta?: Omit<MessageListMeta, 'selectionLayer'>
   menuConfig?: MessageMenuConfig
+  userProfile?: MessageUserProfile
 }
 
 function createFallbackTopic(messages: MessageListItem[]): Topic {
@@ -52,7 +54,8 @@ export function MessageContentProvider({
   renderConfig,
   menuConfig,
   meta,
-  actions
+  actions,
+  userProfile
 }: MessageContentProviderProps) {
   const resolvedActions = actions ?? EMPTY_MESSAGE_ACTIONS
   const resolvedTopic = useMemo(() => topic ?? createFallbackTopic(messages), [messages, topic])
@@ -89,10 +92,21 @@ export function MessageContentProvider({
       actions: resolvedActions,
       meta: {
         ...meta,
+        userProfile: userProfile ?? meta?.userProfile,
         selectionLayer: false
       }
     }),
-    [mergedRenderConfig, menuConfig, meta, messageActivity, messages, partsByMessageId, resolvedActions, resolvedTopic]
+    [
+      mergedRenderConfig,
+      menuConfig,
+      meta,
+      messageActivity,
+      messages,
+      partsByMessageId,
+      resolvedActions,
+      resolvedTopic,
+      userProfile
+    ]
   )
 
   return <MessageListProvider value={value}>{children}</MessageListProvider>

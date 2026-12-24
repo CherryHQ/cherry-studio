@@ -89,6 +89,7 @@ async function openPage({
 } = {}) {
   MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.model_id', 'p::chat')
   MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
+  MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', true)
   MockDataApiUtils.resetMocks()
   MockDataApiUtils.setCustomResponse('/pa/scopes/ensure', 'POST', { agentId: 'pa', mainSessionId: 'root' })
   const conversation = { entries, work }

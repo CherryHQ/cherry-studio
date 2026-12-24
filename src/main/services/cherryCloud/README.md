@@ -123,12 +123,21 @@ Cloud model missing from it has been delisted; the field is null when the
 catalog could not be read, so a failed read never delists anything.
 
 `defaultModelId` is the catalog's `is_default` model when the account can use
-it for chat and translation. When a paid plan becomes active, the main window moves the chat, quick
-assistant and translate defaults that are still on a Cherry-provided model to
-it, fills unset chat and translate defaults, and tells the user. Main checks and
-writes those defaults in one synchronous step, so a choice the user saves
-meanwhile is never overwritten. See the
+it for chat and translation; by contract it is free for every signed-in user.
+After a browser sign-in, the main window waits for the first fresh model facts
+of the new account and, if they report a default, silently moves the chat,
+quick assistant and translate defaults that are still on a Cherry-provided
+model to it and fills unset chat and translate defaults. If the user changed
+any of those defaults while the facts were pending, that sign-in adopts nothing.
+Plan activation does not adopt the catalog default; adopting Auto on plan
+activation is specified in the Auto policy Spec (#28329) and implemented in
+#29780. Main checks and writes those defaults in one synchronous step, so a
+choice the user saves meanwhile is never overwritten. See the
+[sign-in note](../../../../.agents/notes/implemented/feature/2026-12-22-cloud-default-model-on-sign-in.md),
+which supersedes the plan activation adoption in the
 [default model note](../../../../.agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md).
+This relies on the server keeping `is_default` on `/v1/models` per the free
+default contract; Cloud API #392 restored it after #333 removed it.
 
 Each sync also reads `GET /v1/gateway/models`, the models the deployment opens
 to the API gateway, with the same signed-out or signed-in signing and an empty

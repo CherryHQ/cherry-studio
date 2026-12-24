@@ -15,7 +15,8 @@ const mockRpcClient = {
   worktree: {
     getCurrentBranch: (...args: unknown[]) => mockGetCurrentBranch(...args),
     getCachedRefs: (...args: unknown[]) => mockGetCachedRefs(...args),
-    listRefs: (...args: unknown[]) => mockListRefs(...args)
+    listRefs: (...args: unknown[]) => mockListRefs(...args),
+    getBaseDefaults: vi.fn(async () => ({ startFromRemote: false, remote: null }))
   },
   branch: {
     inspectSwitch: vi.fn(),

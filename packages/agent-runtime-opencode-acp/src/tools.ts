@@ -5,8 +5,10 @@ import {
   asString,
   type CanonicalToolCall,
   commonAcpToolFields,
+  projectAcpPatchResult,
   extractAcpAskUserQuestion,
   extractAcpFirstString,
+  extractAcpTextFromOutput,
   isPlainRecord,
   nonEmptyString,
   normalizeAcpTodoItems,
@@ -47,7 +49,29 @@ const OPENCODE_TOOL_NAMES = new Set<string>([
   'question'
 ] satisfies OpenCodeToolName[])
 
+function confirmsCreation(tool: AcpToolCallState, filePath: string | undefined): boolean {
+  // OpenCode 2.4 reports creation in content while rawOutput only carries metadata.
+  if (!filePath || tool.status !== 'completed' || tool.content?.length !== 1) return false
+  const receipt = extractAcpTextFromOutput(tool.content)
+  const target = /^Created file successfully: ([^\r\n]+)$/.exec(receipt ?? '')?.[1]
+  if (!target) return false
+  const path = filePath.replaceAll('\\', '/')
+  const name = target.replaceAll('\\', '/')
+  return path === name || (!name.startsWith('/') && path.endsWith('/' + name))
+}
+
 export function projectOpenCodeToolCall(tool: AcpToolCallState, output?: unknown): CanonicalToolCall | undefined {
+  const metadata = isPlainRecord(tool.rawOutput) ? tool.rawOutput.metadata : undefined
+  if (
+    tool.kind === 'edit' &&
+    isPlainRecord(metadata) &&
+    isPlainRecord(metadata.filediff) &&
+    isPlainRecord(tool.rawInput) &&
+    metadata.filediff.file === tool.rawInput.filePath
+  ) {
+    const file = projectAcpPatchResult(tool, metadata.filediff.patch, metadata.exists === false, output)
+    if (file) return file
+  }
   const name = resolveAcpToolName(tool)?.toLowerCase()
   if (!name || !OPENCODE_TOOL_NAMES.has(name)) return undefined
   const typedName = name as OpenCodeToolName
@@ -81,6 +105,7 @@ export function projectOpenCodeToolCall(tool: AcpToolCallState, output?: unknown
     case 'write':
       return {
         kind: 'write',
+        ...(confirmsCreation(tool, filePath) && { created: true }),
         ...common,
         ...(filePath && { filePath }),
         ...(asString(args.content) !== undefined && { content: asString(args.content) }),
@@ -89,6 +114,7 @@ export function projectOpenCodeToolCall(tool: AcpToolCallState, output?: unknown
     case 'edit': {
       const oldString = asString(args.oldString ?? args.old_string)
       const newString = asString(args.newString ?? args.new_string)
+      const replaceAll = asBoolean(args.replaceAll ?? args.replace_all)
       if (oldString === undefined && newString === undefined) {
         const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
         if (acpFallback) return acpFallback
@@ -99,9 +125,7 @@ export function projectOpenCodeToolCall(tool: AcpToolCallState, output?: unknown
         ...(filePath && { filePath }),
         ...(oldString !== undefined && { oldString }),
         ...(newString !== undefined && { newString }),
-        ...(asBoolean(args.replaceAll ?? args.replace_all) !== undefined && {
-          replaceAll: asBoolean(args.replaceAll ?? args.replace_all)
-        }),
+        ...(replaceAll !== undefined && { replaceAll }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
     }

@@ -36,7 +36,7 @@ const MessageAttachments: FC<Props> = ({
   transfer
 }) => {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('frame')
   const messageUi = useOptionalMessageListUi()
   const entryId = handle && isFileEntryHandle(handle) ? handle.entryId : undefined
   const { data: entry } = useQuery('/files/entries/:id', {
