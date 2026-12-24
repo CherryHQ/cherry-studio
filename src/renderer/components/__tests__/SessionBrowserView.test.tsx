@@ -291,3 +291,74 @@ it('closes the background page from its menu while preserving the selected page'
   await waitFor(() => expect(runtime.get('conversation', docs)).toBeUndefined())
   expect(runtime.get('conversation')?.pageId).toBe(preview)
 })
+
+it('does not auto-focus the address bar while an agent-controlled blank page is executing', () => {
+  const agentPage = runtime.openPage('conversation', 'about:blank')!
+  runtime.update('conversation', { executing: true, ready: true }, agentPage)
+  setup()
+  expect(screen.getByRole('combobox', { name: 'Web address' })).not.toHaveFocus()
+})
+
+it('auto-focuses the address bar on an idle manual blank page', () => {
+  const manualPage = runtime.openPage('conversation', 'about:blank')!
+  runtime.update('conversation', { executing: false, ready: true }, manualPage)
+  setup()
+  expect(screen.getByRole('combobox', { name: 'Web address' })).toHaveFocus()
+})
+
+it('inherits outer dark workbench chrome while keeping address input elevation and white webview container', () => {
+  page('https://example.com/docs', 'Docs')
+  render(
+    <I18nextProvider i18n={i18n}>
+      <SessionBrowserView
+        runtime={runtime}
+        sessionId="conversation"
+        securityProfile={WebviewSecurityProfile.AgentBrowser}
+        target={{ id: 'browser', label: 'Browser' }}
+        header={null}
+        isHostActive
+      />
+    </I18nextProvider>
+  )
+  const input = screen.getByRole('combobox', { name: 'Web address' })
+  expect(input.className).toContain('dark:[[data-workbench-group]_&]:bg-input/30')
+
+  const navStrip = input.closest('form')?.parentElement
+  expect(navStrip?.className).toContain('dark:[[data-workbench-group]_&]:bg-transparent')
+
+  const chromeRoot = navStrip?.parentElement
+  expect(chromeRoot?.className).toContain('dark:[[data-workbench-group]_&]:bg-transparent')
+  expect(chromeRoot?.lastElementChild?.className).toContain('bg-white')
+  const viewRoot = document.querySelector<HTMLElement>('[data-ui="ui.session-browser-view"]')
+  expect(viewRoot).not.toBeNull()
+  expect(viewRoot?.className).not.toContain('bg-background')
+})
+
+it('invokes onActivatePage when clicking View in the executing banner for a fixed-pageId host', async () => {
+  const user = userEvent.setup()
+  const onActivatePage = vi.fn()
+  const docs = page('https://example.com/docs', 'Docs')
+  const preview = page('https://example.com/app', 'Preview')
+  runtime.update('conversation', { executing: true }, preview)
+  runtime.activate('conversation', docs)
+
+  render(
+    <I18nextProvider i18n={i18n}>
+      <SessionBrowserView
+        runtime={runtime}
+        sessionId="conversation"
+        pageId={docs}
+        securityProfile={WebviewSecurityProfile.AgentBrowser}
+        target={{ id: 'browser', label: 'Browser' }}
+        header={null}
+        isHostActive
+        onActivatePage={onActivatePage}
+      />
+    </I18nextProvider>
+  )
+
+  await user.click(screen.getByRole('button', { name: 'View' }))
+  expect(runtime.get('conversation')?.pageId).toBe(preview)
+  expect(onActivatePage).toHaveBeenCalledTimes(1)
+  expect(onActivatePage).toHaveBeenCalledWith(preview)
+})

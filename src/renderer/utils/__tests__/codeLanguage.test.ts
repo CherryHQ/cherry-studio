@@ -37,6 +37,10 @@ describe('codeLanguage', () => {
       expect(getLanguageByFilePath('src/index.ts')).toBe('TypeScript')
     })
 
+    it.each(['constructor', '__proto__'])('returns the unknown suffix %s as a language string', (suffix) => {
+      expect(getLanguageByFilePath(`notes/example.${suffix}`)).toBe(suffix)
+    })
+
     it('does not read a dot that belongs to a directory name', () => {
       // The result is rendered as the language label of the file preview and of the agent's
       // read/write tool calls, so a path fragment leaking in here shows up verbatim in the UI.

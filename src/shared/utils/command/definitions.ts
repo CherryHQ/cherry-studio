@@ -249,6 +249,16 @@ export const COMMAND_DEFINITIONS = [
     }
   }),
   defineCommand({
+    id: 'chat.message.quote_selection',
+    titleKey: 'chat.message.quote',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', 'Shift', 'Y'],
+      when: '!input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
     id: 'chat.message.edit_last_user',
     titleKey: 'settings.shortcuts.edit_last_user_message',
     categoryKey: 'settings.shortcuts.chat',
@@ -341,7 +351,8 @@ export const COMMAND_DEFINITIONS = [
     categoryKey: 'settings.shortcuts.topic',
     scope: 'renderer',
     keybinding: {
-      defaultBinding: ['CommandOrControl', 'N']
+      defaultBinding: ['CommandOrControl', 'N'],
+      when: '!input.focused'
     }
   }),
   defineCommand({
@@ -524,6 +535,76 @@ export const COMMAND_DEFINITIONS = [
     scope: 'renderer',
     keybinding: {
       defaultBinding: { default: ['CommandOrControl', 'Shift', 'Tab'], darwin: ['Ctrl', 'Shift', 'Tab'] }
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.toggle_bottom',
+    titleKey: 'settings.shortcuts.workbench_toggle_bottom',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.new_tab',
+    titleKey: 'settings.shortcuts.workbench_new_tab',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.open_terminal',
+    titleKey: 'settings.shortcuts.workbench_open_terminal',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', 'J'],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.open_files',
+    titleKey: 'settings.shortcuts.workbench_open_files',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.open_changes',
+    titleKey: 'settings.shortcuts.workbench_open_changes',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.open_browser',
+    titleKey: 'settings.shortcuts.workbench_open_browser',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.open_trace',
+    titleKey: 'settings.shortcuts.workbench_open_trace',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
     }
   })
 ] as const satisfies readonly CommandDefinition[]

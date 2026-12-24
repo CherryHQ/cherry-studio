@@ -309,9 +309,13 @@ export const useReindexKnowledgeItem = (baseId: string) => {
   const invalidateCache = useInvalidateCache()
 
   const reindexItems = useCallback(
-    async (itemIds: string[]): Promise<void> => {
+    async (itemIds: string[], options?: { force?: boolean }): Promise<void> => {
       if (!baseId) {
         return Promise.reject(new Error('Knowledge base id is required'))
+      }
+
+      if (itemIds.length === 0) {
+        return
       }
 
       setError(undefined)
@@ -319,9 +323,11 @@ export const useReindexKnowledgeItem = (baseId: string) => {
 
       let reindexError: Error | undefined
       try {
-        for (const batchItemIds of chunkKnowledgeItemIds(itemIds)) {
-          await ipcApi.request('knowledge.reindex_items', { baseId, itemIds: batchItemIds })
-        }
+        await ipcApi.request('knowledge.reindex_items', {
+          baseId,
+          itemIds,
+          ...(options?.force ? { force: true } : {})
+        })
       } catch (error) {
         reindexError = normalizeKnowledgeError(error)
 
@@ -353,7 +359,10 @@ export const useReindexKnowledgeItem = (baseId: string) => {
     [baseId, invalidateCache]
   )
 
-  const reindexItem = useCallback((item: KnowledgeItem): Promise<void> => reindexItems([item.id]), [reindexItems])
+  const reindexItem = useCallback(
+    (item: KnowledgeItem, options?: { force?: boolean }): Promise<void> => reindexItems([item.id], options),
+    [reindexItems]
+  )
 
   return {
     reindexItems,

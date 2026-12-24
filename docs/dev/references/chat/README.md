@@ -11,6 +11,7 @@ sources:
   - scripts/data-classify/data/target-key-definitions.json
   - src/shared/data/preference/preferenceSchemas.ts
   - src/shared/data/types/contextSettings.ts
+  - src/shared/utils/contextSettings.ts
   - src/shared/data/types/assistant.ts
   - src/shared/data/types/model.ts
   - src/main/ai/constants.ts
@@ -97,19 +98,33 @@ Goal is selected separately in the Quick Panel through the existing native
 user. Pi and Durable provide a static command entry; Claude uses its live SDK
 catalog. Draft keywords and the input placeholder do not suggest modes.
 
+At the start of an Agent draft, type a slash-command prefix to complete its name.
+Command-name candidates display the session catalog's description. Candidates the
+runtime identifies as Skills use the Skill icon and insert a removable Skill token.
+The token preserves the original invocation in the submitted text. The Skills
+picker shows the descriptions supplied by Cherry-managed skills.
+A space after an exact command shows any first-argument candidates declared by
+the active runtime. Tab, Enter, or clicking a highlighted candidate fills the
+draft. Use the ordinary send action to run it. Escape closes the suggestions
+and keeps the draft.
+
 ## Agent next-prompt suggestions
 
 Agent session input can show one muted next-prompt suggestion after an observed
 turn completes successfully. `agent.input.suggestions.enabled` defaults to
-`true` and can be disabled in the input settings. Ordinary chat, message
-editing and reopening history do not generate suggestions.
+`true` and can be disabled under Settings → General → Prompt prediction.
+Ordinary chat, message editing and reopening history do not generate suggestions.
 
-Tab or the forward arrow (Right in LTR, Left in RTL) fills literal editable text without sending; Escape
-cancels it for that reply. Existing drafts, attachments and queued follow-ups
-suppress it. Quick-panel handling, prompt-variable navigation, Shift+Tab and
-IME composition keep their existing behavior. Unaccepted suggestions are not
-saved in drafts or session history, and stale results are ignored after a
-session/model change or new turn.
+Click the Tab badge, press Tab, or press the forward arrow (Right in LTR,
+Left in RTL) to fill the draft without sending. Escape dismisses the suggestion
+for that reply. Draft text, attachments and queued follow-ups hide the suggestion.
+Clearing the draft makes it available again, even after accepting it.
+
+The renderer keeps the latest completed prediction or dismissal per session in
+memory. Returning to the session in the same window reuses it if the reply and
+model still match. A new turn invalidates it. Predictions are separate from drafts
+and session history. Quick panels, prompt-variable navigation, Shift+Tab and IME
+composition keep their existing behavior.
 
 Claude Code uses its native suggestion option and events, preserving the runtime's
 suppression rules. Pi and Pi Durable predict from their effective native context,
@@ -144,6 +159,15 @@ Per-assistant `contextSettings` overrides globals field by field in
 assistant `null` overrides a finite global limit. `thresholdPercent` is clamped
 at merge time. `max_messages` is independent of the master toggle: it bounds how
 much history is sent, not what happens on overflow.
+
+The window and the `maxMessages` merge live in `src/shared/utils/contextSettings.ts`
+so Home chat can show the same cut: `pages/home/messages/contextWindowBoundary.ts`
+windows the loaded active path after the latest clear-context marker plus the next
+user row, and the list draws a divider above the first message that request still
+carries, or after the history when only the new message fits. Home shows the
+prediction once the assistant settings are known and the topic is idle. If the
+cut starts at the first loaded user row, Home checks the preceding row for a
+context reset. A cut inside an unloaded page becomes visible when that page loads.
 An assistant-level `compress.modelId` of `null` inherits the global selection instead of forcing the current request model.
 
 ### Budget with a declared window
@@ -159,12 +183,17 @@ keptRecentBudget = floor(trigger * 0.375)
 
 An unset `outputReservation` subtracts nothing, so `inputRoom = contextWindow`.
 Request construction resolves the requested output limit in this order: explicit call override,
-numeric custom parameter, assistant `maxTokens` when enabled, then `model.maxOutputTokens` only for
+the model’s numeric custom parameter, assistant `maxTokens` when enabled, then `model.maxOutputTokens` only for
 the Anthropic Messages endpoint. The assistant default has `enableMaxTokens = false`, so an assistant
 that never enabled it contributes no reservation. Turn-start durable compaction resolves the
 assistant and endpoint limits itself and uses the largest reservation across a multi-model send; the
 in-loop hook additionally sees the call override. Neither compaction path passes the custom output
 parameter.
+
+The composer shows the context count saved on the active assistant reply when
+the count and model window are available. Turn-start compaction uses the latest
+saved count on the served path and estimates any newer messages. If the served
+path has no saved count, it estimates the full served history.
 
 Proactive compaction is attempted only when estimated history is **strictly greater** than
 `trigger`, with context building and compression enabled and a compression model
@@ -173,11 +202,17 @@ resolved. The kept-recent fraction is `0.375` in `src/main/ai/constants.ts`.
 establish a compaction budget. Crossing the trigger does not guarantee that the
 request fits: if no earlier prefix can be folded, history is served as-is.
 
+The assistant editor warns when a selected compression model is missing from the local
+catalog or cannot chat. This check does not query the provider. If summarization throws at
+turn start or during a tool loop, the same progress marker settles as `failed` and warns
+that the request continues without that fold. Only a fixed error category reaches the
+marker. Empty summaries and unchanged histories settle as `skipped` without a warning.
+
 Compaction can fail open. If the compression model cannot be resolved, the produced summary is
 empty, or summarization throws, the turn-start durable-compaction stage serves the marker-applied
 history unchanged. In the unresolved-model case, with context building and compression enabled and
 a known request-model window, request construction still installs the sliding-window fallback
-(`contextBuild.ts:142–145`); over-budget history may therefore lose its oldest turns before reaching
+(`contextBuild.ts`); over-budget history may therefore lose its oldest turns before reaching
 the provider. An in-loop summarization failure stops further in-loop compaction for that request and
 lets it continue. A finite `max_messages` also short-circuits turn-start durable compaction: the window
 is computed over raw rows without applying existing compaction summaries, so the two settings do not
@@ -199,7 +234,7 @@ With the context-build layer enabled, the following behavior applies:
 | Sliding-window fallback when no compression model resolves | Absent; it also requires a known window |
 | `max_messages` | Still applies, independently of the master toggle |
 | Persist-time tool-output trimming | Still applies at `truncate_threshold`; offloads individual oversized tool results, with per-tool exemptions and fail-open behaviour, so it is not a cap on total history |
-| Attachment budgeting | Falls back to a fixed per-file character cap for inlined text |
+| Attachment budgeting | Uses a valid `maxInputTokens` limit when available. If the budget cannot be computed, a fixed per-file character cap applies |
 
 There is no hidden default window. If no selected runtime model declares a valid window, that request
 has no window-derived compaction trigger, and it also runs without the in-loop hook. With unlimited
@@ -214,7 +249,7 @@ itself prove that no window is in effect.
 ### Recovering from a context-length rejection
 
 When context building and compression are enabled for a persistent Chat, a recognized context-length
-HTTP 400 before a model step produces output triggers one in-loop compaction and retries that model
+provider error before a model step produces output triggers one in-loop compaction and retries that model
 request. Completed tool calls are not replayed. If the request has no foldable history, compaction
 fails, or the retried request also fails, the error is returned instead of retrying indefinitely.
 The original conversation remains intact; this recovery's compacted view lasts for the current request.
@@ -230,8 +265,10 @@ The shared matcher in `packages/aiCore/src/contextOverflow.ts` recognizes provid
 `context_length_exceeded`, `too many tokens`, `maximum context length`,
 `context window`, `prompt is too long`, `input is too long`, and llama.cpp's
 `exceeds the available context size`. Both overflow recovery and
-`src/shared/utils/errorCategory.ts` use it; recovery also requires an AI SDK HTTP 400 error and excludes
-authentication, quota, and rate-limit failures.
+`src/shared/utils/errorCategory.ts` use it. Recovery accepts HTTP 400 and statusless
+provider errors, including a stream error whose structured code identifies the overflow.
+The provider adapter classifies these errors before compaction and model retry.
+Authentication, quota, and rate-limit failures do not trigger compaction.
 The error toast offers one action for that category: `trimContext`, wired in
 `src/renderer/utils/errorToast.ts` and handled in `useChatRuntimeState.ts`.
 

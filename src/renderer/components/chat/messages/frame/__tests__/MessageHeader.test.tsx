@@ -13,9 +13,18 @@ const providerState = vi.hoisted(() => ({
   actions: {} as {
     navigateToRoute?: (target: { path: string; query?: Record<string, string> }) => void
     selectMessage?: (messageId: string, selected: boolean) => void
+    openUserProfile?: () => void
+    toggleAuthorProfile?: () => void
   },
   selection: undefined as { isMultiSelectMode: boolean; selectedMessageIds: string[] } | undefined,
-  meta: {} as Partial<MessageListMeta>
+  meta: {} as Partial<MessageListMeta>,
+  activityState: {
+    isProcessing: false,
+    isStreamLive: false,
+    isActiveTurnProcessing: false,
+    isApprovalAnchor: false,
+    isStreamTarget: false
+  }
 }))
 
 vi.mock('@cherrystudio/ui', async (original) => {
@@ -72,6 +81,7 @@ vi.mock('../../MessageListProvider', () => ({
     ...providerState.meta
   }),
   useMessageListSelection: () => providerState.selection,
+  useOptionalMessageListItemActivityState: () => providerState.activityState,
   useMessageRenderConfig: () => ({
     userName: 'User',
     messageStyle: 'plain'
@@ -80,15 +90,14 @@ vi.mock('../../MessageListProvider', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, values?: { agent?: string; session?: string; round?: number }) => {
+    t: (key: string, values?: { agent?: string; session?: string }) => {
       if (key === 'agent.session_delivery.from') return `From ${values?.agent} / ${values?.session}`
-      if (key === 'agent.session_turn_origin.goal_round') return `Goal round ${values?.round}`
       return key
     }
   })
 }))
 
-const createMessage = (role: 'assistant' | 'user' = 'assistant', extra: Record<string, unknown> = {}) =>
+const createMessage = (role: 'assistant' | 'user' | 'system' = 'assistant', extra: Record<string, unknown> = {}) =>
   ({
     id: 'message-1',
     role,
@@ -102,6 +111,86 @@ describe('MessageHeader', () => {
     providerState.actions = {}
     providerState.selection = undefined
     providerState.meta = {}
+    providerState.activityState = {
+      isProcessing: false,
+      isStreamLive: false,
+      isActiveTurnProcessing: false,
+      isApprovalAnchor: false,
+      isStreamTarget: false
+    }
+  })
+
+  it('shows the user avatar and opens only the user profile when available', async () => {
+    const user = userEvent.setup()
+    const openUserProfile = vi.fn()
+    const toggleAuthorProfile = vi.fn()
+    providerState.meta = { userProfile: { avatar: '🐱' } }
+    providerState.actions = { toggleAuthorProfile }
+    const { rerender } = render(<MessageHeader message={createMessage('user')} />)
+    expect(screen.getAllByText('🐱')[0]).toBeVisible()
+    expect(screen.queryByRole('button')).toBeNull()
+
+    providerState.actions = { openUserProfile, toggleAuthorProfile }
+    rerender(<MessageHeader message={createMessage('user')} />)
+    await user.click(screen.getByRole('button', { name: 'chat.profile_pane.open' }))
+    expect(openUserProfile).toHaveBeenCalledOnce()
+    expect(toggleAuthorProfile).not.toHaveBeenCalled()
+  })
+
+  it('shows a paused avatar when an interrupted message still reports active turn state', () => {
+    providerState.activityState = {
+      isProcessing: true,
+      isStreamLive: false,
+      isActiveTurnProcessing: true,
+      isApprovalAnchor: false,
+      isStreamTarget: true
+    }
+    render(
+      <MessageHeader
+        message={createMessage('assistant', {
+          status: 'paused',
+          messageSnapshot: { id: 'agent-1', name: 'Agent', emoji: 'cherry-ip:sprout' }
+        })}
+      />
+    )
+    expect(document.querySelector('[data-cherry-ip-state="paused"]')).not.toBeNull()
+  })
+
+  it('attributes historical system records to the system instead of the user', () => {
+    render(<MessageHeader message={createMessage('system')} />)
+    expect(screen.getByText('chat.message.system')).toBeInTheDocument()
+    expect(screen.queryByText('User')).not.toBeInTheDocument()
+  })
+
+  it('keeps the body DOM and focus when the Run identity slot becomes visible', () => {
+    const message = createMessage('assistant', { messageSnapshot: { id: 'agent', name: 'Run author' } })
+    const body = <button type="button">Tool approval</button>
+    const view = render(<MessageHeader message={message} showHeader={false} contentSlot={body} />)
+    const tool = screen.getByRole('button', { name: 'Tool approval' })
+    tool.focus()
+    expect(screen.queryByText('Run author')).not.toBeInTheDocument()
+    view.rerender(<MessageHeader message={message} showHeader contentSlot={body} />)
+    expect(screen.getByText('Run author')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Tool approval' })).toBe(tool)
+    expect(tool).toHaveFocus()
+  })
+
+  it('drops only the avatar and name when the author is hidden', () => {
+    const message = createMessage('assistant', {
+      model: { id: 'gpt-5', name: 'GPT-5', provider: 'openai' },
+      messageSnapshot: { id: 'agent', name: 'Run author', emoji: '🐱' }
+    })
+    const props = { message, showModelIdentity: true, isGroupContextMessage: true, contentSlot: 'Reply' }
+    const { container, rerender } = render(<MessageHeader {...props} />)
+    expect(screen.getByText('Run author')).toBeVisible()
+    expect(screen.getAllByText('🐱')[0]).toBeVisible()
+
+    rerender(<MessageHeader {...props} showAuthor={false} />)
+    expect(screen.queryByText('Run author')).not.toBeInTheDocument()
+    expect(screen.queryByText('🐱')).not.toBeInTheDocument()
+    expect(screen.getByText('GPT-5')).toBeVisible()
+    expect(container.querySelector('.lucide-sparkle')).toBeInTheDocument()
+    expect(screen.getByText('Reply')).toBeVisible()
   })
 
   it('updates historical author avatars and restores the snapshot after deletion', () => {
@@ -196,25 +285,33 @@ describe('MessageHeader', () => {
     }
   })
 
-  it('explains a runtime-started assistant turn with its origin', () => {
-    // A goal round has no user message above it; the badge is the transcript's only explanation.
-    const { getByText } = render(
-      <MessageHeader message={createMessage('assistant', { turnOrigin: { kind: 'goal-round', round: 2 } })} />
-    )
-    expect(getByText('Goal round 2')).toBeTruthy()
+  it('turns the assistant avatar into the profile toggle only when the conversation offers a profile', () => {
+    providerState.meta = { assistantProfile: { name: 'Writer', avatar: '✍️' } }
+    const { rerender } = render(<MessageHeader message={createMessage()} />)
+    expect(screen.queryByRole('button', { name: 'chat.profile_pane.open' })).toBeNull()
+
+    let opened = 0
+    providerState.actions = { toggleAuthorProfile: () => opened++ }
+    rerender(<MessageHeader message={createMessage('assistant', { id: 'message-2' })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'chat.profile_pane.open' }))
+    expect(opened).toBe(1)
+
+    // A user message never opens the Assistant's profile from its own avatar.
+    rerender(<MessageHeader message={createMessage('user', { id: 'message-3' })} />)
+    expect(screen.queryByRole('button', { name: 'chat.profile_pane.open' })).toBeNull()
   })
 
   it('renders no badge for a background continuation', () => {
     const { queryByText } = render(
       <MessageHeader message={createMessage('assistant', { turnOrigin: { kind: 'background-work' } })} />
     )
-    expect(queryByText(/Goal round/)).toBeNull()
     expect(queryByText('agent.session_turn_origin.background_work')).toBeNull()
   })
 
-  it('shows durable sender attribution without transport status on a received message', () => {
+  it.each(['accepted', 'failed'] as const)('shows sender attribution for a %s delivery', (status) => {
+    providerState.actions = { navigateToRoute: vi.fn() }
     const sender = { agentId: 'agent-a', sessionId: 'session-a' }
-    const { getByText } = render(
+    render(
       <MessageHeader
         message={createMessage('user', {
           delivery: {
@@ -226,17 +323,23 @@ describe('MessageHeader', () => {
             replyPolicy: 'none',
             turnRef: null,
             sourceMessageId: null,
-            outcome: null,
-            error: null,
+            outcome: status === 'failed' ? 'failed' : null,
+            error: status === 'failed' ? { code: 'TARGET_UNAVAILABLE', message: 'No model configured' } : null,
             statusAt: '2026-06-06T00:00:01.000Z',
-            status: 'accepted',
+            status,
             inReplyTo: null
           }
         })}
       />
     )
 
-    expect(getByText('From Agent A / Research')).toBeTruthy()
+    expect(screen.getByText('From Agent A / Research')).toBeVisible()
+    if (status === 'failed') {
+      expect(screen.getByText('agent.session_delivery.status.failed')).toBeVisible()
+      expect(screen.getByRole('button', { name: /From Agent A/ })).toHaveAccessibleDescription('No model configured')
+    } else {
+      expect(screen.queryByText('agent.session_delivery.status.failed')).not.toBeInTheDocument()
+    }
   })
 
   it('opens the sending session from durable attribution', async () => {

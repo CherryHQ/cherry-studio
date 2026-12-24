@@ -1,4 +1,8 @@
-import { awaitWithContext, type Context } from '@earendil-works/chord/context'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { awaitWithContext, BACKGROUND_CONTEXT, type Context } from '@earendil-works/chord/context'
 import { copyJson, type JsonRepresentation } from '@earendil-works/chord/json'
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai'
 import {
@@ -6,6 +10,7 @@ import {
   defineExtension,
   defineTask,
   defineTool,
+  Harness,
   MemoryStorage,
   StorageRequestError,
   type ConversationRecord,
@@ -13,13 +18,23 @@ import {
   type Storage,
   type ToolExecutionApi
 } from '@earendil-works/pi-durable'
+import { SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite'
+import { openNodeSqliteDatabase, openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { obj } from '@earendil-works/pi-schema'
 import { expect, it, onTestFinished } from 'vitest'
 
-import { createScriptedHost, encodeEntry } from '@cherrystudio/agent-behavior'
 import { runtimeId, type ObservationPayload, type OperationResult } from '@cherrystudio/agent-runtime'
 
-import { createPiDurableRuntime, type PiDurableThreadHandle } from '../src'
+import {
+  createPiDurableRuntime,
+  readDurableGoalStatus,
+  readDurableWork,
+  recoveryIndex,
+  type PiDurableThreadHandle
+} from '../src'
+import { encodeEntry } from '../src/behavior/core/entryCodec'
+import { conversationId } from '../src/behavior/history'
+import { createScriptedHost } from './fake/scriptedHost'
 
 function confirmed<T>(result: OperationResult<T>): T {
   if (result.status !== 'confirmed') throw new Error(result.error.message)
@@ -99,7 +114,7 @@ async function observe(handle: PiDurableThreadHandle) {
 }
 
 async function submit(handle: PiDurableThreadHandle) {
-  const result = await handle.input.submit({ inputId: runtimeId('input'), text: 'delegate', whenBusy: 'reject' })
+  const result = await handle.input.submit!({ inputId: runtimeId('input'), text: 'delegate' })
   expect(result.status).toBe('acknowledged')
 }
 
@@ -114,6 +129,115 @@ const owner = defineTask<null, { phase: 'run' }, null>({
   },
   async abort(_task, api, context) {
     await api.commit(async () => ({ status: 'terminal', outcome: { status: 'aborted' } }), context)
+  }
+})
+
+it('reads a completed goal from its saved native branch and never projects it into a sibling branch', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'durable-goal-projection-'))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  const file = join(directory, 'store.sqlite')
+  const { runtime } = await setup(async () => {}, await openNodeSqliteStorage(file))
+  const active = await parent(runtime)
+  const other = await parent(runtime)
+  const record = encodeEntry({
+    type: 'goal',
+    value: {
+      id: 'release-goal',
+      revision: 1,
+      objective: 'Prepare the release',
+      phase: 'complete',
+      armed: false,
+      roundsStarted: 1,
+      maxGoalRounds: 2,
+      progressRounds: 1,
+      tokensUsed: 0,
+      costUsed: 0,
+      wrapUpDone: false,
+      createdAt: 100,
+      updatedAt: 110,
+      lastStop: { code: 'complete', at: 110 }
+    }
+  })
+  await runtime.durable.commit(
+    (tx) => tx.appendEntry(conversationId(active.thread.id), { ...record, data: copyJson(record.data) }),
+    BACKGROUND_CONTEXT
+  )
+  expect(await active.durable.hasGoal()).toBe(true)
+  expect(await other.durable.hasGoal()).toBe(false)
+  confirmed(await runtime.shutdown())
+
+  const openReadOnly = async () => SqliteStorage.openExisting(await openNodeSqliteDatabase(file, { mode: 'read-only' }))
+  await expect(readDurableGoalStatus(await openReadOnly(), active.thread.id)).resolves.toMatchObject({
+    objective: 'Prepare the release',
+    phase: 'complete',
+    roundsStarted: 1
+  })
+  await expect(readDurableGoalStatus(await openReadOnly(), other.thread.id)).resolves.toBeNull()
+})
+
+it('finishes the legacy inventory after an interrupted first indexed reopen', async () => {
+  const ctx = BACKGROUND_CONTEXT
+  const directory = await mkdtemp(join(tmpdir(), 'durable-inventory-'))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  const path = join(directory, 'store.sqlite')
+  const registry = createRegistry()
+  registry.install(defineExtension({ name: 'review-child-owner', tasks: [owner] }))
+  const storage = await openNodeSqliteStorage(path)
+  const models = createModels()
+  const faux = fauxProvider()
+  models.setProvider(faux.provider)
+  faux.setResponses([fauxAssistantMessage('unarchived child answer')])
+  const harness = await Harness.open(storage, { registry, models }, ctx)
+  const a = await harness.createConversation({ ownership: { kind: 'ownerless' } }, ctx)
+  const b = await harness.createConversation({ ownership: { kind: 'ownerless' } }, ctx)
+  const goal = {
+    id: 'a',
+    revision: 1,
+    objective: 'finish',
+    phase: 'active' as const,
+    roundsStarted: 0,
+    progressRounds: 0,
+    maxGoalRounds: 2,
+    tokensUsed: 0,
+    costUsed: 0,
+    wrapUpDone: false,
+    armed: true,
+    createdAt: 1,
+    updatedAt: 1
+  }
+  const head = await harness.commit((tx) => tx.appendEntry(a.id, { kind: 'cherry.goal', data: goal }), ctx)
+  const { child, task } = await harness.commit(async (tx) => {
+    await tx.forkConversation(a.id, head.id, { ownership: { kind: 'ownerless' } })
+    const task = await tx.createTask(owner, null, { conversationId: b.id, ownership: { kind: 'conversation' } })
+    const child = await tx.createConversation({ ownership: { kind: 'task', taskId: task } })
+    return { task, child }
+  }, ctx)
+  const childHandle = (await harness.conversation(child.id, ctx))!
+  await childHandle.configure({ model: { provider: 'faux', modelId: 'faux-1' } }, ctx)
+  const submission = await childHandle.submit({ type: 'input', content: 'Run child', whenBusy: 'reject' }, ctx)
+  expect((await submission.wait(ctx)).status).toBe('done')
+  await harness.waitForTask(task, ctx)
+  const required = [String(a.id), String(b.id), String(child.id)].sort()
+  try {
+    expect([...(await readDurableWork(storage)).roots.keys()].sort()).toEqual(required)
+    expect([...(await readDurableWork(storage, () => false)).roots.keys()]).toEqual([String(a.id)])
+    // This is the first root's committed onOpen disarm, before bind commits initialized=true.
+    await harness.commit(async (tx) => {
+      await tx.appendEntry(a.id, { kind: 'cherry.goal', data: { ...goal, revision: 2, armed: false } })
+      const index = await tx.doc(recoveryIndex)
+      index.behavior[a.id] = true
+      index.behavior[b.id] = true
+      index.archives[child.id] = true
+    }, ctx)
+  } finally {
+    await harness.close(ctx)
+  }
+  const reopened = await openNodeSqliteStorage(path)
+  try {
+    expect([...(await readDurableWork(reopened)).roots.keys()].sort()).toEqual(required)
+    expect([...(await readDurableWork(reopened, () => false)).roots.keys()]).toEqual([String(a.id)])
+  } finally {
+    await reopened.close(ctx)
   }
 })
 
@@ -205,6 +329,87 @@ it('gives concurrent opens independent cancellation and reports unknown or compl
     status: 'rejected',
     error: { code: 'child-unavailable' }
   })
+})
+
+it('waits for child creation across preliminary tool output in snapshots and reconciles', async () => {
+  const entered = gate()
+  const preview = gate()
+  const reconcile = gate()
+  const reconciled = gate()
+  const create = gate()
+  let createsChild = true
+  const { runtime, faux, errors } = await setup(async (api, context) => {
+    if (!createsChild) {
+      api.output('preparing child')
+      return
+    }
+    entered.resolve()
+    await preview.promise
+    api.output('preparing child')
+    await reconcile.promise
+    await api.commit(
+      (tx) =>
+        tx.appendEntry(api.conversationId, {
+          kind: 'pi.user',
+          model: [{ role: 'user', content: 'progress note', timestamp: 0 }]
+        }),
+      context
+    )
+    reconciled.resolve()
+    await create.promise
+    await api.commit((tx) => tx.createConversation({ ownership: { kind: 'task', taskId: api.taskId } }), context)
+  })
+  const root = await parent(runtime)
+  const { events } = await observe(root)
+  await submit(root)
+  await entered.promise
+  const waitingBeforePreview = root.durable.openChild('spawn')
+  preview.resolve()
+  await expect
+    .poll(() =>
+      events.some(
+        (event) =>
+          event.type === 'message.tool-output' &&
+          event.tool.toolCallId === 'spawn' &&
+          event.tool.state === 'output-available' &&
+          event.tool.preliminary
+      )
+    )
+    .toBe(true)
+  const openedAfterPreview = root.durable.openChild('spawn')
+  reconcile.resolve()
+  await reconciled.promise
+  await expect
+    .poll(() =>
+      events.some(
+        (event) =>
+          event.type === 'message.reconcile' &&
+          event.message.parts.some((part) => part.type === 'text' && part.text === 'progress note')
+      )
+    )
+    .toBe(true)
+  create.resolve()
+  const before = confirmed(await waitingBeforePreview)
+  const after = confirmed(await openedAfterPreview)
+  expect(before.handle.thread).toEqual(after.handle.thread)
+  expect(before.relation.origin).toEqual({ toolCallId: 'spawn' })
+  await before.handle.release()
+  await after.handle.release()
+  await runtime.settled()
+
+  createsChild = false
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall('delegate', {}, { id: 'spawn' }), { stopReason: 'toolUse' }),
+    fauxAssistantMessage('parent finished')
+  ])
+  const childless = await parent(runtime)
+  await submit(childless)
+  await runtime.settled()
+  expect(await childless.durable.openChild('spawn')).toMatchObject({
+    status: 'rejected',
+    error: { code: 'child-unavailable' }
+  })
+  expect(errors).toEqual([])
 })
 
 it('rejects ambiguous creation origins and retries a failed relation read without resubmitting', async () => {
@@ -526,7 +731,7 @@ it.each(['settled', 'shutdown'] as const)('joins admitted relation delivery befo
   await expect
     .poll(() =>
       events.some((event) =>
-        (event.type === 'snapshot' ? event.messages : event.type === 'message.upsert' ? [event.message] : []).some(
+        (event.type === 'snapshot' ? event.messages : event.type === 'message.reconcile' ? [event.message] : []).some(
           (message) => message.parts.some((part) => part.type === 'text' && part.text === 'parent finished')
         )
       )
@@ -585,7 +790,6 @@ it('reads child creation evidence without scanning the child history after it', 
             goalDefaults: { maxGoalRounds: 5, maxGoalRoundsCeiling: 10, blockedAfter: 2 },
             autonomy: 'auto',
             permissionMode: 'default',
-            attendance: 'stream',
             maxBackground: 2,
             offloadThreshold: 4000
           }

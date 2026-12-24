@@ -5,6 +5,8 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { runtimeId, type RuntimeMessage } from '@cherrystudio/agent-runtime'
 import type { ClaudeObservation } from '@cherrystudio/agent-runtime-claude-code'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
+import { projectMessagePartForRenderer } from '@main/utils/messageOutputProjection'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { ClaudeMessageMetadata } from '../ClaudeMessageMetadata'
 import type { McpToolDisplayMetadata } from '../types'
@@ -15,7 +17,7 @@ async function project(message: RuntimeMessage, native: ClaudeObservation['nativ
     { backendId: runtimeId('claude'), id: runtimeId('root') },
     metadata.decorate
   )
-  const batch: ClaudeObservation = { events: [{ type: 'message.upsert', message }], native, retracted: [] }
+  const batch: ClaudeObservation = { events: [{ type: 'message.reconcile', message }], native, retracted: [] }
   metadata.accept(batch)
   await projection.accept(batch.events[0])
   const messages = projection.snapshot().messages
@@ -39,7 +41,7 @@ it('times each reasoning block through its own end and preserves timing through 
     const batch: ClaudeObservation = {
       events: [
         {
-          type: 'message.upsert',
+          type: 'message.reconcile',
           message: {
             id: complete ? 'canonical' : 'partial',
             role: 'assistant',
@@ -133,7 +135,7 @@ it('refreshes a late reminder without another native content update', async () =
   await accept({
     events: [
       {
-        type: 'message.upsert',
+        type: 'message.reconcile',
         message: {
           id: 'native',
           role: 'assistant',
@@ -154,7 +156,7 @@ it('refreshes a late reminder without another native content update', async () =
     native: [],
     retracted: []
   })
-  const changes = await accept({
+  await accept({
     events: [],
     retracted: [],
     native: [
@@ -171,8 +173,9 @@ it('refreshes a late reminder without another native content update', async () =
       }
     ]
   })
-  expect(changes).toHaveLength(1)
-  expect(changes[0].parts).toMatchObject([
+  const { messages } = projection.snapshot()
+  expect(messages.map((message) => message.id)).toEqual(['native'])
+  expect(messages[0].parts).toMatchObject([
     { type: 'text', text: 'Visible ' },
     { type: 'dynamic-tool', toolCallId: 'call', state: 'input-available' }
   ])
@@ -180,7 +183,7 @@ it('refreshes a late reminder without another native content update', async () =
 
 it('refreshes a replaced MCP catalog and preserves completed reasoning timing', async () => {
   const catalog: Record<string, McpToolDisplayMetadata> = {
-    mcp__server__read: { type: 'mcp', serverId: 'server', serverName: 'Before', name: 'read' }
+    mcp__server__read: { type: 'mcp', serverId: 'server', serverName: 'Before', connector: 'jina', name: 'read' }
   }
   const metadata = new ClaudeMessageMetadata(catalog)
   const projection = new ThreadMessageProjection(
@@ -207,7 +210,7 @@ it('refreshes a replaced MCP catalog and preserves completed reasoning timing', 
   const partial: ClaudeObservation = {
     events: [
       {
-        type: 'message.upsert',
+        type: 'message.reconcile',
         message: {
           ...source,
           metadata: { completeness: 'partial' },
@@ -230,7 +233,11 @@ it('refreshes a replaced MCP catalog and preserves completed reasoning timing', 
     retracted: []
   }
   await projection.accept(partial.events, metadata.accept(partial) ? true : [])
-  const batch: ClaudeObservation = { events: [{ type: 'message.upsert', message: source }], native: [], retracted: [] }
+  const batch: ClaudeObservation = {
+    events: [{ type: 'message.reconcile', message: source }],
+    native: [],
+    retracted: []
+  }
   await projection.accept(batch.events, metadata.accept(batch) ? true : [])
   const reasoning = projection.snapshot().messages[0].parts[0]
   expect(reasoning).toMatchObject({
@@ -239,11 +246,21 @@ it('refreshes a replaced MCP catalog and preserves completed reasoning timing', 
   })
   expect(projection.snapshot().messages[0].parts[1]).toMatchObject({ title: 'Before: read' })
   catalog.mcp__server__read.serverName = 'After'
-  const update: ClaudeObservation = { events: [], native: [], retracted: [] }
-  const changed = await projection.accept(update.events, metadata.accept(update) ? true : [])
-  expect(changed[0].parts[1]).toMatchObject({ title: 'After: read', state: 'output-available' })
+  const update: ClaudeObservation = {
+    events: [{ type: 'message.parts', ref: { session: projection.thread, id: runtimeId(source.id) }, changes: [] }],
+    native: [],
+    retracted: []
+  }
+  await projection.accept(update.events, metadata.accept(update) ? true : [])
+  const changed = projection.snapshot().messages
+  expect(changed[0].parts[1]).toMatchObject({
+    title: 'After: read',
+    state: 'output-available',
+    callProviderMetadata: { cherry: { tool: { connector: 'jina' } } }
+  })
   expect(changed[0].parts[0]).toEqual(reasoning)
-  expect(await projection.accept(update.events, metadata.accept(update) ? true : [])).toEqual([])
+  await projection.accept(update.events, metadata.accept(update) ? true : [])
+  expect(projection.snapshot().messages[0]).toBe(changed[0])
 })
 
 it('decorates native tool identity and output without moving surrounding content', async () => {
@@ -285,6 +302,32 @@ it('decorates native tool identity and output without moving surrounding content
   })
 })
 
+it.each(['Read', 'mcp__files__read'])('projects %s images without serializing the received bytes', async (toolName) => {
+  const data = 'a'.repeat(326396)
+  const source = { type: 'base64', media_type: 'image/jpeg', data }
+  const output = [
+    { type: 'text', text: 'page' },
+    { type: 'image', source }
+  ]
+  const stringify = vi.spyOn(JSON, 'stringify')
+  onTestFinished(() => {
+    stringify.mockRestore()
+  })
+  const [message] = await project({
+    id: 'image',
+    role: 'assistant',
+    parts: [{ type: 'dynamic-tool', toolCallId: 'read', toolName, input: {}, state: 'output-available', output }]
+  })
+  expect(stringify.mock.calls.some(([value]) => Array.isArray(value) && value[1]?.source?.data === data)).toBe(false)
+  source.data = 'changed by the producer'
+  const image =
+    toolName === 'Read'
+      ? { type: 'image', source: { ...source, data } }
+      : { type: 'image', data, mimeType: 'image/jpeg' }
+  const blocks = [{ type: 'text', text: 'page' }, image]
+  expect(message.parts[0]).toMatchObject({ output: toolName === 'Read' ? blocks : { content: blocks } })
+})
+
 it.each([true, false])(
   'strips the quota rejection prefix only for a failed native request (failed: %s)',
   async (failed) => {
@@ -309,12 +352,15 @@ it.each([true, false])(
             content: [{ type: 'text', text, citations: null }],
             container: null,
             context_management: null,
+            diagnostics: null,
             stop_details: null,
             stop_reason: 'end_turn',
             stop_sequence: null,
             usage: {
               input_tokens: 0,
               output_tokens: 0,
+              output_tokens_details: null,
+              fallback_credit: null,
               cache_creation: null,
               cache_creation_input_tokens: null,
               cache_read_input_tokens: null,
@@ -354,5 +400,140 @@ it.each([true, false])(
       }
     ])
     expect(cold[0].parts).toEqual([{ type: 'text', text: rejected ? reason : text, state: 'done' }])
+  }
+)
+
+it('does not duplicate 64 KiB Read output inside canonicalTool metadata across decoration and renderer projection', () => {
+  const payload = 'r'.repeat(64 * 1024)
+  const metadata = new ClaudeMessageMetadata()
+  const rawPart: Extract<CherryMessagePart, { type: 'dynamic-tool' }> = {
+    type: 'dynamic-tool',
+    toolCallId: 'read-64k',
+    toolName: 'Read',
+    state: 'output-available',
+    input: { file_path: '/repo/large.log' },
+    output: payload
+  }
+  const decorated = metadata.decorateTool(rawPart)
+
+  const callCanonical = (decorated.callProviderMetadata as { cherry?: { canonicalTool?: Record<string, unknown> } })
+    ?.cherry?.canonicalTool
+  const resultCanonical = (decorated.resultProviderMetadata as { cherry?: { canonicalTool?: Record<string, unknown> } })
+    ?.cherry?.canonicalTool
+  expect(callCanonical).toMatchObject({ kind: 'read', filePath: '/repo/large.log' })
+  expect(callCanonical).not.toHaveProperty('output')
+  expect(resultCanonical).not.toHaveProperty('output')
+
+  const projected = projectMessagePartForRenderer(decorated, 'agent-session:sess-1', 'msg-1', undefined, 'part-1')
+  expect(JSON.stringify(projected).length).toBeLessThan(2048)
+})
+
+it('populates canonicalTool line offsets from native user tool_use_result.structuredPatch while keeping part.output clean', () => {
+  const metadata = new ClaudeMessageMetadata()
+  const nativeBatch: ClaudeObservation = {
+    events: [],
+    retracted: [],
+    native: [
+      {
+        source: 'live',
+        message: {
+          type: 'user',
+          uuid: randomUUID(),
+          session_id: 'session',
+          parent_tool_use_id: null,
+          tool_use_result: {
+            filePath: '/repo/a.ts',
+            oldString: 'x = 1',
+            newString: 'x = 2',
+            originalFile: 'should not be kept',
+            structuredPatch: [
+              {
+                oldStart: 42,
+                oldLines: 1,
+                newStart: 42,
+                newLines: 1,
+                lines: ['-x = 1', '+x = 2']
+              }
+            ]
+          },
+          message: {
+            role: 'user',
+            content: [{ type: 'tool_result', tool_use_id: 'edit-call-1', content: 'Updated /repo/a.ts' }]
+          }
+        }
+      }
+    ]
+  }
+  metadata.accept(nativeBatch)
+
+  const rawPart: Extract<CherryMessagePart, { type: 'dynamic-tool' }> = {
+    type: 'dynamic-tool',
+    toolCallId: 'edit-call-1',
+    toolName: 'Edit',
+    state: 'output-available',
+    input: { file_path: '/repo/a.ts', old_string: 'x = 1', new_string: 'x = 2' },
+    output: [{ type: 'text', text: 'Updated /repo/a.ts' }]
+  }
+  const decorated = metadata.decorateTool(rawPart)
+
+  expect(decorated.output).toBe('Updated /repo/a.ts')
+  const callCanonical = (decorated.callProviderMetadata as { cherry?: { canonicalTool?: Record<string, unknown> } })
+    ?.cherry?.canonicalTool
+  expect(callCanonical).toMatchObject({
+    kind: 'edit',
+    filePath: '/repo/a.ts',
+    oldString: 'x = 1',
+    newString: 'x = 2',
+    oldStartLine: 42,
+    newStartLine: 42
+  })
+  expect(callCanonical).not.toHaveProperty('output')
+})
+
+it.each(['create', 'update'])(
+  'carries a native Write %s through to the timeline without retaining originalFile',
+  (type) => {
+    const metadata = new ClaudeMessageMetadata()
+    metadata.accept({
+      events: [],
+      retracted: [],
+      native: [
+        {
+          source: 'live',
+          message: {
+            type: 'user',
+            uuid: randomUUID(),
+            session_id: 'session',
+            parent_tool_use_id: null,
+            tool_use_result: {
+              type,
+              filePath: '/repo/a.ts',
+              content: 'written',
+              originalFile: null,
+              structuredPatch: type === 'create' ? [] : [{ oldStart: 1, newStart: 1, lines: ['-old', '+written'] }]
+            },
+            message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'write', content: 'ok' }] }
+          }
+        }
+      ]
+    })
+    const part: Extract<CherryMessagePart, { type: 'dynamic-tool' }> = {
+      type: 'dynamic-tool',
+      toolName: 'Write',
+      toolCallId: 'write',
+      state: 'output-available',
+      input: { file_path: '/repo/a.ts', content: 'requested' },
+      output: 'ok'
+    }
+    const decorated = metadata.decorateTool(part)
+    const write = decorated.callProviderMetadata?.cherry?.canonicalTool
+    expect(write).toMatchObject({ kind: 'write', content: 'written' })
+    if (type === 'create') expect(write).toHaveProperty('created', true)
+    else {
+      expect(write).not.toHaveProperty('created')
+      expect(write).toMatchObject({ hunks: [{ oldString: 'old', newString: 'written' }] })
+    }
+    expect(write).not.toHaveProperty('output')
+    expect(decorated.output).toBe('ok')
   }
 )

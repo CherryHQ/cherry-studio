@@ -1,54 +1,62 @@
-import { useTranslation } from 'react-i18next'
-
+import { useMessageDisclosure } from '../../blocks/MessageDisclosure'
 import {
   AgentToolsType,
   type BashToolInput as BashToolInputType,
-  type BashToolOutput as BashToolOutputType
+  type BashToolOutput as BashToolOutputType,
+  type ResolvedAgentToolPresentation
 } from '../shared/agentToolTypes'
-import { SkeletonValue, ToolHeader, TruncatedIndicator } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
-import { truncateOutput } from '../shared/truncateOutput'
-import { TerminalOutput } from './TerminalOutput'
+import { toOutputText } from '../shared/truncateOutput'
+import ToolHeader from '../ToolHeader'
+import { LazyTerminalOutput } from './LazyTerminalOutput'
+import { ShellCommand, TerminalMetadataBadges } from './TerminalChrome'
 
-export function BashTool({
-  input,
-  output,
-  hasError
-}: {
+interface BashToolProps {
   input?: BashToolInputType
   output?: BashToolOutputType
   hasError?: boolean
-}): ToolDisclosureItem {
-  const { t } = useTranslation()
-  const command = input?.command
-  const { data: truncatedOutput, isTruncated, originalLength } = truncateOutput(output)
+  terminal?: { truncated?: boolean; signal?: string }
+}
 
+function ShellPreview({ text }: { text: string }) {
+  const { isExpanded } = useMessageDisclosure()
+  if (isExpanded) return null
+  // Bound the work before splitting a potentially very long single line.
+  const tail = text.slice(-2048).trimEnd().split(/\r?\n/).slice(-6).join('\n')
+  // oxlint-disable-next-line no-control-regex -- hide ANSI styling in the plain-text preview.
+  const plain = tail.replace(/\u001b\[[0-9;]*m/g, '')
+  return (
+    <div className="flex max-h-[7.5rem] flex-col justify-end overflow-hidden">
+      <pre className="m-0 shrink-0 whitespace-pre-wrap break-all font-mono text-xs leading-5 text-muted-foreground">
+        {plain}
+      </pre>
+    </div>
+  )
+}
+
+export function BashTool({ input, output, terminal }: BashToolProps): ResolvedAgentToolPresentation {
+  const command = input?.command?.trim() ? input.command : undefined
+  const text =
+    output && typeof output === 'object' && 'stdout' in output
+      ? [output.isImage ? undefined : output.stdout, output.stderr].filter(Boolean).join('\n')
+      : toOutputText(output)
   return {
     key: AgentToolsType.Bash,
-    label: <ToolHeader toolName={AgentToolsType.Bash} args={input} variant="collapse-label" showStatus={false} />,
-    children: (
-      <div className="flex flex-col gap-3">
-        {/* Command 输入区域 */}
-        {command && (
-          <div>
-            <div className="mb-1 font-medium text-muted-foreground text-xs">{t('message.tools.sections.command')}</div>
-            <TerminalOutput content={command} commandMode maxHeight="10rem" />
-          </div>
-        )}
-
-        {/* Output 输出区域 */}
-        {truncatedOutput ? (
-          <div>
-            <div className="mb-1 font-medium text-muted-foreground text-xs">
-              {t(hasError ? 'message.tools.status.error' : 'message.tools.sections.output')}
-            </div>
-            <TerminalOutput content={truncatedOutput} maxHeight="15rem" />
-            {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
-          </div>
-        ) : (
-          <SkeletonValue value={null} width="100%" fallback={null} />
-        )}
-      </div>
-    )
+    header: <ToolHeader toolName={AgentToolsType.Bash} args={input} variant="collapse-label" showStatus={false} />,
+    headerTrailing:
+      terminal && (terminal.signal || terminal.truncated) ? (
+        <TerminalMetadataBadges signal={terminal.signal} truncated={terminal.truncated} />
+      ) : null,
+    preview: text ? <ShellPreview text={text} /> : undefined,
+    bodyInput: command ? <ShellCommand command={command} /> : undefined,
+    renderBody: text
+      ? () => (
+          <LazyTerminalOutput
+            preserveReading
+            content={text}
+            className="rounded-none bg-transparent p-0"
+            maxHeight="20rem"
+          />
+        )
+      : undefined
   }
 }

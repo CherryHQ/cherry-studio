@@ -4,7 +4,7 @@ import { ResourceCatalogView } from '@renderer/components/resourceCatalog/catalo
 import type { ResourceType } from '@renderer/types/resourceCatalog'
 import { cn } from '@renderer/utils/style'
 
-export type ConversationResourceKind = Extract<ResourceType, 'assistant' | 'agent' | 'skill'>
+export type ConversationResourceKind = Extract<ResourceType, 'assistant' | 'skill'>
 
 type ConversationResourceViewProps = {
   className?: string
@@ -22,7 +22,7 @@ export function ConversationResourceView({
 }: ConversationResourceViewProps) {
   return (
     <ResourceCatalogView
-      className={cn('bg-background', className)}
+      className={cn('bg-transparent', className)}
       onOpenAssistantChat={onOpenAssistantChat}
       resourceType={kind}
       toolbarLeading={toolbarLeading}

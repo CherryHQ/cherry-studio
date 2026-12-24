@@ -7,16 +7,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 
 import { resolveAsrModelPaths } from '../../capabilities/asr/modelPaths'
-import { bundleFile, getModelBundle } from '../../catalog/catalog'
-import { BundleInstaller } from '../BundleInstaller'
 import { localModelStorageService } from '../LocalModelStorageService'
+import { bundleFile, getBuiltinBundle } from '../modelBundles'
+import { getBundleStatus } from '../modelResources'
+import { runtimeArtifactManager } from '../RuntimeArtifactManager'
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory()
 })
 
-const bundle = getModelBundle('funasr-nano-int8')
+const bundle = getBuiltinBundle('funasr-nano-int8')
 let installDir: string
 
 function writeSparseFile(relPath: string, size: number): void {
@@ -35,7 +36,7 @@ beforeEach(() => {
   vi.mocked(application.getPath).mockImplementation((_key, filename) =>
     filename ? path.join(installDir, filename) : installDir
   )
-  vi.spyOn(localModelStorageService, 'isArtifactReady').mockReturnValue(true)
+  vi.spyOn(runtimeArtifactManager, 'isReady').mockReturnValue(true)
   for (const file of bundle.files) {
     if (file.key !== 'llm') writeSparseFile(file.relPath, file.minBytes)
   }
@@ -56,13 +57,7 @@ describe('FunASR compatibility model upgrade', () => {
     expect(localModelStorageService.pendingBundleFiles(bundle).map((file) => file.key)).toEqual(['llm'])
     expect(() => resolveAsrModelPaths(bundle.id)).toThrow('not fully downloaded')
 
-    const installer = new BundleInstaller(
-      bundle,
-      { terminateRuntimeThen: async (after) => after() },
-      () => {},
-      async () => {}
-    )
-    expect(installer.getStatusInfo()).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
+    expect(getBundleStatus(bundle)).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
   })
 
   it('does not load a partial replacement or fall back to the old decoder', () => {

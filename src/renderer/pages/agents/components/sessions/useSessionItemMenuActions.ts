@@ -10,9 +10,10 @@ import { ipcApi } from '@renderer/ipc'
 import type { AgentSessionExportOptions } from '@renderer/services/agentSessionExport'
 import { showImageActionFeedback } from '@renderer/services/imageActionFeedback'
 import { toast } from '@renderer/services/toast'
-import { buildAgentSessionTopicId } from '@renderer/utils/agentSession'
 import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
+import { getPrimarySessionWorkdir } from '@renderer/utils/chat/sessionListHelpers'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
 import {
@@ -55,7 +56,9 @@ export function useSessionItemMenuActions({
             { showSuccessToast: false }
           )
         } else if (summaryError) {
-          toast.error(`${t('message.error.fetchTopicName')}: ${summaryError}`)
+          const title = t('message.error.fetchTopicName')
+          if (typeof summaryError === 'string') toast.error(`${title}: ${summaryError}`)
+          else toast.errorFromException(summaryError, { title })
         }
       } finally {
         finishTopicRenaming(topicId)
@@ -122,6 +125,43 @@ export function useSessionItemMenuActions({
       return copyAgentSessionAsPlainText(session, getSessionExportOptions(session))
     },
     [getSessionExportOptions]
+  )
+
+  const copySessionText = useCallback(
+    async (text: string, field: 'title' | 'id' | 'workspacePath', sessionId: string) => {
+      try {
+        await navigator.clipboard.writeText(text)
+        toast.success(t('message.copy.success'))
+      } catch (error) {
+        logger.error('Failed to copy agent session metadata', error as Error, { field, sessionId })
+        toast.error(t('common.copy_failed'))
+      }
+    },
+    [t]
+  )
+
+  const handleCopySessionTitle = useCallback(
+    async (session: AgentSessionEntity) => {
+      const title = session.name.trim() || t('agent.session.new')
+      await copySessionText(title, 'title', session.id)
+    },
+    [copySessionText, t]
+  )
+
+  const handleCopySessionId = useCallback(
+    async (session: AgentSessionEntity) => {
+      await copySessionText(session.id, 'id', session.id)
+    },
+    [copySessionText]
+  )
+
+  const handleCopySessionWorkspacePath = useCallback(
+    async (session: AgentSessionEntity) => {
+      const workspacePath = getPrimarySessionWorkdir(session)
+      if (!workspacePath) return
+      await copySessionText(workspacePath, 'workspacePath', session.id)
+    },
+    [copySessionText]
   )
 
   const handleExportSessionMarkdown = useCallback(
@@ -230,42 +270,51 @@ export function useSessionItemMenuActions({
     [handleSessionImageAction]
   )
 
-  return useMemo<SessionItemMenuActions>(
-    () => ({
-      exportMenuOptions: exportMenuOptions,
-      onAutoRename: handleAutoRenameSession,
-      onCopyImage: handleCopySessionImage,
-      onCopyMarkdown: handleCopySessionMarkdown,
-      onCopyPlainText: handleCopySessionPlainText,
-      onExportImage: handleExportSessionImage,
-      onExportJoplin: handleExportSessionJoplin,
-      onExportMarkdown: handleExportSessionMarkdown,
-      onExportMarkdownReason: handleExportSessionMarkdownReason,
-      onExportNotion: handleExportSessionNotion,
-      onExportObsidian: handleExportSessionObsidian,
-      onExportSiyuan: handleExportSessionSiyuan,
-      onExportWord: handleExportSessionWord,
-      onExportYuque: handleExportSessionYuque,
-      onSaveToKnowledge: handleSaveSessionToKnowledge,
-      onSaveToNotes: handleSaveSessionToNotes
-    }),
-    [
+  return useMemo<SessionItemMenuActions>(() => {
+    const handlers: Record<string, (session: AgentSessionEntity) => void | Promise<void>> = {
+      'session.auto-rename': handleAutoRenameSession,
+      'session.save-notes': handleSaveSessionToNotes,
+      'session.save-knowledge': handleSaveSessionToKnowledge,
+      'session.export.image': handleExportSessionImage,
+      'session.export.markdown': handleExportSessionMarkdown,
+      'session.export.markdown-reason': handleExportSessionMarkdownReason,
+      'session.export.word': handleExportSessionWord,
+      'session.export.notion': handleExportSessionNotion,
+      'session.export.yuque': handleExportSessionYuque,
+      'session.export.obsidian': handleExportSessionObsidian,
+      'session.export.joplin': handleExportSessionJoplin,
+      'session.export.siyuan': handleExportSessionSiyuan,
+      'session.copy.image': handleCopySessionImage,
+      'session.copy.markdown': handleCopySessionMarkdown,
+      'session.copy.plain-text': handleCopySessionPlainText,
+      'session.copy.title': handleCopySessionTitle,
+      'session.copy.id': handleCopySessionId,
+      'session.copy.workspace-path': handleCopySessionWorkspacePath
+    }
+    return {
       exportMenuOptions,
-      handleAutoRenameSession,
-      handleCopySessionMarkdown,
-      handleCopySessionPlainText,
-      handleCopySessionImage,
-      handleExportSessionImage,
-      handleExportSessionJoplin,
-      handleExportSessionMarkdown,
-      handleExportSessionMarkdownReason,
-      handleExportSessionNotion,
-      handleExportSessionObsidian,
-      handleExportSessionSiyuan,
-      handleExportSessionWord,
-      handleExportSessionYuque,
-      handleSaveSessionToKnowledge,
-      handleSaveSessionToNotes
-    ]
-  )
+      supported: new Set(Object.keys(handlers)),
+      execute: (command, session) => handlers[command]?.(session)
+    }
+  }, [
+    exportMenuOptions,
+    handleAutoRenameSession,
+    handleCopySessionId,
+    handleCopySessionImage,
+    handleCopySessionMarkdown,
+    handleCopySessionPlainText,
+    handleCopySessionTitle,
+    handleCopySessionWorkspacePath,
+    handleExportSessionImage,
+    handleExportSessionJoplin,
+    handleExportSessionMarkdown,
+    handleExportSessionMarkdownReason,
+    handleExportSessionNotion,
+    handleExportSessionObsidian,
+    handleExportSessionSiyuan,
+    handleExportSessionWord,
+    handleExportSessionYuque,
+    handleSaveSessionToKnowledge,
+    handleSaveSessionToNotes
+  ])
 }

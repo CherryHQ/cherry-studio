@@ -21,6 +21,19 @@ const baseRow = (overrides: Partial<InsertJobRow> = {}): InsertJobRow => ({
   ...overrides
 })
 
+describe('JobService.list', () => {
+  setupTestDatabase()
+
+  it('skips matching jobs when only an offset is given', () => {
+    const first = jobService.create(baseRow({ createdAt: 1000 }))
+    const second = jobService.create(baseRow({ createdAt: 2000 }))
+    jobService.create(baseRow({ createdAt: 3000 }))
+    jobService.create(baseRow({ createdAt: 4000, queue: 'other' }))
+
+    expect(jobService.list({ queue: 'default', offset: 1 }).map((job) => job.id)).toEqual([second.id, first.id])
+  })
+})
+
 describe('JobService.count', () => {
   setupTestDatabase()
 
@@ -536,10 +549,9 @@ describe('JobService.pruneTerminalKeepLatestPerSchedule', () => {
   const gcTrigger: Trigger = { kind: 'interval', ms: 60_000 }
 
   it('keeps the latest N per schedule — a chatty schedule does not evict sibling run history', () => {
-    // The budget is per schedule: a default-on producer ticking every 30
-    // minutes (the agent heartbeat) must not push a quiet sibling schedule's
-    // terminal rows out — the failure circuit breaker and the run log read
-    // that per-schedule history.
+    // The budget is per schedule: a producer ticking every few minutes must
+    // not push a quiet sibling schedule's terminal rows out — the failure
+    // circuit breaker and the run log read that per-schedule history.
     const chatty = jobScheduleService.create({
       type: 'agent.task',
       name: 'chatty',
@@ -581,5 +593,51 @@ describe('JobService.pruneTerminalKeepLatestPerSchedule', () => {
 
     expect(jobService.pruneTerminalKeepLatestPerSchedule(2)).toBe(2)
     expect(jobService.list({ type: 'test.echo' })).toHaveLength(2)
+  })
+})
+
+describe('JobService.listRecentTerminalByScheduleId', () => {
+  setupTestDatabase()
+
+  it('excludes coalesced jobs in SQL before applying the limit', () => {
+    const schedule = jobScheduleService.create({
+      type: 'agent.task',
+      name: 'frequent',
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: {},
+      catchUpPolicy: { kind: 'skip-missed' }
+    })
+
+    const failed1 = jobService.create(
+      baseRow({ type: 'agent.task', scheduleId: schedule.id, status: 'failed', finishedAt: 1_000 })
+    )
+    const failed2 = jobService.create(
+      baseRow({
+        type: 'agent.task',
+        scheduleId: schedule.id,
+        status: 'failed',
+        finishedAt: 2_000,
+        output: { kind: 'error', reasonCode: 'timeout' }
+      })
+    )
+    const failed3 = jobService.create(
+      baseRow({ type: 'agent.task', scheduleId: schedule.id, status: 'failed', finishedAt: 3_000 })
+    )
+    for (let i = 0; i < 205; i++) {
+      jobService.create(
+        baseRow({
+          type: 'agent.task',
+          scheduleId: schedule.id,
+          status: 'completed',
+          finishedAt: 4_000 + i,
+          output: { kind: 'skipped', result: 'Skipped (another run is running)', reasonCode: 'run-in-progress' }
+        })
+      )
+    }
+
+    const recent = jobService.listRecentTerminalByScheduleId(schedule.id, 3, {
+      excludeOutputReasonCode: 'run-in-progress'
+    })
+    expect(recent.map((job) => job.id)).toEqual([failed3.id, failed2.id, failed1.id])
   })
 })

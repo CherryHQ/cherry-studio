@@ -177,6 +177,23 @@ export async function knowledgeSourceConflicts(app: RegressionApp, page: Page, t
       originalHits.some(({ itemId }) => itemId === initial.id),
       'The replaced source must leave no index entries behind'
     ).toBe(false)
+
+    await panel.getByRole('button', { name: 'Recall Test', exact: true }).click()
+    const recall = page.getByRole('dialog', { name: 'Recall Test', exact: true })
+    const query = recall.getByPlaceholder('Enter test query...')
+    for (const [term, marker] of [
+      ['首', 'MP64ORIGINAL'],
+      ['替换', 'MP64REPLACEMENT'],
+      ['首次导', 'MP64ORIGINAL'],
+      ['中文数据源 替换', 'MP64REPLACEMENT']
+    ] as const) {
+      await query.fill(term)
+      await recall.getByRole('button', { name: 'Search', exact: true }).click()
+      await expect(recall.getByText(marker, { exact: false })).toBeVisible()
+      await expect(recall.getByRole('button', { name: 'Copy Chunk', exact: true })).toHaveCount(1)
+    }
+    await recall.getByRole('button', { name: 'Close', exact: true }).click()
+
     await expect(page.getByRole('alert')).toHaveCount(0)
     await expect(page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0)
   } finally {

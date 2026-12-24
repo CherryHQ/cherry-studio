@@ -1,4 +1,4 @@
-import { Globe2, Plus, Settings2, Zap } from 'lucide-react'
+import { Globe2, Plus, Zap } from 'lucide-react'
 import type { Dispatch, SetStateAction } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -13,14 +13,13 @@ import {
 import type { ComposerToolFooterAction } from '@renderer/components/composer/toolLauncher'
 import { QUICK_PHRASES_TOOLBAR_MANIFEST } from '@renderer/components/composer/tools/toolbarManifests'
 import type { ToolLauncherApi } from '@renderer/components/composer/tools/types'
+import { useComposerToolPanel } from '@renderer/components/composer/tools/useComposerToolPanel'
 import {
   type QuickPanelCallBackOptions,
   type QuickPanelListItem,
   type QuickPanelOpenOptions
 } from '@renderer/components/QuickPanel'
-import { useQuickPanel } from '@renderer/components/QuickPanel'
 import { PromptEditDialog } from '@renderer/components/resourceCatalog/dialogs/edit'
-import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
@@ -44,11 +43,11 @@ const useQuickPhrasesToolController = ({ agentId, assistantId, launcher, setInpu
   const restoreInputFocusRef = useRef<(() => void) | null>(null)
   const { t } = useTranslation()
   const {
-    isVisible: isQuickPanelVisible,
+    isOpen,
+    isRootOpen,
     open: openQuickPanelContext,
-    symbol: quickPanelSymbol,
-    updateList: updateQuickPanelList
-  } = useQuickPanel()
+    updateList
+  } = useComposerToolPanel(ComposerPanelSymbol.QuickPhrases)
   const { setTimeoutTimer } = useTimer()
   const bindingTarget = useMemo<PromptBindingTarget | undefined>(
     () => (agentId ? { type: 'agent', id: agentId } : assistantId ? { type: 'assistant', id: assistantId } : undefined),
@@ -149,11 +148,6 @@ const useQuickPhrasesToolController = ({ agentId, assistantId, launcher, setInpu
     restoreInputFocus()
   }, [restoreInputFocus])
 
-  const openCurrentPromptManagement = useCallback(() => {
-    if (!bindingTarget) return
-    openResourceEditDialog({ kind: bindingTarget.type, id: bindingTarget.id, initialTab: 'prompts' })
-  }, [bindingTarget])
-
   const openGlobalPromptManagement = useCallback(() => {
     openSettingsTab('/settings/prompts')
   }, [])
@@ -203,26 +197,6 @@ const useQuickPhrasesToolController = ({ agentId, assistantId, launcher, setInpu
       }
     ]
 
-    if (bindingTarget) {
-      const ariaLabel =
-        bindingTarget.type === 'assistant'
-          ? t('settings.prompts.manageCurrentAssistant')
-          : t('settings.prompts.manageCurrentAgent')
-      actions.push({
-        id: 'quick-phrases:manage-current',
-        panelSymbol: ComposerPanelSymbol.QuickPhrases,
-        order: 20,
-        label:
-          bindingTarget.type === 'assistant'
-            ? t('settings.quickPanel.scope.currentAssistant')
-            : t('settings.quickPanel.scope.currentAgent'),
-        ariaLabel,
-        tooltip: ariaLabel,
-        icon: <Settings2 />,
-        action: openCurrentPromptManagement
-      })
-    }
-
     const globalAriaLabel = t('settings.prompts.manageGlobal')
     actions.push({
       id: 'quick-phrases:manage-global',
@@ -236,7 +210,7 @@ const useQuickPhrasesToolController = ({ agentId, assistantId, launcher, setInpu
     })
 
     return actions
-  }, [bindingTarget, openAddModal, openCurrentPromptManagement, openGlobalPromptManagement, t])
+  }, [openAddModal, openGlobalPromptManagement, t])
 
   const quickPanelOpenOptions = useMemo<QuickPanelOpenOptions>(
     () => ({
@@ -255,16 +229,12 @@ const useQuickPhrasesToolController = ({ agentId, assistantId, launcher, setInpu
   }, [quickPanelOpenOptions])
 
   useEffect(() => {
-    if (isQuickPanelVisible && quickPanelSymbol === ComposerPanelSymbol.QuickPhrases) {
-      updateQuickPanelList(phraseItems)
-    }
-  }, [isQuickPanelVisible, phraseItems, quickPanelSymbol, updateQuickPanelList])
+    if (isOpen) updateList(phraseItems)
+  }, [isOpen, phraseItems, updateList])
 
   useEffect(() => {
-    if (isQuickPanelVisible && quickPanelSymbol === ComposerPanelSymbol.Root) {
-      setPromptsEnabled(true)
-    }
-  }, [isQuickPanelVisible, quickPanelSymbol])
+    if (isRootOpen) setPromptsEnabled(true)
+  }, [isRootOpen])
 
   const openQuickPanel = useCallback(
     (

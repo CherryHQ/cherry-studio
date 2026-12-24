@@ -9,6 +9,7 @@ import type { AutomationContext, AutomationKernelContract } from '../contracts'
 import { AutomationBindings } from './AutomationBindings'
 
 export class AutomationKernel {
+  private silent: ReturnType<QuickJS['evalCode']> | undefined
   private vm: QuickJS | undefined
   private current: UtilityProcessHandlerContext<never> | undefined
   private deadline = 0
@@ -88,7 +89,7 @@ export class AutomationKernel {
     runtime.setProp(runtime.global, '__hostCall', hostCall)
     runtime.setProp(runtime.global, '__print', print)
     try {
-      runtime.evalCode(bootstrap).dispose()
+      this.silent = runtime.evalCode(bootstrap)
       this.bindings = new AutomationBindings(runtime)
       this.generation = randomUUID()
       return runtime
@@ -174,7 +175,8 @@ export class AutomationKernel {
       using completion = result.value
       using value = completion.getProp('value')
       using stringify = this.vm.evalCode(
-        `(value) => {
+        `(value, silent) => {
+          if (silent instanceof WeakSet && silent.has(value)) return "";
           const seen = new WeakSet();
           return typeof value === "string" ? value : JSON.stringify(value, (_key, item) => {
             if (typeof item === "bigint") return String(item);
@@ -187,7 +189,7 @@ export class AutomationKernel {
         }`
       )
       try {
-        using rendered = this.vm.callFunction(stringify, this.vm.undefined, value)
+        using rendered = this.vm.callFunction(stringify, this.vm.undefined, value, this.silent!)
         this.append(rendered.toString())
       } catch (error) {
         if (!(error instanceof JSException) || context.signal.aborted || Date.now() >= this.deadline) throw error
@@ -220,6 +222,8 @@ export class AutomationKernel {
   }
 
   dispose(): void {
+    this.silent?.dispose()
+    this.silent = undefined
     this.vm?.dispose()
     this.vm = undefined
     this.bindings = undefined

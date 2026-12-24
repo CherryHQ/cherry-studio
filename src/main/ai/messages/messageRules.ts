@@ -6,12 +6,45 @@
  */
 
 import { createHash } from 'node:crypto'
+import path from 'node:path'
 
 import { convertToModelMessages, isToolUIPart, type ModelMessage, type ToolSet, type UIMessage } from 'ai'
+import { omit } from 'es-toolkit'
 
+import { readToolMediaAsBase64 } from '@main/ai/contextBuild/toolMediaStore'
 import { withUserDenialFeedback } from '@shared/ai/toolDenialFeedback'
+import {
+  forEachRecognizedToolMediaNode,
+  inlineToolAudioSchema,
+  inlineToolImageSchema,
+  inlineToolVideoSchema,
+  mapRecognizedToolMediaBlocksAsync,
+  persistedToolAudioRefSchema,
+  persistedToolImageRefSchema,
+  persistedToolVideoRefSchema
+} from '@shared/ai/toolMediaRef'
 
-import { ALL_MEDIA, type MediaCapabilities, routeToolResultMedia, stripUnsupportedMedia } from './messageCapabilities'
+import { isSignedGeminiWhitespace } from './geminiTextSignature'
+import {
+  ALL_MEDIA,
+  type MediaCapabilities,
+  normalizeUnformattedToolMediaOutputs,
+  routeToolResultMedia,
+  stripUnsupportedMedia
+} from './messageCapabilities'
+import {
+  compactOutboundImageBase64,
+  computeBudgetOmissionTargets,
+  currentTurnMaxImageBytesFor,
+  formatBudgetOmittedMediaPlaceholder,
+  formatUnavailableMediaPlaceholder,
+  HISTORICAL_IMAGE_COMPACT_THRESHOLD,
+  inlineMediaWireBytes,
+  isInlineImagePart,
+  type OutboundImageVariantMode,
+  type OutboundMediaBudget,
+  resolveProtectedMessageIndex
+} from './outboundMediaBudget'
 import { renderPersistedToolOutputs } from './persistedOutputRendering'
 
 /** A string/array `content` → a flat parts array (`[]` for an empty string). */
@@ -97,10 +130,29 @@ export function coalesceConsecutiveSameRole(messages: ModelMessage[]): ModelMess
  */
 export function ensureNonEmptyAssistantContent(messages: ModelMessage[]): ModelMessage[] {
   return messages.map((m) =>
-    m.role === 'assistant' && Array.isArray(m.content) && m.content.length === 0
+    m.role === 'assistant' &&
+    ((Array.isArray(m.content) && m.content.length === 0) ||
+      (typeof m.content === 'string' && m.content.trim().length === 0))
       ? { ...m, content: [{ type: 'text', text: '...' }] }
       : m
   )
+}
+
+/** Opaque provider replay state that makes an otherwise blank reasoning block meaningful on replay. */
+function hasOpaqueReasoningReplayState(metadata: Record<string, unknown> | undefined): boolean {
+  if (!metadata) return false
+  const anthropic = metadata.anthropic as Record<string, unknown> | undefined
+  if (typeof anthropic?.redactedData === 'string' && anthropic.redactedData.length > 0) return true
+  const openrouter = metadata.openrouter as Record<string, unknown> | undefined
+  if (Array.isArray(openrouter?.reasoning_details) && openrouter.reasoning_details.length > 0) return true
+  return Object.values(metadata).some((entry) => {
+    if (!entry || typeof entry !== 'object') return false
+    const record = entry as Record<string, unknown>
+    return (
+      (typeof record.reasoningEncryptedContent === 'string' && record.reasoningEncryptedContent.length > 0) ||
+      (typeof record.itemId === 'string' && record.itemId.length > 0)
+    )
+  })
 }
 
 /** Intersection of the provider rules: OpenAI `^[a-zA-Z0-9_-]{1,64}$`, Gemini's leading letter/underscore. */
@@ -134,11 +186,16 @@ export function sanitizeDynamicToolNames<T extends UIMessage>(messages: T[], too
   messages.forEach((message, messageIndex) => {
     let parts: T['parts'] | undefined
     message.parts.forEach((part, partIndex) => {
+      // Drop malformed static tool parts whose stripped tool name is empty or whitespace-only (e.g. `tool-`).
+      if (part.type.startsWith('tool-') && part.type.slice('tool-'.length).trim().length === 0) {
+        parts ??= message.parts.slice(0, partIndex)
+        return
+      }
       if (part.type !== 'dynamic-tool') {
         parts?.push(part)
         return
       }
-      if (part.toolName.length === 0) {
+      if (typeof part.toolName !== 'string' || part.toolName.trim().length === 0) {
         parts ??= message.parts.slice(0, partIndex)
         return
       }
@@ -176,6 +233,37 @@ export function dropUnansweredApprovals<T extends UIMessage>(messages: T[]): T[]
       parts: message.parts.filter((part) => !isToolUIPart(part) || part.state !== 'approval-requested')
     }
   })
+}
+
+function hasEncryptedWebSearchResult(output: unknown): boolean {
+  if (!Array.isArray(output)) return false
+  return output.some((result) => {
+    if (typeof result !== 'object' || result === null) return false
+    const block = result as { type?: unknown; encryptedContent?: unknown; encrypted_content?: unknown }
+    return (
+      block.type === 'web_search_result' &&
+      (typeof block.encryptedContent === 'string' || typeof block.encrypted_content === 'string')
+    )
+  })
+}
+
+function isEncryptedProviderWebSearch(part: UIMessage['parts'][number]): boolean {
+  if (!isToolUIPart(part) || part.providerExecuted !== true || part.state !== 'output-available') return false
+  const toolName = part.type === 'dynamic-tool' ? part.toolName : part.type.slice('tool-'.length)
+  return toolName === 'webSearch' && hasEncryptedWebSearchResult(part.output)
+}
+
+/** Drop opaque provider search payloads because history edits can invalidate them. */
+function dropEncryptedProviderWebSearchResults<T extends UIMessage>(messages: T[]): T[] {
+  let out: T[] | undefined
+  messages.forEach((message, messageIndex) => {
+    if (message.role !== 'assistant') return
+    const parts = message.parts.filter((part) => !isEncryptedProviderWebSearch(part))
+    if (parts.length === message.parts.length) return
+    out ??= [...messages]
+    out[messageIndex] = { ...message, parts }
+  })
+  return out ?? messages
 }
 
 /** Replay input that is not a JSON object reaches providers as tool_use.input; Anthropic rejects it: "Input should be an object" (#22503).
@@ -319,6 +407,189 @@ export function renderEditedReasoningAsThinkText<T extends UIMessage>(messages: 
   return out ?? messages
 }
 
+function hasHydratableMediaRef(output: unknown): boolean {
+  let found = false
+  forEachRecognizedToolMediaNode(output, (node) => {
+    if (found) return
+    if (
+      persistedToolImageRefSchema.safeParse(node).success ||
+      persistedToolAudioRefSchema.safeParse(node).success ||
+      persistedToolVideoRefSchema.safeParse(node).success
+    ) {
+      found = true
+    }
+  })
+  return found
+}
+
+type PersistedMediaRefBlock =
+  | ReturnType<typeof persistedToolImageRefSchema.parse>
+  | ReturnType<typeof persistedToolAudioRefSchema.parse>
+  | ReturnType<typeof persistedToolVideoRefSchema.parse>
+
+function parseHydratableMediaRef(block: unknown): PersistedMediaRefBlock | undefined {
+  return (
+    persistedToolImageRefSchema.safeParse(block).data ??
+    persistedToolAudioRefSchema.safeParse(block).data ??
+    persistedToolVideoRefSchema.safeParse(block).data
+  )
+}
+
+function isSupportedRefModality(ref: PersistedMediaRefBlock, caps: MediaCapabilities): boolean {
+  if (ref.type === 'image_ref') return caps.image
+  if (ref.type === 'audio_ref') return caps.audio
+  return caps.video
+}
+
+async function hydratePersistedToolMediaForModel<T extends UIMessage>(
+  messages: T[],
+  toolResultCaps: MediaCapabilities,
+  mediaBudget?: { bodyLimit: number; budget: OutboundMediaBudget }
+): Promise<{ messages: T[]; transformedToolCallIds: Set<string> }> {
+  const transformedToolCallIds = new Set<string>()
+  const hasAnyRef = messages.some((message) =>
+    message.parts.some(
+      (part) => isToolUIPart(part) && part.state === 'output-available' && hasHydratableMediaRef(part.output)
+    )
+  )
+  if (!hasAnyRef) return { messages, transformedToolCallIds }
+
+  const protectedIndex = resolveProtectedMessageIndex(messages)
+  let totalBytes = 0
+  let totalImages = 0
+  const candidates: Array<{
+    messageIndex: number
+    partIndex: number
+    blockIndex: number
+    wireBytes: number
+    isImage: boolean
+  }> = []
+
+  messages.forEach((message, messageIndex) => {
+    message.parts.forEach((part, partIndex) => {
+      totalBytes += inlineMediaWireBytes(part)
+      if (isInlineImagePart(part)) totalImages++
+      if (!isToolUIPart(part) || part.state !== 'output-available') return
+
+      let blockIndex = 0
+      forEachRecognizedToolMediaNode(part.output, (node) => {
+        const currentBlock = blockIndex++
+        const inlineDirect =
+          inlineToolImageSchema.safeParse(node).data ??
+          inlineToolAudioSchema.safeParse(node).data ??
+          inlineToolVideoSchema.safeParse(node).data
+        if (inlineDirect) {
+          totalBytes += inlineDirect.data.length
+          if (inlineDirect.type === 'image') totalImages++
+          return
+        }
+        const ref = parseHydratableMediaRef(node)
+        if (!ref || !isSupportedRefModality(ref, toolResultCaps)) return
+        const wireBytes = Math.ceil(ref.bytes / 3) * 4
+        totalBytes += wireBytes
+        const isImage = ref.type === 'image_ref'
+        if (isImage) totalImages++
+        candidates.push({ messageIndex, partIndex, blockIndex: currentBlock, wireBytes, isImage })
+      })
+    })
+  })
+
+  const omittedKeys = new Set<string>()
+  if (mediaBudget && (totalBytes > mediaBudget.budget.highBytes || totalImages > mediaBudget.budget.highImages)) {
+    const { toOmitBytes, toOmitImages } = computeBudgetOmissionTargets(totalBytes, totalImages, mediaBudget.budget)
+    let omittedBytes = 0
+    let omittedImages = 0
+    for (const candidate of candidates) {
+      if (candidate.messageIndex >= protectedIndex) break
+      if (omittedBytes >= toOmitBytes && omittedImages >= toOmitImages) break
+      if (omittedBytes >= toOmitBytes && !candidate.isImage) continue
+      omittedKeys.add(`${candidate.messageIndex}:${candidate.partIndex}:${candidate.blockIndex}`)
+      omittedBytes += candidate.wireBytes
+      if (candidate.isImage) omittedImages++
+    }
+  }
+
+  let out: T[] | undefined
+  for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
+    const message = messages[messageIndex]
+    const mode: OutboundImageVariantMode = messageIndex >= protectedIndex ? 'current-turn' : 'historical'
+    const currentTurnThreshold = mediaBudget ? currentTurnMaxImageBytesFor(mediaBudget.bodyLimit) : 0
+    let parts: T['parts'] | undefined
+
+    for (let partIndex = 0; partIndex < message.parts.length; partIndex++) {
+      const part = message.parts[partIndex]
+      if (!isToolUIPart(part) || part.state !== 'output-available' || !hasHydratableMediaRef(part.output)) continue
+
+      let blockIndex = 0
+      const { output: nextOutput, changed } = await mapRecognizedToolMediaBlocksAsync(part.output, async (block) => {
+        const currentBlock = blockIndex++
+        const ref = parseHydratableMediaRef(block)
+        if (!ref || !isSupportedRefModality(ref, toolResultCaps)) return block
+
+        if (omittedKeys.has(`${messageIndex}:${partIndex}:${currentBlock}`)) {
+          return {
+            type: 'text',
+            text: formatBudgetOmittedMediaPlaceholder({
+              name: ref.sourcePath ? path.basename(ref.sourcePath) : undefined,
+              mimeType: ref.mimeType,
+              sourcePath: ref.sourcePath,
+              recoveryHint: 'tool'
+            })
+          }
+        }
+
+        try {
+          let data = await readToolMediaAsBase64(ref.fileEntryId)
+          let mimeType = ref.mimeType
+          if (mediaBudget && ref.type === 'image_ref') {
+            const threshold = mode === 'current-turn' ? currentTurnThreshold : HISTORICAL_IMAGE_COMPACT_THRESHOLD
+            const compacted = await compactOutboundImageBase64(data, mimeType, mode, threshold)
+            if (compacted) {
+              data = compacted.base64
+              mimeType = compacted.mimeType
+            }
+          }
+          const inlineType = ref.type === 'image_ref' ? 'image' : ref.type === 'audio_ref' ? 'audio' : 'video'
+          return {
+            ...omit(ref, ['type', 'fileEntryId', 'mimeType', 'bytes', 'sourcePath', 'width', 'height']),
+            type: inlineType,
+            data,
+            mimeType
+          }
+        } catch {
+          // Persisted media file is missing or unreadable; emit an unavailable notice
+          // instead of falling back to a non-vision placeholder or raw ref JSON.
+          const modality = ref.type === 'image_ref' ? 'image' : ref.type === 'audio_ref' ? 'audio' : 'video'
+          return {
+            type: 'text',
+            text: formatUnavailableMediaPlaceholder({
+              modality,
+              name: ref.sourcePath ? path.basename(ref.sourcePath) : undefined,
+              mimeType: ref.mimeType,
+              width: ref.type === 'image_ref' ? ref.width : undefined,
+              height: ref.type === 'image_ref' ? ref.height : undefined,
+              sourcePath: ref.sourcePath
+            })
+          }
+        }
+      })
+
+      if (changed) {
+        transformedToolCallIds.add(part.toolCallId)
+        parts ??= [...message.parts]
+        parts[partIndex] = { ...part, output: nextOutput }
+      }
+    }
+
+    if (parts) {
+      out ??= [...messages]
+      out[messageIndex] = { ...message, parts }
+    }
+  }
+
+  return { messages: out ?? messages, transformedToolCallIds }
+}
+
 /**
  * The message-shaping pipeline `Agent.stream` runs on its conversion input
  * (`originalMessages` stays un-shaped upstream, so none of this leaks to the UI):
@@ -326,9 +597,10 @@ export function renderEditedReasoningAsThinkText<T extends UIMessage>(messages: 
  * render persisted tool-output envelopes back into their <persisted-output> markers →
  * attribute a user's denial reason to the user → make legacy v1 tool names wire-legal →
  * strip media the model can't accept → drop tool
- * calls parked on an unanswered approval → drop tool parts with non-object replay inputs →
- * restore inferable legacy step boundaries →
+ * calls parked on an unanswered approval → drop provider search results with opaque encrypted
+ * payloads → drop tool parts with non-object replay inputs → restore inferable legacy step boundaries →
  * rewrite renderer-edited signed reasoning as `<think>` text →
+ * hydrate eligible externalized tool-result media (respecting caps and outbound budget) →
  * convert, dropping incomplete tool calls that would otherwise dangle without a result →
  * gate media inside tool-result outputs by `toolResultCaps` (wire-aware, see
  * `resolveToolResultMediaCapabilities`; defaults to `caps`) → merge adjacent same-role turns
@@ -338,29 +610,60 @@ export async function toModelMessages(
   messages: UIMessage[],
   caps?: MediaCapabilities,
   tools?: ToolSet,
-  toolResultCaps?: MediaCapabilities
+  toolResultCaps?: MediaCapabilities,
+  options: {
+    preserveEmptyAnthropicThinking?: boolean
+    preserveSignedGeminiWhitespace?: boolean
+    mediaBudget?: { bodyLimit: number; budget: OutboundMediaBudget }
+  } = {}
 ): Promise<ModelMessage[]> {
   const rendered = attributeUserDenialReasons(sanitizeDynamicToolNames(renderPersistedToolOutputs(messages), tools))
   const shaped = restoreLegacyToolStepBoundaries(
     deduplicateLocalToolParts(
-      dropNonObjectToolInputs(dropUnansweredApprovals(stripUnsupportedMedia(rendered, caps ?? ALL_MEDIA)))
+      dropNonObjectToolInputs(
+        dropEncryptedProviderWebSearchResults(
+          dropUnansweredApprovals(stripUnsupportedMedia(rendered, caps ?? ALL_MEDIA))
+        )
+      )
     )
   )
-  // Anthropic serializes signed reasoning even when blank, which Bedrock rejects.
-  // Redacted thinking has redactedData instead of a signature and must survive.
+  // Anthropic Messages needs signed blocks even without display text. Keep the existing
+  // blank-reasoning filter for other adapters, which can reject those blocks.
   const replayable = shaped.map((message) => {
-    const parts = message.parts.filter(
-      (part) =>
-        part.type !== 'reasoning' ||
-        part.text.trim().length > 0 ||
-        typeof part.providerMetadata?.anthropic?.signature !== 'string'
-    )
+    const parts = message.parts.filter((part) => {
+      if (message.role === 'assistant' && part.type === 'text') {
+        return (
+          part.text.trim().length > 0 ||
+          (options.preserveSignedGeminiWhitespace && isSignedGeminiWhitespace(part.text, part.providerMetadata))
+        )
+      }
+      if (part.type !== 'reasoning' || part.text.trim().length > 0) return true
+      return (
+        (options.preserveEmptyAnthropicThinking && !!part.providerMetadata?.anthropic?.signature) ||
+        (options.preserveSignedGeminiWhitespace && isSignedGeminiWhitespace(part.text, part.providerMetadata)) ||
+        hasOpaqueReasoningReplayState(part.providerMetadata)
+      )
+    })
     return parts.length === message.parts.length ? message : { ...message, parts }
   })
-  const model = await convertToModelMessages(renderEditedReasoningAsThinkText(replayable), {
+  const modelCaps = caps ?? ALL_MEDIA
+  const effectiveToolCaps = toolResultCaps ?? modelCaps
+  // routeToolResultMedia lifts image-data into a user message when the model supports vision
+  // even on wires (e.g. OpenAI/Ollama) whose tool messages cannot carry images directly.
+  const hydrationCaps: MediaCapabilities = {
+    ...effectiveToolCaps,
+    image: effectiveToolCaps.image || modelCaps.image
+  }
+  const { messages: prepared, transformedToolCallIds } = await hydratePersistedToolMediaForModel(
+    renderEditedReasoningAsThinkText(replayable),
+    hydrationCaps,
+    options.mediaBudget
+  )
+  const model = await convertToModelMessages(prepared, {
     ignoreIncompleteToolCalls: true,
     tools
   })
-  const gated = routeToolResultMedia(model, caps ?? ALL_MEDIA, toolResultCaps ?? caps ?? ALL_MEDIA)
+  const normalized = normalizeUnformattedToolMediaOutputs(model, transformedToolCallIds)
+  const gated = routeToolResultMedia(normalized, modelCaps, effectiveToolCaps)
   return ensureNonEmptyAssistantContent(coalesceConsecutiveSameRole(gated))
 }

@@ -1,27 +1,41 @@
 import { startCase } from 'es-toolkit'
+import type { TFunction } from 'i18next'
 import { ChevronRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import type { ThreadContextUsage, ContextCategoryKey } from '@cherrystudio/agent-runtime'
+import type {
+  ContextCategoryKey,
+  ContextResource,
+  ContextTokenCount,
+  OperationResult,
+  ThreadContextUsage
+} from '@cherrystudio/agent-runtime'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, ScrollArea } from '@cherrystudio/ui'
 import { ContextUsageSummary } from '@renderer/components/chat/contextUsage'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
+import { cn } from '@renderer/utils/style'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
+import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 
-const CATEGORY_KEYS: Record<ContextCategoryKey | 'buffer' | 'free', string> = {
-  'system-prompt': 'system_prompt',
-  'system-tools': 'system_tools',
-  'mcp-tools': 'mcp_tools',
-  'mcp-instructions': 'mcp_instructions',
-  'memory-files': 'memory_files',
-  agents: 'custom_agents',
-  messages: 'messages',
-  skills: 'skills',
-  other: 'plugins',
-  buffer: 'compact_buffer',
-  free: 'free_space'
+import { useOverviewDisclosure } from './useOverviewDisclosure'
+
+const CATEGORY_KEYS: Record<ContextCategoryKey | 'output' | 'used' | 'buffer' | 'free', string> = {
+  'system-prompt': 'agent.right_pane.info.context_categories.system_prompt',
+  'system-tools': 'agent.right_pane.info.context_categories.system_tools',
+  'mcp-tools': 'agent.right_pane.info.context_categories.mcp_tools',
+  'mcp-instructions': 'agent.right_pane.info.context_categories.mcp_instructions',
+  'memory-files': 'agent.right_pane.info.context_categories.memory_files',
+  agents: 'agent.right_pane.info.context_categories.custom_agents',
+  messages: 'agent.right_pane.info.context_categories.messages',
+  skills: 'agent.right_pane.info.context_categories.skills',
+  other: 'agent.right_pane.info.context_categories.plugins',
+  output: 'agent.right_pane.info.context_categories.output',
+  used: 'agent.right_pane.info.context_categories.used',
+  buffer: 'agent.right_pane.info.context_categories.compact_buffer',
+  free: 'agent.right_pane.info.context_categories.free_space'
 }
-const CATEGORY_KIND_ORDER = { used: 0, buffer: 1, free: 2, deferred: 3 }
+const CATEGORY_KIND_ORDER = { total: -1, used: 0, output: 1, buffer: 2, free: 3, deferred: 4 }
 const RESOURCE_GROUP_ORDER: ContextCategoryKey[] = [
   'mcp-tools',
   'memory-files',
@@ -41,10 +55,18 @@ const CATEGORY_COLORS: Partial<Record<ContextCategoryKey, string>> = {
   'system-prompt': 'var(--chart-5)'
 }
 
-function resourceLabel(
-  resource: NonNullable<ThreadContextUsage['resources']>[number],
-  serverNames: ReadonlyMap<string, string>
-): string {
+interface UsageCategory extends ContextTokenCount {
+  id: string
+  label: string
+  kind: keyof typeof CATEGORY_KIND_ORDER
+  color: string
+}
+
+const categoryLabel = (t: TFunction, id: keyof typeof CATEGORY_KEYS) => t(CATEGORY_KEYS[id])
+const formatTokens = (tokens: number) =>
+  tokens.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+
+function resourceLabel(resource: ContextResource, serverNames: ReadonlyMap<string, string>): string {
   const name = resource.name.split(/[\\/]/).at(-1) ?? resource.name
   if (resource.category !== 'mcp-tools') return name
   const parsed = parseFunctionCallToolName(name)
@@ -60,82 +82,103 @@ function resourceLabel(
 interface AgentContextUsageSummaryProps {
   usage: ThreadContextUsage | null
   percentage: number | null
+  status?: OperationResult<ThreadContextUsage>['status'] | null
   className?: string
   isCompacting?: boolean
   modelName?: string
+  /** Native session cost reported by a local CLI runtime. */
+  cost?: { amount: number; currency: string } | null
   /** The composer shows only the total; the status pane includes native details. */
   showCategories?: boolean
+  tokenFormat?: ContextUsageDisplayFormat
 }
 
 export function AgentContextUsageSummary({
   usage,
   percentage,
+  status,
   className,
   isCompacting = false,
   modelName,
-  showCategories = true
+  cost,
+  showCategories = true,
+  tokenFormat
 }: AgentContextUsageSummaryProps) {
   const { t, i18n } = useTranslation()
-  const { mcpServers } = useMcpServers(undefined, {
-    enabled: showCategories && Boolean(usage?.resources?.some((resource) => resource.category === 'mcp-tools'))
-  })
-  const serverNames = new Map(mcpServers.map((server) => [server.id, server.name]))
-  const windowTokens = usage?.contextWindow ?? 0
-  const label = (id: keyof typeof CATEGORY_KEYS) => t(`agent.right_pane.info.context_categories.${CATEGORY_KEYS[id]}`)
-  const formatTokens = (tokens: number) =>
-    tokens.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+  const disclosure = useOverviewDisclosure('context')
+  const costFormatter = cost
+    ? new Intl.NumberFormat(i18n.resolvedLanguage, {
+        style: 'currency',
+        currency: cost.currency,
+        currencyDisplay: 'code',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 4
+      })
+    : undefined
   const formatExact = (tokens: number) => tokens.toLocaleString(i18n.resolvedLanguage)
-  const categories = showCategories
+  const windowTokens = usage?.contextWindow ?? 0
+  const hasUsedCategories = usage?.breakdown?.categories.some(
+    (category) => category.occupancy === 'included' && category.tokens > 0
+  )
+  const categories: UsageCategory[] = showCategories
     ? [
         ...(usage?.breakdown?.categories ?? []).map((category) => ({
           id: category.id,
-          label: `${category.key === 'other' ? (category.label ?? label('other')) : label(category.key)}${category.occupancy === 'deferred' ? ` (${t('agent.right_pane.info.context_details.deferred')})` : ''}`,
+          label: `${category.key === 'other' ? (category.label ?? categoryLabel(t, 'other')) : categoryLabel(t, category.key)}${category.occupancy === 'deferred' ? ` (${t('agent.right_pane.info.context_details.deferred')})` : ''}`,
           kind: category.occupancy === 'deferred' ? ('deferred' as const) : ('used' as const),
           tokens: category.tokens,
           precision: category.precision,
           color: CATEGORY_COLORS[category.key] ?? 'var(--muted-foreground)'
         })),
-        ...(['reserved', 'free'] as const).flatMap((key) => {
+        ...(['used', 'outputReservation', 'reserved', 'free'] as const).flatMap((key): UsageCategory[] => {
+          if (key === 'used' && (!usage?.outputReservation || hasUsedCategories)) return []
           const count = usage?.[key]
-          const kind = key === 'reserved' ? ('buffer' as const) : ('free' as const)
-          return count ? [{ id: key, label: label(kind), kind, ...count, color: 'var(--border-strong)' }] : []
+          const kind =
+            key === 'used' ? 'total' : key === 'outputReservation' ? 'output' : key === 'reserved' ? 'buffer' : 'free'
+          const color =
+            kind === 'output' ? 'var(--chart-4)' : kind === 'total' ? 'var(--primary)' : 'var(--border-strong)'
+          return count
+            ? [{ id: key, label: categoryLabel(t, kind === 'total' ? 'used' : kind), kind, ...count, color }]
+            : []
         })
       ]
-        .filter((category) => category.tokens > 0)
+        .filter((category) => category.tokens > 0 || category.kind === 'free')
         .sort((a, b) => CATEGORY_KIND_ORDER[a.kind] - CATEGORY_KIND_ORDER[b.kind] || b.tokens - a.tokens)
     : []
   const data =
-    usage?.used && percentage !== null
+    usage?.used && windowTokens > 0 && percentage !== null
       ? {
           usedTokens: usage.used.tokens,
           estimated: usage.used.precision === 'estimated',
           maxTokens: windowTokens,
           percentage,
           modelName: modelName || usage.model,
-          segments: categories.filter((category) => category.kind === 'used' || category.kind === 'buffer')
+          segments: categories.filter(
+            (category) =>
+              category.kind === 'output' ||
+              category.kind === 'buffer' ||
+              category.kind === 'total' ||
+              category.kind === 'used'
+          )
         }
       : null
-  const groups = RESOURCE_GROUP_ORDER.map((id) => ({
-    id,
-    rows: (usage?.resources ?? [])
-      .filter((resource) => resource.category === id)
-      .map((resource) => ({
-        id: resource.id,
-        name: resourceLabel(resource, serverNames),
-        tokens: resource.count?.tokens,
-        precision: resource.count?.precision,
-        status: resource.state ? t(`agent.right_pane.info.context_details.${resource.state}`) : undefined
-      }))
-  }))
-
   return (
     <ContextUsageSummary
       title={t(showCategories ? 'agent.right_pane.info.context' : 'agent.right_pane.info.context_usage')}
-      emptyLabel={t('common.unknown')}
+      emptyLabel={
+        usage?.used
+          ? t('chat.message.token_details.tokens', { value: formatExact(usage.used.tokens) })
+          : status === 'unsupported'
+            ? t('agent.right_pane.info.context_usage_unsupported')
+            : usage
+              ? t('agent.right_pane.info.context_details.unavailable')
+              : t('common.unknown')
+      }
       data={data}
       className={className}
       summaryClassName={showCategories ? 'px-3' : undefined}
-      collapsible={showCategories}
+      disclosure={showCategories ? disclosure : undefined}
+      tokenFormat={tokenFormat}
       description={[
         usage?.breakdown?.coverage === 'partial' && t('agent.right_pane.info.context_details.partial'),
         usage?.basis === 'last-request' && t('agent.right_pane.info.context_details.last_request')
@@ -143,6 +186,44 @@ export function AgentContextUsageSummary({
         .filter(Boolean)
         .join(' · ')}
       isBusy={isCompacting}>
+      {showCategories && (
+        <AgentContextUsageDetails categories={categories} resources={usage?.resources} windowTokens={windowTokens} />
+      )}
+      {cost && costFormatter ? (
+        <div
+          className={cn(
+            'flex items-center justify-between gap-3 text-muted-foreground',
+            showCategories ? 'mx-3' : 'border-t border-border-subtle pt-2'
+          )}>
+          <span>{t('agent.right_pane.info.session_cost')}</span>
+          <span className="shrink-0 tabular-nums">
+            {cost.amount > 0 && cost.amount < 0.0001
+              ? `<${costFormatter.format(0.0001)}`
+              : costFormatter.format(cost.amount)}
+          </span>
+        </div>
+      ) : null}
+    </ContextUsageSummary>
+  )
+}
+
+function AgentContextUsageDetails({
+  categories,
+  resources,
+  windowTokens
+}: {
+  categories: UsageCategory[]
+  resources: ThreadContextUsage['resources']
+  windowTokens: number
+}) {
+  const { t, i18n } = useTranslation()
+  const formatExact = (tokens: number) => tokens.toLocaleString(i18n.resolvedLanguage)
+  const groups = Map.groupBy(resources ?? [], (resource) => resource.category)
+  const { mcpServers } = useMcpServers(undefined, { enabled: groups.has('mcp-tools') })
+  const serverNames = new Map(mcpServers.map((server) => [server.id, server.name]))
+
+  return (
+    <>
       {categories.length > 0 && (
         <div className="px-3">
           <table
@@ -154,9 +235,9 @@ export function AgentContextUsageSummary({
                   <th scope="row" className="w-1/2 pr-2 text-left font-normal">
                     <span className="flex min-w-0 items-center gap-2">
                       <span className="size-2 shrink-0 rounded-xs" style={{ background: category.color }} />
-                      <span className="truncate" title={category.label}>
-                        {category.label}
-                      </span>
+                      <OverflowTitle title={category.label}>
+                        <span className="truncate">{category.label}</span>
+                      </OverflowTitle>
                     </span>
                   </th>
                   <td
@@ -180,54 +261,81 @@ export function AgentContextUsageSummary({
           </table>
         </div>
       )}
-      {showCategories && groups.some((group) => group.rows?.length) && (
+      {groups.size > 0 && (
         <Accordion type="multiple">
-          {groups
-            .filter((group) => group.rows?.length)
-            .map((group) => (
-              <AccordionItem key={group.id} value={group.id} className="border-0 first:border-t-0">
+          {RESOURCE_GROUP_ORDER.map((id) => {
+            const resources = groups.get(id)
+            if (!resources) return null
+            const label = categoryLabel(t, id)
+            return (
+              <AccordionItem key={id} value={id} className="border-0 first:border-t-0">
                 <AccordionTrigger className="group gap-2 px-3 py-2 text-xs font-normal text-muted-foreground [&>svg]:hidden">
                   <span className="flex min-w-0 flex-1 items-center gap-2">
                     <ChevronRight
                       aria-hidden
                       className="size-3 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-90 motion-reduce:transition-none"
                     />
-                    <span className="flex-1">{label(group.id)}</span>
-                    <span className="tabular-nums">{formatExact(group.rows?.length ?? 0)}</span>
+                    <span className="flex-1">{label}</span>
+                    <span className="tabular-nums">{formatExact(resources.length)}</span>
                   </span>
                 </AccordionTrigger>
                 <AccordionContent className="pt-0 pb-2 text-xs">
-                  <ScrollArea
-                    className="max-h-60"
-                    viewportProps={{ className: 'overflow-x-hidden', tabIndex: 0 }}
-                    contentProps={{ className: 'pl-8 pr-3', role: 'list', 'aria-label': label(group.id) }}>
-                    {group.rows?.map((row) => (
-                      <div
-                        key={row.id}
-                        role="listitem"
-                        className="flex min-w-0 items-center justify-between gap-3 py-1 text-muted-foreground">
-                        <span className="min-w-0 truncate" title={row.name}>
-                          {row.name}
-                        </span>
-                        <span
-                          className="shrink-0 text-muted-foreground tabular-nums"
-                          title={[
-                            row.tokens === undefined ? undefined : formatExact(row.tokens),
-                            row.precision === 'estimated' && t('chat.message.token_details.cost_estimated'),
-                            row.status
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}>
-                          {row.tokens === undefined ? '—' : formatTokens(row.tokens)}
-                        </span>
-                      </div>
-                    ))}
-                  </ScrollArea>
+                  <AgentContextResourceRows label={label} resources={resources} serverNames={serverNames} />
                 </AccordionContent>
               </AccordionItem>
-            ))}
+            )
+          })}
         </Accordion>
       )}
-    </ContextUsageSummary>
+    </>
+  )
+}
+
+function AgentContextResourceRows({
+  label,
+  resources,
+  serverNames
+}: {
+  label: string
+  resources: ContextResource[]
+  serverNames: ReadonlyMap<string, string>
+}) {
+  const { t, i18n } = useTranslation()
+  return (
+    <ScrollArea
+      className="max-h-60"
+      viewportProps={{ className: 'overflow-x-hidden', tabIndex: 0 }}
+      contentProps={{ className: 'pl-8 pr-3', role: 'list', 'aria-label': label }}>
+      {resources.map((resource) => {
+        const name = resourceLabel(resource, serverNames)
+        const tokens = resource.count?.tokens
+        return (
+          <div
+            key={resource.id}
+            role="listitem"
+            className="flex min-w-0 items-center justify-between gap-3 py-1 text-muted-foreground">
+            <OverflowTitle title={name}>
+              <span className="min-w-0 truncate">{name}</span>
+            </OverflowTitle>
+            <span
+              className="shrink-0 text-muted-foreground tabular-nums"
+              title={[
+                tokens?.toLocaleString(i18n.resolvedLanguage),
+                resource.count?.precision === 'estimated' && t('chat.message.token_details.cost_estimated'),
+                resource.state &&
+                  t(
+                    resource.state === 'loaded'
+                      ? 'agent.right_pane.info.context_details.loaded'
+                      : 'agent.right_pane.info.context_details.deferred'
+                  )
+              ]
+                .filter(Boolean)
+                .join(' · ')}>
+              {tokens === undefined ? '—' : formatTokens(tokens)}
+            </span>
+          </div>
+        )
+      })}
+    </ScrollArea>
   )
 }

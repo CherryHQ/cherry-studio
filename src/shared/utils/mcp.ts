@@ -1,13 +1,20 @@
 import { ContentBlockSchema } from '@modelcontextprotocol/core'
 import type * as z from 'zod'
 
+import { type Assistant, DEFAULT_MCP_MODE, type McpMode } from '@shared/data/types/assistant'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
 type ContentBlock = z.infer<typeof ContentBlockSchema>
 
+export function mcpToolTitle(tool: { title?: string; annotations?: { title?: string } }): string | undefined {
+  return tool.title?.trim() || tool.annotations?.title?.trim() || undefined
+}
+
 export const BuiltinMcpServerNames = {
   flomo: '@cherry/flomo',
   qveris: '@cherry/qveris',
+  kling: '@cherry/kling',
+  klingCn: '@cherry/kling-cn',
   mcpAutoInstall: '@cherry/mcp-auto-install',
   memory: '@cherry/memory',
   sequentialThinking: '@cherry/sequentialthinking',
@@ -30,13 +37,23 @@ export const isBuiltinMcpServerName = (name: string): name is BuiltinMcpServerNa
   return BuiltinMcpServerNamesArray.some((n) => n === name)
 }
 
+export const isInMemoryBuiltinMcpServerName = (name: string): name is BuiltinMcpServerName => {
+  return isBuiltinMcpServerName(name) && name !== BuiltinMcpServerNames.kling && name !== BuiltinMcpServerNames.klingCn
+}
+
 export type BuiltinMcpServer = McpServer & {
   type: 'inMemory' | 'stdio'
   name: BuiltinMcpServerName
 }
 
 export const isInMemoryBuiltinMcpServer = (server: McpServer): server is BuiltinMcpServer & { type: 'inMemory' } => {
-  return server.type === 'inMemory' && isBuiltinMcpServerName(server.name)
+  return server.type === 'inMemory' && isInMemoryBuiltinMcpServerName(server.name)
+}
+
+/** `settings.mcpMode` if set; else the shared default ('manual' — only linked
+ *  servers; with zero links that resolves to no tools, same as 'disabled'). */
+export function getEffectiveMcpMode(assistant: Pick<Assistant, 'settings'>): McpMode {
+  return assistant.settings?.mcpMode ?? DEFAULT_MCP_MODE
 }
 
 export const isBrowserMcpServer = (server: Pick<McpServer, 'type' | 'name'>): boolean =>
