@@ -243,8 +243,7 @@ export class PluginStorageService {
       const secretValue = transform('plugins', [row.pluginId])([row.key], 'plugin.secret', row.secretValue)
       if (secretValue === row.secretValue) continue
       const match = and(eq(pluginSecretTable.pluginId, row.pluginId), eq(pluginSecretTable.key, row.key))
-      if (secretValue === undefined) tx.delete(pluginSecretTable).where(match).run()
-      else tx.update(pluginSecretTable).set({ secretValue }).where(match).run()
+      tx.update(pluginSecretTable).set({ secretValue }).where(match).run()
     }
   }
 

@@ -4,13 +4,9 @@ import { VaultErrorCode } from '@shared/ipc/errors/vault'
 import type { vaultRequestSchemas } from '@shared/ipc/schemas/vault'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
-function vaultForWindow(senderId: string | null) {
-  if (senderId === null) throw new IpcError(VaultErrorCode.VAULT_WINDOW_REQUIRED)
-  return application.get('VaultService')
-}
 export const vaultHandlers: IpcHandlersFor<typeof vaultRequestSchemas> = {
-  'vault.status.get': async (_, { senderId }) => vaultForWindow(senderId).getStatus(),
-  'vault.secret.reveal': async ({ partition, secretKey }, { senderId }) => ({
-    value: vaultForWindow(senderId).revealSecret(partition, secretKey)
-  })
+  'vault.secret.reveal': async ({ partition, secretKey }, { senderId }) => {
+    if (senderId === null) throw new IpcError(VaultErrorCode.VAULT_WINDOW_REQUIRED)
+    return { value: application.get('VaultService').revealSecret(partition, secretKey) }
+  }
 }

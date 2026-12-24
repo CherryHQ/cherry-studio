@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { MockApplicationUtils, defaultServiceInstances } from '@test-mocks/main/application'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import Database from 'better-sqlite3'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
@@ -81,9 +81,8 @@ describe('VaultService with the production SQLite schema', () => {
   it('unlocks on restart with the same OS key store and blocks a mismatched fingerprint', async () => {
     const keyStore = new OsKeyStore('darwin', platformStore())
     const first = await open(keyStore)
-    first.putTx(database.db, address, secret)
+    first.setSecretTx(database.db, address, secret)
     const second = await open(keyStore)
-    expect(second.getStatus().status).toBe('unlocked')
     expect(second.revealSecret(address.partition, address.secretKey)).toBe(secret)
     database.db
       .update(appStateTable)
@@ -93,7 +92,7 @@ describe('VaultService with the production SQLite schema', () => {
       .where(eq(appStateTable.key, vaultMetaKey))
       .run()
     const locked = await open(keyStore)
-    expect(locked.getStatus().status).toBe('locked')
+    expect(locked.isLocked).toBe(true)
     expect(() => locked.readTx(database.db, address.partition, address.secretKey)).toThrow(VaultLockedError)
     expect(
       database.db.select().from(vaultSecretTable).orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey).all()
@@ -105,7 +104,7 @@ describe('VaultService with the production SQLite schema', () => {
     async (residue) => {
       const keyStore = new OsKeyStore('darwin', platformStore())
       const initial = await open(keyStore)
-      if (residue === 'ciphertext') initial.putTx(database.db, address, secret)
+      if (residue === 'ciphertext') initial.setSecretTx(database.db, address, secret)
       if (residue === 'business reference') {
         database.db
           .insert(preferenceTable)
@@ -115,7 +114,7 @@ describe('VaultService with the production SQLite schema', () => {
       if (residue !== 'slot') database.db.delete(vaultKeySlotTable).run()
       database.db.delete(appStateTable).where(eq(appStateTable.key, vaultMetaKey)).run()
       const locked = await open(keyStore)
-      expect(locked.getStatus().status).toBe('locked')
+      expect(locked.isLocked).toBe(true)
       expect(database.db.select().from(appStateTable).where(eq(appStateTable.key, vaultMetaKey)).get()).toBeUndefined()
       expect(database.db.select().from(vaultKeySlotTable).all()).toHaveLength(residue === 'slot' ? 1 : 0)
     }
@@ -125,11 +124,6 @@ describe('VaultService with the production SQLite schema', () => {
     const weak = platformStore('basic_text')
     const weakStore = new OsKeyStore('linux', weak)
     const empty = await open(weakStore)
-    expect(empty.getStatus()).toMatchObject({
-      status: 'unavailable',
-      osKeyStore: { available: false, backend: 'basic_text' }
-    })
-    expect(() => empty.putTx(database.db, address, secret)).toThrow(VaultLockedError)
     expect(weak.encryptStringAsync).not.toHaveBeenCalled()
     const v10 = platformStore('gnome_libsecret', 'v10')
     const v10Store = new OsKeyStore('linux', v10)
@@ -157,7 +151,7 @@ describe('VaultService with the production SQLite schema', () => {
       ['mcp', ['openai', 'x']]
     ]
     for (const [partition, segments] of fixtures) {
-      service.putTx(database.db, { ...address, partition, secretKey: encodeVaultSecretKey(segments) }, secret)
+      service.setSecretTx(database.db, { ...address, partition, secretKey: encodeVaultSecretKey(segments) }, secret)
     }
     service.deleteSecretScopeTx(database.db, 'providers', ['openai'])
     expect(
@@ -175,17 +169,8 @@ describe('VaultService with the production SQLite schema', () => {
   })
 
   it('migrates all five domains atomically, is idempotent, and restores them on another device', async () => {
-    const service = await open()
     const db = database.db
-    db.update(appStateTable)
-      .set({
-        value: {
-          ...(db.select().from(appStateTable).where(eq(appStateTable.key, vaultMetaKey)).get()?.value as object),
-          migrationV1CompletedAt: null
-        }
-      })
-      .where(eq(appStateTable.key, vaultMetaKey))
-      .run()
+    const store = new OsKeyStore('darwin', platformStore())
     db.insert(userProviderTable)
       .values({
         providerId: 'p',
@@ -240,16 +225,15 @@ describe('VaultService with the production SQLite schema', () => {
     database.sqlite.exec(`CREATE TRIGGER reject_vault_migration BEFORE UPDATE ON plugin_secret
       BEGIN SELECT RAISE(ABORT, 'fixture migration failure'); END`)
     try {
-      expect(() => service.migrateLegacyCredentials()).toThrow('fixture migration failure')
+      expect((await open(store)).isLocked).toBe(true)
       expect(db.select().from(vaultSecretTable).all()).toEqual([])
       expect(db.select().from(userProviderTable).get()?.apiKeys?.[0].key).toBe('fixture-provider-credential')
-      expect(db.select().from(appStateTable).where(eq(appStateTable.key, vaultMetaKey)).get()?.value).toMatchObject({
-        migrationV1CompletedAt: null
-      })
+      expect(db.select().from(appStateTable).where(eq(appStateTable.key, vaultMetaKey)).get()).toBeUndefined()
+      expect(db.select().from(vaultKeySlotTable).all()).toEqual([])
     } finally {
       database.sqlite.exec('DROP TRIGGER reject_vault_migration')
     }
-    service.migrateLegacyCredentials()
+    let service = await open(store)
     expect(
       database.db.select().from(vaultSecretTable).orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey).all()
     ).toHaveLength(16)
@@ -262,7 +246,7 @@ describe('VaultService with the production SQLite schema', () => {
       )
     }
     const snapshot = db.select().from(vaultSecretTable).all()
-    service.migrateLegacyCredentials()
+    service = await open(store)
     expect(db.select().from(vaultSecretTable).all()).toEqual(snapshot)
     const expected = new Map(
       snapshot.map((row) => [
@@ -350,13 +334,13 @@ describe('VaultService with the production SQLite schema', () => {
   it('requires a window for sensitive vault requests and denies restricted reveals', async () => {
     const service = await open()
     const db = database.db
-    service.putTx(db, address, secret)
-    service.putTx(
+    service.setSecretTx(db, address, secret)
+    service.setSecretTx(
       db,
       { ...address, partition: 'plugins', secretKey: 'plugin', schemaType: 'plugin.secret' },
       'plugin value'
     )
-    service.putTx(db, { ...address, secretKey: 'oauth', schemaType: 'provider.oauth' }, 'oauth value')
+    service.setSecretTx(db, { ...address, secretKey: 'oauth', schemaType: 'provider.oauth' }, 'oauth value')
     const router = new IpcRouter(vaultRequestSchemas, vaultHandlers)
     async function call<R extends keyof typeof vaultRequestSchemas>(route: R, input?: unknown) {
       await expect(router.dispatch(route, input, { senderId: null })).rejects.toMatchObject({
@@ -365,7 +349,6 @@ describe('VaultService with the production SQLite schema', () => {
       const result = await router.dispatch(route, input, { senderId: 'main' })
       return vaultRequestSchemas[route].output.parse(result)
     }
-    await expect(call('vault.status.get')).resolves.toMatchObject({ status: 'unlocked' })
     expect(db.select().from(vaultSecretTable).all()).toHaveLength(3)
     await expect(
       call('vault.secret.reveal', { partition: address.partition, secretKey: address.secretKey })
@@ -378,10 +361,6 @@ describe('VaultService with the production SQLite schema', () => {
         code: 'VAULT_REVEAL_FORBIDDEN'
       })
     }
-    expect(defaultServiceInstances.IpcApiService.broadcast).toHaveBeenLastCalledWith(
-      'vault.status_changed',
-      expect.objectContaining({ status: 'unlocked' })
-    )
   }, 15000)
 })
 
@@ -398,7 +377,6 @@ describe('vault schema upgrade on a populated database', () => {
     const service = new VaultService(new OsKeyStore('darwin', platformStore()))
     try {
       await service._doInit()
-      service.migrateLegacyCredentials()
       const secretKey = encodeVaultSecretKey(['default', key])
       expect(database.db.select().from(preferenceTable).where(eq(preferenceTable.key, key)).get()?.value).toBe(
         makeVaultRef('preferences', secretKey)

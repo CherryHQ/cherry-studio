@@ -54,8 +54,6 @@ export class ChannelManager extends BaseService {
       defaultPollIntervalMs: 5_000
     })
     this.registerDisposable(this.channelConnectedPublisher)
-    const vault = application.getExisting('VaultService')
-    if (vault) this.registerDisposable(vault.registerOnUnlocked(() => this.start()))
   }
 
   protected async onReady(): Promise<void> {

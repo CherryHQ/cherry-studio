@@ -119,8 +119,6 @@ export class ApiGatewayService extends BaseService implements Activatable {
     // it is a construct-once field that is NOT recreated on restart (`start()` re-runs `onInit`), and
     // disposing it would permanently no-op `request()` after a stop→restart. After stop, the pref
     // subscription and IPC handlers below are cleaned up, so nothing calls `request()` anyway.
-    const vault = application.getExisting('VaultService')
-    if (vault) this.registerDisposable(vault.registerOnUnlocked(() => this.applyVaultAvailability()))
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange('feature.api_gateway.enabled', (enabled) => {
         this.desiredEnabled = enabled && !application.getExisting('VaultService')?.isLocked
@@ -130,10 +128,6 @@ export class ApiGatewayService extends BaseService implements Activatable {
   }
 
   protected async onReady(): Promise<void> {
-    await this.applyVaultAvailability()
-  }
-
-  private async applyVaultAvailability(): Promise<void> {
     this.desiredEnabled = !application.getExisting('VaultService')?.isLocked && this.getCurrentConfig().enabled
     this.reconciler.request()
     await this.reconciler.flush()

@@ -22,7 +22,7 @@ Electron `safeStorage` protects the device key slot. Linux rejects `basic_text` 
 | --- | --- |
 | `unavailable` | A new vault has no usable OS slot. Linux `basic_text` retains legacy plaintext storage only if no vault data or references exist. Other unavailable stores block protected operations with `VAULT_UNAVAILABLE`. |
 | `locked` | Settings and ordinary data remain accessible. Protected operations fail with `VAULT_LOCKED`. Missing metadata with existing vault data or references must never trigger key replacement. |
-| `unlocked` | Main-process consumers can resolve secrets. The service refreshes preferences and notifies dependent tasks after unlock. |
+| `unlocked` | Main-process consumers can resolve secrets. The service refreshes preferences before dependent services start. |
 
 Use masked metadata for settings, caches and previews. An empty edit retains a saved value. Use the field's explicit deletion operation to clear it. Never copy a reference between owners. The `vault.secret.reveal` request resolves one eligible address. It excludes plugin secrets and provider OAuth tokens. Keep revealed values out of logs and persistent renderer state.
 

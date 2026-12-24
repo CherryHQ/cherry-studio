@@ -221,8 +221,7 @@ export class PreferenceService extends BaseService {
       })
       if (JSON.stringify(value) !== JSON.stringify(row.value)) {
         const match = and(eq(preferenceTable.scope, row.scope), eq(preferenceTable.key, row.key))
-        if (value === undefined) tx.delete(preferenceTable).where(match).run()
-        else tx.update(preferenceTable).set({ value }).where(match).run()
+        tx.update(preferenceTable).set({ value }).where(match).run()
       }
     }
   }
@@ -260,7 +259,7 @@ export class PreferenceService extends BaseService {
     }
   }
 
-  public refreshVaultPreferences(): () => Promise<void> {
+  public async refreshVaultPreferences(): Promise<void> {
     const previous = this.cache
     this.loadStorageCache()
     const keys = Object.keys(this.cache).filter(
@@ -268,9 +267,7 @@ export class PreferenceService extends BaseService {
         isSensitivePreference(key) &&
         (!isEqual(previous[key], this.cache[key]) || !isEqual(DefaultPreferences.default[key], this.cache[key]))
     )
-    return async () => {
-      for (const key of keys) await this.notifyChange(key, this.cache[key])
-    }
+    for (const key of keys) await this.notifyChange(key, this.cache[key])
   }
 
   private readStored(key: string, value: unknown, tx?: DbOrTx): unknown {

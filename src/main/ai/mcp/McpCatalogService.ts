@@ -56,13 +56,6 @@ export class McpCatalogService extends BaseService {
 
   protected async onInit(): Promise<void> {
     this.prewarmCancelled = false
-    const vault = application.getExisting('VaultService')
-    if (vault)
-      this.registerDisposable(
-        vault.registerOnUnlocked(() => {
-          void this.prewarmActiveServerTools()
-        })
-      )
     this.registerDisposable(
       application.get('McpRuntimeService').onToolListChanged(({ serverId, tools }) => {
         try {

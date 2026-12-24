@@ -231,15 +231,6 @@ export class AutoBackupService extends BaseService {
     }
 
     const preferenceService = application.get('PreferenceService')
-    const vault = application.getExisting('VaultService')
-    if (vault)
-      this.registerDisposable(
-        vault.registerOnUnlocked(() => {
-          for (const type of AUTO_BACKUP_TYPES) {
-            if (type !== 'local') this.restartSchedule(type, 'startup')
-          }
-        })
-      )
     this.registerDisposable(
       preferenceService.subscribeMultipleChanges(Object.values(WATCHED_PREFERENCES).flat(), (key) => {
         const type = AUTO_BACKUP_TYPES.find((candidate) => WATCHED_PREFERENCES[candidate].includes(key))

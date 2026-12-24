@@ -90,21 +90,9 @@ export class AgentChannelService {
   transformVaultCredentialsTx(tx: DbOrTx, transform: TransformVaultCredentials) {
     for (const row of tx.select().from(channelsTable).all()) {
       const field = transform('channels', [row.id])
-      let removed = false
-      const config = Object.fromEntries(
-        Object.entries(row.config).flatMap(([key, value]) => {
-          if (!channelSecrets.has(key) || typeof value !== 'string') return [[key, value]]
-          const updated = field([key], 'channel.config', value)
-          if (updated !== undefined) return [[key, updated]]
-          removed = true
-          return [[key, '']]
-        })
-      )
+      const config = mapChannelCredentials(row.config, (key, value) => field([key], 'channel.config', value))
       if (JSON.stringify(config) !== JSON.stringify(row.config)) {
-        tx.update(channelsTable)
-          .set({ config, isActive: row.isActive && !removed })
-          .where(eq(channelsTable.id, row.id))
-          .run()
+        tx.update(channelsTable).set({ config }).where(eq(channelsTable.id, row.id)).run()
       }
     }
   }

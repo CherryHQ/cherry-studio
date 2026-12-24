@@ -313,18 +313,6 @@ export class McpRuntimeService extends BaseService {
   protected async onInit(): Promise<void> {
     this.stopping = false
     const vault = application.getExisting('VaultService')
-    if (vault)
-      this.registerDisposable(
-        vault.registerOnUnlocked(() => {
-          const ids = mcpServerService.list({ isActive: true }).items.map(({ id }) => id)
-          mcpServerService.notifyAvailabilityChanged(ids, 'updated')
-          for (const serverId of ids) {
-            this._onCatalogChanged.fire({ serverId, kind: 'prompts' })
-            this._onCatalogChanged.fire({ serverId, kind: 'resources' })
-            this._onCatalogChanged.fire({ serverId, kind: 'events' })
-          }
-        })
-      )
     this.registerDisposable(
       mcpServerService.onChanged(({ serverId, kind, reconnect }) => {
         // Projection changes are awaited by the plugin transaction owner. Removal already closes the connection.

@@ -1,6 +1,10 @@
 import { safeStorage } from 'electron'
 
-import type { VaultOsKeyStore } from '@shared/ipc/schemas/vault'
+export interface VaultOsKeyStore {
+  available: boolean
+  backend: string
+  reason?: string
+}
 
 type SafeStorage = Pick<
   typeof safeStorage,

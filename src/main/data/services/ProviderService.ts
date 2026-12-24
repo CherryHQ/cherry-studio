@@ -526,21 +526,20 @@ class ProviderService {
     for (const row of tx.select().from(userProviderTable).all()) {
       const field = transform('providers', [row.providerId])
       const apiKeys =
-        row.apiKeys?.flatMap((entry) => {
-          const key = field(['api-keys', entry.id], 'provider.api-key', entry.key)
-          return key === undefined ? [] : [{ ...entry, key }]
-        }) ?? row.apiKeys
+        row.apiKeys?.map((entry) => ({
+          ...entry,
+          key: field(['api-keys', entry.id], 'provider.api-key', entry.key)
+        })) ?? row.apiKeys
       let authConfig = row.authConfig
       const savedRef = authReference(authConfig)
       const schema = authConfig && authSchema(authConfig)
       if (authConfig && (savedRef || schema)) {
         const value = savedRef ?? JSON.stringify(authConfig)
-        const ref = field(['auth-config'], schema || 'provider.auth-config', value)
-        // The persisted marker is resolved before business consumers deserialize AuthConfig.
-        if (ref !== value) {
-          if (!ref) authConfig = null
-          else authConfig = savedRef ? (JSON.parse(ref) as AuthConfig) : makeStoredAuthConfig(authConfig, ref)
-        }
+        const transformed = field(['auth-config'], schema || 'provider.auth-config', value)
+        if (transformed !== value)
+          authConfig = savedRef
+            ? (JSON.parse(transformed) as AuthConfig)
+            : makeStoredAuthConfig(authConfig, transformed)
       }
       const providerSettings = row.providerSettings?.extraHeaders
         ? {

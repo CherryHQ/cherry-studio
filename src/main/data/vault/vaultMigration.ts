@@ -5,9 +5,7 @@ import type { mcpServerTable } from '@data/db/schemas/mcpServer'
 import type { DbOrTx } from '@data/db/types'
 import type { AuthConfig } from '@shared/data/types/provider'
 import type { VaultPartition } from '@shared/ipc/schemas/vault'
-import { encodeVaultSecretKey, isVaultRef, VAULT_REF_PREFIX } from '@shared/utils/vault'
-
-import { assertExpectedVaultRef } from './vaultRefs'
+import { isVaultRef, VAULT_REF_PREFIX } from '@shared/utils/vault'
 
 export const vaultMetaKey = 'vault:meta'
 export interface VaultMeta {
@@ -16,8 +14,7 @@ export interface VaultMeta {
   migrationV1CompletedAt: number | null
 }
 
-type WriteCredential = (partition: VaultPartition, secretKey: string, schemaType: string, value: string) => string
-type TransformCredential = (path: string[], schema: string, value: string) => string | undefined
+type TransformCredential = (path: string[], schema: string, value: string) => string
 export const channelSecrets = new Set([
   'bot_token',
   'app_secret',
@@ -131,7 +128,7 @@ type McpCredentialFields = Partial<
 
 export function mapMcpCredentials(
   fields: McpCredentialFields,
-  transform: TransformCredential,
+  transform: (path: string[], schema: string, value: string) => string | undefined,
   isPreviousSecret: (path: string[]) => boolean = () => false
 ): McpCredentialFields {
   const { env, headers, configSample, baseUrl, args } = fields
@@ -172,24 +169,3 @@ export function mapMcpCredentials(
 }
 
 export type TransformVaultCredentials = (partition: VaultPartition, id: string[]) => TransformCredential
-export function migrateVaultCredentialsTx(
-  tx: DbOrTx,
-  write: WriteCredential,
-  transformBusinessCredentials: (tx: DbOrTx, transform: TransformVaultCredentials) => void
-): void {
-  const meta = readVaultMeta(tx)
-  if (!meta) throw new Error('Vault metadata is missing')
-  if (meta.migrationV1CompletedAt !== null) return
-  transformBusinessCredentials(tx, (partition, id) => (path, schema, value) => {
-    const secretKey = encodeVaultSecretKey([...id, ...path])
-    if (isVaultRef(value)) {
-      assertExpectedVaultRef(value, partition, secretKey)
-      return value
-    }
-    return value || partition === 'plugins' ? write(partition, secretKey, schema, value) : value
-  })
-  tx.update(appStateTable)
-    .set({ value: { ...meta, migrationV1CompletedAt: Date.now() } })
-    .where(eq(appStateTable.key, vaultMetaKey))
-    .run()
-}

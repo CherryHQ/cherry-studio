@@ -175,19 +175,9 @@ async function startInternalGateway(service: ApiGatewayService, sessionId?: stri
   return pending
 }
 
-it('leaves the key slot untouched while locked and starts after vault recovery', async () => {
-  let isLocked = true
-  let recover: (() => Promise<void>) | undefined
+it('leaves the key slot untouched while locked', async () => {
   MockApplicationUtils.setService('VaultService', {
-    get isLocked() {
-      return isLocked
-    },
-    registerOnUnlocked: (callback: () => Promise<void>) => {
-      recover = callback
-      return () => {
-        recover = undefined
-      }
-    },
+    isLocked: true,
     assertWritable: () => {
       throw new VaultLockedError()
     }
@@ -198,13 +188,6 @@ it('leaves the key slot untouched while locked and starts after vault recovery',
     await service._doInit()
     expect(mockStart).not.toHaveBeenCalled()
     await expect(service.ensureValidApiKey()).rejects.toThrow(VaultLockedError)
-    expect(mockPreferenceSet).not.toHaveBeenCalled()
-    isLocked = false
-    const recovered = recover!()
-    await vi.waitFor(() => expect(startResolvers).toHaveLength(1))
-    startResolvers[0]()
-    await recovered
-    expect(service.isRunning()).toBe(true)
     expect(mockPreferenceSet).not.toHaveBeenCalled()
   } finally {
     await service._doStop()

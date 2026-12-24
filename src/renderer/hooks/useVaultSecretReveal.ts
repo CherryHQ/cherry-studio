@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { type VaultAddress, revealCredential, isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
 
@@ -27,7 +26,6 @@ export function useVaultSecretReveal(address: VaultAddress | undefined, draft = 
       setShown(undefined)
       setPlaintext(undefined)
     }
-    const off = ipcApi.on('vault.status_changed', hide)
     void revealCredential({ partition, secretKey })
       .then((value) => {
         if (!active) return
@@ -44,7 +42,6 @@ export function useVaultSecretReveal(address: VaultAddress | undefined, draft = 
       })
     return () => {
       active = false
-      off?.()
     }
   }, [visible, saved, partition, secretKey, field, failureMessage])
   return {

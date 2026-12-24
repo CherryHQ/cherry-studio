@@ -13,7 +13,7 @@ import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, Priority, ServicePhase } from '@main/core/lifecycle'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { VaultErrorCode } from '@shared/ipc/errors/vault'
-import type { VaultOsKeyStore, VaultPartition, VaultStatus } from '@shared/ipc/schemas/vault'
+import type { VaultPartition } from '@shared/ipc/schemas/vault'
 import { type VaultTarget, encodeVaultSecretKey, MASKED_VAULT_SECRET } from '@shared/utils/vault'
 import { isVaultRef, makeVaultRef } from '@shared/utils/vault'
 
@@ -22,7 +22,7 @@ import { agentChannelService } from '../services/AgentChannelService'
 import { mcpServerService } from '../services/McpServerService'
 import { pluginStorageService } from '../services/PluginStorageService'
 import { providerService } from '../services/ProviderService'
-import { OsKeyStore } from './OsKeyStore'
+import { OsKeyStore, type VaultOsKeyStore } from './OsKeyStore'
 import {
   computeVmkFingerprint,
   decryptSecretPayload,
@@ -33,14 +33,15 @@ import { maskSecret, formatMaskedHint } from './vaultMask'
 import {
   type TransformVaultCredentials,
   hasBusinessVaultRefs,
-  migrateVaultCredentialsTx,
   readVaultMeta,
   type VaultMeta,
   vaultMetaKey
 } from './vaultMigration'
 import { assertExpectedVaultRef, isSecretRevealable } from './vaultRefs'
 
-function transformBusinessCredentialsTx(tx: DbOrTx, transform: TransformVaultCredentials) {
+function transformBusinessCredentialsTx(tx: DbOrTx, visit: (target: VaultTarget, value: string) => string) {
+  const transform: TransformVaultCredentials = (partition, id) => (path, schemaType, value) =>
+    visit({ partition, secretKey: encodeVaultSecretKey([...id, ...path]), schemaType }, value)
   providerService.transformVaultCredentialsTx(tx, transform)
   mcpServerService.transformVaultCredentialsTx(tx, transform)
   PreferenceService.transformVaultCredentialsTx(tx, transform)
@@ -71,10 +72,9 @@ function matchSecret(partition: VaultPartition, secretKey: string) {
 @Priority(5)
 export class VaultService extends BaseService {
   private vmk: Buffer | null = null
-  private status: VaultStatus['status'] = 'locked'
+  private status: 'locked' | 'unavailable' | 'unlocked' = 'locked'
   private osStatus: VaultOsKeyStore = { available: false, backend: process.platform }
   private running = false
-  private readonly unlockCallbacks = new Set<() => void | Promise<void>>()
   constructor(private readonly keyStore = new OsKeyStore()) {
     super()
   }
@@ -89,7 +89,6 @@ export class VaultService extends BaseService {
       await this.initialize()
     } catch (error) {
       if (!this.running || this.status !== 'locked') throw error
-      this.broadcastStatus()
       logger.warn('Vault initialization could not complete. Vault remains locked.')
     }
   }
@@ -116,10 +115,6 @@ export class VaultService extends BaseService {
 
   private matchesVmk(key: Buffer, meta: VaultMeta) {
     return timingSafeEqual(Buffer.from(computeVmkFingerprint(key), 'hex'), Buffer.from(meta.vmkFingerprint, 'hex'))
-  }
-
-  private slot(tx: DbOrTx, kind: Slot['kind']) {
-    return tx.select().from(vaultKeySlotTable).where(eq(vaultKeySlotTable.kind, kind)).get()
   }
 
   private hasVaultData(tx: DbOrTx) {
@@ -153,20 +148,14 @@ export class VaultService extends BaseService {
       logger.warn('Invalid vault metadata. Vault remains locked.')
       return
     }
-    const osSlot = this.slot(db, 'os-keychain')
     if (meta) {
+      const osSlot = db.select().from(vaultKeySlotTable).where(eq(vaultKeySlotTable.kind, 'os-keychain')).get()
       if (!osSlot || !this.osStatus.available) return
-      let key: Buffer
-      try {
-        key = await this.keyStore.unseal(osSlot.wrappedVmk)
-      } catch {
-        this.osStatus = { ...this.osStatus, reason: 'slot_unlock_failed' }
-        return
-      }
+      const key = await this.keyStore.unseal(osSlot.wrappedVmk)
       try {
         this.assertRunning()
         if (!this.matchesVmk(key, meta)) return
-        if (meta.migrationV1CompletedAt === null) this.dbService.withWriteTx((tx) => this.migrateTx(tx, key))
+        if (meta.migrationV1CompletedAt === null) this.dbService.withWriteTx((tx) => this.migrateTx(tx, key, meta))
         await this.adoptKey(key)
       } finally {
         if (key !== this.vmk) key.fill(0)
@@ -195,16 +184,22 @@ export class VaultService extends BaseService {
     const value: VaultMeta = { version: 1, vmkFingerprint: computeVmkFingerprint(key), migrationV1CompletedAt: null }
     tx.insert(appStateTable).values({ key: vaultMetaKey, value }).run()
     tx.insert(vaultKeySlotTable).values(slot).run()
-    this.migrateTx(tx, key)
+    this.migrateTx(tx, key, value)
   }
 
-  private migrateTx(tx: DbOrTx, key: Buffer) {
-    migrateVaultCredentialsTx(
-      tx,
-      (partition, secretKey, schemaType, value) =>
-        this.writeSecretTx(tx, key, { partition, secretKey, schemaType, version: 1 }, value),
-      transformBusinessCredentialsTx
-    )
+  private migrateTx(tx: DbOrTx, key: Buffer, meta: VaultMeta) {
+    transformBusinessCredentialsTx(tx, (target, value) => {
+      if (isVaultRef(value)) {
+        assertExpectedVaultRef(value, target.partition, target.secretKey)
+        return value
+      }
+      if (!value && target.partition !== 'plugins') return value
+      return this.writeSecretTx(tx, key, { ...target, version: 1 }, value)
+    })
+    tx.update(appStateTable)
+      .set({ value: { ...meta, migrationV1CompletedAt: Date.now() } })
+      .where(eq(appStateTable.key, vaultMetaKey))
+      .run()
   }
 
   async prepareBackupDatabase(path: string, operation: 'export' | 'restore') {
@@ -236,11 +231,7 @@ export class VaultService extends BaseService {
       const meta = readVaultMeta(tx)
       if (this.usesLegacyStorage && !meta && !this.hasVaultData(tx)) return
       if (!meta || !this.matchesVmk(this.requireKey(), meta)) throw new VaultLockedError()
-      transformBusinessCredentialsTx(
-        tx,
-        (partition, id) => (path, schemaType, value) =>
-          this.getSecretTx(tx, { partition, secretKey: encodeVaultSecretKey([...id, ...path]), schemaType }, value)
-      )
+      transformBusinessCredentialsTx(tx, (target, value) => this.getSecretTx(tx, target, value))
       if (hasBusinessVaultRefs(tx)) throw new Error('Backup contains unresolved credential references')
       tx.delete(vaultSecretTable).run()
       tx.delete(vaultKeySlotTable).run()
@@ -268,32 +259,7 @@ export class VaultService extends BaseService {
     this.forgetKey()
     this.vmk = key
     this.status = 'unlocked'
-    await this.coordinateBusinessState()
-  }
-
-  private async coordinateBusinessState() {
-    const notifyPreferences = application.getExisting('PreferenceService')?.refreshVaultPreferences()
-    for (const callback of this.unlockCallbacks) {
-      if (!this.running) return
-      try {
-        await callback()
-      } catch {
-        logger.warn('Vault unlock coordination failed')
-      }
-    }
-    if (this.running) {
-      this.broadcastStatus()
-      await notifyPreferences?.()
-    }
-  }
-
-  registerOnUnlocked(callback: () => void | Promise<void>): () => void {
-    this.unlockCallbacks.add(callback)
-    return () => this.unlockCallbacks.delete(callback)
-  }
-
-  migrateLegacyCredentials(): void {
-    this.dbService.withWriteTx((tx) => this.migrateTx(tx, this.requireKey()))
+    await application.getExisting('PreferenceService')?.refreshVaultPreferences()
   }
 
   private get usesLegacyStorage() {
@@ -353,16 +319,7 @@ export class VaultService extends BaseService {
       }
     }
     if (this.usesLegacyStorage) return value
-    return this.putTx(tx, { ...target, version: 1 }, value)
-  }
-  getStatus(): VaultStatus {
-    return { status: this.status, osKeyStore: { ...this.osStatus } }
-  }
-
-  private broadcastStatus(): VaultStatus {
-    const status = this.getStatus()
-    application.get('IpcApiService').broadcast('vault.status_changed', status)
-    return status
+    return this.writeSecretTx(tx, this.requireKey(), { ...target, version: 1 }, value)
   }
 
   private decrypt(row: typeof vaultSecretTable.$inferSelect) {
@@ -390,22 +347,7 @@ export class VaultService extends BaseService {
     return this.decrypt(row)
   }
 
-  putTx(
-    tx: Pick<DbType, 'insert'>,
-    identity: VaultSecretIdentity,
-    value: string,
-    displayName: string | null = null
-  ): string {
-    return this.writeSecretTx(tx, this.requireKey(), identity, value, displayName)
-  }
-
-  private writeSecretTx(
-    tx: Pick<DbType, 'insert'>,
-    key: Buffer,
-    identity: VaultSecretIdentity,
-    value: string,
-    displayName: string | null = null
-  ) {
+  private writeSecretTx(tx: Pick<DbType, 'insert'>, key: Buffer, identity: VaultSecretIdentity, value: string) {
     const plaintext = Buffer.from(value)
     try {
       const envelope = encryptSecretPayload(key, identity, plaintext)
@@ -417,7 +359,7 @@ export class VaultService extends BaseService {
         identity.schemaType !== 'provider.gcp'
           ? formatMaskedHint(value)
           : null
-      const updated = { ...identity, ...envelope, displayName, maskedHint }
+      const updated = { ...identity, ...envelope, maskedHint }
       tx.insert(vaultSecretTable)
         .values(updated)
         .onConflictDoUpdate({

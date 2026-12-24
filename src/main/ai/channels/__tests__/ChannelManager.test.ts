@@ -174,20 +174,8 @@ describe('ChannelManager', () => {
     ServiceContainer.reset()
   })
 
-  it('defers connecting saved channels until the vault unlocks', async () => {
-    let locked = true
-    let unlock: (() => Promise<void>) | undefined
-    const vault = {
-      get isLocked() {
-        return locked
-      },
-      registerOnUnlocked: (callback: () => Promise<void>) => {
-        unlock = callback
-        return () => {
-          unlock = undefined
-        }
-      }
-    }
+  it('keeps saved channels offline when the vault is locked at startup', async () => {
+    const vault = { isLocked: true }
     const existing = vi
       .spyOn(application, 'getExisting')
       .mockImplementation((name) => (name === 'VaultService' ? (vault as never) : undefined))
@@ -195,10 +183,6 @@ describe('ChannelManager', () => {
       rows = [makeChannel({ isActive: true })]
       await manager._doInit()
       expect(loadChannelAdapter).not.toHaveBeenCalled()
-      locked = false
-      await unlock!()
-      await vi.waitFor(() => expect(manager.getAdapter('ch-1')).toBeDefined())
-      expect(loadChannelAdapter).toHaveBeenCalledOnce()
     } finally {
       existing.mockRestore()
     }

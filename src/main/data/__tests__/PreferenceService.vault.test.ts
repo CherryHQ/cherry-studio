@@ -191,7 +191,7 @@ describe('Preference vault integration', () => {
     MockApplicationUtils.setService('VaultService', locked)
     await locked._doInit()
     try {
-      expect(locked.getStatus().status).toBe('locked')
+      expect(locked.isLocked).toBe(true)
       expect(() => service.get(webdavPassword)).toThrow(VaultLockedError)
       await expect(service.set(webdavPassword, 'overwrite')).rejects.toThrow(VaultLockedError)
       expect(call(IpcChannel.Preference_Get, webdavPassword)).toBe('••••••••')
