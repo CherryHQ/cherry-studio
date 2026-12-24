@@ -216,6 +216,7 @@ export function createAntigravityAdapter(
     typeof options === 'function' ? { readCheckpoint: options } : (options ?? {})
   return {
     ...antigravityPermissions,
+    denialFollowUp: true,
     hostMutations: 'disabled',
     projectToolCall: projectAntigravityToolCall,
     bind({ agent, agentInfo, sessionId, emitUpdate, nativeTurn, backgroundTasks }) {

@@ -153,6 +153,19 @@ describe('inline result introductions', () => {
   })
 })
 
+it.each([true, false])('keeps an in-loop failure in the process before the reply (tool=%s)', (tool) => {
+  const parts = entries([
+    ...(tool ? [{ type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' }] : []),
+    { type: 'data-compaction-anchor', data: { phase: 'in-loop', status: 'failed' } },
+    { type: 'text', text: 'Answer' }
+  ])
+  for (const items of [projectLiveMessageParts(parts), projectCompletedMessageParts(parts).items]) {
+    expect(items.map((item) => item.kind)).toEqual(['process', 'part'])
+    expect(historyEntries(items)).toEqual(parts.slice(0, -1))
+    expect(inlineEntries(items)).toEqual(parts.slice(-1))
+  }
+})
+
 describe('projectLiveMessageParts', () => {
   it('keeps special parts on their existing side of live process boundaries when enabled', () => {
     const parts = entriesWithSpecialParts()

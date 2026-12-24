@@ -783,4 +783,114 @@ describe('Claude native lifecycle', () => {
       (f.events[0] as Extract<ClaudeControl, { type: 'supported-commands' }>).commands[0]?.requiresIdle
     ).toBeUndefined()
   })
+
+  it('keeps an autonomous turn open across coalesced empty task-notification results until the shared reply finishes', () => {
+    const f = fixture()
+    f.state.beginTurn(['prompt-1'])
+    f.tool('Agent', 'call-1')
+    f.tool('Agent', 'call-2')
+    f.membership(agentTask('r1', 'child-1'), agentTask('r2', 'child-2'))
+    f.start('r1', 'call-1', 'child-1')
+    f.start('r2', 'call-2', 'child-2')
+    f.accept(f.result({ user_message_uuid: 'prompt-1', num_turns: 1 }))
+    f.notify('r1', 'child-1', 'call-1')
+    f.notify('r2', 'child-2', 'call-2')
+    f.membership()
+
+    f.accept({ type: 'user', origin: { kind: 'task-notification', runId: 'r1' }, message: { content: [] } })
+    const afterStart = f.events.length
+    expect(
+      f.accept(
+        f.result({ origin: { kind: 'task-notification', runId: 'r1' }, num_turns: 0, result: '', duration_ms: 12 })
+      )
+    ).toBe(false)
+    expect(f.state.isTurnActive).toBe(true)
+    expect(f.events.slice(afterStart)).toEqual([
+      expect.objectContaining({
+        type: 'diagnostic',
+        detail: expect.objectContaining({ runId: 'r1', numTurns: 0, durationMs: 12 })
+      })
+    ])
+
+    f.accept({ type: 'user', origin: { kind: 'task-notification', runId: 'r2' }, message: { content: [] } })
+    f.accept({
+      type: 'assistant',
+      parent_tool_use_id: null,
+      message: { content: [{ type: 'text', text: 'Both finished' }] }
+    })
+    expect(
+      f.accept(
+        f.result({
+          origin: { kind: 'task-notification', runId: 'r2' },
+          num_turns: 1,
+          result: 'Both finished'
+        })
+      )
+    ).toBe(true)
+    expect(f.state.isTurnActive).toBe(false)
+    expect(f.events.filter((event) => event.type === 'autonomous-turn-state')).toEqual([
+      { type: 'autonomous-turn-state', state: 'started', sourceToolCallIds: ['call-1'] },
+      { type: 'autonomous-turn-state', state: 'finished' }
+    ])
+
+    f.system('session_state_changed', { state: 'idle' })
+    expect(f.state.snapshot.backgroundResults).toEqual(releasedResults.result)
+    expect(f.events.filter((event) => event.type === 'result' && event.failure)).toEqual([])
+  })
+
+  it('ignores a result belonging to a different foreground input and keeps the active turn open', () => {
+    const f = fixture()
+    f.state.startForegroundInput('input-2')
+    expect(f.accept(f.result({ user_message_uuid: 'input-1', num_turns: 0, result: '', duration_ms: 18 }))).toBe(false)
+    expect(f.state.isTurnActive).toBe(true)
+    expect(f.events).toEqual([
+      expect.objectContaining({
+        type: 'diagnostic',
+        detail: expect.objectContaining({
+          userMessageUuids: ['input-1'],
+          activeInputUuids: ['input-2']
+        })
+      })
+    ])
+    expect(f.accept(f.result({ user_message_uuids: ['input-2'], num_turns: 1, result: 'done' }))).toBe(true)
+    expect(f.state.isTurnActive).toBe(false)
+    expect(f.events.at(-1)).toMatchObject({ type: 'result', terminal: true })
+  })
+
+  it('ignores an unattributed zero-output result during an active foreground turn while allowing local commands, streamed replies, and startup failures', () => {
+    const f = fixture()
+    f.state.startForegroundInput('input-1')
+    expect(f.accept(f.result({ num_turns: 0, result: '', duration_ms: 21 }))).toBe(false)
+    expect(f.state.isTurnActive).toBe(true)
+    expect(f.events).toEqual([
+      expect.objectContaining({
+        type: 'diagnostic',
+        detail: expect.objectContaining({ numTurns: 0, durationMs: 21 })
+      })
+    ])
+
+    // Once top-level assistant output has been observed, even a legacy result without UUID settles the turn.
+    f.accept({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'Answer' }] } })
+    expect(f.accept(f.result({ num_turns: 0, result: '' }))).toBe(true)
+    expect(f.state.isTurnActive).toBe(false)
+
+    // Local commands without UUID still settle cleanly.
+    f.state.startForegroundInput('cmd-1')
+    expect(f.accept(f.result({ num_turns: 0, result: '', local_command: 'clear' }))).toBe(true)
+    expect(f.state.isTurnActive).toBe(false)
+
+    // Session-level startup failures always settle regardless of input UUID mismatch.
+    f.state.startForegroundInput('input-2')
+    expect(
+      f.accept(
+        f.result({
+          subtype: 'error_during_execution',
+          startup_failure_reason: 'resume_target_not_found',
+          errors: ['not found'],
+          user_message_uuid: 'other'
+        })
+      )
+    ).toBe(true)
+    expect(f.state.isTurnActive).toBe(false)
+  })
 })

@@ -34,6 +34,7 @@ import {
   type SubagentOrigin,
   type UsageFact
 } from './core/facts'
+import { roundOf } from './core/goal/goalHistory'
 
 export const threadId = (id: ConversationId): ThreadId => runtimeId(String(id))
 
@@ -101,6 +102,19 @@ export function taskRun(task: Task): TaskId {
   return (task.input as GenerationInput).runId ?? task.id
 }
 
+const HISTORY_DETAIL_TOOLS = new Set([
+  'AskUserQuestion',
+  'update_goal',
+  'subagent',
+  'subagent_fork',
+  'message_subagent',
+  'stop_subagent'
+])
+
+function projectHistoryToolDetails(toolName: string, details: JsonValue | undefined): JsonValue | undefined {
+  return HISTORY_DETAIL_TOOLS.has(toolName) ? details : undefined
+}
+
 /**
  * One conversation's lineage history and what behavior reads from it, folded one record at a time. Entries fold in ID
  * order and tasks in ID order per conversation; a row at or below what was already folded is ignored. Tasks may
@@ -140,6 +154,16 @@ export class HistoryFold {
 
   constructor(readonly owner: ConversationId) {
     this.newestTasks.set(owner, undefined)
+  }
+
+  get currentGoalRound() {
+    const input = this.history[this.turn]
+    return input && roundOf(input)
+  }
+
+  get currentShellTaskNotification() {
+    const input = this.history[this.turn]
+    return input?.kind === 'marker' && input.marker.type === 'shell-task-notification' ? input.marker : undefined
   }
 
   /** Run IDs by run number; a number reserved past the runs before it leaves gaps. */
@@ -252,6 +276,7 @@ export class HistoryFold {
           if (entry.byTaskId === undefined)
             this.#fallbacks.set(message.toolCallId, [...(this.#fallbacks.get(message.toolCallId) ?? []), at])
           const blocked = blockedReason(entry)
+          const details = projectHistoryToolDetails(message.toolName, message.details)
           this.#push({
             kind: 'tool-result',
             id,
@@ -260,7 +285,7 @@ export class HistoryFold {
             tool: message.toolName,
             text,
             isError: message.isError,
-            details: message.details,
+            ...(details !== undefined && { details }),
             ...(blocked === undefined ? {} : { blocked })
           })
         }
