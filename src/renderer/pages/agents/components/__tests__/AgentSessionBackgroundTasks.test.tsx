@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentRunTaskStopsProvider } from '../AgentRunTaskStops'
-import AgentSessionBackgroundTasks from '../AgentSessionBackgroundTasks'
+import { AgentBackgroundTaskSegment } from '../AgentSessionBackgroundTasks'
 
 const mocks = vi.hoisted(() => ({
   backgroundTasks: [] as Array<{ id: string; type: string; description: string; toolCallId?: string }>,
@@ -32,7 +32,7 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
-describe('AgentSessionBackgroundTasks', () => {
+describe('AgentBackgroundTaskSegment', () => {
   beforeEach(() => {
     mocks.backgroundTasks = []
     mocks.taskEvents = {}
@@ -47,12 +47,13 @@ describe('AgentSessionBackgroundTasks', () => {
       { id: 'workflow', type: 'local_workflow', description: 'Release flow' }
     ]
     const user = userEvent.setup()
-    render(<AgentSessionBackgroundTasks sessionId="session-1" onOpenToolFlow={mocks.openAgentToolFlow} />)
+    const { container } = render(
+      <AgentBackgroundTaskSegment sessionId="session-1" onOpenToolFlow={mocks.openAgentToolFlow} />
+    )
 
-    const capsule = screen.getByTestId('agent-background-tasks-capsule')
-    const label = within(capsule).getByText('agent.composer.background_running:3')
+    const label = screen.getByText('agent.composer.background_running:3')
     expect(label).toBeVisible()
-    expect(capsule.querySelector('.animation-shimmer')).not.toBeNull()
+    expect(container.querySelector('.animation-shimmer')).not.toBeNull()
 
     await user.hover(label)
     const details = await screen.findByTestId('agent-background-task-details')
@@ -75,7 +76,7 @@ describe('AgentSessionBackgroundTasks', () => {
       }
     }
     const user = userEvent.setup()
-    render(<AgentSessionBackgroundTasks sessionId="session-1" onOpenToolFlow={mocks.openAgentToolFlow} />)
+    render(<AgentBackgroundTaskSegment sessionId="session-1" onOpenToolFlow={mocks.openAgentToolFlow} />)
 
     await user.hover(screen.getByText('agent.composer.background_running:1'))
     const details = await screen.findByTestId('agent-background-task-details')
@@ -89,7 +90,7 @@ describe('AgentSessionBackgroundTasks', () => {
     const user = userEvent.setup()
     render(
       <AgentRunTaskStopsProvider>
-        <AgentSessionBackgroundTasks sessionId="session-1" />
+        <AgentBackgroundTaskSegment sessionId="session-1" />
       </AgentRunTaskStopsProvider>
     )
 
@@ -113,7 +114,7 @@ describe('AgentSessionBackgroundTasks', () => {
     const user = userEvent.setup()
     render(
       <AgentRunTaskStopsProvider>
-        <AgentSessionBackgroundTasks sessionId="session-1" />
+        <AgentBackgroundTaskSegment sessionId="session-1" />
       </AgentRunTaskStopsProvider>
     )
 
@@ -124,13 +125,13 @@ describe('AgentSessionBackgroundTasks', () => {
 
   it('keeps the capsule calm while foreground generation owns the shimmer', () => {
     mocks.backgroundTasks = [{ id: 'shell', type: 'local_bash', description: 'sleep 300' }]
-    const { container } = render(<AgentSessionBackgroundTasks sessionId="session-1" streaming />)
+    const { container } = render(<AgentBackgroundTaskSegment sessionId="session-1" streaming />)
     expect(screen.getByText('agent.composer.background_running:1')).toBeVisible()
     expect(container.querySelector('.animation-shimmer')).toBeNull()
   })
 
   it('renders nothing without running background tasks', () => {
-    const { container } = render(<AgentSessionBackgroundTasks sessionId="session-1" />)
+    const { container } = render(<AgentBackgroundTaskSegment sessionId="session-1" />)
     expect(container).toBeEmptyDOMElement()
   })
 })

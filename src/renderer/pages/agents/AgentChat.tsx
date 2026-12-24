@@ -82,13 +82,12 @@ import { AgentChatNavbar } from './components/AgentChatNavbar'
 import AgentCitationsPanel from './components/AgentCitationsPanel'
 import {
   type AgentFileNavigationRequest,
+  AgentComposerStatusCapsule,
   AgentRightPane,
-  AgentTaskProgressCapsule,
   useAgentRightPaneActions,
   useOptionalAgentRightPaneActions,
   useOptionalAgentWorkbench
 } from './components/AgentRightPane'
-import AgentSessionBackgroundTasks from './components/AgentSessionBackgroundTasks'
 import {
   getUserWorkspaceId,
   useWorkspaceEnvironmentBarData,
@@ -1069,9 +1068,8 @@ const AgentChatSessionCenter = ({
 
   const composer = (
     <div className="flex w-full flex-col">
-      {!isMultiSelectMode && <AgentTaskProgressCapsule />}
       {!isMultiSelectMode && (
-        <AgentSessionBackgroundTasks
+        <AgentComposerStatusCapsule
           sessionId={sessionId}
           streaming={runtime.isPending}
           onOpenToolFlow={rightPaneActions?.canOpenAgentToolFlow ? rightPaneActions.openAgentToolFlow : undefined}
