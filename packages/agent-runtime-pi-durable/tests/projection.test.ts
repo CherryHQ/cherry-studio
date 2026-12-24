@@ -439,6 +439,18 @@ it('copies only messages that live progress or a later result changes, and rebui
   ])
 })
 
+it('publishes a snapshot instead of message.remove when a compaction trims the view window', async () => {
+  const { projection, events } = setup(view([entry(1, 'trimmed before head'), entry(2, 'trimmed'), entry(3, 'tail')]))
+  events.length = 0
+
+  // A compaction head replaces the old prefix with a summary: the window no longer extends the previous one.
+  projection.update(view([entry(3, 'tail'), entry(4, 'after-compaction')]))
+
+  await expect.poll(() => events.some((event) => event.type === 'snapshot')).toBe(true)
+  expect(events.filter((event) => event.type === 'message.remove')).toEqual([])
+  expect(projection.feed.snapshot.messages.map((message) => message.id)).toEqual(['entry:3:0', 'entry:4:0'])
+})
+
 describe('Durable preview identity', () => {
   it('replaces a live answer without publishing a retraction of its identity', async () => {
     const { projection, update, events } = setup(view([], live()))
