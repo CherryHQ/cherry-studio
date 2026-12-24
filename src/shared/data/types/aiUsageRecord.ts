@@ -170,7 +170,6 @@ export const AiUsageRecordEntrySchema = z.strictObject({
   pricingSnapshot: AiUsagePricingSnapshotSchema.nullable(),
   timeFirstTokenMs: FiniteNonnegativeIntegerSchema.nullable(),
   timeCompletionMs: FiniteNonnegativeIntegerSchema.nullable(),
-  decodeTps: FiniteNonnegativeNumberSchema.nullish(),
   timeThinkingMs: FiniteNonnegativeIntegerSchema.nullable(),
 
   /** ISO 8601 datetime */

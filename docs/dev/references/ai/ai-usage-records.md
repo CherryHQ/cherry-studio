@@ -299,7 +299,7 @@ The table stores:
 | Credential snapshot | `apiKeyId`, `apiKeyLabel`, `apiKeyMasked`, `apiKeyAttribution`, `authMethod` |
 | Usage | input/output/total/reasoning/cache token fields, `imageCount` |
 | Cost | `cost`, `costCurrency`, `costSource`, `costBreakdown`, `pricingSnapshot` |
-| Per-call performance | `timeFirstTokenMs`, `timeCompletionMs`, `timeThinkingMs`, `decodeTps` |
+| Per-call performance | `timeFirstTokenMs`, `timeCompletionMs`, `timeThinkingMs` |
 | Completion time | `createdAt` |
 
 There are no foreign keys. Renaming or deleting a provider, model, source,
@@ -332,9 +332,7 @@ Language metrics are measured around the actual model middleware:
 - the stream wrapper forwards every original chunk without reordering,
   replacing, or swallowing it.
 
-For local inference, the usage record stores a positive native `decodeTps` when
-the engine reports one. The usage list, sorting and pagination prefer that value.
-When it is absent or zero, the client estimates throughput from elapsed time.
+Usage records store token counts and timings. The list and its sort order derive TPS from elapsed time.
 
 ```text
 1000 * outputTokens / (timeCompletionMs - timeFirstTokenMs)
@@ -474,7 +472,9 @@ Abort/error closes every observable active runtime span. This does not create a
 successful provider record when the provider call itself has no final
 usage/result.
 
-Chat prefers native decode TPS when every measured invocation supplies it.
+Chat keeps native decode TPS in the existing message stats when all measured
+invocations have rates available in memory. Rebuilding stats after restart or
+cache eviction falls back to elapsed time.
 For multiple such invocations, divide the sum of token intervals (output count
 minus one per invocation) by the sum of their decode times. Mixed and older
 records use the elapsed-time estimate. End-to-end throughput always uses wall time.

@@ -867,7 +867,7 @@ describe('AiUsageRecordService', () => {
     ).toMatchObject({ decodeTps: 30, generationDurationMs: 3900 })
   })
 
-  it('preserves native speed across storage, projection and paginated TPS sorting', () => {
+  it('uses native speed for chat but elapsed time for usage list sorting and pagination', () => {
     aiUsageRecordService.recordInvocation(
       invocation({
         requestId: 'native',
@@ -883,8 +883,8 @@ describe('AiUsageRecordService', () => {
     )
     const query = { limit: 1, sortBy: 'tokensPerSecond', sortOrder: 'desc' } as const
     const page = aiUsageRecordService.list(query)
-    expect(page.items[0]).toMatchObject({ requestId: 'native', decodeTps: 42.125 })
-    expect(aiUsageRecordService.list({ ...query, cursor: page.nextCursor }).items[0].requestId).toBe('estimated')
+    expect(page.items[0].requestId).toBe('estimated')
+    expect(aiUsageRecordService.list({ ...query, cursor: page.nextCursor }).items[0].requestId).toBe('native')
   })
 
   it('uses the same TTFT fallback expression for TPS ordering and keyset cursors', () => {

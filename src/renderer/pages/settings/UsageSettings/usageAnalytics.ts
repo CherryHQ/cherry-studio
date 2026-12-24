@@ -192,12 +192,10 @@ export function getMetricValue(
 }
 
 export function getGenerationTokensPerSecond(entry: {
-  decodeTps?: number | null
   outputTokens: number | null
   timeFirstTokenMs: number | null
   timeCompletionMs: number | null
 }): number | undefined {
-  if (entry.decodeTps) return entry.decodeTps
   if (!entry.outputTokens || !entry.timeCompletionMs) return undefined
   const ttftMs = entry.timeFirstTokenMs
   const generationMs =

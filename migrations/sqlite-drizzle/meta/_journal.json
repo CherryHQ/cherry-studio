@@ -469,13 +469,6 @@
       "when": 1798105414017,
       "tag": "0066_agent_session_message_pos_index",
       "breakpoints": true
-    },
-    {
-      "idx": 67,
-      "version": "6",
-      "when": 1798131535706,
-      "tag": "0067_native_decode_tps",
-      "breakpoints": true
     }
   ],
   "version": "7"

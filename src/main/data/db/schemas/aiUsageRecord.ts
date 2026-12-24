@@ -85,7 +85,6 @@ export const aiUsageRecordTable = sqliteTable(
     timeFirstTokenMs: integer(),
     timeCompletionMs: integer(),
     timeThinkingMs: integer(),
-    decodeTps: real(),
     createdAt: integer()
       .notNull()
       .$defaultFn(() => Date.now())
