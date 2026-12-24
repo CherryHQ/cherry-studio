@@ -54,7 +54,7 @@ describe('local-llm language model', () => {
       onEvent({ type: 'reasoning', delta: 'think' })
       onEvent({ type: 'text', delta: 'Hel' })
       onEvent({ type: 'text', delta: 'lo' })
-      return { ...RESULT, usage: { ...RESULT.usage, decodeTps: 42.125 } }
+      return RESULT
     })
 
     const parts = await readStream(callOptions())
@@ -76,7 +76,7 @@ describe('local-llm language model', () => {
     expect(textIds.size).toBe(1)
     expect(parts.at(-1)).toMatchObject({
       finishReason: { unified: 'stop' },
-      usage: { inputTokens: { total: 12 }, outputTokens: { total: 3 }, raw: { decode_tps: 42.125 } }
+      usage: { inputTokens: { total: 12 }, outputTokens: { total: 3 } }
     })
   })
 

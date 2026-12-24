@@ -853,40 +853,6 @@ describe('AiUsageRecordService', () => {
     })
   })
 
-  it('weights native rates by decode duration across invocations', () => {
-    aiUsageRecordService.recordInvocations([
-      invocation({ requestId: 'ten', usage: { outputTokens: 11 }, metrics: { timeCompletionMs: 1400, decodeTps: 10 } }),
-      invocation({
-        requestId: 'forty',
-        usage: { outputTokens: 81 },
-        metrics: { timeCompletionMs: 2500, decodeTps: 40 }
-      })
-    ])
-    expect(
-      aiUsageRecordService.getMessageUsageProjection({ kind: 'chat', id: messageId })?.providerPerformance
-    ).toMatchObject({ decodeTps: 30, generationDurationMs: 3900 })
-  })
-
-  it('uses native speed for chat but elapsed time for usage list sorting and pagination', () => {
-    aiUsageRecordService.recordInvocation(
-      invocation({
-        requestId: 'native',
-        usage: { outputTokens: 11 },
-        metrics: { decodeTps: 42.125, timeFirstTokenMs: 100, timeCompletionMs: 2100 }
-      })
-    )
-    expect(
-      aiUsageRecordService.getMessageUsageProjection({ kind: 'chat', id: messageId })?.providerPerformance
-    ).toMatchObject({ decodeTps: 42.125, generationDurationMs: 2000 })
-    aiUsageRecordService.recordInvocation(
-      invocation({ requestId: 'estimated', usage: { outputTokens: 20 }, metrics: { timeCompletionMs: 1000 } })
-    )
-    const query = { limit: 1, sortBy: 'tokensPerSecond', sortOrder: 'desc' } as const
-    const page = aiUsageRecordService.list(query)
-    expect(page.items[0].requestId).toBe('estimated')
-    expect(aiUsageRecordService.list({ ...query, cursor: page.nextCursor }).items[0].requestId).toBe('native')
-  })
-
   it('uses the same TTFT fallback expression for TPS ordering and keyset cursors', () => {
     aiUsageRecordService.recordInvocations([
       invocation({

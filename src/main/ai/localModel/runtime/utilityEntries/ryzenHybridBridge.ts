@@ -25,8 +25,7 @@ const eventSchema = z.union([
   z.strictObject({
     input: z.int().nonnegative(),
     generated: z.int().nonnegative(),
-    length: z.boolean(),
-    decode_tps: z.number().nonnegative().optional()
+    length: z.boolean()
   })
 ])
 
@@ -160,7 +159,6 @@ export async function createRyzenSession(initial: RyzenGenerationRequest, signal
         current.child.stdin.write(
           JSON.stringify({
             prompt: template.prompt,
-            includeDecodeTps: true,
             detectLoops: true,
             stopSequences: input.stopSequences,
             stopAfterToolCalls: Boolean(input.tools?.length),
@@ -184,8 +182,7 @@ export async function createRyzenSession(initial: RyzenGenerationRequest, signal
               finishReason: event.length ? 'length' : toolCalls ? 'tool-calls' : 'stop',
               usage: {
                 inputTokens: event.input,
-                outputTokens: event.generated,
-                ...(event.decode_tps ? { decodeTps: event.decode_tps } : {})
+                outputTokens: event.generated
               }
             }
           } else throw new Error('Unexpected Ryzen event')

@@ -332,10 +332,10 @@ Language metrics are measured around the actual model middleware:
 - the stream wrapper forwards every original chunk without reordering,
   replacing, or swallowing it.
 
-Usage records store token counts and timings. The list and its sort order derive TPS from elapsed time.
+Tokens per second are not stored. The list query and renderer derive:
 
 ```text
-1000 * outputTokens / (timeCompletionMs - timeFirstTokenMs)
+outputTokens / (timeCompletionMs - timeFirstTokenMs)
 ```
 
 If TTFT is absent or is not before completion, the denominator is
@@ -437,7 +437,6 @@ New assistant messages may carry:
 
 ```ts
 interface MessageProviderPerformance {
-  decodeTps?: number
   measuredOutputTokens: number
   generationDurationMs: number
 }
@@ -472,15 +471,10 @@ Abort/error closes every observable active runtime span. This does not create a
 successful provider record when the provider call itself has no final
 usage/result.
 
-Chat keeps native decode TPS in the existing message stats when all measured
-invocations have rates available in memory. Rebuilding stats after restart or
-cache eviction falls back to elapsed time.
-For multiple such invocations, divide the sum of token intervals (output count
-minus one per invocation) by the sum of their decode times. Mixed and older
-records use the elapsed-time estimate. End-to-end throughput always uses wall time.
+The renderer reports two different rates:
 
 ```text
-estimated model TPS = SUM(measured output tokens) / SUM(measured generation duration)
+model TPS = SUM(measured output tokens) / SUM(measured generation duration)
 end-to-end throughput = whole-message output tokens / wall-clock message duration
 ```
 

@@ -118,11 +118,19 @@ function buildRuntimeViewModel(
     }
   }
 
+  const measuredOutputTokens = stats.providerPerformance?.measuredOutputTokens
+  const generationDuration = stats.providerPerformance?.generationDurationMs
   const firstTokenRecord = records.find(
     (record) => record.recordKind === 'invocation' && record.timeFirstTokenMs !== null
   )
   const timeFirstTokenMs = firstTokenRecord?.timeFirstTokenMs ?? undefined
-  const modelTokensPerSecond = getMessageModelTokensPerSecond(stats)
+  const modelTokensPerSecond =
+    measuredOutputTokens !== undefined &&
+    measuredOutputTokens > 0 &&
+    generationDuration !== undefined &&
+    generationDuration > 0
+      ? measuredOutputTokens / (generationDuration / 1000)
+      : undefined
   const totalDurationMs =
     runtime.completedAt !== undefined ? Math.max(0, runtime.completedAt - runtime.startedAt) : undefined
   const outputTokens = getMessageTokenUsage(stats).outputTokens
@@ -153,10 +161,9 @@ function buildLegacyViewModel(stats: MessageStats): MessagePerformanceViewModel 
   const outputTokens = stats.outputTokens
   const generationDuration = completion - firstToken
   const modelTokensPerSecond =
-    stats.providerPerformance?.decodeTps ??
-    (outputTokens !== undefined && outputTokens > 0 && generationDuration > 0
+    outputTokens !== undefined && outputTokens > 0 && generationDuration > 0
       ? outputTokens / (generationDuration / 1000)
-      : undefined)
+      : undefined
   const endToEndTokensPerSecond =
     outputTokens !== undefined && outputTokens > 0 ? outputTokens / (completion / 1000) : undefined
   const intervals: MessagePerformanceInterval[] = []
@@ -209,7 +216,6 @@ export function buildMessagePerformanceViewModel(
 }
 
 export function getMessageModelTokensPerSecond(stats: MessageStats): number | undefined {
-  if (stats.providerPerformance?.decodeTps) return stats.providerPerformance.decodeTps
   if (stats.runtimeTiming) {
     const outputTokens = stats.providerPerformance?.measuredOutputTokens
     const durationMs = stats.providerPerformance?.generationDurationMs

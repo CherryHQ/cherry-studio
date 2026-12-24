@@ -17,8 +17,6 @@ import {
   type SQLWrapper
 } from 'drizzle-orm'
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
-import { LRUCache } from 'lru-cache'
-import { v7 as uuidv7 } from 'uuid'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -148,7 +146,6 @@ export interface RecordAiInvocationInput {
     timeFirstTokenMs?: number
     timeCompletionMs?: number
     timeThinkingMs?: number
-    decodeTps?: number
   }
   completedAt: number
 }
@@ -2078,9 +2075,6 @@ function sumOptional(
   return sawValue ? total : undefined
 }
 
-// Message association can happen after billing. Keep recent native rates available for projection rebuilds.
-const recentDecodeRates = new LRUCache<string, number>({ max: 1024 })
-
 function getMessageUsageProjectionTx(db: DbOrTx, ref: MessageRef): MessageUsageProjection {
   const rows = db
     .select()
@@ -2106,10 +2100,6 @@ function getMessageUsageProjectionTx(db: DbOrTx, ref: MessageRef): MessageUsageP
   let measuredOutputTokens = 0
   let generationDurationMs = 0
   let measuredInvocationCount = 0
-  let decodeIntervals = 0
-  let decodeSeconds = 0
-  let nativeCount = 0
-  let nativeRate: number | undefined
   const costs = new Map<
     string,
     {
@@ -2130,13 +2120,6 @@ function getMessageUsageProjectionTx(db: DbOrTx, ref: MessageRef): MessageUsageP
         measuredOutputTokens += row.outputTokens
         generationDurationMs += duration
         measuredInvocationCount += 1
-        const decodeTps = recentDecodeRates.get(row.id)
-        if (decodeTps && row.outputTokens > 1) {
-          nativeCount++
-          nativeRate = decodeTps
-          decodeIntervals += row.outputTokens - 1
-          decodeSeconds += (row.outputTokens - 1) / decodeTps
-        }
       }
     }
 
@@ -2184,9 +2167,6 @@ function getMessageUsageProjectionTx(db: DbOrTx, ref: MessageRef): MessageUsageP
     ...(measuredInvocationCount > 0
       ? {
           providerPerformance: {
-            ...(nativeCount === measuredInvocationCount && decodeSeconds > 0
-              ? { decodeTps: nativeCount === 1 ? nativeRate : decodeIntervals / decodeSeconds }
-              : {}),
             measuredOutputTokens,
             generationDurationMs
           }
@@ -2338,11 +2318,7 @@ function invocationToRow(input: RecordAiInvocationInput): InsertAiUsageRecordRow
   const cost = providerCost?.amount ?? localCost?.amount
   const credential = context.credentialReceipt
 
-  const decodeTps = metrics?.decodeTps
-  const id = uuidv7()
-  if (decodeTps && Number.isFinite(decodeTps) && decodeTps > 0) recentDecodeRates.set(id, decodeTps)
   return {
-    id,
     requestId: input.requestId,
     recordKind: 'invocation',
     requestCount: 1,

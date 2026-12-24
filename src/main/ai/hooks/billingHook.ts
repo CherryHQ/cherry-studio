@@ -8,7 +8,6 @@ import {
   aiUsageRecordService,
   type RecordAiInvocationInput
 } from '@data/services/AiUsageRecordService'
-import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import {
   CHERRYIN_GEMINI_MODALITY_VERSION,
   getCherryInOneHourCacheWriteMultiplier
@@ -109,15 +108,6 @@ function recordLanguageInvocation(
 ): void {
   const providerCost = extractProviderCostWithCurrency(usage.raw, context.reportedCostCurrency)
   const recordedUsage = usageToRecord(usage)
-  const decodeTps = usage.raw?.decode_tps
-  if (
-    context.providerId === LOCAL_LLM_PROVIDER_ID &&
-    typeof decodeTps === 'number' &&
-    Number.isFinite(decodeTps) &&
-    decodeTps > 0
-  ) {
-    metrics = { ...metrics, decodeTps }
-  }
   const billing = context.pricingSnapshot?.billing
   const modalityPricing = billing?.ruleVersion === CHERRYIN_GEMINI_MODALITY_VERSION
   const localEstimate =
