@@ -314,6 +314,7 @@ releaseInfo:
     - [Agent Workspace] Show the user avatar in plain-layout workspace setup previews and prevent briefly duplicating the first user message during handoff.
     - [File Preview] Center images properly inside the preview viewport instead of stretching to the unscaled image height.
     - [Agent] Built-in plugin tools such as web search, image generation, schedules and Gen UI now appear consistently in Agent settings for both Claude and Pi runtimes, with per-Agent switches.
+    - [Agents] Fixed session list hover pin spacing so it sits flush when agent avatars are hidden and no longer overlaps long session titles when avatars are shown.
 
     💄 Improvements
     - [Interface] Refined chat and agent conversation controls, used a pen edit icon for new conversation actions, and showed prefixed file icons in workbench tabs.
@@ -374,6 +375,7 @@ releaseInfo:
     - [智能体工作区] 修复纯文本布局下创建工作区前不显示用户头像以及首条消息交接时短暂重复显示的问题。
     - [文件预览] 修复图片预览被原始高度撑开导致未居中的问题。
     - [智能体] 网页搜索、图像生成、定时任务、界面组件等内置插件工具现在会在 Claude 和 Pi 运行时的智能体设置中一致显示，并支持按智能体单独开关。
+    - [智能体] 修复任务列表悬停置顶按钮间距，无智能体头像时贴齐右侧且有头像时不再与长标题重叠。
 
     💄 改进
     - [界面] 优化对话与智能体会话的控制项，新建对话操作改用画笔编辑图标，工作台标签页使用带前缀的文件图标。
