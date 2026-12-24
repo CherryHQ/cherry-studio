@@ -1063,6 +1063,39 @@ describe('WorkspaceEnvironmentService', () => {
     expect(envRows()).toEqual([])
   })
 
+  it('resolves a provisioner-provided project default for new sessions', async () => {
+    provisioner.getSessionDefault = vi.fn(async () => ({ label: 'default-worktree' }))
+    provisioner.setSessionDefault = vi.fn(async () => {})
+    expect(await service.getWorkspaceDefault(workspaceId)).toEqual({
+      pluginId: 'fixture.copy',
+      provisionerId: 'copy',
+      labelKey: 'copy.label',
+      options: { label: 'default-worktree' }
+    })
+    await service.setWorkspaceDefault(workspaceId, {
+      kind: 'provision',
+      pluginId: 'fixture.copy',
+      provisionerId: 'copy',
+      options: { label: 'remembered' }
+    })
+    expect(provisioner.setSessionDefault).toHaveBeenLastCalledWith(
+      {
+        workspaceId,
+        parentPath: '/tmp/env-parent',
+        options: { label: 'remembered' }
+      },
+      expect.anything()
+    )
+    await service.setWorkspaceDefault(workspaceId, { kind: 'current' })
+    expect(provisioner.setSessionDefault).toHaveBeenLastCalledWith(
+      { workspaceId, parentPath: '/tmp/env-parent', options: null },
+      expect.anything()
+    )
+
+    provisioner.getSessionDefault = vi.fn(async () => null)
+    expect(await service.getWorkspaceDefault(workspaceId)).toBeNull()
+  })
+
   it('refuses workspace environments and skips provisioners for system workspaces', async () => {
     const systemSession = agentSessionService.create({
       agentId: 'agent-1',

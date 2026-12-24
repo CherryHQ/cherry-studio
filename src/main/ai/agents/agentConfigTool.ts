@@ -40,12 +40,15 @@ import {
   buildInitialAgentFormState,
   diffAgentUpdate
 } from '@shared/ai/agentForm'
+import { getAgentNativeTools } from '@shared/ai/agentNativeTools'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { buildCreateAssistantDto, DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { BUILTIN_PLUGIN_TOOL_CATALOG } from '@shared/ai/builtinPluginTools'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { resolveReasoningEffortForModel } from '@shared/ai/reasoning'
+import { buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import { type AgentEntity, type AgentPermissionMode, type AgentType } from '@shared/data/api/schemas/agents'
@@ -178,7 +181,11 @@ function listMcpServerCatalog(current: readonly string[]): CatalogItem[] {
 }
 
 function builtinToolIds(agentType: AgentType): Set<string> {
-  return new Set(AGENT_RUNTIME_CAPABILITIES[agentType].builtinTools(process.platform).map((tool) => tool.id))
+  const native = getAgentNativeTools(agentType, process.platform).map((tool) => tool.id)
+  const plugin = BUILTIN_PLUGIN_TOOL_CATALOG.filter((entry) => entry.exposure === 'user').map((entry) =>
+    buildRawMcpToolName(entry.server, entry.tool)
+  )
+  return new Set([...native, ...plugin])
 }
 
 function unique(ids: readonly string[]): string[] {

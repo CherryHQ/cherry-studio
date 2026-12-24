@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d568f2f9-6e4b-4107-b575-46c124e4a9e7",
+  "id": "e759f2af-1e32-46e3-a4ff-588143d93be9",
   "prevId": "826f6c7a-5990-4e85-8135-7214d2877755",
   "tables": {
     "agent": {
@@ -1999,6 +1999,15 @@
           ],
           "isUnique": false,
           "where": "\"agent_session_message\".\"reply_id\" IS NOT NULL"
+        },
+        "agent_session_message_session_pos_idx": {
+          "name": "agent_session_message_session_pos_idx",
+          "columns": [
+            "session_id",
+            "pos"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_message\".\"pos\" IS NOT NULL"
         },
         "agent_session_message_pending_reply_idx": {
           "name": "agent_session_message_pending_reply_idx",
