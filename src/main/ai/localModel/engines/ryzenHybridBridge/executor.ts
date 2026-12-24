@@ -15,8 +15,8 @@ import {
   type LlmGenerateResult,
   type LlmWorkerGenerateEvent
 } from '../../capabilities/llm/protocol'
-import { chatTemplates } from './chatTemplates'
-import { unpackRuntime } from './runtimeArchive'
+import { unpackRuntime } from '../../runtime/utilityEntries/runtimeArchive'
+import { qwenTemplate } from './templates/qwen35'
 
 const eventSchema = z.union([
   z.strictObject({ ready: z.literal(true) }),
@@ -150,7 +150,7 @@ export async function createRyzenSession(initial: RyzenGenerationRequest, signal
       signal: AbortSignal,
       emit: (event: LlmWorkerGenerateEvent) => void
     ): Promise<LlmGenerateResult> {
-      const template = chatTemplates[input.template](input, emit)
+      const template = qwenTemplate(input, emit)
       const context = input.runtime.maxContextSize
       running = true
       signal.addEventListener('abort', current.terminate, { once: true })

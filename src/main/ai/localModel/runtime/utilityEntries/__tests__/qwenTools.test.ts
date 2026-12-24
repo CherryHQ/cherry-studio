@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 
 import type { LlmTool } from '../../../capabilities/llm/protocol'
-import { qwenOutput } from '../qwenTools'
+import { qwenOutput } from '../../../engines/ryzenHybridBridge/templates/qwen35'
 
 const tools: LlmTool[] = [
   {

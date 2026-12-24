@@ -25,7 +25,7 @@ vi.mock('undici', () => ({
 }))
 
 const { formatLlamaServerExitDiagnostic, generateMultimodal, stopMultimodalServer } =
-  await import('../multimodalServer')
+  await import('../../../engines/llamaServer/executor')
 
 function makeChildProcess() {
   const proc = new EventEmitter() as EventEmitter & {
@@ -48,6 +48,7 @@ function makeChildProcess() {
 }
 
 const REQUEST: LlamaServerGenerationRequest = {
+  releaseId: 'test-release',
   modelPath: '/tmp/model.gguf',
   runtime: {
     maxContextSize: 8192,

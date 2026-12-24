@@ -610,3 +610,40 @@ it('installs two models concurrently with one shared executable and keeps it aft
     spy.mockRestore()
   }
 })
+
+it('shares verified GGUF bytes across engine bindings and only reclaims the last reference', async () => {
+  const { bundledLocalModels } = await import('@cherrystudio/provider-registry/data')
+  const { materializeChatModel } = await import('../modelBundles')
+  const { localModelStorageService: storage } = await import('../LocalModelStorageService')
+  const actual = await vi.importActual<typeof BundleDownloadModule>('../../acquisition/bundleDownload')
+  downloadBundleFiles.mockImplementation(actual.downloadBundleFiles)
+  storage.restoreInstallations()
+  const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+  if (source.format !== 'gguf' || 'runtime' in source) throw new Error('Expected standalone GGUF')
+  const contents = 'shared weights'
+  const file = {
+    ...source.files[0],
+    sizeBytes: contents.length,
+    sha256: createHash('sha256').update(contents).digest('hex')
+  }
+  const a = materializeChatModel({ ...source, id: 'node-test', engine: 'node-llama-cpp', files: [file] }).bundle
+  const b = materializeChatModel({
+    ...source,
+    id: 'server-test',
+    engine: 'llama-server',
+    files: [{ ...file, relPath: 'alternate.gguf' }]
+  }).bundle
+  vi.mocked(net.fetch).mockImplementation(async () => new Response(contents))
+  const results = await Promise.all([install(a, GLOBAL_FIRST), install(b, GLOBAL_FIRST)])
+  expect(results.map((r) => r.kind)).toEqual(['installed', 'installed'])
+  expect(net.fetch).toHaveBeenCalledOnce()
+  const shared = storage.bundleFilePath(a, a.files[0])
+  expect(storage.bundleFilePath(b, b.files[0])).toBe(shared)
+  await storage.removeBundle(a)
+  storage.restoreInstallations()
+  expect(storage.getInstallation(b.id)?.bundle.releaseId).toBe(b.releaseId)
+  expect(chatRuntimeDir(b, false)).toBeTruthy()
+  expect(existsSync(shared)).toBe(true)
+  await storage.removeBundle(b)
+  expect(existsSync(shared)).toBe(false)
+})

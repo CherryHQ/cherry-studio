@@ -49,6 +49,7 @@ import {
   currentSnapshot,
   chatVersions,
   displayedChat,
+  resolveRuntimeUpdate,
   summarizeChatVersions
 } from './installation/modelResolution'
 import {
@@ -160,6 +161,7 @@ export class LocalModelService extends BaseService {
     const bundles = this.knownBundles()
     const sweeps = [
       runtimeArtifactManager.sweepAll(),
+      localModelStorageService.sweepWeights().catch((error) => logger.warn('Weight cleanup failed', { error })),
       runtimeArtifactManager
         .sweepArchives(localModelStorageService.referencedArchives())
         .catch((error) => logger.warn('Runtime cleanup failed', error as Error))
@@ -355,7 +357,7 @@ export class LocalModelService extends BaseService {
 
     const installed = localModelStorageService.getInstallation(id)?.bundle
     const available = chatCandidates().get(id)?.bundle
-    const upgrade = runtimeUpgrade(installed, available)
+    const upgrade = runtimeOnly ? resolveRuntimeUpdate(installed, available) : runtimeUpgrade(installed, available)
     if (
       runtimeOnly &&
       (!upgrade || localModelStorageService.pendingBundleFiles(upgrade).some((file) => file.key !== 'runtime'))

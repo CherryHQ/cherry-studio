@@ -9,13 +9,14 @@ import { DEFAULT_IDLE_UNLOAD_MINUTES } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { detectLlamaAcceleration } from '../../acquisition/llamaAcceleration'
+import { engineDefinitions } from '../../engines/registry'
 import { localModelStorageService } from '../../installation/LocalModelStorageService'
 import { bundleFile } from '../../installation/modelBundles'
-import { chatRuntimeDir } from '../../installation/modelResources'
+import { resolveChatDependencies } from '../../installation/modelResources'
 import { runtimeArtifactManager } from '../../installation/RuntimeArtifactManager'
+import { resolveExecutionPlan } from '../../runtime/executionPlan'
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
 import { getLocalChatSettings } from './chatSettings'
-import { engineDefinitions } from './engineDefinitions'
 import type {
   LlmGenerateEvent,
   LlmGenerateInput,
@@ -142,32 +143,23 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
   private prepare(modelId: LocalModelBundleId, input: LlmGenerateInput): LlmGenerationRequest {
     const bundle = this.inferenceBundle(modelId)
     if (bundle.task !== 'llm') throw new Error(`${modelId} is not a local chat model`)
-    const runtime = bundle.runtime.config
     const media = input.messages.flatMap((message) =>
       message.role === 'user' ? (message.parts ?? []).filter((part) => part.type === 'file') : []
     )
-    const modelDir = chatRuntimeDir(
+    const dependencies = resolveChatDependencies(
       bundle,
       media.some((part) => part.mediaType.startsWith('video/'))
     )
-    if (!modelDir) throw new Error(t('local_model.errors.chat_not_downloaded'))
-    const { idleUnloadMinutes, contextSize, maxInputTokens, maxOutputTokens, ...sampling } =
-      getLocalChatSettings(modelId).settings
-    this.applyIdleTimeout(idleUnloadMinutes)
-    const request = {
-      ...input,
-      maxInputTokens: maxInputTokens || undefined,
-      maxOutputTokens:
-        maxOutputTokens > 0
-          ? Math.min(input.maxOutputTokens ?? maxOutputTokens, maxOutputTokens)
-          : input.maxOutputTokens,
-      modelPath: path.join(modelDir, bundleFile(bundle, 'weights').relPath),
-      runtime: { ...runtime, maxContextSize: contextSize, sampling: { ...runtime.sampling, ...sampling } }
-    }
-    return engineDefinitions[bundle.runtime.engine].prepare({
+    if (dependencies.status !== 'ready')
+      throw new Error(t('local_model.errors.chat_not_downloaded'), { cause: dependencies })
+    const modelDir = dependencies.dir
+    const settings = getLocalChatSettings(modelId).settings
+    const plan = resolveExecutionPlan({
       bundle,
       modelDir,
-      request,
+      settings,
+      input,
+      modelPath: localModelStorageService.bundleFilePath(bundle, bundleFile(bundle, 'weights'), modelDir),
       entryPath: (id) => runtimeArtifactManager.entryPath(id),
       archive: () => {
         const file = bundleFile(bundle, 'runtime')
@@ -178,6 +170,8 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
         }
       }
     })
+    this.applyIdleTimeout(settings.idleUnloadMinutes)
+    return plan
   }
 
   async generate(

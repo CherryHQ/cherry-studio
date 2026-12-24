@@ -12,7 +12,7 @@ import {
   type LocalModelHardwareVendor
 } from '@shared/data/presets/localModel'
 
-import { engineDefinitions } from '../capabilities/llm/engineDefinitions'
+import { engineDefinitions } from '../engines/registry'
 import { chatRuntime, type ChatBinding, type NativeBinding } from '../runtime/modelRuntime'
 
 /**

@@ -1,6 +1,6 @@
 import Ajv from 'ajv'
 
-import type { LlmGenerateEvent, LlmGenerateInput, LlmTool, LlmToolCall } from '../../capabilities/llm/protocol'
+import type { LlmGenerateEvent, LlmGenerateInput, LlmTool, LlmToolCall } from '../../../capabilities/llm/protocol'
 
 const opening = '<tool_call>'
 

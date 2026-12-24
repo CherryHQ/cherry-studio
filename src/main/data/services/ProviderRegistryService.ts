@@ -890,6 +890,10 @@ class ProviderRegistryService {
     }
   }
 
+  getLocalRuntimes() {
+    return this.getModelLoader().loadLocalRuntimes()
+  }
+
   getLocalModels() {
     return this.getModelLoader().loadLocalModels()
   }

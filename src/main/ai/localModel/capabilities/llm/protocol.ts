@@ -51,6 +51,7 @@ export interface LlmGenerateResult {
 }
 
 export interface GenerationRequest extends LlmGenerateInput {
+  releaseId: string
   modelPath: string
   runtime: ChatModelRuntime
   maxInputTokens?: number

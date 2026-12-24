@@ -1,10 +1,6 @@
-import fs from 'node:fs'
-import path from 'node:path'
-
-import { application } from '@application'
 import { loggerService } from '@logger'
 
-import { DownloadError, hashFileSha256 } from '../acquisition/downloadEngine'
+import { DownloadError } from '../acquisition/downloadEngine'
 import {
   SHARED_ARTIFACTS,
   getSharedArtifact,
@@ -26,6 +22,7 @@ import {
   sweepArtifactStaging
 } from '../acquisition/runtimeStorage'
 import { installRuntimeArchive, type ArtifactRegistryId } from '../acquisition/tarballArtifact'
+import { sharedFiles } from './sharedFiles'
 
 const logger = loggerService.withContext('RuntimeArtifactManager')
 
@@ -54,43 +51,16 @@ interface RuntimeArtifactState {
 }
 
 class RuntimeArtifactManager {
-  private readonly downloads = new Map<string, Promise<void>>()
-
   archivePath(digest: string) {
-    return path.join(application.getPath('feature.llm.models', '.runtimes'), digest, 'runtime.tgz')
+    return sharedFiles.path('runtime', digest)
   }
 
-  async ensureArchive(
-    digest: string,
-    signal: AbortSignal,
-    download: (destination: string) => Promise<void>
-  ): Promise<void> {
-    const destination = this.archivePath(digest)
-    for (;;) {
-      signal.throwIfAborted()
-      const pending = this.downloads.get(digest)
-      if (!pending) break
-      await pending.catch(() => undefined)
-    }
-    const operation = Promise.resolve()
-      .then(async () => {
-        if (fs.existsSync(destination) && (await hashFileSha256(destination, signal)) === digest) return
-        signal.throwIfAborted()
-        await download(destination)
-      })
-      .finally(() => this.downloads.delete(digest))
-    this.downloads.set(digest, operation)
-    return operation
+  ensureArchive(digest: string, signal: AbortSignal, download: (destination: string) => Promise<void>) {
+    return sharedFiles.ensure('runtime', digest, signal, download)
   }
 
-  async sweepArchives(referenced: ReadonlySet<string>) {
-    const root = application.getPath('feature.llm.models', '.runtimes')
-    if (!fs.existsSync(root)) return
-    for (const name of await fs.promises.readdir(root)) {
-      if (/^[a-f0-9]{64}$/.test(name) && !referenced.has(name) && !this.downloads.has(name)) {
-        await fs.promises.rm(path.join(root, name), { recursive: true, force: true })
-      }
-    }
+  sweepArchives(referenced: ReadonlySet<string>) {
+    return sharedFiles.sweep('runtime', (digest) => referenced.has(digest))
   }
 
   private readonly states = new Map<SharedArtifactId, RuntimeArtifactState>()

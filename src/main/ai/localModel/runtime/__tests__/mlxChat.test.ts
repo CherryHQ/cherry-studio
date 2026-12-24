@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type { MlxGenerationRequest } from '../../capabilities/llm/protocol'
-import { disposeMlx, generateMlx } from '../utilityEntries/mlxChat'
+import { disposeMlx, generateMlx } from '../../engines/mlx/executor'
 
 let binding: string
 const request: MlxGenerationRequest = {
@@ -13,6 +13,7 @@ const request: MlxGenerationRequest = {
   get bindingPath() {
     return binding
   },
+  releaseId: 'test-release',
   modelPath: 'model.safetensors',
   messages: [{ role: 'user', text: 'Weather in Paris?' }],
   tools: [{ name: 'weather', parameters: { type: 'object' } }],

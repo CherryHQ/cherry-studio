@@ -1,7 +1,8 @@
 import type { LocalModelRelease, ModelTask } from '@cherrystudio/provider-registry'
 
 import type { SharedArtifactId } from '../acquisition/runtimeArtifacts'
-import { engineDefinitions, type ChatArtifact } from '../capabilities/llm/engineDefinitions'
+import { engineDefinitions } from '../engines/registry'
+import type { ChatArtifact } from '../engines/types'
 
 /** How a local chat model runs: the context it may grow to and its publisher's recommended
  * sampling. Request parameters override the sampling; without them small models loop. */

@@ -24,6 +24,7 @@ import {
   type ModelBundle
 } from './modelBundles'
 import { runtimeArtifactManager } from './RuntimeArtifactManager'
+import { sharedFiles } from './sharedFiles'
 
 const logger = loggerService.withContext('LocalModelStorageService')
 
@@ -145,6 +146,17 @@ export class LocalModelStorageService {
     return hashes
   }
 
+  async sweepWeights() {
+    await sharedFiles.sweep('weights', (digest) => {
+      for (const records of [this.installed, this.pending]) {
+        for (const { bundle } of records.values()) {
+          if (bundle.files.some((file) => file.key === 'weights' && file.sha256 === digest)) return true
+        }
+      }
+      return false
+    })
+  }
+
   referencesRuntime(id: SharedArtifactId): boolean {
     for (const records of [this.installed, this.pending]) {
       for (const { manifest } of records.values()) {
@@ -160,6 +172,8 @@ export class LocalModelStorageService {
     await fs.promises.rm(this.bundleRootDir(bundle), { recursive: true, force: true })
     this.installed.delete(bundle.id)
     this.pending.delete(bundle.id)
+    if (bundle.task === 'llm')
+      await this.sweepWeights().catch((error) => logger.warn('Weight cleanup failed', { error }))
   }
 
   private installationFor(bundle: ChatBundle) {
@@ -254,6 +268,17 @@ export class LocalModelStorageService {
     const local = path.join(dir, file.relPath)
     if (bundle.task === 'llm' && file.key === 'runtime' && !fs.existsSync(local))
       return runtimeArtifactManager.archivePath(file.sha256)
+    // Preserve old paths and partial downloads. Multi-file loaders rely on adjacent files.
+    if (
+      bundle.task === 'llm' &&
+      file.key === 'weights' &&
+      bundle.release.format === 'gguf' &&
+      bundle.release.files.length === 1 &&
+      !fs.existsSync(local) &&
+      !fs.existsSync(local + '.part')
+    ) {
+      return sharedFiles.path('weights', file.sha256)
+    }
     return local
   }
 
@@ -277,9 +302,16 @@ export class LocalModelStorageService {
     const remaining: number[] = []
     for (const file of pending) {
       if (!('sizeBytes' in file) || file.sizeBytes === undefined) return undefined
+      const destination = this.bundleFilePath(bundle, file)
+      if (
+        file.key === 'weights' &&
+        destination === sharedFiles.path('weights', file.sha256) &&
+        fs.statSync(destination, { throwIfNoEntry: false })?.size === file.sizeBytes
+      )
+        continue
       const reusable = file.derivation
         ? 0
-        : Math.min(file.sizeBytes, resumablePartialBytesSync(this.bundleFilePath(bundle, file), file.sha256))
+        : Math.min(file.sizeBytes, resumablePartialBytesSync(destination, file.sha256))
       remaining.push(Math.max(0, file.sizeBytes - reusable))
     }
     return remaining.reduce((sum, size) => sum + size, 0)
@@ -412,6 +444,7 @@ export class LocalModelStorageService {
     for (const file of bundle.files) {
       if (bundle.task === 'llm' && file.key === 'runtime') continue
       const target = this.bundleFilePath(bundle, file, installDir)
+      if (bundle.task === 'llm' && file.key === 'weights' && target !== path.join(installDir, file.relPath)) continue
       const dir = path.dirname(target)
       const base = path.basename(target)
       const prefix = `${base}.tmp-`

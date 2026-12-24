@@ -51,7 +51,7 @@ A catalog entry, an installation and a loaded model answer different questions.
 | What does a local provider selection run? | The local AI SDK provider resolves the selected model ID. The installed bundle determines the engine. |
 | What occupies memory? | The chat worker holds the resident model. The inference service checks its bundle ID and runtime profile before reuse. |
 
-For example, the Ryzen Qwen3.5 4B definition lists one GGUF and one engine binding. Generation expands it into separate Linux and Windows x64 release IDs. Both reference the same weight digest. The installer still stores files under each bundle, so matching digests alone do not provide cross-bundle deduplication.
+For example, the Ryzen Qwen3.5 4B definition lists one GGUF and one engine binding. Generation expands it into separate Linux and Windows x64 release IDs. Both reference the same weight digest. Compatible installations on the same machine can share a verified standalone GGUF across engine bindings. Each binding keeps its own manifest, load options and worker state.
 
 Updating the runtime can reuse verified weights. Loading creates or reuses resident state. Offloading releases that state and keeps the installation available for the next request. Removing the bundle deletes its installation. See [Local chat](#local-chat) for worker behavior and the [execution architecture proposal](../../../../.agents/notes/proposed/architecture/2026-12-25-local-inference-execution.md#deployment-and-instance-boundaries) for the proposed separation of model selection, execution and shared storage.
 
@@ -69,14 +69,20 @@ src/main/ai/localModel/
 │   ├── derivations.ts             ← transforms applied to a fetched file before it lands
 │   ├── runtimeStorage.ts          ← installed files, staging and removal
 │   └── tarballArtifact.ts         ← npm-published native runtimes
+├── engines/
+│   ├── types.ts, registry.ts      ← main-process engine contracts and adapter selection
+│   ├── executors.ts               ← worker-side session dispatch
+│   └── <engine>/                 ← adapter.ts, executor.ts and engine-specific templates
 ├── installation/
 │   ├── modelBundles.ts           ← release mapping, desktop paths and engine selection
 │   ├── modelResolution.ts        ← Registry candidates and local release views
 │   ├── LocalModelStorageService.ts ← model files, manifests and runtime references
 │   ├── RuntimeArtifactManager.ts  ← shared downloads, reservations and cleanup coordination
+│   ├── sharedFiles.ts            ← serialize acquisition and cleanup by content digest
 │   ├── modelResources.ts          ← combined file and runtime checks
 │   └── BundleInstaller.ts          ← installation attempts, progress and cancellation
 ├── runtime/
+│   ├── executionPlan.ts          ← resolve a committed release and settings before dispatch
 │   ├── modelRuntime.ts            ← task and engine bindings, required native artifacts
 │   ├── InferenceServiceBase.ts    ← typed utility-process host and per-task queue
 │   ├── inferenceProcess.ts        ← process definitions, typed contracts, init data
@@ -96,7 +102,11 @@ src/main/ai/localModel/
 
 Provider Registry publishes GGUF and MLX candidates in `local-models.json`. The bundled snapshot marks default chat entries with `preset`. Hardware recommendations filter the other candidates. LocalModelService joins the catalog with Storage by bundle ID, keeping local installations visible even if a candidate disappears.
 
-Storage keeps each set of chat model files under `feature.llm.models/<bundle-id>/<file-set-digest>`. The digest covers the ordered relative paths and SHA-256 values. The downloader verifies each file before Storage records its filesystem identity in `pending.json`. A pending release without reusable data is ignored on restart. Once every file is present, Storage atomically renames the pending manifest to `manifest.json`. An interrupted replacement leaves the previous manifest and weights available. On the next startup, a verified current installation allows Storage to reclaim superseded file sets while preserving a staged replacement. Removal deletes the bundle root.
+Under `feature.llm.models`, new standalone GGUF installations use `.weights/<sha256>/model.gguf`. The installer serializes downloads for each destination and verifies the digest before reuse. Existing bundle-local files and partial downloads keep their paths. Multi-file models retain their relative paths under `<bundle-id>/<file-set-digest>` so loaders can find adjacent files. The file-set digest covers the ordered relative paths and SHA-256 values.
+
+Removal and startup cleanup retain shared weights while a committed or pending manifest references them. A download in progress also excludes the file from cleanup. Only the disk file is shared. Each model load resolves its own release and context size, and changing sampling settings alone can reuse the loaded instance.
+
+The downloader verifies each file before Storage records its filesystem identity in `pending.json`. A pending release without reusable data is ignored on restart. Once every file is present, Storage atomically renames the pending manifest to `manifest.json`. An interrupted replacement leaves the previous manifest and weights available. On the next startup, a verified current installation allows Storage to reclaim superseded file sets while preserving a staged replacement. Removal deletes the bundle root.
 
 The manifest records the release, required runtime versions and verified file identities. Loading checks the installed version, file sizes and identities, and runtime availability. A changed file needs repair even when its size matches. Listing models does not hash the weights again.
 
@@ -502,6 +512,8 @@ The renderer observes the map with the read-only `useSharedCacheValue` hook. On 
 `useLocalModel` calls `get_status` only to make Main scan the disk and publish a fresh
 snapshot; it ignores the response body. Disk remains the durable fact, Shared Cache is the
 cross-window projection, and an old RPC completion has no renderer state to overwrite.
+
+A runtime-only update checks the runtime catalog for the installed engine and platform, even if the model listing has changed or disappeared. It accepts a newer patch on the same major and minor version line and preserves the installed weights and options. The update requires verified weights.
 
 Chat rows expose independent `versions.installed`, `versions.pending` and `versions.available` summaries with release ID, engine, default context size and weight bytes. Different IDs indicate different releases without implying chronological order. The row shows the installed release first, then pending, then available. Registry labels and recommendations apply only when the candidate matches the displayed release.
 

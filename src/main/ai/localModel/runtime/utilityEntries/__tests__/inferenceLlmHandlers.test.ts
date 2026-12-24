@@ -9,7 +9,7 @@ import {
   isMemoryExhaustionError,
   loadModelWithContext,
   resolveCpuThreads
-} from '../inferenceLlmHandlers'
+} from '../../../engines/nodeLlamaCpp/executor'
 
 // One token per character keeps the arithmetic obvious without loading a model.
 const tokenizer: Tokenizer = Object.assign((text: string) => Array.from(text, (_, index) => index as Token), {

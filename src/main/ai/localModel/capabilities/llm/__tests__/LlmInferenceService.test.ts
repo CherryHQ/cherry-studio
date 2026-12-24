@@ -10,6 +10,7 @@ const { clientRequestMock, clientStopMock, clientWithStoppedMock, clientSetIdleT
   clientSetIdleTimeoutMock: vi.fn()
 }))
 
+const idle = vi.hoisted(() => ({ minutes: 10 }))
 const MLX_MODEL = 'qwen3.5-0.8b-mlx-4bit'
 const MODEL_A = 'qwen3.5-4b-q4_k_m' as const
 const MODEL_B = 'qwen3.5-9b-q4_k_m' as const
@@ -47,6 +48,7 @@ vi.mock('../../../installation/LocalModelStorageService', () => ({
       id === MLX_MODEL || id === MODEL_A || id === MODEL_B || id === 'lfm2.5-1.2b-q4_k_m'
         ? chatCandidates().get(id)
         : undefined,
+    bundleFilePath: (_bundle: unknown, file: { relPath: string }, dir: string) => dir + '/' + file.relPath,
     isCommitted: () => true,
     resolveInstalledDir: () => '/models/chat'
   }
@@ -81,7 +83,7 @@ vi.mock('../chatSettings', async (importOriginal) => {
         temperature: 1,
         topK: 20,
         topP: 0.95,
-        idleUnloadMinutes: 10
+        idleUnloadMinutes: idle.minutes
       },
       maxContextSize: 262_144
     })
@@ -93,7 +95,18 @@ const service = new LlmInferenceService()
 
 beforeEach(async () => {
   await service.terminate()
+  idle.minutes = 10
   vi.clearAllMocks()
+})
+
+it('disables idle release for zero and restores the next model timeout on load', async () => {
+  idle.minutes = 0
+  await service.load(MODEL_A)
+  expect(clientSetIdleTimeoutMock).toHaveBeenLastCalledWith(undefined)
+  expect(clientRequestMock.mock.calls[0][1].releaseId).toBe(chatCandidates().get(MODEL_A)!.bundle.releaseId)
+  idle.minutes = 3
+  await service.load(MODEL_B)
+  expect(clientSetIdleTimeoutMock).toHaveBeenLastCalledWith(180_000)
 })
 
 it('loads without generating, ignores stale unload and releases only the requested model', async () => {
@@ -234,4 +247,37 @@ it('restores the previous manifest and reloads it before admitting more work if 
   expect(rollback).toHaveBeenCalledOnce()
   expect(clientRequestMock.mock.invocationCallOrder[2]).toBeGreaterThan(rollback.mock.invocationCallOrder[0])
   expect(service.residency()?.state).toBe('loaded')
+})
+
+it('rejects media against the installed text-only deployment before opening a worker', async () => {
+  await expect(
+    service.generate(
+      'lfm2.5-1.2b-q4_k_m',
+      {
+        messages: [{ role: 'user', text: '', parts: [{ type: 'file', mediaType: 'image/png', base64: 'AA==' }] }],
+        thinking: false
+      },
+      { onEvent: vi.fn() }
+    )
+  ).rejects.toThrow('image/png')
+  expect(clientRequestMock).not.toHaveBeenCalled()
+})
+
+it('drains generation before explicit offload with keep-alive enabled', async () => {
+  const started = Promise.withResolvers<void>()
+  const done = Promise.withResolvers<void>()
+  clientRequestMock.mockImplementationOnce(async () => {
+    started.resolve()
+    await done.promise
+    return { finishReason: 'stop' }
+  })
+  const run = service.generate(MODEL_A, { messages: [], thinking: false }, { onEvent: vi.fn() })
+  await started.promise
+  expect(clientSetIdleTimeoutMock).toHaveBeenCalledWith(600000)
+  const release = service.unload(MODEL_A)
+  expect(clientStopMock).not.toHaveBeenCalled()
+  done.resolve()
+  await Promise.all([run, release])
+  expect(clientStopMock).toHaveBeenCalledOnce()
+  expect(service.residency()).toBeNull()
 })

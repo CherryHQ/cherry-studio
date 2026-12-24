@@ -4,7 +4,7 @@ import type { BundleFile } from '@cherrystudio/provider-registry'
 import { loggerService } from '@logger'
 import type { LocalModelStatusSnapshot } from '@shared/data/presets/localModel'
 
-import { downloadBundleFiles } from '../acquisition/bundleDownload'
+import { downloadBundleFiles, type BundleDownloadOptions } from '../acquisition/bundleDownload'
 import { DownloadError, resumablePartialBytesSync } from '../acquisition/downloadEngine'
 import { detectLlamaAcceleration } from '../acquisition/llamaAcceleration'
 import { type DownloadSourcePreference, type ModelSourceId, modelSourceOrder } from '../acquisition/modelSource'
@@ -15,6 +15,7 @@ import { localModelStorageService } from './LocalModelStorageService'
 import type { ChatBundle, ModelBundle } from './modelBundles'
 import { chatDownloadSize, isBundleSupported, runtimeReady } from './modelResources'
 import { runtimeArtifactManager, type RuntimeInstallPlan } from './RuntimeArtifactManager'
+import { sharedFiles, waitFor } from './sharedFiles'
 
 const logger = loggerService.withContext('BundleInstaller')
 
@@ -185,7 +186,10 @@ async function performDownload(
           const size = 'sizeBytes' in file && file.sizeBytes !== undefined ? file.sizeBytes : 0
           const reusable = file.derivation
             ? 0
-            : Math.min(size, resumablePartialBytesSync(path.join(installDir, file.relPath), file.sha256))
+            : Math.min(
+                size,
+                resumablePartialBytesSync(localModelStorageService.bundleFilePath(bundle, file), file.sha256)
+              )
           return sum + Math.max(0, size - reusable)
         }, 0)
       : undefined
@@ -214,7 +218,7 @@ async function performDownload(
       lastSpeedPublishAt = now
       report({ stage: 'weights', bytesPerSecond, etaSeconds })
     }
-    await downloadBundleFiles(bundle, pending, {
+    const options: BundleDownloadOptions = {
       signal,
       installDir,
       sourceOrder,
@@ -228,7 +232,24 @@ async function performDownload(
         bundle.task === 'llm'
           ? () => checkChatDownloadSpace(bundle, localModelStorageService.pendingBundleFiles(bundle), [])
           : undefined
-    })
+    }
+    const [weight] = pending
+    if (
+      bundle.task === 'llm' &&
+      pending.length === 1 &&
+      weight.key === 'weights' &&
+      localModelStorageService.bundleFilePath(bundle, weight) === sharedFiles.path('weights', weight.sha256)
+    ) {
+      await sharedFiles.ensure('weights', weight.sha256, signal, async (destination) => {
+        await downloadBundleFiles(bundle, [{ ...weight, relPath: path.basename(destination) }], {
+          ...options,
+          installDir: path.dirname(destination),
+          onFileVerified: undefined
+        })
+      })
+      signal.throwIfAborted()
+      await localModelStorageService.recordVerifiedFile(bundle, weight)
+    } else await downloadBundleFiles(bundle, pending, options)
   }
   if (bundle.task === 'llm') {
     signal.throwIfAborted()
@@ -236,14 +257,6 @@ async function performDownload(
     if (attempt.replaceRelease) await attempt.replaceRelease(commit)
     else await commit()
   }
-}
-
-function waitFor<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason)
-    signal.addEventListener('abort', onAbort, { once: true })
-    pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
-  })
 }
 
 /**

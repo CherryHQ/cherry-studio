@@ -11,8 +11,8 @@ import { providerRegistryService } from '@data/services/ProviderRegistryService'
 
 import * as runtimeArtifacts from '../../acquisition/runtimeArtifacts'
 import { materializeChatModel, runtimeUpgrade, type ModelBundle } from '../modelBundles'
-import { chatCandidates, chatVersions } from '../modelResolution'
-import { chatRuntimeDir, chatDownloadSize } from '../modelResources'
+import { chatCandidates, chatVersions, resolveRuntimeUpdate } from '../modelResolution'
+import { chatRuntimeDir, chatDownloadSize, resolveChatDependencies } from '../modelResources'
 import { runtimeArtifactManager } from '../RuntimeArtifactManager'
 
 let installDir: string
@@ -294,6 +294,9 @@ describe('scanBundleFiles', () => {
     vi.spyOn(runtimeArtifactManager, 'isReady').mockImplementation((id) => id === 'llama-server')
     expect(chatRuntimeDir(bundle, false)).toBe(dir)
     expect(chatRuntimeDir(bundle, true)).toBeNull()
+    expect(resolveChatDependencies(bundle, true)).toEqual({ status: 'missing_runtime', missing: ['ffmpeg'] })
+    vi.mocked(runtimeArtifactManager.isSupported).mockReturnValue(false)
+    expect(resolveChatDependencies(bundle, false).status).toBe('incompatible')
   })
 
   it('reports not_installed when nothing is on disk', () => {
@@ -542,7 +545,17 @@ it.each(['linux-x64', 'win32-x64'] as const)(
       ...release,
       runtime: { ...release.runtime, version: '1.0.1', sha256: createHash('sha256').update('updated').digest('hex') }
     }
-    const upgrade = runtimeUpgrade(restored.bundle, materializeChatModel(updated).bundle)
+    const runtimeFeed = vi.spyOn(providerRegistryService, 'getLocalRuntimes')
+    const candidate = {
+      ...updated.runtime,
+      engine: release.engine,
+      url: updated.runtime.url.replace('v1.0.0/', 'v1.0.1/')
+    }
+    runtimeFeed.mockReturnValue({ version: 'runtime-only', engineRuntimes: [candidate] })
+    const upgrade = resolveRuntimeUpdate(restored.bundle)
+    expect(upgrade?.release.files).toEqual(restored.bundle.release.files)
+    runtimeFeed.mockReturnValue({ version: 'incompatible', engineRuntimes: [{ ...candidate, version: '1.1.0' }] })
+    expect(resolveRuntimeUpdate(restored.bundle)).toBeUndefined()
     assert(upgrade)
     expect(storage.bundleInstallDir(upgrade)).toBe(dir)
     expect(storage.pendingBundleFiles(upgrade).map((file) => file.key)).toEqual(['runtime'])

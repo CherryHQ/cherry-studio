@@ -61,6 +61,7 @@ lines.on('line',line=>{
     const input: RyzenGenerationRequest = {
       engine: 'ryzen-hybrid-bridge',
       template: 'qwen3.5',
+      releaseId: 'test-release',
       modelPath: join(dir, 'model.gguf'),
       runtimePath: file,
       tempDir: join(dir, 'temp'),
@@ -86,8 +87,12 @@ lines.on('line',line=>{
       .update(await readFile(file))
       .digest('hex')
     await expect(run()).resolves.toEqual({ finishReason: 'stop', usage: { inputTokens: 8, outputTokens: 1 } })
+    input.runtime.sampling.temperature = 0.3
     await run()
     expect(emit).toHaveBeenLastCalledWith({ type: 'text', delta: 'split中2' })
+    input.releaseId = 'replacement-at-same-path'
+    await run()
+    expect(emit).toHaveBeenLastCalledWith({ type: 'text', delta: 'split中1' })
     input.messages.push(
       { role: 'assistant', text: '', toolCalls: [{ name: 'get_weather', params: { city: 'Paris' }, result: 'rain' }] },
       { role: 'user', text: 'history' }
