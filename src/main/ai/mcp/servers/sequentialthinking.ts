@@ -129,7 +129,7 @@ export function createSequentialThinkingEndpoint(): BuiltinMcpEndpoint {
       const server = new McpServer({ name: 'sequential-thinking-server', version: '0.2.0' })
       server.registerTool(
         'sequentialthinking',
-        { description: SEQUENTIAL_THINKING_DESCRIPTION, inputSchema: ThoughtDataSchema },
+        { title: 'Reason step by step', description: SEQUENTIAL_THINKING_DESCRIPTION, inputSchema: ThoughtDataSchema },
         (args) => thinking.processThought(args)
       )
       return server

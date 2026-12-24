@@ -9,7 +9,7 @@ import { loggerService } from '@logger'
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import { useAssistant } from '@renderer/hooks/useAssistant'
 import { useDefaultModel } from '@renderer/hooks/useModel'
-import { useStreamCommands } from '@renderer/hooks/useStreamCommands'
+import { useProjectedStream } from '@renderer/hooks/useStreamCommands'
 import { useTemporaryTopic } from '@renderer/hooks/useTemporaryTopic'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { useTopicCompletion } from '@renderer/hooks/useTopicCompletion'
@@ -139,7 +139,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     projection,
     sendMessage,
     stop: stopChat
-  } = useStreamCommands(temporaryTopicId ?? '', (err) => {
+  } = useProjectedStream(temporaryTopicId ?? '', (err) => {
     setIsPreparing(false)
     setFlowError(err.message)
   })
@@ -640,7 +640,8 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
           )}
           <Separator className="my-2.5" />
           <ClipboardPreview clipboardText={clipboardText} clearClipboard={clearClipboard} t={t} />
-          <main className="flex flex-1 flex-col overflow-hidden">
+          {/* Padding keeps the feature rows' halos inside this clip; the margin cancels it. */}
+          <main className="-m-[3px] flex flex-1 flex-col overflow-hidden p-[3px]">
             <FeatureMenus
               setRoute={setRoute}
               onSendMessage={handleSendMessage}

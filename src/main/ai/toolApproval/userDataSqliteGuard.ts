@@ -108,6 +108,7 @@ export async function evaluateUserDataSqliteGuard(
   }
   const words = [
     ...invocation.commands.flatMap(({ node }) => [...node.words, ...(node.assignments ?? [])]),
+    ...invocation.assignments,
     ...invocation.redirections.flatMap(({ target }) => (target ? [target] : []))
   ]
   const candidates = [

@@ -60,7 +60,7 @@ export function HistoryRecordsContent<T>({
   return (
     <section
       ref={contentRef}
-      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card pb-3 text-card-foreground"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden pb-3 text-foreground"
       aria-label={t('history.records.shortTitle')}>
       <HistoryTopBar
         mode={descriptor.mode}

@@ -668,6 +668,52 @@ describe('remarkLatexMath', () => {
     ])
   })
 
+  it.each([
+    ['- [ ] $$x$$', false],
+    ['- [\t] $$x$$', false],
+    ['- [x] $$x$$', true],
+    ['- [X] $$x$$', true]
+  ] as const)('promotes dollar math inside GFM task item %j', (source, checked) => {
+    expect(parse(source, true).children).toMatchObject([
+      {
+        type: 'list',
+        children: [{ type: 'listItem', checked, children: [{ type: 'math', value: 'x' }] }]
+      }
+    ])
+  })
+
+  it('keeps dollar math inline when uppercase task marker is outside a task item or followed by prose', () => {
+    expect(parse('[X] $$x$$', true).children).toMatchObject([
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'text', value: '[X] ' },
+          { type: 'inlineMath', value: 'x' }
+        ]
+      }
+    ])
+    expect(parse('- [X] $$x$$ after', true).children).toMatchObject([
+      {
+        type: 'list',
+        children: [
+          {
+            type: 'listItem',
+            checked: true,
+            children: [
+              {
+                type: 'paragraph',
+                children: [
+                  { type: 'inlineMath', value: 'x' },
+                  { type: 'text', value: ' after' }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ])
+  })
+
   it.each(['\\tag{1} x=1', 'x'])('promotes dollar math after extra GFM checkbox padding (%s)', (value) => {
     expect(parse(`- [ ]  $$${value}$$`, true).children).toMatchObject([
       {

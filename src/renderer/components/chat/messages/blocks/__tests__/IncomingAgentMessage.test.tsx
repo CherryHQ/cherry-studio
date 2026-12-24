@@ -1,8 +1,21 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { extractMessagePreview, IncomingAgentMessage } from '../IncomingAgentMessage'
+import type { CherryMessagePart } from '@shared/data/types/message'
+
+import { extractMessagePreview, IncomingAgentMessage, SubagentSessionMessage } from '../IncomingAgentMessage'
 import { MessageCaptureModeProvider } from '../MessageCaptureModeContext'
+import { SubagentStatusProvider } from '../SubagentStatusContext'
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, values?: Record<string, string>) => {
+      if (key === 'local_agents.session_message_from') return `Message from ${values?.sender}`
+      if (key === 'local_agents.session_message_to') return `Message to ${values?.recipient}`
+      return key
+    }
+  })
+}))
 
 describe('IncomingAgentMessage', () => {
   it('extracts the first non-empty preview line without markdown prefixes', () => {
@@ -12,15 +25,13 @@ describe('IncomingAgentMessage', () => {
     expect(extractMessagePreview('- Bullet item\nBody')).toBe('Bullet item')
   })
 
-  it('hides preview text upon expand, keeps footer visible, and runs sibling action independently', () => {
-    const onAction = vi.fn()
+  it('hides preview text upon expand and keeps footer visible while collapsed', () => {
     render(
       <IncomingAgentMessage
         disclosureKey="msg:1"
         data-testid="incoming-msg"
         title="From Agent A"
         previewText="Short preview"
-        action={{ label: 'Open session', onClick: onAction }}
         footer={<div data-testid="always-footer">Footer notice</div>}>
         <div>Full message body</div>
       </IncomingAgentMessage>
@@ -32,10 +43,6 @@ describe('IncomingAgentMessage', () => {
     expect(trigger).toHaveTextContent('Short preview')
     expect(screen.getByTestId('always-footer')).toBeVisible()
     expect(screen.queryByText('Full message body')).not.toBeInTheDocument()
-
-    fireEvent.click(within(root).getByRole('button', { name: 'Open session' }))
-    expect(onAction).toHaveBeenCalledTimes(1)
-    expect(trigger).toHaveAttribute('aria-expanded', 'false')
 
     fireEvent.click(trigger)
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
@@ -66,5 +73,51 @@ describe('IncomingAgentMessage', () => {
     const scrollWrapper = body.parentElement as HTMLElement
     expect(scrollWrapper).toHaveClass('overflow-visible', 'custom-body-class')
     expect(scrollWrapper).not.toHaveClass('overflow-auto')
+  })
+
+  it('resolves cross-message subagent links via SubagentStatusProvider', () => {
+    const openAgentToolFlow = vi.fn()
+    const spawnPart: CherryMessagePart = {
+      type: 'dynamic-tool',
+      toolCallId: 'spawn-1',
+      toolName: 'Agent',
+      state: 'output-available',
+      input: { description: 'Audit runtime' },
+      output: { sessionId: 'worker-1' },
+      callProviderMetadata: {
+        cherry: {
+          transport: 'claude-agent-sdk',
+          canonicalTool: {
+            kind: 'subagent',
+            rawName: 'Agent',
+            title: 'Audit runtime',
+            sessionId: 'worker-1'
+          }
+        }
+      }
+    }
+
+    render(
+      <SubagentStatusProvider messageIds={['m1', 'm2']} rows={{ m1: [spawnPart], m2: [] }}>
+        <SubagentSessionMessage
+          partId="p-msg"
+          meta={{
+            messageId: 'm-sub',
+            direction: 'incoming',
+            senderSessionId: 'worker-1',
+            recipientSessionId: 'root'
+          }}
+          previewText="Audit passed"
+          openAgentToolFlow={openAgentToolFlow}>
+          <div>Detailed worker output</div>
+        </SubagentSessionMessage>
+      </SubagentStatusProvider>
+    )
+
+    const frame = screen.getByTestId('subagent-session-message')
+    expect(within(frame).getByRole('button', { expanded: false })).toHaveTextContent('Message from Audit runtime')
+
+    fireEvent.click(within(frame).getByRole('button', { name: 'message.tools.subagentControl.openSubagent' }))
+    expect(openAgentToolFlow).toHaveBeenCalledWith({ toolCallId: 'spawn-1', title: 'Audit runtime' })
   })
 })

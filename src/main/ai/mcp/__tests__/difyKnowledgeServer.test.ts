@@ -4,6 +4,7 @@ const fetchMock = vi.hoisted(() => vi.fn())
 
 vi.mock('electron', () => ({ net: { fetch: fetchMock } }))
 
+import { createInProcessMcpConnection } from '../connections/InProcessMcpConnection'
 import { callBuiltinTool, toolText } from '../servers/__tests__/builtinMcpClient'
 import { createDifyKnowledgeServer } from '../servers/difyKnowledge'
 
@@ -38,6 +39,62 @@ describe('dify-knowledge list_knowledges', () => {
 
     expect(pages).toEqual([1, 2, 3])
     expect(toolText(result).match(/KB \d/g)).toEqual(['KB 1', 'KB 2', 'KB 3'])
+  })
+
+  it('lists each knowledge base once when a front insertion shifts the next page', async () => {
+    const initialWorkspace = Array.from({ length: 41 }, (_, index) => ({
+      id: `kb-${index + 1}`,
+      name: `KB ${index + 1}`
+    }))
+    const expectedText = `### Available Knowledge Bases:\n\n${initialWorkspace
+      .map(({ id, name }) => `- **${name}** (ID: ${id})\n  No Description`)
+      .join('\n')}`
+    const pageSize = 20
+    let workspace = [...initialWorkspace]
+    fetchMock.mockImplementation(async (url: string) => {
+      const page = Number(new URL(url).searchParams.get('page'))
+      const end = page * pageSize
+      const response = Response.json({ data: workspace.slice(end - pageSize, end), has_more: end < workspace.length })
+      if (page === 1) workspace.unshift({ id: 'kb-new', name: 'New KB' })
+      return response
+    })
+
+    const connection = await createInProcessMcpConnection({
+      appVersion: 'test',
+      endpoint: {
+        createServer: () => createDifyKnowledgeServer('key', ['https://api.example.com/v1/']),
+        close: async () => undefined
+      },
+      events: {
+        toolsChanged: vi.fn(),
+        promptsChanged: vi.fn(),
+        resourcesChanged: vi.fn(),
+        resourceUpdated: vi.fn(),
+        log: vi.fn()
+      },
+      connectTimeoutMs: 10_000
+    })
+    const listOnConnection = () =>
+      connection.callTool('list_knowledges', {}, { signal: new AbortController().signal, timeoutMs: 10_000 })
+    try {
+      const result = await listOnConnection()
+
+      expect(result.isError).toBeFalsy()
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        'https://api.example.com/v1/datasets?page=1',
+        'https://api.example.com/v1/datasets?page=2',
+        'https://api.example.com/v1/datasets?page=3'
+      ])
+      expect(toolText(result)).toBe(expectedText)
+
+      workspace = [...initialWorkspace]
+      const repeatedResult = await listOnConnection()
+
+      expect(repeatedResult.isError).toBeFalsy()
+      expect(toolText(repeatedResult)).toBe(expectedText)
+    } finally {
+      await connection.close()
+    }
   })
 
   it('reports a later page failure to the caller', async () => {

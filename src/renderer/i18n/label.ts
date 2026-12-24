@@ -5,6 +5,8 @@
  */
 
 import { loggerService } from '@logger'
+import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { type BuiltinMcpServerName, BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 const logger = loggerService.withContext('i18n:label')
@@ -19,10 +21,16 @@ const getLabelKey = (keyMap: Record<string, string>, key: string, fallback?: str
   }
 }
 
+const localBuiltinProviderKeyMap = {
+  [LOCAL_EMBEDDING_PROVIDER_ID]: 'provider.local-embedding',
+  [LOCAL_LLM_PROVIDER_ID]: 'provider.local-llm'
+} as const
+
 const providerKeyMap = {
   '302ai': 'provider.302ai',
   aihubmix: 'provider.aihubmix',
   alayanew: 'provider.alayanew',
+  'amd-tokenlab': 'provider.amd-tokenlab',
   anthropic: 'provider.anthropic',
   'aws-bedrock': 'provider.aws-bedrock',
   'azure-openai': 'provider.azure-openai',
@@ -71,6 +79,7 @@ const providerKeyMap = {
   ph8: 'provider.ph8',
   ppio: 'provider.ppio',
   qiniu: 'provider.qiniu',
+  'qwen-token-plan': 'provider.qwen-token-plan',
   qwencloud: 'provider.qwencloud',
   qwenlm: 'provider.qwenlm',
   'radeon-cloud': 'provider.radeon-cloud',
@@ -98,7 +107,7 @@ const providerKeyMap = {
   'minimax-global': 'provider.minimax-global',
   'moonshot-global': 'provider.moonshot-global',
   zai: 'provider.zai',
-  'local-embedding': 'provider.local-embedding',
+  ...localBuiltinProviderKeyMap,
   opencode: 'provider.opencode',
   comfyui: 'provider.comfyui'
 } as const
@@ -205,7 +214,7 @@ const sidebarIconKeyMap = {
   assistants: 'title.chat',
   agents: 'title.work',
   paintings: 'title.paintings',
-  marketplace: 'title.marketplace',
+  marketplace: 'extensions.title',
   translate: 'translate.title',
   mini_app: 'miniApp.title',
   knowledge: 'knowledge.title',
@@ -213,7 +222,8 @@ const sidebarIconKeyMap = {
   code_tools: 'code.title',
   notes: 'notes.title',
   api_gateway: 'code.api_gateway.title',
-  usage: 'settings.usage.title'
+  phone_remote: 'deviceConnections.title',
+  archive: 'settings.data.trash.title'
 } as const
 
 export const getSidebarIconLabelKey = (key: string): string => {
@@ -338,6 +348,8 @@ export const getFileFieldLabelKey = (key: string): string => {
 const builtInMcpDescriptionKeyMap: Record<BuiltinMcpServerName, string> = {
   [BuiltinMcpServerNames.flomo]: 'settings.mcp.builtinServersDescriptions.flomo',
   [BuiltinMcpServerNames.qveris]: 'settings.mcp.builtinServersDescriptions.qveris',
+  [BuiltinMcpServerNames.kling]: 'settings.mcp.builtinServersDescriptions.kling',
+  [BuiltinMcpServerNames.klingCn]: 'settings.mcp.builtinServersDescriptions.kling_cn',
   [BuiltinMcpServerNames.mcpAutoInstall]: 'settings.mcp.builtinServersDescriptions.mcp_auto_install',
   [BuiltinMcpServerNames.memory]: 'settings.mcp.builtinServersDescriptions.memory',
   [BuiltinMcpServerNames.sequentialThinking]: 'settings.mcp.builtinServersDescriptions.sequentialthinking',

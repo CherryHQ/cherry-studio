@@ -4,6 +4,11 @@ import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { MenuDivider, MenuItem, MenuList, PageHeader, ScrollArea } from '@cherrystudio/ui'
+import {
+  workspaceMenuItemClassName,
+  workspaceMenuListClassName,
+  workspacePaneHeaderClassName
+} from '@renderer/components/workspaceLayoutStyles'
 
 export type SidebarFilter =
   | { kind: 'library'; value: 'all' }
@@ -52,12 +57,13 @@ export function FileSidebar({
         icon={<Icon />}
         label={entry.label(t)}
         suffix={
-          count !== undefined && count > 0 ? <span className="text-xs text-muted-foreground">{count}</span> : null
+          count !== undefined && count > 0 ? (
+            <span className="text-xs font-normal tabular-nums text-muted-foreground">{count}</span>
+          ) : null
         }
         active={active}
         onClick={() => onFilterChange({ kind: entry.kind, value: entry.value } as SidebarFilter)}
-        labelClassName="group-data-[active=true]:font-medium"
-        className="h-8 rounded-[10px] border-transparent px-2.5 text-sm font-normal text-foreground hover:!bg-muted data-[active=true]:!border-transparent data-[active=true]:!bg-muted data-[active=true]:!font-medium data-[active=true]:!text-foreground [&_svg]:size-4 [&_svg]:text-foreground"
+        className={workspaceMenuItemClassName}
       />
     )
   }
@@ -66,10 +72,10 @@ export function FileSidebar({
     <aside
       data-ui="files.navigation"
       className="flex w-(--settings-width) min-w-(--settings-width) shrink-0 flex-col border-r-[0.5px] border-border select-none">
-      <PageHeader title={t('files.title')} />
+      <PageHeader title={t('files.title')} className={workspacePaneHeaderClassName} />
       <ScrollArea className="min-h-0 flex-1">
-        <MenuList className="gap-0.5 px-2.5 pb-2.5">
-          <div className="px-2.5 pb-0.5 text-xs text-muted-foreground">{t('files.type')}</div>
+        <MenuList className={workspaceMenuListClassName}>
+          <div className="px-2.5 text-xs leading-5 text-muted-foreground">{t('files.type')}</div>
           {TYPE_ENTRIES.map(renderEntry)}
           <MenuDivider className="my-1 bg-transparent" />
           {LIBRARY_ENTRIES.map(renderEntry)}

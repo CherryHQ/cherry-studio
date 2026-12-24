@@ -18,7 +18,7 @@ Cherry Studio 的插件底座（[2026-12-02-plugin-module-boundaries.md](2026-12
 
 ### 1. `EntityType` 单一真源（`@cherrystudio/protocol/domain/entity`）
 
-- 在零运行期底包 `packages/protocol/src/domain/entity.ts`（`@cherrystudio/protocol/domain/entity`）中定义规范 `EntityType` 联合类型（`'assistant' | 'topic' | 'model' | 'agent' | 'knowledge' | 'session' | 'workspace'`）。
+- 在零运行期底包 `packages/protocol/src/domain/entity.ts`（`@cherrystudio/protocol/domain/entity`）中定义规范 `EntityType` 联合类型（`'assistant' | 'topic' | 'model' | 'agent' | 'knowledge' | 'session' | 'workspace' | 'workspace_environment'`），其中 `'workspace_environment'` 服务于 [插件供给的 Agent 工作区环境](2026-12-03-plugin-derived-workspaces.md)。
 - [entityType.ts](../../../../src/shared/data/types/entityType.ts) 从 `@cherrystudio/protocol/domain/entity` 导入并重导出 `EntityType`，在编译期与 `EntityTypeSchema`（`z.enum(...)`）做双向精确断言，杜绝漂移。
 - `@cherrystudio/plugin-sdk/server` 直接从 `EntityType` 派生 `PluginEntityType`（`export type PluginEntityType = EntityType`），不另抄一套重复枚举。
 - 插件持久化中记录的 `entityId` 一律锚定不可变实体主键（UUID 或规范 `EntityId`），绝不存易变目录路径或标题名称。
@@ -118,7 +118,7 @@ export interface PluginSecretsHandle {
 }
 
 export interface PluginEntityWriteIntent {
-  readonly target: 'created-session' | 'created-workspace'
+  readonly target: 'created-session' | 'created-workspace' | 'created-environment'
   readonly namespace: string
   readonly key: string
   readonly value: unknown
@@ -128,7 +128,7 @@ export interface PluginEntityWriteIntent {
 #### 不暴露 `tx` 句柄的两类同事务原子机制
 
 1. **插件内多写原子提交（`ctx.storage.batch`）**：插件把整批纯 JSON 操作（可附带 `assertKvRevision` / `assertEntityRevision`，其中 `expectedRevision: null` 断言记录不存在）一次发给宿主。宿主在单个同步 `DbService.withWriteTx(tx)` 内微秒级顺序执行；任一断言失败抛 `PluginError(CONFLICT)` 整批回滚。
-2. **与宿主核心建表同事务原子提交（`PluginEntityWriteIntent`）**：位于核心写事务之前执行的转换型钩子（如 `session.create.before`）在事务外异步执行并返回声明式 `PluginEntityWriteIntent[]`。宿主为每条意图盖上已校验的钩子归属 `pluginId`，并在自己的同一个同步 `DbService.withWriteTx(tx)` 内连同核心实体与 `pluginStorageService.applyEntityWriteIntentsTx(tx, ...)` 一并提交。
+2. **与宿主核心建表同事务原子提交（`PluginEntityWriteIntent`）**：位于核心写事务之前执行的转换型钩子或供给器（如 `session.create.before` 或 `AgentWorkspaceProvisioner.provision`）在事务外异步执行并返回声明式 `PluginEntityWriteIntent[]`。宿主为每条意图盖上已校验的钩子/供给器归属 `pluginId`，并在自己的同一个同步 `DbService.withWriteTx(tx)` 内连同核心实体与 `pluginStorageService.applyEntityWriteIntentsTx(tx, ...)`（映射 `'created-session'`、`'created-workspace'` 与 `'created-environment'`）一并提交。
 
 #### 异步 RPC 下的持久化正确性保障与边界
 
@@ -143,13 +143,13 @@ export interface PluginEntityWriteIntent {
 
 在 `src/main/data/services/PluginStorageService.ts` 实现直接导入单例（对齐 [PinService.ts](../../../../src/main/data/services/PinService.ts) 与 [TagService.ts](../../../../src/main/data/services/TagService.ts)），`inArray` 查询统一按 500 分片：
 
-- **核心实体永久删除同事务级联清理**：在全部 7 类 `EntityType` 的永久删除事务中接入 `pluginStorageService.purgeForEntityTx` / `purgeForEntitiesTx`（`AgentSessionService`、`AgentWorkspaceService`、`AgentService`、`TopicService`、`AssistantService`、`KnowledgeBaseService`、`ModelService`、`ProviderService`）。软删除（移入回收站）刻意保留 `plugin_entity_state`，确保从回收站恢复时插件元数据完好无损。
+- **核心实体永久删除同事务级联清理**：在全部 8 类 `EntityType` 的永久删除事务中接入 `pluginStorageService.purgeForEntityTx` / `purgeForEntitiesTx`（`AgentSessionService`、`AgentWorkspaceService`、`AgentWorkspaceEnvironmentService`、`AgentService`、`TopicService`、`AssistantService`、`KnowledgeBaseService`、`ModelService`、`ProviderService`）。软删除（移入回收站）刻意保留 `plugin_entity_state`，确保从回收站恢复时插件元数据完好无损。
 - **上游实体迁移与历史专表回填**：提供 `remapEntityTx(tx, entityType, fromEntityId, toEntityId)` 支持上游实体合并或主键重映射在同事务内迁走插件记录；若历史宿主专表迁入插件存储，则追加一条幂等 `INSERT OR IGNORE` Drizzle 迁移，绝不篡改历史迁移。
 - **插件自身 Schema 迁移**：插件通过 `value_json` 内的 `schemaVersion` 及 `plugin_kv` 中的 `__schema_version` 自管版本；小字段变更做读时懒升级，涉及多键重组的升级在 `setup(ctx)` 激活期用 `ctx.storage.batch([assertKvRevision, ...])` 原子完成。
 - **四档生命周期数据留存语义**：
   - **Disable（停用）**：推进 `generation` 围栏并释放运行态，完整保留 `plugin_kv`、`plugin_entity_state` 与 `plugin_secret`。
   - **Clear Cache（清缓存，`plugin.clear_cache`）**：仅清空 `memoryCache` 与 `persistCache`，绝不触碰三张 SQLite 持久表。
-  - **Clear Data（清数据，`plugin.clear_data`）**：清空该 `pluginId` 的 `plugin_kv`、`plugin_entity_state` 与缓存；默认保留 `plugin_secret`（仅显式传 `includeSecrets: true` 时一并清除）。
+  - **Clear Data（清数据，`plugin.clear_data`）**：清空该 `pluginId` 的 `plugin_kv`、`plugin_entity_state` 与缓存；默认保留 `plugin_secret`（仅显式传 `includeSecrets: true` 时一并清除）。宿主持有的 `agent_workspace_environment.provisioner_state_json` 生命周期状态以及 `feature.plugins.data` 下经宿主注册的受保护路径（如活跃或以 `keepFiles` 保留的工作区环境目录）跨 `Clear Data` 保留。
   - **Uninstall（卸载，仅外部插件）**：Quiesce（推进 `generation`） -> 释放运行态 -> 原子清除 `plugin_secret`、`plugin_kv`、`plugin_entity_state`、缓存与第 3 层私有目录（`feature.plugins.data/<pluginId>`）。
 - **第 3 层私有目录**：在 [pathRegistry.ts](../../../../src/main/core/paths/pathRegistry.ts) 注册 `'feature.plugins.data'`（放入 `NO_ENSURE`）预留给未来需自建 SQLite 或向量索引的重型插件；在真实消费者出现前暂不向 `ServerPluginContext` 暴露原始目录路径。
 
@@ -166,7 +166,7 @@ export interface PluginEntityWriteIntent {
 | **Lint（`oxlint.config.mts`，`oxlint --deny-warnings`）** | `plugins/**/*.{ts,tsx}` 禁止导入 `better-sqlite3`、`drizzle-orm/**`、`electron`、`@data/*`、`@main/*`、`@shared/*`、`@application`、相对路径 `src/**` 以及直接导入 `@cherrystudio/protocol` | 插件无法绕过 `ctx.storage` / `ctx.secrets` 或 SDK 边界直连数据库与宿主内部模块 |
 | **Lint** | `src/main/**` 与 `packages/plugin-sdk/src/server/**` 禁止导入 `@cherrystudio/protocol/ui/**`；`packages/plugin-sdk/src/ui/**` 与 `plugins/*/src/ui/**` 禁止导入 `@cherrystudio/plugin-sdk/server` 与 Node 内置模块 | 进程级静态隔离，阻止 UI 侧触碰服务端存储/密钥契约及主进程反向引入 UI 类型 |
 | **Lint** | `src/main/data/**`（及两个启动白名单外的全部 `src/main/**`）禁止导入 `@cherrystudio/plugin-*` 与 `plugins/**` | `PluginStorageService` 与核心实体服务永久保持领域中立，零具体插件硬编码耦合 |
-| **测试与 CI 门禁** | `packages/protocol` 边界单测（类型擦除后产物为空、零运行期依赖）；`packages/plugin-sdk` 边界单测（`@cherrystudio/protocol` 仅 `import type` + Second-Plugin Test）；`pnpm db:migrations:check`；`setupTestDatabase()` 穷尽 `Record<EntityType, ...>` 级联测试；IPC Schema 单测确认不暴露 `plugin.secret.*` 读取端点 | 保障零运行期协议包、前向迁移链完整性、全部 7 类实体真实 SQLite 级联行为与凭据不越界 |
+| **测试与 CI 门禁** | `packages/protocol` 边界单测（类型擦除后产物为空、零运行期依赖）；`packages/plugin-sdk` 边界单测（`@cherrystudio/protocol` 仅 `import type` + Second-Plugin Test）；`pnpm db:migrations:check`；`setupTestDatabase()` 穷尽 `Record<EntityType, ...>` 级联测试；IPC Schema 单测确认不暴露 `plugin.secret.*` 读取端点 | 保障零运行期协议包、前向迁移链完整性、全部 8 类实体真实 SQLite 级联行为与凭据不越界 |
 | **运行期硬护栏（`PluginStorageService` 与 `PluginRegistryService`）** | 写事务前校验（单值/密钥 UTF-8 `<= 256 KiB`、非空 `key`/`namespace` `<= 512` 字符、单批 `<= 100` 条、严格 JSON 可序列化） -> `PluginError(INVALID_INPUT)`；`BEGIN IMMEDIATE` `withWriteTx` 内乐观 `revision` CAS -> `PluginError(CONFLICT)`；`withWriteTx` 前零 `await` 同步校验 `generation` -> `PluginError(UNAVAILABLE)`；`inArray` 统一按 500 分片 | 限制主库载荷膨胀、防止并发覆盖与停用后僵尸写回，并避免 SQLite 绑定参数超限 |
 
 ## Alternatives considered
@@ -183,7 +183,7 @@ export interface PluginEntityWriteIntent {
 - AC2 — `src/main/data/db/schemas/pluginStorage.ts` 及其生成的 Drizzle 迁移在存量填充数据库上干净新增 `plugin_kv`、`plugin_entity_state` 与 `plugin_secret`，通过 `pnpm db:migrations:check` 与 `setupTestDatabase` 校验 (verification: migration check and database tests; owner: main data layer)
 - AC3 — `PluginStorageService` 完整支持 KV 读写、实体状态读写加分片 `listByEntities`、带乐观锁 `revision` CAS 冲突回滚的原子 `executeBatch`、`applyEntityWriteIntentsTx`、`remapEntityTx`、`purgeForEntity(ies)Tx`、带 `includeSecrets` 选项的 `purgeForPluginTx` 以及隔离凭据读写 (verification: database unit and concurrency tests; owner: plugin storage service)
 - AC4 — `PluginRegistryService` 注入 `ctx.storage` 与 `ctx.secrets`，强制按 `pluginId` 隔离、停用后 `generation` 防僵尸写回、载荷与批大小护栏，以及 `plugin.clear_data` 与 `plugin.clear_cache` 的语义隔离 (verification: `PluginRegistryService` and IPC handler tests; owner: plugin host)
-- AC5 — `AgentSessionService`、`AgentWorkspaceService`、`AgentService`、`TopicService`、`AssistantService`、`KnowledgeBaseService`、`ModelService` 与 `ProviderService` 的永久删除事务在同事务内原子清理对应 `plugin_entity_state`，软删除则保留数据 (verification: database cascade tests; owner: main data services)
+- AC5 — `AgentSessionService`、`AgentWorkspaceService`、`AgentWorkspaceEnvironmentService`、`AgentService`、`TopicService`、`AssistantService`、`KnowledgeBaseService`、`ModelService` 与 `ProviderService` 的永久删除事务在同事务内原子清理对应 `plugin_entity_state`，软删除则保留数据 (verification: database cascade tests; owner: main data services)
 
 ## Risks
 

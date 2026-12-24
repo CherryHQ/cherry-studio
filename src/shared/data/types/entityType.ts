@@ -32,7 +32,8 @@ const ENTITY_TYPE_VALUES = [
   'agent',
   'knowledge',
   'session',
-  'workspace'
+  'workspace',
+  'workspace_environment'
 ] as const satisfies readonly ProtocolEntityType[]
 
 type RequireAllProtocolEntityTypes<T extends readonly ProtocolEntityType[]> =

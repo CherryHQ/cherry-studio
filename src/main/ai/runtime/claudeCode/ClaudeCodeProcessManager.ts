@@ -1,18 +1,20 @@
-import { type ChildProcess, spawn } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import type { Readable } from 'node:stream'
 
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
-import crossSpawn from 'cross-spawn'
 
 import { application } from '@application'
+import { spawnAgentChild } from '@cherrystudio/agent-runtime/stdio'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { sanitizeSpawnEnv } from '@main/utils/env'
 import { createOutputTail, killProcessTree } from '@main/utils/processRunner'
 
 import {
   type ClaudeCodeProcessDiagnostics,
   createClaudeCodeProcessDiagnostics,
+  getExitStatusName,
   recordClaudeCodeProcessExit,
   recordClaudeCodeSpawnError,
   resetClaudeCodeProcessDiagnostics
@@ -50,6 +52,7 @@ function logClaudeCodeProcessFailure(diagnostics: ClaudeCodeProcessDiagnostics):
     reference: diagnostics.reference,
     category: diagnostics.category,
     exitCode: diagnostics.exitCode,
+    exitStatusName: diagnostics.exitCode !== undefined ? getExitStatusName(diagnostics.exitCode) : undefined,
     exitSignal: diagnostics.exitSignal,
     spawnFailed: diagnostics.spawnFailed
   })
@@ -188,8 +191,7 @@ export class ClaudeCodeProcessManager extends BaseService {
   private readonly processes = new Set<TrackedSpawnedProcess>()
 
   /** Seam for tests. A constructor parameter would break the container's `ServiceConstructor` shape. */
-  protected spawnProcess: SpawnProcess = (command, args, options) =>
-    (process.platform === 'win32' ? crossSpawn.spawn : spawn)(command, args, options)
+  protected spawnProcess: SpawnProcess = (command, args, options) => spawnAgentChild(command, args, options)
 
   spawn(
     options: SpawnOptions & { detached?: boolean },
@@ -198,7 +200,7 @@ export class ClaudeCodeProcessManager extends BaseService {
     resetClaudeCodeProcessDiagnostics(diagnostics)
     const spawnOptions: Parameters<SpawnProcess>[2] = {
       cwd: options.cwd,
-      env: options.env,
+      env: sanitizeSpawnEnv(options.env),
       signal: options.signal,
       // Keeping stdin a pipe is also what makes the CLI exit on its own once this app dies.
       stdio: ['pipe', 'pipe', 'pipe'],

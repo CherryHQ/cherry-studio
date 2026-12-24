@@ -388,12 +388,17 @@ describe('CodexSessionHost subAgentActivity runtime projection', () => {
       )
       expect(persisted).toContainEqual(
         expect.objectContaining({
-          type: 'data-agent-session-message',
-          data: expect.objectContaining({
-            senderSessionId: 'root-thread',
-            recipientSessionId: 'child-arch-1',
-            parentToolCallId: 'call_spawn_arch'
-          })
+          type: 'text',
+          text: 'Map main/renderer layout',
+          providerMetadata: {
+            cherry: {
+              parentToolCallId: 'call_spawn_arch',
+              subagentMessage: expect.objectContaining({
+                senderSessionId: 'root-thread',
+                recipientSessionId: 'child-arch-1'
+              })
+            }
+          }
         })
       )
       expect(persisted).toContainEqual(
@@ -401,7 +406,7 @@ describe('CodexSessionHost subAgentActivity runtime projection', () => {
           type: 'dynamic-tool',
           toolCallId: 'child-arch-1:child-cmd-1',
           state: 'output-available',
-          callProviderMetadata: { cherry: { parentToolCallId: 'call_spawn_arch' } }
+          callProviderMetadata: { cherry: expect.objectContaining({ parentToolCallId: 'call_spawn_arch' }) }
         })
       )
       expect(persisted).toContainEqual(

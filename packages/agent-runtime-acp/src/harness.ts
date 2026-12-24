@@ -18,9 +18,11 @@ import type {
   RuntimeModelOption,
   ThreadContextUsage
 } from '@cherrystudio/agent-runtime'
+import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 
 import type { AcpPermissionOption, AcpPermissionOptionDetails, AcpPermissionRequest } from './permissions'
 import type { AcpLaunch } from './profile'
+import type { AcpToolCallState } from './tools'
 import type { AcpInputDraft } from './types'
 import type { AcpTurnUsage } from './usage'
 
@@ -94,9 +96,14 @@ export interface AcpHarnessSession {
 export interface AcpHarnessAdapter {
   readonly preferredRestore?: 'load'
   readonly hostMutations?: 'disabled'
+  /** A temporary rejection can be followed by a new prompt after the active turn settles. */
+  readonly denialFollowUp?: boolean
   isMissingSessionError?(error: { readonly code?: unknown; readonly message: string }, sessionId: string): boolean
   permissionQuestion?(request: AcpPermissionRequest): AcpPermissionQuestion | undefined
   describePermissionOption?(option: AcpPermissionOption): AcpPermissionOptionDetails
+  /** Nonstandard tool fields must be mapped before the SDK strips unknown keys. */
+  readonly toolFields?: { readonly input?: string; readonly output?: string }
+  projectToolCall?(tool: AcpToolCallState, output?: unknown): CanonicalToolCall | undefined
   registerRequests?(
     onRequest: <P, R>(
       method: string,
