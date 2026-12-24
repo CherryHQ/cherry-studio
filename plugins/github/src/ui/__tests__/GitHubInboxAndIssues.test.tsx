@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
+  Activity,
   type ButtonHTMLAttributes,
   createContext,
   type InputHTMLAttributes,
@@ -36,7 +37,7 @@ const mockNotify = vi.fn()
 const mockOpenExternalUrl = vi.fn()
 const persistStore = new Map<string, unknown>()
 
-const mockAuthStatus = vi.fn<() => Promise<GhAuthStatus>>()
+const mockAuthStatus = vi.fn<(input?: { force?: boolean }) => Promise<GhAuthStatus>>()
 const mockInboxList = vi.fn<(input: Record<string, unknown>) => Promise<AccountPullRequestInbox>>()
 const mockInboxDetail = vi.fn<(input: Record<string, unknown>) => Promise<AccountPullRequestDetail | null>>()
 const mockInboxDiff =
@@ -57,7 +58,7 @@ const mockIssuesComment = vi.fn<(input: Record<string, unknown>) => Promise<{ ok
 
 const mockRpcClient = {
   auth: {
-    status: () => mockAuthStatus()
+    status: (input?: { force?: boolean }) => mockAuthStatus(input)
   },
   inbox: {
     list: (input: Record<string, unknown>) => mockInboxList(input),
@@ -560,6 +561,169 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     clearAllGitHubUiCaches()
   })
 
+  it.each([
+    ['Issue', 'switching tabs'],
+    ['PR', 'switching tabs'],
+    ['Issue', 'reopening the page'],
+    ['PR', 'reopening the page']
+  ] as const)('keeps the %s list visible and refreshes it when %s', async (page, navigation) => {
+    const isIssue = page === 'Issue'
+    const Page = isIssue ? GitHubIssuesPage : GitHubPrInboxPage
+    const viewer = { viewerLogin: 'alice', viewerAvatarUrl: null, repositories: ['CherryHQ/cherry-studio'] }
+    const oldTitle = `Cached ${page}`
+    const newTitle = `Updated ${page}`
+    const visible = (
+      <Activity mode="visible">
+        <Page />
+      </Activity>
+    )
+    const away =
+      navigation === 'reopening the page' ? (
+        <></>
+      ) : (
+        <Activity mode="hidden">
+          <Page />
+        </Activity>
+      )
+    const issueList = (title: string): AccountIssueList => ({
+      ...viewer,
+      items: [{ ...makeIssueDetail(1, { title }), id: 'I_1', commentsCount: 0 }],
+      totalCount: 1
+    })
+    const prList = (title: string): AccountPullRequestInbox => ({
+      ...viewer,
+      items: [makePrItem(1, { title })],
+      hasNextPage: false,
+      endCursor: null,
+      partialFailures: [],
+      counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+    })
+    mockIssuesDetail.mockResolvedValue(makeIssueDetail(1))
+    mockInboxDetail.mockResolvedValue(makePrDetail(1))
+    mockIssuesList.mockResolvedValue(issueList(oldTitle))
+    mockInboxList.mockResolvedValue(prList(oldTitle))
+
+    const { rerender } = render(visible)
+    await screen.findByRole('button', { name: new RegExp(oldTitle) })
+    rerender(away)
+
+    const auth = await mockAuthStatus.mock.results[0].value
+    const pendingAuth = Promise.withResolvers<GhAuthStatus>()
+    mockAuthStatus.mockImplementationOnce(() => pendingAuth.promise)
+
+    const response = Promise.withResolvers<void>()
+    if (isIssue) {
+      mockIssuesList.mockImplementationOnce(async () => {
+        await response.promise
+        return issueList(newTitle)
+      })
+    } else {
+      mockInboxList.mockImplementationOnce(async () => {
+        await response.promise
+        return prList(newTitle)
+      })
+    }
+    const list = isIssue ? mockIssuesList : mockInboxList
+
+    rerender(visible)
+    const cachedRow = screen.getByRole<HTMLButtonElement>('button', { name: new RegExp(oldTitle) })
+    expect(cachedRow.disabled).toBe(navigation === 'reopening the page')
+    if (!isIssue)
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'inbox.filter.all' }).disabled).toBe(true)
+    expect(list).toHaveBeenCalledTimes(1)
+    pendingAuth.resolve(auth)
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('button', { name: new RegExp(oldTitle) })).toBeTruthy()
+    if (!isIssue)
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'inbox.filter.all' }).disabled).toBe(true)
+
+    response.resolve()
+    await screen.findByRole('button', { name: new RegExp(newTitle) })
+    expect(screen.queryByRole('button', { name: new RegExp(oldTitle) })).toBeNull()
+
+    rerender(away)
+    const staleAuth = Promise.withResolvers<GhAuthStatus>()
+    const authCalls = mockAuthStatus.mock.calls.length
+    mockAuthStatus.mockImplementationOnce(() => staleAuth.promise)
+    rerender(visible)
+    await waitFor(() => expect(mockAuthStatus).toHaveBeenCalledTimes(authCalls + 1))
+    rerender(away)
+    await act(async () => staleAuth.resolve(auth))
+    expect(list).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes the loaded PR pages together and retains them if a refresh is incomplete', async () => {
+    const user = userEvent.setup()
+    const nextPage = Promise.withResolvers<void>()
+    let version = 'Cached'
+    const viewer = { viewerLogin: 'alice', viewerAvatarUrl: null, repositories: ['CherryHQ/cherry-studio'] }
+    mockInboxList.mockImplementation(async ({ cursor }) => {
+      if (version === 'Failed filter') throw new Error('Filtered refresh failed')
+      const number = cursor ? 2 : 1
+      if (cursor && version === 'Updated') await nextPage.promise
+      return {
+        ...viewer,
+        items: version === 'Incomplete' ? [] : [makePrItem(number, { title: `${version} PR ${number}` })],
+        hasNextPage: version !== 'Incomplete',
+        endCursor: version === 'Incomplete' ? null : cursor ? 'next-cursor' : 'cursor',
+        partialFailures:
+          version === 'Incomplete' || (version === 'Cached' && cursor)
+            ? [{ category: 'authored', message: 'Mock failure' }]
+            : [],
+        counts: { authored: 2, review_requested: 0, assigned: 0, mentioned: 0 }
+      }
+    })
+    mockInboxDetail.mockResolvedValue(makePrDetail(1))
+    const view = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <GitHubPrInboxPage />
+      </Activity>
+    )
+    const { rerender } = render(view('visible'))
+    await screen.findByRole('button', { name: /Cached PR 1/ })
+    await user.click(screen.getByRole('button', { name: 'inbox.load_more' }))
+    await screen.findByRole('button', { name: /Cached PR 2/ })
+
+    version = 'Updated'
+    rerender(view('hidden'))
+    rerender(view('visible'))
+    await waitFor(() =>
+      expect(mockInboxList).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 'cursor', force: true }))
+    )
+    expect(screen.getByRole('button', { name: /Cached PR 2/ })).toBeTruthy()
+    nextPage.resolve()
+    await screen.findByRole('button', { name: /Updated PR 2/ })
+    expect(screen.getByRole('button', { name: /Updated PR 1/ })).toBeTruthy()
+
+    version = 'Incomplete'
+    rerender(view('hidden'))
+    rerender(view('visible'))
+    await screen.findByText(/inbox.partial_load_warning/)
+    expect(screen.getByRole('button', { name: /Updated PR 1/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Updated PR 2/ })).toBeTruthy()
+
+    version = 'Failed filter'
+    await user.click(screen.getByRole('button', { name: 'inbox.sort.created' }))
+    await screen.findByText('Filtered refresh failed')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'inbox.load_more' }).disabled).toBe(true)
+
+    const bobInbox: AccountPullRequestInbox = {
+      ...viewer,
+      viewerLogin: 'bob',
+      items: [makePrItem(3)],
+      hasNextPage: false,
+      endCursor: null,
+      counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+    }
+    mockInboxList.mockResolvedValueOnce(bobInbox).mockResolvedValueOnce(bobInbox)
+    rerender(view('hidden'))
+    rerender(view('visible'))
+    await screen.findByText('@bob')
+    expect(screen.queryByRole('button', { name: /Updated PR/ })).toBeNull()
+    await user.click(screen.getByRole('button', { name: /Pull Request 3/ }))
+    await screen.findByRole('button', { name: '#3' })
+  })
+
   it('keeps separate per-tab PR drafts, clears only submitted tab draft, passes requestedReviewers, and renders partial failures even when empty', async () => {
     mockInboxList.mockResolvedValue({
       viewerLogin: 'alice',
@@ -646,6 +810,7 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
   })
 
   it('coalesces rapid consecutive task toggles sequentially, reconciles Viewed state, and prevents stale list responses from overwriting newer filters', async () => {
+    const user = userEvent.setup()
     let inboxCall = 0
     let resolveSlowFirst!: (val: AccountPullRequestInbox) => void
     mockInboxList.mockImplementation(() => {
@@ -679,9 +844,9 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
 
     render(<GitHubPrInboxPage />)
 
-    // Wait until the slow initial inbox.list request is actually in flight, then switch sort (#17)
+    // Search can change while the initial list request is still in flight.
     await waitFor(() => expect(mockInboxList).toHaveBeenCalledTimes(1))
-    fireEvent.click(screen.getByText('inbox.sort.created'))
+    await user.type(screen.getByPlaceholderText('inbox.search_placeholder'), 'fresh')
 
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Fresh Filtered PR' })).toBeTruthy())
 
@@ -764,6 +929,7 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
   })
 
   it('offers an explicit admin force-merge flow when branch protection blocks the primary action', async () => {
+    const user = userEvent.setup()
     mockInboxList.mockResolvedValue({
       viewerLogin: 'alice',
       viewerAvatarUrl: null,
@@ -784,9 +950,8 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     render(<GitHubPrInboxPage />)
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Pull Request 8' })).toBeTruthy())
 
-    fireEvent.click(screen.getByText('pr.merge.force_button'))
-    await waitFor(() => expect(screen.getByText('pr.merge.force_confirm_short')).toBeTruthy())
-    fireEvent.click(screen.getByText('pr.merge.force_confirm_short'))
+    await user.click(await screen.findByRole('button', { name: 'pr.merge.force_button' }))
+    await user.click(await screen.findByRole('button', { name: 'pr.merge.force_confirm_short' }))
 
     await waitFor(() =>
       expect(mockInboxMerge).toHaveBeenCalledWith(expect.objectContaining({ number: 8, bypassBranchProtection: true }))
@@ -962,6 +1127,144 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     await user.pointer({ target: lastTab, keys: '[MouseMiddle]' })
     expect(screen.queryByRole('button', { name: '#102' })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Issue 102' })).toBeNull()
+  })
+
+  it('restores PR query preferences for the confirmed account and keeps the selected view across accounts', async () => {
+    const user = userEvent.setup()
+    const repo = 'CherryHQ/cherry-studio'
+    mockInboxList.mockResolvedValue({
+      viewerLogin: 'alice',
+      viewerAvatarUrl: null,
+      repositories: [repo],
+      items: [
+        makePrItem(17, {
+          categories: ['authored', 'assigned'],
+          labels: [{ name: 'bug', color: 'd73a4a' }],
+          reviewDecision: 'APPROVED'
+        })
+      ],
+      hasNextPage: false,
+      endCursor: null,
+      counts: { authored: 1, review_requested: 0, assigned: 1, mentioned: 0 }
+    })
+    mockInboxDetail.mockResolvedValue(makePrDetail(17))
+
+    const original = render(<GitHubPrInboxPage />)
+    await screen.findByRole('heading', { name: 'Pull Request 17' })
+    const initialRequest = mockInboxList.mock.calls[0][0]
+    await user.click(screen.getByRole('button', { name: 'inbox.state_filter.CLOSED' }))
+    await user.click(screen.getByRole('button', { name: 'inbox.category.assigned' }))
+    await user.click(screen.getByRole('button', { name: 'inbox.filter.menu.draft_hide' }))
+    await user.click(screen.getByRole('button', { name: /^CherryHQ\/cherry-studio 1$/ }))
+    await user.click(screen.getByRole('button', { name: /\balice 1$/ }))
+    await user.click(screen.getByRole('button', { name: /^bug 1$/ }))
+    await user.click(screen.getByRole('button', { name: 'details.pr.review_approved' }))
+    await user.click(screen.getByRole('button', { name: 'inbox.filter.menu.checks_passing' }))
+    await user.click(screen.getByRole('button', { name: 'inbox.sort.created' }))
+    await user.click(screen.getByRole('button', { name: 'inbox.view.stack_label' }))
+    const saved = expect.objectContaining({
+      state: 'CLOSED',
+      filter: 'assigned',
+      sort: 'created',
+      repo,
+      author: 'alice',
+      labels: ['bug'],
+      draft: 'hide',
+      review: 'APPROVED',
+      checks: 'SUCCESS'
+    })
+    await waitFor(() => expect(mockInboxList).toHaveBeenLastCalledWith(saved))
+
+    original.unmount()
+    mockInboxList.mockClear()
+    const reopened = render(<GitHubPrInboxPage />)
+    await waitFor(() => expect(mockInboxList).toHaveBeenNthCalledWith(1, saved))
+    expect(screen.getByRole('button', { name: 'inbox.view.stack' })).toBeTruthy()
+
+    reopened.unmount()
+    const alice = await mockAuthStatus()
+    mockAuthStatus.mockResolvedValue({ ...alice, host: 'github.example.com' })
+    mockInboxList.mockClear()
+    render(<GitHubPrInboxPage />)
+    await waitFor(() => expect(mockInboxList).toHaveBeenNthCalledWith(1, initialRequest))
+    expect(screen.getByRole('button', { name: 'inbox.view.stack' })).toBeTruthy()
+  })
+
+  it('restores issue list preferences for the signed-in account', async () => {
+    const user = userEvent.setup()
+    const repo = 'CherryHQ/cherry-studio'
+    const issue = makeIssueDetail(101, { labels: [{ name: 'bug', color: 'd73a4a' }] })
+    mockIssuesList.mockResolvedValue({
+      viewerLogin: 'alice',
+      viewerAvatarUrl: null,
+      repositories: [repo],
+      items: [{ ...issue, id: 'I_101', commentsCount: 0 }],
+      totalCount: 1
+    })
+    mockIssuesDetail.mockResolvedValue(issue)
+
+    const { unmount } = render(<GitHubIssuesPage />)
+    await screen.findByRole('heading', { name: 'Issue 101' })
+    const unconfiguredRequest = mockIssuesList.mock.calls[0][0]
+    await user.click(screen.getByRole('button', { name: repo }))
+    await user.click(screen.getByRole('button', { name: 'inbox.state_filter.CLOSED' }))
+    await user.click(screen.getByRole('button', { name: 'inbox.sort.created' }))
+    await user.click(screen.getByRole('button', { name: 'inbox.view.flat_label' }))
+    const issueRow = screen.getByRole('button', { name: /Issue 101/ })
+    await user.click(within(issueRow).getByRole('button', { name: 'bug' }))
+    const filteredRequest = expect.objectContaining({
+      scope: 'repo',
+      repo,
+      label: 'bug',
+      state: 'CLOSED',
+      sort: 'created'
+    })
+    await waitFor(() => expect(mockIssuesList).toHaveBeenLastCalledWith(filteredRequest))
+
+    unmount()
+    clearAllGitHubUiCaches()
+    mockIssuesList.mockClear()
+    const reopened = render(<GitHubIssuesPage />)
+
+    await waitFor(() => expect(mockIssuesList).toHaveBeenNthCalledWith(1, filteredRequest))
+    expect(screen.getByRole('button', { name: 'inbox.view.flat' })).toBeTruthy()
+
+    reopened.unmount()
+    const aliceAuth = await mockAuthStatus()
+    mockAuthStatus.mockResolvedValue({ ...aliceAuth, host: 'github.example.com' })
+    mockIssuesList.mockClear()
+    const otherHost = render(<GitHubIssuesPage />)
+    await waitFor(() => expect(mockIssuesList).toHaveBeenNthCalledWith(1, unconfiguredRequest))
+
+    otherHost.unmount()
+    mockIssuesList.mockClear()
+    const bobAuth = { ...aliceAuth, username: 'bob' }
+    mockAuthStatus.mockImplementation(async (input) => (input?.force ? bobAuth : aliceAuth))
+    mockIssuesList.mockResolvedValue({
+      viewerLogin: 'bob',
+      viewerAvatarUrl: null,
+      repositories: [],
+      items: [],
+      totalCount: 0
+    })
+    const otherAccount = render(<GitHubIssuesPage />)
+
+    await waitFor(() => expect(mockIssuesList).toHaveBeenNthCalledWith(1, unconfiguredRequest))
+
+    otherAccount.unmount()
+    clearAllGitHubUiCaches()
+    mockIssuesList.mockClear()
+    // The list can detect an account switch before the cached auth status catches up.
+    mockAuthStatus.mockResolvedValue(bobAuth)
+    mockIssuesList.mockResolvedValue({
+      viewerLogin: 'alice',
+      viewerAvatarUrl: null,
+      repositories: [repo],
+      items: [],
+      totalCount: 0
+    })
+    render(<GitHubIssuesPage />)
+    await waitFor(() => expect(mockIssuesList).toHaveBeenLastCalledWith(filteredRequest))
   })
 
   it('tracks non-default issue stateFilter in filter badge and isolates comment drafts across issue tabs', async () => {
