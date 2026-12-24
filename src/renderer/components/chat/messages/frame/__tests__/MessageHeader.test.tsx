@@ -61,7 +61,8 @@ vi.mock('@cherrystudio/ui', async (original) => {
 })
 
 vi.mock('@renderer/utils/model', () => ({
-  getModelLogoRef: () => undefined
+  getModelLogoRef: () => undefined,
+  getModelPresentationOverride: () => undefined
 }))
 
 vi.mock('@renderer/hooks/useTheme', () => ({
