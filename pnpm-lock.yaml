@@ -636,8 +636,8 @@ importers:
         specifier: workspace:*
         version: link:packages/aiCore
       '@cherrystudio/analytics-client':
-        specifier: file:vendor/cherrystudio-analytics-client-2.0.2.tgz
-        version: file:vendor/cherrystudio-analytics-client-2.0.2.tgz(typescript@5.9.3)
+        specifier: 2.0.0
+        version: 2.0.0(typescript@5.9.3)
       '@cherrystudio/computer-use':
         specifier: 0.4.2
         version: 0.4.2
@@ -4084,9 +4084,8 @@ packages:
       react-native-localize:
         optional: true
 
-  '@cherrystudio/analytics-client@file:vendor/cherrystudio-analytics-client-2.0.2.tgz':
-    resolution: {integrity: sha512-1mjaFHJKZ0hq3tNSUpvVpN2KLN752qJB1neEumdVAzGpGW8a6eFzszhMy0+30iqpTBLJBXeL3domOs/RE0BfPA==, tarball: file:vendor/cherrystudio-analytics-client-2.0.2.tgz}
-    version: 2.0.2
+  '@cherrystudio/analytics-client@2.0.0':
+    resolution: {integrity: sha512-MtUd1xd+lBJTVDQZ24AfdUWksO7oBzUuN98/FKBOnCRKhapSsWrOwpQyfeO0wxOCVN8d4nJv05LWuxohSog2cA==}
     engines: {node: '>=16.0.0'}
     peerDependencies:
       typescript: '>=4.7.0'
@@ -18752,7 +18751,7 @@ snapshots:
 
   '@cherryinternal/accounts-portal@0.3.1': {}
 
-  '@cherrystudio/analytics-client@file:vendor/cherrystudio-analytics-client-2.0.2.tgz(typescript@5.9.3)':
+  '@cherrystudio/analytics-client@2.0.0(typescript@5.9.3)':
     dependencies:
       zod: 4.6.6
     optionalDependencies:

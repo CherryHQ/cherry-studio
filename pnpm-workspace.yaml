@@ -274,3 +274,4 @@ minimumReleaseAgeExclude:
   - "@modelcontextprotocol/client@2.6.0"
   - "@modelcontextprotocol/core@2.6.0"
   - "@modelcontextprotocol/server@2.6.0"
+  - "@cherrystudio/analytics-client@2.0.0"
