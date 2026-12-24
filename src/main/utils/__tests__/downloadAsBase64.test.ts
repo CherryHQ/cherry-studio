@@ -149,7 +149,7 @@ describe('downloadImageAsBase64', () => {
       .mockResolvedValueOnce(binaryResponse(UNKNOWN_BYTES, { 'content-type': 'application/octet-stream' }))
       .mockResolvedValueOnce(
         binaryResponse(UNKNOWN_BYTES, {
-          'content-disposition': 'attachment; filename="generated.toString"',
+          'content-disposition': 'attachment; filename="generated.constructor"',
           'content-type': 'application/octet-stream'
         })
       )
