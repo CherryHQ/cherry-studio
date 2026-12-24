@@ -4,7 +4,11 @@ import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 
 import { isToolCallError, toolDisplayTitle, type ToolCallView } from '../tools/model/toolCallView'
 import type { ToolRenderItem } from '../tools/toolResponse'
-import { extractShellCommandProgram } from './shellCommandProgram'
+import {
+  getCachedShellCommandProgram,
+  type ShellCommandClassificationInput,
+  type ShellCommandDialect
+} from './shellCommandProgram'
 import { classifyToolActivity } from './toolGroupDigest'
 
 export type ToolSubFoldKind =
@@ -113,6 +117,28 @@ function extractShellCommandText(canonical: CanonicalToolCall | undefined, input
   return getStringField(input, ['command', 'cmd'])
 }
 
+function detectShellDialect(view: ToolCallView): ShellCommandDialect {
+  const wire = view.identity.wireName.toLowerCase()
+  const display = view.identity.displayName.toLowerCase()
+  const rawName = view.canonical?.kind === 'shell' ? (view.canonical.rawName?.toLowerCase() ?? '') : ''
+  if (wire.includes('powershell') || display.includes('powershell') || rawName.includes('powershell')) {
+    return 'powershell'
+  }
+  return 'bash'
+}
+
+/** Extracts the shell command & dialect eligible for main-process tree-sitter classification. */
+export function extractClassifiableShellInput(
+  view: ToolCallView,
+  isBackground = false
+): ShellCommandClassificationInput | undefined {
+  if (isBackground || isToolCallError(view) || view.execution.phase !== 'done') return undefined
+  if (classifyToolActivity(view).bucket !== 'shell') return undefined
+  const command = extractShellCommandText(view.canonical, view.input)
+  if (!command) return undefined
+  return { command, dialect: detectShellDialect(view) }
+}
+
 function mergeUnique(left: readonly string[], right: readonly string[], limit?: number): readonly string[] {
   if (!left.length) return limit ? right.slice(0, limit) : right
   if (!right.length) return left
@@ -209,9 +235,9 @@ export function summarizeToolSubFoldItem(item: ToolRenderItem, isBackground = fa
 
   if (bucket === 'shell') {
     // Keep live foreground shell rows standalone so users can inspect running command output.
-    if (phase !== 'done') return undefined
-    const commandText = extractShellCommandText(view.canonical, view.input)
-    const extracted = extractShellCommandProgram(commandText)
+    const shellInput = extractClassifiableShellInput(view, isBackground)
+    if (!shellInput) return undefined
+    const extracted = getCachedShellCommandProgram(shellInput.command, shellInput.dialect)
     if (!extracted) return undefined
     const kind: ToolSubFoldKind = { type: 'shell', program: extracted.program }
     return {

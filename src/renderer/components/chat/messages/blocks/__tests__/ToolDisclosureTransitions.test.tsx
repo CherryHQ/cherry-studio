@@ -14,10 +14,14 @@ import { defaultMessageRenderConfig, type MessageListItem, type MessageListProvi
 import { BackgroundShellContext } from '../BackgroundShellContext'
 import { MessagePartsScopeProvider } from '../MessagePartsContext'
 import MessagePartsRenderer from '../MessagePartsRenderer'
+import { clearShellCommandProgramCache, seedShellCommandProgramCache } from '../shellCommandProgram'
 
 vi.mock('@data/hooks/usePreference', () => ({ usePreference: () => [false, vi.fn()] }))
 const id = 'transition'
-afterEach(() => invalidateCachedMessageUiStates([id, 'previous']))
+afterEach(() => {
+  invalidateCachedMessageUiStates([id, 'previous'])
+  clearShellCommandProgramCache()
+})
 
 function tree(
   parts: CherryMessagePart[],
@@ -402,6 +406,10 @@ it('does not lock an outer mixed process group open when thoughtAutoCollapse tog
 })
 
 it('separates settled same-type sub-folds across commentary paragraphs while folding same-program Bash and leaving edits flat', async () => {
+  seedShellCommandProgramCache([
+    { command: 'git status', result: { program: 'git', detail: 'status' } },
+    { command: 'cd /repo && git diff', result: { program: 'git', detail: 'diff' } }
+  ])
   const parts = [
     { type: 'text', text: 'Checking files and git history.', providerMetadata: { cherry: { phase: 'commentary' } } },
     { ...read, toolCallId: 'r1', input: { file_path: 'src/a.ts' } },

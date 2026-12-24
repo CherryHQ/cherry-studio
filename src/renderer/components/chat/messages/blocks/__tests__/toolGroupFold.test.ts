@@ -1,10 +1,11 @@
 import type { TFunction } from 'i18next'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 
 import type { ToolCallIdentity, ToolCallView, ToolExecutionState } from '../../tools/model/toolCallView'
 import type { ToolRenderItem } from '../../tools/toolResponse'
+import { clearShellCommandProgramCache, seedShellCommandProgramCache } from '../shellCommandProgram'
 import {
   canMergeToolSubFolds,
   foldToolItems,
@@ -74,7 +75,14 @@ function makeItem(
 }
 
 describe('toolGroupFold', () => {
+  afterEach(() => clearShellCommandProgramCache())
+
   it('keeps singletons ungrouped and merges adjacent explore, web, same-server MCP, and same-program Bash calls', () => {
+    seedShellCommandProgramCache([
+      { command: 'git status', result: { program: 'git', detail: 'status' } },
+      { command: 'cd /repo && git diff', result: { program: 'git', detail: 'diff' } },
+      { command: 'pnpm test', result: { program: 'pnpm', detail: 'test' } }
+    ])
     const folds = foldToolItems([
       makeItem('r1', { canonical: { kind: 'read', filePath: 'src/a.ts' } }),
       makeItem('g1', { canonical: { kind: 'grep', pattern: 'foo' } }),
@@ -151,6 +159,11 @@ describe('toolGroupFold', () => {
   })
 
   it('never folds errors, approvals, denials, aborts, background shells, running shells, or mixed shell chains', () => {
+    seedShellCommandProgramCache([
+      { command: 'git status', result: { program: 'git', detail: 'status' } },
+      { command: 'git diff', result: { program: 'git', detail: 'diff' } },
+      { command: 'pnpm lint && git status', result: null }
+    ])
     const backgroundItem = makeItem('bg1', { name: 'Bash', canonical: { kind: 'shell', command: 'git status' } })
     const folds = foldToolItems(
       [

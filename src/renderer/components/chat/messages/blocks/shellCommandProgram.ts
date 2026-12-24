@@ -1,515 +1,225 @@
-export interface ShellCommandProgram {
-  /** Normalized executable name (basename without `.exe`/`.cmd`/`.bat`, lowercased), e.g. `git`, `pnpm`, `rg`. */
-  readonly program: string
-  /** Compact distinguishing subcommand or target preview, e.g. `status`, `test:renderer`, `ui-capture.md`. */
-  readonly detail?: string
+import { useEffect, useState } from 'react'
+
+import { ipcApi } from '@renderer/ipc'
+import type { ShellCommandProgram } from '@shared/ipc/schemas/toolResult'
+
+export type { ShellCommandProgram }
+export type ShellCommandDialect = 'bash' | 'powershell'
+
+export interface ShellCommandClassificationInput {
+  readonly command: string
+  readonly dialect?: ShellCommandDialect
 }
 
-type Token = { kind: 'word'; value: string; quoted: boolean } | { kind: 'op'; value: string }
+const MAX_CACHE_ENTRIES = 2000
+const MAX_BATCH_SIZE = 128
 
-const CONTROL_KEYWORDS = new Set([
-  'if',
-  'then',
-  'else',
-  'elif',
-  'fi',
-  'for',
-  'while',
-  'until',
-  'do',
-  'done',
-  'case',
-  'esac',
-  'select',
-  'function',
-  'coproc',
-  '{',
-  '}',
-  '!',
-  '[[',
-  '['
-])
+const cache = new Map<string, ShellCommandProgram | null>()
+const pending = new Map<string, { command: string; dialect: ShellCommandDialect }>()
+const inflight = new Map<string, Promise<void>>()
+const missWaiters = new Set<() => void>()
+let pendingFlushPromise: Promise<void> | undefined
 
-const OPAQUE_SHELL_INTERPRETERS = new Set([
-  'sh',
-  'bash',
-  'zsh',
-  'dash',
-  'ksh',
-  'ash',
-  'fish',
-  'cmd',
-  'powershell',
-  'pwsh',
-  'source',
-  '.'
-])
-
-const DIRECTORY_CHANGE_COMMANDS = new Set(['cd', 'pushd'])
-
-const SUBCOMMAND_CLIS = new Set([
-  'git',
-  'gh',
-  'pnpm',
-  'npm',
-  'yarn',
-  'bun',
-  'cargo',
-  'go',
-  'docker',
-  'kubectl',
-  'uv',
-  'poetry',
-  'pip',
-  'pip3',
-  'brew',
-  'mise',
-  'lark-cli',
-  'systemctl',
-  'launchctl'
-])
-
-const FILE_ORIENTED_CLIS = new Set(['sed', 'awk', 'cat', 'head', 'tail', 'ls', 'wc', 'stat', 'file', 'nl', 'bat'])
-const SEARCH_CLIS = new Set(['rg', 'grep', 'egrep', 'fgrep', 'ag', 'ack', 'fd', 'find'])
-
-const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/
-const REDIR_TOKEN_RE = /^(?:\d+)?(?:>>?|<<?|<>&|>&\d*|\d*>&\d+|&>>?)$/
-const INLINE_REDIR_RE = /^(?:\d+)?(?:>>?|<|&>>?)\S+/
-const ENV_VALUE_FLAGS = new Set(['-u', '-C', '--unset', '--chdir'])
-const TIMEOUT_VALUE_FLAGS = new Set(['-s', '-k', '--signal', '--kill-after'])
-const NPX_VALUE_FLAGS = new Set(['-p', '--package', '-c', '--call'])
-const SUBCOMMAND_VALUE_FLAGS = new Set([
-  '-C',
-  '-c',
-  '--git-dir',
-  '--work-tree',
-  '--dir',
-  '--filter',
-  '-F',
-  '--prefix',
-  '-R',
-  '--repo',
-  '-n',
-  '--namespace',
-  '-f',
-  '--file',
-  '-p',
-  '--profile'
-])
-const SEARCH_VALUE_FLAGS = new Set(['-g', '-t', '-T', '-A', '-B', '-C', '-m', '--glob', '--type', '--type-not', '-f'])
-const FILE_CLI_VALUE_FLAGS = new Set(['-n', '-c', '-f', '-F', '-v', '-d'])
-
-const MAX_DETAIL_LENGTH = 28
-
-function normalizeExecutableName(raw: string): string {
-  const normalized = raw.replaceAll('\\', '/')
-  const base = normalized.slice(normalized.lastIndexOf('/') + 1)
-  return base.replace(/\.(?:exe|cmd|bat|ps1)$/i, '').toLowerCase()
+function makeCacheKey(command: string, dialect: ShellCommandDialect): string {
+  return `${dialect}\0${command}`
 }
 
-function truncateDetail(value: string): string {
-  const trimmed = value.trim()
-  if (trimmed.length <= MAX_DETAIL_LENGTH) return trimmed
-  return `${trimmed.slice(0, MAX_DETAIL_LENGTH - 1)}…`
+function cacheGet(key: string): ShellCommandProgram | null | undefined {
+  if (!cache.has(key)) return undefined
+  const value = cache.get(key)!
+  cache.delete(key)
+  cache.set(key, value)
+  return value
 }
 
-function pathBasename(value: string): string {
-  const cleaned = value.trim().replaceAll('\\', '/').replace(/\/+$/u, '')
-  if (!cleaned) return ''
-  const slash = cleaned.lastIndexOf('/')
-  return slash >= 0 ? cleaned.slice(slash + 1) : cleaned
+function cacheSet(key: string, value: ShellCommandProgram | null): void {
+  if (cache.has(key)) cache.delete(key)
+  cache.set(key, value)
+  if (cache.size > MAX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
+  }
 }
 
-function tokenizeShell(command: string): Token[] | undefined {
-  const tokens: Token[] = []
-  let i = 0
-  const len = command.length
+function scheduleFlush(): Promise<void> {
+  if (pendingFlushPromise) return pendingFlushPromise
 
-  while (i < len) {
-    const ch = command[i]
-    if (ch === ' ' || ch === '\t') {
-      i++
-      continue
-    }
-    if (ch === '\r' || ch === '\n') return undefined
+  pendingFlushPromise = new Promise<void>((resolve) => {
+    queueMicrotask(() => {
+      const batchPromise = pendingFlushPromise
+      pendingFlushPromise = undefined
+      const entries = [...pending.entries()]
+      pending.clear()
 
-    // Comments end the line.
-    if (ch === '#') break
-
-    // Reject subshells, heredocs, and process substitutions conservatively.
-    if (ch === '(' || ch === ')') return undefined
-    if (ch === '<' && command[i + 1] === '<') return undefined
-    if ((ch === '<' || ch === '>') && command[i + 1] === '(') return undefined
-
-    // Two-char control/pipe operators.
-    const two = command.slice(i, i + 2)
-    if (two === '&&' || two === '||' || two === '|&' || two === ';;') {
-      if (two === ';;') return undefined
-      tokens.push({ kind: 'op', value: two })
-      i += 2
-      continue
-    }
-    if (ch === '|' || ch === ';') {
-      tokens.push({ kind: 'op', value: ch })
-      i++
-      continue
-    }
-    if (ch === '&') {
-      // Allow `&>` / `&>>` redirections; reject background `&`.
-      if (command[i + 1] !== '>') return undefined
-    }
-
-    let word = ''
-    let quoted = false
-    while (i < len) {
-      const c = command[i]
-      if (c === ' ' || c === '\t') break
-      if (c === '\r' || c === '\n') return undefined
-      if (c === '|' || c === ';' || c === '(' || c === ')') break
-      if (c === '&' && command[i + 1] === '&') break
-      if (c === '&' && command[i + 1] !== '>' && !word.endsWith('>')) return undefined
-      if (c === '<' && command[i + 1] === '<') return undefined
-
-      if (c === "'") {
-        quoted = true
-        i++
-        const start = i
-        while (i < len && command[i] !== "'") i++
-        if (i >= len) return undefined
-        word += command.slice(start, i)
-        i++
-        continue
+      if (batchPromise) {
+        for (const [key] of entries) inflight.set(key, batchPromise)
       }
 
-      if (c === '"') {
-        quoted = true
-        i++
-        while (i < len && command[i] !== '"') {
-          if (command[i] === '\\' && i + 1 < len) {
-            const next = command[i + 1]
-            if (next === '"' || next === '\\' || next === '$' || next === '`') {
-              word += next
-              i += 2
-              continue
+      const run = async () => {
+        let resolvedNonNull = false
+        for (let offset = 0; offset < entries.length; offset += MAX_BATCH_SIZE) {
+          const chunk = entries.slice(offset, offset + MAX_BATCH_SIZE)
+          try {
+            const results = await ipcApi.request('tool_result.classify_shell_commands', {
+              commands: chunk.map(([, item]) => item)
+            })
+            for (let i = 0; i < chunk.length; i++) {
+              const [key] = chunk[i]
+              const value = results[i] ?? null
+              if (value) resolvedNonNull = true
+              cacheSet(key, value)
             }
+          } catch {
+            // Leave entries uncached if IPC is unavailable (e.g. non-Electron test hosts).
+          } finally {
+            for (const [key] of chunk) inflight.delete(key)
           }
-          if (command[i] === '\r' || command[i] === '\n') return undefined
-          word += command[i]
-          i++
         }
-        if (i >= len) return undefined
-        i++
-        continue
-      }
-
-      if (c === '$' && command[i + 1] === "'") {
-        quoted = true
-        i += 2
-        while (i < len && command[i] !== "'") {
-          if (command[i] === '\\' && i + 1 < len) {
-            word += command[i + 1]
-            i += 2
-            continue
-          }
-          word += command[i]
-          i++
+        if (resolvedNonNull && missWaiters.size > 0) {
+          const waiters = [...missWaiters]
+          missWaiters.clear()
+          for (const notify of waiters) notify()
         }
-        if (i >= len) return undefined
-        i++
-        continue
+        resolve()
       }
 
-      if (c === '\\' && i + 1 < len) {
-        word += command[i + 1]
-        i += 2
-        continue
-      }
+      void run()
+    })
+  })
 
-      word += c
-      i++
-    }
-
-    if (word.length > 0 || quoted) {
-      tokens.push({ kind: 'word', value: word, quoted })
-    }
-  }
-
-  return tokens
+  return pendingFlushPromise
 }
 
-function stripRedirections(words: readonly { value: string; quoted: boolean }[]): { value: string; quoted: boolean }[] {
-  const result: { value: string; quoted: boolean }[] = []
-  for (let i = 0; i < words.length; i++) {
-    const token = words[i]
-    if (!token.quoted && REDIR_TOKEN_RE.test(token.value)) {
-      // Standalone redirection operator consumes the next word unless it already contains `&fd` (e.g. `2>&1`).
-      if (!/&\d+$/.test(token.value) && i + 1 < words.length) i++
-      continue
-    }
-    if (!token.quoted && INLINE_REDIR_RE.test(token.value)) {
-      continue
-    }
-    result.push(token)
-  }
-  return result
+export function hasCachedShellCommandProgram(
+  command: string | undefined,
+  dialect: ShellCommandDialect = 'bash'
+): boolean {
+  const trimmed = command?.trim()
+  if (!trimmed) return true
+  return cache.has(makeCacheKey(trimmed, dialect))
 }
 
-function unwrapPrefixWords(
-  words: readonly { value: string; quoted: boolean }[]
-): readonly { value: string; quoted: boolean }[] {
-  let idx = 0
-
-  while (idx < words.length) {
-    // Strip leading env assignments (`FOO=bar`).
-    while (idx < words.length && !words[idx].quoted && ENV_ASSIGNMENT_RE.test(words[idx].value)) {
-      idx++
-    }
-    if (idx >= words.length) break
-
-    const rawHead = words[idx].value
-    const head = normalizeExecutableName(rawHead)
-
-    if (head === 'env') {
-      idx++
-      while (idx < words.length) {
-        const w = words[idx]
-        if (!w.quoted && w.value === '--') {
-          idx++
-          break
-        }
-        if (!w.quoted && ENV_VALUE_FLAGS.has(w.value)) {
-          idx += 2
-          continue
-        }
-        if (!w.quoted && (w.value.startsWith('-') || ENV_ASSIGNMENT_RE.test(w.value))) {
-          idx++
-          continue
-        }
-        break
-      }
-      continue
-    }
-
-    if (head === 'time' || head === 'nohup') {
-      idx++
-      while (idx < words.length && !words[idx].quoted && words[idx].value.startsWith('-')) idx++
-      continue
-    }
-
-    if (head === 'command') {
-      const next = words[idx + 1]?.value
-      if (next === '-v' || next === '-V') break
-      idx++
-      while (idx < words.length && !words[idx].quoted && words[idx].value.startsWith('-')) {
-        if (words[idx].value === '--') {
-          idx++
-          break
-        }
-        idx++
-      }
-      continue
-    }
-
-    if (head === 'nice') {
-      idx++
-      while (idx < words.length && !words[idx].quoted && words[idx].value.startsWith('-')) {
-        if (words[idx].value === '-n') {
-          idx += 2
-          continue
-        }
-        idx++
-      }
-      continue
-    }
-
-    if (head === 'timeout' || head === 'gtimeout') {
-      idx++
-      while (idx < words.length && !words[idx].quoted && words[idx].value.startsWith('-')) {
-        if (TIMEOUT_VALUE_FLAGS.has(words[idx].value)) {
-          idx += 2
-          continue
-        }
-        idx++
-      }
-      // Consume duration argument.
-      if (idx < words.length) idx++
-      continue
-    }
-
-    if (head === 'mise' && (words[idx + 1]?.value === 'exec' || words[idx + 1]?.value === 'x')) {
-      const sep = words.findIndex((w, pos) => pos > idx + 1 && !w.quoted && w.value === '--')
-      if (sep >= 0 && sep + 1 < words.length) {
-        idx = sep + 1
-        continue
-      }
-      break
-    }
-
-    if (head === 'npx' || head === 'pnpx' || head === 'bunx') {
-      idx++
-      while (idx < words.length && !words[idx].quoted && words[idx].value.startsWith('-')) {
-        if (words[idx].value === '--') {
-          idx++
-          break
-        }
-        if (NPX_VALUE_FLAGS.has(words[idx].value)) {
-          idx += 2
-          continue
-        }
-        idx++
-      }
-      continue
-    }
-
-    break
-  }
-
-  return words.slice(idx)
-}
-
-function extractDetail(program: string, args: readonly { value: string; quoted: boolean }[]): string | undefined {
-  if (!args.length) return undefined
-
-  if (SUBCOMMAND_CLIS.has(program)) {
-    for (let i = 0; i < args.length; i++) {
-      const arg = args[i]
-      if (!arg.quoted && arg.value === '--') continue
-      if (!arg.quoted && SUBCOMMAND_VALUE_FLAGS.has(arg.value)) {
-        i++
-        continue
-      }
-      if (!arg.quoted && arg.value.startsWith('-')) continue
-      if ((program === 'pnpm' || program === 'npm' || program === 'yarn' || program === 'bun') && i + 1 < args.length) {
-        if (arg.value === 'run' || arg.value === 'exec') {
-          const next = args[i + 1]
-          if (next && !next.value.startsWith('-')) return truncateDetail(next.value)
-        }
-      }
-      return truncateDetail(arg.value)
-    }
-    return undefined
-  }
-
-  if (SEARCH_CLIS.has(program)) {
-    for (let i = 0; i < args.length; i++) {
-      const arg = args[i]
-      if (!arg.quoted && arg.value === '--') continue
-      if (!arg.quoted && (arg.value === '-e' || arg.value === '--regexp')) {
-        const pattern = args[i + 1]?.value
-        return pattern ? truncateDetail(pattern) : undefined
-      }
-      if (!arg.quoted && SEARCH_VALUE_FLAGS.has(arg.value)) {
-        i++
-        continue
-      }
-      if (!arg.quoted && arg.value.startsWith('-')) continue
-      return truncateDetail(arg.value)
-    }
-    return undefined
-  }
-
-  if (FILE_ORIENTED_CLIS.has(program)) {
-    const positionals: string[] = []
-    for (let i = 0; i < args.length; i++) {
-      const arg = args[i]
-      if (!arg.quoted && arg.value === '--') continue
-      if (!arg.quoted && FILE_CLI_VALUE_FLAGS.has(arg.value)) {
-        i++
-        continue
-      }
-      if (!arg.quoted && arg.value.startsWith('-')) continue
-      positionals.push(arg.value)
-    }
-    if (!positionals.length) return undefined
-    // For `sed '1,120p' path/to/file.ts` or `awk '...' file.ts`, prefer the trailing file target.
-    const candidate =
-      (program === 'sed' || program === 'awk') && positionals.length >= 2
-        ? positionals[positionals.length - 1]
-        : positionals[0]
-    const base = pathBasename(candidate)
-    return base ? truncateDetail(base) : truncateDetail(candidate)
-  }
-
-  for (const arg of args) {
-    if (!arg.quoted && arg.value.startsWith('-')) continue
-    const base = /[\\/]/.test(arg.value) && !/^https?:\/\//i.test(arg.value) ? pathBasename(arg.value) : arg.value
-    return truncateDetail(base || arg.value)
+/**
+ * Synchronously reads a cached main-process tree-sitter shell classification.
+ * On a cache miss, schedules a microtask-batched IPC lookup and returns `undefined`.
+ */
+export function getCachedShellCommandProgram(
+  command: string | undefined,
+  dialect: ShellCommandDialect = 'bash',
+  enqueueOnMiss = true
+): ShellCommandProgram | undefined {
+  const trimmed = command?.trim()
+  if (!trimmed) return undefined
+  const key = makeCacheKey(trimmed, dialect)
+  const value = cacheGet(key)
+  if (value !== undefined) return value ?? undefined
+  if (enqueueOnMiss && !inflight.has(key) && !pending.has(key)) {
+    pending.set(key, { command: trimmed, dialect })
+    void scheduleFlush()
   }
   return undefined
 }
 
-function resolveSimpleCommand(
-  tokens: readonly Token[]
-): { program: string; detail?: string; isDirectoryChange: boolean } | undefined {
-  // Take the leftmost pipeline command (`git log | head -n 5` → `git`).
-  const pipeIndex = tokens.findIndex((t) => t.kind === 'op' && (t.value === '|' || t.value === '|&'))
-  const headTokens = pipeIndex >= 0 ? tokens.slice(0, pipeIndex) : tokens
-  const words = headTokens.filter((t): t is Extract<Token, { kind: 'word' }> => t.kind === 'word')
-  const cleaned = unwrapPrefixWords(stripRedirections(words))
-  if (!cleaned.length) return undefined
-
-  const rawCommand = cleaned[0].value
-  if (!rawCommand || CONTROL_KEYWORDS.has(rawCommand)) return undefined
-  if (rawCommand.startsWith('$') || rawCommand.includes('$(') || rawCommand.includes('`')) return undefined
-
-  const program = normalizeExecutableName(rawCommand)
-  if (!program || CONTROL_KEYWORDS.has(program) || OPAQUE_SHELL_INTERPRETERS.has(program)) return undefined
-
-  if (DIRECTORY_CHANGE_COMMANDS.has(program)) {
-    return { program, isDirectoryChange: true }
-  }
-
-  return {
-    program,
-    detail: extractDetail(program, cleaned.slice(1)),
-    isDirectoryChange: false
+/** Registers a one-shot callback invoked when the next non-null shell classification batch lands. */
+export function subscribeNextShellClassification(notify: () => void): () => void {
+  missWaiters.add(notify)
+  return () => {
+    missWaiters.delete(notify)
   }
 }
 
+export function hasPendingShellClassifications(): boolean {
+  return pending.size > 0 || inflight.size > 0
+}
+
 /**
- * Synchronously extracts the primary executable of a single-program shell command
- * (allowing leading `cd <dir> &&`, env assignments, transparent wrappers, pipelines,
- * and chained invocations of the exact same executable).
- * Returns `undefined` conservatively for multi-line scripts, control flow, mixed
- * executables across `&&`/`;`, or opaque shell wrappers like `bash -c`.
+ * Batch-preheats shell command classifications via main-process tree-sitter IPC.
+ * Resolves to `true` if any previously uncached command produced a non-null program.
  */
-export function extractShellCommandProgram(command: string | undefined): ShellCommandProgram | undefined {
-  const trimmed = command?.trim()
-  if (!trimmed) return undefined
+export async function preheatShellCommandPrograms(
+  inputs: readonly ShellCommandClassificationInput[]
+): Promise<boolean> {
+  const keysToWait: string[] = []
+  let needsPendingFlush = false
 
-  const tokens = tokenizeShell(trimmed)
-  if (!tokens?.length) return undefined
-
-  // Split into chain segments by `&&`, `||`, `;`.
-  const segments: Token[][] = []
-  let current: Token[] = []
-  for (const token of tokens) {
-    if (token.kind === 'op' && (token.value === '&&' || token.value === '||' || token.value === ';')) {
-      if (current.length) segments.push(current)
-      current = []
-    } else {
-      current.push(token)
-    }
-  }
-  if (current.length) segments.push(current)
-  if (!segments.length) return undefined
-
-  let program: string | undefined
-  let detail: string | undefined
-
-  for (const segment of segments) {
-    const resolved = resolveSimpleCommand(segment)
-    if (!resolved) return undefined
-    if (resolved.isDirectoryChange) continue
-    if (program === undefined) {
-      program = resolved.program
-      detail = resolved.detail
-    } else if (program !== resolved.program) {
-      return undefined
-    } else if (!detail && resolved.detail) {
-      detail = resolved.detail
+  for (const input of inputs) {
+    const trimmed = input.command.trim()
+    if (!trimmed) continue
+    const dialect = input.dialect ?? 'bash'
+    const key = makeCacheKey(trimmed, dialect)
+    if (cache.has(key)) continue
+    keysToWait.push(key)
+    if (pending.has(key)) {
+      needsPendingFlush = true
+    } else if (!inflight.has(key)) {
+      pending.set(key, { command: trimmed, dialect })
+      needsPendingFlush = true
     }
   }
 
-  return program ? { program, ...(detail ? { detail } : {}) } : undefined
+  if (!keysToWait.length) return false
+
+  const waits = new Set<Promise<void>>()
+  if (needsPendingFlush) waits.add(scheduleFlush())
+  for (const key of keysToWait) {
+    const existing = inflight.get(key)
+    if (existing) waits.add(existing)
+  }
+  await Promise.all(waits)
+
+  return keysToWait.some((key) => Boolean(cache.get(key)))
+}
+
+/**
+ * Preheats shell classifications scoped strictly to the provided commands and
+ * bumps a local revision only when one of those commands resolves to a foldable program.
+ */
+export function usePreheatedShellPrograms(inputs: readonly ShellCommandClassificationInput[]): number {
+  const [revision, setRevision] = useState(0)
+
+  const missingKey = inputs
+    .map((item) => {
+      const trimmed = item.command.trim()
+      if (!trimmed) return ''
+      const dialect = item.dialect ?? 'bash'
+      const key = makeCacheKey(trimmed, dialect)
+      return cache.has(key) ? '' : key
+    })
+    .filter(Boolean)
+    .join('\n')
+
+  useEffect(() => {
+    if (!missingKey) return
+    let cancelled = false
+    void preheatShellCommandPrograms(inputs).then((changed) => {
+      if (!cancelled && changed) setRevision((value) => value + 1)
+    })
+    return () => {
+      cancelled = true
+    }
+    // `missingKey` captures the exact uncached command/dialect set for this render.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [missingKey])
+
+  return revision
+}
+
+/** Test helper: pre-populate the synchronous shell classification cache. */
+export function seedShellCommandProgramCache(
+  entries: ReadonlyArray<{ command: string; dialect?: ShellCommandDialect; result: ShellCommandProgram | null }>
+): void {
+  for (const { command, dialect = 'bash', result } of entries) {
+    const trimmed = command.trim()
+    if (!trimmed) continue
+    cacheSet(makeCacheKey(trimmed, dialect), result)
+  }
+}
+
+/** Test helper: clear cached and pending shell classifications. */
+export function clearShellCommandProgramCache(): void {
+  cache.clear()
+  pending.clear()
+  inflight.clear()
+  missWaiters.clear()
+  pendingFlushPromise = undefined
 }

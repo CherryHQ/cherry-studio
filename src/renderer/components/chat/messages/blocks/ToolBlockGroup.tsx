@@ -14,7 +14,13 @@ import { useBackgroundShellPartMatcher } from './BackgroundShellContext'
 import BlockErrorFallback from './BlockErrorFallback'
 import { ToolPartScopeProvider, useMessagePartsScopeId } from './MessagePartsContext'
 import { ProcessDisclosure } from './MessageProcessGroup'
-import { foldToolItems, formatToolSubFoldDisplay, type ToolSubFoldSummary } from './toolGroupFold'
+import { type ShellCommandClassificationInput, usePreheatedShellPrograms } from './shellCommandProgram'
+import {
+  extractClassifiableShellInput,
+  foldToolItems,
+  formatToolSubFoldDisplay,
+  type ToolSubFoldSummary
+} from './toolGroupFold'
 
 // A split or promotion can move the focused row between React parents in one commit.
 const movingFocus = new WeakMap<Document, { id: string; index: number }>()
@@ -130,9 +136,19 @@ export const ToolSubFold = React.memo(function ToolSubFold({
 
 export const ToolBlockGroupContent = React.memo(function ToolBlockGroupContent({ items }: { items: ToolRenderItem[] }) {
   const isBackgroundPart = useBackgroundShellPartMatcher()
+  const shellInputs = React.useMemo(() => {
+    const inputs: ShellCommandClassificationInput[] = []
+    for (const item of items) {
+      const shell = extractClassifiableShellInput(item.view, !!item.part && isBackgroundPart(item.part))
+      if (shell) inputs.push(shell)
+    }
+    return inputs
+  }, [isBackgroundPart, items])
+  const shellRevision = usePreheatedShellPrograms(shellInputs)
   const folds = React.useMemo(
     () => foldToolItems(items, (item) => !!item.part && isBackgroundPart(item.part)),
-    [isBackgroundPart, items]
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- re-evaluate folds once main-process tree-sitter classification lands
+    [isBackgroundPart, items, shellRevision]
   )
   return (
     <div className="tool-block-group-content flex w-full flex-col gap-2">

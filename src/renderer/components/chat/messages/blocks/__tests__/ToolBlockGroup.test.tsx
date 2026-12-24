@@ -1,13 +1,15 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { ipcApi } from '@renderer/ipc'
 
 import { type ToolCallIdentity, type ToolCallView, type ToolExecutionState } from '../../tools/model/toolCallView'
 import type { ToolRenderItem } from '../../tools/toolResponse'
 import type { MessageListItem } from '../../types'
 import { MessagePartsScopeProvider } from '../MessagePartsContext'
 import MessageProcessGroup from '../MessageProcessGroup'
+import { clearShellCommandProgramCache, seedShellCommandProgramCache } from '../shellCommandProgram'
 import { ToolBlockGroupContent } from '../ToolBlockGroup'
 
 vi.mock('@renderer/components/ErrorBoundary', () => ({
@@ -103,6 +105,8 @@ function makeItem(
 }
 
 describe('ToolBlockGroupContent', () => {
+  afterEach(() => clearShellCommandProgramCache())
+
   it('folds consecutive same-type reads lazily without printing intent and leaves singletons ungrouped', () => {
     const call = (id: string, name: string, input: Record<string, unknown> = {}) => makeItem(id, { name, input })
     render(
@@ -136,6 +140,11 @@ describe('ToolBlockGroupContent', () => {
   })
 
   it('folds adjacent read/search exploration and same-program Bash calls while keeping edits, errors, and running Bash standalone', () => {
+    seedShellCommandProgramCache([
+      { command: 'git status', result: { program: 'git', detail: 'status' } },
+      { command: 'cd /repo && git diff', result: { program: 'git', detail: 'diff' } },
+      { command: 'git log', result: { program: 'git', detail: 'log' } }
+    ])
     const call = (
       id: string,
       name: string,
@@ -171,6 +180,36 @@ describe('ToolBlockGroupContent', () => {
       'Read',
       'Read'
     ])
+  })
+
+  it('preheats uncached shell commands via main-process IPC and folds matching programs automatically', async () => {
+    const spy = vi.spyOn(ipcApi, 'request').mockResolvedValueOnce([
+      { program: 'git', detail: 'status' },
+      { program: 'git', detail: 'diff' }
+    ] as never)
+
+    render(
+      <ToolBlockGroupContent
+        items={[
+          makeItem('g1', { name: 'Bash', phase: 'done', input: { command: 'bash -lc "git status"' } }),
+          makeItem('g2', { name: 'Bash', phase: 'done', input: { command: 'cd /repo && git diff' } })
+        ]}
+      />
+    )
+
+    await waitFor(() => {
+      const trigger = screen.getByTestId('tool-subfold-trigger')
+      expect(trigger).toHaveTextContent('Ran 2 git commands')
+      expect(trigger).toHaveTextContent('status, diff')
+    })
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy).toHaveBeenCalledWith('tool_result.classify_shell_commands', {
+      commands: [
+        { command: 'bash -lc "git status"', dialect: 'bash' },
+        { command: 'cd /repo && git diff', dialect: 'bash' }
+      ]
+    })
+    spy.mockRestore()
   })
 })
 
