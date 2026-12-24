@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-23-local-model-lifecycle.md
+2026-12-23-local-model-lifecycle.md: ea6c5e94ed7b56a9a61e264e3801273345e66197
+2026-12-23-local-model-lifecycle.zh.md: 1c463bd33688a4ab704a8d8d61fb838d9ddc12fd

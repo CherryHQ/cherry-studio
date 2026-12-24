@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import path, { basename, resolve as resolvePath } from 'node:path'
 
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as LifecycleModule from '@main/core/lifecycle'
@@ -64,6 +65,7 @@ const {
   deleteKnowledgeItemFilesBestEffortMock,
   fsLstatMock,
   fsStatMock,
+  deleteMaterialsMock,
   listMaterialUnitsMock,
   storeSearchMock,
   getMaterialByRelativePathMock,
@@ -110,6 +112,7 @@ const {
   deleteKnowledgeItemFilesBestEffortMock: vi.fn(),
   fsLstatMock: vi.fn(),
   fsStatMock: vi.fn(),
+  deleteMaterialsMock: vi.fn(),
   listMaterialUnitsMock: vi.fn(),
   storeSearchMock: vi.fn(),
   getMaterialByRelativePathMock: vi.fn(),
@@ -138,6 +141,7 @@ vi.mock('@application', async () => {
     },
     KnowledgeVectorStoreService: {
       getIndexStore: getIndexStoreMock,
+      getIndexStoreIfExists: getIndexStoreMock,
       deleteStore: deleteStoreMock
     },
     AiService: {
@@ -415,6 +419,7 @@ describe('KnowledgeService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
     createdItemBaseIds.clear()
     knowledgeBaseCreateMock.mockReturnValue(createBase())
     knowledgeBaseDeleteMock.mockReturnValue(undefined)
@@ -478,11 +483,13 @@ describe('KnowledgeService', () => {
     getJobMock.mockResolvedValue(null)
     listMock.mockResolvedValue([])
     getIndexStoreMock.mockReturnValue({
+      deleteMaterials: deleteMaterialsMock,
       search: storeSearchMock,
       listMaterialUnits: listMaterialUnitsMock,
       getMaterialByRelativePath: getMaterialByRelativePathMock,
       readMaterialContent: readMaterialContentMock
     })
+    deleteMaterialsMock.mockResolvedValue(undefined)
     listMaterialUnitsMock.mockReturnValue([])
     storeSearchMock.mockResolvedValue([])
     getMaterialByRelativePathMock.mockResolvedValue(null)
@@ -1411,6 +1418,40 @@ describe('KnowledgeService', () => {
     )
   })
 
+  describe.each([
+    ['zh-CN', '知识库文件已存在：'],
+    ['en-US', 'Knowledge file already exists: ']
+  ] as const)('processed file conflicts in %s', (language, prefix) => {
+    beforeEach(() => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', language)
+      knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
+      knowledgeItemGetByIdMock.mockReturnValueOnce(
+        createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
+      )
+    })
+
+    it('reports the relative path reserved by another item', async () => {
+      knowledgeItemGetItemsByBaseIdMock.mockReturnValue([
+        createFileItem('file-2', 'kb-1', resolvePath('/docs/source.md'), 'completed')
+      ])
+
+      await expect(ingestionOf(new KnowledgeService()).scheduleItem('kb-1', 'file-1')).rejects.toMatchObject({
+        message: prefix + 'source.md'
+      })
+      expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
+    })
+
+    it('reports the full path of an existing file on disk', async () => {
+      knowledgeItemGetItemsByBaseIdMock.mockReturnValue([])
+      fsLstatMock.mockResolvedValueOnce({})
+
+      await expect(ingestionOf(new KnowledgeService()).scheduleItem('kb-1', 'file-1')).rejects.toMatchObject({
+        message: prefix + knowledgeDataPath('kb-1', 'raw', 'source.md')
+      })
+      expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
+    })
+  })
+
   it('throws when a file’s processed-markdown name collides with an existing note snapshot', async () => {
     const service = new KnowledgeService()
     const processingFile = createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
@@ -1620,6 +1661,7 @@ describe('KnowledgeService', () => {
     ).ingestionService
     await ingestionService.scheduleItem('kb-1', 'file-1', 'reindex-job', { forceFileReprocess: true })
 
+    expect(deleteMaterialsMock).toHaveBeenCalledWith(['file-1'])
     expect(knowledgeItemClearIndexedRelativePathMock).toHaveBeenCalledWith('file-1')
     // Nothing reserves source.md once the pin is gone, so its bytes must go too or a later
     // import of that name collides with an orphan.
@@ -1659,7 +1701,9 @@ describe('KnowledgeService', () => {
     await ingestionService.scheduleItem('kb-1', 'file-1', 'reindex-job', { forceFileReprocess: true })
 
     // The processor rewrites source.md in place, so the pin still describes the refreshed file;
-    // clearing it here would strand the check handler's availability guard on a live artifact.
+    // clearing it here would strand the check handler's availability guard on a live artifact,
+    // and its stored vectors must remain available for reuse.
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
     expect(knowledgeItemClearIndexedRelativePathMock).not.toHaveBeenCalled()
     expect(fileProcessingStartTaskMock).toHaveBeenCalledWith(
       expect.objectContaining({

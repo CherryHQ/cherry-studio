@@ -5,7 +5,7 @@ import {
   readNegotiatedAcpUsage,
   type AcpSubscriptionUsageReader
 } from '@cherrystudio/agent-runtime-acp/v1'
-import { withStartupSignal } from '@cherrystudio/agent-runtime/stdio'
+import { spawnLocalAgentStdio, withStartupSignal } from '@cherrystudio/agent-runtime/stdio'
 import type { CliAuthCommandSpec } from '@main/services/localRuntime'
 import { mergeEnvironment } from '@main/utils/env'
 import {
@@ -16,7 +16,6 @@ import {
   type LocalAgentRuntime
 } from '@shared/ai/localAgent'
 
-import { spawnLocalAgentStdio } from '../stdioProcess'
 import type { LocalRuntimeConnectInput } from '../types'
 import { resolveAcpLaunch } from './acpLaunch'
 import { AcpManagement, authenticateLocalAcp } from './AcpManagement'
@@ -157,9 +156,9 @@ async function readAcpSubscriptionUsage(
 
 export function bindAccount(config: LocalAgentConfiguration): RuntimeAccountAccess {
   const cwd = application.getPath('cherry.bin')
-  const preset = acpPreset(config.presetId)
-  const usePreset = usesPresetAcpLaunch(config)
-  const account = usePreset ? preset?.account : undefined
+  const target = usesPresetAcpLaunch(config) ? acpPreset(config.presetId) : undefined
+  const usage = target?.subscriptionUsage
+  const account = target?.account
   return {
     ...(account && {
       async readAccount(signal) {
@@ -170,9 +169,7 @@ export function bindAccount(config: LocalAgentConfiguration): RuntimeAccountAcce
       }
     }),
     async readSubscriptionUsage(signal) {
-      const presetUsage = preset?.subscriptionUsage
-      if (config.sourceModelViaGateway || presetUsage === 'unsupported') return { status: 'unsupported' }
-      const usage = usePreset ? presetUsage : undefined
+      if (config.sourceModelViaGateway) return { status: 'unsupported' }
       if (!usage || usage.transport === 'acp') {
         return readAcpSubscriptionUsage(config, cwd, usage?.read ?? readNegotiatedAcpUsage, signal)
       }

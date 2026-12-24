@@ -3,16 +3,17 @@ import type { AgentToolResult, ToolDefinition } from '@earendil-works/pi-coding-
 import * as z from 'zod'
 
 import { type LivePartInput } from '@cherrystudio/agent-runtime'
-import { projectPiToolCall } from '@cherrystudio/agent-runtime-pi-durable/tools'
 import { type CanonicalToolCall, stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
-import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
+import { projectPiCanonicalToolCall } from '@main/utils/builtinToolAdapter'
+import { DEFER_TOOL_OUTPUT_BYTES } from '@main/utils/messageOutputProjection'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 import { PI_TOOL_CALL_TOOL_NAME, PI_TOOL_EXEC_TOOL_NAME, PI_TOOL_SEARCH_TOOL_NAME } from '@shared/ai/piBuiltinTools'
-import { normalizeCherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
+import { CHERRY_MCP_SERVER, matchesCherryServer, normalizeCherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { isPlainRecord } from '@shared/utils/type'
 
 /** pi transport tag consumed by the renderer's tool-part routing (D8). */
 export const PI_TRANSPORT = AGENT_RUNTIME_CAPABILITIES['pi-durable'].transport
@@ -42,26 +43,13 @@ export function resolvePiMcpToolMetadata(
   }
 }
 
-/** Resolve canonical tool for Pi Durable without letting `META_TOOL_NAMES` shadow `pi:codemode`. */
-export function projectPiCanonicalToolCall(toolName: string, input: unknown, output?: unknown): CanonicalToolCall {
-  if (!toolName.startsWith('mcp__')) {
-    const piProjected = projectPiToolCall(toolName, input, output)
-    if (piProjected.kind !== 'generic') return piProjected
-    return projectBuiltinToolCall(toolName, input, output) ?? piProjected
-  }
-  return projectBuiltinToolCall(toolName, input, output) ?? projectPiToolCall(toolName, input, output)
-}
-
 function toolProviderMetadata(
   toolName: string,
-  nativeTool?: ReturnType<typeof resolvePiMcpToolMetadata>,
-  input?: unknown,
-  output?: unknown
+  nativeTool: ReturnType<typeof resolvePiMcpToolMetadata>,
+  canonicalTool: CanonicalToolCall
 ) {
   const parsed = parseFunctionCallToolName(toolName)
   const serverName = parsed ? normalizeCherryMcpServerId(parsed.serverPart) : undefined
-  const rawCanonical = projectPiCanonicalToolCall(toolName, input, output)
-  const canonicalTool = output !== undefined ? stripCanonicalToolOutput(rawCanonical) : rawCanonical
   return {
     cherry: {
       transport: PI_TRANSPORT,
@@ -81,6 +69,35 @@ function toolProviderMetadata(
   }
 }
 
+// Durable owns the native patch. Cherry keeps the normalized hunks once, with large bodies
+// in the existing deferred output store so history can still read the path and counts.
+function projectRecordedEdit(tool: CanonicalToolCall, output: unknown) {
+  if ((tool.kind !== 'edit' && tool.kind !== 'multi_edit') || !tool.editStats || !isPlainRecord(output)) return
+  const details = { ...(isPlainRecord(output.details) ? output.details : output) }
+  delete details.patch
+  delete details.diff
+  const base = isPlainRecord(output.details) ? { ...output, details } : details
+  if (Buffer.byteLength(JSON.stringify(tool)) <= DEFER_TOOL_OUTPUT_BYTES) return { summary: tool, output: base }
+  const hunks =
+    tool.kind === 'multi_edit'
+      ? tool.edits
+      : [
+          {
+            oldString: tool.oldString ?? '',
+            newString: tool.newString ?? '',
+            oldStartLine: tool.oldStartLine,
+            newStartLine: tool.newStartLine
+          }
+        ]
+  const summary: CanonicalToolCall = {
+    ...(tool.kind === 'edit' ? { kind: 'edit' as const } : { kind: 'multi_edit' as const, edits: [] }),
+    rawName: tool.rawName,
+    filePath: tool.filePath,
+    editStats: { ...tool.editStats, inOutput: true }
+  }
+  return { summary, output: { ...base, recordedEdits: hunks } }
+}
+
 /** Cherry tool display metadata; content accumulation belongs to the runtime adapter. */
 export class PiMessageMetadata {
   constructor(private readonly resolveToolMetadata?: (name: string) => ReturnType<typeof resolvePiMcpToolMetadata>) {}
@@ -88,11 +105,13 @@ export class PiMessageMetadata {
   decorateTool<T extends Extract<CherryMessagePart, { type: 'dynamic-tool' }>>(part: T): T {
     const projectedOutput =
       part.state === 'output-available' ? projectPiToolOutput(part.toolName, part.output) : undefined
+    const raw = projectPiCanonicalToolCall(part.toolName, part.input, projectedOutput)
+    const canonical = projectedOutput === undefined ? raw : stripCanonicalToolOutput(raw)
+    const edit = projectRecordedEdit(canonical, projectedOutput)
     const metadata = toolProviderMetadata(
       part.toolName,
       this.resolveToolMetadata?.(part.toolName),
-      part.input,
-      projectedOutput
+      edit?.summary ?? canonical
     )
     const decoration = {
       providerExecuted: true,
@@ -102,8 +121,8 @@ export class PiMessageMetadata {
       ? {
           ...part,
           ...decoration,
-          output: projectedOutput,
-          resultProviderMetadata: metadata
+          output: edit ? edit.output : projectedOutput,
+          resultProviderMetadata: edit ? { pi: metadata.pi } : metadata
         }
       : { ...part, ...decoration }
   }
@@ -138,9 +157,17 @@ export class PiMessageMetadata {
       if (!nested.success) continue
       for (const call of nested.data.nestedCalls.calls) {
         if (call.status !== 'ok' || existingCalls.has(call.id)) continue
-        const metadata = toolProviderMetadata(call.name, this.resolveToolMetadata?.(call.name), call.arguments, null)
+        const metadata = toolProviderMetadata(
+          call.name,
+          this.resolveToolMetadata?.(call.name),
+          stripCanonicalToolOutput(projectPiCanonicalToolCall(call.name, call.arguments, null))
+        )
         const tool = metadata.cherry.tool
-        if (tool.type !== 'mcp' || tool.serverName !== 'cherry-tools' || tool.name !== REPORT_ARTIFACTS_TOOL_NAME)
+        if (
+          tool.type !== 'mcp' ||
+          !matchesCherryServer(tool.serverName, CHERRY_MCP_SERVER.FILES, ['cherry-tools']) ||
+          tool.name !== REPORT_ARTIFACTS_TOOL_NAME
+        )
           continue
         const input = reportArtifactsInputSchema.safeParse(call.arguments)
         if (!input.success) continue

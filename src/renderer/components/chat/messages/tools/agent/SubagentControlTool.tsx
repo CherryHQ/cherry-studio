@@ -2,10 +2,10 @@ import { ArrowUpRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import type { SubagentControlToolCall } from '@cherrystudio/agent-runtime/tools'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { cn } from '@renderer/utils/style'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
-import { PlaceholderShimmerText } from '../../blocks/PlaceholderShimmerText'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import type { ToolStatus } from '../shared/GenericTools'
@@ -107,26 +107,6 @@ function extractListTextLines(output: unknown): string[] | undefined {
   return lines.length > 0 ? lines : undefined
 }
 
-function getAgentStatePillClass(status: string): string {
-  switch (status.toLowerCase()) {
-    case 'completed':
-      return 'bg-success-subtle text-success-subtle-foreground'
-    case 'failed':
-    case 'error':
-    case 'declined':
-      return 'bg-error-subtle text-error-subtle-foreground'
-    case 'interrupted':
-    case 'stopped':
-      return 'bg-warning-subtle text-warning-subtle-foreground'
-    case 'running':
-    case 'in_progress':
-    case 'inprogress':
-      return 'bg-info-subtle text-info-subtle-foreground'
-    default:
-      return 'bg-background-subtle text-muted-foreground'
-  }
-}
-
 function getHeaderPreview(
   tool: SubagentControlToolCall,
   actionLabel: string,
@@ -172,15 +152,7 @@ function resolveControlErrorText(output: unknown, hasError?: boolean, toolStatus
   )
 }
 
-function SubagentControlLabel({
-  tool,
-  entries,
-  isWorking
-}: {
-  tool: SubagentControlToolCall
-  entries?: SubagentEntry[]
-  isWorking?: boolean
-}) {
+function SubagentControlLabel({ tool, entries }: { tool: SubagentControlToolCall; entries?: SubagentEntry[] }) {
   const { t } = useTranslation()
   const Icon = getSubagentControlActionIcon(tool.action)
   const actionLabel = t(getSubagentControlActionLabelKey(tool.action))
@@ -190,21 +162,8 @@ function SubagentControlLabel({
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-      {isWorking ? (
-        <PlaceholderShimmerText className="shrink-0 font-normal text-muted-foreground">
-          {actionLabel}
-        </PlaceholderShimmerText>
-      ) : (
-        <span className="shrink-0 font-medium text-foreground">{actionLabel}</span>
-      )}
-      {preview &&
-        (isWorking ? (
-          <PlaceholderShimmerText className="truncate font-normal text-muted-foreground">
-            {preview}
-          </PlaceholderShimmerText>
-        ) : (
-          <span className="truncate font-normal text-muted-foreground">{preview}</span>
-        ))}
+      <span className="shrink-0 font-normal text-muted-foreground">{actionLabel}</span>
+      {preview && <span className="truncate font-normal text-muted-foreground">{preview}</span>}
       {model && <span className="shrink-0 text-xs font-normal text-foreground-tertiary">· {model}</span>}
     </span>
   )
@@ -212,7 +171,7 @@ function SubagentControlLabel({
 
 function SubagentJumpAction({ tool, toolCallId }: { tool: SubagentControlToolCall; toolCallId?: string }) {
   const { t } = useTranslation()
-  const messageListActions = useOptionalMessageListActions()
+  const messageListActions = useOptionalMessageListActions('tool')
   if (!toolCallId || !tool.targetIds?.length || !messageListActions?.openAgentToolFlow) return null
 
   const flowTitle = tool.targetLabel?.trim() || tool.title?.trim() || t(getSubagentControlActionLabelKey(tool.action))
@@ -250,27 +209,25 @@ function SubagentEntryList({ entries }: { entries: SubagentEntry[] }) {
         return (
           <div key={entry.id} className="flex items-center justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
             <div className="flex min-w-0 flex-1 items-center gap-2">
-              <span
-                className={cn('truncate font-mono text-xs', working ? 'text-muted-foreground' : 'text-foreground')}
-                title={entry.id}>
-                {entry.id}
-              </span>
-              {entry.message &&
-                (working ? (
-                  <PlaceholderShimmerText className="truncate text-xs text-muted-foreground" title={entry.message}>
-                    {entry.message}
-                  </PlaceholderShimmerText>
-                ) : (
-                  <span className="truncate text-xs text-muted-foreground" title={entry.message}>
-                    {entry.message}
-                  </span>
-                ))}
+              <OverflowTitle title={entry.id}>
+                <span
+                  className={cn('truncate font-mono text-xs', working ? 'text-muted-foreground' : 'text-foreground')}>
+                  {entry.id}
+                </span>
+              </OverflowTitle>
+              {entry.message && (
+                <OverflowTitle title={entry.message}>
+                  <span className="truncate text-xs text-muted-foreground">{entry.message}</span>
+                </OverflowTitle>
+              )}
             </div>
             {entry.status && (
               <span
                 className={cn(
-                  'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium',
-                  getAgentStatePillClass(entry.status)
+                  'shrink-0 text-xs',
+                  ['failed', 'declined', 'error'].includes(entry.status.toLowerCase())
+                    ? 'text-error'
+                    : 'text-muted-foreground'
                 )}>
                 {entry.status}
               </span>
@@ -367,7 +324,7 @@ export function presentSubagentControlTool({
 
   return {
     key: `subagent_control:${tool.action}`,
-    header: <SubagentControlLabel tool={tool} entries={entries} isWorking={isWorking} />,
+    header: <SubagentControlLabel tool={tool} entries={entries} />,
     actions:
       toolCallId && tool.targetIds && tool.targetIds.length > 0 ? (
         <SubagentJumpAction tool={tool} toolCallId={toolCallId} />

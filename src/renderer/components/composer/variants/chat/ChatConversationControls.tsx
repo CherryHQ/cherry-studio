@@ -1,5 +1,5 @@
 import { Bot, ChevronDown } from 'lucide-react'
-import { useCallback, useState } from 'react'
+import { type Ref, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, EmojiIcon } from '@cherrystudio/ui'
@@ -9,8 +9,7 @@ import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/
 import {
   getProviderDisplayName,
   type ModelSelectorAlign,
-  type ModelSelectorFilter,
-  type ModelSelectorReasoningConfig
+  type ModelSelectorFilter
 } from '@renderer/components/ModelSelector'
 import { ModelSpeedControl, type ModelSpeedControlProps } from '@renderer/components/ModelSpeedControl'
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
@@ -47,7 +46,6 @@ export interface ChatModelControlProps {
   align?: ModelSelectorAlign
   compact?: boolean
   iconOnly?: boolean
-  reasoning?: ModelSelectorReasoningConfig
   speedControl?: Omit<ModelSpeedControlProps, 'side'>
   onModelSelect: (model: Model | undefined) => void
   onMentionedModelsSelect: (models: Model[]) => void
@@ -69,7 +67,6 @@ export function ChatModelControl({
   align = 'start',
   compact = false,
   iconOnly = false,
-  reasoning,
   speedControl,
   onModelSelect,
   onMentionedModelsSelect,
@@ -157,7 +154,6 @@ export function ChatModelControl({
           multiSelectMode={mentionedModelMultiSelectMode}
           onMultiSelectModeChange={handleMentionedModelMultiSelectModeChange}
           filter={chatModelFilter}
-          reasoning={reasoning}
           shortcut="chat.model.select"
           side={side}
           align={align}
@@ -193,7 +189,6 @@ export function ChatModelControl({
         value={model}
         onSelect={onModelSelect}
         filter={chatModelFilter}
-        reasoning={reasoning}
         shortcut="chat.model.select"
         side={side}
         align={align}
@@ -204,11 +199,9 @@ export function ChatModelControl({
             <span className={cn(compact ? 'max-w-40' : 'max-w-52', modelLabelClassName)} title={modelLabel}>
               {modelDisplayLabel}
             </span>
-            <ChevronDown
-              size={compact ? 13 : 14}
-              aria-hidden
-              className={cn('text-muted-foreground', iconOnly && model && 'hidden')}
-            />
+            {!compact && !(iconOnly && model) && (
+              <ChevronDown size={14} aria-hidden className="text-muted-foreground" />
+            )}
           </Button>
         }
       />
@@ -245,32 +238,33 @@ export interface ChatConversationControlsProps {
   onMentionedModelSelectorRestore: () => void
 }
 
-export function ChatConversationControls({
+export type ChatAssistantControlProps = Pick<
+  ChatConversationControlsProps,
+  | 'assistantId'
+  | 'assistantName'
+  | 'assistantEmoji'
+  | 'assistantAvatarSrc'
+  | 'shouldAutoSelectCreatedAssistant'
+  | 'assistantTriggerAction'
+  | 'side'
+  | 'iconOnly'
+  | 'onDialogCloseAutoFocus'
+  | 'onAssistantChange'
+> & { nameRef?: Ref<HTMLSpanElement> }
+
+export function ChatAssistantControl({
   assistantId,
   assistantName,
   assistantEmoji,
   assistantAvatarSrc,
-  model,
-  modelPending,
-  providers,
-  mentionedModels,
-  mentionedModelSelectorValue,
-  lockedMentionedModels,
-  mentionedModelMultiSelectMode,
-  selectModelLabel,
-  useMentionedModelSelector,
-  showModelControl = true,
   shouldAutoSelectCreatedAssistant,
   assistantTriggerAction = 'select',
   side,
   iconOnly = false,
+  nameRef,
   onDialogCloseAutoFocus,
-  onAssistantChange,
-  onModelSelect,
-  onMentionedModelsSelect,
-  onMentionedModelMultiSelectModeChange,
-  onMentionedModelSelectorRestore
-}: ChatConversationControlsProps) {
+  onAssistantChange
+}: ChatAssistantControlProps) {
   const { t } = useTranslation()
   const assistantIcon = assistantEmoji || getLeadingEmoji(assistantName)
   const triggerClassName = side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS
@@ -307,7 +301,9 @@ export function ChatConversationControls({
       aria-label={assistantTriggerAction === 'edit' ? `${t('assistants.edit.title')}: ${assistantName}` : undefined}
       onClick={assistantTriggerAction === 'edit' ? handleAssistantEdit : undefined}>
       {assistantAvatar}
-      <span className={cn('max-w-40', labelClassName)}>{assistantName}</span>
+      <span ref={nameRef} className={cn('max-w-40', labelClassName)}>
+        {assistantName}
+      </span>
       {assistantTriggerAction === 'select' && (
         <ChevronDown size={14} aria-hidden className={cn('text-muted-foreground', iconOnly && 'hidden')} />
       )}
@@ -330,6 +326,32 @@ export function ChatConversationControls({
           trigger={assistantTrigger}
         />
       )}
+    </>
+  )
+}
+
+export function ChatConversationControls({
+  model,
+  modelPending,
+  providers,
+  mentionedModels,
+  mentionedModelSelectorValue,
+  lockedMentionedModels,
+  mentionedModelMultiSelectMode,
+  selectModelLabel,
+  useMentionedModelSelector,
+  showModelControl = true,
+  onModelSelect,
+  onMentionedModelsSelect,
+  onMentionedModelMultiSelectModeChange,
+  onMentionedModelSelectorRestore,
+  ...assistantProps
+}: ChatConversationControlsProps) {
+  const { side, iconOnly = false } = assistantProps
+
+  return (
+    <>
+      <ChatAssistantControl {...assistantProps} />
       {showModelControl ? (
         <ChatModelControl
           model={model}

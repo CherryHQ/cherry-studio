@@ -16,8 +16,12 @@ export interface MessageDisclosureContextValue {
 
 const MessageDisclosureContext = createContext<MessageDisclosureContextValue | null>(null)
 
+export function useOptionalMessageDisclosure() {
+  return use(MessageDisclosureContext)
+}
+
 export function useMessageDisclosure(): MessageDisclosureContextValue {
-  const context = use(MessageDisclosureContext)
+  const context = useOptionalMessageDisclosure()
   if (!context) {
     throw new Error('useMessageDisclosure must be used within MessageDisclosure.Root')
   }
@@ -66,10 +70,7 @@ function Root({
           if (expanded === undefined) setUncontrolledExpanded(next)
           onExpandedChange?.(next)
         },
-        {
-          enterReadingMode: next,
-          ...(settleAfterMs !== undefined && { settleAfterMs })
-        }
+        { settleAfterMs }
       )
     },
     [expanded, onExpandedChange, setUncontrolledExpanded, settleAfterMs, withScrollAnchor]
@@ -86,7 +87,7 @@ function Root({
 
   return (
     <MessageDisclosureContext value={value}>
-      <div ref={anchorRef} className={cn('w-full max-w-full', className)} data-testid={testId}>
+      <div data-expands-down ref={anchorRef} className={cn('w-full max-w-full', className)} data-testid={testId}>
         {children}
       </div>
     </MessageDisclosureContext>
@@ -101,7 +102,7 @@ interface HeaderProps {
 
 function Header({ id, className, children }: HeaderProps) {
   return (
-    <div id={id} className={cn('flex max-w-full items-center gap-1.5', className)}>
+    <div id={id} className={cn('flex max-w-full items-center gap-1.5 select-none', className)}>
       {children}
     </div>
   )

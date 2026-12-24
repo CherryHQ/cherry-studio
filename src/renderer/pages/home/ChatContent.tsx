@@ -15,6 +15,7 @@ import { ConversationGreeting } from '@renderer/components/chat/shell/Conversati
 import { ConversationHandoff } from '@renderer/components/chat/shell/ConversationHandoff'
 import ConversationStageCenter from '@renderer/components/chat/shell/ConversationStageCenter'
 import { ConversationTopBarPortal } from '@renderer/components/chat/shell/ConversationTopBarPortal'
+import { shouldSuggestSubscriptionModel } from '@renderer/components/composer/subscriptionModelSuggestion'
 import type {
   ChatComposerResolvedContext,
   ChatContextUsageSource,
@@ -361,6 +362,10 @@ const ChatContentInner: FC<InnerProps> = ({
     }
     return { contextTokens, modelId }
   }, [activeNodeId, isHistoryStale, uiMessages])
+  const suggestSubscriptionModel = useMemo(
+    () => !isHistoryStale && shouldSuggestSubscriptionModel(runtime.messages, runtime.partsByMessageId),
+    [isHistoryStale, runtime.messages, runtime.partsByMessageId]
+  )
   const providerQuotaExhausted = useMemo(
     () => !isHistoryStale && endsWithProviderQuotaError(uiMessages, activeNodeId),
     [activeNodeId, isHistoryStale, uiMessages]
@@ -539,6 +544,7 @@ const ChatContentInner: FC<InnerProps> = ({
       assistantContext={assistantContext}
       providers={providers}
       onConversationControlsChange={handleConversationControlsChange}
+      suggestSubscriptionModel={suggestSubscriptionModel}
     />
   ) : (
     <ChatComposerSlot
@@ -557,6 +563,7 @@ const ChatContentInner: FC<InnerProps> = ({
       assistantContext={assistantContext}
       providers={providers}
       onConversationControlsChange={handleConversationControlsChange}
+      suggestSubscriptionModel={suggestSubscriptionModel}
     />
   )
   const placement = runtime.shouldRenderHomeComposer ? 'home' : 'docked'

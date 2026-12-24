@@ -5,6 +5,4 @@ export type CreateAgentSessionDefaults = {
   handoffDraft?: ChatComposerDraftCache
   agentId?: string | null
   workspace?: AgentSessionWorkspaceSource
-  workspaceId?: string
-  workspaceMode?: 'system'
 }

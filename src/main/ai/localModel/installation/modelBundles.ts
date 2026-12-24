@@ -1,0 +1,187 @@
+import { createHash } from 'node:crypto'
+
+import type { LocalModelRelease, BundleFile, ModelProvenance } from '@cherrystudio/provider-registry'
+import { bundledModelAssets } from '@cherrystudio/provider-registry/data'
+import type { PathKey } from '@main/core/paths/pathRegistry'
+import { type LocalLlmModel, localLlmModelFromRelease } from '@shared/data/presets/localLlm'
+import {
+  type BuiltinLocalModelBundleId,
+  type LocalModelBundleId,
+  type LocalModelHardwareVendor
+} from '@shared/data/presets/localModel'
+
+import { chatRuntime, type ChatBinding, type NativeBinding } from '../runtime/modelRuntime'
+
+/**
+ * A bundle groups the files installed, verified and removed together for one task.
+ */
+interface BundleBase {
+  id: LocalModelBundleId
+  /** Install root; every {@link BundleFile.relPath} resolves under it. */
+  installDirKey: PathKey
+  /** Optional per-model root segment under {@link installDirKey} to isolate model removal. */
+  rootSubdir?: string
+  /** Subdirectory of the install root the files actually live in. Present only where a
+   * loader dictates the layout — transformers.js resolves a model relative to the
+   * directory holding its `config.json`, and that directory is named after the repo. */
+  installSubdir?: string
+  /** A subdirectory an earlier release installed this bundle into. Still accepted so an
+   * upgrade never re-downloads, and lifted into {@link installSubdir} opportunistically.
+   * Removable once the upgrade window has passed. */
+  legacyInstallSubdir?: string
+  files: BundleFile[]
+  provenance?: ModelProvenance
+}
+
+type BuiltinBundle = BundleBase & NativeBinding
+
+export interface ChatBundle extends BundleBase, ChatBinding {
+  releaseId: string
+  release: LocalModelRelease
+  installDirKey: 'feature.llm.models'
+  rootSubdir: string
+  installSubdir: string
+  tunedFor?: LocalModelHardwareVendor
+}
+
+export type ModelBundle = BuiltinBundle | ChatBundle
+
+/**
+ * On-disk presence of a bundle. Derived from the filesystem on demand rather than
+ * recorded in a database: a stored flag drifts the moment a user clears the directory,
+ * and the recovery path for "DB says installed, disk disagrees" is worse than a scan.
+ *
+ * Scanning checks existence and {@link BundleFile.minBytes}, never sha256 — hashing
+ * ~700MB of weights on every status query would trade a correct answer for an unusable one.
+ * Checksums are enforced where the bytes arrive, in the download path.
+ */
+export type InstallState =
+  | { status: 'not_installed' }
+  | { status: 'incomplete'; missingFiles: string[] }
+  | { status: 'installed' }
+  | { status: 'unsupported' }
+
+export const LOCAL_MODEL_BUNDLES = {
+  'kokoro-multi-lang-v1.1': {
+    ...bundledModelAssets['kokoro-multi-lang-v1.1'],
+    installDirKey: 'feature.tts.kokoro',
+    runtime: { engine: 'sherpa-onnx', architecture: 'kokoro' }
+  },
+  'qwen3-asr-1.7b-8bit': {
+    ...bundledModelAssets['qwen3-asr-1.7b-8bit'],
+    installDirKey: 'feature.asr.qwen3',
+    runtime: { engine: 'mlx', architecture: 'qwen3-asr' }
+  },
+  'qwen3-tts-0.6b-customvoice-8bit': {
+    ...bundledModelAssets['qwen3-tts-0.6b-customvoice-8bit'],
+    installDirKey: 'feature.tts.qwen3',
+    runtime: { engine: 'mlx', architecture: 'qwen3-tts' }
+  },
+  'qwen3-embedding-0.6b': {
+    ...bundledModelAssets['qwen3-embedding-0.6b'],
+    installDirKey: 'feature.embedding.models',
+    // transformers.js loads a model from the directory holding its config.json, and
+    // earlier releases let it name that directory after the repo. Keeping the same layout
+    // is what lets existing installs upgrade without re-fetching 614MB.
+    installSubdir: 'onnx-community/Qwen3-Embedding-0.6B-ONNX',
+    // ModelScope downloads used to nest one more level, because transformers.js appends
+    // any revision that is not `main`.
+    legacyInstallSubdir: 'onnx-community/Qwen3-Embedding-0.6B-ONNX/master',
+    runtime: { engine: 'transformers', dtype: 'q8' }
+  },
+  'pp-ocrv6-medium': {
+    ...bundledModelAssets['pp-ocrv6-medium'],
+    installDirKey: 'feature.ocr.paddleocr',
+    runtime: { engine: 'paddle-ocr' }
+  },
+  'funasr-nano-int8': {
+    ...bundledModelAssets['funasr-nano-int8'],
+    installDirKey: 'feature.asr.funasr',
+    runtime: { engine: 'sherpa-onnx', architecture: 'funasr-nano' }
+  }
+} as const satisfies Record<BuiltinLocalModelBundleId, BuiltinBundle>
+
+export function findBuiltinBundle(id: LocalModelBundleId): BuiltinBundle | undefined {
+  return Object.hasOwn(LOCAL_MODEL_BUNDLES, id) ? LOCAL_MODEL_BUNDLES[id as BuiltinLocalModelBundleId] : undefined
+}
+
+export function getBuiltinBundle(id: LocalModelBundleId): BuiltinBundle {
+  const bundle = findBuiltinBundle(id)
+  if (!bundle) throw new Error(`Unknown local model bundle: ${id}`)
+  return bundle
+}
+
+export interface ChatModelRecord {
+  id: string
+  bundle: ChatBundle
+  llmModel: LocalLlmModel
+  display: Pick<LocalModelRelease, 'name' | 'summary' | 'vendor' | 'quant' | 'repoLinks'>
+}
+
+function digest(value: unknown) {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex')
+}
+
+// Mirrors, presentation and hardware recommendations can change without replacing an installation.
+function chatReleaseId(entry: LocalModelRelease) {
+  const { temperature, topP, topK, presencePenalty } = entry.sampling
+  return digest({
+    id: entry.id,
+    modelId: entry.modelId,
+    format: entry.format,
+    architecture: entry.architecture,
+    files: entry.files.map(({ key, relPath, sha256, sizeBytes }) => [key, relPath, sha256, sizeBytes]),
+    engine: entry.engine,
+    contextWindow: entry.contextWindow,
+    contextSize: entry.contextSize,
+    inputModalities: [...new Set(entry.inputModalities)].sort(),
+    functionCall: entry.functionCall ?? false,
+    thinkingToggle: entry.thinkingToggle ?? false,
+    sampling: [temperature, topP, topK, presencePenalty]
+  })
+}
+
+export function materializeChatModel(entry: LocalModelRelease): ChatModelRecord {
+  const files = entry.files.map((file) => ({
+    ...file,
+    minBytes: file.sizeBytes,
+    weight: Math.ceil(file.sizeBytes / 1_000_000)
+  }))
+  const bundle: ChatBundle = {
+    id: entry.id,
+    task: 'llm',
+    installDirKey: 'feature.llm.models',
+    rootSubdir: entry.id,
+    installSubdir: digest(entry.files.map(({ relPath, sha256 }) => [relPath, sha256])),
+    releaseId: chatReleaseId(entry),
+    release: entry,
+    provenance: entry.provenance,
+    ...(entry.tunedFor && { tunedFor: entry.tunedFor }),
+    runtime: chatRuntime(entry),
+    files
+  }
+
+  return describeChatBundle(bundle)
+}
+
+// File sets can be reused across releases with different inference settings.
+export function sameChatRelease(a: ChatBundle, b: ChatBundle): boolean {
+  return a.releaseId === b.releaseId
+}
+
+export function describeChatBundle(bundle: ChatBundle): ChatModelRecord {
+  const entry = bundle.release
+  const llmModel = localLlmModelFromRelease(entry)
+  const { name, summary, vendor, quant, repoLinks } = entry
+  const display = { name, summary, vendor, quant, repoLinks }
+
+  return { id: entry.id, bundle, llmModel, display }
+}
+
+/** One file of a bundle by its stable {@link BundleFile.key}. Throws on an unknown key
+ * so a renamed file surfaces at the call site instead of as a silent `undefined` path. */
+export function bundleFile(bundle: ModelBundle, key: string): ModelBundle['files'][number] {
+  const file = bundle.files.find((entry) => entry.key === key)
+  if (!file) throw new Error(`bundle "${bundle.id}" has no file with key "${key}"`)
+  return file
+}

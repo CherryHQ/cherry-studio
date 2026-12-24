@@ -182,8 +182,7 @@ describe('ContextMenu primitive', () => {
 
     it('clears the opening pointerup guard when the opening release happens outside the menu content', () => {
       let openingPointerUpListener: ((event: Event) => void) | null = null
-      const addEventListener = vi.spyOn(window, 'addEventListener').mockImplementation(((type, listener, options) => {
-        void options
+      const addEventListener = vi.spyOn(window, 'addEventListener').mockImplementation(((type, listener, _options) => {
         if (type === 'pointerup' && typeof listener === 'function') {
           openingPointerUpListener = listener as (event: Event) => void
         }
@@ -265,6 +264,30 @@ describe('ContextMenu primitive', () => {
       expect(screen.getByText('Sub item').closest('[data-slot="context-menu-sub-content"]')).toHaveClass(
         '[-webkit-app-region:no-drag]'
       )
+    })
+
+    it('uses the z-[80] overlay layer so context menus opened inside popovers and dialogs stack above them', () => {
+      render(
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <button type="button">Trigger</button>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem>Delete</ContextMenuItem>
+            <ContextMenuSub open>
+              <ContextMenuSubTrigger>More</ContextMenuSubTrigger>
+              <ContextMenuSubContent>
+                <ContextMenuItem>Sub item</ContextMenuItem>
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+          </ContextMenuContent>
+        </ContextMenu>
+      )
+
+      openMenu(screen.getByText('Trigger'))
+
+      expect(screen.getByText('Delete').closest('[data-slot="context-menu-content"]')).toHaveClass('z-[80]')
+      expect(screen.getByText('Sub item').closest('[data-slot="context-menu-sub-content"]')).toHaveClass('z-[80]')
     })
   })
 

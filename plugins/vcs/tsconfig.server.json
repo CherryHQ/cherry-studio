@@ -19,6 +19,6 @@
       "@cherrystudio/plugin-sdk/server/agent": ["../../packages/plugin-sdk/src/server/agent/index.ts"]
     }
   },
-  "include": ["src/server/**/*.ts"],
+  "include": ["src/contract/**/*.ts", "src/server/**/*.ts"],
   "exclude": ["src/server/**/__tests__/**"]
 }

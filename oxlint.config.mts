@@ -1,5 +1,6 @@
 import { defineConfig } from 'oxlint'
 
+import { overrides as agentDiffOverrides } from './scripts/lint/agent-diff.mjs'
 import { overrides as barrelOverrides } from './scripts/lint/barrel.mjs'
 import { overrides as copyOverrides, ruleSettings as copyRules } from './scripts/lint/copy.mjs'
 import { overrides as dataSchemaKeyOverrides } from './scripts/lint/data-schema-key.mjs'
@@ -15,6 +16,7 @@ import {
   overrides as nativePlatformOverrides,
   ruleSettings as nativePlatformRules
 } from './scripts/lint/native-platform.mjs'
+import { overrides as pluginContractOverrides } from './scripts/lint/plugin-contract.mjs'
 import { overrides as restrictedSyntaxOverrides } from './scripts/lint/restricted-syntax.mjs'
 import { overrides as scrollAreaOverrides } from './scripts/lint/scroll-area.mjs'
 import { overrides as transactionBoundaryOverrides } from './scripts/lint/transaction-boundary.mjs'
@@ -30,6 +32,7 @@ export default defineConfig({
   globals: {},
   jsPlugins: [
     '@shadcn/lint',
+    './scripts/lint/agent-diff.mjs',
     './scripts/lint/barrel.mjs',
     './scripts/lint/copy.mjs',
     './scripts/lint/data-schema-key.mjs',
@@ -42,6 +45,7 @@ export default defineConfig({
     './scripts/lint/lifecycle.mjs',
     './scripts/lint/naming.mjs',
     './scripts/lint/native-platform.mjs',
+    './scripts/lint/plugin-contract.mjs',
     './scripts/lint/restricted-syntax.mjs',
     './scripts/lint/scroll-area.mjs',
     './scripts/lint/transaction-boundary.mjs',
@@ -83,6 +87,7 @@ export default defineConfig({
   },
   overrides: [
     ...restrictedSyntaxOverrides,
+    ...agentDiffOverrides,
     ...barrelOverrides,
     ...copyOverrides,
     ...dataSchemaKeyOverrides,
@@ -90,6 +95,7 @@ export default defineConfig({
     ...highlightBoundaryOverrides,
     ...i18nOverrides,
     ...importBoundaryOverrides,
+    ...pluginContractOverrides,
     ...importLayoutOverrides,
     ...incrementalProjectionOverrides,
     ...lifecycleOverrides,
@@ -305,7 +311,9 @@ export default defineConfig({
     'no-unused-vars': [
       'error',
       {
-        caughtErrors: 'none'
+        caughtErrors: 'none',
+        ignoreRestSiblings: true,
+        argsIgnorePattern: '^_'
       }
     ],
     'no-useless-rename': 'error',

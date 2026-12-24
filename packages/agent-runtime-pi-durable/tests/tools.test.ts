@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { projectPiToolCall, unwrapPiMcpToolResult } from '../src/tools'
+import { hasOversizedPatchLine, projectPiToolCall } from '../src/tools'
 
 describe('@cherrystudio/agent-runtime-pi-durable/tools', () => {
   it('projects lowercase Pi tools and multi-edits without altering wire names', () => {
@@ -44,11 +44,96 @@ describe('@cherrystudio/agent-runtime-pi-durable/tools', () => {
     })
   })
 
-  it('unwraps Pi MCP structuredContent and bare content arrays', () => {
-    expect(unwrapPiMcpToolResult({ structuredContent: { ok: true } })).toEqual({ ok: true })
-    expect(unwrapPiMcpToolResult([{ type: 'text', text: 'hi' }])).toEqual({
-      content: [{ type: 'text', text: 'hi' }]
+  it.each([
+    ['marked', '@@ -1 +1 @@\n-old line\n+new line', true],
+    ['long line', '@@ -1 +1 @@\n-' + '“'.repeat(16 * 1024 + 1) + '\n+new line', false],
+    ['large patch', '@@ -1 +1 @@\n-old line\n+new line\n' + 'x'.repeat(1024).concat('\n').repeat(512), false]
+  ] as const)('falls back to local edits without splitting a %s result', (_name, patch, diffTruncated) => {
+    const input = { path: 'file', edits: [{ oldText: 'old', newText: 'new' }] }
+    const split = String.prototype.split
+    let scanned = false
+    const spy = vi.spyOn(String.prototype, 'split').mockImplementation(function (this: string, separator, limit) {
+      if (this === patch) scanned = true
+      return Reflect.apply(split, this, [separator, limit])
     })
+    try {
+      const call = projectPiToolCall('edit', input, { details: { patch, diffTruncated } })
+      expect(scanned).toBe(false)
+      expect(call).toMatchObject({ kind: 'multi_edit', partial: true, edits: [{ oldString: 'old', newString: 'new' }] })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('excludes only the unified diff marker from the source line limit', () => {
+    const line = 'x'.repeat(16384)
+    for (const marker of ['-', '+', ' ']) {
+      expect(hasOversizedPatchLine(marker + line)).toBe(false)
+      expect(hasOversizedPatchLine(marker + line + 'x')).toBe(true)
+    }
+    expect(hasOversizedPatchLine(line + 'x')).toBe(true)
+  })
+
+  const edit = { oldText: 'old', newText: 'new' }
+  const truncated = { details: { diffTruncated: true } }
+  it.each([edit, JSON.stringify(edit), JSON.stringify([edit])])('projects SDK-repaired edits %j', (edits) => {
+    expect(projectPiToolCall('edit', { path: 'file', edits }, truncated)).toMatchObject({
+      kind: 'multi_edit',
+      partial: true,
+      edits: [{ oldString: 'old', newString: 'new' }]
+    })
+  })
+
+  it('appends the legacy replacement after the requested edits when a completed edit lacks a patch', () => {
+    expect(projectPiToolCall('edit', { edits: [edit], oldText: 'x', newText: '' }, 'ok')).toMatchObject({
+      kind: 'multi_edit',
+      partial: true,
+      edits: [
+        { oldString: 'old', newString: 'new' },
+        { oldString: 'x', newString: '' }
+      ]
+    })
+  })
+
+  it('preserves the proposed edit before approval even when the completed fallback would be omitted', () => {
+    const newText = 'line\n'.repeat(14000)
+    expect(projectPiToolCall('edit', { edits: [{ oldText: 'before', newText }] })).toMatchObject({
+      kind: 'multi_edit',
+      edits: [{ oldString: 'before', newString: newText }]
+    })
+  })
+
+  it('omits oversized arguments even for legacy edits and caps the combined fallback', () => {
+    const big = 'x'.repeat(1024 * 1024)
+    const replacement = { oldText: big, newText: big + '!' }
+    const call = projectPiToolCall('edit', { edits: [replacement] }, truncated)
+    expect(Buffer.byteLength(JSON.stringify(call))).toBeLessThan(200)
+    expect(call).toMatchObject({ kind: 'multi_edit', edits: [], partial: true })
+    const legacy = projectPiToolCall('edit', replacement, truncated)
+    expect(legacy).toMatchObject({ kind: 'edit', partial: true })
+    expect(legacy).not.toHaveProperty('oldString')
+    expect(legacy).not.toHaveProperty('newString')
+    const pair = { oldText: 'a'.repeat(16384), newText: 'b'.repeat(16384) }
+    expect(projectPiToolCall('edit', { edits: [pair, pair] }, truncated)).toHaveProperty('edits.length', 2)
+    expect(projectPiToolCall('edit', { edits: [pair, pair, edit] }, truncated)).toMatchObject({
+      edits: [],
+      partial: true
+    })
+    expect(
+      projectPiToolCall('edit', { edits: [{ oldText: '-' + pair.oldText, newText: '' }] }, truncated)
+    ).toMatchObject({ edits: [], partial: true })
+  })
+
+  it('skips JSON parsing for over-budget string arguments', () => {
+    const edits = ' '.repeat(128 * 1024) + JSON.stringify(edit)
+    const parse = vi.spyOn(JSON, 'parse')
+    try {
+      const call = projectPiToolCall('edit', { edits }, truncated)
+      expect(parse).not.toHaveBeenCalledWith(edits)
+      expect(call).toMatchObject({ kind: 'multi_edit', edits: [], partial: true })
+    } finally {
+      parse.mockRestore()
+    }
   })
 
   it('extracts 1-based hunk line offsets from Pi EditToolDetails.patch and ignores error outputs', () => {

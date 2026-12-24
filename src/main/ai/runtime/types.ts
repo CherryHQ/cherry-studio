@@ -51,13 +51,40 @@ export interface UnavailableNativeContext {
   status: 'native-context-unavailable'
   context: AgentSessionContextRow
   reason: string
+  cause?: unknown
 }
 
 // The driver proved no connection was created or its owner completed shutdown.
-export class NativeContextUnavailableError extends Error {}
+export class NativeContextUnavailableError extends Error {
+  readonly i18nKey?: string
 
-export function unavailableNativeContext(context: AgentSessionContextRow, reason: string): UnavailableNativeContext {
-  return { status: 'native-context-unavailable', context, reason }
+  constructor(message: string, options?: { cause?: unknown; i18nKey?: string }) {
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined)
+    if (options?.i18nKey !== undefined) this.i18nKey = options.i18nKey
+  }
+}
+
+export function unavailableNativeContext(
+  context: AgentSessionContextRow,
+  reason: string,
+  cause?: unknown
+): UnavailableNativeContext {
+  const result: UnavailableNativeContext = { status: 'native-context-unavailable', context, reason }
+  if (cause !== undefined) result.cause = cause
+  return result
+}
+
+export function nativeContextUnavailableError({
+  reason,
+  cause
+}: UnavailableNativeContext): NativeContextUnavailableError {
+  if (cause === undefined) return new NativeContextUnavailableError(reason)
+  if (!(cause instanceof Error)) return new NativeContextUnavailableError(reason, { cause })
+
+  const i18nKey = 'i18nKey' in cause && typeof cause.i18nKey === 'string' ? cause.i18nKey : undefined
+  const message =
+    cause.message && !cause.message.includes(reason) ? `${reason}: ${cause.message}` : cause.message || reason
+  return new NativeContextUnavailableError(message, { cause: cause.cause ?? cause, i18nKey })
 }
 
 /**
@@ -297,6 +324,8 @@ export type AgentRuntimeEvent =
       origin: AutonomousTurnOrigin
       interactive?: true
       sourceToolCallIds?: readonly string[]
+      /** Explicit existing assistant reply to continue (e.g. background shell-task wakeup). */
+      targetReplyId?: string
       /** A placed product input that native recovery resumed; its existing reply continues. */
       recoveredInputId?: string
     }
@@ -327,6 +356,8 @@ export interface AgentRuntimeConnection {
   ownsRecoveryUsage?(id: string): boolean
   /** Bound product context for controls that precede the first native message. */
   readonly contextId?: string
+  /** Bound native root thread identity when connected. */
+  readonly durableThreadId?: string
 
   /** Pin an unclaimed Local Agent connection before the first admitted input. */
   claimLocalContext?(anchorMessageId: string): boolean
@@ -362,6 +393,33 @@ export interface AgentRuntimeConnection {
   readonly compactWithInstructions?: true
   /** Reconcile the captured context without submitting or resuming native execution. */
   lookupInput?(contextId: string, inputId: string): Promise<OperationResult<InputLookup>>
+  /** Admit a typed idle background shell-task continuation without creating a product user row. */
+  submitShellTaskContinuation?(input: {
+    readonly submissionId: string
+    readonly batchId: string
+    readonly attempt: number
+    readonly replyId: string
+    readonly toolCallIds: readonly string[]
+    readonly executionIds: readonly string[]
+  }): Promise<
+    | { readonly status: 'admitted'; readonly nativeSubmissionId: string }
+    | { readonly status: 'in_flight'; readonly nativeSubmissionId: string }
+    | { readonly status: 'already_accepted' }
+    | { readonly status: 'busy' }
+    | { readonly status: 'cancelled' }
+    | { readonly status: 'rejected'; readonly code: string; readonly message: string }
+    | { readonly status: 'ambiguous'; readonly message: string }
+  >
+  /** Reconcile an existing background shell-task continuation by its stable submission ID. */
+  lookupShellTaskContinuation?(
+    submissionId: string
+  ): Promise<
+    | { readonly status: 'not_found' }
+    | { readonly status: 'in_flight'; readonly nativeSubmissionId?: string }
+    | { readonly status: 'accepted' }
+    | { readonly status: 'cancelled' }
+    | { readonly status: 'failed'; readonly reason: string }
+  >
   changeFollowups?(
     change: AgentSessionFollowupChange,
     activeRun?: { inputId: string; replyId: string },
@@ -439,6 +497,7 @@ export interface RuntimeCommandContext {
 }
 
 export interface AgentSessionRuntimeDriver {
+  readonly supportsShellTaskContinuation?: boolean
   readonly type: string
   commands?(context: RuntimeCommandContext): RuntimeCommandCapabilities | Promise<RuntimeCommandCapabilities>
   readGoalStatus?(context: AgentSessionContextRow): Promise<AgentGoalStatus | null>

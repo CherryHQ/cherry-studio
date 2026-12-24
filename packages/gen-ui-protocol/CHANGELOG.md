@@ -1,5 +1,23 @@
 # @cherrystudio/gen-ui-protocol
 
+## 0.3.0
+
+### Minor Changes
+
+- [#29007](https://github.com/CherryHQ/cherry-studio/pull/29007) [`85fd164`](https://github.com/CherryHQ/cherry-studio/commit/85fd164f22716a5af22effde392238308594b7c5) Thanks [@EurFelux](https://github.com/EurFelux)! - `buildGenUiView` takes `{ streaming: true }` to hold back half-written short components and count the Grid children still to come. Style tokens now come before content in every component, so a streaming element keeps its look.
+
+### Patch Changes
+
+- [#29000](https://github.com/CherryHQ/cherry-studio/pull/29000) [`cabac58`](https://github.com/CherryHQ/cherry-studio/commit/cabac589fecf5ff9e2f9bee631e9c4b180d6c475) Thanks [@EurFelux](https://github.com/EurFelux)! - The Table and List descriptions no longer send a table or list on its own to Markdown. The app's prompt now leaves that choice to the model.
+
+- [#29171](https://github.com/CherryHQ/cherry-studio/pull/29171) [`f900a5a`](https://github.com/CherryHQ/cherry-studio/commit/f900a5ae2d74588744705d9e57610451fdfd0306) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Reserve space for streaming charts and images as soon as their dimensions are known, before chart data or image URLs arrive.
+
+## 0.2.1
+
+### Patch Changes
+
+- [#28405](https://github.com/CherryHQ/cherry-studio/pull/28405) [`385f30f`](https://github.com/CherryHQ/cherry-studio/commit/385f30fc2f405f7e12f57d43c97f9803033bf13e) Thanks [@ZKunZhang](https://github.com/ZKunZhang)! - Repair JSON-encoded UI element arrays with strict validation and render encoded stored inputs without rewriting them.
+
 ## 0.2.0
 
 ### Minor Changes

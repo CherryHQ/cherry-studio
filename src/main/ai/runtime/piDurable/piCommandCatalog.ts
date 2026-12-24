@@ -5,11 +5,7 @@ import { type RuntimeSkillCommand, skillCommand } from '@cherrystudio/agent-runt
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
-import {
-  getBuiltinAgentPluginDirectory,
-  loadBuiltinAgentDefinition
-} from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
-import { listPiSessionSkillSources } from '@main/ai/skills/piSessionSkills'
+import { listPiSessionSkillSources, piRoleSkillPaths } from '@main/ai/skills/piSessionSkills'
 import { skillService } from '@main/ai/skills/SkillService'
 import { findSkillMdPath } from '@main/utils/markdownParser'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
@@ -34,18 +30,13 @@ async function createPiSkillChipResolver(sessionId: string): Promise<SkillChipDe
   const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
   if (!agent || agent.type !== 'pi-durable') return undefined
 
-  const sealed = resolveAgentCapabilities(agent).environment === 'sealed'
-  const builtinRole = agent.configuration?.builtin_role
-  const bundledNames = builtinRole && loadBuiltinAgentDefinition(builtinRole)?.skills
-  const pluginDir = bundledNames?.length && builtinRole ? getBuiltinAgentPluginDirectory(builtinRole) : undefined
-  const sources =
-    !sealed && session.workspace?.path
-      ? await listPiSessionSkillSources(agent, session, resolveLinkedNotifyChannel(session.id, agent.id) !== null)
-      : undefined
+  const bundled = piRoleSkillPaths(agent)
+  const sources = session.workspace?.path
+    ? await listPiSessionSkillSources(agent, session, resolveLinkedNotifyChannel(session.id, agent.id) !== null)
+    : undefined
 
   return async (folderName) => {
-    const bundledDir =
-      pluginDir && bundledNames?.includes(folderName) ? path.join(pluginDir, 'skills', folderName) : undefined
+    const bundledDir = bundled.find((dir) => path.basename(dir) === folderName)
     const managed = sources?.enabledSkills.find((skill) => skill.folderName === folderName)
     const workspaceDir = sources?.workspaceSkillPaths.find((dir) => path.basename(dir) === folderName)
     const skillDir = bundledDir ?? (managed ? skillService.getInstalledSkillDirectory(managed) : workspaceDir)

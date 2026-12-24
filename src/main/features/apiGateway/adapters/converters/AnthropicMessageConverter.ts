@@ -29,6 +29,7 @@ import { isGemini3ModelId } from '@shared/utils/model'
 import type { ReasoningCacheReaders } from '../../reasoningCache'
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { mapAnthropicThinkingToProviderOptions } from './providerOptionsMapper'
+import { isBlankToolName } from './toolName'
 
 export interface AnthropicConverterOptions extends ReasoningCacheReaders {
   cacheControlTtl?: AnthropicCacheTtl
@@ -309,7 +310,10 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
           const part: ReasoningUIPart = {
             type: 'reasoning',
             text: block.thinking,
-            providerMetadata: replay ?? { anthropic: { signature: block.signature } }
+            providerMetadata: {
+              ...replay,
+              anthropic: { signature: block.signature ?? '', ...replay?.anthropic }
+            }
           }
           parts.push(part)
         } else if (block.type === 'redacted_thinking') {
@@ -317,7 +321,10 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
           const part: ReasoningUIPart = {
             type: 'reasoning',
             text: '',
-            providerMetadata: replay ?? { anthropic: { redactedData: block.data } }
+            providerMetadata: {
+              ...replay,
+              anthropic: { redactedData: block.data, ...replay?.anthropic }
+            }
           }
           parts.push(part)
         } else if (block.type === 'image') {
@@ -414,7 +421,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
       const rawSchema = toolDef.input_schema
       // Client tools always carry `input_schema`; without it this is a server tool
       // (bash/web_search/text_editor/tool_search/…) only Anthropic's own backend executes.
-      if (!rawSchema) continue
+      if (!rawSchema || isBlankToolName(toolDef.name)) continue
       const schema = rawSchema as JsonSchemaLike
 
       const aiTool = tool({
@@ -449,7 +456,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
     const names = [
       ...new Set(
         (tools ?? []).flatMap((toolDef) =>
-          'name' in toolDef && typeof toolDef.name === 'string' ? [toolDef.name] : []
+          'name' in toolDef && typeof toolDef.name === 'string' && !isBlankToolName(toolDef.name) ? [toolDef.name] : []
         )
       )
     ]
