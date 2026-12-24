@@ -38,12 +38,56 @@ export function isMissingFinishReason(error: unknown): error is InvalidResponseD
 
 export type RecoverableModelTransportFailure = 'network-unavailable' | 'interrupted'
 
+function isUpstreamHttp2StreamFailureText(text: string): boolean {
+  const msg = text.toLowerCase()
+  return (
+    msg.includes('upstream http/2 stream failed') ||
+    msg.includes('http/2 stream') ||
+    msg.includes('http2 stream') ||
+    msg.includes('rst_stream') ||
+    msg.includes('goaway') ||
+    msg.includes('nghttp2') ||
+    msg.includes('err_http2_') ||
+    msg.includes('http2_protocol_error')
+  )
+}
+
+export const UPSTREAM_STREAM_INTERRUPTED_MESSAGE =
+  'Connection interrupted while receiving the response. Retry the turn.'
+
+export function isUpstreamHttp2StreamFailure(error: unknown): boolean {
+  for (let current = error, depth = 0; current instanceof Error && depth < 12; depth++) {
+    if (typeof current.message === 'string' && isUpstreamHttp2StreamFailureText(current.message)) return true
+    current = current.cause
+  }
+  return false
+}
+
+/**
+ * Replace a raw upstream HTTP/2 transport failure with an actionable
+ * connectivity error while preserving the original as `cause` for logs.
+ * The replacement carries `providerErrorCategory: 'stream'` so
+ * `toExecutionFailure` maps to `stream_interrupted`, and `isRetryable`
+ * so the UI treats the failed turn as retryable.
+ */
+export function normalizeUpstreamTransportError(error: unknown): unknown {
+  if (!isUpstreamHttp2StreamFailure(error)) return error
+  if (isCancellation(error)) return error
+  const normalized = new Error(UPSTREAM_STREAM_INTERRUPTED_MESSAGE, {
+    cause: error instanceof Error ? error : new Error(String(error))
+  })
+  ;(normalized as unknown as Record<string, unknown>).providerErrorCategory = 'stream'
+  ;(normalized as unknown as Record<string, unknown>).isRetryable = true
+  return normalized
+}
+
 export function recoverableModelTransportFailure(error: unknown): RecoverableModelTransportFailure | undefined {
   for (let current = error, depth = 0; current instanceof Error && depth < 12; depth++) {
-    if (APICallError.isInstance(current) && current.statusCode !== undefined && current.statusCode >= 400)
-      return undefined
     if (isCancellation(current)) return undefined
     if (current instanceof MissingFinishReasonError || isMissingFinishReason(current)) return 'interrupted'
+    if (typeof current.message === 'string' && isUpstreamHttp2StreamFailureText(current.message)) return 'interrupted'
+    if (APICallError.isInstance(current) && current.statusCode !== undefined && current.statusCode >= 400)
+      return undefined
     const code = 'code' in current && typeof current.code === 'string' ? current.code : undefined
     const chromiumCode = /^net::(ERR_[A-Z0-9_]+)$/.exec(current.message)?.[1]
     switch (code ?? chromiumCode) {
@@ -68,6 +112,28 @@ export function recoverableModelTransportFailure(error: unknown): RecoverableMod
     current = RetryError.isInstance(current) ? current.lastError : current.cause
   }
   return undefined
+}
+
+function isMissingFinishReasonFailure(error: unknown): boolean {
+  for (let current = error, depth = 0; current instanceof Error && depth < 12; depth++) {
+    if (current instanceof MissingFinishReasonError || isMissingFinishReason(current)) return true
+    current = RetryError.isInstance(current) ? current.lastError : current.cause
+  }
+  return false
+}
+
+/**
+ * Eligibility for the unconditional one-shot pre-output retry in the Agent
+ * loop and the gateway object transports. A missing-finish-reason failure
+ * stays recoverable for transport-aware callers (the Harness budgeted retry
+ * still receives it as `interrupted` via `recoverableModelTransportFailure`),
+ * but it must not trigger this retry: an empty or keepalive-only SSE stream
+ * deterministically ends without a finish reason, so retrying would issue a
+ * second identical request (and a second provider exchange) for a response
+ * shape the provider just proved it will repeat.
+ */
+export function isPreOutputTransportRetryable(error: unknown): boolean {
+  return recoverableModelTransportFailure(error) !== undefined && !isMissingFinishReasonFailure(error)
 }
 
 export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
@@ -109,6 +175,16 @@ export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
   }
   if (error instanceof TypeError || error instanceof ReferenceError || error instanceof SyntaxError) {
     return { ...facts, kind: 'defect', reason: 'runtime_exception' }
+  }
+  // Raw upstream HTTP/2 transport failures surface as plain Errors (no statusCode),
+  // e.g. `Upstream HTTP/2 stream failed` from a gateway. Classify those specific
+  // texts as expected/stream instead of unknown. Other texts (e.g. `network
+  // failure`, raw `net::ERR_*`) stay unknown so application bugs are not
+  // mistaken for provider failures (see failureFacts.test.ts).
+  if (isUpstreamHttp2StreamFailure(error)) {
+    const provider = providerFailureFacts(error)
+    if (provider?.reason === 'stream') return { ...facts, ...provider }
+    return { ...facts, source: 'provider', kind: 'expected', reason: 'stream', outcome: 'failed' }
   }
   return facts
 }

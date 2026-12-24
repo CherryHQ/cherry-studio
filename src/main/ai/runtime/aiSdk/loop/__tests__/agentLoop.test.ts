@@ -1,5 +1,5 @@
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { APICallError, type ModelMessage, tool, type UIMessageChunk } from 'ai'
+import { APICallError, InvalidResponseDataError, type ModelMessage, tool, type UIMessageChunk } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -1187,5 +1187,140 @@ describe('Agent', () => {
       expect.objectContaining({ errorMessage: 'You have no credits remaining.', operation: 'agent.ai_sdk.stream' })
     )
     expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toMatch(/object-secret|private prompt/)
+  })
+
+  it('retries once when start is followed by an upstream HTTP/2 failure and preserves the response ID', async () => {
+    const upstreamError = new Error('Upstream HTTP/2 stream failed')
+    const seenIds: Array<string | undefined> = []
+    let calls = 0
+    const streamMock = vi.fn().mockImplementation(async () => {
+      calls += 1
+      if (calls === 1) {
+        return {
+          toUIMessageStream: (options: { generateMessageId?: () => string }) => {
+            const id = options.generateMessageId?.()
+            seenIds.push(id)
+            let pulled = false
+            return new ReadableStream({
+              start(controller) {
+                controller.enqueue({ type: 'start', messageId: id })
+              },
+              pull(controller) {
+                if (!pulled) {
+                  pulled = true
+                  controller.error(upstreamError)
+                }
+              }
+            })
+          },
+          steps: Promise.resolve([])
+        }
+      }
+      return {
+        toUIMessageStream: (options: { generateMessageId?: () => string }) => {
+          const id = options.generateMessageId?.()
+          seenIds.push(id)
+          return new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: 'start', messageId: id })
+              controller.enqueue({ type: 'text-delta', id: 't1', delta: 'hello' })
+              controller.enqueue({ type: 'finish', finishReason: 'stop' })
+              controller.close()
+            }
+          })
+        },
+        steps: Promise.resolve([])
+      }
+    })
+    mockCreateAgent.mockResolvedValue({ stream: streamMock })
+
+    const agent = await makeAgent({ messageId: 'response-1' })
+    const reader = agent.stream([], new AbortController().signal).getReader()
+    const chunks: UIMessageChunk[] = []
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      chunks.push(value)
+    }
+
+    expect(calls).toBe(2)
+    // Both attempts reuse the first response ID so the second `start` does not fork a duplicate message.
+    expect(seenIds).toEqual(['response-1', 'response-1'])
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', delta: 'hello' }))
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'data-retry' }))
+  })
+
+  it('does not retry a missing-finish-reason failure before any semantic output', async () => {
+    // An empty/keepalive-only SSE stream ends without a finish reason. That
+    // failure is recoverable for transport-aware callers, but this loop must
+    // not issue a second identical request for a deterministic empty stream.
+    const missingFinish = new InvalidResponseDataError({
+      data: {},
+      message: 'Response stream ended without a finish reason.'
+    })
+    let calls = 0
+    const streamMock = vi.fn().mockImplementation(async () => {
+      calls += 1
+      let pulled = false
+      return {
+        toUIMessageStream: () =>
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: 'start', messageId: 'response-1' })
+            },
+            pull(controller) {
+              if (!pulled) {
+                pulled = true
+                controller.error(missingFinish)
+              }
+            }
+          }),
+        steps: Promise.resolve([])
+      }
+    })
+    mockCreateAgent.mockResolvedValue({ stream: streamMock })
+
+    const agent = await makeAgent()
+    const reader = agent.stream([], new AbortController().signal).getReader()
+
+    await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
+    await expect(reader.read()).rejects.toMatchObject({ name: 'MissingFinishReasonError' })
+    expect(calls).toBe(1)
+  })
+
+  it('does not retry after semantic output was already forwarded', async () => {
+    const upstreamError = new Error('Upstream HTTP/2 stream failed')
+    let calls = 0
+    const streamMock = vi.fn().mockImplementation(async () => {
+      calls += 1
+      let pulled = false
+      return {
+        toUIMessageStream: () =>
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: 'text-delta', id: 't1', delta: 'partial' })
+            },
+            pull(controller) {
+              if (!pulled) {
+                pulled = true
+                controller.error(upstreamError)
+              }
+            }
+          }),
+        steps: Promise.resolve([])
+      }
+    })
+    mockCreateAgent.mockResolvedValue({ stream: streamMock })
+
+    const agent = await makeAgent()
+    const reader = agent.stream([], new AbortController().signal).getReader()
+
+    // First chunk forwards, then the transport error aborts without a retry.
+    // The terminal error is normalized to the actionable interruption message.
+    await expect(reader.read()).resolves.toMatchObject({ value: { type: 'text-delta' }, done: false })
+    await expect(reader.read()).rejects.toMatchObject({
+      message: 'Connection interrupted while receiving the response. Retry the turn.'
+    })
+    expect(calls).toBe(1)
   })
 })

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-29-upstream-http2-stream-recovery.md
+2026-11-29-upstream-http2-stream-recovery.md: cfe70aa4d86be93a344be0e841082d6ff4fc81ad
+2026-11-29-upstream-http2-stream-recovery.zh.md: bf6e61397bd8f0ff972eeefd15527afb5a571bdc
