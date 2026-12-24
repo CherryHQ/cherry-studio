@@ -33,13 +33,15 @@ const eventSchema = z.union([
 function chatml(input: ExternalGenerationRequest) {
   if (input.tools?.length) throw new Error('Ryzen supports text chat only')
   const turns = input.messages.map((message) => {
-    if (
-      (message.role === 'assistant' && message.toolCalls?.length) ||
-      (message.role === 'user' && message.parts?.length)
-    )
-      throw new Error('Ryzen supports text chat only')
+    if (message.role === 'user' && message.parts?.length) throw new Error('Ryzen does not support attachments')
     if (/<\|im_(start|end)\|>/.test(message.text)) throw new Error('Unexpected ChatML delimiter')
-    return `<|im_start|>${message.role}\n${message.text}<|im_end|>\n`
+    const turn = `<|im_start|>${message.role}\n${message.text}<|im_end|>\n`
+    if (message.role !== 'assistant' || !message.toolCalls?.length) return turn
+    // Preserve prior Agent observations as quoted data without enabling new calls.
+    const results = message.toolCalls.map(
+      (call) => `<tool_response>\n${JSON.stringify(call).replaceAll('<', '\\u003c')}\n</tool_response>`
+    )
+    return turn + `<|im_start|>user\n${results.join('\n')}<|im_end|>\n`
   })
   return turns.join('') + '<|im_start|>assistant\n<think>\n' + (input.thinking ? '' : '\n</think>\n\n')
 }

@@ -106,9 +106,16 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
     onStart?: (warnings: SharedV3Warning[]) => void
   ): Promise<{ result: LlmGenerateResult; warnings: SharedV3Warning[] }> {
     const warnings = unsupportedOptionWarnings(options)
+    const model = resolveLocalLlmModel(this.modelId)
+    const tools = options.toolChoice?.type === 'none' ? undefined : toLlmTools(options.tools, warnings)
+    const withoutToolSupport = model && !model.functionCall
+    if (withoutToolSupport && (options.toolChoice?.type === 'required' || options.toolChoice?.type === 'tool')) {
+      throw new UnsupportedFunctionalityError({ functionality: 'required tool calls for ' + model.name })
+    }
+    if (withoutToolSupport && tools) warnings.push({ type: 'unsupported', feature: 'tools' })
     const input: LlmGenerateInput = {
-      messages: toLlmMessages(options.prompt, resolveLocalLlmModel(this.modelId)),
-      tools: options.toolChoice?.type === 'none' ? undefined : toLlmTools(options.tools, warnings),
+      messages: toLlmMessages(options.prompt, model),
+      tools: withoutToolSupport ? undefined : tools,
       thinking: isThinkingRequested(options),
       maxOutputTokens: options.maxOutputTokens,
       sampling: definedOnly({

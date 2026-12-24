@@ -27,6 +27,8 @@ vi.mock('@application', async () => {
   return result
 })
 
+import * as localModels from '@main/ai/localModel'
+
 import { createLocalLlmProvider } from '../localLlm/localLlmProvider'
 
 const RESULT: LlmGenerateResult = { finishReason: 'stop', usage: { inputTokens: 12, outputTokens: 3 } }
@@ -291,6 +293,33 @@ describe('local-llm language model', () => {
         { name: 'get_weather', params: { city: 'Rome' }, result: 'rain' }
       ]
     })
+  })
+
+  it('allows text turns with optional Agent tools on a model without function calling', async ({ onTestFinished }) => {
+    const resolve = vi.spyOn(localModels, 'resolveLocalLlmModel').mockReturnValue({
+      bundleId: 'ryzen-test',
+      name: 'Ryzen',
+      group: 'Ryzen',
+      contextWindow: 32768,
+      inputModalities: ['text']
+    })
+    onTestFinished(() => {
+      resolve.mockRestore()
+    })
+    generate.mockResolvedValue(RESULT)
+    const model = createLocalLlmProvider().languageModel('ryzen-test')
+    const options = callOptions({
+      tools: [{ type: 'function', name: 'get_weather', inputSchema: { type: 'object' } }],
+      toolChoice: { type: 'auto' }
+    })
+    const { stream } = await model.doStream(options)
+    const parts: LanguageModelV3StreamPart[] = []
+    for await (const part of stream) parts.push(part)
+    expect(parts[0]).toMatchObject({ type: 'stream-start', warnings: [{ type: 'unsupported', feature: 'tools' }] })
+    expect(parts.at(-1)?.type).toBe('finish')
+    expect(generate.mock.calls[0][1].tools).toBeUndefined()
+    await expect(model.doGenerate({ ...options, toolChoice: { type: 'required' } })).rejects.toThrow(/tool/i)
+    expect(generate).toHaveBeenCalledTimes(1)
   })
 
   it('sends no tools when the request forbids tool use', async () => {

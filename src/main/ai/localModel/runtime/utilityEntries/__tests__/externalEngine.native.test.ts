@@ -31,6 +31,7 @@ lines.on('line',line=>{
  const {prompt,inputLimit,maxTokens,includeDecodeTps}=JSON.parse(line)
  if(!includeDecodeTps)process.exit(1)
  if(!prompt.startsWith('<|im_start|>user')||maxTokens!==16)process.exit(1)
+ if(prompt.includes('history') && (!prompt.includes('get_weather') || !prompt.includes('rain')))process.exit(1)
  if(inputLimit<8){console.log(JSON.stringify({error:'context_overflow'}));return}
  if(prompt.endsWith('<think>\\n')){
    for(const delta of (prompt.includes('cut')?['途中</th']:['思考</th','ink>正文','</think>'])){
@@ -67,6 +68,10 @@ lines.on('line',line=>{
     await expect(run()).resolves.toEqual({ finishReason: 'stop', usage: { inputTokens: 8, outputTokens: 1 } })
     await run()
     expect(emit).toHaveBeenLastCalledWith({ type: 'text', delta: 'split中2' })
+    input.messages.push(
+      { role: 'assistant', text: '', toolCalls: [{ name: 'get_weather', params: { city: 'Paris' }, result: 'rain' }] },
+      { role: 'user', text: 'history' }
+    )
     input.thinking = true
     emit.mockClear()
     await run()
