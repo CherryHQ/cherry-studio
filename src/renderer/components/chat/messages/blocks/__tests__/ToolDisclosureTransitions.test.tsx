@@ -4,6 +4,7 @@ import i18n from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
+import { ipcApi } from '@renderer/ipc'
 import { MessageProjectionService } from '@renderer/services/aiTransport/MessageProjectionService'
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 import { WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
@@ -11,13 +12,17 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MessageListProvider } from '../../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem, type MessageListProviderValue } from '../../types'
-import { BackgroundActivityProvider, BackgroundShellContext } from '../BackgroundShellContext'
+import { BackgroundShellContext } from '../BackgroundShellContext'
 import { MessagePartsScopeProvider } from '../MessagePartsContext'
 import MessagePartsRenderer from '../MessagePartsRenderer'
+import { clearShellCommandProgramCache, seedShellCommandProgramCache } from '../shellCommandProgram'
 
 vi.mock('@data/hooks/usePreference', () => ({ usePreference: () => [false, vi.fn()] }))
 const id = 'transition'
-afterEach(() => invalidateCachedMessageUiStates([id, 'previous']))
+afterEach(() => {
+  invalidateCachedMessageUiStates([id, 'previous'])
+  clearShellCommandProgramCache()
+})
 
 function tree(
   parts: CherryMessagePart[],
@@ -28,6 +33,7 @@ function tree(
     offscreen = false,
     live = true,
     expandLiveToolSteps = true,
+    keepIntermediateAssistantText = true,
     thoughtAutoCollapse = defaultMessageRenderConfig.thoughtAutoCollapse
   } = {}
 ) {
@@ -61,7 +67,7 @@ function tree(
         ...defaultMessageRenderConfig,
         expandLiveToolSteps,
         thoughtAutoCollapse,
-        keepIntermediateAssistantText: true
+        keepIntermediateAssistantText
       },
       getMessageActivityState: (row) => ({
         isProcessing: row.status === 'pending',
@@ -77,13 +83,11 @@ function tree(
   return (
     <MessageListProvider value={value}>
       <BackgroundShellContext value={new Set([...(earlier ? ['other'] : []), ...(background ? ['shell'] : [])])}>
-        <BackgroundActivityProvider>
-          {messages.slice(offscreen ? 1 : 0).map((row) => (
-            <MessagePartsScopeProvider key={row.id} messageId={row.id} parts={partsByMessageId[row.id]}>
-              <MessagePartsRenderer message={row} />
-            </MessagePartsScopeProvider>
-          ))}
-        </BackgroundActivityProvider>
+        {messages.slice(offscreen ? 1 : 0).map((row) => (
+          <MessagePartsScopeProvider key={row.id} messageId={row.id} parts={partsByMessageId[row.id]}>
+            <MessagePartsRenderer message={row} />
+          </MessagePartsScopeProvider>
+        ))}
       </BackgroundShellContext>
     </MessageListProvider>
   )
@@ -113,7 +117,7 @@ const read = {
   output: 'data'
 } as CherryMessagePart
 
-it('renders annotated reads directly in projected history without intent or secondary folding', async () => {
+it('folds consecutive reads in projected history with filename preview and expands them without printing intent', async () => {
   const parts = [
     read,
     { ...read, toolCallId: 'other', input: { file_path: 'other.ts', intent: 'Compare versions' } }
@@ -122,7 +126,13 @@ it('renders annotated reads directly in projected history without intent or seco
   try {
     render(<ProjectionReaderProvider reader={reader}>{tree(parts, { live: false })}</ProjectionReaderProvider>)
     fireEvent.click(screen.getByTestId('completed-process-trigger'))
-    expect(screen.queryByTestId('explore-tool-fold-trigger')).toBeNull()
+    const subfold = screen.getByTestId('tool-subfold-trigger')
+    expect(subfold).toHaveAttribute('aria-expanded', 'false')
+    expect(subfold).toHaveTextContent(i18n.t('message.tools.digest.readFiles', { count: 2 }))
+    expect(subfold).toHaveTextContent('test.ts, other.ts')
+    expect(screen.queryByText('Compare versions')).toBeNull()
+
+    fireEvent.click(subfold)
     expect(await screen.findByText('test.ts', { selector: 'span' })).toBeVisible()
     expect(await screen.findByText('other.ts', { selector: 'span' })).toBeVisible()
     expect(screen.queryByText('Compare versions')).toBeNull()
@@ -131,23 +141,57 @@ it('renders annotated reads directly in projected history without intent or seco
   }
 })
 
-it('preserves an explicit close when the first addressed command detaches', async () => {
+it('keeps a promoted background command in its original place inside the live group', async () => {
   const parts = [shell, read]
   const { reader, stop } = await project(parts)
-  const show = (promoted: boolean) => (
-    <ProjectionReaderProvider reader={reader}>{tree(parts, { background: promoted })}</ProjectionReaderProvider>
-  )
   try {
-    const { rerender } = render(show(false))
-    const header = () => screen.getByTestId('live-tool-group-header')
-    fireEvent.click(header())
-    rerender(show(true))
-    expect(header()).toHaveAttribute('aria-expanded', 'false')
+    render(
+      <ProjectionReaderProvider reader={reader}>
+        {tree(parts, { background: true, expandLiveToolSteps: false })}
+      </ProjectionReaderProvider>
+    )
+    const header = screen.getByTestId('live-tool-group-header')
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('pnpm test')).toBeNull()
+    fireEvent.click(header)
+    expect(header).toHaveAttribute('aria-expanded', 'true')
     expect(await screen.findByText('pnpm test')).toBeVisible()
+    expect(screen.getByText(i18n.t('message.tools.agent_background'))).toBeVisible()
+    expect(screen.queryByText('first line')).toBeNull()
     expect(screen.queryByText('Run the suite')).toBeNull()
   } finally {
     stop()
   }
+})
+
+it('counts a background command as settled for the completed group header', () => {
+  const runningShell = { ...shell, state: 'input-available', output: undefined } as CherryMessagePart
+  render(tree([runningShell, read], { background: true, live: false }))
+  const trigger = screen.getByTestId('completed-process-trigger')
+  expect(trigger).toHaveTextContent(i18n.t('message.tools.processed'))
+  expect(trigger).not.toHaveTextContent(i18n.t('local_agents.tool_result_unknown'))
+})
+
+it('keeps a completed background command row at its task status after the active snapshot clears', async () => {
+  const runningShell = { ...shell, state: 'input-available', output: undefined } as CherryMessagePart
+  const taskEvent = {
+    type: 'data-agent-task-event',
+    id: 'task-shell',
+    data: {
+      event: 'notification',
+      taskId: 'shell-task',
+      toolUseId: 'shell',
+      taskType: 'local_bash',
+      status: 'completed'
+    }
+  } as CherryMessagePart
+  const parts = [runningShell, taskEvent]
+  render(tree(parts, { live: false }))
+  const trigger = screen.getByTestId('completed-process-trigger')
+  expect(trigger).toHaveTextContent(i18n.t('message.tools.processed'))
+  fireEvent.click(trigger)
+  expect(await screen.findByTestId('tool-command-preview')).toHaveTextContent('pnpm test')
+  expect(screen.queryByTestId('tool-call-aborted-row')).toBeNull()
 })
 
 it('keeps the terminal reading position and displayed output when a running command detaches', async () => {
@@ -177,26 +221,22 @@ it('keeps the terminal reading position and displayed output when a running comm
   expect(viewport().textContent.startsWith(visible)).toBe(true)
   expect(viewport().scrollTop).toBe(42)
   rerender(tree(parts, { background: true, earlier: true, live: false }))
-  await screen.findByText('pnpm lint')
   const displayed = viewport().textContent
   rerender(tree(parts, { background: true, live: false }))
   expect(viewport().textContent.startsWith(displayed)).toBe(true)
   expect(viewport().scrollTop).toBe(42)
 })
 
-it('hands off motion from the foreground to just one background command across messages', async () => {
-  const { rerender, container } = render(tree([shell, read], { earlier: true, background: true }))
-  await screen.findByText('pnpm lint')
+it('keeps foreground motion on the live group while a background command stays static', async () => {
+  const { rerender, container } = render(tree([shell, read], { background: true }))
   await screen.findByText('pnpm test')
   const animated = () => container.querySelectorAll<HTMLElement>('.animation-shimmer')
   expect(animated()).toHaveLength(1)
   expect(screen.getByTestId('process-header')).toContainElement(animated()[0])
-  rerender(tree([shell, read], { earlier: true, background: true, live: false }))
-  expect(animated()).toHaveLength(1)
-  expect(animated()[0].closest('[data-block-id]')).toHaveTextContent('pnpm lint')
-  rerender(tree([shell, read], { earlier: true, offscreen: true, background: true, live: false }))
-  expect(animated()).toHaveLength(1)
-  expect(animated()[0].closest('[data-block-id]')).toHaveTextContent('pnpm test')
+  const shellRow = screen.getByText('pnpm test').closest<HTMLElement>('[data-block-id]')!
+  expect(shellRow.querySelector('.animation-shimmer')).toBeNull()
+  rerender(tree([shell, read], { background: true, live: false }))
+  expect(animated()).toHaveLength(0)
 })
 
 it('keeps the other search result open and focused when a preceding search fails', async () => {
@@ -215,6 +255,7 @@ it('keeps the other search result open and focused when a preceding search fails
   } as CherryMessagePart
   const c = { ...b, toolCallId: 'c', input: { query: 'third query' } } as CherryMessagePart
   const { rerender } = render(tree([a, b, c]))
+  fireEvent.click(screen.getByTestId('tool-subfold-trigger'))
   const trigger = () => screen.getByText('second query').closest('button')!
   await screen.findByText('second query')
   trigger().focus()
@@ -363,4 +404,80 @@ it('does not lock an outer mixed process group open when thoughtAutoCollapse tog
   rerender(tree([reasoning, read], { expandLiveToolSteps: true, thoughtAutoCollapse: false, live: true }))
   rerender(tree([reasoning, read], { expandLiveToolSteps: true, thoughtAutoCollapse: false, live: false }))
   expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+})
+
+it('separates settled same-type sub-folds across commentary paragraphs while folding same-program Bash and leaving edits flat', async () => {
+  seedShellCommandProgramCache([
+    { command: 'git status', result: { program: 'git', detail: 'status' } },
+    { command: 'cd /repo && git diff', result: { program: 'git', detail: 'diff' } }
+  ])
+  const parts = [
+    { type: 'text', text: 'Checking files and git history.', providerMetadata: { cherry: { phase: 'commentary' } } },
+    { ...read, toolCallId: 'r1', input: { file_path: 'src/a.ts' } },
+    { ...read, toolCallId: 'r2', input: { file_path: 'src/b.ts' } },
+    { ...shell, toolCallId: 'g1', preliminary: false, input: { command: 'git status' }, output: 'clean' },
+    { ...shell, toolCallId: 'g2', preliminary: false, input: { command: 'cd /repo && git diff' }, output: '' },
+    { type: 'text', text: 'Applying the edit now.', providerMetadata: { cherry: { phase: 'commentary' } } },
+    {
+      type: 'tool-Edit',
+      toolCallId: 'e1',
+      state: 'output-available',
+      input: { file_path: 'src/a.ts', old_string: 'a', new_string: 'b' },
+      output: 'ok'
+    },
+    { type: 'text', text: 'All done.', providerMetadata: { cherry: { phase: 'final_answer' } } }
+  ] as CherryMessagePart[]
+
+  render(tree(parts, { live: false, keepIntermediateAssistantText: false }))
+  expect(screen.getByText('All done.')).toBeVisible()
+  fireEvent.click(screen.getByTestId('completed-process-trigger'))
+
+  expect(await screen.findByText('Checking files and git history.')).toBeVisible()
+  expect(screen.getByText('Applying the edit now.')).toBeVisible()
+
+  const subfolds = screen.getAllByTestId('tool-subfold-trigger')
+  expect(subfolds).toHaveLength(2)
+  expect(subfolds[0]).toHaveTextContent(i18n.t('message.tools.digest.readFiles', { count: 2 }))
+  expect(subfolds[0]).toHaveTextContent('a.ts, b.ts')
+  expect(subfolds[1]).toHaveTextContent(
+    i18n.t('message.tools.digest.shellProgramCommands', { program: 'git', count: 2 })
+  )
+  expect(subfolds[1]).toHaveTextContent('status, diff')
+  // Edit remains flat and directly visible without a sub-fold.
+  expect(screen.getByText('a.ts', { selector: 'span' })).toBeVisible()
+})
+
+it('defers addressed shell IPC while live group is collapsed and folds adjacent same-program Bash on expand', async () => {
+  const parts = [
+    { ...shell, toolCallId: 'g1', preliminary: false, input: { command: 'git status' }, output: 'clean' },
+    { ...shell, toolCallId: 'g2', preliminary: false, input: { command: 'cd /repo && git diff' }, output: '' }
+  ] as CherryMessagePart[]
+  const { reader, stop } = await project(parts)
+  const spy = vi.spyOn(ipcApi, 'request').mockResolvedValueOnce([
+    { program: 'git', detail: 'status' },
+    { program: 'git', detail: 'diff' }
+  ] as never)
+  try {
+    render(
+      <ProjectionReaderProvider reader={reader}>
+        {tree(parts, { live: true, expandLiveToolSteps: false })}
+      </ProjectionReaderProvider>
+    )
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(spy).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByTestId('live-tool-group-header'))
+    await waitFor(() => {
+      const subfold = screen.getByTestId('tool-subfold-trigger')
+      expect(subfold).toHaveTextContent(
+        i18n.t('message.tools.digest.shellProgramCommands', { program: 'git', count: 2 })
+      )
+      expect(subfold).toHaveTextContent('status, diff')
+    })
+    expect(spy).toHaveBeenCalledTimes(1)
+  } finally {
+    spy.mockRestore()
+    stop()
+  }
 })

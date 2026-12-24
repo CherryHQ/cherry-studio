@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 
+import { BackgroundShellContext } from '../../../blocks/BackgroundShellContext'
 import { CompactLivePreviewContext } from '../../../hooks/useMessageDisclosureState'
 import { AgentToolsType } from '../../shared/agentToolTypes'
 import { AgentToolCallCard } from '../AgentToolCallCard'
@@ -75,12 +76,27 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(screen.queryByTestId('tool-command-preview')).not.toBeInTheDocument()
   })
 
+  it('leaves no nested actions wrapper for a settled shell task action', () => {
+    render(
+      <AgentToolCallCard
+        toolCallId="shell-task"
+        toolName={AgentToolsType.Bash}
+        toolTaskId="task-1"
+        input={{ command: 'echo ok' }}
+        status="done"
+      />
+    )
+    const trigger = screen.getByRole('button')
+    const siblings = [...(trigger.parentElement?.children ?? [])].filter((element) => element !== trigger)
+    expect(siblings).toHaveLength(1)
+    expect(siblings[0]).toBeEmptyDOMElement()
+  })
+
   it('shows the first line when collapsed and preserves the exact multiline input on expand', async () => {
     const user = userEvent.setup()
     const command = 'echo "two  spaces"\necho done'
     render(<AgentToolCallCard toolName={AgentToolsType.Bash} input={{ command }} status="done" />)
     expect(screen.getByTestId('tool-command-preview').textContent).toBe('echo "two  spaces"…')
-    expect(screen.getByText('message.tools.status.success')).toBeVisible()
     await user.click(screen.getByRole('button'))
     expect(screen.getByTestId('collapse-content-Bash').textContent).toBe(command)
   })
@@ -179,6 +195,26 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(screen.queryByTestId('terminal-output')).toBeNull()
   })
 
+  it('keeps a background Bash row single-line outside compact previews', () => {
+    render(
+      <BackgroundShellContext value={new Set(['background-shell'])}>
+        <AgentToolCallCard
+          toolCallId="background-shell"
+          toolName={AgentToolsType.Bash}
+          input={{ command: 'git log -n 2 -S omit' }}
+          output={'line 1\nline 2\nlast preview line\n'}
+          status="invoking"
+          isStreaming
+        />
+      </BackgroundShellContext>
+    )
+
+    expect(screen.getByTestId('tool-command-preview')).toHaveTextContent('git log -n 2 -S omit')
+    expect(screen.getByText('message.tools.agent_background')).toBeVisible()
+    expect(screen.queryByText(/last preview line/)).toBeNull()
+    expect(screen.queryByTestId('terminal-output')).toBeNull()
+  })
+
   it('hides the shell preview once a command finishes or fails and reveals output only on expand', async () => {
     const user = userEvent.setup()
     const log = 'Exit code 1\nHTTP 502: Bad Gateway'
@@ -265,7 +301,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     const readLink = screen.getByTestId('clickable-file-path')
     expect(readLink).toHaveAttribute('data-path', '/src/range.ts')
     expect(readLink).toHaveAttribute('data-line', '15')
-    expect(readLink).toHaveTextContent('/src/range.ts')
+    expect(readLink).toHaveTextContent(/^range\.ts$/)
 
     rerender(
       <AgentToolCallCard
@@ -276,6 +312,18 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
       />
     )
     expect(screen.getByText('replace_all')).toBeInTheDocument()
+
+    rerender(
+      <AgentToolCallCard
+        toolCallId="notebook-edit"
+        toolName={AgentToolsType.NotebookEdit}
+        input={{ notebook_path: '/workspace/notebooks/analysis.ipynb', new_source: 'print(1)' }}
+        status="done"
+      />
+    )
+    const notebookLink = screen.getByTestId('clickable-file-path')
+    expect(notebookLink).toHaveAttribute('data-path', '/workspace/notebooks/analysis.ipynb')
+    expect(notebookLink).toHaveTextContent(/^analysis\.ipynb$/)
 
     rerender(
       <AgentToolCallCard

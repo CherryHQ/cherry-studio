@@ -23,6 +23,9 @@ describe('IncomingAgentMessage', () => {
     expect(extractMessagePreview('\n  \n### Heading summary\nDetails')).toBe('Heading summary')
     expect(extractMessagePreview('> Quoted line\nSecond')).toBe('Quoted line')
     expect(extractMessagePreview('- Bullet item\nBody')).toBe('Bullet item')
+    expect(extractMessagePreview('Diagnostic only: run `pwd` and **status** in [repo](https://example.com)')).toBe(
+      'Diagnostic only: run pwd and status in repo'
+    )
   })
 
   it('hides preview text upon expand and keeps footer visible while collapsed', () => {

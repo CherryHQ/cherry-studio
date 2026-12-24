@@ -303,7 +303,7 @@ function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
               />
             )}
           </MessageDisclosure.Trigger>
-          {presentation.actions ? <div className="shrink-0">{presentation.actions}</div> : null}
+          {presentation.actions ? <div className="shrink-0 empty:hidden">{presentation.actions}</div> : null}
         </MessageDisclosure.Header>
         {canExpand && presentation.renderBody && (
           <MessageDisclosure.Content
