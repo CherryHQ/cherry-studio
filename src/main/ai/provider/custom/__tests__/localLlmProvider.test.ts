@@ -1,6 +1,7 @@
 import { APICallError, type LanguageModelV3CallOptions, type LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import {
   LLM_CONTEXT_OVERFLOW,
   type LlmGenerateEvent,
@@ -8,21 +9,25 @@ import {
   type LlmGenerateResult
 } from '@main/ai/localModel'
 
-const generate =
-  vi.fn<
-    (
-      modelId: string,
-      input: LlmGenerateInput,
-      options: { signal?: AbortSignal; onEvent: (event: LlmGenerateEvent) => void }
-    ) => Promise<LlmGenerateResult>
-  >()
+const generate = vi.fn<
+  (
+    modelId: string,
+    input: LlmGenerateInput,
+    options: {
+      signal?: AbortSignal
+      onProgress?: (percent: number) => void
+      onEvent: (event: LlmGenerateEvent) => void
+    }
+  ) => Promise<LlmGenerateResult>
+>()
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   const result = mockApplicationFactory()
   const get = result.application.get.getMockImplementation()!
+  const agents = { getInteractionState: vi.fn(() => ({})) }
   result.application.get.mockImplementation((name: string) =>
-    name === 'LlmInferenceService' ? { generate } : get(name)
+    name === 'LlmInferenceService' ? { generate } : name === 'AgentSessionRuntimeService' ? agents : get(name)
   )
   return result
 })
@@ -45,6 +50,32 @@ async function readStream(options: LanguageModelV3CallOptions): Promise<Language
 describe('local-llm language model', () => {
   beforeEach(() => {
     generate.mockReset()
+  })
+
+  it('keeps preparation progress outside the transcript and clears it on first content and failure', async () => {
+    const cache = application.get('CacheService')
+    const key = 'agent.session.local_model.test-agent'
+    const options = callOptions({ providerOptions: { 'local-llm': { agentSessionId: 'test-agent' } } })
+    let before, during, after
+    generate.mockImplementationOnce(async (_id, _input, { onProgress, onEvent }) => {
+      before = cache.getShared(key)
+      onProgress?.(53)
+      during = cache.getShared(key)
+      onEvent({ type: 'text', delta: 'answer' })
+      after = cache.getShared(key)
+      return RESULT
+    })
+    const parts = await readStream(options)
+    expect(before).toMatchObject({ requestId: expect.any(String) })
+    expect(during).toMatchObject({ percent: 53 })
+    expect(after).toBeUndefined()
+    expect(parts.map((part) => part.type)).toEqual(['stream-start', 'text-start', 'text-delta', 'text-end', 'finish'])
+    generate.mockImplementationOnce(async (_id, _input, { onProgress }) => {
+      onProgress?.(72)
+      throw new Error('interrupted')
+    })
+    expect((await readStream(options)).at(-1)).toMatchObject({ type: 'error' })
+    expect(cache.getShared(key)).toBeUndefined()
   })
 
   it('streams reasoning and text as separate, closed parts before finishing', async () => {
@@ -291,6 +322,23 @@ describe('local-llm language model', () => {
         { name: 'get_weather', params: { city: 'Rome' }, result: 'rain' }
       ]
     })
+  })
+
+  it('keeps the reply text-only after the user declines an Agent action, then restores tools', async () => {
+    generate.mockResolvedValue(RESULT)
+    vi.mocked(application.get('AgentSessionRuntimeService').getInteractionState).mockReturnValueOnce({
+      currentTurn: 'interactive',
+      userResponse: 'stream',
+      localToolsDenied: true
+    })
+    const options = callOptions({
+      providerOptions: { 'local-llm': { agentSessionId: 'active' } },
+      tools: [{ type: 'function', name: 'bash', inputSchema: { type: 'object' } }]
+    })
+    await readStream(options)
+    expect(generate.mock.calls[0][1].tools).toBeUndefined()
+    await readStream(options)
+    expect(generate.mock.calls[1][1].tools).toHaveLength(1)
   })
 
   it('sends no tools when the request forbids tool use', async () => {

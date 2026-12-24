@@ -227,6 +227,7 @@ export class DurableBackend {
               fork || host.desktop.snapshot.agent.configuration?.subagent_context === 'inherit'
             return {
               ...(inheritParentContext ? host.desktop.inheritAgentConfig : host.desktop.childAgentConfig),
+              compaction: binding.compaction,
               model: { provider: binding.model.provider, modelId: binding.model.id }
             }
           }
@@ -380,6 +381,7 @@ export class DurableBackend {
         behavior,
         agent: {
           ...desktop.agentConfig,
+          compaction: binding.compaction,
           model: { provider: binding.model.provider, modelId: binding.model.id }
         }
       }

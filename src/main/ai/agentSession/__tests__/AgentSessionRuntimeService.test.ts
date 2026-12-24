@@ -44,6 +44,7 @@ import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessio
 import type { LocalAgentSelection } from '@shared/ai/localAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import { localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import { CodeCli } from '@shared/types/codeCli'
 
 import type { AgentRuntimeConnectInput, AgentRuntimeUserInput } from '../../runtime/types'
@@ -1754,6 +1755,30 @@ describe('AgentSessionRuntimeService', () => {
   })
 
   describe('respondToolApproval', () => {
+    it.each([true, false])('limits an explicit refusal to the current local reply (local: %s)', (local) => {
+      const service = new AgentSessionRuntimeService()
+      const input = {
+        ...baseTurnInput,
+        agentType: 'pi-durable',
+        modelId: local ? localLlmUniqueModelId('qwen3.5-9b-q4_0') : baseTurnInput.modelId
+      }
+      service.beginTurn(input)
+      toolApprovalRegistry.register({
+        approvalId: 'decline-write',
+        sessionId: input.sessionId,
+        toolCallId: 'tool-write',
+        toolName: 'write',
+        originalInput: { path: 'result.txt', content: '13' },
+        resolve: vi.fn()
+      })
+      expect(service.respondToolApproval('decline-write', { approved: false })).toEqual({ ok: true })
+      expect(service.getInteractionState(input.sessionId).localToolsDenied).toBe(local ? true : undefined)
+      service.markTurnTerminal(input.sessionId, 'success')
+      service.beginTurn({ ...input, assistantMessageId: 'next-reply' })
+      expect(service.getInteractionState(input.sessionId).localToolsDenied).toBeUndefined()
+      service.markTurnTerminal(input.sessionId, 'success')
+    })
+
     it('clears the live awaiting-approval anchor as soon as the decision is dispatched', () => {
       const resolve = vi.fn()
       toolApprovalRegistry.register({

@@ -117,6 +117,7 @@ import {
 } from '@shared/data/api/schemas/agents'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import {
@@ -359,6 +360,7 @@ export interface AgentSessionRuntimeSnapshot {
 }
 
 export interface AgentSessionInteractionState {
+  localToolsDenied?: boolean
   autoApproveHeadlessTools?: boolean
   readonlyEventTurn?: boolean
   currentTurn: 'none' | 'interactive' | 'headless'
@@ -366,6 +368,7 @@ export interface AgentSessionInteractionState {
 }
 
 type AgentSessionRun = {
+  localToolsDenied?: boolean
   localTurnUsage?: LocalAgentTurnUsage
   taskIds: readonly string[]
   inputOutcomes?: Map<string, NativeInputState>
@@ -2863,6 +2866,18 @@ export class AgentSessionRuntimeService extends BaseService {
       ...(!decision.approved && { reasonSource: 'user' as const })
     })
     if (!dispatched) return { ok: false, reason: 'rejected' }
+    // A local model may try the same refused action with a different tool. Finish this reply in text.
+    if (!decision.approved) {
+      const entry = this.entryForContext(dispatched.sessionId, dispatched.contextId)
+      const turn = entry?.agentType === 'pi-durable' ? this.liveTurn(entry) : undefined
+      if (
+        turn &&
+        isUniqueModelId(turn.modelId) &&
+        parseUniqueModelId(turn.modelId).providerId === LOCAL_LLM_PROVIDER_ID
+      ) {
+        turn.localToolsDenied = true
+      }
+    }
     this.presentedApprovals.delete(approvalId)
 
     if (dispatched.presentation === 'stream') {
@@ -5702,10 +5717,12 @@ export class AgentSessionRuntimeService extends BaseService {
     const turn = this.liveTurn(entry)
     const execution = entry.runtimeState.execution
     const currentTurn = turn ? (turn.headless === true ? 'headless' : 'interactive') : 'none'
+    const local = turn?.localToolsDenied ? { localToolsDenied: true } : undefined
     if (execution.kind === 'run-handoff') {
       const replyTurn = execution.reply.turn
       return {
         currentTurn,
+        ...(replyTurn.localToolsDenied && { localToolsDenied: true }),
         userResponse: replyTurn.headless ? 'unavailable' : 'stream',
         ...(replyTurn.headless === true && replyTurn.autoApproveHeadlessTools === true
           ? { autoApproveHeadlessTools: true }
@@ -5714,6 +5731,7 @@ export class AgentSessionRuntimeService extends BaseService {
       }
     }
     const unattended: AgentSessionInteractionState = {
+      ...local,
       currentTurn,
       userResponse: 'unavailable',
       ...(currentTurn === 'headless' && turn?.autoApproveHeadlessTools === true
@@ -5728,15 +5746,15 @@ export class AgentSessionRuntimeService extends BaseService {
       }
       // A background wake is deliberately an independent interaction. It must not attach approval
       // UI to a prior turn's stream merely because the receive-only projection is still opening.
-      if (execution.kind === 'autonomous-turn') return { currentTurn, userResponse: 'message' }
+      if (execution.kind === 'autonomous-turn') return { ...local, currentTurn, userResponse: 'message' }
       const hasStream =
         hasAgentSessionRuntimeOpenStream(entry.runtimeState, turn) && turn !== undefined && this.isTurnLive(entry, turn)
-      return { currentTurn, userResponse: hasStream ? 'stream' : 'message' }
+      return { ...local, currentTurn, userResponse: hasStream ? 'stream' : 'message' }
     }
     if (currentTurn !== 'interactive') return unattended
     const hasStream =
       hasAgentSessionRuntimeOpenStream(entry.runtimeState, turn) && turn !== undefined && this.isTurnLive(entry, turn)
-    return { currentTurn, userResponse: hasStream ? 'stream' : 'message' }
+    return { ...local, currentTurn, userResponse: hasStream ? 'stream' : 'message' }
   }
 
   private startRuntimeRootSpan(
@@ -5790,7 +5808,13 @@ export class AgentSessionRuntimeService extends BaseService {
     const userText = extractMessageText(currentTurn.userMessage)
     const afterPersist = currentTurn.shouldAutoName
       ? async (finalMessage: CherryUIMessage) => {
-          await topicNamingService.maybeRenameAgentSession(entry.agentId, entry.sessionId, userText, finalMessage)
+          await topicNamingService.maybeRenameAgentSession(
+            entry.agentId,
+            entry.sessionId,
+            userText,
+            finalMessage,
+            getProviderModelId(modelId)
+          )
         }
       : undefined
     return new PersistenceListener({

@@ -12,6 +12,7 @@ import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/re
 import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
 import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
 import { isCodexProviderId } from '@shared/data/presets/codex'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { MessageConverterFactory, type StreamAdapterOptions } from './adapters'
@@ -237,6 +238,12 @@ export async function prepareGatewayMessage(
   const providerOptions = conversationId
     ? applyAgentPromptCacheKey(provider, model, extractedProviderOptions, conversationId)
     : extractedProviderOptions
+  if (config.agentContext && provider.id === LOCAL_LLM_PROVIDER_ID) {
+    providerOptions[LOCAL_LLM_PROVIDER_ID] = {
+      ...providerOptions[LOCAL_LLM_PROVIDER_ID],
+      agentSessionId: config.agentContext.agentSessionId
+    }
+  }
 
   // 3. Assemble first-class per-request overrides (sampling / tools / provider options).
   const callOverrides: CallOverrides = {

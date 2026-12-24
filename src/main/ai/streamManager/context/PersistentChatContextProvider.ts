@@ -457,7 +457,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
                       req.topicId,
                       assistantId,
                       userMessage.id,
-                      finalMessage
+                      finalMessage,
+                      model.id
                     )
                   }
                 : undefined

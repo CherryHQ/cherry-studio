@@ -18,6 +18,7 @@ import { type FetchFunction, generateId } from '@ai-sdk/provider-utils'
 import { application } from '@application'
 import {
   LLM_CONTEXT_OVERFLOW,
+  LLM_OFFLOAD_FAILED,
   type LlmChatMessage,
   type LlmGenerateEvent,
   type LlmGenerateInput,
@@ -27,7 +28,8 @@ import {
   type LlmUserPart,
   resolveLocalLlmModel
 } from '@main/ai/localModel'
-import { LOCAL_LLM_PROVIDER_ID, type LocalLlmModel } from '@shared/data/presets/localLlm'
+import { t } from '@main/i18n'
+import { LOCAL_LLM_PROVIDER_ID, localLlmProgressKey, type LocalLlmModel } from '@shared/data/presets/localLlm'
 
 /**
  * `LanguageModelV3` over the `inference.llm` utility process. The model id is the
@@ -38,7 +40,10 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
   readonly provider = LOCAL_LLM_PROVIDER_ID
   readonly supportedUrls = {}
 
-  constructor(readonly modelId: string) {}
+  constructor(
+    readonly modelId: string,
+    private readonly utilityTask?: boolean
+  ) {}
 
   async doGenerate(options: LanguageModelV3CallOptions): Promise<LanguageModelV3GenerateResult> {
     let text = ''
@@ -106,10 +111,16 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
     onStart?: (warnings: SharedV3Warning[]) => void
   ): Promise<{ result: LlmGenerateResult; warnings: SharedV3Warning[] }> {
     const warnings = unsupportedOptionWarnings(options)
+    const sessionId = options.providerOptions?.[LOCAL_LLM_PROVIDER_ID]?.agentSessionId
+    const textOnly =
+      options.toolChoice?.type === 'none' ||
+      (typeof sessionId === 'string' &&
+        application.get('AgentSessionRuntimeService').getInteractionState(sessionId).localToolsDenied)
     const input: LlmGenerateInput = {
       messages: toLlmMessages(options.prompt, resolveLocalLlmModel(this.modelId)),
-      tools: options.toolChoice?.type === 'none' ? undefined : toLlmTools(options.tools, warnings),
-      thinking: isThinkingRequested(options),
+      tools: textOnly ? undefined : toLlmTools(options.tools, warnings),
+      thinking: !this.utilityTask && isThinkingRequested(options),
+      ...(this.utilityTask && { utilityTask: true }),
       maxOutputTokens: options.maxOutputTokens,
       sampling: definedOnly({
         temperature: options.temperature,
@@ -119,22 +130,56 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
       })
     }
     onStart?.(warnings)
+    const preparation =
+      !this.utilityTask && typeof sessionId === 'string' ? trackPreparation(sessionId, options.abortSignal) : undefined
     try {
-      const result = await application
-        .get('LlmInferenceService')
-        .generate(this.modelId, input, { signal: options.abortSignal, onEvent })
+      const result = await application.get('LlmInferenceService').generate(this.modelId, input, {
+        signal: options.abortSignal,
+        onProgress: preparation?.onProgress,
+        onEvent: (event) => {
+          preparation?.clear()
+          onEvent(event)
+        }
+      })
       return { result, warnings }
     } catch (error) {
-      if ((error as { code?: unknown }).code !== LLM_CONTEXT_OVERFLOW) throw error
+      const code = (error as { code?: unknown }).code
+      if (code !== LLM_CONTEXT_OVERFLOW && code !== LLM_OFFLOAD_FAILED) throw error
       // A 400 the same prompt can never pass, so retry layers and the agent gateway give up at once.
       throw new APICallError({
-        message: (error as Error).message,
+        message: code === LLM_OFFLOAD_FAILED ? t('local_model.errors.offload') : (error as Error).message,
         url: LOCAL_LLM_PROVIDER_ID,
         requestBodyValues: {},
         statusCode: 400,
         isRetryable: false,
         cause: error
       })
+    } finally {
+      preparation?.clear()
+    }
+  }
+}
+
+function trackPreparation(sessionId: string, signal?: AbortSignal) {
+  if (signal?.aborted) return
+  const key = localLlmProgressKey(sessionId)
+  const requestId = generateId()
+  const cache = application.get('CacheService')
+  let active = true
+  const clear = () => {
+    if (!active) return
+    active = false
+    signal?.removeEventListener('abort', clear)
+    if (cache.getShared(key)?.requestId === requestId) cache.deleteShared(key)
+  }
+  cache.setShared(key, { requestId })
+  signal?.addEventListener('abort', clear, { once: true })
+  return {
+    clear,
+    onProgress(percent: number) {
+      if (!active) return
+      const current = cache.getShared(key)
+      if (current?.requestId === requestId && current.percent !== percent) cache.setShared(key, { requestId, percent })
     }
   }
 }
@@ -268,6 +313,7 @@ function toUsage({ usage }: LlmGenerateResult): LanguageModelV3Usage {
 }
 
 export interface LocalLlmProviderSettings {
+  utilityTask?: boolean
   /** Accepted for provider settings compatibility. The worker manages its own loopback credentials. */
   apiKey?: string
   /** The worker connects directly to the local runtime, independently of provider networking. */
@@ -275,15 +321,13 @@ export interface LocalLlmProviderSettings {
 }
 
 /** Chat-only `ProviderV3` for models installed through Local Models. */
-// `_settings` types the extension's settings; see localEmbeddingProvider.
-// oxlint-disable-next-line no-unused-vars
-export function createLocalLlmProvider(_settings: LocalLlmProviderSettings = {}): ProviderV3 {
+export function createLocalLlmProvider(settings: LocalLlmProviderSettings = {}): ProviderV3 {
   const unsupported = (capability: string) => (): never => {
     throw new Error(`local-llm provider only supports chat models, not ${capability}`)
   }
   return {
     specificationVersion: 'v3',
-    languageModel: (modelId) => new LocalLlmLanguageModel(modelId),
+    languageModel: (modelId) => new LocalLlmLanguageModel(modelId, settings.utilityTask),
     embeddingModel: unsupported('embedding models'),
     imageModel: unsupported('image models')
   }

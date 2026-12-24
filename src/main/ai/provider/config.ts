@@ -305,7 +305,7 @@ export async function resolveProviderAiSdkConfig(
       build: withoutCredential((ctx) => ({
         providerId: LOCAL_LLM_PROVIDER_ID,
         endpoint: ctx.endpoint,
-        providerSettings: {}
+        providerSettings: ctx.utilityTask ? { utilityTask: true } : {}
       }))
     },
     { match: (p) => isOllamaProvider(p), build: withSelectedApiKey(buildOllamaConfig) },

@@ -116,6 +116,37 @@ async function resolveRequest(): Promise<Record<string, Record<string, unknown>>
 }
 
 describe('processMessage internal Agent prompt cache key', () => {
+  it.each(['local-llm', PROVIDER_ID])(
+    'routes progress to the active Agent session only on local calls (%s)',
+    async (id) => {
+      mockGetProvider.mockReturnValue({ ...mockGetProvider(), id })
+      mockListModels.mockReturnValue([
+        { ...mockListModels()[0], id: createUniqueModelId(id, MODEL_ID), providerId: id }
+      ])
+      const common = {
+        params: { model: id + ':' + MODEL_ID, messages: [] },
+        inputFormat: 'openai' as const,
+        outputFormat: 'openai' as const,
+        requestHeaders: new Headers()
+      }
+      const request = await prepareGatewayMessage({
+        ...common,
+        agentContext: {
+          agentSessionId: 'active',
+          cacheSessionId: 'thread',
+          reasoningEffort: 'default',
+          fastMode: false,
+          resolveUsage: () => undefined
+        }
+      })
+      expect(request.callOverrides.providerOptions?.['local-llm']?.agentSessionId).toBe(
+        id === 'local-llm' ? 'active' : undefined
+      )
+      const external = await prepareGatewayMessage(common)
+      expect(external.callOverrides.providerOptions?.['local-llm']?.agentSessionId).toBeUndefined()
+    }
+  )
+
   it.each(['openai-codex', PROVIDER_ID])('isolates native threads only for Codex (%s)', async (id) => {
     const provider = { ...mockGetProvider(), id }
     mockGetProvider.mockReturnValue(provider)

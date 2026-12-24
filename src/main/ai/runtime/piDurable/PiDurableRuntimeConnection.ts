@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import type { Usage } from '@earendil-works/pi-ai'
+import type { ImageContent, Usage } from '@earendil-works/pi-ai'
 import type { EntryId } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
@@ -65,6 +65,7 @@ import { type UnavailableNativeContext, unavailableNativeContext } from '../type
 import { childTaskStatus } from './childTaskStatus'
 import type { DurableBackend, DurableRoot } from './DurableBackend'
 import { reserveClearedDurableContextTx, type prepareDurableBranch } from './durableContext'
+import { localVisionInput } from './durableMediaExtension'
 import { saveDurableRequest } from './durableRequest'
 import { PiChildTasks } from './PiChildTasks'
 import { expandPiSkillPrompt } from './piCommandCatalog'
@@ -474,10 +475,15 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     if (!this.handle || !this.context || this.closing || this.clearing)
       throw new Error('Durable runtime is unavailable')
     const stopGeneration = this.stopGeneration
-    const message = await expandPiSkillPrompt(this.input.sessionId, input.message)
+    const expanded = await expandPiSkillPrompt(this.input.sessionId, input.message)
+    const snapshot = this.desktop?.snapshot
+    const { message, images } =
+      snapshot && !this.sending && !input.systemReminder
+        ? await localVisionInput(expanded, snapshot.model, snapshot.provider)
+        : { message: expanded, images: [] }
     if (this.stopGeneration !== stopGeneration || this.closing) return
     const text = buildAgentUserContent(message)
-    const manual = !input.systemReminder && isCompactCommand(text)
+    const manual = !input.systemReminder && !images.length && isCompactCommand(text)
     if (manual && this.sending) throw new Error('Durable cannot compact while native work is running')
     // Compaction is not an input run; the host holds input behind its compaction occupancy.
     if (this.compacting) throw new Error('Durable is compacting')
@@ -491,7 +497,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       this.failure = undefined
       this.turnUsage.reset()
     }
-    const snapshot = this.desktop?.snapshot
     let thresholdReached = false
     if (!running && !manual && snapshot?.compactionPercent !== undefined && snapshot.model.contextWindow) {
       this.compacting = true
@@ -546,7 +551,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       return
     }
     try {
-      await this.submit(input, input.systemReminder ? wrapSteerReminder(text) : text)
+      await this.submit(input, input.systemReminder ? wrapSteerReminder(text) : text, images)
     } catch (error) {
       if (!running) this.sending = false
       throw error
@@ -787,7 +792,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }
   }
 
-  private async submit(input: AgentRuntimeCommand, text: string) {
+  private async submit(input: AgentRuntimeCommand, text: string, images: ImageContent[]) {
     const submitted = (async () => {
       const handle = this.handle
       const send = handle?.durable.submitTurn
@@ -800,7 +805,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         text,
         parts: input.message.data.parts
       })
-      return send(draft)
+      return send(draft, images)
     })()
     this.admission = submitted.catch(() => undefined)
     const result = await submitted
