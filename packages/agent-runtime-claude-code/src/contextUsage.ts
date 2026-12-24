@@ -32,7 +32,8 @@ const estimated = (tokens: number) => ({ tokens, precision: 'estimated' as const
 
 export function normalizeContextUsage(
   native: SDKControlGetContextUsageResponse,
-  contextWindow?: number
+  contextWindow?: number,
+  outputReservation?: number
 ): ThreadContextUsage {
   const categories = native.categories
     .filter((row) => row.kind !== 'free' && row.kind !== 'buffer')
@@ -86,6 +87,7 @@ export function normalizeContextUsage(
         JSON.stringify([
           native.model,
           contextWindow,
+          outputReservation,
           native.totalTokens,
           native.rawMaxTokens,
           native.autoCompactThreshold,
@@ -99,11 +101,14 @@ export function normalizeContextUsage(
     ...(contextWindow === undefined ? {} : { contextWindow }),
     used: estimated(native.totalTokens),
     basis: 'current-context',
+    ...(outputReservation !== undefined && {
+      outputReservation: { tokens: outputReservation, precision: 'reported' as const }
+    }),
     ...(reserved && { reserved }),
     ...(reserved &&
       contextWindow !== undefined &&
-      contextWindow === native.rawMaxTokens && {
-        free: estimated(Math.max(0, contextWindow - native.totalTokens - reserved.tokens))
+      (outputReservation !== undefined || contextWindow === native.rawMaxTokens) && {
+        free: estimated(Math.max(0, contextWindow - native.totalTokens - reserved.tokens - (outputReservation ?? 0)))
       }),
     breakdown: {
       coverage:

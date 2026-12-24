@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { TooltipProvider } from '@cherrystudio/ui'
+import { TabIdContext } from '@renderer/hooks/tab'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 
 import { AgentSessionDetailsProvider, AgentSessionDetailsToggle } from '../AgentSessionDetails'
 import { OverviewSection } from '../OverviewSection'
@@ -11,7 +12,7 @@ import { useAgentSessionDetails } from '../useAgentSessionDetails'
 vi.mock('@cherrystudio/ui', async (original) => original())
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
-function BackToDetails() {
+function BackToDetailsButton() {
   const { openDetails } = useAgentSessionDetails()
   return (
     <button type="button" onClick={openDetails}>
@@ -22,73 +23,64 @@ function BackToDetails() {
 
 function Fixture({
   session = 'a',
+  showProjectGuide,
   available = true,
-  width = 1200
+  width = 1200,
+  mode = 'efficiency'
 }: {
   session?: string
+  showProjectGuide?: boolean
   available?: boolean
   width?: number
+  mode?: 'minimal' | 'efficiency'
 }) {
   return (
-    <TooltipProvider>
-      <AgentSessionDetailsProvider sessionId={session} available={available}>
-        <div style={{ width }}>
-          <BackToDetails />
-          <AgentSessionDetailsToggle>
-            <button type="button">Content {session}</button>
-            <OverviewSection id="running" title="Running" autoExpand>
-              Task
-            </OverviewSection>
-          </AgentSessionDetailsToggle>
-          <input aria-label="Composer" />
-        </div>
-      </AgentSessionDetailsProvider>
-    </TooltipProvider>
+    <TabIdContext value="session-details">
+      <MinimalModeContext value={{ enabled: mode === 'minimal', homeTabId: 'session-details' }}>
+        <AgentSessionDetailsProvider sessionId={session} available={available} showProjectGuide={showProjectGuide}>
+          <div style={{ width }}>
+            <BackToDetailsButton />
+            <AgentSessionDetailsToggle>
+              <button type="button">Content {session}</button>
+              <OverviewSection id="running" title="Running" autoExpand>
+                Task
+              </OverviewSection>
+            </AgentSessionDetailsToggle>
+            <input aria-label="Composer" />
+          </div>
+        </AgentSessionDetailsProvider>
+      </MinimalModeContext>
+    </TabIdContext>
   )
 }
 
 const toggle = () => screen.getByRole('button', { name: 'agent.right_pane.tabs.details' })
 
 describe('session details presentation', () => {
-  it('waits 800ms before showing the details tooltip below the toolbar button', async () => {
-    const measure = (element: Element) => {
-      if (element === document.documentElement || element === document.body) return new DOMRect(0, 0, 1280, 800)
-      if (element.matches('button')) return new DOMRect(1100, 60, 28, 28)
-      if (element.matches('[data-radix-popper-content-wrapper], [data-slot="tooltip-content"]'))
-        return new DOMRect(0, 0, 160, 32)
-      return new DOMRect(0, 0, 0, 0)
-    }
-    vi.useFakeTimers()
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return measure(this)
-    })
-    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      return measure(this).width
-    })
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
-      return measure(this).height
-    })
-    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
-      return measure(this).width
-    })
-    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
-      return measure(this).height
-    })
-
-    try {
-      render(<Fixture />)
-      fireEvent.pointerMove(toggle(), { pointerType: 'mouse' })
-      await act(() => vi.advanceTimersByTimeAsync(799))
-      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
-
-      await act(() => vi.advanceTimersByTimeAsync(1))
-      const tooltip = screen.getByRole('tooltip', { name: 'agent.right_pane.tabs.details' })
-      expect(tooltip.closest('[data-slot="tooltip-content"]')).toHaveAttribute('data-side', 'bottom')
-    } finally {
-      vi.useRealTimers()
-      vi.restoreAllMocks()
-    }
+  it('targets the overview button only while the project guide applies', () => {
+    const view = render(<Fixture showProjectGuide />)
+    expect(toggle()).toHaveAttribute('data-onboarding-target', 'agent-project-overview')
+    view.rerender(<Fixture />)
+    expect(toggle()).not.toHaveAttribute('data-onboarding-target')
   })
+
+  it.each(['efficiency', 'minimal'] as const)(
+    'preserves the draft when dismissing details in %s mode',
+    async (mode) => {
+      const user = userEvent.setup()
+      render(<Fixture mode={mode} />)
+      const composer = screen.getByRole('textbox', { name: 'Composer' })
+      await user.type(composer, 'Unsent message')
+
+      await user.click(toggle())
+      expect(screen.getByRole('dialog', { name: 'agent.right_pane.tabs.details' })).toBeInTheDocument()
+
+      await user.click(composer)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(composer).toHaveFocus()
+      expect(composer).toHaveValue('Unsent message')
+    }
+  )
 
   it('opens floating details when returning from the task panel', () => {
     render(<Fixture />)
@@ -115,7 +107,15 @@ describe('session details presentation', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('Content b')
 
     view.rerender(<Fixture session="b" available={false} />)
-    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    view.rerender(<Fixture session="b" />)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('opens the current session details when returning from a task', () => {
+    render(<Fixture session="b" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Back to details' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Content b')
   })
 
   it('opens by keyboard and returns focus on Escape', async () => {

@@ -20,6 +20,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { pluginEntityStateTable } from '@data/db/schemas/pluginStorage'
 import '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
@@ -82,6 +83,11 @@ describe('WorkspaceEnvironmentService', () => {
       inspectRelease: vi.fn(async () => ({ risks, options: [{ id: 'keep', labelKey: 'k', defaultChecked: true }] })),
       release: vi.fn(async () => {})
     }
+    dbh.db
+      .insert(pluginTable)
+      .values({ id: 'fixture.copy', source: 'local', enabled: true })
+      .onConflictDoNothing()
+      .run()
     await registry.registerPlugin(
       defineServerPlugin({
         id: 'fixture.copy',

@@ -210,7 +210,8 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
       void held.closed.then(() => {
         heldClosed = true
       })
-      held.sendText(heldMarker)
+      // End the word so streaming text can reveal it before the response completes.
+      held.sendText(`${heldMarker}\n`)
       await expect(uiLocator(view, 'chat.message').filter({ hasText: heldMarker })).toBeVisible()
       await expect(editor).toHaveText('')
       await expect(composer.locator('[data-ui~="chat.composer.action.pause"]')).toBeVisible()

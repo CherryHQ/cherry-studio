@@ -5,12 +5,13 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnection'
 import { registerMcpToolResources } from '@main/ai/messages/mcpToolResources'
-import { activeMcpServer, decideChatMcpTool } from '@main/ai/toolApproval/mcpAccess'
+import { chatTool, bindExternalChatTool } from '@main/ai/toolApproval/chatGate'
 import { mcpServerService } from '@main/data/services/McpServerService'
 import { resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpTool } from '@shared/types/mcp'
 import type { McpAppReference } from '@shared/types/mcpApp'
+import { mcpToolTitle } from '@shared/utils/mcp'
 
 import { getRequestContext } from '../context'
 import { createMcpInputSchema } from '../mcpSchema'
@@ -35,9 +36,11 @@ function interactionContext(options: Parameters<NonNullable<Tool['execute']>>[1]
 }
 
 /** Build the AI SDK Tool wrapper around a single McpTool. */
-function createMcpTool(mcpTool: McpTool, forcePrompt: boolean, server: McpServer): Tool {
+function createMcpTool(mcpTool: McpTool, server: McpServer): Tool {
+  const gate = bindExternalChatTool(mcpTool)
   const connector = resolveMcpConnector(server)
   const metadata = {
+    title: mcpToolTitle(mcpTool),
     description: mcpTool.description,
     name: mcpTool.name,
     serverId: mcpTool.serverId,
@@ -50,34 +53,16 @@ function createMcpTool(mcpTool: McpTool, forcePrompt: boolean, server: McpServer
     description: mcpTool.description || mcpTool.name,
     metadata: { cherry: { tool: metadata } },
     inputSchema: createMcpInputSchema(mcpTool.inputSchema as JSONSchema7),
-    needsApproval: async () => {
-      const live = activeMcpServer(mcpTool.serverId)
-      return !live || decideChatMcpTool(live, mcpTool).kind !== 'allow'
-    },
+    needsApproval: gate.needsApproval,
     execute: async (args: Record<string, unknown>, options) => {
-      const { toolCallId, abortSignal } = options
-      const server = activeMcpServer(mcpTool.serverId)
-      if (!server) {
-        throw new Error(`MCP server ${mcpTool.serverId} is not active or no longer registered`)
-      }
-      const current = decideChatMcpTool(server, mcpTool)
-      if (current.kind === 'block') throw new Error(current.reason)
-      // A deferred handle cannot acquire consent after it has left the SDK's approval path.
-      if (!forcePrompt && current.kind === 'ask') throw new Error('MCP tool approval changed. Retry the call directly.')
       let appReference: McpAppReference | undefined
-      const result: CallToolResult = await application.get('McpRuntimeService').callTool({
-        serverId: server.id,
-        name: mcpTool.name,
-        args,
-        audience: 'model',
+      const result: CallToolResult = await gate.execute(args, options, {
         onAppResult: (reference) => {
           appReference = reference
         },
-        callId: toolCallId,
         // Isolation scope for abort-by-id: provider call ids (e.g. "call_0") can collide
         // across topics, and the renderer's abort presents the same topicId.
         scope: getRequestContext(options)?.topicId,
-        signal: abortSignal,
         interactionContext: interactionContext(options)
       })
 
@@ -102,16 +87,17 @@ function createMcpTool(mcpTool: McpTool, forcePrompt: boolean, server: McpServer
   }
 }
 
-function toEntry(mcpTool: McpTool, server: McpServer): ToolEntry {
-  // Prompt tools must stay inline so the SDK can collect consent.
-  const forcePrompt = decideChatMcpTool(server, mcpTool).kind !== 'allow'
+function toEntry(mcpTool: McpTool, server: McpServer): ToolEntry | undefined {
+  // The SDK only prompts for inline tools. A deferred call would skip its approval card.
+  const gate = chatTool(server, mcpTool)
+  if (!gate) return undefined
   return {
     name: mcpTool.id,
     namespace: namespaceForServer(server.id),
     namespaceLabel: `mcp:${server.name}`,
     description: mcpTool.description || mcpTool.name,
-    defer: forcePrompt ? 'never' : 'auto',
-    tool: createMcpTool(mcpTool, forcePrompt, server),
+    defer: gate.needsApproval ? 'never' : 'auto',
+    tool: createMcpTool(mcpTool, server),
     applies: (scope) => scope.mcpToolIds.has(mcpTool.id)
   }
 }
@@ -168,7 +154,9 @@ export async function syncMcpToolsToRegistry(
         // A wire id encodes serverId + protocol tool name, so a repeat can only be the
         // same identity listed twice by one server. First wins.
         if (freshNames.has(mcpTool.id) || freshServerNames.has(mcpTool.id)) continue
-        freshEntries.push(toEntry(mcpTool, server))
+        const entry = toEntry(mcpTool, server)
+        if (!entry) continue
+        freshEntries.push(entry)
         freshServerNames.add(mcpTool.id)
       }
       for (const entry of freshEntries) {

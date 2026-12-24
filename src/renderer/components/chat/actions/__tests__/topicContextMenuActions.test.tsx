@@ -147,3 +147,14 @@ describe('topic context menu actions', () => {
     expect(dispatch).toHaveBeenCalledTimes(1)
   })
 })
+
+it('hides sidebar shortcuts when the sidebar is unavailable without hiding local pin actions', () => {
+  const context = createTopicActionFixture({ canToggleSidebar: false })
+  const actions = resolveTopicMenuActions(context)
+  expect(actions.some((action) => action.id === 'topic.toggle-sidebar')).toBe(false)
+  const availableActions = resolveTopicMenuActions({ ...context, canToggleSidebar: true })
+  expect(availableActions.some((action) => action.id === 'topic.toggle-sidebar')).toBe(true)
+  expect(actions.map((action) => action.id)).toEqual(
+    availableActions.filter((action) => action.id !== 'topic.toggle-sidebar').map((action) => action.id)
+  )
+})

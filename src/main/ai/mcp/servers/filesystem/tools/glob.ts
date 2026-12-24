@@ -17,6 +17,7 @@ export const GlobToolSchema = z.object({
 
 // Tool definition with detailed description
 export const globToolDefinition = {
+  title: 'Find files',
   description: `Find files by glob pattern (**/*.ts, src/*.js), newest first, max 100. Paths must stay inside the workspace root.`,
   inputSchema: GlobToolSchema
 }

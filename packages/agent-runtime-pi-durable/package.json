@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "Pi Durable adapter for the agent runtime contracts.",
+  "license": "MIT",
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -22,7 +23,7 @@
   "scripts": {
     "build": "tsdown",
     "test": "vitest run",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/agent-runtime-pi-durable/tsconfig.json && pnpm --workspace-root exec tsrs --noEmit -p packages/agent-runtime-pi-durable/tsconfig.core.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/agent-runtime-pi-durable/tsconfig.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/agent-runtime-pi-durable/tsconfig.core.json"
   },
   "dependencies": {
     "@cherrystudio/agent-runtime": "workspace:*",
@@ -33,9 +34,9 @@
     "@earendil-works/pi-durable": "1.7.0",
     "@earendil-works/pi-schema": "1.7.0",
     "@types/node": "^24.10.4",
-    "@typescript/native": "npm:typescript@7.1.1-rc",
+    "@typescript/native": "npm:typescript@7.1.2",
     "tsdown": "0.23.8",
-    "typescript": "7.1.1-rc",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {
