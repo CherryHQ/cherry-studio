@@ -19,6 +19,7 @@ vi.mock('@data/services/RedactionAuditService', () => ({
 
 import {
   createPrivacyRedactionMiddleware,
+  formatAuditModelId,
   privacyRedactionFeature,
   type PrivacyRedactionContext
 } from '../../runtime/aiSdk/params/features/privacyRedaction'
@@ -335,5 +336,48 @@ describe('privacyRedactionFeature', () => {
         }
       )
     ).rejects.toThrow(RedactionBlockedError)
+  })
+
+  it('strips provider prefix from modelId and counts only unmapped output placeholders as unrestored', async () => {
+    expect(formatAuditModelId('cherryin::agent/deepseek-v3.2(free)', 'cherryin')).toBe('agent/deepseek-v3.2(free)')
+    expect(formatAuditModelId('openai::gpt-4o-mini')).toBe('gpt-4o-mini')
+    expect(formatAuditModelId('gpt-4o-mini', 'openai')).toBe('gpt-4o-mini')
+
+    const settings: RedactionSettings = { ...DEFAULT_REDACTION_SETTINGS, enabled: true }
+    const middleware = createPrivacyRedactionMiddleware(
+      { ...baseContext, requestId: 'req-hist-1', sessionId: 'topic-hist-1' },
+      () => settings
+    )
+
+    // Historical message contains secrets that the new reply will not echo.
+    await middleware.transformParams!({
+      params: {
+        prompt: [
+          { role: 'user', content: [{ type: 'text', text: 'old alice@example.com 13800138000' }] },
+          { role: 'assistant', content: [{ type: 'text', text: 'ack' }] },
+          { role: 'user', content: [{ type: 'text', text: 'echo bob@example.com' }] }
+        ]
+      }
+    } as never)
+
+    const { stream } = await middleware.wrapStream!({
+      doStream: async () => ({
+        stream: makeStream([
+          { type: 'text-start', id: 't1' },
+          { type: 'text-delta', id: 't1', delta: 'ok [CS_EMAIL_2]' },
+          { type: 'text-end', id: 't1' },
+          {
+            type: 'finish',
+            finishReason: { unified: 'stop', raw: undefined },
+            usage: { inputTokens: { total: 5 }, outputTokens: { total: 5 } } as never
+          }
+        ])
+      })
+    } as never)
+    const reader = stream.getReader()
+    while (!(await reader.read()).done) {
+      // consume stream
+    }
+    expect(mockAuditEnqueue.mock.calls.at(-1)?.[0].unrestoredCount).toBe(0)
   })
 })

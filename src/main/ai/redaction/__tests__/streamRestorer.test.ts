@@ -48,4 +48,18 @@ describe('streamRestorer', () => {
     const objectResult = restoreUnknownValue({ nested: [token], ok: true }, mapper)
     expect(objectResult.value).toEqual({ nested: [secret], ok: true })
   })
+
+  it('counts only unmapped complete placeholders in output as unrestoredCount', () => {
+    const mapper = new RedactionSessionMapper()
+    const known = mapper.getOrCreatePlaceholder('alice@example.com', 'email')
+    const restorer = new StreamRestorer(mapper)
+
+    const out = restorer.push(`ok ${known} leftover [CS_EMAIL_99]`) + restorer.flush()
+    expect(out).toBe('ok alice@example.com leftover [CS_EMAIL_99]')
+    expect(restorer.getStats()).toMatchObject({ restoredCount: 1, unrestoredCount: 1 })
+
+    const jsonRes = restoreJsonArguments('{"a":"[CS_PHONE_42]"}', new RedactionSessionMapper())
+    expect(jsonRes.restoredCount).toBe(0)
+    expect(jsonRes.unrestoredCount).toBe(1)
+  })
 })

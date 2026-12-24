@@ -95,7 +95,11 @@ export function RequestDetailDialog({ requestId, open, onOpenChange }: RequestDe
           <DialogTitle>{t('settings.redaction.audit.detail_title')}</DialogTitle>
           <DialogDescription>
             {request
-              ? `${request.sourceName} → ${request.providerName} · ${request.modelId}`
+              ? `${request.sourceName} → ${request.providerName} · ${
+                  request.modelId.includes('::')
+                    ? request.modelId.slice(request.modelId.indexOf('::') + 2)
+                    : request.modelId
+                }`
               : t('settings.redaction.audit.detail_loading')}
           </DialogDescription>
         </DialogHeader>
