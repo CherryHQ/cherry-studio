@@ -139,6 +139,12 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
       if (field === 'endpointTypes' && base.endpointTypes?.length) {
         continue
       }
+      // A context window the provider reports for its own deployment wins over the registry's
+      // canonical value: CLōD serves `clod/nemotron-3p5-super-vl` with 262,144 tokens while the
+      // bundled `nemotron-3-5-super-vl` entry says 1,048,576, and compaction relies on the real limit.
+      if (field === 'contextWindow' && base.contextWindow) {
+        continue
+      }
       if (field === 'name' && keepFetchedName) {
         continue
       }

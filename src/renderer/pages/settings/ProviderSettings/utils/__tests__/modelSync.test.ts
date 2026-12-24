@@ -127,6 +127,49 @@ describe('fetchResolvedProviderModels', () => {
     })
   })
 
+  it('keeps the context window reported by the provider when the registry has a different one', async () => {
+    listModelsMock.mockResolvedValueOnce({
+      models: [
+        {
+          id: 'clod::clod/nemotron-3p5-super-vl',
+          providerId: 'clod',
+          apiModelId: 'clod/nemotron-3p5-super-vl',
+          name: 'clod/nemotron-3p5-super-vl',
+          contextWindow: 262_144
+        },
+        {
+          id: 'clod::clod/other-model',
+          providerId: 'clod',
+          apiModelId: 'clod/other-model',
+          name: 'clod/other-model'
+        }
+      ]
+    })
+    dataApiGetMock.mockResolvedValueOnce([
+      {
+        id: 'clod::clod/nemotron-3p5-super-vl',
+        providerId: 'clod',
+        apiModelId: 'clod/nemotron-3p5-super-vl',
+        presetModelId: 'nemotron-3-5-super-vl',
+        name: 'NVIDIA Nemotron 3.5 Super VL',
+        contextWindow: 1_048_576
+      },
+      {
+        id: 'clod::clod/other-model',
+        providerId: 'clod',
+        apiModelId: 'clod/other-model',
+        name: 'Other Model',
+        contextWindow: 32_768
+      }
+    ])
+
+    const { models } = await fetchResolvedProviderModels('clod')
+
+    expect(models[0]).toMatchObject({ name: 'NVIDIA Nemotron 3.5 Super VL', contextWindow: 262_144 })
+    // Without a discovered window the registry value still fills in.
+    expect(models[1]).toMatchObject({ contextWindow: 32_768 })
+  })
+
   it('uses registry reasoning controls while preserving discovered thinking support', async () => {
     listModelsMock.mockResolvedValueOnce({
       models: [
