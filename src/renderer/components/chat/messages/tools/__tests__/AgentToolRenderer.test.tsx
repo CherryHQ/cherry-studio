@@ -400,7 +400,7 @@ describe('AgentExecutionTimeline', () => {
       // ReadTool uses a friendly activity label, not just the raw tool name
       expect(screen.getByText('Viewing')).toBeInTheDocument()
       // Should show the filename from partial args
-      expect(screen.getByText('/test.ts', { selector: ':not([data-testid="tooltip-content"])' })).toBeInTheDocument()
+      expect(screen.getByText('test.ts', { selector: ':not([data-testid="tooltip-content"])' })).toBeInTheDocument()
     })
 
     it('should pass parsed partial arguments to dedicated tool renderer', () => {
@@ -415,9 +415,7 @@ describe('AgentExecutionTimeline', () => {
       // Should use dedicated ReadTool renderer
       expect(screen.getByText('Viewing')).toBeInTheDocument()
       // Ignore the tooltip text emitted by the tooltip mock.
-      expect(
-        screen.getByText('/path/to/myfile.ts', { selector: ':not([data-testid="tooltip-content"])' })
-      ).toBeInTheDocument()
+      expect(screen.getByText('myfile.ts', { selector: ':not([data-testid="tooltip-content"])' })).toBeInTheDocument()
     })
   })
 
@@ -440,7 +438,7 @@ describe('AgentExecutionTimeline', () => {
       render(<AgentExecutionTimeline view={toolResponse} />)
 
       expect(screen.getByText(label)).toHaveClass('truncate')
-      const link = screen.getByRole('link', { name: name === 'Read' ? path : 'settings.ts' })
+      const link = screen.getByRole('link', { name: 'settings.ts' })
       // A content-sized flex basis lets the path shrink the action label.
       expect(link.parentElement).toHaveClass('basis-0', 'min-w-0', 'truncate')
       await userEvent.setup().click(link)
@@ -514,12 +512,7 @@ describe('AgentExecutionTimeline', () => {
     })
 
     const windowsPath = String.raw`D:\work space\qa-permission.txt`
-    it.each([
-      ['Read', windowsPath],
-      ['Write', 'qa-permission.txt'],
-      ['Edit', 'qa-permission.txt'],
-      ['MultiEdit', 'qa-permission.txt']
-    ])('shows the Windows file label in a completed %s card', (name, expectedLabel) => {
+    it.each(['Read', 'Write', 'Edit', 'MultiEdit'])('shows the Windows file label in a completed %s card', (name) => {
       const toolResponse = createToolResponse({
         tool: { id: name, name, description: 'Access a file', type: 'provider' },
         status: 'done',
@@ -534,10 +527,11 @@ describe('AgentExecutionTimeline', () => {
       })
       render(<AgentExecutionTimeline view={toolResponse} />)
       expect(
-        screen.getByText(expectedLabel, {
+        screen.getByText('qa-permission.txt', {
           selector: ':not([data-testid="tooltip-content"])'
         })
       ).toBeVisible()
+      expect(screen.getByTestId('tooltip-content')).toHaveTextContent(windowsPath)
     })
 
     it('does not duplicate an ExitPlanMode plan repeated in the tool result', () => {
@@ -611,7 +605,7 @@ describe('AgentExecutionTimeline', () => {
       render(<ToolPartRenderer view={toolResponse} />)
 
       expect(
-        await screen.findByText('src/externalApp.cpp', { selector: ':not([data-testid="tooltip-content"])' })
+        await screen.findByText('externalApp.cpp', { selector: ':not([data-testid="tooltip-content"])' })
       ).toBeVisible()
       expect(screen.queryByText('int result = 42;')).toBeNull()
       expect(screen.queryByRole('button', { expanded: false })).toBeNull()
@@ -625,7 +619,7 @@ describe('AgentExecutionTimeline', () => {
         response: { $deferredToolResult: { topicId: 'topic-1', messageId: 'message-1', toolCallId: 'call-defer-1' } }
       })
       render(<ToolPartRenderer view={toolResponse} />)
-      expect(await screen.findByText('/test.ts', { selector: ':not([data-testid="tooltip-content"])' })).toBeVisible()
+      expect(await screen.findByText('test.ts', { selector: ':not([data-testid="tooltip-content"])' })).toBeVisible()
       expect(screen.queryByRole('button', { expanded: false })).toBeNull()
       expect(mockGetToolResult).not.toHaveBeenCalled()
       expect(screen.queryByText('Error')).toBeNull()
@@ -1898,7 +1892,7 @@ describe('AgentExecutionTimeline', () => {
         response: '1→export const lazyMarker = true'
       })
       render(<AgentExecutionTimeline view={toolResponse} />)
-      expect(screen.getByText('/src/example.ts', { selector: ':not([data-testid="tooltip-content"])' })).toBeVisible()
+      expect(screen.getByText('example.ts', { selector: ':not([data-testid="tooltip-content"])' })).toBeVisible()
       expect(screen.queryByTestId('code-viewer')).toBeNull()
       expect(screen.queryByRole('button')).toBeNull()
     })
