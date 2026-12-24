@@ -77,6 +77,8 @@ export function ToolRowFrame({
 }: ToolRowFrameProps) {
   const headerId = useId()
   const hasSeparateHeaderControls = Boolean(headerLink || interactiveHeader)
+  // Let the header and link share space without either one's natural width crowding out the other.
+  const linkedHeaderClassName = Boolean(headerLink) && 'max-w-max flex-1'
   const showErrorBanner = phase === 'error' && Boolean(errorText?.trim())
   const hasBody =
     (variant === 'agent' && showErrorBanner) ||
@@ -138,17 +140,17 @@ export function ToolRowFrame({
             )}
           </>
         ) : !canExpand && (hasSeparateHeaderControls || variant === 'agent') ? (
-          <div className={cn('flex min-w-0 items-center', Boolean(headerLink) && 'shrink-0')}>{header}</div>
+          <div className={cn('flex min-w-0 items-center', linkedHeaderClassName)}>{header}</div>
         ) : (
           <MessageDisclosure.Trigger
             expandable={canExpand}
             chevron={resolvedChevron}
             aria-labelledby={hasSeparateHeaderControls ? headerId : undefined}
-            className={cn(resolvedTriggerClassName, triggerClassName)}>
+            className={cn(resolvedTriggerClassName, linkedHeaderClassName, triggerClassName)}>
             {header}
           </MessageDisclosure.Trigger>
         )}
-        {headerLink ? <div className="relative z-10 min-w-0 shrink truncate">{headerLink}</div> : null}
+        {headerLink ? <div className="relative z-10 min-w-0 max-w-max grow basis-0 truncate">{headerLink}</div> : null}
         {headerTrailing ? <div className="min-w-0 shrink-0">{headerTrailing}</div> : null}
         {actions ? <div className={cn(hasSeparateHeaderControls && 'relative z-10', 'shrink-0')}>{actions}</div> : null}
       </MessageDisclosure.Header>
