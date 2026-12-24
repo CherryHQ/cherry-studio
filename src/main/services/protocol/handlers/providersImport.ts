@@ -37,35 +37,39 @@ export function parseProvidersImportData(data: string): string | null {
   return parsed
 }
 
-function decodeProviderQueryData(rawData: string): string | null {
+function decodeProviderQueryData(rawData: string, encoding: string | null): string | null {
   if (!rawData) {
     return null
   }
 
-  if (rawData.includes('+') || rawData.includes('/')) {
-    return parseProvidersImportData(rawData)
+  if (encoding === 'base64') {
+    return /[-_]/.test(rawData) ? null : parseProvidersImportData(rawData)
   }
 
-  const hasUrlSafeChars = rawData.includes('-') || rawData.includes('_')
-  if (!hasUrlSafeChars) {
-    return parseProvidersImportData(rawData)
-  }
-
-  // Legacy links swapped +/_ and /-, usually keeping standard '=' padding;
-  // RFC 4648 base64url maps + -> - and / -> _ without '=' padding.
   const rfcBase64 = rawData.replaceAll('-', '+').replaceAll('_', '/')
   const legacyBase64 = rawData.replaceAll('_', '+').replaceAll('-', '/')
-  const candidates = rawData.endsWith('=') ? [legacyBase64, rfcBase64] : [rfcBase64, legacyBase64]
-
-  for (const candidate of candidates) {
-    const parsed = decodeBase64JsonObject(candidate)
-    if (parsed) {
-      return parsed
-    }
+  if (encoding === 'base64url' || encoding === 'legacy') {
+    if (/[+/]/.test(rawData)) return null
+    return parseProvidersImportData(encoding === 'base64url' ? rfcBase64 : legacyBase64)
   }
 
-  logger.error('parseProvidersImportData error: invalid provider import payload')
-  return null
+  if (encoding !== null) return null
+
+  if (/[+/]/.test(rawData) || !/[-_]/.test(rawData)) {
+    return /[+/]/.test(rawData) && /[-_]/.test(rawData) ? null : parseProvidersImportData(rawData)
+  }
+
+  // Unmarked links may use either alphabet, with or without padding. Only accept
+  // a unique decoded object; guessing could silently change an endpoint or key.
+  const rfc = decodeBase64JsonObject(rfcBase64)
+  const legacy = decodeBase64JsonObject(legacyBase64)
+  if (rfc && legacy && rfc !== legacy) {
+    logger.error('Ambiguous provider import encoding; specify encoding=base64url or encoding=legacy')
+    return null
+  }
+  const parsed = rfc ?? legacy
+  if (!parsed) logger.error('parseProvidersImportData error: invalid provider import payload')
+  return parsed
 }
 
 export async function handleProvidersProtocolUrl(url: URL) {
@@ -79,11 +83,11 @@ export async function handleProvidersProtocolUrl(url: URL) {
       //   "name": "Custom OpenAI", // optional
       //   "type": "openai" // optional
       // }
-      // cherrystudio://providers/api-keys?v=1&data={base64Encode(JSON.stringify(jsonConfig))}
+      // New links: cherrystudio://providers/api-keys?v=1&encoding=base64url&data={base64urlEncode(JSON.stringify(jsonConfig))}
 
       // Preserve literal '+' characters in standard base64 payloads before URLSearchParams turns them into spaces.
       const params = new URLSearchParams(url.search.replaceAll('+', '%2B'))
-      const data = decodeProviderQueryData(params.get('data') || '')
+      const data = decodeProviderQueryData(params.get('data') || '', params.get('encoding'))
 
       if (!data) {
         logger.error('handleProvidersProtocolUrl data is null or invalid')
