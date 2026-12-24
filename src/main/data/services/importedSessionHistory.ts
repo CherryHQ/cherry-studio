@@ -1,4 +1,4 @@
-import { and, eq, gte, lt, ne, sql, type SQL } from 'drizzle-orm'
+import { and, eq, gte, inArray, lt, ne, sql, type SQL } from 'drizzle-orm'
 import * as z from 'zod'
 
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -45,6 +45,15 @@ export function messageProvenanceSql() {
   )
 }
 
+export function isCodexSetupMessageSql(): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM app_state
+    WHERE key = ${messagePrefix} || ${agentSessionMessageTable.sessionId} || ':' || ${agentSessionMessageTable.id}
+      AND json_extract(value, '$.source') = 'codex'
+      AND json_extract(value, '$.isSetup') = 1
+  )`
+}
+
 export function findImportedSessionTx(tx: DbOrTx, source: string, originalSessionId: string) {
   return tx
     .select({ session: agentSessionTable })
@@ -64,6 +73,8 @@ export function findImportedSessionTx(tx: DbOrTx, source: string, originalSessio
     .get()?.session
 }
 
+const ORDERED_IMPORT_SOURCES = new Set(['workbuddy', 'claude-code', 'codex', 'dsh'])
+
 export function hasImportedMessageOrder(db: DbOrTx, sessionId: string): boolean {
   const prefix = messagePrefix + sessionId + ':'
   return Boolean(
@@ -79,6 +90,19 @@ export function hasImportedMessageOrder(db: DbOrTx, sessionId: string): boolean 
       .limit(1)
       .get()
   )
+}
+
+export function inspectSessionProvenance(db: DbOrTx, sessionId: string): { hasAny: boolean; hasOrdered: boolean } {
+  const prefix = messagePrefix + sessionId + ':'
+  const first = db
+    .select({ source: sql<string | null>`json_extract(${appStateTable.value}, '$.source')` })
+    .from(appStateTable)
+    .where(keyRange(prefix))
+    .limit(1)
+    .get()
+  if (!first) return { hasAny: false, hasOrdered: false }
+  if (first.source && ORDERED_IMPORT_SOURCES.has(first.source)) return { hasAny: true, hasOrdered: true }
+  return { hasAny: true, hasOrdered: hasImportedMessageOrder(db, sessionId) }
 }
 
 export function setImportedMetadataTx(tx: DbOrTx, sessionId: string, metadata: AgentSessionImportMetadata): void {
@@ -108,6 +132,14 @@ export function deleteMessageProvenanceTx(tx: DbOrTx, sessionId: string, message
   tx.delete(appStateTable)
     .where(eq(appStateTable.key, messagePrefix + sessionId + ':' + messageId))
     .run()
+}
+
+export function deleteMessageProvenancesTx(tx: DbOrTx, sessionId: string, messageIds: readonly string[]): void {
+  if (messageIds.length === 0) return
+  for (let i = 0; i < messageIds.length; i += 500) {
+    const keys = messageIds.slice(i, i + 500).map((id) => messagePrefix + sessionId + ':' + id)
+    tx.delete(appStateTable).where(inArray(appStateTable.key, keys)).run()
+  }
 }
 
 export function refreshImportedHistoryMessageCountTx(tx: DbOrTx, sessionId: string): void {

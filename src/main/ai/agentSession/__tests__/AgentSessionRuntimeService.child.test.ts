@@ -7,11 +7,14 @@ import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { fileEntryTable } from '@data/db/schemas/file'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
+import { bindNativeInput } from '@main/ai/agentSession/nativeSubmission'
 import { AiService } from '@main/ai/AiService'
 import { allocateDurableBackendTx, prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -22,8 +25,8 @@ import type { AgentChildUpdate, AgentChildView } from '@shared/ai/agentChildProj
 import type { ProjectionNotification } from '@shared/ai/messageProjection'
 
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
-import { savedChildView } from '../childArchive'
 import { childTimelines } from '../childTimelines'
+import { validateEditedInput } from '../editInput'
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory, defaultServiceInstances } = await import('@test-mocks/main/application')
@@ -277,6 +280,87 @@ it.each(['complete', 'reject'] as const)('drains admitted child input when it wi
     ready.resolve()
     await result
     hold.dispose()
+  }
+})
+
+// Catches backup draining the connection while an admitted Save is still validating its attachment.
+it('waits for an admitted follow-up Save before draining its connection', async () => {
+  const f = fixture()
+  const validating = Promise.withResolvers<void>()
+  const attachment = Promise.withResolvers<void>()
+  MockApplicationUtils.setService('FileManager', {
+    readChunk: async () => {
+      validating.resolve()
+      await attachment.promise
+    }
+  })
+  onTestFinished(() => MockApplicationUtils.resetServices())
+  f.connection.messageChild = async () => {}
+  const queued = messages.saveMessage({
+    sessionId: 'root',
+    stageFollowup: true,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'original' }] } }
+  })
+  bindNativeInput('root', f.connection.contextId!, queued)
+  f.connection.changeFollowups = async (change) => {
+    if (change.type !== 'edit') return false
+    await validateEditedInput(change.parts)
+    messages.applyNativeFollowupEdit('root', f.connection.contextId!, queued.id, change.parts)
+    return true
+  }
+  let partsAtDrain: unknown
+  f.connection.drainChildWrites = async () => {
+    partsAtDrain = messages.getSessionMessage('root', queued.id).data.parts
+  }
+  f.ready.resolve(f.connection)
+  await f.service.messageChild('root', f.context.id, 'connect')
+  dbh.db
+    .insert(fileEntryTable)
+    .values({
+      id: 'attachment',
+      origin: 'internal',
+      name: 'edited',
+      ext: 'txt',
+      size: 1,
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
+    .run()
+  const parts = [
+    { type: 'text' as const, text: 'edited' },
+    {
+      type: 'file' as const,
+      mediaType: 'text/plain',
+      url: 'file:///edited.txt',
+      providerMetadata: { cherry: { fileEntryId: 'attachment' } }
+    }
+  ]
+  const saving = f.service.changeFollowups(
+    'agent-session:root',
+    { type: 'edit', inputId: queued.id, token: 'hold', revision: 0, parts },
+    { id: 'editor', isLive: () => true }
+  )
+  try {
+    await Promise.race([
+      validating.promise,
+      saving.then(() => {
+        throw new Error('Save did not reach attachment validation')
+      })
+    ])
+    const hold = f.service.pause('backup')
+    try {
+      expect(await f.service.drainInFlight({ timeoutMs: 25 })).toEqual({ stragglerIds: ['root'] })
+      expect(partsAtDrain).toBeUndefined()
+      const draining = f.service.drainInFlight({ timeoutMs: 5_000 })
+      attachment.resolve()
+      await expect(saving).resolves.toBe(true)
+      expect(await draining).toEqual({ stragglerIds: [] })
+      expect(partsAtDrain).toEqual(parts)
+    } finally {
+      hold.dispose()
+    }
+  } finally {
+    attachment.resolve()
+    await saving
   }
 })
 

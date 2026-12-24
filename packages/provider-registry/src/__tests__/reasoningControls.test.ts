@@ -76,10 +76,13 @@ describe('inferReasoningControls (ingest-time heuristics)', () => {
     }
   )
 
+  it.each(['step-5', 'stepfun/step-5', 'STEP-5'])('infers five effort tiers for %s', (id) => {
+    expect(inferReasoningControls(id)).toEqual([{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }])
+  })
+
   // Membership alone does not imply an inferred effort vocabulary.
   it.each([
     'step-router-v1',
-    'step-5',
     'step-5-pro',
     'step-50',
     'other-step-5-preview',
@@ -121,6 +124,7 @@ describe('inferReasoningControls (ingest-time heuristics)', () => {
     ['deepseek-v3.1', [{ kind: 'toggle' }]],
     ['kimi-k3', [{ kind: 'effort', values: ['low', 'high', 'max'] }, { kind: 'toggle' }]],
     ['kimi-k3-fast', [{ kind: 'effort', values: ['low', 'high', 'max'] }]],
+    ['kimi-code/k3.2-flash', [{ kind: 'effort', values: ['low', 'high', 'max'] }]],
     ['qwen3-32b', [{ kind: 'budget', min: 1024, max: 38_912 }, { kind: 'toggle' }]],
     // always-think SKU: budget only, no toggle
     ['qwen3-235b-a22b-thinking-2507', [{ kind: 'budget', min: 0, max: 81_920 }]],
@@ -180,6 +184,18 @@ describe('inferReasoningControls (ingest-time heuristics)', () => {
     ]
   ])('infers %s', (id, expected) => {
     expect(inferReasoningControls(id)).toEqual(expected)
+  })
+
+  it.each([
+    'qwen3-8-flash:free',
+    'qwen/qwen3-8-flash:free',
+    'qwen3-8-flash(free)',
+    'qwen3-8-flash:cloud',
+    'kimi-k3:free'
+  ])('ignores listing suffixes when inferring controls for %s', (id) => {
+    const canonical = id.replace(/^.*\//, '').replace(/(?::free|\(free\)|:cloud)$/, '')
+    expect(inferReasoningControls(canonical)).toBeDefined()
+    expect(inferReasoningControls(id)).toEqual(inferReasoningControls(canonical))
   })
 
   it.each([

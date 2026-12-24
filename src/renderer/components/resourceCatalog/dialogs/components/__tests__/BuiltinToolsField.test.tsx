@@ -15,9 +15,9 @@ vi.mock('react-i18next', () => ({
 vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: vi.fn() }))
 
 const INACTIVE = 'library.config.tools.inactive_badge'
-const SEARCH = 'agent.tools.builtin.CherryKbSearch.label'
-const MANAGE = 'agent.tools.builtin.CherryKbManage.label'
-const SEARCH_ID = 'mcp__cherry-tools__kb_search'
+const SEARCH = 'agent.tools.builtin.kb_search.label'
+const MANAGE = 'agent.tools.builtin.kb_manage.label'
+const SEARCH_ID = 'mcp__knowledge__kb_search'
 
 function Harness({ initial = [], hasKnowledgeScope = false }: { initial?: string[]; hasKnowledgeScope?: boolean }) {
   const [disabledTools, setDisabledTools] = useState(initial)
@@ -83,6 +83,18 @@ describe('BuiltinToolsField', () => {
     rerender(<Harness initial={[SEARCH_ID]} />)
     expect(screen.queryByRole('switch', { name: SEARCH })).not.toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: MANAGE })).not.toBeInTheDocument()
+  })
+
+  it('recognizes a legacy disabled_tools alias and removes it when switched back on', async () => {
+    const user = userEvent.setup()
+    render(<Harness hasKnowledgeScope initial={['mcp__cherry-tools__kb_search']} />)
+
+    const search = screen.getByRole('switch', { name: SEARCH })
+    expect(search).not.toBeChecked()
+
+    await user.click(search)
+    expect(screen.getByTestId('disabled-tools')).toBeEmptyDOMElement()
+    expect(search).toBeChecked()
   })
 
   it('opts browser control out of an Agent through disabledTools while the feature is on globally', async () => {

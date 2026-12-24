@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-12-04T15:21:06.791Z
- * Total icons: 177
+ * Generated at: 2026-12-24T15:17:59.696Z
+ * Total icons: 180
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -18,6 +18,7 @@ import { AihubmixIcon } from './aihubmix'
 import { AionlabsIcon } from './aionlabs'
 import { AlayanewIcon } from './alayanew'
 import { AllenaiIcon } from './allenai'
+import { AmdTokenlabIcon } from './amd-tokenlab'
 import { AntAfuIcon } from './ant-afu/ant-afu'
 import { AnthropicIcon } from './anthropic'
 import { ApistoreIcon } from './apistore/apistore'
@@ -38,6 +39,7 @@ import { BytedanceIcon } from './bytedance'
 import { CanvaIcon } from './canva/canva'
 import { CephalonIcon } from './cephalon'
 import { CerebrasIcon } from './cerebras'
+import { CherryIcon } from './cherry/cherry'
 import { CherryinIcon } from './cherryin'
 import { ClaudeCodeIcon } from './claude-code'
 import { CloudflareIcon } from './cloudflare'
@@ -141,6 +143,7 @@ import { PulseIcon } from './pulse'
 import { QiniuIcon } from './qiniu'
 import { QueritIcon } from './querit'
 import { QwenIcon } from './qwen'
+import { QwenTokenPlanIcon } from './qwen-token-plan/qwen-token-plan'
 import { QwencloudIcon } from './qwencloud/qwencloud'
 import { RadeonCloudIcon } from './radeon-cloud'
 import { RapidMlxIcon } from './rapid-mlx/rapid-mlx'
@@ -198,6 +201,7 @@ export const PROVIDER_ICON_CATALOG = {
   aionlabs: AionlabsIcon,
   alayanew: AlayanewIcon,
   allenai: AllenaiIcon,
+  'amd-tokenlab': AmdTokenlabIcon,
   'ant-afu': AntAfuIcon,
   anthropic: AnthropicIcon,
   apistore: ApistoreIcon,
@@ -218,6 +222,7 @@ export const PROVIDER_ICON_CATALOG = {
   canva: CanvaIcon,
   cephalon: CephalonIcon,
   cerebras: CerebrasIcon,
+  cherry: CherryIcon,
   cherryin: CherryinIcon,
   'claude-code': ClaudeCodeIcon,
   cloudflare: CloudflareIcon,
@@ -320,6 +325,7 @@ export const PROVIDER_ICON_CATALOG = {
   qiniu: QiniuIcon,
   querit: QueritIcon,
   qwen: QwenIcon,
+  'qwen-token-plan': QwenTokenPlanIcon,
   qwencloud: QwencloudIcon,
   'radeon-cloud': RadeonCloudIcon,
   'rapid-mlx': RapidMlxIcon,

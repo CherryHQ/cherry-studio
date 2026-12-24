@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { mockUseInfiniteFlatItems, mockUseInfiniteQuery, mockUseQuery } from '@test-mocks/renderer/useDataApi'
-import { act, cleanup, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ReactNode, StrictMode } from 'react'
 import { SWRConfig } from 'swr'
@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
+import { SidebarAvailableContext } from '@renderer/hooks/useSidebarAvailable'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -39,7 +40,15 @@ const recycleBinFeedbackMocks = vi.hoisted(() => ({
 vi.mock('@renderer/services/recycleBinFeedback', () => recycleBinFeedbackMocks)
 
 vi.mock('@renderer/components/FilePreview', () => ({
-  FilePreview: ({ header, ...props }: { filePath: string; header?: ReactNode; refreshKey?: number }) => {
+  FilePreview: ({
+    header,
+    ...props
+  }: {
+    filePath: string
+    header?: ReactNode
+    origin?: string
+    refreshKey?: number
+  }) => {
     filePreviewMocks.render(props)
     return <div>{header}</div>
   }
@@ -1093,6 +1102,24 @@ describe('FilesPage file operations', () => {
     expect(ipcMocks.request).not.toHaveBeenCalledWith('file.batch_get_physical_paths', expect.anything())
   })
 
+  it.each([true, false])('matches file preview actions to sidebar availability (%s)', async (available) => {
+    const user = userEvent.setup()
+    mockFiles([entry])
+    ipcMocks.request.mockImplementation(async (route: string) =>
+      route === 'file.batch_get_physical_paths' ? { [entry.id]: '/tmp/report.md' } : {}
+    )
+    render(
+      <SidebarAvailableContext value={available}>
+        <FilesPage />
+      </SidebarAvailableContext>
+    )
+    await user.click(screen.getByRole('button', { name: 'files.open' }))
+    const preview = await screen.findByRole('region', { name: 'report.md' })
+    await user.click(within(preview).getByRole('button', { name: 'files.actions' }))
+    expect(await screen.findByText('files.show_in_folder')).toBeVisible()
+    expect(!!screen.queryByText('launchpad.pin_to_sidebar')).toBe(available)
+  })
+
   it('embeds the file preview across the Files page after resolving the physical path', async () => {
     ipcMocks.request.mockImplementation((route: string, input?: unknown) => {
       if (route === 'file.batch_get_metadata') return Promise.resolve({})
@@ -1106,7 +1133,11 @@ describe('FilesPage file operations', () => {
 
     await waitFor(() => {
       expect(ipcMocks.request).toHaveBeenCalledWith('file.batch_get_physical_paths', { ids: [entry.id] })
-      expect(filePreviewMocks.render).toHaveBeenCalledWith({ filePath: '/tmp/report.md', refreshKey: 0 })
+      expect(filePreviewMocks.render).toHaveBeenCalledWith({
+        filePath: '/tmp/report.md',
+        origin: 'internal',
+        refreshKey: 0
+      })
     })
     expect(screen.getByRole('region', { name: 'report.md' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'common.back' })).toBeInTheDocument()
@@ -1132,9 +1163,26 @@ describe('FilesPage file operations', () => {
 
     await waitFor(() => expect(screen.getByRole('region', { name: 'report.md' })).toBeInTheDocument())
     expect(dataApiMocks.get).toHaveBeenCalledWith(`/files/entries/${entry.id}`)
+    expect(filePreviewMocks.render).toHaveBeenCalledWith(
+      expect.objectContaining({ filePath: '/tmp/report.md', origin: 'internal' })
+    )
 
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
     expect(onEntryIdChange).toHaveBeenCalledWith()
+  })
+
+  it('passes the origin of a route-targeted external entry to its preview', async () => {
+    dataApiMocks.get.mockResolvedValue(externalEntry)
+    ipcMocks.request.mockImplementation((route: string) =>
+      Promise.resolve(route === 'file.batch_get_physical_paths' ? { [externalEntry.id]: '/tmp/external.txt' } : {})
+    )
+
+    render(<FilesPage entryId={externalEntry.id} />)
+
+    expect(await screen.findByRole('region', { name: 'external.txt' })).toBeInTheDocument()
+    expect(filePreviewMocks.render).toHaveBeenCalledWith(
+      expect.objectContaining({ filePath: '/tmp/external.txt', origin: 'external' })
+    )
   })
 
   it('does not cancel a pending document reveal when opening an image', async () => {
@@ -1916,6 +1964,45 @@ describe('FilesPage file operations', () => {
     })
   })
 
+  it('shows a missing internal file and removes it from the active list after Delete', async () => {
+    ipcMocks.request.mockImplementation((route: string) => {
+      if (route === 'file.batch_get_physical_paths') return Promise.resolve({ [entry.id]: '/tmp/report.md' })
+      if (route === 'file.batch_get_dangling_states') return Promise.resolve({ [entry.id]: 'missing' })
+      if (route === 'file.batch_trash') return Promise.resolve({ succeeded: [entry.id], failed: [] })
+      return Promise.resolve({})
+    })
+    const user = userEvent.setup()
+    const { refresh, rerender } = renderFilesPage()
+    refresh.mockImplementation(async () => {
+      mockFiles([])
+      rerender(<FilesPage />)
+    })
+
+    expect(await screen.findByText('files.missing')).toHaveAttribute(
+      'title',
+      'file_preview.unavailable.internal_description'
+    )
+    const name = screen.getByText('report.md')
+    await user.click(name)
+    expect(screen.queryByRole('region', { name: 'report.md' })).not.toBeInTheDocument()
+    const unavailableActions = ['files.open', 'files.rename', 'files.show_in_folder']
+    for (const action of unavailableActions) {
+      expect(screen.queryByRole('button', { name: action })).not.toBeInTheDocument()
+    }
+
+    fireEvent.contextMenu(name)
+    const menu = within(screen.getByTestId('context-menu-content'))
+    const deleteItem = menu.getByRole('button', { name: 'files.delete.label' })
+    for (const action of ['files.rename', 'files.show_in_folder']) {
+      expect(menu.queryByRole('button', { name: action })).not.toBeInTheDocument()
+    }
+    await user.click(deleteItem)
+
+    await waitFor(() => expect(screen.queryByText('report.md')).not.toBeInTheDocument())
+    expect(ipcMocks.request).toHaveBeenCalledWith('file.batch_trash', { ids: [entry.id] })
+    expect(popup.confirm).not.toHaveBeenCalled()
+  })
+
   it('keeps missing external files visible so they can be removed from the library', async () => {
     ipcMocks.request.mockImplementation((route: string) => {
       if (route === 'file.batch_get_metadata') return Promise.resolve({})
@@ -1930,6 +2017,7 @@ describe('FilesPage file operations', () => {
 
     expect(await screen.findByText('external.txt')).toBeInTheDocument()
     expect(screen.getByText('files.missing')).toBeInTheDocument()
+    expect(screen.getByText('files.missing')).not.toHaveAttribute('title')
     expect(screen.queryByLabelText('files.open')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('files.rename')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('files.show_in_folder')).not.toBeInTheDocument()

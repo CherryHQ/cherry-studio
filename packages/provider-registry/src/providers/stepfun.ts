@@ -11,5 +11,6 @@ export default openaiCompatible({
     docs: 'https://platform.stepfun.com/docs/overview/concept',
     models: 'https://platform.stepfun.com/docs/llm/text',
     official: 'https://platform.stepfun.com/'
-  }
+  },
+  overrides: [{ modelId: 'step-5', apiModelId: 'step-5' }]
 })

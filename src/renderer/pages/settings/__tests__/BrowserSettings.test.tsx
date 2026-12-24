@@ -136,7 +136,7 @@ describe('Browser settings workflows', () => {
     renderSettings()
     expect(screen.queryByRole('dialog', { name: 'Import browser data' })).not.toBeInTheDocument()
     expect(screen.queryByRole('combobox', { name: 'Browser' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('textbox', { name: 'Custom URL' })).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Custom URL' })).toBeDisabled()
     expect(ipcApi.request).not.toHaveBeenCalled()
     const trigger = screen.getByRole('button', { name: 'Import Import browser data' })
     trigger.focus()
@@ -510,6 +510,48 @@ describe('Browser settings workflows', () => {
     expect(remove).toHaveBeenCalledWith({ params: { id: 'today' } })
   })
 
+  it('keeps history available to retry if the new window fails in minimal mode', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.mode', 'minimal')
+    const user = userEvent.setup()
+    mockHistory({
+      items: [{ id: 'v1', title: 'Example', url: 'https://example.com', visitedAt: Date.now(), source: 'local' }],
+      hasMore: false
+    })
+    renderSettings()
+    await user.click(screen.getByRole('button', { name: 'Manage History' }))
+    const visit = await screen.findByRole('button', { name: 'Example' })
+    vi.mocked(ipcApi.request).mockRejectedValueOnce(new Error('Window creation failed'))
+    await user.click(visit)
+    expect(await screen.findByRole('alert')).toBeVisible()
+    expect(visit).toBeEnabled()
+    expect(openTab).not.toHaveBeenCalled()
+    await user.click(visit)
+    await waitFor(() => expect(visit).not.toBeInTheDocument())
+  })
+
+  it('opens browser history in a visible window in minimal mode', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.mode', 'minimal')
+    const user = userEvent.setup()
+    const url = 'https://example.com/page?a=1#details'
+    mockHistory({
+      items: [{ id: 'v1', title: 'Example', url, visitedAt: Date.now(), source: 'local' }],
+      hasMore: false
+    })
+    renderSettings()
+    await user.click(screen.getByRole('button', { name: 'Manage History' }))
+    await user.click(await screen.findByRole('button', { name: 'More' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Open in New Window' }))
+    expect(ipcApi.request).toHaveBeenCalledWith(
+      'tab.detach',
+      expect.objectContaining({
+        type: 'route',
+        title: 'Example',
+        url: '/app/browser?url=https%3A%2F%2Fexample.com%2Fpage%3Fa%3D1%23details'
+      })
+    )
+    expect(openTab).not.toHaveBeenCalled()
+  })
+
   it.each(['title', 'menu'])(
     'opens history from the %s in a new browser tab, preserving the complete URL',
     async (entry) => {
@@ -735,7 +777,8 @@ describe('Browser start page', () => {
     expect(MockUsePreferenceUtils.getPreferenceValue('app.browser.start_page.custom_url')).toBe(saved)
     expect(input).toHaveValue(saved)
     await chooseMode(user, 'Blank page')
-    expect(screen.queryByRole('textbox', { name: 'Custom URL' })).not.toBeInTheDocument()
+    expect(input).toBeDisabled()
+    expect(input).toHaveValue(saved)
     expect(MockUsePreferenceUtils.getPreferenceValue('app.browser.start_page.custom_url')).toBe(saved)
     await chooseMode(user, 'Custom URL')
     expect(screen.getByRole('textbox', { name: 'Custom URL' })).toHaveValue(saved)

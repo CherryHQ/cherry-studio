@@ -13,7 +13,11 @@ import { useCherryCloudModelAvailability } from '@renderer/hooks/useCherryCloudM
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
-import { CHERRY_CLOUD_PROVIDER_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import {
+  CHERRY_CLOUD_AUTO_MODEL_ID,
+  CHERRY_CLOUD_PROVIDER_ID,
+  CHERRYAI_PROVIDER_ID
+} from '@shared/data/presets/cherryai'
 import { createUniqueModelId, MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { CherryCloudPlanModel } from '@shared/ipc/schemas/cherryCloud'
@@ -63,7 +67,8 @@ export function useCherryCloudModelSelectorPolicy({
         tags,
         description: getModelDescription(model),
         disabled: isModelUnavailable(model),
-        priority: isModelFree(model) ? 1 : 0
+        // Auto leads the Cloud models; the stored rows keep the order they were synced in.
+        priority: model.id === CHERRY_CLOUD_AUTO_MODEL_ID ? -1 : isModelFree(model) ? 1 : 0
       }
     },
     [getModelDescription, isModelFree, isModelUnavailable]
@@ -133,6 +138,14 @@ export function useCherryCloudModelSelectorOffers(
     { shouldRetryOnError: false }
   )
   const paidPlan = activePaid ?? upcomingPaid
+  // Raw Cloud model ids, kept unconverted: the plans schema accepts ids `createUniqueModelId` rejects.
+  // An entitlement may omit its model list; then the catalog plan, then its quota pools name the models.
+  const activePlanModelIds = useMemo(() => {
+    if (!activePaid) return new Set<string>()
+    const planModels =
+      activePaid.plan.models ?? plansQuery.data?.available_plans.find((plan) => plan.id === activePaid.plan.id)?.models
+    return new Set(planModels?.map((model) => model.id) ?? activePaid.quota_pools.flatMap((pool) => pool.model_ids))
+  }, [activePaid, plansQuery.data])
   const canOfferSubscription = showOffers && (signedOut || (isPlansReady && !paidPlan))
   const offers = useMemo(() => {
     const publicModels = (free: boolean) =>
@@ -180,5 +193,5 @@ export function useCherryCloudModelSelectorOffers(
     includeAgentOnlyModels,
     offerFilter
   ])
-  return { offers, paidPlan, canOfferSubscription, signedOut }
+  return { offers, paidPlan, activePaid, activePlanModelIds, canOfferSubscription, signedOut }
 }

@@ -3,8 +3,8 @@
  * Each icon supports: <Icon /> (auto light/dark), <Icon variant="light" />, <Icon variant="dark" />, <Icon.Avatar />, Icon.colorPrimary
  * Do not edit manually
  *
- * Generated at: 2026-12-04T15:21:06.195Z
- * Total icons: 177
+ * Generated at: 2026-12-24T15:17:59.151Z
+ * Total icons: 180
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -16,6 +16,7 @@ export { AihubmixIcon as Aihubmix } from './aihubmix'
 export { AionlabsIcon as Aionlabs } from './aionlabs'
 export { AlayanewIcon as Alayanew } from './alayanew'
 export { AllenaiIcon as Allenai } from './allenai'
+export { AmdTokenlabIcon as AmdTokenlab } from './amd-tokenlab'
 export { AntAfuIcon as AntAfu } from './ant-afu/ant-afu'
 export { AnthropicIcon as Anthropic } from './anthropic'
 export { ApistoreIcon as Apistore } from './apistore/apistore'
@@ -36,6 +37,7 @@ export { BytedanceIcon as Bytedance } from './bytedance'
 export { CanvaIcon as Canva } from './canva/canva'
 export { CephalonIcon as Cephalon } from './cephalon'
 export { CerebrasIcon as Cerebras } from './cerebras'
+export { CherryIcon as Cherry } from './cherry/cherry'
 export { CherryinIcon as Cherryin } from './cherryin'
 export { ClaudeCodeIcon as ClaudeCode } from './claude-code'
 export { CloudflareIcon as Cloudflare } from './cloudflare'
@@ -138,6 +140,7 @@ export { PulseIcon as Pulse } from './pulse'
 export { QiniuIcon as Qiniu } from './qiniu'
 export { QueritIcon as Querit } from './querit'
 export { QwenIcon as Qwen } from './qwen'
+export { QwenTokenPlanIcon as QwenTokenPlan } from './qwen-token-plan/qwen-token-plan'
 export { QwencloudIcon as Qwencloud } from './qwencloud/qwencloud'
 export { RadeonCloudIcon as RadeonCloud } from './radeon-cloud'
 export { RapidMlxIcon as RapidMlx } from './rapid-mlx/rapid-mlx'

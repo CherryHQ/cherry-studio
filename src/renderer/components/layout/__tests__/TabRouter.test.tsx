@@ -2,6 +2,8 @@
 import '@testing-library/jest-dom/vitest'
 import { useNavigate } from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { Editor } from '@tiptap/core'
+import { EditorContent } from '@tiptap/react'
 import * as React from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -10,12 +12,16 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PageSidePanel } from '@cherrystudio/ui/components/composites/page-side-panel'
 import { Combobox } from '@cherrystudio/ui/components/primitives/combobox'
 import { Dialog, DialogContent } from '@cherrystudio/ui/components/primitives/dialog'
-import { TabsContext, type TabsContextValue, useIsActiveTab } from '@renderer/hooks/tab'
+import { createComposerEditorPreset } from '@renderer/components/composer/composerPreset'
+import { useRichTextEditorKernel } from '@renderer/components/RichEditor/useRichTextEditorKernel'
+import { TabsContext, type TabsContextValue, useIsActiveTab, useTabInputFocus } from '@renderer/hooks/tab'
+import { MinimalModeContext, useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
 const knobs = vi.hoisted(() => ({
   renderPage: (() => null) as (url: string) => React.ReactNode,
-  pending: undefined as Promise<void> | undefined
+  pending: undefined as Promise<void> | undefined,
+  onRouteLoad: vi.fn()
 }))
 
 // PageSidePanel scopes to its owning tab by reading the SAME PortalContainerContext that
@@ -47,13 +53,16 @@ vi.mock('@renderer/routeTree.gen', async () => {
     )
   }
   const root = createRootRoute()
-  const routes = ['/a', '/b', '/app/chat', '/app/agents', '/app/mini-app/$appId'].map((path) =>
+  const routes = ['/a', '/b', '/app/chat', '/app/agents', '/app/notes', '/app/mini-app/$appId'].map((path) =>
     createRoute({
       getParentRoute: () => root,
       path,
       component: Page,
       validateSearch: (search) => search,
-      beforeLoad: () => (path === '/app/agents' ? knobs.pending : undefined)
+      beforeLoad: () => {
+        knobs.onRouteLoad(path)
+        return path === '/app/agents' ? knobs.pending : undefined
+      }
     })
   )
   return { routeTree: root.addChildren(routes) }
@@ -84,6 +93,63 @@ afterEach(() => {
   knobs.renderPage = () => null
   knobs.pending = undefined
   vi.clearAllMocks()
+})
+
+it('keeps the Agent home mounted while a feature tab is active', async () => {
+  function Page() {
+    return useIsMinimalHome() ? <input aria-label="Agent list filter" /> : <p>Feature page</p>
+  }
+  knobs.renderPage = () => <Page />
+
+  function Shell({ activeId }: { activeId: string }) {
+    return (
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'agent' }}>
+        <TabRouter tab={tab('agent', '/app/agents')} isActive={activeId === 'agent'} onUrlChange={() => {}} />
+        <TabRouter tab={tab('chat', '/app/chat')} isActive={activeId === 'chat'} onUrlChange={() => {}} />
+      </MinimalModeContext>
+    )
+  }
+
+  const { rerender } = render(<Shell activeId="agent" />)
+  const filter = await screen.findByRole('textbox', { name: 'Agent list filter' })
+  fireEvent.change(filter, { target: { value: 'Writer' } })
+
+  rerender(<Shell activeId="chat" />)
+  expect(await screen.findByText('Feature page')).toBeVisible()
+  expect(filter).toBeInTheDocument()
+  expect(filter).not.toBeVisible()
+
+  rerender(<Shell activeId="agent" />)
+  expect(screen.getByRole('textbox', { name: 'Agent list filter' })).toHaveValue('Writer')
+})
+
+it('loads the Agent home route while its tab is hidden', async () => {
+  render(<TabRouter tab={tab('agent', '/app/agents')} isActive={false} preload onUrlChange={() => {}} />)
+
+  await waitFor(() => expect(knobs.onRouteLoad).toHaveBeenCalledWith('/app/agents'))
+  expect(await screen.findByTestId('router-provider')).not.toBeVisible()
+})
+
+it('replaces the history entry when Notes re-encodes and then consumes a link', async () => {
+  function ConsumeLink() {
+    const navigate = useNavigate()
+    return (
+      <button type="button" onClick={() => void navigate({ to: '/app/notes', search: {}, replace: true })}>
+        Open note
+      </button>
+    )
+  }
+
+  knobs.renderPage = (url) => (url.includes('?') ? <ConsumeLink /> : null)
+  const onUrlChange = vi.fn()
+  const initial = tab('route-tab', '/app/notes?notePath=%2Fmy%20note.md')
+  const normalized = '/app/notes?notePath=%2Fmy+note.md'
+  const { rerender } = render(<TabRouter tab={initial} isActive onUrlChange={onUrlChange} />)
+  await waitFor(() => expect(onUrlChange).toHaveBeenCalledWith(normalized, { replace: true }))
+
+  rerender(<TabRouter tab={{ ...initial, url: normalized }} isActive onUrlChange={onUrlChange} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Open note' }))
+  await waitFor(() => expect(onUrlChange).toHaveBeenLastCalledWith('/app/notes', { replace: true }))
 })
 
 describe('TabRouter PageSidePanel portal isolation', () => {
@@ -232,9 +298,9 @@ describe('TabRouter', () => {
     const { rerender } = render(<TabRouter tab={tab('route-tab', '/a')} isActive onUrlChange={onUrlChange} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Navigate internally' }))
     await waitFor(() => expect(screen.getByTestId('router-provider')).toHaveAttribute('data-router-url', '/app/chat'))
-    expect(screen.queryByTestId('tab-route-transition-cover')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Navigate internally' })).toBeVisible()
     rerender(<TabRouter tab={tab('route-tab', '/app/chat')} isActive onUrlChange={onUrlChange} />)
-    expect(screen.queryByTestId('tab-route-transition-cover')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Navigate internally' })).toBeVisible()
   })
 
   it('shows the latest external-store value after a hidden tab becomes visible', async () => {
@@ -363,25 +429,52 @@ describe('TabRouter', () => {
     )
   })
 
-  it('quietly covers the outgoing page while an external retarget is unresolved', async () => {
-    const { rerender } = render(
-      <TabRouter tab={tab('route-tab', '/app/mini-app/claude')} isActive onUrlChange={() => {}} />
-    )
+  it('hides the previous page while a new route in the same slot loads, then reveals the destination', async () => {
+    knobs.renderPage = (url) => <button type="button">{url}</button>
+    const { rerender } = render(<TabRouter tab={tab('route-tab', '/a')} isActive onUrlChange={() => {}} />)
+    const previous = await screen.findByRole('button', { name: '/a' })
+    expect(previous).toBeVisible()
 
-    await screen.findByTestId('router-provider')
     let resolve!: () => void
     knobs.pending = new Promise<void>((done) => {
       resolve = done
     })
 
-    rerender(<TabRouter tab={tab('route-tab', '/app/agents')} isActive onUrlChange={() => {}} />)
-
-    expect(screen.getByTestId('tab-route-transition-cover')).toHaveClass('bg-card')
-    expect(screen.queryByText('Loading destination')).not.toBeInTheDocument()
+    rerender(<TabRouter tab={tab('route-tab', '/b')} isActive onUrlChange={() => {}} />)
+    expect(previous).not.toBeVisible()
 
     await act(async () => resolve())
-    await waitFor(() => expect(screen.queryByTestId('tab-route-transition-cover')).not.toBeInTheDocument())
-    expect(screen.getByTestId('router-provider')).toHaveAttribute('data-router-url', '/app/agents')
+    await waitFor(() => expect(screen.getByRole('button', { name: '/b' })).toBeVisible())
+  })
+
+  it('focuses the destination input after a same-tab route transition', async () => {
+    function Destination() {
+      const input = React.useRef<HTMLInputElement>(null)
+      const focus = React.useCallback(() => {
+        // jsdom permits focus in inert containers, unlike Chromium.
+        if (input.current?.closest('[inert]')) return false
+        input.current?.focus()
+        return document.activeElement === input.current
+      }, [])
+      useTabInputFocus(focus)
+      return <input ref={input} aria-label="Destination input" />
+    }
+
+    knobs.renderPage = (url) => (url === '/b' ? <Destination /> : <button type="button">Previous page</button>)
+    function Shell({ url }: { url: string }) {
+      const currentTab = tab('route-tab', url)
+      return (
+        <TabsContext value={{ tabs: [currentTab], activeTabId: currentTab.id } as TabsContextValue}>
+          <TabRouter tab={currentTab} isActive onUrlChange={() => {}} />
+        </TabsContext>
+      )
+    }
+
+    const { rerender } = render(<Shell url="/a" />)
+    await screen.findByRole('button', { name: 'Previous page' })
+    rerender(<Shell url="/b" />)
+    const input = await screen.findByRole('textbox', { name: 'Destination input' })
+    await waitFor(() => expect(input).toHaveFocus())
   })
 })
 
@@ -429,7 +522,7 @@ describe('TabRouter primary route keep-alive', () => {
     rerender(<TabRouter tab={tab('main-tab', '/app/chat')} isActive onUrlChange={onUrlChange} />)
 
     await waitFor(() => expect(onUrlChange).toHaveBeenCalledWith('/app/chat?topicId=t1'))
-    expect(screen.queryByTestId('tab-route-transition-cover')).not.toBeInTheDocument()
+    expect(chatIncButton).toBeVisible()
     expect(screen.getByTestId('probe-chat')).toHaveAttribute('data-count', '1')
     expect(chatSlotRoot?.style.display).not.toBe('none')
   })
@@ -540,4 +633,37 @@ describe('TabRouter primary route keep-alive', () => {
     await waitFor(() => expect(onUrlChange).toHaveBeenCalledWith('/app/chat?topicId=t1'))
     expect(screen.getByTestId('probe-chat')).toHaveAttribute('data-count', '1')
   })
+})
+
+it('retains the draft undo stack on reactivation and releases it on background tab close', async () => {
+  let current: Editor
+  const extensions = createComposerEditorPreset()
+  function Draft() {
+    const editor = useRichTextEditorKernel({ extensions })
+    React.useEffect(() => {
+      if (editor) current = editor
+    }, [editor])
+    return <EditorContent editor={editor} />
+  }
+  knobs.renderPage = () => <Draft />
+  const route = tab('draft', '/a')
+  const view = (active: boolean) => <TabRouter tab={route} isActive={active} onUrlChange={vi.fn()} />
+  const { rerender, unmount } = render(view(true))
+  await waitFor(() => expect(current?.view.dom.isConnected).toBe(true))
+  const editor = current!
+  act(() => {
+    editor.commands.insertContent('draft')
+  })
+  rerender(view(false))
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)))
+  rerender(view(true))
+  expect(editor.isDestroyed).toBe(false)
+  expect(editor.view.dom.isConnected).toBe(true)
+  act(() => {
+    expect(editor.commands.undo()).toBe(true)
+  })
+  expect(editor.getText()).toBe('')
+  rerender(view(false))
+  unmount()
+  expect(editor.isDestroyed).toBe(true)
 })

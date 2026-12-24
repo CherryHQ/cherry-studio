@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import { createQuoteToken } from '@renderer/components/composer/variants/shared/composerQuote'
 import { useCurrentTabId } from '@renderer/hooks/tab'
 import { ipcApi } from '@renderer/ipc'
@@ -11,9 +11,11 @@ import { composerReplyDraftService } from '@renderer/services/ComposerReplyDraft
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import { isAgentSessionTopic, extractAgentSessionId } from '@shared/ai/agentSessionTopic'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 import { isHttpUrl } from '@shared/utils/url'
 
+import { getSelectionContextMenuItems } from './selection/selectionContextMenuItems'
 import { TextSelectionToolbar } from './TextSelectionToolbar'
 
 const logger = loggerService.withContext('SelectionContextMenu')
@@ -129,6 +131,7 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
 }) => {
   const { t } = useTranslation()
   const tabId = useCurrentTabId()
+  const sessionId = quoteTopicId && isAgentSessionTopic(quoteTopicId) ? extractAgentSessionId(quoteTopicId) : undefined
   const getReplyDestination = useCallback(
     () => composerReplyDraftService.getDestination(tabId, quoteTopicId),
     [quoteTopicId, tabId]
@@ -156,7 +159,7 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
       if (quoteTopicId && sourceMessageId) {
         void EventEmitter.emit(EVENT_NAMES.INSERT_COMPOSER_QUOTE, { topicId: quoteTopicId, text, sourceMessageId })
       } else {
-        void window.api.quoteToMainWindow(text)
+        void ipcApi.request('window.main.quote', text)
       }
     },
     [quoteTopicId]
@@ -187,35 +190,30 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
   )
 
   const getMenuItems = useCallback(
-    (
-      text: string,
-      quoteText: string,
-      canSaveSelection: boolean,
-      sourceMessageId?: string
-    ): CommandContextMenuExtraItem[] => {
+    (text: string, quoteText: string, canSaveSelection: boolean, sourceMessageId?: string): MenuAction[] => {
       if (text.length === 0) return []
 
       return [
         {
-          type: 'item',
+          type: 'command',
           id: 'selection.copy',
           label: t('common.copy'),
-          onSelect: () => handleCopy(text)
+          run: () => handleCopy(text)
         },
         {
-          type: 'item',
+          type: 'command',
           id: 'selection.quote',
           label: t('chat.message.quote'),
-          onSelect: () => handleQuote(quoteText, sourceMessageId)
+          run: () => handleQuote(quoteText, sourceMessageId)
         },
         ...(canSaveSelection
           ? [
               {
-                type: 'item' as const,
+                type: 'command' as const,
                 id: 'selection.save-notes',
                 label: t('notes.save'),
                 enabled: !isSavingNote && !!quoteText.trim(),
-                onSelect: () => void handleSaveToNotes(quoteText)
+                run: () => void handleSaveToNotes(quoteText)
               }
             ]
           : [])
@@ -224,8 +222,8 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
     [handleCopy, handleQuote, handleSaveToNotes, isSavingNote, t]
   )
 
-  const getExtraItems = useCallback(
-    (event: React.MouseEvent): CommandContextMenuExtraItem[] => {
+  const resolveContributions = useCallback(
+    (event: React.MouseEvent): MenuAction[] => {
       const selection = window.getSelection()
       const selectedText = selection ? extractSelectedText(selection) : ''
       const quoteText = selection ? extractSelectedText(selection, { singleDollar: mathEnableSingleDollar }) : ''
@@ -244,16 +242,17 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
         })
       const sourceMessageId = canSaveSelection && range ? getSourceMessageId(range) : undefined
       const target = event.target instanceof Element ? event.target : null
+      const messageItems = selectedText ? [] : getSelectionContextMenuItems(target, event.currentTarget)
       const latex = target
         ?.closest('.katex')
         ?.querySelector('.katex-mathml annotation[encoding="application/x-tex"]')?.textContent
-      const formulaItems: CommandContextMenuExtraItem[] = latex?.trim()
+      const formulaItems: MenuAction[] = latex?.trim()
         ? [
             {
-              type: 'item',
+              type: 'command',
               id: 'math.copy-latex',
               label: t('chat.message.copy_latex'),
-              onSelect: () => handleCopy(latex)
+              run: () => handleCopy(latex)
             }
           ]
         : []
@@ -262,21 +261,21 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
       if (href && isHttpUrl(href)) {
         const selectedLinkText =
           selectedText && selection && anchor && selection.getRangeAt(0).intersectsNode(anchor) ? selectedText : ''
-        const linkItems: CommandContextMenuExtraItem[] = [
+        const linkItems: MenuAction[] = [
           {
-            type: 'item',
+            type: 'command',
             id: 'link.openBrowser',
             label: t('common.link.open_browser'),
-            onSelect: () => {
+            run: () => {
               if (openBrowserUrl) openBrowserUrl(href)
               else openRoute('/app/browser', { url: href })
             }
           },
           {
-            type: 'item',
+            type: 'command',
             id: 'link.openExternal',
             label: t('webview.navigation.open_external'),
-            onSelect: () => {
+            run: () => {
               void ipcApi.request('system.shell.open_external_website', href).catch((error) => {
                 logger.error('Failed to open external website', error as Error)
                 toast.error(t('chat.artifacts.preview.openExternal.error.content'))
@@ -285,20 +284,27 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
           },
           { type: 'separator' },
           {
-            type: 'item',
+            type: 'command',
             id: 'link.copy',
             label: t('common.link.copy'),
-            onSelect: () => handleCopy(href)
+            run: () => handleCopy(href)
           }
         ]
         const contentItems = [
           ...getMenuItems(selectedLinkText, quoteText, canSaveSelection, sourceMessageId),
           ...formulaItems
         ]
-        return contentItems.length > 0 ? [...contentItems, { type: 'separator' }, ...linkItems] : linkItems
+        const items =
+          contentItems.length > 0 ? [...contentItems, { type: 'separator' as const }, ...linkItems] : linkItems
+        return messageItems.length > 0 ? [...items, { type: 'separator' }, ...messageItems] : items
       }
 
-      return [...getMenuItems(selectedText, quoteText, canSaveSelection, sourceMessageId), ...formulaItems]
+      return [
+        ...getMenuItems(selectedText, quoteText, canSaveSelection, sourceMessageId),
+        ...formulaItems,
+        ...(formulaItems.length > 0 && messageItems.length > 0 ? [{ type: 'separator' as const }] : []),
+        ...messageItems
+      ]
     },
     [getMenuItems, handleCopy, mathEnableSingleDollar, openBrowserUrl, t]
   )
@@ -327,7 +333,10 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
           : undefined
       }
       isSavingNote={isSavingNote}>
-      <CommandContextMenu location="chat.message.context" getExtraItems={getExtraItems}>
+      <CommandContextMenu
+        location={sessionId ? 'agent.message.context' : 'chat.message.context'}
+        target={{ sessionId, topicId: quoteTopicId }}
+        resolveContributions={resolveContributions}>
         {children}
       </CommandContextMenu>
     </TextSelectionToolbar>

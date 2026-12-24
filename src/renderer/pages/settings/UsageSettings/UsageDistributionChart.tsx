@@ -1,9 +1,9 @@
 import { CircleAlert } from 'lucide-react'
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState, Skeleton } from '@cherrystudio/ui'
-import type { ChartClickParams } from '@renderer/components/Chart'
+import type { ChartClickParams } from '@cherrystudio/ui/chart'
 import { formatCompactNumber } from '@renderer/utils/number'
 import { getLocaleFirstDayOfWeek } from '@renderer/utils/time'
 import type {
@@ -29,7 +29,7 @@ import {
 } from './usageAnalytics'
 import { formatCost, parseDateKey } from './usageDisplay'
 
-const Chart = lazy(() => import('@renderer/components/Chart').then((module) => ({ default: module.Chart })))
+const Chart = lazy(() => import('@cherrystudio/ui/chart').then((module) => ({ default: module.Chart })))
 
 export interface UsageChartPointSelection {
   periodKey?: string
@@ -49,9 +49,11 @@ interface UsageDistributionChartProps {
   exploreStatsError?: Error
   rollup: UsageRollupKey
   chartMetric: UsageMetricKey
+  metricLabel?: string
   chartType: UsageChartType
   topCount: number
   costCurrency?: Currency
+  exploreTimelineError?: Error
   exploreTimelineLoading: boolean
   dateFormatter: Intl.DateTimeFormat
   monthFormatter: Intl.DateTimeFormat
@@ -63,16 +65,25 @@ interface UsageDistributionChartProps {
 function makeUniqueNames(labels: string[]): string[] {
   const counts = new Map<string, number>()
   const occurrences = new Map<string, number>()
+  const usedNames = new Set(labels)
   for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1)
 
   return labels.map((label) => {
-    const occurrence = (occurrences.get(label) ?? 0) + 1
+    if (counts.get(label) === 1) return label
+
+    let occurrence = (occurrences.get(label) ?? 0) + 1
+    let name = `${label} (${occurrence})`
+    while (usedNames.has(name)) {
+      occurrence++
+      name = `${label} (${occurrence})`
+    }
     occurrences.set(label, occurrence)
-    return counts.get(label) === 1 ? label : `${label} (${occurrence})`
+    usedNames.add(name)
+    return name
   })
 }
 
-export function UsageDistributionChart({
+export const UsageDistributionChart = memo(function UsageDistributionChart({
   range,
   timelineBuckets,
   exploreTimelineRows,
@@ -83,9 +94,11 @@ export function UsageDistributionChart({
   exploreStatsError,
   rollup,
   chartMetric,
+  metricLabel,
   chartType,
   topCount,
   costCurrency,
+  exploreTimelineError,
   exploreTimelineLoading,
   dateFormatter,
   monthFormatter,
@@ -214,7 +227,8 @@ export function UsageDistributionChart({
   )
   const chartClickHandler = onSelectPoint ? handlePointClick : undefined
 
-  if (rollup === 'total' && exploreStatsError) {
+  const error = rollup === 'total' ? exploreStatsError : exploreTimelineError
+  if (error) {
     return (
       <div role="alert">
         <EmptyState compact icon={CircleAlert} title={t('common.error')} />
@@ -236,6 +250,8 @@ export function UsageDistributionChart({
     chartSeries.map((item) => (item.identity ? getBucketLabel(item.identity) : t('common.other')))
   )
 
+  const resolvedMetricLabel = metricLabel ?? t(METRIC_LABEL_KEYS[chartMetric])
+
   if (rollup === 'total') {
     return (
       <div className="min-w-0 p-3">
@@ -245,10 +261,10 @@ export function UsageDistributionChart({
           <>
             <div className="mb-3 text-center">
               <p className="text-muted-foreground text-sm">
-                {t('settings.usage.rollup.total')} · {t(METRIC_LABEL_KEYS[chartMetric])}
+                {t('settings.usage.rollup.total')} · {resolvedMetricLabel}
               </p>
               <output
-                aria-label={`${t('settings.usage.rollup.total')} · ${t(METRIC_LABEL_KEYS[chartMetric])}`}
+                aria-label={`${t('settings.usage.rollup.total')} · ${resolvedMetricLabel}`}
                 className="block font-medium text-2xl tabular-nums">
                 {formatChartValue(getMetricValue(exploreTotals, chartMetric))}
               </output>
@@ -279,7 +295,7 @@ export function UsageDistributionChart({
                   className="h-80"
                   categories={names}
                   onDataPointClick={chartClickHandler}
-                  series={[{ name: t(METRIC_LABEL_KEYS[chartMetric]), values: chartSeries.map((item) => item.total) }]}
+                  series={[{ name: resolvedMetricLabel, values: chartSeries.map((item) => item.total) }]}
                   option={{
                     tooltip,
                     yAxis: {
@@ -359,4 +375,4 @@ export function UsageDistributionChart({
       </Suspense>
     </div>
   )
-}
+})

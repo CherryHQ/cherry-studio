@@ -73,16 +73,50 @@ describe('Sidebar entry interaction', () => {
     expect(onOpen).toHaveBeenCalledOnce()
   })
 
-  it('exposes the full name in an expanded-row tooltip', async () => {
-    const user = userEvent.setup()
-    const label = 'A long resource name that cannot fit in the narrow Sidebar'
+  it.each([
+    { label: 'Work', scrollWidth: 42, showTooltip: false },
+    { label: 'A long resource name that cannot fit in the narrow sidebar', scrollWidth: 320, showTooltip: true }
+  ])('shows an expanded-row tooltip only when "$label" is clipped', async ({ label, scrollWidth, showTooltip }) => {
+    const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(140)
+    const measuredWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(scrollWidth)
+    try {
+      const user = userEvent.setup()
+      render(
+        <SidebarList
+          layout="full"
+          entries={[{ key: 'resource', label, renderIcon: () => null, isActive: false, onOpen: vi.fn() }]}
+        />
+      )
+
+      await user.tab()
+      expect(screen.getByRole('button', { name: label })).toHaveFocus()
+      if (showTooltip) {
+        expect(screen.getByRole('tooltip')).toHaveTextContent(label)
+      } else {
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      }
+    } finally {
+      clientWidth.mockRestore()
+      measuredWidth.mockRestore()
+    }
+  })
+
+  it.each(['icon', 'full'] as const)('forwards optional data-ui onto the row button in %s layout', (layout) => {
     render(
       <SidebarList
-        layout="full"
+        layout={layout}
         entries={[
           {
-            key: 'resource',
-            label,
+            key: 'extensions',
+            dataUi: 'sidebar.extensions',
+            label: 'Extensions',
+            renderIcon: () => null,
+            isActive: false,
+            onOpen: vi.fn()
+          },
+          {
+            key: 'other',
+            label: 'Other',
             renderIcon: () => null,
             isActive: false,
             onOpen: vi.fn()
@@ -91,7 +125,11 @@ describe('Sidebar entry interaction', () => {
       />
     )
 
-    await user.hover(screen.getByRole('button', { name: label }))
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(label)
+    expect(screen.getByRole('button', { name: 'Extensions' }).getAttribute('data-ui')).toMatch(
+      /^sidebar\.extensions(\s|$)/
+    )
+    expect(screen.getByRole('button', { name: 'Other' }).getAttribute('data-ui') ?? '').not.toContain(
+      'sidebar.extensions'
+    )
   })
 })

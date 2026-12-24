@@ -4,12 +4,15 @@ import { useTranslation } from 'react-i18next'
 
 import { Badge, Button } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
 
-import { type AskUserQuestionItem, parseAskUserQuestionToolInput } from '../shared/agentToolTypes'
+import { ToolRowFrame } from '../frame/ToolRowFrame'
+import { getToolCallRawOutput, type ToolCallView } from '../model/toolCallView'
+import {
+  AskUserQuestionAnswerSchema,
+  type AskUserQuestionItem,
+  parseAskUserQuestionToolInput
+} from '../shared/agentToolTypes'
 import { SkeletonValue } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
-import { AgentToolDisclosure, AgentToolDisclosureLabel } from './AgentToolDisclosure'
 import { useAskUserQuestionOptimisticInput } from './AskUserQuestionOptimisticContext'
 
 const logger = loggerService.withContext('AskUserQuestionCard')
@@ -47,6 +50,7 @@ interface CompletedContentProps {
 }
 
 function CompletedContent({ question, answer }: CompletedContentProps) {
+  const { t } = useTranslation()
   return (
     <div className="space-y-2">
       <div className="flex min-w-0 items-center gap-2">
@@ -59,8 +63,9 @@ function CompletedContent({ question, answer }: CompletedContentProps) {
       </div>
       {answer && (
         <div className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 p-2">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
-          <span className="text-sm text-primary">{answer}</span>
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+          <span className="shrink-0 text-foreground text-xs">{t('agent.askUserQuestion.answered')}</span>
+          <span className="text-primary text-sm">{answer}</span>
         </div>
       )}
     </div>
@@ -68,19 +73,26 @@ function CompletedContent({ question, answer }: CompletedContentProps) {
 }
 
 // ==================== Main Component ====================
-export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalToolResponse }) {
+export function AskUserQuestionCard({ view }: { view: ToolCallView }) {
   const { t } = useTranslation()
-  const optimisticInput = useAskUserQuestionOptimisticInput(toolResponse.toolCallId)
+  const toolCallId = view.identity.toolCallId
+  const rawOutput = getToolCallRawOutput(view)
+  const optimisticInput = useAskUserQuestionOptimisticInput(toolCallId)
 
   // Parse from available sources. Completed Claude Code AskUserQuestion
   // parts can keep the original questions in `input` and put user answers
   // in tool `output`, so read both sides.
   const { questions, answers, interviewAction } = useMemo(() => {
-    const parsedInput = parseAskUserQuestionToolInput(toolResponse.arguments)
-    const parsedOutput = parseAskUserQuestionToolInput(toolResponse.response)
+    const parsedInput = parseAskUserQuestionToolInput(view.input)
+    const parsedOutput = parseAskUserQuestionToolInput(rawOutput)
     const parsedOptimisticInput = parseAskUserQuestionToolInput(optimisticInput)
+    const fallbackResponseAnswers =
+      !parsedOutput && rawOutput && typeof rawOutput === 'object' && !Array.isArray(rawOutput) && 'answers' in rawOutput
+        ? AskUserQuestionAnswerSchema.safeParse((rawOutput as Record<string, unknown>).answers).data
+        : undefined
     const questions = parsedInput?.questions ?? parsedOptimisticInput?.questions ?? parsedOutput?.questions ?? []
     const answers = {
+      ...fallbackResponseAnswers,
       ...parsedOutput?.answers,
       ...parsedInput?.answers,
       ...parsedOptimisticInput?.answers
@@ -88,13 +100,13 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
 
     if (!questions.length) {
       logger.debug('AskUserQuestion: no questions parsed', {
-        status: toolResponse.status,
-        hasArguments: !!toolResponse.arguments,
-        hasResponse: !!toolResponse.response
+        phase: view.execution.phase,
+        hasArguments: !!view.input,
+        hasResponse: !!rawOutput
       })
     }
     return { questions, answers, interviewAction: parsedOutput?.interviewAction }
-  }, [optimisticInput, toolResponse.arguments, toolResponse.response, toolResponse.status])
+  }, [optimisticInput, rawOutput, view.execution.phase, view.input])
 
   const [currentIndex, setCurrentIndex] = useState(0)
   const currentQuestion = questions[currentIndex]
@@ -105,63 +117,59 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
   // The composer owns unanswered live questions; terminal snapshots remain valid history records.
   const isTransientWithoutAnswer =
     answeredCount === 0 &&
-    (toolResponse.status === 'pending' || toolResponse.status === 'invoking' || toolResponse.status === 'streaming')
+    (view.execution.phase === 'awaiting-approval' ||
+      view.execution.phase === 'running' ||
+      view.execution.phase === 'streaming-input')
 
   if (!currentQuestion || isTransientWithoutAnswer) return null
 
-  const content = (
-    <div className="flex flex-col gap-3">
-      <CompletedContent question={currentQuestion} answer={answers[currentQuestion.id ?? currentQuestion.question]} />
+  const trailing = interviewAction ? (
+    <span>
+      {interviewAction === 'discuss' ? t('agent.askUserQuestion.discuss') : t('agent.askUserQuestion.skipInterview')}
+    </span>
+  ) : answeredCount > 0 ? (
+    <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs leading-4 text-foreground-tertiary">
+      {answeredCount} {t('agent.askUserQuestion.answered')}
+    </span>
+  ) : undefined
 
-      {totalQuestions > 1 && (
-        <Navigation
-          isFirst={isFirstQuestion}
-          isLast={isLastQuestion}
-          onPrevious={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
-          onNext={() => setCurrentIndex((prev) => Math.min(totalQuestions - 1, prev + 1))}
-        />
-      )}
-    </div>
-  )
-
-  const toolContentItem: ToolDisclosureItem = {
-    key: toolResponse.toolCallId || 'ask-user-question',
-    label: (
-      <AgentToolDisclosureLabel
-        label={
-          <div className="flex items-center gap-2">
+  return (
+    <ToolRowFrame
+      phase={view.execution.phase}
+      variant="agent"
+      chevron="none"
+      isStreaming={view.execution.phase === 'streaming-input'}
+      disclosureKey={toolCallId ? `agent-tool:${toolCallId}` : undefined}
+      contentTestId={`collapse-content-${toolCallId || 'ask-user-question'}`}
+      bodyClassName="mt-1.5 max-h-[min(32rem,60dvh)] overflow-auto rounded-xl bg-muted px-4 py-3 text-[13px] leading-5 text-muted-foreground"
+      header={
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <span className="tool-icon flex h-4 w-4 shrink-0 items-center justify-center text-foreground-tertiary">
               <HelpCircle className="h-4 w-4" />
             </span>
             <span className="text-muted-foreground">{t('agent.askUserQuestion.title')}</span>
           </div>
-        }
-        trailing={
-          interviewAction ? (
-            <span>
-              {interviewAction === 'discuss'
-                ? t('agent.askUserQuestion.discuss')
-                : t('agent.askUserQuestion.skipInterview')}
-            </span>
-          ) : answeredCount > 0 ? (
-            <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs leading-4 text-foreground-tertiary">
-              {answeredCount} {t('agent.askUserQuestion.answered')}
-            </span>
-          ) : undefined
-        }
-      />
-    ),
-    children: content,
-    classNames: {
-      header: 'min-h-7 px-0 py-0.5 font-normal text-[13px] leading-5 text-muted-foreground'
-    }
-  }
+          {trailing && <div className="shrink-0">{trailing}</div>}
+        </div>
+      }
+      renderBody={() => (
+        <div className="flex flex-col gap-3">
+          <CompletedContent
+            question={currentQuestion}
+            answer={answers[currentQuestion.id ?? currentQuestion.question]}
+          />
 
-  return (
-    <AgentToolDisclosure
-      className="w-full max-w-full rounded-none border-0 bg-transparent"
-      item={toolContentItem}
-      stateId={toolResponse.toolCallId}
+          {totalQuestions > 1 && (
+            <Navigation
+              isFirst={isFirstQuestion}
+              isLast={isLastQuestion}
+              onPrevious={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
+              onNext={() => setCurrentIndex((prev) => Math.min(totalQuestions - 1, prev + 1))}
+            />
+          )}
+        </div>
+      )}
     />
   )
 }
