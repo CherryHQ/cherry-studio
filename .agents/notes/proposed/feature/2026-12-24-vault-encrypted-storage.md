@@ -16,9 +16,56 @@ Use the OS key store for automatic unlock where supported. On Linux, reject weak
 
 Keep plaintext within the main process for routine operations. Return masked projections to the renderer. Permit explicit viewing or copying of one eligible credential at a time. Plugin secrets and provider OAuth tokens always stay in the main process. Editing distinguishes keeping, replacing, and deleting a secret. The Security and Vault settings page shows vault status, recovery controls, and protected credential metadata. If the vault is locked, pause tasks that need its credentials and resume them after unlock. A confirmed reset clears vault data and dependent references in one transaction.
 
+### Key hierarchy and storage
+
+The vault uses three layers built on mature platform primitives: Electron `safeStorage` (Chromium `OSCrypt` backed by macOS Keychain, Windows DPAPI, and Linux Secret Service or KWallet) and Node.js `node:crypto` (OpenSSL `AES-256-GCM`, `scrypt`, and `HMAC-SHA256`), with no third-party cryptography libraries or new native modules.
+
+```text
+Plaintext secret (provider API key, MCP env/headers, backup/integration token, channel secret, plugin secret)
+  |  AES-256-GCM (12B random IV, 16B auth tag, deterministic AAD) with per-secret 32B random DEK
+  v
+vault_secret (ciphertext + 60B wrapped_dek + non-secret masked_hint / display_name)
+  ^  AES-256-GCM wraps each DEK; plaintext DEK is zeroed in memory after use
+  |
+VMK (32B random Vault Master Key; memory-only in main process, zeroed on stop)
+  ^  Unwrapped by any active slot in vault_key_slot (all slots wrap the same VMK)
+  |-- os-keychain   (default, automatic): sealed with Electron safeStorage
+  |-- passphrase    (optional, portable): wrapped with scrypt(N=131072, r=8, p=1, keylen=32, maxmem=256MB)
+  +-- recovery-code (optional, portable): 32B high-entropy code wrapped with the same fixed scrypt parameters
+```
+
+- **Business rows**: replace plaintext secrets with opaque references (`__cherry_vault_v1__:<partition>/<encoded-key>`) so SQLite business tables hold no raw keys.
+- **`vault_secret`**: stores encrypted payloads, wrapped data keys, and non-secret display metadata (`masked_hint`, `display_name`) for zero-decryption list queries.
+- **`vault_key_slot`**: stores wrapped copies of the same `VMK` per slot kind (`os-keychain`, `passphrase`, `recovery-code`). The `VMK` never touches disk in plaintext.
+- **`app_state['vault:meta']`**: stores `HMAC-SHA256(VMK, 'cherry-vault-vmk:v1')` to verify every unwrapped `VMK` without allowing `VMK` reconstruction, plus the one-time migration marker.
+
+### Recovery when a key is forgotten
+
+The vault never locks the user out of non-secret app data such as chats, topics, assistants, or knowledge bases.
+
+| Scenario | Decryptable | Recovery path |
+| --- | --- | --- |
+| Same device, recovery passphrase forgotten | Yes | The `os-keychain` slot unlocks the `VMK` automatically; the user can overwrite the recovery passphrase or generate a new recovery code in Security settings without the old passphrase. |
+| New device or OS reinstall, recovery passphrase forgotten | Only with recovery code | Enter the recovery code (shown once at creation, reusable for matching backups) to unwrap the `VMK` and re-bind the new OS key store. Without a recovery slot or code, ciphertext is cryptographically unrecoverable. |
+| All unlock methods lost | No | Run a confirmed vault reset in Security settings. One transaction clears `vault_*` and dependent business references, then re-initializes the vault. Chats, knowledge bases, and general settings remain intact; users re-enter API keys. |
+
+### Security model and boundaries
+
+- **Authenticated encryption and tamper resistance**: each secret uses a fresh 32-byte DEK, 12-byte random IV, and AES-256-GCM with deterministic AAD (`v`, `partition`, `secretKey`, `schemaType`, `version`). Moving ciphertext across rows or partitions fails authentication. Passphrase and recovery-code slots enforce fixed v1 `scrypt` parameters (`N=131072, r=8, p=1, maxmem=256MB`) in code rather than reading parameters from the database.
+- **Process boundary and least privilege**: `VMK` and decryption stay inside the Electron main process and `VMK` is zeroed on shutdown. List queries, write responses, preference broadcasts, renderer caches, and logs carry only masked metadata. Explicit single-secret reveal (`vault.secret.reveal`) enforces a server-side allowlist that permanently blocks `plugins` and `provider.oauth`; write paths reject `vaultRef` values owned by another entity or field.
+- **Backup and cross-device safety**: backup archives contain only encrypted `vault_secret` rows so third-party storage (WebDAV, S3, Nutstore) never receives plaintext API keys. Backup connection tests reuse a saved credential only when the target host/endpoint and account match the saved configuration.
+- **Fail-closed key-store integrity**: missing `vault:meta` with remaining slots, secrets, or references locks the vault instead of generating a new `VMK`. On Linux, the key store rejects `basic_text` and enforces the `v11` ciphertext prefix to block Chromium's hardcoded `v10` fallback; environments without a secure OS key store refuse plaintext fallback and require passphrase initialization.
+- **Threat-model boundary**: this design protects against leaked cloud backups, shared or exfiltrated SQLite files, unauthorized local file scans without key-store access, and renderer/cache/log exposure. It does not defend against same-user local malware that already holds OS key-store access or injects into main-process memory; an interactive app lock or biometric gate is left to future work.
+
 ## Alternatives considered
 
-- Full database encryption protects more data and adds a database engine migration. This proposal limits encryption to supported credentials.
+| Approach | Typical users | Why it was not chosen for v1 |
+| --- | --- | --- |
+| Electron `safeStorage` + SQLite envelope encryption with multi-slot `VMK` (chosen) | VS Code, Cursor, Postman | Aligns with the standard Electron `SecretStorage` pattern, adds zero native dependencies, and extends it with portable `scrypt` recovery slots for offline cross-device backups. |
+| Full-database encryption (`SQLCipher`) | Signal Desktop, Joplin | Protects chat contents as well, but replaces the `better-sqlite3` native build and ABI chain, still requires OS key storage for the DB key, and risks locking all chat history if the key store fails. |
+| One OS keychain item per secret (`keytar`, `@napi-rs/keyring`) | Legacy Electron apps | `keytar` is archived, Windows Credential Manager enforces a 2560-byte entry limit (breaking Vertex GCP JSON), macOS triggers repeated keychain prompts on updates, and entries do not travel with backups. |
+| External secret managers (1Password, Bitwarden, OpenBao) | Enterprise or power users | Unsuitable as a default for community desktop users without external infrastructure; better suited as an optional future backend. |
+
 - OS key-store-only protection simplifies local unlock and leaves a backup dependent on its original device.
 - Custom named secrets and shell injection expand the use cases and need separate authorization and runtime designs. This version covers existing SQLite credential fields.
 

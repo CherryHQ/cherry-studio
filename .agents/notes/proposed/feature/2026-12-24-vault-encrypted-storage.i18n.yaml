@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-24-vault-encrypted-storage.md
-2026-12-24-vault-encrypted-storage.md: 00f87dd508781e0c7d90f7a303420914180d8407
-2026-12-24-vault-encrypted-storage.zh.md: 6593bd6548d985f0de87dd8a1685aa6cd96b8681
+2026-12-24-vault-encrypted-storage.md: 884e8b255b5e3af5bc1114f76ba89b8425dbae32
+2026-12-24-vault-encrypted-storage.zh.md: 40faf8104e334d8c2d6c3a7d58893da17e00770f
