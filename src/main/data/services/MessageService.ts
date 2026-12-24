@@ -41,12 +41,14 @@ import {
   type MessageData,
   type MessageRuntimeStatsInput,
   type MessageStats,
+  type ModelSnapshot,
   type SiblingsGroup,
   toContentRole,
   TOPIC_MESSAGE_SEARCH_ROLES,
   TREE_OFF_PATH_DEPTH_LIMIT,
   type TreeNode,
-  type TreeResponse
+  type TreeResponse,
+  withAnsweredModel
 } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
 import { CLEAR_CONTEXT_PART_TYPE, isBlankUserTurn, readCherryMeta } from '@shared/data/types/uiParts'
@@ -568,8 +570,8 @@ export class MessageService {
               nodes: groupMembers.map((m) => {
                 const memberChildren = childrenMap.get(m.id) || []
                 const node = messageToTreeNode(m, memberChildren.length > 0)
+                // SiblingsGroup carries the parent ID once for all members.
                 const { parentId: _parentId, ...rest } = node
-                void _parentId // Intentionally unused - removing parentId from TreeNode for SiblingsGroup
                 return rest
               })
             })
@@ -1505,6 +1507,8 @@ export class MessageService {
       data: MessageData
       status: Extract<Message['status'], 'success' | 'paused' | 'error'>
       runtimeStats?: MessageRuntimeStatsInput
+      /** The real model a routed (Cherry Cloud Auto) turn answered on; recorded in the snapshot. */
+      answeredModel?: ModelSnapshot
     }
   ): Message {
     let activityTopicId: string | null = null
@@ -1522,15 +1526,20 @@ export class MessageService {
       })
         ? Date.now()
         : null
+      const messageSnapshot =
+        input.answeredModel && row.messageSnapshot
+          ? withAnsweredModel(row.messageSnapshot, input.answeredModel)
+          : row.messageSnapshot
       tx.update(messageTable)
         .set({
           data: { ...input.data, modelSelection: row.data?.modelSelection },
           status: input.status,
-          stats: stats ?? null
+          stats: stats ?? null,
+          ...(messageSnapshot !== row.messageSnapshot && { messageSnapshot })
         })
         .where(eq(messageTable.id, id))
         .run()
-      replaceChatMessageFileRefsTx(tx, id, input.data, row.messageSnapshot)
+      replaceChatMessageFileRefsTx(tx, id, input.data, messageSnapshot)
       if (activityTimestamp !== null) {
         getDataService('TopicService').advanceLastActivityAtTx(tx, row.topicId, activityTimestamp)
         activityTopicId = row.topicId
