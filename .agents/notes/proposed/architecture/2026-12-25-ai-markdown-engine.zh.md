@@ -45,7 +45,7 @@ Status: proposed
 
 ### 4. 单独处理单段落边界
 
-引擎的 verified prefix-freeze 边界要求开放结构之外存在确认过的空行。单个长段落没有安全边界时会退回全量解析。Phase 1 接受这一 fallback 并显式测量；正确性和移除补丁层不依赖未经验证的单段落优化。如果 fallback 未达到约定的解析预算，Phase 2 可以增加由引擎已解析前缀或上游引擎改进支撑的受限 fast path。它不得重新引入针对全文的标点正则，并且必须保持相同的 DOM 形状和 Markdown 语义。
+引擎的 verified prefix-freeze 边界要求开放结构之外存在确认过的空行。单个长段落没有安全边界时会退回全量解析。适配层可以保留针对单个已有段落的受限 append-only 纯文本 fast path：只有字母、数字、空格和普通句子标点会追加到已解析段落，未变化的 inline 节点保持 identity。Markdown 语法字符、结构变化、纠错和完成仍走引擎。这不是针对全文的标点正则，并且必须保持相同的 DOM 形状和 Markdown 语义。引擎的通用 fallback 仍然可用，并需要显式测量。
 
 ### 5. 通过 Spec 栈交付，只有对齐后才移除旧层
 
@@ -73,7 +73,7 @@ Status: proposed
 - AC4 — 安全行为保持一致：sanitize schema、harden 规则、原始 HTML 处理与外部 URL 协议对同一批恶意输入给出相同拒绝结果，并允许相同的可信链接。 (verification: unit and renderer; owner: markdown security)
 - AC5 — 流式路径不再调用 Streamdown 的 block splitter 或 `remend` 修补缓存；`parseLatexMarkdownBlocks` 与 `StreamingBlock` 的表格/plain-suffix 启发式被移除或收敛为经过验证、由引擎支撑的 fallback。 (verification: renderer; owner: Markdown adapter)
 - AC6 — 生产构建 benchmark 记录多 block、表格、代码围栏和单段落流的 baseline 与 candidate，包含 JS heap、CPU、DOM node 和 `embedderHeapUsedSize`；JavaScript 工作不退化，embedder 的任何变化单独报告。 (verification: Electron; owner: performance)
-- AC7 — 没有 freeze-safe 空行边界的单段落保持正确；如果引擎 fallback 未达到解析预算，后续受限 fast path 需单独制定方案，而不是重新引入全文正则启发式。 (verification: renderer and Electron; owner: streaming performance)
+- AC7 — 没有 freeze-safe 空行边界的单段落保持正确；append-only 纯文本后缀可以复用未变化的 inline 节点和段落结构，而语法变化、纠错和完成通过引擎重置，而不是依赖全文正则启发式。 (verification: renderer and Electron; owner: streaming performance)
 - AC8 — 所有流式 Markdown 消费者（Chat、Agent、reasoning、translation、plans 和 tool output）都使用适配层或明确记录的未变路径；现有 renderer 测试通过，受影响的消费者有覆盖。 (verification: renderer; owner: markdown surfaces)
 - AC9 — 测量依赖和 bundle 影响；固定引擎版本，说明重复的 parser/插件依赖，并且只有在对齐后才移除 Streamdown 或其 patch。 (verification: packaged artifact; owner: build and dependencies)
 - AC10 — 英文和中文的方案与实现记录保持配对，并且只描述已经验证的工作。 (verification: docs gate; owner: Spec author)
