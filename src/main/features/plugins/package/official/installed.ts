@@ -32,17 +32,20 @@ export async function readPayload(id: string, digest: string): Promise<OfficialP
   return { bytes: await readFile(file) }
 }
 
-export async function writePayload(id: string, digest: string, bytes: Uint8Array) {
+export async function writePayload(id: string, digest: string, bytes: Uint8Array, mode: 'install' | 'update') {
   const root = officialRoot(id)
   await mkdir(root, { recursive: true, mode: 0o700 })
   const file = await packagePath(id, digest)
   const name = basename(file)
   const entries = await readdir(root, { withFileTypes: true })
   // A portable install may own the directory even if its SQLite commit never completed.
-  if (entries.some((entry) => entry.name !== name && !(entry.isFile() && temporaryArchive.test(entry.name))))
+  if (
+    mode === 'install' &&
+    entries.some((entry) => entry.name !== name && !(entry.isFile() && temporaryArchive.test(entry.name)))
+  )
     throw new Error('Plugin identity already occupied')
   // Confirmation re-verifies the on-disk bytes. Only a newly created file belongs to this attempt.
-  if (entries.some((entry) => entry.name === name)) return
+  if (entries.some((entry) => entry.name.toLowerCase() === name)) return
   await atomicWriteFile(file, bytes, { mode: 0o600 })
   return file
 }
