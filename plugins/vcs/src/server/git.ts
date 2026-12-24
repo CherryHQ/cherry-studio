@@ -197,16 +197,27 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
       return (await execution).stdout
     } catch (error) {
       if (options.signal?.aborted) throw error
-      const failure = error as { code?: unknown; stderr?: unknown; stdout?: unknown; message?: string }
+      const failure = error as {
+        code?: unknown
+        stderr?: unknown
+        stdout?: unknown
+        killed?: unknown
+        signal?: unknown
+        timedOut?: unknown
+        message?: string
+      }
+      const timedOut =
+        failure.timedOut === true || (failure.killed === true && failure.signal === 'SIGTERM' && failure.code === null)
       const stderr = typeof failure.stderr === 'string' ? normalizeGitStderr(failure.stderr) : ''
       const stdout = typeof failure.stdout === 'string' ? failure.stdout : ''
+      const reason = stderr || (timedOut ? 'timed out' : failure.message || 'unknown error')
       throw new GitCommandError(
-        `git ${args.join(' ')} failed: ${stderr || failure.message || 'unknown error'}`,
+        `git ${args.join(' ')} failed: ${reason}`,
         args,
         typeof failure.code === 'number' ? failure.code : null,
         stderr,
         stdout,
-        { cause: error }
+        timedOut ? { cause: error, timedOut: true } : { cause: error }
       )
     }
   }
@@ -585,7 +596,9 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
               `git ${args.join(' ')} failed: timed out${trimmedStderr ? ` (${trimmedStderr})` : ''}`,
               args,
               null,
-              trimmedStderr
+              trimmedStderr,
+              '',
+              { timedOut: true }
             )
           )
           return
