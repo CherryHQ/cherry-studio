@@ -47,6 +47,7 @@ import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/c
 import { messageService } from '@main/data/services/MessageService'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
+import { topicService } from '@main/data/services/TopicService'
 import { t } from '@main/i18n'
 import { installBuiltinSkills } from '@main/utils/builtinSkills'
 import {
@@ -68,7 +69,11 @@ import {
   sanitizeSeedreamImageParams,
   validateSeedreamImageParams
 } from '@shared/ai/seedreamImageContract'
-import type { AiToolApprovalRespondRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
+import {
+  aiStreamAdmissionReasons,
+  type AiToolApprovalRespondRequest,
+  type AiToolApprovalRespondResponse
+} from '@shared/ai/transport'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
@@ -150,7 +155,7 @@ import {
 } from './runtime/aiSdk'
 import { skillService } from './skills/SkillService'
 import type { AiStreamSource } from './streamManager'
-import { type MessageRuntimeTimingSink } from './streamManager'
+import { AiStreamAdmissionError, type MessageRuntimeTimingSink } from './streamManager'
 import { resolveModelTokenDialect } from './tokens/dialect'
 import { registerBuiltinTools } from './tools/adapters/aiSdk/builtin/registerBuiltinTools'
 import type { RequestContext } from './tools/adapters/aiSdk/context'
@@ -903,6 +908,18 @@ export class AiService extends BaseService {
       return { ok: false, reason: 'rejected' }
     }
 
+    // Refuse before committing the approval decision when the continuation's provider is disabled:
+    // otherwise `applyToolApprovalDecisions` settles the row in DB while `prepareContinueDispatch`
+    // rejects with `PROVIDER_DISABLED`, permanently stranding the approval after re-enabling.
+    if (this.isToolApprovalProviderDisabled(payload.topicId, payload.anchorId)) {
+      logger.warn('Tool-approval response refused: continuation provider is disabled', {
+        approvalId: payload.approvalId,
+        topicId: payload.topicId,
+        anchorId: payload.anchorId
+      })
+      return { ok: false, reason: 'rejected' }
+    }
+
     // Main is the single authority for the approval mutation: the
     // renderer no longer PATCHes (it sourced parts from a DB projection
     // that didn't carry the overlay-only `approval-requested` part and
@@ -965,6 +982,13 @@ export class AiService extends BaseService {
         approvalDecisions: [decision]
       })
     } catch (error) {
+      if (
+        appliedApprovalIds.length > 0 &&
+        error instanceof AiStreamAdmissionError &&
+        error.reason === aiStreamAdmissionReasons.PROVIDER_DISABLED
+      ) {
+        messageService.revertToolApprovalDecisions(payload.anchorId, appliedApprovalIds)
+      }
       // dispatch runs prepareDispatch+send under the per-topic dispatch lock. If a concurrent submit
       // started a live turn after the hasLiveStream pre-check above, send() refuses to inject-drop the
       // prepared continuation (throws) rather than swallowing it with a success shape. Resolve through
@@ -977,6 +1001,42 @@ export class AiService extends BaseService {
       return { ok: false, reason: 'rejected' }
     }
     return { ok: true }
+  }
+
+  private isToolApprovalProviderDisabled(topicId: string, anchorId: string): boolean {
+    let continueModelId: UniqueModelId | null | undefined
+    try {
+      const anchor = messageService.getById(anchorId)
+      if (anchor.topicId !== topicId) return false
+      continueModelId = anchor.modelId as UniqueModelId | null | undefined
+    } catch {
+      return false
+    }
+
+    if (!continueModelId) {
+      try {
+        const topic = topicService.getById(topicId)
+        if (topic.assistantId) {
+          continueModelId = assistantDataService.getById(topic.assistantId).modelId
+        } else {
+          continueModelId = application.getExisting('PreferenceService')?.get('chat.default_model_id') as
+            | UniqueModelId
+            | null
+            | undefined
+        }
+      } catch {
+        return false
+      }
+    }
+
+    if (!continueModelId) return false
+    try {
+      const { providerId } = parseUniqueModelId(continueModelId)
+      const provider = providerService.getByProviderId(providerId)
+      return !provider.isEnabled
+    } catch {
+      return false
+    }
   }
 
   // ── Streaming chat (agent.stream) ──
