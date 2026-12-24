@@ -39,6 +39,9 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
   ScrollArea,
   Tooltip
@@ -83,6 +86,8 @@ const TOOL_CALL_SCOPE_PREFIX = 'tool-call:'
 const DIFF_SPLIT_TREE_MIN_WIDTH_PX = 540
 const DIFF_COMPACT_HEADER_WIDTH_PX = 460
 const TOOLBAR_BUTTON_CLASS = 'text-muted-foreground hover:bg-accent hover:text-foreground'
+// The built-in session aggregate stays a top-level entry instead of joining the turn submenu.
+const SESSION_ALL_SCOPE_ID = 'session:all'
 
 function EmptyErrorFallback() {
   return null
@@ -741,19 +746,51 @@ function SessionDiffReviewPanel({
     }
   }, [onLineComment, selectedFile])
 
-  const groupedScopes = useMemo(() => {
+  const scopeMenu = useMemo(() => {
     const groups = new Map<DiffScopeGroup, LoadedScopeEntry[]>()
+    const turnEntries: LoadedScopeEntry[] = []
+    const commitEntries: LoadedScopeEntry[] = []
     for (const entry of loadedScopes) {
-      const groupName: DiffScopeGroup = entry.descriptor.group ?? 'workspace'
+      const { descriptor } = entry
+      if (descriptor.kind === 'turn' && descriptor.id !== SESSION_ALL_SCOPE_ID) {
+        turnEntries.push(entry)
+        continue
+      }
+      if (descriptor.kind === 'snapshot') {
+        commitEntries.push(entry)
+        continue
+      }
+      const groupName: DiffScopeGroup = descriptor.group ?? 'workspace'
       const list = groups.get(groupName) ?? []
       list.push(entry)
       groups.set(groupName, list)
     }
-    return SCOPE_GROUPS_ORDER.filter((groupName) => (groups.get(groupName)?.length ?? 0) > 0).map((groupName) => ({
-      group: groupName,
-      entries: groups.get(groupName)!
-    }))
+    const sections: Array<{ group: DiffScopeGroup; entries: LoadedScopeEntry[] }> = []
+    for (const groupName of SCOPE_GROUPS_ORDER) {
+      const entries = groups.get(groupName) ?? []
+      if (groupName === 'history') {
+        if (entries.length || turnEntries.length || commitEntries.length) sections.push({ group: groupName, entries })
+      } else if (entries.length) {
+        sections.push({ group: groupName, entries })
+      }
+    }
+    return {
+      sections,
+      turnEntries,
+      commitEntries,
+      // Sources list turn scopes newest-first, so the first turn is the latest shortcut.
+      latestTurn: turnEntries[0] ?? null
+    }
   }, [loadedScopes])
+
+  const renderScopeRadioItem = (entry: LoadedScopeEntry) => (
+    <DropdownMenuRadioItem key={entry.key} value={entry.key} className="gap-2 text-xs">
+      <span className="min-w-0 flex-1 truncate">{entry.descriptor.label}</span>
+      {entry.descriptor.badge ? (
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{entry.descriptor.badge}</span>
+      ) : null}
+    </DropdownMenuRadioItem>
+  )
 
   const HeaderActionsComponent = selectedScope?.source.headerActions
   const headerActionsNode =
@@ -1024,27 +1061,72 @@ function SessionDiffReviewPanel({
                   <ChevronDown size={13} className="shrink-0 text-muted-foreground" aria-hidden />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="max-h-80 w-64">
-                <DropdownMenuRadioGroup value={selectedScope?.key ?? ''} onValueChange={handleSelectScopeKey}>
-                  {groupedScopes.map((section, sectionIndex) => (
-                    <Fragment key={section.group}>
-                      {sectionIndex > 0 && <DropdownMenuSeparator />}
-                      <DropdownMenuLabel className="text-[11px] text-muted-foreground">
-                        {t(SCOPE_GROUP_LABEL_KEY[section.group])}
-                      </DropdownMenuLabel>
-                      {section.entries.map((entry) => (
-                        <DropdownMenuRadioItem key={entry.key} value={entry.key} className="gap-2 text-xs">
-                          <span className="min-w-0 flex-1 truncate">{entry.descriptor.label}</span>
-                          {entry.descriptor.badge ? (
-                            <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                              {entry.descriptor.badge}
-                            </span>
-                          ) : null}
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </Fragment>
-                  ))}
-                </DropdownMenuRadioGroup>
+              <DropdownMenuContent align="start" className="max-h-80 w-64 overflow-y-auto">
+                {scopeMenu.sections.map((section, sectionIndex) => (
+                  <Fragment key={section.group}>
+                    {sectionIndex > 0 && <DropdownMenuSeparator />}
+                    <DropdownMenuLabel className="text-[11px] text-muted-foreground">
+                      {t(SCOPE_GROUP_LABEL_KEY[section.group])}
+                    </DropdownMenuLabel>
+                    {section.group === 'history' ? (
+                      <>
+                        {section.entries.length > 0 ? (
+                          <DropdownMenuRadioGroup value={selectedScope?.key ?? ''} onValueChange={handleSelectScopeKey}>
+                            {section.entries.map(renderScopeRadioItem)}
+                          </DropdownMenuRadioGroup>
+                        ) : null}
+                        {scopeMenu.latestTurn ? (
+                          <DropdownMenuRadioGroup value={selectedScope?.key ?? ''} onValueChange={handleSelectScopeKey}>
+                            <DropdownMenuRadioItem
+                              value={scopeMenu.latestTurn.key}
+                              data-testid="diff-scope-latest-turn"
+                              className="gap-2 text-xs">
+                              <span className="min-w-0 flex-1 truncate">{t('agent.diff.scope_latest_turn')}</span>
+                            </DropdownMenuRadioItem>
+                          </DropdownMenuRadioGroup>
+                        ) : null}
+                        {scopeMenu.turnEntries.length > 0 ? (
+                          <DropdownMenuSub>
+                            <DropdownMenuSubTrigger
+                              inset
+                              className="gap-2 text-xs"
+                              data-testid="diff-scope-turns-trigger">
+                              <span className="flex-1">{t('agent.diff.scope_submenu.turn')}</span>
+                            </DropdownMenuSubTrigger>
+                            <DropdownMenuSubContent className="max-h-72 w-72 overflow-y-auto">
+                              <DropdownMenuRadioGroup
+                                value={selectedScope?.key ?? ''}
+                                onValueChange={handleSelectScopeKey}>
+                                {scopeMenu.turnEntries.map(renderScopeRadioItem)}
+                              </DropdownMenuRadioGroup>
+                            </DropdownMenuSubContent>
+                          </DropdownMenuSub>
+                        ) : null}
+                        {scopeMenu.commitEntries.length > 0 ? (
+                          <DropdownMenuSub>
+                            <DropdownMenuSubTrigger
+                              inset
+                              className="gap-2 text-xs"
+                              data-testid="diff-scope-commits-trigger">
+                              <span className="flex-1">{t('agent.diff.scope_submenu.commits')}</span>
+                            </DropdownMenuSubTrigger>
+                            <DropdownMenuSubContent className="max-h-72 w-72 overflow-y-auto">
+                              <DropdownMenuRadioGroup
+                                value={selectedScope?.key ?? ''}
+                                onValueChange={handleSelectScopeKey}>
+                                {scopeMenu.commitEntries.map(renderScopeRadioItem)}
+                              </DropdownMenuRadioGroup>
+                            </DropdownMenuSubContent>
+                          </DropdownMenuSub>
+                        ) : null}
+                      </>
+                    ) : (
+                      <DropdownMenuRadioGroup value={selectedScope?.key ?? ''} onValueChange={handleSelectScopeKey}>
+                        {section.entries.map(renderScopeRadioItem)}
+                      </DropdownMenuRadioGroup>
+                    )}
+                  </Fragment>
+                ))}
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (

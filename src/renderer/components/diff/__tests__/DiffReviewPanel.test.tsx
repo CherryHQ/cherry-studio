@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
+import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
@@ -30,7 +31,7 @@ vi.mock('@renderer/components/VirtualList', async () => {
       children
     }: {
       list: readonly unknown[]
-      children: (item: unknown, index: number) => unknown
+      children: (item: unknown, index: number) => ReactNode
     }) =>
       React.createElement(
         'div',
@@ -205,6 +206,17 @@ function expectSelection(scopeId: string, path: string) {
   expect(screen.getByRole('treeitem', { selected: true })).toHaveAttribute('title', path)
   expect(screen.getByText(path)).toBeInTheDocument()
   expect(screen.getByTestId('styled-diff-view')).toHaveTextContent(`old:${scopeId}->new:${path}`)
+}
+
+async function selectSubmenuRadioItem(
+  user: ReturnType<typeof userEvent.setup>,
+  triggerTestId: string,
+  name: string | RegExp
+) {
+  await user.click(screen.getByTestId(triggerTestId))
+  const item = await screen.findByRole('menuitemradio', { name })
+  item.focus()
+  await user.keyboard('{Enter}')
 }
 
 describe('DiffReviewPanel direct file requests', () => {
@@ -413,7 +425,7 @@ describe('DiffReviewPanel', () => {
     expect(screen.getByRole('status')).toHaveTextContent('src/deleted.ts')
     expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('diff-scope-picker'))
-    await user.click(await screen.findByRole('menuitemradio', { name: /Turn 1/ }))
+    await selectSubmenuRadioItem(user, 'diff-scope-turns-trigger', /Turn 1/)
     await waitFor(() => expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:turn:m1->new:src/a.ts'))
     listFiles.mockClear()
     loadDiff.mockClear()
@@ -426,7 +438,56 @@ describe('DiffReviewPanel', () => {
     const items = await screen.findAllByRole('menuitemradio')
     expect(items[0]).toHaveTextContent('Working tree')
     expect(items[1]).toHaveTextContent('All session changes')
-    expect(items[2]).toHaveTextContent('Turn 1')
+    expect(items[2]).toHaveTextContent('agent.diff.scope_latest_turn')
+    await user.click(screen.getByTestId('diff-scope-turns-trigger'))
+    expect(await screen.findByRole('menuitemradio', { name: /Turn 1/ })).toBeInTheDocument()
+  })
+
+  it('groups turn and commit scopes into nested submenus and keeps the latest-turn shortcut', async () => {
+    const user = userEvent.setup()
+    const base = makeTurnBuiltInSource()
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.git',
+        setup(ctx) {
+          ctx.contribute(agentDiffSourcePoint, {
+            ...base,
+            id: 'git',
+            order: 10,
+            listScopes: () => [
+              { id: 'vcs:working', kind: 'workspace', group: 'workspace', label: 'Working tree' },
+              { id: 'vcs:turn:m2', kind: 'turn', group: 'history', label: 'Git · Turn 2' },
+              { id: 'vcs:commit:abc1234', kind: 'snapshot', group: 'history', label: 'Git · abc1234 Fix' }
+            ]
+          })
+        }
+      })
+    )
+    render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={base} registry={registry} />)
+
+    expect(await screen.findByTestId('diff-scope-picker')).toBeInTheDocument()
+
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    expect(screen.queryByRole('menuitemradio', { name: 'Git · Turn 2' })).toBeNull()
+    expect(screen.queryByRole('menuitemradio', { name: 'Git · abc1234 Fix' })).toBeNull()
+    expect(screen.getByTestId('diff-scope-latest-turn')).toHaveTextContent('agent.diff.scope_latest_turn')
+
+    await selectSubmenuRadioItem(user, 'diff-scope-commits-trigger', 'Git · abc1234 Fix')
+    await waitFor(() =>
+      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:vcs:commit:abc1234->new:src/a.ts')
+    )
+
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await user.click(screen.getByTestId('diff-scope-turns-trigger'))
+    expect(await screen.findByRole('menuitemradio', { name: 'Git · Turn 2' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitemradio', { name: 'Turn 1 (1)' })).toBeInTheDocument()
+    const turnItem = screen.getByRole('menuitemradio', { name: 'Git · Turn 2' })
+    turnItem.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:vcs:turn:m2->new:src/a.ts')
+    )
   })
 
   it('shares pending reads, bounds retained contents and rejects a stale version after replacement', async () => {
@@ -1128,7 +1189,7 @@ describe('DiffReviewPanel', () => {
     expect(await screen.findByTestId('diff-scope-unavailable-notice')).toBeInTheDocument()
 
     await user.click(screen.getByTestId('diff-scope-picker'))
-    await user.click(await screen.findByRole('menuitemradio', { name: /Turn 1/ }))
+    await selectSubmenuRadioItem(user, 'diff-scope-turns-trigger', /Turn 1/)
 
     expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
     failSecond = false
