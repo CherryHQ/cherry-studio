@@ -1,4 +1,4 @@
-import { AlertTriangle, Bot, CheckCircle2, Globe, MessageSquare, ShieldCheck } from 'lucide-react'
+import { Bot, ChevronRight, Globe, MessageSquare } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -16,6 +16,7 @@ export interface OverviewHeroCardProps {
   onDaysChange: (days: RedactionRetentionDays) => void
   enabled: boolean
   onToggleEnabled: (enabled: boolean) => void
+  onOpenConfig: () => void
   flowSlot?: ReactNode
 }
 
@@ -30,12 +31,15 @@ function renderSourceIcon(sourceType: RedactionRequestSourceType) {
   return <MessageSquare className="size-3.5 text-muted-foreground" />
 }
 
+const EMPTY_SPARKLINE_TICKS = Array.from({ length: 14 }, (_, idx) => idx)
+
 export function OverviewHeroCard({
   overview,
   days,
   onDaysChange,
   enabled,
   onToggleEnabled,
+  onOpenConfig,
   flowSlot
 }: OverviewHeroCardProps) {
   const { t } = useTranslation()
@@ -50,23 +54,45 @@ export function OverviewHeroCard({
   const maxBar = Math.max(1, ...timeline.map((bucket) => bucket.redactedCount))
 
   return (
-    <div className="flex flex-col gap-5 rounded-xl border border-border bg-card p-5">
-      {/* Top heading + day range switcher */}
+    <section className="rounded-2xl border border-border/60 bg-card px-6 py-5">
+      {/* Top heading + config link + toggle + day range switcher */}
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className={cn('size-4', enabled ? 'text-primary' : 'text-muted-foreground')} />
-            <h3 className="text-sm font-medium">{t('settings.redaction.hero.title')}</h3>
-          </div>
-          <p className="text-xs text-muted-foreground">{t('settings.redaction.hero.subtitle')}</p>
+        <div className="min-w-0">
+          <h2 className="text-[15px] font-semibold tracking-tight text-foreground">
+            {t('settings.redaction.hero.title')}
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">{t('settings.redaction.hero.subtitle')}</p>
         </div>
 
-        <div className="flex items-center gap-2">
-          {!enabled && (
-            <Button size="sm" className="h-8" onClick={() => onToggleEnabled(true)}>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={onOpenConfig}
+            className="inline-flex cursor-pointer items-center gap-0.5 text-xs font-medium text-link transition-opacity hover:opacity-80">
+            <span>{t('settings.redaction.hero.open_config')}</span>
+            <ChevronRight className="size-3.5" />
+          </button>
+
+          {enabled ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 rounded-md px-3 text-xs font-normal"
+              onClick={() => onToggleEnabled(false)}>
+              {t('settings.redaction.hero.pause_action')}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              className="h-7 rounded-md px-3 text-xs"
+              onClick={() => onToggleEnabled(true)}>
               {t('settings.redaction.overview.enable_cta')}
             </Button>
           )}
+
           <SegmentedControl<string>
             aria-label={t('settings.redaction.hero.range_label')}
             size="sm"
@@ -80,102 +106,102 @@ export function OverviewHeroCard({
         </div>
       </div>
 
-      {/* Main KPI + optional flow diagram */}
+      {/* Main KPI + flow ribbon canvas */}
       <div
-        className={cn('grid gap-6', flowSlot ? 'lg:grid-cols-[minmax(240px,1fr)_minmax(320px,1.4fr)]' : 'grid-cols-1')}>
-        <div className="flex flex-col gap-4">
-          <div>
-            <div className="text-4xl font-semibold tracking-tight tabular-nums">{redactedCount.toLocaleString()}</div>
-            <div className="mt-0.5 text-xs text-muted-foreground">{t('settings.redaction.overview.stat_redacted')}</div>
+        className={cn('mt-6 grid items-center gap-8', flowSlot ? 'lg:grid-cols-[248px_minmax(0,1fr)]' : 'grid-cols-1')}>
+        <div className="flex flex-col">
+          <div className="text-[44px] leading-none font-bold tracking-tight text-foreground tabular-nums">
+            {redactedCount.toLocaleString()}
           </div>
+          <div className="mt-1.5 text-xs text-muted-foreground">{t('settings.redaction.overview.stat_redacted')}</div>
 
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
-            <span className="tabular-nums">
-              <strong className="font-medium text-foreground">{formatCompactCount(distinctValueCount)}</strong>{' '}
-              {t('settings.redaction.overview.stat_distinct')}
-            </span>
-            <span className="tabular-nums">
-              <strong className="font-medium text-foreground">{formatCompactCount(checkedRequestCount)}</strong>{' '}
-              {t('settings.redaction.overview.stat_requests')}
-            </span>
-            <span className="inline-flex items-center gap-1 tabular-nums">
-              <CheckCircle2 className="size-3 text-emerald-500" />
-              <strong className="font-medium text-foreground">{formatCompactCount(restoredCount)}</strong>{' '}
-              {t('settings.redaction.overview.stat_restored')}
-            </span>
-            <span
-              className={cn(
-                'inline-flex items-center gap-1 tabular-nums',
-                unrestoredCount > 0 && 'text-amber-600 dark:text-amber-400'
-              )}>
-              {unrestoredCount > 0 && <AlertTriangle className="size-3" />}
-              <strong className={cn('font-medium', unrestoredCount === 0 && 'text-foreground')}>
+          <div className="mt-4 flex flex-col gap-1 text-xs text-muted-foreground tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>
+                <strong className="font-semibold text-foreground">{formatCompactCount(distinctValueCount)}</strong>{' '}
+                {t('settings.redaction.overview.stat_distinct')}
+              </span>
+              <span>
+                <strong className="font-semibold text-foreground">{formatCompactCount(checkedRequestCount)}</strong>{' '}
+                {t('settings.redaction.overview.stat_requests')}
+              </span>
+              <span>
+                <strong className="font-semibold text-foreground">{formatCompactCount(restoredCount)}</strong>{' '}
+                {t('settings.redaction.overview.stat_restored')}
+              </span>
+            </div>
+            <div className={cn(unrestoredCount > 0 && 'text-warning-subtle-foreground')}>
+              <strong className={cn('font-semibold', unrestoredCount === 0 && 'text-foreground')}>
                 {formatCompactCount(unrestoredCount)}
               </strong>{' '}
               {t('settings.redaction.hero.stat_unrestored')}
-            </span>
+            </div>
           </div>
 
-          {timeline.length > 0 && (
-            <div className="flex flex-col gap-1.5">
-              <div
-                className="flex h-12 items-end gap-1"
-                role="img"
-                aria-label={t('settings.redaction.hero.sparkline_label')}>
-                {timeline.map((bucket) => {
-                  const pct =
-                    bucket.redactedCount === 0 ? 6 : Math.max(14, Math.round((bucket.redactedCount / maxBar) * 100))
-                  return (
-                    <div
-                      key={bucket.date}
-                      title={`${bucket.date}: ${bucket.redactedCount}`}
-                      data-testid="redaction-sparkline-bar"
-                      className={cn(
-                        'min-w-1 flex-1 rounded-sm transition-colors',
-                        bucket.redactedCount > 0 ? 'bg-primary/70 hover:bg-primary' : 'bg-muted'
-                      )}
-                      style={{ height: `${pct}%` }}
-                    />
-                  )
-                })}
-              </div>
-              <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
-                <span>{timeline[0].date.slice(5)}</span>
-                <span>{t('settings.redaction.hero.today')}</span>
-              </div>
+          <div className="mt-6 w-full max-w-[232px]">
+            <div
+              className="flex h-10 items-end gap-[3px]"
+              role="img"
+              aria-label={t('settings.redaction.hero.sparkline_label')}>
+              {timeline.length > 0
+                ? timeline.map((bucket) => {
+                    const isZero = bucket.redactedCount === 0
+                    const pct = isZero ? 0 : Math.max(18, Math.round((bucket.redactedCount / maxBar) * 100))
+                    return (
+                      <div
+                        key={bucket.date}
+                        title={`${bucket.date}: ${bucket.redactedCount}`}
+                        data-testid="redaction-sparkline-bar"
+                        className={cn(
+                          'min-w-[3px] flex-1 transition-colors',
+                          isZero
+                            ? 'h-[2px] rounded-full bg-border'
+                            : 'rounded-t-[2px] bg-muted-foreground/45 hover:bg-primary'
+                        )}
+                        style={isZero ? undefined : { height: `${pct}%` }}
+                      />
+                    )
+                  })
+                : EMPTY_SPARKLINE_TICKS.map((idx) => (
+                    <div key={idx} className="h-[2px] min-w-[3px] flex-1 rounded-full bg-border/80" />
+                  ))}
             </div>
-          )}
+            <div className="mt-1.5 flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+              <span>{timeline.length > 0 ? timeline[0].date.slice(5) : '—'}</span>
+              <span className="text-link">{t('settings.redaction.hero.today')}</span>
+            </div>
+          </div>
         </div>
 
         {flowSlot && <div className="flex min-w-0 items-center">{flowSlot}</div>}
       </div>
 
-      {/* Source breakdown strip */}
+      {/* Borderless source breakdown strip */}
       {sources.length > 0 && (
-        <div className="grid gap-2 border-t border-border/70 pt-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-5 flex flex-wrap items-center gap-x-8 gap-y-3 border-t border-border/50 pt-4">
           {sources.map((source) => (
-            <div
-              key={`${source.sourceType}:${source.sourceName}`}
-              className="flex flex-col gap-1 rounded-lg border border-border/60 bg-background/60 px-3 py-2">
-              <div className="flex items-center gap-1.5">
+            <div key={`${source.sourceType}:${source.sourceName}`} className="flex items-center gap-2.5">
+              <div className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border/60 bg-background-subtle">
                 {renderSourceIcon(source.sourceType)}
-                <span className="truncate text-xs font-medium">{source.sourceName}</span>
               </div>
-              <div className="text-[11px] text-muted-foreground">
-                {source.redactedCount > 0
-                  ? t('settings.redaction.hero.source_summary_redacted', {
-                      checked: formatCompactCount(source.checkedRequestCount),
-                      redacted: formatCompactCount(source.redactedRequestCount),
-                      ruleOnly: formatCompactCount(source.ruleOnlyCount)
-                    })
-                  : t('settings.redaction.hero.source_summary_clean', {
-                      checked: formatCompactCount(source.checkedRequestCount)
-                    })}
+              <div className="flex min-w-0 flex-col">
+                <span className="truncate text-xs font-medium text-foreground">{source.sourceName}</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {source.redactedCount > 0
+                    ? t('settings.redaction.hero.source_summary_redacted', {
+                        checked: formatCompactCount(source.checkedRequestCount),
+                        redacted: formatCompactCount(source.redactedRequestCount),
+                        ruleOnly: formatCompactCount(source.ruleOnlyCount)
+                      })
+                    : t('settings.redaction.hero.source_summary_clean', {
+                        checked: formatCompactCount(source.checkedRequestCount)
+                      })}
+                </span>
               </div>
             </div>
           ))}
         </div>
       )}
-    </div>
+    </section>
   )
 }

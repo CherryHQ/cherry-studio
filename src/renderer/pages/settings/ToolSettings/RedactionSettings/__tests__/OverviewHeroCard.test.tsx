@@ -53,10 +53,11 @@ const sampleOverview: RedactionOverviewStats = {
 }
 
 describe('OverviewHeroCard', () => {
-  it('renders KPIs, sparkline bars, source breakdowns, and handles 7/30 day toggle', async () => {
+  it('renders KPIs, sparkline bars, source breakdowns, and handles 7/30 day toggle and config link', async () => {
     const user = userEvent.setup()
     const onDaysChange = vi.fn()
     const onToggleEnabled = vi.fn()
+    const onOpenConfig = vi.fn()
 
     render(
       <OverviewHeroCard
@@ -65,6 +66,7 @@ describe('OverviewHeroCard', () => {
         onDaysChange={onDaysChange}
         enabled={true}
         onToggleEnabled={onToggleEnabled}
+        onOpenConfig={onOpenConfig}
       />
     )
 
@@ -76,6 +78,12 @@ describe('OverviewHeroCard', () => {
     expect(screen.getByText('Cherry Chat')).toBeInTheDocument()
     expect(screen.getByText(/source_summary_redacted/)).toBeInTheDocument()
     expect(screen.getByText(/source_summary_clean/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'settings.redaction.hero.open_config' }))
+    expect(onOpenConfig).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('button', { name: 'settings.redaction.hero.pause_action' }))
+    expect(onToggleEnabled).toHaveBeenCalledWith(false)
 
     await user.click(screen.getByRole('radio', { name: 'settings.redaction.reliability.retention.days_7' }))
     expect(onDaysChange).toHaveBeenCalledWith(7)

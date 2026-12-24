@@ -34,7 +34,7 @@ Cherry Studio 已交付一条以高可用为首要原则的本地可选隐私脱
    - 默认豁免本地提供方与模型（`ollama`、`lmstudio`、本地 LLM 提供方及回环地址），并支持用户自定义提供方/模型豁免。
 
 4. **单页 UX。**
-   - 管理与可观测收敛在 **设置 › 工具 › 脱敏**（`/settings/redaction`，`src/renderer/pages/settings/ToolSettings/RedactionSettings/`），顶部常驻总开关，页内双 Tab：**概览与记录**（KPI 概览、趋势图、SVG 流向图、可折叠原理演示、按请求 / 按值 / 实时视图、显式查看原文与一键加白）与 **规则与配置**（分层开关、`astrlink-guard-int8` 下载/进度/取消/移除控件、自定义规则、白名单、豁免名单、失败模式、保留期与清空日志）。
+   - 管理与可观测收敛在 **设置 › 工具 › 脱敏**（`/settings/redaction`，`src/renderer/pages/settings/ToolSettings/RedactionSettings/`）。主页面默认直接展示概览视图（KPI 概览、趋势条、多股 SVG 流向图、无边框来源摘要与平铺的按请求 / 按值 / 实时视图，含显式查看原文与一键加白），并通过右上角 **规则与配置 ›** 进入页内二级配置页（返回按钮、总开关、分层开关、`astrlink-guard-int8` 下载/进度/取消/移除控件、自定义规则、白名单、豁免名单、失败模式、保留期与清空日志）。
 
 5. **加密审计存储（方案 B）。**
    - SQLite 表 `redaction_request_audit` 与 `redaction_value_hit`（迁移 `0066_worried_kronos.sql`）保存 `maskedPreview`、SHA-256 `valueHash` 与经 `safeStorage` 加密的原文（`src/main/utils/redactionValueCrypto.ts`），支持 7 天或 30 天自动清理与手动清空。
