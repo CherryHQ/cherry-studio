@@ -21,7 +21,9 @@ export const SubWindowTitleBar = ({ isFullscreen, onBack }: { isFullscreen: bool
       // Draw the divider without shifting the center of the title and buttons.
       "after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:border-b after:border-border-subtle after:content-['']",
       // Reserve the top-right corner for the OS window controls overlay (0px on macOS).
-      'pr-[calc(0.5rem+var(--window-controls-width,0px))]',
+      isWin && !isFullscreen
+        ? 'pr-[calc(0.25rem+var(--window-controls-width,0px))]'
+        : 'pr-[calc(0.5rem+var(--window-controls-width,0px))]',
       // macOS native traffic lights are hidden in fullscreen, so `env(titlebar-area-x)`
       // collapses to 0 — fall back to the plain inset instead of hugging the left edge.
       // Linux WCO controls may sit on the left (x > 0) or right (x = 0).

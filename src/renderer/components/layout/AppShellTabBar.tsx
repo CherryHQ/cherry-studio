@@ -1190,7 +1190,7 @@ export const AppShellTabBar = ({
         {isFocusedTab ? (
           <div className="flex h-full shrink-0 items-stretch">
             {detachTab && (
-              <div className="flex items-center pr-2 [-webkit-app-region:no-drag]">
+              <div className={cn('flex items-center [-webkit-app-region:no-drag]', isWin ? 'pr-1' : 'pr-2')}>
                 <Tooltip content={t('tab.open_in_new_window')} placement="bottom" delay={800}>
                   <Button
                     type="button"

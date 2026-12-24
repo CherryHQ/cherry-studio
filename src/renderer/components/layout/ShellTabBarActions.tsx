@@ -7,7 +7,8 @@ import { usePersistCache } from '@data/hooks/useCache'
 import { CommandTooltip } from '@renderer/components/command'
 import GlobalSearchPopup, { preloadGlobalSearchPanel } from '@renderer/components/GlobalSearch/GlobalSearchPopup'
 import { getSidebarLayout, UserAvatar } from '@renderer/components/Sidebar'
-import { isMac } from '@renderer/utils/platform'
+import { isMac, isWin } from '@renderer/utils/platform'
+import { cn } from '@renderer/utils/style'
 
 import { WindowControls } from '../WindowControls'
 import { AppUpdateButton } from './AppUpdateButton'
@@ -45,7 +46,7 @@ export function ShellTabBarActions() {
 
   return (
     <div className="flex h-full shrink-0 items-stretch">
-      <div className="flex items-center gap-1 pr-2 [-webkit-app-region:no-drag]">
+      <div className={cn('flex items-center gap-1 [-webkit-app-region:no-drag]', isWin ? 'pr-1' : 'pr-2')}>
         {sidebarLayout !== 'full' ? <AppUpdateButton /> : null}
         <CommandTooltip command="app.search" label={t('globalSearch.open')} placement="bottom" delay={800} shortcutOnly>
           <Button

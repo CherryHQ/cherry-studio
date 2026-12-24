@@ -70,6 +70,7 @@ export function MainWindowShell() {
       className={cn(
         'flex shrink-0 items-center gap-2 px-2 [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]',
         isHome ? 'h-14' : 'h-11',
+        isWin && 'pr-0 [&_[data-conversation-shell-right-spacer]]:w-1',
         (!isHome || isWin) && 'border-b-[0.5px] border-border',
         (isWin || (isMac && !fullscreen)) && 'h-[env(titlebar-area-height,var(--app-top-chrome-height))]',
         isHome && 'gap-0 transition-[padding-left] duration-300 ease-in-out motion-reduce:transition-none'
@@ -115,7 +116,7 @@ export function MainWindowShell() {
             variant="ghost"
             aria-label={t('tab.open_in_new_window')}
             onClick={onDetach}
-            className="group size-8 cursor-pointer rounded-[8px] p-0">
+            className={cn('group size-8 cursor-pointer rounded-[8px] p-0', isWin && '-mr-1')}>
             <OpenInNewWindowIcon
               className="text-foreground-tertiary transition-colors group-hover:text-foreground"
               size={16}
