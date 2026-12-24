@@ -24,10 +24,6 @@ import { chatCandidates } from '../installation/modelResolution'
 import type * as ResourcesModule from '../installation/modelResources'
 import type * as RuntimeModule from '../installation/RuntimeArtifactManager'
 
-const observed = vi.hoisted(() => ({
-  current: null as null | { session: { engine: string; backend: string; fallbackReason?: string } }
-}))
-
 const EMBEDDING = 'qwen3-embedding-0.6b'
 const OCR = 'pp-ocrv6-medium'
 const ASR = 'funasr-nano-int8'
@@ -96,7 +92,6 @@ vi.mock('@application', async () => {
       return { removeModelThen: (_id: string, after: () => Promise<unknown>) => terminateOcrRuntime(after) }
     if (name === 'LlmInferenceService')
       return {
-        residency: () => observed.current,
         removeModelThen: (_id: string, after: () => Promise<unknown>) => after(),
         replaceModelThen: (_id: string, _signal: AbortSignal, commit: () => Promise<void>) => commit()
       }
@@ -295,7 +290,7 @@ it('reports only supported inference runtimes and checks installations independe
 it('reports the machine the fit ratings were computed for, falling back to CPU without an accelerator', async () => {
   const { host } = await localModelService.listModels()
   expect(host.totalBytes).toBe(os.totalmem())
-  expect(host.backend).toBeUndefined()
+  expect(host).not.toHaveProperty('backend')
   expect(host).toMatchObject({
     platform: process.platform,
     arch: process.arch,
@@ -303,7 +298,7 @@ it('reports the machine the fit ratings were computed for, falling back to CPU w
     gpuVendor: 'amd',
     npu: 'Test NPU'
   })
-  expect(host.engines.filter(({ status }) => status === 'active')).toEqual([])
+  expect(host.backends).toBeDefined()
 })
 
 it('assesses the same explicit context that the inference plan receives', async () => {
@@ -536,19 +531,13 @@ it('resumes a withdrawn download without using a committed release as a new down
   expect(scanBundleFiles).toHaveBeenLastCalledWith(installed.bundle)
 })
 
-it('marks only an observed session active and clears its fallback after unload', async ({ onTestFinished }) => {
-  vi.stubGlobal('process', { ...process, platform: 'linux' })
-  onTestFinished(() => {
-    vi.unstubAllGlobals()
-    observed.current = null
-  })
-  observed.current = { session: { engine: 'node-llama-cpp', backend: 'cpu', fallbackReason: 'allocation' } }
-  expect((await localModelService.listModels()).host).toMatchObject({ backend: 'cpu', fellBackToCpu: true })
-  observed.current = { session: { engine: 'ryzen-hybrid-bridge', backend: 'vulkan' } }
-  const { host } = await localModelService.listModels()
-  expect(host.engines.filter((e) => e.status === 'active')).toEqual([{ backend: 'vulkan', status: 'active' }])
-  observed.current = null
-  expect((await localModelService.listModels()).host).toMatchObject({ backend: undefined, fellBackToCpu: false })
+it('publishes all catalog statuses in one shared cache write', async () => {
+  const before = MockMainCacheServiceUtils.getMockCallCounts().setShared
+  const { models } = await localModelService.listModels()
+  const statuses = MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)
+  expect(models.length).toBeGreaterThan(1)
+  expect(models.every(({ id }) => statuses?.[id]?.status)).toBe(true)
+  expect(MockMainCacheServiceUtils.getMockCallCounts().setShared - before).toBe(1)
 })
 
 it('keeps shared GPU memory out of the dedicated VRAM display and preserves a zero free reading', async ({
@@ -735,6 +724,11 @@ describe('installation coordination', () => {
       stage: 'preparing'
     })
     await vi.waitFor(() => expect(preference).toHaveBeenCalledOnce())
+    await localModelService.listModels()
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[OCR]).toMatchObject({
+      status: 'downloading',
+      stage: 'preparing'
+    })
     const joined = localModelService.download(OCR, preference)
     onDisk({ [OCR]: { status: 'incomplete', missingFiles: ['det.onnx'] } })
     await localModelService.cancel(OCR)

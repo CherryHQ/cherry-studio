@@ -3,6 +3,9 @@ description: Local model subsystem — the bundle catalog, on-disk installation 
 sources:
   - src/main/ai/localModel
   - src/renderer/hooks/useLocalModel.ts
+  - src/renderer/hooks/useLocalModelCatalog.ts
+  - src/renderer/hooks/useLocalModelResidency.ts
+  - src/renderer/pages/settings/DependenciesSettings
   - src/shared/data/cache/cacheSchemas.ts
   - src/shared/data/presets/localModel.ts
   - src/shared/data/presets/localLlm.ts
@@ -503,7 +506,8 @@ Commands use one generic IPC surface (`local_model.*`), addressed by bundle id:
 
 | Route | Purpose |
 |---|---|
-| `list` | Available and local models, with each bundle's `task` (and a chat model's memory fit and the GPU vendor it is tuned for), plus the `host` snapshot those fits were computed from (platform, architecture, CPU, dedicated VRAM when reported, GPU name and vendor, a detected NPU, total and available memory, free disk, the active backend, every chat backend's status, and whether a GPU runtime fell back to CPU) |
+| `list` | Available and installed models, memory assessments, hardware capacity and available backends. Main refreshes the shared status map in one write. |
+| `get_loaded_models` | Resident model, lifecycle state and observed session details, including any CPU fallback. |
 | `get_status` / `download` / `cancel` / `remove` | That bundle's lifecycle |
 | `get_available_memory` | Available RAM in bytes. While visible, the machine popover samples this value every two seconds without repeating hardware probes or model recommendations. |
 | `get_runtime_info` | Supported inference runtimes and their installation status, plus the ONNX provider available with acceleration enabled |
@@ -521,23 +525,27 @@ disk, which the card offers to resume. `installBundle` reports progress.
 `LocalModelService` publishes the final status after cleanup and registration,
 merging one bundle without replacing the others.
 
-The renderer observes the map with the read-only `useSharedCacheValue` hook. On mount,
-`useLocalModel` calls `get_status` only to make Main scan the disk and publish a fresh
-snapshot; it ignores the response body. Disk remains the durable fact, Shared Cache is the
-cross-window projection, and an old RPC completion has no renderer state to overwrite.
+Settings reads the catalog through SWR using the Registry revision as part of the key.
+Main scans the listed bundles, including hidden ones, and preserves snapshots for active
+operations. A standalone `useLocalModel` consumer requests `get_status` on mount and
+when the bundle ID changes. Both paths read results through Shared Cache. Each row
+selects its own snapshot with `useLocalModelSnapshot`. The list selects only the status
+of each bundle, so progress updates leave unrelated rows and sort order alone.
+
+The visible page polls residency every 1.5 seconds, including offline. Loading or releasing
+a model refreshes residency alone. Successful installation changes also refresh the catalog
+and runtime information. Opening advanced hardware details requests runtime information.
+A failed catalog refresh keeps the previous list visible and offers a retry.
 
 A runtime-only update checks the runtime catalog for the installed engine and platform, even if the model listing has changed or disappeared. It accepts a newer patch on the same major and minor version line and preserves the installed weights and options. The update requires verified weights.
 
 Chat rows expose independent `versions.installed`, `versions.pending` and `versions.available` summaries with release ID, engine, default context size and weight bytes. Different IDs indicate different releases without implying chronological order. The row shows the installed release first, then pending, then available. Registry labels and recommendations apply only when the candidate matches the displayed release.
 
-The settings cards render from `list`, one card per bundle. Chat models come first; the other
-tasks follow as supporting models, each card labelled with its task's i18n key. A
-task filter, a hardware-vendor filter, a download-state filter and a search box narrow the
-grid. The vendor filter applies to chat models only: Recommended lists those without `tunedFor`,
-and each vendor lists the bundles a team measurement tuned for it. The host's GPU vendor is marked
-as this machine. Chat models rated
-Incompatible (or unsupported on this platform) stay hidden behind a count until the user reveals
-them, searches for them, or filters by download state. The header button shows the host and available resources. Advanced details include detected
+Settings renders one row per listed bundle. Chat names, quantization, sources and summaries
+come from the catalog. Search uses the same localized text as the row. The task tabs group
+speech recognition and synthesis under audio. Installed bundles sort first. Search includes
+incompatible and vendor-specific chat models that the default view hides. Users can also
+reveal incompatible models in the current category. The header button shows the host and available resources. Advanced details include detected
 hardware, chat backends and the embedding/OCR acceleration switch. Expanding them reads
 runtime installations independently of model downloads. An installation does not imply active inference. Shipping a new task therefore
 needs no new route or handler, but does require the catalog, shared vocabulary and presentation

@@ -71,27 +71,9 @@ const logger = loggerService.withContext('LocalModelService')
 
 type ChatBackend = ChatModelHost['backend']
 
-/** Every backend this platform can run chat models on, and which one is in use. */
-function chatBackends(active: ChatBackend | undefined, fellBackToCpu: boolean) {
-  if (process.platform === 'darwin') {
-    return {
-      engines: [
-        { backend: 'metal' as const, status: active === 'metal' ? ('active' as const) : ('available' as const) }
-      ],
-      fellBackToCpu
-    }
-  }
-  const usable = availableLlamaAccelerators()
-  const engines = (['cuda', 'vulkan', 'cpu'] as const).map((backend) => ({
-    backend,
-    status:
-      backend === active
-        ? ('active' as const)
-        : backend === 'cpu' || usable.includes(backend)
-          ? ('available' as const)
-          : ('notApplicable' as const)
-  }))
-  return { engines, fellBackToCpu }
+function availableBackends(): ChatBackend[] {
+  if (process.platform === 'darwin') return ['metal']
+  return [...availableLlamaAccelerators(), 'cpu']
 }
 
 /** Free space on the volume chat model weights download to; the directory may not exist yet. */
@@ -335,8 +317,7 @@ export class LocalModelService extends BaseService {
     })
     // The same snapshot the fit ratings were computed from, so the page can explain them.
     const { cpu, totalBytes } = host
-    const session = application.get('LlmInferenceService').residency()?.session
-    const backend = session?.backend
+    this.refreshCatalogStatuses(bundleEntries)
     // Metal's working set and shared GPU memory both draw from system RAM.
     const dedicated = host.gpuMemory?.kind === 'dedicated' ? host.gpuMemory : undefined
     const vramBytes = process.platform === 'darwin' ? undefined : dedicated?.totalBytes
@@ -352,12 +333,34 @@ export class LocalModelService extends BaseService {
         totalBytes,
         availableBytes: process.availableMemory(),
         diskFreeBytes,
-        backend,
-        activeEngine: session?.engine,
-        ...chatBackends(backend, !!session?.fallbackReason)
+        backends: availableBackends()
       },
       models
     }
+  }
+
+  private needsRegistration(bundle: ModelBundle) {
+    return (
+      bundle.task === 'llm' &&
+      (this.registrationPending ||
+        Boolean(this.runnableChat(bundle.id)) !== modelService.isLocalChatAvailable(bundle.id))
+    )
+  }
+
+  private refreshCatalogStatuses(entries: readonly { bundle: ModelBundle }[]) {
+    const cache = application.get('CacheService')
+    const snapshots = { ...cache.getShared(LOCAL_MODEL_STATUS_CACHE_KEY) }
+    let sync = false
+    for (const { bundle } of entries) {
+      const { id } = bundle
+      // A disk scan cannot describe an in-flight install, replacement or removal.
+      if (this.operations.has(id)) continue
+      const info = getBundleStatus(bundle, this.interruptions.get(id))
+      snapshots[id] = this.statusSnapshot(bundle, { ...info, percent: info.status === 'ready' ? 100 : 0 })
+      sync ||= this.needsRegistration(bundle)
+    }
+    if (sync) this.syncRegistration()
+    cache.setShared(LOCAL_MODEL_STATUS_CACHE_KEY, snapshots)
   }
 
   refreshStatus(id: LocalModelBundleId): ReturnType<typeof getBundleStatus> {
@@ -365,12 +368,7 @@ export class LocalModelService extends BaseService {
     if (operation && operation.phase !== 'removing') return { status: 'downloading' }
     const bundle = this.statusBundle(id)
     const info = getBundleStatus(bundle, this.interruptions.get(id))
-    if (
-      bundle.task === 'llm' &&
-      (this.registrationPending || Boolean(this.runnableChat(id)) !== modelService.isLocalChatAvailable(id))
-    ) {
-      this.syncRegistration()
-    }
+    if (this.needsRegistration(bundle)) this.syncRegistration()
     this.publishStatus(bundle, { ...info, percent: info.status === 'ready' ? 100 : 0 })
     return info
   }
@@ -571,6 +569,10 @@ export class LocalModelService extends BaseService {
     const { id } = bundle
     const cacheService = application.get('CacheService')
     const snapshots = cacheService.getShared(LOCAL_MODEL_STATUS_CACHE_KEY) ?? {}
+    cacheService.setShared(LOCAL_MODEL_STATUS_CACHE_KEY, { ...snapshots, [id]: this.statusSnapshot(bundle, snapshot) })
+  }
+
+  private statusSnapshot(bundle: ModelBundle, snapshot: LocalModelStatusSnapshot) {
     if (
       bundle.task === 'llm' &&
       snapshot.status !== 'downloading' &&
@@ -597,7 +599,7 @@ export class LocalModelService extends BaseService {
       const keptBytes = localModelStorageService.keptBundleBytes(bundle)
       if (keptBytes > 0) snapshot = { ...snapshot, keptBytes }
     }
-    cacheService.setShared(LOCAL_MODEL_STATUS_CACHE_KEY, { ...snapshots, [id]: snapshot })
+    return snapshot
   }
 
   private collectUnusedRuntimes() {
