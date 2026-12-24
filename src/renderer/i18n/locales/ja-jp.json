@@ -380,8 +380,6 @@
   "agent.right_pane.info.subagents": "サブエージェント",
   "agent.right_pane.info.subscription_quota": "サブスクリプションの利用枠",
   "agent.right_pane.info.workflows": "ワークフロー",
-  "agent.right_pane.overview.in_progress": "進行中",
-  "agent.right_pane.overview.pending": "保留中",
   "agent.right_pane.overview.quota_resets_in": "{{duration}}後にリセット",
   "agent.right_pane.overview.quota_resetting_soon": "まもなくリセット",
   "agent.right_pane.overview.quota_weekly": "週",
