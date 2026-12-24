@@ -57,29 +57,55 @@ function mergeCounts(target: Record<string, number>, delta: Record<string, numbe
   }
 }
 
-function redactJsonValue(
-  value: unknown,
-  ctx: PrivacyRedactionContext,
-  settings: RedactionSettings,
-  collected: Map<string, RedactionHitSummary>,
-  state: { degraded: boolean; degradedReason: string | null }
-): unknown {
+function collectJsonStrings(value: unknown, out: string[]): void {
   if (typeof value === 'string') {
-    const res = redactionService.redactTextSafe(value, ctx.sessionId, settings)
-    mergeHitSummary(collected, res.hits)
-    if (res.degraded) {
-      state.degraded = true
-      state.degradedReason = res.degradedReason
-    }
-    return res.redactedText
+    out.push(value)
+    return
   }
   if (Array.isArray(value)) {
-    return value.map((item) => redactJsonValue(item, ctx, settings, collected, state))
+    for (const item of value) collectJsonStrings(item, out)
+    return
+  }
+  if (typeof value === 'object' && value !== null) {
+    for (const v of Object.values(value)) collectJsonStrings(v, out)
+  }
+}
+
+function collectPromptStrings(prompt: LanguageModelV3Prompt): string[] {
+  const strings: string[] = []
+  for (const message of prompt) {
+    if (message.role === 'system') {
+      strings.push(message.content)
+      continue
+    }
+    if (message.role === 'user' || message.role === 'assistant') {
+      for (const part of message.content) {
+        if (part.type === 'text') strings.push(part.text)
+      }
+      continue
+    }
+    if (message.role === 'tool') {
+      for (const part of message.content) {
+        if (part.type !== 'tool-result') continue
+        if (part.output.type === 'text') strings.push(part.output.value)
+        else if (part.output.type === 'json') collectJsonStrings(part.output.value, strings)
+      }
+    }
+  }
+  return strings
+}
+
+function redactJsonValue(value: unknown, maskText: (text: string) => string): unknown {
+  if (typeof value === 'string') {
+    return maskText(value)
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactJsonValue(item, maskText))
   }
   if (typeof value === 'object' && value !== null) {
     const out: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(value)) {
-      out[k] = redactJsonValue(v, ctx, settings, collected, state)
+      out[k] = redactJsonValue(v, maskText)
     }
     return out
   }
@@ -90,21 +116,34 @@ function redactJsonValue(
  * Walks AI SDK v3 prompt messages and masks only readable text and tool-result payloads.
  * Strictly preserves binary/file parts and provider encrypted/signed metadata.
  */
-function redactPromptMessages(
+async function redactPromptMessages(
   prompt: LanguageModelV3Prompt,
   ctx: PrivacyRedactionContext,
   settings: RedactionSettings
-): {
+): Promise<{
   prompt: LanguageModelV3Prompt
   hits: RedactionHitSummary[]
   degraded: boolean
   degradedReason: string | null
-} {
+}> {
   const collected = new Map<string, RedactionHitSummary>()
   const state = { degraded: false, degradedReason: null as string | null }
 
+  // Run optional L3 local ONNX NER once across all readable prompt strings.
+  const allStrings = settings.layers.localModel ? collectPromptStrings(prompt) : []
+  const l3 = settings.layers.localModel
+    ? await redactionService.detectLocalModelSpansBatch(allStrings, settings)
+    : { spansByText: [], degraded: false, degradedReason: null }
+  if (l3.degraded) {
+    state.degraded = true
+    state.degradedReason = l3.degradedReason
+  }
+  let slotCursor = 0
+
   const maskText = (text: string): string => {
-    const res = redactionService.redactTextSafe(text, ctx.sessionId, settings)
+    const l3Spans = settings.layers.localModel ? (l3.spansByText[slotCursor++] ?? []) : []
+    const extraDetectors = l3Spans.length > 0 ? [() => l3Spans] : undefined
+    const res = redactionService.redactTextSafe(text, ctx.sessionId, settings, { extraDetectors })
     mergeHitSummary(collected, res.hits)
     if (res.degraded) {
       state.degraded = true
@@ -157,7 +196,7 @@ function redactPromptMessages(
               ...part,
               output: {
                 ...output,
-                value: redactJsonValue(output.value, ctx, settings, collected, state) as typeof output.value
+                value: redactJsonValue(output.value, maskText) as typeof output.value
               }
             }
           }
@@ -256,7 +295,7 @@ export function createPrivacyRedactionMiddleware(
       if (!settings.enabled) return params
 
       try {
-        const result = redactPromptMessages(params.prompt, ctx, settings)
+        const result = await redactPromptMessages(params.prompt, ctx, settings)
         turnHits = result.hits
         turnDegraded = result.degraded
         turnDegradedReason = result.degradedReason
