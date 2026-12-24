@@ -1,0 +1,23 @@
+{
+  "query": "Cherry Studio",
+  "credits_used": 10,
+  "results": [
+    {
+      "url": "https://cherryai.com/",
+      "title": "Cherry Studio - Open Source AI Desktop Workspace",
+      "content": "“An excellent AI studio offering numerous possibilities for AI applications: chat and agents. As an application developer, Cherry Studio is more than just a ...",
+      "description": "Cherry Studio is a free, open source AI desktop client for Windows, macOS and Linux. Agents, chat, image generation and a knowledge base in one app, with models from 68 providers and your data stored locally."
+    },
+    {
+      "url": "https://github.com/cherryhq/cherry-studio",
+      "title": "CherryHQ/cherry-studio: Your AI workspace for models, agents, and ...",
+      "content": "Cherry Studio. Cherry Studio is an AI workstation for Windows, macOS, and Linux. Chat with multiple models, work with agents, build knowledge bases, create ...",
+      "description": "Your AI workspace for models, agents, and productivity. - CherryHQ/cherry-studio"
+    },
+    {
+      "url": "https://docs.cherryai.com.cn/docs/en-us",
+      "title": "Project Introduction | Cherry Studio",
+      "content": "Aug 7, 2026 ... Project Introduction ... Cherry Studio is an all-in-one AI workstation that combines multi-model conversations, agent AI, knowledge base ..."
+    }
+  ]
+}

@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-12-11T08:45:21.525Z
- * Total icons: 179
+ * Generated at: 2026-12-24T12:52:12.068Z
+ * Total icons: 180
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -150,6 +150,7 @@ import { RecraftIcon } from './recraft'
 import { RelaceIcon } from './relace'
 import { RiverflowIcon } from './riverflow'
 import { RunwayIcon } from './runway'
+import { ScrapedoIcon } from './scrapedo/scrapedo'
 import { SearxngIcon } from './searxng'
 import { SensetimeIcon } from './sensetime'
 import { SerpKiteIcon } from './serpkite/serpkite'
@@ -331,6 +332,7 @@ export const PROVIDER_ICON_CATALOG = {
   relace: RelaceIcon,
   riverflow: RiverflowIcon,
   runway: RunwayIcon,
+  scrapedo: ScrapedoIcon,
   searxng: SearxngIcon,
   sensetime: SensetimeIcon,
   serpkite: SerpKiteIcon,

@@ -319,6 +319,21 @@
       },
       "default": "./dist/providers/serpkite.mjs"
     },
+    "./providers/scrapedo": {
+      "react-native": {
+        "types": "./dist/providers/scrapedo.d.mts",
+        "default": "./dist/providers/scrapedo.mjs"
+      },
+      "import": {
+        "types": "./dist/providers/scrapedo.d.mts",
+        "default": "./dist/providers/scrapedo.mjs"
+      },
+      "require": {
+        "types": "./dist/providers/scrapedo.d.cts",
+        "default": "./dist/providers/scrapedo.cjs"
+      },
+      "default": "./dist/providers/scrapedo.mjs"
+    },
     "./tools/config": {
       "react-native": {
         "types": "./dist/tools/config.d.mts",
