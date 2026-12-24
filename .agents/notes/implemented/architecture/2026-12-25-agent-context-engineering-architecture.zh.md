@@ -1,6 +1,6 @@
 # Agent Note: 编译期校验的文档治理、知识生命周期与智能体上下文工程架构
 
-Status: proposed
+Status: implemented
 
 [English](2026-12-25-agent-context-engineering-architecture.md) | 中文
 
@@ -155,9 +155,9 @@ flowchart LR
 - **直接批量删除全部 286 篇 `implemented/bug-fix/` note。** 否决：其中大量条目保存了来之不易的 Electron、Chromium、OS、SDK 与提供商绕过原因，直接删除会导致后续维护者或智能体在不知情下回退修复。B1–B4 分流将上游怪癖下沉到源码（`@quirk` + 回归测试），并将系统性规则升格为域 `INV-*` 不变量。
 - **用 `TransformResult.diagnostics` 报告跨文件引用错误。** 否决：已在 `@typescript/native` 7.1.2 实测验证，非空 mapper `diagnostics` 会像语法错误一样短路同轮语义检查。跨文件校验必须投影为虚拟 TypeScript 代码。
 
-## 提案
+## 决策
 
-整套架构分四个有序层次推进。本 Layer 1 Spec 敲定四个子系统的完整协议与语法契约，并同步升级 `verify-agent-note-format.ts`，使本 Spec 及后续 Architecture Spec 立即通过 `pnpm docs:check`。
+整套架构已在分支 `docs/agent-context-architecture-v2` 上按四个有序层次完整落地。
 
 ### 1. TS 7.1.2 编译期防漂移内核（`packages/docs-content-mapper` + `tsconfig.docs.json`）
 
@@ -172,7 +172,7 @@ flowchart LR
   "type": "module",
   "typescript": {
     "contentMapper": {
-      "entry": "./dist/index.mjs",
+      "exec": ["node", "./dist/cli.mjs"],
       "extensions": [".md"],
       "dynamicConfig": true
     }
@@ -192,6 +192,7 @@ flowchart LR
         "docs/dev/references/**/*.md",
         "docs/dev/guidelines/**/*.md",
         "docs/dev/glossary.md",
+        "docs/dev/glossary.zh.md",
         ".agents/notes/implemented/**/*.md",
         ".agents/notes/rejected/**/*.md"
       ],
@@ -205,6 +206,7 @@ flowchart LR
     "docs/dev/references/**/*.md",
     "docs/dev/guidelines/**/*.md",
     "docs/dev/glossary.md",
+    "docs/dev/glossary.zh.md",
     ".agents/notes/implemented/**/*.md",
     ".agents/notes/rejected/**/*.md"
   ],
@@ -387,24 +389,23 @@ void __assertEquiv
 
 本 Spec 部分取代 [2026-08-18-docs-governance-and-spec-workflow.md](../../implemented/process/2026-08-18-docs-governance-and-spec-workflow.md)：正式启用其延后的 `archived/` 生命周期、引入域 README 字数预算、增加 TS 7.1.2 编译期校验并升级 Architecture Spec 结构，同时完整保留其双语三元组契约与 frontmatter `description`/`sources` 归属。
 
-## 验收标准
+## 影响
 
-- AC1 — `verify-agent-note-format.ts` 对显式采用或 `>= 2026-12-25` 的 `proposed/architecture/` note 强制执行 12 节领域优先 Architecture Spec 规范与顺序，拦截缺失、空白、重复或乱序章节，同时保持既有 546 篇 note 全部通过 `pnpm docs:check`。(verification: unit, docs gate)
-- AC2 — `packages/docs-content-mapper` 与 `tsconfig.docs.json` 通过 `pnpm docs:check-types`（`@typescript/native` 7.1.2 `--noEmit --runExternalCode`）运行，对受控范围内断链的 frontmatter `sources:`、`@ref path#Symbol` 与相对 Markdown 链接报编译错，且与 `tsconfig.node.json`、`tsconfig.web.json` 保持完全隔离。(verification: unit, docs gate)
-- AC3 — 跨域 `README.md` 重复声明的 `INV-<DOMAIN>-NN` 通过 `SpanMapKind.Atom` 将 `TS2717` 精准映射到冲突的 Markdown 位置，且缺失的 `Enforced by:` 目标报编译错且不短路同文件语义检查。(verification: unit, docs gate)
-- AC4 — `ts type-equiv` 与 `ts check` 围栏通过按文件隔离的 `TransformResult.supplemental` 模块编译、无中心 manifest，能够捕获真实类型漂移；`docs/dev/guidelines/` 中的 `ts bad` 围栏通过 `DiagnosticDirectives`（`policy: 1`）在反模式不再触发 TypeScript 诊断时发出 `cherry-docs(9001)`。(verification: unit, docs gate)
-- AC5 — 域 `README.md` 字数受 ≤ 1,500 词（或 `docs/dev/doc-budgets.json` 中只减不增基线棘轮）门禁约束，且预算文件变更通过 `openProject` 的 `configIdentity` 与 `watchedFiles` 触发 mapper 重载。(verification: unit, docs gate)
-- AC6 — `.agents/notes/archived/` 由 `.agents/notes/archived/manifest.json` 中的 SHA-256 摘要封存并由 `verify-archived-agent-notes.ts` 校验，由根目录 `.rgignore` 屏蔽出默认搜索，且从活跃配对、格式、链接与文档编译器门禁中排除，同时 `proposed/`、`implemented/`、`rejected/` 继续严格保持双语。(verification: unit, docs gate)
-- AC7 — `verify-agent-note-transitions.ts` 忽略 `mergeBaseSha` 中未被改动的历史重名条目，拦截任何引入新跨生命周期重名条目的 PR，并依据 `archived/manifest.json` 校验经评审的 `implemented|rejected → archived` 转换。(verification: unit, docs gate)
-- AC8 — `pnpm context <path | --domain>` 通过 `@typescript/native/sync` 解析 1-hop 静态导入图，提取域 `INV-*` 不变量、墓碑与 AST 扫描到的 `/** @quirk ... */` 块，并输出 ≤ 1,500 token 的确定性上下文包。(verification: unit)
-- AC9 — `docs/dev/glossary.md`、首批 `docs/dev/guidelines/`（遵循 G.3 并含编译校验的 `ts bad` 块）以及 `ai`（`agent-runtime` 与 `local-models`）和 `api-gateway` 样板域 `README.md` 重构至 1,500 词以内并完成 `@quirk` 下沉，且全部通过 `pnpm docs:check-types` 与 `pnpm docs:check`。(verification: unit, docs gate)
-- AC10 — 存量活跃 Agent Notes（`proposed/`、按 B1–B4 分流的 `implemented/bug-fix/` 及剩余 `implemented/`）完成迁移或封存入 `.agents/notes/archived/`，不丢失任何独有理由，在 `archived/manifest.json` 中保留完整后继链接，并清除既有的 `feature/2026-12-22-cloud-default-model-on-sign-in.md` 重名条目。(verification: docs gate)
-- AC11 — `check-doc-links.ts` 与 `verify-doc-frontmatter.ts` 中被替代的旧检查仅在负例对等性验证证明零回归后才收缩或退役，且 `pnpm docs:check` 在 CI 中执行 `pnpm docs:check-types`。(verification: unit, docs gate)
+- **全部 25 个域实现编译期防漂移**：全部 25 个 `docs/dev/references/<domain>/README.md` 契约均已双语化（`EN + ZH + .i18n.yaml`）、严格控制在 1,500 词以内（`docs/dev/doc-budgets.json` 超标基线从 9 清零至 `0`），并声明 115 条全局唯一 `INV-<DOMAIN>-NN` 不变量，在 `pnpm docs:check` 中由 `@typescript/native` 7.1.2 通过 `pnpm docs:check-types` 编译校验。
+- **单点怪癖随代码同生共死**：57 条上游/OS/SDK/Electron/Chromium 怪癖已下沉为 ≤ 6 行结构化 `/** @quirk ... @why ... @revisit ... */` JSDoc 注释块，由 `pnpm context` 通过完整 TS 7.1 AST 解析自动提取，彻底消除独立 `bug-fix` 笔记漂移。
+- **高信噪比活跃 Agent Notes 语料**：353 篇已沉淀或被取代的笔记（706 个文件）通过 SHA-256 封存入 `.agents/notes/archived/manifest.json` 并经根目录 `.rgignore` 屏蔽出默认搜索；99 篇已上线却滞留的 `proposed/` 提案经真实代码/测试核验后流转至 `implemented/`（12 篇部分未实现提案如实保留在 `proposed/`）；4 篇废弃提案附明确理由流转至 `rejected/`；既有跨目录重名 `feature/2026-12-22-cloud-default-model-on-sign-in.md` 已清理。
+- **残留风险与运维边界**：上游 `@typescript/native` 7.1.x content-mapper 的 JSON-RPC 帧协议隔离在 `packages/docs-content-mapper/src/protocol/` 中以降低升级成本；`tsconfig.docs.json` 继续与 `tsconfig.json` / `tsconfig.node.json` / `tsconfig.web.json` 完全解耦；所有活跃文档（`proposed/`、`implemented/`、`rejected/`、`glossary.md`、`guidelines/` 及全部 25 个域 `README.md` 契约）持续按[双语配对契约](../../../../docs/dev/i18n/README.md)维护双语一致性。
 
-## 风险
+## 验证
 
-- **上游 TS 7.1 content-mapper 协议变动**：`@typescript/native` `7.1.2` 仍属早期原生编译器版本，JSON-RPC schema 可能在次版本演进。缓解措施：将 JSON-RPC 帧封装隔离在 `packages/docs-content-mapper/src/protocol/` 中，并持续以已安装的 `contentmapper.schema.json` 做契约测试。
-- **大型 `src/` 导入图引发的冷启动类型检查耗时**：通过 `tsconfig.docs.json` 拉入深层 `src/main/**` 模块可能拖慢 CI。缓解措施：保持 `tsconfig.docs.json` 隔离并开启 `skipLibCheck: true`，仅生成 `import type`，在接入必过 CI 前按假设 A1 实测耗时。
-- **过于激进的 B1–B4 分流导致微妙决策理由丢失**：机械归档或删除 `bug-fix/` note 可能丢弃非显而易见的上下文。缓解措施：每个归档或删除批次都须经人工评审，验证每条 `B1` 怪癖同时具备 `@quirk` 块与回归测试，并在 `archived/manifest.json` 中登记活跃后继。
-- **诊断短路掩盖真实断链错误**：若误将语义错误放入 `TransformResult.diagnostics`，会隐藏同文件中的真实断链。缓解措施：以专项故障注入单测守护 `INV-CTX-02`，在同一文档中同时构造预算/语法提示与断链 `@ref`，断言断链 `@ref` 仍被检出。
-- **`proposed/` 双语维护开销**：要求演进中的 Architecture Spec 全程维护 `EN + ZH + .i18n.yaml` 会增加单次编辑工作量。缓解措施：为服务海内外开发者学习整套工程体系而主动接受该成本，并通过[双语配对契约](../../../../docs/dev/i18n/README.md)的最小差异增量更新控制开销。
+- AC1 — `scripts/docsGovernance/verify-agent-note-format.ts` 与 `scripts/docsGovernance/__tests__/verify-agent-note-format.test.ts`（29/29 单测通过）对显式采用或 `>= 2026-12-25` 的 `proposed/architecture/` 笔记强制执行 12 节领域优先 Architecture Spec 规范与顺序，且 `pnpm docs:check-notes` 在全量活跃语料上通过。
+- AC2 — `packages/docs-content-mapper/`（`src/transform.ts`、`src/protocol/rpcServer.ts`、`src/cli.ts`）、`tsconfig.docs.json` 与 `scripts/docsGovernance/check-docs-types.mjs` 通过 `pnpm test:docs-content-mapper`（`packages/docs-content-mapper/tests/transform.test.ts` 与 `packages/docs-content-mapper/tests/integration.test.ts` 共 17/17 单测与真实 TS 7.1.2 `--noEmit --runExternalCode` 集成测试），拦截断链 `sources:`、缺失 `@ref` 符号与断裂相对链接，同时保持 `tsconfig.docs.json` 不被根 `tsconfig.json` `references` 引入。
+- AC3 — `packages/docs-content-mapper/tests/integration.test.ts` 验证重复 `INV-*` ID 通过 `SpanMapKind.Atom` 将 `TS2717` 精准映射到冲突 Markdown 行，且缺失的 `Enforced by:` 路径报编译错而不短路同文件语义检查；全部 25 个域共 115 条活跃 `INV-*` 声明均通过 `pnpm docs:check-types`。
+- AC4 — `packages/docs-content-mapper/tests/integration.test.ts` 验证漂移的 `ts type-equiv` 块通过独立 `TransformResult.supplemental` 模块报 `TS2322`（无中心 manifest），失效的 `ts bad` 块通过 `DiagnosticDirectives`（`policy: 1`）报 `cherry-docs9001`；`docs/dev/guidelines/agent-thread-boundaries.md`、`docs/dev/guidelines/api-gateway-dialects.md`、`docs/dev/references/ai/README.md` 与 `docs/dev/references/api-gateway/README.md` 中的实战 `ts type-equiv`、`ts check`、`ts bad` 围栏全部通过 `pnpm docs:check-types`。
+- AC5 — `scripts/docsGovernance/doc-budgets.ts`、`docs/dev/doc-budgets.json`（`baselines: {}`，超标域 README 清零至 0）与 `packages/docs-content-mapper/src/budgets.ts` 通过 `pnpm docs:budgets` 与 `pnpm docs:check-types` 强制执行 1,500 词上限；`packages/docs-content-mapper/tests/integration.test.ts` 确认 `cherry-docs9005` 超预算诊断不会短路同文件 `TS2305` 语义报错，且 `openProject` 将 `doc-budgets.json` 哈希写入 `configIdentity` 与 `watchedFiles`。
+- AC6 — `.rgignore`、`.agents/notes/archived/manifest.json`（覆盖 353 篇归档笔记共 706 个 SHA-256 封存文件）、`scripts/docsGovernance/verify-archived-agent-notes.ts`、`scripts/docsGovernance/archive-agent-note.ts` 以及单测 `scripts/docsGovernance/__tests__/verify-archived-agent-notes.test.ts`、`scripts/docsGovernance/__tests__/archive-agent-note.test.ts` 通过 `pnpm docs:check-archived` 与 `pnpm docs:check-pairing`，同时 `proposed/`、`implemented/`、`rejected/` 严格保持双语。
+- AC7 — `scripts/docsGovernance/verify-agent-note-transitions.ts` 与 `scripts/docsGovernance/__tests__/verify-agent-note-transitions.test.ts`（20/20 单测通过）忽略 `mergeBaseSha` 中未改动的历史重名、拦截新引入的跨生命周期重名，并依据 `archived/manifest.json` 校验 `implemented|rejected → archived` 流转；`pnpm agent-notes:check-transition --base origin/main` 在全分支流转上通过。
+- AC8 — `scripts/docsGovernance/context-pack.ts`、`scripts/docsGovernance/quirk-scanner.ts`、`scripts/docsGovernance/__tests__/context-pack.test.ts` 与 `scripts/docsGovernance/__tests__/quirk-scanner.test.ts` 通过 `pnpm test:scripts scripts/docsGovernance/__tests__/`（14 文件，95/95 单测）；在 `src/main/features/apiGateway/ApiGatewayService.ts`、`src/main/ai/runtime/claudeCode/environment.ts`、`src/shared/utils/errorCategory.ts` 上实测 `pnpm context` 均在 1,500 token 内准确输出归属域 `INV-*` 与目标 `@quirk`。
+- AC9 — 双语 `docs/dev/glossary.{md,zh.md,i18n.yaml}`（7 大分组共 47 术语）、`docs/dev/guidelines/agent-thread-boundaries.{md,zh.md,i18n.yaml}`、`docs/dev/guidelines/api-gateway-dialects.{md,zh.md,i18n.yaml}`、全部 25 个双语 `docs/dev/references/*/README.{md,zh.md,i18n.yaml}` 契约（含 `ai` 与 `api-gateway` 样板域）及 57 条下沉源码 `@quirk` 均通过 `pnpm docs:check`（10/10 门禁）。
+- AC10 — 存量 Agent Notes 完成治理与迁移：353 篇笔记带有效后继指针封存入 `.agents/notes/archived/` 并登记 `archived/manifest.json`，99 篇已上线 `proposed/` 提案带真实逐条 AC 代码/测试证据流转至 `implemented/`（12 篇部分未实现提案如实保留在 `proposed/`），4 篇废弃提案流转至 `rejected/`，既有 `proposed/feature/2026-12-22-cloud-default-model-on-sign-in.md` 重名已移除。
+- AC11 — `packages/docs-content-mapper/tests/integration.test.ts` 完成断链、断图与缺失 `sources:` 的负例对等性验证；`scripts/docsGovernance/check-doc-links.ts` 已收窄至 `tsconfig.docs.json` 之外的非受管 Markdown；`scripts/docsGovernance/verify-doc-frontmatter.ts` 将 `docs/dev/references/` 的 `sources` 存在性校验移交 `docs:check-types`；`package.json` 已将 `pnpm docs:budgets && pnpm docs:check-types` 接入 `pnpm docs:check` 随 CI 执行。

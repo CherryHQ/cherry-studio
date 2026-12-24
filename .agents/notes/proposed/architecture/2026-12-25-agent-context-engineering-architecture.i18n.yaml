@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-25-agent-context-engineering-architecture.md
-2026-12-25-agent-context-engineering-architecture.md: de6eb73a29ca8653570380cb24da95e5d056dc7e
-2026-12-25-agent-context-engineering-architecture.zh.md: 59df1067f9b2f4f9f5cdf6934194571323b81f3d

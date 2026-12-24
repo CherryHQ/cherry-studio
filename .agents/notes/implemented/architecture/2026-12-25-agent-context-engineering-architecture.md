@@ -1,6 +1,6 @@
 # Agent Note: Compiler-verified documentation, knowledge lifecycle, and agent context engineering architecture
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-25-agent-context-engineering-architecture.zh.md)
 
@@ -155,9 +155,9 @@ flowchart LR
 - **Deleting all 286 `implemented/bug-fix/` notes outright.** Rejected: many preserve hard-won Electron, Chromium, OS, SDK, and Provider workarounds that a future maintainer or agent would unknowingly revert. The B1–B4 triage preserves upstream quirks beside the code (`@quirk` + regression test) and promotes systemic rules to domain `INV-*` invariants.
 - **Allowing `TransformResult.diagnostics` to report cross-file reference errors.** Rejected: verified against `@typescript/native` 7.1.2 behavior, non-empty mapper `diagnostics` short-circuit semantic checking on the file like a syntax error. Cross-file checks must project into virtual TypeScript code.
 
-## Proposal
+## Decision
 
-Deliver the architecture across four ordered layers. This Layer 1 Spec fixes the complete contracts for all four subsystems and upgrades `verify-agent-note-format.ts` immediately so this Spec and subsequent Architecture Specs pass `pnpm docs:check`.
+The architecture is implemented across all four ordered layers on branch `docs/agent-context-architecture-v2`.
 
 ### 1. TS 7.1.2 compile-time anti-drift kernel (`packages/docs-content-mapper` + `tsconfig.docs.json`)
 
@@ -172,7 +172,7 @@ Deliver the architecture across four ordered layers. This Layer 1 Spec fixes the
   "type": "module",
   "typescript": {
     "contentMapper": {
-      "entry": "./dist/index.mjs",
+      "exec": ["node", "./dist/cli.mjs"],
       "extensions": [".md"],
       "dynamicConfig": true
     }
@@ -192,6 +192,7 @@ Deliver the architecture across four ordered layers. This Layer 1 Spec fixes the
         "docs/dev/references/**/*.md",
         "docs/dev/guidelines/**/*.md",
         "docs/dev/glossary.md",
+        "docs/dev/glossary.zh.md",
         ".agents/notes/implemented/**/*.md",
         ".agents/notes/rejected/**/*.md"
       ],
@@ -205,6 +206,7 @@ Deliver the architecture across four ordered layers. This Layer 1 Spec fixes the
     "docs/dev/references/**/*.md",
     "docs/dev/guidelines/**/*.md",
     "docs/dev/glossary.md",
+    "docs/dev/glossary.zh.md",
     ".agents/notes/implemented/**/*.md",
     ".agents/notes/rejected/**/*.md"
   ],
@@ -387,24 +389,23 @@ Migration proceeds in four independently verifiable layers so trunk remains gree
 
 This Spec partially supersedes [2026-08-18-docs-governance-and-spec-workflow.md](../../implemented/process/2026-08-18-docs-governance-and-spec-workflow.md) by lifting its deferred `archived/` lifecycle, introducing domain README word budgets, adding TS 7.1.2 compile-time verification, and upgrading Architecture Spec structure while preserving its bilingual triplet contract and frontmatter `description`/`sources` ownership.
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — `verify-agent-note-format.ts` enforces the 12-section Domain-First Architecture Spec schema and canonical ordering on opted-in notes and `proposed/architecture/` notes dated `>= 2026-12-25`, rejects missing, empty, duplicate, or out-of-order sections, and keeps all 546 existing notes passing `pnpm docs:check`. (verification: unit, docs gate)
-- AC2 — `packages/docs-content-mapper` and `tsconfig.docs.json` run via `pnpm docs:check-types` (`@typescript/native` 7.1.2 `--noEmit --runExternalCode`) and fail compilation on broken frontmatter `sources:`, broken `@ref path#Symbol`, and broken relative Markdown links in governed scopes while remaining decoupled from `tsconfig.node.json` and `tsconfig.web.json`. (verification: unit, docs gate)
-- AC3 — Duplicate `INV-<DOMAIN>-NN` declarations across domain `README.md` files report `TS2717` mapped to the conflicting Markdown spans via `SpanMapKind.Atom`, and missing `Enforced by:` targets fail compilation without short-circuiting semantic checks on the same file. (verification: unit, docs gate)
-- AC4 — `ts type-equiv` and `ts check` fences compile via per-file `TransformResult.supplemental` modules with no central manifest and reject real type drift, while `ts bad` fences in `docs/dev/guidelines/` emit `cherry-docs(9001)` via `DiagnosticDirectives` (`policy: 1`) whenever an anti-pattern stops producing a TypeScript diagnostic. (verification: unit, docs gate)
-- AC5 — Domain `README.md` word counts are gated at ≤ 1,500 words (or strictly at or below their downward-only ratchet in `docs/dev/doc-budgets.json`), and budget updates trigger mapper reconfiguration via `openProject` `configIdentity` and `watchedFiles`. (verification: unit, docs gate)
-- AC6 — `.agents/notes/archived/` is sealed by SHA-256 digests in `.agents/notes/archived/manifest.json` verified by `verify-archived-agent-notes.ts`, excluded from default search by root `.rgignore`, and excluded from active pairing, format, link, and docs-compiler checks while `proposed/`, `implemented/`, and `rejected/` remain strictly bilingual. (verification: unit, docs gate)
-- AC7 — `verify-agent-note-transitions.ts` ignores untouched historical duplicate identities in `mergeBaseSha`, rejects any PR introducing a new cross-lifecycle duplicate identity, and validates reviewed `implemented|rejected → archived` transitions against `archived/manifest.json`. (verification: unit, docs gate)
-- AC8 — `pnpm context <path | --domain>` resolves 1-hop static imports via `@typescript/native/sync`, extracts domain `INV-*` invariants, tombstones, and AST-scanned `/** @quirk ... */` blocks, and outputs a deterministic context pack within 1,500 tokens. (verification: unit)
-- AC9 — `docs/dev/glossary.md`, initial `docs/dev/guidelines/` (with compiler-verified `ts bad` blocks obeying G.3), and exemplar domain `README.md` refactors for `ai` (`agent-runtime` and `local-models`) and `api-gateway` pass `pnpm docs:check-types` and `pnpm docs:check` under the 1,500-word ceiling with sunk `@quirk` annotations. (verification: unit, docs gate)
-- AC10 — Active legacy Agent Notes (`proposed/`, `implemented/bug-fix/` under B1–B4, and remaining `implemented/`) are migrated or sealed into `.agents/notes/archived/` with zero lost rationale, complete successor links in `archived/manifest.json`, and removal of the pre-existing `feature/2026-12-22-cloud-default-model-on-sign-in.md` duplicate. (verification: docs gate)
-- AC11 — Superseded legacy checks in `check-doc-links.ts` and `verify-doc-frontmatter.ts` are narrowed or retired only after negative-fixture parity proves zero regression, and `pnpm docs:check` executes `pnpm docs:check-types` in CI. (verification: unit, docs gate)
+- **Compile-time anti-drift across all 25 domains**: All 25 `docs/dev/references/<domain>/README.md` contracts are now bilingual (`EN + ZH + .i18n.yaml`), strictly under 1,500 words (`docs/dev/doc-budgets.json` baselines reduced from 9 to `0`), and declare 115 globally unique `INV-<DOMAIN>-NN` invariants verified by `@typescript/native` 7.1.2 via `pnpm docs:check-types` inside `pnpm docs:check`.
+- **Single-point quirks live with the code**: 57 upstream/OS/SDK/Electron/Chromium quirks are now colocated as ≤ 6-line `/** @quirk ... @why ... @revisit ... */` JSDoc blocks discovered automatically by `pnpm context` via full TS 7.1 AST parsing, eliminating standalone `bug-fix` drift.
+- **High-signal active Agent Notes corpus**: 353 settled or superseded notes (706 files) are SHA-256 sealed in `.agents/notes/archived/manifest.json` and hidden from default search via root `.rgignore`, 99 already-shipped `proposed/` specs were verified against real code/tests and transitioned to `implemented/` (with 12 partially-shipped specs honestly retained in `proposed/`), 4 obsolete specs were rejected with rationale, and the pre-existing `feature/2026-12-22-cloud-default-model-on-sign-in.md` duplicate was removed.
+- **Residual risks and operational notes**: Upstream `@typescript/native` 7.1.x content-mapper JSON-RPC framing stays isolated in `packages/docs-content-mapper/src/protocol/` for upgrade safety; `tsconfig.docs.json` remains decoupled from `tsconfig.json` / `tsconfig.node.json` / `tsconfig.web.json`; and all active docs (`proposed/`, `implemented/`, `rejected/`, `glossary.md`, `guidelines/`, and all 25 domain `README.md` contracts) maintain strict bilingual pairing under [the pairing contract](../../../../docs/dev/i18n/README.md).
 
-## Risks
+## Verification
 
-- **Upstream TS 7.1 content-mapper protocol churn**: `@typescript/native` `7.1.2` is an early native-compiler line whose JSON-RPC schema could evolve in minor releases. Mitigation: isolate JSON-RPC framing in `packages/docs-content-mapper/src/protocol/` and test against the installed `contentmapper.schema.json`.
-- **Cold-start type-check latency on large `src/` import graphs**: Pulling deep `src/main/**` modules through `tsconfig.docs.json` could slow CI if unchecked. Mitigation: keep `tsconfig.docs.json` isolated with `skipLibCheck: true`, emit `import type` exclusively, and benchmark wall-clock timing against assumption A1 before wiring into mandatory CI.
-- **Over-aggressive B1–B4 triage losing subtle rationale**: Mechanical archiving or deletion of `bug-fix/` notes could drop non-obvious context. Mitigation: require explicit human review for every archive/deletion batch, verify every `B1` quirk has both a `@quirk` block and a regression test, and record active successors in `archived/manifest.json`.
-- **Diagnostic short-circuit masking errors**: Accidentally emitting semantic errors through `TransformResult.diagnostics` would hide real broken references in the same file. Mitigation: enforce `INV-CTX-02` with a dedicated fault-injection unit test that combines a budget/syntax warning with a broken `@ref` and asserts the broken `@ref` is still reported.
-- **Bilingual maintenance overhead on `proposed/` specs**: Requiring `EN + ZH + .i18n.yaml` on evolving Architecture Specs increases per-edit work. Mitigation: accepted deliberately so global contributors can study the full engineering system; mitigated by minimal diff-scoped counterpart updates under [the pairing contract](../../../../docs/dev/i18n/README.md).
+- AC1 — `scripts/docsGovernance/verify-agent-note-format.ts` and `scripts/docsGovernance/__tests__/verify-agent-note-format.test.ts` (29/29 tests passing) enforce the 12-section Domain-First Architecture Spec schema and canonical ordering on opted-in notes and `proposed/architecture/` notes dated `>= 2026-12-25`, and `pnpm docs:check-notes` passes across the entire active corpus.
+- AC2 — `packages/docs-content-mapper/` (`src/transform.ts`, `src/protocol/rpcServer.ts`, `src/cli.ts`), `tsconfig.docs.json`, and `scripts/docsGovernance/check-docs-types.mjs` pass `pnpm test:docs-content-mapper` (17/17 unit and real TS 7.1.2 `--noEmit --runExternalCode` integration tests in `packages/docs-content-mapper/tests/transform.test.ts` and `packages/docs-content-mapper/tests/integration.test.ts`), catching broken `sources:`, missing `@ref` symbols, and broken relative links while keeping `tsconfig.docs.json` absent from root `tsconfig.json` `references`.
+- AC3 — `packages/docs-content-mapper/tests/integration.test.ts` verifies that duplicate `INV-*` IDs emit `TS2717` mapped via `SpanMapKind.Atom` to conflicting Markdown lines and that missing `Enforced by:` paths fail compilation without short-circuiting semantic checks; all 115 live `INV-*` declarations across 25 domains pass `pnpm docs:check-types`.
+- AC4 — `packages/docs-content-mapper/tests/integration.test.ts` verifies that drifted `ts type-equiv` blocks fail with `TS2322` via isolated `TransformResult.supplemental` modules (no central manifest) and stale `ts bad` blocks emit `cherry-docs9001` via `DiagnosticDirectives` (`policy: 1`); live `ts type-equiv`, `ts check`, and `ts bad` fences in `docs/dev/guidelines/agent-thread-boundaries.md`, `docs/dev/guidelines/api-gateway-dialects.md`, `docs/dev/references/ai/README.md`, and `docs/dev/references/api-gateway/README.md` pass `pnpm docs:check-types`.
+- AC5 — `scripts/docsGovernance/doc-budgets.ts`, `docs/dev/doc-budgets.json` (`baselines: {}` — 0 over-budget domain READMEs remaining), and `packages/docs-content-mapper/src/budgets.ts` enforce the 1,500-word ceiling via `pnpm docs:budgets` and `pnpm docs:check-types`; `packages/docs-content-mapper/tests/integration.test.ts` confirms `cherry-docs9005` overflow diagnostics do not short-circuit semantic `TS2305` errors on the same file, and `openProject` hashes `doc-budgets.json` into `configIdentity` + `watchedFiles`.
+- AC6 — `.rgignore`, `.agents/notes/archived/manifest.json` (706 SHA-256 sealed files across 353 archived notes), `scripts/docsGovernance/verify-archived-agent-notes.ts`, `scripts/docsGovernance/archive-agent-note.ts`, and tests `scripts/docsGovernance/__tests__/verify-archived-agent-notes.test.ts` and `scripts/docsGovernance/__tests__/archive-agent-note.test.ts` pass `pnpm docs:check-archived` and `pnpm docs:check-pairing` while keeping `proposed/`, `implemented/`, and `rejected/` strictly bilingual.
+- AC7 — `scripts/docsGovernance/verify-agent-note-transitions.ts` and `scripts/docsGovernance/__tests__/verify-agent-note-transitions.test.ts` (20/20 tests passing) ignore untouched merge-base duplicates, reject newly introduced cross-lifecycle duplicates, and validate `implemented|rejected → archived` against `archived/manifest.json`; `pnpm agent-notes:check-transition --base origin/main` passes across all branch transitions.
+- AC8 — `scripts/docsGovernance/context-pack.ts`, `scripts/docsGovernance/quirk-scanner.ts`, `scripts/docsGovernance/__tests__/context-pack.test.ts`, and `scripts/docsGovernance/__tests__/quirk-scanner.test.ts` pass under `pnpm test:scripts scripts/docsGovernance/__tests__/` (14 files, 95/95 tests); live `pnpm context` runs on `src/main/features/apiGateway/ApiGatewayService.ts`, `src/main/ai/runtime/claudeCode/environment.ts`, and `src/shared/utils/errorCategory.ts` surface owning-domain `INV-*` invariants and target `@quirk` blocks within 1,500 tokens.
+- AC9 — Bilingual `docs/dev/glossary.{md,zh.md,i18n.yaml}` (47 terms across 7 groups), `docs/dev/guidelines/agent-thread-boundaries.{md,zh.md,i18n.yaml}`, `docs/dev/guidelines/api-gateway-dialects.{md,zh.md,i18n.yaml}`, and all 25 bilingual `docs/dev/references/*/README.{md,zh.md,i18n.yaml}` contracts (including exemplar domains `ai` and `api-gateway`) plus 57 sunk source `@quirk` blocks pass `pnpm docs:check` (10/10 gates).
+- AC10 — Legacy Agent Notes corpus triaged and migrated: 353 notes sealed into `.agents/notes/archived/` with verified successors in `archived/manifest.json`, 99 shipped `proposed/` specs transitioned to `implemented/` with real per-AC code/test evidence (12 partially-shipped specs honestly retained in `proposed/`), 4 obsolete specs transitioned to `rejected/`, and the pre-existing `proposed/feature/2026-12-22-cloud-default-model-on-sign-in.md` duplicate removed.
+- AC11 — `packages/docs-content-mapper/tests/integration.test.ts` proves negative-fixture parity for broken links, broken images, and missing `sources:`; `scripts/docsGovernance/check-doc-links.ts` is narrowed to non-governed Markdown outside `tsconfig.docs.json`; `scripts/docsGovernance/verify-doc-frontmatter.ts` delegates `docs/dev/references/` source existence to `docs:check-types`; and `package.json` wires `pnpm docs:budgets && pnpm docs:check-types` into `pnpm docs:check` for CI.
