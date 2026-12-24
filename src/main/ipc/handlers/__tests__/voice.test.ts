@@ -166,7 +166,7 @@ describe('Voice handlers through real IpcRouter', () => {
     expect(boundary.listTranscriptionLocales).toHaveBeenCalledWith(owner, APPLE_ASR_MODEL_ID)
   })
 
-  it.each(['local-voice::apple-system-asr', 'local-voice::windows-system-asr'])(
+  it.each(['local-voice::apple-system-asr', 'local-voice::windows-system-asr', 'openai::whisper-1'])(
     'dispatches a FileEntry transcription with the managed owner for %s',
     async (modelId) => {
       const webContents = { id: 10, isDestroyed: () => false }
@@ -224,7 +224,7 @@ describe('Voice handlers through real IpcRouter', () => {
     ['provider options', { providerOptions: {} }],
     ['an owner window id', { ownerWindowId: 'other' }],
     ['no FileEntry id', { fileEntryId: undefined }],
-    ['a remote model id', { modelId: 'openai::whisper-1' }]
+    ['an unknown local model id', { modelId: 'local-voice::unknown' }]
   ])('rejects transcription input containing %s before invoking the handler', async (_label, invalid) => {
     await expectValidationFailure(
       router.dispatch('ai.transcription.generate', { ...transcription, ...invalid }, { senderId: 'owner' })

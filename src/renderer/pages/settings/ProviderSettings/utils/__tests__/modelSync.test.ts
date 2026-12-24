@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createRegistry } from '@cherrystudio/provider-registry'
 import { getModelDisplayTags } from '@renderer/utils/model/tags'
-import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { bundledCatalog } from '../../../../../../../packages/provider-registry/src/bundled-catalog'
 import { calculateModelListDerivedState } from '../../ModelList/modelListDerivedState'
@@ -124,6 +124,41 @@ describe('fetchResolvedProviderModels', () => {
     expect(models[0]).toMatchObject({
       name: 'DeepSeek V3.2',
       endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    })
+  })
+
+  it('persists discovered Realtime metadata even when the registry treats the same model as chat', async () => {
+    const fetched = {
+      id: 'new-api::gpt-realtime',
+      providerId: 'new-api',
+      apiModelId: 'gpt-realtime',
+      name: 'gpt-realtime',
+      endpointTypes: [],
+      capabilities: [MODEL_CAPABILITY.REALTIME],
+      inputModalities: [MODALITY.TEXT, MODALITY.AUDIO],
+      outputModalities: [MODALITY.AUDIO],
+      supportsStreaming: true
+    }
+    listModelsMock.mockResolvedValueOnce({ models: [fetched] })
+    dataApiGetMock.mockResolvedValueOnce([
+      {
+        ...fetched,
+        presetModelId: 'gpt-realtime',
+        capabilities: [MODEL_CAPABILITY.AUDIO_RECOGNITION],
+        outputModalities: [MODALITY.TEXT],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      }
+    ])
+
+    const {
+      models: [model]
+    } = await fetchResolvedProviderModels('new-api')
+    expect(toCreateModelDto('new-api', model)).toMatchObject({
+      endpointTypes: [],
+      capabilities: [MODEL_CAPABILITY.REALTIME],
+      inputModalities: [MODALITY.TEXT, MODALITY.AUDIO],
+      outputModalities: [MODALITY.AUDIO],
+      supportsStreaming: true
     })
   })
 

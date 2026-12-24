@@ -3,7 +3,6 @@ import {
   TranscriptionLanguageSource,
   VoiceModelSupport,
   VoiceResourceOperation,
-  type LocalSpeechModelId,
   type LocalVoiceModelDescriptor,
   type LocalTranscriptionModelId,
   type LocalVoiceModelId,
@@ -71,13 +70,13 @@ export function listVoiceModels(environment = getVoiceEnvironment()) {
   }
 }
 
-function transcriptionDefinition(modelId: LocalTranscriptionModelId) {
+function transcriptionDefinition(modelId: string) {
   const definition = transcriptionDefinitions.find((model) => model.id === modelId)
   if (!definition) throw new VoiceRuntimeError('unsupported')
   return definition
 }
 
-function speechDefinition(modelId: LocalSpeechModelId) {
+function speechDefinition(modelId: string) {
   const definition = speechDefinitions.find((model) => model.id === modelId)
   if (!definition) throw new VoiceRuntimeError('unsupported')
   return definition
@@ -90,7 +89,7 @@ function requireSupport(
   if (definition.support(environment) !== VoiceModelSupport.Supported) throw new VoiceRuntimeError('unsupported')
 }
 
-export function getVoiceAdapterId(modelId: LocalVoiceModelId): string {
+export function getVoiceAdapterId(modelId: string): string {
   const definition = definitions.find((model) => model.id === modelId)
   if (!definition) throw new VoiceRuntimeError('unsupported')
   return definition.adapterId
@@ -130,20 +129,20 @@ export function resolveSpeechRequest(
   }
 }
 
-export function getSpeechOperations(modelId: LocalSpeechModelId) {
+export function getSpeechOperations(modelId: string) {
   const definition = speechDefinition(modelId)
   requireSupport(definition)
   return definition.speechOperations
 }
 
-export function getTranscriptionOperations(modelId: LocalTranscriptionModelId) {
+export function getTranscriptionOperations(modelId: string) {
   const definition = transcriptionDefinition(modelId)
   requireSupport(definition)
   return definition.transcriptionOperations
 }
 
 export async function getLocalVoiceStatus(
-  modelId: LocalVoiceModelId,
+  modelId: string,
   options: { language?: string; voice?: string } = {},
   signal?: AbortSignal
 ): Promise<LocalVoiceStatus> {
@@ -155,7 +154,7 @@ export async function getLocalVoiceStatus(
   return definition.status(options, signal)
 }
 
-export function listLocalVoices(modelId: LocalSpeechModelId, signal?: AbortSignal) {
+export function listLocalVoices(modelId: string, signal?: AbortSignal) {
   const definition = speechDefinition(modelId)
   requireSupport(definition)
   return definition.voices(signal)

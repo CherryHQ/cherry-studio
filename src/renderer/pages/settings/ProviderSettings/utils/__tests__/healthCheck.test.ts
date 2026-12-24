@@ -174,6 +174,9 @@ describe('getModelHealthCheckSkipReason', () => {
       kind: 'generation_cost',
       output: 'audio'
     })
+    expect(getModelHealthCheckSkipReason(createModel('realtime', [MODEL_CAPABILITY.REALTIME]))).toEqual({
+      kind: 'unsupported_probe'
+    })
     expect(getModelHealthCheckSkipReason(createModel('speech-to-text', [MODEL_CAPABILITY.AUDIO_TRANSCRIPT]))).toEqual({
       kind: 'unsupported_probe'
     })

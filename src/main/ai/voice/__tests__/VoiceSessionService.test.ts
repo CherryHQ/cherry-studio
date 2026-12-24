@@ -16,8 +16,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { fileEntryService } from '@data/services/FileEntryService'
+import { customFetch } from '@main/ai/utils/customFetch'
 import { BaseService } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
+import { modelService } from '@main/data/services/ModelService'
+import { providerService } from '@main/data/services/ProviderService'
 import { MediaProtocolService, MediaKind } from '@main/services/mediaProtocol'
 import {
   TranscriptionLanguageSource,
@@ -29,7 +32,10 @@ import {
   QWEN3_TTS_MODEL_ID,
   QWEN3_ASR_MODEL_ID
 } from '@shared/ai/localVoice'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY, createUniqueModelId } from '@shared/data/types/model'
 
+import { makeModel } from '../../__tests__/fixtures/model'
+import { makeProvider } from '../../__tests__/fixtures/provider'
 import type * as LocalAdapters from '../localAdapters'
 import { VoiceCleanupError, VoiceRuntimeError } from '../VoiceRuntimeError'
 import { VoiceSessionService, type VoiceOwner } from '../VoiceSessionService'
@@ -59,6 +65,7 @@ vi.mock('../localAdapters', async (importOriginal) => {
     voiceAudioProcess: { id: 'voice.audio' }
   }
 })
+vi.mock('@main/ai/utils/customFetch', () => ({ customFetch: vi.fn() }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory()
@@ -274,6 +281,85 @@ describe('VoiceSessionService file and admission contract', () => {
     }
     return { input: request, result: await service.speech(ownerValue, request) }
   }
+
+  function configureCloud(
+    modelKey: string,
+    capability: typeof MODEL_CAPABILITY.AUDIO_GENERATION | typeof MODEL_CAPABILITY.AUDIO_TRANSCRIPT
+  ) {
+    const modelId = createUniqueModelId('openai', modelKey)
+    vi.spyOn(modelService, 'getByKey').mockReturnValue(
+      makeModel({
+        id: modelId,
+        apiModelId: modelKey,
+        capabilities: [capability]
+      })
+    )
+    vi.spyOn(providerService, 'getByProviderId').mockReturnValue(
+      makeProvider({
+        id: 'openai',
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://cloud.example/v1' } }
+      })
+    )
+    vi.spyOn(providerService, 'getRotatedApiKey').mockReturnValue('cloud-key')
+    vi.spyOn(providerService, 'getApiKeys').mockReturnValue([{ id: 'key-id', key: 'cloud-key', isEnabled: true }])
+    vi.mocked(customFetch).mockReset()
+    return modelId
+  }
+
+  it('relays a configured cloud speech attempt as PCM through the existing owner stream', async () => {
+    const modelId = configureCloud('gpt-4o-mini-tts', MODEL_CAPABILITY.AUDIO_GENERATION)
+    vi.mocked(customFetch).mockResolvedValue(new Response(Uint8Array.of(0, 64)))
+    const { input, result } = await speech(a, { modelId, preferenceResolution: true, voice: undefined })
+    expect(result.resolved).toMatchObject({ modelId, voice: 'marin' })
+    expect(result.output).toMatchObject({ kind: 'pcm-stream', sampleRate: 24000, channels: 1 })
+    expect(customFetch).not.toHaveBeenCalled()
+    const identity = { sessionId: input.sessionId, requestId: input.requestId, attemptId: result.playback.attemptId }
+    service.attachStream(a, identity)
+    await vi.waitFor(() =>
+      expect(runtime.send).toHaveBeenCalledWith(a.windowId, 'ai.voice.stream_event', {
+        ...identity,
+        type: 'pcm',
+        chunk: { startFrame: 0, samples: new Float32Array([0.5]) }
+      })
+    )
+    await vi.waitFor(() =>
+      expect(runtime.send).toHaveBeenCalledWith(a.windowId, 'ai.voice.stream_event', {
+        ...identity,
+        type: 'end',
+        frames: 1
+      })
+    )
+    expect(native.speech).not.toHaveBeenCalled()
+    service.acknowledgeStream(a, { ...identity, frames: 1 })
+    await expect(
+      service.reportPlayback(a, { ...identity, phase: 'completed', commandRevision: 0 })
+    ).resolves.toMatchObject({
+      phase: 'idle'
+    })
+  })
+
+  it('sends an owned completed recording to cloud batch recognition and releases the file', async () => {
+    const modelId = configureCloud('whisper-1', MODEL_CAPABILITY.AUDIO_TRANSCRIPT)
+    vi.mocked(customFetch).mockResolvedValue(Response.json({ text: 'cloud transcript' }))
+    await expect(service.resolveTranscription(a, { modelId })).resolves.toMatchObject({
+      modelId,
+      status: { status: 'ready' },
+      capabilities: { transcription: [{ input: 'audio', output: 'final' }] }
+    })
+    const input = await recording()
+    await expect(service.transcribe(a, { ...input, modelId })).resolves.toMatchObject({
+      text: 'cloud transcript',
+      segments: [],
+      requestId: input.requestId
+    })
+    expect(native.transcribe).not.toHaveBeenCalled()
+    const [url, request] = vi.mocked(customFetch).mock.calls[0]
+    expect(url).toBe('https://cloud.example/v1/audio/transcriptions')
+    const form = await new Response(request?.body, { headers: request?.headers }).formData()
+    expect(form.get('file')).toMatchObject({ type: 'audio/webm' })
+    expect(service.getState(a).phase).toBe('idle')
+    await expect(files.getById(input.fileEntryId)).rejects.toBeDefined()
+  })
 
   it.each([false, true])('owns incremental speech input through EOF or cancellation (cancel=%s)', async (cancel) => {
     const adapters = await import('../localAdapters')
@@ -2362,5 +2448,51 @@ describe('VoiceSessionService file and admission contract', () => {
     })
     await service.discard(replacementOwner, input.sessionId)
     expect(fileEntryService.findById(replacement.id)).toBeNull()
+  })
+
+  it('does not let a stalled cloud voice discovery block unrelated playback and aborts superseded lookups', async () => {
+    const provider = makeProvider({
+      id: 'elevenlabs',
+      presetProviderId: 'elevenlabs',
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH]: { baseUrl: 'https://api.elevenlabs.io' } },
+      isEnabled: true
+    })
+    const cloudModelId = createUniqueModelId(provider.id, 'eleven_flash_v2_5')
+    const model = makeModel({
+      id: cloudModelId,
+      providerId: provider.id,
+      apiModelId: 'eleven_flash_v2_5',
+      capabilities: [MODEL_CAPABILITY.AUDIO_GENERATION],
+      isEnabled: true
+    })
+    vi.spyOn(modelService, 'getByKey').mockReturnValue(model)
+    vi.spyOn(providerService, 'getByProviderId').mockReturnValue(provider)
+    vi.spyOn(providerService, 'getRotatedApiKey').mockReturnValue('el-secret')
+    vi.spyOn(providerService, 'getApiKeys').mockReturnValue([{ id: 'k1', key: 'el-secret', isEnabled: true }])
+
+    let stalledSignal: AbortSignal | undefined
+    vi.mocked(customFetch).mockImplementationOnce(
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          stalledSignal = init?.signal ?? undefined
+          stalledSignal?.addEventListener('abort', () => reject(stalledSignal?.reason ?? new Error('aborted')), {
+            once: true
+          })
+        })
+    )
+
+    const pendingLookup = service.voices(a, cloudModelId)
+    await vi.waitFor(() => expect(stalledSignal).toBeDefined())
+
+    // Unrelated local playback must still proceed instead of rejecting with busy.
+    const playback = await speech(a)
+    expect(playback.result.output.kind).toBe('audio')
+    await service.discard(a, playback.result.sessionId)
+
+    // Switching to another lookup supersedes and aborts the stalled remote discovery.
+    vi.mocked(customFetch).mockResolvedValueOnce(Response.json({ voices: [] }))
+    await expect(service.voices(a, cloudModelId)).resolves.toBeInstanceOf(Array)
+    await expect(pendingLookup).rejects.toMatchObject({ reason: 'aborted' })
+    expect(stalledSignal?.aborted).toBe(true)
   })
 })
