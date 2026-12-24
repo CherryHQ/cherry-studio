@@ -4540,6 +4540,7 @@
   "provider.grok": "Grok",
   "provider.grok-cli": "Grok CLI",
   "provider.groq": "Groq",
+  "provider.hopscotch": "Hopscotch",
   "provider.huggingface": "Hugging Face",
   "provider.hunyuan": "Tencent Hunyuan",
   "provider.hyperbolic": "Hyperbolic",
