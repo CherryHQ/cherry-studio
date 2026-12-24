@@ -9,6 +9,11 @@ type ScrollAreaProps = ComponentProps<typeof ScrollAreaPrimitive.Root> & {
   contentProps?: ComponentProps<'div'>
 }
 
+/**
+ * @quirk radix-scroll-area-stable-wheel-listener: Rely on patched @radix-ui/react-scroll-area@1.4.0 storing maxScrollPos in a ref
+ * @why Unpatched ScrollAreaScrollbarImpl depends on maxScrollPos in its effect, tearing down and re-adding document wheel listeners on every streaming chunk
+ * @revisit When upstream @radix-ui/react-scroll-area removes maxScrollPos from the wheel listener effect deps
+ */
 function ScrollArea({
   className,
   children,

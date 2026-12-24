@@ -10,7 +10,7 @@ ACP `session/prompt.usage` 描述一轮提示的汇总，而 `ai_usage_record` �
 
 保存到 CLI 的网关配置由终端和聊天启动共享，不能可靠证明某个 HTTP 请求属于哪条 Cherry 回复。智能体选中的来源模型，也不足以证明实际服务请求的模型或凭证。
 
-原生会话费用又属于另一种范围：金额是累计值，可能下降，币种也可能超出 Cherry 调用账本的支持范围。现有 [ACP 会话费用决策](../../implemented/feature/2026-10-22-acp-session-cost.md) 明确将其独立保存。
+原生会话费用又属于另一种范围：金额是累计值，可能下降，币种也可能超出 Cherry 调用账本的支持范围。现有 [ACP 会话费用决策](../../archived/feature/2026-10-22-acp-session-cost.md) 明确将其独立保存。
 
 ## Proposal
 

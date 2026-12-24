@@ -121,9 +121,11 @@ export async function createPiGatewayModelBinding(
     ...(api === 'anthropic-messages' && (matchesPreset(provider, 'cherryin') || !isAnthropicModel(model))
       ? { allowEmptySignature: true }
       : {}),
-    // Cherry's endpoint capability overrides pi's always-true stream usage inference
-    // (pi-ai `supportsUsageInStreaming !== false` sends `stream_options.include_usage`).
-    // `stream_options` is chat-completions-only; Responses never carries it.
+    /**
+     * @quirk openai-compat-stream-options-usage: Forward dialect streamOptions into pi-ai compat.supportsUsageInStreaming so incompatible hosts omit stream_options.include_usage
+     * @why pi-ai sends stream_options.include_usage whenever supportsUsageInStreaming !== false, causing HTTP 400 Unknown parameter on incompatible OpenAI-compatible hosts
+     * @revisit Remove only if incompatible OpenAI-compatible proxies stop rejecting stream_options.include_usage
+     */
     ...(api === 'openai-completions'
       ? {
           supportsUsageInStreaming: resolveEndpointDialect(provider, endpointType).streamOptions,
@@ -227,6 +229,11 @@ export async function createPiGatewayModelBinding(
           const routeId = await resolveReplayRouteId(current.provider, current.model, endpoint)
           if (pending && pending.cherryReplayRouteId !== routeId) throw new ToolContinuationRouteError()
           options?.signal?.throwIfAborted()
+          /**
+           * @quirk pi-google-thought-signature-replay-id: Normalize Cherry connection-scoped provider/API identities to native google-generative-ai during Pi replay
+           * @why Pi compares provider+API+model on history replay and strips Google thoughtSignature when Cherry's session/generation provider alias differs
+           * @revisit Remove once Pi supports stable logical provider identities decoupled from per-connection gateway registrations
+           */
           const stream = streamSimple(model, preparePiReplay(context, model, routeId), {
             ...options,
             // Anthropic Messages requires a request budget even when the model ceiling is unknown.

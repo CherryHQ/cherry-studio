@@ -99,7 +99,7 @@ Persistence, permission, and race scenarios are high risk: their fault evidence 
 verification. A second reviewer or agent responding "looks covered" without re-running the fault or
 inspecting the distinguishing assertion is not sufficient evidence.
 
-Decision record: [business-test fault evidence](../../../../.agents/notes/implemented/testing/2026-11-29-business-test-fault-evidence.md).
+Decision record: [business-test fault evidence](../../../../.agents/notes/archived/testing/2026-11-29-business-test-fault-evidence.md).
 
 ## Optional scroll-sync mutation pilot
 

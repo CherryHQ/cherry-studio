@@ -177,6 +177,11 @@ export class DurableBackend {
         openStorage: async () => root.storage,
         harness: {
           settings: {
+            /**
+             * @quirk pi-durable-separate-crash-recovery: Set retry.enabled=false with patched retry.resumeInterrupted=true
+             * @why Upstream @earendil-works/pi-durable couples crash recovery to provider retry; disabling provider retries for Cherry gateway also broke unclean-exit resume
+             * @revisit When @earendil-works/pi-durable natively separates host-exit recovery from upstream model retries
+             */
             retry: {
               enabled: false,
               resumeInterrupted: true,

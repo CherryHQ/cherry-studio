@@ -144,6 +144,11 @@ export const PerplexityExtension = ProviderExtension.create({
   create: async (settings) => (await import('@ai-sdk/perplexity')).createPerplexity(settings)
 } as const satisfies ProviderExtensionConfig<PerplexityProviderSettings, ProviderV3, 'perplexity'>)
 
+/**
+ * @quirk mistral-streaming-tool-call-id: Rely on patches/@ai-sdk__mistral@3.0.86.patch to tolerate missing tool_calls[].id and empty function.name skeleton deltas
+ * @why Upstream @ai-sdk/mistral chat chunk schema requires tool_calls[].id and non-empty function.name on the first delta, failing streams with TypeValidationError
+ * @revisit Drop patch when upstream @ai-sdk/mistral tolerates missing first-delta tool call IDs and passes mistralToolCallIdOptionalPatch.test.ts
+ */
 export const MistralExtension = ProviderExtension.create({
   name: 'mistral',
   supportsImageGeneration: false,
@@ -200,6 +205,11 @@ export const GroqExtension = ProviderExtension.create({
   create: async (settings) => (await import('@ai-sdk/groq')).createGroq(settings)
 } as const satisfies ProviderExtensionConfig<GroqProviderSettings, ProviderV3, 'groq'>)
 
+/**
+ * @quirk ollama-tool-call-arguments-object: Rely on patches/ollama-ai-provider-v2@3.3.1.patch to parse JSON-string tool-call inputs into objects for /api/chat
+ * @why ollama-ai-provider-v2 forwards string tool arguments verbatim to Ollama /api/chat function.arguments, which requires a JSON object
+ * @revisit Drop patch when upgrading ollama-ai-provider-v2 to a release that parses string tool-call arguments natively
+ */
 export const OllamaExtension = ProviderExtension.create({
   name: 'ollama',
   supportsImageGeneration: true,

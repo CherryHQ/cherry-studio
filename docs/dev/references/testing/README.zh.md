@@ -61,7 +61,7 @@ Cherry Studio 的测试规范与测试脚手架：明确什么测试值得编写
 
 持久化、权限与竞态场景属于高风险领域，其故障证据需要独立复核。第二位审阅者或智能体若未重跑故障或核查区分性断言、仅回复“看起来已覆盖”，不构成充分证据。
 
-决策记录：[业务测试故障证据](../../../../.agents/notes/implemented/testing/2026-11-29-business-test-fault-evidence.md)。
+决策记录：[业务测试故障证据](../../../../.agents/notes/archived/testing/2026-11-29-business-test-fault-evidence.md)。
 
 ## 可选滚动同步变异测试试点
 
