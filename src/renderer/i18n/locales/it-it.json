@@ -7434,7 +7434,7 @@
   "settings.redaction.exemptions.providers.desc": "Selected providers bypass redaction even when enabled.",
   "settings.redaction.exemptions.providers.title": "Exempt providers",
   "settings.redaction.exemptions.title": "Exemptions",
-  "settings.redaction.flow.center_caption": "Mascheramento eseguito su questo dispositivo",
+  "settings.redaction.flow.center_caption": "Cherry Studio · Mascheramento locale",
   "settings.redaction.flow.cloud_providers": "Provider cloud",
   "settings.redaction.flow.more_items": "Altri {{count}}",
   "settings.redaction.hero.pause_action": "Sospendi il mascheramento",

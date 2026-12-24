@@ -7433,7 +7433,7 @@
   "settings.redaction.exemptions.providers.desc": "Selected providers bypass redaction even when enabled.",
   "settings.redaction.exemptions.providers.title": "Exempt providers",
   "settings.redaction.exemptions.title": "Exemptions",
-  "settings.redaction.flow.center_caption": "Bu cihazda maskelendi",
+  "settings.redaction.flow.center_caption": "Cherry Studio · Cihazda maskeleme",
   "settings.redaction.flow.cloud_providers": "Bulut sağlayıcıları",
   "settings.redaction.flow.more_items": "+{{count}} tane daha",
   "settings.redaction.hero.pause_action": "Maskelemeyi duraklat",

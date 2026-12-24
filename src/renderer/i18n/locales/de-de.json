@@ -7433,7 +7433,7 @@
   "settings.redaction.exemptions.providers.desc": "Ausgewählte Anbieter umgehen die Maskierung auch bei aktivierter Funktion.",
   "settings.redaction.exemptions.providers.title": "Ausgenommene Anbieter",
   "settings.redaction.exemptions.title": "Ausnahmen",
-  "settings.redaction.flow.center_caption": "Lokal auf diesem Gerät maskiert",
+  "settings.redaction.flow.center_caption": "Cherry Studio · Lokale Maskierung",
   "settings.redaction.flow.cloud_providers": "Cloud-Anbieter",
   "settings.redaction.flow.more_items": "+{{count}} weitere",
   "settings.redaction.hero.pause_action": "Maskierung pausieren",

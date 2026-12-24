@@ -7433,7 +7433,7 @@
   "settings.redaction.exemptions.providers.desc": "有効時でも選択したプロバイダはマスクをバイパスします。",
   "settings.redaction.exemptions.providers.title": "除外プロバイダ",
   "settings.redaction.exemptions.title": "除外設定",
-  "settings.redaction.flow.center_caption": "この端末上でマスク処理",
+  "settings.redaction.flow.center_caption": "Cherry Studio · 端末内でマスキング",
   "settings.redaction.flow.cloud_providers": "クラウドプロバイダー",
   "settings.redaction.flow.more_items": "他 {{count}} 件",
   "settings.redaction.hero.pause_action": "マスキングを一時停止",

@@ -7433,7 +7433,7 @@
   "settings.redaction.exemptions.providers.desc": "Selected providers bypass redaction even when enabled.",
   "settings.redaction.exemptions.providers.title": "Exempt providers",
   "settings.redaction.exemptions.title": "Exemptions",
-  "settings.redaction.flow.center_caption": "Απόκρυψη τοπικά σε αυτή τη συσκευή",
+  "settings.redaction.flow.center_caption": "Cherry Studio · Τοπική απόκρυψη",
   "settings.redaction.flow.cloud_providers": "Πάροχοι cloud",
   "settings.redaction.flow.more_items": "+{{count}} ακόμη",
   "settings.redaction.hero.pause_action": "Παύση απόκρυψης",

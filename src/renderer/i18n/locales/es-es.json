@@ -7434,7 +7434,7 @@
   "settings.redaction.exemptions.providers.desc": "Los proveedores seleccionados omiten el enmascaramiento aunque esté activado.",
   "settings.redaction.exemptions.providers.title": "Proveedores exentos",
   "settings.redaction.exemptions.title": "Exenciones",
-  "settings.redaction.flow.center_caption": "Enmascarado localmente en este equipo",
+  "settings.redaction.flow.center_caption": "Cherry Studio · Enmascaramiento local",
   "settings.redaction.flow.cloud_providers": "Proveedores en la nube",
   "settings.redaction.flow.more_items": "+{{count}} más",
   "settings.redaction.hero.pause_action": "Pausar el enmascaramiento",

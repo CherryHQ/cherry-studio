@@ -7439,7 +7439,7 @@
   "settings.redaction.exemptions.providers.desc": "Selected providers bypass redaction even when enabled.",
   "settings.redaction.exemptions.providers.title": "Exempt providers",
   "settings.redaction.exemptions.title": "Exemptions",
-  "settings.redaction.flow.center_caption": "Date mascate pe acest dispozitiv",
+  "settings.redaction.flow.center_caption": "Cherry Studio · Mascare locală",
   "settings.redaction.flow.cloud_providers": "Furnizori de servicii cloud",
   "settings.redaction.flow.more_items": "Încă {{count}}",
   "settings.redaction.hero.pause_action": "Întrerupe mascarea",

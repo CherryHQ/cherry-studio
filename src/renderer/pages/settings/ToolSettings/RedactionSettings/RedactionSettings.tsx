@@ -1,17 +1,20 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { ArrowLeft } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Switch } from '@cherrystudio/ui'
 import { useQuery } from '@data/hooks/useDataApi'
 import { SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
+import { ipcApi } from '@renderer/ipc'
 import type { AppRouter } from '@renderer/types/router'
 import type { RedactionRetentionDays } from '@shared/data/types/redaction'
 
 import { AuditConsoleSection } from './AuditConsoleSection'
 import { OverviewHeroCard } from './OverviewHeroCard'
+
+import './redactionAnimations.css'
 import { RedactionFlowDiagram } from './RedactionFlowDiagram'
 import { RulesConfigTab } from './RulesConfigTab'
 
@@ -36,15 +39,23 @@ export function RedactionSettings() {
   const controller = useRedactionSettings(configOpen)
   const { settings } = controller
   const [overviewDays, setOverviewDays] = useState<RedactionRetentionDays>(settings.retentionDays)
+  const [livePulseKey, setLivePulseKey] = useState(0)
 
   const { data: overview } = useQuery('/redaction/overview', {
     query: { days: overviewDays }
   })
 
+  useEffect(() => {
+    const unsubscribe = ipcApi.on('redaction.live_event', () => {
+      setLivePulseKey((prev) => prev + 1)
+    })
+    return unsubscribe
+  }, [])
+
   if (configOpen) {
     return (
       <SettingsContentColumn width="form">
-        <div className="flex flex-col gap-3">
+        <div className="cherry-redaction-fade-up flex flex-col gap-3">
           <div>
             <Button
               type="button"
@@ -90,7 +101,9 @@ export function RedactionSettings() {
         onToggleEnabled={(checked) => void controller.setEnabled(checked)}
         configButtonRef={focusNavigationButton}
         onOpenConfig={() => onConfigChange(true)}
-        flowSlot={<RedactionFlowDiagram edges={overview?.flowEdges ?? []} />}
+        flowSlot={
+          <RedactionFlowDiagram edges={overview?.flowEdges ?? []} enabled={settings.enabled} pulseKey={livePulseKey} />
+        }
       />
       <AuditConsoleSection days={overviewDays} overview={overview} />
     </SettingsContentColumn>
