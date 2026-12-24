@@ -161,7 +161,9 @@ Pi 1.0 原生的 `codemode`、`tool_search` 和 MCP 扩展，
   异常会被捕获、记录警告，并视为不活跃。
 - `createAiRepair(...)`（`tools/adapters/aiSdk/repair.ts`）通过
   `experimental_repairToolCall` 传给 AI SDK。模型输出**格式错误的参数**
-  （`InvalidToolInputError`）时，修复函数有一次额外 LLM 调用的修复机会。
+  （`InvalidToolInputError`）时，修复函数先尝试在本地规范化输入。随后使用同一模型发起一次后续生成，
+  并按工具的输入 schema 校验结果。若该生成正常完成但结果仍无效，则再允许一次尝试，
+  除非聊天请求设置了 `maxRetries: 0`。
   MCP 协议名称别名只在完整请求目录中解析，包括延迟工具。
   唯一的直接匹配还必须属于内联集合。未知、歧义和直接调用延迟工具的情况
   各自返回带恢复提示的诊断，不会猜测选择服务器。
