@@ -149,6 +149,7 @@ const pattern = z
 const profile = z.object({
   profileId: z.string().min(1),
   label: z.string().optional(),
+  localizedLabels: z.record(z.string(), z.string().min(1)).optional(),
   match: z.object({
     platform: z.string().optional(),
     arch: z.string().optional(),

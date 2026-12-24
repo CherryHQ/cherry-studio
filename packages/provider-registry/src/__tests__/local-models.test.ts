@@ -15,6 +15,15 @@ describe('local releases', () => {
     expect(data).toEqual(JSON.parse(stampAndSerialize(localModels)))
     expect(runtimeData).toEqual(JSON.parse(stampAndSerialize({ runtimes: localRuntimes, engineRuntimes })))
   })
+  it('preserves profile translations and accepts legacy string-only labels', () => {
+    const profiles = LocalModelListSchema.parse(data).officialProfiles
+    const radeon = profiles.find((profile) => profile.profileId === 'amd-880m-32g')!
+    expect(radeon.label).toBe('Radeon 880M · 32GB')
+    expect(radeon.localizedLabels?.['en-US']).toContain('Lenovo Xiaoxin')
+    expect(radeon.localizedLabels?.['zh-CN']).toContain('联想小新')
+    const legacy = { ...radeon, label: '旧标签', localizedLabels: undefined }
+    expect(LocalModelListSchema.parse({ ...data, officialProfiles: [legacy] }).officialProfiles[0].label).toBe('旧标签')
+  })
   it('builds only compatible platform releases and rejects an unresolved engine binding at publication', () => {
     const [linux, windows] = engineRuntimes
     const archives = [linux, { ...windows, version: '0.10.0' }]

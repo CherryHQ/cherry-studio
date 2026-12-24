@@ -2,7 +2,11 @@ import type { LocalModelCatalog } from '../schemas/local-model'
 
 export default [
   {
-    label: 'Radeon 880M · 32GB（如 联想小新 Pro 16 GT）',
+    label: 'Radeon 880M · 32GB',
+    localizedLabels: {
+      'en-US': 'Radeon 880M · 32GB (e.g. Lenovo Xiaoxin Pro 16 GT)',
+      'zh-CN': 'Radeon 880M · 32GB（如联想小新 Pro 16 GT）'
+    },
     match: {
       arch: 'x64',
       gpuPattern: '880M',
@@ -33,7 +37,11 @@ export default [
     profileId: 'amd-880m-32g'
   },
   {
-    label: 'Radeon 890M · 64GB（如 极摩客 EVO-X1 Pro）',
+    label: 'Radeon 890M · 64GB',
+    localizedLabels: {
+      'en-US': 'Radeon 890M · 64GB (e.g. GMKtec EVO-X1 Pro)',
+      'zh-CN': 'Radeon 890M · 64GB（如极摩客 EVO-X1 Pro）'
+    },
     match: {
       arch: 'x64',
       gpuPattern: '890M',
@@ -57,7 +65,11 @@ export default [
     profileId: 'amd-890m-64g'
   },
   {
-    label: 'Radeon 8060S · 128GB（如 玲珑星核 AMD 395）',
+    label: 'Radeon 8060S · 128GB',
+    localizedLabels: {
+      'en-US': 'Radeon 8060S · 128GB (e.g. Linglong Xinghe AMD 395)',
+      'zh-CN': 'Radeon 8060S · 128GB（如玲珑星核 AMD 395）'
+    },
     match: {
       arch: 'x64',
       gpuPattern: '8060S',

@@ -2,7 +2,11 @@ import type { LocalModelCatalog } from '../schemas/local-model'
 
 export default [
   {
-    label: 'Apple M5 Ultra · 256GB（如 Mac Studio）',
+    label: 'Apple M5 Ultra · 256GB',
+    localizedLabels: {
+      'en-US': 'Apple M5 Ultra · 256GB (e.g. Mac Studio)',
+      'zh-CN': 'Apple M5 Ultra · 256GB（如Mac Studio）'
+    },
     match: {
       arch: 'arm64',
       cpuPattern: 'M5 Ultra',
