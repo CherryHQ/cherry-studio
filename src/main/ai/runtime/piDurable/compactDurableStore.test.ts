@@ -138,31 +138,38 @@ describe('Pi Durable SQLite retention', () => {
     }
   )
 
-  it.each(['schema', 'ancestry', 'pending', 'unknown conversation', 'no claims', 'unmarked', 'backend'] as const)(
-    'refuses unsafe rebuild for %s',
-    async (reason) => {
-      const db = new DatabaseSync(file())
-      try {
-        if (reason === 'schema') db.exec('UPDATE durable_schema SET version=99')
-        if (reason === 'ancestry')
-          db.prepare("UPDATE conversations SET record=json_set(record,'$.parent.conversationId',id) WHERE id=?").run(
-            middle
-          )
-      } finally {
-        db.close()
-      }
-      const before = readFileSync(file())
-      if (reason === 'pending') edit = { ...edit, status: 'pending', nativeThreadId: null }
-      if (reason === 'unknown conversation') edit = { ...edit, nativeThreadId: '9999' }
-      if (reason === 'unmarked') edit = { ...edit, id: uuid() }
-      if (reason === 'backend') {
-        const id = uuid()
-        await expect(
-          compactDurableStoreFile({ ...store, id }, { durableStoreId: id, contexts: [root, edit] }, destination)
-        ).rejects.toThrow('Native backend identity')
-      } else expect(await compact(...(reason === 'no claims' ? [] : [root, edit]))).toBe('deferred')
-      expect(existsSync(file(destination))).toBe(false)
-      expect(readFileSync(file())).toEqual(before)
+  it.each([
+    'schema',
+    'schema-shape',
+    'ancestry',
+    'pending',
+    'unknown conversation',
+    'no claims',
+    'unmarked',
+    'backend'
+  ] as const)('refuses unsafe rebuild for %s', async (reason) => {
+    const db = new DatabaseSync(file())
+    try {
+      if (reason === 'schema') db.exec('UPDATE durable_schema SET version=99')
+      if (reason === 'schema-shape') db.exec('CREATE TABLE unexpected (id INTEGER PRIMARY KEY)')
+      if (reason === 'ancestry')
+        db.prepare("UPDATE conversations SET record=json_set(record,'$.parent.conversationId',id) WHERE id=?").run(
+          middle
+        )
+    } finally {
+      db.close()
     }
-  )
+    const before = readFileSync(file())
+    if (reason === 'pending') edit = { ...edit, status: 'pending', nativeThreadId: null }
+    if (reason === 'unknown conversation') edit = { ...edit, nativeThreadId: '9999' }
+    if (reason === 'unmarked') edit = { ...edit, id: uuid() }
+    if (reason === 'backend') {
+      const id = uuid()
+      await expect(
+        compactDurableStoreFile({ ...store, id }, { durableStoreId: id, contexts: [root, edit] }, destination)
+      ).rejects.toThrow('Native backend identity')
+    } else expect(await compact(...(reason === 'no claims' ? [] : [root, edit]))).toBe('deferred')
+    expect(existsSync(file(destination))).toBe(false)
+    expect(readFileSync(file())).toEqual(before)
+  })
 })
