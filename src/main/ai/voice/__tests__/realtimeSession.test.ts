@@ -1011,6 +1011,116 @@ describe('Realtime Main transport', () => {
     await session.close()
   })
 
+  it('defers out-of-order WebRTC turns in Main and still preserves them on forced persist()', async () => {
+    vi.mocked(customFetch).mockResolvedValueOnce(Response.json({ value: 'ephemeral' }))
+    const ordered = createRealtimeSession(
+      { ...openai, sessionId: 'rtc-defer-order', topicId: 'agent-session:rtc-defer-order' },
+      vi.fn()
+    )
+    await ordered.connect()
+    ordered.recordTurn({ id: 'resp-a1', role: 'assistant', text: '你好！', timestamp: 2, sequence: 1 }, 0)
+    expect(boundary.recordVoiceTurn).not.toHaveBeenCalled()
+
+    ordered.recordTurn({ id: 'item-u1', role: 'user', text: '你好', timestamp: 3, sequence: 0 })
+    expect(boundary.recordVoiceTurn.mock.calls.map(([arg]) => `${arg.role}:${arg.text}`)).toEqual([
+      'user:你好',
+      'assistant:你好！'
+    ])
+    await ordered.close()
+
+    boundary.recordVoiceTurn.mockClear()
+    boundary.recordVoiceSessionMarker.mockClear().mockReturnValue({ messageId: 'voice-msg-rtc-force' })
+    vi.mocked(customFetch).mockResolvedValueOnce(Response.json({ value: 'ephemeral' }))
+    const forced = createRealtimeSession(
+      { ...openai, sessionId: 'rtc-defer-force', topicId: 'agent-session:rtc-defer-force' },
+      vi.fn()
+    )
+    await forced.connect()
+    forced.recordTurn({ id: 'resp-a2', role: 'assistant', text: '稍等一下', timestamp: 2, sequence: 1 }, 0)
+    expect(boundary.recordVoiceTurn).not.toHaveBeenCalled()
+
+    expect(forced.persist()).toEqual({ persistedMessageId: 'voice-msg-rtc-force' })
+    expect(boundary.recordVoiceTurn.mock.calls.map(([arg]) => `${arg.role}:${arg.text}`)).toEqual([
+      'assistant:稍等一下'
+    ])
+    await forced.close()
+  })
+
+  it('awaits pending WS user transcript before committing submit_work acknowledgment and falls back after timeout', async () => {
+    const order: string[] = []
+    boundary.recordVoiceTurn.mockImplementation((input: { role: string; text: string; turnId: string }) => {
+      order.push(`voice:${input.role}:${input.text}`)
+      return { messageId: `vt-${input.turnId}` }
+    })
+    boundary.dispatchCommand.mockImplementation(async (input: { userMessageParts: Array<{ text: string }> }) => {
+      order.push(`task:${input.userMessageParts[0].text}`)
+      return { mode: 'started', reservedMessages: [{ id: 'assistant-run-2', role: 'assistant' }] }
+    })
+
+    const session = createRealtimeSession(
+      { ...openai, sessionId: 'ws-wait-user', topicId: 'agent-session:ws-wait-user' },
+      vi.fn()
+    )
+    const [, socket] = await Promise.all([session.connect(false), readySocket()])
+    socket.receive({ type: 'input_audio_buffer.committed', item_id: 'u-pending' })
+
+    const workPromise = session.work({
+      action: 'submit',
+      instruction: 'Check CI status',
+      acknowledgment: '好的，我马上去查 CI 状态。',
+      mode: 'follow-up'
+    })
+    await Promise.resolve()
+    expect(boundary.recordVoiceTurn).not.toHaveBeenCalled()
+    expect(boundary.dispatchCommand).not.toHaveBeenCalled()
+
+    socket.receive({
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'u-pending',
+      transcript: '帮我查一下 CI 状态'
+    })
+    await workPromise
+
+    expect(order).toEqual([
+      'voice:user:帮我查一下 CI 状态',
+      'voice:assistant:好的，我马上去查 CI 状态。',
+      'task:Check CI status'
+    ])
+    await session.close()
+
+    order.length = 0
+    const previousSockets = boundary.sockets.length
+    const timeoutSession = createRealtimeSession(
+      { ...openai, sessionId: 'ws-wait-timeout', topicId: 'agent-session:ws-wait-timeout' },
+      vi.fn()
+    )
+    const connectPromise = timeoutSession.connect(false)
+    await vi.waitFor(() => {
+      expect(boundary.sockets.length).toBeGreaterThan(previousSockets)
+      expect(boundary.sockets.at(-1)?.sent.length).toBeGreaterThan(0)
+    })
+    const timeoutSocket = boundary.sockets.at(-1)!
+    timeoutSocket.receive({ type: 'session.updated' })
+    await connectPromise
+    vi.useFakeTimers()
+    try {
+      timeoutSocket.receive({ type: 'input_audio_buffer.committed', item_id: 'u-stuck' })
+      const timeoutWork = timeoutSession.work({
+        action: 'submit',
+        instruction: 'Check deploy status',
+        acknowledgment: '好的，我马上去查部署。',
+        mode: 'follow-up'
+      })
+      await vi.advanceTimersByTimeAsync(500)
+      await timeoutWork
+    } finally {
+      vi.useRealTimers()
+    }
+    await timeoutSession.close()
+
+    expect(order).toEqual(['voice:assistant:好的，我马上去查部署。', 'task:Check deploy status'])
+  })
+
   it('persists only unpersisted and split WebRTC turns on unexpected teardown and retries failures cleanly', async () => {
     const sessionId = 'agent-sess-crash'
     const rtcSession = createRealtimeSession(

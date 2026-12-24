@@ -342,8 +342,11 @@ export class VoiceSessionService extends BaseService {
     return this.requireRealtime(owner, input.sessionId).work(input)
   }
 
-  recordRealtimeTurn(owner: VoiceOwner, { sessionId, turn }: InputFor<'ai.voice.realtime.turn'>): void {
-    this.requireRealtime(owner, sessionId).recordTurn(turn)
+  recordRealtimeTurn(
+    owner: VoiceOwner,
+    { sessionId, turn, pendingSequence }: InputFor<'ai.voice.realtime.turn'>
+  ): void {
+    this.requireRealtime(owner, sessionId).recordTurn(turn, pendingSequence)
   }
 
   async endRealtime(

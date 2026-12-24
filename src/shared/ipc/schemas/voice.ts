@@ -271,7 +271,10 @@ export const voiceRequestSchemas = {
     })
   }),
   'ai.voice.realtime.turn': defineRoute({
-    input: session.extend({ turn: realtimeTurn }),
+    input: session.extend({
+      turn: realtimeTurn,
+      pendingSequence: z.number().int().nonnegative().optional()
+    }),
     output: z.void()
   }),
   'ai.voice.realtime.end': defineRoute({
