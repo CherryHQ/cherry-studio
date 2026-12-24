@@ -1,11 +1,59 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import type { ResolvedMenuItem } from '@shared/types/command'
-import type { CommandId } from '@shared/utils/command'
-
-import { toElectronMenuTemplate } from '../nativeMenuAdapter'
+import { type NativeMenuItem, toElectronMenuTemplate } from '../nativeMenuAdapter'
 
 describe('toElectronMenuTemplate', () => {
+  it.each(['darwin', 'win32', 'linux'] as const)('shows disabled reasons in native menus on %s', (platform) => {
+    const reason = 'This reply has no text to edit.'
+    const template = toElectronMenuTemplate(
+      [
+        { type: 'custom', label: 'Edit', enabled: false, disabledReason: reason, click: vi.fn() },
+        {
+          type: 'submenu',
+          label: 'Topic',
+          enabled: false,
+          disabledReason: 'Read only',
+          children: [
+            {
+              type: 'command',
+              command: 'topic.rename',
+              label: 'Rename',
+              enabled: false,
+              disabledReason: 'A & B',
+              shortcutLabel: ''
+            }
+          ]
+        }
+      ],
+      { platform, executeCommand: vi.fn() }
+    )
+
+    const mac = platform === 'darwin'
+    expect(template).toMatchObject([
+      { label: mac ? 'Edit' : `Edit — ${reason}`, enabled: false, toolTip: reason },
+      {
+        label: mac ? 'Topic' : 'Topic — Read only',
+        enabled: false,
+        toolTip: 'Read only',
+        submenu: [{ label: mac ? 'Rename' : 'Rename — A && B', enabled: false, toolTip: 'A & B' }]
+      }
+    ])
+  })
+
+  it('leaves labels intact unless an explicitly disabled item has a nonblank reason', () => {
+    const item = { type: 'custom', label: 'Edit', click: vi.fn() } as const
+    const template = toElectronMenuTemplate(
+      [
+        { ...item, enabled: true, disabledReason: 'Unavailable' },
+        { ...item, disabledReason: 'Unavailable' },
+        { ...item, enabled: false },
+        { ...item, enabled: false, disabledReason: '   ' }
+      ],
+      { platform: 'win32', executeCommand: vi.fn() }
+    )
+    expect(template.map(({ label }) => label)).toEqual(['Edit', 'Edit', 'Edit', 'Edit'])
+  })
+
   it('maps command items to Electron menu options', () => {
     const executeCommand = vi.fn()
     const template = toElectronMenuTemplate(
@@ -41,7 +89,7 @@ describe('toElectronMenuTemplate', () => {
 
   it('preserves separators, checkbox state, roles, custom items, and nested submenus', () => {
     const customClick = vi.fn()
-    const items: ResolvedMenuItem<CommandId>[] = [
+    const items: NativeMenuItem[] = [
       { type: 'separator' },
       {
         type: 'submenu',

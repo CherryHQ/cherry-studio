@@ -17,8 +17,11 @@ import {
   type TaskState
 } from '@earendil-works/pi-durable'
 
-import { decodeEntry, needsReopen, type HistoryEntry } from '@cherrystudio/agent-behavior'
 import { runtimeId, type ThreadId } from '@cherrystudio/agent-runtime'
+
+import { needsReopen } from './behavior/core/driver/lifecycle'
+import { decodeEntry } from './behavior/core/entryCodec'
+import type { HistoryEntry } from './behavior/core/facts'
 
 const ctx = BACKGROUND_CONTEXT
 
@@ -110,12 +113,14 @@ async function needsBehaviorRecovery(storage: Storage, id: ConversationId) {
 
 export async function readDurableWork(
   storage: Storage,
-  hasProductHost: (root: ThreadId) => boolean = () => true
+  hasProductHost: (root: ThreadId) => boolean = () => true,
+  scope: 'all' | 'resume' = 'all'
 ): Promise<DurableRecoveryWork> {
   const archives = new Set<ConversationId>()
   const behavior = new Set<ConversationId>()
   const legacyBehavior: ThreadId[] = []
-  const ids = new Set<ConversationId>()
+  const taskConversations = new Set<ConversationId>()
+  const submissionConversations = new Set<ConversationId>()
   const pinnedModels: { conversation: ConversationId; model: ModelRef }[] = []
   const abandoned = new Set<TaskId>()
   for (const status of nonterminalTaskStates) {
@@ -123,7 +128,7 @@ export async function readDurableWork(
     do {
       const page = await storage.scanTasks({ status }, 128, cursor, ctx)
       for (const task of page.items) {
-        ids.add(task.conversationId)
+        taskConversations.add(task.conversationId)
         if (task.kind === GenerationTask.definition.name || task.kind === CompactionTask.definition.name) {
           const checkpoint = task.state.checkpoint as GenerationCheckpoint | CompactionCheckpoint | undefined
           const model =
@@ -140,11 +145,13 @@ export async function readDurableWork(
       cursor = page.next
     } while (cursor)
   }
+  // A queued submission needs the next input, not a host at startup. Tasks and archives are scanned separately.
   for (const status of ['queued', 'placed'] as const) {
+    if (scope === 'resume' && status === 'queued') continue
     let cursor: Cursor | undefined
     do {
       const page = await storage.scanSubmissions({ status }, 128, cursor, ctx)
-      for (const record of page.items) ids.add(record.conversationId)
+      for (const record of page.items) submissionConversations.add(record.conversationId)
       cursor = page.next
     } while (cursor)
   }
@@ -195,8 +202,10 @@ export async function readDurableWork(
     roots.set(thread, root)
     return root
   }
-  for (const id of ids) await resolve(id, false)
+  for (const id of taskConversations) await resolve(id, false)
   const executingRoots = new Set(roots.values())
+  // Submissions survive failed runs. Only live tasks require the original execution settings.
+  for (const id of submissionConversations) await resolve(id, false)
   for (const id of legacyBehavior) await resolve(Number(id) as ConversationId, false)
   for (const id of behavior) {
     // A behavior hint can outlive the goal or child that recorded it until the next clean close.

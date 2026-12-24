@@ -140,15 +140,11 @@ afterEach(async () => {
 })
 
 describe('CherryCloudNotificationService', () => {
-  it('starts notifications when a GLOBAL account signs in again in CN', async () => {
+  it('starts notifications for a global account too', async () => {
     edition.current = 'global'
     reply('/api/v1/notifications/stream', eventStream().response)
     await start()
-    expect(requestedPaths()).toEqual([])
 
-    edition.current = 'cn'
-    status = signedIn('account-2')
-    statusListener?.(status)
     await vi.waitFor(() => expect(requestedPaths()).toEqual(['/api/v1/notifications/stream']))
   })
 
@@ -708,6 +704,7 @@ describe('Cherry Cloud notification credential rotation', () => {
       if (response) return typeof response === 'function' ? response(init) : response
       if (path === accountPath) return account()
       if (path === '/v1/models?limit=1000&catalog=full') return json({ data: [] })
+      if (path === '/v1/gateway/models') return json({ data: [] })
       if (path === '/api/v1/account/plans') {
         return json({ measured_at: '2030-01-02T03:00:00Z', entitlements: [], available_plans: [] })
       }

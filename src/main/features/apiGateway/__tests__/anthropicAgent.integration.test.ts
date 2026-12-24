@@ -26,6 +26,7 @@ import { modelService } from '@data/services/ModelService'
 import '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { AiService } from '@main/ai/AiService'
+import { clearOutboundMediaVariantCacheForTest } from '@main/ai/messages/outboundMediaBudget'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { createPiGatewayModelBinding } from '@main/ai/runtime/piDurable/gatewayModelBinding'
 import { loadPiApiStreamSimple } from '@main/ai/runtime/piDurable/piSdk'
@@ -40,10 +41,10 @@ import type { ApiGatewayService } from '../ApiGatewayService'
 import { createGatewayObjectTransports } from '../objectStream'
 import { processMessage } from '../proxyStream'
 import { AGENT_CONTINUATION_TEXT } from '../utils/agentContinuation'
-import { OMITTED_HISTORY_IMAGE_TEXT } from '../utils/imageHistoryBudget'
 
 const mocks = vi.hoisted(() => ({
   internal: true,
+  activeTurn: true,
   sessionId: 'agent-session',
   transport: vi.fn<typeof fetch>(),
   manager: undefined as AiStreamManager | undefined,
@@ -61,6 +62,7 @@ vi.mock('@application', async () => {
     ApiGatewayService: {
       isInternalRequest: () => mocks.internal,
       getAgentSessionId: () => (mocks.internal ? mocks.sessionId : undefined),
+      getCredentialScope: () => undefined,
       createAgentObjectTransports: (input: Parameters<ApiGatewayService['createAgentObjectTransports']>[0]) => {
         const requestHeaders = new Headers()
         for (const [name, value] of Object.entries(input.headers ?? {})) {
@@ -78,14 +80,16 @@ vi.mock('@application', async () => {
             onRetryEvent: input.onRetryEvent,
             onModelTransportFailure: input.onModelTransportFailure,
             resolveUsage: () =>
-              mocks.internal
+              mocks.internal && mocks.activeTurn
                 ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null }
                 : undefined
           }
         })
       },
       resolveAgentSessionUsage: () =>
-        mocks.internal ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null } : undefined
+        mocks.internal && mocks.activeTurn
+          ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null }
+          : undefined
     }
   }
   return mockApplicationFactory(overrides)
@@ -179,6 +183,7 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
   beforeEach(() => {
     BaseService.resetInstances()
     mocks.internal = true
+    mocks.activeTurn = true
     mocks.sessionId = 'agent-session'
     mocks.manager = new AiStreamManager()
     mocks.ai = new AiService()
@@ -327,6 +332,37 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     expect(body.cache_control).toBeUndefined()
     expect(body.tools?.[0].cache_control).toBeUndefined()
     expect(Array.isArray(body.system) && body.system[1].cache_control).toBeUndefined()
+  })
+
+  it('keeps Command Code sessions across HTTP and Pi Durable without active usage', async () => {
+    mocks.activeTurn = false
+    dbh.db
+      .update(userProviderTable)
+      .set({ presetProviderId: 'commandcode' })
+      .where(eq(userProviderTable.providerId, 'wire'))
+      .run()
+    addModel(cacheModelId, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    mocks.transport.mockImplementation(async () => anthropicResponse(false))
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'other-session', name: 'Other', workspaceId: 'agent-workspace', orderKey: 'a1' })
+      .run()
+    prepareClaudeBranch('other-session', '/workspace/.claude')
+    for (const sessionId of ['agent-session', 'other-session']) {
+      mocks.sessionId = sessionId
+      await request([{ role: 'user', content: 'Hi' }], false, { model: 'wire:' + cacheModelId })
+      const binding = await createPiGatewayModelBinding(
+        { sessionId },
+        providerService.getByProviderId('wire'),
+        modelService.getByKey('wire', cacheModelId)
+      )
+      const context = normalizeContext({ messages: [{ role: 'user', content: 'Hi', timestamp: 1 }] })
+      const result = await binding.modelRuntime.streamSimple(binding.model, context, {}).result()
+      expect(result.stopReason).toBe('stop')
+    }
+    expect(
+      mocks.transport.mock.calls.map(([, init]) => new Headers(init?.headers).get('CommandCode-Session-Id'))
+    ).toEqual(['agent-session', 'agent-session', 'other-session', 'other-session'])
   })
 
   it('applies configured 1h cache ttl to Pi Durable anthropic-messages breakpoints through object transport', async () => {
@@ -644,7 +680,13 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       dbh.db
         .update(userProviderTable)
         .set({
-          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://openai.test/v1', adapterFamily } }
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+              baseUrl: 'https://openai.test/v1',
+              adapterFamily,
+              ...(adapterFamily === 'openai' ? { dialect: { developerRole: true } } : {})
+            }
+          }
         })
         .where(eq(userProviderTable.providerId, 'wire'))
         .run()
@@ -726,6 +768,19 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     'handles a Responses developer-role repair for $scenario',
     async ({ message, param, retry, rejectAgain, external }) => {
       const model = 'o3'
+      dbh.db
+        .update(userProviderTable)
+        .set({
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+              baseUrl: 'https://openai.test/v1',
+              adapterFamily: 'openai',
+              dialect: { developerRole: true }
+            }
+          }
+        })
+        .where(eq(userProviderTable.providerId, 'wire'))
+        .run()
       addModel(model, ENDPOINT_TYPE.OPENAI_RESPONSES)
       mocks.internal = !external
       const sent: Array<{
@@ -892,7 +947,13 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       dbh.db
         .update(userProviderTable)
         .set({
-          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://openai.test/v1', adapterFamily } }
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+              baseUrl: 'https://openai.test/v1',
+              adapterFamily,
+              ...(adapterFamily === 'openai' ? { dialect: { developerRole: true } } : {})
+            }
+          }
         })
         .where(eq(userProviderTable.providerId, 'wire'))
         .run()
@@ -1162,10 +1223,7 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
         thinking: { type: 'disabled' },
         tool_choice: toolChoice
       })
-      if (toolChoice.type === 'none') {
-        expect(body.tools).toBeUndefined()
-        expect(body.tool_choice).toBeUndefined()
-      } else expect(body.tool_choice).toMatchObject(toolChoice)
+      expect(body.tool_choice).toMatchObject(toolChoice)
     }
   )
 
@@ -1453,19 +1511,25 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       expect(data.length * 6).toBeGreaterThan(20 * 1024 * 1024)
     })
 
-    const image = () => ({
+    const isBudgetPlaceholder = (text: unknown): boolean =>
+      typeof text === 'string' && text.startsWith('[media omitted from this request to fit budget;')
+    const image = (payload = data) => ({
       type: 'image' as const,
-      source: { type: 'base64' as const, media_type: 'image/png' as const, data }
+      source: { type: 'base64' as const, media_type: 'image/png' as const, data: payload }
     })
     const sentImages = () => sentBlocks.filter((block) => block.type === 'image')
-    const placeholders = () => sentBlocks.filter((block) => block.text === OMITTED_HISTORY_IMAGE_TEXT)
+    const placeholders = () => sentBlocks.filter((block) => isBudgetPlaceholder(block.text))
     const send = (history: MessageParam[]) =>
       request(history, false, { model: 'wire:vision-model', thinking: { type: 'disabled' } })
 
     it.each([
-      { internal: true, keptImages: 2 },
-      { internal: false, keptImages: 6 }
-    ])('bounds replayed tool images only for internal Agent requests (internal: $internal)', async (scenario) => {
+      {
+        internal: true,
+        expectedTypes: ['image/jpeg', 'image/jpeg', 'image/jpeg', 'image/jpeg', 'image/jpeg', 'image/jpeg']
+      },
+      { internal: false, expectedTypes: ['image/png', 'image/png', 'image/png', 'image/png', 'image/png', 'image/png'] }
+    ])('compacts replayed PNG images only for internal Agent requests (internal: $internal)', async (scenario) => {
+      clearOutboundMediaVariantCacheForTest()
       mocks.internal = scenario.internal
       const history: MessageParam[] = [{ role: 'user', content: 'Inspect the screenshots' }]
       for (let index = 0; index < 6; index++) {
@@ -1478,9 +1542,44 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
 
       await send(history)
 
-      expect(sentImages()).toHaveLength(scenario.keptImages)
-      expect(placeholders()).toHaveLength(6 - scenario.keptImages)
+      expect(sentImages().map((block) => block.source?.media_type)).toEqual(scenario.expectedTypes)
+      expect(placeholders()).toHaveLength(0)
     })
+
+    it.each([
+      { internal: true, keptImages: 7, omittedImages: 15 },
+      { internal: false, keptImages: 22, omittedImages: 0 }
+    ])(
+      'bounds replayed tool images by count only for internal Agent requests (internal: $internal)',
+      async (scenario) => {
+        clearOutboundMediaVariantCacheForTest()
+        mocks.internal = scenario.internal
+        const smallPng = (
+          await sharp({ create: { width: 16, height: 16, channels: 3, background: '#ff0000' } })
+            .png()
+            .toBuffer()
+        ).toString('base64')
+        const history: MessageParam[] = [{ role: 'user', content: 'Inspect all screenshots' }]
+        for (let index = 0; index < 22; index++) {
+          const id = `read-${index}`
+          history.push(
+            {
+              role: 'assistant',
+              content: [{ type: 'tool_use', id, name: 'read', input: { path: `/tmp/s-${index}.png` } }]
+            },
+            { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [image(smallPng)] }] }
+          )
+        }
+
+        await send(history)
+
+        expect(sentImages()).toHaveLength(scenario.keptImages)
+        expect(placeholders()).toHaveLength(scenario.omittedImages)
+        if (scenario.omittedImages > 0) {
+          expect(placeholders()[0].text).toContain('Original file preserved at "/tmp/s-0.png"')
+        }
+      }
+    )
 
     it.each([
       { internal: true, mediaType: 'image/jpeg' },
@@ -1581,7 +1680,7 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       expect(sent.at(-1)).toMatchObject({ role: 'user' })
       const parts = sent.flatMap((message) => (Array.isArray(message.content) ? (message.content as SentBlock[]) : []))
       expect(parts.filter((part) => part.type === 'image_url')).toHaveLength(6)
-      expect(parts.filter((part) => part.text === OMITTED_HISTORY_IMAGE_TEXT)).toHaveLength(0)
+      expect(parts.filter((part) => isBudgetPlaceholder(part.text))).toHaveLength(0)
     })
   })
 

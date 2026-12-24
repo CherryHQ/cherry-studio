@@ -4,7 +4,7 @@ Status: proposed
 
 English | [中文](2026-10-31-scheduled-tasks-page.zh.md)
 
-Partially superseded by [Scheduled task background runs](2026-12-05-scheduled-task-background-runs.md): every task conversation is listed with ordinary Agent conversations, the heartbeat exclusion ends with the heartbeat, and the page becomes a management page that embeds no conversation.
+Partially superseded by [Scheduled task background runs](../../implemented/feature/2026-12-05-scheduled-task-background-runs.md): every task conversation is listed with ordinary Agent conversations, the heartbeat exclusion ends with the heartbeat, and the page becomes a management page that embeds no conversation.
 
 ## Problem
 
@@ -200,6 +200,7 @@ For new installations, place the default entry near Chat and Agents through the 
 For upgrades, add it once to `ui.sidebar_shortcut`, preserving pinned entries and their relative order.
 Use the existing Preference and seeding version journal; never replace the whole configuration or reinsert a user-removed entry on every launch.
 `ui.sidebar.favorites` is a legacy migration source, not the current shortcut preference. Do not treat changing that old default as sufficient.
+[Sidebar pins only core entries by default](../../implemented/feature/2026-12-22-sidebar-default-core-entries.md) later removed the new-install pin and the upgrade seeder; the entry stays available from the Launchpad.
 `preferenceSchemas.ts` is generated; update its source definitions and run the existing generator.
 
 ### Shared form and compatible entry points

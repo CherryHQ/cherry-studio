@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import { createSelectionReferenceToken } from '@renderer/components/composer/selectionReferenceToken'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
+import { DiffLane } from '@renderer/services/agentDiff'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
 import {
@@ -58,7 +59,12 @@ const mocks = vi.hoisted(() => {
       }
     ]
   })
-  const capturedDiffProps: Array<{ fileDiff: FileDiffMetadata; options: Record<string, unknown> }> = []
+  const capturedDiffProps: Array<{
+    fileDiff: FileDiffMetadata
+    options: Record<string, unknown>
+    lineAnnotations?: Array<{ side: string; lineNumber: number; metadata?: unknown }>
+    selectedLines?: unknown
+  }> = []
   return {
     poolInstances,
     getActiveTheme: () => activeTheme,
@@ -121,11 +127,17 @@ vi.mock('@pierre/diffs/react', () => {
     FileDiff: (props: {
       fileDiff: FileDiffMetadata
       options: Record<string, unknown>
-      lineAnnotations?: Array<{ side: string; lineNumber: number }>
+      lineAnnotations?: Array<{ side: string; lineNumber: number; metadata?: unknown }>
+      selectedLines?: unknown
       renderAnnotation?: (annotation: unknown, diff: FileDiffMetadata) => React.ReactNode
     }) => {
-      mocks.capturedDiffProps.push({ fileDiff: props.fileDiff, options: props.options })
-      const annotation = props.lineAnnotations?.[0]
+      mocks.capturedDiffProps.push({
+        fileDiff: props.fileDiff,
+        options: props.options,
+        lineAnnotations: props.lineAnnotations,
+        selectedLines: props.selectedLines
+      })
+      const annotations = props.lineAnnotations ?? []
       const targetLine = firstAdditionLineNumber(props.fileDiff)
       return (
         <div data-testid="mock-pierre-file-diff" data-diff-style={String(props.options.diffStyle)}>
@@ -144,7 +156,11 @@ vi.mock('@pierre/diffs/react', () => {
               Trigger gutter comment
             </button>
           ) : null}
-          {annotation && props.renderAnnotation ? props.renderAnnotation(annotation, props.fileDiff) : null}
+          {props.renderAnnotation
+            ? annotations.map((annotation, idx) => (
+                <div key={idx}>{props.renderAnnotation?.(annotation, props.fileDiff)}</div>
+              ))
+            : null}
         </div>
       )
     }
@@ -248,6 +264,22 @@ describe('StyledDiffView', () => {
     mocks.parseDiffFromFile.mockImplementation(mocks.defaultParseDiffFromFile)
     mocks.parsePatchFiles.mockClear()
     mocks.translation = undefined
+  })
+
+  it('reuses a completed worker parse only for the same recorded file version', async () => {
+    const source = { kind: 'patch' as const, filePath: 'a', patch: '@@' + 'x'.repeat(20000) }
+    const fileDiff = mocks.parsePatchFiles(source.patch)[0].files[0]
+    using run = vi
+      .spyOn(DiffLane.prototype, 'run')
+      .mockResolvedValue([{ fileDiff, hasDeletionFileLines: true, hasAdditionFileLines: true }])
+    const version = {}
+    const first = render(<StyledDiffView source={source} contentVersion={version} />)
+    await waitFor(() => expect(mocks.capturedDiffProps.length).toBeGreaterThan(0))
+    first.unmount()
+    const next = render(<StyledDiffView source={source} contentVersion={version} />)
+    expect(run).toHaveBeenCalledTimes(1)
+    next.rerender(<StyledDiffView source={{ ...source, patch: source.patch + 'y' }} contentVersion={{}} />)
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(2))
   })
 
   it.each([
@@ -544,6 +576,51 @@ describe('StyledDiffView', () => {
     expect(headers).toHaveLength(2)
     expect(headers[0]).toHaveTextContent('"index":1,"total":2')
     expect(headers[1]).toHaveTextContent('"index":2,"total":2')
+  })
+
+  it('forwards external lineAnnotations, renderAnnotation, and onGutterAction and clears empty annotations explicitly', () => {
+    const onGutterAction = vi.fn()
+    const source = {
+      kind: 'patch' as const,
+      filePath: 'src/app.ts',
+      patch:
+        'diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1,2 +1,2 @@\n const a = 1\n-const b = 2\n+const b = 3\n'
+    }
+
+    const { rerender } = render(
+      <StyledDiffView<{ id: string; text: string }>
+        source={source}
+        lineDiffType="word-alt"
+        enableLineSelection
+        lineAnnotations={[{ side: 'additions', lineNumber: 2, metadata: { id: 'c1', text: 'External note' } }]}
+        renderAnnotation={(annotation) => <span data-testid="external-annotation">{annotation.metadata.text}</span>}
+        onGutterAction={onGutterAction}
+      />
+    )
+
+    expect(screen.getByTestId('external-annotation')).toHaveTextContent('External note')
+    expect(mocks.capturedDiffProps.at(-1)?.options.enableLineSelection).toBe(true)
+    expect(mocks.capturedDiffProps.at(-1)?.options.lineDiffType).toBe('word-alt')
+    expect(mocks.capturedDiffProps.at(-1)?.selectedLines).toBeUndefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger gutter comment' }))
+    expect(onGutterAction).toHaveBeenCalledWith({
+      start: 2,
+      end: 2,
+      side: 'additions',
+      endSide: 'additions'
+    })
+
+    rerender(
+      <StyledDiffView<{ id: string; text: string }>
+        source={source}
+        lineAnnotations={[]}
+        renderAnnotation={(annotation) => <span data-testid="external-annotation">{annotation.metadata.text}</span>}
+        onGutterAction={onGutterAction}
+      />
+    )
+    expect(screen.queryByTestId('external-annotation')).not.toBeInTheDocument()
+    expect(mocks.capturedDiffProps.at(-1)?.lineAnnotations).toEqual([])
   })
 })
 

@@ -78,12 +78,20 @@ export const terminalHandlers: IpcHandlersFor<typeof terminalRequestSchemas> = {
       operationId
     )
   },
-  'terminal.stop': async ({ ref, operationId, controlRevision, cancelRevision }, { senderId }) => {
+  'terminal.stop': async ({ ref, operationId, controlRevision, cancelRevision, onlyIfIdle }, { senderId }) => {
     owner(senderId)
     const target = resourceRef(ref)
     return service().mutate(
       target,
-      { kind: 'stop', id: target.id, actor: { kind: 'user' }, controlRevision, cancelRevision, reason: 'user' },
+      {
+        kind: 'stop',
+        id: target.id,
+        actor: { kind: 'user' },
+        controlRevision,
+        cancelRevision,
+        onlyIfIdle,
+        reason: 'user'
+      },
       operationId
     )
   }

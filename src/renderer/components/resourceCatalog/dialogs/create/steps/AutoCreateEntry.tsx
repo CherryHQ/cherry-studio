@@ -51,7 +51,6 @@ export function AutoCreateEntry({
           avatarClassName="rounded-[28%]"
           disabled={disabled}
           onPendingChange={onImagePendingChange}
-          showQuickPresets
         />
       </div>
       <TextInputField

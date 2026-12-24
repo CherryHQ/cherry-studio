@@ -35,6 +35,7 @@
 | [Agent Lifecycle](./references/ai/agent-lifecycle.md) | Agent lifecycle command ownership, atomic archive and restore, schedule recovery, purge, and backup quiescing |
 | [Agent Loop](./references/ai/agent-loop.md) | The Agent class wrapping single-pass AI SDK streaming with composeHooks-merged hook contributions and error semantics |
 | [Agent Prompt Layers](./references/ai/agent-prompt-layers.md) | Precedence and lifecycle of agent prompt sources — System Prompt, workspace system.md, SOUL.md persona, and variables |
+| [Agent Runtime Packages](./references/ai/agent-runtime-packages.md) | Developer reference for @cherrystudio/agent-runtime* packages — unified AgentRuntime lifecycle, open-time configuration, measured RuntimeCapabilities, MCP resume policy, and per-harness adapters |
 | [Agent Session Architecture](./references/ai/agent-session-architecture.md) | End-to-end Agent Session architecture — Product vs. Harness Thread ownership, schema, transition policy, handoff, scoped autoGC, and module boundaries |
 | [Agent Session Fork](./references/ai/agent-session-fork.md) | Native Agent history operations — service ownership, opaque checkpoints, workspace handling, publication, and recovery |
 | [Agent Session Runtime](./references/ai/agent-session-runtime.md) | Host/driver split for agent sessions — turn lifecycle, follow-up queue, resume tokens, and shared prompt materializer |
@@ -186,7 +187,7 @@
 | [Handler Authoring](./references/job-and-scheduler/handler-authoring.md) | Writing a JobHandler — onInit registration timing, minimal echo example, and JobRegistry type binding |
 | [Migration Checklist](./references/job-and-scheduler/migration-checklist.md) | Per-handler checklist for migrating existing background services to JobManager — recovery, queues, tests, data moves |
 | [Job & Scheduler — Architecture Overview](./references/job-and-scheduler/overview.md) | Job and scheduler architecture — two-service split, DB-driven dispatch, six-state machine, and startup recovery |
-| [Scheduled tasks page](./references/job-and-scheduler/scheduled-tasks-page.md) | Scheduled tasks page navigation, conversation selection, pagination, and upgrade behavior |
+| [Scheduled tasks page](./references/job-and-scheduler/scheduled-tasks-page.md) | Scheduled tasks page navigation, recent runs, task detail, run process, bound-conversation status, pagination, and upgrade behavior |
 | [Scheduler Usage — Decision Tree](./references/job-and-scheduler/scheduler-usage.md) | Decision tree for choosing JobManager, SchedulerService, BaseService.registerInterval, or a raw timer |
 
 ### Knowledge
@@ -236,6 +237,12 @@
 | [Runtime probes](./references/mini-app/probes.md) | The runtime measurements behind the sandbox — WebRTC escape, Web Storage ceiling, TransformStream terminal callbacks, host-cache reuse — recorded in enough detail to rebuild each probe when Electron moves |
 | [Sandbox](./references/mini-app/sandbox.md) | What a mini app cannot do — blocked Web Storage, default-deny network, CORS on own files, navigation and popups — and what to use instead |
 | [Theming](./references/mini-app/theming.md) | Matching Cherry's look from a mini app — the served /__cherry/theme.css, the stable CSS variable contract, dark mode, fonts and Tailwind mapping |
+
+### Plugin
+
+| Document | Description |
+|----------|-------------|
+| [Plugin dependencies](./references/plugin/README.md) | How VCS and GitHub declare host-provided modules, plugin dependencies, and development tools |
 
 ### Process Manager
 

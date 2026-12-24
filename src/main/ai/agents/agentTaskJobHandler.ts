@@ -19,14 +19,14 @@ import type { DbOrTx } from '@data/db/types'
 import {
   agentTaskRunFactsFromJob,
   agentTaskRunOutcomeFromJob,
-  agentTaskRunService,
-  isHeartbeatTaskInput
+  agentTaskRunService
 } from '@data/services/AgentTaskRunService'
 import { agentTaskService, writeCircuitBreakerPaused } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
 import type { JobHandler, JobMissEvent } from '@main/core/job/types'
+import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
 
 import { publishScheduledTaskResult } from './agentTaskNotification'
@@ -82,10 +82,11 @@ function recordRunQueued(snapshot: JobSnapshot): void {
   writeRunAudit('enqueue', snapshot.id, (tx) => agentTaskRunService.recordQueuedTx(tx, facts))
 }
 
-function recordRunStarted(job: JobSnapshot): void {
+/** A failed audit write lets the run start: the audit observes runs and never blocks one. */
+function recordRunStarted(job: JobSnapshot): 'started' | 'coalesced' {
   const facts = agentTaskRunFactsFromJob(job)
-  if (!facts) return
-  writeRunAudit('start', job.id, (tx) => agentTaskRunService.recordStartedTx(tx, facts, Date.now()))
+  if (!facts) return 'started'
+  return writeRunAudit('start', job.id, (tx) => agentTaskRunService.recordStartedTx(tx, facts, Date.now())) ?? 'started'
 }
 
 function recordRunSettled(jobId: string): void {
@@ -99,7 +100,6 @@ function recordRunSettled(jobId: string): void {
 
 function recordRunsMissed(event: JobMissEvent): void {
   const template = jobScheduleService.getById(event.scheduleId)?.jobInputTemplate
-  if (isHeartbeatTaskInput(template)) return
   const agentId =
     typeof template === 'object' && template !== null ? (template as { agentId?: unknown }).agentId : undefined
   if (typeof agentId !== 'string') return
@@ -144,10 +144,17 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
     // The row is already `running` here; publish so open task lists leave the
     // previous run's state. JobContext carries no scheduleId — resolve the row.
     const job = jobService.getById(ctx.jobId)
-    if (job) recordRunStarted(job)
+    const start = job ? recordRunStarted(job) : 'started'
     const scheduleId = job?.scheduleId
     if (scheduleId) {
       agentTaskService.notifyRunChange(scheduleId, ctx.jobId, 'projection')
+    }
+    if (start === 'coalesced') {
+      return {
+        kind: 'skipped',
+        result: 'Skipped (another run is running)',
+        reasonCode: AGENT_TASK_RUN_COALESCED_REASON
+      }
     }
     return await runAgentTask(ctx)
   },
@@ -165,9 +172,11 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
         .withWriteTx((tx) =>
           agentTaskService.completeMissedRunTx(tx, event.scheduleId!, event.jobId, Date.now(), event.output)
         )
+      application.get('AgentJobsService').releaseRunSession(event.jobId)
     }
+    // Settling moves the run into or out of filtered run lists, such as the problems list.
     if (event.scheduleId) {
-      agentTaskService.notifyRunChange(event.scheduleId, event.jobId, 'projection')
+      agentTaskService.notifyRunChange(event.scheduleId, event.jobId, 'membership')
     }
     if (event.scheduleId) {
       try {
@@ -180,7 +189,9 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
     // Captured once — closure capture would lose the narrowing above.
     const scheduleId = event.scheduleId
 
-    const recent = jobService.listRecentTerminalByScheduleId(scheduleId, RECENT_TERMINAL_WINDOW)
+    const recent = jobService.listRecentTerminalByScheduleId(scheduleId, RECENT_TERMINAL_WINDOW, {
+      excludeOutputReasonCode: AGENT_TASK_RUN_COALESCED_REASON
+    })
     if (recent.length < RECENT_TERMINAL_WINDOW) return
     if (!recent.every((j) => j.status === 'failed')) return
 
@@ -189,9 +200,8 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
       window: RECENT_TERMINAL_WINDOW
     })
     try {
-      // Pause and mark in one transaction: a heartbeat sync landing between a
-      // separate pause commit and marker write would re-arm the schedule. The
-      // post-commit timer sync disposes the armed timer (same two-step pattern
+      // Pause and mark in one transaction, so no schedule write lands between
+      // the pause and its marker. The post-commit timer sync disposes the armed timer (same two-step pattern
       // as the other schedule mutations).
       application.get('DbService').withWriteTx((tx) => {
         const snapshot = jobScheduleService.getByIdTx(tx, scheduleId)

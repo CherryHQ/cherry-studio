@@ -36,12 +36,13 @@ import {
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePreference } from '@data/hooks/usePreference'
 import { preferenceService } from '@data/PreferenceService'
-import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 import {} from '@renderer/components/icons/CliIcon'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { AgentUpgradeControl } from '@renderer/components/localAgent/AgentUpgradeControl'
 import { LocalAgentModelList } from '@renderer/components/localAgent/LocalAgentModelList'
 import { modelSettingsDetailClasses } from '@renderer/components/modelSettingsStyles'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import { workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import { useDataChange, useInvalidateCache, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
@@ -99,10 +100,12 @@ const installErrorKeys = {
   unsupported: 'local_agents.install_error.unsupported',
   missing_runtime: 'local_agents.install_error.missing_runtime',
   managed_runtime: 'local_agents.install_error.managed_runtime',
+  incompatible_runtime: 'local_agents.install_error.incompatible_runtime',
+  package_resolution: 'local_agents.install_error.package_resolution',
   failed: 'local_agents.install_error.failed',
   not_detected: 'local_agents.install_error.not_detected',
   stopping: 'local_agents.install_error.stopping'
-} as const
+} as const satisfies Record<Extract<LocalAgentInstallResult, { ok: false }>['reason'], string>
 
 const uninstallErrorKeys = {
   busy: 'local_agents.uninstall_error.busy',
@@ -176,7 +179,7 @@ export function LocalAgentDirectory({
   getRowMenuItems
 }: {
   routePath?: '/app/local-agents' | '/settings/local-agents'
-  getRowMenuItems?: (id: string, tool: CodeCli | undefined, name: string) => readonly CommandContextMenuExtraItem[]
+  getRowMenuItems?: (id: string, tool: CodeCli | undefined, name: string) => readonly MenuAction[]
   renderCliConfig?: (tool: string) => ReactNode
   renderDetails?: (props: ComponentProps<typeof LocalAgentDetails>) => ReactNode
 }) {
@@ -437,15 +440,13 @@ export function LocalAgentDirectory({
             />
             <InputGroupAddon align="inline-end" className="gap-0 pr-1">
               {query && (
-                <Tooltip content={t('common.clear')}>
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={t('common.clear')}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => setQuery('')}>
-                    <X className="lucide-custom size-3 text-muted-foreground" />
-                  </InputGroupButton>
-                </Tooltip>
+                <InputGroupButton
+                  size="icon-xs"
+                  aria-label={t('common.clear')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setQuery('')}>
+                  <X className="lucide-custom size-3 text-muted-foreground" />
+                </InputGroupButton>
               )}
               <Tooltip content={t('local_agents.detect')}>
                 <InputGroupButton
@@ -531,12 +532,12 @@ export function LocalAgentDirectory({
                   const agent = e.agent
                   if (!e.preset && agent && !agent.deletedAt) {
                     menuItems.push({
-                      type: 'item',
+                      type: 'command',
                       id: `local-agent.delete.${agent.id}`,
                       label: t('common.delete'),
                       icon: <Trash2 size={14} />,
                       destructive: true,
-                      onSelect: () => void archiveAgent(agent)
+                      run: () => void archiveAgent(agent)
                     })
                   }
                   const hasMenu = menuItems.length > 0
@@ -562,11 +563,11 @@ export function LocalAgentDirectory({
                           <span className="min-w-0 truncate text-[13px] leading-5">{e.name}</span>
                         </span>
                         {unavailable ? (
-                          <Tooltip content={status} asChild>
+                          <OverflowTooltip content={status} asChild>
                             <span className="ml-1 max-w-[45%] shrink-0 truncate text-xs font-normal text-foreground-tertiary">
                               {status}
                             </span>
-                          </Tooltip>
+                          </OverflowTooltip>
                         ) : (
                           enabled &&
                           !hasMenu && (
@@ -594,8 +595,9 @@ export function LocalAgentDirectory({
                             />
                           )}
                           <CommandPopupMenu
-                            location="webcontents.context"
-                            extraItems={menuItems}
+                            location="resource.context"
+                            target={{ resourceId: e.id }}
+                            contributions={menuItems}
                             open={menuOpen}
                             onOpenChange={(open) =>
                               setOpenMenuId((current) => (open ? e.id : current === e.id ? undefined : current))
@@ -617,7 +619,10 @@ export function LocalAgentDirectory({
                     </div>
                   )
                   return hasMenu ? (
-                    <CommandContextMenu location="webcontents.context" extraItems={menuItems}>
+                    <CommandContextMenu
+                      location="resource.context"
+                      target={{ resourceId: e.id }}
+                      contributions={menuItems}>
                       {row}
                     </CommandContextMenu>
                   ) : (
@@ -1249,6 +1254,7 @@ export function LocalAgentDetails({
                     latestVersion={updateVersion}
                     upgrading={upgradeTargetVersion !== undefined}
                     disabled={busy}
+                    upgradeHint={version?.upgradeHint}
                     onUpgrade={
                       version?.canUpgrade || upgradeTargetVersion !== undefined
                         ? () => void install(version?.latest)

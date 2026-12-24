@@ -40,6 +40,7 @@ type Adopt = (root: DurableRoot, connection: PiDurableRuntimeConnection) => void
 
 export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly type = 'pi-durable'
+  readonly supportsShellTaskContinuation = true
   readonly commands = piCommandCapabilities
   private readonly backends = new Map<string, Slot>()
 

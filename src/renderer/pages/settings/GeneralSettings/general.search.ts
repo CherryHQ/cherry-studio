@@ -57,6 +57,13 @@ export const entries: SettingsSearchEntry[] = [
     aliases: ['gpu']
   },
   {
+    anchorId: 'prompt-prediction',
+    titleKey: 'agent.input.suggestions.label',
+    groupKey: 'settings.general.sections.agent',
+    descriptionKey: 'agent.input.suggestions.hint',
+    aliases: ['prompt suggestions', '下一问建议', 'Tab']
+  },
+  {
     anchorId: 'commit-attribution',
     titleKey: 'settings.general.commit_attribution.title',
     groupKey: 'settings.general.sections.agent',

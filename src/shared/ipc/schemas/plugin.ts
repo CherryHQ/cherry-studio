@@ -1,13 +1,12 @@
 import * as z from 'zod'
 
-import {
-  isValidPluginSettingKey,
-  MAX_PLUGIN_SETTING_KEY_LENGTH,
-  type PluginDescriptorSummary,
-  type PluginEventEnvelope
-} from '@cherrystudio/plugin-sdk'
+import { ComponentChangeSchema, McpComponentAccessSchema, McpServerTypeSchema } from '@shared/data/types/mcpServer'
 
 import { defineRoute } from '../define'
+
+// Storage keys include the settings namespace in the 512-character limit.
+const MAX_PLUGIN_SETTING_KEY_LENGTH = 512 - 'settings.'.length
+const reservedKeys = new Set(['__proto__', 'constructor', 'prototype'])
 
 const serializedPluginErrorSchema = z.object({
   code: z.string(),
@@ -23,6 +22,7 @@ const pluginDescriptorSummarySchema = z.object({
   installState: z.enum(['installed-enabled', 'installed-disabled', 'updating', 'uninstalling', 'uninstalled']),
   runtimeState: z.enum(['dormant', 'activating', 'active', 'draining', 'faulted', 'disposed']),
   generation: z.number().int().nonnegative(),
+  revision: z.number().int().nonnegative().optional(),
   lastError: z.string().optional()
 })
 
@@ -79,7 +79,12 @@ export const pluginCatalogItemSchema = pluginDescriptorSummarySchema.extend({
   manifestSource: z.string().optional(),
   display: pluginDisplayMetadataSchema,
   skills: z.array(pluginSkillSummarySchema),
-  mcpServers: z.array(pluginMcpServerSummarySchema),
+  mcpServers: z.array(
+    pluginMcpServerSummarySchema.extend({
+      type: McpServerTypeSchema,
+      tools: z.array(z.string()).optional()
+    })
+  ),
   diagnostics: z.array(pluginDiagnosticSchema).optional(),
   installedAt: z.number().optional(),
   updatedAt: z.number().optional()
@@ -134,7 +139,36 @@ export type LocalPluginCandidate = z.infer<typeof localPluginCandidateSchema>
 
 const settingsGenerationSchema = z.int().nonnegative()
 
+const hostCallerSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('host') }),
+  z.strictObject({
+    kind: z.literal('plugin'),
+    pluginId: z.string().min(1).max(128),
+    generation: z.int().positive()
+  })
+])
+
+export type PluginHostCaller = z.infer<typeof hostCallerSchema>
+
 export const pluginRequestSchemas = {
+  'plugin.host.call': defineRoute({
+    input: z
+      .object({
+        caller: hostCallerSchema,
+        path: z.array(z.string().min(1).max(128)).min(1).max(16),
+        input: z.unknown(),
+        callId: z.string().min(1).max(128)
+      })
+      .strict(),
+    output: z.discriminatedUnion('ok', [
+      z.object({ ok: z.literal(true), data: z.unknown() }),
+      z.object({ ok: z.literal(false), error: serializedPluginErrorSchema })
+    ])
+  }),
+  'plugin.host.cancel': defineRoute({
+    input: z.object({ callId: z.string().min(1).max(128) }).strict(),
+    output: z.object({ cancelled: z.boolean() })
+  }),
   'plugin.rpc.call': defineRoute({
     input: z
       .object({
@@ -153,6 +187,10 @@ export const pluginRequestSchemas = {
     input: z.object({ callId: z.string().min(1).max(128) }).strict(),
     output: z.object({ cancelled: z.boolean() })
   }),
+  'plugin.ui_manifest': defineRoute({
+    input: z.strictObject({ pluginId: z.string().min(1).max(128) }),
+    output: z.unknown()
+  }),
   'plugin.list': defineRoute({
     input: z.void(),
     output: z.array(pluginDescriptorSummarySchema)
@@ -168,6 +206,14 @@ export const pluginRequestSchemas = {
   'plugin.get': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
     output: pluginCatalogItemSchema.nullable()
+  }),
+  'plugin.access.get': defineRoute({
+    input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
+    output: McpComponentAccessSchema
+  }),
+  'plugin.access.patch': defineRoute({
+    input: z.object({ pluginId: z.string().min(1).max(128), change: ComponentChangeSchema }).strict(),
+    output: McpComponentAccessSchema
   }),
   'plugin.set_enabled': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128), enabled: z.boolean() }).strict(),
@@ -203,7 +249,7 @@ export const pluginRequestSchemas = {
     output: z.void()
   }),
   'plugin.uninstall': defineRoute({
-    input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
+    input: z.object({ pluginId: z.string().min(1).max(128), cleanupOnly: z.literal(true).optional() }).strict(),
     output: z.void()
   }),
   'plugin.settings.get': defineRoute({
@@ -218,7 +264,7 @@ export const pluginRequestSchemas = {
           .string()
           .min(1)
           .max(MAX_PLUGIN_SETTING_KEY_LENGTH)
-          .refine((key) => isValidPluginSettingKey(key), { message: 'Plugin setting key is reserved' }),
+          .refine((key) => !reservedKeys.has(key), { message: 'Plugin setting key is reserved' }),
         value: z.unknown(),
         generation: settingsGenerationSchema
       })
@@ -232,7 +278,19 @@ export type PluginStorageClearedEvent =
   | { readonly pluginId: string; readonly scope: 'cache' }
 
 export type PluginEventSchemas = {
-  'plugin.event': PluginEventEnvelope
-  'plugin.state_changed': PluginDescriptorSummary
+  'plugin.host.progress': {
+    readonly callId: string
+    readonly progress: unknown
+  }
+  'plugin.event': {
+    readonly pluginId: string
+    readonly event: string
+    readonly visibility?: 'private' | 'public'
+    readonly payload: unknown
+    readonly scope?: Readonly<Record<string, string>>
+  }
+  'plugin.access_changed': { readonly pluginId?: string }
+  'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
+  'plugin.replacement_changed': { pluginId: string; enabled: boolean }
   'plugin.storage_cleared': PluginStorageClearedEvent
 }

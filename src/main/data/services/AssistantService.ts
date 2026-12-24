@@ -126,6 +126,10 @@ export class AssistantDataService {
     return application.get('DbService').getDb()
   }
 
+  assertActive(id: string): void {
+    this.assertActiveTx(this.db, id)
+  }
+
   assertActiveTx(tx: DbOrTx, id: string): void {
     const row = tx
       .select({ id: assistantTable.id })

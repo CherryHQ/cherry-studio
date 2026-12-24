@@ -1,0 +1,8 @@
+@reference 'tailwindcss/theme.css';
+@reference '../../../../packages/ui/src/styles/theme.css';
+@import 'tw-animate-css';
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+@source './**/*.{ts,tsx}';
+@source not './**/__tests__/**';
+@custom-variant dark (&:is(.dark *));
+@custom-variant no-hover (@media (hover: none));

@@ -2,7 +2,7 @@
 
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { JSX } from 'react'
+import { type JSX, useLayoutEffect, useRef } from 'react'
 import type { ExtraProps } from 'streamdown'
 import { describe, expect, it } from 'vitest'
 
@@ -10,6 +10,28 @@ import { useMarkdownBlockContext } from '../context'
 import { StreamingMarkdown } from '../streaming-markdown'
 
 describe('StreamingMarkdown', () => {
+  it('commits the current text when the stream advances past a code block', () => {
+    // A deferred Markdown update can stay behind the stream while more frames arrive.
+    const visible: string[] = []
+    function Answer({ tail }: { tail: string }) {
+      const ref = useRef<HTMLDivElement>(null)
+      useLayoutEffect(() => {
+        visible.push(ref.current?.querySelector('p')?.textContent ?? '')
+      }, [tail])
+      return (
+        <div ref={ref}>
+          <StreamingMarkdown id="answer" animated={false}>
+            {`~~~js\nconst n = 1\n~~~\n\n${tail}`}
+          </StreamingMarkdown>
+        </div>
+      )
+    }
+
+    const view = render(<Answer tail="First" />)
+    view.rerender(<Answer tail="First and second" />)
+    expect(visible.at(-1)).toBe('First and second')
+  })
+
   it.each(['initial', 'appended'] as const)('does not delay received words in a long %s paragraph', (arrival) => {
     const prefix = 'Opening paragraph.\n\n'
     const content = `${prefix}${'received '.repeat(120)}middle-marker\n\nlater-marker`
@@ -86,7 +108,7 @@ describe('StreamingMarkdown', () => {
     }
     const remarkNoop = () => {}
     const rehypeNoop = () => {}
-    const first = 'First paragraph\n\nSecond paragraph'
+    const first = 'First paragraph\n\nSecond paragraph\n\n'
     const { rerender } = render(
       <StreamingMarkdown
         id="stable-blocks"
@@ -106,7 +128,7 @@ describe('StreamingMarkdown', () => {
         components={{ p: CountingParagraph }}
         remarkPlugins={[remarkNoop]}
         rehypePlugins={[rehypeNoop]}>
-        {`${first}\n\nThird paragraph`}
+        {`${first}Third paragraph`}
       </StreamingMarkdown>
     )
     expect(rendered).toEqual(['Third paragraph'])

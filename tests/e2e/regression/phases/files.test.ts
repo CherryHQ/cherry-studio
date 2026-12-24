@@ -325,7 +325,6 @@ test(...caseDefinition('MP-150'), async ({ app, mainWindow }, testInfo) => {
 
     await test.step('8. Restart Electron and reopen the persisted RTF', async () => {
       page = await app.restart()
-      await selectSidebarApp(page, 'Files')
       const restoredPreview = filePreview('simple.rtf')
       await expect(restoredPreview).toBeVisible()
       await restoredPreview.getByRole('button', { name: 'Back', exact: true }).click()

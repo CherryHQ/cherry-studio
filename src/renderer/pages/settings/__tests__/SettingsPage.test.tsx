@@ -1,5 +1,6 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -7,7 +8,9 @@ import type * as CherryUiModule from '@cherrystudio/ui'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import { ipcApi } from '@renderer/ipc'
+import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
+import { LabsSettings } from '../LabsSettings'
 import SettingsPage from '../SettingsPage'
 
 const { isMacTransparentWindowMock, navigateMock, locationMock } = vi.hoisted(() => ({
@@ -69,7 +72,7 @@ vi.mock('react-i18next', () => ({
     t: (key: string) =>
       ({
         'agent.settings.toolsMcp.mcp.tab': 'MCP',
-        'deviceConnections.title': '设备互联',
+        'deviceConnections.title': zhCN['deviceConnections.title'],
         'local_agents.beta_badge': 'Beta',
         'local_agents.beta_tooltip': zhCN['local_agents.beta_tooltip'],
         'local_agents.title': zhCN['local_agents.title'],
@@ -80,6 +83,10 @@ vi.mock('react-i18next', () => ({
         'settings.dependencies.title': zhCN['settings.dependencies.title'],
         'settings.dependencies.localModels.title': '本地模型',
         'settings.general.common.title': zhCN['settings.general.common.title'],
+        'settings.labs.title': zhCN['settings.labs.title'],
+        'settings.labs.tab_style': zhCN['settings.labs.tab_style'],
+        'settings.labs.tab_style.floating': zhCN['settings.labs.tab_style.floating'],
+        'settings.labs.tab_style.connected': zhCN['settings.labs.tab_style.connected'],
         'settings.menuGroups.automation': '效率',
         'settings.menuGroups.builtinTools': zhCN['settings.menuGroups.builtinTools'],
         'settings.menuGroups.capabilities': '扩展',
@@ -111,6 +118,25 @@ describe('SettingsPage', () => {
     navigateMock.mockReset()
     locationMock.pathname = '/settings/provider'
     vi.mocked(ipcApi.request).mockClear()
+  })
+
+  it('keeps tabs separate by default and saves both choices in Labs', async () => {
+    const user = userEvent.setup()
+    const key = 'ui.tabs.connected'
+    MockUsePreferenceUtils.setPreferenceValue(key, getDefaultValue(key))
+    const { rerender } = render(<LabsSettings />)
+    const styles = within(screen.getByRole('radiogroup', { name: '标签页样式' }))
+    const floating = styles.getByRole('radio', { name: '悬浮式' })
+    const connected = styles.getByRole('radio', { name: '一体式' })
+    expect(floating).toBeChecked()
+
+    await user.click(connected)
+    expect(MockUsePreferenceUtils.getPreferenceValue(key)).toBe(true)
+    rerender(<LabsSettings />)
+    expect(connected).toBeChecked()
+
+    await user.click(floating)
+    expect(MockUsePreferenceUtils.getPreferenceValue(key)).toBe(false)
   })
 
   it.each(['click', 'auxclick'])(
@@ -151,7 +177,23 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('button', { name: 'settings.search.placeholder' })).toBeInTheDocument()
   })
 
-  it('opens General and local model settings', () => {
+  it('closes compact navigation on Escape and after choosing a section', async () => {
+    const user = userEvent.setup()
+    render(<SettingsPage />)
+    const toggle = screen.getByRole('button', { name: 'title.settings' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await user.keyboard('{Escape}')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveFocus()
+    await user.click(toggle)
+    await user.click(screen.getByRole('button', { name: '实验室' }))
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/labs' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('opens General, local model settings and Labs', () => {
     render(<SettingsPage />)
 
     const generalItem = screen.getByRole('button', { name: '通用' })
@@ -161,14 +203,15 @@ describe('SettingsPage', () => {
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/general' })
     fireEvent.click(localModelsItem)
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/local-models' })
+    fireEvent.click(screen.getByRole('button', { name: '实验室' }))
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/labs' })
   })
 
-  it('exposes device connections as its own settings destination without developer mode', () => {
+  it('keeps phone remote as its own settings destination without developer mode', () => {
     MockUsePreferenceUtils.setPreferenceValue('app.developer_mode.enabled', false)
     render(<SettingsPage />)
 
-    const deviceConnectionsItem = screen.getByRole('button', { name: '设备互联' })
-    fireEvent.click(deviceConnectionsItem)
+    fireEvent.click(screen.getByRole('button', { name: '手机遥控电脑' }))
 
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/device-connections' })
   })

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '@renderer/types/error'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 
 import { serializeError } from '../../../main/ai/utils/serializeError'
 import { OAuthAuthenticationRequiredError } from '../../../main/services/oauth/errors'
@@ -62,6 +63,27 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  describe.each(['cherryai-subscription', 'cherryai'])('managed provider %s', (providerId) => {
+    it.each([400, 401, 403, 404, 429])('omits provider settings for HTTP %i', (statusCode) => {
+      expect(classifyError(makeApiCallAttempt({ statusCode }), providerId).navTarget).toBeNull()
+    })
+
+    it('omits provider settings for a disabled chat endpoint', () => {
+      const error = makeError({ message: '400: {"error":{"code":"chat_completions_disabled"}}' })
+      expect(classifyError(error, providerId)).toMatchObject({
+        i18nKey: 'error.diagnosis.chat_completions_disabled',
+        navTarget: null
+      })
+    })
+
+    it('keeps network and sign-in recovery available', () => {
+      expect(classifyError(makeError({ providerErrorCategory: 'network' }), providerId).navTarget).toBe(
+        '/settings/general'
+      )
+      expect(classifyError(makeSignInRefusal(providerId), providerId).navTarget).toBe('/settings/profile')
+    })
+  })
+
   it('identifies only a 400 with the complete auto tool choice configuration error', () => {
     const message = "'AUTO' tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set"
     const key = 'error.diagnosis.auto_tool_choice_unsupported'
@@ -1652,4 +1674,34 @@ it('does not classify local agent session message part invariant errors as strea
   )
   expect(result.category).toBe('unknown')
   expect(result.i18nKey).toBe('error.diagnosis.unknown')
+})
+
+describe('classifyError local-llm provider errors', () => {
+  it('classifies local VRAM exhaustion as prefill_memory even during response-stream', () => {
+    const error = makeError({
+      message: 'A context size of 24 is too large for the available VRAM',
+      streamStage: 'response-stream'
+    })
+    expect(classifyError(error, LOCAL_LLM_PROVIDER_ID)).toEqual({
+      category: 'prefill_memory',
+      i18nKey: 'error.diagnosis.prefill_memory',
+      navTarget: null
+    })
+  })
+
+  it('keeps unrecognized local-llm stream failures as unknown instead of network stream interruption', () => {
+    const message = 'Local multimodal runtime exited (1): segfault'
+    expect(classifyError(makeError({ message, streamStage: 'response-stream' }), LOCAL_LLM_PROVIDER_ID)).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.unknown',
+      navTarget: null
+    })
+    expect(
+      classifyError(makeError({ message, streamStage: 'response-stream', providerId: LOCAL_LLM_PROVIDER_ID }))
+    ).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.unknown',
+      navTarget: null
+    })
+  })
 })
