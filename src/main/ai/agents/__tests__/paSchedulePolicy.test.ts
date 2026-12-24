@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
-import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { seedCoordinatorTargetModel, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
 import { eq } from 'drizzle-orm'
@@ -65,7 +65,14 @@ describe('Personal Assistant schedule policy', () => {
     host = seedCoordinatorTurn(dbh.db)
     dbh.db
       .insert(agentTable)
-      .values({ id: AGENT_ID, type: 'pi-durable', name: 'Fixed executor', instructions: '', orderKey: AGENT_ID })
+      .values({
+        id: AGENT_ID,
+        model: seedCoordinatorTargetModel(dbh.db),
+        type: 'pi-durable',
+        name: 'Fixed executor',
+        instructions: '',
+        orderKey: AGENT_ID
+      })
       .run()
     await service._doInit()
   })

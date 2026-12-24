@@ -1,7 +1,7 @@
 import path from 'node:path'
 
 import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
-import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { seedCoordinatorTargetModel, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -43,7 +43,12 @@ describe('PA history on an interactive coordinator root', () => {
     const turn = host.next('ordinary', 'Find the database discussion')
     const worker = await dispatchWork(turn, { message: 'An independent task' })
     const { agentId } = sessions.getById(worker.sessionId)
-    const target = sessions.create({ agentId: agentId!, name: 'Review', workspace: { type: 'system' } })
+    const target = sessions.create({
+      agentId: agentId!,
+      model: seedCoordinatorTargetModel(fixture.db),
+      name: 'Review',
+      workspace: { type: 'system' }
+    })
     const note = messages.saveMessage({
       sessionId: target.id,
       message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'SQLite design rationale' }] } }
@@ -73,7 +78,12 @@ describe('PA history on an interactive coordinator root', () => {
     const turn = host.next('branches', 'Use the selected branch')
     const worker = await dispatchWork(turn, { message: 'Other work' })
     const { agentId } = sessions.getById(worker.sessionId)
-    const { id: sessionId } = sessions.create({ agentId: agentId!, name: 'Branches', workspace: { type: 'system' } })
+    const { id: sessionId } = sessions.create({
+      agentId: agentId!,
+      model: seedCoordinatorTargetModel(fixture.db),
+      name: 'Branches',
+      workspace: { type: 'system' }
+    })
     const save = (text: string, stageFollowup?: true) =>
       messages.saveMessage({
         sessionId,

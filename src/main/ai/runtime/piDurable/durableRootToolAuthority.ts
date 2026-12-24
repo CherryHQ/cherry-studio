@@ -65,7 +65,8 @@ export async function readDurableRootToolTurn(
     sourceRefs,
     runId: live.run?.id,
     first: live.run?.first,
-    inputCount: inputs.length
+    inputCount: inputs.length,
+    toolCount: live.tools?.length
   }
 }
 

@@ -682,7 +682,9 @@ that request (`item`, starting at 1). Each success returns `accepted: true`,
 access, an exact retry returns the original receipt. Conflicting parameters
 fail. Main creates a worker and its first `completion` delivery
 together with the work revision. The default executor is Cherry Assistant.
-For new work, `agent_id`, `workspace_id` and `environment_id` select the
+For new work the coordinator omits `session_id` and `agent_id` unless the
+user names a target. A conversation listed by `list_work` is only a candidate.
+When supplied, `agent_id`, `workspace_id` and `environment_id` select the
 executor, workspace and active worktree. Explicit choices take precedence
 over recent activity.
 An unscoped new worker receives a separate managed directory.
@@ -699,13 +701,16 @@ Malformed batches and duplicate positions fail before admission. Use a
 single call for a new worktree. Main rechecks each target separately.
 A failed item returns its position, `accepted: false` and an error. After
 a partial failure, correct only failed or missing items. If acceptance is uncertain,
-check the original items with `list_work` before retrying. Use
-`group.items` only when the user requested a joint delivery.
+check the original items with `list_work` before retrying. When the user
+requests one report and the deliverables are known, supply the same
+ordered list in the optional top-level `group.items` on each dispatch.
+Batching alone creates no joint delivery.
 
 Each successful dispatch returns its acceptance to the current model loop.
-The coordinator can answer another question in the same input, make a
-second assignment or correct a failed item. Once only the background work
-remains, it ends the turn normally without polling. Acceptance never
+For mixed requests the coordinator answers immediate questions before
+dispatching. It can still make a second assignment or correct a failed
+item after acceptance. When only background work remains, it ends the
+turn without calling `list_work` to check progress. Acceptance never
 starts a separate turn. The worker or project continues independently,
 and a later receipt can wake the requester. A successful dispatch leaves
 completion and public delivery outstanding.
@@ -789,6 +794,19 @@ restart. The final publication waits for every current revision to reach a
 terminal outcome. A failure counts as an outcome. A new revision replaces
 only its own item. The original request and the ordered result identities
 deduplicate publication across separate receipt turns.
+
+Without a declared group, a text answer can cover one or more successful
+results from the same request. In `send_to_user`, `covered_delivery_ids`
+lists exactly the dispatch `delivery_id` values the answer covers. For
+example, a coordinator answering the original input can include a result
+that is already available before its receipt wakes the coordinator. A reply
+to the receipt itself needs no list for that result alone. When covering
+additional results, include the current one. Main checks 1–64 distinct
+IDs, ownership, current revisions and successful receipts. Only `answer` accepts the list. For a declared
+group, an explicit list must match the whole group. Once Pi commits the
+summary, later receipts for covered results cannot repeat it. Unlisted
+work keeps its own delivery status. This list cannot recover missing
+dispatches.
 
 A project's initial worker items retain their positions across later
 receipt and review turns. Main checks the new turn's identity while
@@ -931,6 +949,15 @@ On direct delivery the model receives `message_id` and the number of files
 in `delivered`. Pi retains the full selection in its structured tool details
 so a model-facing output limit cannot truncate the public file list.
 
+For a simple direct question, the first call to the built-in
+`mcp__workspace__send_to_user` carries the complete answer in `message`,
+even when the user rules out external tools. If no action remains,
+`end_turn: true` lets Pi finish without another generation. Main honors
+this flag only for a successful `answer` (the default kind) in an
+interactive root turn with one placed input and one call in the current
+tool batch. Progress, notices, errors, background reports and dispatches
+cannot end the turn this way. A queued input retains its normal handling.
+
 Main binds the source input and file references to each declaration.
 Pi commits the result on the original tool part. The public view reads
 successful parts in reply order, including archived tool results. Replaying
@@ -996,12 +1023,15 @@ their own entry.
 Opening a Subagent row still shows its execution flow. Same-name plans
 retain their ID suffixes, expanding them to full IDs on a collision.
 
-At a Pi yield, Main may claim one correction per unanswered user input or
-eligible work receipt by setting `paCorrected` on the source message.
-An accepted work card already covers the initial
-request. A queued input or a crash may prevent a claimed correction from
-running. If the reply settles without a valid outlet, the public view exposes
-a retry state. It never substitutes the model's private final text.
+At a Pi yield, Main can claim at most one correction for each direct
+user input with neither a committed public response nor an accepted
+delegation. A progress update alone leaves the input unanswered. A
+committed answer or notice counts as a response. Work receipts, upward
+reports and scheduled runs never trigger a forced public reply. Main
+sets `paCorrected` on the source message when claiming the correction.
+A queued input or a crash may prevent it from running. If a direct
+request settles without a valid outlet, the public view exposes a
+retry state. It never substitutes the model's private final text.
 
 An ordinary conversation used for PA work keeps its own interactive questions.
 Questions from a PA delivery return to the originating PA entry. Desktop history

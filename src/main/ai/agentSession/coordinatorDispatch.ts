@@ -25,7 +25,7 @@ import {
   projectWorkTitleTx
 } from '@data/services/AssistantPublicationService'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
-import { getCoordinatorModelTx } from '@data/services/coordinatorModel'
+import { getCoordinatorModelTx, readSessionModelTx, selectablePiModelTx } from '@data/services/coordinatorModel'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { isCoordinatorAgentTx } from '@data/services/utils/coordinatorAgent'
@@ -256,6 +256,8 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
     ? agentService.getAgent(agentId)
     : agentService.findBuiltinAgentByRoleTx(tx, BUILTIN_AGENT_ROLE.ASSISTANT)
   if ((agentId && !agent) || (agent && !runtimeDriverRegistry.getAgentSessionDriver(agent.type))) conflict()
+  if (target?.purpose === 'ordinary') assertSessionModel(tx, target)
+  if (!target && input.target_agent_id) assertAgentModel(tx, agent)
   const workspace = input.workspace_id && !sessionId ? agentWorkspaceService.getById(input.workspace_id) : undefined
   const environment =
     input.environment && !sessionId ? agentWorkspaceEnvironmentService.getById(input.environment) : undefined
@@ -339,6 +341,9 @@ export async function dispatchWork(
     input.target_session_id && (!input.workRef || input.transfer)
       ? ordinaryTarget(db.getDb(), origin, input.target_session_id, input.workspace_id)
       : undefined
+  if (selectionIdentity) assertSessionModel(db.getDb(), selectionIdentity)
+  else if (!input.workRef && input.target_agent_id)
+    assertAgentModel(db.getDb(), agentService.getAgent(input.target_agent_id))
   const materials = await prepareMaterials(origin, selection)
   signal?.throwIfAborted()
   const defaults =
@@ -448,6 +453,7 @@ export async function dispatchWork(
       )
         conflict()
 
+      if (target.purpose === 'ordinary' || (!existingId && input.target_agent_id)) assertSessionModel(tx, target)
       assertProjectWorkAllowedTx(tx, target.workspaceId)
       if (input.attachments?.length) assertMaterialReader(sessionId, target.agentId)
       const prior = previous && works.verifyTx(tx, previous, origin.sessionId, previous.sessionId)
@@ -585,6 +591,20 @@ export async function cancelWork(origin: TrustedTurn, deliveryId: string): Promi
   }
 }
 
+function hasDispatchModel(tx: DbOrTx, type: string, model: string | null | undefined) {
+  return type === 'local' || (type === 'pi-durable' ? selectablePiModelTx(tx, model) : isUniqueModelId(model))
+}
+
+function assertAgentModel(tx: DbOrTx, agent: { type: string; model?: string | null } | null) {
+  if (!agent || !hasDispatchModel(tx, agent.type, agent.model)) throw DataApiErrorFactory.notFound('Agent')
+}
+
+function assertSessionModel(tx: DbOrTx, target: ReturnType<typeof works.resolveTargetTx>) {
+  const model = target.agentType === 'local' ? null : readSessionModelTx(tx, target.sessionId).model
+  if (!hasDispatchModel(tx, target.agentType, model)) throw DataApiErrorFactory.notFound('Session')
+}
+
+// Stable IDs also resolve for plans and accepted receipts. Only discovery and new dispatch need a model.
 function ordinaryTarget(tx: DbOrTx, origin: TrustedTurn, sessionId: string, scope?: string) {
   const target = works.resolveTargetTx(tx, origin.sessionId, sessionId)
   if (
@@ -610,6 +630,7 @@ function recentTargets(tx: DbOrTx, origin: TrustedTurn, scope?: string) {
     for (const { id } of page) {
       try {
         const target = ordinaryTarget(tx, origin, id, scope)
+        assertSessionModel(tx, target)
         available.push({
           session_id: id,
           name: target.name,
@@ -761,7 +782,11 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string) {
             (a) =>
               runtimeDriverRegistry.getAgentSessionDriver(a.type) && (a.type !== 'local' || a.localRuntime?.enabled)
           )
-          .map((a) => ({ agent_id: register(agents, a.id), name: a.name }))
+          .flatMap((a) => {
+            // A session with its own model can still name its agent, even if it cannot start a fresh worker.
+            agents.add(a.id)
+            return hasDispatchModel(db, a.type, a.model) ? [{ agent_id: a.id, name: a.name }] : []
+          })
       : [],
     sessions: interactive && workId === undefined ? recentTargets(db, origin, scope) : [],
     workspaces: locations.workspaces

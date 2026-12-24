@@ -139,12 +139,16 @@ export function createDurableCoordinatorTools(
       if (sourceRefs.length === 0) return
       const selected = selectRootToolInput(sourceRefs, selection.inputId, !!selection.required)
       if ('error' in selected) return selected.error
-      return createTrustedTurn({
+      const origin = createTrustedTurn({
         ...identity,
         sourceRef: selected.sourceRef,
         sourceRefs,
         checkPermission: selection.checkPermission
       })
+      if (!origin) return
+      // Count the native inputs before filtering for tool eligibility. Other placed inputs still need their turn.
+      const onlyDirectCall = !turn.identity.headless && turn.inputCount === 1 && turn.toolCount === 1
+      return { origin, onlyDirectCall }
     } catch (error) {
       context.abortSignal?.throwIfAborted()
       logger.warn('Failed to verify the coordinator input', { error })
@@ -172,7 +176,7 @@ export function createDurableCoordinatorTools(
             approvedPolicy === durableToolPolicySnapshot(approval, name)
           if (!checkPermission()) throw new Error(POLICY_CHANGED)
           const permission = Object.freeze({ callId: api.callId })
-          const origin = await trustedTurn(
+          const trusted = await trustedTurn(
             api,
             context,
             matchesDurableRootCall(api, api.callId, name, 'running'),
@@ -184,9 +188,10 @@ export function createDurableCoordinatorTools(
             }
           )
           if (!checkPermission()) throw new Error(POLICY_CHANGED)
-          if (!origin || approval.isDisabled(name) || approval.getInteractionState().readonlyEventTurn)
+          if (!trusted || approval.isDisabled(name) || approval.getInteractionState().readonlyEventTurn)
             throw new Error(UNAVAILABLE)
-          if (typeof origin === 'string') throw new Error(origin)
+          if (typeof trusted === 'string') throw new Error(trusted)
+          const { origin, onlyDirectCall } = trusted
           if (!mayUseTool(origin, tool, args.action)) throw new Error(UNAVAILABLE)
           const approvedWork = await api.memo<string>(APPROVED_WORK_MEMO, context)
           if (approvedWork && tool.describeApproval?.(origin, args).identity !== approvedWork)
@@ -195,10 +200,16 @@ export function createDurableCoordinatorTools(
           const result = approvedWork
             ? await tool.execute(origin, args, signal, approvedWork)
             : await tool.execute(origin, args, signal)
-          // An accepted assignment can cover only part of one input. Let Pi continue the turn normally.
+          const terminate =
+            onlyDirectCall &&
+            tool.name === 'send_to_user' &&
+            args.end_turn === true &&
+            !result.isError &&
+            readDeclaration(result.output)?.kind === 'answer'
           return {
             output: [{ type: 'text', text: result.output }],
-            isError: result.isError === true
+            isError: result.isError === true,
+            ...(terminate && { control: { terminate: true } })
           }
         }
       })
@@ -288,7 +299,7 @@ export function createDurableCoordinatorTools(
           const tool = toolsByName.get(call.name)
           if (!tool) return
           if (call.parent) return { block: UNAVAILABLE }
-          const origin = await trustedTurn(
+          const trusted = await trustedTurn(
             api,
             context,
             matchesDurableRootCall(api, call.id, call.name, 'pending'),
@@ -298,8 +309,9 @@ export function createDurableCoordinatorTools(
               required: tool.requiresInputRef
             }
           )
-          if (!origin) return { block: UNAVAILABLE }
-          if (typeof origin === 'string') return { block: origin }
+          if (!trusted) return { block: UNAVAILABLE }
+          if (typeof trusted === 'string') return { block: trusted }
+          const { origin } = trusted
           if (!mayUseTool(origin, tool, call.arguments.action)) return { block: UNAVAILABLE }
           // The memo belongs to this native tool task and Durable clears it when the task settles.
           const policy = await api.memo(APPROVAL_MEMO, durableToolPolicySnapshot(approval, call.name), context)

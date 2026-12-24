@@ -111,7 +111,10 @@ describe('durable delivery native branch admission', () => {
         }
       }
     })
-    dbh.db.insert(userProviderTable).values({ providerId: 'branch-provider', name: 'Branch', orderKey: 'a0' }).run()
+    dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'branch-provider', name: 'Branch', isEnabled: true, orderKey: 'a0' })
+      .run()
     dbh.db
       .insert(userModelTable)
       .values({

@@ -33,7 +33,11 @@ import { BasicTracerProvider } from '@opentelemetry/sdk-trace-base'
 import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorReceipt } from '@test-helpers/db/coordinatorReceipt'
-import { observeCoordinatorDeliveries, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import {
+  observeCoordinatorDeliveries,
+  seedCoordinatorTargetModel,
+  seedCoordinatorTurn
+} from '@test-helpers/db/coordinatorTurn'
 import { sinkArgs, sinkTool, sinkToolDefinition, startOutboundSink } from '@test-helpers/http/outboundSink'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { fixtureGate } from '@test-helpers/piMcpApproval'
@@ -788,14 +792,25 @@ describe('desktop Pi Durable connection', () => {
       expect(readFileSync(join(snapshot.session.workspace.path, 'selected.csv'), 'utf8')).toBe('second,20')
     })
 
+    function configureOrdinaryWorkerModel() {
+      dbh.db
+        .update(agentTable)
+        .set({ model: seedCoordinatorTargetModel(dbh.db) })
+        .where(eq(agentTable.id, input.agentId))
+        .run()
+    }
+
     async function setupManagedWorker(
       useCheckout = false,
       mode: 'default' | 'bypassPermissions' = 'bypassPermissions'
     ) {
       const workerInput = input
+      configureOrdinaryWorkerModel()
       dbh.db
         .update(agentTable)
-        .set({ configuration: { permission_mode: mode, builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT } })
+        .set({
+          configuration: { permission_mode: mode, builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT }
+        })
         .where(eq(agentTable.id, workerInput.agentId))
         .run()
       const workerSnapshot: PiConnectionSnapshot = {
@@ -1671,6 +1686,7 @@ describe('desktop Pi Durable connection', () => {
     )
 
     it('dispatches in Auto to an existing ordinary session and returns its stable delivery identity', async () => {
+      configureOrdinaryWorkerModel()
       const targetId = input.sessionId
       const anchor = message('Previous conversation context')
       await selectCoordinator()
@@ -2485,6 +2501,57 @@ describe('desktop Pi Durable connection', () => {
       expect(history).not.toContain('正在核对数据')
     })
 
+    it.each([false, true])('honors end_turn on a single direct answer (explicit kind=%s)', async (explicit) => {
+      await selectCoordinator()
+      mocks.useActualCoordinatorTools = true
+      const source = message('How many pages?')
+      recordCoordinatorInput(source.id)
+      const answer = toolCallPart('publish', 'mcp__workspace__send_to_user', {
+        message: 'Two pages.',
+        end_turn: true,
+        ...(explicit && { kind: 'answer' })
+      })
+      setScript([assistantReply([answer], 'toolUse'), assistantReply('Unexpected continuation')])
+
+      const { settled } = await mainTurn(source, 'bypassPermissions')
+      expect((await settled).threw).toBeUndefined()
+      expect(assistantPublicationService.conversation().entries.filter(({ kind }) => kind === 'answer')).toEqual([
+        expect.objectContaining({ text: 'Two pages.' })
+      ])
+      expect(script.calls).toHaveLength(1)
+    })
+
+    it.each(['progress', 'notice', 'rejected', 'batch'])('continues after end_turn on %s', async (scenario) => {
+      await selectCoordinator()
+      mocks.useActualCoordinatorTools = true
+      const source = message('Check the report')
+      recordCoordinatorInput(source.id)
+      const send = 'mcp__workspace__send_to_user'
+      const calls = [
+        toolCallPart('first', send, {
+          message: 'Checking the figures.',
+          end_turn: true,
+          ...(scenario === 'rejected' && { work_id: 'missing', expected_revision: 1 }),
+          ...((scenario === 'progress' || scenario === 'notice') && { kind: scenario })
+        })
+      ]
+      if (scenario === 'batch') calls.push(toolCallPart('second', send, { message: 'Two pages.', end_turn: true }))
+      setScript([
+        assistantReply(calls, 'toolUse'),
+        assistantReply([toolCallPart('finish', send, { message: 'Done.', end_turn: true })], 'toolUse'),
+        assistantReply('Unexpected continuation')
+      ])
+
+      const { settled } = await mainTurn(source, 'bypassPermissions')
+      expect((await settled).threw).toBeUndefined()
+      expect(findToolOutput('first')).toMatchObject({ isError: scenario === 'rejected' })
+      if (scenario === 'batch') expect(findToolOutput('second')).toMatchObject({ isError: false })
+      expect(assistantPublicationService.conversation().entries).toContainEqual(
+        expect.objectContaining({ kind: 'answer', text: 'Done.' })
+      )
+      expect(script.calls).toHaveLength(2)
+    })
+
     it.each([true, false])('accepts a root answer with early persistence=%s', async (earlySave) => {
       await selectCoordinator()
       mocks.useActualCoordinatorTools = true
@@ -2535,6 +2602,54 @@ describe('desktop Pi Durable connection', () => {
         pa: { sourceId: source.id, kind: 'answer', id: expect.any(String) }
       })
       expect(script.calls).toHaveLength(2)
+    })
+
+    it('places a queued steer after end_turn and answers it without a trailing request', async () => {
+      await selectCoordinator()
+      mocks.useActualCoordinatorTools = true
+      const { sessionId } = input
+      const first = message('How many pages?')
+      recordCoordinatorInput(first.id)
+      const initial = gate()
+      const answer = (id: string, message: string) =>
+        assistantReply([toolCallPart(id, 'mcp__workspace__send_to_user', { message, end_turn: true })], 'toolUse')
+      script = respondingModel((_request, index) => {
+        if (index === 1) return initial.wait(answer('pages', 'Two pages.'))
+        if (index === 2) return answer('figures', 'Three figures.')
+        return assistantReply('Unexpected continuation')
+      })
+
+      const { service, settled } = await mainTurn(first, 'bypassPermissions')
+      try {
+        await initial.reached
+        const contextId = messages.inputBinding(sessionId, first.id)?.contextId
+        if (!contextId) throw new Error('The original input was not bound to the native root')
+        const steer = messages.saveMessage({
+          sessionId,
+          coordinatorInput: { followUp: false },
+          message: {
+            id: uuid(),
+            role: 'user',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: 'How many figures?' }] }
+          }
+        })
+        recordCoordinatorInput(steer.id)
+        service.enqueueUserMessage(sessionId, steer, { coordinatorInput: true })
+        await expect
+          .poll(() => lookupNativeInput(sessionId, contextId, steer.id), CHILD_WAIT)
+          .toMatchObject({ status: 'confirmed', value: { found: true } })
+        initial.open()
+        expect((await settled).threw).toBeUndefined()
+        expect(lastModelInput(1)).toContain('How many figures?')
+        expect(script.calls).toHaveLength(2)
+        expect(assistantPublicationService.conversation().entries.filter(({ kind }) => kind === 'answer')).toEqual([
+          expect.objectContaining({ text: 'Two pages.' }),
+          expect.objectContaining({ text: 'Three figures.' })
+        ])
+      } finally {
+        initial.open()
+      }
     })
 
     it.each([false, true])('corrects only unanswered Steers (partial=%s)', async (partial) => {
@@ -2589,7 +2704,8 @@ describe('desktop Pi Durable connection', () => {
                 toolCallPart(`publish-steer-${offset}`, send, {
                   input_id: steerRefs[offset],
                   message,
-                  kind: 'answer'
+                  kind: 'answer',
+                  end_turn: true
                 })
               )
               .slice(partial ? 1 : 0),
@@ -2688,11 +2804,12 @@ describe('desktop Pi Durable connection', () => {
     })
 
     it.each([
-      { registered: true, calls: 3 },
-      { registered: false, calls: 1 }
+      { registered: true, publish: false },
+      { registered: false, publish: false },
+      { registered: true, publish: true }
     ])(
-      'corrects a worker receipt only when its original P0 was registered=$registered',
-      async ({ registered, calls }) => {
+      'never corrects a silent worker receipt or terminates its publication (registered=$registered, publish=$publish)',
+      async ({ registered, publish }) => {
         await selectCoordinator()
         addDefaultAssistant()
         mocks.useActualCoordinatorTools = true
@@ -2723,27 +2840,19 @@ describe('desktop Pi Durable connection', () => {
         const request = receipt.id
         const publicText = 'The figures are ready.'
         const privateText = 'Private acknowledgement of the worker receipt'
-        setScript([
-          assistantReply(privateText),
-          assistantReply(
-            [
-              toolCallPart('deliver-figures', 'mcp__workspace__send_to_user', {
-                input_id: request,
-                message: publicText
-              })
-            ],
-            'toolUse'
-          ),
-          assistantReply(privateText)
-        ])
+        const deliver = toolCallPart('deliver-figures', 'mcp__workspace__send_to_user', {
+          input_id: request,
+          message: publicText,
+          end_turn: true
+        })
+        setScript([...(publish ? [assistantReply([deliver], 'toolUse')] : []), assistantReply(privateText)])
 
         const { settled } = await mainTurn(receipt, 'bypassPermissions', true)
         expect((await settled).threw).toBeUndefined()
 
-        expect(script.calls).toHaveLength(calls)
+        expect(script.calls).toHaveLength(publish ? 2 : 1)
         const conversation = assistantPublicationService.conversation()
-        if (registered) {
-          expect(lastModelInput(1)).toContain(request)
+        if (publish) {
           expect(findToolOutput('deliver-figures')).toMatchObject({ isError: false })
           expect(conversation.entries).toContainEqual(
             expect.objectContaining({ kind: 'answer', text: publicText, workRef: work.workRef })
@@ -2795,6 +2904,7 @@ describe('desktop Pi Durable connection', () => {
     })
 
     it('carries the native grant into the business authorization recheck before dispatch commits', async () => {
+      configureOrdinaryWorkerModel()
       const worker = input.agentId
       await selectCoordinator()
       const onDelivery = observeCoordinatorDeliveries()

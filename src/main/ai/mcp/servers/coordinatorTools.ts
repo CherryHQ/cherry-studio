@@ -486,11 +486,25 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
         input_id,
         message: z.string().trim().min(1),
         kind: z.enum(['answer', 'progress', 'notice']).optional(),
+        end_turn: z
+          .boolean()
+          .optional()
+          .describe(
+            'Set true only for a final direct answer when no other action remains. Progress and notices never end the turn.'
+          ),
+        covered_delivery_ids: z
+          .array(id)
+          .min(1)
+          .max(MAX_WORK_ITEMS)
+          .optional()
+          .describe(
+            'List the delivery_id of each successful result this answer covers from the same request, even for one result. Include the current result when replying to a receipt.'
+          ),
         ...workVersion
       }),
       async (origin, args) => {
         if (!origin.scheduledRun) return declareUserText(origin, args)
-        if (args.work_id || args.expected_revision)
+        if (args.work_id || args.expected_revision || args.covered_delivery_ids)
           throw new DispatchInputCorrection('Use schedule_request_delivery for a scheduled result.')
         await requestPlanDelivery(origin, { message: args.message })
         return { queued: true }

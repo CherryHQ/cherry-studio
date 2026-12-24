@@ -108,7 +108,11 @@ flowchart TD
 
 [Delivery](../../../../src/shared/ai/agentSessionDelivery.ts) 保留 `none` 和 `completion`。`accepted`、`delivering`、`consumed`、`failed` 表示传输状态，只有 `delivering` 可持有 `turnRef`。项目总管退出本轮后，迁移和测试仍可继续。首个结果可唤醒它判断是否报告进展，第二个结果可形成成功、部分完成、失败或取消的终局。工具已提交终局后即使回合中断，也不重复发布。
 
-同一回合有多个有效输入时，写操作必须用 `input_id` 指定当前输入消息。向上汇报时，`assignment_id` 取项目委派起始的 `delivery_id`。仅有一份合法责任时可以省略，否则按标题和版本选择。不能根据最后输入、当前标签页或模型自填地址确定上级。结果可以逐项唤醒上级。用户要求一起交付时，在首次受理前或同一事务内保存全部预期项。失败和未派出的项都可见。只派出周报就崩溃也不能遗漏简历。修订只替换对应项。
+同一回合有多个有效输入时，写操作必须用 `input_id` 指定当前输入消息。向上汇报时，`assignment_id` 取项目委派起始的 `delivery_id`。仅有一份合法责任时可以省略，否则按标题和版本选择。不能根据最后输入、当前标签页或模型自填地址确定上级。结果可以逐项唤醒上级。
+
+用户要求只交一份汇总且已知各项成果时，每次派工都在可选的顶层 `group.items` 中提供同一份有序清单。首次受理时保存清单。只派出周报就崩溃，恢复后仍能看到缺少简历。修订只替换对应项。等各项都有结局后一次汇报，标明失败项。
+
+未预先声明分组时，文本答复可以覆盖同一请求中的一项或多项成功结果。用 `send_to_user.covered_delivery_ids` 逐一列出实际涵盖的派工 `delivery_id`。回复回执时已关联当前结果。若还要覆盖其他结果，清单须包含当前项。主进程核验有效版本，答复提交后才记录覆盖范围。同批其他结果仍独立处理。这份清单无法恢复从未派出的事项。后续回执到达时不重复已交付的内容。
 
 只有绑定的全局总管和项目总管根会话排除 `AskUserQuestion`。需要用户补充信息时，总管用 `send_to_user` 或可用的 `render_ui` 提问，然后结束本轮。回答作为新输入回到原入口。受托项目通过 `reply` 向上级说明阻塞。普通会话的问答和执行工具的权限审批保持原有行为。
 
@@ -122,7 +126,7 @@ flowchart TD
 
 会话消息块保存答复。来源消息的私有元数据记录输入选择和一次性纠正标记。工作与投递记录确定成果版本，定时通知从已结算的运行记录读取。升级时保留旧版答复，不再新增独立发布记录。对话等待时可显示调用普通工具前的一句简短动作说明。它随输入变化或执行结束消失，不计为答复。
 
-公开对话的实时投影与历史、搜索、远程访问、导出、摘要和通知均不得暴露内部事件、原始工具参数和私密正文。内部投递可能使用 `role=user`，须校验真实来源。每条 P0 都应得到公开答复、已受理工作卡、可核实的待答事项或明确失败。遗漏发布时最多补一次纠正回合。仍未解决时由主进程显示可重试状态，不展示内部正文。无需通知的后台检查可以静默结束。
+公开对话的实时投影与历史、搜索、远程访问、导出、摘要和通知均不得暴露内部事件、原始工具参数和私密正文。内部投递可能使用 `role=user`，须校验真实来源。每条 P0 都应得到公开答复、已受理工作卡、可核实的待答事项或明确失败。直接用户输入既无已提交的公开回应又无已受理的委派时，才允许补答一次。仅有进度仍算缺答。工作回执及向上汇报均不触发强制公开补答。直接输入结算时仍无回应或已受理工作，主进程便显示可重试状态，不展示内部正文。无需通知的后台检查可以静默结束。
 
 ### 权限和恢复边界
 
@@ -163,11 +167,15 @@ flowchart TD
 
 两级总管共用一份英文角色 SP。除非另有要求，使用用户所用的语言回复。相同配置下保持工具声明及顺序、系统文本、工作目录和已提交前缀稳定。只在完整输入或工具组之后追加英文系统提醒（SR），补充相关且缺失的事实。保留用户原话，将文件、历史答复和工具结果作为数据。不重写旧提醒，也不在每一轮重发会话清单。
 
-两级总管与 Cherry Assistant 共享产品求证和反馈技能指引。可独立续改的成果交给工作会话，局部复核可用原生子智能体。派工的受理结果交回当前模型循环。同一输入中还有即时问题或其他独立工作时，模型可以继续完成。只剩等待时自然结束，不轮询，不因受理而另启一轮。
+两级总管与 Cherry Assistant 共享产品求证和反馈技能指引。可独立续改的成果交给工作会话，局部复核可用原生子智能体。新派工默认省略 `session_id` 和 `agent_id`，除非用户明确指定目标。不能仅因 `list_work` 列出某个会话就选择它。混合请求先回答即时问题，再派工。受理结果交回当前循环，派工不会强制结束本轮或另启一轮。完成其余动作后自然结束，等待下级主动汇报，不调用 `list_work` 检查进度。受托项目用 `reply` 向上级汇报，子项结果尚未返回时不得传 `final: true`。
+
+对简单的直接提问，首次调用 `send_to_user` 就给出完整答案。用户限制外部工具时仍可使用这个内置回复通道。只有本轮已无其他事项时才传 `end_turn: true`，让 Pi 无需再次生成即可结束。仅当交互根线程本轮只有一条输入、本批只有一次工具调用，且成功声明 `answer` 时，宿主才接受该标记。进度、通知和失败都保留继续处理的机会。
 
 ```text
-Use the user's language for conversation. Respect the requested output format.
-Answer from verified facts when possible. Delegate long work asynchronously.
+Use the user's language and requested format. Ordinary text cannot deliver
+a reply. For a simple direct question, call mcp__workspace__send_to_user
+first with the full answer in message. Set end_turn: true only for one
+direct input with no other action left. Answer before delegating.
 Keep one owner per deliverable. Resume it for revisions. Ask a project
 coordinator to take over only when the project needs continuing decisions.
 Use tool_search for available capabilities. Pass only relevant authorized
@@ -258,6 +266,7 @@ B.standard,10,880,80,3
 
 ## Alternatives considered
 
+- 派工即结束回合可能遗漏同一请求中的其他动作。强制每条回执都公开答复可能导致重复汇报。总管应在完整回答直接问题后明确请求结束，并指明汇总涵盖哪些结果。
 - 置顶会话配长提示词无法保证身份稳定、防止副作用重复或恢复漏掉的触发。
 - 常驻对话与执行双智能体或忙时临时分叉需要额外历史，还要决定其中一个循环先结束后谁接消息。单总管将耗时工作委派出去，保留唯一输入负责人。
 - 每次都逐级协调会给简单修订增加推理。只保留全局规划者又要承载所有项目历史。仅在需要本地决定时复用同一种总管角色。
@@ -271,7 +280,7 @@ B.standard,10,880,80,3
 - AC1 — 双窗口并发打开和重启后重开 PA 均使用同一全局智能体和主会话。已有资料、启动页与普通最近记录不变。 (verification: populated SQLite and Electron — identity owner)
 - AC2 — 同一空闲会话中，可选 P0 胜过已过排序时点的 P2。以 5 秒和 30 秒为测试参数，0 秒就绪的 P2 排在 1 秒就绪的 P1 之后、28 秒就绪的 P1 之前。P1 在 25 秒就绪时先入队者胜。重复唤醒只有一方领取。 (verification: scheduler integration — runtime owner)
 - AC3 — 按当前授权逐个核验目标。拒绝自派、回派祖先、跨项目互派及执行会话横向派工。受信上行回报仍可用，普通后台运行不扩权。 (verification: main integration — permission owner)
-- AC4 — 三个执行会话乱序结束且一项失败时可提前汇报进展。按要求联合交付的报告只出现一次，标出失败项和互相冲突的标准及来源。 (verification: SQLite and Electron — delivery owner)
+- AC4 — 三个执行会话乱序结束且一项失败时可提前汇报进展。按要求联合交付的报告只出现一次，标出失败项和互相冲突的标准及来源。未预先声明分组时，跨轮汇总只覆盖明确列出的成功结果。后到的回执不能重复这份汇总。 (verification: SQLite and Electron — delivery owner)
 - AC5 — 两项同名工作中，明确的工作卡续接原分支。影响结果的歧义只问一次必要问题。切换标签页不能改变投递目标。 (verification: renderer and Electron — navigation owner)
 - AC6 — 在受理或发布提交前后强退，包括提交后尚未刷新界面。重放相同意图只得到一个工作会话、一次受理与一条答复。同键换目标发生冲突。 (verification: SQLite fault injection and Electron — recovery owner)
 - AC7 — 绑定和历史完好时，普通续聊可在原 `sessionId` 下重建丢失的原生上下文。主会话丢失、归档或绑定失效时阻塞依赖它的派工。核验原身份或提供兼容备份恢复入口。禁止静默换会话或重放结果未知的操作。 (verification: SQLite and Electron — identity owner)
@@ -289,7 +298,7 @@ B.standard,10,880,80,3
 - AC19 — 在执行前、提交后和结果未知三种时点测试“发出去”后紧接“先等等”。保留顺序并反馈实际结果。不承诺必然拦截，不重发结果未知的消息。 (verification: controlled external sink — runtime owner)
 - AC20 — 两次压缩再重启后仍能找回正确报告与分支。新回执优先于落后摘要。同一工作 ID 仍可跨输入复用。版本过期或 ID 超出权限范围时不能修改工作。 (verification: compaction and recovery — prompt owner)
 - AC21 — 同一配置下比较追问、提醒和回执前后的序列化 SP、工具顺序和已提交前缀。能发现故意改变工具顺序的对照。授权、模型变化或压缩引起的重建有记录。 (verification: request capture — provider owner)
-- AC22 — 忙时按原顺序逐条消费修订和独立请求，每条仅一次。遵守 Follow-up，Steer 明确拒绝后安全排队，接纳未知先核查。不启动第二个总管循环。 (verification: runtime queue traces — runtime owner)
+- AC22 — 忙时按原顺序逐条消费修订和独立请求，每条仅一次。遵守 Follow-up，Steer 明确拒绝后安全排队，接纳未知先核查。不启动第二个总管循环。单个直接问题答完后可结束本轮，无需再次生成。同轮多条输入或同批多次调用时保留继续处理的机会。仅对既缺答又无已受理工作的直接输入，允许补答一次。 (verification: runtime queue traces — runtime owner)
 - AC23 — 用同名文件、已修改的工作区文件、托管上传件和无关正文中的私密标记测试。验证执行会话收到总管编写的指令及仅选中的文件，各隔离接收方读取正确字节，重启后可打开成果。撤权阻止后续访问。 (verification: real files, SQLite and Electron — file owner)
 - AC24 — 单份报告的语言覆盖不改变后续工作。沿用现有智能体记忆规则。既有记忆或历史不满足隔离要求时阻止交接。撤权后凭旧授权读取或再次交接材料均失败，已读内容和摘要沿用原生规则。 (verification: prompt and permission fixtures — memory owner)
 - AC25 — 两项未结项目委派、用户插话与两个竞争终局都保持正确去向。进度不占用终局位置，只有一个终局决定生效。搜索、重启、远程客户端和通知不暴露内部内容。 (verification: delivery and public projection — messaging owner)

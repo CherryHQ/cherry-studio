@@ -1,7 +1,7 @@
 import { dirname } from 'node:path'
 
 import { insertAgentSessionMessages, seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
-import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { seedCoordinatorTargetModel, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
@@ -404,6 +404,7 @@ describe('PA Main access', () => {
       scope === 'ordinary'
         ? agentSessionService.create({
             agentId: 'writer',
+            model: seedCoordinatorTargetModel(db),
             name: 'Selected conversation',
             workspace: { type: 'system' }
           })

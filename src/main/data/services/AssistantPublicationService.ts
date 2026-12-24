@@ -50,6 +50,7 @@ type Response = {
   kind: 'answer' | 'progress' | 'notice'
   work?: AssistantWorkRow
   attachments?: readonly string[]
+  covered?: string[]
 }
 
 function unavailable(): never {
@@ -82,11 +83,26 @@ function originalResultTx(tx: DbOrTx, work: AssistantWorkRow) {
   )
 }
 
-function answeredTx(tx: DbOrTx, sessionId: string, sourceId: string, work?: AssistantWorkRow) {
-  return (
-    declarationsTx(tx, sessionId, [sourceId]).some((row) => row.kind !== 'progress') ||
-    !!(work && originalResultTx(tx, work))
+// A result can be published on its original request or a sibling receipt in another turn.
+function coveredAnswerTx(tx: DbOrTx, work: AssistantWorkRow, ids = [work.deliveryId]) {
+  const { ownerSessionId, sourceId } = work
+  const receipts = tx
+    .select({ id: messages.id })
+    .from(assignments)
+    .innerJoin(
+      messages,
+      and(eq(messages.sessionId, ownerSessionId), eq(messages.deliveryInReplyTo, assignments.deliveryId))
+    )
+    .where(and(eq(assignments.ownerSessionId, ownerSessionId), eq(assignments.sourceId, sourceId)))
+    .all()
+  if (!receipts.length) return
+  return declarationsTx(tx, ownerSessionId, [sourceId, ...receipts.map((r) => r.id)]).find(
+    (row) => row.kind === 'answer' && row.members?.some((id) => ids.includes(id))
   )
+}
+
+function answeredTx(tx: DbOrTx, sessionId: string, sourceId: string) {
+  return declarationsTx(tx, sessionId, [sourceId]).some((row) => row.kind !== 'progress')
 }
 
 function receiptTx(tx: DbOrTx, work: AssistantWorkRow) {
@@ -97,9 +113,9 @@ function receiptTx(tx: DbOrTx, work: AssistantWorkRow) {
     .get()
 }
 
-function jointResponseTx(tx: DbOrTx, sessionId: string, sourceId: string, work?: AssistantWorkRow) {
+function jointResponseTx(tx: DbOrTx, sessionId: string, sourceId: string, selectedId?: string) {
   const deliveryId =
-    work?.deliveryId ??
+    selectedId ??
     tx
       .select({ id: assignments.deliveryId })
       .from(assignments)
@@ -109,16 +125,16 @@ function jointResponseTx(tx: DbOrTx, sessionId: string, sourceId: string, work?:
   const group = readJointWorkTx(tx, deliveryId)
   if (!group) return
   const ids = group.members.flatMap((m) => (m.deliveryId ? [m.deliveryId] : []))
-  const sources = [
-    group.sourceId,
-    ...ids.flatMap((id) => {
-      const work = works.byDeliveryTx(tx, id)
-      const receipt = work && receiptTx(tx, work)
-      return receipt ? [receipt.id] : []
-    })
-  ]
+  const sources = new Set([group.sourceId])
+  for (const id of ids) {
+    const work = works.byDeliveryTx(tx, id)
+    if (!work) continue
+    sources.add(work.sourceId)
+    const receipt = receiptTx(tx, work)
+    if (receipt) sources.add(receipt.id)
+  }
   const prior = group.ready
-    ? declarationsTx(tx, sessionId, sources).find(
+    ? declarationsTx(tx, sessionId, [...sources]).find(
         (row) =>
           row.kind !== 'progress' && row.members?.length === ids.length && row.members.every((id, i) => id === ids[i])
       )
@@ -213,7 +229,7 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
       return { ...card, status: 'failed', blocker: code === 'APPROVAL_EXPIRED' ? 'approval' : 'execution_failed' }
     }
     const receipt = receiptTx(tx, work)
-    const joint = jointResponseTx(tx, work.ownerSessionId, work.sourceId, work)
+    const joint = jointResponseTx(tx, work.ownerSessionId, work.sourceId, work.deliveryId)
     const outcome = receipt && pa.readCoordinatorReceipt(work.ownerSessionId, receipt.id, tx)?.outcome
     if (receipt && outcome === 'partial')
       return { ...card, blocker: 'needs_review', artifacts: resultsTx(tx, work, receipt.id) }
@@ -223,9 +239,11 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
       status: 'completed',
       artifacts: resultsTx(tx, work, receipt.id),
       ...(request.envelope.approvalUnavailable && { blocker: 'approval' as const }),
-      ...(receipt.status === 'consumed' &&
-        (!joint || (joint.ready && !joint.sent)) &&
-        !answeredTx(tx, work.ownerSessionId, receipt.id, work) && { blocker: 'needs_review' as const })
+      ...(!work.parentDeliveryId &&
+        receipt.status === 'consumed' &&
+        !answeredTx(tx, work.ownerSessionId, receipt.id) &&
+        !originalResultTx(tx, work) &&
+        (joint ? joint.ready && !joint.sent : !coveredAnswerTx(tx, work)) && { blocker: 'needs_review' as const })
     }
   } catch (error) {
     if (!isDataApiError(error)) throw error
@@ -385,11 +403,8 @@ class AssistantPublicationService {
 
   claimMissingTx(tx: DbOrTx, sessionId: string, sourceId: string) {
     const target = this.recipientTx(tx, sessionId, sourceId)
-    if (!target || target.progress || answeredTx(tx, sessionId, sourceId, target.work)) return false
-    const group = jointResponseTx(tx, sessionId, sourceId, target.work)
-    if (group && (!group.ready || group.sent)) return false
+    if (!target || target.work || answeredTx(tx, sessionId, sourceId)) return false
     if (
-      !target.work &&
       tx
         .select({ id: assignments.deliveryId })
         .from(assignments)
@@ -408,18 +423,19 @@ class AssistantPublicationService {
   ): Pick<AssistantDeclaration, 'workRef' | 'revision' | 'members'> {
     const target = this.recipientTx(tx, sessionId, sourceId, response.kind)
     if (!target || (target.progress && response.kind !== 'progress')) unavailable()
-    const joint = response.kind === 'progress' ? undefined : jointResponseTx(tx, sessionId, sourceId, target.work)
-    if (joint && !joint.ready) unavailable()
+    const { covered } = response
+    if (covered && (response.kind !== 'answer' || !covered.length || new Set(covered).size !== covered.length))
+      unavailable()
     const selected = target.work ?? response.work
-    const members = joint
-      ? joint.members.map((member) => {
-          const row = member.deliveryId && works.byDeliveryTx(tx, member.deliveryId)
-          if (!row) unavailable()
-          return row
-        })
-      : selected
-        ? [selected]
-        : []
+    // A follow-up can reference a previous result without reopening its joint delivery.
+    const selectedId =
+      target.work?.deliveryId ?? (response.work?.sourceId === sourceId ? response.work.deliveryId : covered?.[0])
+    const joint = response.kind === 'progress' ? undefined : jointResponseTx(tx, sessionId, sourceId, selectedId)
+    if (joint && !joint.ready) unavailable()
+    if (joint && covered && (covered.length !== joint.ids.length || covered.some((id) => !joint.ids.includes(id))))
+      unavailable()
+    const memberIds = joint?.ids ?? covered
+    const members = memberIds?.map((id) => works.byDeliveryTx(tx, id) ?? unavailable()) ?? (selected ? [selected] : [])
     const allowed = (row: AssistantWorkRow) => members.some((member) => member.deliveryId === row.deliveryId)
     if ((response.work && !allowed(response.work)) || (target.work && !allowed(target.work))) unavailable()
     if (selected && !target.work && target.input.workRef) {
@@ -430,8 +446,20 @@ class AssistantPublicationService {
     for (const row of members) {
       if (row.parentDeliveryId || !works.isPublicTx(tx, row)) unavailable()
       works.verifyTx(tx, row, sessionId, row.sessionId)
+      if (covered) {
+        if (row.sourceId !== (target.work?.sourceId ?? sourceId)) unavailable()
+        // Revisions on the same input can inherit different joint commitments.
+        if (row.deliveryId !== selectedId && readJointWorkTx(tx, row.deliveryId)?.sourceId !== joint?.sourceId)
+          unavailable()
+        const receipt = receiptTx(tx, row)
+        if (!receipt || pa.readCoordinatorReceipt(sessionId, receipt.id, tx)?.outcome !== 'success') unavailable()
+      }
     }
-    const work = members[0]
+    const work = covered ? (selected ?? members[0]) : members[0]
+    if (!joint && work && response.kind !== 'progress' && (covered || target.work)) {
+      const prior = coveredAnswerTx(tx, work, covered)
+      if (prior && (covered || prior.sourceId !== sourceId)) unavailable()
+    }
     if (response.attachments?.length) {
       if (!work) unavailable()
       const ids = new Set(members.flatMap((row) => currentCardTx(tx, row).artifacts.map((f) => f.fileEntryId)))
@@ -441,7 +469,7 @@ class AssistantPublicationService {
       )
         unavailable()
     }
-    if (joint?.prior && joint.prior.sourceId !== sourceId) unavailable()
+    if (joint?.prior && (covered || joint.prior.sourceId !== sourceId)) unavailable()
     // A later receipt may replay the same selected files, but cannot publish a second outcome.
     if (
       target.work &&
@@ -450,7 +478,7 @@ class AssistantPublicationService {
       originalResultTx(tx, target.work)
     )
       unavailable()
-    return { ...(work && { workRef: work.workRef, revision: work.revision }), ...(joint && { members: joint.ids }) }
+    return { ...(work && { workRef: work.workRef, revision: work.revision }), ...(memberIds && { members: memberIds }) }
   }
 
   findDeclaredFilesTx(

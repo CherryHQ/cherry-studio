@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { publishToUser } from '@test-helpers/db/coordinatorPublication'
-import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { seedCoordinatorTargetModel, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -216,7 +216,7 @@ describe('Personal Assistant public conversation', () => {
     const receipt = finish(work)
     const origin = host.receive(receipt.id)
     expect(publications.work(work.workRef)).toMatchObject({ status: 'completed', revision: 1 })
-    expect(claimMissingResponses([origin])).toEqual([receipt.id])
+    expect(claimMissingResponses([origin])).toEqual([])
     const tool = createCoordinatorTools().find((t) => t.name === 'send_to_user')!
     const send = (args: Record<string, unknown>) =>
       tool.execute(origin, { message: 'Report is ready', ...args }, new AbortController().signal)
@@ -257,6 +257,182 @@ describe('Personal Assistant public conversation', () => {
     expect(await listWork(followUp)).toMatchObject([
       { status: 'consumed', outcome: 'success', blocker: 'needs_review' }
     ])
+  })
+  it.each([1, 2])(
+    'isolates an inherited joint revision from independent item %i on the same new request',
+    async (item) => {
+      const original = input('original')
+      const group = { items: ['A', 'B'] }
+      const a = await dispatchWork(original, { item: 1, message: 'A', group })
+      await dispatchWork(original, { item: 2, message: 'B', group })
+      settle(host.receive(finish(a).id))
+      const turn = input('revise')
+      const c = await dispatchWork(turn, { item, message: 'C' })
+      const revised = await dispatchWork(turn, {
+        item: 3 - item,
+        workRef: a.workRef,
+        expectedRevision: a.revision,
+        message: 'Revise A'
+      })
+      const receipt = finish(c)
+      finish(revised)
+      const mixed = { message: 'A and C', covered_delivery_ids: [c.deliveryId, revised.deliveryId] }
+      expect.soft(() => declareUserText(turn, mixed)).toThrow()
+      expect
+        .soft(() => declareUserText(turn, { message: 'A', work_id: a.workRef, expected_revision: revised.revision }))
+        .toThrow()
+      expect
+        .soft(() => declareUserText(turn, { message: 'C', work_id: c.workRef, expected_revision: c.revision }))
+        .not.toThrow()
+      expect(() => declareUserText(turn, { message: 'C', covered_delivery_ids: [c.deliveryId] })).not.toThrow()
+      const completion = host.receive(receipt.id)
+      expect.soft(() => declareUserText(completion, mixed)).toThrow()
+      await publishToUser(completion, { message: 'C' })
+      expect(publications.conversation().entries.at(-1)).toMatchObject({ text: 'C', workRef: c.workRef })
+    }
+  )
+  it.each([true, false])(
+    'keeps a follow-up on the selected member of an earlier group (published = %s)',
+    async (published) => {
+      const turn = input('original')
+      const group = { items: ['A', 'B'] }
+      const a = await dispatchWork(turn, { item: 1, message: 'A', group })
+      const b = await dispatchWork(turn, { item: 2, message: 'B', group })
+      settle(host.receive(finish(a).id))
+      const last = host.receive(finish(b).id)
+      if (published) await publishToUser(last, { message: 'A and B' })
+      settle(last)
+
+      const followUp = input('explain', 'Explain B', { workRef: b.workRef, expectedRevision: b.revision })
+      const answer = { message: 'About B', work_id: b.workRef, expected_revision: b.revision }
+      expect(() =>
+        declareUserText(followUp, { ...answer, covered_delivery_ids: [a.deliveryId, b.deliveryId] })
+      ).toThrow()
+      await publishToUser(followUp, answer)
+      expect(publications.conversation().entries.at(-1)).toMatchObject({
+        kind: 'answer',
+        text: answer.message,
+        workRef: b.workRef,
+        revision: b.revision
+      })
+      expect(publications.work(a.workRef).blocker).toBe(published ? undefined : 'needs_review')
+    }
+  )
+  it('recovers a joint answer published on a revision input before its receipt arrives', async () => {
+    const original = input('original')
+    const group = { items: ['A', 'B'] }
+    const a = await dispatchWork(original, { item: 1, message: 'A', group })
+    const b = await dispatchWork(original, { item: 2, message: 'B', group })
+    settle(host.receive(finish(a).id))
+    settle(host.receive(finish(b).id))
+    const turn = input('revision')
+    const revision = await dispatchWork(turn, { workRef: a.workRef, expectedRevision: a.revision, message: 'Revise A' })
+    const receipt = finish(revision)
+    await publishToUser(turn, { message: 'A2 and B', work_id: revision.workRef, expected_revision: revision.revision })
+    expect(publications.work(b.workRef).blocker).toBeUndefined()
+    const delayed = host.receive(receipt.id)
+    await expect(publishToUser(delayed, { message: 'A2 and B again' })).rejects.toThrow()
+    settle(delayed)
+    expect(publications.work(revision.workRef).blocker).toBeUndefined()
+  })
+  it.each([true, false])(
+    'covers one fast result on the user turn only when named (explicit = %s)',
+    async (explicit) => {
+      const turn = input('quick')
+      await publishToUser(turn, { message: 'Immediate answer' })
+      const work = await dispatchWork(turn, { message: 'Calculate' })
+      const summary = { message: '1517', covered_delivery_ids: [work.deliveryId] }
+      expect(() => declareUserText(turn, summary)).toThrow()
+      const receipt = finish(work)
+      if (explicit) {
+        const send = createCoordinatorTools().find((tool) => tool.name === 'send_to_user')!
+        expect((await send.execute(turn, summary, new AbortController().signal)).isError).toBeFalsy()
+        await publishToUser(turn, summary)
+        expect(() => declareUserText(turn, summary)).toThrow()
+      } else {
+        await publishToUser(turn, { message: summary.message })
+      }
+      const delayed = host.receive(receipt.id)
+      if (explicit) await expect(publishToUser(delayed, { message: '1517 again' })).rejects.toThrow()
+      settle(delayed)
+      expect(publications.work(work.workRef).blocker).toBe(explicit ? undefined : 'needs_review')
+    }
+  )
+  it('covers only the named results after the combined answer commits across receipt turns', async () => {
+    const turn = input('summary')
+    const one = await dispatchWork(turn, { item: 1, message: 'Calculate' })
+    const two = await dispatchWork(turn, { item: 2, message: 'Translate' })
+    const three = await dispatchWork(turn, { item: 3, message: 'Review' })
+    settle(host.receive(finish(one).id))
+    settle(host.receive(finish(three).id))
+    const origin = host.receive(finish(two).id)
+    const combined = {
+      message: '1517 and Still waters run deep.',
+      covered_delivery_ids: [one.deliveryId, two.deliveryId]
+    }
+    expect(() =>
+      declareUserText(origin, { ...combined, covered_delivery_ids: [one.deliveryId, three.deliveryId] })
+    ).toThrow()
+    declareUserText(origin, combined)
+    expect(publications.work(one.workRef).blocker).toBe('needs_review')
+    await publishToUser(origin, combined)
+    expect(() => declareUserText(origin, combined)).toThrow()
+    settle(origin)
+    expect(publications.conversation().entries.filter((entry) => entry.kind === 'answer')).toMatchObject([
+      { workRef: two.workRef, revision: two.revision, text: combined.message }
+    ])
+    expect(publications.work(one.workRef).blocker).toBeUndefined()
+    expect(publications.work(two.workRef).blocker).toBeUndefined()
+    expect(publications.work(three.workRef).blocker).toBe('needs_review')
+  })
+  it('rejects unverified coverage and prevents a later receipt from repeating a committed summary', async () => {
+    const elsewhere = await dispatchWork(input('separate'), { message: 'Separate request' })
+    settle(host.receive(finish(elsewhere).id))
+    const turn = input('together')
+    const one = await dispatchWork(turn, { item: 1, message: 'First' })
+    const two = await dispatchWork(turn, { item: 2, message: 'Second' })
+    const three = await dispatchWork(turn, { item: 3, message: 'Pending' })
+    const failed = await dispatchWork(turn, { item: 4, message: 'Fails' })
+    messages.failSessionDelivery(messages.getSessionMessage(failed.sessionId, failed.deliveryId), {
+      code: 'EXECUTION_FAILED',
+      message: 'Worker failed'
+    })
+    const old = await dispatchWork(turn, { item: 5, message: 'Old version' })
+    settle(host.receive(finish(old).id))
+    await dispatchWork(input('revision'), { message: 'Revised', workRef: old.workRef, expectedRevision: old.revision })
+    const firstReceipt = finish(one)
+    const later = finish(two)
+    const origin = host.receive(firstReceipt.id)
+    const send = createCoordinatorTools().find((tool) => tool.name === 'send_to_user')!
+    const deliver = (ids: string[], kind = 'answer') =>
+      send.execute(origin, { message: 'Summary', kind, covered_delivery_ids: ids }, new AbortController().signal)
+    const ids = [one.deliveryId, two.deliveryId]
+    for (const invalid of [
+      elsewhere.deliveryId,
+      three.deliveryId,
+      one.deliveryId,
+      failed.deliveryId,
+      old.deliveryId,
+      'unknown'
+    ]) {
+      expect((await deliver([one.deliveryId, invalid])).isError).toBe(true)
+    }
+    expect((await deliver(ids, 'progress')).isError).toBe(true)
+    expect((await deliver(ids, 'notice')).isError).toBe(true)
+    expect((await deliver(ids)).isError).toBeFalsy()
+    await publishToUser(origin, { message: 'Summary', covered_delivery_ids: ids })
+    settle(origin)
+    const delayed = host.receive(later.id)
+    await expect(publishToUser(delayed, { message: 'Second again' })).rejects.toThrow()
+    settle(delayed)
+    expect(publications.work(two.workRef).blocker).toBeUndefined()
+  })
+  it('allows a direct answer to request an early stop without making the flag public', async () => {
+    const send = createCoordinatorTools().find((tool) => tool.name === 'send_to_user')!
+    const result = await send.execute(input('direct'), { message: '42', end_turn: true }, new AbortController().signal)
+    expect(result.isError).toBeFalsy()
+    expect(JSON.parse(result.output).pa).toMatchObject({ sourceId: 'direct', kind: 'answer' })
+    expect(JSON.parse(result.output).pa).not.toHaveProperty('end_turn')
   })
   async function startAssignment() {
     const original = vi.mocked(application.getPath).getMockImplementation()!
@@ -484,7 +660,12 @@ describe('Personal Assistant public conversation', () => {
     await checkReceipt(origin, work.workRef, finish(work).id)
   })
   it('shows a durable blocker after the ordinary session becomes unavailable', async () => {
-    const linked = sessions.create({ agentId: 'assistant', name: 'My original chat', workspace: { type: 'system' } })
+    const linked = sessions.create({
+      agentId: 'assistant',
+      model: seedCoordinatorTargetModel(dbh.db),
+      name: 'My original chat',
+      workspace: { type: 'system' }
+    })
     messages.saveMessage({
       sessionId: linked.id,
       message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'existing' }] } }

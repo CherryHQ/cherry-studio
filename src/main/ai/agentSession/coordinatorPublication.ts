@@ -16,6 +16,7 @@ export type UserMessage = {
   kind?: 'answer' | 'progress' | 'notice'
   work_id?: string
   expected_revision?: number
+  covered_delivery_ids?: string[]
 }
 
 // Pi commits the result beside the tool input. No second public copy of the text is written.
@@ -35,7 +36,7 @@ export function declareUserText(origin: TrustedTurn, input: UserMessage) {
     application.get('DbService').getDb(),
     origin.sessionId,
     origin.sourceRef,
-    { kind, work }
+    { kind, work, covered: input.covered_delivery_ids }
   )
   return { message_id: id, pa: { id, sourceId: origin.sourceRef, kind, createdAt: Date.now(), ...target } }
 }

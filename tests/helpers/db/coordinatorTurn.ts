@@ -8,12 +8,32 @@ import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskRunTable as runs } from '@data/db/schemas/agentTaskRun'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import type { DbOrTx, DbType } from '@data/db/types'
 import { agentSessionMessageService as messageService } from '@data/services/AgentSessionMessageService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { onCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
 import { createTrustedTurn } from '@main/ai/agentSession/paAccess'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+
+export function seedCoordinatorTargetModel(db: DbType) {
+  db.insert(userProviderTable)
+    .values({ providerId: 'provider', name: 'Provider', isEnabled: true, orderKey: 'p0' })
+    .run()
+  db.insert(userModelTable)
+    .values({
+      id: 'provider::model',
+      providerId: 'provider',
+      modelId: 'model',
+      name: 'Model',
+      orderKey: 'a0',
+      capabilities: [],
+      supportsStreaming: true
+    })
+    .run()
+  return 'provider::model' as const
+}
 
 export function observeCoordinatorDeliveries() {
   const kick = vi.fn()

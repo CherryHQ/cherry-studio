@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { publishToUser } from '@test-helpers/db/coordinatorPublication'
-import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { seedCoordinatorTargetModel, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -337,7 +337,9 @@ describe('project assignment admission', () => {
     const work = await dispatchWork(owner, { title: 'Report', message: text, workspace_id: project })
     finish(work)
     const agentId = sessions.getById(work.sessionId).agentId!
-    const target = () => sessions.create({ agentId, name: 'Other', workspace: { type: 'user', workspaceId: project } })
+    const model = seedCoordinatorTargetModel(dbh.db)
+    const target = () =>
+      sessions.create({ agentId, model, name: 'Other', workspace: { type: 'user', workspaceId: project } })
     const a = target(),
       b = target()
     const next = host.next('move', 'Take over this work.')

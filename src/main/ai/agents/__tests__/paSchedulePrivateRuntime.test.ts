@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto'
 
 import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
-import { seedCoordinatorTurn, seedLegacyScheduleWakeTx } from '@test-helpers/db/coordinatorTurn'
+import {
+  seedCoordinatorTargetModel,
+  seedCoordinatorTurn,
+  seedLegacyScheduleWakeTx
+} from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -71,7 +75,14 @@ describe('private scheduled execution and work-owner wake', () => {
     const executor = seedCoordinatorTurn(dbh.db)
     dbh.db
       .insert(agentTable)
-      .values({ id: 'worker', type: 'pi-durable', name: 'Worker', instructions: '', orderKey: 'a0' })
+      .values({
+        id: 'worker',
+        model: seedCoordinatorTargetModel(dbh.db),
+        type: 'pi-durable',
+        name: 'Worker',
+        instructions: '',
+        orderKey: 'a0'
+      })
       .run()
     const origin = executor.next('assign', 'Prepare the weekly report.')
     const work = await dispatchWork(origin, {

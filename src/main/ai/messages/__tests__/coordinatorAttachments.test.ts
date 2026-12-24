@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { McpServer } from '@modelcontextprotocol/server'
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
 import { publishToUser } from '@test-helpers/db/coordinatorPublication'
-import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { seedCoordinatorTargetModel, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { createTestFileServer } from '@test-helpers/mcp/assistantFiles'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -293,6 +293,7 @@ describe('coordinator attachment delivery', () => {
       .insert(agentTable)
       .values({
         id: 'pi-without-files',
+        model: seedCoordinatorTargetModel(db.db),
         name: 'Text only',
         type: 'pi-durable',
         instructions: '',
@@ -853,7 +854,7 @@ describe('coordinator attachment delivery', () => {
       expected_revision: card.revision
     })
     const completion = host.receive(receipt.id)
-    expect(claimMissingResponses([completion])).toEqual([receipt.id])
+    expect(claimMissingResponses([completion])).toEqual([])
     const result = await publishToUser(completion, { message: 'Total is 453.' })
     expect(publications.conversation().entries.at(-1)).toMatchObject({ id: result.messageId, text: 'Total is 453.' })
   })
@@ -1235,6 +1236,7 @@ describe('coordinator attachment delivery', () => {
       .insert(agentTable)
       .values({
         id: 'unsupported-agent',
+        model: seedCoordinatorTargetModel(db.db),
         type: 'claude-code',
         name: 'Unsupported executor',
         configuration: {},

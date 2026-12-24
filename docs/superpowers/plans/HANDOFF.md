@@ -2,7 +2,7 @@
 
 **目标是让用户在一个地方交办、追问、纠正和收取成果。** Cherry 已经能在会话间通信。PA 负责在用户离开或切换项目后，仍能定位负责这件工作的会话、保存未完责任、把结果送回原入口。用户不需要自己跟踪每条会话。详见[原始方向评审](https://github.com/CherryHQ/cherry-studio/pull/28345#pullrequestreview-6393469564)和[产品答复](https://github.com/CherryHQ/cherry-studio/pull/28345#issuecomment-7841836712)。
 
-当前状态见[主线集成与开发顺序](#pa-integration-plan)。集成基于 PA `fbae5d7e0f` 和主线 `f302386e44`。下文的历史 UI 和测试数据来自 `25b3dde9bf`，首次交接为 `22c78421da`。
+当前状态见[主线集成与开发顺序](#pa-integration-plan)。当前集成基于 PA `8f5047f36c` 和主线 [`6a83bf5894`](https://github.com/CherryHQ/cherry-studio/commit/6a83bf58948fdaf6794fd4e31627c185e3fa0ac7)。下文的历史 UI 和测试数据来自 `25b3dde9bf`，首次交接为 `22c78421da`。
 
 ## 从哪里开始
 
@@ -20,7 +20,7 @@
 | M2 · [#28433](https://github.com/CherryHQ/cherry-studio/pull/28433) 至 [#28453](https://github.com/CherryHQ/cherry-studio/pull/28453) | [项目归属](../../../src/main/ai/agentSession/coordinatorProjects.ts)、[按需项目委派](../../../src/main/ai/agentSession/coordinatorAssignments.ts)、[上行汇报](../../../src/main/ai/agentSession/coordinatorReply.ts)、工作树、暂停与恢复 | 首次项目接手、并发终报、分支变更、未知外部结果与修复失效绑定。 |
 | M3 · [#28457](https://github.com/CherryHQ/cherry-studio/pull/28457) 至 [#28504](https://github.com/CherryHQ/cherry-studio/pull/28504) | [计划](../../../src/main/ai/agents/paSchedulePlans.ts)、[运行登记](../../../src/main/ai/agents/paScheduleRuns.ts)、[结算](../../../src/main/ai/agents/paScheduleSettlement.ts)、[知情](../../../src/main/ai/agents/paScheduleAwareness.ts)和管理 | 在集成版本用自然到期验证静默、条件变化、读取失败、跨周末暂停、重启和唯一交付。 |
 | 跨阶段修正 · [#28506](https://github.com/CherryHQ/cherry-studio/pull/28506)、[#28534](https://github.com/CherryHQ/cherry-studio/pull/28534)、[#28546](https://github.com/CherryHQ/cherry-studio/pull/28546)、[#28547](https://github.com/CherryHQ/cherry-studio/pull/28547) | 错参在审批前返回、跨轮终局防重、Job 交接恢复、显式下一轮及附件隔离 | 回归时覆盖普通 Session、后台路径及改口期间的副作用。 |
-| M4A · [#28653](https://github.com/CherryHQ/cherry-studio/pull/28653) | [Projects](../../../src/renderer/pages/personalAssistant/ProjectsPage.tsx) 打开固定项目主会话，与全局入口共用对话，支持概览、深链和工作续接 | 失效绑定已有阻断，缺少用户能完成的修复流程。多资料目录归 M4B。 |
+| M4A · [#28653](https://github.com/CherryHQ/cherry-studio/pull/28653) | [Projects](../../../src/renderer/pages/personalAssistant/ProjectsPage.tsx) 打开固定项目主会话，与全局入口共用对话，支持概览、深链和工作续接 | 原身份可核验时支持恢复软删除的主会话，其他情形提供诊断和备份入口。多资料目录归 M4B。 |
 | 整合 · [#29019](https://github.com/CherryHQ/cherry-studio/pull/29019) | 共同模型、批量委派、事件、稳定 ID、原生历史投影、Worker 交互与共享 UI 横跨前面各层 | 以顶层最终代码复核。比如 `a1103160b7` 曾让派工成功强制结束回合，后续已经改为自然收尾。 |
 
 ## 一次交办怎样走完
@@ -29,8 +29,8 @@
 2. **按会话选择下一条输入。** [共享事件](../../../src/main/ai/agentSession/coordinatorEvents.ts)在持久记录提交后发出引用。[投递服务](../../../src/main/ai/agentSession/AgentSessionDeliveryService.ts)重新查事实与资格。[排序](../../../src/main/ai/agentSession/coordinatorScheduler.ts)只比较同一目标尚可选的输入。P0 用户优先，其余按首次就绪时间加等待参数排序，用户工作回执 5 秒、计划及计划回执 30 秒，平局按入队顺序。这两个数用于比较，不需要等满。持续 P0 下不承诺后台最大等待时长。
 3. **明确谁接着做。** 总管能直接答、续接已知工作、批量交给 Session，或请项目总管持续协调。一个可独立验收的周报通常由一个 Worker 负责，内部是否使用 Subagent 交给它判断。多个不相干成果可分开。同一总管的忙时追加仍由它处理，遵守 Pi Steer 与显式 Follow-up。跨会话仍是独立投递。
 4. **保留上下文和责任。** 工具通过 `input_id` 消歧，工作修改携带 `work_id` 与观察到的 `expected_revision`，多项上行责任用 `assignment_id` 定位。附件标签只在对应输入下选择。需补前情时用 `list_work`、[受权的会话查询](../../../src/main/ai/mcp/servers/coordinatorHistoryTools.ts)或 Pi 的 `vcc_recall`。实际操作仍核验分支、目标、修订和授权。
-5. **分开结算。** 批量 `items` 允许部分受理。只有显式承诺合交才使用 `group.items`。现有实现仍保存对应的 `jointItems`，用于中断后找回未发项。部分失败要能说明，不将“所有子项都成功”设为普遍交付条件。项目总管可报进度或一次终局。模型回合结束、投递消费和用户收到结果应分别举证。
-6. **回复与控制。** 业务结果回到请求者。Worker 提问卡、工具审批沿原委派找到可处理它的入口，决定回原调用。工具受理、普通正文、内部回执都不能冒充正式答复。公开消息来自已确认的声明，来源消息的 `paCorrected` 只允许领取一次补答，不能证明补答已成功。对外操作结果未知时先核实，不能因一句“先等等”就承诺拦截成功或自动重发。
+5. **分开结算。** 批量 `items` 允许部分受理。只有显式承诺合交才使用 `group.items`。已声明的 `jointItems` 用于中断后找回未发项。没有预声明时，可在发送答案时用 `covered_delivery_ids` 精确关联同一请求中已核实的成果。只有 Pi 已提交的声明才能确认覆盖范围。部分失败要能说明，不将“所有子项都成功”设为普遍交付条件。项目总管可报进度或一次终局。模型回合结束、投递消费和用户收到结果应分别举证。
+6. **回复与控制。** 业务结果回到请求者。Worker 提问卡、工具审批沿原委派找到可处理它的入口，决定回原调用。工具受理、普通正文、内部回执都不能冒充正式答复。公开消息来自已确认的声明，仅在直接用户输入缺少公开回应且没有受理过委派时允许补答一次。来源消息的 `paCorrected` 表示领取机会，不能证明补答成功。回执不触发强制补答。对外操作结果未知时先核实，不能因一句“先等等”就承诺拦截成功或自动重发。
 
 ## 已确认的行为
 
@@ -46,7 +46,7 @@
 ### 已确认的设计取舍
 
 - **总管和模型。** [协调模型](../../../src/main/data/services/coordinatorModel.ts)统一配置，聊天默认模型独立。[工作详情](../../../src/renderer/pages/personalAssistant/WorkModelPanel.tsx)可调整支持的直派私有 Pi 会话后续模型，当前运行不重启。普通会话沿用原配置，外部运行时管理的模型与项目转派子项在此只读。无须复制 Cherry Assistant 的私人会话或授权。
-- **只有一个用户输入负责人。** 固定双 Agent 和忙时自动 Query Fork 都引入连续输入的归属、状态同步及交接竞态。当前按需委派，保留原生 Subagent 能力，不另建全局 Goal 台账。总管自然收尾允许继续回答同一条消息中的即时问题，代价是纯派工可能多一次推理。见[收尾对照](2026-12-16-personal-assistant-technical-design.md#pa-round-release-review)。
+- **只有一个用户输入负责人。** 固定双 Agent 和忙时自动 Query Fork 都引入连续输入的归属、状态同步及交接竞态。当前按需委派，保留原生 Subagent 能力，不另建全局 Goal 台账。派工后自然收尾，混合请求先回答即时问题，再完成委派。一次直接输入的最后一条文本答复可带 `end_turn: true`。只有单个工具成功发布该答复时才通过 Pi 结束回合。排队输入继续由 Pi 处理。见[收尾对照](2026-12-16-personal-assistant-technical-design.md#pa-round-release-review)。
 - **历史和能力。** [历史 SR](../../../src/main/ai/runtime/piDurable/coordinatorReminderHooks.ts)保留当时已提交的内容，事实变化增量追加。避免每轮改写前缀或按事件删工具。显式配置、压缩和现有 Tool Search 的变化单独统计。全局可发起项目委派，项目总管不再横向递归。不要靠匹配用户字符串决定意图、路由或权限。
 - **附件。** 复用会话运行时的内容处理。PA 只处理[选择、跨会话交接与访问](../../../src/main/ai/messages/coordinatorAttachments.ts)。上传快照、项目路径、获准的原件与成果文件各有生命周期。读取一个授权附件不等于访问整个目录。只有明确保存到工作目录才成为项目文件。
 - **计划。** 归属、执行、知情和交付各自独立。Job 负责可靠登记和交接，运行结束再结算。自然到期按计划、修订与预定时点防重。`lookup` 供查询，`next_turn` 在下轮知情，`wake` 立即重查队列，无实质工作就不触发额外推理。需要模型协调时使用 `coordinate`。普通路径可直接按授权读取。显式 `observeOnCreate` 仍保留只读初始化与可比较的上次成功结果。
@@ -56,7 +56,9 @@
 
 ## 主线集成与开发顺序
 
-**已在独立分支完成主线合并（`09bc91edae`）。** 两级总管的[共享配置](2026-12-16-personal-assistant-technical-design.md#pa-shared-settings)和[固定主会话恢复](2026-12-16-personal-assistant-technical-design.md#pa-fixed-session-recovery)已接入。PA 保持桌面一级入口，Extensions 管理可选能力。原有 PR 仍指向此前的开发链。
+**第二次集成。** `integration/pa-main` 在 `8f5047f36c` 上合入主线 `6a83bf5894`。沿用上游消息框架、启动台和任务时间格式，保留 PA 的公开投影、重试诊断和工作树回滚保护。默认委派仍使用 Cherry Assistant。普通会话按会话覆盖和智能体默认值检查模型，外部运行时仍自行管理。
+
+**首次集成（`09bc91edae`）。** 两级总管的[共享配置](2026-12-16-personal-assistant-technical-design.md#pa-shared-settings)和[固定主会话恢复](2026-12-16-personal-assistant-technical-design.md#pa-fixed-session-recovery)已接入。PA 保持桌面一级入口，Extensions 管理可选能力。原有 PR 仍指向此前的开发链。
 
 独立分支 `integration/pa-main` 在 PA `fbae5d7e0f` 上合入 [main `f302386e44`](https://github.com/CherryHQ/cherry-studio/commit/f302386e440ba0d44f4ca117e60cf3908ac39988)，共同祖先为 `c80cb33b71`。实际合并涉及 74 个冲突文件，包含生成文件和已废弃的包。保留原 PR 链及评审记录。主线前移时重跑预演，分别记录 PA、主线和集成提交。
 
@@ -128,4 +130,4 @@ pnpm playwright test tests/e2e/smoke/personalAssistant.test.ts tests/e2e/smoke/p
 
 1. 用同一开发构建、同一窗口宽度、主题、用户输入和脚本回答并排看普通 Session、全局 PA、项目 PA。记录消息身份、正文、可用操作、输入和附件。上次 1440 × 900 比较中，改造后 PA 与普通 Session 输入框上沿均为 787 px，普通 Session 另有侧栏。只看输入框位置无法证明消息行复用。
 2. 通过[桌面场景](../../../tests/e2e/smoke/personalAssistant.test.ts)复测两个 Worker 提问和一次审批并发、跨窗口响应、离屏与回底、焦点和草稿、文本与 GenUI 顺序、重启恢复。复测[项目续接](../../../tests/e2e/smoke/personalAssistantProjects.test.ts)与普通 Session。回底截图在点击前后分别采集，并校验实际滚动位置。
-3. 分开记录脚本模型与真实供应商的结果。当前只证明定向场景。极长历史仍需量化，列表虚拟化未解决全量取回。真实模型的批量派工、按需递归、历史回查、自然收尾以及供应商缓存命中率仍需独立验证。固定主会话失效时阻塞相关派工，不自动替换。核验原身份或恢复兼容备份的入口仍待接入，见[已确认的恢复边界](2026-12-16-personal-assistant-technical-design.md#pa-fixed-session-recovery)。
+3. 分开记录脚本模型与真实供应商的结果。当前只证明定向场景。极长历史仍需量化，列表虚拟化未解决全量取回。真实模型的批量派工、按需递归、历史回查、自然收尾以及供应商缓存命中率仍需独立验证。固定主会话失效时阻塞相关派工，不自动替换。该历史版本尚未接入原身份核验和备份入口，现状见[已确认的恢复边界](2026-12-16-personal-assistant-technical-design.md#pa-fixed-session-recovery)。

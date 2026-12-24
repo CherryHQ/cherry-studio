@@ -1,12 +1,13 @@
 import { tmpdir } from 'node:os'
 
 import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
-import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { seedCoordinatorTargetModel, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
+import { agentProviderBindingTable, agentProviderTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -23,6 +24,7 @@ import { personalAssistantService as pa } from '@data/services/PersonalAssistant
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { buildAgentUserContent } from '@main/ai/runtime/agentUserContent'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import {
   cancelWork,
@@ -45,6 +47,7 @@ describe('coordinator work dispatch', () => {
       .insert(agentTable)
       .values({
         id: 'assistant',
+        model: seedCoordinatorTargetModel(dbh.db),
         type: 'pi-durable',
         configuration: { builtin_role: 'assistant' },
         name: 'Cherry Assistant',
@@ -170,6 +173,117 @@ describe('coordinator work dispatch', () => {
     expect(() => listWorkTargets(turn, first.workRef)).toThrow()
     await expect(dispatchWork(turn, args)).rejects.toThrow()
   })
+  it.each(['missing model', 'disabled model', 'disabled provider', 'embedding model'])(
+    'keeps Pi history readable while blocking dispatch for %s',
+    async (reason) => {
+      const origin = host.next('lookup')
+      if (reason === 'missing model')
+        dbh.db.update(agentTable).set({ model: null }).where(eq(agentTable.id, 'assistant')).run()
+      if (reason === 'disabled model') dbh.db.update(userModelTable).set({ isEnabled: false }).run()
+      if (reason === 'disabled provider') dbh.db.update(userProviderTable).set({ isEnabled: false }).run()
+      if (reason === 'embedding model')
+        dbh.db
+          .update(userModelTable)
+          .set({ capabilities: [MODEL_CAPABILITY.EMBEDDING] })
+          .run()
+      const ordinary = sessions.create({ agentId: 'assistant', name: 'Notes', workspace: { type: 'system' } })
+      const turn = listWorkTargets(origin)
+      expect.soft(turn.visible.sessions).not.toContainEqual(expect.objectContaining({ session_id: ordinary.id }))
+      expect.soft(turn.visible.agents).not.toContainEqual(expect.objectContaining({ agent_id: 'assistant' }))
+      const history = createCoordinatorTools().find(({ name }) => name === 'session_search')!
+      const found = await history.execute(origin, { query: 'Notes' }, new AbortController().signal)
+      expect(JSON.parse(found.output).sessions).toContainEqual(expect.objectContaining({ session_id: ordinary.id }))
+      for (const target of [{ target_session_id: ordinary.id }, { target_agent_id: 'assistant' }]) {
+        const args = { ...target, item: 'target_agent_id' in target ? 2 : 1, message: 'Check this.' }
+        expect.soft(() => describeDispatchWork(origin, args)).toThrow()
+        await expect.soft(dispatchWork(origin, args)).rejects.toThrow()
+      }
+      expect(rows()).toHaveLength(0)
+    }
+  )
+
+  it('uses a session override and rechecks it before admission if the session loses its model', async () => {
+    dbh.db.update(agentTable).set({ model: null }).where(eq(agentTable.id, 'assistant')).run()
+    const session = sessions.create({
+      agentId: 'assistant',
+      name: 'Report',
+      model: 'provider::model',
+      workspace: { type: 'system' }
+    })
+    const origin = host.next('override')
+    const args = { target_session_id: session.id, target_agent_id: 'assistant', message: 'Inspect.' }
+    const targets = listWorkTargets(origin)
+    expect(targets.visible.sessions).toContainEqual(expect.objectContaining({ session_id: session.id }))
+    expect(targets.agent('assistant')).toBe('assistant')
+    const pending = dispatchWork(origin, args)
+    sessions.update(session.id, { model: null })
+    await expect(pending).rejects.toThrow()
+    expect(rows()).toHaveLength(0)
+    sessions.update(session.id, { model: 'provider::model' })
+    const receipt = await dispatchWork(origin, args)
+    sessions.update(session.id, { model: null })
+    expect(await dispatchWork(origin, args)).toEqual(receipt)
+    expect(pa.readCoordinatorReceipt(host.sessionId, finish(receipt).result.id)?.requestId).toBe(receipt.deliveryId)
+  })
+
+  it.each(['session_id', 'agent_id'] as const)(
+    'replays an accepted dispatch_work by %s after model removal without admitting new work',
+    async (field) => {
+      const origin = host.next('request')
+      const target =
+        field === 'agent_id'
+          ? 'assistant'
+          : sessions.create({ agentId: 'assistant', name: 'Report', workspace: { type: 'system' } }).id
+      const tool = createCoordinatorTools().find(({ name }) => name === 'dispatch_work')!
+      const signal = new AbortController().signal
+      const args = { input_id: origin.sourceRef, [field]: target, item: 1, title: 'Report', message: 'Check totals.' }
+      const accepted = await tool.execute(origin, args, signal)
+      expect(JSON.parse(accepted.output)).toMatchObject({ accepted: true })
+      dbh.db.update(agentTable).set({ model: null }).where(eq(agentTable.id, 'assistant')).run()
+
+      expect(await tool.execute(origin, args, signal)).toEqual(accepted)
+      expect(tool.describeApproval!(origin, args).preview.kind).toBe('work-receipt')
+      expect(await tool.execute(origin, { ...args, message: 'Replace totals.' }, signal)).toMatchObject({
+        isError: true
+      })
+      expect(await tool.execute(origin, { ...args, item: 2 }, signal)).toMatchObject({ isError: true })
+      expect(rows()).toHaveLength(1)
+      expect(host.kick).toHaveBeenCalledOnce()
+    }
+  )
+
+  it('accepts a bound external harness without a provider model', async () => {
+    runtimeDriverRegistry.register({
+      type: 'local',
+      validateSession: async () => {},
+      connect: async () => {
+        throw new Error('Unexpected connection')
+      }
+    })
+    dbh.db
+      .insert(agentTable)
+      .values({ id: 'external', type: 'local', name: 'External', instructions: '', orderKey: 'e1' })
+      .run()
+    dbh.db.insert(agentProviderTable).values({ id: 'native', executable: 'fixture' }).run()
+    dbh.db
+      .insert(agentProviderBindingTable)
+      .values({
+        agentId: 'external',
+        providerId: 'native',
+        enabled: true,
+        model: { kind: 'native-default' }
+      })
+      .run()
+    const ordinary = sessions.create({ agentId: 'external', name: 'Local', workspace: { type: 'system' } })
+    const origin = host.next('external')
+    const turn = listWorkTargets(origin)
+    expect(turn.visible.sessions).toContainEqual(expect.objectContaining({ session_id: ordinary.id }))
+    expect(turn.visible.agents).toContainEqual(expect.objectContaining({ agent_id: 'external' }))
+    await expect(
+      dispatchWork(origin, { target_session_id: ordinary.id, message: 'Check this.' })
+    ).resolves.toMatchObject({ sessionId: ordinary.id })
+  })
+
   it('limits ordinary discovery and cancellation to the project selected for this input', async () => {
     pa.enableProject({ workspaceId: 'A' })
     const chosen = sessions.create({
@@ -189,22 +303,7 @@ describe('coordinator work dispatch', () => {
     expect(second.sessionId).toBe(chosen.id)
   })
   it('uses the coordinator model only for a default worker without a model, leaving ordinary defaults alone', async () => {
-    dbh.db
-      .insert(userProviderTable)
-      .values({ providerId: 'provider', name: 'Provider', isEnabled: true, orderKey: 'p0' })
-      .run()
-    dbh.db
-      .insert(userModelTable)
-      .values({
-        id: 'provider::model',
-        providerId: 'provider',
-        modelId: 'model',
-        name: 'Model',
-        orderKey: 'a0',
-        capabilities: [],
-        supportsStreaming: true
-      })
-      .run()
+    dbh.db.update(agentTable).set({ model: null }).where(eq(agentTable.id, 'assistant')).run()
     dbh.db.update(agentTable).set({ model: 'provider::model' }).where(eq(agentTable.id, host.agentId)).run()
     const receipt = await dispatchWork(host.next('source'), { message: 'Draft a report' })
     expect(sessions.getById(receipt.sessionId).model).toBe('provider::model')
@@ -358,7 +457,14 @@ describe('coordinator work dispatch', () => {
       .insert(agentTable)
       .values([
         { id: 'disabled', type: 'local', name: 'Disabled', orderKey: 'c1', instructions: '' },
-        { id: 'explicit', type: 'pi-durable', name: 'Editor', orderKey: 'c2', instructions: '' }
+        {
+          id: 'explicit',
+          type: 'pi-durable',
+          model: 'provider::model',
+          name: 'Editor',
+          orderKey: 'c2',
+          instructions: ''
+        }
       ])
       .run()
     const before = dbh.db.select().from(agentSessionTable).all().length

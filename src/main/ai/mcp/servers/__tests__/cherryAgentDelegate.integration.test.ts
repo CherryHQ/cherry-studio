@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
-import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { seedCoordinatorTargetModel, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -117,6 +117,7 @@ describe('agent_delegate project and admission contract', () => {
         }
       })
       const host = seedCoordinatorTurn(dbh.db)
+      agentSessionService.update(context.sessionId, { model: seedCoordinatorTargetModel(dbh.db) })
       const receipt = await dispatchWork(host.next('request', 'Managed memo'), {
         message: 'Managed memo',
         target_session_id: context.sessionId
