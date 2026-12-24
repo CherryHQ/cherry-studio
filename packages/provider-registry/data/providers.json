@@ -3107,7 +3107,28 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Sidehop - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.sidehop.com/v1"
+        }
+      },
+      "id": "sidehop",
+      "metadata": {
+        "website": {
+          "apiKey": "https://sidehop.com/dashboard/keys/",
+          "docs": "https://sidehop.com/docs/",
+          "models": "https://sidehop.com/models/",
+          "official": "https://sidehop.com"
+        }
+      },
+      "name": "Sidehop"
     }
   ],
-  "version": "cb03111d996b1479"
+  "version": "86660462c7b5380e"
 }
