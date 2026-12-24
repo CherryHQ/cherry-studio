@@ -63,6 +63,29 @@ describe('claudeMarketplaceParser', () => {
     })
   })
 
+  it('resolves URL string sources case-insensitively, matching url objects', () => {
+    const parsed = parseClaudeMarketplaceJson(
+      {
+        name: 'Claude Official',
+        plugins: [
+          { name: 'upper-https', source: 'HTTPS://example.com/plugins/pack.zip' },
+          { name: 'upper-http', source: 'HTTP://example.com/plugins/pack.zip' }
+        ]
+      },
+      {
+        sourceId: 'src-1',
+        baseUrl: 'https://github.com/anthropics/claude-plugins-official',
+        baseRepo: { owner: 'anthropics', repo: 'claude-plugins-official', ref: 'main', namespace: 'heads' }
+      }
+    )
+
+    expect(parsed.skipped).toBe(0)
+    expect(parsed.items.map((item) => [item.name.en, item.subscription])).toEqual([
+      ['upper-https', { sourceId: 'src-1', kind: 'zip', url: 'https://example.com/plugins/pack.zip' }],
+      ['upper-http', { sourceId: 'src-1', kind: 'zip', url: 'http://example.com/plugins/pack.zip' }]
+    ])
+  })
+
   it('resolves relative paths with metadata.pluginRoot, github objects, and zip URLs while skipping invalid entries', () => {
     const parsed = parseClaudeMarketplaceJson(
       {

@@ -316,7 +316,8 @@ export const genUiCatalog = {
     description:
       "Clicking sends `message` as a chat message from the user, with each {name} replaced by that field's value. " +
       'The click may come several turns later, so the message must make sense on its own: name what is chosen ' +
-      "or asked instead of writing just 'this one' or 'confirm'. Disabled until every required field is filled.",
+      "or asked instead of writing just 'this one' or 'confirm'. Disabled until every required field the " +
+      'message references is filled.',
     props: z.strictObject({
       label: z.string(),
       message: z.string().min(1),

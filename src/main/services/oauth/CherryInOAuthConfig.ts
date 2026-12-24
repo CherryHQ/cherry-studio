@@ -28,17 +28,19 @@ export function validateCherryInApiHost(apiHost: string): void {
   }
 }
 
+// A missing or invalid row ID must not prevent login.
+const id = z.int().positive().optional().catch(undefined)
 const ApiKeyItemSchema = z
-  .union([z.string(), z.object({ key: z.string() }), z.object({ token: z.string() })])
-  .transform((item): string => {
-    if (typeof item === 'string') return item
-    if ('key' in item) return item.key
-    return item.token
-  })
+  .union([z.string(), z.object({ key: z.string(), id }), z.object({ token: z.string(), id })])
+  .transform((item) =>
+    typeof item === 'string'
+      ? { key: item, id: undefined }
+      : { key: 'key' in item ? item.key : item.token, id: item.id }
+  )
 
 export const ApiKeysResponseSchema = z
   .union([
     z.array(ApiKeyItemSchema),
     z.object({ success: z.literal(true).optional(), data: z.array(ApiKeyItemSchema) })
   ])
-  .transform((data): string[] => (Array.isArray(data) ? data : data.data))
+  .transform((data) => (Array.isArray(data) ? data : data.data))

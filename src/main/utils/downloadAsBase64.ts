@@ -91,7 +91,10 @@ function normalizeImageContentType(contentType: string | null): string | null {
 
 function trustedImageMimeFromExt(ext: string | null | undefined): string | null {
   if (!ext) return null
-  return TRUSTED_REMOTE_IMAGE_EXT_TO_MIME[ext.replace(/^\./, '').toLowerCase()] ?? null
+  const normalized = ext.replace(/^\./, '').toLowerCase()
+  return Object.hasOwn(TRUSTED_REMOTE_IMAGE_EXT_TO_MIME, normalized)
+    ? TRUSTED_REMOTE_IMAGE_EXT_TO_MIME[normalized]
+    : null
 }
 
 function extFromFilename(filename: string | null | undefined): string | null {
@@ -109,7 +112,7 @@ export function filenameFromContentDisposition(contentDisposition: string | null
   const encodedMatch = /(?:^|;)\s*filename\*=([^;]+)/i.exec(contentDisposition)
   if (encodedMatch?.[1]) {
     const value = encodedMatch[1].trim().replace(/^"|"$/g, '')
-    const encodedFilename = value.includes("''") ? value.slice(value.indexOf("''") + 2) : value
+    const encodedFilename = value.replace(/^[^']*'[^']*'/, '')
     try {
       return decodeURIComponent(encodedFilename)
     } catch {
