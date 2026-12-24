@@ -380,8 +380,6 @@
   "agent.right_pane.info.subagents": "Unteragenten",
   "agent.right_pane.info.subscription_quota": "Abonnementkontingent",
   "agent.right_pane.info.workflows": "Arbeitsabläufe",
-  "agent.right_pane.overview.in_progress": "In Bearbeitung",
-  "agent.right_pane.overview.pending": "Ausstehend",
   "agent.right_pane.overview.quota_resets_in": "Zurückgesetzt in {{duration}}",
   "agent.right_pane.overview.quota_resetting_soon": "Wird bald zurückgesetzt",
   "agent.right_pane.overview.quota_weekly": "7T",
