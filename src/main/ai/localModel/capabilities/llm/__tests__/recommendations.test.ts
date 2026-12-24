@@ -208,3 +208,19 @@ it('recommends the text-only MiniCPM5 release on a matching offline host', () =>
   const host = { ...BASE_HOST, platform: 'win32', arch: 'x64', gpu: 'Radeon 880M' }
   expect(recommendationsFor(host, bundledLocalModels).get('minicpm5-15b-a2.5b-q4_k_m')?.fit).toBe('recommended')
 })
+
+it('matches amd-890m-64g on linux x64 and prioritizes its top recommendations', () => {
+  const host: RecommendationHost = {
+    platform: 'linux',
+    arch: 'x64',
+    cpu: 'AMD Ryzen AI 9 HX 470 w/ Radeon 890M',
+    gpu: 'Strix [Radeon 880M / 890M]',
+    ramBytes: Math.round(58.49 * GIB),
+    vramBytes: null
+  }
+  expect(matchOfficialProfile(host, bundledLocalModels.officialProfiles)?.profileId).toBe('amd-890m-64g')
+  const recs = recommendationsFor(host, bundledLocalModels)
+  expect(recs.get('qwen3.6-35b-a3b-iq4_xs')).toMatchObject({ fit: 'recommended', priority: 1 })
+  expect(recs.get('qwen3.5-4b-ud-q4_k_xl')).toMatchObject({ fit: 'recommended', priority: 2 })
+  expect(recs.get('lfm2.5-1.2b-q4_k_m')?.priority).toBeUndefined()
+})
