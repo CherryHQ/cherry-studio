@@ -18,7 +18,7 @@ import * as z from 'zod'
  * raising {@link REGISTRY_MIN_APP_VERSION}, so older streams keep their existing
  * version floor and continue receiving compatible catalog updates.
  */
-export const REGISTRY_SCHEMA_VERSION = 6
+export const REGISTRY_SCHEMA_VERSION = 5
 
 /**
  * Oldest application version whose runtime understands the semantic values in
