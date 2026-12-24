@@ -6,7 +6,7 @@ import type { Editor } from '@tiptap/core'
 import { AllSelection, NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { Folder } from 'lucide-react'
-import { type HTMLAttributes, type ReactNode, useEffect } from 'react'
+import { type HTMLAttributes, type ReactNode, type TextareaHTMLAttributes, useEffect } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUI from '@cherrystudio/ui'
@@ -101,15 +101,19 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       align: _align,
       side: _side,
       sideOffset: _sideOffset,
+      collisionPadding: _collisionPadding,
       onOpenAutoFocus,
       onCloseAutoFocus,
+      onEscapeKeyDown: _onEscapeKeyDown,
       ...props
     }: HTMLAttributes<HTMLDivElement> & {
       align?: string
       side?: string
       sideOffset?: number
+      collisionPadding?: number
       onOpenAutoFocus?: (event: { preventDefault: () => void }) => void
       onCloseAutoFocus?: (event: { preventDefault: () => void }) => void
+      onEscapeKeyDown?: () => void
     } & { ref?: { current: HTMLDivElement | null } }) => {
       const { open, triggerRef } = React.use(PopoverContext)
       const contentRef = React.useRef<HTMLDivElement | null>(null)
@@ -161,6 +165,15 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         <div {...props} ref={setContentRef} className={className} data-testid="composer-token-popover-content">
           {children}
         </div>
+      )
+    },
+    PopoverAnchor: ({ children }: { children: ReactNode }) => <>{children}</>,
+    Textarea: {
+      Input: ({
+        ref,
+        ...props
+      }: TextareaHTMLAttributes<HTMLTextAreaElement> & { ref?: React.Ref<HTMLTextAreaElement> }) => (
+        <textarea ref={ref} {...props} />
       )
     },
     PopoverTrigger: ({ children, asChild: _asChild }: { children: ReactNode; asChild?: boolean }) => {
@@ -1520,6 +1533,45 @@ describe('ComposerToken', () => {
     })
 
     expect(serializeComposerDocument(editor!).text).toBe('<blockquote>\n\nSelected message text\n</blockquote>')
+  })
+
+  it('previews a reply token and reopens its draft to edit in place', async () => {
+    const replyToken: ComposerDraftToken = {
+      id: 'reply:1',
+      kind: 'reply',
+      label: 'Reply',
+      description: 'Selected message text',
+      sourceMessageId: 'source-message',
+      promptText: '<blockquote>\n\nSelected message text\n</blockquote>\nFirst reply'
+    }
+    let editor: Editor | null = null
+    const { container } = render(<ComposerEditorHarness text="" onEditor={(nextEditor) => (editor = nextEditor)} />)
+
+    await waitFor(() => expect(editor).not.toBeNull())
+
+    act(() => {
+      editor!.chain().focus().insertComposerToken(replyToken).run()
+    })
+
+    const chip = container.querySelector('[data-composer-token-kind="reply"]') as HTMLElement
+    expect(chip).toHaveTextContent('Reply')
+    const preview = screen.getByTestId('composer-token-tooltip-content')
+    expect(preview).toHaveTextContent('Selected message text')
+    expect(preview).toHaveTextContent('First reply')
+
+    fireEvent.click(chip)
+    const input = await screen.findByRole('textbox', { name: 'chat.message.reply' })
+    expect(input).toHaveValue('First reply')
+
+    fireEvent.change(input, { target: { value: 'Updated reply' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() =>
+      expect(serializeComposerDocument(editor!).text).toBe(
+        '<blockquote>\n\nSelected message text\n</blockquote>\nUpdated reply'
+      )
+    )
+    expect(screen.queryByRole('textbox', { name: 'chat.message.reply' })).not.toBeInTheDocument()
   })
 
   it('removes a quote token with Backspace when the cursor is after the token', async () => {
