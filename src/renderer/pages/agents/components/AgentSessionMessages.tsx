@@ -197,7 +197,7 @@ const AgentSessionMessages = ({
       activity?.status === 'completed' && firstMessageId
         ? {
             messageId: firstMessageId,
-            content: <WorkspaceProvisioningCard sessionId={sessionId} activity={activity} />
+            content: <WorkspaceProvisioningCard sessionId={sessionId} activity={activity} showPreview={false} />
           }
         : undefined,
     [activity, firstMessageId, sessionId]
