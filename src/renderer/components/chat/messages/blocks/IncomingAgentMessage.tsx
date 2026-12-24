@@ -3,6 +3,7 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Separator } from '@cherrystudio/ui'
+import { extractMessagePreview } from '@renderer/utils/message/messagePreview'
 import { cn } from '@renderer/utils/style'
 import type { CherrySubagentMessageMeta } from '@shared/data/types/uiParts'
 
@@ -10,21 +11,7 @@ import { useIsMessageCaptureMode } from './MessageCaptureModeContext'
 import { MessageDisclosure, useMessageDisclosure } from './MessageDisclosure'
 import { useSubagentLink } from './SubagentStatusContext'
 
-export function extractMessagePreview(text: string | undefined): string | undefined {
-  if (!text) return undefined
-  for (const rawLine of text.split(/\r?\n/)) {
-    const trimmed = rawLine.trim()
-    if (!trimmed) continue
-    const cleaned = trimmed
-      .replace(/^(?:#{1,6}\s+|>\s+|[-*+]\s+)/, '')
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-      .replace(/`+([^`]*)`+/g, '$1')
-      .replace(/(\*\*|__)(.*?)\1/g, '$2')
-      .trim()
-    if (cleaned) return cleaned
-  }
-  return undefined
-}
+export { extractMessagePreview }
 
 function CollapsedPreview({ text, className }: { text?: string; className?: string }) {
   const { isExpanded } = useMessageDisclosure()

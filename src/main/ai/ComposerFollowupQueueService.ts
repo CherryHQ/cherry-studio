@@ -155,6 +155,7 @@ export class ComposerFollowupQueueService extends BaseService {
       cache.deleteShared(key)
       record.unsubscribeStatus?.()
       this.queues.delete(record.topicId)
+      this.notifyDeliveryQueue(record.topicId)
       return
     }
     const snapshot: ComposerFollowupQueueSnapshot = {
@@ -166,6 +167,28 @@ export class ComposerFollowupQueueService extends BaseService {
       paused: record.paused
     }
     cache.setShared(key, snapshot)
+    this.notifyDeliveryQueue(record.topicId)
+  }
+
+  /**
+   * Durable cross-Session deliveries yield to the user's composer queue. A paused queue
+   * does not block them, so a paused draft cannot starve background work forever.
+   */
+  hasRunnableItemsForSession(sessionId: string): boolean {
+    for (const [key, record] of this.queues) {
+      if (record.paused) continue
+      if (!isAgentSessionTopic(key) || extractAgentSessionId(key) !== sessionId) continue
+      if (record.items.length > 0 || record.sendingIds.size > 0) return true
+    }
+    return false
+  }
+
+  /** Wake delivery scheduling once the composer queue no longer owns the next turn. */
+  private notifyDeliveryQueue(topicId: string): void {
+    const record = this.existingRecord(topicId)
+    if (record && !record.paused && (record.items.length > 0 || record.sendingIds.size > 0)) return
+    if (!isAgentSessionTopic(topicId)) return
+    application.getExisting('AgentSessionDeliveryService')?.kick(extractAgentSessionId(topicId))
   }
 
   enqueue(input: EnqueueInput, windowId?: WindowId): ComposerFollowupQueueItem {

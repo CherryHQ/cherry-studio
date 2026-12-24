@@ -1851,6 +1851,16 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   )
   const changedPaths = useMemo(() => getLocalWrittenFilePaths(messageParts), [messageParts])
   const reportArtifactToolResponses = useStableItemArray(nextReportArtifactToolResponses)
+  // Minimal mode hides process tool rows, so session jump cards remain at the tail there only.
+  const sessionToolResponses = useMemo(
+    () =>
+      hideProcessDetails && !isActiveTurnProcessing
+        ? buildToolRenderItems(partEntries, message.id, true)
+            .map((item) => item.view)
+            .filter((view) => isCherrySessionToolResponse(view))
+        : [],
+    [hideProcessDetails, isActiveTurnProcessing, message.id, partEntries]
+  )
   const explicitReadOnlyFilePreviews = useMemo(() => getReadOnlyFileTokenPreviews(messageParts), [messageParts])
   const handleReadOnlyFilePreviewActivate = useCallback(
     (preview: ReadOnlyComposerFileTokenPreview, token: ChatTokenView) => {
@@ -2129,6 +2139,11 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       {buildToolRenderItems(background, message.id).map((item) => (
         <ToolBlockGroupRow key={item.id} item={item} />
       ))}
+      {unsettledTextPlayoutPartIds.size === 0 && sessionToolResponses.length > 0 && (
+        <AnimatedBlockWrapper key={`session-results-${message.id}`} enableAnimation={false} animation="fade">
+          <SessionResultCards toolCalls={sessionToolResponses} />
+        </AnimatedBlockWrapper>
+      )}
       {message.role === 'assistant' && message.status !== 'pending' && (
         <McpAppResultCards key={`mcp-apps-${message.id}`} messageId={message.id} parts={messageParts} />
       )}
