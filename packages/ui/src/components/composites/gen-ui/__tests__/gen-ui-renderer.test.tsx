@@ -179,6 +179,33 @@ describe('GenUiRenderer', () => {
     expect(onSend.mock.calls).toEqual([['Plan Kyoto with Food, Art.'], ['Plan Kyoto with Food, Art.']])
   })
 
+  it('blocks empty optional answers and allows sending after entering text', async () => {
+    const user = userEvent.setup()
+    const onSend = renderUi({
+      elements: [
+        { id: 'answer', type: 'Input', props: { name: 'answer', label: 'Answer' } },
+        { id: 'send', type: 'Button', props: { label: 'Send answer', message: '{answer}' } }
+      ]
+    })
+    const input = screen.getByRole('textbox', { name: 'Answer' })
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Send answer' })
+
+    expect(button.disabled).toBe(true)
+    await user.click(button)
+    await user.type(input, '   ')
+    expect(button.disabled).toBe(true)
+    await user.click(button)
+    expect(onSend).not.toHaveBeenCalled()
+
+    await user.type(input, 'Kyoto')
+    expect(button.disabled).toBe(false)
+    await user.click(button)
+    expect(onSend.mock.calls).toEqual([['Kyoto']])
+
+    await user.clear(input)
+    expect(button.disabled).toBe(true)
+  })
+
   it('disables every control when not interactive', () => {
     renderUi(askCity, { interactive: false, initialValues: { city: 'Kyoto' } })
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'City' }).disabled).toBe(true)

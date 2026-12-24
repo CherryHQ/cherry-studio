@@ -13,6 +13,24 @@ const { fields } = buildGenUiView({
 })!
 
 describe('Button messages', () => {
+  it.each([undefined, '', '   ', '\n\t'])('cannot send an empty optional answer (%j)', (answer) => {
+    const { fields } = buildGenUiView({
+      elements: [{ id: 'answer', type: 'Input', props: { name: 'answer' } }]
+    })!
+    expect(composeGenUiMessage('{answer}', fields, () => answer)).toBeUndefined()
+  })
+
+  it('allows an optional answer once it contains text', () => {
+    const { fields } = buildGenUiView({
+      elements: [{ id: 'answer', type: 'Input', props: { name: 'answer' } }]
+    })!
+    expect(composeGenUiMessage('{answer}', fields, () => ' Kyoto ')).toBe('Kyoto')
+  })
+
+  it('cannot send a message containing only whitespace', () => {
+    expect(composeGenUiMessage(' \n\t', new Map(), () => undefined)).toBeUndefined()
+  })
+
   it('fills placeholders, joins checkbox picks and falls back to defaults', () => {
     const values: Record<string, unknown> = { city: ' Kyoto ', picks: ['Food', 'Hiking'] }
     expect(composeGenUiMessage('Plan {city}: {pace}, {picks}. {note}', fields, (name) => values[name])).toBe(
