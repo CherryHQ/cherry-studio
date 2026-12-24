@@ -1331,6 +1331,7 @@
   "chat.message.read_aloud.label": "Εκφώνηση",
   "chat.message.reply": "Απάντηση",
   "chat.message.system": "Σύστημα",
+  "chat.message.token_details.assigned_by": "Ανατέθηκε από {{model}}",
   "chat.message.token_details.cache_read": "Ανάγνωση προσωρινής μνήμης",
   "chat.message.token_details.cache_write": "Εγγραφή κρυφής μνήμης",
   "chat.message.token_details.cost": "Κόστος",

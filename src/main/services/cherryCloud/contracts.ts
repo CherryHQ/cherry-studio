@@ -81,12 +81,11 @@ const cloudModelIdSchema = z
 
 const cloudEndpointTypeSchema = z.enum([ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
 const KNOWN_MODEL_CAPABILITIES = new Set<string>(objectValues(MODEL_CAPABILITY))
-const cloudModelCapabilitiesSchema = z
-  .array(z.string())
-  .transform((capabilities) =>
-    capabilities.filter((capability): capability is ModelCapability => KNOWN_MODEL_CAPABILITIES.has(capability))
-  )
-  .optional()
+/** The capabilities this client knows; Cloud may announce newer ones. */
+export function knownModelCapabilities(capabilities: readonly string[]): ModelCapability[] {
+  return capabilities.filter((capability): capability is ModelCapability => KNOWN_MODEL_CAPABILITIES.has(capability))
+}
+const cloudModelCapabilitiesSchema = z.array(z.string()).transform(knownModelCapabilities).optional()
 
 export const cloudModelListSchema = z.looseObject({
   data: z.array(
@@ -115,6 +114,64 @@ export const cloudModelListSchema = z.looseObject({
 /** `GET /v1/gateway/models`: the models the deployment opens to the API gateway, whatever the account holds. */
 export const cloudGatewayModelListSchema = z.looseObject({
   data: z.array(z.looseObject({ id: cloudModelIdSchema }))
+})
+
+// Fields of cloud-api `docs/protocol/auto-model-policy.md`. Only the envelope is read until Auto is known to be enabled.
+// Only `schema_version` is required: a later schema may reshape every other envelope field.
+export const autoModelPolicyEnvelopeSchema = z.looseObject({
+  schema_version: z.number(),
+  enabled: z.boolean().nullish().catch(null),
+  router_mode: z.string().nullish().catch(null),
+  refresh_interval_seconds: z.number().int().positive().nullish().catch(null)
+})
+
+const autoModelCandidateSchema = z.looseObject({
+  model_id: cloudModelIdSchema,
+  display_name: z.string().min(1),
+  endpoint_type: z.string(),
+  health: z.string().nullish(),
+  is_free: z.boolean().nullish(),
+  capabilities: z.array(z.string()).nullish(),
+  context_window: z.number().int().positive(),
+  max_output_tokens: z.number().int().positive(),
+  min_context_tokens: z.number().int().nonnegative().nullish(),
+  max_context_tokens: z.number().int().nonnegative().nullish(),
+  required_capabilities: z.array(z.string()).nullish(),
+  when_reasoning: z.enum(['', 'required', 'preferred', 'avoid']).nullish()
+})
+
+export const autoModelPolicySchema = autoModelPolicyEnvelopeSchema.extend({
+  enabled: z.literal(true),
+  scope: z.string().min(1),
+  plan_id: z.string().nullish(),
+  revision: z.number().int().nonnegative(),
+  policy_hash: z.string().min(1),
+  auto_model: z.looseObject({
+    display_name: z.string().min(1),
+    description: z.string().nullish(),
+    is_default: z.boolean().nullish(),
+    is_free: z.boolean().nullish(),
+    capabilities: z.array(z.string()).nullish(),
+    context_window: z.number().int().positive(),
+    max_output_tokens: z.number().int().positive(),
+    available_features: z.array(z.string()).nullish()
+  }),
+  default_profile: z.string().nullish(),
+  session_stickiness: z.looseObject({
+    mode: z.enum(['upgrade_only', 'conversation', 'none']),
+    reset_on_policy_revision_change: z.boolean().nullish()
+  }),
+  fallback: z.looseObject({
+    max_attempts: z.number().int().positive(),
+    retry_on_errors: z.array(z.string()).nullish()
+  }),
+  profiles: z.record(
+    z.string(),
+    z.looseObject({
+      candidates: z.array(autoModelCandidateSchema),
+      fallback_model_ids: z.array(cloudModelIdSchema).nullish()
+    })
+  )
 })
 
 // The fields of the CN client notification protocol (cloud-api `api/control-cn/notifications.yaml`) the client relies on.

@@ -1331,6 +1331,7 @@
   "chat.message.read_aloud.label": "อ่านออกเสียง",
   "chat.message.reply": "ตอบกลับ",
   "chat.message.system": "ระบบ",
+  "chat.message.token_details.assigned_by": "กำหนดโดย {{model}}",
   "chat.message.token_details.cache_read": "อ่านแคช",
   "chat.message.token_details.cache_write": "เขียนแคช",
   "chat.message.token_details.cost": "ค่าใช้จ่าย",

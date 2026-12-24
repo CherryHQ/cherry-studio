@@ -1332,6 +1332,7 @@
   "chat.message.read_aloud.label": "Přečíst nahlas",
   "chat.message.reply": "Odpovědět",
   "chat.message.system": "Systém",
+  "chat.message.token_details.assigned_by": "Přiděleno: {{model}}",
   "chat.message.token_details.cache_read": "Čtení z mezipaměti",
   "chat.message.token_details.cache_write": "Zápis do mezipaměti",
   "chat.message.token_details.cost": "Náklady",

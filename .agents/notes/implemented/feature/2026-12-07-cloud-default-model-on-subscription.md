@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-07-cloud-default-model-on-subscription.zh.md)
 
-Partially superseded by [Route Cherry Cloud Auto on the client from the server policy](../../proposed/feature/2026-12-16-cloud-auto-model-policy.md), which takes the default from the Auto policy's `auto_model.is_default` instead of the catalog. The activation, eligibility and notice rules below still apply.
+Partially superseded by [Route Cherry Cloud Auto on the client from the server policy](../../proposed/feature/2026-12-16-cloud-auto-model-policy.md): plan activation moves defaults to Auto when the new plan's Auto policy marks `auto_model.is_default`, never to the catalog default, and shows no switch notice. The activation and eligibility rules below still apply.
 
 ## Problem
 

@@ -1355,6 +1355,7 @@
   "chat.message.read_aloud.label": "Прочитать вслух",
   "chat.message.reply": "Ответить",
   "chat.message.system": "Система",
+  "chat.message.token_details.assigned_by": "Назначено: {{model}}",
   "chat.message.token_details.cache_read": "Чтение из кэша",
   "chat.message.token_details.cache_write": "Запись в кэш",
   "chat.message.token_details.cost": "Стоимость",
