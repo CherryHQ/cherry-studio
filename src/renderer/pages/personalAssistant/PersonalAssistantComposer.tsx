@@ -6,6 +6,7 @@ import { Button, NormalTooltip } from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { usePreference } from '@data/hooks/usePreference'
 import { useChatLayoutMode } from '@renderer/components/chat/layout/ChatLayoutModeContext'
+import { PlaceholderShimmerText } from '@renderer/components/chat/messages/blocks/PlaceholderShimmerText'
 import { trimTextBoundaryBlankLines } from '@renderer/components/composer/composerDraft'
 import ComposerSurface, { type ComposerSurfaceActions } from '@renderer/components/composer/ComposerSurface'
 import {
@@ -61,6 +62,76 @@ type WorkspaceFile = NonNullable<OutputFor<'ai.personal_assistant.workspace_file
 
 function workspaceFileToken(file: WorkspaceFile): ComposerDraftToken {
   return { id: composerFileTokenId({ fileTokenSourceId: file.id }), kind: 'file', label: file.filename }
+}
+
+function AssistantWait({ activity }: { activity?: string }) {
+  const { t } = useTranslation()
+  const working = t('personal_assistant.working')
+  const label = activity?.trim() && !/[\r\n\u2028\u2029]/.test(activity) ? activity.trim() : ''
+  const [visible, setVisible] = useState(false)
+  const [rejected, setRejected] = useState<string>()
+  const neededWidth = useRef(0)
+  const rowRef = useRef<HTMLDivElement>(null)
+  const limit = useRef<HTMLSpanElement>(null)
+  const phrase = useRef<HTMLSpanElement>(null)
+  const showActivity = Boolean(label) && rejected !== label
+
+  useEffect(() => {
+    const timer = setTimeout(() => setVisible(true), 300)
+    return () => clearTimeout(timer)
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!visible || !label) {
+      neededWidth.current = 0
+      setRejected(undefined)
+      return
+    }
+    const box = limit.current
+    if (!box) return
+    const measure = () => {
+      const boxWidth = box.getBoundingClientRect().width
+      if (phrase.current) {
+        const textWidth = phrase.current.getBoundingClientRect().width
+        neededWidth.current = textWidth
+        // Allow 1px subpixel tolerance so fractional DPR shrink-to-fit widths do not false-reject.
+        if (textWidth > boxWidth + 1) setRejected(label)
+        else setRejected(undefined)
+      } else {
+        const available = Math.max(0, (rowRef.current?.getBoundingClientRect().width ?? 0) - 26)
+        if (neededWidth.current > 0 && available >= neededWidth.current) {
+          setRejected(undefined)
+        }
+      }
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(box)
+    if (rowRef.current) observer.observe(rowRef.current)
+    if (phrase.current) observer.observe(phrase.current)
+    return () => observer.disconnect()
+  }, [label, showActivity, visible])
+
+  if (!visible) return null
+
+  return (
+    <div ref={rowRef} className="mb-2 flex w-full items-center">
+      <div
+        role="status"
+        aria-label={working}
+        className="inline-flex min-h-7 max-w-full items-center rounded-full border border-border bg-composer-surface px-3 py-0.5 text-[13px] leading-5 text-muted-foreground select-none">
+        <span ref={limit} className="min-w-0 max-w-[14em] overflow-hidden">
+          {showActivity ? (
+            <span ref={phrase} dir="auto" className="inline-block whitespace-pre">
+              <PlaceholderShimmerText>{label}</PlaceholderShimmerText>
+            </span>
+          ) : (
+            <PlaceholderShimmerText className="block truncate">{working}</PlaceholderShimmerText>
+          )}
+        </span>
+      </div>
+    </div>
+  )
 }
 
 export interface PersonalAssistantComposerProps {
@@ -158,6 +229,10 @@ function PersonalAssistantComposerSurface({
   const followUpLabel = t('personal_assistant.input.send_next_turn')
   const editable = !disabled && !submitting
   const sendDisabled = !editable || selecting || (!text.trim() && files.length === 0 && workspaceFiles.length === 0)
+  const isProcessing = entries.some((entry) => entry.kind === 'input' && entry.state === 'processing')
+  const activeActivity = entries.findLast(
+    (entry) => entry.kind === 'input' && entry.state === 'processing' && entry.activity?.trim()
+  )?.activity
 
   const handleFocusTargetChange = useCallback(
     (focus: (() => boolean) | undefined) => {
@@ -409,6 +484,7 @@ function PersonalAssistantComposerSurface({
         focusOnTabActivation
         onFocusTargetChange={handleFocusTargetChange}
         onActionsChange={handleActionsChange}
+        queueContent={isProcessing ? <AssistantWait activity={activeActivity} /> : null}
         topContent={topContent}
         renderLeftControls={(inputAdapter, unifiedPanelControl) => (
           <ComposerToolbarControls

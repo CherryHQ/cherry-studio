@@ -483,27 +483,49 @@ it('submits only a still-visible GenUI button through its fixed coordinator', as
   expect(page.sends()).toHaveLength(1)
 })
 
-it('replaces a completed activity in place and drops it for multiline input or retry', async () => {
-  const input = { id: 'question', kind: 'input', text: 'Analyze', attachments: [], createdAt: 1 }
+it('shows default working status, replaces completed activity in place, and falls back for multiline input or retry', async () => {
+  const firstInput = { id: 'first-question', kind: 'input', text: 'Analyze', attachments: [], createdAt: 1 }
+  const secondInput = { id: 'second-question', kind: 'input', text: 'Summarize', attachments: [], createdAt: 2 }
   let state = 'processing'
-  let activity = 'Checking data'
+  let firstActivity: string | undefined
+  let secondActivity: string | undefined
   await startProjects('/app/personal-assistant', async (req) => {
     if (req.path !== '/pa/conversation') return
-    return dataReply(req.id, { entries: [{ ...input, state, activity }], work: [] })
+    return dataReply(req.id, {
+      entries: [
+        { ...firstInput, state, activity: firstActivity },
+        { ...secondInput, state, activity: secondActivity }
+      ],
+      work: []
+    })
   })
-  const log = within(await screen.findByRole('log'))
-  expect(await log.findByText(activity)).toBeVisible()
-  activity = '核对周报'
+  const logElement = await screen.findByRole('log')
+  const status = await screen.findByRole('status', { name: en['personal_assistant.working'] })
+  expect(status).toBeVisible()
+  expect(screen.getAllByRole('status', { name: en['personal_assistant.working'] })).toHaveLength(1)
+  expect(logElement).not.toContainElement(status)
+  expect(status).toHaveTextContent(en['personal_assistant.working'])
+  firstActivity = 'Earlier step'
+  secondActivity = 'Checking data'
   act(() => emitDataChange({ endpoint: '/pa/conversation' }))
-  expect(await log.findByText(activity)).toBeVisible()
-  expect(log.queryByText('Checking data')).not.toBeInTheDocument()
-  activity = 'too\nmany lines'
+  expect(await screen.findByText('Checking data')).toBeVisible()
+  expect(screen.queryByText('Earlier step')).not.toBeInTheDocument()
+  expect(screen.getAllByRole('status', { name: en['personal_assistant.working'] })).toHaveLength(1)
+  secondActivity = '核对周报'
   act(() => emitDataChange({ endpoint: '/pa/conversation' }))
-  await waitFor(() => expect(log.queryByText('核对周报')).not.toBeInTheDocument())
-  expect(log.getByRole('status', { name: en['personal_assistant.working'] })).toHaveTextContent(/^$/)
+  expect(await screen.findByText('核对周报')).toBeVisible()
+  expect(screen.queryByText('Checking data')).not.toBeInTheDocument()
+  secondActivity = 'too\nmany lines'
+  act(() => emitDataChange({ endpoint: '/pa/conversation' }))
+  await waitFor(() => expect(screen.queryByText('核对周报')).not.toBeInTheDocument())
+  expect(screen.getByRole('status', { name: en['personal_assistant.working'] })).toHaveTextContent(
+    en['personal_assistant.working']
+  )
   state = 'retry'
-  activity = 'Stale action'
+  firstActivity = undefined
+  secondActivity = 'Stale action'
   act(() => emitDataChange({ endpoint: '/pa/conversation' }))
-  expect(await log.findByText(en['personal_assistant.retry_hint'])).toBeVisible()
-  expect(log.queryByText(activity)).not.toBeInTheDocument()
+  expect(await within(logElement).findAllByText(en['personal_assistant.retry_hint'])).toHaveLength(2)
+  expect(screen.queryByRole('status', { name: en['personal_assistant.working'] })).not.toBeInTheDocument()
+  expect(screen.queryByText('Stale action')).not.toBeInTheDocument()
 })

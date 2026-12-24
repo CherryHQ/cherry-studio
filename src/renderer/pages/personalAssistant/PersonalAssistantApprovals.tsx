@@ -1,4 +1,4 @@
-import { ChevronDown, MessageCircleQuestionMark, ShieldCheck } from 'lucide-react'
+import { Bot, MessageCircleQuestionMark, ShieldCheck } from 'lucide-react'
 import { type ComponentProps, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -7,7 +7,7 @@ import * as z from 'zod'
 
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
-import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
+import { toolDisplayTitle, type ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import { ToolArgsTable } from '@renderer/components/chat/messages/tools/shared/ArgsTable'
 import { AskUserQuestionForm } from '@renderer/components/composer/variants/AskUserQuestionComposer'
 import { clearAskUserQuestionDraftCache } from '@renderer/components/composer/variants/askUserQuestionDraftCache'
@@ -16,6 +16,7 @@ import {
   PermissionRiskSummary,
   ShellCommandPreview
 } from '@renderer/components/composer/variants/PermissionRequestComposer'
+import { CollapsibleDecisionCard } from '@renderer/components/composer/variants/shared/DecisionDock'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
@@ -44,17 +45,61 @@ const workScopeKeys = {
 
 type PreviewProps = {
   preview: Exclude<PersonalAssistantApprovalPreview, { kind: 'question' }>
+  source?: PersonalAssistantApproval['source']
   toolCall: ToolCallView | null
   configPreview: ComponentProps<typeof PermissionPreview>['configPreview']
   onPreviewWork: (workRef: string) => void
 }
 
-function Preview({ preview, toolCall, configPreview, onPreviewWork }: PreviewProps) {
+function ApprovalSourceMeta({
+  source,
+  toolTitle,
+  toolName
+}: {
+  source?: PersonalAssistantApproval['source']
+  toolTitle?: string
+  toolName?: string
+}) {
   const { t } = useTranslation()
-  if (preview.kind === 'preview-unavailable') return <p>{t('personal_assistant.approval.preview_unavailable')}</p>
+  const distinctTitle = toolTitle && toolTitle !== toolName ? toolTitle : undefined
+  if (!source && !toolName) return null
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+      {source ? (
+        <>
+          <span>{t('agent.toolPermission.source')}</span>
+          <Bot aria-hidden className="size-3.5 shrink-0" />
+          <span className="text-foreground">{source.agentName}</span>
+          <span aria-hidden="true">·</span>
+          <span className="min-w-0 break-words">{source.workTitle}</span>
+        </>
+      ) : null}
+      {source && (distinctTitle || toolName) ? <span aria-hidden="true">·</span> : null}
+      {distinctTitle ? (
+        <span className={source ? 'min-w-0 break-words' : 'font-medium text-foreground'}>{distinctTitle}</span>
+      ) : null}
+      {toolName ? (
+        <code className="break-all rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+          {toolName}
+        </code>
+      ) : null}
+    </div>
+  )
+}
+
+function Preview({ preview, source, toolCall, configPreview, onPreviewWork }: PreviewProps) {
+  const { t } = useTranslation()
+  if (preview.kind === 'preview-unavailable')
+    return (
+      <>
+        <ApprovalSourceMeta source={source} />
+        <p>{t('personal_assistant.approval.preview_unavailable')}</p>
+      </>
+    )
   if (preview.kind === 'shell')
     return (
       <>
+        <ApprovalSourceMeta source={source} />
         {preview.timeoutSeconds !== undefined && (
           <p>
             {t(shellScopeKeys[preview.scope], {
@@ -68,13 +113,14 @@ function Preview({ preview, toolCall, configPreview, onPreviewWork }: PreviewPro
       </>
     )
   if (preview.kind === 'tool') {
+    const toolTitle = toolCall ? toolDisplayTitle(toolCall.identity, t) : undefined
     return (
       <>
-        <p className="break-all font-mono text-xs">{preview.toolName}</p>
+        <ApprovalSourceMeta source={source} toolTitle={toolTitle} toolName={preview.toolName} />
         <PermissionRiskSummary
           effects={getPermissionRiskEffects(toolCall ? toolCall.identity.displayName : preview.toolName, preview.input)}
         />
-        <div className="rounded-lg bg-muted">
+        <div className="mt-2 overflow-hidden rounded-lg bg-muted/40">
           {toolCall ? (
             <PermissionPreview toolCall={toolCall} configPreview={configPreview} showOriginalInput />
           ) : (
@@ -87,6 +133,7 @@ function Preview({ preview, toolCall, configPreview, onPreviewWork }: PreviewPro
   const { workRef } = preview
   return (
     <>
+      <ApprovalSourceMeta source={source} />
       <p className="break-words">
         {t(effectKeys[preview.effect], {
           name: preview.workTitle,
@@ -141,9 +188,10 @@ function Preview({ preview, toolCall, configPreview, onPreviewWork }: PreviewPro
 function PermissionDecision({
   approvalId,
   preview,
+  source,
   respond,
   onPreviewWork
-}: Pick<PreviewProps, 'preview' | 'onPreviewWork'> & {
+}: Pick<PreviewProps, 'preview' | 'source' | 'onPreviewWork'> & {
   approvalId: string
   respond: (approved: boolean) => Promise<boolean>
 }) {
@@ -175,20 +223,24 @@ function PermissionDecision({
   const cannotApprove = pending || Boolean(configKind && (!toolCall || configPreviewError || !configPreview?.ok))
   return (
     <>
-      <ScrollArea className="max-h-40" contentProps={{ className: 'space-y-1.5 p-[3px]' }}>
+      <ScrollArea
+        className="max-h-72"
+        viewportProps={{ className: 'overscroll-contain' }}
+        contentProps={{ className: 'space-y-2 p-[3px]' }}>
         <Preview
           preview={preview}
+          source={source}
           toolCall={toolCall}
           configPreview={configKind ? { data: configPreview, failed: Boolean(configPreviewError) } : null}
           onPreviewWork={onPreviewWork}
         />
       </ScrollArea>
       <div className="mt-3 flex justify-end gap-2">
-        <Button variant="outline" disabled={pending} onClick={() => void decide(false)}>
+        <Button type="button" variant="outline" disabled={pending} onClick={() => void decide(false)}>
           {t('agent.toolPermission.button.deny')}
         </Button>
         {preview.kind !== 'preview-unavailable' ? (
-          <Button disabled={cannotApprove} onClick={() => void decide(true)}>
+          <Button type="button" variant="emphasis" disabled={cannotApprove} onClick={() => void decide(true)}>
             {t('personal_assistant.approval.accept')}
           </Button>
         ) : null}
@@ -214,38 +266,28 @@ export function ApprovalCard({
   const question = preview.kind === 'question'
   const title = question ? t('agent.askUserQuestion.title') : t('personal_assistant.approval.title')
   const Icon = question ? MessageCircleQuestionMark : ShieldCheck
-  const content = (
-    <>
-      <h3>
-        <Button
-          type="button"
-          variant="ghost"
-          aria-expanded={expanded}
-          aria-controls={panelId}
-          className="h-auto w-full gap-2 whitespace-normal px-1 py-1.5 text-left"
-          onClick={() => setExpanded(!expanded)}>
-          <Icon aria-hidden />
-          <span className="min-w-0 flex-1">{title}</span>
-          {position ? (
-            <span
-              className="shrink-0 whitespace-nowrap text-xs font-normal text-muted-foreground tabular-nums"
-              dir="ltr">
-              {position}
-            </span>
+  const card = (
+    <CollapsibleDecisionCard
+      title={title}
+      icon={<Icon aria-hidden className="size-4" />}
+      badge={
+        position ? (
+          <span className="shrink-0 whitespace-nowrap px-1 text-xs text-muted-foreground tabular-nums" dir="ltr">
+            {position}
+          </span>
+        ) : null
+      }
+      expanded={expanded}
+      onExpandedChange={setExpanded}
+      panelId={panelId}
+      bodyClassName={question ? 'px-1 py-1' : undefined}>
+      {question ? (
+        <>
+          {source ? (
+            <div className="px-2 pt-1">
+              <ApprovalSourceMeta source={source} />
+            </div>
           ) : null}
-          <ChevronDown aria-hidden className={expanded ? undefined : '-rotate-90'} />
-        </Button>
-      </h3>
-      {source ? (
-        <p className="flex flex-wrap items-baseline gap-x-1.5 break-all px-1 text-xs text-muted-foreground">
-          <span>{t('agent.toolPermission.source')}</span>
-          <span className="text-foreground">{source.agentName}</span>
-          <span aria-hidden="true">·</span>
-          <span>{source.workTitle}</span>
-        </p>
-      ) : null}
-      <div id={panelId} hidden={!expanded} className="mt-2">
-        {question ? (
           <AskUserQuestionForm
             embedded
             request={{ approvalId, input: { questions: preview.questions } }}
@@ -258,25 +300,25 @@ export function ApprovalCard({
               return delivered
             }}
           />
-        ) : (
-          <PermissionDecision
-            approvalId={approvalId}
-            preview={preview}
-            onPreviewWork={onPreviewWork}
-            respond={respond}
-          />
-        )}
-      </div>
-    </>
+        </>
+      ) : (
+        <PermissionDecision
+          approvalId={approvalId}
+          preview={preview}
+          source={source}
+          onPreviewWork={onPreviewWork}
+          respond={respond}
+        />
+      )}
+    </CollapsibleDecisionCard>
   )
-  const className = 'min-w-0 shrink-0 rounded-xl border border-border-strong bg-card px-3 py-2.5 text-sm'
   return question ? (
-    <section data-ui="personal-assistant.question" className={className} aria-label={title}>
-      {content}
+    <section data-ui="personal-assistant.question" className="min-w-0 shrink-0" aria-label={title}>
+      {card}
     </section>
   ) : (
-    <section data-ui="personal-assistant.approval" className={className} aria-label={title}>
-      {content}
+    <section data-ui="personal-assistant.approval" className="min-w-0 shrink-0" aria-label={title}>
+      {card}
     </section>
   )
 }

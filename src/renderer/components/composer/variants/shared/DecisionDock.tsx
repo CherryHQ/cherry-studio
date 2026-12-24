@@ -190,3 +190,52 @@ export function DecisionDock({
     </div>
   )
 }
+
+type CollapsibleDecisionCardProps = {
+  title: string
+  icon: ReactNode
+  badge?: ReactNode
+  expanded: boolean
+  onExpandedChange: (expanded: boolean) => void
+  panelId: string
+  bodyClassName?: string
+  children: ReactNode
+}
+
+export function CollapsibleDecisionCard({
+  title,
+  icon,
+  badge,
+  expanded,
+  onExpandedChange,
+  panelId,
+  bodyClassName,
+  children
+}: CollapsibleDecisionCardProps) {
+  const { t } = useTranslation()
+  const Toggle = expanded ? ChevronDown : ChevronUp
+  return (
+    <div className="flex min-h-0 min-w-0 flex-col rounded-2xl border border-border bg-composer-surface p-1 text-sm">
+      <div className="flex min-h-9 shrink-0 items-center gap-1 rounded-xl bg-muted px-2 text-xs text-muted-foreground">
+        <h3 className="flex min-w-0 flex-1 items-center gap-2 pl-1 text-sm leading-5 font-semibold text-foreground">
+          <span className="inline-flex shrink-0 text-muted-foreground">{icon}</span>
+          <span className="min-w-0 truncate">{title}</span>
+        </h3>
+        {badge}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-expanded={expanded}
+          aria-controls={panelId}
+          aria-label={t(expanded ? 'common.collapse' : 'common.expand')}
+          onClick={() => onExpandedChange(!expanded)}>
+          <Toggle aria-hidden className="size-4" />
+        </Button>
+      </div>
+      <div id={panelId} hidden={!expanded} className={cn('px-3 py-2.5', bodyClassName)}>
+        {children}
+      </div>
+    </div>
+  )
+}

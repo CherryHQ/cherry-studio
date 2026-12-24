@@ -1,6 +1,6 @@
 import { isEqual } from 'es-toolkit'
 import { FileSymlink } from 'lucide-react'
-import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -24,7 +24,6 @@ import { MessageGenUiContent } from '@renderer/components/chat/messages/tools/ge
 import { isKnownNavigationPath, NavigateToolInline } from '@renderer/components/chat/messages/tools/NavigateTool'
 import type { MessageListItem } from '@renderer/components/chat/messages/types'
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
-import { StreamWait } from '@renderer/components/StreamText'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { ipcApi } from '@renderer/ipc'
@@ -42,44 +41,6 @@ import { AttachmentButtons, WorkRow } from './WorkCard'
 const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
   const { default: popup } = await import('@renderer/components/ObsidianExportPopup')
   return popup.show({ title, messages, processingMethod: '1' })
-}
-
-function AssistantWait({ activity }: { activity?: string }) {
-  const { t } = useTranslation()
-  const label = activity?.trim() && !/[\r\n\u2028\u2029]/.test(activity) ? activity : ''
-  const limit = useRef<HTMLSpanElement>(null)
-  const phrase = useRef<HTMLSpanElement>(null)
-  useLayoutEffect(() => {
-    const box = limit.current
-    const text = phrase.current
-    if (!box || !text) return
-    const measure = () => {
-      text.style.visibility =
-        text.getBoundingClientRect().width > box.getBoundingClientRect().width ? 'hidden' : 'visible'
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(box)
-    observer.observe(text)
-    return () => observer.disconnect()
-  }, [label])
-  return (
-    <div
-      className="flex w-full items-center text-sm text-muted-foreground"
-      role="status"
-      aria-label={t('personal_assistant.working')}>
-      <div aria-hidden className="peer shrink-0">
-        <StreamWait label="" />
-      </div>
-      {label ? (
-        <span ref={limit} className="min-w-0 max-w-[14em] flex-1 overflow-hidden peer-empty:hidden">
-          <span ref={phrase} dir="auto" className="inline-block whitespace-pre">
-            {label}
-          </span>
-        </span>
-      ) : null}
-    </div>
-  )
 }
 
 type MessageScope = {
@@ -202,7 +163,6 @@ const PublicMessage = memo(function PublicMessage({
         hideMenuBar={!entries.some((entry) => entry.text.trim())}
         contentSlot={content}
       />
-      {first.kind === 'input' && first.state === 'processing' ? <AssistantWait activity={first.activity} /> : null}
       {first.state === 'retry' ? (
         <span className="text-xs text-muted-foreground" role="status">
           {t('personal_assistant.retry_hint')}
