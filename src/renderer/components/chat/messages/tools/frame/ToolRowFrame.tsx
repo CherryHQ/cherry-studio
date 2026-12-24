@@ -3,6 +3,7 @@ import { type ReactNode, useId } from 'react'
 import { cn } from '@renderer/utils/style'
 
 import { MessageDisclosure } from '../../blocks/MessageDisclosure'
+import { useTrailingEdgeSnap } from '../../hooks/useTrailingEdgeSnap'
 import type { ToolApprovalOutcome as ToolApprovalOutcomeValue, ToolExecutionState } from '../model/toolCallView'
 import { StreamingContext } from '../shared/GenericTools'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
@@ -86,6 +87,9 @@ export function ToolRowFrame({
     (children !== undefined && children !== null)
   const canExpand = (expandable ?? hasBody) && hasBody
   const resolvedChevron = chevron ?? (canExpand && variant === 'agent' ? 'always' : 'none')
+  const canSnapChevron =
+    variant === 'agent' && !hasSeparateHeaderControls && !interactiveHeader && resolvedChevron === 'always'
+  const [triggerRef, snapped] = useTrailingEdgeSnap<HTMLButtonElement>(canSnapChevron)
 
   const rootClassName =
     variant === 'default'
@@ -99,7 +103,7 @@ export function ToolRowFrame({
       ? 'min-h-7 w-fit justify-start gap-2 rounded-md border-0 bg-transparent py-0.5 text-left text-[13px] leading-5 font-normal text-muted-foreground hover:no-underline focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50'
       : variant === 'default'
         ? 'min-h-0 w-fit items-center justify-between gap-4 rounded-md border-0 bg-transparent px-2.5 py-2 text-left text-sm leading-4 font-semibold text-foreground hover:no-underline focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50'
-        : 'flex-1 justify-start gap-1.5'
+        : cn('justify-start gap-1.5', snapped && 'flex-1')
 
   const resolvedBodyClassName =
     variant === 'default'
@@ -143,6 +147,7 @@ export function ToolRowFrame({
           <div className={cn('flex min-w-0 items-center', linkedHeaderClassName)}>{header}</div>
         ) : (
           <MessageDisclosure.Trigger
+            ref={triggerRef}
             expandable={canExpand}
             chevron={resolvedChevron}
             aria-labelledby={hasSeparateHeaderControls ? headerId : undefined}

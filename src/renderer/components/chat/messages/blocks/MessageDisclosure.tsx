@@ -114,10 +114,12 @@ interface TriggerProps {
   'data-testid'?: string
   chevron?: 'always' | 'hover' | 'none'
   expandable?: boolean
+  ref?: React.Ref<HTMLButtonElement>
   children: React.ReactNode
 }
 
 function Trigger({
+  ref,
   className,
   'aria-labelledby': ariaLabelledBy,
   'data-testid': testId,
@@ -129,6 +131,7 @@ function Trigger({
 
   return (
     <button
+      ref={ref}
       type="button"
       aria-labelledby={ariaLabelledBy}
       aria-expanded={expandable ? isExpanded : undefined}
@@ -137,7 +140,7 @@ function Trigger({
       data-testid={testId}
       onClick={expandable ? toggle : undefined}
       className={cn(
-        'group/disclosure-trigger flex min-h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md py-0.5 text-left text-[13px] text-foreground-tertiary transition-colors focus-visible:bg-accent/50',
+        'group/disclosure-trigger flex min-h-7 min-w-0 max-w-full flex-initial items-center gap-1.5 rounded-md py-0.5 text-left text-[13px] text-foreground-tertiary transition-colors focus-visible:bg-accent/50',
         expandable && 'cursor-pointer hover:text-foreground',
         className
       )}>
