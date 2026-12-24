@@ -103,7 +103,7 @@ src/main/ai/localModel/
 
 ## Model definitions and desktop installation
 
-Provider Registry publishes GGUF and MLX candidates in `local-models.json`. The bundled snapshot marks default chat entries with `preset`. Hardware recommendations filter the other candidates. LocalModelService joins the catalog with Storage by bundle ID, keeping local installations visible even if a candidate disappears.
+Provider Registry publishes GGUF and MLX candidates in `local-models.json`. The bundled snapshot marks default chat entries with `preset`. Hardware profiles rank candidates without hiding other variants. LocalModelService joins the catalog with Storage by bundle ID, keeping local installations visible even if a candidate disappears.
 
 Under `feature.llm.models`, new standalone GGUF installations use `.weights/<sha256>/model.gguf`. The installer serializes downloads for each destination and verifies the digest before reuse. Existing bundle-local files and partial downloads keep their paths. Multi-file models retain their relative paths under `<bundle-id>/<file-set-digest>` so loaders can find adjacent files. The file-set digest covers the ordered relative paths and SHA-256 values.
 
@@ -536,6 +536,10 @@ needs no new route or handler, but does require the catalog, shared vocabulary a
 described below.
 
 ## Adding a model
+
+Hardware profiles select a preferred variant by `modelId`, format and quantization. Generation requires one matching release and emits its ID for v5 readers. At startup, on registry updates and when listing models, the desktop evaluates supported releases against local memory. A profile can lower a local rating. It cannot promote an unverified, oversized or unsupported release.
+
+Within the same `modelId`, prefer recommended over runnable releases, then the specified variant, then the smallest download. A substitute inherits only the priority. Its rating, context and engine remain its own. A retired ID without a model reference is ignored. Ranking never changes an installation or the selected chat model.
 
 For chat models, edit the family under `packages/provider-registry/src/local-models/` and register new families in `src/localModels.ts`, run `pnpm --filter @cherrystudio/provider-registry generate:local`, and commit the generated catalog with its source. All catalog releases are listed. Hardware profiles and global ratings are optional. Unrated releases use the local memory assessment. Searching or expanding the list reveals models that exceed the memory budget. Users can download or resume those models on supported platforms. Provider Registry publishes the snapshot through its existing versioned workflow.
 

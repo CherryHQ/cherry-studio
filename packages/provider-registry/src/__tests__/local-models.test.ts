@@ -4,6 +4,7 @@ import data from '../../data/local-models.json'
 import runtimeData from '../../data/local-runtimes.json'
 import { stampAndSerialize } from '../../scripts/catalogSerialization.mjs'
 import { engineRuntimes } from '../engines'
+import { resolveHardwareProfiles } from '../hardware-profiles'
 import { expandEngineModels } from '../local-models/expand'
 import { qwenEngineModels } from '../local-models/qwen'
 import { localModels } from '../localModels'
@@ -15,6 +16,25 @@ describe('local releases', () => {
     expect(data).toEqual(JSON.parse(stampAndSerialize(localModels)))
     expect(runtimeData).toEqual(JSON.parse(stampAndSerialize({ runtimes: localRuntimes, engineRuntimes })))
   })
+  it('resolves renamed releases by variant and rejects missing or ambiguous authored variants', () => {
+    const variant = localModels.models.find((m) => m.id === 'qwen3-4b-instruct-2507-q4_k_m')!
+    const profile = [{ profileId: 'test', match: {}, models: [{ variant }] }]
+    const renamed = { ...variant, id: 'renamed' }
+    expect(resolveHardwareProfiles([renamed], profile)[0].models[0]).toMatchObject({
+      id: 'renamed',
+      modelId: variant.modelId
+    })
+    expect(() => resolveHardwareProfiles([], profile)).toThrow(/test:.*found 0/)
+    expect(() => resolveHardwareProfiles([variant, renamed], profile)).toThrow(/test:.*found 2/)
+  })
+
+  it('keeps a downloaded catalog usable when a profile references a retired release', () => {
+    const profile = { profileId: 'test', match: {}, models: [{ id: 'retired', modelId: 'qwen3-5-4b' }] }
+    const parsed = LocalModelListSchema.parse({ ...data, officialProfiles: [profile] })
+    expect(parsed.models).toHaveLength(data.models.length)
+    expect(parsed.officialProfiles[0]).toEqual(profile)
+  })
+
   it('preserves profile translations and accepts legacy string-only labels', () => {
     const profiles = LocalModelListSchema.parse(data).officialProfiles
     const radeon = profiles.find((profile) => profile.profileId === 'amd-880m-32g')!
@@ -99,6 +119,6 @@ describe('local releases', () => {
     ]) {
       expect(LocalModelReleaseSchema.safeParse({ ...media, files }).success).toBe(false)
     }
-    expect(LocalModelListSchema.safeParse({ ...data, models: [] }).success).toBe(false)
+    expect(LocalModelListSchema.safeParse({ ...data, models: [data.models[0], data.models[0]] }).success).toBe(false)
   })
 })

@@ -1,4 +1,4 @@
-import type { LocalModelCatalog } from '../schemas/local-model'
+import type { HardwareProfile } from './types'
 
 export default [
   {
@@ -12,10 +12,10 @@ export default [
       {
         contextSize: 32768,
         fit: 'recommended',
-        id: 'qwen3.6-27b-q4_k_m',
+        variant: { modelId: 'qwen3-6-27b', format: 'gguf', quant: 'Q4_K_M' },
         priority: 1
       }
     ],
     profileId: 'intel-arc-b60-24g'
   }
-] satisfies LocalModelCatalog['officialProfiles']
+] satisfies HardwareProfile[]

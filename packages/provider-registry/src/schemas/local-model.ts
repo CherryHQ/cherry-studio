@@ -159,7 +159,7 @@ const profile = z.object({
     minVramGB: z.number().nonnegative().optional(),
     maxVramGB: z.number().nonnegative().optional()
   }),
-  models: z.array(recommendation)
+  models: z.array(recommendation.extend({ modelId: z.string().min(1).optional() }))
 })
 
 const runtimeReference = z.object({ target: z.string(), compatible: z.string().regex(/^\d+\.\d+$/) })
@@ -213,10 +213,9 @@ export function localModelListSchema(archives = engineRuntimes) {
       const ids = new Set(models.map((m) => m.id))
       return (
         new Set([...ids, ...engineModels.map((m) => m.id)]).size === models.length + engineModels.length &&
-        new Set(officialProfiles.map((p) => p.profileId)).size === officialProfiles.length &&
-        officialProfiles.every((p) => p.models.every((m) => ids.has(m.id)))
+        new Set(officialProfiles.map((p) => p.profileId)).size === officialProfiles.length
       )
-    }, 'Duplicate release/profile or unknown recommended release')
+    }, 'Duplicate release/profile')
 }
 export const LocalModelListSchema = localModelListSchema()
 export type LocalModelRelease = z.infer<typeof LocalModelReleaseSchema>

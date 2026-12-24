@@ -41,6 +41,7 @@ import {
   findBuiltinBundle,
   sameChatRelease,
   runtimeUpgrade,
+  type ChatBundle,
   type ChatModelRecord,
   type ModelBundle
 } from './installation/modelBundles'
@@ -101,6 +102,20 @@ async function freeBytesForChatModels(): Promise<number | undefined> {
   }
 }
 
+type HostContext = { host: Omit<ChatModelHost, 'engineVersion'>; cloudHost: RecommendationHost }
+
+function estimateChatFit(bundle: ChatBundle, host: HostContext['host']) {
+  if (!isBundleSupported(bundle)) return 'unverified'
+  const artifact = requiredArtifacts(bundle.runtime)[0]
+  const engineVersion = artifact
+    ? getSharedArtifact(artifact).version
+    : 'runtime' in bundle.release
+      ? bundle.release.runtime.version
+      : ''
+  const weightBytes = bundle.release.files.reduce((sum, file) => sum + file.sizeBytes, 0)
+  return chatModelMemoryFit(bundle.runtime.config, { ...host, engineVersion }, weightBytes)
+}
+
 interface DownloadOperation {
   phase: 'installing' | 'finalizing'
   target: ModelBundle
@@ -120,14 +135,16 @@ export class LocalModelService extends BaseService {
   private readonly operations = new Map<LocalModelBundleId, ModelOperation>()
   private readonly interruptions = new Map<LocalModelBundleId, InstallationInterruption>()
   private registrationPending = false
-  private recommendationHost?: RecommendationHost
+  private recommendationHost?: HostContext
 
-  private recommendations(host: RecommendationHost) {
-    this.recommendationHost = host
+  private recommendations(context: HostContext) {
+    this.recommendationHost = context
     const snapshot = currentSnapshot()
-    const overrides = recommendationsFor(host, snapshot)
+    const candidates = chatCandidates(snapshot)
+    const fits = new Map([...candidates].map(([id, { bundle }]) => [id, estimateChatFit(bundle, context.host)]))
+    const overrides = recommendationsFor(context.cloudHost, snapshot, fits)
     setChatRecommendations(overrides)
-    return { snapshot, overrides }
+    return { candidates, overrides, fits }
   }
 
   private chats(candidates = chatCandidates()) {
@@ -186,8 +203,7 @@ export class LocalModelService extends BaseService {
     // Files may have been added or deleted while the app was closed.
     this.syncRegistration()
     try {
-      const { cloudHost } = await this.probeHostContext()
-      this.recommendations(cloudHost)
+      this.recommendations(await this.probeHostContext())
     } catch {
       // Non-fatal: listModels() also sets host context before querying overrides.
     }
@@ -241,10 +257,7 @@ export class LocalModelService extends BaseService {
 
   async listModels() {
     const { host, gpu, npu, diskFreeBytes, cloudHost } = await this.probeHostContext()
-    const { snapshot, overrides } = this.recommendations(cloudHost)
-    const candidates = chatCandidates(snapshot)
-    const totalMemoryPoolBytes =
-      host.totalBytes + (host.gpuMemory?.kind === 'dedicated' ? (host.gpuMemory.totalBytes ?? 0) : 0)
+    const { candidates, overrides, fits } = this.recommendations({ host, cloudHost })
 
     const bundleEntries: Array<{
       id: LocalModelBundleId
@@ -264,25 +277,8 @@ export class LocalModelService extends BaseService {
       const current = available && sameChatRelease(bundle, available.bundle) ? available : undefined
       const cloudEntry = current && overrides.get(id)
       const chat = bundle.runtime.config
-      const artifact = requiredArtifacts(bundle.runtime)[0]
-      const localFit = chatModelMemoryFit(
-        chat,
-        {
-          ...host,
-          engineVersion: artifact
-            ? getSharedArtifact(artifact).version
-            : 'runtime' in bundle.release
-              ? bundle.release.runtime.version
-              : ''
-        },
-        weightBytes
-      )
-      const { fit, fitSource } = resolveEffectiveChatFit({
-        cloudFit: cloudEntry?.fit,
-        localFit,
-        weightBytes,
-        totalMemoryPoolBytes
-      })
+      const localFit = (current && fits.get(id)) ?? estimateChatFit(bundle, host)
+      const { fit, fitSource } = resolveEffectiveChatFit(localFit, cloudEntry?.fit)
       return {
         id,
         task,

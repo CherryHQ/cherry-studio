@@ -150,6 +150,8 @@ Edit `src/localRuntimes.ts` to change native runtime pins. The same `generate:lo
 
 Edit model families in `src/local-models/` and hardware recommendations in `src/hardware-profiles/`. Register new families in `src/localModels.ts`. Each engine binding specifies a release ID prefix and a compatible major.minor line. Generation expands the binding for matching platforms and fails if none match. Run `pnpm --filter @cherrystudio/provider-registry generate:local` to regenerate `data/local-models.json` offline. Use `registry.listLocalModels()` to enumerate GGUF and MLX releases and `bundledLocalModels.officialProfiles` from the data entry for hardware recommendations. Generation resolves shared input modalities and context limits from `models.json` before writing the offline snapshot. A release ID identifies a specific quantization. Its `modelId` identifies the underlying model and may be absent from the general catalog.
 
+In a hardware profile, use `variant: { modelId, format, quant }` to select one entry from `models`. Generation rejects missing or ambiguous matches and writes both the logical model ID and the release ID required by v5 clients. Desktop can rank another supported quantization or engine of the same model when the preferred release is unavailable or fits less well.
+
 Use `LocalModelReleaseSchema.parse` for a raw GGUF release. The parsed release includes ordered weight keys, the projector role, complete source paths and revisions, repository links, an engine, sampling defaults and a context size capped by the model's context window. A projector requires `llama-server`. Text-only releases can explicitly select either engine.
 
 The remaining `data/*.json` files are generated. Edit `src/creators/` or `src/providers/`

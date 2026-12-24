@@ -1,4 +1,4 @@
-import type { LocalModelCatalog } from '../schemas/local-model'
+import type { HardwareProfile } from './types'
 
 export default [
   {
@@ -17,19 +17,19 @@ export default [
       {
         contextSize: 32768,
         fit: 'recommended',
-        id: 'qwen3.5-4b-ud-iq3_xxs',
+        variant: { modelId: 'qwen3-5-4b', format: 'gguf', quant: 'UD-IQ3_XXS' },
         priority: 1
       },
       {
         contextSize: 32768,
         fit: 'recommended',
-        id: 'qwen3.5-9b-q4_0',
+        variant: { modelId: 'qwen3-5-9b', format: 'gguf', quant: 'Q4_0' },
         priority: 2
       },
       {
         contextSize: 32768,
         fit: 'recommended',
-        id: 'minicpm5-15b-a2.5b-q4_k_m',
+        variant: { modelId: 'minicpm5-15b-a2-5b', format: 'gguf', quant: 'Q4_K_M' },
         priority: 3
       }
     ],
@@ -50,13 +50,13 @@ export default [
       {
         contextSize: 32768,
         fit: 'recommended',
-        id: 'qwen3.6-35b-a3b-iq4_xs',
+        variant: { modelId: 'qwen3-6-35b-a3b', format: 'gguf', quant: 'IQ4_XS' },
         priority: 1
       },
       {
         contextSize: 32768,
         fit: 'recommended',
-        id: 'qwen3.5-4b-ud-q4_k_xl',
+        variant: { modelId: 'qwen3-5-4b', format: 'gguf', quant: 'UD-Q4_K_XL' },
         priority: 2
       }
     ],
@@ -77,16 +77,16 @@ export default [
       {
         contextSize: 32768,
         fit: 'recommended',
-        id: 'qwen3.5-9b-q4_0',
+        variant: { modelId: 'qwen3-5-9b', format: 'gguf', quant: 'Q4_0' },
         priority: 1
       },
       {
         contextSize: 32768,
         fit: 'recommended',
-        id: 'qwen3.5-4b-q4_0',
+        variant: { modelId: 'qwen3-5-4b', format: 'gguf', quant: 'Q4_0' },
         priority: 2
       }
     ],
     profileId: 'amd-8060s-128g'
   }
-] satisfies LocalModelCatalog['officialProfiles']
+] satisfies HardwareProfile[]

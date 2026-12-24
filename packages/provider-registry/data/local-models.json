@@ -1735,18 +1735,21 @@
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.5-4b-ud-iq3_xxs",
+          "modelId": "qwen3-5-4b",
           "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.5-9b-q4_0",
+          "modelId": "qwen3-5-9b",
           "priority": 2
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "minicpm5-15b-a2.5b-q4_k_m",
+          "modelId": "minicpm5-15b-a2-5b",
           "priority": 3
         }
       ],
@@ -1768,12 +1771,14 @@
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.6-35b-a3b-iq4_xs",
+          "modelId": "qwen3-6-35b-a3b",
           "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.5-4b-ud-q4_k_xl",
+          "modelId": "qwen3-5-4b",
           "priority": 2
         }
       ],
@@ -1795,12 +1800,14 @@
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.5-9b-q4_0",
+          "modelId": "qwen3-5-9b",
           "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.5-4b-q4_0",
+          "modelId": "qwen3-5-4b",
           "priority": 2
         }
       ],
@@ -1820,12 +1827,14 @@
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3-4b-instruct-2507-q4_k_m",
+          "modelId": "qwen3-4b-instruct-2507",
           "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "gemma-4-12b-it-q4_k_m",
+          "modelId": "gemma-4-12b-it",
           "priority": 2
         }
       ],
@@ -1842,12 +1851,14 @@
           "contextSize": 32768,
           "fit": "recommended",
           "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
+          "modelId": "gemma-4-26b-a4b-it",
           "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3-4b-instruct-2507-q4_k_m",
+          "modelId": "qwen3-4b-instruct-2507",
           "priority": 2
         }
       ],
@@ -1869,12 +1880,14 @@
           "contextSize": 32768,
           "fit": "recommended",
           "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
+          "modelId": "gemma-4-26b-a4b-it",
           "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3-4b-instruct-2507-q4_k_m",
+          "modelId": "qwen3-4b-instruct-2507",
           "priority": 2
         }
       ],
@@ -1892,11 +1905,12 @@
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.6-27b-q4_k_m",
+          "modelId": "qwen3-6-27b",
           "priority": 1
         }
       ],
       "profileId": "intel-arc-b60-24g"
     }
   ],
-  "version": "819183c29d492fe4"
+  "version": "e3cfecb20797415c"
 }

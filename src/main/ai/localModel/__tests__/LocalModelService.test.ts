@@ -6,6 +6,7 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LocalModelReleaseSchema } from '@cherrystudio/provider-registry'
+import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import {
   DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK,
@@ -303,42 +304,38 @@ it('reports the machine the fit ratings were computed for, falling back to CPU w
   ])
 })
 
-it('prefers cached cloud recommendations with OOM safety floor, falls back locally for unrated models', async () => {
-  const cachedSpy = vi.spyOn(recommendations, 'recommendationsFor').mockReturnValueOnce(
-    new Map([
-      ['qwen3.5-9b-q4_k_m', { id: 'qwen3.5-9b-q4_k_m', fit: 'recommended', priority: 1, contextSize: 32_768 }],
-      [
-        // Weight (~102 GB) exceeds host memory unless running on a 128 GB+ machine; OOM guard overrides if smaller.
-        'gpt-oss-20b-mxfp4',
-        { id: 'gpt-oss-20b-mxfp4', fit: 'recommended', priority: 2 }
-      ]
-    ])
-  )
-
+it('withholds priority from oversized weights and keeps the local CPU rating for runnable releases', async ({
+  onTestFinished
+}) => {
+  vi.stubGlobal('process', { ...process, platform: 'linux', arch: 'x64' })
+  const total = vi.spyOn(os, 'totalmem').mockReturnValue(8 * 1024 ** 3)
+  const snapshot = vi.spyOn(providerRegistryService, 'getLocalModels').mockReturnValue({
+    ...bundledLocalModels,
+    officialProfiles: [
+      {
+        profileId: 'test',
+        match: { gpuPattern: 'Test GPU' },
+        models: [
+          { id: 'qwen4-35b-a3b-ud-q4_k_m', fit: 'recommended', priority: 1, contextSize: 8192 },
+          { id: 'qwen3.5-4b-q4_k_m', fit: 'recommended', priority: 2, contextSize: 16384 }
+        ]
+      }
+    ]
+  })
+  onTestFinished(() => {
+    total.mockRestore()
+    snapshot.mockRestore()
+    vi.unstubAllGlobals()
+  })
   const { models } = await localModelService.listModels()
-
-  expect(cachedSpy.mock.calls.at(-1)?.[0]).toEqual({
-    platform: process.platform,
-    arch: process.arch,
-    cpu: expect.any(String),
-    gpu: 'Test GPU',
-    ramBytes: os.totalmem(),
-    vramBytes: process.platform === 'darwin' ? 25_769_803_776 : null
+  const large = models.find((m) => m.id === 'qwen4-35b-a3b-ud-q4_k_m')
+  expect(large).toMatchObject({ fitSource: 'local', memory: { fit: 'not_recommended' } })
+  expect(large).not.toHaveProperty('priority')
+  expect(models.find((m) => m.id === 'qwen3.5-4b-q4_k_m')).toMatchObject({
+    priority: 2,
+    fitSource: 'local',
+    memory: { fit: 'runnable', contextSize: 16384 }
   })
-
-  const cloudNineB = models.find((m) => m.id === 'qwen3.5-9b-q4_k_m')
-  expect(cloudNineB).toMatchObject({
-    priority: 1,
-    fitSource: 'cloud',
-    memory: { fit: 'recommended', contextSize: 32_768 }
-  })
-
-  const unratedFourB = models.find((m) => m.id === 'qwen3.5-4b-q4_k_m')
-  expect(unratedFourB).toMatchObject({ fitSource: 'local' })
-
-  const twentyB = models.find((m) => m.id === 'gpt-oss-20b-mxfp4')
-  const expectedTwentyBFit = 12_109_566_624 >= os.totalmem() ? 'not_recommended' : 'recommended'
-  expect(twentyB).toMatchObject({ memory: { fit: expectedTwentyBFit } })
 })
 
 it('keeps the MiniCPM5 rating stable when other apps consume unified memory', async ({ onTestFinished }) => {
@@ -365,6 +362,12 @@ it('lists Qwen4 quantizations without a hardware recommendation and evaluates th
 })
 
 it('includes dynamic cloud GGUF models in listModels and resolves their bundle status', async ({ onTestFinished }) => {
+  vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64' })
+  const total = vi.spyOn(os, 'totalmem').mockReturnValue(64 * 1024 ** 3)
+  onTestFinished(() => {
+    total.mockRestore()
+    vi.unstubAllGlobals()
+  })
   const dynamicId = 'qwen4-35b-a3b-ud-q4_k_m'
   const release = LocalModelReleaseSchema.parse({
     modelId: 'qwen4',

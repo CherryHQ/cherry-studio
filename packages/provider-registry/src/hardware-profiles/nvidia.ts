@@ -1,4 +1,4 @@
-import type { LocalModelCatalog } from '../schemas/local-model'
+import type { HardwareProfile } from './types'
 
 export default [
   {
@@ -14,13 +14,13 @@ export default [
       {
         contextSize: 32768,
         fit: 'recommended',
-        id: 'qwen3-4b-instruct-2507-q4_k_m',
+        variant: { modelId: 'qwen3-4b-instruct-2507', format: 'gguf', quant: 'Q4_K_M' },
         priority: 1
       },
       {
         contextSize: 32768,
         fit: 'recommended',
-        id: 'gemma-4-12b-it-q4_k_m',
+        variant: { modelId: 'gemma-4-12b-it', format: 'gguf', quant: 'Q4_K_M' },
         priority: 2
       }
     ],
@@ -36,16 +36,16 @@ export default [
       {
         contextSize: 32768,
         fit: 'recommended',
-        id: 'gemma-4-26b-a4b-it-ud-q4_k_m',
+        variant: { modelId: 'gemma-4-26b-a4b-it', format: 'gguf', quant: 'UD-Q4_K_M' },
         priority: 1
       },
       {
         contextSize: 32768,
         fit: 'recommended',
-        id: 'qwen3-4b-instruct-2507-q4_k_m',
+        variant: { modelId: 'qwen3-4b-instruct-2507', format: 'gguf', quant: 'Q4_K_M' },
         priority: 2
       }
     ],
     profileId: 'nvidia-rtx-spark-128g'
   }
-] satisfies LocalModelCatalog['officialProfiles']
+] satisfies HardwareProfile[]
