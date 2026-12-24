@@ -95,7 +95,18 @@ export async function extractSafeZip(
   const zip = new StreamZip.async({ file: zipFilePath })
 
   try {
-    const entries = Object.values(await zip.entries())
+    const storedEntries = await zip.entries()
+    const entries = Object.values(storedEntries)
+    // node-stream-zip keys entries on a plain object, so a root `__proto__` entry replaces the
+    // object's prototype instead of becoming an own key.
+    const prototypeEntry: unknown = Object.getPrototypeOf(storedEntries)
+    if (
+      prototypeEntry !== null &&
+      prototypeEntry !== Object.prototype &&
+      typeof (prototypeEntry as StreamZip.ZipEntry).name === 'string'
+    ) {
+      entries.push(prototypeEntry as StreamZip.ZipEntry)
+    }
     if (entries.length !== (await zip.entriesCount)) {
       throw new Error(`${label} archive contains duplicate entry names`)
     }

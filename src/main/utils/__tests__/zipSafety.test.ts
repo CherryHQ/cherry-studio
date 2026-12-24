@@ -48,11 +48,11 @@ describe('assertZipEntriesWithin', () => {
   })
 })
 
-function storedZipWithDuplicateNames(name: string, contents: readonly string[]): Buffer {
+function storedZip(entries: readonly (readonly [name: string, content: string])[]): Buffer {
   const locals: Buffer[] = []
   const central: Buffer[] = []
   let offset = 0
-  for (const content of contents) {
+  for (const [name, content] of entries) {
     const nameBuf = Buffer.from(name)
     const dataBuf = Buffer.from(content)
     const crc = crc32(dataBuf)
@@ -82,8 +82,8 @@ function storedZipWithDuplicateNames(name: string, contents: readonly string[]):
   const centralBuf = Buffer.concat(central)
   const eocd = Buffer.alloc(22)
   eocd.writeUInt32LE(0x06054b50, 0)
-  eocd.writeUInt16LE(contents.length, 8)
-  eocd.writeUInt16LE(contents.length, 10)
+  eocd.writeUInt16LE(entries.length, 8)
+  eocd.writeUInt16LE(entries.length, 10)
   eocd.writeUInt32LE(centralBuf.length, 12)
   eocd.writeUInt32LE(offset, 16)
   return Buffer.concat([...locals, centralBuf, eocd])
@@ -143,13 +143,35 @@ describe('extractSafeZip & assertDirectoryWithinLimits', () => {
   it('rejects archives with duplicate entry names before extracting', async () => {
     const workDir = makeTemp('zip-duplicate-test-')
     const zipPath = path.join(workDir, 'duplicate.zip')
-    fs.writeFileSync(zipPath, storedZipWithDuplicateNames('SKILL.md', ['first', 'second']))
+    fs.writeFileSync(
+      zipPath,
+      storedZip([
+        ['SKILL.md', 'first'],
+        ['SKILL.md', 'second']
+      ])
+    )
     const extractDir = path.join(workDir, 'out')
 
     await expect(
       extractSafeZip(zipPath, extractDir, { maxArchiveBytes: 4096, maxEntries: 10, subject: 'Skill' })
     ).rejects.toThrow(/duplicate|collide/)
     expect(fs.existsSync(path.join(extractDir, 'SKILL.md'))).toBe(false)
+  })
+
+  it('accepts a unique root __proto__ entry instead of reporting a duplicate', async () => {
+    const workDir = makeTemp('zip-proto-entry-test-')
+    const zipPath = path.join(workDir, 'proto.zip')
+    fs.writeFileSync(
+      zipPath,
+      storedZip([
+        ['__proto__', 'payload'],
+        ['SKILL.md', 'body']
+      ])
+    )
+    const extractDir = path.join(workDir, 'out')
+
+    await extractSafeZip(zipPath, extractDir, { maxArchiveBytes: 4096, maxEntries: 10, subject: 'Skill' })
+    expect(fs.existsSync(path.join(extractDir, 'SKILL.md'))).toBe(true)
   })
 
   it('enforces directory byte and file limits while respecting ignoreNames', async () => {
