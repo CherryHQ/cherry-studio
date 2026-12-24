@@ -15,8 +15,15 @@ These independent endpoint observations have no common server transaction versio
 
 One `Sequencer` orders lightweight account/model synchronization and full
 account/model/plan refreshes. Provider authorization keeps the lightweight path;
-token refresh remains independent. Full refresh callers receive their own result,
-and account changes or shutdown prevent old work from publishing. Notifications
+token refresh remains independent. Each queued read gets its 30-second budget when
+it reaches the head of the queue, so waiting behind a slow read cannot spend it.
+A model sync returns the model result of a full refresh that finished after the
+sync was requested instead of reading again. Full refresh callers that arrive
+before a queued refresh starts share it, because its reads follow every request;
+a caller that started after a refresh began gets a new one. A request for a
+previous account returns `superseded` without queueing. A caller's signal stops
+only its own wait. Account changes or shutdown prevent old work from
+publishing. Notifications
 commit refresh-dependent cursors and reset reconnect backoff only after the
 corresponding full refresh succeeds in the same connection and account scope.
 
@@ -116,12 +123,81 @@ Cloud model missing from it has been delisted; the field is null when the
 catalog could not be read, so a failed read never delists anything.
 
 `defaultModelId` is the catalog's `is_default` model when the account can use
-it for chat and translation. When a paid plan becomes active, the main window moves the chat, quick
-assistant and translate defaults that are still on a Cherry-provided model to
-it, fills unset chat and translate defaults, and tells the user. Main checks and
-writes those defaults in one synchronous step, so a choice the user saves
-meanwhile is never overwritten. See the
+it for chat and translation; by contract it is free for every signed-in user.
+After a browser sign-in, the main window waits for the first fresh model facts
+of the new account and, if they report a default, silently moves the chat,
+quick assistant and translate defaults that are still on a Cherry-provided
+model to it and fills unset chat and translate defaults. If the user changed
+any of those defaults while the facts were pending, that sign-in adopts nothing.
+Plan activation does not adopt the catalog default. This relies on the server
+keeping `is_default` on `/v1/models` per the free default contract; Cloud API
+#392 restored it after #333 removed it. See the
+[sign-in note](../../../../.agents/notes/implemented/feature/2026-12-22-cloud-default-model-on-sign-in.md),
+which supersedes the plan activation catalog-default adoption in the
 [default model note](../../../../.agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md).
+
+When a paid plan becomes active, the main window stores the account and the
+chat, translate and quick assistant defaults in the renderer persist cache
+(`feature.cherry_cloud.pending_auto_default`), so the wait survives a reload or
+restart. The first Auto policy read that started after the plans read showing
+the plan answered (`autoPolicyFollowsPlans`) decides once, whether the policy
+is global or plan-scoped. If it marks `auto_model.is_default` and offers Auto,
+and none of the three defaults changed meanwhile, the main window silently
+moves the chat, quick assistant and translate defaults that are still on a
+Cherry-provided model to `cherryai-subscription::auto` and fills unset chat and
+translate defaults. Otherwise, including a disabled policy, it adopts nothing
+and stops waiting. A sign-out seen after a sign-in, or another account, drops
+the pending decision; a signed-out first receipt does not, because a restored
+session may follow one. Main checks and writes those defaults in one synchronous
+step, so a choice the user saves meanwhile is never overwritten. See the
+[default model note](../../../../.agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md)
+and the [Auto policy Spec](../../../../.agents/notes/proposed/feature/2026-12-16-cloud-auto-model-policy.md).
+
+## Auto model policy
+
+Cloud no longer routes an `auto` model itself. Model sync starts a read of
+`GET /v1/auto-model/policy` beside the model requests, and a full account
+refresh starts one when its plans read answers:
+with the session and device signature when signed in, otherwise with the client
+HMAC. Neither waits for it, so a slow policy endpoint cannot hold back the
+models or the syncs queued behind a refresh. A failed model read still starts
+a due policy read. When the read answers, main updates `autoPolicy` in the
+model snapshot and the account receipt, even when the models themselves are
+stale. `autoPolicy` is null when
+Auto is off, uses another `schema_version` or `router_mode`, or the server
+answers 404.
+
+Main keeps one policy per Cloud origin and session generation and shares one
+read per identity. A read is due after `refresh_interval_seconds`, after the
+model snapshot is dropped (AMD or quota refusals, resume from sleep), and on
+every full account refresh. Dropping the snapshot also aborts a pending read,
+so the next sync reads again instead of joining it. A failed read keeps that
+identity's last policy and waits out `Retry-After`; an older read that answers
+later does not cancel that wait. A read that a newer read or an entitlement
+change has overtaken never replaces the cache. The receipt's
+`autoPolicyFollowsPlans` is true once the cached policy comes from a read that
+started after the latest plans read answered. Main republishes the receipt with
+its current reason when that read answers, even with an unchanged policy, so
+the renderer can tell a policy read after a plan change from an older one. A
+failed, backed-off or aborted read leaves it false. See the
+[Auto policy Spec](../../../../.agents/notes/proposed/feature/2026-12-16-cloud-auto-model-policy.md).
+
+While the policy is enabled, the virtual `cherryai-subscription::auto` model
+is offered like a Cloud model. A read that returns an enabled policy keeps a
+stored model row for it, because messages and assistants reference models by
+foreign key. A read whose row cannot be stored offers no Auto. The row takes
+its description (cleared to an empty string when the policy drops it),
+capabilities and limits from `auto_model`, its name from the localized `chat.cherry_cloud.auto_model_name`
+("Default", 默认) rather than the server's "auto", and its endpoint types from
+the candidates. A change of `app.language` renames the row from the cached
+policy; messages keep the name captured when they were sent. The sync result
+lists Auto in `availableModelIds` according to `auto_model.available_features`
+(`chat` for every non-agent module, `agent` for Work), in `catalogModelIds`,
+and in `freeModelIds` when `auto_model.is_free`. Auto never joins
+`entitledModelIds`, which names the models the Cloud API serves: external
+gateway clients and CLI agents keep real models, and Remote Access does not
+list Auto for Local Agent gateway models. A withdrawal removes Auto from
+these lists and keeps the row, like a delisted model.
 
 Each sync also reads `GET /v1/gateway/models`, the models the deployment opens
 to the API gateway, with the same signed-out or signed-in signing and an empty
@@ -130,7 +206,8 @@ body. The sync exposes the intersection with the account's usable models as
 Code tools and BabelDOC PDF translation, use this set. Work agent sessions keep
 their existing access. Token estimates only read model metadata. A failed
 read, or one that takes longer than five seconds or runs into the last second
-before the sync deadline (which starts when the sync is queued), sets the field
+before the sync deadline (which starts when the sync reaches the head of the
+queue), sets the field
 to null. That opens no Cloud model to the gateway without failing or delaying
 the rest of the sync beyond that bound. See the
 [gateway catalog Spec](../../../../.agents/notes/proposed/feature/2026-12-06-cloud-gateway-model-catalog.md).
