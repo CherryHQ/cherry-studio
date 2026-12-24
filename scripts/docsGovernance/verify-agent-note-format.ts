@@ -308,7 +308,7 @@ export const checkAgentNotes = (repoRoot: string): string[] => {
   const notesRoot = path.join(repoRoot, '.agents/notes')
   const errors: string[] = []
   for (const entry of fs.readdirSync(notesRoot, { withFileTypes: true })) {
-    if (entry.isDirectory() && !LIFECYCLES.has(entry.name))
+    if (entry.isDirectory() && entry.name !== 'archived' && !LIFECYCLES.has(entry.name))
       errors.push(`.agents/notes/${entry.name}/: unsupported lifecycle`)
   }
   for (const lifecycle of [...LIFECYCLES].sort()) {

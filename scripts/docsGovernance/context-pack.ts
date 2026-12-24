@@ -1,0 +1,623 @@
+/** Assemble a deterministic <= 1,500-token pre-edit context pack for a file path or domain. */
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { parseArgs } from 'node:util'
+
+import { type Node, SyntaxKind } from '@typescript/native/ast'
+import { isCallExpression, isExportDeclaration, isImportDeclaration, isStringLiteral } from '@typescript/native/ast/is'
+import { API } from '@typescript/native/sync'
+import matter from 'gray-matter'
+
+import { findAffectedDocs } from './find-affected-docs.mjs'
+import { scanQuirksFallback, scanQuirksInSource, type QuirkBlock } from './quirk-scanner'
+
+const ROOT = path.resolve(__dirname, '../..')
+export const DEFAULT_MAX_TOKENS = 1500
+const MODULE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
+
+export interface DomainContractSummary {
+  domain: string
+  readmePath: string
+  ownership: string[]
+  invariants: string[]
+  tombstones: string[]
+}
+
+export interface GlossaryEntry {
+  term: string
+  definition: string
+}
+
+export interface GuidelinePointer {
+  path: string
+  title: string
+  description: string
+}
+
+export interface ContextPack {
+  targets: string[]
+  domains: string[]
+  oneHopImports: string[]
+  domainContracts: DomainContractSummary[]
+  targetQuirks: QuirkBlock[]
+  importedQuirks: QuirkBlock[]
+  glossary: GlossaryEntry[]
+  guidelines: GuidelinePointer[]
+  relatedDocs: string[]
+  warnings: string[]
+  omitted: string[]
+  estimatedTokens: number
+  maxTokens: number
+}
+
+const normalize = (value: string): string =>
+  value
+    .replaceAll('\\', '/')
+    .replace(/^(?:\.\/)+/u, '')
+    .replace(/\/$/u, '')
+
+/** Deterministic offline token estimator: ceil(non-CJK chars / 4) + CJK chars. */
+export function estimateTokens(text: string): number {
+  let cjk = 0
+  let other = 0
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0
+    if (
+      (code >= 0x4e00 && code <= 0x9fff) ||
+      (code >= 0x3400 && code <= 0x4dbf) ||
+      (code >= 0x3000 && code <= 0x303f) ||
+      (code >= 0xff00 && code <= 0xffef)
+    ) {
+      cjk += 1
+    } else {
+      other += 1
+    }
+  }
+  return cjk + Math.ceil(other / 4)
+}
+
+interface AliasRule {
+  prefix: string
+  suffix: string
+  targets: string[]
+}
+
+function loadPathAliases(repoRoot: string): AliasRule[] {
+  const rules: AliasRule[] = []
+  const seen = new Set<string>()
+  for (const cfg of ['tsconfig.node.json', 'tsconfig.web.json', 'tsconfig.json']) {
+    const abs = path.join(repoRoot, cfg)
+    if (!fs.existsSync(abs)) continue
+    try {
+      const parsed = JSON.parse(fs.readFileSync(abs, 'utf8')) as {
+        compilerOptions?: { paths?: Record<string, string[]> }
+      }
+      const pathsObj = parsed.compilerOptions?.paths ?? {}
+      for (const [pattern, targets] of Object.entries(pathsObj)) {
+        const key = `${pattern}=>${targets.join(',')}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        const star = pattern.indexOf('*')
+        if (star >= 0) {
+          rules.push({
+            prefix: pattern.slice(0, star),
+            suffix: pattern.slice(star + 1),
+            targets
+          })
+        } else {
+          rules.push({ prefix: pattern, suffix: '', targets })
+        }
+      }
+    } catch {
+      // Ignore malformed optional tsconfig files.
+    }
+  }
+  return rules
+}
+
+function resolveCandidateFile(absBase: string): string | null {
+  if (fs.existsSync(absBase) && fs.statSync(absBase).isFile()) return absBase
+  for (const ext of MODULE_EXTENSIONS) {
+    const withExt = `${absBase}${ext}`
+    if (fs.existsSync(withExt) && fs.statSync(withExt).isFile()) return withExt
+  }
+  if (fs.existsSync(absBase) && fs.statSync(absBase).isDirectory()) {
+    for (const ext of MODULE_EXTENSIONS) {
+      const idx = path.join(absBase, `index${ext}`)
+      if (fs.existsSync(idx) && fs.statSync(idx).isFile()) return idx
+    }
+  }
+  return null
+}
+
+function resolveImportSpecifier(
+  repoRoot: string,
+  fromAbsFile: string,
+  specifier: string,
+  aliases: AliasRule[]
+): string | null {
+  if (specifier.startsWith('.')) {
+    const resolved = resolveCandidateFile(path.resolve(path.dirname(fromAbsFile), specifier))
+    return resolved ? normalize(path.relative(repoRoot, resolved)) : null
+  }
+  for (const rule of aliases) {
+    if (rule.suffix === '' && !rule.targets.some((t) => t.includes('*'))) {
+      if (specifier === rule.prefix) {
+        for (const t of rule.targets) {
+          const resolved = resolveCandidateFile(path.resolve(repoRoot, t))
+          if (resolved) return normalize(path.relative(repoRoot, resolved))
+        }
+      }
+      continue
+    }
+    if (specifier.startsWith(rule.prefix) && specifier.endsWith(rule.suffix)) {
+      const wildcard = specifier.slice(rule.prefix.length, specifier.length - rule.suffix.length)
+      for (const t of rule.targets) {
+        const mapped = t.replace('*', wildcard)
+        const resolved = resolveCandidateFile(path.resolve(repoRoot, mapped))
+        if (resolved) return normalize(path.relative(repoRoot, resolved))
+      }
+    }
+  }
+  return null
+}
+
+/** Extract 1-hop static import specifiers via `@typescript/native/sync` AST API. */
+export function extractStaticImportSpecifiers(
+  api: API,
+  filePath: string,
+  content: string
+): { specifiers: string[]; degraded: boolean } {
+  try {
+    using parsed = api.createSourceFile(filePath, content)
+    const source = parsed.sourceFile
+    const specifiers = new Set<string>()
+    for (const stmt of source.statements) {
+      if (isImportDeclaration(stmt) && isStringLiteral(stmt.moduleSpecifier)) {
+        specifiers.add(stmt.moduleSpecifier.text)
+      } else if (isExportDeclaration(stmt) && stmt.moduleSpecifier && isStringLiteral(stmt.moduleSpecifier)) {
+        specifiers.add(stmt.moduleSpecifier.text)
+      }
+    }
+    const visit = (node: Node): void => {
+      if (
+        isCallExpression(node) &&
+        node.expression.kind === SyntaxKind.ImportKeyword &&
+        node.arguments[0] &&
+        isStringLiteral(node.arguments[0])
+      ) {
+        specifiers.add(node.arguments[0].text)
+      }
+      node.forEachChild(visit)
+    }
+    visit(source)
+    return { specifiers: [...specifiers].sort(), degraded: false }
+  } catch {
+    return { specifiers: [], degraded: true }
+  }
+}
+
+function extractMarkdownSections(content: string): Map<string, string[]> {
+  const { content: body } = matter(content)
+  const lines = body.split(/\r?\n/u)
+  const sections = new Map<string, string[]>()
+  let currentHeading: string | null = null
+  let inFence = false
+
+  for (const line of lines) {
+    if (/^\s*(?:```|~~~)/u.test(line)) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) continue
+    const h2 = /^##\s+(.+?)\s*$/u.exec(line)
+    if (h2?.[1]) {
+      currentHeading = h2[1].trim().toLowerCase()
+      if (!sections.has(currentHeading)) sections.set(currentHeading, [])
+      continue
+    }
+    if (currentHeading !== null) {
+      const trimmed = line.trim()
+      if (trimmed) sections.get(currentHeading)!.push(trimmed)
+    }
+  }
+  return sections
+}
+
+function parseDomainReadme(repoRoot: string, domain: string): DomainContractSummary | null {
+  const readmeRel = `docs/dev/references/${domain}/README.md`
+  const readmeAbs = path.join(repoRoot, readmeRel)
+  if (!fs.existsSync(readmeAbs)) return null
+
+  const sections = extractMarkdownSections(fs.readFileSync(readmeAbs, 'utf8'))
+  const collectByKeys = (keys: string[], maxItems: number): string[] => {
+    const out: string[] = []
+    for (const key of keys) {
+      const lines = sections.get(key)
+      if (!lines) continue
+      for (const line of lines) {
+        if (line.startsWith('-') || line.startsWith('*') || /^\d+\./u.test(line)) {
+          if (out.length >= maxItems) return out
+          out.push(line.replace(/^[-*]\s+/u, ''))
+        } else if (!line.startsWith('|') && !line.startsWith('#')) {
+          if (out.length > 0) out[out.length - 1] = `${out[out.length - 1]} ${line}`
+          else out.push(line)
+        }
+      }
+    }
+    return out
+  }
+
+  return {
+    domain,
+    readmePath: readmeRel,
+    ownership: collectByKeys(['ownership & acl', 'ownership and boundaries', 'ownership'], 6),
+    invariants: collectByKeys(['invariants', 'key invariants'], 12),
+    tombstones: collectByKeys(['deprecated & anti-patterns', 'anti-patterns', 'tombstones', 'deprecated'], 8)
+  }
+}
+
+function loadGlossaryMatches(repoRoot: string, keywords: Set<string>): GlossaryEntry[] {
+  const glossaryAbs = path.join(repoRoot, 'docs/dev/glossary.md')
+  if (!fs.existsSync(glossaryAbs)) return []
+  const { content } = matter(fs.readFileSync(glossaryAbs, 'utf8'))
+  const entries: GlossaryEntry[] = []
+  for (const line of content.split(/\r?\n/u)) {
+    const row = /^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*(?:\|.*)?$/u.exec(line)
+    if (!row?.[1] || !row[2]) continue
+    const term = row[1].replaceAll('`', '').trim()
+    if (!term || /^[-:]+$/u.test(term) || /^(?:term|english|概念|术语)$/iu.test(term)) continue
+    const lowered = term.toLowerCase()
+    if ([...keywords].some((kw) => kw.includes(lowered) || lowered.includes(kw))) {
+      entries.push({ term, definition: row[2].trim() })
+    }
+  }
+  return entries
+}
+
+function loadGuidelines(repoRoot: string): GuidelinePointer[] {
+  const dirAbs = path.join(repoRoot, 'docs/dev/guidelines')
+  if (!fs.existsSync(dirAbs)) return []
+  const pointers: GuidelinePointer[] = []
+  for (const entry of fs.readdirSync(dirAbs, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.md') || entry.name.endsWith('.zh.md')) continue
+    const rel = `docs/dev/guidelines/${entry.name}`
+    const raw = fs.readFileSync(path.join(dirAbs, entry.name), 'utf8')
+    const parsed = matter(raw)
+    const h1 = /^#\s+(.+)$/mu.exec(parsed.content)?.[1]?.trim() ?? entry.name.replace(/\.md$/u, '')
+    const description = typeof parsed.data.description === 'string' ? parsed.data.description.trim() : ''
+    pointers.push({ path: rel, title: h1, description })
+  }
+  return pointers.sort((a, b) => a.path.localeCompare(b.path))
+}
+
+function domainFromDocPath(docPath: string): string | null {
+  const match = /^docs\/dev\/references\/([^/]+)\//u.exec(normalize(docPath))
+  return match?.[1] ?? null
+}
+
+function scanQuirksSafely(relPath: string, absPath: string, warnings: string[]): QuirkBlock[] {
+  if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) return []
+  const content = fs.readFileSync(absPath, 'utf8')
+  try {
+    return scanQuirksInSource(relPath, content).quirks
+  } catch {
+    warnings.push(`degraded @quirk scan (regex fallback) for ${relPath}`)
+    return scanQuirksFallback(relPath, content).quirks
+  }
+}
+
+export function buildContextPack(
+  options: { paths?: string[]; domain?: string; maxTokens?: number },
+  repoRoot = ROOT
+): ContextPack {
+  const maxTokens = options.maxTokens ?? DEFAULT_MAX_TOKENS
+  const warnings: string[] = []
+  const targets = (options.paths ?? []).map(normalize).filter(Boolean)
+  const oneHopSet = new Set<string>()
+  const aliases = loadPathAliases(repoRoot)
+
+  if (targets.length > 0) {
+    using api = new API()
+    for (const rel of targets) {
+      const abs = path.resolve(repoRoot, rel)
+      if (!fs.existsSync(abs)) {
+        warnings.push(`target path does not exist: ${rel}`)
+        continue
+      }
+      if (!fs.statSync(abs).isFile() || !/\.[cm]?[jt]sx?$/u.test(abs)) continue
+      const content = fs.readFileSync(abs, 'utf8')
+      const { specifiers, degraded } = extractStaticImportSpecifiers(api, abs, content)
+      if (degraded) {
+        warnings.push(`degraded import resolution for ${rel}; falling back to sources-index prefix match`)
+        continue
+      }
+      for (const spec of specifiers) {
+        const resolved = resolveImportSpecifier(repoRoot, abs, spec, aliases)
+        if (resolved && !targets.includes(resolved) && !resolved.startsWith('node_modules/')) {
+          oneHopSet.add(resolved)
+        }
+      }
+    }
+  }
+
+  const oneHopImports = [...oneHopSet].sort()
+
+  // Map target + 1-hop files through docs/dev/sources-index.json
+  const sourcesIndexPath = path.join(repoRoot, 'docs/dev/sources-index.json')
+  const domainOrder: string[] = []
+  const addDomain = (domain: string | null): void => {
+    if (domain && !domainOrder.includes(domain)) domainOrder.push(domain)
+  }
+  const relatedDocsSet = new Set<string>()
+
+  if (options.domain) {
+    addDomain(options.domain)
+  }
+
+  if (fs.existsSync(sourcesIndexPath)) {
+    const index = JSON.parse(fs.readFileSync(sourcesIndexPath, 'utf8'))
+    if (targets.length > 0) {
+      for (const hit of findAffectedDocs(index, targets)) {
+        relatedDocsSet.add(hit.document)
+        addDomain(domainFromDocPath(hit.document))
+      }
+    }
+    if (oneHopImports.length > 0) {
+      for (const hit of findAffectedDocs(index, oneHopImports)) {
+        relatedDocsSet.add(hit.document)
+        addDomain(domainFromDocPath(hit.document))
+      }
+    }
+    if (options.domain) {
+      const domainPrefix = `docs/dev/references/${options.domain}/`
+      for (const doc of index.documents as Array<{ path: string; sources: string[] }>) {
+        if (doc.path.startsWith(domainPrefix)) {
+          relatedDocsSet.add(doc.path)
+        }
+      }
+    }
+  } else {
+    warnings.push('docs/dev/sources-index.json not found; domain discovery limited')
+  }
+
+  const domainContracts: DomainContractSummary[] = []
+  for (const domain of domainOrder) {
+    const summary = parseDomainReadme(repoRoot, domain)
+    if (summary) domainContracts.push(summary)
+  }
+
+  const targetQuirks: QuirkBlock[] = []
+  for (const rel of targets) {
+    targetQuirks.push(...scanQuirksSafely(rel, path.resolve(repoRoot, rel), warnings))
+  }
+
+  const importedQuirks: QuirkBlock[] = []
+  for (const rel of oneHopImports) {
+    importedQuirks.push(...scanQuirksSafely(rel, path.resolve(repoRoot, rel), warnings))
+  }
+
+  const keywords = new Set<string>()
+  for (const domain of domainOrder) keywords.add(domain.toLowerCase())
+  for (const rel of [...targets, ...oneHopImports]) {
+    for (const seg of rel.split(/[/.\\_-]+/u)) {
+      if (seg.length >= 3) keywords.add(seg.toLowerCase())
+    }
+  }
+
+  const glossary = loadGlossaryMatches(repoRoot, keywords)
+  const guidelines = loadGuidelines(repoRoot)
+  const relatedDocs = [...relatedDocsSet].sort()
+
+  const pack: ContextPack = {
+    targets,
+    domains: domainOrder,
+    oneHopImports,
+    domainContracts,
+    targetQuirks,
+    importedQuirks,
+    glossary,
+    guidelines,
+    relatedDocs,
+    warnings,
+    omitted: [],
+    estimatedTokens: 0,
+    maxTokens
+  }
+
+  const rendered = renderContextPack(pack)
+  pack.estimatedTokens = rendered.tokens
+  pack.omitted = rendered.omitted
+  return pack
+}
+
+/**
+ * Renders the context pack within `pack.maxTokens` following INV-CTX-10 strict priority:
+ * 1. Owning domain INV-* & tombstones & ownership
+ * 2. Target-file @quirk blocks
+ * 3. 1-hop imported @quirk blocks
+ * 4. Glossary terms & Guidelines pointers
+ * 5. Related reference docs & 1-hop imports
+ */
+export function renderContextPack(pack: ContextPack): { markdown: string; tokens: number; omitted: string[] } {
+  const maxTokens = pack.maxTokens
+  const headerLines = [
+    `# Context Pack`,
+    '',
+    `- Targets: ${pack.targets.length ? pack.targets.map((t) => `\`${t}\``).join(', ') : '(domain query)'}`,
+    `- Domains: ${pack.domains.length ? pack.domains.map((d) => `\`${d}\``).join(', ') : '(none matched)'}`
+  ]
+  if (pack.warnings.length > 0) {
+    headerLines.push(`- Warnings: ${pack.warnings.join('; ')}`)
+  }
+  const header = `${headerLines.join('\n')}\n`
+
+  interface SectionBlock {
+    label: string
+    pointer: string
+    text: string
+  }
+
+  const blocks: SectionBlock[] = []
+
+  // Priority 1: Domain invariants, tombstones, ownership
+  for (const contract of pack.domainContracts) {
+    const lines: string[] = [`\n## Domain: ${contract.domain} (\`${contract.readmePath}\`)`]
+    if (contract.invariants.length > 0) {
+      lines.push('### Invariants')
+      for (const inv of contract.invariants) lines.push(`- ${inv}`)
+    }
+    if (contract.tombstones.length > 0) {
+      lines.push('### Deprecated & Anti-patterns')
+      for (const t of contract.tombstones) lines.push(`- ${t}`)
+    }
+    if (contract.ownership.length > 0) {
+      lines.push('### Ownership')
+      for (const o of contract.ownership) lines.push(`- ${o}`)
+    }
+    if (lines.length > 1) {
+      blocks.push({ label: `domain:${contract.domain}`, pointer: contract.readmePath, text: `${lines.join('\n')}\n` })
+    }
+  }
+
+  // Priority 2: Target @quirk blocks
+  if (pack.targetQuirks.length > 0) {
+    const lines = ['\n## Target Quirks (`@quirk`)']
+    for (const q of pack.targetQuirks) {
+      lines.push(`- \`${q.file}:${q.startLine}\` — **${q.quirk}** | why: ${q.why} | revisit: ${q.revisit}`)
+    }
+    blocks.push({
+      label: 'target-quirks',
+      pointer: pack.targetQuirks.map((q) => `${q.file}:${q.startLine}`).join(', '),
+      text: `${lines.join('\n')}\n`
+    })
+  }
+
+  // Priority 3: 1-hop imported @quirk blocks
+  for (const q of pack.importedQuirks) {
+    blocks.push({
+      label: `import-quirk:${q.file}:${q.startLine}`,
+      pointer: `${q.file}:${q.startLine} (@quirk)`,
+      text: `\n- 1-hop \`${q.file}:${q.startLine}\` — **${q.quirk}** | why: ${q.why} | revisit: ${q.revisit}\n`
+    })
+  }
+
+  // Priority 4: Glossary & Guidelines
+  if (pack.glossary.length > 0) {
+    const lines = ['\n## Glossary']
+    for (const g of pack.glossary) lines.push(`- **${g.term}**: ${g.definition}`)
+    blocks.push({ label: 'glossary', pointer: 'docs/dev/glossary.md', text: `${lines.join('\n')}\n` })
+  }
+
+  if (pack.guidelines.length > 0) {
+    const lines = ['\n## Guidelines']
+    for (const g of pack.guidelines) {
+      lines.push(`- \`${g.path}\` — ${g.title}${g.description ? `: ${g.description}` : ''}`)
+    }
+    blocks.push({ label: 'guidelines', pointer: 'docs/dev/guidelines/', text: `${lines.join('\n')}\n` })
+  }
+
+  // Priority 5: Related reference docs & 1-hop import list
+  if (pack.relatedDocs.length > 0) {
+    const lines = ['\n## Related Reference Docs']
+    for (const doc of pack.relatedDocs) lines.push(`- \`${doc}\``)
+    blocks.push({
+      label: 'related-docs',
+      pointer: `${pack.relatedDocs.length} reference doc(s)`,
+      text: `${lines.join('\n')}\n`
+    })
+  }
+
+  if (pack.oneHopImports.length > 0) {
+    const lines = ['\n## 1-Hop Imports']
+    for (const imp of pack.oneHopImports) lines.push(`- \`${imp}\``)
+    blocks.push({
+      label: 'one-hop-imports',
+      pointer: `${pack.oneHopImports.length} 1-hop import(s)`,
+      text: `${lines.join('\n')}\n`
+    })
+  }
+
+  // Reserve a small footer allowance if anything is omitted
+  let output = header
+  const omitted: string[] = []
+
+  for (const block of blocks) {
+    const candidate = output + block.text
+    const reserveForFooter = omitted.length > 0 ? 40 : 25
+    if (estimateTokens(candidate) + reserveForFooter <= maxTokens) {
+      output = candidate
+    } else {
+      // If a single high-priority block alone overflows, truncate its lines to fit remaining tokens.
+      const remainingTokens = maxTokens - estimateTokens(output) - reserveForFooter
+      if (remainingTokens > 30 && block.label.startsWith('domain:')) {
+        const lines = block.text.split('\n')
+        let partial = ''
+        for (const line of lines) {
+          if (estimateTokens(partial + line + '\n') <= remainingTokens) {
+            partial += `${line}\n`
+          } else {
+            omitted.push(`${block.pointer} (partial)`)
+            break
+          }
+        }
+        if (partial.trim()) output += partial
+      } else {
+        omitted.push(block.pointer)
+      }
+    }
+  }
+
+  if (omitted.length > 0) {
+    const footer = `\n## Omitted (budget exceeded)\n- ${omitted.join('\n- ')}\n`
+    if (estimateTokens(output + footer) <= maxTokens) {
+      output += footer
+    } else {
+      const compact = `\n<!-- Omitted (${omitted.length} items; budget ${maxTokens} tokens) -->\n`
+      if (estimateTokens(output + compact) <= maxTokens) output += compact
+    }
+  }
+
+  return { markdown: output, tokens: estimateTokens(output), omitted }
+}
+
+const main = (): void => {
+  try {
+    const { values, positionals } = parseArgs({
+      args: process.argv.slice(2),
+      allowPositionals: true,
+      strict: true,
+      options: {
+        domain: { type: 'string' },
+        'max-tokens': { type: 'string' },
+        json: { type: 'boolean', default: false }
+      }
+    })
+
+    if (positionals.length === 0 && !values.domain) {
+      console.error('Usage: pnpm context <path...> | --domain <domain> [--max-tokens 1500] [--json]')
+      process.exitCode = 2
+      return
+    }
+
+    const maxTokens = values['max-tokens'] ? Number(values['max-tokens']) : DEFAULT_MAX_TOKENS
+    if (!Number.isInteger(maxTokens) || maxTokens < 100) {
+      console.error('context: --max-tokens must be an integer >= 100')
+      process.exitCode = 2
+      return
+    }
+
+    const pack = buildContextPack({ paths: positionals, domain: values.domain, maxTokens })
+    if (values.json) {
+      process.stdout.write(`${JSON.stringify(pack, null, 2)}\n`)
+    } else {
+      const rendered = renderContextPack(pack)
+      process.stdout.write(rendered.markdown)
+    }
+  } catch (error) {
+    console.error(`context: ${error instanceof Error ? error.message : String(error)}`)
+    process.exitCode = 1
+  }
+}
+
+if (require.main === module) main()

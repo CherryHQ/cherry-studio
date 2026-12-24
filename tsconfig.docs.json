@@ -1,0 +1,80 @@
+{
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "noImplicitAny": false,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "paths": {
+      "@application": ["./src/main/core/application/Application"],
+      "@data/*": ["./src/main/data/*"],
+      "@logger": ["./src/main/core/logger/LoggerService"],
+      "@main/*": ["./src/main/*"],
+      "@renderer/*": ["./src/renderer/*"],
+      "@shared/*": ["./src/shared/*"],
+      "@test-helpers/*": ["./tests/helpers/*"],
+      "@test-mocks/*": ["./tests/__mocks__/*"],
+      "@cherrystudio/ai-core": ["./packages/aiCore/src/index.ts"],
+      "@cherrystudio/ai-core/*": ["./packages/aiCore/src/*"],
+      "@cherrystudio/ai-sdk-provider": ["./packages/ai-sdk-provider/src/index.ts"],
+      "@cherrystudio/cherry-avatar": ["./packages/cherry-avatar/src/index.ts"],
+      "@cherrystudio/file-preview/core": ["./packages/file-preview/src/core.ts"],
+      "@cherrystudio/file-preview/react": ["./packages/file-preview/src/react.ts"],
+      "@cherrystudio/plugin-sdk": ["./packages/plugin-sdk/src/shared/index.ts"],
+      "@cherrystudio/plugin-sdk/api": ["./packages/plugin-sdk/src/api/index.ts"],
+      "@cherrystudio/plugin-sdk/host": ["./packages/plugin-sdk/src/host/index.ts"],
+      "@cherrystudio/plugin-sdk/server": ["./packages/plugin-sdk/src/server/index.ts"],
+      "@cherrystudio/plugin-sdk/ui": ["./packages/plugin-sdk/src/ui/index.ts"],
+      "@cherrystudio/protocol/domain/agent-session": ["./packages/protocol/src/domain/agentSession.ts"],
+      "@cherrystudio/protocol/domain/command-target": ["./packages/protocol/src/domain/commandTarget.ts"],
+      "@cherrystudio/protocol/domain/entity": ["./packages/protocol/src/domain/entity.ts"],
+      "@cherrystudio/protocol/ui/diff": ["./packages/protocol/src/ui/diff.ts"],
+      "@cherrystudio/protocol/ui/menu": ["./packages/protocol/src/ui/menu.ts"],
+      "@cherrystudio/protocol/ui/right-panel": ["./packages/protocol/src/ui/rightPanel.ts"],
+      "@cherrystudio/provider-registry": ["./packages/provider-registry/src/index.ts"],
+      "@cherrystudio/ui": ["./packages/ui/src/index.ts"],
+      "@cherrystudio/ui/*": ["./packages/ui/src/*"],
+      "@cherrystudio/web-search": ["./packages/web-search/src/index.ts"]
+    }
+  },
+  "contentMappers": [
+    {
+      "package": "@cherrystudio/docs-content-mapper",
+      "extensions": [".md"],
+      "include": [
+        "docs/dev/references/**/*.md",
+        "docs/dev/guidelines/**/*.md",
+        "docs/dev/glossary.md",
+        ".agents/notes/implemented/**/*.md",
+        ".agents/notes/rejected/**/*.md"
+      ],
+      "options": {
+        "budgetsPath": "docs/dev/doc-budgets.json",
+        "invariantRegistryInterface": "CherryInvariantRegistry"
+      }
+    }
+  ],
+  "include": [
+    "docs/dev/references/**/*.md",
+    "docs/dev/guidelines/**/*.md",
+    "docs/dev/glossary.md",
+    ".agents/notes/implemented/**/*.md",
+    ".agents/notes/rejected/**/*.md"
+  ],
+  "exclude": [
+    ".agents/notes/archived/**",
+    ".agents/notes/proposed/**",
+    "docs/website/**",
+    "node_modules/**",
+    "out/**",
+    "dist/**"
+  ]
+}

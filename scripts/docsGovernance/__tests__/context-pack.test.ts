@@ -1,0 +1,149 @@
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { buildContextPack, renderContextPack } from '../context-pack'
+
+const tempDirs: string[] = []
+
+function makeFixtureRepo(files: Record<string, string>): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-context-pack-'))
+  tempDirs.push(dir)
+  for (const [rel, content] of Object.entries(files)) {
+    const abs = path.join(dir, rel)
+    fs.mkdirSync(path.dirname(abs), { recursive: true })
+    fs.writeFileSync(abs, content)
+  }
+  return dir
+}
+
+afterEach(() => {
+  while (tempDirs.length) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
+})
+
+describe('context-pack (pnpm context)', () => {
+  it('resolves 1-hop imports via @typescript/native/sync, extracts domain INV-* and @quirk blocks within 1,500 tokens', () => {
+    const root = makeFixtureRepo({
+      'tsconfig.node.json': JSON.stringify({
+        compilerOptions: {
+          paths: { '@shared/*': ['./src/shared/*'] }
+        }
+      }),
+      'docs/dev/sources-index.json': JSON.stringify({
+        version: 1,
+        documents: [
+          { path: 'docs/dev/references/ai/README.md', sources: ['src/main/ai'] },
+          { path: 'docs/dev/references/shared/README.md', sources: ['src/shared/utils'] }
+        ]
+      }),
+      'docs/dev/references/ai/README.md': `---
+description: AI domain
+sources:
+  - src/main/ai
+---
+
+# AI Domain
+
+## Ownership & ACL
+- Main owns stream persistence.
+
+## Invariants
+- \`INV-AI-01\` — At most one active stream per topic. (Enforced by: \`src/main/ai/a.test.ts\`)
+
+## Deprecated & Anti-patterns
+- Do not write tool approval states in renderer.
+`,
+      'docs/dev/glossary.md': `---
+description: Glossary
+---
+
+# Glossary
+
+| Term | Definition |
+| --- | --- |
+| Stream | Active model output pipeline keyed by topicId. |
+`,
+      'docs/dev/guidelines/sqlite.md': `---
+description: SQLite write rules
+---
+
+# SQLite Guidelines
+`,
+      'src/shared/utils/guard.ts': `/**
+ * @quirk chromium-stream-abort: AbortSignal may fire twice on window close
+ * @why Renderer IPC disconnect races explicit cancel
+ * @revisit Electron >= 48 unifies disconnect abort
+ */
+export const guardAbort = (): boolean => true
+`,
+      'src/main/ai/stream.ts': `import { guardAbort } from '@shared/utils/guard'
+
+/**
+ * @quirk provider-empty-delta: Some relays emit empty trailing chunks
+ * @why OpenAI-compatible proxies flush keep-alive SSE frames
+ * @revisit Upstream ai-sdk normalizes empty deltas
+ */
+export function openStream(): boolean {
+  return guardAbort()
+}
+`
+    })
+
+    const pack = buildContextPack({ paths: ['src/main/ai/stream.ts'], maxTokens: 1500 }, root)
+    expect(pack.oneHopImports).toEqual(['src/shared/utils/guard.ts'])
+    expect(pack.domains).toEqual(['ai', 'shared'])
+    expect(pack.domainContracts[0]?.invariants).toContain(
+      '`INV-AI-01` — At most one active stream per topic. (Enforced by: `src/main/ai/a.test.ts`)'
+    )
+    expect(pack.targetQuirks).toHaveLength(1)
+    expect(pack.importedQuirks).toHaveLength(1)
+    expect(pack.glossary).toEqual([{ term: 'Stream', definition: 'Active model output pipeline keyed by topicId.' }])
+    expect(pack.guidelines).toHaveLength(1)
+
+    const rendered = renderContextPack(pack)
+    expect(rendered.tokens).toBeLessThanOrEqual(1500)
+    expect(rendered.markdown).toContain('INV-AI-01')
+    expect(rendered.markdown).toContain('provider-empty-delta')
+    expect(rendered.markdown).toContain('chromium-stream-abort')
+  })
+
+  it('enforces strict token budget truncation prioritizing INV-* and target quirks over lower-priority items (INV-CTX-10)', () => {
+    const manyDocs = Array.from({ length: 40 }, (_, i) => ({
+      path: `docs/dev/references/ai/sub-doc-${String(i).padStart(2, '0')}.md`,
+      sources: ['src/main/ai']
+    }))
+    const root = makeFixtureRepo({
+      'docs/dev/sources-index.json': JSON.stringify({
+        version: 1,
+        documents: [{ path: 'docs/dev/references/ai/README.md', sources: ['src/main/ai'] }, ...manyDocs]
+      }),
+      'docs/dev/references/ai/README.md': `---
+description: AI domain
+sources:
+  - src/main/ai
+---
+
+# AI
+
+## Invariants
+- \`INV-AI-01\` — Critical invariant that must survive truncation.
+`,
+      'src/main/ai/entry.ts': `/**
+ * @quirk hot-quirk: Must survive truncation
+ * @why Upstream quirk
+ * @revisit Never
+ */
+export const x = 1
+`
+    })
+
+    const pack = buildContextPack({ paths: ['src/main/ai/entry.ts'], maxTokens: 200 }, root)
+    const rendered = renderContextPack(pack)
+    expect(rendered.tokens).toBeLessThanOrEqual(200)
+    expect(rendered.markdown).toContain('INV-AI-01')
+    expect(rendered.markdown).toContain('hot-quirk')
+    expect(rendered.omitted.length).toBeGreaterThan(0)
+  })
+})

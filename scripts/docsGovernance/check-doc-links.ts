@@ -27,6 +27,8 @@ function findMarkdownFiles(dir: string): string[] {
     if (entry.isDirectory()) {
       // The website renderer validates its GitBook content separately.
       if (fullPath === path.join(ROOT, 'docs/website/content')) continue
+      // Frozen sealed Agent Notes are immutable and exempt from active link maintenance.
+      if (fullPath === path.join(ROOT, '.agents/notes/archived')) continue
       // Skip node_modules, .git, out, dist
       if (['node_modules', '.git', 'out', 'dist'].includes(entry.name)) continue
       results.push(...findMarkdownFiles(fullPath))
