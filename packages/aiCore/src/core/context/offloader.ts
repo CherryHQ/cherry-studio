@@ -77,6 +77,7 @@ function snapToLineBoundary(content: string, charIndex: number, direction: 'head
     const lastNewline = content.lastIndexOf('\n', charIndex)
     return lastNewline === -1 ? charIndex : lastNewline + 1
   }
+  if (content[charIndex - 1] === '\n') return charIndex
   const nextNewline = content.indexOf('\n', charIndex)
   return nextNewline === -1 ? charIndex : nextNewline + 1
 }
