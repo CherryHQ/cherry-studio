@@ -1110,6 +1110,7 @@
   "chat.input.clear.content": "确定要清除当前对话所有消息吗？",
   "chat.input.clear.title": "清空消息",
   "chat.input.collapse": "收起",
+  "chat.input.context_usage_pending": "部分模型会在回复结束时才返回上下文用量。",
   "chat.input.dictation.action.cancel": "取消听写",
   "chat.input.dictation.action.copy_recovery": "复制转写文本",
   "chat.input.dictation.action.start": "开始听写",

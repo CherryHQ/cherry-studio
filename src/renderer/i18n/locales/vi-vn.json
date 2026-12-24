@@ -1110,6 +1110,7 @@
   "chat.input.clear.content": "Bạn có muốn xóa tất cả tin nhắn của chủ đề hiện tại không?",
   "chat.input.clear.title": "Xóa tất cả tin nhắn?",
   "chat.input.collapse": "Thu gọn",
+  "chat.input.context_usage_pending": "Mô hình có thể chỉ báo mức sử dụng ngữ cảnh khi trả lời xong.",
   "chat.input.dictation.action.cancel": "Hủy đọc chính tả",
   "chat.input.dictation.action.copy_recovery": "Sao chép bản chép lời",
   "chat.input.dictation.action.start": "Bắt đầu đọc chính tả",

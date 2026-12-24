@@ -1110,6 +1110,7 @@
   "chat.input.clear.content": "Vuoi cancellare tutti i messaggi della conversazione attuale?",
   "chat.input.clear.title": "Cancellare tutti i messaggi?",
   "chat.input.collapse": "Comprimi",
+  "chat.input.context_usage_pending": "Il modello potrebbe indicare l’utilizzo del contesto solo al termine della risposta.",
   "chat.input.dictation.action.cancel": "Annulla dettatura",
   "chat.input.dictation.action.copy_recovery": "Copia trascrizione",
   "chat.input.dictation.action.start": "Avvia dettatura",

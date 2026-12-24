@@ -1132,6 +1132,7 @@
   "chat.input.clear.content": "Czy chcesz wyczyścić wszystkie wiadomości w bieżącej rozmowie?",
   "chat.input.clear.title": "Wyczyścić wszystkie wiadomości?",
   "chat.input.collapse": "Zwiń",
+  "chat.input.context_usage_pending": "Model może zgłosić użycie kontekstu dopiero po zakończeniu odpowiedzi.",
   "chat.input.dictation.action.cancel": "Anuluj dyktowanie",
   "chat.input.dictation.action.copy_recovery": "Kopiuj transkrypcję",
   "chat.input.dictation.action.start": "Rozpocznij dyktowanie",

@@ -1110,6 +1110,7 @@
   "chat.input.clear.content": "ต้องการลบข้อความทั้งหมดของการสนทนาปัจจุบันหรือไม่?",
   "chat.input.clear.title": "ลบข้อความทั้งหมด?",
   "chat.input.collapse": "ยุบ",
+  "chat.input.context_usage_pending": "โมเดลอาจรายงานการใช้บริบทเมื่อสิ้นสุดการตอบกลับเท่านั้น",
   "chat.input.dictation.action.cancel": "ยกเลิกการจดบันทึกเสียง",
   "chat.input.dictation.action.copy_recovery": "คัดลอกข้อความจากเสียง",
   "chat.input.dictation.action.start": "เริ่มจดบันทึกเสียง",

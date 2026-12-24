@@ -1110,6 +1110,7 @@
   "chat.input.clear.content": "Do you want to clear all messages of the current conversation?",
   "chat.input.clear.title": "Clear all messages?",
   "chat.input.collapse": "Collapse",
+  "chat.input.context_usage_pending": "The model may only report context usage when the reply finishes.",
   "chat.input.dictation.action.cancel": "Cancel dictation",
   "chat.input.dictation.action.copy_recovery": "Copy transcript",
   "chat.input.dictation.action.start": "Start dictation",

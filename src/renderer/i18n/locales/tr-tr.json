@@ -1110,6 +1110,7 @@
   "chat.input.clear.content": "Geçerli konuşmadaki tüm mesajlar temizlensin mi?",
   "chat.input.clear.title": "Tüm mesajlar temizlensin mi?",
   "chat.input.collapse": "Daralt",
+  "chat.input.context_usage_pending": "Model, bağlam kullanımını yalnızca yanıt tamamlandığında bildirebilir.",
   "chat.input.dictation.action.cancel": "Dikteyi iptal et",
   "chat.input.dictation.action.copy_recovery": "Dökümü kopyala",
   "chat.input.dictation.action.start": "Dikteyi başlat",

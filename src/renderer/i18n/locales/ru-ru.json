@@ -1132,6 +1132,7 @@
   "chat.input.clear.content": "Хотите очистить все сообщения текущего топика?",
   "chat.input.clear.title": "Очистить все сообщения?",
   "chat.input.collapse": "Свернуть",
+  "chat.input.context_usage_pending": "Модель может сообщить об использовании контекста только в конце ответа.",
   "chat.input.dictation.action.cancel": "Отменить диктовку",
   "chat.input.dictation.action.copy_recovery": "Копировать расшифровку",
   "chat.input.dictation.action.start": "Начать диктовку",
