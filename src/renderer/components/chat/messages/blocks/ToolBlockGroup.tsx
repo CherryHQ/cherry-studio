@@ -1,18 +1,13 @@
-import { FileSearch, Globe } from 'lucide-react'
 import React from 'react'
-import { useTranslation } from 'react-i18next'
 
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
-import type { Range } from '@renderer/utils/message/projectionRange'
 
 import ToolPartRenderer from '../tools/frame/ToolPartRenderer'
 import { projectToolCall } from '../tools/model/projectToolCall'
 import type { ToolRenderItem } from '../tools/toolResponse'
 import BlockErrorFallback from './BlockErrorFallback'
 import { ToolPartScopeProvider, useMessagePartsScopeId } from './MessagePartsContext'
-import { ProcessDisclosure } from './MessageProcessGroup'
-import { foldToolItems, formatExploreFoldTitle, type ToolGroupDigest } from './toolGroupDigest'
 
 // A split or promotion can move the focused row between React parents in one commit.
 const movingFocus = new WeakMap<Document, { id: string; index: number }>()
@@ -55,71 +50,12 @@ export const ToolBlockGroupRow = React.memo(function ToolBlockGroupRow({ item }:
   )
 })
 
-function hasTool(range: Range<ToolRenderItem>, id: string): boolean {
-  return 'item' in range ? range.item.view.id === id : hasTool(range.left, id) || hasTool(range.right, id)
-}
-
-export const ExploreToolFold = React.memo(function ExploreToolFold({
-  digest,
-  firstItem,
-  items,
-  current,
-  children
-}: {
-  digest: ToolGroupDigest
-  firstItem: ToolRenderItem
-  items: ToolRenderItem[] | Range<ToolRenderItem>
-  current: boolean
-  children: React.ReactNode
-}) {
-  const { t } = useTranslation()
-  const containsTool = React.useCallback(
-    (id: string) => (Array.isArray(items) ? items.some((item) => item.view.id === id) : hasTool(items, id)),
-    [items]
-  )
-  const Icon = digest.webCount ? Globe : FileSearch
-  return (
-    <ProcessDisclosure
-      containsTool={containsTool}
-      single={digest.total === 1}
-      disclosureKey={`explore:${firstItem.view.identity.toolCallId || firstItem.id}`}
-      defaultExpanded={current || digest.runningCount > 0}
-      header={() => (
-        <span className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
-          <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-          <span className="truncate">{formatExploreFoldTitle(digest, t)}</span>
-        </span>
-      )}>
-      {() => children}
-    </ProcessDisclosure>
-  )
-})
-export const ToolBlockGroupContent = React.memo(function ToolBlockGroupContent({
-  items,
-  current = false
-}: {
-  items: ToolRenderItem[]
-  current?: boolean
-}) {
-  const folds = React.useMemo(() => foldToolItems(items), [items])
+export const ToolBlockGroupContent = React.memo(function ToolBlockGroupContent({ items }: { items: ToolRenderItem[] }) {
   return (
     <div className="tool-block-group-content flex w-full flex-col gap-2">
-      {folds.map((fold, index) =>
-        fold.kind === 'single' ? (
-          <ToolBlockGroupRow key={fold.key} item={fold.item} />
-        ) : (
-          <ExploreToolFold
-            key={fold.key}
-            digest={fold.digest}
-            current={current && index === folds.length - 1}
-            firstItem={fold.items[0]}
-            items={fold.items}>
-            {fold.items.map((item) => (
-              <ToolBlockGroupRow key={item.id} item={item} />
-            ))}
-          </ExploreToolFold>
-        )
-      )}
+      {items.map((item) => (
+        <ToolBlockGroupRow key={item.id} item={item} />
+      ))}
     </div>
   )
 })

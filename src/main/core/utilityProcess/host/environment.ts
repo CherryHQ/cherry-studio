@@ -3,6 +3,8 @@
  * inherit the whole parent environment. Definitions may only add variables.
  */
 
+import { sanitizeSpawnEnv } from '@main/utils/env'
+
 export interface EnvironmentInputs {
   /** Cherry-scoped temp dir the child sees as TMPDIR/TEMP/TMP. */
   tempDir: string
@@ -46,7 +48,7 @@ export function createUtilityProcessEnvironment(
   env.TEMP = inputs.tempDir
   env.TMP = inputs.tempDir
 
-  if (additions === undefined) return env
+  if (additions === undefined) return sanitizeSpawnEnv(env)
   const baseline = new Set(Object.keys(env).map((key) => key.toUpperCase()))
   for (const [key, value] of Object.entries(additions)) {
     const upper = key.toUpperCase()
@@ -63,5 +65,5 @@ export function createUtilityProcessEnvironment(
     }
     env[key] = value
   }
-  return env
+  return sanitizeSpawnEnv(env)
 }

@@ -455,6 +455,13 @@
       "when": 1797721450004,
       "tag": "0064_agent_session_completed_at",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1797854273681,
+      "tag": "0065_plugin_ownership",
+      "breakpoints": true
     }
   ],
   "version": "7"

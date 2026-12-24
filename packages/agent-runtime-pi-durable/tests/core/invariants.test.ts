@@ -386,14 +386,15 @@ describe('entry kinds', () => {
     'cherry.turn-stop': "record.type === 'turn-stop'",
     'cherry.idle-driver-exit': "type: 'idle-driver-exit', value",
     'cherry.subagent-steer': "record.type === 'subagent-steer'",
-    'cherry.subagent-user-stop': "record.type === 'subagent-user-stop'"
+    'cherry.subagent-user-stop': "record.type === 'subagent-user-stop'",
+    'cherry.shell-task-notification': "marker.type === 'shell-task-notification'"
   }
   // Catches a kind added to ENTRY_KINDS that no rule writes or reads: adapters would store it for nothing. The map
   // fails to compile until a new kind is listed.
   it('every custom kind is written or read by a rule', () => {
     const root = join(dirname(fileURLToPath(import.meta.url)), '../../src/behavior/core')
     const rules = readdirSync(root, { recursive: true, encoding: 'utf8' })
-      .filter((file) => /[\\/]/.test(file) && file.endsWith('.ts'))
+      .filter((file) => (/[\\/]/.test(file) || file === 'turns.ts') && file.endsWith('.ts'))
       .map((file) => readFileSync(join(root, file), 'utf8'))
       .join('\n')
     expect(Object.values(ENTRY_KINDS).filter((kind) => !rules.includes(USED_AS[kind]))).toEqual([])

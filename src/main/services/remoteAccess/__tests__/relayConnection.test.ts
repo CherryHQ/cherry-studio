@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 
+import { mockMainLoggerService as logger } from '@test-mocks/MainLoggerService'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import type * as RelayClient from '@cherrystudio/relay-client'
@@ -45,7 +46,7 @@ vi.mock('ws', () => ({
   }
 }))
 
-import type { OfficialRelayRoute } from '../relayAdmission'
+import { type OfficialRelayRoute, RelayAdmissionError } from '../relayAdmission'
 import { maintainRelayConnection } from '../relayConnection'
 
 const hostKey = 'a'.repeat(64)
@@ -90,7 +91,34 @@ afterEach(async () => {
   await Promise.all(operations.splice(0).map((operation) => operation.promise))
   state.sockets.length = 0
   state.attach.mockReset()
+  vi.restoreAllMocks()
   vi.useRealTimers()
+})
+
+it('reports a silent close and recovery without logging the peer reason', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(0)
+  logger.warn.mockClear()
+  logger.info.mockClear()
+  const run = start()
+  now.mockReturnValue(12_000)
+  run.socket.emit('close', 1012, Buffer.from('private peer text'))
+  await vi.waitFor(() =>
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Relay listener disconnected',
+      expect.objectContaining({ reason: 'socket_closed', closeCode: 1012, connectedMs: 12000, retryAfterMs: 1000 })
+    )
+  )
+  expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('private peer text')
+  now.mockReturnValue(13_500)
+  await vi.waitFor(() => expect(state.sockets).toHaveLength(2), { timeout: 2500 })
+  const next = state.sockets[1]
+  next.emit('open')
+  deliver(next, { v: 1, type: 'listening', targetId, ownerEpoch: 'new' })
+  expect(logger.info).toHaveBeenCalledWith('Relay listener recovered', { retries: 1, downtimeMs: 1500 })
+  run.abort.abort()
+  await run.promise
+  expect(logger.info).toHaveBeenCalledWith('Relay listener stopped', { reason: 'cancelled' })
+  expect(logger.warn).toHaveBeenCalledTimes(1)
 })
 
 it('answers DO transport receipts after admission without opening a data session', () => {
@@ -102,21 +130,12 @@ it('answers DO transport receipts after admission without opening a data session
   expect(run.socket.terminate).not.toHaveBeenCalled()
 })
 
-it('refreshes a refused official listener once and forwards the fresh grant on attach', async () => {
+const origin = 'https://cherry-studio-relay.cherryai.com'
+const makeGrant = (sub: string) =>
+  encodeAccessGrant(encodeAccessGrantPayload({ v: 1, aud: origin, exp: 2_000_000_000, sub }), new Uint8Array(64))
+
+function startOfficial(official: OfficialRelayRoute) {
   const abort = new AbortController()
-  const origin = 'https://cherry-studio-relay.cherryai.com'
-  const makeGrant = (sub: string) =>
-    encodeAccessGrant(encodeAccessGrantPayload({ v: 1, aud: origin, exp: 2_000_000_000, sub }), new Uint8Array(64))
-  const firstGrant = makeGrant('first')
-  const freshGrant = makeGrant('fresh')
-  let grant = firstGrant
-  const official: OfficialRelayRoute = {
-    origin,
-    getAccessGrant: async () => grant,
-    invalidateAccessGrant: () => {
-      grant = freshGrant
-    }
-  }
   const onStatus = vi.fn()
   const promise = maintainRelayConnection({
     origin,
@@ -128,6 +147,55 @@ it('refreshes a refused official listener once and forwards the fresh grant on a
     onStream: vi.fn()
   })
   operations.push({ abort, promise })
+  return { onStatus, promise, abort }
+}
+
+it('reconnects with a new grant after both listener upgrades are refused', async () => {
+  let generation = 0
+  const { onStatus } = startOfficial({
+    origin,
+    getAccessGrant: async () => makeGrant(String(generation)),
+    invalidateAccessGrant: () => {
+      generation++
+    }
+  })
+  for (const index of [0, 1]) {
+    await vi.waitFor(() => expect(state.sockets).toHaveLength(index + 1))
+    state.sockets[index].emit('unexpected-response', null, { statusCode: 401, resume: vi.fn() })
+  }
+  await vi.waitFor(() => expect(onStatus).toHaveBeenLastCalledWith('unavailable', { origin, targetId }))
+  await vi.waitFor(() => expect(state.sockets).toHaveLength(3), { timeout: 2500 })
+  const listener = state.sockets[2]
+  expect(listener.protocols).toEqual(accessGrantProtocols(makeGrant('2')))
+  listener.emit('open')
+  deliver(listener, { v: 1, type: 'listening', targetId, ownerEpoch: 'epoch' })
+  expect(onStatus).toHaveBeenLastCalledWith('connected', { origin, targetId })
+})
+
+it.each(['sign_in_required', 'entitlement_required'] as const)('stops retrying on %s', async (status) => {
+  const { onStatus, promise } = startOfficial({
+    origin,
+    getAccessGrant: async () => {
+      throw new RelayAdmissionError(status)
+    },
+    invalidateAccessGrant: vi.fn()
+  })
+  await promise
+  expect(onStatus).toHaveBeenLastCalledWith(status, { origin, targetId })
+})
+
+it('refreshes a refused official listener once and forwards the fresh grant on attach', async () => {
+  const firstGrant = makeGrant('first')
+  const freshGrant = makeGrant('fresh')
+  let grant = firstGrant
+  const official: OfficialRelayRoute = {
+    origin,
+    getAccessGrant: async () => grant,
+    invalidateAccessGrant: () => {
+      grant = freshGrant
+    }
+  }
+  const { onStatus } = startOfficial(official)
   await vi.waitFor(() => expect(state.sockets).toHaveLength(1))
   const first = state.sockets[0]
   expect(first.protocols).toEqual(accessGrantProtocols(firstGrant))

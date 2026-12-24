@@ -6,6 +6,7 @@ import { EmptyState } from '@cherrystudio/ui'
 import LoadingIcon from '@renderer/components/icons/LoadingIcon'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
 import { cn } from '@renderer/utils/style'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
@@ -24,8 +25,17 @@ const MODEL_LIST_GROUP_SEPARATOR_HEIGHT = 10
 type HealthAwareModelListItemProps = Omit<React.ComponentProps<typeof ModelListItem>, 'modelStatus'>
 
 const HealthAwareModelListItem: React.FC<HealthAwareModelListItemProps> = (props) => {
+  const { apiKeyEntries, savingKeyId, toggleApiKey } = useModelListHealthRun()
   const modelStatus = useModelHealthStatus(props.model.id)
-  return <ModelListItem {...props} modelStatus={modelStatus} />
+  return (
+    <ModelListItem
+      {...props}
+      modelStatus={modelStatus}
+      apiKeyEntries={apiKeyEntries}
+      savingKeyId={savingKeyId}
+      onToggleApiKey={toggleApiKey}
+    />
+  )
 }
 
 interface ModelListSectionsProps {
@@ -39,8 +49,8 @@ interface ModelListSectionsProps {
   pendingModelIds: Set<string>
   defaultModelIds: Set<UniqueModelId>
   onEditModel: (model: Model) => void
-  onDeleteModel: (model: Model) => Promise<void>
-  onDeleteModels: (models: Model[]) => Promise<void>
+  onDeleteModel?: (model: Model) => Promise<void>
+  onDeleteModels?: (models: Model[]) => Promise<void>
   bulkActionDisabled?: boolean
   expansionCommand?: { expanded: boolean; version: number }
   onContinueApiSetup?: () => void
@@ -84,7 +94,6 @@ const ModelListSections: React.FC<ModelListSectionsProps> = ({
   onContinueApiSetup
 }) => {
   const { t } = useTranslation()
-  const { apiKeyEntries, savingKeyId, toggleApiKey } = useModelListHealthRun()
   const [groupOpenOverrides, setGroupOpenOverrides] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
@@ -203,15 +212,13 @@ const ModelListSections: React.FC<ModelListSectionsProps> = ({
           )
         }
 
+        const Item = row.model.providerId === LOCAL_LLM_PROVIDER_ID ? ModelListItem : HealthAwareModelListItem
         return (
           <div
             className={cn(modelListClasses.virtualModelRow, row.isLastInGroup && modelListClasses.virtualModelRowLast)}>
-            <HealthAwareModelListItem
+            <Item
               provider={provider}
               model={row.model}
-              apiKeyEntries={apiKeyEntries}
-              savingKeyId={savingKeyId}
-              onToggleApiKey={toggleApiKey}
               onEdit={onEditModel}
               onDelete={onDeleteModel}
               disabled={disabled || pendingModelIds.has(row.model.id)}

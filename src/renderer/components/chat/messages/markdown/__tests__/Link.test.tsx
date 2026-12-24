@@ -42,7 +42,7 @@ vi.mock('@renderer/components/icons/FallbackFavicon', () => ({ __esModule: true,
 vi.mock('../CitationTooltip', () => ({ default: mocks.CitationTooltip }))
 vi.mock('@renderer/components/markdown/MarkdownHyperlink', () => ({ default: mocks.Hyperlink }))
 vi.mock('../../MessageListProvider', () => ({
-  useOptionalMessageListActions: () => mocks.messageListActions
+  useOptionalMarkdownActions: () => mocks.messageListActions
 }))
 
 const supNode = { children: [{ tagName: 'sup' }] } as never
@@ -217,7 +217,9 @@ describe('Link', () => {
   )
 
   it.each([
+    ['/app/archive', /归档|Archive/],
     ['/app/api-gateway', /统一网关|Unified Gateway/],
+    ['/app/phone-remote', /手机遥控电脑|Phone Remote/],
     ['/settings/labs', /实验室|Labs/]
   ] as const)('navigates to %s with a localized label instead of opening a file', async (path, label) => {
     const openFilePath = vi.fn()

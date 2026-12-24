@@ -30,7 +30,7 @@ export function MessageGenUi({ view }: Props) {
   const deferredView = useDeferredValue(view)
   const input = useMemo(() => readGenUiInput(deferredView), [deferredView])
 
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const sendMessage = actions?.sendMessage
   const resolvePath = actions?.resolvePath
   const resolveImagePath = useMemo(

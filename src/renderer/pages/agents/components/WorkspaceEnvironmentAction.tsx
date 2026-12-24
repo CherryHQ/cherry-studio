@@ -93,7 +93,7 @@ export function WorkspaceEnvironmentComposerBar({
   const { workspacePath, provisioners, environments } = resolvedData
 
   const optionsEntry = useMemo(() => {
-    void snapshot.version
+    snapshot.version
     if (!pendingProvision) return undefined
     return registry
       .getExtensions(agentWorkspaceProvisionerOptionsSlot)
@@ -105,7 +105,7 @@ export function WorkspaceEnvironmentComposerBar({
   }, [pendingProvision, registry, snapshot.version])
 
   const statusEntries = useMemo(() => {
-    void snapshot.version
+    snapshot.version
     return registry.getExtensions(agentWorkspaceInlineStatusSlot)
   }, [registry, snapshot.version])
 

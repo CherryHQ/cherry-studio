@@ -143,7 +143,10 @@ test(...caseDefinition('MP-123'), async ({ mainWindow: page }, testInfo) => {
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('Annotation fixture has no port')
   const url = `http://127.0.0.1:${address.port}/`
-  const guest = page.getByTestId('webview-browser-guest').filter({ visible: true })
+  const guest = page
+    .getByTestId('webview-browser-guest')
+    .and(page.locator('webview:not([inert] *)'))
+    .filter({ visible: true })
   const editor = page.getByLabel('Describe what should change or what you noticed…', { exact: true })
   const annotationDialog = page.getByRole('dialog').filter({ has: editor })
   const save = annotationDialog.getByRole('button', { name: 'Save', exact: true })
@@ -181,6 +184,28 @@ test(...caseDefinition('MP-123'), async ({ mainWindow: page }, testInfo) => {
     { id: 'action', text: 'Interactive action', tag: 'button', note: 'Explain what this action does.' }
   ]
   let sessionId: string | undefined
+  const cleanup = async () => {
+    try {
+      await page.keyboard.press('Escape')
+      await page.evaluate(async (zoom) => {
+        await window.api.ipcApi.request('app.adjust_zoom', { reset: true, delta: 0 })
+        await window.api.ipcApi.request('app.adjust_zoom', { delta: zoom - 1 })
+      }, previousZoom)
+      await selectSidebarApp(page, 'Chat')
+      if (sessionId)
+        await page.evaluate(
+          (sessionId) =>
+            window.api.dataApi.request({
+              id: 'MP-123-cleanup',
+              method: 'DELETE',
+              path: `/agent-sessions/${sessionId}`
+            }),
+          sessionId
+        )
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
+    }
+  }
 
   try {
     await page.evaluate(async () => {
@@ -212,13 +237,25 @@ test(...caseDefinition('MP-123'), async ({ mainWindow: page }, testInfo) => {
       sessionId
     )
     expect(opened.ok).toBe(true)
-    await page.getByRole('button', { name: 'Browser', exact: true }).click()
-    const maximize = page.getByRole('button', { name: 'Maximize', exact: true })
-    const minimize = page.getByRole('button', { name: 'Minimize', exact: true })
+    const agentView = page.locator('[data-ui~="agent.view"]:visible')
+    const workbenchToggle = agentView.getByTestId('agent-workbench-toggle')
+    if ((await workbenchToggle.getAttribute('aria-pressed')) !== 'true') await workbenchToggle.click()
+    const workbench = agentView.getByTestId('agent-workbench-right-group')
+    const header = workbench.getByTestId('agent-resource-header')
+    const webAddress = workbench.getByRole('combobox', { name: 'Web address', exact: true })
+    const browserTile = workbench.getByTestId('workbench-tool-tile-browser')
+    const plus = header.getByTestId('agent-resources-plus')
+    await expect(header).toBeVisible()
+    if (!(await webAddress.isVisible())) {
+      if (!(await browserTile.isVisible()) && (await plus.isVisible())) await plus.click()
+      await browserTile.click()
+    }
+    await expect(webAddress).toBeVisible()
+    const maximize = header.getByRole('button', { name: 'Maximize', exact: true })
+    const minimize = header.getByRole('button', { name: 'Minimize', exact: true })
     await expect(maximize.or(minimize)).toBeVisible()
     if (await maximize.isVisible()) await maximize.click()
     await expect(minimize).toBeVisible()
-    const webAddress = page.getByRole('combobox', { name: 'Web address', exact: true })
     await webAddress.fill(url)
     await webAddress.press('Enter')
     await expect(guest).toBeVisible()
@@ -297,36 +334,22 @@ test(...caseDefinition('MP-123'), async ({ mainWindow: page }, testInfo) => {
     await expect(editor).toBeHidden()
     await screenshot('MP-123 annotations cleared and page interaction restored')
   } catch (error) {
-    await screenshot('MP-123 annotation failure before cleanup')
-    await testInfo.attach('MP-123 guest state', {
-      body: JSON.stringify(
-        await guest.evaluate((element) => {
+    await screenshot('MP-123 annotation failure before cleanup').catch(() => undefined)
+    await guest
+      .evaluateAll((elements) =>
+        elements.map((element) => {
           const webview = element as WebviewTag
           return { url: webview.getURL(), loading: webview.isLoading(), preload: webview.getAttribute('preload') }
         })
-      ),
-      contentType: 'application/json'
-    })
-    throw error
-  } finally {
-    await page.keyboard.press('Escape')
-    await page.evaluate(async (zoom) => {
-      await window.api.ipcApi.request('app.adjust_zoom', { reset: true, delta: 0 })
-      await window.api.ipcApi.request('app.adjust_zoom', { delta: zoom - 1 })
-    }, previousZoom)
-    await selectSidebarApp(page, 'Chat')
-    if (sessionId)
-      await page.evaluate(
-        (sessionId) =>
-          window.api.dataApi.request({
-            id: 'MP-123-cleanup',
-            method: 'DELETE',
-            path: `/agent-sessions/${sessionId}`
-          }),
-        sessionId
       )
-    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
+      .then((state) =>
+        testInfo.attach('MP-123 guest state', { body: JSON.stringify(state), contentType: 'application/json' })
+      )
+      .catch(() => undefined)
+    await cleanup().catch(() => undefined)
+    throw error
   }
+  await cleanup()
 })
 
 test(...caseDefinition('MP-125'), async ({ mainWindow: page }, testInfo) => {
