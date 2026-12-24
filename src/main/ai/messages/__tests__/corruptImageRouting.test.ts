@@ -16,6 +16,11 @@ vi.mock('@main/utils/file', () => ({
 }))
 vi.mock('../attachmentTextExtraction', () => ({ extractDocumentText: vi.fn(), noExtractableTextNote: vi.fn() }))
 
+import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
+
+import { makeModel } from '../../__tests__/fixtures/model'
+import { makeProvider } from '../../__tests__/fixtures/provider'
+import { resolveNativeFileSupport } from '../../runtime/aiSdk/params/nativeFileSupport'
 import { prepareChatMessages } from '../attachmentRouting'
 import { materializeNativeFilePart } from '../fileProcessor'
 
@@ -99,5 +104,72 @@ describe('normal chat corrupt image handling', () => {
       { type: 'file' as const, mediaType: 'image/png', url: 'https://example.com/image.png' }
     ])
       expect(await materializeNativeFilePart(part)).toEqual(part)
+  })
+
+  it('transcodes AVIF to PNG and drops untranscodable HEIC for Anthropic while preserving HEIC for Gemini', async () => {
+    const avif = await sharp({
+      create: { width: 32, height: 32, channels: 4, background: { r: 40, g: 90, b: 200, alpha: 1 } }
+    })
+      .avif()
+      .toBuffer()
+
+    const anthropicSupport = resolveNativeFileSupport(
+      makeProvider({ id: 'anthropic' }),
+      makeModel({ apiModelId: 'claude-sonnet-4-5', capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }),
+      { aiSdkProviderId: 'anthropic', runtimeProviderId: 'anthropic', endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES }
+    )
+    const geminiSupport = resolveNativeFileSupport(
+      makeProvider({ id: 'google' }),
+      makeModel({
+        id: 'google::gemini-2.5-pro',
+        apiModelId: 'gemini-2.5-pro',
+        name: 'gemini-2.5-pro',
+        capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+      }),
+      {
+        aiSdkProviderId: 'google',
+        runtimeProviderId: 'google',
+        endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      }
+    )
+
+    const [anthropicPrepared] = await prepareChatMessages(
+      [
+        {
+          id: 'u-anthropic',
+          role: 'user',
+          parts: [
+            {
+              type: 'file',
+              filename: 'photo.avif',
+              mediaType: 'image/avif',
+              url: `data:image/avif;base64,${avif.toString('base64')}`
+            },
+            { type: 'file', filename: 'photo.heic', mediaType: 'image/heic', url: 'data:image/heic;base64,AAAA' },
+            { type: 'file', filename: 'favicon.ico', mediaType: 'image/x-icon', url: 'data:image/x-icon;base64,AAAA' }
+          ]
+        }
+      ] as Parameters<typeof prepareChatMessages>[0],
+      { attachments: [], nativeSupport: anthropicSupport, isToolCapable: false }
+    )
+    expect(anthropicPrepared.parts).toMatchObject([
+      { type: 'file', filename: 'photo.avif', mediaType: 'image/png' },
+      { type: 'text', text: 'Attached file "photo.heic": [could not read this file].' },
+      { type: 'text', text: 'Attached file "favicon.ico": [could not read this file].' }
+    ])
+
+    const [geminiPrepared] = await prepareChatMessages(
+      [
+        {
+          id: 'u-gemini',
+          role: 'user',
+          parts: [{ type: 'file', filename: 'photo.heic', mediaType: 'image/heic', url: 'data:image/heic;base64,AAAA' }]
+        }
+      ] as Parameters<typeof prepareChatMessages>[0],
+      { attachments: [], nativeSupport: geminiSupport, isToolCapable: false }
+    )
+    expect(geminiPrepared.parts).toEqual([
+      { type: 'file', filename: 'photo.heic', mediaType: 'image/heic', url: 'data:image/heic;base64,AAAA' }
+    ])
   })
 })

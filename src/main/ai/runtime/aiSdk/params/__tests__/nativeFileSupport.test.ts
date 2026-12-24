@@ -4,7 +4,11 @@ import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { makeModel } from '../../../../__tests__/fixtures/model'
 import { makeProvider } from '../../../../__tests__/fixtures/provider'
-import { resolveNativeFileSupport } from '../nativeFileSupport'
+import {
+  GEMINI_NATIVE_IMAGE_MIME_TYPES,
+  resolveNativeFileSupport,
+  STANDARD_NATIVE_IMAGE_MIME_TYPES
+} from '../nativeFileSupport'
 
 describe('resolveNativeFileSupport', () => {
   it.each(['aihubmix', 'custom-aihubmix'])('preserves Astra audio but gates video for %s', (id) => {
@@ -124,5 +128,63 @@ describe('resolveNativeFileSupport', () => {
 
     expect(ns.audio).toBe(true)
     expect(ns.video).toBe(false)
+  })
+
+  it('restricts imageMimeTypes to standard web formats except Gemini Google/Vertex endpoints', () => {
+    const anthropic = resolveNativeFileSupport(
+      makeProvider({ id: 'anthropic' }),
+      makeModel({
+        apiModelId: 'claude-sonnet-4-5',
+        capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+      }),
+      { aiSdkProviderId: 'anthropic', runtimeProviderId: 'anthropic', endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES }
+    )
+    expect(anthropic.imageMimeTypes).toBe(STANDARD_NATIVE_IMAGE_MIME_TYPES)
+
+    const vertexAnthropic = resolveNativeFileSupport(
+      makeProvider({ id: 'google-vertex-anthropic' }),
+      makeModel({
+        apiModelId: 'claude-sonnet-4-5',
+        capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+      }),
+      {
+        aiSdkProviderId: 'google-vertex',
+        runtimeProviderId: 'google-vertex-anthropic',
+        endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      }
+    )
+    expect(vertexAnthropic.imageMimeTypes).toBe(STANDARD_NATIVE_IMAGE_MIME_TYPES)
+
+    const gemini = resolveNativeFileSupport(
+      makeProvider({ id: 'google' }),
+      makeModel({
+        id: 'google::gemini-2.5-pro',
+        apiModelId: 'gemini-2.5-pro',
+        name: 'gemini-2.5-pro',
+        capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+      }),
+      {
+        aiSdkProviderId: 'google',
+        runtimeProviderId: 'google',
+        endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      }
+    )
+    expect(gemini.imageMimeTypes).toBe(GEMINI_NATIVE_IMAGE_MIME_TYPES)
+
+    const vertexGemini = resolveNativeFileSupport(
+      makeProvider({ id: 'google-vertex' }),
+      makeModel({
+        id: 'google-vertex::gemini-2.5-pro',
+        apiModelId: 'gemini-2.5-pro',
+        name: 'gemini-2.5-pro',
+        capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+      }),
+      {
+        aiSdkProviderId: 'google-vertex',
+        runtimeProviderId: 'google-vertex',
+        endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      }
+    )
+    expect(vertexGemini.imageMimeTypes).toBe(GEMINI_NATIVE_IMAGE_MIME_TYPES)
   })
 })
