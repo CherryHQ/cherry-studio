@@ -1,14 +1,16 @@
 import { app } from 'electron'
 
 import { application } from '@application'
-import type { AnalyticsClient, TokenUsageData } from '@cherrystudio/analytics-client'
+import { AnalyticsClient, type TokenUsageData } from '@cherrystudio/analytics-client'
 import { loggerService } from '@logger'
+import { onReplyCompleted } from '@main/ai/messages/replyEvents'
 import { createLatestReconciler, type LatestReconciler } from '@main/core/concurrency/latestReconciler'
-import { type Activatable, BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { type Activatable, BaseService, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { getPackageEdition } from '@main/utils/appEdition'
-import { isDataCollectionConsented } from '@main/utils/privacyConsent'
 import { generateUserAgent, getClientId } from '@main/utils/systemInfo'
-import { APP_NAME } from '@shared/utils/constants'
+
+import { analyticsOrigin, hasAnalyticsConsent } from './config'
+import { createExperiments } from './experiments/registry'
 
 const logger = loggerService.withContext('AnalyticsService')
 
@@ -20,24 +22,17 @@ class ConsentRevokedError extends Error {
   }
 }
 
-function linkSignals(first: AbortSignal, second?: AbortSignal | null): AbortSignal {
-  if (!second) return first
-  const anySignals = (AbortSignal as typeof AbortSignal & { any?: (s: AbortSignal[]) => AbortSignal }).any
-  if (typeof anySignals === 'function') return anySignals.call(AbortSignal, [first, second])
-  const controller = new AbortController()
-  const abort = () => controller.abort()
-  if (first.aborted || second.aborted) abort()
-  else {
-    first.addEventListener('abort', abort, { once: true })
-    second.addEventListener('abort', abort, { once: true })
-  }
-  return controller.signal
-}
-
 @Injectable('AnalyticsService')
 @ServicePhase(Phase.WhenReady)
 export class AnalyticsService extends BaseService implements Activatable {
   private client: AnalyticsClient | null = null
+  readonly experiments = createExperiments()
+
+  observe(kind: 'activated' | 'foreground') {
+    void this.experiments.observe(kind).catch(() => logger.warn('Unable to record experiment event'))
+  }
+
+  private replySubscription?: Disposable
   private revokeController: AbortController | null = null
   private hasTrackedAppLaunch = false
   /** Latest desired running state — requires both data collection and current policy consent. */
@@ -63,11 +58,17 @@ export class AnalyticsService extends BaseService implements Activatable {
   })
 
   private refreshDesiredEnabled(): void {
-    const preferenceService = application.get('PreferenceService')
-    this.desiredEnabled = isDataCollectionConsented(
-      preferenceService.get('app.privacy.data_collection.enabled'),
-      preferenceService.get('app.privacy.policy_version')
-    )
+    const enabled = hasAnalyticsConsent()
+    const revoke = this.desiredEnabled && !enabled
+    this.desiredEnabled = enabled
+    if (revoke) {
+      void this.experiments
+        .revoke()
+        .then((status) => {
+          if (status !== 'confirmed') logger.warn('Experiment withdrawal not confirmed', { status })
+        })
+        .catch(() => logger.warn('Experiment withdrawal failed'))
+    }
     this.reconciler.request()
   }
 
@@ -87,21 +88,27 @@ export class AnalyticsService extends BaseService implements Activatable {
 
   protected async onReady() {
     this.refreshDesiredEnabled()
+    this.experiments.prefetch()
     await this.reconciler.flush()
   }
 
+  // Preferences may have changed before the lifecycle reconciler has stopped the SDK.
+  private get canSend(): boolean {
+    return this.desiredEnabled && hasAnalyticsConsent()
+  }
+
   async onActivate(): Promise<void> {
+    if (!this.canSend) throw new ConsentRevokedError()
     const clientId = getClientId()
-    const { AnalyticsClient } = await import('@cherrystudio/analytics-client')
 
     const revokeController = new AbortController()
     this.revokeController = revokeController
     const revokedFetch: typeof fetch = async (input, init) => {
-      if (revokeController.signal.aborted) throw new ConsentRevokedError()
+      if (revokeController.signal.aborted || !this.canSend) throw new ConsentRevokedError()
       try {
         return await globalThis.fetch(input, {
           ...init,
-          signal: linkSignals(revokeController.signal, init?.signal)
+          signal: init?.signal ? AbortSignal.any([revokeController.signal, init.signal]) : revokeController.signal
         } as RequestInit)
       } catch (error) {
         if (revokeController.signal.aborted) throw new ConsentRevokedError()
@@ -110,19 +117,29 @@ export class AnalyticsService extends BaseService implements Activatable {
     }
 
     this.client = new AnalyticsClient({
+      baseUrl: analyticsOrigin(),
       clientId,
       channel: 'cherry-studio',
       fetch: revokedFetch,
       onError: (error) => logger.error('Analytics error:', error),
       headers: {
         'User-Agent': generateUserAgent(),
-        'Client-Id': clientId,
-        'App-Name': APP_NAME,
-        'App-Version': `v${app.getVersion()}`,
-        'X-App-Edition': getPackageEdition(),
-        OS: process.platform
+        'X-App-Edition': getPackageEdition()
       }
     })
+
+    try {
+      this.experiments.connect(this.client.experiments, {
+        resume: !application.get('DbService').createdProfile,
+        notice: 'usage-v1',
+        consented: () => !revokeController.signal.aborted && this.desiredEnabled && hasAnalyticsConsent(clientId)
+      })
+      this.replySubscription = onReplyCompleted(({ userInitiated, hasText }) => {
+        if (userInitiated && hasText && this.canSend) this.observe('activated')
+      })
+    } catch {
+      logger.warn('Experiment initialization failed, using default variants')
+    }
 
     if (!this.hasTrackedAppLaunch) {
       this.client.trackAppLaunch({
@@ -136,6 +153,9 @@ export class AnalyticsService extends BaseService implements Activatable {
   }
 
   async onDeactivate(): Promise<void> {
+    this.replySubscription?.dispose()
+    this.replySubscription = undefined
+    this.experiments.disconnect()
     if (this.client) {
       if (!this.desiredEnabled) {
         this.revokeController?.abort()
