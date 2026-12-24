@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 
+import { BackgroundShellContext } from '../../../blocks/BackgroundShellContext'
 import { CompactLivePreviewContext } from '../../../hooks/useMessageDisclosureState'
 import { AgentToolsType } from '../../shared/agentToolTypes'
 import { AgentToolCallCard } from '../AgentToolCallCard'
@@ -175,6 +176,26 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     )
 
     expect(screen.getByTestId('tool-command-preview')).toHaveTextContent('pnpm test:renderer')
+    expect(screen.queryByText(/last preview line/)).toBeNull()
+    expect(screen.queryByTestId('terminal-output')).toBeNull()
+  })
+
+  it('keeps a background Bash row single-line outside compact previews', () => {
+    render(
+      <BackgroundShellContext value={new Set(['background-shell'])}>
+        <AgentToolCallCard
+          toolCallId="background-shell"
+          toolName={AgentToolsType.Bash}
+          input={{ command: 'git log -n 2 -S omit' }}
+          output={'line 1\nline 2\nlast preview line\n'}
+          status="invoking"
+          isStreaming
+        />
+      </BackgroundShellContext>
+    )
+
+    expect(screen.getByTestId('tool-command-preview')).toHaveTextContent('git log -n 2 -S omit')
+    expect(screen.getByText('message.tools.agent_background')).toBeVisible()
     expect(screen.queryByText(/last preview line/)).toBeNull()
     expect(screen.queryByTestId('terminal-output')).toBeNull()
   })
