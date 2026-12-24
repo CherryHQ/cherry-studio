@@ -843,7 +843,10 @@ export function useAgentChatRuntimeState({
           // retry (`send` returns false without `onError`, e.g. write quiesce) or a
           // still-busy one must leave the stored input in place so the next click
           // resubmits the same parts instead of falling back to an approximate row.
-          failedInputsRef.current.delete(message.id)
+          // A terminal event delivered before this acknowledgement resolves may
+          // already have replaced the entry with the newly persisted row; only
+          // remove the exact entry this send consumed.
+          if (failedInputsRef.current.get(message.id) === storedEntry) failedInputsRef.current.delete(message.id)
           return
         }
       }

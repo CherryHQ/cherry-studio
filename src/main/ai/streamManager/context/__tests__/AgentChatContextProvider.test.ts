@@ -19,6 +19,11 @@ const mocks = vi.hoisted(() => ({
   maybeRenameAgentSession: vi.fn(),
   applicationGet: vi.fn(),
   runtimeBeginTurn: vi.fn(),
+  runtimeRetargetBranchHead: vi.fn(),
+  getSessionMessage: vi.fn(),
+  replyTo: vi.fn(),
+  inputBinding: vi.fn(),
+  deleteSessionMessageTx: vi.fn(),
   runtimeEnqueueUserMessage: vi.fn(),
   runtimeIsSessionBusy: vi.fn(),
   runtimeAssertWritable: vi.fn(),
@@ -57,7 +62,12 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
     saveMessage: mocks.saveMessage,
     saveMessagesTx: mocks.saveMessagesTx,
     hasSessionMessages: mocks.hasSessionMessages,
-    stampMessageContextTx: mocks.stampMessageContextTx
+    stampMessageContextTx: mocks.stampMessageContextTx,
+    getSessionMessage: mocks.getSessionMessage,
+    replyTo: mocks.replyTo,
+    inputBinding: mocks.inputBinding,
+    deleteSessionMessageTx: mocks.deleteSessionMessageTx,
+    releaseInputBindingTx: vi.fn()
   }
 }))
 
@@ -161,6 +171,7 @@ describe('AgentChatContextProvider', () => {
           prepareBranch: async () => {},
           isSlashCommandPending: () => false,
           beginTurn: mocks.runtimeBeginTurn,
+          retargetBranchHead: mocks.runtimeRetargetBranchHead,
           enqueueUserMessage: mocks.runtimeEnqueueUserMessage,
           isSessionBusy: mocks.runtimeIsSessionBusy,
           assertSessionWritable: mocks.runtimeAssertWritable,
@@ -318,6 +329,65 @@ describe('AgentChatContextProvider', () => {
       expect.objectContaining({ id: 'runtime:persistence' }),
       expect.objectContaining({ id: 'runtime:terminal' })
     ])
+  })
+
+  it('retargets the runtime branch anchor when a busy-rejected retry replaces its reply', async () => {
+    const userRowId = 'user-row-1'
+    const rejectedReplyId = 'assistant-rejected'
+    mocks.getSessionMessage.mockImplementation((_sessionId: string, id: string) =>
+      id === userRowId
+        ? {
+            id: userRowId,
+            sessionId: 'session-1',
+            role: 'user',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: 'follow up' }] }
+          }
+        : {
+            id: rejectedReplyId,
+            sessionId: 'session-1',
+            role: 'assistant',
+            status: 'error',
+            data: {
+              parts: [
+                {
+                  type: 'data-error',
+                  data: {
+                    name: 'RequestError',
+                    message: 'RequestError -32600: another turn is already in progress',
+                    code: '-32600',
+                    data: { code: 'turn.agent_busy' },
+                    providerErrorCategory: 'busy'
+                  }
+                }
+              ]
+            }
+          }
+    )
+    mocks.replyTo.mockReturnValue({ id: rejectedReplyId })
+    mocks.inputBinding.mockReturnValue({ contextId: null })
+    mocks.branchTip.mockImplementation((_sessionId: string, id: string) => (id === userRowId ? rejectedReplyId : id))
+
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      openReq({
+        userMessageParts: [{ type: 'text', text: 'follow up' }],
+        resendUnsentMessageId: userRowId
+      })
+    )
+
+    const replacementReplyId = prepared.models[0].request.messageId
+    expect(replacementReplyId).toBeDefined()
+    expect(replacementReplyId).not.toBe(rejectedReplyId)
+    expect(mocks.deleteSessionMessageTx).toHaveBeenCalledWith({}, 'session-1', rejectedReplyId)
+    expect(mocks.runtimeRetargetBranchHead).toHaveBeenCalledWith('session-1', rejectedReplyId, replacementReplyId)
+    expect(mocks.runtimeRetargetBranchHead.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.runtimeBeginTurn.mock.invocationCallOrder[0]
+    )
+    expect(mocks.runtimeBeginTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ assistantMessageId: replacementReplyId })
+    )
+    expect(prepared.reservedMessages?.map((message) => message.id)).toEqual([userRowId, replacementReplyId])
   })
 
   it('preserves typed workspace validation errors for the dispatch boundary', async () => {

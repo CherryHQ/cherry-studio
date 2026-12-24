@@ -522,9 +522,17 @@ export class AgentChatContextProvider implements ChatContextProvider {
       agentName: validated.agentName
     })
 
+    // In-place busy retry deleted the rejected reply that may still be the
+    // live entry's branch anchor; retarget it to the replacement reply so
+    // `beginTurn` reuses the existing connection instead of closing it.
+    const runtimeService = application.get('AgentSessionRuntimeService')
+    const rejectedReplyId = validated.resendUnsent?.replyId
+    if (rejectedReplyId && rejectedReplyId !== assistantMessageId)
+      runtimeService.retargetBranchHead(validated.sessionId, rejectedReplyId, assistantMessageId)
+
     let runtime
     try {
-      runtime = application.get('AgentSessionRuntimeService').beginTurn({
+      runtime = runtimeService.beginTurn({
         sessionId: validated.sessionId,
         topicId: validated.topicId,
         agentId: validated.agentId,

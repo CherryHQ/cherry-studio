@@ -2161,6 +2161,89 @@ describe('AgentSessionRuntimeService', () => {
       })
     })
 
+    it('preserves the terminal-error marker already stored for a retained failed turn on close', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      const turn = entry.currentTurn
+      const deliveryError = { name: 'Error', message: 'terminal write rejected', stack: null }
+      const storedPart = {
+        type: 'data-error',
+        data: {
+          name: 'TurnTerminalError',
+          message: 'The response could not be saved.',
+          i18nKey: 'turn.persist_failed',
+          errorSource: 'local'
+        }
+      }
+      // The turn produced no output, so it never built a projection; the
+      // persistence-failure fallback already stored this marker on the reply.
+      mocks.getSessionMessage.mockReturnValue({
+        id: 'assistant-1',
+        role: 'assistant',
+        data: { parts: [storedPart] }
+      })
+      const apply = (
+        service as unknown as { applyRuntimeStateEvent(entry: unknown, event: unknown): void }
+      ).applyRuntimeStateEvent.bind(service)
+      apply(entry, { type: 'turn-admitted', turn })
+      apply(entry, { type: 'reply-delivery-failed', turn, error: deliveryError })
+      service.markTurnTerminal('session-1', 'error', turn.turnId)
+
+      expect([...entry.retainedFailedTurns.values()]).toEqual([expect.objectContaining({ deliveryError })])
+
+      await expect(service.stopSession('session-1', 'user-requested')).resolves.toBeUndefined()
+      const saveCall = mocks.saveMessage.mock.calls.find(
+        (call) => (call[0] as { message: { id?: string } }).message.id === turn.runId
+      )
+      expect(saveCall).toBeDefined()
+      expect([...(saveCall![0].partBody as MessagePartBody).parts()]).toEqual([storedPart])
+    })
+
+    it('attaches the retained delivery error when a failed turn stored no parts', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      const turn = entry.currentTurn
+      const deliveryError = { name: 'Error', message: 'terminal write rejected', stack: null }
+      mocks.getSessionMessage.mockReturnValue({ id: 'assistant-1', role: 'assistant', data: { parts: [] } })
+      const apply = (
+        service as unknown as { applyRuntimeStateEvent(entry: unknown, event: unknown): void }
+      ).applyRuntimeStateEvent.bind(service)
+      apply(entry, { type: 'turn-admitted', turn })
+      apply(entry, { type: 'reply-delivery-failed', turn, error: deliveryError })
+      service.markTurnTerminal('session-1', 'error', turn.turnId)
+
+      await expect(service.stopSession('session-1', 'user-requested')).resolves.toBeUndefined()
+      const saveCall = mocks.saveMessage.mock.calls.find(
+        (call) => (call[0] as { message: { id?: string } }).message.id === turn.runId
+      )
+      expect(saveCall).toBeDefined()
+      expect([...(saveCall![0].partBody as MessagePartBody).parts()]).toEqual([
+        { type: 'data-error', data: deliveryError }
+      ])
+    })
+
+    it('retargets the branch anchor from a deleted busy-rejected reply to its replacement', () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      const connection = { close: vi.fn(), send: vi.fn(), events: [] }
+      entry.connection = connection
+      service.markTurnTerminal('session-1', 'success')
+      // Real branch semantics: only identical ids (or ancestry) share a branch;
+      // the deleted reply id is no longer reachable from the replacement.
+      mocks.sharesBranch.mockImplementation((_sessionId: string, left: string, right: string) => left === right)
+
+      service.retargetBranchHead('session-1', 'assistant-1', 'assistant-2')
+
+      expect(entry.branchHead).toBe('assistant-2')
+      service.beginTurn({ ...baseTurnInput, assistantMessageId: 'assistant-2' })
+      expect(getEntry(service)).toBe(entry)
+      expect(entry.connection).toBe(connection)
+      expect(connection.close).not.toHaveBeenCalled()
+    })
+
     it('emits a generic terminal event without owning delivery persistence', () => {
       const service = new AgentSessionRuntimeService()
       const listener = vi.fn()
