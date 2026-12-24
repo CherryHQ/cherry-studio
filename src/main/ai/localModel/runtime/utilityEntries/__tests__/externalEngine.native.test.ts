@@ -20,7 +20,7 @@ it.skipIf(process.platform === 'win32')(
     })
     const source = `#!/usr/bin/env node
 const mode=process.argv[process.argv.indexOf('--mode')+1]
-if(!['split','gpu'].includes(mode))process.exit(1)
+if(!process.argv.includes('--prefix-cache')||!['split','gpu'].includes(mode))process.exit(1)
 for(const flag of ['--flm','--npu-model','--flm-worker','--xclbin-folder']){
  if(process.argv.includes(flag)!==(mode==='split'))process.exit(1)
 }
@@ -28,7 +28,9 @@ const lines=require('node:readline').createInterface({input:process.stdin})
 let calls=0
 console.log(JSON.stringify({ready:true}))
 lines.on('line',line=>{
- const {prompt,inputLimit,maxTokens,includeDecodeTps,sampling}=JSON.parse(line)
+ const {prompt,inputLimit,maxTokens,includeDecodeTps,sampling,stopSequences,detectLoops,stopAfterToolCalls,thinkingBudget}=JSON.parse(line)
+ if(!detectLoops||stopSequences[0]!=='END'||sampling.seed!==42||sampling.minP!==0.05)process.exit(1)
+ if(stopAfterToolCalls!==prompt.includes('<tools>')||thinkingBudget!==(prompt.endsWith('<think>\\n')?(stopAfterToolCalls?1024:4096):0))process.exit(1)
  if(sampling.repeatPenalty!==1.05||sampling.topK!==20||sampling.topP!==0.9||sampling.temperature!==0||sampling.frequencyPenalty!==0.2||sampling.presencePenalty!==0.5)process.exit(1)
  if(!includeDecodeTps)process.exit(1)
  if(prompt.includes('<tools>')){
@@ -63,7 +65,8 @@ lines.on('line',line=>{
       xclbin: 'Qwen3.5-4B-NPU2',
       runtimeHash: '0'.repeat(64),
       runtime: { maxContextSize: 16, sampling: { temperature: 0.7, topK: 20, topP: 0.9, presencePenalty: 0.5 } },
-      sampling: { temperature: 0, frequencyPenalty: 0.2 },
+      sampling: { temperature: 0, frequencyPenalty: 0.2, seed: 42, minP: 0.05 },
+      stopSequences: ['END'],
       messages: [{ role: 'user', text: 'hello' }],
       thinking: false,
       maxInputTokens: 10

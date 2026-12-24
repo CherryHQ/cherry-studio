@@ -121,7 +121,10 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
       })
     }
     if (withoutToolSupport && tools) warnings.push({ type: 'unsupported', feature: 'tools' })
+    const controls = model?.supportsGenerationControls
+    const minP = options.providerOptions?.[LOCAL_LLM_PROVIDER_ID]?.minP
     const input: LlmGenerateInput = {
+      ...(controls && options.stopSequences?.length && { stopSequences: options.stopSequences }),
       messages: toLlmMessages(options.prompt, model),
       tools: withoutToolSupport ? undefined : selected,
       ...(model?.supportsToolChoice && requireTool && { requireTool }),
@@ -132,7 +135,9 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
         topP: options.topP,
         topK: options.topK,
         presencePenalty: options.presencePenalty,
-        frequencyPenalty: model?.supportsFrequencyPenalty ? options.frequencyPenalty : undefined
+        frequencyPenalty: controls ? options.frequencyPenalty : undefined,
+        seed: controls && options.seed !== undefined ? options.seed >>> 0 : undefined,
+        minP: controls && typeof minP === 'number' && minP >= 0 && minP <= 1 ? minP : undefined
       })
     }
     onStart?.(warnings)
@@ -258,9 +263,9 @@ function unsupportedOptionWarnings(options: LanguageModelV3CallOptions, model?: 
   const used = {
     toolChoice:
       !model?.supportsToolChoice && (options.toolChoice?.type === 'required' || options.toolChoice?.type === 'tool'),
-    stopSequences: Boolean(options.stopSequences?.length),
-    frequencyPenalty: !model?.supportsFrequencyPenalty && options.frequencyPenalty !== undefined,
-    seed: options.seed !== undefined,
+    stopSequences: !model?.supportsGenerationControls && Boolean(options.stopSequences?.length),
+    frequencyPenalty: !model?.supportsGenerationControls && options.frequencyPenalty !== undefined,
+    seed: !model?.supportsGenerationControls && options.seed !== undefined,
     responseFormat: options.responseFormat?.type === 'json'
   }
   return Object.entries(used)

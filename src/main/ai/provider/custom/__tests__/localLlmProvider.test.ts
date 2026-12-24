@@ -303,7 +303,7 @@ describe('local-llm language model', () => {
       contextWindow: 32768,
       inputModalities: ['text'],
       functionCall: true,
-      supportsFrequencyPenalty: true,
+      supportsGenerationControls: true,
       supportsToolChoice: true
     })
     onTestFinished(() => {
@@ -319,12 +319,16 @@ describe('local-llm language model', () => {
       .doGenerate(
         callOptions({
           frequencyPenalty: 0.2,
+          seed: 42,
+          providerOptions: { 'local-llm': { minP: 0.05 } },
+          stopSequences: ['END'],
           tools: ['lookup', 'other'].map((name) => ({ type: 'function', name, inputSchema: { type: 'object' } })),
           toolChoice: { type: 'tool', toolName: 'lookup' }
         })
       )
     expect(generate.mock.calls[0][1]).toMatchObject({
-      sampling: { frequencyPenalty: 0.2 },
+      sampling: { frequencyPenalty: 0.2, seed: 42, minP: 0.05 },
+      stopSequences: ['END'],
       requireTool: true,
       tools: [{ name: 'lookup' }]
     })

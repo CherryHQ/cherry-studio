@@ -67,6 +67,7 @@ async function start(input: ExternalGenerationRequest, signal: AbortSignal) {
       [
         ...(python ? ['-u', join(dir, 'bridge.py')] : []),
         '--stdio',
+        '--prefix-cache',
         '--mode',
         input.xclbin ? 'split' : 'gpu',
         '--gguf',
@@ -177,6 +178,10 @@ export async function generateExternal(
       JSON.stringify({
         prompt,
         includeDecodeTps: true,
+        detectLoops: true,
+        stopSequences: input.stopSequences,
+        stopAfterToolCalls: Boolean(input.tools?.length),
+        thinkingBudget: input.thinking ? (input.tools?.length ? 1024 : 4096) : 0,
         sampling: { repeatPenalty: 1.05, ...input.runtime.sampling, ...input.sampling },
         context,
         inputLimit: Math.min(input.maxInputTokens ?? context, context),

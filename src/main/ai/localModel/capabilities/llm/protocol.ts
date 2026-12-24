@@ -32,7 +32,8 @@ export interface LlmGenerateInput {
   requireTool?: boolean
   thinking: boolean
   maxOutputTokens?: number
-  sampling?: Partial<ChatModelRuntime['sampling']> & { frequencyPenalty?: number }
+  stopSequences?: string[]
+  sampling?: Partial<ChatModelRuntime['sampling']> & { frequencyPenalty?: number; seed?: number; minP?: number }
 }
 
 export type LlmGenerateEvent = { type: 'text' | 'reasoning'; delta: string }
