@@ -11,7 +11,7 @@ vi.unmock('@data/hooks/useDataApi')
 
 afterEach(() => vi.restoreAllMocks())
 
-type RunsQuery = { limit: number; taskId?: string; includeRunId?: string }
+type RunsQuery = { limit: number; page?: number; taskId?: string; includeRunId?: string }
 
 /** Serves `total` runs per task, holding a request while `hold` returns a promise. */
 function serveRuns(total: number, hold?: (query: RunsQuery) => Promise<void> | undefined) {
@@ -19,8 +19,13 @@ function serveRuns(total: number, hold?: (query: RunsQuery) => Promise<void> | u
   vi.spyOn(dataApiService, 'get').mockImplementation((async (_path: string, options: { query: RunsQuery }) => {
     requests.push(options.query)
     await hold?.(options.query)
-    const count = Math.min(options.query.limit, total)
-    return { items: Array.from({ length: count }, (_, i) => ({ id: `${options.query.taskId}-${i}` })), total }
+    const start = ((options.query.page ?? 1) - 1) * options.query.limit
+    const count = Math.max(0, Math.min(options.query.limit, total - start))
+    return {
+      items: Array.from({ length: count }, (_, i) => ({ id: `${options.query.taskId}-${start + i}` })),
+      total,
+      page: options.query.page ?? 1
+    }
   }) as never)
   return requests
 }
@@ -61,9 +66,9 @@ describe('useTaskRuns', () => {
     expect(requests.at(-1)).toMatchObject({ taskId: 'b', limit: 50 })
   })
 
-  // Catches "Show more" staying on screen with nothing left to load past the 500-run window.
-  it('stops offering more runs at the 500-run window', async () => {
-    serveRuns(800)
+  // Catches the 501st audit entry becoming unreachable.
+  it('loads every run beyond the endpoint page limit', async () => {
+    const requests = serveRuns(501)
     const { Wrapper } = createSWRTestWrapper()
     const { result } = renderHook(() => useTaskRuns({}), { wrapper: Wrapper })
     await waitFor(() => expect(result.current.runs).toHaveLength(50))
@@ -72,7 +77,183 @@ describe('useTaskRuns', () => {
       await waitFor(() => expect(result.current.runs).toHaveLength(loaded))
     }
 
+    expect(result.current.hasMore).toBe(true)
+    act(() => result.current.loadMore())
+    await waitFor(() => expect(result.current.runs).toHaveLength(501))
+    expect(new Set(result.current.runs.map((run) => run.id)).size).toBe(501)
+    expect(result.current.runs.at(-1)).toEqual({ id: 'undefined-500' })
     expect(result.current.hasMore).toBe(false)
+    expect(requests.map((query) => query.page)).toEqual(Array.from({ length: 11 }, (_, i) => i + 1))
+    expect(requests.every((query) => query.limit <= 500)).toBe(true)
+  })
+
+  it('keeps loaded runs and retries a failed later page', async () => {
+    let fail = true
+    serveRuns(51, async (query) => {
+      if (query.page === 2 && fail) throw new Error('Temporarily unavailable')
+    })
+    const { Wrapper } = createSWRTestWrapper()
+    const { result } = renderHook(() => useTaskRuns({}), { wrapper: Wrapper })
+    await waitFor(() => expect(result.current.runs).toHaveLength(50))
+    act(() => result.current.loadMore())
+    await waitFor(() => expect(result.current.error?.message).toBe('Temporarily unavailable'))
+    expect(result.current.runs).toHaveLength(50)
+    expect(result.current.hasMore).toBe(true)
+    fail = false
+    await act(async () => result.current.loadMore())
+    await waitFor(() => expect(result.current.runs).toHaveLength(51))
+    expect(result.current.error).toBeUndefined()
+    expect(result.current.hasMore).toBe(false)
+  })
+
+  it('refreshes all loaded pages when a new run shifts the page boundary', async () => {
+    let newest = 100
+    vi.spyOn(dataApiService, 'get').mockImplementation((async (_path: string, { query }: { query: RunsQuery }) => {
+      const start = ((query.page ?? 1) - 1) * query.limit
+      return {
+        items: Array.from({ length: Math.min(query.limit, newest - start) }, (_, i) => ({ id: newest - start - i })),
+        total: newest,
+        page: query.page
+      }
+    }) as never)
+    const { Wrapper } = createSWRTestWrapper()
+    const { result } = renderHook(() => useTaskRuns({}), { wrapper: Wrapper })
+    await waitFor(() => expect(result.current.runs).toHaveLength(50))
+    act(() => result.current.loadMore())
+    await waitFor(() => expect(result.current.runs).toHaveLength(100))
+    newest = 101
+    await act(async () => {
+      await result.current.refetch()
+    })
+    expect(result.current.runs.map((run) => run.id)).toEqual(Array.from({ length: 100 }, (_, i) => 101 - i))
+    expect(result.current.hasMore).toBe(true)
+    act(() => result.current.loadMore())
+    await waitFor(() => expect(result.current.runs).toHaveLength(101))
+    expect(result.current.runs.at(-1)?.id).toBe(1)
+  })
+
+  it('keeps a focused old run last until loading its natural page', async () => {
+    vi.spyOn(dataApiService, 'get').mockImplementation((async (_path: string, { query }: { query: RunsQuery }) => {
+      const items = Array.from({ length: 50 }, (_, i) => ({ id: String((query.page! - 1) * 50 + i) }))
+      if (query.page === 1 && query.includeRunId) items.push({ id: query.includeRunId })
+      return { items, total: 150, page: query.page }
+    }) as never)
+    const { Wrapper } = createSWRTestWrapper()
+    const { result } = renderHook(() => useTaskRuns({ includeRunId: '125' }), { wrapper: Wrapper })
+    await waitFor(() => expect(result.current.runs).toHaveLength(51))
+    act(() => result.current.loadMore())
+    await waitFor(() => expect(result.current.runs).toHaveLength(101))
+    expect(result.current.runs.map((run) => run.id)).toEqual([
+      ...Array.from({ length: 100 }, (_, i) => String(i)),
+      '125'
+    ])
+    act(() => result.current.loadMore())
+    await waitFor(() => expect(result.current.runs).toHaveLength(150))
+    expect(result.current.runs.map((run) => run.id)).toEqual(Array.from({ length: 150 }, (_, i) => String(i)))
+    expect(result.current.hasMore).toBe(false)
+  })
+
+  it('refreshes a previously visited task even within the deduplication interval', async () => {
+    let newest = 1
+    vi.spyOn(dataApiService, 'get').mockImplementation((async (_path: string, { query }: { query: RunsQuery }) => ({
+      items: [{ id: `${query.taskId}-${newest}` }],
+      total: 1,
+      page: 1
+    })) as never)
+    const { Wrapper } = createSWRTestWrapper()
+    const { result, rerender } = renderHook(({ taskId }) => useTaskRuns({ taskId }), {
+      wrapper: Wrapper,
+      initialProps: { taskId: 'a' }
+    })
+    await waitFor(() => expect(result.current.runs[0]?.id).toBe('a-1'))
+    rerender({ taskId: 'b' })
+    await waitFor(() => expect(result.current.runs[0]?.id).toBe('b-1'))
+    newest = 2
+    rerender({ taskId: 'a' })
+    await waitFor(() => expect(result.current.runs[0]?.id).toBe('a-2'))
+  })
+
+  it.each(['insert while away', 'insert while active', 'mark read'])(
+    'refreshes hidden pages after %s',
+    async (state) => {
+      let newest = 100
+      let unread = true
+      vi.spyOn(dataApiService, 'get').mockImplementation((async (_path: string, { query }: { query: RunsQuery }) => {
+        const start = ((query.page ?? 1) - 1) * query.limit
+        return {
+          items: Array.from({ length: Math.min(query.limit, newest - start) }, (_, i) => ({
+            id: newest - start - i,
+            unread
+          })),
+          total: newest,
+          page: query.page
+        }
+      }) as never)
+      const { Wrapper } = createSWRTestWrapper()
+      const { result, rerender } = renderHook(({ taskId }) => useTaskRuns({ taskId }), {
+        wrapper: Wrapper,
+        initialProps: { taskId: 'a' }
+      })
+      await waitFor(() => expect(result.current.runs).toHaveLength(50))
+      act(() => result.current.loadMore())
+      await waitFor(() => expect(result.current.runs).toHaveLength(100))
+      rerender({ taskId: 'b' })
+      await waitFor(() => expect(result.current.runs).toHaveLength(50))
+      act(() => result.current.loadMore())
+      await waitFor(() => expect(result.current.runs).toHaveLength(100))
+      if (state === 'insert while away') newest = 101
+      rerender({ taskId: 'a' })
+      await waitFor(() => expect(result.current.runs).toHaveLength(50))
+      if (state !== 'insert while away') {
+        if (state === 'mark read') unread = false
+        else newest = 101
+        await act(async () => {
+          await result.current.refetch()
+        })
+      }
+      await waitFor(() => expect(result.current.runs[0]?.id).toBe(newest))
+      act(() => result.current.loadMore())
+      await waitFor(() => expect(result.current.runs).toHaveLength(100))
+      if (state === 'mark read') {
+        expect(result.current.runs.at(-1)?.unread).toBe(false)
+        return
+      }
+      expect(result.current.runs.map((run) => run.id)).toEqual(Array.from({ length: 100 }, (_, i) => 101 - i))
+      act(() => result.current.loadMore())
+      await waitFor(() => expect(result.current.runs).toHaveLength(101))
+      expect(result.current.runs.at(-1)?.id).toBe(1)
+      expect(result.current.hasMore).toBe(false)
+    }
+  )
+
+  it('reports loading while an existing page refreshes', async () => {
+    let release: (() => void) | undefined
+    let refreshing = false
+    serveRuns(100, () =>
+      refreshing
+        ? new Promise<void>((resolve) => {
+            release = resolve
+          })
+        : undefined
+    )
+    const { Wrapper } = createSWRTestWrapper()
+    const { result } = renderHook(() => useTaskRuns({}), { wrapper: Wrapper })
+    await waitFor(() => expect(result.current.runs).toHaveLength(50))
+    refreshing = true
+    let refresh: Promise<unknown> | undefined
+    act(() => {
+      refresh = result.current.refetch()
+    })
+    await waitFor(() => expect(release).toBeDefined())
+    expect(result.current.isLoading).toBe(true)
+    refreshing = false
+    await act(async () => {
+      release?.()
+      await refresh
+    })
+    expect(result.current.isLoading).toBe(false)
+    act(() => result.current.loadMore())
+    await waitFor(() => expect(result.current.runs).toHaveLength(100))
   })
 
   it('forwards includeRunId without resetting pagination', async () => {
@@ -87,7 +268,9 @@ describe('useTaskRuns', () => {
     await waitFor(() => expect(result.current.runs).toHaveLength(100))
 
     rerender({ taskId: 'a', includeRunId: 'old-run' })
-    await waitFor(() => expect(requests.at(-1)).toMatchObject({ taskId: 'a', limit: 100, includeRunId: 'old-run' }))
+    await waitFor(() =>
+      expect(requests.at(-1)).toMatchObject({ taskId: 'a', page: 2, limit: 50, includeRunId: 'old-run' })
+    )
   })
 })
 

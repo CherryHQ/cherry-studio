@@ -68,6 +68,14 @@ const editedDraft = (value: string, anchors: Array<{ partIndex: number; textOffs
 })
 
 describe('createEditableMessageDraft', () => {
+  it.each([
+    ['file:///tmp/clip.MP4?download=1#preview', 'application/octet-stream'],
+    ['file:///tmp/attachment', 'video/mp4']
+  ])('restores video from %s or its media type when the filename has no extension', (url, mediaType) => {
+    const draft = draftFor(text('watch'), { type: 'file', filename: 'clip', url, mediaType })
+    expect(draft.files[0]).toMatchObject({ ext: '.mp4', type: FILE_TYPE.VIDEO })
+  })
+
   it('restores one editable attachment per stored file when composer metadata is incomplete', () => {
     const draft = createEditableMessageDraft(
       parts(
@@ -173,6 +181,24 @@ describe('replaceEditedMessageParts', () => {
     expect(
       replaceEditedMessageParts(originalParts, MESSAGE_ID, draft, parts(text('edited before\n\nedited after')))
     ).toEqual([text('edited before'), originalParts[1], text('edited after')])
+  })
+
+  it('preserves reasoning between two edited text blocks through the editor', () => {
+    const reasoning = { type: 'reasoning', text: 'original reasoning', state: 'done' }
+    const original = parts(text('first'), reasoning, text('second'))
+    const draft = createEditableMessageDraft(original, MESSAGE_ID)
+    const edited = serializeComposerDocument(
+      createComposerDraftContent({
+        text: draft.text.replace('first', 'FIRST').replace('second', 'SECOND'),
+        tokens: draft.draftTokens
+      })
+    )
+
+    expect(replaceEditedMessageParts(original, MESSAGE_ID, edited, parts(text(edited.text)))).toEqual([
+      text('FIRST'),
+      { type: 'reasoning', text: 'original reasoning', state: 'done' },
+      text('SECOND')
+    ])
   })
 
   it('resolves an anchor from its id alone, the only field a DOM round trip preserves', () => {

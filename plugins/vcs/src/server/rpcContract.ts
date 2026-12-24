@@ -165,6 +165,13 @@ export type RefListResult = Readonly<z.infer<typeof RefListResult>>
 export type CurrentBranchInput = z.infer<typeof CurrentBranchInput>
 const OkOutput = z.object({ ok: z.literal(true) })
 
+const WorktreeProjectModeSchema = z.enum(['current', 'worktree'])
+export const WorktreeStartDefaultsSchema = z.object({
+  startFromRemote: z.boolean(),
+  remote: z.object({ remote: z.string(), ref: z.string() }).nullable()
+})
+export type WorktreeStartDefaults = z.infer<typeof WorktreeStartDefaultsSchema>
+
 export const VcsEnvStatusSchema = z.object({
   installed: z.boolean(),
   reason: z.enum(['not_found', 'macos_clt_missing']).optional(),
@@ -178,12 +185,41 @@ export const vcsRpcContract = {
   env: {
     status: oc.input(z.object({})).output(VcsEnvStatusSchema)
   },
+  repo: {
+    getReposRoot: oc.input(z.void()).output(z.object({ reposRoot: z.string() })),
+    preflightClone: oc
+      .input(z.object({ url: z.string().min(1), branch: z.string().optional() }))
+      .output(
+        z.discriminatedUnion('status', [
+          z.object({ status: z.literal('ready'), path: z.string(), defaultName: z.string() }),
+          z.object({ status: z.literal('clone'), targetPath: z.string(), defaultName: z.string() })
+        ])
+      ),
+    clone: oc
+      .input(
+        z.object({
+          url: z.string().min(1),
+          branch: z.string().optional(),
+          operationId: z.string().min(1).optional()
+        })
+      )
+      .output(z.object({ path: z.string(), reused: z.boolean(), defaultName: z.string() }))
+  },
   worktree: {
     getCachedRefs: oc.input(CachedRefsInput).output(CachedRefsResult),
     listRefs: oc.input(ListRefsInput).output(BranchPage),
     getCurrentBranch: oc
       .input(CurrentBranchInput)
-      .output(z.object({ branch: z.string().nullable(), shouldRevalidate: z.literal(true).optional() }))
+      .output(z.object({ branch: z.string().nullable(), shouldRevalidate: z.literal(true).optional() })),
+    getBaseDefaults: oc.input(z.object({ parentPath: z.string().min(1) })).output(WorktreeStartDefaultsSchema)
+  },
+  project: {
+    getDefaultMode: oc
+      .input(z.object({ workspaceId: z.string().min(1) }))
+      .output(z.object({ mode: WorktreeProjectModeSchema })),
+    setDefaultMode: oc
+      .input(z.object({ workspaceId: z.string().min(1), mode: WorktreeProjectModeSchema }))
+      .output(z.object({ mode: WorktreeProjectModeSchema }))
   },
   branch: {
     inspectSwitch: oc.input(InspectSwitchInput).output(InspectSwitchResult),

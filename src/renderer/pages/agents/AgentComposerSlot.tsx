@@ -8,6 +8,8 @@ import AgentComposer, {
   type AgentComposerLaunchOptions,
   MissingAgentHomeComposer
 } from '@renderer/components/composer/variants/AgentComposer'
+import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { GetAgentResponse } from '@renderer/types/agent'
@@ -78,8 +80,11 @@ function AgentComposerSlot({
   aboveControls,
   belowControls
 }: AgentComposerSlotProps) {
+  const streamTopic = useAgentSessionStreamTopic(sessionId)
   const binary = useClaudeCodeBinary(activeAgent?.type === 'claude-code')
-  const compactWhenSingleLine = useRightPanelPresentationMaximized()
+  const maximized = useRightPanelPresentationMaximized()
+  const minimalHome = useIsMinimalHome()
+  const compactWhenSingleLine = maximized || minimalHome
   const rightPaneActions = useOptionalAgentRightPaneActions()
   const { t } = useTranslation()
   const [queuedEdit, setQueuedEdit] = useState<{
@@ -211,7 +216,11 @@ function AgentComposerSlot({
       {!isMultiSelectMode && binary.blocked && (
         <ClaudeCodeDownloadStatus status={binary.status} onRetry={binary.retry} />
       )}
-      <ConversationComposerSlot composerContext={context} fallback={!isMultiSelectMode && renderComposer()} />
+      <ConversationComposerSlot
+        topicId={streamTopic}
+        composerContext={context}
+        fallback={!isMultiSelectMode && renderComposer()}
+      />
     </>
   )
 }

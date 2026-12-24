@@ -135,7 +135,7 @@ function isReportToolPart(part: CherryMessagePart): boolean {
   )
 }
 
-function isAskUserQuestionPart(part: CherryMessagePart): boolean {
+export function isAskUserQuestionPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part)) return false
   const canonical = readCachedCherryMeta(part)?.canonicalTool
   if (canonical?.kind === 'ask_user_question') return true
@@ -165,8 +165,26 @@ export function isSubagentSessionMessagePart(part: CherryMessagePart): boolean {
   return (part.type === 'text' || part.type === 'file') && Boolean(readCachedCherryMeta(part)?.subagentMessage)
 }
 
+export function isProcessDetailPart(part: CherryMessagePart): boolean {
+  return (
+    part.type === 'reasoning' ||
+    part.type === 'data-compact' ||
+    part.type === 'data-compaction-anchor' ||
+    part.type === 'data-retry' ||
+    (isToolUIPart(part) && part.state !== 'approval-requested' && isProcessToolPart(part))
+  )
+}
+
+export function projectResultsOnly(entries: readonly PartEntry[], active: boolean): PartEntry[] {
+  return entries.filter(
+    ({ part }, index) =>
+      !isHiddenPart(part) && !isProcessDetailPart(part) && !isProcessFillerText(entries, index, active)
+  )
+}
+
 function isVisibleProcessPart(part: CherryMessagePart): boolean {
   return (
+    (part.type === 'data-compaction-anchor' && part.data.phase === 'in-loop' && part.data.status !== 'skipped') ||
     isVisibleReasoningPart(part) ||
     isProcessToolPart(part) ||
     isSubagentSessionMessagePart(part) ||
@@ -219,6 +237,13 @@ function findInlineResultIntroductions(entries: readonly PartEntry[]): Set<PartE
   return introductions
 }
 
+function isOutputTruncationErrorPart(part: CherryMessagePart): boolean {
+  return (
+    part.type === 'data-error' &&
+    (part.data?.i18nKey === 'output_token_limit_reached' || part.data?.finishReason === 'length')
+  )
+}
+
 function projectOrderedMessageParts(
   entries: readonly PartEntry[],
   keepIntermediateAssistantText: boolean,
@@ -242,7 +267,8 @@ function projectOrderedMessageParts(
     inlineValue = associated || (part.type !== 'text' && isSubstantiveAnswerPart(part))
     const role = classifyMessagePart(part, { keepIntermediateAssistantText })
     if (
-      (position > lastProcessIndex && !(part.type === 'data-error' && process.length)) ||
+      (position > lastProcessIndex &&
+        (!process.length || part.type !== 'data-error' || isOutputTruncationErrorPart(part))) ||
       (visibleAnswer && position >= visibleAnswer.start && position <= visibleAnswer.end) ||
       associated ||
       role === 'inline' ||
@@ -360,7 +386,8 @@ export function projectCompletedMessageParts(
     return false
   })
   const lastNonReasoningPosition = content.findLastIndex(
-    ({ part }) => part.type !== 'reasoning' && part.type !== 'data-agent-session-fork'
+    ({ part }) =>
+      part.type !== 'reasoning' && part.type !== 'data-agent-session-fork' && !isOutputTruncationErrorPart(part)
   )
   const lastNonReasoningPart = content[lastNonReasoningPosition]?.part
   let visibleAnswer: { start: number; end: number } | undefined

@@ -49,23 +49,7 @@ const AUTO_COMPACT_ESTIMATE_MARGIN = 0.02
 // so re-measure them on SDK upgrades.
 const MAX_REQUESTED_OUTPUT_TOKENS = 128_000
 const DEFAULT_REQUESTED_OUTPUT_TOKENS = 32_000
-/**
- * Percentage of the auto-compact window at which compaction triggers, passed
- * through `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` (integer 1-100, not a 0-1 fraction).
- *
- * The knob only ever lowers the threshold — the CLI ignores values above its own
- * default (https://code.claude.com/docs/en/env-vars). So this is a ceiling, not a
- * setting: compaction starts at 80% of the window *or earlier*, never later. That
- * one-way behavior is what makes a flat default safe to ship for every model.
- *
- * Left at the CLI's default, compaction starts late enough that a turn whose tool
- * results land in one burst can jump the remaining headroom and fail outright —
- * and a failed turn cannot compact its way out, because compaction replays the
- * same oversized history. 80 keeps roughly a fifth of the window as landing room.
- *
- * Deliberate ceiling: one flat percentage for every model. Make it per-model if
- * agents on small windows start compacting too eagerly to make progress.
- */
+// Only used when the model has no usable window for an explicit budget.
 export const AUTO_COMPACT_TRIGGER_PCT = 80
 
 // Providers bill `input + max_tokens` against the context limit, so history can only occupy
@@ -101,13 +85,24 @@ export function resolveRequestedOutputTokens(
     typeof maxOutputTokens === 'number' && Number.isInteger(maxOutputTokens) && maxOutputTokens > 0
       ? maxOutputTokens
       : DEFAULT_REQUESTED_OUTPUT_TOKENS
-  // A floored budget still has to leave room for the request; the bound never drops below the CLI's
-  // own default, which at the inclusive window floor would otherwise pin a single token.
-  const inputRoom =
-    typeof contextWindow === 'number' && Number.isInteger(contextWindow)
-      ? Math.max(contextWindow - MIN_AUTO_COMPACT_WINDOW, DEFAULT_REQUESTED_OUTPUT_TOKENS)
-      : Number.POSITIVE_INFINITY
-  return Math.min(declared, MAX_REQUESTED_OUTPUT_TOKENS, inputRoom)
+  const ceiling =
+    contextWindow !== undefined && contextWindow >= 1_000_000
+      ? Math.min(Math.floor(contextWindow * 0.15), 65_536)
+      : DEFAULT_REQUESTED_OUTPUT_TOKENS
+  return Math.min(declared, ceiling)
+}
+
+// The bundled CLI applies the percentage after its 13K reply allowance, and can only lower its trigger.
+export function resolveCompactPercent(
+  contextWindow: number | undefined,
+  output: number,
+  window: number | undefined,
+  percent: number | undefined
+) {
+  if (window === undefined || contextWindow === undefined) return percent ?? AUTO_COMPACT_TRIGGER_PCT
+  if (percent === undefined) return undefined
+  const target = Math.floor(((contextWindow - output) * percent) / 100)
+  return Math.max(1, Math.min(100, Math.floor((target * 100) / (window - 13_000))))
 }
 
 export const TOOL_SEARCH_ENV_KEY = 'ENABLE_TOOL_SEARCH'

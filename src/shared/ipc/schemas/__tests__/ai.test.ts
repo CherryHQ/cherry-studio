@@ -17,6 +17,34 @@ describe('ai.agent.workspace.register schema', () => {
   })
 })
 
+describe('ai.agent.workspace.create_empty schema', () => {
+  const schema = aiRequestSchemas['ai.agent.workspace.create_empty'].input
+
+  it('accepts valid parent dirs and single-segment project names', () => {
+    expect(
+      schema.parse({
+        parentDir: ' /tmp/projects ',
+        name: ' My New Project ',
+        icon: 'lucide:rocket',
+        initGit: true
+      })
+    ).toEqual({
+      parentDir: '/tmp/projects',
+      name: 'My New Project',
+      icon: 'lucide:rocket',
+      initGit: true
+    })
+    expect(schema.safeParse({ parentDir: '/tmp/projects', name: '新项目' }).success).toBe(true)
+  })
+
+  it('rejects traversal, path separators, trailing dots, Windows reserved names, and relative parents', () => {
+    for (const name of ['', '   ', '.', '..', 'a/b', 'a\\b', 'foo:bar', 'foo.', 'CON', 'nul.txt']) {
+      expect(schema.safeParse({ parentDir: '/tmp/projects', name }).success).toBe(false)
+    }
+    expect(schema.safeParse({ parentDir: 'relative/projects', name: 'demo' }).success).toBe(false)
+  })
+})
+
 // The AI IPC boundary validates `uniqueModelId` with the strict `UniqueModelIdSchema`
 // (`providerId::modelId`, separator at a real position, both parts well-formed), so a
 // malformed id is rejected here instead of penetrating to `parseUniqueModelId` and
@@ -185,6 +213,9 @@ describe('ai.agent.session.fork IPC schema', () => {
     expect(forkSession.safeParse({ ...input, targetEnvironment: { ...targetEnvironment, path: '/tmp' } }).success).toBe(
       false
     )
+    for (const removed of [{ kind: 'workspace-root' }, { kind: 'existing', environmentId: input.messageId }]) {
+      expect(forkSession.safeParse({ ...input, targetEnvironment: removed }).success).toBe(false)
+    }
     expect(forkSession.safeParse({ ...input, allowHistoryRebuild: true }).success).toBe(false)
   })
 })
@@ -305,6 +336,21 @@ describe('composer follow-up queue IPC schemas', () => {
     expect(enqueue.safeParse({ topicId: 'topic-1', draft: validDraft, payload: validPayload, ...patch }).success).toBe(
       false
     )
+  })
+
+  it('preserves the original reasoning choice separately from the queued request effort', () => {
+    const input = {
+      topicId: 'topic-1',
+      draft: validDraft,
+      payload: { ...validPayload, reasoningEffort: 'low', reasoningEffortSelection: 'default' }
+    }
+    expect(enqueue.parse(input).payload).toMatchObject({
+      reasoningEffort: 'low',
+      reasoningEffortSelection: 'default'
+    })
+    expect(
+      enqueue.safeParse({ ...input, payload: { ...input.payload, reasoningEffortSelection: 'turbo' } }).success
+    ).toBe(false)
   })
 
   it('rejects a malformed outgoing edit before main can change the queue', () => {

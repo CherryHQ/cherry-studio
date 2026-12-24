@@ -2,16 +2,18 @@ import { type CallContext, defineServerPlugin, implement } from '@cherrystudio/p
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { gitProviderId, vcsProviderToken } from '@cherrystudio/plugin-vcs/contract'
 
+import { GITHUB_CLONE_PROGRESS_EVENT } from '../events'
+import { pluginIdentity } from '../identity'
 import { createGitHubAgentContextProvider } from './agentContext'
 import { createGhCliRunner } from './cli'
 import { createGhCliGitHubAdapter } from './githubAdapter'
 import { githubRpcContract } from './rpcContract'
 import { readGitHubSettings } from './settings'
 
-export const GITHUB_PLUGIN_ID = 'builtin.github'
+export const GITHUB_PLUGIN_ID = pluginIdentity.id
 
 export const githubServerPlugin = defineServerPlugin({
-  id: GITHUB_PLUGIN_ID,
+  ...pluginIdentity,
   hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
   setup(ctx) {
     const getSettings = () => readGitHubSettings(ctx.storage)
@@ -25,6 +27,7 @@ export const githubServerPlugin = defineServerPlugin({
         ctx.getProviders(vcsProviderToken).find((provider) => provider.id === gitProviderId) ?? null,
       getSettings,
       memoryCache: ctx.memoryCache,
+      persistCache: ctx.persistCache,
       dataDir: ctx.paths.data,
       reposDir: ctx.paths.userAssets
     })
@@ -101,7 +104,8 @@ export const githubServerPlugin = defineServerPlugin({
             input.method,
             input.deleteBranch,
             context.signal,
-            input.expectedRepo
+            input.expectedRepo,
+            input.bypassBranchProtection
           )
         )
       },
@@ -179,7 +183,8 @@ export const githubServerPlugin = defineServerPlugin({
             input.headRefName,
             context.signal,
             input.headRefOid,
-            input.host
+            input.host,
+            input.bypassBranchProtection
           )
         ),
         setDraft: os.inbox.setDraft.handler(async ({ input, context }) => {
@@ -260,7 +265,42 @@ export const githubServerPlugin = defineServerPlugin({
           matches: await adapter.matchLocalWorkspaces(input.owner, input.repo, input.workspacePaths, context.signal)
         })),
         cloneRepo: os.inbox.cloneRepo.handler(({ input, context }) =>
-          adapter.cloneRepo(input.owner, input.repo, context.signal)
+          adapter.cloneRepo(input.owner, input.repo, context.signal, {
+            onProgress: input.operationId
+              ? (update) => {
+                  ctx.events.emit(
+                    GITHUB_CLONE_PROGRESS_EVENT,
+                    {
+                      operationId: input.operationId!,
+                      ...update
+                    },
+                    { operationId: input.operationId! }
+                  )
+                }
+              : undefined
+          })
+        )
+      },
+      repos: {
+        list: os.repos.list.handler(({ input, context }) => adapter.listAccountRepos(input, context.signal)),
+        preflightClone: os.repos.preflightClone.handler(({ input, context }) =>
+          adapter.preflightCloneRepo(input.owner, input.repo, context.signal)
+        ),
+        clone: os.repos.clone.handler(({ input, context }) =>
+          adapter.cloneRepo(input.owner, input.repo, context.signal, {
+            onProgress: input.operationId
+              ? (update) => {
+                  ctx.events.emit(
+                    GITHUB_CLONE_PROGRESS_EVENT,
+                    {
+                      operationId: input.operationId!,
+                      ...update
+                    },
+                    { operationId: input.operationId! }
+                  )
+                }
+              : undefined
+          })
         )
       },
       issues: {
@@ -312,3 +352,5 @@ export const githubServerPlugin = defineServerPlugin({
     ctx.hooks.tap(agentContextProviderHook, createGitHubAgentContextProvider(adapter, { getSettings }))
   }
 })
+
+export default githubServerPlugin

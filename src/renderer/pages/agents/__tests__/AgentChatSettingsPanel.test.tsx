@@ -8,8 +8,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
+import { TabIdContext } from '@renderer/hooks/tab'
 import type * as TabHooks from '@renderer/hooks/tab'
-import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
+import {
+  agentWorkspaceProvisioningService,
+  WORKSPACE_ENVIRONMENT_CANCELLED_CODE
+} from '@renderer/services/AgentWorkspaceProvisioningService'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY } from '@shared/ai/agentSessionBackgroundTasks'
 
@@ -216,11 +221,15 @@ vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls'
         data-agent-disabled-tooltip={props.agentDisabledTooltip ?? ''}
         data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}
         data-hide-workspace={String(Boolean(props.hideWorkspace))}
-        data-workspace-changing={String(Boolean(props.workspaceChanging))}
         data-can-change-model={String(Boolean(props.canChangeModel))}>
-        <button type="button" onClick={() => void props.onAgentChange?.('agent-2')}>
-          change topbar agent
-        </button>
+        {props.agentTriggerMode !== 'hidden' && (
+          <>
+            <button type="button">edit topbar agent</button>
+            <button type="button" onClick={() => void props.onAgentChange?.('agent-2')}>
+              change topbar agent
+            </button>
+          </>
+        )}
         {!props.hideWorkspace ? (
           <button
             type="button"
@@ -236,17 +245,12 @@ vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls'
     )
   },
   WorkspaceControl: (props: any) => (
-    <div
-      data-testid="composer-workspace-control"
-      data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}
-      data-workspace-changing={String(Boolean(props.workspaceChanging))}>
-      <button
-        type="button"
-        disabled={!props.onWorkspaceChange || Boolean(props.workspaceChanging)}
-        onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
-        change composer workspace
-      </button>
-    </div>
+    <button
+      type="button"
+      disabled={!props.onWorkspaceChange || Boolean(props.workspaceChanging)}
+      onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
+      change composer workspace
+    </button>
   )
 }))
 
@@ -470,6 +474,23 @@ describe('AgentChat settings panel', () => {
       configurable: true,
       value: {}
     })
+  })
+
+  it('keeps the agent control out of the minimal home toolbar when the sidebar collapses', () => {
+    const renderHome = (paneOpen: boolean) => (
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'home' }}>
+        <TabIdContext value="home">
+          <AgentChat conversationBootstrap={createConversationBootstrap()} paneOpen={paneOpen} panePosition="left" />
+        </TabIdContext>
+      </MinimalModeContext>
+    )
+    const view = render(renderHome(true))
+    expect(screen.queryByRole('button', { name: 'edit topbar agent' })).not.toBeInTheDocument()
+
+    view.rerender(renderHome(false))
+
+    expect(screen.queryByRole('button', { name: 'edit topbar agent' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'change topbar model' })).toBeVisible()
   })
 
   it.each(['claude-code', 'claude', 'codex'] as const)(
@@ -1035,11 +1056,10 @@ describe('AgentChat workspace environment', () => {
     }
   })
 
-  // Catches topbar workspace selector staying enabled while workspace environment provisioning is in flight.
-  it('disables workspace switching while provisioning is in progress', async () => {
+  it('prevents workspace switching during provisioning and restores it after cancellation', async () => {
     const user = userEvent.setup()
     const onSessionWorkspaceChange = vi.fn()
-    let resolveCreate!: (value: unknown) => void
+    const creation = Promise.withResolvers<unknown>()
     ipcRequestOverrideMock.fn = async (route) => {
       if (route === 'agent.workspace.environment.list_provisioners') {
         return [{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New copy' }]
@@ -1048,9 +1068,7 @@ describe('AgentChat workspace environment', () => {
         return { workspacePath: '/workspace', environments: [] }
       }
       if (route === 'agent.workspace.environment.create_session') {
-        return new Promise((resolve) => {
-          resolveCreate = resolve
-        })
+        return creation.promise
       }
       return undefined
     }
@@ -1058,23 +1076,22 @@ describe('AgentChat workspace environment', () => {
     render(<AgentChat conversationBootstrap={makeBootstrap()} onSessionWorkspaceChange={onSessionWorkspaceChange} />)
 
     await user.click(await screen.findByRole('checkbox', { name: 'New copy' }))
+    expect(screen.getByRole('button', { name: 'change composer workspace' })).toBeEnabled()
     await user.click(screen.getByRole('button', { name: 'send composer message' }))
 
-    await waitFor(() =>
-      expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-workspace-changing', 'true')
-    )
-    expect(screen.getByTestId('composer-workspace-control')).toHaveAttribute('data-workspace-changing', 'true')
-    expect(screen.getByRole('button', { name: 'change composer workspace' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: 'change composer workspace' }))
-    expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
+    await waitFor(() => {
+      for (const button of screen.queryAllByRole('button', { name: /^change (composer|topbar) workspace$/ })) {
+        expect(button).toBeDisabled()
+      }
+    })
 
     await act(async () => {
-      resolveCreate({ ...baseSession, environmentId: 'env-1' })
+      creation.reject(Object.assign(new Error('Cancelled'), { code: WORKSPACE_ENVIRONMENT_CANCELLED_CODE }))
     })
-    await waitFor(() =>
-      expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-workspace-changing', 'false')
-    )
-    expect(screen.getByTestId('composer-workspace-control')).toHaveAttribute('data-workspace-changing', 'false')
+    const workspaceButton = await screen.findByRole('button', { name: 'change composer workspace' })
+    expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
+    await user.click(workspaceButton)
+    expect(onSessionWorkspaceChange).toHaveBeenCalledWith('workspace-next')
   })
 
   // Catches status-only plugins failing to mount agentWorkspaceInlineStatusSlot when mode lists are empty.

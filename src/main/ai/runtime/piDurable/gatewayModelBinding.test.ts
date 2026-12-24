@@ -5,6 +5,7 @@ import { normalizeContext } from '@earendil-works/pi-ai'
 import type { Message } from '@earendil-works/pi-ai'
 import { imageLimits } from '@earendil-works/pi-durable/tools'
 import { setupTestDatabase } from '@test-helpers/db'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
@@ -59,19 +60,23 @@ function registerGatewayModels(provider: Provider, models: Model[], authConfig?:
 
 const gateway = vi.hoisted(() => ({
   baseUrl: '',
-  requests: [] as { api: string; body: unknown }[]
+  requests: [] as { api: string; body: unknown; cacheSessionId?: string }[]
 }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory, defaultServiceInstances } = await import('@test-mocks/main/application')
   const overrides = {
     ...defaultServiceInstances,
     ApiGatewayService: {
-      createAgentObjectTransports: (input: { headers?: Record<string, string | null>; reasoningEffort?: string }) =>
+      createAgentObjectTransports: (input: {
+        cacheSessionId?: string
+        headers?: Record<string, string | null>
+        reasoningEffort?: string
+      }) =>
         Object.fromEntries(
           ['anthropic-messages', 'openai-completions', 'openai-responses', 'google-generative-ai'].map((api) => [
             api,
             async (body: unknown) => {
-              gateway.requests.push({ api, body })
+              gateway.requests.push({ api, body, cacheSessionId: input.cacheSessionId })
               if (!gateway.baseUrl) throw new Error('request capture')
               const request = body as { model: string; contents?: unknown; config?: Record<string, unknown> }
               const path =
@@ -209,6 +214,124 @@ it.each([
     ).toBe(budget.expected)
   }
   if (budget && budget.expected === undefined) expect(binding.model.maxTokens).toBe(0)
+})
+
+it('logs the cause stack when a gateway model request cannot start (#27853)', async () => {
+  const provider = ProviderSchema.parse({
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    id: 'route-fixture',
+    name: 'Route fixture',
+    reportsActualCost: false,
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        adapterFamily: 'openai-compatible',
+        baseUrl: 'https://upstream.invalid'
+      }
+    }
+  })
+  const model = ModelSchema.parse({
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true,
+    id: 'route-fixture::logical-model',
+    providerId: provider.id,
+    name: 'Route fixture',
+    apiModelId: 'wire-model',
+    capabilities: []
+  })
+  // Deliberately not registered: resolving the gateway address throws inside the stream attempt.
+  const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
+  mockMainLoggerService.error.mockClear()
+  const reply = await binding.modelRuntime.completeSimple(
+    binding.model,
+    normalizeContext({ messages: [{ role: 'user', content: 'fixture', timestamp: 1 }] }),
+    {}
+  )
+  expect(reply.stopReason).toBe('error')
+  expect(reply.errorMessage).toContain('not available through the API gateway')
+  const logged = mockMainLoggerService.error.mock.calls.find(
+    ([message]) => message === 'Pi gateway model request failed'
+  )
+  expect(logged).toBeDefined()
+  const error = (logged![1] as { error: unknown }).error
+  expect(error).toBeInstanceOf(Error)
+  expect((error as Error).stack).toContain('resolveGatewayModelAddress')
+})
+
+it('does not stack-log a deliberate tool continuation route error (#27853)', async () => {
+  const provider = ProviderSchema.parse({
+    id: 'switch-fixture',
+    name: 'Switch fixture',
+    reportsActualCost: false,
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'anthropic', baseUrl: 'https://anthropic.invalid/v1' }
+    }
+  })
+  const target = ModelSchema.parse({
+    id: 'switch-fixture::target',
+    providerId: provider.id,
+    name: 'Target',
+    apiModelId: 'target',
+    endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+    capabilities: [],
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true
+  })
+  registerGatewayModels(provider, [target])
+  const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, target)
+  const assistant: ReplayAssistantMessage = {
+    role: 'assistant',
+    api: 'anthropic-messages',
+    provider: provider.id,
+    // The pinned origin model is gone, so continuation cannot resolve its route.
+    model: 'switch-fixture:gone',
+    cherryReplayRouteId: 'route-1',
+    stopReason: 'toolUse',
+    timestamp: 2,
+    usage: {
+      input: 10,
+      output: 2,
+      totalTokens: 12,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cost: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 }
+    },
+    content: [
+      { type: 'thinking', thinking: 'Signed reasoning', thinkingSignature: 'sig-1' },
+      { type: 'toolCall', id: 'call_1', name: 'echo', arguments: { value: 1 } }
+    ]
+  }
+  mockMainLoggerService.error.mockClear()
+  const reply = await binding.modelRuntime.completeSimple(
+    binding.model,
+    normalizeContext({
+      messages: [
+        { role: 'user', content: 'Call echo', timestamp: 1 },
+        assistant,
+        {
+          role: 'toolResult',
+          toolCallId: 'call_1',
+          toolName: 'echo',
+          content: [{ type: 'text', text: '1' }],
+          isError: false,
+          timestamp: 3
+        }
+      ]
+    })
+  )
+  expect(reply.stopReason).toBe('error')
+  expect(reply.errorMessage).toContain('route required to continue this tool call is unavailable')
+  expect(mockMainLoggerService.error).not.toHaveBeenCalledWith('Pi gateway model request failed', expect.anything())
 })
 
 it.each(['grok-cli', 'openai-codex'])('registers %s OAuth models with internal credentials', async (providerId) => {
@@ -744,114 +867,131 @@ it('preserves each model route and usage owner when a child shares the native ga
     { sessionId: 'native-child', readOnlyFork: true, skipCacheWrite: true, disableContinuation: true }
   )
   expect(prediction.stopReason).toBe('stop')
+  const ids = gateway.requests.slice(-3).map((r) => r.cacheSessionId)
+  expect(ids).toEqual(['native-child', 'child-session', 'native-child'])
   expect(requests[2]).toMatchObject({ body: { model: 'local:wire-name' } })
 
   expect(usages).toEqual([{ sessionId: 'native-child', responseId: 'r', tokens: 15 }])
 })
 
 // A direct-provider replay workaround must not invent a thinking signature from a gateway message ID.
-it.each([false, true])('replays CherryIN thinking only when present (empty signature: %s)', async (hasThinking) => {
-  let body: { messages: Array<{ role: string; content: unknown[] }> } | undefined
-  const server = createServer(async (req, res) => {
-    let raw = ''
-    for await (const chunk of req) raw += chunk
-    body = JSON.parse(raw)
-    const events = [
-      {
-        type: 'message_start',
-        message: {
-          id: 'msg_gateway_answer',
-          type: 'message',
-          role: 'assistant',
-          model: 'cherryin:anthropic/claude-sonnet-4.6',
-          content: [],
-          usage: { input_tokens: 10, output_tokens: 0 }
-        }
-      },
-      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Read confirmed' } },
-      { type: 'content_block_stop', index: 0 },
-      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } },
-      { type: 'message_stop' }
-    ]
-    res.writeHead(200, { 'content-type': 'text/event-stream' })
-    res.end(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''))
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  onTestFinished(() => {
-    server.closeAllConnections()
-    server.close()
-  })
-  const address = server.address()
-  if (!address || typeof address === 'string') throw new Error('No test listener')
-  gateway.baseUrl = `http://127.0.0.1:${address.port}`
-  const provider = ProviderSchema.parse({
-    id: 'cherryin',
-    name: 'CherryIN',
-    reportsActualCost: false,
-    isEnabled: true,
-    apiKeys: [],
-    authType: 'api-key',
-    settings: {}
-  })
-  const model = ModelSchema.parse({
-    id: 'cherryin::anthropic/claude-sonnet-4.6',
-    providerId: 'cherryin',
-    name: 'Claude Sonnet 4.6',
-    apiModelId: 'anthropic/claude-sonnet-4.6',
-    endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
-    capabilities: [],
-    isEnabled: true,
-    isHidden: false,
-    supportsStreaming: true
-  })
-  registerGatewayModels(provider, [model])
-  const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
-  const answer = await binding.modelRuntime
-    .streamSimple(
-      binding.model,
-      normalizeContext({
-        messages: [
-          { role: 'user', content: 'Read facts.txt', timestamp: 1 },
-          {
+it.each([
+  { providerId: 'cherryin', presetProviderId: undefined, hasThinking: false },
+  { providerId: 'cherryin', presetProviderId: undefined, hasThinking: true },
+  { providerId: 'copied-cherryin', presetProviderId: 'cherryin', hasThinking: false },
+  { providerId: 'copied-cherryin', presetProviderId: 'cherryin', hasThinking: true }
+])(
+  'replays CherryIN thinking only when present ($providerId, empty signature: $hasThinking)',
+  async ({ providerId, presetProviderId, hasThinking }) => {
+    let body: { messages: Array<{ role: string; content: unknown[] }> } | undefined
+    const server = createServer(async (req, res) => {
+      let raw = ''
+      for await (const chunk of req) raw += chunk
+      body = JSON.parse(raw)
+      const events = [
+        {
+          type: 'message_start',
+          message: {
+            id: 'msg_gateway_answer',
+            type: 'message',
             role: 'assistant',
-            api: 'anthropic-messages',
-            provider: 'cherryin',
-            model: binding.model.id,
-            responseId: 'msg_gateway_generated_id',
-            content: [
-              ...(hasThinking ? [{ type: 'thinking' as const, thinking: 'Read the file', thinkingSignature: '' }] : []),
-              { type: 'toolCall', id: 'call_read', name: 'read', arguments: { path: 'facts.txt' } }
-            ],
-            stopReason: 'toolUse',
-            timestamp: 2,
-            usage: {
-              input: 10,
-              output: 2,
-              totalTokens: 12,
-              cacheRead: 0,
-              cacheWrite: 0,
-              cost: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 }
-            }
-          },
-          {
-            role: 'toolResult',
-            toolCallId: 'call_read',
-            toolName: 'read',
-            content: [{ type: 'text', text: 'Orchard' }],
-            isError: false,
-            timestamp: 3
+            model: 'cherryin:anthropic/claude-sonnet-4.6',
+            content: [],
+            usage: { input_tokens: 10, output_tokens: 0 }
           }
-        ]
-      })
-    )
-    .result()
-  expect(answer.stopReason, answer.errorMessage).toBe('stop')
-  expect(body?.messages.find((message) => message.role === 'assistant')?.content).toEqual([
-    ...(hasThinking ? [{ type: 'thinking', thinking: 'Read the file', signature: '' }] : []),
-    { type: 'tool_use', id: 'call_read', name: 'read', input: { path: 'facts.txt' } }
-  ])
-})
+        },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Read confirmed' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } },
+        { type: 'message_stop' }
+      ]
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.end(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''))
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    onTestFinished(() => {
+      server.closeAllConnections()
+      server.close()
+    })
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('No test listener')
+    gateway.baseUrl = `http://127.0.0.1:${address.port}`
+    const provider = ProviderSchema.parse({
+      id: providerId,
+      ...(presetProviderId ? { presetProviderId } : {}),
+      name: 'CherryIN',
+      reportsActualCost: false,
+      isEnabled: true,
+      apiKeys: [],
+      authType: 'api-key',
+      settings: {},
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://open.cherryin.net' }
+      }
+    })
+    const model = ModelSchema.parse({
+      id: `${providerId}::anthropic/claude-sonnet-4.6`,
+      providerId,
+      name: 'Claude Sonnet 4.6',
+      apiModelId: 'anthropic/claude-sonnet-4.6',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      capabilities: [],
+      isEnabled: true,
+      isHidden: false,
+      supportsStreaming: true
+    })
+    registerGatewayModels(provider, [model])
+    const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
+    const answer = await binding.modelRuntime
+      .streamSimple(
+        binding.model,
+        normalizeContext({
+          messages: [
+            { role: 'user', content: 'Read facts.txt', timestamp: 1 },
+            {
+              role: 'assistant',
+              api: 'anthropic-messages',
+              provider: providerId,
+              model: binding.model.id,
+              responseId: 'msg_gateway_generated_id',
+              content: [
+                ...(hasThinking
+                  ? [{ type: 'thinking' as const, thinking: 'Read the file', thinkingSignature: '' }]
+                  : []),
+                { type: 'toolCall', id: 'call_read', name: 'read', arguments: { path: 'facts.txt' } }
+              ],
+              stopReason: 'toolUse',
+              timestamp: 2,
+              usage: {
+                input: 10,
+                output: 2,
+                totalTokens: 12,
+                cacheRead: 0,
+                cacheWrite: 0,
+                cost: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 }
+              }
+            },
+            {
+              role: 'toolResult',
+              toolCallId: 'call_read',
+              toolName: 'read',
+              content: [{ type: 'text', text: 'Orchard' }],
+              isError: false,
+              timestamp: 3
+            }
+          ]
+        })
+      )
+      .result()
+    expect(answer.stopReason, answer.errorMessage).toBe('stop')
+    expect(body?.messages.find((message) => message.role === 'assistant')?.content).toEqual([
+      ...(hasThinking ? [{ type: 'thinking', thinking: 'Read the file', signature: '' }] : []),
+      { type: 'tool_use', id: 'call_read', name: 'read', input: { path: 'facts.txt' } }
+    ])
+  }
+)
 
 it('switches a plain-reasoning DeepSeek tool continuation to Anthropic while pinning signed continuations', async () => {
   const provider = ProviderSchema.parse({
@@ -1030,4 +1170,90 @@ it('switches a plain-reasoning DeepSeek tool continuation to Anthropic while pin
   await thirdBinding.modelRuntime.completeSimple(thirdBinding.model, multiStepContext)
   expect(gateway.requests).toHaveLength(1)
   expect(gateway.requests[0].body).toMatchObject({ model: 'switch-fixture:deepseek-flash' })
+})
+
+it('enables allowEmptySignature for non-Claude Anthropic models while keeping Claude protected, and enables DeepSeek openai-completions reasoning_content', async () => {
+  const deepseekProvider = ProviderSchema.parse({
+    id: 'deepseek',
+    name: 'DeepSeek',
+    reportsActualCost: false,
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://api.deepseek.com',
+        adapterFamily: 'deepseek'
+      },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+        baseUrl: 'https://api.deepseek.com/anthropic',
+        adapterFamily: 'anthropic'
+      }
+    }
+  })
+  const deepseekAnthropicModel = ModelSchema.parse({
+    id: 'deepseek::deepseek-flash',
+    providerId: 'deepseek',
+    apiModelId: 'deepseek-flash',
+    name: 'DeepSeek Flash',
+    capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true
+  })
+  const deepseekChatOnlyModel = ModelSchema.parse({
+    id: 'deepseek::deepseek-chat',
+    providerId: 'deepseek',
+    apiModelId: 'deepseek-chat',
+    name: 'DeepSeek Chat',
+    capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true
+  })
+  const anthropicProvider = ProviderSchema.parse({
+    id: 'anthropic',
+    name: 'Anthropic',
+    reportsActualCost: false,
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+        baseUrl: 'https://api.anthropic.com/v1',
+        adapterFamily: 'anthropic'
+      }
+    }
+  })
+  const claudeModel = ModelSchema.parse({
+    id: 'anthropic::claude-sonnet-4-6',
+    providerId: 'anthropic',
+    apiModelId: 'claude-sonnet-4-6',
+    name: 'Claude Sonnet 4.6',
+    capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+    endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true
+  })
+
+  const dsAnthropic = await createPiGatewayModelBinding({ sessionId: 's1' }, deepseekProvider, deepseekAnthropicModel)
+  expect(dsAnthropic.model.api).toBe('anthropic-messages')
+  expect((dsAnthropic.model.compat as Record<string, unknown> | undefined)?.allowEmptySignature).toBe(true)
+
+  const dsChat = await createPiGatewayModelBinding({ sessionId: 's2' }, deepseekProvider, deepseekChatOnlyModel)
+  expect(dsChat.model.api).toBe('openai-completions')
+  expect(
+    (dsChat.model.compat as Record<string, unknown> | undefined)?.requiresReasoningContentOnAssistantMessages
+  ).toBe(true)
+
+  const claude = await createPiGatewayModelBinding({ sessionId: 's3' }, anthropicProvider, claudeModel)
+  expect(claude.model.api).toBe('anthropic-messages')
+  expect((claude.model.compat as Record<string, unknown> | undefined)?.allowEmptySignature).toBeUndefined()
 })

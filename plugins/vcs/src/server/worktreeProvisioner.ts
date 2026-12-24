@@ -8,6 +8,7 @@ import { PluginError } from '@cherrystudio/plugin-sdk'
 import type { ServerPluginLogger } from '@cherrystudio/plugin-sdk/server'
 import type {
   AgentWorkspaceProvisioner,
+  WorkspaceEnvironmentProgress,
   WorkspaceEnvironmentReleaseOption,
   WorkspaceEnvironmentReleaseRisk
 } from '@cherrystudio/plugin-sdk/server/agent'
@@ -16,6 +17,86 @@ import { gitWorktreeHeadMoved, gitWorktreeId, type VcsFetchSource } from '../con
 import { type Git, GitCommandError } from './git'
 import { currentHeadRef, readRepo } from './repo'
 import { DEFAULT_VCS_SETTINGS, resolveWorktreesRoot, type VcsPluginSettings } from './settings'
+
+// Reconstruct known Git diagnostics. Remote messages, paths, ref names and commit subjects can contain secrets.
+function reportGitOutput(stageKey: string, report: (progress: WorkspaceEnvironmentProgress) => void) {
+  let lastPercent = -1
+  let lastPhase = ''
+  let lastError: string | undefined
+  return (line: string) => {
+    const progress =
+      /^(Receiving objects|Resolving deltas|Updating files|Checking out files|Filtering content):\s*\d+% \((\d+)\/(\d+)\)/.exec(
+        line
+      )
+    if (progress) {
+      const [, phase, count, size] = progress
+      const completed = Number(count)
+      const total = Number(size)
+      if (!Number.isSafeInteger(total) || total < 1 || completed > total) return
+      const percent = Math.floor((100 * completed) / total)
+      if (lastPhase === phase && lastPercent === percent) return
+      lastPercent = percent
+      lastPhase = phase
+      report({ stageKey, completed, total, logLine: `${phase}: ${percent}% (${completed}/${total})` })
+      return
+    }
+    const head = /^HEAD is now at ([0-9a-f]{7,64})\b/.exec(line)
+    if (head) report({ stageKey, logLine: `HEAD is now at ${head[1]}` })
+    else if (line.startsWith('Preparing worktree')) report({ stageKey, logLine: 'Preparing worktree' })
+    else if (/^(fatal|error):/.test(line)) {
+      const reason =
+        /No space left on device|Permission denied|Authentication failed|Could not resolve host|Connection timed out|not a git repository|already checked out|smudge filter lfs failed/i.exec(
+          line
+        )
+      const logLine = reason
+        ? `Git: ${reason[0]}`
+        : /external filter |smudge filter /i.test(line)
+          ? 'Git: checkout filter failed'
+          : 'Git: command failed'
+      if (lastError === logLine) return
+      lastError = logLine
+      report({ stageKey, logLine })
+    }
+  }
+}
+
+async function reportSubmodules(
+  git: Git,
+  cwd: string,
+  signal: AbortSignal,
+  report: (progress: WorkspaceEnvironmentProgress) => void
+) {
+  const manifest = await lstat(path.join(cwd, '.gitmodules')).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined
+    return null
+  })
+  if (manifest === undefined) return
+  const stageKey = 'worktree.progress.submodules'
+  report({ stageKey, logLine: 'git submodule status --recursive' })
+  try {
+    if (!manifest?.isFile()) throw new Error('Invalid submodule manifest')
+    const status = await git.run(['submodule', 'status', '--recursive'], {
+      cwd,
+      signal,
+      timeoutMs: 15000,
+      skipHooks: true
+    })
+    const entries = status.split('\n').filter(Boolean)
+    const count = (prefix: string) => entries.filter((line) => line.startsWith(prefix)).length
+    report({
+      stageKey,
+      warningKey: entries.some((line) => line[0] !== ' ') ? 'worktree.progress.submodules_warning' : undefined,
+      logLine: `Submodules: ${entries.length}, uninitialized: ${count('-')}, mismatched: ${count('+')}, conflicts: ${count('U')}`
+    })
+  } catch (error) {
+    if (signal.aborted) throw error
+    report({
+      stageKey,
+      warningKey: 'worktree.progress.submodules_warning',
+      logLine: 'git submodule status: inspection failed'
+    })
+  }
+}
 
 export const BRANCH_SOURCE_REMOTE_CONFIG_KEY = 'cherrySourceRemote'
 export const BRANCH_SOURCE_REF_CONFIG_KEY = 'cherrySourceRef'
@@ -87,6 +168,71 @@ async function clearFetchSource(state: WorktreeState, run: (args: readonly strin
 
 const DELETE_BRANCH_OPTION = 'deleteBranch'
 
+export interface RemoteStartSource {
+  readonly remote: string
+  readonly ref: string
+}
+
+function stripLocalRef(ref: string | null): string | null {
+  if (!ref) return null
+  return ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref
+}
+
+/** Resolves the remote branch a new worktree session should fetch when starting from remote. */
+export async function resolveRemoteStartSource(
+  git: Git,
+  cwd: string,
+  signal?: AbortSignal
+): Promise<RemoteStartSource | null> {
+  const branch = stripLocalRef(await currentHeadRef(git, cwd, signal))
+  if (branch) {
+    const [remote, merge] = await Promise.all([
+      git
+        .run(['config', '--get', `branch.${branch}.remote`], { cwd, signal })
+        .then((out) => out.trim())
+        .catch(() => ''),
+      git
+        .run(['config', '--get', `branch.${branch}.merge`], { cwd, signal })
+        .then((out) => out.trim())
+        .catch(() => '')
+    ])
+    if (remote && remote !== '.' && merge.startsWith('refs/heads/')) return { remote, ref: merge }
+  }
+  const remotes: string[] = await git
+    .run(['remote'], { cwd, signal })
+    .then((out) =>
+      out
+        .split(/\r?\n/)
+        .map((name) => name.trim())
+        .filter(Boolean)
+    )
+    .catch((): string[] => [])
+  const ordered: string[] = remotes.includes('origin')
+    ? ['origin', ...remotes.filter((name) => name !== 'origin')]
+    : remotes
+  for (const remote of ordered) {
+    const target = await git
+      .run(['symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`], { cwd, signal })
+      .then((out) => out.trim())
+      .catch(() => '')
+    const prefix = `refs/remotes/${remote}/`
+    if (target.startsWith(prefix) && target.length > prefix.length) {
+      return { remote, ref: `refs/heads/${target.slice(prefix.length)}` }
+    }
+    for (const candidate of ['main', 'master']) {
+      if (
+        await git.succeeds(['show-ref', '--verify', '--quiet', `refs/remotes/${remote}/${candidate}`], {
+          cwd,
+          signal
+        })
+      ) {
+        return { remote, ref: `refs/heads/${candidate}` }
+      }
+    }
+  }
+  return null
+}
+
 /**
  * Isolated Git worktree for one Agent Session: a new (or existing, not
  * checked-out) branch under the configured worktree storage root, removed
@@ -98,8 +244,10 @@ export function createWorktreeProvisioner(deps: {
   readonly legacyWorktreesRoot?: string
   readonly logger: ServerPluginLogger
   readonly getSettings?: () => Promise<VcsPluginSettings>
+  readonly readProjectMode?: (workspaceId: string) => Promise<'current' | 'worktree'>
+  readonly writeProjectMode?: (workspaceId: string, mode: 'current' | 'worktree') => Promise<'current' | 'worktree'>
 }): AgentWorkspaceProvisioner<WorktreeOptions, WorktreeState> {
-  const { git, worktreesRoot, legacyWorktreesRoot, logger, getSettings } = deps
+  const { git, worktreesRoot, legacyWorktreesRoot, logger, getSettings, readProjectMode, writeProjectMode } = deps
   const loadSettings = () => (getSettings ? getSettings() : Promise.resolve(DEFAULT_VCS_SETTINGS))
 
   return {
@@ -113,7 +261,18 @@ export function createWorktreeProvisioner(deps: {
       return repo !== null && (await git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: repo.root }))
     },
 
+    async getSessionDefault({ workspaceId }) {
+      if (!readProjectMode) return null
+      return (await readProjectMode(workspaceId)) === 'worktree' ? {} : null
+    },
+
+    async setSessionDefault({ workspaceId, options }) {
+      if (!writeProjectMode) return
+      await writeProjectMode(workspaceId, options === null ? 'current' : 'worktree')
+    },
+
     async provision({ parentPath, options, source, onProgress }, { signal }) {
+      onProgress({ stageKey: 'worktree.progress.preparing' })
       const repo = await readRepo(git, parentPath, signal)
       if (!repo) throw new Error(`Not a Git repository: ${parentPath}`)
       const cwd = repo.root
@@ -133,20 +292,29 @@ export function createWorktreeProvisioner(deps: {
 
       const sourceDirectory = source?.workingDirectory ?? cwd
       let baseRef: string
-      let fetchRemoteUsed: string | undefined
+      let fetchRemoteUsed = options.fetchRemote
+      let fetchRefUsed = options.fetchRef
       let tempFetchRef: string | null = null
       try {
-        if (options.fetchRef) {
-          const remote = options.fetchRemote || 'origin'
+        if (!fetchRefUsed && !options.baseRef && !source && settings.worktreeStartFromRemote) {
+          const remoteStart = await resolveRemoteStartSource(git, sourceDirectory, signal)
+          if (remoteStart) {
+            fetchRemoteUsed = remoteStart.remote
+            fetchRefUsed = remoteStart.ref
+          }
+        }
+        if (fetchRefUsed) {
+          const remote = fetchRemoteUsed || 'origin'
           assertSafeFetchArg(remote, 'fetchRemote')
-          assertSafeFetchArg(options.fetchRef, 'fetchRef')
+          assertSafeFetchArg(fetchRefUsed, 'fetchRef')
           fetchRemoteUsed = remote
           // Fetch into a per-operation temp ref so concurrent fetches cannot overwrite FETCH_HEAD.
           tempFetchRef = `refs/cherry/fetch/${randomBytes(12).toString('hex')}`
-          onProgress({ stageKey: 'worktree.progress.fetching' })
-          await git.run(['fetch', '--no-tags', remote, `+${options.fetchRef}:${tempFetchRef}`], {
+          onProgress({ stageKey: 'worktree.progress.fetching', logLine: 'git fetch --no-tags --progress' })
+          await git.run(['fetch', '--no-tags', '--progress', remote, `+${fetchRefUsed}:${tempFetchRef}`], {
             cwd,
             signal,
+            onOutputLine: reportGitOutput('worktree.progress.fetching', onProgress),
             timeoutMs: 120_000
           })
           baseRef = (
@@ -167,7 +335,7 @@ export function createWorktreeProvisioner(deps: {
         if (options.expectedCommitOid && baseCommitOid.toLowerCase() !== options.expectedCommitOid.toLowerCase()) {
           throw new PluginError(
             gitWorktreeHeadMoved,
-            `Fetched ref "${options.fetchRef ?? baseRef}" resolved to ${baseCommitOid}, expected ${options.expectedCommitOid}`,
+            `Fetched ref "${fetchRefUsed ?? baseRef}" resolved to ${baseCommitOid}, expected ${options.expectedCommitOid}`,
             { outcome: 'response-received' }
           )
         }
@@ -178,8 +346,8 @@ export function createWorktreeProvisioner(deps: {
           settings.worktreeBranchPrefix,
           signal,
           {
-            forceNew: Boolean(options.fetchRef),
-            allowFallback: Boolean(options.fetchRef) || Boolean(options.allowBranchFallback)
+            forceNew: Boolean(fetchRefUsed),
+            allowFallback: Boolean(fetchRefUsed) || Boolean(options.allowBranchFallback)
           }
         )
 
@@ -203,7 +371,7 @@ export function createWorktreeProvisioner(deps: {
           branch,
           baseRef,
           branchCreatedByCherry: false,
-          ...(fetchRemoteUsed && options.fetchRef ? { fetchRemote: fetchRemoteUsed, fetchRef: options.fetchRef } : {}),
+          ...(fetchRemoteUsed && fetchRefUsed ? { fetchRemote: fetchRemoteUsed, fetchRef: fetchRefUsed } : {}),
           managedRoot: canonicalWorktreesRoot
         }
         try {
@@ -221,13 +389,16 @@ export function createWorktreeProvisioner(deps: {
             state.branchCreatedByCherry = true
             state.createdBranchOid = baseCommitOid
             await journal?.checkpoint(state)
-            onProgress({ stageKey: 'worktree.progress.creating' })
-            await git.run(['worktree', 'add', worktreePath, branch], {
-              skipHooks: true,
-              cwd,
-              signal,
-              timeoutMs: 120_000
-            })
+          }
+          onProgress({ stageKey: 'worktree.progress.creating', logLine: 'git worktree add' })
+          await git.run(['worktree', 'add', worktreePath, branch], {
+            skipHooks: true,
+            cwd,
+            signal,
+            timeoutMs: 120_000,
+            onOutputLine: reportGitOutput('worktree.progress.creating', onProgress)
+          })
+          if (created) {
             const [checkedOutOid, checkedOutRef] = await Promise.all([
               git.run(['rev-parse', '--verify', 'HEAD'], { cwd: worktreePath, signal }).then((out) => out.trim()),
               currentHeadRef(git, worktreePath, signal)
@@ -237,25 +408,18 @@ export function createWorktreeProvisioner(deps: {
                 `Branch "${branch}" changed concurrently during worktree creation (expected ${baseCommitOid}, got ${checkedOutOid})`
               )
             }
-            if (fetchRemoteUsed && options.fetchRef) {
+            if (fetchRemoteUsed && fetchRefUsed) {
               await git.run(
                 ['config', '--local', '--', `branch.${branch}.${BRANCH_SOURCE_REMOTE_CONFIG_KEY}`, fetchRemoteUsed],
                 { cwd, signal, timeoutMs: 30_000 }
               )
               await git.run(
-                ['config', '--local', '--', `branch.${branch}.${BRANCH_SOURCE_REF_CONFIG_KEY}`, options.fetchRef],
+                ['config', '--local', '--', `branch.${branch}.${BRANCH_SOURCE_REF_CONFIG_KEY}`, fetchRefUsed],
                 { cwd, signal, timeoutMs: 30_000 }
               )
             }
-          } else {
-            onProgress({ stageKey: 'worktree.progress.creating' })
-            await git.run(['worktree', 'add', worktreePath, branch], {
-              skipHooks: true,
-              cwd,
-              signal,
-              timeoutMs: 120_000
-            })
           }
+          await reportSubmodules(git, worktreePath, signal, onProgress)
         } catch (error) {
           // Fork cleanup belongs to the host, which can prove ownership even after a restart.
           if (source) throw error
@@ -346,12 +510,13 @@ export function createWorktreeProvisioner(deps: {
       } else if (pathState === 'directory') {
         const runWorktreeGit = (args: readonly string[]) => git.run(args, { cwd: worktreePath, signal })
         const runWorktreeGitSucceeds = (args: readonly string[]) => git.succeeds(args, { cwd: worktreePath, signal })
-        const [{ changed }, submodules, retainedBaseRef] = await Promise.all([
+        const [{ changed }, submodules, retainedBaseRef, headRef] = await Promise.all([
           runWorktreeGit(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none']).then(
             parseStatus
           ),
           inspectSubmodules(git, worktreePath, signal),
-          resolveRetainedBranchOrRemoteRef(runWorktreeGit, runWorktreeGitSucceeds, state.baseRef, state.branch)
+          resolveRetainedBranchOrRemoteRef(runWorktreeGit, runWorktreeGitSucceeds, state.baseRef, state.branch),
+          currentHeadRef(git, worktreePath, signal)
         ])
         if (changed > 0) risks.push({ messageKey: 'worktree.risk.uncommitted', params: { count: changed } })
         if (submodules.count > 0) {
@@ -359,19 +524,48 @@ export function createWorktreeProvisioner(deps: {
         } else if (submodules.inspectionFailed) {
           risks.push({ messageKey: 'worktree.risk.submodules_unknown' })
         }
-        const reachable = await isCommitReachableFromRetainedRef(
+        const tipsToCheck: UnpushedTip[] = [{ tipRef: 'HEAD', upstreamRef: '@{upstream}' }]
+        const stateBranchRef = `refs/heads/${state.branch}`
+        if (
+          state.branchCreatedByCherry &&
+          headRef !== stateBranchRef &&
+          (await runWorktreeGitSucceeds(['show-ref', '--verify', '--quiet', stateBranchRef]))
+        ) {
+          tipsToCheck.push({ tipRef: stateBranchRef, upstreamRef: `${state.branch}@{upstream}` })
+        }
+        const unpushed = await findUnpushedCount(
           runWorktreeGit,
           runWorktreeGitSucceeds,
-          'HEAD',
-          state.branch,
+          tipsToCheck,
           retainedBaseRef,
-          '@{upstream}'
+          state.branch
         )
-        const unpushed = reachable
-          ? 0
-          : Math.max(1, await countUnpushed(git, worktreePath, retainedBaseRef, state.branch, signal))
         if (unpushed > 0) risks.push({ messageKey: 'worktree.risk.unpushed', params: { count: unpushed } })
         branchIsSafe = risks.length === 0
+      } else if (state.branchCreatedByCherry) {
+        const repoTarget = await resolveRepoRunTarget(state, signal)
+        if (repoTarget) {
+          const runRepoGit = (args: readonly string[]) => runInRepoTarget(state, repoTarget, args, signal)
+          const runRepoGitSucceeds = (args: readonly string[]) =>
+            runInRepoTargetSucceeds(state, repoTarget, args, signal)
+          const stateBranchRef = `refs/heads/${state.branch}`
+          if (await runRepoGitSucceeds(['show-ref', '--verify', '--quiet', stateBranchRef])) {
+            const retainedBaseRef = await resolveRetainedBranchOrRemoteRef(
+              runRepoGit,
+              runRepoGitSucceeds,
+              state.baseRef,
+              state.branch
+            )
+            const unpushed = await findUnpushedCount(
+              runRepoGit,
+              runRepoGitSucceeds,
+              [{ tipRef: stateBranchRef, upstreamRef: `${state.branch}@{upstream}` }],
+              retainedBaseRef,
+              state.branch
+            )
+            if (unpushed > 0) risks.push({ messageKey: 'worktree.risk.unpushed', params: { count: unpushed } })
+          }
+        }
       }
       const defaultChecked =
         settings.worktreeDeleteBranchDefault === 'always'
@@ -454,18 +648,70 @@ export function createWorktreeProvisioner(deps: {
     throw new Error(`Refusing to remove a worktree outside ${activeWorktreesRoot}: ${worktreePath}`)
   }
 
-  /** Runs in the main checkout, or against the shared `.git` directory once that checkout is gone. */
-  async function runInRepo(state: WorktreeState, args: readonly string[]): Promise<string> {
-    if (await isDirectory(state.repoRoot)) return git.run(args, { cwd: state.repoRoot, timeoutMs: 120_000 })
-    if (await isDirectory(state.commonDir)) {
-      return git.run([`--git-dir=${state.commonDir}`, ...args], { cwd: state.commonDir, timeoutMs: 120_000 })
+  /** Resolves whether commands can run in `state.repoRoot` (verified against `state.commonDir`) or must fall back to `state.commonDir`. */
+  async function resolveRepoRunTarget(
+    state: WorktreeState,
+    signal?: AbortSignal
+  ): Promise<'repoRoot' | 'commonDir' | null> {
+    if (await isDirectory(state.repoRoot)) {
+      try {
+        const rawCommonDir = (
+          await git.run(['rev-parse', '--git-common-dir'], { cwd: state.repoRoot, signal, timeoutMs: 120_000 })
+        ).replace(/\r?\n$/, '')
+        if (rawCommonDir) {
+          const [actualCommonDir, expectedCommonDir] = await Promise.all([
+            canonicalizePath(path.resolve(state.repoRoot, rawCommonDir)),
+            canonicalizePath(state.commonDir)
+          ])
+          if (path.relative(actualCommonDir, expectedCommonDir) === '') return 'repoRoot'
+        }
+      } catch (error) {
+        if (!(error instanceof GitCommandError && error.exitCode !== null)) throw error
+      }
     }
-    throw new Error(`Shared Git directory not found: ${state.commonDir}`)
+    if (await isDirectory(state.commonDir)) return 'commonDir'
+    return null
   }
 
-  async function runInRepoSucceeds(state: WorktreeState, args: readonly string[]): Promise<boolean> {
+  function runInRepoTarget(
+    state: WorktreeState,
+    target: 'repoRoot' | 'commonDir',
+    args: readonly string[],
+    signal?: AbortSignal
+  ): Promise<string> {
+    if (target === 'repoRoot') return git.run(args, { cwd: state.repoRoot, signal, timeoutMs: 120_000 })
+    return git.run([`--git-dir=${state.commonDir}`, ...args], { cwd: state.commonDir, signal, timeoutMs: 120_000 })
+  }
+
+  async function runInRepoTargetSucceeds(
+    state: WorktreeState,
+    target: 'repoRoot' | 'commonDir',
+    args: readonly string[],
+    signal?: AbortSignal
+  ): Promise<boolean> {
     try {
-      await runInRepo(state, args)
+      await runInRepoTarget(state, target, args, signal)
+      return true
+    } catch (error) {
+      if (error instanceof GitCommandError && error.exitCode !== null) return false
+      throw error
+    }
+  }
+
+  /** Runs in the main checkout, or against the shared `.git` directory once that checkout is gone or invalid. */
+  async function runInRepo(state: WorktreeState, args: readonly string[], signal?: AbortSignal): Promise<string> {
+    const target = await resolveRepoRunTarget(state, signal)
+    if (!target) throw new Error(`Shared Git directory not found: ${state.commonDir}`)
+    return runInRepoTarget(state, target, args, signal)
+  }
+
+  async function runInRepoSucceeds(
+    state: WorktreeState,
+    args: readonly string[],
+    signal?: AbortSignal
+  ): Promise<boolean> {
+    try {
+      await runInRepo(state, args, signal)
       return true
     } catch (error) {
       if (error instanceof GitCommandError && error.exitCode !== null) return false
@@ -490,7 +736,8 @@ function assertSafeFetchArg(value: string, label: string): void {
 }
 
 async function listLocalBranches(git: Git, cwd: string, signal: AbortSignal): Promise<readonly string[]> {
-  const out = await git.run(['for-each-ref', '--format=%(refname:short)', 'refs/heads'], { cwd, signal })
+  // Strip `refs/heads/` directly; `%(refname:short)` prepends `heads/` when a tag shares the branch name.
+  const out = await git.run(['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads'], { cwd, signal })
   return out
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -715,29 +962,79 @@ async function isCommitReachableFromRetainedRef(
   return false
 }
 
-async function countUnpushed(
-  git: Git,
-  cwd: string,
-  retainedBaseRef: string | null,
-  stateBranch: string,
-  signal: AbortSignal
-): Promise<number> {
-  const candidates: Array<readonly string[]> = [['rev-list', '--count', '@{upstream}..HEAD']]
-  if (retainedBaseRef !== null) {
-    candidates.push(['rev-list', '--count', `${retainedBaseRef}..HEAD`])
-  } else {
-    // `--exclude` before `--branches` matches short branch names and spares remote-tracking refs.
-    candidates.push(['rev-list', '--count', 'HEAD', '--not', `--exclude=${stateBranch}`, '--branches', '--remotes'])
+interface UnpushedTip {
+  readonly tipRef: string
+  readonly upstreamRef: string
+}
+
+async function resolveCommitOid(
+  runGit: (args: readonly string[]) => Promise<string>,
+  ref: string
+): Promise<string | null> {
+  try {
+    const oid = (await runGit(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])).trim()
+    return oid || null
+  } catch (error) {
+    if (error instanceof GitCommandError && error.exitCode !== null) return null
+    throw error
   }
-  for (const args of candidates) {
+}
+
+async function findUnpushedCount(
+  runGit: (args: readonly string[]) => Promise<string>,
+  runGitSucceeds: (args: readonly string[]) => Promise<boolean>,
+  tips: readonly UnpushedTip[],
+  retainedBaseRef: string | null,
+  stateBranch: string
+): Promise<number> {
+  const reachability = await Promise.all(
+    tips.map((tip) =>
+      isCommitReachableFromRetainedRef(
+        runGit,
+        runGitSucceeds,
+        tip.tipRef,
+        stateBranch,
+        retainedBaseRef,
+        tip.upstreamRef
+      )
+    )
+  )
+  const unreachableTips = tips.filter((_, index) => !reachability[index])
+  if (unreachableTips.length === 0) return 0
+  return Math.max(1, await countUnpushed(runGit, unreachableTips, retainedBaseRef, stateBranch))
+}
+
+async function countUnpushed(
+  runGit: (args: readonly string[]) => Promise<string>,
+  tips: readonly UnpushedTip[],
+  retainedBaseRef: string | null,
+  stateBranch: string
+): Promise<number> {
+  const [resolvedTips, resolvedUpstreams] = await Promise.all([
+    Promise.all(tips.map((tip) => resolveCommitOid(runGit, tip.tipRef))),
+    Promise.all(tips.map((tip) => resolveCommitOid(runGit, tip.upstreamRef)))
+  ])
+  const validTips = resolvedTips.filter((oid): oid is string => oid !== null)
+  const validUpstreams = resolvedUpstreams.filter((oid): oid is string => oid !== null)
+  if (validTips.length > 0) {
+    // `--exclude` before `--branches` matches short branch names and spares remote-tracking refs.
+    const exclusions = [
+      ...(retainedBaseRef !== null ? [retainedBaseRef] : []),
+      `--exclude=${stateBranch}`,
+      '--branches',
+      '--remotes'
+    ]
     try {
-      const count = Number.parseInt((await git.run(args, { cwd, signal })).trim(), 10)
+      const count = Number.parseInt(
+        (await runGit(['rev-list', '--count', ...validTips, '--not', ...validUpstreams, ...exclusions])).trim(),
+        10
+      )
       if (Number.isFinite(count) && count > 0) return count
     } catch (error) {
       if (!(error instanceof GitCommandError)) throw error
     }
   }
-  // Neither upstream nor another retained branch contains HEAD: treat the branch as holding unpushed work.
+  // Neither upstream nor another retained branch contains the unreachable tip(s): treat as holding unpushed work.
   return 1
 }
 

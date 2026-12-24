@@ -43,19 +43,23 @@
   }
 }
 
-@layer components {
-  .agent-toolbar-group {
-    @apply inline-flex h-7 shrink-0 items-center rounded-xl border border-border/60 bg-card/80 backdrop-blur-md transition-colors;
-    corner-shape: superellipse(1.35);
-
-    &:has(button:enabled:hover, :focus-visible) {
-      @apply border-border-strong/60 bg-card/95;
-    }
-  }
-}
-
 /* Let the Electron window surface control the document background. */
 @layer app {
+  .window-dialog-backdrop {
+    @apply bg-card/45;
+  }
+
+  /* Blur the window content directly so transparent windows don't show unfiltered text through the overlay. */
+  body:has(> .window-dialog-backdrop[data-state='open']) > #root {
+    @apply blur-lg;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    body:has(> .window-dialog-backdrop) > #root {
+      transition: filter 200ms ease-out;
+    }
+  }
+
   [data-ui~='file-preview.view'] {
     --file-preview-bottom-inset: var(--chat-composer-inset, 0px);
   }

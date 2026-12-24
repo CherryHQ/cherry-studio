@@ -232,7 +232,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       config: this.config,
       headless,
       signal,
-      isReadOnly: () => this.effectivePermissionMode === 'plan'
+      permissionMode: () => this.effectivePermissionMode
     })
     signal.throwIfAborted()
     this.processDiagnostics = createClaudeCodeProcessDiagnostics()
@@ -314,6 +314,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
         const answer = await this.approve(options.toolUseID, name, input, options.signal, {
           canonicalTool: projectBuiltinToolCall(name, input) ?? projectClaudeToolCall(name, input),
           approval: {
+            acceptsDenialReason: true,
             options: [
               { optionId: 'allow', decision: 'accept' as const, label: 'allow' as const, name: 'Allow' },
               {
@@ -526,7 +527,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
           nativeSessionId: message.session_id,
           model,
           reportedAt: Date.now(),
-          correlation: 'unknown',
+          correlation: this.modelBinding ? 'gateway' : 'unknown',
           usage: {
             inputTokens,
             outputTokens,

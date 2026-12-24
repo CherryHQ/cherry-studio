@@ -1,4 +1,4 @@
-import { Bot, CircleSlash, Folder, TextQuote, X } from 'lucide-react'
+import { Bot, CircleSlash, TextQuote, X } from 'lucide-react'
 import type { Dispatch, FC, ReactNode, SetStateAction } from 'react'
 import { useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -14,6 +14,7 @@ import {
 } from '@renderer/components/composer/quoteToken'
 import type { ComposerDraftToken, ComposerSerializedDraft } from '@renderer/components/composer/tokens'
 import { createQuoteToken } from '@renderer/components/composer/variants/shared/composerQuote'
+import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useSelectionAgents } from '@renderer/hooks/useSelectionAgents'
 import { ClaudeCodeDownloadStatus } from '@renderer/pages/agents/ClaudeCodeDownloadStatus'
@@ -131,7 +132,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
                 alt=""
                 size={18}
                 className="rounded-sm object-cover"
-                fallback={getAgentAvatarFromConfiguration(agent.configuration)}
+                fallback={getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)}
               />
             </span>
           ) : (
@@ -146,7 +147,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
           workspaceId === null ? (
             <CircleSlash className="size-3.5 text-muted-foreground" />
           ) : (
-            <Folder className="size-3.5 text-muted-foreground" />
+            <WorkspaceIcon icon={workspace?.icon} size={14} className="text-muted-foreground" />
           )
         }
         label={

@@ -67,6 +67,50 @@ function renderController(initialScopeKey = 'topic-a', onError?: (error: unknown
 describe('useConversationTurnController', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.streamOpen.mockReset()
+  })
+
+  it('keeps send stable across projection renders and snapshots the current opener for each turn', async () => {
+    const pending = createDeferred<{ topicId: string }>()
+    const opened: string[] = []
+    const { result, rerender } = renderHook(
+      (version: string) =>
+        useConversationTurnController<string, { topicId: string }>({
+          scopeKey: 'agent-session:a',
+          ensureConversation: () => pending.promise,
+          buildStreamRequest: (_, { topicId }) => ({ trigger: 'submit-message', topicId, userMessageParts: [] }),
+          openStream: async () => {
+            opened.push(version)
+            return { mode: 'started', reservedMessages: [], activeExecutions: [] }
+          },
+          onRollback: vi.fn()
+        }),
+      { initialProps: 'first' }
+    )
+    const send = result.current.send
+    let first!: Promise<boolean>
+    act(() => {
+      first = send('first turn')
+    })
+    rerender('second')
+    expect(result.current.send).toBe(send)
+    await act(async () => {
+      pending.resolve({ topicId: 'agent-session:a' })
+      await first
+      await send('second turn')
+    })
+    expect(opened).toEqual(['first', 'second'])
+  })
+
+  it('does not redirect a retained send command to a different conversation', async () => {
+    mocks.streamOpen.mockResolvedValueOnce({ mode: 'started' })
+    const { result, rerender } = renderController('topic-a')
+    const send = result.current.send
+    rerender({ scopeKey: 'topic-b' })
+    await act(async () => {
+      expect(await send('old draft')).toBe(false)
+    })
+    expect(mocks.streamOpen).not.toHaveBeenCalled()
   })
 
   it('ignores a stream-open acknowledgement from a previous scope', async () => {

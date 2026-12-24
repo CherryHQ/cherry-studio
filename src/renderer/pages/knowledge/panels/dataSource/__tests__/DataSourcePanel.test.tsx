@@ -337,6 +337,7 @@ vi.mock('react-i18next', () => ({
             'knowledge.data_source.actions.preview_source': '预览原文',
             'knowledge.data_source.actions.view_chunks': '查看 Chunks',
             'knowledge.data_source.actions.reindex': '重新索引',
+            'knowledge.data_source.actions.force_reindex': '强制重新索引',
             'knowledge.data_source.actions.delete': '删除',
             'knowledge.data_source.delete_confirm_description': '删除后将无法恢复该数据源及其索引数据。',
             'knowledge.data_source.delete_confirm_title': '确认删除数据源',
@@ -1182,11 +1183,12 @@ describe('DataSourcePanel', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('forwards row reindex actions', async () => {
+  it('forwards row reindex and force reindex actions on vector bases', async () => {
     const onReindex = vi.fn()
 
     render(
       <DataSourcePanel
+        embeddingModelId="openai:text-embedding-3-small"
         updatedAt="2026-04-15T09:00:00+08:00"
         items={[createFileItem({ id: 'file-1', originName: '季度报告.pdf' })]}
         isLoading={false}
@@ -1200,8 +1202,33 @@ describe('DataSourcePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '重新索引' }))
 
     await waitFor(() => {
-      expect(onReindex).toHaveBeenCalledWith(expect.objectContaining({ id: 'file-1' }))
+      expect(onReindex).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'file-1' }), undefined)
     })
+
+    fireEvent.contextMenu(screen.getByText('季度报告.pdf'))
+    fireEvent.click(screen.getByRole('button', { name: '强制重新索引' }))
+
+    await waitFor(() => {
+      expect(onReindex).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'file-1' }), { force: true })
+    })
+  })
+
+  it('hides force reindex in row menus for BM25-only bases without an embedding model', () => {
+    render(
+      <DataSourcePanel
+        embeddingModelId={null}
+        updatedAt="2026-04-15T09:00:00+08:00"
+        items={[createFileItem({ id: 'file-1', originName: '季度报告.pdf' })]}
+        isLoading={false}
+        onAdd={vi.fn()}
+        onDelete={vi.fn()}
+        onReindex={vi.fn()}
+      />
+    )
+
+    fireEvent.contextMenu(screen.getByText('季度报告.pdf'))
+    expect(screen.getByRole('button', { name: '重新索引' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '强制重新索引' })).not.toBeInTheDocument()
   })
 
   it('shows bulk reindex failure toast and keeps the current selection when reindex rejects', async () => {
@@ -1526,7 +1553,7 @@ describe('DataSourcePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '重新索引' }))
 
     await waitFor(() => {
-      expect(onReindex).toHaveBeenCalledWith(expect.objectContaining({ id: 'file-1' }))
+      expect(onReindex).toHaveBeenCalledWith(expect.objectContaining({ id: 'file-1' }), undefined)
     })
     expect(onItemClick).not.toHaveBeenCalled()
   })

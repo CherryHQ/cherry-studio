@@ -8,14 +8,14 @@
 
 import { createHash } from 'node:crypto'
 
-import { and, asc, eq, getTableColumns, inArray, isNotNull, or, type SQL, sql } from 'drizzle-orm'
-import { isEqual } from 'es-toolkit/compat'
+import { and, asc, eq, getTableColumns, inArray, type SQL, sql } from 'drizzle-orm'
+import { isEqual, omit } from 'es-toolkit/compat'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { type PluginComponentRow, pluginComponentTable } from '@data/db/schemas/pluginComponent'
-import { pluginInstallationTable } from '@data/db/schemas/pluginInstallation'
 import type { DbOrTx, DbType } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
@@ -24,6 +24,7 @@ import { Emitter } from '@main/core/lifecycle'
 import { defaultAppHeaders, mergeHeaders } from '@main/utils/http'
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type {
+  ComponentChange,
   CreateMcpServerDto,
   InstallMcpServerPresetDto,
   ListMcpServersQuery,
@@ -32,15 +33,16 @@ import type {
 import { FEATURED_MCP_PRESETS, PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
+import { mcpToolService } from './McpToolService'
 import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
 
 const logger = loggerService.withContext('DataApi:McpServerService')
 
 // Project the user's choice through the package gate. Orphaned managed rows must stay inactive.
-const ownerId = sql`coalesce(${pluginComponentTable.pluginId}, ${mcpServerTable.sourcePluginId})`
-const effectiveActive = sql`(${mcpServerTable.isActive} and (
+const ownerId = pluginComponentTable.pluginId
+const effectiveActive = sql`(coalesce(${pluginComponentTable.enabled},${mcpServerTable.isActive}) and (
   (${ownerId} is null and ${mcpServerTable.installSource} is not 'plugin')
-  or ${pluginInstallationTable.installState} is 'installed-enabled'
+  or ${pluginTable.enabled} is 1
 ))`.mapWith(mcpServerTable.isActive)
 
 /**
@@ -50,15 +52,25 @@ function rowToMcpServer(
   row: typeof mcpServerTable.$inferSelect,
   component: PluginComponentRow | null = null
 ): McpServer {
-  const clean = nullsToUndefined(row)
+  const clean = nullsToUndefined(omit(row, ['isSession']))
   return {
     ...clean,
-    sourcePluginId: component?.pluginId ?? clean.sourcePluginId,
+    sourcePluginId: component?.pluginId,
     type: clean.type as McpServer['type'],
     installSource: clean.installSource as McpServer['installSource'],
     createdAt: timestampToISO(row.createdAt),
     updatedAt: timestampToISO(row.updatedAt)
   }
+}
+
+function serversFromRowsTx(
+  tx: DbOrTx,
+  rows: { server: typeof mcpServerTable.$inferSelect; component: PluginComponentRow | null }[]
+) {
+  return mcpToolService.hydrateTx(
+    tx,
+    rows.map(({ server, component }) => rowToMcpServer(server, component))
+  )
 }
 
 export interface PluginProjectedMcpServerInput {
@@ -77,7 +89,6 @@ export interface PluginProjectedMcpServerInput {
   readonly baseUrl?: string
   readonly headers?: Readonly<Record<string, string>>
   readonly reference?: string | null
-  readonly sourcePluginId: string
 }
 
 function sanitizeClientServerDto<T extends Record<string, unknown>>(dto: T): Omit<T, 'sourcePluginId'> {
@@ -118,6 +129,7 @@ function canonicalEntries(record: Record<string, string>) {
 function importedConfigKey(server: CreateMcpServerDto) {
   const type = server.type ?? (server.baseUrl ? 'sse' : 'stdio')
   const sample = server.configSample
+  const settings = server.toolSettings ?? {}
   return JSON.stringify({
     name: server.name,
     type,
@@ -134,8 +146,12 @@ function importedConfigKey(server: CreateMcpServerDto) {
     dxtPath: server.dxtPath ?? '',
     timeout: server.timeout,
     longRunning: Boolean(server.longRunning),
-    disabledTools: [...new Set(server.disabledTools)].sort(),
-    disabledAutoApproveTools: [...new Set(server.disabledAutoApproveTools)].sort(),
+    toolSettings: Object.keys(settings)
+      .sort()
+      .flatMap((name) => {
+        const { enabled, autoApprove } = settings[name]
+        return enabled === undefined && autoApprove === undefined ? [] : [[name, enabled, autoApprove]]
+      }),
     description: server.description ?? '',
     provider: server.provider ?? '',
     providerUrl: server.providerUrl ?? '',
@@ -193,10 +209,13 @@ export class McpServerService {
     return application.get('DbService').getDb()
   }
 
-  private selectWithComponent(dbOrTx: DbOrTx) {
+  private selectWithComponent(dbOrTx: DbOrTx, condition?: SQL) {
     return dbOrTx
       .select({
-        server: { ...getTableColumns(mcpServerTable), isActive: effectiveActive },
+        server: {
+          ...getTableColumns(mcpServerTable),
+          isActive: effectiveActive
+        },
         component: pluginComponentTable
       })
       .from(mcpServerTable)
@@ -204,7 +223,8 @@ export class McpServerService {
         pluginComponentTable,
         and(eq(pluginComponentTable.kind, 'mcp'), eq(pluginComponentTable.targetId, mcpServerTable.id))
       )
-      .leftJoin(pluginInstallationTable, eq(pluginInstallationTable.id, ownerId))
+      .leftJoin(pluginTable, eq(pluginTable.id, ownerId))
+      .where(and(eq(mcpServerTable.isSession, false), condition))
   }
 
   /**
@@ -215,13 +235,13 @@ export class McpServerService {
   }
 
   private readById(db: DbOrTx, id: string): McpServer {
-    const [row] = this.selectWithComponent(db).where(eq(mcpServerTable.id, id)).limit(1).all()
+    const [row] = this.selectWithComponent(db, eq(mcpServerTable.id, id)).limit(1).all()
 
     if (!row) {
       throw DataApiErrorFactory.notFound('McpServer', id)
     }
 
-    return rowToMcpServer(row.server, row.component)
+    return serversFromRowsTx(db, [row])[0]
   }
 
   /**
@@ -241,9 +261,9 @@ export class McpServerService {
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined
 
-    const rows = this.selectWithComponent(this.db).where(whereClause).orderBy(asc(mcpServerTable.sortOrder)).all()
+    const rows = this.selectWithComponent(this.db, whereClause).orderBy(asc(mcpServerTable.sortOrder)).all()
     return {
-      items: rows.map((row) => rowToMcpServer(row.server, row.component)),
+      items: serversFromRowsTx(this.db, rows),
       total: rows.length,
       page: 1
     }
@@ -254,32 +274,32 @@ export class McpServerService {
   }
 
   listBySourcePluginIdTx(tx: DbOrTx, sourcePluginId: string): McpServer[] {
-    const targetIds = pluginComponentService.listByPluginAndKindTx(tx, sourcePluginId, 'mcp').map((c) => c.targetId)
-    const predicate =
-      targetIds.length > 0
-        ? or(inArray(mcpServerTable.id, targetIds), eq(mcpServerTable.sourcePluginId, sourcePluginId))
-        : eq(mcpServerTable.sourcePluginId, sourcePluginId)
-    const rows = this.selectWithComponent(tx)
-      .where(predicate)
+    const targetIds = pluginComponentService
+      .listByPluginAndKindTx(tx, sourcePluginId, 'mcp')
+      .map((c) => c.targetId)
+      .filter((id): id is string => id !== null)
+    if (targetIds.length === 0) return []
+    const rows = this.selectWithComponent(tx, inArray(mcpServerTable.id, targetIds))
       .orderBy(asc(mcpServerTable.sortOrder), asc(mcpServerTable.createdAt))
       .all()
-    return rows.map((row) => rowToMcpServer(row.server, row.component))
+    return serversFromRowsTx(tx, rows)
   }
 
   listPluginServerRefs(): Array<{ id: string; reference: string | null; sourcePluginId: string }> {
-    const rows = this.db
+    return this.db
       .select({
         id: mcpServerTable.id,
         reference: mcpServerTable.reference,
-        sourcePluginId: mcpServerTable.sourcePluginId
+        sourcePluginId: pluginComponentTable.pluginId
       })
       .from(mcpServerTable)
-      .where(isNotNull(mcpServerTable.sourcePluginId))
+      .innerJoin(
+        pluginComponentTable,
+        and(eq(pluginComponentTable.kind, 'mcp'), eq(pluginComponentTable.targetId, mcpServerTable.id))
+      )
+      .where(eq(mcpServerTable.isSession, false))
       .orderBy(asc(mcpServerTable.sortOrder), asc(mcpServerTable.createdAt))
       .all()
-    return rows.filter((row): row is { id: string; reference: string | null; sourcePluginId: string } =>
-      Boolean(row.sourcePluginId)
-    )
   }
 
   findByConfig(config: CreateMcpServerDto): McpServer | undefined {
@@ -287,23 +307,12 @@ export class McpServerService {
   }
 
   private findByNameTx(tx: DbOrTx, name: string): McpServer[] {
-    return this.selectWithComponent(tx)
-      .where(eq(mcpServerTable.name, name))
-      .orderBy(asc(mcpServerTable.createdAt), asc(mcpServerTable.id))
-      .all()
-      .map((row) => rowToMcpServer(row.server, row.component))
-  }
-
-  private findDuplicateImportTx(tx: DbOrTx, dto: CreateMcpServerDto, byName: Map<string, Set<string>>) {
-    let keys = byName.get(dto.name)
-    if (!keys) {
-      keys = new Set(this.findByNameTx(tx, dto.name).filter(isComparableImportedServer).map(importedConfigKey))
-      byName.set(dto.name, keys)
-    }
-    const key = importedConfigKey(dto)
-    if (keys.has(key)) return true
-    if (isComparableImportedServer(dto)) keys.add(key)
-    return false
+    return serversFromRowsTx(
+      tx,
+      this.selectWithComponent(tx, eq(mcpServerTable.name, name))
+        .orderBy(asc(mcpServerTable.createdAt), asc(mcpServerTable.id))
+        .all()
+    )
   }
 
   importMany(dtos: CreateMcpServerDto[], { idempotencyKey }: { idempotencyKey?: string } = {}): McpServer[] {
@@ -321,14 +330,31 @@ export class McpServerService {
     const servers = application.get('DbService').withWriteTx((tx) => {
       for (const dto of dtos) this.validateName(dto.name)
 
-      const duplicates = new Set<string>()
-      const byName = new Map<string, Set<string>>()
+      const existingByName = new Map<string, Set<string>>()
+      const existingConflicts = new Set<string>()
+      const seenInBatch = new Set<string>()
+      const uniqueDtos: CreateMcpServerDto[] = []
       for (const dto of dtos) {
-        if (this.findDuplicateImportTx(tx, dto, byName)) duplicates.add(dto.name)
+        if (!isComparableImportedServer(dto)) {
+          uniqueDtos.push(dto)
+          continue
+        }
+
+        const key = importedConfigKey(dto)
+        if (seenInBatch.has(key)) continue
+        seenInBatch.add(key)
+
+        let existing = existingByName.get(dto.name)
+        if (!existing) {
+          existing = new Set(this.findByNameTx(tx, dto.name).filter(isComparableImportedServer).map(importedConfigKey))
+          existingByName.set(dto.name, existing)
+        }
+        if (existing.has(key)) existingConflicts.add(dto.name)
+        else uniqueDtos.push(dto)
       }
 
-      if (duplicates.size) {
-        const identifiers = [...duplicates]
+      if (existingConflicts.size) {
+        const identifiers = [...existingConflicts]
         throw DataApiErrorFactory.create(ErrorCode.CONFLICT, `MCP server already exists: ${identifiers.join(', ')}`, {
           resource: 'McpServer',
           description: 'Duplicate MCP server configuration',
@@ -336,9 +362,8 @@ export class McpServerService {
         })
       }
 
-      return dtos.map((dto) => {
-        const [row] = tx.insert(mcpServerTable).values(sanitizeClientServerDto(dto)).returning().all()
-        return rowToMcpServer(row)
+      return uniqueDtos.map((dto) => {
+        return this.insertTx(tx, dto)
       })
     })
 
@@ -363,21 +388,18 @@ export class McpServerService {
   create(dto: CreateMcpServerDto): McpServer {
     this.validateName(dto.name)
 
-    const { sortOrder, isActive, ...rest } = sanitizeClientServerDto(dto)
+    return application.get('DbService').withWriteTx((tx) => this.insertTx(tx, dto))
+  }
 
-    const [row] = this.db
+  private insertTx(tx: DbOrTx, dto: CreateMcpServerDto) {
+    const { toolSettings, ...values } = sanitizeClientServerDto(dto)
+    const row = tx
       .insert(mcpServerTable)
-      .values({
-        ...rest,
-        sortOrder: sortOrder ?? 0,
-        isActive: isActive ?? false
-      })
-      .returning()
-      .all()
-
-    logger.info('Created MCP server', { id: row.id, name: row.name })
-
-    return row.installSource === 'plugin' ? this.getById(row.id) : rowToMcpServer(row)
+      .values({ ...values, isSession: false, sortOrder: values.sortOrder ?? 0, isActive: values.isActive ?? false })
+      .returning({ id: mcpServerTable.id })
+      .get()
+    if (toolSettings) mcpToolService.replaceTx(tx, row.id, toolSettings)
+    return this.readById(tx, row.id)
   }
 
   installPreset({ name, activate }: InstallMcpServerPresetDto): McpServer {
@@ -387,7 +409,7 @@ export class McpServerService {
       throw DataApiErrorFactory.invalidOperation('Install MCP server preset', 'The preset requires manual setup')
     }
 
-    const row = application.get('DbService').withWriteTx((tx) => {
+    return application.get('DbService').withWriteTx((tx) => {
       const existing = tx
         .select()
         .from(mcpServerTable)
@@ -395,46 +417,33 @@ export class McpServerService {
         .orderBy(asc(mcpServerTable.createdAt), asc(mcpServerTable.id))
         .get()
       if (existing) {
-        if (!activate || existing.isActive) return existing
-        return tx
-          .update(mcpServerTable)
-          .set({ isActive: true })
-          .where(eq(mcpServerTable.id, existing.id))
-          .returning()
-          .all()[0]
+        if (activate && !existing.isActive)
+          tx.update(mcpServerTable).set({ isActive: true }).where(eq(mcpServerTable.id, existing.id)).run()
+        return this.readById(tx, existing.id)
       }
 
-      return tx
-        .insert(mcpServerTable)
-        .values({ ...preset, isActive: activate || preset.isActive })
-        .returning()
-        .all()[0]
+      return this.insertTx(tx, { ...preset, toolSettings: undefined, isActive: activate || preset.isActive })
     })
-    return rowToMcpServer(row)
   }
 
   createMany(dtos: CreateMcpServerDto[]): McpServer[] {
-    const created = application.get('DbService').withWriteTx((tx) => {
+    return application.get('DbService').withWriteTx((tx) => {
       // Names are display labels, as in create() and update(): duplicates are accepted.
       for (const dto of dtos) this.validateName(dto.name)
 
-      return dtos.map((dto) => {
-        const { sortOrder, isActive, ...rest } = sanitizeClientServerDto(dto)
-        const [row] = tx
-          .insert(mcpServerTable)
-          .values({
-            ...rest,
-            sortOrder: sortOrder ?? 0,
-            isActive: isActive ?? false
-          })
-          .returning()
-          .all()
-        return row.installSource === 'plugin' ? this.readById(tx, row.id) : rowToMcpServer(row)
-      })
+      return dtos.map((dto) => this.insertTx(tx, dto))
     })
+  }
 
-    logger.info('Created MCP servers', { count: created.length })
-    return created
+  updateToolAccess(id: string, change: Extract<ComponentChange, { kind: 'tool' }>) {
+    const result = application.get('DbService').withWriteTx((tx) => {
+      const server = this.readById(tx, id)
+      if (server.name !== change.server) throw DataApiErrorFactory.invalidOperation('MCP access', 'Server name changed')
+      mcpToolService.patchExternalTx(tx, server, change)
+      return this.readById(tx, id)
+    })
+    this.notifyAvailabilityChanged([id], 'updated')
+    return result
   }
 
   /**
@@ -442,19 +451,15 @@ export class McpServerService {
    */
   update(id: string, dto: UpdateMcpServerDto): McpServer {
     const result = application.get('DbService').withWriteTx((tx) => {
-      const [existingRow] = tx.select().from(mcpServerTable).where(eq(mcpServerTable.id, id)).limit(1).all()
-      if (!existingRow) {
-        throw DataApiErrorFactory.notFound('McpServer', id)
-      }
-
-      const existing = rowToMcpServer(existingRow)
+      const existing = this.readById(tx, id)
       this.validateName(dto.name ?? existing.name)
-
-      const safeDto = sanitizeClientServerDto(dto)
-      const updates = Object.fromEntries(Object.entries(safeDto).filter(([, v]) => v !== undefined)) as Partial<
-        typeof mcpServerTable.$inferInsert
-      >
-      tx.update(mcpServerTable).set(updates).where(eq(mcpServerTable.id, id)).run()
+      const { toolSettings, isActive, ...fields } = sanitizeClientServerDto(dto)
+      const managed = isActive !== undefined && pluginComponentService.setEnabledByTargetTx(tx, 'mcp', id, isActive)
+      tx.update(mcpServerTable)
+        .set({ ...fields, isActive: managed ? undefined : isActive, updatedAt: Date.now() })
+        .where(eq(mcpServerTable.id, id))
+        .run()
+      if (toolSettings) mcpToolService.replaceTx(tx, id, toolSettings)
       return this.readById(tx, id)
     })
 
@@ -486,7 +491,6 @@ export class McpServerService {
         headers: input.headers ? { ...input.headers } : null,
         reference: input.reference ?? null,
         installSource: 'plugin',
-        sourcePluginId: input.sourcePluginId,
         sortOrder: 0
       })
       .returning()
@@ -515,7 +519,6 @@ export class McpServerService {
         headers: input.headers ? { ...input.headers } : null,
         reference: input.reference ?? null,
         installSource: 'plugin',
-        sourcePluginId: input.sourcePluginId,
         updatedAt: Date.now()
       })
       .where(eq(mcpServerTable.id, id))
@@ -572,13 +575,13 @@ export class McpServerService {
    * name is shared by several servers (names are display labels, not unique).
    */
   findByIdOrName(idOrName: string): McpServer | undefined {
-    const [row] = this.selectWithComponent(this.db).where(eq(mcpServerTable.id, idOrName)).limit(1).all()
+    const [row] = this.selectWithComponent(this.db, eq(mcpServerTable.id, idOrName)).limit(1).all()
 
-    if (row) return rowToMcpServer(row.server, row.component)
+    if (row) return serversFromRowsTx(this.db, [row])[0]
 
-    const byName = this.selectWithComponent(this.db).where(eq(mcpServerTable.name, idOrName)).limit(2).all()
+    const byName = this.selectWithComponent(this.db, eq(mcpServerTable.name, idOrName)).limit(2).all()
 
-    return byName.length === 1 ? rowToMcpServer(byName[0].server, byName[0].component) : undefined
+    return byName.length === 1 ? serversFromRowsTx(this.db, byName)[0] : undefined
   }
 
   /**

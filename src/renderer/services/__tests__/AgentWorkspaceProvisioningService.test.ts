@@ -79,6 +79,15 @@ describe('AgentWorkspaceProvisioningService', () => {
     unsubscribe()
   })
 
+  it('applies a project default provision once and never restores it after the user clears it', () => {
+    expect(service.initializeDefaultProvision(session1.id, workspace.id, worktreeDraft)).toBe(true)
+    expect(service.getSnapshot(session1.id).pendingProvision).toEqual(worktreeDraft)
+
+    service.setPendingProvision(session1.id, workspace.id, null)
+    expect(service.initializeDefaultProvision(session1.id, workspace.id, worktreeDraft)).toBe(false)
+    expect(service.getSnapshot(session1.id).pendingProvision).toBeNull()
+  })
+
   it('serializes concurrent sendWithProvision per session while allowing other sessions independently', async () => {
     const createRequests: Array<{ sessionId?: string; operationId: string }> = []
     const resolvers = new Map<string, (value: AgentSessionEntity) => void>()
@@ -397,5 +406,94 @@ describe('AgentWorkspaceProvisioningService', () => {
     expect(await failing).toBe(false)
     expect(onError).toHaveBeenCalledTimes(1)
     expect(service.getSnapshot(session1.id)).toBe(EMPTY_SESSION_PROVISIONING_SNAPSHOT)
+  })
+})
+
+describe('first-turn provisioning recovery', () => {
+  function setup() {
+    const service = new AgentWorkspaceProvisioningService()
+    service.setPendingProvision(session1.id, workspace.id, worktreeDraft)
+    const dispatch = vi.fn(async () => true)
+    const submit = () =>
+      service.sendWithProvision({
+        session: session1,
+        isEmptyConversation: true,
+        preview: { text: 'Review', files: ['a.pdf'] },
+        dispatch
+      })
+    return { service, submit, dispatch }
+  }
+
+  it('discards checkout details on success while keeping the submodule warning', async () => {
+    const { service, submit } = setup()
+    let progress: ((event: { operationId: string; progress: WorkspaceEnvironmentProgress }) => void) | undefined
+    vi.spyOn(ipcApi, 'on').mockImplementation((event, listener) => {
+      if (event === 'agent.workspace.environment.progress') progress = listener as typeof progress
+      return () => {}
+    })
+    vi.spyOn(ipcApi, 'request').mockResolvedValueOnce({ ...session1, environmentId: 'env' })
+    try {
+      const pending = submit()
+      const operationId = service.getSnapshot(session1.id).operationId!
+      progress?.({ operationId, progress: { stageKey: 'checkout', logLine: 'Preparing worktree' } })
+      progress?.({
+        operationId,
+        progress: { stageKey: 'submodules', warningKey: 'missing', logLine: 'uninitialized: 1' }
+      })
+      expect(service.getSnapshot(session1.id).activity?.logs).toHaveLength(2)
+      expect(await pending).toBe(true)
+      expect(service.getSnapshot(session1.id).activity).toMatchObject({
+        status: 'completed',
+        warningKey: 'missing',
+        logs: [],
+        stages: []
+      })
+    } finally {
+      service.reset()
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('keeps the submission across a failed attempt and dispatches once on retry', async () => {
+    const { service, submit, dispatch } = setup()
+    const request = vi
+      .spyOn(ipcApi, 'request')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ...session1, environmentId: 'env' })
+    const pending = submit()
+    await vi.waitFor(() =>
+      expect(service.getSnapshot(session1.id).activity).toMatchObject({ status: 'failed', files: ['a.pdf'] })
+    )
+    expect(await submit()).toBe(false)
+    expect(dispatch).not.toHaveBeenCalled()
+    service.decide(session1.id, 'retry')
+    expect(await pending).toBe(true)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(dispatch).toHaveBeenCalledOnce()
+    service.reset()
+    vi.restoreAllMocks()
+  })
+
+  it.each(['cancel', 'skip'] as const)('honors %s even if creation wins the abort race', async (choice) => {
+    const { service, submit, dispatch } = setup()
+    const creation = Promise.withResolvers<AgentSessionEntity>()
+    const request = vi.spyOn(ipcApi, 'request').mockImplementation((route) => {
+      if (route === 'agent.workspace.environment.create_session') return creation.promise
+      if (route === 'agent.workspace.environment.set_session_environment') return Promise.resolve(session1) as never
+      return Promise.resolve({ cancelled: false }) as never
+    })
+    const pending = submit()
+    service.decide(session1.id, choice)
+    expect(dispatch).not.toHaveBeenCalled()
+    creation.resolve({ ...session1, environmentId: 'env' })
+    expect(await pending).toBe(choice === 'skip')
+    expect(dispatch).toHaveBeenCalledTimes(choice === 'skip' ? 1 : 0)
+    if (choice === 'skip')
+      expect(request).toHaveBeenCalledWith('agent.workspace.environment.set_session_environment', {
+        sessionId: session1.id,
+        environmentId: null
+      })
+    service.reset()
+    vi.restoreAllMocks()
   })
 })

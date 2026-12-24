@@ -1,6 +1,8 @@
 import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
+import type { CliSelfUpgrade } from '@cherrystudio/agent-runtime/cli'
 
 export const openCodeCli = {
+  processSharing: 'without-mcp',
   modelConfig: {
     tool: 'opencode',
     target: 'opencode-config',
@@ -67,3 +69,35 @@ export const openCodeCli = {
   args: ['acp'],
   helpUrl: 'https://opencode.ai/docs/acp/'
 } as const satisfies AcpCliPreset<'opencode-config'>
+
+function normalizeUpgradePath(value: string, platform: NodeJS.Platform): string {
+  const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '')
+  return platform === 'win32' ? normalized.toLowerCase() : normalized
+}
+
+function isWithinPath(candidate: string, root: string): boolean {
+  return candidate === root || candidate.startsWith(`${root}/`)
+}
+
+const EXTERNAL_PACKAGE_MANAGER_PATH = /\/(?:node_modules|caskroom|cellar|homebrew)\//i
+
+export const openCodeSelfUpgrade = {
+  executable: openCodeCli.executable,
+  matchesInstallation({ executablePath, realPath, homeDir, env, platform }) {
+    const exec = normalizeUpgradePath(executablePath, platform)
+    const real = normalizeUpgradePath(realPath, platform)
+    if (EXTERNAL_PACKAGE_MANAGER_PATH.test(exec) || EXTERNAL_PACKAGE_MANAGER_PATH.test(real)) return false
+    const defaultBin = normalizeUpgradePath(`${homeDir}/.opencode/bin`, platform)
+    const installDir = env.OPENCODE_INSTALL_DIR ? normalizeUpgradePath(env.OPENCODE_INSTALL_DIR, platform) : undefined
+    return (
+      isWithinPath(real, defaultBin) ||
+      isWithinPath(exec, defaultBin) ||
+      (!!installDir && (isWithinPath(real, installDir) || isWithinPath(exec, installDir)))
+    )
+  },
+  probe: ['upgrade', '--help'],
+  accepts: (helpOutput) => /--method\b/i.test(helpOutput),
+  args: (targetVersion) =>
+    targetVersion ? ['upgrade', targetVersion, '--method', 'curl'] : ['upgrade', '--method', 'curl'],
+  fallbackArgs: ['upgrade', '--method', 'curl']
+} satisfies CliSelfUpgrade

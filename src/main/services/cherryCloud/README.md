@@ -15,8 +15,15 @@ These independent endpoint observations have no common server transaction versio
 
 One `Sequencer` orders lightweight account/model synchronization and full
 account/model/plan refreshes. Provider authorization keeps the lightweight path;
-token refresh remains independent. Full refresh callers receive their own result,
-and account changes or shutdown prevent old work from publishing. Notifications
+token refresh remains independent. Each queued read gets its 30-second budget when
+it reaches the head of the queue, so waiting behind a slow read cannot spend it.
+A model sync returns the model result of a full refresh that finished after the
+sync was requested instead of reading again. Full refresh callers that arrive
+before a queued refresh starts share it, because its reads follow every request;
+a caller that started after a refresh began gets a new one. A request for a
+previous account returns `superseded` without queueing. A caller's signal stops
+only its own wait. Account changes or shutdown prevent old work from
+publishing. Notifications
 commit refresh-dependent cursors and reset reconnect backoff only after the
 corresponding full refresh succeeds in the same connection and account scope.
 
@@ -116,12 +123,34 @@ Cloud model missing from it has been delisted; the field is null when the
 catalog could not be read, so a failed read never delists anything.
 
 `defaultModelId` is the catalog's `is_default` model when the account can use
-it for chat and translation. When a paid plan becomes active, the main window moves the chat, quick
-assistant and translate defaults that are still on a Cherry-provided model to
-it, fills unset chat and translate defaults, and tells the user. Main checks and
-writes those defaults in one synchronous step, so a choice the user saves
-meanwhile is never overwritten. See the
+it for chat and translation; by contract it is free for every signed-in user.
+After a browser sign-in, the main window waits for the first fresh model facts
+of the new account and, if they report a default, silently moves the chat,
+quick assistant and translate defaults that are still on a Cherry-provided
+model to it and fills unset chat and translate defaults. If the user changed
+any of those defaults while the facts were pending, that sign-in adopts nothing.
+Plan activation does not adopt the catalog default; adopting Auto on plan
+activation is specified in the Auto policy Spec (#28329) and implemented in
+#29780. Main checks and writes those defaults in one synchronous step, so a
+choice the user saves meanwhile is never overwritten. See the
+[sign-in note](../../../../.agents/notes/implemented/feature/2026-12-22-cloud-default-model-on-sign-in.md),
+which supersedes the plan activation adoption in the
 [default model note](../../../../.agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md).
+This relies on the server keeping `is_default` on `/v1/models` per the free
+default contract; Cloud API #392 restored it after #333 removed it.
+
+Each sync also reads `GET /v1/gateway/models`, the models the deployment opens
+to the API gateway, with the same signed-out or signed-in signing and an empty
+body. The sync exposes the intersection with the account's usable models as
+`gatewayAvailableModelIds`. Public clients and all scoped credentials, including
+Code tools and BabelDOC PDF translation, use this set. Work agent sessions keep
+their existing access. Token estimates only read model metadata. A failed
+read, or one that takes longer than five seconds or runs into the last second
+before the sync deadline (which starts when the sync reaches the head of the
+queue), sets the field
+to null. That opens no Cloud model to the gateway without failing or delaying
+the rest of the sync beyond that bound. See the
+[gateway catalog Spec](../../../../.agents/notes/proposed/feature/2026-12-06-cloud-gateway-model-catalog.md).
 
 ## Signed-out request signing
 

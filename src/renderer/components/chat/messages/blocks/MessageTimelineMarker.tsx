@@ -6,19 +6,21 @@ import { cn } from '@renderer/utils/style'
 export interface MessageTimelineMarkerProps extends Omit<ComponentPropsWithoutRef<'div'>, 'children'> {
   children: ReactNode
   busy?: boolean
+  interactive?: boolean
 }
 
 export default function MessageTimelineMarker({
   children,
   busy = false,
+  interactive = false,
   className,
   role,
   ...props
 }: MessageTimelineMarkerProps) {
   return (
     <div
-      className={cn('my-3 flex w-full items-center gap-2 text-xs text-foreground-tertiary', className)}
-      role={role ?? (busy ? 'status' : 'separator')}
+      className={cn('my-3 flex w-full items-center gap-2 text-xs text-muted-foreground', className)}
+      role={role ?? (busy ? 'status' : interactive ? 'group' : 'separator')}
       aria-live={busy ? 'polite' : undefined}
       {...props}>
       <Separator

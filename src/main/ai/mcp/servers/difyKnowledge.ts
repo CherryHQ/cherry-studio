@@ -45,12 +45,16 @@ export function createDifyKnowledgeServer(difyKey: string, args: string[]): McpS
   const apiHost = args[0]
   const server = new McpServer({ name: '@cherry/dify-knowledge-server', version: '0.1.0' })
 
-  server.registerTool('list_knowledges', { description: 'List all knowledges' }, (ctx) =>
+  server.registerTool('list_knowledges', { title: 'List knowledge bases', description: 'List all knowledges' }, (ctx) =>
     performListKnowledges(difyKey, apiHost, ctx.mcpReq.signal)
   )
   server.registerTool(
     'search_knowledge',
-    { description: 'Search knowledge by id and query', inputSchema: SearchKnowledgeArgsSchema },
+    {
+      title: 'Search knowledge base',
+      description: 'Search knowledge by id and query',
+      inputSchema: SearchKnowledgeArgsSchema
+    },
     ({ id, query, topK }) => performSearchKnowledge(id, query, topK ?? 6, difyKey, apiHost)
   )
   return server

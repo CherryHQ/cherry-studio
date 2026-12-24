@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 
 import type { TaskRunSummary } from '@shared/data/api/schemas/agents'
 
+import { useScheduledTaskFormat } from './useScheduledTaskFormat'
+
 export const TASK_RUN_STATUS_KEYS = {
   pending: 'agent.tasks.runSummary.queued',
   delayed: 'agent.tasks.runSummary.queued',
@@ -17,18 +19,9 @@ export const TASK_RUN_STATUS_KEYS = {
   missed: 'agent.tasks.logs.missed'
 } as const
 
-export function formatTaskCardTime(value: string) {
-  return new Date(value).toLocaleString(undefined, {
-    month: 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  })
-}
-
 export const TaskRunSummaryLine: FC<{ summary: TaskRunSummary }> = ({ summary }) => {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
 
   if (summary.status === 'queued') {
     return (
@@ -48,7 +41,7 @@ export const TaskRunSummaryLine: FC<{ summary: TaskRunSummary }> = ({ summary })
     )
   }
 
-  const time = formatTaskCardTime(summary.finishedAt)
+  const time = format.dateTime(summary.finishedAt)
   if (summary.status === 'skipped') {
     return (
       <span className="flex items-center gap-1.5 text-muted-foreground">
