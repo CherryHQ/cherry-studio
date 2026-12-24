@@ -43,7 +43,10 @@ export class StreamRestorer {
   private restoredCount = 0
   private readonly restoredByPlaceholder: Record<string, number> = {}
 
-  constructor(private readonly mapper: RedactionSessionMapper) {}
+  constructor(
+    private readonly mapper: RedactionSessionMapper,
+    private readonly transformRestored: (original: string) => string = (original) => original
+  ) {}
 
   push(chunk: string): string {
     if (!chunk) return ''
@@ -84,7 +87,7 @@ export class StreamRestorer {
       if (original === undefined) return token
       this.restoredCount += 1
       this.restoredByPlaceholder[token] = (this.restoredByPlaceholder[token] ?? 0) + 1
-      return original
+      return this.transformRestored(original)
     })
   }
 }
