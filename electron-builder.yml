@@ -319,6 +319,8 @@ releaseInfo:
     - [Git] Speed up worktree release risk checks by using a single Git query instead of scanning every branch.
     - [Agents] Show worktree branch names without the project prefix in session badges, and display the project and worktree separately in session details.
     - [Agent] Keep background shell commands in their original timeline position and aggregate running background tasks and task steps in one composer status capsule.
+    - [Chat] Reduced scroll-follow layout work while replies stream.
+    - [Chat] Reduced event-listener churn while streaming replies resize scroll areas.
 
     💄 Improvements
     - [Interface] Refined chat and agent conversation controls, used a pen edit icon for new conversation actions, and showed prefixed file icons in workbench tabs.
@@ -384,6 +386,8 @@ releaseInfo:
     - [Git] 工作树释放风险检查改用单次 Git 查询，不再逐个扫描分支，在大型仓库中响应更快。
     - [智能体] 会话徽标不再拼接项目名前缀，右侧会话详情中项目名与工作树环境分行显示。
     - [智能体] 后台 shell 命令保留在原时间线位置，并将运行中的后台任务与任务步骤统一汇总到输入区上方的状态胶囊中。
+    - [对话] 减少回复流式输出时滚动跟随的布局开销。
+    - [对话] 减少流式回复导致滚动区域尺寸变化时的事件监听抖动。
 
     💄 改进
     - [界面] 优化对话与智能体会话的控制项，新建对话操作改用画笔编辑图标，工作台标签页使用带前缀的文件图标。
