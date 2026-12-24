@@ -151,6 +151,12 @@ Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/ui-composition.test.ts`.
 
+`chat-row-layout.mjs` keeps disclosure rows aligned on the trailing edge:
+- `chat-row-layout/no-content-width-chevron` rejects `w-fit` / `flex-initial` / `flex-none` on a chat message element that directly renders a Lucide `ChevronDown` or `ChevronRight`, so the chevron cannot drift with the label or preview width. Stretch the trigger with `w-full` or `flex-1`, or use the absolute overlay trigger pattern (`after:absolute after:inset-0`).
+- `chat-row-layout/no-empty-slot-gap` rejects conditional `div` slot wrappers (`shrink-0`) inside a `gap-*` flex container unless they include `empty:hidden`. A React element is truthy even when it renders `null`, so an empty wrapper still consumes gap space. Render slots with `empty:hidden` wrappers (or avoid the wrapper) in chat and composer components.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/chat-row-layout.test.ts`.
+
 The shadcn plugin is installed and enforces `shadcn/no-restyle` contracts on floating menu surfaces (`DropdownMenuContent`, `DropdownMenuSubContent`, `ContextMenuContent`, `ContextMenuSubContent`), `PopoverContent`, `Switch`, `Checkbox`, `RadioGroupItem`, `ControlRow`, and `ControlSlot`, preventing consumers from overriding shared radius, shadow, border, ring, background, padding (for menus), switch dimensions, manual vertical alignment offsets (`m-*`, `mt-*`, `mb-*`, `my-*`, `translate-y-*`, `self-*`) on `Checkbox` and `RadioGroupItem`, `items-*` overrides on `ControlRow`, or height/alignment/offset overrides on `ControlSlot` via `className`. Align inline controls with `ControlRow` or `ControlSlot` from `@cherrystudio/ui`. Use `surface="bare"` on `PopoverContent` when rendering a custom surface inside. `no-raw-colors` and `no-unknown-classes` remain disabled while existing callers are audited incrementally. The ScrollArea padding and UI composition rules remain errors. Re-enabling shadcn warnings will block CI under `--deny-warnings`. Exact class exceptions retained in `oxlint.config.mts` cover existing global CSS and DOM hooks; they do not allow arbitrary Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks, not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
 
 ## Tool media persistence boundary
