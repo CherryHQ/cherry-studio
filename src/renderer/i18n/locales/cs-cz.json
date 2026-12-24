@@ -380,8 +380,6 @@
   "agent.right_pane.info.subagents": "Podagenti",
   "agent.right_pane.info.subscription_quota": "Limit předplatného",
   "agent.right_pane.info.workflows": "Pracovní postupy",
-  "agent.right_pane.overview.in_progress": "Probíhá",
-  "agent.right_pane.overview.pending": "Čeká",
   "agent.right_pane.overview.quota_resets_in": "Obnoví se za {{duration}}",
   "agent.right_pane.overview.quota_resetting_soon": "Brzy se obnoví",
   "agent.right_pane.overview.quota_weekly": "Týd.",

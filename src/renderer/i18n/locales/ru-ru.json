@@ -390,8 +390,6 @@
   "agent.right_pane.info.subagents": "Субагенты",
   "agent.right_pane.info.subscription_quota": "Квота подписки",
   "agent.right_pane.info.workflows": "Рабочие процессы",
-  "agent.right_pane.overview.in_progress": "Выполняется",
-  "agent.right_pane.overview.pending": "Ожидание",
   "agent.right_pane.overview.quota_resets_in": "Сброс через {{duration}}",
   "agent.right_pane.overview.quota_resetting_soon": "Скоро сбросится",
   "agent.right_pane.overview.quota_weekly": "7д",
