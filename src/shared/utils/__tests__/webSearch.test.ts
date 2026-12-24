@@ -77,8 +77,9 @@ describe('client web provider readiness', () => {
   })
 
   it('defines the complete fallback chain once per capability', () => {
-    expect(getWebSearchFallbackProviderIds('tavily', 'searchKeywords')).toEqual(['exa-mcp'])
-    expect(getWebSearchFallbackProviderIds('exa-mcp', 'searchKeywords')).toEqual([])
+    expect(getWebSearchFallbackProviderIds('tavily', 'searchKeywords')).toEqual(['exa-mcp', 'duckduckgo'])
+    expect(getWebSearchFallbackProviderIds('exa-mcp', 'searchKeywords')).toEqual(['duckduckgo'])
+    expect(getWebSearchFallbackProviderIds('duckduckgo', 'searchKeywords')).toEqual(['exa-mcp'])
     expect(getWebSearchFallbackProviderIds('querit', 'fetchUrls')).toEqual(['fetch', 'jina'])
     expect(getWebSearchFallbackProviderIds('fetch', 'fetchUrls')).toEqual(['jina'])
     expect(getWebSearchFallbackProviderIds('jina', 'fetchUrls')).toEqual(['fetch'])

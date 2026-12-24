@@ -1,5 +1,6 @@
 import { defaultServiceInstances } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as RemoteUrlSafetyModule from '@main/utils/remoteUrlSafety'
@@ -7,6 +8,7 @@ import type { WebSearchProvider } from '@shared/data/preference/preferenceTypes'
 import type { WebSearchExecutionConfig, WebSearchResponse } from '@shared/data/types/webSearch'
 
 import type * as WebSearchProviderFactoryModule from '../providers/factory'
+import type { ApiKeyRotationState } from '../utils/provider'
 
 const { createWebSearchProviderMock, loggerInfoMock, loggerWarnMock, loggerErrorMock, resolveRemoteFetchUrlMock } =
   vi.hoisted(() => ({
@@ -176,7 +178,7 @@ describe('WebSearchService', () => {
     webSearchService = new WebSearchService()
   })
 
-  it('discloses one fallback dispatch for a failed batch, even when it fails', async () => {
+  it('discloses each fallback dispatch once for a failed batch, even when it fails', async () => {
     createWebSearchProviderMock.mockImplementation((provider: WebSearchProvider) => ({
       searchKeywords: (input: string) =>
         provider.id === 'tavily'
@@ -202,6 +204,10 @@ describe('WebSearchService', () => {
       [
         'web_search.fallback',
         { primaryProviderId: 'tavily', fallbackProviderId: 'exa-mcp', capability: 'searchKeywords' }
+      ],
+      [
+        'web_search.fallback',
+        { primaryProviderId: 'tavily', fallbackProviderId: 'duckduckgo', capability: 'searchKeywords' }
       ]
     ])
   })
@@ -332,7 +338,7 @@ describe('WebSearchService', () => {
     expect(defaultServiceInstances.IpcApiService.broadcast).not.toHaveBeenCalled()
   })
 
-  it('surfaces a configuration error when the selected keyword provider and fallback are both misconfigured', async () => {
+  it('skips misconfigured providers without disclosing them and searches through the next ready fallback', async () => {
     const overrides = MockMainPreferenceServiceUtils.getPreferenceValue('chat.web_search.provider_overrides')
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.web_search.provider_overrides', {
       ...overrides,
@@ -344,11 +350,22 @@ describe('WebSearchService', () => {
       }
     })
 
-    await expect(webSearchService.searchKeywords({ providerId: 'tavily', keywords: ['first'] })).rejects.toMatchObject({
-      name: 'WebSearchConfigError',
-      code: 'api_key_missing'
-    })
-    expect(defaultServiceInstances.IpcApiService.broadcast).not.toHaveBeenCalled()
+    createWebSearchProviderMock.mockImplementation((provider: WebSearchProvider) => ({
+      searchKeywords: (input: string) =>
+        Promise.resolve(
+          response(provider.id, 'searchKeywords', input, [{ title: 'Ok', content: 'ok', url: 'https://example.com' }])
+        )
+    }))
+
+    const result = await webSearchService.searchKeywords({ providerId: 'tavily', keywords: ['first'] })
+
+    expect(result.providerId).toBe('duckduckgo')
+    expect(defaultServiceInstances.IpcApiService.broadcast.mock.calls).toEqual([
+      [
+        'web_search.fallback',
+        { primaryProviderId: 'tavily', fallbackProviderId: 'duckduckgo', capability: 'searchKeywords' }
+      ]
+    ])
   })
 
   it('retries only failed keywords through ExaMCP and preserves input order', async () => {
@@ -381,15 +398,54 @@ describe('WebSearchService', () => {
     expect(result.results.map(({ title }) => title)).toEqual(['First', 'Second'])
   })
 
-  it('does not start another fallback when ExaMCP itself fails', async () => {
-    const error = new Error('ExaMCP failed')
-    const exaMcpSearch = vi.fn().mockRejectedValue(error)
-    createWebSearchProviderMock.mockReturnValue({ searchKeywords: exaMcpSearch })
+  it('recovers through DuckDuckGo when ExaMCP answers with its free-tier HTTP 429', async () => {
+    const { createWebSearchProvider } =
+      await vi.importActual<typeof WebSearchProviderFactoryModule>('../providers/factory')
+    vi.mocked(net.fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: 'free MCP rate limit' } }), {
+        status: 429
+      })
+    )
+    createWebSearchProviderMock.mockImplementation((provider: WebSearchProvider, state: ApiKeyRotationState) =>
+      provider.id === 'exa-mcp'
+        ? createWebSearchProvider(provider, state)
+        : {
+            searchKeywords: (input: string) =>
+              Promise.resolve(
+                response(provider.id, 'searchKeywords', input, [
+                  { title: 'Recovered', content: 'ok', url: 'https://example.com/recovered' }
+                ])
+              )
+          }
+    )
 
-    await expect(webSearchService.searchKeywords({ providerId: 'exa-mcp', keywords: ['first'] })).rejects.toBe(error)
+    const result = await webSearchService.searchKeywords({ providerId: 'exa-mcp', keywords: ['first'] })
 
-    expect(createWebSearchProviderMock).toHaveBeenCalledOnce()
+    expect(result.providerId).toBe('duckduckgo')
+    expect(result.results.map(({ title }) => title)).toEqual(['Recovered'])
+    expect(defaultServiceInstances.IpcApiService.broadcast.mock.calls).toEqual([
+      [
+        'web_search.fallback',
+        { primaryProviderId: 'exa-mcp', fallbackProviderId: 'duckduckgo', capability: 'searchKeywords' }
+      ]
+    ])
+  })
+
+  it('tries each keyword provider once and keeps the ExaMCP error when every provider fails', async () => {
+    const exaError = new Error('ExaMCP rate limited')
+    const duckduckgoError = new Error('DuckDuckGo blocked')
+    const exaMcpSearch = vi.fn().mockRejectedValue(exaError)
+    const duckduckgoSearch = vi.fn().mockRejectedValue(duckduckgoError)
+    createWebSearchProviderMock.mockImplementation((provider: WebSearchProvider) => ({
+      searchKeywords: provider.id === 'exa-mcp' ? exaMcpSearch : duckduckgoSearch
+    }))
+
+    await expect(webSearchService.searchKeywords({ providerId: 'exa-mcp', keywords: ['first'] })).rejects.toMatchObject(
+      { errors: [exaError, duckduckgoError], cause: exaError }
+    )
+
     expect(exaMcpSearch).toHaveBeenCalledOnce()
+    expect(duckduckgoSearch).toHaveBeenCalledOnce()
   })
 
   it('does not fall back from a successful empty keyword response', async () => {
@@ -448,14 +504,16 @@ describe('WebSearchService', () => {
     expect(result.results.map(({ title }) => title)).toEqual(['First', 'Second'])
   })
 
-  it('logs service failures for abort errors when the caller did not abort', async () => {
+  it('reports provider abort errors as failures when the caller did not abort', async () => {
     const abortError = new DOMException('The operation was aborted', 'AbortError')
     createWebSearchProviderMock.mockReturnValue({
       searchKeywords: vi.fn().mockRejectedValue(abortError)
     })
 
-    await expect(webSearchService.searchKeywords({ providerId: 'exa-mcp', keywords: ['first'] })).rejects.toBe(
-      abortError
+    await expect(webSearchService.searchKeywords({ providerId: 'exa-mcp', keywords: ['first'] })).rejects.toMatchObject(
+      {
+        cause: abortError
+      }
     )
   })
 
