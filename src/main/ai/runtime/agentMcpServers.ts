@@ -107,7 +107,8 @@ export function buildAgentMcpServers(
   resolvedGuidance?: string,
   builtin?: BuiltinMcpContext,
   authorizeCall?: McpToolCallAuthorizer,
-  resolvedGuidanceByServer?: Readonly<Record<string, string>>
+  resolvedGuidanceByServer?: Readonly<Record<string, string>>,
+  isRuntimeToolDisabled?: (server: string, name: string) => boolean
 ): Record<string, AgentMcpServer> {
   const workingDirectory = getSessionWorkingDirectory(session)
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
@@ -204,6 +205,7 @@ export function buildAgentMcpServers(
         () =>
           createWorkspaceServer({
             ...autonomyContext,
+            isRuntimeToolDisabled,
             defaultModel: modelId,
             hostWorkspaceTools: exposure.hostWorkspaceTools,
             memoryInstructions: agent.configuration?.prompt_overrides?.memories,

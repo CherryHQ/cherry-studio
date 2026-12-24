@@ -731,6 +731,7 @@
   "agent.tools.builtin.Workflow.label": "Flux de travail",
   "agent.tools.builtin.Write.description": "Crée ou écrase des fichiers",
   "agent.tools.builtin.Write.label": "Écrire",
+  "agent.tools.builtin.agent_avatar.label": "Changer l’avatar de l’agent",
   "agent.tools.builtin.agent_create.label": "Créer un agent",
   "agent.tools.builtin.agent_delegate.label": "Déléguer à un agent",
   "agent.tools.builtin.agent_list.label": "Lister les agents",

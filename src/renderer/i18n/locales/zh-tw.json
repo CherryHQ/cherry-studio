@@ -731,6 +731,7 @@
   "agent.tools.builtin.Workflow.label": "工作流程",
   "agent.tools.builtin.Write.description": "建立或覆寫檔案",
   "agent.tools.builtin.Write.label": "寫入檔案",
+  "agent.tools.builtin.agent_avatar.label": "更換智慧體頭像",
   "agent.tools.builtin.agent_create.label": "建立智慧體",
   "agent.tools.builtin.agent_delegate.label": "委派給智慧體",
   "agent.tools.builtin.agent_list.label": "列出智慧體",

@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { McpServer } from '@modelcontextprotocol/server'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
@@ -17,6 +18,7 @@ import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
@@ -24,7 +26,10 @@ import { assistantDataService } from '@data/services/AssistantService'
 import { prepareAgentConfigApproval, previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { WORKSPACE_HOST_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
+import { sessionToolAccess } from '@main/ai/toolApproval/mcpAccess'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { authorizeTool } from '@main/ai/toolApproval/toolDecision'
+import * as painting from '@main/ai/tools/painting'
 import { BUILTIN_AGENT_ROLE, CHERRY_SUPPORT_AGENT_ID, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
@@ -34,6 +39,7 @@ import { registerAgentCollaboration } from '../agentCollaboration'
 import { registerAgentManagement } from '../agentManagement'
 import { registerWorkspaceHostTools } from '../assistant'
 import type { AutonomyToolsContext } from '../cherryAutonomyTools'
+import { createWorkspaceServer } from '../workspaceServer'
 import { callBuiltinTool, listBuiltinTools, toolText } from './builtinMcpClient'
 
 const DEFAULT_MODEL = 'wire::default-model'
@@ -752,6 +758,127 @@ describe('Agent create and configure tools', () => {
       expect(
         previewAgentConfigChange(pendingApproval('mcp__cherry-tools__kb_manage', { agentId: 'target', name: 'x' }))
       ).toEqual({ ok: false })
+    })
+  })
+
+  describe('agent_avatar', () => {
+    const generate = { action: 'generate', prompt: 'A fox' }
+    function workspace(host = false, isRuntimeToolDisabled?: AutonomyToolsContext['isRuntimeToolDisabled']) {
+      const session = createSession('self')
+      return () =>
+        createWorkspaceServer({
+          agentId: 'self',
+          sessionId: session.id,
+          selfConfigEnabled: true,
+          agentDataPath: agentsDataDir,
+          workspacePath: agentsDataDir,
+          workspaceSource: { type: 'system' },
+          allowAnyOwnedNotifyChannel: false,
+          trustedNotifyChannels: [],
+          isRuntimeToolDisabled,
+          hostWorkspaceTools: host ? ['update_agent'] : []
+        })
+    }
+
+    it('uses the interactive Workspace approval policy, including plan mode and revocation', () => {
+      mockBuiltinPlugins()
+      const active = { currentTurn: 'interactive', userResponse: 'stream' } as const
+      const access = sessionToolAccess('workspace', 'agent_avatar')!
+      expect(authorizeTool(access, 'default', active).kind).toBe('ask')
+      expect(authorizeTool(access, 'bypassPermissions', active).kind).toBe('allow')
+      expect(authorizeTool(access, 'plan', active).kind).toBe('block')
+      expect(
+        authorizeTool(access, 'bypassPermissions', { currentTurn: 'headless', userResponse: 'unavailable' }).kind
+      ).toBe('block')
+      mockBuiltinPlugins([], { 'builtin.workspace': { tools: { mcp: { agent_avatar: { autoApprove: true } } } } })
+      expect(authorizeTool(sessionToolAccess('workspace', 'agent_avatar')!, 'default', active).kind).toBe('allow')
+      mockBuiltinPlugins(['builtin.workspace'])
+      expect(authorizeTool(sessionToolAccess('workspace', 'agent_avatar')!, 'bypassPermissions', active).kind).toBe(
+        'block'
+      )
+    })
+
+    it('restores another Agent only with host access and leaves the caller unchanged', async () => {
+      mockBuiltinPlugins()
+      seedAgent('self')
+      seedAgent('other')
+      uploadAvatar('self')
+      const fileId = agentService.getAgent('self')!.avatarFileId!
+      application.get('DbService').withWriteTx((tx) => agentService.replaceAvatarWithBackupTx(tx, 'other', fileId))
+      const restore = { action: 'restore', target_agent_id: 'other' }
+      expect((await callBuiltinTool(workspace(), 'agent_avatar', restore)).isError).toBe(true)
+      expect(agentService.getAgent('other')?.avatarFileId).toBe(fileId)
+      const held = new Set<string>()
+      const host = workspace(true, (server, name) => held.has(server + '/' + name))
+      agentService.updateAgent('self', { disabledTools: ['mcp__workspace__update_agent'] })
+      expect((await callBuiltinTool(host, 'agent_avatar', restore)).isError).toBe(true)
+      expect(agentService.getAgent('other')?.avatarFileId).toBe(fileId)
+      agentService.updateAgent('self', { disabledTools: [] })
+      held.add('workspace/update_agent')
+      expect((await callBuiltinTool(host, 'agent_avatar', restore)).isError).toBe(true)
+      held.clear()
+      const restored = await callBuiltinTool(host, 'agent_avatar', restore)
+      expect(toolText(restored)).toContain('Agent other')
+      expect(agentService.getAgent('other')?.avatarFileId).toBeUndefined()
+      expect(agentService.getAgent('self')?.avatarFileId).toBe(fileId)
+    })
+
+    it('guards disabled local targets before painting and again at commit', async () => {
+      mockBuiltinPlugins()
+      seedAgent('self')
+      seedAgent('local', {
+        type: 'local',
+        model: null,
+        mcps: [],
+        localRuntime: { presetId: 'antigravity-acp', enabled: true }
+      })
+      uploadAvatar('self')
+      uploadAvatar('local')
+      const first = agentService.getAgent('local')!.avatarFileId!
+      const current = agentService.getAgent('self')!.avatarFileId!
+      const db = application.get('DbService')
+      db.withWriteTx((tx) => agentService.replaceAvatarWithBackupTx(tx, 'local', current))
+      const backup = agentService.getAvatarBackupTx(dbh.db, 'local')
+      expect(backup?.fileEntryId).toBe(first)
+      agentService.requireAvatarToolTargetTx(dbh.db, 'local')
+      db.withWriteTx((tx) => agentProviderService.setBindingTx(tx, 'local', { enabled: false }))
+      expect(() => db.withWriteTx((tx) => agentService.replaceAvatarWithBackupTx(tx, 'local', first))).toThrow()
+      const paint = vi.spyOn(painting, 'generateImageFromPrompt').mockResolvedValue({ error: 'Unexpected generation' })
+      const result = await callBuiltinTool(workspace(true), 'agent_avatar', { ...generate, target_agent_id: 'local' })
+      expect(result.isError).toBe(true)
+      expect(paint).not.toHaveBeenCalled()
+      expect(agentService.getAgent('local')?.avatarFileId).toBe(current)
+      expect(agentService.getAvatarBackupTx(dbh.db, 'local')).toEqual(backup)
+    })
+
+    it('limits other-agent edits before painting and rechecks host access', async () => {
+      mockBuiltinPlugins()
+      seedAgent('self')
+      seedAgent('other')
+      seedAgent('trashed')
+      agentService.deleteAgent('trashed')
+      const protectedId = seedBuiltinAgent(BUILTIN_AGENT_ROLE.ASSISTANT)
+      const paint = vi.spyOn(painting, 'generateImageFromPrompt').mockResolvedValue({ error: 'Provider unavailable' })
+      const self = workspace()
+      const host = workspace(true)
+      const call = (server: typeof self, id?: string) =>
+        callBuiltinTool(server, 'agent_avatar', { ...generate, target_agent_id: id })
+      expect((await call(self, 'other')).isError).toBe(true)
+      for (const id of ['missing', 'trashed', protectedId]) expect((await call(host, id)).isError).toBe(true)
+      expect(paint).not.toHaveBeenCalled()
+      expect((await call(self)).isError).toBe(true)
+      expect((await call(host, 'other')).isError).toBe(true)
+      expect(paint).toHaveBeenCalledTimes(2)
+      expect(paint).toHaveBeenCalledWith(
+        { prompt: generate.prompt, numImages: 1 },
+        expect.any(AbortSignal),
+        undefined,
+        'delete_when_unreferenced'
+      )
+      mockBuiltinPlugins([], { 'builtin.workspace': { tools: { mcp: { update_agent: { enabled: false } } } } })
+      expect((await call(host, 'other')).isError).toBe(true)
+      expect(paint).toHaveBeenCalledTimes(2)
+      expect(agentService.getAgent('other')?.avatarFileId).toBeUndefined()
     })
   })
 

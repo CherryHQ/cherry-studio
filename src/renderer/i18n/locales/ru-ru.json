@@ -753,6 +753,7 @@
   "agent.tools.builtin.Workflow.label": "Рабочий процесс",
   "agent.tools.builtin.Write.description": "Создает или перезаписывает файлы",
   "agent.tools.builtin.Write.label": "Напишите",
+  "agent.tools.builtin.agent_avatar.label": "Изменить аватар агента",
   "agent.tools.builtin.agent_create.label": "Создать агента",
   "agent.tools.builtin.agent_delegate.label": "Делегировать агенту",
   "agent.tools.builtin.agent_list.label": "Список агентов",

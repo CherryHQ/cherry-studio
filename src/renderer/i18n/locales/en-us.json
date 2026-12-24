@@ -731,6 +731,7 @@
   "agent.tools.builtin.Workflow.label": "Workflow",
   "agent.tools.builtin.Write.description": "Creates or overwrites files",
   "agent.tools.builtin.Write.label": "Write",
+  "agent.tools.builtin.agent_avatar.label": "Change Agent Avatar",
   "agent.tools.builtin.agent_create.label": "Create agent",
   "agent.tools.builtin.agent_delegate.label": "Delegate to agent",
   "agent.tools.builtin.agent_list.label": "List agents",

@@ -12,6 +12,8 @@ import { assertCurrentSessionIdentity, readonlyEventTurnError } from './sessionI
 /** Per-session agent context the autonomy tools act on behalf of. */
 export interface AutonomyToolsContext {
   disabledTools?: readonly string[] | null
+  /** Active runtimes can retain stricter restrictions until the current turn ends. */
+  isRuntimeToolDisabled?: (server: string, name: string) => boolean
   /** Includes the session and channel restrictions from resolveAgentMcpToolExposure. */
   genUiEnabled?: boolean
   agentId: string

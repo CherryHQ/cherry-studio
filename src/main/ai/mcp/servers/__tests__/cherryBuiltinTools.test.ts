@@ -853,6 +853,7 @@ describe('createCherryToolsServer tool registration', () => {
     const client = await connectMcpTestClient(() => createWorkspaceServer({ ...agentContext, selfConfigEnabled: true }))
     clients.push(client)
     const tools = (await client.listTools()).tools
+    expect(tools.map((tool) => tool.name)).toContain('agent_avatar')
     expect(tools.map((tool) => tool.name)).not.toContain('config_update')
     expect(tools.find((tool) => tool.name === 'config')!.description).not.toContain('config_update')
   })

@@ -731,6 +731,7 @@
   "agent.tools.builtin.Workflow.label": "Pracovní postup",
   "agent.tools.builtin.Write.description": "Vytváří nebo přepisuje soubory",
   "agent.tools.builtin.Write.label": "Zapsat soubor",
+  "agent.tools.builtin.agent_avatar.label": "Změnit avatar agenta",
   "agent.tools.builtin.agent_create.label": "Vytvořit agenta",
   "agent.tools.builtin.agent_delegate.label": "Delegovat na agenta",
   "agent.tools.builtin.agent_list.label": "Vypsat agenty",

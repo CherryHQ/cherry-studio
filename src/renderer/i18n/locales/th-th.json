@@ -731,6 +731,7 @@
   "agent.tools.builtin.Workflow.label": "เวิร์กโฟลว์",
   "agent.tools.builtin.Write.description": "สร้างหรือเขียนทับไฟล์",
   "agent.tools.builtin.Write.label": "เขียน",
+  "agent.tools.builtin.agent_avatar.label": "เปลี่ยนรูปโปรไฟล์ของเอเจนต์",
   "agent.tools.builtin.agent_create.label": "สร้างเอเจนต์",
   "agent.tools.builtin.agent_delegate.label": "มอบหมายให้เอเจนต์",
   "agent.tools.builtin.agent_list.label": "แสดงรายการเอเจนต์",
