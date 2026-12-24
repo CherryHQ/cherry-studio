@@ -361,11 +361,11 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
         params: { pluginId: 'fixture.remote' }
       })
 
-      const switches = screen.getAllByRole('switch')
-      expect(switches[0]).toBeChecked()
+      const switchFor = () => screen.getByRole('switch', { name: 'Fixture Remote' })
+      expect(switchFor()).toBeChecked()
 
       await act(async () => {
-        fireEvent.click(switches[0])
+        fireEvent.click(switchFor())
       })
 
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.set_enabled', {
@@ -386,7 +386,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       })
 
       await waitFor(() => {
-        expect(switches[0]).toBeChecked()
+        expect(switchFor()).toBeChecked()
       })
     } finally {
       bridge.dispose()
@@ -1902,5 +1902,89 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     } finally {
       bridge.dispose()
     }
+  })
+  it('toggles every plugin on and off from the bulk switch', async () => {
+    const registry = new UiPluginRegistry()
+    const catalogItems = [
+      {
+        id: 'fixture.enabled',
+        version: '1.0.0',
+        builtin: false,
+        installState: 'installed-enabled',
+        runtimeState: 'active',
+        generation: 1,
+        source: 'remote',
+        display: { displayName: 'Enabled Plugin' },
+        skills: [],
+        mcpServers: []
+      },
+      {
+        id: 'fixture.disabled',
+        version: '1.0.0',
+        builtin: false,
+        installState: 'installed-disabled',
+        runtimeState: 'disposed',
+        generation: 1,
+        source: 'remote',
+        display: { displayName: 'Disabled Plugin' },
+        skills: [],
+        mcpServers: []
+      }
+    ]
+
+    vi.mocked(ipcApi.request).mockImplementation(async (route: any, input?: any) => {
+      if (route === 'plugin.catalog') return catalogItems
+      if (route === 'plugin.set_enabled') {
+        const enabled = (input as { enabled: boolean }).enabled
+        return {
+          id: (input as { pluginId: string }).pluginId,
+          version: '1.0.0',
+          builtin: false,
+          installState: enabled ? 'installed-enabled' : 'installed-disabled',
+          runtimeState: enabled ? 'active' : 'disposed',
+          generation: 2
+        }
+      }
+      return undefined
+    })
+
+    renderWithSWR(<PluginsSettings registry={registry} />)
+
+    expect(await screen.findByText('Enabled Plugin')).toBeInTheDocument()
+    const bulk = screen.getByRole('switch', { name: 'Enable all' })
+    expect(bulk).not.toBeChecked()
+
+    await act(async () => {
+      fireEvent.click(bulk)
+    })
+
+    await waitFor(() => {
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.set_enabled', {
+        pluginId: 'fixture.disabled',
+        enabled: true
+      })
+    })
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.set_enabled', {
+      pluginId: 'fixture.enabled',
+      enabled: true
+    })
+    await waitFor(() => expect(bulk).toBeChecked())
+    expect(screen.getByRole('switch', { name: 'Disabled Plugin' })).toBeChecked()
+
+    await act(async () => {
+      fireEvent.click(bulk)
+    })
+
+    await waitFor(() => {
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.set_enabled', {
+        pluginId: 'fixture.enabled',
+        enabled: false
+      })
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.set_enabled', {
+        pluginId: 'fixture.disabled',
+        enabled: false
+      })
+    })
+    await waitFor(() => expect(bulk).not.toBeChecked())
   })
 })

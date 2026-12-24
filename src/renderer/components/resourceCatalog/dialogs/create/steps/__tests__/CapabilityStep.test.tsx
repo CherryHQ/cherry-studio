@@ -129,23 +129,18 @@ describe('CapabilityStep', () => {
     expect(screen.getByTestId('skill-ids')).toHaveTextContent('skill-b')
   })
 
-  it('shows builtin skills pre-checked and locked, and never adds them to skillIds', async () => {
+  it('omits built-in plugin skills and points to plugin management', async () => {
     const user = userEvent.setup()
     render(<CapabilityStepHarness />)
 
-    const builtinCheckbox = screen.getByRole('switch', { name: 'Builtin Skill' })
-    expect(builtinCheckbox).toBeChecked()
-    expect(builtinCheckbox).toBeDisabled()
-
-    await user.click(builtinCheckbox)
-    expect(builtinCheckbox).toBeChecked()
-    expect(screen.getByTestId('skill-ids').textContent).toBe('')
+    expect(screen.queryByRole('switch', { name: 'Builtin Skill' })).not.toBeInTheDocument()
+    expect(screen.getByText('library.config.agent.section.tools.skills_builtin_managed')).toBeInTheDocument()
 
     await user.click(screen.getByRole('switch', { name: 'Alpha Skill' }))
-    expect(screen.getByTestId('skill-ids').textContent).toBe('skill-a')
+    expect(screen.getByTestId('skill-ids')).toHaveTextContent('skill-a')
   })
 
-  it('selects and clears every configurable skill without adding builtin skills to skillIds', async () => {
+  it('selects and clears every configurable skill', async () => {
     const user = userEvent.setup()
     render(<CapabilityStepHarness />)
 
@@ -154,19 +149,17 @@ describe('CapabilityStep', () => {
     })
     const alphaSkill = screen.getByRole('switch', { name: 'Alpha Skill' })
     const betaSkill = screen.getByRole('switch', { name: 'Beta Skill' })
-    const builtinSkill = screen.getByRole('switch', { name: 'Builtin Skill' })
 
     await user.click(selectAllSwitch)
     expect(screen.getByTestId('skill-ids')).toHaveTextContent('skill-a,skill-b')
     expect(alphaSkill).toBeChecked()
     expect(betaSkill).toBeChecked()
-    expect(builtinSkill).toBeChecked()
+    expect(screen.queryByRole('switch', { name: 'Builtin Skill' })).not.toBeInTheDocument()
 
     await user.click(selectAllSwitch)
     expect(screen.getByTestId('skill-ids').textContent).toBe('')
     expect(alphaSkill).not.toBeChecked()
     expect(betaSkill).not.toBeChecked()
-    expect(builtinSkill).toBeChecked()
   })
 
   it('enables an imported system skill for the new agent selection', async () => {
