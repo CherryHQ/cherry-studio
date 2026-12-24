@@ -135,7 +135,9 @@ import {
   type MessageStatus,
   type CherryMessagePart,
   coerceSearchRole,
-  type MessageRuntimeStatsInput
+  type MessageRuntimeStatsInput,
+  type ModelSnapshot,
+  withAnsweredModel
 } from '@shared/data/types/message'
 import {
   createScheduledRunReportPart,
@@ -390,6 +392,8 @@ type SaveAgentSessionMessageBaseParams = {
   localSessionCost?: AgentSessionCostSnapshot
   localTurnUsage?: LocalAgentTurnUsage
   nativeContextId?: string
+  /** The real model a routed (Cherry Cloud Auto) turn answered on; recorded in the saved snapshot. */
+  answeredModel?: ModelSnapshot
 }
 
 type SaveAgentSessionMessageParams = SaveAgentSessionMessageBaseParams &
@@ -3210,6 +3214,7 @@ export class AgentSessionMessageService {
     if (messages.length === 0) return
     const reclaimed = application.get('DbService').withWriteTx((tx) => {
       const updatedAt = Date.now()
+      const legacyCrashedSessionIds = new Set<string>()
       for (const message of messages) {
         const [existing] = attachAgentSessionMessagePartsTx(
           tx,
@@ -3217,6 +3222,7 @@ export class AgentSessionMessageService {
             .select({
               id: sessionMessagesTable.id,
               sessionId: sessionMessagesTable.sessionId,
+              contextId: sessionMessagesTable.contextId,
               data: sessionMessagesTable.data
             })
             .from(sessionMessagesTable)
@@ -3224,6 +3230,29 @@ export class AgentSessionMessageService {
             .all()
         )
         if (!existing) continue
+        if (existing.contextId) {
+          // Only a crashed turn already bound to an active legacy context (no input_context_id)
+          // leaves external CLI state untrusted (#18281); pre-start placeholders must not invalidate
+          // clean migrated or forked active contexts.
+          const isUntrustedLegacyContext = tx
+            .select({ id: agentSessionContextTable.id })
+            .from(agentSessionContextTable)
+            .where(
+              and(
+                eq(agentSessionContextTable.id, existing.contextId),
+                eq(agentSessionContextTable.sessionId, existing.sessionId),
+                eq(agentSessionContextTable.status, 'active'),
+                sql`NOT EXISTS (
+                  SELECT 1 FROM agent_session_message AS m
+                  WHERE m.session_id = ${agentSessionContextTable.sessionId}
+                    AND m.input_context_id = ${agentSessionContextTable.id}
+                )`
+              )
+            )
+            .limit(1)
+            .get()
+          if (isUntrustedLegacyContext) legacyCrashedSessionIds.add(existing.sessionId)
+        }
         const incomingParts = attachTerminalSentinelPart(message.data.parts, sentinelKey)
         const incomingBody = MessagePartBody.fromFreshParts(incomingParts)
         const { storedBody, offloaded, retainedArchiveKeys } = this.extractMessageToolOutputs(
@@ -3244,9 +3273,10 @@ export class AgentSessionMessageService {
         })
         syncMessageToolOutputsTx(tx, existing.sessionId, message.id, offloaded, retainedArchiveKeys, true, updatedAt)
       }
-      if (sessionIds.length === 0) return []
+      const discardSessionIds = [...new Set(sessionIds)].filter((id) => legacyCrashedSessionIds.has(id))
+      if (discardSessionIds.length === 0) return []
       const updatedContexts: AgentSessionContextRow[] = []
-      for (const idChunk of chunk([...new Set(sessionIds)], SQLITE_INARRAY_CHUNK)) {
+      for (const idChunk of chunk(discardSessionIds, SQLITE_INARRAY_CHUNK)) {
         updatedContexts.push(
           ...tx
             .update(agentSessionContextTable)
@@ -3737,8 +3767,10 @@ export class AgentSessionMessageService {
         throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
       }
       const updatedAtMs = timestampMs
-      const messageSnapshot =
+      const savedSnapshot =
         message.messageSnapshot === undefined ? existingRow.messageSnapshot : message.messageSnapshot
+      const messageSnapshot =
+        params.answeredModel && savedSnapshot ? withAnsweredModel(savedSnapshot, params.answeredModel) : savedSnapshot
       const stats = mergeMessageRuntimeStats(existingRow.stats, runtimeStats) ?? null
       const delivery = message.delivery === undefined ? existingRow.delivery : message.delivery
       const deliveryStatus = message.deliveryStatus === undefined ? existingRow.deliveryStatus : message.deliveryStatus
