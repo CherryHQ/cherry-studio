@@ -799,28 +799,35 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       expect(emitted).toHaveLength(1)
     })
 
-    it('reads only current-turn attachment files and does not grant writes or later-turn reads', async () => {
-      const attachment = join(outside, 'attachment.jpg')
-      writeFileSync(attachment, 'jpeg')
-      const interaction = {
-        currentTurn: 'headless' as const,
-        userResponse: 'unavailable' as const,
-        attachmentPaths: [attachment]
+    it.each([false, true])(
+      'reads only current-turn attachment files in default unattended turns (autoApproveHeadlessTools: %s)',
+      async (autoApproveHeadlessTools) => {
+        const attachment = join(outside, 'attachment.jpg')
+        writeFileSync(attachment, 'jpeg')
+        const interaction = {
+          currentTurn: 'headless' as const,
+          userResponse: 'unavailable' as const,
+          autoApproveHeadlessTools,
+          attachmentPaths: [attachment]
+        }
+        const { handler, emitted } = buildGate({
+          getPermissionMode: () => 'default',
+          getInteractionState: () => interaction
+        })
+        await expect(handler(toolEvent('read', { path: attachment }), extCtx)).resolves.toBeUndefined()
+        await expect(handler(toolEvent('read', { path: join(outside, 'secret.txt') }), extCtx)).resolves.toMatchObject({
+          block: true
+        })
+        await expect(
+          handler(toolEvent('write', { path: attachment, content: 'changed' }), extCtx)
+        ).resolves.toMatchObject({
+          block: true
+        })
+        interaction.attachmentPaths = []
+        await expect(handler(toolEvent('read', { path: attachment }), extCtx)).resolves.toMatchObject({ block: true })
+        expect(emitted).toHaveLength(0)
       }
-      const { handler, emitted } = buildGate({ getInteractionState: () => interaction })
-      await expect(handler(toolEvent('read', { path: attachment }), extCtx)).resolves.toBeUndefined()
-      await expect(handler(toolEvent('read', { path: join(outside, 'secret.txt') }), extCtx)).resolves.toMatchObject({
-        block: true
-      })
-      await expect(
-        handler(toolEvent('write', { path: attachment, content: 'changed' }), extCtx)
-      ).resolves.toMatchObject({
-        block: true
-      })
-      interaction.attachmentPaths = []
-      await expect(handler(toolEvent('read', { path: attachment }), extCtx)).resolves.toMatchObject({ block: true })
-      expect(emitted).toHaveLength(0)
-    })
+    )
 
     it('does not treat an attachment path replaced by a directory symlink as a read root', async () => {
       const attachment = join(workspace, 'swapped-attachment.jpg')
@@ -828,6 +835,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       rmSync(attachment)
       symlinkSync(outside, attachment, process.platform === 'win32' ? 'junction' : 'dir')
       const { handler, emitted } = buildGate({
+        getPermissionMode: () => 'default',
         getInteractionState: () => ({
           currentTurn: 'headless',
           userResponse: 'unavailable',
@@ -844,6 +852,31 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       })
       expect(emitted).toHaveLength(0)
     })
+
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses a POSIX file symlink.
+    it.skipIf(process.platform === 'win32')(
+      'does not treat an attachment path replaced by a file symlink as a read grant',
+      async () => {
+        const attachment = join(workspace, 'swapped-file-attachment.jpg')
+        writeFileSync(attachment, 'jpeg')
+        rmSync(attachment)
+        symlinkSync(join(outside, 'secret.txt'), attachment, 'file')
+        const { handler, emitted } = buildGate({
+          getPermissionMode: () => 'default',
+          getInteractionState: () => ({
+            currentTurn: 'headless',
+            userResponse: 'unavailable',
+            attachmentPaths: [attachment]
+          })
+        })
+
+        await expect(handler(toolEvent('read', { path: attachment }), extCtx)).resolves.toMatchObject({ block: true })
+        await expect(handler(toolEvent('read', { path: join(outside, 'secret.txt') }), extCtx)).resolves.toMatchObject({
+          block: true
+        })
+        expect(emitted).toHaveLength(0)
+      }
+    )
 
     it('keeps configured skill roots read-only without asking to read them', async () => {
       const { handler, emitted } = buildAutoGate({ additionalReadOnlyRoots: [skillRoot] })

@@ -19,7 +19,7 @@ export interface PathContainmentOptions {
   readonly basePath: string
   readonly requiredRoots: readonly string[]
   readonly optionalRoots?: readonly string[]
-  /** Exact files matched only as themselves after resolving symlinks; never as directory roots. */
+  /** Exact regular files; the attachment path itself must not be a symlink. */
   readonly allowedFiles?: readonly string[]
   readonly allowMissingTarget: boolean
   readonly allowMissingRoots?: boolean
@@ -73,10 +73,11 @@ export async function isPathWithinAllowedRoots(options: PathContainmentOptions):
 }
 
 async function canonicalAllowedFile(candidate: string): Promise<string | undefined> {
-  const canonical = await canonicalizePathForContainment(path.resolve(candidate), { allowMissing: false })
+  const resolved = path.resolve(candidate)
+  const canonical = await canonicalizePathForContainment(resolved, { allowMissing: false })
   if (!canonical) return undefined
   try {
-    return (await fs.promises.stat(canonical)).isFile() ? canonical : undefined
+    return (await fs.promises.lstat(resolved)).isFile() ? canonical : undefined
   } catch {
     return undefined
   }
