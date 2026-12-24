@@ -14,7 +14,9 @@ it.each(['private contents', [{ type: 'image', source: { type: 'base64', media_t
         status="done"
       />
     )
-    expect(container).toHaveTextContent('src/net/my file.ts:18')
+    const fileLabel = screen.getByText('my file.ts')
+    expect(fileLabel).toHaveTextContent(/^my file\.ts:18$/)
+    expect(screen.getByText('src/net/my file.ts')).toBeInTheDocument()
     expect(container).not.toHaveTextContent('private contents')
     expect(screen.queryByRole('button')).toBeNull()
     expect(container.querySelector('img')).toBeNull()
