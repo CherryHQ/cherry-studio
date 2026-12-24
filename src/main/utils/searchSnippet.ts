@@ -92,7 +92,13 @@ export function buildSearchSnippet(text: string, terms: string[], matchMode: Key
   }
 
   const nonEmptyTerms = terms.filter((term) => term.length > 0)
-  const preserveAngleBrackets = nonEmptyTerms.some((term) => /[<>]/.test(term))
+  const loweredTerms = nonEmptyTerms.map((term) => term.toLowerCase())
+  // Preserve brackets for an address queried with a bracket on either side; a comparison
+  // operator in an unrelated term must not block unwrapping other autolinks.
+  const isBracketedInQuery = (email: string) => {
+    const loweredEmail = email.toLowerCase()
+    return loweredTerms.some((term) => term.includes(`<${loweredEmail}`) || term.includes(`${loweredEmail}>`))
+  }
   const regexes = buildKeywordRegexes(nonEmptyTerms, { matchMode, flags: 'gi' })
   const matchedLineIndexes: number[] = []
 
@@ -139,7 +145,9 @@ export function buildSearchSnippet(text: string, terms: string[], matchMode: Key
         truncated = true
         break
       }
-      const line = preserveAngleBrackets ? lines[i] : lines[i].replace(EMAIL_AUTOLINK_REGEX, '$1')
+      const line = lines[i].replace(EMAIL_AUTOLINK_REGEX, (autolink: string, email: string) =>
+        isBracketedInQuery(email) ? autolink : email
+      )
       outputLines.push(buildLineSnippet(line, regexes))
     }
     if (truncated) {

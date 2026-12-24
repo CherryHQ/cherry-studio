@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# Use the real CLI, a local Git remote and simulated npm publish and anonymous download endpoints.
+set -euo pipefail
+
+fixture=$(mktemp -d)
+export fixture
+trap 'rm -rf "$fixture"' EXIT
+export GIT_CONFIG_GLOBAL="$fixture/config" GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.org GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.org
+git init -q -b catalog "$fixture/seed"
+git -C "$fixture/seed" commit -q --allow-empty -m initialize
+git clone -q --bare "$fixture/seed" "$fixture/remote"
+git config --file "$fixture/config" url."$fixture/remote".insteadOf https://github.com/CherryHQ/cherry-studio-plugins.git
+mkdir "$fixture/bin"
+cat > "$fixture/bin/npm" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+case "$1" in
+  publish) test ! -e "$fixture/registry.tgz"; cp "$2" "$fixture/registry.tgz" ;;
+  *) exit 1 ;;
+esac
+STUB
+cat > "$fixture/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+while [[ $1 != -o ]]; do shift; done
+url=${!#}
+case "$url" in
+  https://raw.githubusercontent.com/*/catalog.json)
+    if [[ -f $fixture/unavailable ]]; then exit 22; fi
+    git -C "$fixture/remote" show "$(basename "$(dirname "$url")"):catalog.json" > "$2" ;;
+  https://registry.npmjs.org/@cherrystudio/official-*/-/*.tgz)
+    if [[ $2 == /dev/null ]]; then
+      if [[ -f $fixture/registry.tgz ]]; then echo 200; else echo 404; fi
+    else
+      cp "$fixture/registry.tgz" "$2"
+    fi ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$fixture/bin/"*
+export PATH="$fixture/bin:$PATH"
+unset GH_TOKEN GITHUB_TOKEN
+node <<'NODE'
+const {generateKeyPairSync}=require('node:crypto')
+const {writeFileSync}=require('node:fs')
+{
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519')
+  const path=process.env.fixture+'/catalog'
+  writeFileSync(path,privateKey.export({format:'pem',type:'pkcs8'}),{mode:0o600})
+  writeFileSync(path+'.pub',publicKey.export({format:'pem',type:'spki'}))
+}
+NODE
+export PLUGIN_CATALOG_PUBLIC_KEY GITHUB_SHA PLUGIN_ID
+: "${PLUGIN_ID:?Set PLUGIN_ID to the selected manifest name}"
+PLUGIN_CATALOG_PUBLIC_KEY=$(cat "$fixture/catalog.pub")
+GITHUB_SHA=$(git rev-parse HEAD)
+package="$fixture/${1##*/}"
+cp "$1" "$package"
+run_step() { bash scripts/official-plugins/publish.sh "$@"; }
+stage() {
+  export RUNNER_TEMP="$fixture/$1"
+  mkdir "$RUNNER_TEMP"
+  run_step prepare
+}
+sign_catalog() { PLUGIN_SIGNING_KEY="$(cat "$fixture/catalog")" run_step sign; }
+expect_failure() {
+  if "$@"; then echo "Unexpected success: $1" >&2; exit 1; fi
+}
+
+export ACTION=append BOOTSTRAP=true
+stage first
+expect_failure env PLUGIN_ID=cherry.unknown bash scripts/official-plugins/publish.sh npm "$package"
+test ! -e "$fixture/registry.tgz"
+run_step npm "$package"
+run_step verify-npm "$package"
+sign_catalog
+touch "$fixture/unavailable"
+expect_failure run_step push
+rm "$fixture/unavailable"
+first=$(git -C "$fixture/remote" rev-parse HEAD)
+
+stage bootstrap-retry
+run_step verify-npm "$package"
+sign_catalog
+run_step push
+[[ $(git -C "$fixture/remote" rev-parse HEAD) == "$first" ]]
+cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
+
+export BOOTSTRAP=false
+stage interrupted
+echo tampered >> "$fixture/registry.tgz"
+expect_failure run_step verify-npm "$package"
+# A failed readback must leave discovery on the last verified snapshot.
+[[ $(git -C "$fixture/remote" rev-parse HEAD) == "$first" ]]
+cp "$fixture/package.tgz" "$fixture/registry.tgz"
+stage retry
+run_step npm "$package"
+run_step verify-npm "$package"
+sign_catalog
+run_step push
+[[ $(git -C "$fixture/remote" rev-parse HEAD) == "$first" ]]
+cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
+
+export ACTION=renew
+stage delayed
+sign_catalog
+delayed=$RUNNER_TEMP
+export ACTION=revoke VALUE
+VALUE="sha512-$(openssl dgst -sha512 -binary "$package" | openssl base64 -A)"
+stage winner
+sign_catalog
+touch "$fixture/unavailable"
+expect_failure run_step push
+rm "$fixture/unavailable"
+winner=$(git -C "$fixture/remote" rev-parse HEAD)
+[[ $winner != "$first" ]]
+stage revoke-retry
+sign_catalog
+run_step push
+cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
+[[ $(git -C "$fixture/remote" rev-parse HEAD) == "$winner" ]]
+export RUNNER_TEMP="$delayed"
+expect_failure run_step push
+[[ $(git -C "$fixture/remote" rev-parse HEAD) == "$winner" ]]
+echo 'Release, anonymous readback, retry and competing catalog checks passed'
+
+# A revert followed by an unrelated commit must not launder a revoked digest through renewal.
+remote_git() { git -C "$fixture/remote" "$@"; }
+export ACTION=renew
+stage after-revocation
+sign_catalog
+revert=$(remote_git commit-tree "$first^{tree}" -p "$winner" -m revert)
+tip=$(remote_git commit-tree "$first^{tree}" -p "$revert" -m unrelated)
+remote_git update-ref refs/heads/catalog "$tip" "$winner"
+expect_failure stage rolled-back
+
+# A merge can keep the empty parent's tree while the other parent contains a signed catalog.
+root=$(remote_git rev-parse "$first^")
+empty=$(remote_git commit-tree "$root^{tree}" -p "$root" -m empty)
+merge=$(remote_git commit-tree "$root^{tree}" -p "$empty" -p "$tip" -m merge)
+remote_git update-ref refs/heads/catalog "$merge" "$tip"
+export ACTION=append BOOTSTRAP=true
+expect_failure stage hidden-history
+echo 'Catalog rollback and hidden merge history rejected'

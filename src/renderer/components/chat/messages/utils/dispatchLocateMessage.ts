@@ -2,6 +2,29 @@ import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 
 import type { MessageListRuntime } from '../types'
 
+export const LOCATE_HIGHLIGHT_DELAY_MS = 500
+
+export const LOCATE_HIGHLIGHT_DURATION_MS = 2500
+
+/** Late-mounted rows join the same animation rather than starting a new one. */
+export function highlightLocatedMessage(element: HTMLElement, first = true, last = true, elapsed = 0) {
+  const classes = ['animation-locate-highlight']
+  if (first) classes.push('rounded-t-[10px]')
+  if (last) classes.push('rounded-b-[10px]')
+  const finish = (event?: AnimationEvent) => {
+    if (event && (event.target !== element || event.animationName !== 'animation-locate-highlight')) return
+    element.classList.remove(...classes)
+    if (elapsed) element.style.removeProperty('animation-delay')
+    element.removeEventListener('animationend', finish)
+    element.removeEventListener('animationcancel', finish)
+  }
+  if (elapsed) element.style.animationDelay = `-${elapsed}ms`
+  element.classList.add(...classes)
+  element.addEventListener('animationend', finish)
+  element.addEventListener('animationcancel', finish)
+  return finish
+}
+
 // A smooth in-list navigation runs for dozens of frames and virtua only mounts
 // the destination as the viewport approaches it, so the locate subscriber (the
 // target's MessageGroup / MessageFrame) may not exist yet when the scroll

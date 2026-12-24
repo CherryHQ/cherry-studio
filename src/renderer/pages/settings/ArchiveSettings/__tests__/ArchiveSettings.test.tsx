@@ -204,6 +204,14 @@ beforeEach(async () => {
 })
 
 describe('ArchiveSettings', () => {
+  it('allows the Empty Archive action to wrap when the header runs out of space', () => {
+    render(<ArchiveSettings />)
+
+    const action = screen.getByRole('button', { name: 'Empty Archive' })
+    // At 200% zoom, the vertical-only viewport clips the action if the header forces a single line.
+    expect(action.parentElement?.parentElement).toHaveClass('flex-wrap')
+  })
+
   it('defaults to All and returns to the combined list after filtering', async () => {
     const user = userEvent.setup()
     render(<ArchiveSettings />)
@@ -380,7 +388,9 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
 
     expect(screen.queryByRole('radiogroup', { name: 'Filter by type' })).not.toBeInTheDocument()
     const region = screen.getByRole('region', { name: 'Topics' })
-    expect(region).not.toContainElement(screen.getByRole('button', { name: 'Restore 1' }))
+    for (const name of ['Clear selection', 'Restore 1', 'Delete Permanently 1', 'Done']) {
+      expect(region).not.toContainElement(screen.getByRole('button', { name }))
+    }
     await user.click(screen.getByRole('button', { name: 'Done' }))
     expect(screen.getByRole('radio', { name: 'Topics' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.queryByRole('button', { name: 'Restore 1' })).not.toBeInTheDocument()

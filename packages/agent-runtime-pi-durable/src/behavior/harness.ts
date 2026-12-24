@@ -754,6 +754,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
               thread: threadId(api.conversationId),
               tool: call.name,
               args: call.arguments,
+              ...(call.parent && { parentToolCallId: call.parent.callId }),
               nested: !!call.parent,
               signal: callContext.abortSignal ?? new AbortController().signal
             },
@@ -791,6 +792,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
                 thread: threadId(api.conversationId),
                 tool: call.name,
                 args: call.arguments,
+                ...(call.parent && { parentToolCallId: call.parent.callId }),
                 nested: !!call.parent
               },
               { text, isError: isError ?? false, details }

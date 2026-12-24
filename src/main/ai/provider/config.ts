@@ -17,6 +17,7 @@ import { CHERRYAI_PROVIDER_ID, isManagedCherryCloudModel } from '@shared/data/pr
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { EndpointType, Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -44,6 +45,7 @@ import { SystemProviderIds } from '@shared/utils/systemProviderId'
 import type { ProviderConfig } from '../types'
 import { type AppProviderId, appProviderIds, type AppProviderSettingsMap } from '../types'
 import { customFetch, HTTP_TRACE_FINAL_URL_SLOT, type HttpTraceFinalUrlSlot } from '../utils/customFetch'
+import { withGzipRequestBody } from '../utils/gzipRequestBody'
 import {
   getBaseUrl,
   getExtraHeaders,
@@ -52,12 +54,20 @@ import {
   routeToEndpoint
 } from '../utils/provider'
 import { withReasoningParamFallback } from '../utils/reasoningParamFallback'
+import { withResponsesSseNormalizer } from '../utils/responsesSseNormalizer'
 import { withSseKeepaliveFilter } from '../utils/sseKeepaliveFilter'
 import { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './ark'
 import { generateSignature } from './cherryai'
 import { buildCherryCloudProviderConfig, ModelUnavailableError } from './cherryCloud'
-import { buildCodexRequestHeaders, coerceCodexRequestBody } from './codex'
+import {
+  CODEX_SKIP_WEBSOCKET,
+  CODEX_TOPIC_HEADER,
+  buildCodexRequestHeaders,
+  prepareCodexBody,
+  resolveCodexSessionId
+} from './codex'
 import { getCodexClientVersion } from './codexClientVersion'
+import { codexWebSocketPool } from './codexWebSocket'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import { COMMAND_CODE_SESSION_HEADER } from './conversationHeader'
 import type { ServingAuthMethod, ServingCredentialReceipt } from './credential'
@@ -278,7 +288,7 @@ export async function resolveProviderAiSdkConfig(
   }
 
   const builders: ConfigBuilderEntry[] = [
-    { match: (p) => p.id === SystemProviderIds.copilot, build: withProviderAuth('oauth', buildCopilotConfig) },
+    { match: (p) => matchesPreset(p, SystemProviderIds.copilot), build: withProviderAuth('oauth', buildCopilotConfig) },
     {
       match: (p) => matchesPreset(p, SystemProviderIds.opencode),
       build: withSelectedApiKey(buildOpenCodeGoConfig)
@@ -303,6 +313,15 @@ export async function resolveProviderAiSdkConfig(
       match: (p) => p.id === LOCAL_EMBEDDING_PROVIDER_ID,
       build: withoutCredential((ctx) => ({
         providerId: LOCAL_EMBEDDING_PROVIDER_ID,
+        endpoint: ctx.endpoint,
+        providerSettings: {}
+      }))
+    },
+    // Local chat runs in the `inference.llm` utility process, so it has no endpoint either.
+    {
+      match: (p) => p.id === LOCAL_LLM_PROVIDER_ID,
+      build: withoutCredential((ctx) => ({
+        providerId: LOCAL_LLM_PROVIDER_ID,
         endpoint: ctx.endpoint,
         providerSettings: {}
       }))
@@ -495,7 +514,12 @@ export async function resolveProviderAiSdkConfig(
   const isOpenAICompatibleChat =
     config.providerId === 'openai-compatible' &&
     (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpointType === undefined)
-  config.providerSettings.fetch = isOpenAICompatibleChat ? withSseKeepaliveFilter(baseFetch) : baseFetch
+  const isResponsesEndpoint = endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
+  config.providerSettings.fetch = isOpenAICompatibleChat
+    ? withSseKeepaliveFilter(baseFetch)
+    : isResponsesEndpoint
+      ? withResponsesSseNormalizer(baseFetch)
+      : baseFetch
 
   return {
     config,
@@ -567,8 +591,10 @@ function buildCodexConfig(ctx: BuilderContext): ProviderConfig<'openai'> {
     getBaseUrl(ctx.actualProvider, ENDPOINT_TYPE.OPENAI_RESPONSES) || 'https://chatgpt.com/backend-api/codex'
   const baseURL = rawBaseUrl.replace(/\/+$/, '')
 
+  const headers = { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
   return {
     providerId: 'openai',
+    conversationHeader: CODEX_TOPIC_HEADER,
     endpoint: ctx.endpoint,
     providerSettings: {
       ...ctx.baseConfig,
@@ -576,18 +602,26 @@ function buildCodexConfig(ctx: BuilderContext): ProviderConfig<'openai'> {
       // The SDK rejects an empty key; the real bearer token is injected per
       // request in the custom fetch below, overriding this placeholder.
       apiKey: 'codex-oauth',
-      headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) },
+      headers,
       fetch: buildCodexFetch()
     }
   }
 }
 
 export function buildCodexFetch() {
-  // Token fetch + not-signed-in guard + 401 force-refresh retry live in
-  // OAuthRuntimeService.authenticatedFetch; this wrapper only shapes the codex
-  // request (headers + body coercion), re-applied with the fresh token on retry.
-  return (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
-    application.get('OAuthRuntimeService').authenticatedFetch(
+  return (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const { body, parsed } = prepareCodexBody(init?.body)
+    const sessionId = resolveCodexSessionId(init?.headers, parsed)
+    const url = new URL(input instanceof Request ? input.url : input)
+    const streaming =
+      sessionId &&
+      !Reflect.get(init ?? {}, CODEX_SKIP_WEBSOCKET) &&
+      init?.method === 'POST' &&
+      parsed?.stream === true &&
+      url.pathname.endsWith('/responses') &&
+      ['https:', 'http:'].includes(url.protocol)
+
+    return application.get('OAuthRuntimeService').authenticatedFetch(
       OPENAI_CODEX_PROVIDER_ID,
       (creds) => ({
         input,
@@ -596,14 +630,22 @@ export function buildCodexFetch() {
           headers: buildCodexRequestHeaders(
             init?.headers,
             { accessToken: creds.accessToken, accountId: creds.accountId ?? null },
-            getCodexClientVersion()
+            getCodexClientVersion(),
+            sessionId
           ),
-          body: coerceCodexRequestBody(init?.body)
+          body
         }
       }),
-      customFetch,
+      async (target, request) => {
+        if (streaming) {
+          const response = await codexWebSocketPool.send(url, request, application.get('ProxyService').appliedProxyKey)
+          if (response) return response
+        }
+        return customFetch(target, request)
+      },
       { notSignedInMessage: 'Not signed in to OpenAI Codex. Open the provider settings and sign in again.' }
     )
+  }
 }
 
 /**
@@ -866,6 +908,15 @@ function mapCherryinEndpointType(epType: string | undefined): CherryInProviderSe
   }
 }
 
+// Matches official CherryIN gateway hosts in providerBillingDefaults.ts; custom relays stay uncompressed.
+const CHERRYIN_GZIP_HOSTS = new Set(['open.cherryin.net', 'open.cherryin.ai', 'open.cherryin.cc'])
+
+function isOfficialCherryinRequest(input: RequestInfo | URL): boolean {
+  const target = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+  const parsed = URL.parse(target)
+  return parsed !== null && parsed.protocol === 'https:' && !parsed.port && CHERRYIN_GZIP_HOSTS.has(parsed.hostname)
+}
+
 function buildCherryinConfig(ctx: BuilderContext): ProviderConfig {
   const provider = ctx.actualProvider
   const anthropicBaseURL = formatApiHost(provider.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl)
@@ -881,7 +932,8 @@ function buildCherryinConfig(ctx: BuilderContext): ProviderConfig {
       endpointType: cherryinEndpointType,
       anthropicBaseURL,
       geminiBaseURL,
-      headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
+      headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) },
+      fetch: withGzipRequestBody(customFetch, { shouldCompress: isOfficialCherryinRequest })
     }
   }
 }
@@ -1037,7 +1089,7 @@ function appendImageOperation(base: string, suffix: '/images/generations' | '/im
  * configured full URL as-is, or — for a configured base host on the other
  * operation — that base (formatted like its own endpoint config) plus the SDK
  * operation suffix. A blank endpoint yields null so the caller falls back to
- * the entry endpoint's full URL (single vendor URL serving both operations).
+ * the entry endpoint's destination (single vendor URL serving both operations).
  */
 function resolveImageOperationDest(
   raw: string | undefined,
@@ -1062,19 +1114,24 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
   // `baseURL + /images/generations|edits` join: POST the OpenAI body directly
   // to the user-entered full path (query preserved). Only an explicitly
   // configured image endpoint opts in — a blank image field falling back to
-  // the chat host stays on SDK path joining.
+  // the chat host stays on SDK path joining when neither endpoint is full.
+  // Routing is installed when *either* image endpoint is a full URL, not
+  // only the entry endpoint: `resolveEffectiveEndpoint` picks the model's
+  // first endpoint type, so a base-host generation entry must not hide a
+  // full-URL edit counterpart (multipart edits would otherwise stay on the
+  // generation base host), and vice versa.
   if (
     ctx.endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION ||
     ctx.endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
   ) {
-    const currentRaw = ctx.actualProvider.endpointConfigs?.[ctx.endpointType]?.baseUrl
-    if (currentRaw?.trim() && isFullImageRequestUrl(currentRaw)) {
-      const genRaw = ctx.actualProvider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.baseUrl
-      const editRaw = ctx.actualProvider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]?.baseUrl
-      // Mixed configs: the non-entry endpoint may be a full URL (POST as-is) or
-      // a configured base host (SDK operation join on that host) — never send
-      // the operation to the entry endpoint's full URL when the other
-      // operation has its own configured destination.
+    const genRaw = ctx.actualProvider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.baseUrl
+    const editRaw = ctx.actualProvider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]?.baseUrl
+    const genIsFull = Boolean(genRaw?.trim() && isFullImageRequestUrl(genRaw))
+    const editIsFull = Boolean(editRaw?.trim() && isFullImageRequestUrl(editRaw))
+    if (genIsFull || editIsFull) {
+      // Each operation goes to its own configured destination: a full URL
+      // as-is, or a configured base host with the SDK operation join on that
+      // host — never the entry endpoint when the operation has its own.
       const genDest = resolveImageOperationDest(
         genRaw,
         ctx.actualProvider,
@@ -1087,20 +1144,29 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
         ENDPOINT_TYPE.OPENAI_IMAGE_EDIT,
         '/images/edits'
       )
-      const baseFull = normalizeFullImageRequestUrl(currentRaw)
+      const entryRaw = ctx.endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT ? editRaw : genRaw
+      const entryDest = ctx.endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT ? editDest : genDest
+      const sdkBaseURL =
+        entryRaw?.trim() && isFullImageRequestUrl(entryRaw)
+          ? normalizeFullImageRequestUrl(entryRaw)
+          : ctx.baseConfig.baseURL
+      // A blank counterpart falls back to the entry destination (single
+      // vendor URL serving both operations), then to the other configured
+      // destination when the entry endpoint itself is blank.
+      const fallbackDest = entryDest ?? genDest ?? editDest ?? sdkBaseURL
 
       return {
         providerId: 'openai-compatible',
         endpoint: ctx.endpoint,
         providerSettings: {
           ...ctx.baseConfig,
-          baseURL: baseFull,
+          baseURL: sdkBaseURL,
           ...commonOptions,
           name: ctx.actualProvider.id,
           includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions,
           fetch: (input, init) => {
             const isEditOp = isImagesEditsRequest(input, init)
-            const dest = isEditOp ? (editDest ?? genDest ?? baseFull) : (genDest ?? editDest ?? baseFull)
+            const dest = isEditOp ? (editDest ?? fallbackDest) : (genDest ?? fallbackDest)
             const urlSlot = (init as { [HTTP_TRACE_FINAL_URL_SLOT]?: HttpTraceFinalUrlSlot } | undefined)?.[
               HTTP_TRACE_FINAL_URL_SLOT
             ]

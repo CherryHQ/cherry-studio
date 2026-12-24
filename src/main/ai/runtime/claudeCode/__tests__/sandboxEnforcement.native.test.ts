@@ -309,10 +309,10 @@ describe.runIf(availability?.available === true)('Claude Code shell sandbox', { 
       )
 
       expect(approvals).toEqual([])
-      // One violation each for curl and urllib.
-      expect(toolResult?.split(`deny network-outbound ${PUBLIC_HOST}:80 (host is not on the allow list)`)).toHaveLength(
-        3
-      )
+      // The CLI lists each denied host once; the proxy refuses both curl and urllib.
+      expect(toolResult).toContain(`deny network-outbound ${PUBLIC_HOST}:80 (host is not on the allow list)`)
+      expect(toolResult).toContain('Connection blocked by network allowlist')
+      expect(toolResult).toContain('HTTP Error 403: Forbidden')
       expect(echoHits).toBe(hitsBefore)
       expect(existsSync(written.workspace)).toBe(true)
       expect(existsSync(written.agentData)).toBe(true)

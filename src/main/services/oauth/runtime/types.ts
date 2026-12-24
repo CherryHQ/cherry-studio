@@ -33,6 +33,7 @@ export interface OAuthTokenStore {
     options?: { expectedRefreshToken?: string }
   ): Promise<void>
   /**
+   * Return false if the session changed and no tokens were cleared.
    * Drop the stored OAuth tokens. `disableProvider` also flips the provider to
    * disabled — correct for providers whose only credential is the OAuth session
    * (Codex, Grok), but wrong for one that can also hold a manual API key
@@ -50,7 +51,7 @@ export interface OAuthTokenStore {
        */
       expectedRefreshToken?: string
     }
-  ): Promise<void>
+  ): Promise<boolean>
 }
 
 export interface LoopbackCallbackConfig {
@@ -81,6 +82,8 @@ export interface OAuthRuntimeProviderDefinition<
    * manual API key (CherryIN), so logout never strips that key's enablement.
    */
   clearDisablesProvider?: boolean
+  /** Release resources tied to the previous login after sign-in, a committed clear, or runtime shutdown. */
+  disposeSessionResources?(): void
   transport: LoopbackCallbackConfig
   createClient(context?: TContext): PkceOAuthClient | Promise<PkceOAuthClient>
   extractAccountId?(accessToken: string): string | null

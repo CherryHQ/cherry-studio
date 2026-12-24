@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { gunzipSync } from 'node:zlib'
 
 import { createOpenAI, type OpenAIProviderSettings } from '@ai-sdk/openai'
 import { createOpenAICompatible, type OpenAICompatibleProviderSettings } from '@ai-sdk/openai-compatible'
@@ -364,6 +365,35 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     expect(normalizedHeaders.get('user-agent')).toBe('CustomAgent/1.0')
     expect(normalizedHeaders.get('x-custom')).toBe('on')
     expect(Object.keys(headers).filter((name) => name.toLowerCase() === 'user-agent')).toHaveLength(1)
+  })
+
+  it('routes copied Copilot providers (uuid id + presetProviderId) through the Copilot OAuth builder', async () => {
+    const provider = makeProvider({
+      id: 'c1a2b3c4-d5e6-4f80-9012-3456789abcde',
+      presetProviderId: 'copilot',
+      authType: 'oauth',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://api.githubcopilot.com',
+          adapterFamily: 'github-copilot-openai-compatible'
+        }
+      }
+    })
+    const model = makeModel({
+      id: `${provider.id}::gpt-4o`,
+      apiModelId: 'gpt-4o',
+      providerId: provider.id,
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+
+    const config = await providerToAiSdkConfig(provider, model)
+    const settings = config.providerSettings as { apiKey?: string; headers?: Record<string, string> }
+
+    expect(getCopilotTokenMock).toHaveBeenCalledTimes(1)
+    expect(config.providerId).toBe('github-copilot-openai-compatible')
+    expect(settings.apiKey).toBe('copilot-token')
+    expect(new Headers(settings.headers).get('copilot-integration-id')).toBe('vscode-chat')
   })
 
   describe('Command Code session header', () => {
@@ -1199,6 +1229,107 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(settings.geminiBaseURL).toBe(`${host}/v1beta`)
       expect(settings.anthropicBaseURL).toBe(`${host}/v1`)
     })
+
+    it('gzips large JSON POST bodies for CherryIN and preserves reasoning fallback retries', async () => {
+      const provider = makeProvider({
+        id: 'cherryin',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://open.cherryin.net',
+            adapterFamily: 'cherryin'
+          }
+        }
+      })
+      const model = makeModel({
+        id: 'cherryin::gpt-4o',
+        apiModelId: 'gpt-4o',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      const fetchFn = config.providerSettings.fetch!
+      const payload = {
+        model: 'gpt-4o',
+        reasoning_effort: 'high',
+        messages: [{ role: 'user', content: 'hello cherryin '.repeat(200) }]
+      }
+      const rawBody = JSON.stringify(payload)
+
+      vi.mocked(net.fetch)
+        .mockResolvedValueOnce(
+          Response.json(
+            { error: { message: 'Unsupported parameter: reasoning_effort', param: 'reasoning_effort' } },
+            { status: 400 }
+          )
+        )
+        .mockResolvedValueOnce(Response.json({ id: 'ok' }, { status: 200 }))
+
+      const response = await fetchFn('https://open.cherryin.net/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: rawBody
+      })
+
+      expect(response.status).toBe(200)
+      expect(net.fetch).toHaveBeenCalledTimes(2)
+
+      const [, firstInit] = vi.mocked(net.fetch).mock.calls[0]
+      expect(new Headers(firstInit?.headers).get('content-encoding')).toBe('gzip')
+      expect(JSON.parse(gunzipSync(firstInit?.body as Uint8Array).toString('utf8'))).toEqual(payload)
+
+      const [, retryInit] = vi.mocked(net.fetch).mock.calls[1]
+      expect(new Headers(retryInit?.headers).get('content-encoding')).toBe('gzip')
+      const retryBody = JSON.parse(gunzipSync(retryInit?.body as Uint8Array).toString('utf8'))
+      expect(retryBody).not.toHaveProperty('reasoning_effort')
+      expect(retryBody.messages).toEqual(payload.messages)
+    })
+
+    it.each([
+      ['http://127.0.0.1:23333/v1/chat/completions', false],
+      ['https://custom-relay.example.com/v1/chat/completions', false],
+      ['https://open.cherryin.ai/v1/chat/completions', true]
+    ] as const)('only gzips official CherryIN hosts (%s -> %s)', async (targetUrl, shouldGzip) => {
+      const provider = makeProvider({
+        id: 'cherryin-custom-uuid',
+        presetProviderId: 'cherryin',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: new URL(targetUrl).origin,
+            adapterFamily: 'cherryin'
+          }
+        }
+      })
+      const model = makeModel({
+        id: 'cherryin-custom-uuid::gpt-4o',
+        apiModelId: 'gpt-4o',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      const fetchFn = config.providerSettings.fetch!
+      const rawBody = JSON.stringify({
+        model: 'gpt-4o',
+        messages: [{ role: 'user', content: 'relay test '.repeat(200) }]
+      })
+      vi.mocked(net.fetch).mockResolvedValueOnce(Response.json({ id: 'ok' }, { status: 200 }))
+
+      await fetchFn(targetUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: rawBody
+      })
+
+      const [, init] = vi.mocked(net.fetch).mock.calls[0]
+      if (shouldGzip) {
+        expect(new Headers(init?.headers).get('content-encoding')).toBe('gzip')
+        expect(Buffer.from(gunzipSync(init?.body as Uint8Array)).toString('utf8')).toBe(rawBody)
+      } else {
+        expect(new Headers(init?.headers).get('content-encoding')).toBeNull()
+        expect(init?.body).toBe(rawBody)
+      }
+    })
   })
 
   describe('ZhiPu image routing (#22533)', () => {
@@ -1325,6 +1456,31 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         expect(JSON.parse(String(request?.body)).model).toBe('qwen-image-3.0')
       }
     )
+
+    it('uses the Qwen Cloud image transport with the Token Plan origin and credential', async () => {
+      const preset = readProviderRegistry('packages/provider-registry/data/providers.json').providers.find(
+        (provider) => provider.id === 'qwen-token-plan'
+      )
+      assert(preset)
+      const provider = makeProvider({
+        id: preset.id,
+        presetProviderId: preset.presetProviderId,
+        defaultChatEndpoint: preset.defaultChatEndpoint ?? undefined,
+        endpointConfigs: preset.endpointConfigs
+      })
+      const model = makeModel({
+        id: 'qwen-token-plan::qwen-image-3.0-pro',
+        providerId: provider.id,
+        apiModelId: 'qwen-image-3.0-pro',
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+
+      expect(config.providerId).toBe('qwencloud')
+      expect(config.providerSettings).toMatchObject({ imageBaseURL: 'https://token-plan.cn-beijing.maas.aliyuncs.com' })
+      expect(resolveApiKeyMock).toHaveBeenCalledWith('qwen-token-plan', undefined)
+    })
 
     it.each(textEndpoints)('preserves the proxy AIGC path with a %s text default', async (defaultChatEndpoint) => {
       const provider = makeProvider({
@@ -2327,6 +2483,120 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
 
       expect(seen).toEqual(['https://gen.example/v1/images/generations', editFull])
+    })
+
+    it('routes a multipart edit to a full edit URL when generation is a base host and generation-primary (#25653)', async () => {
+      const editFull = 'https://edit.example/v2.1/modify'
+      const provider = makeProvider({
+        id: 'custom-gen-base-edit-full-gen-first',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: 'https://gen.example/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: editFull }
+        }
+      })
+      const model = makeModel({
+        providerId: 'custom-gen-base-edit-full-gen-first',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      const settings = config.providerSettings as Record<string, unknown>
+      const seen: string[] = []
+      const bodies: unknown[] = []
+      vi.mocked(net.fetch).mockImplementation(async (input, init) => {
+        seen.push(String(input))
+        bodies.push(init?.body)
+        return new Response(JSON.stringify({ data: [{ b64_json: 'QUJD' }] }), {
+          headers: { 'content-type': 'application/json' }
+        })
+      })
+
+      // The entry endpoint is the generation base host, which is not a full
+      // URL — operation routing must still be installed for the edit full URL.
+      expect(settings.baseURL).toBe('https://gen.example/v1')
+
+      const imageModel = createOpenAICompatible(settings as unknown as OpenAICompatibleProviderSettings).imageModel(
+        'test-model'
+      )
+      const baseOptions: ImageModelV3CallOptions = {
+        prompt: 'a red circle',
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {},
+        headers: undefined,
+        abortSignal: undefined
+      }
+      await imageModel.doGenerate({
+        ...baseOptions,
+        files: [{ type: 'file', data: new Uint8Array([137, 80, 78, 71]), mediaType: 'image/png' }]
+      })
+      await imageModel.doGenerate(baseOptions)
+
+      expect(seen).toEqual([editFull, 'https://gen.example/v1/images/generations'])
+      expect(bodies[0]).toBeInstanceOf(FormData)
+      expect(typeof bodies[1]).toBe('string')
+    })
+
+    it('routes a JSON generation to a full generation URL when edit is a base host and edit-primary (#25653)', async () => {
+      const genFull = 'https://gen.example/v2.1/gen?tenant=x'
+      const provider = makeProvider({
+        id: 'custom-edit-base-gen-full-edit-first',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: genFull },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: 'https://edit.example/v1' }
+        }
+      })
+      const model = makeModel({
+        providerId: 'custom-edit-base-gen-full-edit-first',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      const settings = config.providerSettings as Record<string, unknown>
+      const seen: string[] = []
+      vi.mocked(net.fetch).mockImplementation(async (input) => {
+        seen.push(String(input))
+        return new Response(JSON.stringify({ data: [{ b64_json: 'QUJD' }] }), {
+          headers: { 'content-type': 'application/json' }
+        })
+      })
+
+      // The entry endpoint is the edit base host, which is not a full URL —
+      // operation routing must still be installed for the generation full URL.
+      expect(settings.baseURL).toBe('https://edit.example/v1')
+
+      const imageModel = createOpenAICompatible(settings as unknown as OpenAICompatibleProviderSettings).imageModel(
+        'test-model'
+      )
+      const baseOptions: ImageModelV3CallOptions = {
+        prompt: 'a red circle',
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {},
+        headers: undefined,
+        abortSignal: undefined
+      }
+      await imageModel.doGenerate(baseOptions)
+      await imageModel.doGenerate({
+        ...baseOptions,
+        files: [{ type: 'file', data: new Uint8Array([137, 80, 78, 71]), mediaType: 'image/png' }]
+      })
+
+      expect(seen).toEqual([genFull, 'https://edit.example/v1/images/edits'])
     })
 
     it.each([

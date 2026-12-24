@@ -12,6 +12,6 @@ describe('settings menu edition', () => {
     expect(settingsMenu.some(({ route }) => route === '/settings/profile')).toBe(true)
     expect(settingsMenu.some(({ route }) => route === '/settings/scheduled-tasks')).toBe(false)
     expect(settingsMenu.some(({ route }) => route === '/settings/api-gateway')).toBe(false)
-    expect(settingsMenu.some(({ route }) => route === '/settings/usage')).toBe(false)
+    expect(settingsMenu.some(({ route }) => route === '/settings/usage')).toBe(true)
   })
 })
