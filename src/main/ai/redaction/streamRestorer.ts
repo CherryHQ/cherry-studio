@@ -1,0 +1,177 @@
+import {
+  REDACTION_MAX_PLACEHOLDER_LENGTH,
+  REDACTION_PLACEHOLDER_PREFIX,
+  REDACTION_PLACEHOLDER_RE
+} from '@shared/data/types/redaction'
+
+import type { RedactionSessionMapper } from './sessionMapper'
+
+const COMPLETE_PLACEHOLDER_RE = /^\[CS_[A-Z_]+_\d+\]$/
+const PARTIAL_PLACEHOLDER_RE = /^\[CS_[A-Z_]*(?:\d*)?$/
+
+/**
+ * Finds the trailing substring length that could still become a `[CS_<TYPE>_<N>]`
+ * placeholder once subsequent chunks arrive. Returns 0 when text can stream out immediately.
+ */
+function findTrailingPrefixLength(text: string): number {
+  const maxCheck = Math.min(text.length, REDACTION_MAX_PLACEHOLDER_LENGTH)
+  const startFloor = text.length - maxCheck
+  const bracketIndex = text.lastIndexOf('[')
+  if (bracketIndex < 0 || bracketIndex < startFloor) return 0
+
+  const tail = text.slice(bracketIndex)
+  if (tail.length < REDACTION_PLACEHOLDER_PREFIX.length) {
+    return REDACTION_PLACEHOLDER_PREFIX.startsWith(tail) ? tail.length : 0
+  }
+  if (!tail.startsWith(REDACTION_PLACEHOLDER_PREFIX)) return 0
+  if (PARTIAL_PLACEHOLDER_RE.test(tail)) return tail.length
+  return 0
+}
+
+export interface StreamRestorerStats {
+  restoredCount: number
+  restoredByPlaceholder: Record<string, number>
+}
+
+/**
+ * Streaming prefix-buffered placeholder restorer.
+ * Ordinary text without a trailing `[CS_` prefix passes through immediately;
+ * calling `flush()` on end, error, or abort guarantees zero swallowed bytes.
+ */
+export class StreamRestorer {
+  private buffer = ''
+  private restoredCount = 0
+  private readonly restoredByPlaceholder: Record<string, number> = {}
+
+  constructor(private readonly mapper: RedactionSessionMapper) {}
+
+  push(chunk: string): string {
+    if (!chunk) return ''
+    if (this.mapper.size === 0 && this.buffer.length === 0) return chunk
+
+    const combined = this.buffer + chunk
+    this.buffer = ''
+
+    const holdLen = findTrailingPrefixLength(combined)
+    const ready = holdLen > 0 ? combined.slice(0, combined.length - holdLen) : combined
+    if (holdLen > 0) {
+      this.buffer = combined.slice(combined.length - holdLen)
+    }
+
+    return this.replaceKnownTokens(ready)
+  }
+
+  flush(): string {
+    if (!this.buffer) return ''
+    const remaining = this.buffer
+    this.buffer = ''
+    return this.replaceKnownTokens(remaining)
+  }
+
+  getStats(): StreamRestorerStats {
+    return {
+      restoredCount: this.restoredCount,
+      restoredByPlaceholder: { ...this.restoredByPlaceholder }
+    }
+  }
+
+  private replaceKnownTokens(text: string): string {
+    if (!text.includes(REDACTION_PLACEHOLDER_PREFIX)) return text
+    REDACTION_PLACEHOLDER_RE.lastIndex = 0
+    return text.replace(REDACTION_PLACEHOLDER_RE, (token) => {
+      if (!COMPLETE_PLACEHOLDER_RE.test(token)) return token
+      const original = this.mapper.resolveOriginal(token)
+      if (original === undefined) return token
+      this.restoredCount += 1
+      this.restoredByPlaceholder[token] = (this.restoredByPlaceholder[token] ?? 0) + 1
+      return original
+    })
+  }
+}
+
+export interface RestoreValueResult<T> {
+  value: T
+  restoredCount: number
+  restoredByPlaceholder: Record<string, number>
+}
+
+function mergeCounts(target: Record<string, number>, delta: Record<string, number>): void {
+  for (const [token, count] of Object.entries(delta)) {
+    target[token] = (target[token] ?? 0) + count
+  }
+}
+
+/** Recursively restores placeholders in string leaves while keeping object/array structure intact. */
+export function restoreUnknownValue<T>(input: T, mapper: RedactionSessionMapper): RestoreValueResult<T> {
+  if (mapper.size === 0 || input === null || input === undefined) {
+    return { value: input, restoredCount: 0, restoredByPlaceholder: {} }
+  }
+
+  const restoredByPlaceholder: Record<string, number> = {}
+  let restoredCount = 0
+
+  const visit = (val: unknown): unknown => {
+    if (typeof val === 'string') {
+      if (!val.includes(REDACTION_PLACEHOLDER_PREFIX)) return val
+      REDACTION_PLACEHOLDER_RE.lastIndex = 0
+      return val.replace(REDACTION_PLACEHOLDER_RE, (token) => {
+        const original = mapper.resolveOriginal(token)
+        if (original === undefined) return token
+        restoredCount += 1
+        restoredByPlaceholder[token] = (restoredByPlaceholder[token] ?? 0) + 1
+        return original
+      })
+    }
+    if (Array.isArray(val)) return val.map(visit)
+    if (typeof val === 'object' && val !== null) {
+      const out: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(val)) {
+        out[k] = visit(v)
+      }
+      return out
+    }
+    return val
+  }
+
+  return {
+    value: visit(input) as T,
+    restoredCount,
+    restoredByPlaceholder
+  }
+}
+
+/**
+ * Restores placeholders inside serialized tool-call JSON arguments without breaking JSON syntax.
+ * Escapes quotes/newlines safely when falling back to raw string substitution.
+ */
+export function restoreJsonArguments(rawArgs: string, mapper: RedactionSessionMapper): RestoreValueResult<string> {
+  if (!rawArgs || mapper.size === 0 || !rawArgs.includes(REDACTION_PLACEHOLDER_PREFIX)) {
+    return { value: rawArgs, restoredCount: 0, restoredByPlaceholder: {} }
+  }
+
+  try {
+    const parsed = JSON.parse(rawArgs) as unknown
+    const restored = restoreUnknownValue(parsed, mapper)
+    if (restored.restoredCount === 0) {
+      return { value: rawArgs, restoredCount: 0, restoredByPlaceholder: {} }
+    }
+    return {
+      value: JSON.stringify(restored.value),
+      restoredCount: restored.restoredCount,
+      restoredByPlaceholder: restored.restoredByPlaceholder
+    }
+  } catch {
+    const restoredByPlaceholder: Record<string, number> = {}
+    let restoredCount = 0
+    REDACTION_PLACEHOLDER_RE.lastIndex = 0
+    const escaped = rawArgs.replace(REDACTION_PLACEHOLDER_RE, (token) => {
+      const original = mapper.resolveOriginal(token)
+      if (original === undefined) return token
+      restoredCount += 1
+      mergeCounts(restoredByPlaceholder, { [token]: 1 })
+      // Escape restored text as JSON string interior so quotes/newlines cannot corrupt tool args.
+      return JSON.stringify(original).slice(1, -1)
+    })
+    return { value: escaped, restoredCount, restoredByPlaceholder }
+  }
+}
