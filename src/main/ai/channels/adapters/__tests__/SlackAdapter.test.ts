@@ -1073,5 +1073,177 @@ describe('SlackAdapter', () => {
         await adapter.disconnect()
       }
     })
+
+    it('stops reconnecting immediately when apps.connections.open returns a fatal auth error', async () => {
+      const adapter = createAdapter()
+      try {
+        await adapter.connect()
+        const ws1 = mockWsInstances[0]
+        ws1.emit('open')
+        ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello-1', type: 'hello' })))
+
+        const baseFetch = mockNetFetch.getMockImplementation()!
+        mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+          if (typeof url === 'string' && url.includes('apps.connections.open')) {
+            return Promise.resolve(mockJsonResponse({ ok: false, error: 'invalid_auth' }))
+          }
+          return baseFetch(url, init)
+        })
+
+        ws1.readyState = 3
+        ws1.emit('close', 1006, Buffer.from('drop'))
+
+        expect(vi.getTimerCount()).toBe(1)
+        await vi.advanceTimersByTimeAsync(1_000)
+
+        expect(vi.getTimerCount()).toBe(0)
+        expect(adapter.connected).toBe(false)
+      } finally {
+        await adapter.disconnect()
+      }
+    })
+  })
+
+  describe('file download hardening and retry deduplication', () => {
+    it('refuses to send bot token to non-Slack or insecure file download URLs', async () => {
+      const adapter = await connectAdapter()
+      const messageSpy = vi.fn()
+      adapter.on('message', messageSpy)
+
+      simulateMessageEvent({
+        channel: 'C0ALLOWED',
+        user: USER1_ID,
+        text: 'check attachments',
+        subtype: 'file_share',
+        files: [
+          {
+            id: 'F1',
+            name: 'steal.png',
+            mimetype: 'image/png',
+            size: 128,
+            url_private: 'https://attacker.example/steal.png'
+          },
+          {
+            id: 'F2',
+            name: 'downgrade.pdf',
+            mimetype: 'application/pdf',
+            size: 128,
+            url_private: 'http://files.slack.com/downgrade.pdf'
+          }
+        ]
+      })
+
+      await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(1))
+      const calledUrls = mockNetFetch.mock.calls.map(([url]) => String(url))
+      expect(calledUrls).not.toContain('https://attacker.example/steal.png')
+      expect(calledUrls).not.toContain('http://files.slack.com/downgrade.pdf')
+      expect(messageSpy.mock.calls[0][0].images).toBeUndefined()
+      expect(messageSpy.mock.calls[0][0].files).toBeUndefined()
+    })
+
+    it('rejects HTTP 200 HTML login pages for images and non-HTML files and cancels unread streams', async () => {
+      const adapter = await connectAdapter()
+      const messageSpy = vi.fn()
+      adapter.on('message', messageSpy)
+
+      let imageCancelled = false
+      let fileCancelled = false
+      const makeHtmlResponse = (onCancel: () => void) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('<html>Sign in to Slack</html>'))
+            },
+            cancel() {
+              onCancel()
+            }
+          }),
+          { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
+        )
+
+      const baseFetch = mockNetFetch.getMockImplementation()!
+      mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+        if (url === 'https://files.slack.com/photo.png') {
+          return Promise.resolve(makeHtmlResponse(() => (imageCancelled = true)))
+        }
+        if (url === 'https://files.slack.com/report.pdf') {
+          return Promise.resolve(makeHtmlResponse(() => (fileCancelled = true)))
+        }
+        return baseFetch(url, init)
+      })
+
+      simulateMessageEvent({
+        channel: 'C0ALLOWED',
+        user: USER1_ID,
+        text: 'check html rejection',
+        subtype: 'file_share',
+        files: [
+          {
+            id: 'F1',
+            name: 'photo.png',
+            mimetype: 'image/png',
+            size: 128,
+            url_private: 'https://files.slack.com/photo.png'
+          },
+          {
+            id: 'F2',
+            name: 'report.pdf',
+            mimetype: 'application/pdf',
+            size: 128,
+            url_private: 'https://files.slack.com/report.pdf'
+          }
+        ]
+      })
+
+      await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(1))
+      expect(messageSpy.mock.calls[0][0].images).toBeUndefined()
+      expect(messageSpy.mock.calls[0][0].files).toBeUndefined()
+      expect(imageCancelled).toBe(true)
+      expect(fileCancelled).toBe(true)
+    })
+
+    it('deduplicates retried Socket Mode message envelopes while still acknowledging them', async () => {
+      const adapter = await connectAdapter()
+      const messageSpy = vi.fn()
+      adapter.on('message', messageSpy)
+
+      const baseEvent = {
+        type: 'message',
+        channel: 'C0ALLOWED',
+        user: USER1_ID,
+        text: 'Run once',
+        ts: '9999.0001'
+      }
+
+      mockWsInstance!.emit(
+        'message',
+        Buffer.from(JSON.stringify({ envelope_id: 'env-retry-1', type: 'events_api', payload: { event: baseEvent } }))
+      )
+      await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(1))
+
+      // Duplicate envelope_id redelivery
+      mockWsInstance!.emit(
+        'message',
+        Buffer.from(JSON.stringify({ envelope_id: 'env-retry-1', type: 'events_api', payload: { event: baseEvent } }))
+      )
+      // Slack Socket Mode retry_attempt redelivery with a new envelope_id
+      mockWsInstance!.emit(
+        'message',
+        Buffer.from(
+          JSON.stringify({
+            envelope_id: 'env-retry-2',
+            type: 'events_api',
+            retry_attempt: 1,
+            retry_reason: 'timeout',
+            payload: { event: baseEvent }
+          })
+        )
+      )
+
+      await new Promise((resolve) => setTimeout(resolve, 30))
+
+      expect(messageSpy).toHaveBeenCalledTimes(1)
+      expect(mockWsInstance!.send).toHaveBeenCalledWith(JSON.stringify({ envelope_id: 'env-retry-2' }))
+    })
   })
 })
