@@ -1,3 +1,5 @@
+import { isAbsolute } from 'node:path'
+
 import { defineConfig } from 'tsdown'
 
 export default defineConfig({
@@ -8,5 +10,10 @@ export default defineConfig({
   dts: true,
   // Keep the RPC types, discarding unrelated provider catalogs and their JSON imports.
   treeshake: { moduleSideEffects: false },
-  deps: { dts: { neverBundle: [/\.json$/, /^(?!@earendil-works\/)[^./]/] } }
+  deps: {
+    dts: {
+      neverBundle: (id) =>
+        id.endsWith('.json') || (!id.startsWith('.') && !isAbsolute(id) && !id.startsWith('@earendil-works/'))
+    }
+  }
 })
