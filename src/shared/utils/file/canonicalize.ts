@@ -80,9 +80,10 @@ function canonicalizeAbsolutePath(raw: string): string {
   // UNC is a valid `AbsoluteFilePath` (see `AbsoluteFilePathSchema`) but has no
   // defined canonical form here: `\\server\share` is an indivisible root that
   // `..` must not escape, which neither branch below models. Reject explicitly
-  // — otherwise UNC falls through to `canonicalizePosix` and dies on the
-  // misleading "path must be absolute".
-  if (raw.startsWith('\\\\')) {
+  // in both spellings — Win32 also accepts `//server/share`, while `///…` stays
+  // collapsible per POSIX — otherwise UNC falls through to `canonicalizePosix`
+  // and dies on the misleading "path must be absolute".
+  if (raw.startsWith('\\\\') || /^\/\/[^/]/.test(raw)) {
     throw new Error('canonicalizeAbsolutePath: UNC paths are not supported as canonical keys')
   }
   const isWindows = /^[A-Za-z]:[/\\]/.test(raw)
