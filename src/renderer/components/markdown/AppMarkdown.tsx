@@ -2,9 +2,9 @@ import '@cherrystudio/ui/components/composites/markdown/styles'
 import '@renderer/assets/styles/vendor/katex.css'
 import { use, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Components } from 'streamdown'
 import type { Pluggable } from 'unified'
 
+import type { Components } from '@cherrystudio/ui'
 import {
   createCodeHighlightPlugin,
   defaultMarkdownPlugins,
@@ -20,9 +20,7 @@ import { streamFenceMarker } from '@renderer/utils/streamUnits'
 import { EXTERNAL_LINK_PROTOCOLS } from '@shared/utils/externalUrlSafety'
 
 import { useMarkdownComponents } from './MarkdownRenderers'
-import { createLatexMarkdownBlockParser } from './parseLatexMarkdownBlocks'
 import { remarkLiteralAutolinkFix } from './remarkLiteralAutolinkFix'
-import { StreamingBlock } from './StreamingBlock'
 import { useMarkdownHost } from './useMarkdownHost'
 import { MarkdownStreamingContext } from './useMarkdownStreaming'
 
@@ -87,7 +85,6 @@ function MarkdownContent({
   const [hasStreamed, setHasStreamed] = useState(isStreaming)
   if (isStreaming && !hasStreamed) setHasStreamed(true)
 
-  const parseLatexBlocks = useMemo(createLatexMarkdownBlockParser, [])
   const codeStyle = use(CodeStyleContext)
   const code = useMemo(
     () => createCodeHighlightPlugin({ execute: codeHighlightService.highlightSnapshot, themes: codeStyle?.codeThemes }),
@@ -108,8 +105,6 @@ function MarkdownContent({
     const source = transformSource(children)
     return isStreaming ? previewTail(source) : source
   }, [children, isStreaming, transformSource])
-  // Streamdown can reuse repaired prefixes only with its default splitter.
-  const parseBlocks = content.includes('\\[') ? parseLatexBlocks : undefined
   const resolvedRemarkPlugins = useMemo(
     () => (remarkPlugins ? [...REMARK_PLUGINS, ...remarkPlugins] : REMARK_PLUGINS),
     [remarkPlugins]
@@ -134,10 +129,7 @@ function MarkdownContent({
           {...commonProps}
           preserveRelativeImageSrcs={Boolean(resolveImageSrc)}
           animated={false}
-          parseIncompleteMarkdown={isStreaming}
-          BlockComponent={components?.p || components?.table || components?.tbody ? undefined : StreamingBlock}
-          parseMarkdownIntoBlocksFn={parseBlocks}
-          incrementalEngine>
+          parseIncompleteMarkdown={isStreaming}>
           {content}
         </StreamingMarkdown>
       ) : (

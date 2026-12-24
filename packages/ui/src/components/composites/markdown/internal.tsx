@@ -1,31 +1,18 @@
 /**
- * Shared rendering body for `<Markdown>` and `<StreamingMarkdown>`. Builds
- * the rehype pipeline (defaultRehypePlugins → extended sanitize schema →
- * conditional SVG scaling → SVG ID prefixing → harden → heading IDs →
- * caller-supplied `extraRehypePlugins`) and hands `children`
- * to Streamdown verbatim. Any pre-processing (LaTeX bracket conversion,
- * SVG cleanup, citation tag injection) is the caller's responsibility —
- * the package stays provider-agnostic.
+ * Shared rendering body for `<Markdown>` and `<StreamingMarkdown>`. Builds the
+ * rehype pipeline and renders the incremental engine's hast output through the
+ * package's React components.
  */
 
-import { type ComponentType, type ReactElement, useCallback, useMemo, useRef } from 'react'
+import type { Element } from 'hast'
+import { type ReactElement, useCallback, useMemo, useRef } from 'react'
 import remarkDefinitionList, { defListHastHandlers } from 'remark-definition-list'
 import remarkAlert from 'remark-github-blockquote-alert'
 import { remarkMark } from 'remark-mark-highlight'
-import {
-  type AnimateOptions,
-  Block,
-  type BlockProps,
-  type Components,
-  defaultRehypePlugins,
-  defaultRemarkPlugins,
-  defaultUrlTransform,
-  type PluginConfig,
-  Streamdown
-} from 'streamdown'
 import type { Pluggable } from 'unified'
 
 import { MarkdownBlockContext } from './context'
+import { defaultMarkdownRehypePlugins, defaultMarkdownRemarkPlugins } from './defaults'
 import { EngineMarkdown } from './engine-markdown'
 import { FootnoteLink, FootnoteSection } from './footnotes'
 import { rehypeHeadingIds, rehypePrefixSvgReferences, rehypePreserveAnchorTargets } from './plugins'
@@ -37,6 +24,7 @@ import {
   rehypeRestoreFileLinks
 } from './plugins/rehype-preserve-file-links'
 import rehypeScalableSvg from './plugins/rehype-scalable-svg'
+import type { AnimateOptions, Components, PluginConfig } from './types'
 import {
   createMarkdownSanitizeSchema,
   DISALLOWED_ELEMENTS,
@@ -44,24 +32,6 @@ import {
   SVG_ELEMENT_REGEX
 } from './utils'
 import { rehypeNormalizeLinkScheme } from './utils/normalize-link-scheme'
-
-const STREAMDOWN_DEFAULT_REMARK_PLUGINS = Object.entries(defaultRemarkPlugins).map(([name, plugin]) => {
-  if (name !== 'gfm' || !Array.isArray(plugin)) return plugin
-
-  // Keep GFM extensions while treating single tildes as literal chat text.
-  const [gfmPlugin, options] = plugin
-  return [gfmPlugin, { ...(options as Record<string, unknown>), singleTilde: false }] as Pluggable
-})
-
-function MarkdownBlock({ content, ...props }: BlockProps): ReactElement {
-  const markdownCtx = useMemo(() => ({ content }), [content])
-
-  return (
-    <MarkdownBlockContext value={markdownCtx}>
-      <Block content={content} {...props} />
-    </MarkdownBlockContext>
-  )
-}
 
 interface ResolvedDefaultRehypePlugins {
   raw: Pluggable
@@ -72,24 +42,13 @@ interface ResolvedDefaultRehypePlugins {
 }
 
 function resolveDefaultRehypePlugins(): ResolvedDefaultRehypePlugins {
-  const plugins = defaultRehypePlugins as Partial<Record<string, unknown>>
-  const sanitize = plugins.sanitize
-  const harden = plugins.harden
-
-  if (!plugins.raw || !harden || !Array.isArray(sanitize) || sanitize.length < 2) {
-    throw new Error('Unexpected Streamdown defaultRehypePlugins shape')
-  }
-
-  // Streamdown ships `harden` as [plugin, options]; tolerate a bare plugin so a minor
-  // upstream release cannot turn this into a render-time throw.
-  const [hardenFn, hardenOptions] = Array.isArray(harden) ? harden : [harden, undefined]
-
+  const { raw, sanitize, harden } = defaultMarkdownRehypePlugins
   return {
-    raw: plugins.raw as Pluggable,
-    sanitizeFn: sanitize[0] as Pluggable,
-    sanitizeSchema: sanitize[1] as MarkdownSanitizeSchema,
-    hardenFn: hardenFn as HardenPlugin,
-    hardenOptions: (hardenOptions ?? {}) as Record<string, unknown>
+    raw,
+    sanitizeFn: sanitize[0],
+    sanitizeSchema: sanitize[1],
+    hardenFn: harden[0],
+    hardenOptions: harden[1]
   }
 }
 
@@ -107,33 +66,30 @@ function isSameComponents(a?: Partial<Components>, b?: Partial<Components>): boo
   return keys.every((key) => a[key as keyof Components] === b[key as keyof Components])
 }
 
-// A new-but-equal identity must not rebuild the plugin lists: Streamdown
-// memoizes blocks on those references, so churn re-parses every block tick.
 function useStableReference<T>(value: T | undefined, isEqual: (a: T | undefined, b: T | undefined) => boolean) {
   const ref = useRef(value)
   if (!isEqual(ref.current, value)) ref.current = value
   return ref.current
 }
 
+const defaultUrlTransform = (value: string) => value
+
 export interface MarkdownCoreProps {
   id: string
   children: string
-  /** Component overrides merged into Streamdown defaults at the call site. */
+  /** Component overrides merged into the package defaults. */
   components?: Partial<Components>
-  /** Streamdown plugin presets (code / cjk / math / mermaid). */
+  /** Plugin presets (code / cjk / math / mermaid). */
   plugins?: PluginConfig
   /** Caller-supplied extra rehype plugins appended after the core pipeline. */
   extraRehypePlugins?: Pluggable[]
-  /** Caller-supplied extra remark plugins appended after Streamdown defaults + remarkAlert. */
+  /** Caller-supplied extra remark plugins appended after core remark plugins. */
   extraRemarkPlugins?: Pluggable[]
-  /** Animation config forwarded to Streamdown's built-in `animated` prop. */
+  /** Kept for API compatibility; the engine currently paces updates externally. */
   animated?: AnimateOptions | false
   mode: 'static' | 'streaming'
   /** Repair half-typed markdown at the tail (only meaningful in streaming mode). */
   parseIncompleteMarkdown?: boolean
-  BlockComponent?: ComponentType<BlockProps>
-  parseMarkdownIntoBlocksFn?: (source: string) => string[]
-  incrementalEngine?: boolean
   className?: string
   disallowedElements?: readonly string[]
   /** Override the default 'Footnotes' label (for i18n). */
@@ -151,12 +107,9 @@ export function MarkdownCore({
   plugins,
   extraRehypePlugins,
   extraRemarkPlugins,
-  animated,
+  animated: _animated,
   mode,
   parseIncompleteMarkdown,
-  BlockComponent = MarkdownBlock,
-  parseMarkdownIntoBlocksFn,
-  incrementalEngine = false,
   className,
   disallowedElements = DISALLOWED_ELEMENTS,
   footnoteLabel = 'Footnotes',
@@ -175,12 +128,7 @@ export function MarkdownCore({
   const stableExtraRemarkPlugins = useStableReference(extraRemarkPlugins, isSamePluggableList)
 
   const remarkPlugins = useMemo(() => {
-    const list: Pluggable[] = [
-      ...STREAMDOWN_DEFAULT_REMARK_PLUGINS,
-      remarkDefinitionList as Pluggable,
-      remarkMark as Pluggable,
-      remarkAlert as Pluggable
-    ]
+    const list: Pluggable[] = [...defaultMarkdownRemarkPlugins, remarkDefinitionList, remarkMark, remarkAlert]
     if (stableExtraRemarkPlugins?.length) list.push(...stableExtraRemarkPlugins)
     return list
   }, [stableExtraRemarkPlugins])
@@ -203,15 +151,11 @@ export function MarkdownCore({
       : extendedSchema
     const result: Pluggable[] = [raw, ...(preserveFileLinkHrefs ? ([rehypePrepareFileLinks] as Pluggable[]) : [])]
     result.push(
-      // Sanitize compares protocols case-sensitively, but URI schemes are case-insensitive.
-      // Normalize schemes instead of expanding the allow-list.
       rehypeNormalizeLinkScheme,
       [sanitizeFn, effectiveSchema] as Pluggable,
       rehypePreserveAnchorTargets as Pluggable,
       ...(hasSvgElement ? ([rehypeScalableSvg] as Pluggable[]) : []),
       [rehypePrefixSvgReferences, (effectiveSchema as { clobberPrefix?: string }).clobberPrefix] as Pluggable,
-      // Harden runs after sanitize, so every URL it rejects was already stripped or vetted there.
-      // Keep the author's text/alt instead of defacing it with harden's "[blocked]" placeholders.
       [
         rehypeHardenMarkdown,
         {
@@ -238,9 +182,9 @@ export function MarkdownCore({
     additionalLinkProtocols
   ])
 
-  const urlTransform = useCallback((value: string, key: string, node: Parameters<typeof defaultUrlTransform>[2]) => {
+  const urlTransform = useCallback((value: string, key: string, _node: Element) => {
     if (key === 'src' && /^data:image\/(?:png|jpeg);/i.test(value)) return value
-    return defaultUrlTransform(value, key, node)
+    return defaultUrlTransform(value)
   }, [])
 
   const remarkRehypeOptions = useMemo(
@@ -259,40 +203,17 @@ export function MarkdownCore({
   return (
     <MarkdownBlockContext value={markdownCtx}>
       <div className={['markdown', className].filter(Boolean).join(' ')}>
-        {mode === 'streaming' && incrementalEngine ? (
-          <EngineMarkdown
-            components={renderedComponents}
-            disallowedElements={disallowedElements}
-            parseIncompleteMarkdown={parseIncompleteMarkdown}
-            plugins={plugins}
-            rehypePlugins={rehypePlugins}
-            remarkPlugins={remarkPlugins}
-            remarkRehypeOptions={remarkRehypeOptions}
-            urlTransform={urlTransform}>
-            {children}
-          </EngineMarkdown>
-        ) : (
-          <Streamdown
-            BlockComponent={BlockComponent}
-            codeBlockMaxHeight={0}
-            tableMaxHeight={0}
-            mode={mode}
-            plugins={plugins}
-            rehypePlugins={rehypePlugins}
-            remarkPlugins={remarkPlugins}
-            components={renderedComponents}
-            disallowedElements={disallowedElements}
-            urlTransform={urlTransform}
-            parseIncompleteMarkdown={parseIncompleteMarkdown}
-            parseMarkdownIntoBlocksFn={parseMarkdownIntoBlocksFn}
-            normalizeHtmlIndentation
-            remarkRehypeOptions={remarkRehypeOptions}
-            animated={animated || undefined}
-            // Streamdown also uses this flag to mark the last fence incomplete, independently of animated spans.
-            isAnimating={mode === 'streaming' && !!parseIncompleteMarkdown}>
-            {children}
-          </Streamdown>
-        )}
+        <EngineMarkdown
+          components={renderedComponents}
+          disallowedElements={disallowedElements}
+          parseIncompleteMarkdown={mode === 'streaming' && !!parseIncompleteMarkdown}
+          plugins={plugins}
+          rehypePlugins={rehypePlugins}
+          remarkPlugins={remarkPlugins}
+          remarkRehypeOptions={remarkRehypeOptions}
+          urlTransform={urlTransform}>
+          {children}
+        </EngineMarkdown>
       </div>
     </MarkdownBlockContext>
   )

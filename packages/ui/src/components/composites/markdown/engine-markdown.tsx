@@ -10,17 +10,12 @@ import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
 import { urlAttributes } from 'html-url-attributes'
 import { Fragment, memo, useMemo, useRef } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
-import {
-  type Components,
-  defaultComponents,
-  type PluginConfig,
-  StreamdownContext,
-  type StreamdownContextType
-} from 'streamdown'
 import type { Pluggable } from 'unified'
 import { visit } from 'unist-util-visit'
 
 import { MarkdownCodeFenceContext } from './context'
+import { defaultMarkdownComponents, MarkdownPluginProvider } from './default-components'
+import type { Components, PluginConfig } from './types'
 
 interface HastPolicyOptions {
   disallowedElements?: readonly string[]
@@ -53,19 +48,6 @@ function createHastPolicyPlugin({ disallowedElements, unwrapDisallowed, urlTrans
     }
   }
 }
-
-const streamdownContext: StreamdownContextType = {
-  codeBlockMaxHeight: 0,
-  controls: true,
-  isAnimating: true,
-  lineNumbers: true,
-  linkSafety: { enabled: true },
-  mode: 'streaming',
-  shikiTheme: ['github-light', 'github-dark'],
-  tableMaxHeight: 0
-}
-
-const defaultComponentsMap = defaultComponents as unknown as Components
 
 function sameValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true
@@ -244,7 +226,7 @@ export function EngineMarkdown({
   plugins,
   disallowedElements,
   urlTransform,
-  parseIncompleteMarkdown = true
+  parseIncompleteMarkdown = false
 }: EngineMarkdownProps) {
   const cjk = plugins?.cjk
   const math = plugins?.math
@@ -339,14 +321,10 @@ export function EngineMarkdown({
     session.current = { content: source, options: advanceOptions, state: next.nextState, result: reconciled }
     return reconciled
   }, [advanceOptions, parseIncompleteMarkdown, source])
-  const allComponents = useMemo(() => memoizeComponents({ ...defaultComponentsMap, ...components }), [components])
-  const context = useMemo(
-    () => ({ ...streamdownContext, isAnimating: Boolean(parseIncompleteMarkdown) }),
-    [parseIncompleteMarkdown]
-  )
+  const allComponents = useMemo(() => memoizeComponents({ ...defaultMarkdownComponents, ...components }), [components])
   const openFenceTail = hasOpenFenceTail(source)
   return (
-    <StreamdownContext value={context}>
+    <MarkdownPluginProvider plugins={plugins}>
       <div className="space-y-4 whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
         {result.hast.children.map((node, index) => (
           <EngineBlock
@@ -362,6 +340,6 @@ export function EngineMarkdown({
           />
         ))}
       </div>
-    </StreamdownContext>
+    </MarkdownPluginProvider>
   )
 }

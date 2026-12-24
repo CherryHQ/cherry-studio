@@ -25,9 +25,6 @@ export default defineConfig({
       'remark-mark-highlight',
       'remark-definition-list',
       'remark-github-blockquote-alert',
-      'streamdown',
-      '@streamdown/cjk',
-      '@streamdown/math',
       '@pierre/highlights/themes/loader',
       'unified',
       'unist-util-visit'

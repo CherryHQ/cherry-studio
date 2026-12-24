@@ -679,7 +679,7 @@
   box-shadow: inset 0 0 0 1px var(--ring);
 }
 
-/* Streamdown renders bold as `<span data-streamdown="strong">` (not a `<strong>`
+/* The renderer marks bold as `[data-streamdown="strong"]` (not only a `<strong>`
    tag), so the tag selector alone leaves it at the component's font-semibold.
    Match the data attribute too so streamed bold is as heavy as the markdown-it
    path (real `<strong>`) used elsewhere. */

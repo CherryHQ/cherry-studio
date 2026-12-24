@@ -1,6 +1,6 @@
 import type { ComponentProps, JSX } from 'react'
-import type { Components, ExtraProps } from 'streamdown'
 
+import type { Components, ExtraProps } from '@cherrystudio/ui'
 import { isKnownNavigationPath, NavigateToolInline } from '@renderer/components/chat/messages/tools/NavigateTool'
 import { ClickableFilePath } from '@renderer/components/chat/messages/tools/shared/ClickableFilePath'
 import { useMarkdownCode } from '@renderer/components/markdown'

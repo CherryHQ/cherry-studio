@@ -2,7 +2,6 @@ import { Check, FileSpreadsheet } from 'lucide-react'
 import MarkdownIt from 'markdown-it'
 import React, { memo, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { extractTableDataFromElement } from 'streamdown'
 import type { Node, Position } from 'unist'
 
 import { Tooltip, useMarkdownBlockContext } from '@cherrystudio/ui'
@@ -11,13 +10,20 @@ import CopyIcon from '@renderer/components/icons/CopyIcon'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 
 import { useMarkdownHost } from './useMarkdownHost'
-import { useBlockTail } from './useMarkdownStreaming'
 
 const logger = loggerService.withContext('Table')
 
 interface Props {
   children?: React.ReactNode
   node?: Omit<Node, 'type'>
+}
+
+function extractTableDataFromElement(table: HTMLTableElement) {
+  const headers = Array.from(table.querySelectorAll('thead th')).map((cell) => cell.textContent?.trim() ?? '')
+  const rows = Array.from(table.querySelectorAll('tbody tr')).map((row) =>
+    Array.from(row.querySelectorAll('td')).map((cell) => cell.textContent?.trim() ?? '')
+  )
+  return { headers, rows }
 }
 
 /**
@@ -27,14 +33,13 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
   const { t } = useTranslation()
   const [copied, setCopied] = useTemporaryValue(false, 2000)
   const mdCtx = useMarkdownBlockContext()
-  const { rows } = useBlockTail()
   const actions = useMarkdownHost()
   const tableRef = useRef<HTMLTableElement>(null)
   const canCopyTable = !!actions?.copyRichContent
   const canExportExcel = !!actions?.exportTableAsExcel
 
   const handleCopyTable = useCallback(async () => {
-    const tableMarkdown = rows ? mdCtx?.content.trim() : extractTableMarkdown(node?.position, mdCtx?.content)
+    const tableMarkdown = extractTableMarkdown(node?.position, mdCtx?.content)
     if (!tableMarkdown) {
       actions?.notifyError?.(t('message.error.table.invalid'))
       return
@@ -54,7 +59,7 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
       logger.error('Failed to copy table to clipboard', { error })
       actions?.notifyError?.(t('message.copy.failed'))
     }
-  }, [actions, node?.position, setCopied, t, mdCtx?.content, rows])
+  }, [actions, node?.position, setCopied, t, mdCtx?.content])
 
   const handleExportExcel = useCallback(async () => {
     if (!tableRef.current) {

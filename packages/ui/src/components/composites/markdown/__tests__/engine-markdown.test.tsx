@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { render, screen } from '@testing-library/react'
 import type { JSX } from 'react'
-import type { ExtraProps } from 'streamdown'
 import { describe, expect, it, vi } from 'vitest'
 
 import { StreamingMarkdown } from '../streaming-markdown'
+import type { ExtraProps } from '../types'
 
 describe('Engine StreamingMarkdown', () => {
   it('reuses completed top-level blocks when the tail grows', () => {
@@ -15,14 +15,14 @@ describe('Engine StreamingMarkdown', () => {
     }
     const first = 'First paragraph\n\nSecond paragraph\n\n'
     const view = render(
-      <StreamingMarkdown id="engine-stable" components={{ p: CountingParagraph }} incrementalEngine>
+      <StreamingMarkdown id="engine-stable" components={{ p: CountingParagraph }}>
         {first}
       </StreamingMarkdown>
     )
     expect(rendered).toEqual(['First paragraph', 'Second paragraph'])
     rendered.length = 0
     view.rerender(
-      <StreamingMarkdown id="engine-stable" components={{ p: CountingParagraph }} incrementalEngine>
+      <StreamingMarkdown id="engine-stable" components={{ p: CountingParagraph }}>
         {`${first}Third paragraph`}
       </StreamingMarkdown>
     )
@@ -30,14 +30,10 @@ describe('Engine StreamingMarkdown', () => {
   })
 
   it('repairs incomplete inline syntax while streaming and matches the final static parse', () => {
-    const view = render(
-      <StreamingMarkdown id="engine-repair" incrementalEngine>
-        {'A word **bold'}
-      </StreamingMarkdown>
-    )
+    const view = render(<StreamingMarkdown id="engine-repair">{'A word **bold'}</StreamingMarkdown>)
     expect(view.container.querySelector('strong, [data-streamdown="strong"]')?.textContent).toBe('bold')
     const view2 = render(
-      <StreamingMarkdown id="engine-repair-final" incrementalEngine parseIncompleteMarkdown={false}>
+      <StreamingMarkdown id="engine-repair-final" parseIncompleteMarkdown={false}>
         {'A word **bold**'}
       </StreamingMarkdown>
     )
@@ -48,7 +44,7 @@ describe('Engine StreamingMarkdown', () => {
     const link = vi.fn(() => <a href="#result">result</a>)
     const prefix = '请参考 [result](#result)。'.repeat(3)
     const answer = (text: string) => (
-      <StreamingMarkdown id="engine-paragraph" components={{ a: link }} incrementalEngine>
+      <StreamingMarkdown id="engine-paragraph" components={{ a: link }}>
         {text}
       </StreamingMarkdown>
     )
@@ -62,17 +58,9 @@ describe('Engine StreamingMarkdown', () => {
   })
 
   it('resets from a corrected source', () => {
-    const view = render(
-      <StreamingMarkdown id="engine-reset" incrementalEngine>
-        {'First **bold**'}
-      </StreamingMarkdown>
-    )
+    const view = render(<StreamingMarkdown id="engine-reset">{'First **bold**'}</StreamingMarkdown>)
     expect(screen.getByText('bold').matches('strong, [data-streamdown="strong"]')).toBe(true)
-    view.rerender(
-      <StreamingMarkdown id="engine-reset" incrementalEngine>
-        {'Second *italic*'}
-      </StreamingMarkdown>
-    )
+    view.rerender(<StreamingMarkdown id="engine-reset">{'Second *italic*'}</StreamingMarkdown>)
     expect(view.container.textContent).toBe('Second italic')
     expect(view.container.querySelector('em')?.textContent).toBe('italic')
     expect(view.container.querySelector('strong, [data-streamdown="strong"]')).toBeNull()

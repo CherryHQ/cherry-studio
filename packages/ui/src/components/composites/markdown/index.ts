@@ -25,5 +25,19 @@ export * from './plugins'
 export { withChatPlugins, withFullMarkdown, withMermaid } from './mermaid-presets'
 export { defaultMarkdownPlugins, withMath } from './presets'
 export { StreamingMarkdown, type StreamingMarkdownProps } from './streaming-markdown'
-export type { MarkdownSource, MarkdownStatus } from './types'
+export { defaultMarkdownRehypePlugins, defaultMarkdownRemarkPlugins } from './defaults'
+export type {
+  AnimateOptions,
+  BundledLanguage,
+  CodeHighlighterPlugin,
+  Components,
+  ExtraProps,
+  HighlightResult,
+  HighlightToken,
+  MarkdownSource,
+  MarkdownStatus,
+  MathPlugin,
+  PluginConfig,
+  ThemeInput
+} from './types'
 export * from './utils'

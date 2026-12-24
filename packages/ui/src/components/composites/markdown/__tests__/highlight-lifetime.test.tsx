@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act, render, waitFor } from '@testing-library/react'
-import type { CodeHighlighterPlugin } from 'streamdown'
 import { describe, expect, it } from 'vitest'
 
 import { StreamingMarkdown } from '../streaming-markdown'
+import type { CodeHighlighterPlugin } from '../types'
 
 describe('Streamdown highlight callback lifetime', () => {
   it('shows current raw text and discards late source/theme callbacks and unmounted completions', async () => {

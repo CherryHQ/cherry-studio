@@ -11,8 +11,8 @@ import {
   useState
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Components, ExtraProps } from 'streamdown'
 
+import type { Components, ExtraProps } from '@cherrystudio/ui'
 import { CodeBlockView } from '@renderer/components/CodeBlockView/CodeBlockView'
 import Favicon from '@renderer/components/icons/FallbackFavicon'
 import ImageViewer, { type ImageViewerProps } from '@renderer/components/ImageViewer'
@@ -24,10 +24,9 @@ import { isSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 import MarkdownHyperlink from './MarkdownHyperlink'
 import MarkdownSvgRenderer from './MarkdownSvgRenderer'
 import MarkdownTable from './MarkdownTable'
-import { StreamingTableBody } from './StreamingBlock'
 import { INLINE_CODE_CLASS, useMarkdownCode } from './useMarkdownCode'
 import { useMarkdownHost, type MarkdownHost } from './useMarkdownHost'
-import { useBlockTail, useMarkdownStreaming } from './useMarkdownStreaming'
+import { useMarkdownStreaming } from './useMarkdownStreaming'
 
 type MarkdownRendererProps<Tag extends keyof JSX.IntrinsicElements> = JSX.IntrinsicElements[Tag] & ExtraProps
 
@@ -329,21 +328,19 @@ function MarkdownPreRenderer({ node: _node, ...props }: MarkdownRendererProps<'p
 
 function MarkdownParagraphRenderer({ node, children, ...props }: MarkdownRendererProps<'p'>) {
   const hasImage = node?.children.some((child) => child.type === 'element' && child.tagName === 'img')
-  const { text } = useBlockTail()
   const Tag = hasImage ? 'div' : 'p'
-  return (
-    <Tag {...props}>
-      {children}
-      {text}
-    </Tag>
-  )
+  return <Tag {...props}>{children}</Tag>
+}
+
+function MarkdownTableBody({ children, node: _node, ...props }: MarkdownRendererProps<'tbody'>) {
+  return <tbody {...props}>{children}</tbody>
 }
 
 const MARKDOWN_COMPONENTS = {
   a: MarkdownLinkRenderer,
   code: MarkdownCodeRenderer,
   table: MarkdownTable,
-  tbody: StreamingTableBody,
+  tbody: MarkdownTableBody,
   img: MarkdownImageRenderer,
   pre: MarkdownPreRenderer,
   p: MarkdownParagraphRenderer,

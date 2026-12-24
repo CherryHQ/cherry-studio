@@ -9,19 +9,19 @@
  */
 
 import type { ReactElement } from 'react'
-import type { Components, PluginConfig } from 'streamdown'
 import type { Pluggable } from 'unified'
 
 import { MarkdownCore } from './internal'
+import type { Components, PluginConfig } from './types'
 
 export interface MarkdownProps {
   /** Stable identity used as heading-ID prefix + block memoization key. */
   id: string
   /** Markdown source. */
   children: string
-  /** Component overrides forwarded to Streamdown. */
+  /** Component overrides merged into the package defaults. */
   components?: Partial<Components>
-  /** Streamdown plugin presets (code / cjk / math / mermaid). */
+  /** Plugin presets (code / cjk / math / mermaid). */
   plugins?: PluginConfig
   /** Extra rehype plugins appended after the core sanitize + heading-ID pipeline. */
   rehypePlugins?: Pluggable[]

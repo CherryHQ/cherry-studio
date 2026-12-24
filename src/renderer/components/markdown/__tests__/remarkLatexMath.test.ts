@@ -10,8 +10,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { defaultMarkdownPlugins, Markdown, StreamingMarkdown, withMath } from '@cherrystudio/ui'
 import { remarkLatexMath } from '@renderer/utils/remarkLatexMath'
 
-import { createLatexMarkdownBlockParser } from '../parseLatexMarkdownBlocks'
-
 vi.unmock('@cherrystudio/ui')
 
 function parse(source: string, gfm = false): Root {
@@ -120,7 +118,6 @@ describe('remarkLatexMath', () => {
         id: 'split-line-equation',
         plugins: { ...defaultMarkdownPlugins, math: withMath({ singleDollar: true }) },
         remarkPlugins: [remarkLatexMath],
-        parseMarkdownIntoBlocksFn: createLatexMarkdownBlockParser(),
         children: `## Before formula\n\n\\[${value}\\]\n\n## Next section`.replaceAll('\n', eol)
       })
     )
@@ -630,7 +627,6 @@ describe('remarkLatexMath', () => {
         id: 'reported-display-integral',
         plugins: { ...defaultMarkdownPlugins, math: withMath({ singleDollar: true }) },
         remarkPlugins: [remarkLatexMath],
-        parseMarkdownIntoBlocksFn: createLatexMarkdownBlockParser(),
         children: source
       })
     )

@@ -3,11 +3,11 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type JSX, useLayoutEffect, useRef } from 'react'
-import type { ExtraProps } from 'streamdown'
 import { describe, expect, it } from 'vitest'
 
 import { useMarkdownBlockContext } from '../context'
 import { StreamingMarkdown } from '../streaming-markdown'
+import type { ExtraProps } from '../types'
 
 describe('StreamingMarkdown', () => {
   it('commits the current text when the stream advances past a code block', () => {
@@ -40,9 +40,10 @@ describe('StreamingMarkdown', () => {
       view.rerender(<StreamingMarkdown id="burst">{content}</StreamingMarkdown>)
     }
 
-    // The vendor CSS uses this delay with backwards fill, hiding received words until it expires.
     for (const marker of ['middle-marker', 'later-marker']) {
-      const element = screen.getByText(marker)
+      expect(view.container.textContent).toContain(marker)
+    }
+    for (const element of view.container.querySelectorAll<HTMLElement>('[style]')) {
       expect(Number.parseFloat(element.style.getPropertyValue('--sd-delay') || '0')).toBe(0)
     }
   })

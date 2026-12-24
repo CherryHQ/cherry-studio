@@ -11,7 +11,6 @@ const mocks = vi.hoisted(() => {
     saveCodeBlock,
     messageListActions: { saveCodeBlock } as any,
     getCodeBlockId: vi.fn(),
-    isCodeFenceIncomplete: false,
     renderConfig: { codeFancyBlock: true },
     CodeBlockView: vi.fn(({ onSave, children }) => (
       <div>
@@ -51,10 +50,6 @@ vi.mock('@renderer/utils/markdownLight', () => ({
   getCodeBlockId: mocks.getCodeBlockId
 }))
 
-vi.mock('streamdown', () => ({
-  useIsCodeFenceIncomplete: () => mocks.isCodeFenceIncomplete
-}))
-
 vi.mock('@renderer/components/CodeBlockView/CodeBlockView', () => ({
   CodeBlockView: mocks.CodeBlockView
 }))
@@ -86,7 +81,6 @@ describe('CodeBlock', () => {
     mocks.messageListActions = { saveCodeBlock: mocks.saveCodeBlock }
     // Default mock return values
     mocks.getCodeBlockId.mockReturnValue('test-code-block-id')
-    mocks.isCodeFenceIncomplete = false
   })
 
   describe('rendering', () => {
@@ -104,7 +98,7 @@ describe('CodeBlock', () => {
     })
 
     it('should render streamed inline code whose children are animate spans', () => {
-      // Animate spans make children elements — and they persist post-settle (streamdown#570).
+      // Animate spans make children elements — and they persist post-settle.
       render(<CodeBlock {...defaultProps} className={undefined} children={<span data-sd-animate="true">npm i</span>} />)
 
       expect(screen.getByText('npm i').tagName).toBe('SPAN')

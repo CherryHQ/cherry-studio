@@ -1,8 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { Components } from 'streamdown'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { Components } from '@cherrystudio/ui'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import { StreamStartContext, StreamText } from '@renderer/components/StreamText'
