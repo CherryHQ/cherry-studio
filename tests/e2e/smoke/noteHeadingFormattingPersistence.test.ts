@@ -11,6 +11,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 
+import { launchpadApps } from '../regression/helpers/navigation'
 import { closeElectronApp, expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
 import { prepareStickyShell, stickyWindow, waitForStickyShell } from './utils/stickySmoke'
 import { uiLocator } from './utils/uiLocator'
@@ -82,7 +83,7 @@ test('toolbar heading persists with and without editor focus', async ({ mainWind
     await page.reload()
     await waitForStickyShell(page)
     await page.locator('[data-ui~="app.sidebar"]').getByRole('button', { name: 'Launchpad', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible()
+    await expect(launchpadApps(page)).toBeVisible()
     await page.getByRole('button', { name: 'Notes', exact: true }).last().click()
     const list = uiLocator(page, 'notes.navigation').locator('.dynamic-virtual-list')
     await expect(list).toBeVisible()

@@ -39,7 +39,7 @@ const copyBaseUrlName = `${uiLocale['common.copy']} · ${uiLocale['settings.mode
 
 async function openLaunchpad(page: Page) {
   await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/app/launchpad' }))
-  await expect(page.getByRole('heading', { name: uiLocale['launchpad.apps'], exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: uiLocale['launchpad.apps'], exact: true })).toBeVisible()
 }
 
 test('launchpad, sidebar and device connections reach the gateway', async ({ mainWindow: page }) => {

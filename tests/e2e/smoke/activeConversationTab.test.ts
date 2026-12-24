@@ -302,7 +302,7 @@ for (const style of ['opaque', 'transparent'] as const) {
       await page.reload()
       await expect(page.locator('[data-ui~="app.content"]').first()).toBeVisible({ timeout: 60_000 })
       await sidebarEntry(page, en['title.launchpad']).click()
-      await expect(page.getByRole('heading', { name: en['launchpad.apps'], exact: true })).toBeVisible()
+      await expect(page.getByRole('region', { name: en['launchpad.apps'], exact: true })).toBeVisible()
       await expectJoinedTabSurface(page)
       await page.getByRole('button', { name: en['title.notes'], exact: true }).and(page.locator('button')).click()
       await expect(page.locator('[data-ui~="notes.view"]')).toBeVisible()

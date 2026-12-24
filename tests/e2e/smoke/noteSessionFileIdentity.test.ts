@@ -14,6 +14,7 @@ import { join } from 'node:path'
 
 import type { Page, TestInfo } from '@playwright/test'
 
+import { launchpadApps } from '../regression/helpers/navigation'
 import { closeElectronApp, expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
 import { jsonEvidence, prepareStickyShell, stickyWindow, waitForStickyShell } from './utils/stickySmoke'
 import { uiLocator } from './utils/uiLocator'
@@ -108,7 +109,7 @@ async function runCase(page: Page, profile: NotesProfile, info: TestInfo, bodies
     await page.reload()
     await waitForStickyShell(page)
     await page.locator('[data-ui~="app.sidebar"]').getByRole('button', { name: 'Launchpad', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible()
+    await expect(launchpadApps(page)).toBeVisible()
     await page.getByRole('button', { name: 'Notes', exact: true }).last().click()
     const view = uiLocator(page, 'notes.view')
     await expect(view).toBeVisible()
