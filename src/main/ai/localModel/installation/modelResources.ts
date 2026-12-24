@@ -1,12 +1,15 @@
 import { loggerService } from '@logger'
 import type { LocalModelStatusSnapshot } from '@shared/data/presets/localModel'
 
+import { currentPlatformKey } from '../acquisition/runtimeArtifacts'
 import { requiredArtifacts } from '../runtime/modelRuntime'
 import { localModelStorageService } from './LocalModelStorageService'
 import type { ChatBundle, ModelBundle } from './modelBundles'
 import { runtimeArtifactManager, type RuntimeInstallPlan } from './RuntimeArtifactManager'
 
 export function isBundleSupported(bundle: ModelBundle) {
+  if (bundle.task === 'llm' && bundle.runtime.engine === 'external')
+    return bundle.release.engine === 'external' && bundle.release.plugin.target === currentPlatformKey()
   return requiredArtifacts(bundle.runtime).every((id) => runtimeArtifactManager.isSupported(id))
 }
 

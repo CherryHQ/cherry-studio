@@ -50,7 +50,24 @@ const ggufFile = z.object({
 })
 
 const mlxFile = ggufFile.extend({ relPath: z.string().refine((name) => mlxFiles.has(name)) })
+const engineFile = ggufFile.extend({
+  relPath: z.string().regex(/^(?:model\.gguf|npu(?:\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)+)$/)
+})
 const distribution = z.discriminatedUnion('format', [
+  z.object({
+    format: z.literal('engine-v1'),
+    engine: z.literal('external'),
+    architecture: z.never().optional(),
+    plugin: z.object({
+      id: z.literal('ryzen'),
+      xclbin: z.enum(['Qwen3.5-4B-NPU2', 'Qwen3.5-9B-Acc16-NPU2']),
+      version: z.string().regex(/^\d+\.\d+\.\d+$/),
+      sha256: ggufFile.shape.sha256,
+      sizeBytes: ggufFile.shape.sizeBytes,
+      target: z.enum(['linux-x64', 'win32-x64'])
+    }),
+    files: z.array(engineFile).min(2)
+  }),
   z.object({
     format: z.literal('safetensors'),
     engine: z.literal('mlx'),
@@ -105,6 +122,27 @@ export const LocalModelReleaseSchema = recommendation
     const repoLinks = model.repoLinks?.length
       ? model.repoLinks
       : [...new Set(files.flatMap((file) => file.sources.map((source) => source.repo)))]
+    if (model.format === 'engine-v1') {
+      if (
+        !paths.has('model.gguf') ||
+        model.contextWindow > 32768 ||
+        model.inputModalities.some((m) => m !== 'text') ||
+        model.functionCall ||
+        model.thinkingToggle
+      ) {
+        ctx.addIssue({ code: 'custom', message: 'Expected a text-only runtime package, GGUF and NPU weights' })
+        return z.NEVER
+      }
+      return {
+        ...model,
+        contextSize,
+        repoLinks,
+        files: files.map((file) => ({
+          ...file,
+          key: file.relPath === 'model.gguf' ? 'weights' : file.relPath
+        }))
+      }
+    }
     if (model.format === 'safetensors') {
       if (model.inputModalities.some((m) => m !== 'text' && m !== 'image')) {
         ctx.addIssue({
@@ -174,13 +212,14 @@ const profile = z.object({
 export const LocalModelListSchema = z
   .object({
     version: z.string().min(1),
-    models: z.array(LocalModelReleaseSchema),
+    models: z.array(LocalModelReleaseSchema.refine((m): boolean => m.engine !== 'external')),
+    engineModels: z.array(LocalModelReleaseSchema.refine((m) => m.engine === 'external')).optional(),
     officialProfiles: z.array(profile)
   })
-  .refine(({ models, officialProfiles }) => {
+  .refine(({ models, engineModels = [], officialProfiles }) => {
     const ids = new Set(models.map((m) => m.id))
     return (
-      ids.size === models.length &&
+      new Set([...ids, ...engineModels.map((m) => m.id)]).size === models.length + engineModels.length &&
       new Set(officialProfiles.map((p) => p.profileId)).size === officialProfiles.length &&
       officialProfiles.every((p) => p.models.every((m) => ids.has(m.id)))
     )

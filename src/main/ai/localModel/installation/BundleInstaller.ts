@@ -98,10 +98,13 @@ async function checkChatDownloadSpace(
 ): Promise<void> {
   const size = chatDownloadSize(bundle, plans, pending)
   if (size && (size.weights || size.archives || size.extracted)) {
+    const artifact = requiredArtifacts(bundle.runtime)[0]
     await assertChatDownloadSpace(
       size,
       localModelStorageService.bundleInstallDir(bundle),
-      path.dirname(runtimeArtifactManager.entryPath(requiredArtifacts(bundle.runtime)[0]))
+      artifact
+        ? path.dirname(runtimeArtifactManager.entryPath(artifact))
+        : localModelStorageService.bundleInstallDir(bundle)
     )
   }
 }

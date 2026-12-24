@@ -118,6 +118,17 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
         }
         const { engine, projector } = bundle.runtime
         switch (engine) {
+          case 'external': {
+            const release = bundle.release
+            if (release.engine !== 'external') throw new Error('Invalid external release')
+            return {
+              ...request,
+              engine,
+              runtimeHash: bundleFile(bundle, 'runtime').sha256,
+              xclbin: release.plugin.xclbin,
+              tempDir: application.getPath('app.temp')
+            }
+          }
           case 'mlx':
             return { ...request, engine, bindingPath: runtimeArtifactManager.entryPath('mlx-node') }
           case 'llama-server': {

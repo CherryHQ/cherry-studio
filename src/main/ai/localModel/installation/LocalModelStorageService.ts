@@ -28,14 +28,12 @@ const logger = loggerService.withContext('LocalModelStorageService')
 
 const manifestSchema = z.object({
   release: LocalModelReleaseSchema,
-  runtimes: z
-    .array(
-      z.object({
-        id: z.enum(['llama-server', 'node-llama-cpp', 'mlx-node', 'ffmpeg']),
-        version: z.string().trim().min(1)
-      })
-    )
-    .min(1),
+  runtimes: z.array(
+    z.object({
+      id: z.enum(['llama-server', 'node-llama-cpp', 'mlx-node', 'ffmpeg']),
+      version: z.string().trim().min(1)
+    })
+  ),
   verified: z.record(z.string(), z.string())
 })
 type Manifest = z.infer<typeof manifestSchema>
@@ -56,7 +54,7 @@ function parseInstallation(raw: string, id: string, state: 'installed' | 'pendin
   ) {
     throw new Error('Manifest runtimes do not match the chat release')
   }
-  const sizes = new Map(manifest.release.files.map((file) => [file.relPath, file.sizeBytes]))
+  const sizes = new Map(record.bundle.files.map((file) => [file.relPath, file.sizeBytes]))
   const verified = Object.entries(manifest.verified)
   if (state === 'installed' && verified.length !== sizes.size) throw new Error('Incomplete verification record')
   for (const [name, identity] of verified) {

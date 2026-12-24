@@ -1,0 +1,67 @@
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { create } from 'tar'
+import { expect, it, vi } from 'vitest'
+
+import type { ExternalGenerationRequest } from '../../../capabilities/llm/protocol'
+import { disposeExternal, generateExternal } from '../externalEngine'
+
+it.skipIf(process.platform === 'win32')(
+  'verifies a native package, reuses the bridge and releases its process on cancellation',
+  { tags: ['native/macos'] },
+  async ({ onTestFinished }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'engine-'))
+    onTestFinished(async () => {
+      await disposeExternal()
+      await rm(dir, { recursive: true, force: true })
+    })
+    const source = `#!/usr/bin/env node
+const lines=require('node:readline').createInterface({input:process.stdin})
+let calls=0
+console.log(JSON.stringify({ready:true}))
+lines.on('line',line=>{
+ const {prompt,inputLimit,maxTokens}=JSON.parse(line)
+ if(!prompt.startsWith('<|im_start|>user')||maxTokens!==16)process.exit(1)
+ if(inputLimit<8){console.log(JSON.stringify({error:'context_overflow'}));return}
+ console.log(JSON.stringify({delta:'中'+ ++calls}))
+ if(!prompt.includes('pause'))console.log(JSON.stringify({input:8,generated:1,length:false}))
+})
+`
+    await mkdir(join(dir, 'package'))
+    await writeFile(join(dir, 'package', 'bridge'), source, { mode: 0o755 })
+    const file = join(dir, 'runtime.tgz')
+    await create({ file, cwd: dir, gzip: true }, ['package'])
+    const input: ExternalGenerationRequest = {
+      engine: 'external',
+      modelPath: join(dir, 'model.gguf'),
+      tempDir: join(dir, 'temp'),
+      xclbin: 'Qwen3.5-4B-NPU2',
+      runtimeHash: '0'.repeat(64),
+      runtime: { maxContextSize: 16, sampling: { temperature: 0, topK: 1, topP: 1, presencePenalty: 0 } },
+      messages: [{ role: 'user', text: 'hello' }],
+      thinking: false,
+      maxInputTokens: 10
+    }
+    const emit = vi.fn()
+    const run = () => generateExternal(input, new AbortController().signal, emit)
+    await expect(run()).rejects.toThrow('digest mismatch')
+    input.runtimeHash = createHash('sha256')
+      .update(await readFile(file))
+      .digest('hex')
+    await expect(run()).resolves.toEqual({ finishReason: 'stop', usage: { inputTokens: 8, outputTokens: 1 } })
+    await run()
+    expect(emit).toHaveBeenLastCalledWith({ type: 'text', delta: '中2' })
+    await expect(
+      generateExternal({ ...input, maxInputTokens: 5 }, new AbortController().signal, emit)
+    ).rejects.toMatchObject({ code: 'context_overflow' })
+    const abort = new AbortController()
+    input.messages[0].text = 'pause'
+    await expect(generateExternal(input, abort.signal, () => abort.abort())).rejects.toMatchObject({
+      name: 'AbortError'
+    })
+    expect(await readdir(input.tempDir)).toEqual([])
+  }
+)

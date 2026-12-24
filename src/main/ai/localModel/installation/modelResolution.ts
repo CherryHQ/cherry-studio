@@ -4,6 +4,7 @@ import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { localLlmCapabilities } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
+import { currentPlatformKey } from '../acquisition/runtimeArtifacts'
 import { localModelStorageService } from './LocalModelStorageService'
 import { type ChatModelRecord, LOCAL_MODEL_BUNDLES, materializeChatModel } from './modelBundles'
 
@@ -20,7 +21,11 @@ export function chatCandidates(snapshot = currentSnapshot()) {
   const existing = projections.get(snapshot)
   if (existing) return existing
   const records = new Map<string, ChatModelRecord>()
-  for (const entry of [...presets, ...snapshot.models]) {
+  for (const entry of [
+    ...presets,
+    ...snapshot.models,
+    ...(snapshot.engineModels ?? []).filter((entry) => entry.plugin.target === currentPlatformKey())
+  ]) {
     if (!Object.hasOwn(LOCAL_MODEL_BUNDLES, entry.id)) records.set(entry.id, materializeChatModel(entry))
   }
   projections.set(snapshot, records)

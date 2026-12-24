@@ -244,7 +244,8 @@ export class LocalModelService extends BaseService {
     }> = [...Object.values(LOCAL_MODEL_BUNDLES).map((bundle) => ({ id: bundle.id, bundle })), ...this.chats(candidates)]
 
     const models = bundleEntries.map(({ id, bundle, display }) => {
-      const { task, files } = bundle
+      const { task } = bundle
+      const files = bundle.task === 'llm' ? bundle.release.files : bundle.files
       const weightBytes = files.every((file) => file.sizeBytes !== undefined)
         ? files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
         : undefined
@@ -254,9 +255,17 @@ export class LocalModelService extends BaseService {
       const current = available && sameChatRelease(bundle, available.bundle) ? available : undefined
       const cloudEntry = current && overrides.get(id)
       const chat = bundle.runtime.config
+      const artifact = requiredArtifacts(bundle.runtime)[0]
       const localFit = chatModelMemoryFit(
         chat,
-        { ...host, engineVersion: getSharedArtifact(requiredArtifacts(bundle.runtime)[0]).version },
+        {
+          ...host,
+          engineVersion: artifact
+            ? getSharedArtifact(artifact).version
+            : bundle.release.engine === 'external'
+              ? bundle.release.plugin.version
+              : ''
+        },
         weightBytes
       )
       const { fit, fitSource } = resolveEffectiveChatFit({

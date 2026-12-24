@@ -130,6 +130,16 @@ Storage restores each manifest independently. Both manifests must already contai
 
 Runtime IDs must match the release. Each verification record must reference a declared file and match its expected size. A committed manifest must cover every file. A pending manifest can cover a subset. Releases with identical weights can reuse those files while keeping their inference settings separate until commit.
 
+### Ryzen Hybrid Bridge
+
+The optional `engineModels` list in `local-models.json` keeps native releases separate from the older GGUF and MLX catalog. Linux and Windows x64 clients resolve an exact numeric version of `@cherrystudio/ryzen-hybrid-bridge-<platform>-x64` on the official npm registry. The catalog supplies the archive size and SHA-256. The model installer commits the archive, a single GGUF and its matching NPU files together. Each model installation keeps its own archive. A cold start verifies a private copy and unpacks it under the app temp directory. Allow space for the copy and extracted files.
+
+The package must provide executable `package/bridge` implementing the [stdio protocol](https://github.com/lianshuang-photo/ryzen-hybrid-bridge/pull/11), `flm`, `flm-worker.so`, `vulkan-worker`, `cpu.so`, `vulkan.so` and their relocatable dependencies as regular files. The client starts the bridge directly. Installation runs no npm scripts. The local AI SDK provider uses the existing inference worker to send text turns and receive deltas, token counts and context errors. Cancellation terminates the process group. The next request reloads the model.
+
+Windows uses `bridge.exe`, `flm.exe` with the embedded worker, `vulkan-worker.exe`, `cpu.dll` and `vulkan.dll`. Both platforms accept a Python entry point at `package/bridge.py` with the same arguments when Python and its dependencies are installed. Rebuild the Vulkan worker with the matching streaming protocol before testing.
+
+Publish through the existing catalog generator. Add an `engineModels` array to `packages/provider-registry/src/localModels.ts` when the package and weights are available, then run `pnpm --filter @cherrystudio/provider-registry generate:local`. Each text-only `engine-v1` release uses a distinct bundle ID, `engine: 'external'`, a `plugin` object with the Ryzen version, target, kernel folder, archive size and digest, and model files at `model.gguf` and `npu/...`. Set each source's `remoteFile` to its original repository path. Use NPU weights converted from that exact GGUF. The context window is at most 32,768 tokens.
+
 ### Shared artifacts
 
 A **shared artifact** is a pinned native runtime. Embedding and OCR use

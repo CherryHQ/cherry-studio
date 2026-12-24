@@ -63,7 +63,15 @@ export interface LlamaServerGenerationRequest extends GenerationRequest {
   ffmpegDir?: string
 }
 
+export interface ExternalGenerationRequest extends GenerationRequest {
+  engine: 'external'
+  runtimeHash: string
+  xclbin: string
+  tempDir: string
+}
+
 export type LlmGenerationRequest =
+  | ExternalGenerationRequest
   | MlxGenerationRequest
   | LlamaServerGenerationRequest
   | (GenerationRequest & { engine: 'node-llama-cpp' })

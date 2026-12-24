@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import type { LocalModelRelease, BundleFile, ModelProvenance } from '@cherrystudio/provider-registry'
 import { bundledModelAssets } from '@cherrystudio/provider-registry/data'
 import type { PathKey } from '@main/core/paths/pathRegistry'
+import { OFFICIAL_NPM_REGISTRY } from '@main/utils/packageRegistry'
 import { type LocalLlmModel, localLlmModelFromRelease } from '@shared/data/presets/localLlm'
 import {
   type BuiltinLocalModelBundleId,
@@ -132,6 +133,7 @@ function chatReleaseId(entry: LocalModelRelease) {
     architecture: entry.architecture,
     files: entry.files.map(({ key, relPath, sha256, sizeBytes }) => [key, relPath, sha256, sizeBytes]),
     engine: entry.engine,
+    ...(entry.engine === 'external' && { plugin: entry.plugin }),
     contextWindow: entry.contextWindow,
     contextSize: entry.contextSize,
     inputModalities: [...new Set(entry.inputModalities)].sort(),
@@ -142,17 +144,31 @@ function chatReleaseId(entry: LocalModelRelease) {
 }
 
 export function materializeChatModel(entry: LocalModelRelease): ChatModelRecord {
-  const files = entry.files.map((file) => ({
+  const files: BundleFile[] = entry.files.map((file) => ({
     ...file,
     minBytes: file.sizeBytes,
     weight: Math.ceil(file.sizeBytes / 1_000_000)
   }))
+  if (entry.engine === 'external') {
+    const { version, sha256, sizeBytes } = entry.plugin
+    // The catalog selects a version but never controls the executable origin or package name.
+    const name = `ryzen-hybrid-bridge-${entry.plugin.target}`
+    files.push({
+      key: 'runtime',
+      relPath: 'runtime.tgz',
+      sha256,
+      sizeBytes,
+      minBytes: sizeBytes,
+      weight: Math.ceil(sizeBytes / 1_000_000),
+      urls: [`${OFFICIAL_NPM_REGISTRY}/@cherrystudio/${name}/-/${name}-${version}.tgz`]
+    })
+  }
   const bundle: ChatBundle = {
     id: entry.id,
     task: 'llm',
     installDirKey: 'feature.llm.models',
     rootSubdir: entry.id,
-    installSubdir: digest(entry.files.map(({ relPath, sha256 }) => [relPath, sha256])),
+    installSubdir: digest(files.map(({ relPath, sha256 }) => [relPath, sha256])),
     releaseId: chatReleaseId(entry),
     release: entry,
     provenance: entry.provenance,

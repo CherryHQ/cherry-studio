@@ -21,6 +21,7 @@ import type {
   UtilityProcessLogger
 } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
 
+import { disposeExternal, generateExternal } from './externalEngine'
 import { disposeMlx, generateMlx } from './mlxChat'
 import { generateMultimodal, stopMultimodalServer } from './multimodalServer'
 
@@ -56,6 +57,7 @@ export function initializeLlm(data: LlmInitData, context: { logger: UtilityProce
 }
 
 export async function disposeLlm(): Promise<void> {
+  await disposeExternal()
   await stopMultimodalServer()
   await disposeMlx()
   const previous = loaded
@@ -288,7 +290,15 @@ export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
   generate(input, { signal, emit }) {
     const run = queue.then(async (): Promise<LlmGenerateResult> => {
       signal.throwIfAborted()
+      if (input.engine !== 'external') await disposeExternal()
       switch (input.engine) {
+        case 'external':
+          if (loaded || llama) await disposeLlm()
+          else {
+            await disposeMlx()
+            await stopMultimodalServer()
+          }
+          return generateExternal(input, signal, emit)
         case 'mlx':
           if (loaded) await disposeLlm()
           else await stopMultimodalServer()
