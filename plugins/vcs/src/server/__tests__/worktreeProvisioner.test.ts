@@ -192,12 +192,13 @@ describe('worktree provisioner', () => {
   )
 
   it('checks out a new cherry branch from the current branch under the plugin root', async () => {
-    const { path: worktree, state } = await provision()
+    const { path: worktree, state, name } = await provision()
 
     expect(path.relative(root, worktree).startsWith('..')).toBe(false)
     expect(existsSync(path.join(worktree, 'a.txt'))).toBe(true)
     expect(state).toMatchObject({ repoRoot: repo, baseRef: 'refs/heads/main', branchCreatedByCherry: true })
     expect(state.branch).toMatch(/^cherry\/worktree-/)
+    expect(name).toBe(state.branch)
     expect(sh(worktree, 'symbolic-ref', '--short', 'HEAD')).toBe(state.branch)
   })
 
