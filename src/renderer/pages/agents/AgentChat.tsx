@@ -85,8 +85,10 @@ import {
   AgentRightPane,
   AgentTaskProgressCapsule,
   useAgentRightPaneActions,
+  useOptionalAgentRightPaneActions,
   useOptionalAgentWorkbench
 } from './components/AgentRightPane'
+import AgentSessionBackgroundTasks from './components/AgentSessionBackgroundTasks'
 import {
   getUserWorkspaceId,
   useWorkspaceEnvironmentBarData,
@@ -953,6 +955,7 @@ const AgentChatSessionCenter = ({
 }: AgentChatSessionCenterProps) => {
   const { t } = useTranslation()
   const minimalHome = useIsMinimalHome()
+  const rightPaneActions = useOptionalAgentRightPaneActions()
   const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
   const userWorkspaceId = getUserWorkspaceId(session)
   const environmentBarData = useWorkspaceEnvironmentBarData(isEmptyConversation ? userWorkspaceId : null)
@@ -1067,6 +1070,13 @@ const AgentChatSessionCenter = ({
   const composer = (
     <div className="flex w-full flex-col">
       {!isMultiSelectMode && <AgentTaskProgressCapsule />}
+      {!isMultiSelectMode && (
+        <AgentSessionBackgroundTasks
+          sessionId={sessionId}
+          streaming={runtime.isPending}
+          onOpenToolFlow={rightPaneActions?.canOpenAgentToolFlow ? rightPaneActions.openAgentToolFlow : undefined}
+        />
+      )}
       {checkingRestore ? (
         <p className="px-4 py-3 text-center text-sm text-muted-foreground" role="status">
           {t('common.loading')}
