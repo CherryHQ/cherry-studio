@@ -474,57 +474,60 @@ describe('chatDownloadSize', () => {
   })
 })
 
-it('pins the native package origin and restores its verified files offline', async () => {
-  const platform = vi.spyOn(runtimeArtifacts, 'currentPlatformKey').mockReturnValue('linux-x64')
-  const contents = ['model', 'npu', 'runtime']
-  const release = LocalModelReleaseSchema.parse({
-    id: 'ryzen-test',
-    modelId: 'test',
-    name: 'test',
-    group: 'test',
-    format: 'engine-v1',
-    engine: 'external',
-    contextWindow: 32768,
-    inputModalities: ['text'],
-    plugin: {
-      id: 'ryzen',
-      version: '1.0.0',
-      target: 'linux-x64',
-      xclbin: 'Qwen3.5-4B-NPU2',
-      sha256: createHash('sha256').update('runtime').digest('hex'),
-      sizeBytes: 7
-    },
-    files: contents.slice(0, 2).map((body, i) => ({
-      relPath: ['model.gguf', 'npu/model.bin'][i],
-      sizeBytes: body.length,
-      sha256: createHash('sha256').update(body).digest('hex'),
-      sources: [{ source: 'huggingface', repo: 'test/model', revision: 'test' }]
-    }))
-  })
-  assert(release.engine === 'external')
-  const catalog = { models: [], officialProfiles: [], version: 'test', engineModels: [release] }
-  const record = chatCandidates(LocalModelListSchema.parse(catalog)).get(release.id)
-  assert(record)
-  const { bundle } = record
-  const storage = localModelStorageService
-  await storage.beginRelease(bundle)
-  const dir = storage.bundleInstallDir(bundle)
-  mkdirSync(dir, { recursive: true })
-  for (const [i, file] of bundle.files.entries()) {
-    mkdirSync(path.dirname(path.join(dir, file.relPath)), { recursive: true })
-    writeFileSync(path.join(dir, file.relPath), contents[i])
-    await storage.recordVerifiedFile(bundle, file)
+it.each(['linux-x64', 'win32-x64'] as const)(
+  'pins the GitHub release for %s and restores verified files offline',
+  async (target) => {
+    const platform = vi.spyOn(runtimeArtifacts, 'currentPlatformKey').mockReturnValue(target)
+    const contents = ['model', 'npu', 'runtime']
+    const release = LocalModelReleaseSchema.parse({
+      id: 'ryzen-test',
+      modelId: 'test',
+      name: 'test',
+      group: 'test',
+      format: 'engine-v1',
+      engine: 'external',
+      contextWindow: 32768,
+      inputModalities: ['text'],
+      plugin: {
+        id: 'ryzen',
+        version: '1.0.0',
+        target,
+        xclbin: 'Qwen3.5-4B-NPU2',
+        sha256: createHash('sha256').update('runtime').digest('hex'),
+        sizeBytes: 7
+      },
+      files: contents.slice(0, 2).map((body, i) => ({
+        relPath: ['model.gguf', 'npu/model.bin'][i],
+        sizeBytes: body.length,
+        sha256: createHash('sha256').update(body).digest('hex'),
+        sources: [{ source: 'huggingface', repo: 'test/model', revision: 'test' }]
+      }))
+    })
+    assert(release.engine === 'external')
+    const catalog = { models: [], officialProfiles: [], version: 'test', engineModels: [release] }
+    const record = chatCandidates(LocalModelListSchema.parse(catalog)).get(release.id)
+    assert(record)
+    const { bundle } = record
+    const storage = localModelStorageService
+    await storage.beginRelease(bundle)
+    const dir = storage.bundleInstallDir(bundle)
+    mkdirSync(dir, { recursive: true })
+    for (const [i, file] of bundle.files.entries()) {
+      mkdirSync(path.dirname(path.join(dir, file.relPath)), { recursive: true })
+      writeFileSync(path.join(dir, file.relPath), contents[i])
+      await storage.recordVerifiedFile(bundle, file)
+    }
+    await storage.commitRelease(bundle)
+    storage.restoreInstallations()
+    const restored = storage.getInstallation(release.id)
+    assert(restored)
+    expect(chatRuntimeDir(restored.bundle, false)).toBe(dir)
+    expect(restored.bundle.files.at(-1)?.urls).toEqual([
+      `https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v1.0.0/ryzen-hybrid-bridge-${target}.tgz`
+    ])
+    const changed = { ...release, plugin: { ...release.plugin, version: '../other' } }
+    expect(LocalModelReleaseSchema.safeParse(changed).success).toBe(false)
+    platform.mockReturnValue('darwin-arm64')
+    expect(chatRuntimeDir(restored.bundle, false)).toBeNull()
   }
-  await storage.commitRelease(bundle)
-  storage.restoreInstallations()
-  const restored = storage.getInstallation(release.id)
-  assert(restored)
-  expect(chatRuntimeDir(restored.bundle, false)).toBe(dir)
-  expect(restored.bundle.files.at(-1)?.urls).toEqual([
-    'https://registry.npmjs.org/@cherrystudio/ryzen-hybrid-bridge-linux-x64/-/ryzen-hybrid-bridge-linux-x64-1.0.0.tgz'
-  ])
-  const changed = { ...release, plugin: { ...release.plugin, version: '../other' } }
-  expect(LocalModelReleaseSchema.safeParse(changed).success).toBe(false)
-  platform.mockReturnValue('darwin-arm64')
-  expect(chatRuntimeDir(restored.bundle, false)).toBeNull()
-})
+)

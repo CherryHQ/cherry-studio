@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto'
 import type { LocalModelRelease, BundleFile, ModelProvenance } from '@cherrystudio/provider-registry'
 import { bundledModelAssets } from '@cherrystudio/provider-registry/data'
 import type { PathKey } from '@main/core/paths/pathRegistry'
-import { OFFICIAL_NPM_REGISTRY } from '@main/utils/packageRegistry'
 import { type LocalLlmModel, localLlmModelFromRelease } from '@shared/data/presets/localLlm'
 import {
   type BuiltinLocalModelBundleId,
@@ -151,7 +150,7 @@ export function materializeChatModel(entry: LocalModelRelease): ChatModelRecord 
   }))
   if (entry.engine === 'external') {
     const { version, sha256, sizeBytes } = entry.plugin
-    // The catalog selects a version but never controls the executable origin or package name.
+    // The catalog selects a version but never controls the executable origin or asset name.
     const name = `ryzen-hybrid-bridge-${entry.plugin.target}`
     files.push({
       key: 'runtime',
@@ -160,7 +159,7 @@ export function materializeChatModel(entry: LocalModelRelease): ChatModelRecord 
       sizeBytes,
       minBytes: sizeBytes,
       weight: Math.ceil(sizeBytes / 1_000_000),
-      urls: [`${OFFICIAL_NPM_REGISTRY}/@cherrystudio/${name}/-/${name}-${version}.tgz`]
+      urls: [`https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v${version}/${name}.tgz`]
     })
   }
   const bundle: ChatBundle = {
