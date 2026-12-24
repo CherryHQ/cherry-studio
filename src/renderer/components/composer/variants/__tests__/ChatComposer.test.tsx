@@ -103,6 +103,7 @@ const mocks = vi.hoisted(() => ({
   awaitingApproval: false,
   surfaceProps: undefined as ComposerSurfaceProps | undefined,
   realSurface: undefined as ComponentType<ComposerSurfaceProps> | undefined,
+  toolRuntimeTopicId: undefined as string | undefined,
   toolRuntimeModel: undefined as Model | undefined,
   derivedToolState: undefined as { couldAddImageFile: boolean; extensions: string[] } | undefined,
   toolLaunchers: [] as any[],
@@ -337,7 +338,8 @@ vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
     mocks.derivedToolState = { couldAddImageFile, extensions }
     return <>{children}</>
   },
-  ComposerToolRuntimeHost: ({ model }: { model?: Model }) => {
+  ComposerToolRuntimeHost: ({ model, topicId }: { model?: Model; topicId?: string }) => {
+    mocks.toolRuntimeTopicId = topicId
     mocks.toolRuntimeModel = model
     return null
   },
@@ -3933,6 +3935,7 @@ describe('ChatComposer', () => {
   it('passes the restored effective submitted model to the tool runtime', async () => {
     render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={modelB.id} />)
     await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
+    expect(mocks.toolRuntimeTopicId).toBe(topic.id)
     expect(mocks.toolRuntimeModel?.id).toBe(modelB.id)
   })
 

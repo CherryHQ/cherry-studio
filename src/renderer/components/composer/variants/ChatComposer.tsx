@@ -1341,7 +1341,12 @@ const ChatComposerInner = ({
 
   // Editor→state reconciliation owned by the tools: attachmentTool prunes+dedupes files,
   // knowledgeBaseTool prunes+re-adds knowledge bases (against the injected selectableKnowledgeBases).
-  const reconcileTokens = useComposerTokenReconcile({ scope, assistant: displayAssistant, model: runtimeModel })
+  const reconcileTokens = useComposerTokenReconcile({
+    scope,
+    topicId,
+    assistant: displayAssistant,
+    model: runtimeModel
+  })
   const handleTokensChange = useCallback(
     (nextDraftTokens: readonly ComposerSerializedToken[]) => {
       reconcileTokens(nextDraftTokens)
@@ -2364,6 +2369,7 @@ const ChatComposerInner = ({
       selectableKnowledgeBases={selectableKnowledgeBases}>
       <ComposerToolRuntimeHost
         scope={scope}
+        topicId={topicId}
         assistant={displayAssistant}
         model={effectiveSubmittedModel ?? runtimeModel}
       />

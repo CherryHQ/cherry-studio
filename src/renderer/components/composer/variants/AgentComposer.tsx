@@ -1686,10 +1686,12 @@ const AgentComposerInner = ({
     [agent, updateAgent]
   )
 
+  const runtimeTopicId = useAgentSessionStreamTopic(sessionId)
+
   // File reconcile (prune + dedup) is owned by attachmentTool via the tools DI seam. Skill
   // reconcile stays here (agent-only, no shared duplication) alongside the editor draft-token
   // cache snapshot, which is variant state.
-  const reconcileTokens = useComposerTokenReconcile({ scope, model, session: toolsSession })
+  const reconcileTokens = useComposerTokenReconcile({ scope, topicId: runtimeTopicId, model, session: toolsSession })
   const handleTokensChange = useCallback(
     (draftTokens: readonly ComposerSerializedToken[]) => {
       const nextDraftTokens = getAgentDraftTokens(draftTokens)
@@ -1925,7 +1927,6 @@ const AgentComposerInner = ({
   const isActiveQueueScope = useCallback(() => composerMountedRef.current, [])
 
   // Queue mode (same as chat): while the session streams, follow-ups queue here and auto-drain on idle.
-  const runtimeTopicId = useAgentSessionStreamTopic(sessionId)
   const {
     items: queuedFollowups,
     enqueue: enqueueFollowup,
@@ -2486,7 +2487,7 @@ const AgentComposerInner = ({
       couldAddImageFile={canAddImageFile}
       extensions={supportedExts}
       selectableKnowledgeBases={selectableKnowledgeBases}>
-      <ComposerToolRuntimeHost scope={scope} model={model} session={toolsSession} />
+      <ComposerToolRuntimeHost scope={scope} topicId={runtimeTopicId} model={model} session={toolsSession} />
       <ComposerPinnedToolsProvider value={pinnedLauncherIds}>
         <ComposerSurface
           focusOnTabActivation
