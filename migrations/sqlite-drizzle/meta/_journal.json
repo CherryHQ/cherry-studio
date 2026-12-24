@@ -476,6 +476,13 @@
       "when": 1798315595756,
       "tag": "0067_remove_reference_history_flag",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "6",
+      "when": 1798384103612,
+      "tag": "0068_redaction_audit",
+      "breakpoints": true
     }
   ],
   "version": "7"
