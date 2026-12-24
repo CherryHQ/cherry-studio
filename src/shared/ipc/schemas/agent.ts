@@ -151,6 +151,34 @@ export const agentRequestSchemas = {
     input: z.strictObject({ workspaceId: IdSchema }),
     output: z.array(z.object({ pluginId: z.string(), provisionerId: z.string(), labelKey: z.string() }))
   }),
+  /** Project-level default isolated environment for new sessions in this workspace, if a plugin selects one. */
+  'agent.workspace.environment.get_project_default': defineRoute({
+    input: z.strictObject({ workspaceId: IdSchema }),
+    output: z
+      .object({
+        pluginId: z.string(),
+        provisionerId: z.string(),
+        labelKey: z.string(),
+        options: z.json()
+      })
+      .nullable()
+  }),
+  /** Persist the workspace-mode choice made above a new-session composer as the project default. */
+  'agent.workspace.environment.set_project_default': defineRoute({
+    input: z.strictObject({
+      workspaceId: IdSchema,
+      selection: z.discriminatedUnion('kind', [
+        z.strictObject({ kind: z.literal('current') }),
+        z.strictObject({
+          kind: z.literal('provision'),
+          pluginId: z.string().min(1),
+          provisionerId: z.string().min(1),
+          options: z.json()
+        })
+      ])
+    }),
+    output: z.void()
+  }),
   /** Unreleased environments created under this user workspace. */
   'agent.workspace.environment.list_by_workspace': defineRoute({
     input: z.strictObject({ workspaceId: IdSchema }),

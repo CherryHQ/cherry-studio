@@ -572,6 +572,27 @@ const AgentChat = ({
     [activeUserWorkspaceId, sessionSnapshot]
   )
 
+  const handleWorkspaceModeChange = useCallback(
+    (next: PendingEnvironmentProvision | null) => {
+      if (!activeUserWorkspaceId) return
+      const selection = next
+        ? {
+            kind: 'provision' as const,
+            pluginId: next.pluginId,
+            provisionerId: next.provisionerId,
+            options: next.options as never
+          }
+        : { kind: 'current' as const }
+      void ipcApi
+        .request('agent.workspace.environment.set_project_default', {
+          workspaceId: activeUserWorkspaceId,
+          selection
+        })
+        .catch((error) => logger.warn('Failed to remember workspace mode', { error }))
+    },
+    [activeUserWorkspaceId]
+  )
+
   const handleCancelProvision = useCallback(() => {
     if (!sessionSnapshot) return
     agentWorkspaceProvisioningService.cancel(sessionSnapshot.id)
@@ -766,6 +787,7 @@ const AgentChat = ({
         sendMessageWithProvision={sendMessageWithProvision}
         runTurnWithProvision={runTurnWithProvision}
         onPendingProvisionChange={handlePendingProvisionChange}
+        onWorkspaceModeChange={handleWorkspaceModeChange}
         onSelectEnvironment={handleSelectEnvironment}
         onCancelProvision={handleCancelProvision}
       />
@@ -891,6 +913,7 @@ interface AgentChatSessionCenterProps {
   sendMessageWithProvision: AgentChatRuntimeState['sendMessage']
   runTurnWithProvision: (dispatch: () => Promise<boolean>) => Promise<boolean>
   onPendingProvisionChange: (next: PendingEnvironmentProvision | null) => void
+  onWorkspaceModeChange?: (next: PendingEnvironmentProvision | null) => void
   onSelectEnvironment: (environmentId: string | null) => void | Promise<void>
   onCancelProvision: () => void
 }
@@ -924,6 +947,7 @@ const AgentChatSessionCenter = ({
   sendMessageWithProvision,
   runTurnWithProvision,
   onPendingProvisionChange,
+  onWorkspaceModeChange,
   onSelectEnvironment,
   onCancelProvision
 }: AgentChatSessionCenterProps) => {
@@ -941,6 +965,22 @@ const AgentChatSessionCenter = ({
       environmentBarData.provisioners
     )
   }, [environmentBarData.provisioners, environmentBarData.workspaceId, session.id, userWorkspaceId])
+
+  useEffect(() => {
+    if (!userWorkspaceId || !isEmptyConversation || session.environmentId) return
+    let cancelled = false
+    void Promise.resolve()
+      .then(() => ipcApi.request('agent.workspace.environment.get_project_default', { workspaceId: userWorkspaceId }))
+      .then((defaultProvision) => {
+        if (!cancelled) {
+          agentWorkspaceProvisioningService.initializeDefaultProvision(session.id, userWorkspaceId, defaultProvision)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [isEmptyConversation, session.environmentId, session.id, userWorkspaceId])
 
   const localRuntime = activeAgent?.type === 'local' ? activeAgent.localRuntime : undefined
   const localCapabilities = localRuntime ? getLocalRuntimeCapabilities(localPresetId) : undefined
@@ -1095,6 +1135,7 @@ const AgentChatSessionCenter = ({
                 }
                 pendingProvision={provisioning.pendingProvision}
                 onPendingProvisionChange={onPendingProvisionChange}
+                onWorkspaceModeChange={onWorkspaceModeChange}
                 onSelectEnvironment={onSelectEnvironment}
                 environmentChanging={workspaceChanging || provisioning.environmentSwitching}
                 operationId={provisioning.operationId}
