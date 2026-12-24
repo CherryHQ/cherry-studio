@@ -42,6 +42,7 @@ import type { AgentOptions } from '../loop/types'
 import { buildAgentParams } from '../params/buildAgentParams'
 import type { RequestFeature } from '../params/feature'
 import { supportsOpenAIResponsesMedia, type NativeFileSupport } from '../params/nativeFileSupport'
+import { canRepairAutoToolChoice } from './chatAutoToolChoiceRetry'
 import type { FallbackCallOptions, FallbackResolver, RetryFallback } from './createRetryableWrap'
 import type { RetryPolicy } from './retryPolicy'
 
@@ -83,9 +84,14 @@ const FALLBACK_CALL_OPTION_KEYS = [
 ] as const satisfies readonly (keyof AgentOptions & keyof FallbackCallOptions)[]
 
 /** Lifts the per-fallback call-option overrides from a fallback's resolved `AgentOptions`. */
-function pickFallbackCallOptions(options: AgentOptions): FallbackCallOptions {
+function pickFallbackCallOptions(options: AgentOptions, stripStopSequences = false): FallbackCallOptions {
   return {
-    ...Object.fromEntries(FALLBACK_CALL_OPTION_KEYS.map((key) => [key, options[key]])),
+    ...Object.fromEntries(
+      FALLBACK_CALL_OPTION_KEYS.map((key) => [
+        key,
+        stripStopSequences && key === 'stopSequences' ? undefined : options[key]
+      ])
+    ),
     providerOptions: options.providerOptions ?? {}
   }
 }
@@ -156,6 +162,7 @@ async function resolveFallback(
   const configured = resolveConfiguredFallback(uniqueModelId)
   if (!configured) return null
   const { provider, model } = configured
+  if (model.supportsChat === false) return null
 
   // The API gateway refuses a disabled provider's models, so routing here only
   // buys an opaque 404 instead of advancing to the next fallback (issue #20547).
@@ -236,9 +243,15 @@ async function resolveFallback(
       : resolved
   return {
     model: fallbackModel,
+    providerId: provider.id,
+    modelId: model.apiModelId ?? model.id,
     replayRouteId,
-    requiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
-    options: pickFallbackCallOptions(options),
+    requiresPlainReasoning: needsPlainToolReasoning(endpointType, model, provider),
+    repairUnsupportedAutoToolChoice: canRepairAutoToolChoice(endpointType, model),
+    options: pickFallbackCallOptions(
+      options,
+      args.request.allowCallerFallbacks === true && endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
+    ),
     repairToolCall: options.repairToolCall
   }
 }

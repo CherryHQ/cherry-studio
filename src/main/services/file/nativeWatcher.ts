@@ -6,6 +6,7 @@ import ignore from 'ignore'
 import type { WatcherInput, WatcherMessage } from './watcherProtocol'
 
 const BUILTIN_IGNORE_BASENAMES = new Set(['.DS_Store', '.localized', 'Thumbs.db', 'desktop.ini'])
+const WINDOWS_FALLBACK_CODES = ['EPERM', 'EBUSY', 'EISDIR'] as const
 
 function createIgnore({ root, options }: WatcherInput): (candidate: string) => boolean {
   const filter = options.filter
@@ -76,11 +77,11 @@ export class NativeWatcher {
   private handleError(error: unknown): void {
     if (this.closed) return
     const message = error instanceof Error ? error.message : String(error)
-    const code = error instanceof Error && 'code' in error ? error.code : undefined
-    const windowsLock =
+    const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined
+    const windowsFallback =
       process.platform === 'win32' &&
-      (code === 'EPERM' || code === 'EBUSY' || message.includes('EPERM') || message.includes('EBUSY'))
-    if (!this.usingPolling && (code === 'EMFILE' || message.includes('EMFILE') || windowsLock)) {
+      WINDOWS_FALLBACK_CODES.some((candidate) => code === candidate || message.includes(candidate))
+    if (!this.usingPolling && (code === 'EMFILE' || message.includes('EMFILE') || windowsFallback)) {
       this.send({ kind: 'warning', message: 'Native watcher failed; falling back to polling', error: message })
       const old = this.watcher
       old.removeAllListeners()
@@ -94,7 +95,7 @@ export class NativeWatcher {
       this.retired.push(closing)
       return
     }
-    this.send({ kind: 'error', message })
+    this.send({ kind: 'error', message, ...(code ? { code } : {}) })
   }
 
   close(): Promise<void> {

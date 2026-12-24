@@ -597,7 +597,6 @@ describe('SkillService', () => {
         name: 'Scoped One',
         folderName: 'scoped-plugin--one',
         source: 'plugin',
-        sourcePluginId: 'scoped-plugin',
         contentHash: 'hash'
       })
       dbh.db.transaction((tx) => {
@@ -659,6 +658,55 @@ describe('SkillService', () => {
   })
 
   describe('list', () => {
+    it('filters disabled plugins in SQL only for the agent catalog', async () => {
+      const service = new SkillService()
+      await seedAgent()
+      seedPluginInstallation('disabled')
+      pluginInstallationService.setInstallStateTx(dbh.db, 'disabled', 'installed-disabled')
+      await dbh.db.insert(agentGlobalSkillTable).values([
+        { id: SKILL_ID_1, name: 'one', folderName: 'one', source: 'local', contentHash: 'one', isEnabled: true },
+        {
+          id: SKILL_ID_2,
+          name: 'two',
+          folderName: 'two',
+          source: 'plugin',
+          contentHash: 'two',
+          isEnabled: true
+        }
+      ])
+      pluginComponentService.upsertTx(dbh.db, {
+        pluginId: 'disabled',
+        kind: 'skill',
+        componentKey: 'two',
+        targetId: SKILL_ID_2,
+        relativePath: null
+      })
+
+      const counts: number[] = []
+      const prepare = dbh.sqlite.prepare.bind(dbh.sqlite)
+      const spy = vi.spyOn(dbh.sqlite, 'prepare').mockImplementation((source: string) => {
+        const statement = prepare(source)
+        if (!source.includes('agent_global_skill')) return statement
+        const all = statement.all.bind(statement)
+        statement.all = (...params: unknown[]) => {
+          const rows = all(...params)
+          counts.push(rows.length)
+          return rows
+        }
+        return statement
+      })
+      try {
+        expect(await service.list({ agentId: AGENT_ID })).toMatchObject([{ id: SKILL_ID_1 }])
+      } finally {
+        spy.mockRestore()
+      }
+
+      const global = await service.list()
+      expect(global).toHaveLength(2)
+      expect(global.find((skill) => skill.id === SKILL_ID_2)?.isGlobalEnabled).toBe(false)
+      expect(counts).toEqual([1])
+    })
+
     it('returns empty array when no skills installed', async () => {
       const skillService = new SkillService()
       await expect(skillService.list()).resolves.toEqual([])
@@ -1093,14 +1141,21 @@ describe('SkillService', () => {
 
     it('marks plugin-imported system skills as registered when canonical path matches sourceUrl', async () => {
       const canonicalPath = await fs.promises.realpath(sourceSkillDir)
+      seedPluginInstallation('skill-system-large-skill')
       const registeredRow = agentGlobalSkillService.insert({
         name: 'Large Skill',
         folderName: 'skill-system-large-skill',
         source: 'plugin',
-        sourcePluginId: 'skill-system-large-skill',
         sourceUrl: new URL(`file://${canonicalPath}`).href,
         namespace: 'codex',
         contentHash: 'hash'
+      })
+      pluginComponentService.upsertTx(dbh.db, {
+        pluginId: 'skill-system-large-skill',
+        kind: 'skill',
+        componentKey: 'skill-system-large-skill',
+        targetId: registeredRow.id,
+        relativePath: null
       })
 
       const result = await skillService.discoverSystem()
@@ -1154,6 +1209,37 @@ describe('SkillService', () => {
       expect(row?.isEnabled).toBe(true)
     })
 
+    it.each(['skill', 'plugin'])(
+      'stores the agent preference but reports inactive when the %s is disabled',
+      async (disabled) => {
+        await seedAgent()
+        await seedSkills()
+        if (disabled === 'skill') {
+          agentGlobalSkillService.updateGlobalEnabled(SKILL_ID_1, false)
+        } else {
+          seedPluginInstallation('disabled')
+          pluginInstallationService.setInstallStateTx(dbh.db, 'disabled', 'installed-disabled')
+          await dbh.db
+            .update(agentGlobalSkillTable)
+            .set({ source: 'plugin' })
+            .where(eq(agentGlobalSkillTable.id, SKILL_ID_1))
+          pluginComponentService.upsertTx(dbh.db, {
+            pluginId: 'disabled',
+            kind: 'skill',
+            componentKey: 'one',
+            targetId: SKILL_ID_1,
+            relativePath: null
+          })
+        }
+
+        const result = skillService.toggle({ agentId: AGENT_ID, skillId: SKILL_ID_1, isEnabled: true })
+
+        const [row] = await dbh.db.select().from(agentSkillTable)
+        expect(row).toMatchObject({ agentId: AGENT_ID, skillId: SKILL_ID_1, isEnabled: true })
+        expect(result).toMatchObject({ isGlobalEnabled: false, isEnabled: false })
+      }
+    )
+
     it('updates existing agent_skill row when toggling off', async () => {
       await seedAgent()
       await seedSkills()
@@ -1188,15 +1274,22 @@ describe('SkillService', () => {
     it('rejects direct uninstall of plugin-managed skills', async () => {
       const skillService = new SkillService()
       const pluginSkillId = 'plugin-owned-skill'
+      seedPluginInstallation('acme-tools')
       await dbh.db.insert(agentGlobalSkillTable).values({
         id: pluginSkillId,
         name: 'plugin-skill',
         description: 'Owned by plugin',
         folderName: 'plugin-acme-tools-plugin-skill',
         source: 'plugin',
-        sourcePluginId: 'acme-tools',
         contentHash: 'hash',
         isEnabled: true
+      })
+      pluginComponentService.upsertTx(dbh.db, {
+        pluginId: 'acme-tools',
+        kind: 'skill',
+        componentKey: 'plugin-acme-tools-plugin-skill',
+        targetId: pluginSkillId,
+        relativePath: null
       })
       const uninstallSpy = vi.spyOn(skillService['installer'], 'uninstall').mockResolvedValue(undefined)
 
@@ -1347,6 +1440,17 @@ describe('SkillService', () => {
 
       await expect(skillService.uninstallBuiltinSkill(FOLDER_NAME, 'code-cli:test')).resolves.toBe(true)
       await expect(skillService.getByFolderName(FOLDER_NAME)).resolves.toBeNull()
+    })
+
+    it('retires a default-namespace builtin exactly once without removing another owner', async () => {
+      const service = new SkillService()
+      await service.syncBuiltinSkill(FOLDER_NAME, sourcePath, APP_VERSION)
+      expect(await service.uninstallBuiltinSkill(FOLDER_NAME, null)).toBe(true)
+      expect(await service.getByFolderName(FOLDER_NAME)).toBeNull()
+      expect(await service.uninstallBuiltinSkill(FOLDER_NAME, null)).toBe(false)
+      await service.syncBuiltinSkill(FOLDER_NAME, sourcePath, APP_VERSION, 'code-cli:test')
+      await expect(service.uninstallBuiltinSkill(FOLDER_NAME, null)).rejects.toThrow(/not owned/)
+      expect(await service.getByFolderName(FOLDER_NAME)).not.toBeNull()
     })
 
     it('rejects a cross-source builtin collision before overwriting user content', async () => {
@@ -2361,14 +2465,21 @@ describe('SkillService', () => {
     it('supports pre-0055 legacy plugin rows on rollback and deletes obsolete Data/Skills copies when upgrade commits', async () => {
       const legacyFolder = 'legacy-plugin--tool'
       const legacyDir = await writeLibrarySkill(legacyFolder, '# Legacy v1')
+      seedPluginInstallation('legacy-plugin')
       const legacyRow = agentGlobalSkillService.insert({
         name: 'Tool',
         folderName: legacyFolder,
         source: 'plugin',
-        sourcePluginId: 'legacy-plugin',
         namespace: 'legacy-plugin',
         version: '1.0.0',
         contentHash: 'legacy-hash'
+      })
+      pluginComponentService.upsertTx(dbh.db, {
+        pluginId: 'legacy-plugin',
+        kind: 'skill',
+        componentKey: 'tool',
+        targetId: legacyRow.id,
+        relativePath: null
       })
 
       expect(skillService.getInstalledSkillDirectory(legacyRow)).toBe(path.resolve(legacyDir))
@@ -2382,7 +2493,6 @@ describe('SkillService', () => {
       await fs.promises.writeFile(path.join(upgradeDir, 'SKILL.md'), '# Package v2')
       vi.mocked(parseSkillMetadata).mockResolvedValue(skillMeta('tool', { name: 'Tool v2', version: '2.0.0' }))
 
-      seedPluginInstallation('legacy-plugin')
       // 1. Rolled-back upgrade preserves legacy Data/Skills copy, sourcePluginSkillPath: null, and mirror.
       const rolledBack = await skillService.preparePluginSkillsSync(
         'legacy-plugin',
@@ -2517,6 +2627,61 @@ describe('SkillService', () => {
       await expect(fs.promises.lstat(path.join(mirrorRoot, 'col-plugin'))).rejects.toMatchObject({ code: 'ENOENT' })
       await expect(fs.promises.readFile(path.join(mirrorRoot, 'col-plugin--one', 'SKILL.md'), 'utf-8')).resolves.toBe(
         '# Member One Sub'
+      )
+    })
+
+    it('reconciles multiple skills without O(S^2) listAll queries or size traversal and batches plugin enable notifications', async () => {
+      const folders = ['alpha', 'beta', 'gamma', 'delta']
+      for (const name of folders) {
+        await writeLibrarySkill(name, `# ${name}`)
+      }
+      vi.mocked(parseSkillMetadata).mockImplementation(async (_dir, folderName) =>
+        skillMeta(folderName, { name: folderName })
+      )
+
+      const listAllSpy = vi.spyOn(agentGlobalSkillService, 'listAll')
+      try {
+        await skillService.reconcileSkills()
+        // Once in reconcileLibraryToDb, once in reconcileMirror — never once per skill.
+        expect(listAllSpy.mock.calls.length).toBeLessThanOrEqual(2)
+        expect(vi.mocked(parseSkillMetadata)).toHaveBeenCalledWith(expect.any(String), 'alpha', 'skills', {
+          calculateSize: false
+        })
+      } finally {
+        listAllSpy.mockRestore()
+      }
+
+      seedPluginInstallation('batch-plugin')
+      const dir1 = path.join(packagesRoot, 'batch-plugin', 'skills', 's1')
+      const dir2 = path.join(packagesRoot, 'batch-plugin', 'skills', 's2')
+      await fs.promises.mkdir(dir1, { recursive: true })
+      await fs.promises.mkdir(dir2, { recursive: true })
+      await fs.promises.writeFile(path.join(dir1, 'SKILL.md'), '# S1')
+      await fs.promises.writeFile(path.join(dir2, 'SKILL.md'), '# S2')
+      vi.mocked(parseSkillMetadata).mockImplementation(async (_dir, folderName) =>
+        skillMeta(folderName, { name: folderName })
+      )
+      const prepared = await skillService.preparePluginSkillsSync(
+        'batch-plugin',
+        [
+          { folderName: 's1', relativeDir: 'skills/s1', sourceDir: dir1, sourceUrl: null },
+          { folderName: 's2', relativeDir: 'skills/s2', sourceDir: dir2, sourceUrl: null }
+        ],
+        true
+      )
+      await prepared.commit()
+
+      notifyDataApiDataChangeMock.mockClear()
+      await skillService.setPluginSkillsEnabled('batch-plugin', false)
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledTimes(1)
+      expect(notifyDataApiDataChangeMock.mock.calls[0]?.[0]).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            endpoint: '/skills',
+            kind: 'projection',
+            entityIds: expect.arrayContaining(prepared.skills.map((s) => s.id))
+          })
+        ])
       )
     })
   })

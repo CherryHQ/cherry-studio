@@ -13,7 +13,7 @@ export interface GenUiRendererProps {
   input: unknown
   /** Whether fields and Buttons accept input. Pass false while the UI streams or a reply is generating. */
   interactive: boolean
-  /** Whether more input may follow. The picture being written then waits until its address is complete. */
+  /** While input streams, hold space for what is still to come and defer missing-field hints for Buttons. */
   streaming?: boolean
   /** Explains how to reply when a Button needs a missing field. */
   missingFieldHint?: string
@@ -49,7 +49,7 @@ export function GenUiRenderer({
   fallback = null,
   className
 }: GenUiRendererProps) {
-  const view = useMemo(() => buildGenUiView(input), [input])
+  const view = useMemo(() => buildGenUiView(input, { streaming }), [input, streaming])
   const spec = useMemo(() => view && toRenderSpec(view, streaming), [view, streaming])
 
   // A Map keeps model-chosen field names such as "constructor" from reading inherited properties.
@@ -68,6 +68,7 @@ export function GenUiRenderer({
   const context = useMemo<GenUiContextValue>(
     () => ({
       interactive,
+      streaming,
       missingFieldHint,
       imageComponent,
       resolveImagePath,
@@ -77,7 +78,18 @@ export function GenUiRenderer({
       setValue,
       send: onSend
     }),
-    [interactive, missingFieldHint, imageComponent, resolveImagePath, view, values, setValue, onSend, chartLegendLabel]
+    [
+      interactive,
+      streaming,
+      missingFieldHint,
+      imageComponent,
+      resolveImagePath,
+      view,
+      values,
+      setValue,
+      onSend,
+      chartLegendLabel
+    ]
   )
 
   if (!spec) return fallback

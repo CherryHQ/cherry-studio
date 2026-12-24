@@ -84,6 +84,88 @@ describe('Pi message display metadata', () => {
     expect(output(PI_TOOL_CALL_TOOL_NAME, { content: rich }).output).toEqual(rich)
   })
 
+  it('keeps a single recorded body and leaves counts in history when the output is archived', () => {
+    for (const size of [40, 12000]) {
+      const marker = 'recorded-only-' + 'x'.repeat(size)
+      const patch = ['@@ -2,2 +2,2 @@', ' ' + 'c'.repeat(size), '-before', '+' + marker].join('\n')
+      const part = output(
+        'edit',
+        { content: [], details: { patch } },
+        { path: 'a.ts', edits: [{ oldText: 'before', newText: 'after' }] }
+      )
+      expect(JSON.stringify(part).split(marker)).toHaveLength(2)
+      const history = projectMessagePartForRenderer(part, 'agent-session:test', 'message')
+      expect(history).toMatchObject({
+        callProviderMetadata: {
+          cherry: { canonicalTool: { filePath: 'a.ts', editStats: { additions: 1, deletions: 1 } } }
+        }
+      })
+      if (size === 12000) {
+        expect(JSON.stringify(history)).not.toContain(marker)
+        expect(history).toMatchObject({ output: { $deferredToolResult: { toolCallId: 'native-call' } } })
+        expect(part.output).toMatchObject({ recordedEdits: [{ oldStartLine: 2, newStartLine: 2 }] })
+      }
+    }
+  })
+
+  it('keeps both metadata copies and renderer output compact for a truncated edit', () => {
+    const details = {
+      diffTruncated: true,
+      diffSummary: 'Diff omitted',
+      originalBytes: 17000000,
+      firstChangedLine: 4,
+      patch: '@@ -4 +4 @@\n-partial old line\n+partial new line'
+    }
+    const part = output(
+      'edit',
+      { content: [], details },
+      { path: 'sample.html', edits: [{ oldText: 'target', newText: 'done' }] }
+    )
+    const metadata = {
+      cherry: {
+        canonicalTool: { kind: 'multi_edit', partial: true, edits: [{ oldString: 'target', newString: 'done' }] }
+      }
+    }
+    expect(part.callProviderMetadata).toMatchObject(metadata)
+    expect(part.resultProviderMetadata).toMatchObject(metadata)
+    expect(Buffer.byteLength(JSON.stringify(part))).toBeLessThan(2048)
+    const projected = projectMessagePartForRenderer(part, 'agent-session:test', 'message')
+    expect(projected).toMatchObject({ output: { details } })
+    expect(Buffer.byteLength(JSON.stringify(projected))).toBeLessThan(2048)
+  })
+
+  it('omits oversized edit arguments from both metadata copies while retaining a partial marker', () => {
+    const big = 'x'.repeat(1024 * 1024)
+    const part = output(
+      'edit',
+      { content: [], details: { diffTruncated: true } },
+      {
+        path: 'sample.html',
+        edits: [{ oldText: big, newText: big + '!' }]
+      }
+    )
+    for (const metadata of [part.callProviderMetadata, part.resultProviderMetadata]) {
+      expect(Buffer.byteLength(JSON.stringify(metadata))).toBeLessThan(2048)
+      expect(metadata).toMatchObject({ cherry: { canonicalTool: { kind: 'multi_edit', partial: true, edits: [] } } })
+    }
+  })
+
+  it('does not copy a legacy long line into call metadata when renderer output is deferred', () => {
+    const line = '“'.repeat(20000)
+    const patch = `@@ -4 +4 @@\n-${line}target\n+${line}done`
+    const part = output(
+      'edit',
+      { content: [], details: { patch } },
+      { path: 'sample.html', oldText: 'target', newText: 'done' }
+    )
+    const projected = projectMessagePartForRenderer(part, 'agent-session:test', 'message')
+    expect(Buffer.byteLength(JSON.stringify(projected))).toBeLessThan(2048)
+    expect(projected).toMatchObject({
+      output: { $deferredToolResult: { toolCallId: 'native-call' } },
+      callProviderMetadata: { cherry: { canonicalTool: { kind: 'edit', oldString: 'target', newString: 'done' } } }
+    })
+  })
+
   it('retains tool failures and the native error payload', () => {
     const message: CherryUIMessage = {
       id: 'native',
@@ -218,4 +300,39 @@ it('does not duplicate 64 KiB Read output inside canonicalTool metadata across d
 
   const projected = projectMessagePartForRenderer(decorated, 'agent-session:sess-1', 'msg-1', undefined, 'part-1')
   expect(JSON.stringify(projected).length).toBeLessThan(2048)
+})
+
+it('projects codemode/tool_exec to pi:codemode without cherry:meta shadowing while preserving tool_search and cherry_tools search', () => {
+  const codemodeCall = output('codemode', { content: [{ type: 'text', text: 'done' }] }, { code: 'return 1' })
+  expect(
+    (codemodeCall.callProviderMetadata as { cherry?: { canonicalTool?: unknown } }).cherry?.canonicalTool
+  ).toMatchObject({
+    kind: 'custom',
+    customType: 'pi:codemode',
+    fallback: { blocks: [{ type: 'code', code: 'return 1', language: 'typescript' }] }
+  })
+
+  const toolExecCall = output('tool_exec', { content: [{ type: 'text', text: 'done' }] }, { code: 'return 2' })
+  expect(
+    (toolExecCall.callProviderMetadata as { cherry?: { canonicalTool?: unknown } }).cherry?.canonicalTool
+  ).toMatchObject({
+    kind: 'custom',
+    customType: 'pi:codemode'
+  })
+
+  const toolSearchCall = output('tool_search', { content: [] }, { query: 'notes' })
+  expect(
+    (toolSearchCall.callProviderMetadata as { cherry?: { canonicalTool?: unknown } }).cherry?.canonicalTool
+  ).toMatchObject({
+    kind: 'custom',
+    customType: 'cherry:meta'
+  })
+
+  const webSearchCall = output('mcp__cherry_tools__web_search', { content: [] }, { query: 'vitest' })
+  expect(
+    (webSearchCall.callProviderMetadata as { cherry?: { canonicalTool?: unknown } }).cherry?.canonicalTool
+  ).toMatchObject({
+    kind: 'web_search',
+    query: 'vitest'
+  })
 })

@@ -265,44 +265,38 @@ export function WebviewNavigation({
   const addressDisplay = addressTitle ? `${addressHost} / ${addressTitle}` : addressHost
 
   return (
-    <div className="flex h-8.75 shrink-0 items-center gap-2 border-border-subtle border-b bg-background px-2">
+    <div className="flex h-8.75 shrink-0 items-center gap-2 border-border border-b-[0.5px] bg-background px-2 dark:[[data-workbench-group]_&]:bg-transparent">
       <div className="flex shrink-0 items-center gap-0.5">
-        <Tooltip content={t('webview.navigation.back')} placement="bottom">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            disabled={!isWebviewReady || !canGoBack}
-            onClick={handleGoBack}
-            className={navigationButtonClassName}
-            aria-label={t('webview.navigation.back')}>
-            <ArrowLeft size={14} />
-          </Button>
-        </Tooltip>
-        <Tooltip content={t('webview.navigation.forward')} placement="bottom">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            disabled={!isWebviewReady || !canGoForward}
-            onClick={handleGoForward}
-            className={navigationButtonClassName}
-            aria-label={t('webview.navigation.forward')}>
-            <ArrowRight size={14} />
-          </Button>
-        </Tooltip>
-        <Tooltip content={t('webview.navigation.reload')} placement="bottom">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            disabled={!isWebviewReady}
-            onClick={handleReload}
-            className={navigationButtonClassName}
-            aria-label={t('webview.navigation.reload')}>
-            <RotateCw size={14} />
-          </Button>
-        </Tooltip>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          disabled={!isWebviewReady || !canGoBack}
+          onClick={handleGoBack}
+          className={navigationButtonClassName}
+          aria-label={t('webview.navigation.back')}>
+          <ArrowLeft size={14} />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          disabled={!isWebviewReady || !canGoForward}
+          onClick={handleGoForward}
+          className={navigationButtonClassName}
+          aria-label={t('webview.navigation.forward')}>
+          <ArrowRight size={14} />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          disabled={!isWebviewReady}
+          onClick={handleReload}
+          className={navigationButtonClassName}
+          aria-label={t('webview.navigation.reload')}>
+          <RotateCw size={14} />
+        </Button>
       </div>
 
       <Popover open={showHistory} onOpenChange={setHistoryOpen}>
@@ -355,7 +349,7 @@ export function WebviewNavigation({
               autoCorrect="off"
               spellCheck={false}
               className={cn(
-                'h-7 truncate rounded-md border-input bg-background px-2.5 text-xs shadow-none',
+                'h-7 truncate rounded-md border-input bg-background px-2.5 text-xs shadow-none dark:[[data-workbench-group]_&]:bg-input/30',
                 isAddressFocused ? 'text-foreground' : 'text-transparent'
               )}
             />

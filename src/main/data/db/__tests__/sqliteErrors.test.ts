@@ -269,7 +269,7 @@ describe('withSqliteErrors', () => {
       unique: () => DataApiErrorFactory.conflict('x', 'T')
     } satisfies SqliteErrorHandlers
 
-    void valid
+    expect(valid.unique()).toBeInstanceOf(Error)
   })
 })
 

@@ -172,7 +172,8 @@ export interface ReasoningProviderContext {
 function isEmptyPricingEcho(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
   const pricing = value as Partial<RuntimeModelPricing>
-  const isEmptyTier = (tier: RuntimeModelPricing['input'] | undefined) => tier?.perMillionTokens === null
+  const isEmptyTier = (tier: RuntimeModelPricing['input'] | undefined) =>
+    tier?.perMillionTokens === null && (tier.currency ?? CURRENCY.USD) === CURRENCY.USD
   return (
     isEmptyTier(pricing.input) &&
     isEmptyTier(pricing.output) &&
@@ -212,7 +213,8 @@ function normalizePricingForComparison(pricing: RuntimeModelPricing): RuntimeMod
 }
 
 /**
- * Only unknown token rates are equivalent to an absent registry price.
+ * Unknown token rates in the default currency are equivalent to an absent registry price
+ * only when there is no additional pricing.
  */
 export function matchesModelPricingBaseline(value: unknown, baseline: unknown): boolean {
   if (baseline === undefined && isEmptyPricingEcho(value)) return true
@@ -657,11 +659,25 @@ function mergeReasoningSupport(
   override: ProtoReasoningSupport | undefined
 ): ProtoReasoningSupport | undefined {
   if (!preset && !override) return undefined
+  const presetDerived = preset?.controls ? deriveLegacyReasoningFields(preset.controls) : undefined
+  const overrideDerived = override?.controls ? deriveLegacyReasoningFields(override.controls) : undefined
   return {
     controls: override?.controls ?? preset?.controls,
-    supportedEfforts: override?.supportedEfforts ?? preset?.supportedEfforts,
-    thinkingTokenLimits: override?.thinkingTokenLimits ?? preset?.thinkingTokenLimits,
-    defaultEffort: override?.defaultEffort ?? preset?.defaultEffort,
+    supportedEfforts:
+      override?.supportedEfforts ??
+      overrideDerived?.supportedEfforts ??
+      preset?.supportedEfforts ??
+      presetDerived?.supportedEfforts,
+    thinkingTokenLimits:
+      override?.thinkingTokenLimits ??
+      overrideDerived?.thinkingTokenLimits ??
+      preset?.thinkingTokenLimits ??
+      presetDerived?.thinkingTokenLimits,
+    defaultEffort:
+      override?.defaultEffort ??
+      overrideDerived?.defaultEffort ??
+      preset?.defaultEffort ??
+      presetDerived?.defaultEffort,
     wireDialect: override?.wireDialect ?? preset?.wireDialect
   }
 }
@@ -709,12 +725,13 @@ export function projectRuntimeReasoning(
   reasoning: ProtoReasoningSupport,
   profile: ReasoningWireProfile
 ): RuntimeReasoning {
+  const derived = reasoning.controls ? deriveLegacyReasoningFields(reasoning.controls) : undefined
   return {
     controls: reasoning.controls,
     selectableEfforts: deriveSelectableEfforts(reasoning, profile),
     summaryOptions: deriveSummaryOptions(profile),
-    thinkingTokenLimits: reasoning.thinkingTokenLimits,
-    defaultEffort: reasoning.defaultEffort
+    thinkingTokenLimits: reasoning.thinkingTokenLimits ?? derived?.thinkingTokenLimits,
+    defaultEffort: reasoning.defaultEffort ?? derived?.defaultEffort
   }
 }
 
@@ -797,6 +814,7 @@ class ProviderRegistryService {
         {
           models,
           providers: paths.providers,
+          localModels: application.getPath('feature.provider_registry.data', 'local-models.json'),
           providerModels: application.getPath('feature.provider_registry.data', 'provider-models.json')
         },
         'bundled'
@@ -811,12 +829,14 @@ class ProviderRegistryService {
     if (!paths || Date.now() < this.retryOverrideAt) return bundled
 
     const override = (this.overrideLoader ??= this.createLoader(paths, 'override'))
-    // Load both files before exposing either one to model lookups.
+    // Activate the complete snapshot together.
     override.loadModels()
     override.loadProviderModels()
+    if (paths.localModels) override.loadLocalModels()
     if (
       this.registryFallbacks.has(paths.models) ||
       this.registryFallbacks.has(paths.providerModels) ||
+      (paths.localModels && this.registryFallbacks.has(paths.localModels)) ||
       (this.retryOverrideAt !== 0 && resolveRegistryPaths().models !== paths.models)
     ) {
       override.invalidate()
@@ -852,6 +872,8 @@ class ProviderRegistryService {
   getCatalogVersion(file: RegistryFileName): string | null {
     try {
       switch (file) {
+        case 'local-models.json':
+          return this.getLocalModels()?.version ?? null
         case 'models.json':
           return this.getModelLoader().getModelsVersion()
         case 'providers.json':
@@ -862,6 +884,10 @@ class ProviderRegistryService {
     } catch {
       return null
     }
+  }
+
+  getLocalModels() {
+    return this.getModelLoader().loadLocalModels()
   }
 
   private findRegistryProvider(providerId: string): ProtoProviderConfig | undefined {
@@ -1009,7 +1035,8 @@ class ProviderRegistryService {
     return result
   }
 
-  private getEffectiveProviderContext(providerId: string): ReasoningProviderContext {
+  /** Resolve effective provider context once so batch callers can reuse it across `resolveModel` calls. */
+  getEffectiveProviderContext(providerId: string): ReasoningProviderContext {
     const registryProvider = this.findRegistryProvider(providerId)
     try {
       const provider = getDataService('ProviderService').getByProviderId(providerId)
