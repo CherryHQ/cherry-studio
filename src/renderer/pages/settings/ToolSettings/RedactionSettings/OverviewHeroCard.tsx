@@ -1,5 +1,5 @@
 import { Bot, ChevronRight, Globe, MessageSquare } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, SegmentedControl } from '@cherrystudio/ui'
@@ -33,6 +33,40 @@ function renderSourceIcon(sourceType: RedactionRequestSourceType) {
 
 const EMPTY_SPARKLINE_TICKS = Array.from({ length: 14 }, (_, idx) => idx)
 
+function useAnimatedCount(target: number): number {
+  const skipAnimation =
+    Boolean(import.meta.env.VITEST) ||
+    target === 0 ||
+    typeof window === 'undefined' ||
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+
+  const [display, setDisplay] = useState(skipAnimation ? target : 0)
+
+  useEffect(() => {
+    if (skipAnimation) {
+      setDisplay(target)
+      return
+    }
+    const start = performance.now()
+    const duration = 620
+    let rafId = 0
+
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - start) / duration)
+      const eased = 1 - Math.pow(1 - progress, 3)
+      setDisplay(Math.round(target * eased))
+      if (progress < 1) {
+        rafId = requestAnimationFrame(tick)
+      }
+    }
+
+    rafId = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(rafId)
+  }, [target, skipAnimation])
+
+  return display
+}
+
 export function OverviewHeroCard({
   overview,
   days,
@@ -45,6 +79,7 @@ export function OverviewHeroCard({
   const { t } = useTranslation()
 
   const redactedCount = overview?.redactedCount ?? 0
+  const animatedRedactedCount = useAnimatedCount(redactedCount)
   const distinctValueCount = overview?.distinctValueCount ?? 0
   const checkedRequestCount = overview?.checkedRequestCount ?? 0
   const restoredCount = overview?.restoredCount ?? 0
@@ -54,7 +89,7 @@ export function OverviewHeroCard({
   const maxBar = Math.max(1, ...timeline.map((bucket) => bucket.redactedCount))
 
   return (
-    <section className="rounded-2xl border border-border/60 bg-card px-6 py-5">
+    <section className="cherry-redaction-fade-up rounded-2xl border border-border/60 bg-card px-6 py-5">
       {/* Top heading + config link + toggle + day range switcher */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
@@ -111,7 +146,7 @@ export function OverviewHeroCard({
         className={cn('mt-6 grid items-center gap-8', flowSlot ? 'lg:grid-cols-[248px_minmax(0,1fr)]' : 'grid-cols-1')}>
         <div className="flex flex-col">
           <div className="text-[44px] leading-none font-bold tracking-tight text-foreground tabular-nums">
-            {redactedCount.toLocaleString()}
+            {animatedRedactedCount.toLocaleString()}
           </div>
           <div className="mt-1.5 text-xs text-muted-foreground">{t('settings.redaction.overview.stat_redacted')}</div>
 
@@ -144,21 +179,25 @@ export function OverviewHeroCard({
               role="img"
               aria-label={t('settings.redaction.hero.sparkline_label')}>
               {timeline.length > 0
-                ? timeline.map((bucket) => {
+                ? timeline.map((bucket, idx) => {
                     const isZero = bucket.redactedCount === 0
                     const pct = isZero ? 0 : Math.max(18, Math.round((bucket.redactedCount / maxBar) * 100))
                     return (
                       <div
-                        key={bucket.date}
+                        key={`${days}-${bucket.date}`}
                         title={`${bucket.date}: ${bucket.redactedCount}`}
                         data-testid="redaction-sparkline-bar"
                         className={cn(
                           'min-w-[3px] flex-1 transition-colors',
                           isZero
                             ? 'h-[2px] rounded-full bg-border'
-                            : 'rounded-t-[2px] bg-muted-foreground/45 hover:bg-primary'
+                            : 'cherry-redaction-bar-rise rounded-t-[2px] bg-muted-foreground/45 hover:bg-primary'
                         )}
-                        style={isZero ? undefined : { height: `${pct}%` }}
+                        style={
+                          isZero
+                            ? undefined
+                            : { height: `${pct}%`, animationDelay: `${180 + Math.min(idx, 20) * 20}ms` }
+                        }
                       />
                     )
                   })
@@ -179,8 +218,11 @@ export function OverviewHeroCard({
       {/* Borderless source breakdown strip */}
       {sources.length > 0 && (
         <div className="mt-5 flex flex-wrap items-center gap-x-8 gap-y-3 border-t border-border/50 pt-4">
-          {sources.map((source) => (
-            <div key={`${source.sourceType}:${source.sourceName}`} className="flex items-center gap-2.5">
+          {sources.map((source, idx) => (
+            <div
+              key={`${source.sourceType}:${source.sourceName}`}
+              className="cherry-redaction-fade-up flex items-center gap-2.5"
+              style={{ animationDelay: `${260 + idx * 55}ms` }}>
               <div className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border/60 bg-background-subtle">
                 {renderSourceIcon(source.sourceType)}
               </div>

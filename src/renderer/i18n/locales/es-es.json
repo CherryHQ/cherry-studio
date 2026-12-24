@@ -7241,7 +7241,7 @@
   "settings.redaction.exemptions.providers.desc": "Los proveedores seleccionados omiten el enmascaramiento aunque esté activado.",
   "settings.redaction.exemptions.providers.title": "Proveedores exentos",
   "settings.redaction.exemptions.title": "Exenciones",
-  "settings.redaction.flow.center_caption": "Enmascarado localmente en este equipo",
+  "settings.redaction.flow.center_caption": "Cherry Studio redacts locally on this device",
   "settings.redaction.flow.cloud_providers": "Cloud providers",
   "settings.redaction.flow.empty": "Los flujos aparecerán tras revisar solicitudes.",
   "settings.redaction.flow.more_items": "+{{count}} más",

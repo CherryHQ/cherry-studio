@@ -7240,7 +7240,7 @@
   "settings.redaction.exemptions.providers.desc": "即使开启脱敏，选中的服务商也会直接放行。",
   "settings.redaction.exemptions.providers.title": "豁免服务商",
   "settings.redaction.exemptions.title": "豁免范围",
-  "settings.redaction.flow.center_caption": "在本机完成脱敏",
+  "settings.redaction.flow.center_caption": "Cherry Studio 在这台电脑上脱敏",
   "settings.redaction.flow.cloud_providers": "云端提供方",
   "settings.redaction.flow.empty": "检查到请求后将显示脱敏流向。",
   "settings.redaction.flow.more_items": "另外 {{count}} 项",

@@ -189,14 +189,15 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
     }
   }
 
-  const renderRequestRow = (row: RedactionAuditRecord, clickable: boolean) => (
+  const renderRequestRow = (row: RedactionAuditRecord, clickable: boolean, index = 0) => (
     <button
       key={row.id}
       type="button"
       disabled={!clickable}
       onClick={() => clickable && setSelectedRequestId(row.id)}
+      style={{ animationDelay: `${160 + Math.min(index, 7) * 32}ms` }}
       className={cn(
-        'flex w-full items-center justify-between gap-3 px-2 py-3 text-left transition-colors',
+        'cherry-redaction-fade-up flex w-full items-center justify-between gap-3 px-2 py-3 text-left transition-colors',
         clickable ? 'cursor-pointer hover:bg-background-subtle/70' : 'cursor-default'
       )}>
       <div className="flex min-w-0 items-center gap-2.5">
@@ -254,7 +255,7 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
   )
 
   return (
-    <section className="flex flex-col gap-3.5">
+    <section className="cherry-redaction-fade-up flex flex-col gap-3.5" style={{ animationDelay: '120ms' }}>
       {/* Top toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl<AuditViewMode>
@@ -363,7 +364,7 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
               <div key={dayLabel} className="flex flex-col">
                 <div className="px-2 pb-1.5 text-xs font-medium text-muted-foreground">{dayLabel}</div>
                 <div className="flex flex-col divide-y divide-border/50 border-t border-border/50">
-                  {rows.map((row) => renderRequestRow(row, true))}
+                  {rows.map((row, idx) => renderRequestRow(row, true, idx))}
                 </div>
               </div>
             ))
@@ -450,7 +451,7 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
             </div>
           ) : (
             <div className="flex flex-col divide-y divide-border/50">
-              {filteredLiveEvents.map((event) => renderRequestRow(event, false))}
+              {filteredLiveEvents.map((event, idx) => renderRequestRow(event, false, idx))}
             </div>
           )}
         </div>

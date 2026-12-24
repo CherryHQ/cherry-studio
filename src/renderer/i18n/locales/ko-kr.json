@@ -7240,7 +7240,7 @@
   "settings.redaction.exemptions.providers.desc": "활성화 상태에서도 선택한 제공업체는 마스킹을 우회합니다.",
   "settings.redaction.exemptions.providers.title": "예외 제공업체",
   "settings.redaction.exemptions.title": "예외 설정",
-  "settings.redaction.flow.center_caption": "이 기기에서 로컬 마스킹",
+  "settings.redaction.flow.center_caption": "Cherry Studio redacts locally on this device",
   "settings.redaction.flow.cloud_providers": "Cloud providers",
   "settings.redaction.flow.empty": "요청이 검사되면 흐름 경로가 표시됩니다.",
   "settings.redaction.flow.more_items": "외 {{count}}개",

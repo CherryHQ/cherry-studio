@@ -7241,7 +7241,7 @@
   "settings.redaction.exemptions.providers.desc": "Selected providers bypass redaction even when enabled.",
   "settings.redaction.exemptions.providers.title": "Exempt providers",
   "settings.redaction.exemptions.title": "Exemptions",
-  "settings.redaction.flow.center_caption": "Redacted locally on this device",
+  "settings.redaction.flow.center_caption": "Cherry Studio redacts locally on this device",
   "settings.redaction.flow.cloud_providers": "Cloud providers",
   "settings.redaction.flow.empty": "Flow paths appear after requests are checked.",
   "settings.redaction.flow.more_items": "+{{count}} more",

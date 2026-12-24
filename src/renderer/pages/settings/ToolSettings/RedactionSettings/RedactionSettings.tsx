@@ -1,15 +1,18 @@
 import { ArrowLeft } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Switch } from '@cherrystudio/ui'
 import { useQuery } from '@data/hooks/useDataApi'
 import { SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
+import { ipcApi } from '@renderer/ipc'
 import type { RedactionRetentionDays } from '@shared/data/types/redaction'
 
 import { AuditConsoleSection } from './AuditConsoleSection'
 import { OverviewHeroCard } from './OverviewHeroCard'
+
+import './redactionAnimations.css'
 import { RedactionFlowDiagram } from './RedactionFlowDiagram'
 import { RulesConfigTab } from './RulesConfigTab'
 
@@ -21,15 +24,23 @@ export function RedactionSettings() {
   const { settings } = controller
   const [activeView, setActiveView] = useState<RedactionView>('overview')
   const [overviewDays, setOverviewDays] = useState<RedactionRetentionDays>(settings.retentionDays)
+  const [livePulseKey, setLivePulseKey] = useState(0)
 
   const { data: overview } = useQuery('/redaction/overview', {
     query: { days: overviewDays }
   })
 
+  useEffect(() => {
+    const unsubscribe = ipcApi.on('redaction.live_event', () => {
+      setLivePulseKey((prev) => prev + 1)
+    })
+    return unsubscribe
+  }, [])
+
   if (activeView === 'config') {
     return (
       <SettingsContentColumn width="form">
-        <div className="flex flex-col gap-3">
+        <div className="cherry-redaction-fade-up flex flex-col gap-3">
           <div>
             <Button
               type="button"
@@ -73,7 +84,9 @@ export function RedactionSettings() {
         enabled={settings.enabled}
         onToggleEnabled={(checked) => void controller.setEnabled(checked)}
         onOpenConfig={() => setActiveView('config')}
-        flowSlot={<RedactionFlowDiagram edges={overview?.flowEdges ?? []} />}
+        flowSlot={
+          <RedactionFlowDiagram edges={overview?.flowEdges ?? []} enabled={settings.enabled} pulseKey={livePulseKey} />
+        }
       />
       <AuditConsoleSection days={overviewDays} overview={overview} />
     </SettingsContentColumn>

@@ -7240,7 +7240,7 @@
   "settings.redaction.exemptions.providers.desc": "Ausgewählte Anbieter umgehen die Maskierung auch bei aktivierter Funktion.",
   "settings.redaction.exemptions.providers.title": "Ausgenommene Anbieter",
   "settings.redaction.exemptions.title": "Ausnahmen",
-  "settings.redaction.flow.center_caption": "Lokal auf diesem Gerät maskiert",
+  "settings.redaction.flow.center_caption": "Cherry Studio redacts locally on this device",
   "settings.redaction.flow.cloud_providers": "Cloud providers",
   "settings.redaction.flow.empty": "Flusspfade erscheinen nach geprüften Anfragen.",
   "settings.redaction.flow.more_items": "+{{count}} weitere",
