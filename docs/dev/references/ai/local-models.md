@@ -140,7 +140,7 @@ The package must provide executable `package/bridge` implementing the [stdio pro
 
 Windows uses `bridge.exe`, `flm.exe` with the embedded worker, `vulkan-worker.exe`, `cpu.dll` and `vulkan.dll`. Both platforms accept a Python entry point at `package/bridge.py` with the same arguments when Python and its dependencies are installed. Rebuild the Vulkan worker with the matching streaming protocol before testing.
 
-Publish through the existing catalog generator. Update `engineModels` in `packages/provider-registry/src/localModels.ts` when the package and weights are available, then run `pnpm --filter @cherrystudio/provider-registry generate:local`. For Vulkan-only inference, use a runtime supporting `--stdio --mode gpu` and omit both `xclbin` and all `npu/` files. Version 0.1.0 requires hybrid inference. The Qwen3.5 4B Vulkan releases expose `thinkingToggle`. With thinking enabled, the adapter streams reasoning until the first closing `</think>` tag and sends subsequent content as text. Each hybrid text-only release uses a distinct bundle ID, `format: 'gguf'`, `engine: 'ryzen-hybrid-bridge'`, a `runtime` reference with a target and compatible major.minor line, a `template` ID, a top-level `xclbin` kernel folder, and model files at `model.gguf` and `npu/...`. Set each source's `remoteFile` to its original repository path. Use NPU weights converted from that exact GGUF. The context window is at most 32,768 tokens.
+Publish through the existing catalog generator. Update the engine bindings in `packages/provider-registry/src/local-models/qwen.ts` when the package and weights are available, then run `pnpm --filter @cherrystudio/provider-registry generate:local`. For Vulkan-only inference, use a runtime supporting `--stdio --mode gpu` and omit both `xclbin` and all `npu/` files. Version 0.1.0 requires hybrid inference. The Qwen3.5 4B Vulkan releases expose `thinkingToggle`. With thinking enabled, the adapter streams reasoning until the first closing `</think>` tag and sends subsequent content as text. Each hybrid text-only release uses a distinct bundle ID, `format: 'gguf'`, `engine: 'ryzen-hybrid-bridge'`, a `runtime` reference with a target and compatible major.minor line, a `template` ID, a top-level `xclbin` kernel folder, and model files at `model.gguf` and `npu/...`. Set each source's `remoteFile` to its original repository path. Use NPU weights converted from that exact GGUF. The context window is at most 32,768 tokens.
 
 ### Shared artifacts
 
@@ -150,7 +150,7 @@ A **shared artifact** is a pinned native runtime. Embedding and OCR use
 Provider Registry generates `data/local-runtimes.json` from `src/localRuntimes.ts` with
 `pnpm --filter @cherrystudio/provider-registry generate:local`. Desktop imports
 `bundledLocalRuntimes` from the package and maps each runtime ID to an application path.
-Only an application update changes JS binding pins. The same file contains a separate `engineRuntimes` list from `src/engineRuntimes.ts`. The remote updater validates this list with the model snapshot. The loader resolves a compatible archive by engine and platform. Installed manifests pin the resolved version, URL, size and digest.
+Only an application update changes JS binding pins. The same file contains a separate `engineRuntimes` list from `src/engines/`. The remote updater validates this list with the model snapshot. The loader resolves a compatible archive by engine and platform. Installed manifests pin the resolved version, URL, size and digest.
 
 The runtime registry resolves a platform entry into one base archive and optional
 accelerator groups. Each group requires all its archives. For example, the CUDA
@@ -485,7 +485,7 @@ described below.
 
 ## Adding a model
 
-For chat models, edit `packages/provider-registry/src/localModels.ts`, run `pnpm --filter @cherrystudio/provider-registry generate:local`, and commit the generated catalog with its source. All catalog releases are listed. Hardware profiles and global ratings are optional. Unrated releases use the local memory assessment. Searching or expanding the list reveals models that exceed the memory budget. Users can download or resume those models on supported platforms. Provider Registry publishes the snapshot through its existing versioned workflow.
+For chat models, edit the family under `packages/provider-registry/src/local-models/` and register new families in `src/localModels.ts`, run `pnpm --filter @cherrystudio/provider-registry generate:local`, and commit the generated catalog with its source. All catalog releases are listed. Hardware profiles and global ratings are optional. Unrated releases use the local memory assessment. Searching or expanding the list reveals models that exceed the memory budget. Users can download or resume those models on supported platforms. Provider Registry publishes the snapshot through its existing versioned workflow.
 
 For other tasks, follow the desktop bundle checklist.
 

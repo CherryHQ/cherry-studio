@@ -10,7 +10,7 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { engineRuntimes } from '../engineRuntimes'
+import { engineRuntimes } from '../engines'
 import { localModels as modelCatalog } from '../localModels'
 import { RegistryLoader } from '../registry-loader'
 

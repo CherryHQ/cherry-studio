@@ -3,7 +3,9 @@ import { describe, it, expect } from 'vitest'
 import data from '../../data/local-models.json'
 import runtimeData from '../../data/local-runtimes.json'
 import { stampAndSerialize } from '../../scripts/catalogSerialization.mjs'
-import { engineRuntimes } from '../engineRuntimes'
+import { engineRuntimes } from '../engines'
+import { expandEngineModels } from '../local-models/expand'
+import { qwenEngineModels } from '../local-models/qwen'
 import { localModels } from '../localModels'
 import { localRuntimes } from '../localRuntimes'
 import { LocalModelListSchema, LocalModelReleaseSchema } from '../schemas/local-model'
@@ -13,6 +15,15 @@ describe('local releases', () => {
     expect(data).toEqual(JSON.parse(stampAndSerialize(localModels)))
     expect(runtimeData).toEqual(JSON.parse(stampAndSerialize({ runtimes: localRuntimes, engineRuntimes })))
   })
+  it('builds only compatible platform releases and rejects an unresolved engine binding at publication', () => {
+    const [linux, windows] = engineRuntimes
+    const archives = [linux, { ...windows, version: '0.10.0' }]
+    expect(expandEngineModels(qwenEngineModels, archives).map((m) => m.id)).toEqual([
+      'ryzen-qwen3.5-4b-ud-iq2_xxs-linux-x64'
+    ])
+    expect(() => expandEngineModels(qwenEngineModels, archives.slice(1))).toThrow('No compatible runtime')
+  })
+
   it('normalizes split weights and download defaults once, including after a manifest round trip', () => {
     const source = { source: 'huggingface', repo: 'org/model' }
     const file = { sizeBytes: 42, sha256: 'a'.repeat(64), sources: [source] }

@@ -1,6 +1,7 @@
 import * as z from 'zod'
 
-import { engineRuntimes } from '../engineRuntimes'
+import { engineRuntimes, hasEngine, engineDistribution, engineArchive, matchesRuntime } from '../engines'
+import { ggufFile } from './local-file'
 
 const id = z
   .string()
@@ -27,81 +28,9 @@ const mlxFiles = new Set([
   'tokenizer.json',
   'tokenizer_config.json'
 ])
-const ggufFile = z.object({
-  key: z.string().optional(),
-  relPath: z
-    .string()
-    .refine(
-      (value) =>
-        value.toLowerCase().endsWith('.gguf') &&
-        !/[\\:]/.test(value) &&
-        value.split('/').every((part) => part && part !== '.' && part !== '..')
-    ),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
-  sizeBytes: z.int().positive(),
-  sources: z
-    .array(
-      z.object({
-        source: z.enum(['huggingface', 'hf-mirror', 'modelscope']),
-        repo: z.string().trim().min(1),
-        revision: z.string().min(1).default('main'),
-        remoteFile: z.string().min(1).optional()
-      })
-    )
-    .min(1)
-})
-
 const mlxFile = ggufFile.extend({ relPath: z.string().refine((name) => mlxFiles.has(name)) })
-const engineFile = ggufFile.extend({
-  relPath: z.string().regex(/^(?:model\.gguf|npu(?:\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)+)$/)
-})
-const runtimeArchive = z.object({
-  version: z.string().regex(/^\d+\.\d+\.\d+$/),
-  sha256: ggufFile.shape.sha256,
-  sizeBytes: ggufFile.shape.sizeBytes,
-  target: z.enum(['linux-x64', 'win32-x64'])
-})
-const xclbin = z.enum(['Qwen3.5-4B-NPU2', 'Qwen3.5-9B-Acc16-NPU2']).optional()
-const ryzen = z.object({
-  format: z.literal('gguf'),
-  engine: z.literal('ryzen-hybrid-bridge'),
-  architecture: z.never().optional(),
-  xclbin,
-  template: z.literal('qwen3.5').optional(),
-  runtime: runtimeArchive.extend({
-    url: z
-      .string()
-      .regex(
-        /^https:\/\/github\.com\/lianshuang-photo\/ryzen-hybrid-bridge\/releases\/download\/v\d+\.\d+\.\d+\/[\w.-]+\.tgz$/
-      )
-  }),
-  files: z.array(engineFile).min(1)
-})
-
-// Preview catalogs and saved installations used a plugin envelope.
-const legacyRyzen = z
-  .object({
-    format: z.literal('engine-v1'),
-    engine: z.literal('external'),
-    plugin: runtimeArchive.extend({ id: z.literal('ryzen'), xclbin }),
-    files: ryzen.shape.files
-  })
-  .transform(
-    ({ plugin, files }): z.infer<typeof ryzen> => ({
-      engine: 'ryzen-hybrid-bridge' as const,
-      format: 'gguf' as const,
-      ...(plugin.xclbin && { xclbin: plugin.xclbin }),
-      runtime: {
-        ...runtimeArchive.parse(plugin),
-        url: `https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v${plugin.version}/ryzen-hybrid-bridge-${plugin.target}.tgz`
-      },
-      files
-    })
-  )
-
 const distribution = z.union([
-  ryzen,
-  legacyRyzen,
+  engineDistribution,
   z.object({
     format: z.literal('safetensors'),
     engine: z.literal('mlx'),
@@ -116,6 +45,10 @@ const distribution = z.union([
   })
 ])
 
+export const localModelMetadata = z.object({
+  contextWindow: z.int32().positive(),
+  inputModalities: z.array(z.enum(['text', 'image', 'video', 'audio'])).min(1)
+})
 export const LocalModelReleaseSchema = recommendation
   .extend({
     preset: z.boolean().optional(),
@@ -126,8 +59,7 @@ export const LocalModelReleaseSchema = recommendation
     quant: z.string().optional(),
     repoLinks: z.array(z.string()).optional(),
     group: z.string().min(1),
-    contextWindow: z.int32().positive(),
-    inputModalities: z.array(z.enum(['text', 'image', 'video', 'audio'])).min(1),
+    ...localModelMetadata.shape,
     functionCall: z.boolean().optional(),
     thinkingToggle: z.boolean().optional(),
     tunedFor: z.enum(['amd', 'nvidia', 'intel', 'apple']).nullish(),
@@ -156,29 +88,12 @@ export const LocalModelReleaseSchema = recommendation
     const repoLinks = model.repoLinks?.length
       ? model.repoLinks
       : [...new Set(files.flatMap((file) => file.sources.map((source) => source.repo)))]
-    if (model.engine === 'ryzen-hybrid-bridge') {
-      if (
-        !paths.has('model.gguf') ||
-        Boolean(model.xclbin) !== files.length > 1 ||
-        (!model.xclbin && model.runtime.version === '0.1.0') ||
-        model.contextWindow > 32768 ||
-        model.inputModalities.some((m) => m !== 'text') ||
-        model.functionCall
-      ) {
-        ctx.addIssue({
-          code: 'custom',
-          message: 'Expected a text-only GGUF with a GPU-capable runtime or matching NPU weights and kernel'
-        })
-        return z.NEVER
-      }
+    if ('runtime' in model) {
       return {
         ...model,
         contextSize,
         repoLinks,
-        files: files.map((file) => ({
-          ...file,
-          key: file.relPath === 'model.gguf' ? 'weights' : file.relPath
-        }))
+        files: model.files.map((file, i) => ({ ...file, sources: files[i].sources }))
       }
     }
     if (model.format === 'safetensors') {
@@ -248,19 +163,13 @@ const profile = z.object({
 })
 
 const runtimeReference = z.object({ target: z.string(), compatible: z.string().regex(/^\d+\.\d+$/) })
-const ryzenArchive = ryzen.shape.runtime
-  .extend({ engine: ryzen.shape.engine })
-  .refine(
-    (item) => item.url.includes('/v' + item.version + '/') && item.url.endsWith('-' + item.target + '.tgz'),
-    'Runtime asset must match version and target'
-  )
 export const LocalRuntimeListSchema = z
   .object({
     version: z.string().min(1),
     engineRuntimes: z
       .array(z.looseObject({ engine: z.string() }))
-      .transform((items) => items.filter((item) => item.engine === ryzen.shape.engine.value))
-      .pipe(z.array(ryzenArchive))
+      .transform((items) => items.filter((item) => hasEngine(item.engine)))
+      .pipe(z.array(engineArchive))
       .default([])
   })
   .refine(
@@ -280,14 +189,11 @@ export function localModelListSchema(archives = engineRuntimes) {
         .transform((entries, ctx) => {
           const resolved: Extract<LocalModelRelease, { runtime: unknown }>[] = []
           for (const entry of entries) {
-            if (entry.engine !== 'external' && entry.engine !== ryzen.shape.engine.value) continue
+            if (entry.engine !== 'external' && !hasEngine(entry.engine)) continue
             const ref = runtimeReference.safeParse(entry.runtime)
             const archive = ref.success
               ? archives.find(
-                  (item) =>
-                    item.engine === entry.engine &&
-                    item.target === ref.data.target &&
-                    item.version.startsWith(ref.data.compatible + '.')
+                  (item) => item.target === ref.data.target && matchesRuntime(item, entry.engine, ref.data.compatible)
                 )
               : undefined
             if (ref.success && !archive) continue
