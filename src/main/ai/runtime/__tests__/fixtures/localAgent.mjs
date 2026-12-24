@@ -755,6 +755,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       ...(scenario === 'minimax-native-permissions'
         ? { modes: { currentModeId: 'default', availableModes: ['default', 'plan'].map((id) => ({ id, name: id })) } }
         : {}),
+      ...(scenario === 'maki-native-permissions'
+        ? { modes: { currentModeId: 'build', availableModes: ['build', 'plan'].map((id) => ({ id, name: id })) } }
+        : {}),
       ...(scenario.startsWith('thought-legacy')
         ? {
             modes: {
