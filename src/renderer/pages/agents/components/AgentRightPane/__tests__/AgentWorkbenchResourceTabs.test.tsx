@@ -297,6 +297,7 @@ function WorkbenchTerminalBody({
 function WorkbenchShell({
   sessionId,
   active,
+  agentAvatar,
   attachment = false,
   emptyFiles = false,
   open = true,
@@ -310,6 +311,7 @@ function WorkbenchShell({
 }: {
   sessionId: string
   active: boolean
+  agentAvatar?: string
   attachment?: boolean
   emptyFiles?: boolean
   open?: boolean
@@ -412,6 +414,7 @@ function WorkbenchShell({
     <AgentSessionDetailsProvider sessionId={sessionId} available>
       <AgentWorkbenchProvider
         sessionId={sessionId}
+        agentAvatar={agentAvatar}
         workspaceKey="/workspace"
         filesReadiness="ready"
         browserEnabled={browserEnabled}
@@ -497,6 +500,7 @@ function WorkbenchStateProbe() {
 
 function App({
   settled = [],
+  agentAvatar,
   attachment = false,
   emptyFiles = false,
   sessionId = 'resource-tabs-test',
@@ -507,6 +511,7 @@ function App({
   withFlowControls = false
 }: {
   settled?: string[]
+  agentAvatar?: string
   attachment?: boolean
   emptyFiles?: boolean
   sessionId?: string
@@ -599,6 +604,7 @@ function App({
                   <WorkbenchShell
                     sessionId={sessionId}
                     active={active}
+                    agentAvatar={agentAvatar}
                     attachment={attachment}
                     emptyFiles={emptyFiles}
                     open={open}
@@ -622,6 +628,7 @@ function App({
 
 function mount(
   options: {
+    agentAvatar?: string
     attachment?: boolean
     emptyFiles?: boolean
     open?: boolean
@@ -632,6 +639,12 @@ function mount(
 ) {
   return render(<App {...options} />)
 }
+
+it('renders the prefixed material icon for a workbench file tab', async () => {
+  mount()
+  const fileTab = await screen.findByRole('tab', { name: 'README.md' })
+  expect(fileTab.querySelector('[data-icon]')).toHaveAttribute('data-icon', 'material-icon-theme:readme')
+})
 
 it('distinguishes a read-only attachment from an editable file at the same physical path', async () => {
   const user = userEvent.setup()
@@ -1485,6 +1498,19 @@ it('closes Flow tab cleanly via owning state without resurrection while preservi
   await user.click(screen.getByRole('button', { name: `${t('common.close')} Parent Flow` }))
   await waitFor(() => expect(screen.queryByRole('tab', { name: 'Parent Flow' })).not.toBeInTheDocument())
   expect(screen.queryByTestId('flow-body-flow-1')).not.toBeInTheDocument()
+})
+
+it('shows the Agent avatar and control state on executing browser and Agent-controlled terminal tabs', async () => {
+  const docs = browser.openPage('resource-tabs-test', 'https://example.com/docs')!
+  browser.update('resource-tabs-test', { title: 'Docs', executing: true }, docs)
+  resources = [{ ...original, control: { kind: 'agent', context: original.context } }]
+  mount({ agentAvatar: 'https://example.com/agent.png' })
+  const browserTab = await screen.findByRole('tab', { name: /^Docs/ })
+  expect(within(browserTab).getByText(t('terminal.agent_active'))).toBeInTheDocument()
+  expect(browserTab.querySelector('img[src="https://example.com/agent.png"]')).not.toBeNull()
+  const terminalTab = await screen.findByRole('tab', { name: /^zsh 1/ })
+  expect(within(terminalTab).getByText(t('terminal.agent_active'))).toBeInTheDocument()
+  expect(terminalTab.querySelector('img[src="https://example.com/agent.png"]')).not.toBeNull()
 })
 
 it('activates the executing fixed-pageId browser tab and clears opposite maximization on View', async () => {

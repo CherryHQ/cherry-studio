@@ -1,6 +1,6 @@
 import { createContext, type ReactNode, use, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { useSmoothStream } from '@renderer/hooks/useSmoothStream'
+import { useSmoothStreamQueue } from '@renderer/hooks/useSmoothStream'
 import { streamFrameService } from '@renderer/services/StreamFrameService'
 
 import { StreamPaint } from './paint'
@@ -39,14 +39,13 @@ export function StreamText({
   const paint = useRef<StreamPaint | null>(null)
   const [display, setDisplay] = useState(() => (live && !paced ? source.slice(0, initialLength) : source))
   const playing = useRef(live)
-  const { update } = useSmoothStream({
+  const { update } = useSmoothStreamQueue({
     initialText: display,
     onUpdate: (text) => {
       paint.current?.willAdvance()
       setDisplay(text)
     },
     unit: config.unit,
-    speed: config.speed,
     markdown
   })
   const draining = playing.current && !paced && display !== source
@@ -63,14 +62,11 @@ export function StreamText({
   const started = hasSource && (!markdown || rendered)
   const waiting = !started && (!!notifyStart || (wait && busy))
   useLayoutEffect(() => {
-    if (!started) return
-    if (notifyStart) notifyStart()
-    // The wait can unmount one commit after the first letters appear.
-    else paint.current?.clearWait()
+    if (started) notifyStart?.()
   }, [started, notifyStart])
   useLayoutEffect(() => {
     if (!hasSource) {
-      setRendered(false)
+      if (rendered) setRendered(false)
       return
     }
     const el = root.current
@@ -90,11 +86,11 @@ export function StreamText({
     })
     changes.observe(el, { subtree: true, childList: true, characterData: true })
     return () => changes.disconnect()
-  }, [hasSource, waiting])
+  }, [hasSource, waiting, rendered])
   const [presenting, setPresenting] = useState(busy)
   useLayoutEffect(() => {
     if (busy) {
-      setPresenting(true)
+      if (!presenting) setPresenting(true)
       return
     }
     const el = root.current

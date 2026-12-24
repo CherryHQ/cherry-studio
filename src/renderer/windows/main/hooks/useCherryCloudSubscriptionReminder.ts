@@ -20,9 +20,10 @@ const readDefaultModels = () =>
   )
 
 /**
- * One quiet baseline per account scope; only fresh subsequent plan transitions are announced. A fresh paid plan
- * silently moves Cherry-provided defaults to Auto if the first policy read after it marks Auto as the default
- * and the user has not changed a default meanwhile. The wait is persisted, so it survives a reload or restart.
+ * One quiet baseline per account scope; only fresh subsequent plan transitions are announced. A browser sign-in
+ * silently adopts the catalog's free default on its first fresh model facts. A fresh paid plan silently moves
+ * Cherry-provided defaults to Auto if the first policy read after it marks Auto as the default and the user has
+ * not changed a default meanwhile. The plan-activation wait is persisted, so it survives a reload or restart.
  */
 export function useCherryCloudSubscriptionReminder(): void {
   const { t } = useTranslation()
@@ -32,6 +33,9 @@ export function useCherryCloudSubscriptionReminder(): void {
   const scopeId = receipt?.status.phase === 'signed-in' ? receipt.status.scopeId : null
   const currentScope = useRef<string | null>(null)
   const sawSignedIn = useRef(false)
+  // Only a browser sign-in passes through `authorizing`; a session restored at startup may follow `signed-out`.
+  const sawAuthorizing = useRef(false)
+  const signIn = useRef<{ scopeId: string; defaults: ReturnType<typeof readDefaultModels> } | null>(null)
   useEffect(() => {
     currentScope.current = scopeId
     return () => {
@@ -68,32 +72,57 @@ export function useCherryCloudSubscriptionReminder(): void {
       if (!announced && currentScope.current === status.scopeId) toast.success(message)
     })
   }, [activePaid, receipt, t])
-  // The policy is published after the plans that announce a plan; the first read after them decides once.
+  // Plan activation waits for the first policy read after its plans; a browser sign-in waits for its first fresh models.
   useEffect(() => {
     if (!receipt) return
     const status = receipt.status
-    const pending = cacheService.getPersist(PENDING_AUTO_KEY)
+    const pendingAuto = cacheService.getPersist(PENDING_AUTO_KEY)
     if (status.phase !== 'signed-in') {
       // A session restored at startup may follow `signed-out`; only a sign-out after a sign-in drops the wait.
-      if (sawSignedIn.current && pending) cacheService.setPersist(PENDING_AUTO_KEY, null)
+      if (sawSignedIn.current && pendingAuto) cacheService.setPersist(PENDING_AUTO_KEY, null)
       sawSignedIn.current = false
+      sawAuthorizing.current = status.phase === 'authorizing'
+      signIn.current = null
       return
     }
     sawSignedIn.current = true
-    if (!pending) return
-    if (pending.accountId !== status.accountId) {
-      cacheService.setPersist(PENDING_AUTO_KEY, null)
-      return
+    let adoptedAuto = false
+    if (pendingAuto) {
+      if (pendingAuto.accountId !== status.accountId) {
+        cacheService.setPersist(PENDING_AUTO_KEY, null)
+      } else if (receipt.autoPolicyFollowsPlans && receipt.models.freshness !== 'unknown') {
+        cacheService.setPersist(PENDING_AUTO_KEY, null)
+        // A default changed while the policy was pending is the user's choice, even on another Cherry-provided model.
+        if (!readDefaultModels().some((value, index) => value !== pendingAuto.defaultModelIds[index])) {
+          const { autoPolicy, availableModelIds } = receipt.models.value
+          if (autoPolicy?.autoModel.isDefault && availableModelIds.general.includes(CHERRY_CLOUD_AUTO_MODEL_ID)) {
+            adoptedAuto = true
+            void ipcApi
+              .request('cherry_cloud.default_model.adopt', { modelId: CHERRY_CLOUD_AUTO_MODEL_ID })
+              .catch((error: unknown) =>
+                logger.warn('Failed to adopt Cherry Cloud Auto as the default model', error as Error)
+              )
+          }
+        }
+      }
     }
-    if (!receipt.autoPolicyFollowsPlans || receipt.models.freshness === 'unknown') return
-    cacheService.setPersist(PENDING_AUTO_KEY, null)
-    // A default changed while the policy was pending is the user's choice, even on another Cherry-provided model.
-    if (readDefaultModels().some((value, index) => value !== pending.defaultModelIds[index])) return
-    const { autoPolicy, availableModelIds } = receipt.models.value
-    if (!autoPolicy?.autoModel.isDefault || !availableModelIds.general.includes(CHERRY_CLOUD_AUTO_MODEL_ID)) return
+    if (sawAuthorizing.current) {
+      sawAuthorizing.current = false
+      signIn.current = { scopeId: status.scopeId, defaults: readDefaultModels() }
+    }
+    const pendingSignIn = signIn.current
+    if (pendingSignIn?.scopeId !== status.scopeId || receipt.models.freshness !== 'fresh') return
+    signIn.current = null
+    if (adoptedAuto) return
+    const defaultModelId = receipt.models.value.defaultModelId
+    if (!defaultModelId) return
+    // A default changed while the facts were pending is the user's choice, even on another Cherry-provided model.
+    if (readDefaultModels().some((value, index) => value !== pendingSignIn.defaults[index])) return
     void ipcApi
-      .request('cherry_cloud.default_model.adopt', { modelId: CHERRY_CLOUD_AUTO_MODEL_ID })
-      .catch((error: unknown) => logger.warn('Failed to adopt Cherry Cloud Auto as the default model', error as Error))
+      .request('cherry_cloud.default_model.adopt', { modelId: defaultModelId })
+      .catch((error: unknown) =>
+        logger.warn('Failed to adopt the Cherry Cloud default model at sign-in', error as Error)
+      )
   }, [receipt])
 }
 

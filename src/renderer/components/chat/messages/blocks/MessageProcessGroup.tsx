@@ -9,7 +9,11 @@ import { useProjectionPartValue } from '@renderer/hooks/agent/useProjectionPart'
 import type { CherryMessagePart, MessageRuntimeTiming } from '@shared/data/types/message'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
-import { DisclosureScopeContext, useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
+import {
+  CompactLivePreviewContext,
+  DisclosureScopeContext,
+  useMessageDisclosureState
+} from '../hooks/useMessageDisclosureState'
 import { formatPlaceholderElapsed, usePlaceholderElapsedMs } from './PlaceholderBlock'
 import { PlaceholderShimmerText } from './PlaceholderShimmerText'
 import { classifyToolActivity, digestToolItems, isStreamingThinkingPart, type ToolGroupDigest } from './toolGroupDigest'
@@ -86,7 +90,17 @@ function ActiveTime({ createdAt, timing }: { createdAt: string; timing?: Message
   return <> · {formatPlaceholderElapsed(Math.max(0, elapsed - wait), t)}</>
 }
 
-function ProcessHeader({ digest, expanded, props }: { digest: ToolGroupDigest; expanded: boolean; props: Props }) {
+function ProcessHeader({
+  digest,
+  expanded,
+  hasLivePreview = false,
+  props
+}: {
+  digest: ToolGroupDigest
+  expanded: boolean
+  hasLivePreview?: boolean
+  props: Props
+}) {
   const { t } = useTranslation()
   const { thinkingPart, phase, message, retry, showElapsed = true } = props
   const thinking = useProjectionPartValue(thinkingPart?.partId, thinkingPart?.part, isStreamingThinkingPart)
@@ -128,7 +142,7 @@ function ProcessHeader({ digest, expanded, props }: { digest: ToolGroupDigest; e
 
   let detail
   const activity = running ?? digest.lastCompletedItem?.view
-  if (!expanded && working && !retrying && activity) {
+  if (!expanded && working && !retrying && !hasLivePreview && activity) {
     const { bucket } = classifyToolActivity(activity)
     const actions = {
       read: 'message.tools.labels.readFile',
@@ -177,8 +191,9 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
   const active = props.phase === 'active'
   const effectiveDigest = useMemo(() => digest ?? digestToolItems(toolItems), [digest, toolItems])
   const disclosureKey = groupId === undefined ? 'completed-process' : `completed-process:${groupId}`
-  const failure = active && message.status !== 'paused' && (props.outcome === 'error' || effectiveDigest.errorCount > 0)
+  const failure = active && message.status !== 'paused' && props.outcome === 'error'
   const retryReason = active && retry?.reason?.trim() ? retry.reason.trim() : undefined
+  const hasLivePreview = active && Boolean(props.collapsedContent)
   return (
     <ProcessDisclosure
       disclosureKey={disclosureKey}
@@ -187,7 +202,9 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
       syncReasoning={props.syncReasoning}
       defaultExpanded={props.defaultExpanded || failure}
       containsChild={props.containsChild}
-      header={(expanded) => <ProcessHeader props={props} digest={effectiveDigest} expanded={expanded} />}
+      header={(expanded) => (
+        <ProcessHeader props={props} digest={effectiveDigest} expanded={expanded} hasLivePreview={hasLivePreview} />
+      )}
       statusNote={
         retryReason ? (
           <div
@@ -305,7 +322,19 @@ export function ProcessDisclosure({
           </AccordionContent>
         </AccordionItem>
       </Accordion>
-      {!isExpanded && collapsedContent}
+      {!isExpanded &&
+        collapsedContent &&
+        (active ? (
+          <DisclosureScopeContext value={scope}>
+            <CompactLivePreviewContext value={true}>
+              <div data-testid="live-process-latest-row" className={`${PROCESS_CONTENT_CLASS_NAME} pt-1.5`}>
+                {collapsedContent}
+              </div>
+            </CompactLivePreviewContext>
+          </DisclosureScopeContext>
+        ) : (
+          collapsedContent
+        ))}
     </div>
   )
 }

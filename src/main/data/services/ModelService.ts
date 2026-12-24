@@ -12,7 +12,7 @@ import { isEqual } from 'es-toolkit/compat'
 
 import { application } from '@application'
 import type { ModelLookupResult } from '@cherrystudio/provider-registry'
-import { inferReasoningOwnedBy } from '@cherrystudio/provider-registry'
+import { inferReasoningOwnedBy, REASONING_FORMAT_PROFILES } from '@cherrystudio/provider-registry'
 import type { InsertUserModelRow, UserModelRow } from '@data/db/schemas/userModel'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -50,6 +50,12 @@ import {
   CHERRYAI_PROVIDER_ID,
   isManagedCherryAiDefaultModel
 } from '@shared/data/presets/cherryai'
+import {
+  LOCAL_LLM_PROVIDER_ID,
+  localLlmCapabilities,
+  type LocalLlmModel,
+  localLlmUniqueModelId
+} from '@shared/data/presets/localLlm'
 import type {
   EndpointType,
   Modality,
@@ -544,7 +550,72 @@ function createPresetFallback(
   return applyStoredModelState(applyStoredPresetDeltas(baseline, row), row)
 }
 
+function localChatFields(model: LocalLlmModel) {
+  return {
+    capabilities: localLlmCapabilities(model),
+    inputModalities: [...model.inputModalities],
+    inputModalitiesExplicit: true,
+    outputModalities: ['text'],
+    contextWindow: model.contextWindow,
+    supportsStreaming: true,
+    reasoning: model.thinkingToggle ? { controls: [{ kind: 'toggle', default: false }] } : null
+  } satisfies Partial<InsertUserModelRow>
+}
+
 class ModelService {
+  // Rebuilt from committed installations at startup. isEnabled remains the user's preference.
+  private availableLocalModels = new Set<string>()
+
+  isLocalChatAvailable(modelId: string): boolean {
+    return this.availableLocalModels.has(modelId)
+  }
+
+  private isAvailable(row: UserModelRow) {
+    return row.providerId !== LOCAL_LLM_PROVIDER_ID || this.isLocalChatAvailable(row.modelId)
+  }
+
+  syncLocalChatModels(models: readonly LocalLlmModel[]): boolean {
+    const next = new Set(models.map((model) => model.bundleId))
+    const changed =
+      models.length > 0 &&
+      application.get('DbService').withWriteTx((tx) => {
+        const scope = eq(userModelTable.providerId, LOCAL_LLM_PROVIDER_ID)
+        const existing = new Map(
+          tx
+            .select()
+            .from(userModelTable)
+            .where(scope)
+            .all()
+            .map((row) => [row.modelId, row])
+        )
+        const missing: NewUserModelInput[] = []
+        let updated = false
+        for (const model of models) {
+          const fields = localChatFields(model)
+          const row = existing.get(model.bundleId)
+          if (!row) {
+            missing.push({
+              id: localLlmUniqueModelId(model.bundleId),
+              providerId: LOCAL_LLM_PROVIDER_ID,
+              modelId: model.bundleId,
+              name: model.name,
+              group: model.group,
+              isEnabled: true,
+              ...fields
+            })
+          } else if (Object.entries(fields).some(([key, value]) => !isEqual(row[key as keyof UserModelRow], value))) {
+            tx.update(userModelTable).set(fields).where(eq(userModelTable.id, row.id)).run()
+            updated = true
+          }
+        }
+        insertManyWithOrderKey(tx, userModelTable, missing, { pkColumn: userModelTable.id, scope })
+        return updated || missing.length > 0
+      })
+    const membershipChanged = !isEqual(this.availableLocalModels, next)
+    this.availableLocalModels = next
+    return changed || membershipChanged
+  }
+
   private getRegistryBaseline(providerContext: ReasoningProviderContext, modelId: string): Model | null {
     const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
       providerRegistryService.resolveModel(providerContext, modelId)
@@ -770,7 +841,7 @@ class ModelService {
 
     let models = this.enrichRowsFromRegistryTx(
       db,
-      availableProviderIds ? rows.filter((row) => availableProviderIds.has(row.providerId)) : rows
+      rows.filter((row) => this.isAvailable(row) && (!availableProviderIds || availableProviderIds.has(row.providerId)))
     )
 
     if (query.enabled !== undefined) {
@@ -836,6 +907,18 @@ class ModelService {
       const model = customRowToRuntimeModel(row)
       const modelId = model.apiModelId
       if (!modelId) return model
+      if (row.providerId === LOCAL_LLM_PROVIDER_ID) {
+        if (!model.reasoning?.controls?.length) return model
+        // Skip cloud registry lookups for local bundles while still materializing runtime efforts.
+        const reasoning = projectRuntimeReasoning(model.reasoning, REASONING_FORMAT_PROFILES['openai-chat'].wire)
+        return {
+          ...model,
+          reasoning: {
+            ...reasoning,
+            ...(row.reasoning?.defaultEffort !== undefined ? { defaultEffort: row.reasoning.defaultEffort } : {})
+          }
+        }
+      }
       try {
         const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
           providerRegistryService.resolveModel(providerContext, modelId)
@@ -939,7 +1022,7 @@ class ModelService {
    */
   findByIdTx(tx: Pick<DbType, 'select'>, id: string): Model | null {
     const [row] = selectWithProviderIdentity(tx).where(eq(userModelTable.id, id)).limit(1).all()
-    if (!row) return null
+    if (!row || !this.isAvailable(row.model)) return null
 
     return this.enrichRowsFromRegistryTx(tx, [row.model])[0] ?? null
   }
@@ -999,7 +1082,7 @@ class ModelService {
       .limit(1)
       .all()
 
-    if (!row) {
+    if (!row || !this.isAvailable(row)) {
       throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
     }
 

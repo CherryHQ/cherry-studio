@@ -31,7 +31,7 @@ import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isTruePlugin } from '@shared/utils/pluginClassification'
 
-import { usePluginCatalog } from './usePluginCatalog'
+import { getPluginDisplayName, getPluginSettingsIcon, usePluginCatalog } from './usePluginCatalog'
 
 interface PluginsSettingsProps {
   readonly registry?: UiPluginRegistry
@@ -41,7 +41,7 @@ interface PreparedPluginItem {
   readonly item: PluginCatalogItem
   readonly title: string
   readonly description?: string
-  readonly pluginIcon?: PluginIconDescriptor
+  readonly pluginIcon: PluginIconDescriptor
   readonly haystack: string
   readonly buttonLabel: string
 }
@@ -60,7 +60,7 @@ interface PluginCatalogRowProps {
   readonly item: PluginCatalogItem
   readonly title: string
   readonly description?: string
-  readonly pluginIcon?: PluginIconDescriptor
+  readonly pluginIcon: PluginIconDescriptor
   readonly buttonLabel: string
   readonly pending: boolean
   readonly builtinBadgeLabel: string
@@ -99,27 +99,27 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
         className="cursor-pointer bg-transparent py-1">
         <SettingRow>
           {/* The basis keeps the badges readable: below it the controls wrap instead of squeezing this column. */}
-          <div className="flex min-w-0 grow basis-40 items-center gap-3">
+          <div className="flex min-w-0 grow basis-40 items-center gap-2.5">
             {logoDataUrl ? (
               <img
                 src={logoDataUrl}
                 alt={title}
                 loading="lazy"
                 decoding="async"
-                className="size-5 shrink-0 rounded object-contain"
+                className="size-4 shrink-0 rounded object-contain"
               />
-            ) : pluginIcon ? (
+            ) : (
               <PluginIcon
                 icon={pluginIcon.icon}
                 svgIcon={pluginIcon.svgIcon}
                 prefer="svgIcon"
-                size={20}
-                className="size-5 shrink-0 rounded object-contain"
+                size={16}
+                className="size-4 shrink-0 rounded object-contain text-muted-foreground"
               />
-            ) : null}
-            <div className="min-w-0 flex-1">
+            )}
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <SettingRowTitle className="font-medium">{title}</SettingRowTitle>
+                <SettingRowTitle className="font-medium wrap-anywhere">{title}</SettingRowTitle>
                 {!item.builtin && item.version && item.version !== '0.0.0' && (
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">v{item.version}</span>
                 )}
@@ -145,7 +145,9 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
                   </Badge>
                 )}
               </div>
-              {description && <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{description}</p>}
+              {description && (
+                <p className="min-w-0 flex-1 truncate text-xs leading-4 text-muted-foreground">{description}</p>
+              )}
             </div>
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
@@ -257,11 +259,10 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
     return truePlugins.map((item) => {
       const settingsEntry = registry.getSettingsPage(item.id)
       const pluginNs = [getPluginI18nNamespace(item.id), 'translation']
+      const displayName = getPluginDisplayName(item, t)
       const title = settingsEntry
-        ? String(
-            t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: item.display?.displayName ?? item.id })
-          )
-        : (item.display?.displayName ?? item.id)
+        ? String(t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: displayName }))
+        : displayName
       const description = settingsEntry?.contribution.descriptionKey
         ? String(t(settingsEntry.contribution.descriptionKey, { ns: pluginNs, defaultValue: '' }))
         : (item.display?.shortDescription ?? item.display?.longDescription)
@@ -269,8 +270,9 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
         settingsEntry && ((settingsEntry.contribution.schema?.length ?? 0) > 0 || settingsEntry.contribution.component)
       )
       const buttonLabel = hasSettingsPage || item.builtin ? configureLabel : detailsLabel
-      const pluginIcon = registry.getPluginIcon(item.id)
-      const haystack = `${title} ${item.id} ${description ?? ''} ${item.display?.developerName ?? ''}`.toLowerCase()
+      const pluginIcon = getPluginSettingsIcon(item, registry.getPluginIcon(item.id))
+      const haystack =
+        `${title} ${item.display?.displayName ?? ''} ${item.id} ${description ?? ''} ${item.display?.developerName ?? ''}`.toLowerCase()
 
       return { item, title, description, pluginIcon, haystack, buttonLabel }
     })

@@ -23,12 +23,16 @@ import {
 } from '@cherrystudio/ui'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
+import {
+  type ScheduledTaskFormat,
+  useScheduledTaskFormat
+} from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { useDeleteTask, useRunTask, useSetTaskEnabled, useUpdateTask } from '@renderer/hooks/agent/useTasks'
 import type { AgentTaskRunListItem, ScheduledTaskDetail, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 import type { AgentTaskRunFilter } from '@shared/data/api/schemas/agentTaskRuns'
 
 import { ScheduledTaskIcon } from './ScheduledTaskIcon'
-import { formatRunWhen, TaskRunList, useMinuteTick } from './ScheduledTaskRuns'
+import { TaskRunList, useMinuteTick } from './ScheduledTaskRuns'
 
 const SelectableTaskFormDialog = lazy(() =>
   import('@renderer/components/ScheduledTask/SelectableTaskFormDialog').then((module) => ({
@@ -91,6 +95,7 @@ export function RecentRunsView({
   ...listProps
 }: RunListProps & { runs: AgentTaskRunListItem[]; upcoming: ScheduledTaskListItem[] }) {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   useMinuteTick(upcoming.length > 0)
   return (
     <RunHistory>
@@ -110,7 +115,7 @@ export function RecentRunsView({
                   </OverflowTitle>
                   <span className="sr-only">{listProps.agentLabels.get(task.agentId)}</span>
                   <p className="mt-1 text-[13px] leading-5 text-muted-foreground tabular-nums">
-                    {formatRunWhen(task.nextRun!, t)}
+                    {format.runWhen(task.nextRun!)}
                   </p>
                 </div>
                 <AlarmClock aria-hidden className="size-4 shrink-0 text-foreground-tertiary" />
@@ -233,12 +238,16 @@ export function TaskDetailActions({
   )
 }
 
-function taskStateLine(task: ScheduledTaskListItem, t: ReturnType<typeof useTranslation>['t']): ReactNode {
+function taskStateLine(
+  task: ScheduledTaskListItem,
+  t: ReturnType<typeof useTranslation>['t'],
+  format: ScheduledTaskFormat
+): ReactNode {
   if (task.status === 'active' && task.nextRun) {
     return (
       <>
         <span className="text-foreground-tertiary">{t('scheduledTasks.detail.nextRun')}</span>{' '}
-        <span className="tabular-nums">{formatRunWhen(task.nextRun, t)}</span>
+        <span className="tabular-nums">{format.runWhen(task.nextRun)}</span>
       </>
     )
   }
@@ -265,6 +274,7 @@ export function TaskDetailView({
   onOpenConversation: (conversationId: string) => void
 }) {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   useMinuteTick(Boolean(task.nextRun))
   const { recentOutcomes } = task
   const counts = [
@@ -283,7 +293,7 @@ export function TaskDetailView({
         <h2 className="sr-only">{t('scheduledTasks.detail.runs')}</h2>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5 text-muted-foreground">
           <span className="truncate font-medium text-foreground">{agentLabel}</span>
-          <span>{taskStateLine(task, t)}</span>
+          <span>{taskStateLine(task, t, format)}</span>
           {summary && <span>{t('scheduledTasks.detail.recent', { summary })}</span>}
           {task.reuseSession && task.reuseSessionId && (
             <Button

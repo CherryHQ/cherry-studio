@@ -17,6 +17,7 @@ import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { useTabInputFocus } from '@renderer/hooks/tab'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
 import {
@@ -25,6 +26,7 @@ import {
   resolveNewlineShortcut,
   resolveSendShortcut
 } from '@renderer/utils/input'
+import { cn } from '@renderer/utils/style'
 
 import { useComposerLayerActive } from './ComposerContext'
 import { ComposerFocusShortcut } from './ComposerFocusShortcut'
@@ -46,15 +48,21 @@ export type {
   ComposerSurfaceProps
 } from './ComposerSurfaceRuntime'
 
-let runtimePromise: Promise<{ default: ComponentType<ComposerSurfaceProps> }> | undefined
+let runtimePromise: Promise<ComponentType<ComposerSurfaceProps>> | undefined
+let loadedRuntime: ComponentType<ComposerSurfaceProps> | undefined
 
 function loadRuntime() {
-  runtimePromise ??= import('./ComposerSurfaceRuntime').catch((error) => {
-    // Drop the rejected promise so the next interaction retries instead of replaying the failure.
-    runtimePromise = undefined
-    logger.error('Failed to load composer runtime', error as Error)
-    throw error
-  })
+  runtimePromise ??= import('./ComposerSurfaceRuntime')
+    .then(({ default: Runtime }) => {
+      loadedRuntime = Runtime
+      return Runtime
+    })
+    .catch((error) => {
+      // Drop the rejected promise so the next interaction retries instead of replaying the failure.
+      runtimePromise = undefined
+      logger.error('Failed to load composer runtime', error as Error)
+      throw error
+    })
   return runtimePromise
 }
 
@@ -71,6 +79,7 @@ function cloneTransfer(source: DataTransfer | null): DataTransfer | undefined {
 
 function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const { t } = useTranslation()
+  const minimalHome = useIsMinimalHome()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const selectionRef = useRef({ start: props.text.length, end: props.text.length })
   const intentRef = useRef<ComposerDeferredIntent>({})
@@ -78,10 +87,10 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const sendMessageShortcut = props.sendMessageShortcut ?? resolveSendShortcut(preferredSendMessageShortcut)
   const [preferredNewlineShortcut] = usePreference('chat.input.newline_shortcut')
   const newlineShortcut = resolveNewlineShortcut(preferredNewlineShortcut, sendMessageShortcut)
-  const [Runtime, setRuntime] = useState<ComponentType<ComposerSurfaceProps>>()
-  const [runtimeReady, setRuntimeReady] = useState(false)
+  // The regular fallback is taller than the compact editor and would flash on session switches.
+  const [Runtime, setRuntime] = useState(() => (props.compactWhenSingleLine ? loadedRuntime : undefined))
   const [isComposing, setIsComposing] = useState(false)
-  const ActiveRuntime = runtimeReady && !isComposing ? Runtime : undefined
+  const ActiveRuntime = !isComposing ? Runtime : undefined
   const layerActive = useComposerLayerActive()
   const [runtimeFocus, setRuntimeFocus] = useState<() => boolean>()
   const handleFocusTargetChange: NonNullable<ComposerSurfaceProps['onFocusTargetChange']> = useCallback(
@@ -163,10 +172,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
 
   const requestRuntime = useCallback(() => {
     void loadRuntime()
-      .then((module) => {
-        setRuntime(() => module.default)
-        setRuntimeReady(true)
-      })
+      .then((runtime) => setRuntime(() => runtime))
       .catch(() => {
         // Already logged; the fallback stays usable and a later interaction retries.
       })
@@ -192,8 +198,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
     Boolean(props.compactWhenSingleLine) ||
     props.isExpanded
   useEffect(() => {
-    if (needsRuntime) requestRuntime()
-  }, [needsRuntime, requestRuntime])
+    if (needsRuntime && !Runtime) requestRuntime()
+  }, [needsRuntime, requestRuntime, Runtime])
 
   // Swap while the app is idle rather than under the user's first keystroke: a swap that lands
   // between a keydown and its character insertion drops that character, and no hand-off inside
@@ -352,6 +358,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
         shortcutLabel={getComposerShortcutLabel(sendMessageShortcut)}
       />
     )
+  const primaryAction = props.renderPrimaryAction ? props.renderPrimaryAction(sendAction) : sendAction
   const inputbarElement = (
     <ComposerSurfaceFrame
       embedded={props.embedded}
@@ -359,7 +366,10 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       data-composer-presentation="regular"
       onPointerDownCapture={markVoiceTargetCurrent}
       onFocusCapture={markVoiceTargetCurrent}
-      className={props.embedded ? undefined : `pt-2 ${belowControls ? 'mb-0.5' : 'mb-3'}`}>
+      className={cn(
+        !props.embedded && ['pt-2', belowControls ? 'mb-0.5' : 'mb-3'],
+        !props.embedded && minimalHome && 'focus-within:border-border-strong'
+      )}>
       {props.topContent}
       <div className="relative flex min-w-0 flex-1">
         <ScrollArea
@@ -368,7 +378,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
           style={{ height: editorMinHeight }}>
           <ComposerTextInput
             fontSize={props.fontSize}
-            className="overflow-hidden"
+            className={cn('overflow-hidden', minimalHome && 'placeholder:text-muted-foreground')}
             ref={textareaRef}
             data-voice-target-id={voiceTargetId}
             aria-label={props.placeholder}
@@ -505,7 +515,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               className="-m-[3px] flex min-w-0 shrink items-center overflow-hidden p-[3px]">
               {sendAccessoryElement}
             </div>
-            <div className="flex shrink-0 items-center">{sendAction}</div>
+            <div className="flex shrink-0 items-center">{primaryAction}</div>
           </div>
         </ComposerTools>
       </div>

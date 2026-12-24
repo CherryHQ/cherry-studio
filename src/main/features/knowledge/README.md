@@ -51,7 +51,7 @@ All jobs run on the per-base queue `base.{baseId}`; idempotency keys prevent dou
 | `knowledge.index-documents` | Read → chunk → embed → `rebuildMaterial` in one store transaction. | `ingestion`, prepare-root, fp-check |
 | `knowledge.check-file-processing-result` | Read a settled FileProcessingService job's result; on success enqueue indexing. | `ingestion`, once the file-processing job it waits on settles |
 | `knowledge.delete-subtree` | Cancel active jobs → delete vectors → delete files → delete rows. | `ingestion` (delete), boot recovery |
-| `knowledge.reindex-subtree` | Verify source → re-acquire it → delete vectors → reset statuses → re-enqueue indexing. | `ingestion` (reindex) |
+| `knowledge.reindex-subtree` | Verify source → activate root → re-acquire bytes → clear stale index entries (containers or forced) and container children → re-schedule (artifact-dropping files clear their index entry when unpinned; unchanged leaf chunks reuse stored vectors unless forced or cleared). | `ingestion` (reindex) |
 
 Indexing jobs and `knowledge.reindex-subtree` declare `recovery: 'abandon'` — an app restart never
 silently resumes them (that would auto-spend the paid embedding API); boot recovery parks

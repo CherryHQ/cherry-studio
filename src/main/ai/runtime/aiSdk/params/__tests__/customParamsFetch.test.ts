@@ -155,6 +155,29 @@ describe('createCustomParamsFetch', () => {
       max_completion_tokens: 8192
     })
   })
+
+  it('converts SDK-serialized max_tokens for namespaced reasoning models on Chat requests without custom params', async () => {
+    const innerFetch = createInnerFetch()
+    const fetch = createCustomParamsFetch(innerFetch, {}, true)
+
+    await fetch('https://example.com/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'external/gpt-5.6-luna', max_tokens: 32000 })
+    })
+    await fetch('https://example.com/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'gpt-4o', max_tokens: 4096 })
+    })
+
+    expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({
+      model: 'external/gpt-5.6-luna',
+      max_completion_tokens: 32000
+    })
+    expect(JSON.parse(String(innerFetch.mock.calls[1][1]?.body))).toEqual({
+      model: 'gpt-4o',
+      max_tokens: 4096
+    })
+  })
 })
 
 describe('Anthropic adaptive thinking raw-body guard', () => {

@@ -282,7 +282,7 @@ vi.mock('../list/MessageVirtualList', async () => {
   const React = await import('react')
   return {
     MESSAGE_VIRTUAL_LIST_DEFAULT_BOTTOM_PADDING_PX: 12,
-    MESSAGE_VIRTUAL_LIST_DEFAULT_TOP_PADDING_PX: 6,
+    MESSAGE_VIRTUAL_LIST_DEFAULT_TOP_PADDING_PX: 12,
     MessageVirtualList: ({
       handleRef,
       items,
@@ -420,6 +420,24 @@ describe('MessageList', () => {
     )
     expect(screen.queryByText('Uploading report.pdf')).not.toBeInTheDocument()
     expect(messageListSearchMock.props?.messages.map((message) => message.id)).toEqual(['sent'])
+  })
+
+  it('filters accepted cross-Session deliveries from the transcript but keeps delivering rows', () => {
+    const base = createMessage('delivery', 'user')
+    const accepted: MessageListItem = {
+      ...base,
+      id: 'queued-delivery',
+      delivery: { status: 'accepted' } as unknown as MessageListItem['delivery']
+    }
+    const delivering: MessageListItem = {
+      ...base,
+      id: 'running-delivery',
+      delivery: { status: 'delivering' } as unknown as MessageListItem['delivery']
+    }
+    renderMessageList([accepted, delivering])
+
+    expect(screen.queryByTestId('message-node-queued-delivery')).not.toBeInTheDocument()
+    expect(screen.getByTestId('message-node-running-delivery')).toBeInTheDocument()
   })
 
   beforeEach(() => {

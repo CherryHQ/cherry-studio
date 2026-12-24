@@ -69,12 +69,17 @@ export async function prepareGatewayMessage(
       () => undefined
     )
     if (resolvedTarget) {
+      const targetProvider = config.provider ?? resolvedTarget.provider
       const targetEndpoint = resolveEffectiveEndpoint(
-        config.provider ?? resolvedTarget.provider,
+        targetProvider,
         resolvedTarget.model,
         incoming.isInternalAnthropicAgentRequest ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined
       )
-      targetRequiresPlainReasoning = needsPlainToolReasoning(targetEndpoint.endpointType, resolvedTarget.model)
+      targetRequiresPlainReasoning = needsPlainToolReasoning(
+        targetEndpoint.endpointType,
+        resolvedTarget.model,
+        targetProvider
+      )
     }
   }
   const replay = claudeCodeSession

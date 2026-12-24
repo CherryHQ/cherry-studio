@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { LoaderCircle } from 'lucide-react'
+import { LoaderCircle, Target } from 'lucide-react'
 import type { FC } from 'react'
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -25,6 +25,7 @@ import { ScheduledRunReportCard } from '../blocks/ScheduledRunReportCard'
 import { useScrollRuntimeNavigation } from '../list/ScrollOwnershipContext'
 import SiblingNavigator from '../list/SiblingNavigator'
 import {
+  useMessageItemActions,
   useMessageListActions,
   useMessageListEditingId,
   useMessageListItemActivityState,
@@ -52,7 +53,6 @@ interface Props {
   messageParts?: CherryMessagePart[]
   index?: number
   total?: number
-  hideMenuBar?: boolean
   style?: React.CSSProperties
   isGrouped?: boolean
   isStreaming?: boolean
@@ -71,7 +71,6 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   message,
   // assistant,
   index,
-  hideMenuBar = false,
   isGrouped,
   onSelectContext,
   isGroupContextMessage,
@@ -84,7 +83,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   messageFooter
 }) => {
   const { t } = useTranslation()
-  const actions = useMessageListActions()
+  const actions = useMessageItemActions('frame', message)
   const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
   const selection = useMessageListSelection()
   const messageUi = useMessageListUiSelectors()
@@ -96,6 +95,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
 
   const messageFont = renderConfig.messageFont
   const fontSize = renderConfig.fontSize
+  const simplified = renderConfig.presentation === 'simplified'
   const messageStyle = renderConfig.messageStyle
 
   const messageContainerRef = useRef<HTMLDivElement>(null)
@@ -131,7 +131,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const isProcessing = activityState.isProcessing
   const isStreamTarget = activityState.isStreamTarget
   const isApprovalAnchor = activityState.isApprovalAnchor
-  const showMenuBar = !hideMenuBar && !isEditing && !isStreamTarget && !isApprovalAnchor
+  const showMenuBar = !isEditing && !isStreamTarget && !isApprovalAnchor
   const isDeliveredAgentMessage = isUserMessage && Boolean(message.delivery) && !isMultiSelectMode && !isEditing
   const firstUserTextPart = isUserMessage
     ? messageParts.find((part): part is Extract<CherryMessagePart, { type: 'text' }> => part.type === 'text')
@@ -147,8 +147,18 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       : null
   const isUserBubbleMessage =
     messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode && !isDeliveredAgentMessage && !mcpWakeup
-  const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false
-  const showUserFooterActions = showMenuBar && !isAssistantMessage && !isMultiSelectMode && !isUserBubbleMessage
+  const isAuthorHidden =
+    !simplified &&
+    !renderConfig.showMessageHeader &&
+    messageStyle === 'bubble' &&
+    (isAssistantMessage || (isUserMessage && isMultiSelectMode))
+  // Side-by-side replies and selection still need the model, and deliveries their sender, to tell messages apart.
+  const isHeaderHidden =
+    isAuthorHidden && (isUserMessage ? !message.delivery : !isMultiSelectMode && !(isGrouped && showModelIdentity))
+  const showContextMenu = simplified && !isMultiSelectMode && !isEditing && (showMenuBar || isAssistantMessage)
+  const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false && !simplified
+  const showUserFooterActions =
+    showMenuBar && !isAssistantMessage && !isMultiSelectMode && !isUserBubbleMessage && !simplified
   const keepAssistantFooterVisible = isLatestAssistantMessage || isMessageMenuOpen
   const assistantFooterVisibilityClass = keepAssistantFooterVisible
     ? 'opacity-100'
@@ -261,6 +271,9 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
 
   const plainMessageContent = (
     <>
+      {isAssistantMessage && message.turnOrigin?.kind === 'goal-round' && (
+        <GoalRoundLabel round={message.turnOrigin.round} />
+      )}
       {isHorizontalMultiModelLayout ? (
         <ScrollArea
           data-ui="part:message-content"
@@ -272,7 +285,12 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       ) : (
         <div
           data-ui="part:message-content"
-          className={messageContentClassName}
+          className={cn(
+            messageContentClassName,
+            simplified &&
+              isAssistantMessage &&
+              'message-assistant-bubble w-fit rounded-3xl bg-muted/60 px-4 py-3 empty:hidden [&_.markdown>p:last-child]:mb-0!'
+          )}
           style={{ ...messageContentStyle, overflowY: 'visible' }}>
           {messageBody}
         </div>
@@ -331,12 +349,11 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           onStartEditing={hasEditCapability ? handleStartEditing : undefined}
           onMenuOpenChange={setIsMessageMenuOpen}
           onSelectContext={onSelectContext}
+          showTime={isHeaderHidden}
         />
       </HorizontalScrollContainer>
       <SiblingNavigator messageId={message.id} />
     </div>
-  ) : hideMenuBar && aiDisclaimer ? (
-    <div className="mt-1 text-end text-xs leading-5 text-muted-foreground">{aiDisclaimer}</div>
   ) : undefined
 
   return (
@@ -349,11 +366,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           'message-user': isUserMessage && !isDeliveredAgentMessage,
           'message-delivered': isDeliveredAgentMessage,
           'message-system': message.role === 'system',
+          'pt-4 pb-1.5': simplified && isUserBubbleMessage,
           'bg-muted px-3 pb-2 opacity-70 outline-offset-[-1px] [outline:1px_solid_var(--border)]': isEditing,
-          'cursor-pointer': isMultiSelectMode
+          'cursor-pointer': isMultiSelectMode,
+          'focus-visible:inset-ring-1 focus-visible:inset-ring-ring': showContextMenu
         })
       )}
       aria-disabled={isEditing ? true : undefined}
+      tabIndex={showContextMenu ? 0 : undefined}
       ref={messageContainerRef}
       onClickCapture={handleMessageSelectClick}>
       {mcpWakeup ? (
@@ -365,18 +385,12 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
         <DeliveredAgentMessage
           message={message}
           delivery={message.delivery}
-          isLastMessage={isLastMessage}
-          isGrouped={isGrouped}
-          isProcessing={isProcessing}
-          showFooterActions={showUserFooterActions}
-          messageContainerRef={messageContainerRef as React.RefObject<HTMLDivElement>}
-          onStartEditing={canStartEditing ? handleStartEditing : undefined}
-          onSelectContext={onSelectContext}
           messageFont={messageFont}
           fontSize={fontSize}
         />
       ) : isUserBubbleMessage ? (
         <UserBubbleMessage
+          simplified={simplified}
           message={message}
           isLastMessage={isLastMessage}
           isGrouped={isGrouped}
@@ -394,10 +408,25 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           model={model}
           key={model ? createUniqueModelId(model.provider, model.id) : ''}
           isGroupContextMessage={isGroupContextMessage}
-          showModelIdentity={showModelIdentity}
-          showHeader={message.showHeader}
+          showModelIdentity={showModelIdentity || isAuthorHidden}
+          showHeader={isHeaderHidden ? false : message.showHeader}
+          showAuthor={!isAuthorHidden}
           contentSlot={plainMessageContent}
           footerSlot={userFooter ?? assistantFooter}
+        />
+      )}
+      {showContextMenu && (
+        <MessageMenuBar
+          message={message}
+          isLastMessage={isLastMessage}
+          isAssistantMessage={isAssistantMessage}
+          isGrouped={isGrouped}
+          isProcessing={isProcessing}
+          messageContainerRef={messageContainerRef as React.RefObject<HTMLDivElement>}
+          onStartEditing={canStartEditing ? handleStartEditing : undefined}
+          onSelectContext={onSelectContext}
+          variant="context"
+          contextDetailsOnly={!showMenuBar || (isAssistantMessage && message.isRunBoundary === false)}
         />
       )}
       {isUserMessage && !isMultiSelectMode && !isEditing && messageFooter}
@@ -418,9 +447,20 @@ const MessageItem: FC<Props> = ({ message, messageParts, ...props }) => {
 
 export default memo(MessageItem)
 
+/** Sits with the content because it explains a reply that has no user message above it, with or without a header. */
+const GoalRoundLabel: FC<{ round: number }> = ({ round }) => {
+  const { t } = useTranslation()
+  return (
+    <div className="mb-1 flex min-h-5 items-center gap-1 text-xs text-foreground-tertiary">
+      <Target aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className="min-w-0 truncate">{t('agent.session_turn_origin.goal_round', { round })}</span>
+    </div>
+  )
+}
+
 const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
   const { t } = useTranslation()
-  const { resendUnsentMessage, editUnsentMessage } = useMessageListActions()
+  const { resendUnsentMessage, editUnsentMessage } = useMessageListActions('frame')
   if (message.role === 'user' && message.status !== 'paused' && message.waitingForModel)
     return (
       <div role="status" className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -445,30 +485,16 @@ const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
 const DeliveredAgentMessage = ({
   message,
   delivery,
-  isLastMessage,
-  isGrouped,
-  isProcessing,
-  showFooterActions,
-  messageContainerRef,
-  onStartEditing,
-  onSelectContext,
   messageFont,
   fontSize
 }: {
   message: MessageListItem
   delivery: NonNullable<MessageListItem['delivery']>
-  isLastMessage: boolean
-  isGrouped?: boolean
-  isProcessing: boolean
-  showFooterActions: boolean
-  messageContainerRef: React.RefObject<HTMLDivElement>
-  onStartEditing?: (messageId: string) => void
-  onSelectContext?: (msgId: string) => void
   messageFont: string
   fontSize: number
 }) => {
   const { t } = useTranslation()
-  const actions = useMessageListActions()
+  const actions = useMessageListActions('frame')
   const messageParts = useMessageParts(message.id)
   const hoistNonImageFiles = !!(actions.previewInputFile || actions.previewFile || actions.openFile)
   const attachments = getHoistedAttachments(messageParts, message.id, hoistNonImageFiles)
@@ -494,91 +520,71 @@ const DeliveredAgentMessage = ({
   }
 
   return (
-    <div className="flex w-full flex-col items-start">
-      <IncomingAgentMessage
-        disclosureKey={`session-delivery:${message.id}`}
-        messageId={message.id}
-        defaultExpanded={Boolean(failureLabel) || Boolean(message.waitingForModel) || message.status === 'paused'}
-        data-testid="delivered-agent-message"
-        title={senderLabel}
-        previewText={previewText}
-        badge={
-          failureLabel ? (
-            <Tooltip content={failureReason ? `${label} · ${failureReason}` : label}>
-              <span className="shrink-0 text-xs text-error">{failureLabel}</span>
-            </Tooltip>
-          ) : undefined
-        }
-        action={
-          actions.navigateToRoute
-            ? {
-                label: t('message.tools.sessionCreate.open'),
-                ariaDescription: failureReason,
-                onClick: () =>
-                  void actions.navigateToRoute?.({
-                    path: '/app/agents',
-                    query: { sessionId: delivery.sender.sessionId }
-                  })
-              }
-            : undefined
-        }
-        footer={
-          <>
-            <UserMessageNotice message={message} />
-            {showFooterActions && (
-              <div className="MessageFooter relative mt-1 flex min-h-6.5 max-w-full shrink-0 items-center text-xs leading-none text-foreground-tertiary">
-                <div className={USER_MESSAGE_FOOTER_ACTIONS_CLASS}>
-                  <span className="shrink-0">
-                    {dayjs(message.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}
-                  </span>
-                  <MessageMenuBar
-                    message={message}
-                    isLastMessage={isLastMessage}
-                    isAssistantMessage={false}
-                    isGrouped={isGrouped}
-                    isProcessing={isProcessing}
-                    messageContainerRef={messageContainerRef}
-                    onStartEditing={onStartEditing}
-                    onSelectContext={onSelectContext}
-                    variant="header"
-                  />
-                  <SiblingNavigator messageId={message.id} />
-                </div>
-              </div>
-            )}
-          </>
-        }>
-        {(attachments.images.length > 0 || attachments.files.length > 0) && (
-          <div className="mb-2 flex max-w-full flex-col items-start">
-            {attachments.images.length > 0 && (
-              <MessageImageBlock sources={attachments.images} thumbnail className="mb-2 justify-start" />
-            )}
-            {attachments.files.map((file) => (
-              <MessageAttachments
-                key={file.key}
-                handle={file.handle}
-                inputFilePreview={file.inputFilePreview}
-                name={file.name}
-                ext={file.ext}
-                createdAt={message.createdAt}
-              />
-            ))}
+    <div className="flex w-full gap-2.5">
+      <span aria-hidden="true" className="w-[30px] shrink-0" />
+      <div className="flex min-w-0 flex-1 flex-col items-start">
+        <IncomingAgentMessage
+          disclosureKey={`session-delivery:${message.id}`}
+          messageId={message.id}
+          defaultExpanded={Boolean(failureLabel) || message.status === 'paused'}
+          variant="timeline"
+          data-testid="delivered-agent-message"
+          title={senderLabel}
+          titleAction={
+            actions.navigateToRoute
+              ? {
+                  title: t('message.tools.sessionCreate.open'),
+                  ariaDescription: failureReason,
+                  onClick: () =>
+                    void actions.navigateToRoute?.({
+                      path: '/app/agents',
+                      query: { sessionId: delivery.sender.sessionId }
+                    })
+                }
+              : undefined
+          }
+          previewText={previewText}
+          badge={
+            failureLabel ? (
+              <Tooltip content={failureReason ? `${label} · ${failureReason}` : label}>
+                <span className="shrink-0 text-xs text-error">{failureLabel}</span>
+              </Tooltip>
+            ) : undefined
+          }
+          footer={<UserMessageNotice message={message} />}>
+          {(attachments.images.length > 0 || attachments.files.length > 0) && (
+            <div className="mb-2 flex max-w-full flex-col items-start">
+              {attachments.images.length > 0 && (
+                <MessageImageBlock sources={attachments.images} thumbnail className="mb-2 justify-start" />
+              )}
+              {attachments.files.map((file) => (
+                <MessageAttachments
+                  key={file.key}
+                  handle={file.handle}
+                  inputFilePreview={file.inputFilePreview}
+                  name={file.name}
+                  ext={file.ext}
+                  createdAt={message.createdAt}
+                />
+              ))}
+            </div>
+          )}
+          <div
+            data-ui="part:message-content"
+            className="message-content-container mt-0 w-full max-w-full"
+            style={messageContentStyle}>
+            <MessageErrorBoundary>
+              <MessageContent message={message} hoistAttachments />
+            </MessageErrorBoundary>
           </div>
-        )}
-        <div
-          data-ui="part:message-content"
-          className="message-content-container mt-0 max-w-full"
-          style={messageContentStyle}>
-          <MessageErrorBoundary>
-            <MessageContent message={message} hoistAttachments />
-          </MessageErrorBoundary>
-        </div>
-      </IncomingAgentMessage>
+        </IncomingAgentMessage>
+      </div>
     </div>
   )
 }
 
 const UserBubbleMessage = ({
+  simplified,
   message,
   isLastMessage,
   isGrouped,
@@ -590,6 +596,7 @@ const UserBubbleMessage = ({
   fontSize,
   isEditing
 }: {
+  simplified: boolean
   message: MessageListItem
   isLastMessage: boolean
   isGrouped?: boolean
@@ -602,7 +609,7 @@ const UserBubbleMessage = ({
   isEditing: boolean
 }) => {
   const messageParts = useMessageParts(message.id)
-  const { openFile, previewFile, previewInputFile } = useMessageListActions()
+  const { openFile, previewFile, previewInputFile } = useMessageListActions('frame')
   const hoistNonImageFiles = !!(previewInputFile || previewFile || openFile)
   const attachments = getHoistedAttachments(messageParts, message.id, hoistNonImageFiles)
 
@@ -628,7 +635,10 @@ const UserBubbleMessage = ({
         )}
         <div
           data-ui="part:message-content"
-          className="message-content-container mt-0 max-w-full self-end rounded-[10px] bg-[var(--chat-user)] px-4 py-2.5 empty:hidden has-[.code-block]:w-full [&_.block-wrapper:last-child>*:last-child]:mb-0! [&_.markdown>p:last-child]:mb-0!"
+          className={cn(
+            'message-content-container mt-0 max-w-full self-end rounded-[10px] bg-[var(--chat-user)] px-4 py-2.5 empty:hidden has-[.code-block]:w-full [&_.block-wrapper:last-child>*:last-child]:mb-0! [&_.markdown>p:last-child]:mb-0!',
+            simplified && 'message-user-bubble-emphasized rounded-3xl text-foreground'
+          )}
           style={{
             fontFamily: messageFont === 'serif' ? 'var(--font-family-serif)' : 'var(--font-family)',
             fontSize,
@@ -640,7 +650,7 @@ const UserBubbleMessage = ({
         </div>
         <UserMessageNotice message={message} />
       </MessageUserLayout>
-      {!isEditing && (
+      {!isEditing && !simplified && (
         <div className="MessageFooter relative mt-1 flex min-h-6.5 w-full max-w-full items-center justify-end text-xs leading-none text-foreground-tertiary">
           <div className={cn(USER_MESSAGE_FOOTER_ACTIONS_CLASS, 'justify-end')}>
             <span className="shrink-0">{dayjs(message.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}</span>

@@ -17,6 +17,7 @@ import {
 import { useMessagePartsScopeId } from '../blocks/MessagePartsContext'
 
 export const DisclosureScopeContext = createContext('')
+export const CompactLivePreviewContext = createContext(false)
 
 // A tool may move between exploration folds or out of history altogether.
 // The path pins ancestors, but the last component identifies the choice.
@@ -57,7 +58,7 @@ export function useMessageDisclosureState(
   defaultExpanded = false,
   ownerMessageId?: string,
   containsChild?: (leafKey: string) => boolean
-): readonly [boolean, Dispatch<SetStateAction<boolean>>] {
+): readonly [boolean, Dispatch<SetStateAction<boolean>>, () => void] {
   const scope = use(DisclosureScopeContext)
   const disclosureId = key && scope && !key.startsWith('reasoning-preference:') ? scope + '\0' + key : key
   const scopedMessageId = useMessagePartsScopeId()
@@ -99,5 +100,21 @@ export function useMessageDisclosureState(
     [defaultExpanded, disclosureId, messageId]
   )
 
-  return [isExpanded, setExpanded]
+  const resetExpanded = useCallback(() => {
+    if (!messageId || !disclosureId) {
+      setUnscopedExpanded(undefined)
+      return
+    }
+
+    updateCachedMessageUiState(messageId, (current) => {
+      if (!current.disclosures) return current
+      const previousKey = choiceKey(current.disclosures, disclosureId)
+      if (current.disclosures[previousKey] === undefined) return current
+      const disclosures = { ...current.disclosures }
+      delete disclosures[previousKey]
+      return { ...current, disclosures }
+    })
+  }, [disclosureId, messageId])
+
+  return [isExpanded, setExpanded, resetExpanded]
 }

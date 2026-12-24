@@ -23,7 +23,7 @@ import type { Provider } from '@shared/data/types/provider'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { createLocalError } from '@shared/utils/localError'
-import { getRawModelId } from '@shared/utils/model'
+import { getRawModelId, isAnthropicModel, isDeepSeekModel } from '@shared/utils/model'
 import { isExternalCliProvider, matchesPreset, resolveEndpointDialect } from '@shared/utils/provider'
 
 import { resolveEffectiveEndpoint } from '../../provider/endpoint'
@@ -116,13 +116,19 @@ export async function createPiGatewayModelBinding(
   const [{ InMemoryCredentialStore, createAssistantMessageEventStream }, { ModelRuntime }, streamSimple] =
     await Promise.all([loadPiAi(), loadPiSdk(), loadPiApiStreamSimple(api)])
   const compat: Record<string, unknown> = {
-    // CherryIN can omit the signature delta on thinking blocks that must be replayed.
-    ...(matchesPreset(provider, 'cherryin') && api === 'anthropic-messages' ? { allowEmptySignature: true } : {}),
+    // Non-Claude Anthropic-compatible endpoints (DeepSeek, MiniMax, CherryIN, …) omit
+    // thinking signatures; keep thinking blocks instead of downgrading to text (#18150).
+    ...(api === 'anthropic-messages' && (matchesPreset(provider, 'cherryin') || !isAnthropicModel(model))
+      ? { allowEmptySignature: true }
+      : {}),
     // Cherry's endpoint capability overrides pi's always-true stream usage inference
     // (pi-ai `supportsUsageInStreaming !== false` sends `stream_options.include_usage`).
     // `stream_options` is chat-completions-only; Responses never carries it.
     ...(api === 'openai-completions'
-      ? { supportsUsageInStreaming: resolveEndpointDialect(provider, endpointType).streamOptions }
+      ? {
+          supportsUsageInStreaming: resolveEndpointDialect(provider, endpointType).streamOptions,
+          ...(isDeepSeekModel(model, provider) ? { requiresReasoningContentOnAssistantMessages: true } : {})
+        }
       : {})
   }
   const modelRuntime =
@@ -188,7 +194,7 @@ export async function createPiGatewayModelBinding(
             }))
             .catch(() => undefined)
           const targetRequiresPlainReasoning = target
-            ? needsPlainToolReasoning(target.endpoint.endpointType, target.current.model)
+            ? needsPlainToolReasoning(target.endpoint.endpointType, target.current.model, target.current.provider)
             : true
           const pending = getPendingPiReplay(context, { targetRequiresPlainReasoning })
           // A pending tool continuation stays on the real model that started it.
@@ -254,7 +260,7 @@ export async function createPiGatewayModelBinding(
             if (event.type === 'done') {
               const message = event.message as ReplayAssistantMessage
               message.cherryReplayRouteId = routeId
-              if (needsPlainToolReasoning(endpoint.endpointType, current.model))
+              if (needsPlainToolReasoning(endpoint.endpointType, current.model, current.provider))
                 message.cherryRequiresToolReasoning = true
             }
             output.push(event)
@@ -266,6 +272,11 @@ export async function createPiGatewayModelBinding(
           output.end(result)
         } catch (cause) {
           const reason = options?.signal?.aborted ? 'aborted' : 'error'
+          // Log unexpected causes with their stack (#27853); deliberate route errors already carry a user-facing message.
+          if (reason === 'error' && !(cause instanceof ToolContinuationRouteError))
+            loggerService
+              .withContext('PiGatewayModelBinding')
+              .error('Pi gateway model request failed', { error: cause, modelId: model.id })
           const error: AssistantMessage = {
             role: 'assistant',
             content: [],

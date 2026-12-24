@@ -661,15 +661,30 @@ function ItemActions({ active, children, className, pinned, ref, ...props }: Ite
 const ITEM_TRAILING_SLOT_LAYER_CLASS =
   'pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-150 empty:hidden no-hover:static no-hover:inset-auto no-hover:opacity-100!'
 
+const ITEM_TRAILING_SLOT_HOVER_BASE_LAYER_CLASS =
+  'absolute inset-0 flex items-center justify-center transition-opacity duration-150 empty:hidden no-hover:static no-hover:inset-auto no-hover:opacity-100!'
+
 const ITEM_TRAILING_SLOT_BASE_YIELD_CLASS =
   'group-hover:opacity-0 group-has-[[data-slot=hover-card-trigger][data-state=open]]:opacity-0 group-has-[[data-resource-list-item-actions]:focus-within]:opacity-0 group-has-[[data-resource-list-item-actions][data-active=true]]:opacity-0'
 
-const ITEM_TRAILING_SLOT_ACTIONS_CLASS =
-  'pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[[data-slot=hover-card-trigger][data-state=open]]:pointer-events-auto group-has-[[data-slot=hover-card-trigger][data-state=open]]:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 data-[active=true]:pointer-events-auto data-[active=true]:opacity-100 data-[pinned=true]:pointer-events-auto data-[pinned=true]:opacity-100 no-hover:static no-hover:inset-auto no-hover:pointer-events-auto no-hover:opacity-100'
+const ITEM_TRAILING_SLOT_ACTIONS_VISIBILITY_CLASS =
+  'pointer-events-none opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[[data-slot=hover-card-trigger][data-state=open]]:pointer-events-auto group-has-[[data-slot=hover-card-trigger][data-state=open]]:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 data-[active=true]:pointer-events-auto data-[active=true]:opacity-100 data-[pinned=true]:pointer-events-auto data-[pinned=true]:opacity-100 no-hover:static no-hover:inset-auto no-hover:pointer-events-auto no-hover:opacity-100'
+
+const ITEM_TRAILING_SLOT_ACTIONS_CLASS = cn(
+  'absolute inset-0 flex items-center justify-center',
+  ITEM_TRAILING_SLOT_ACTIONS_VISIBILITY_CLASS
+)
+
+const ITEM_TRAILING_SLOT_ACTIONS_BEFORE_CLASS = cn(
+  'absolute inset-y-0 right-full mr-0.5 flex items-center justify-center',
+  ITEM_TRAILING_SLOT_ACTIONS_VISIBILITY_CLASS
+)
 
 type ItemTrailingSlotProps = Omit<ComponentProps<'span'>, 'children'> & {
   active?: boolean
   pinned?: boolean
+  /** Keep the base layer visible and hoverable, placing row actions just before the slot. */
+  baseHoverPriority?: boolean
   /** Replaces the base content and row actions while a shortcut hint is held. */
   hint?: ReactNode
   /** Persistent at-rest content such as a status indicator or a fallback icon. */
@@ -682,6 +697,7 @@ type ItemTrailingSlotProps = Omit<ComponentProps<'span'>, 'children'> & {
 function ItemTrailingSlot({
   active,
   pinned,
+  baseHoverPriority = false,
   hint,
   children,
   actions,
@@ -717,8 +733,8 @@ function ItemTrailingSlot({
             <span
               data-resource-list-trailing-slot-layer="base"
               className={cn(
-                ITEM_TRAILING_SLOT_LAYER_CLASS,
-                hasActions && ITEM_TRAILING_SLOT_BASE_YIELD_CLASS,
+                baseHoverPriority ? ITEM_TRAILING_SLOT_HOVER_BASE_LAYER_CLASS : ITEM_TRAILING_SLOT_LAYER_CLASS,
+                !baseHoverPriority && hasActions && ITEM_TRAILING_SLOT_BASE_YIELD_CLASS,
                 flowLayout && 'static'
               )}>
               {children}
@@ -730,7 +746,10 @@ function ItemTrailingSlot({
               data-resource-list-item-actions="true"
               data-active={active || undefined}
               data-pinned={pinned || undefined}
-              className={cn(ITEM_TRAILING_SLOT_ACTIONS_CLASS, flowLayout && 'static')}>
+              className={cn(
+                baseHoverPriority ? ITEM_TRAILING_SLOT_ACTIONS_BEFORE_CLASS : ITEM_TRAILING_SLOT_ACTIONS_CLASS,
+                flowLayout && 'static'
+              )}>
               {actions}
             </span>
           )}

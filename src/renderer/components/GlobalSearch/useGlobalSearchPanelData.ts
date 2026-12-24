@@ -173,6 +173,7 @@ export function useGlobalSearchPanelData({
   expandedSearchGroupIds,
   filter,
   messageSourceFilter,
+  minimal,
   panelMode,
   recentItems,
   timeFilter
@@ -182,6 +183,7 @@ export function useGlobalSearchPanelData({
   expandedSearchGroupIds: ReadonlySet<GlobalSearchPanelGroup['id']>
   filter: GlobalSearchFilter
   messageSourceFilter: GlobalMessageSearchSourceFilter
+  minimal: boolean
   panelMode: GlobalSearchPanelMode
   recentItems: readonly GlobalSearchRecentEntry[] | undefined
   timeFilter: GlobalSearchTimeFilter
@@ -189,10 +191,10 @@ export function useGlobalSearchPanelData({
   const hasQuery = deferredQuery.length > 0
   const isMessageSearchMode = panelMode === 'message-search'
   const shouldShowGlobalMessagePreview = panelMode === 'search' && filter === 'all'
-  const searchTypes = useMemo(() => getGlobalSearchTypes(filter), [filter])
+  const searchTypes = useMemo(() => getGlobalSearchTypes(filter, minimal), [filter, minimal])
   const messageSearchSources = useMemo(() => getMessageSearchSources(messageSourceFilter), [messageSourceFilter])
   const shouldSearchTopicMessages =
-    shouldShowGlobalMessagePreview || (isMessageSearchMode && messageSearchSources.includes('topic'))
+    !minimal && (shouldShowGlobalMessagePreview || (isMessageSearchMode && messageSearchSources.includes('topic')))
   const shouldSearchSessionMessages =
     shouldShowGlobalMessagePreview || (isMessageSearchMode && messageSearchSources.includes('session'))
   const updatedAtFrom = useMemo(() => getUpdatedAtFromForTimeFilter(timeFilter), [timeFilter])
@@ -273,14 +275,15 @@ export function useGlobalSearchPanelData({
       const current = state.baseKey === contentSearchStateKey ? state : createContentSearchState(contentSearchStateKey)
       const itemsById = new Map(current.items.map((item) => [getMessageSearchResultId(item), item] as const))
 
-      for (const group of contentSearchData.groups) {
+      const groups = contentSearchData.groups.filter((group) => contentSearchSources.includes(group.sourceType))
+      for (const group of groups) {
         for (const item of mapContentSearchGroup(group)) {
           itemsById.set(getMessageSearchResultId(item), item)
         }
       }
 
       const nextItems = Array.from(itemsById.values())
-      const nextCursors = getContentSearchNextCursors(contentSearchData.groups)
+      const nextCursors = getContentSearchNextCursors(groups)
 
       if (
         areMessageSearchItemsEqual(current.items, nextItems) &&
@@ -295,7 +298,7 @@ export function useGlobalSearchPanelData({
         nextCursors
       }
     })
-  }, [contentSearchData, contentSearchStateKey, deferredQuery])
+  }, [contentSearchData, contentSearchSources, contentSearchStateKey, deferredQuery])
 
   const hasMoreMessageResults = isMessageSearchMode && Object.keys(activeContentSearchState.nextCursors).length > 0
   const isLoadingMoreMessageResults =
@@ -347,7 +350,8 @@ export function useGlobalSearchPanelData({
         query: deferredQuery,
         filter,
         recentItems: recentItems ?? [],
-        response: data
+        response: data,
+        searchTypes
       }),
     [
       data,
@@ -356,6 +360,7 @@ export function useGlobalSearchPanelData({
       filter,
       messageSearchItems,
       recentItems,
+      searchTypes,
       shouldShowGlobalMessagePreview
     ]
   )

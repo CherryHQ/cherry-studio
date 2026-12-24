@@ -24,6 +24,7 @@ import {
   Signal
 } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
+import { bindAccount, clearAccount } from '@main/services/analytics/attribution'
 import { desktopRegionService } from '@main/services/DesktopRegionService'
 import {
   CHERRY_CLOUD_AUTO_MODEL_ID,
@@ -414,6 +415,16 @@ export class CherryCloudService extends BaseService {
     if (this.cloudState.session) void this.syncEntitledModels().catch(() => undefined)
   }
 
+  private bindAnalytics(session: ProductSession) {
+    if (getAccountEdition(session.apiOrigin) === 'cn') {
+      const { sessionId, accountId } = session
+      bindAccount('cherryai', accountId, async (request) => {
+        if (this.cloudState.session?.sessionId !== sessionId) throw new Error('Session changed')
+        return this.authenticatedFetch('/api/v1/account/experiments/bind', request)
+      })
+    }
+  }
+
   protected onStop(): void {
     const operation = this.authorizationOperation
     if (operation) operation.cancelled = true
@@ -427,7 +438,10 @@ export class CherryCloudService extends BaseService {
     this.clearSessionExpiryTimer()
     this.loopbackCallback?.dispose()
     this.loopbackCallback = null
-    if (this.cloudState.session) this.sessionGeneration += 1
+    if (this.cloudState.session) {
+      clearAccount('cherryai')
+      this.sessionGeneration += 1
+    }
     this.cloudState = emptyState()
     this.machineCode = null
     this.resetAccountFacts()
@@ -738,6 +752,7 @@ export class CherryCloudService extends BaseService {
           })
         })
       void this.syncEntitledModels().catch(() => undefined)
+      this.bindAnalytics(session)
       return session.accountId
     } catch (error) {
       this.failAuthorization(pending, error)
@@ -1627,6 +1642,7 @@ export class CherryCloudService extends BaseService {
         t('notification.cherry_cloud.login_rejected_message')
       ]
     }
+    logger.warn('Cherry Cloud sign-in ended', { reason })
     const [title, message] = notices[reason]
     const now = Date.now()
     try {
@@ -2018,7 +2034,10 @@ export class CherryCloudService extends BaseService {
   ): Promise<T> {
     const generation = this.sessionGeneration
     const response = await this.authenticatedFetch(path, { method: 'GET', ...init })
-    if (!response.ok) throw new Error(`Cherry Cloud request failed (${response.status})`)
+    if (!response.ok) {
+      const code = response.headers.get('Cherry-Error-Code')
+      throw new Error(`Cherry Cloud request failed (${response.status}${code ? ` ${code}` : ''})`)
+    }
     const body = await response.json()
     // A response that outlived its session belongs to another account; never hand it to the caller.
     if (generation !== this.sessionGeneration) {
@@ -2146,6 +2165,7 @@ export class CherryCloudService extends BaseService {
   private async clearSession(expectedSession?: ProductSession, reason?: SignOutReason): Promise<void> {
     const currentSession = this.cloudState.session
     if (!currentSession || (expectedSession && currentSession !== expectedSession)) return
+    clearAccount('cherryai')
     if (reason) this.reportSignOut(reason)
 
     cherryAccountCredentialStore.clearSession()

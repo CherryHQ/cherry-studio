@@ -253,7 +253,7 @@ async function resolveFallback(
     modelId: model.apiModelId ?? model.id,
     uniqueModelId,
     replayRouteId,
-    requiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
+    requiresPlainReasoning: needsPlainToolReasoning(endpointType, model, provider),
     repairUnsupportedAutoToolChoice: canRepairAutoToolChoice(endpointType, model),
     options: pickFallbackCallOptions(
       options,

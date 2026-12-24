@@ -379,7 +379,7 @@ function ModelRow({
       pinned={item.isPinned}
       selected={isSelected}
       onClick={() => onPin(item.modelId, item.key, item.groupKind)}>
-      <Star className={cn('size-3', item.isPinned && 'fill-warning text-warning')} aria-hidden="true" />
+      <Star className={cn('size-3', item.isPinned && 'lucide-custom fill-warning text-warning')} aria-hidden="true" />
     </ModelSelectorRowActionButton>
   )
   const actions =
