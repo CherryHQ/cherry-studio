@@ -162,6 +162,7 @@ describe('previewAgentSystemPrompt', () => {
     expect(block(selected, 'instructions')?.text).not.toContain(AGENT_INSTRUCTIONS_SLOT)
     expect(block(selected, 'language')).toBeUndefined()
     expect(block(unbound, 'instructions')?.text).toContain(AGENT_INSTRUCTIONS_SLOT)
+    expect(block(unbound, 'progress_commentary')).toBeDefined()
     expect(block(unbound, 'language')?.text).toContain('respond in Chinese')
   })
 
@@ -191,6 +192,7 @@ describe('previewAgentSystemPrompt', () => {
     expect(block(after, 'cwd')?.text).toBe(projectRoot)
 
     for (const coordinator of [main, before, after]) {
+      expect(block(coordinator, 'progress_commentary')).toBeUndefined()
       const configTools = block(coordinator, 'config_tools')?.text
       expect.soft(configTools).toContain('mcp__workspace__create_agent')
       expect.soft(configTools).not.toContain('mcp__schedules__cron')

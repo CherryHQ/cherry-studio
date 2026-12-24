@@ -50,6 +50,7 @@ import {
   convertReferencesToCitations
 } from '@renderer/utils/partsToBlocks'
 import type { CompactionAnchorData } from '@shared/ai/compaction'
+import { isCommentaryTextPart } from '@shared/ai/messagePhase'
 import type { FileHandle } from '@shared/data/types/file'
 import type { CherryMessagePart, ContentReference, ReasoningUIPart } from '@shared/data/types/message'
 import {
@@ -77,7 +78,7 @@ import {
   isReportArtifactsToolResponse,
   MessageReportArtifacts
 } from '../tools/agent/ReportArtifacts'
-import { hasSessionHeaderTarget, isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
+import { isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
 import ToolPartRenderer from '../tools/frame/ToolPartRenderer'
 import { McpAppResultCards } from '../tools/mcp/McpAppResultCards'
 import { projectToolCall } from '../tools/model/projectToolCall'
@@ -1518,9 +1519,7 @@ function ProcessHistory({
   if (!running && !entries.some((entry) => isPotentiallyVisibleEntry(entry, message.id))) return null
   if (!running && !collapseHistory) return render()
   const shortcuts = !running
-    ? toolItems
-        .map((item) => item.view)
-        .filter((view) => isCherrySessionToolResponse(view) && hasSessionHeaderTarget(view))
+    ? toolItems.map((item) => item.view).filter((view) => isCherrySessionToolResponse(view))
     : []
   // A separate result such as an output-limit notice must not reopen the preceding process.
   const error = entries.some((entry) => entry.part.type === 'data-error')
@@ -1667,7 +1666,12 @@ const MessageProcessLayout = React.memo(function MessageProcessLayout({
               retry={position === boundary ? activeRetry : undefined}
               hasTrailingAnswer={items
                 .slice(position + 1)
-                .some((next) => next.kind === 'part' && isSubstantiveAnswerPart(next.entry.part))}
+                .some(
+                  (next) =>
+                    next.kind === 'part' &&
+                    isSubstantiveAnswerPart(next.entry.part) &&
+                    !isCommentaryTextPart(next.entry.part)
+                )}
               entries={item.entries}
               collapseHistory={collapseHistory}
               message={message}
@@ -1853,14 +1857,15 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   )
   const changedPaths = useMemo(() => getLocalWrittenFilePaths(messageParts), [messageParts])
   const reportArtifactToolResponses = useStableItemArray(nextReportArtifactToolResponses)
+  // Minimal mode hides process tool rows, so session jump cards remain at the tail there only.
   const sessionToolResponses = useMemo(
     () =>
-      isActiveTurnProcessing
-        ? []
-        : buildToolRenderItems(partEntries, message.id, true)
+      hideProcessDetails && !isActiveTurnProcessing
+        ? buildToolRenderItems(partEntries, message.id, true)
             .map((item) => item.view)
-            .filter((view) => isCherrySessionToolResponse(view) && !hasSessionHeaderTarget(view)),
-    [isActiveTurnProcessing, message.id, partEntries]
+            .filter((view) => isCherrySessionToolResponse(view))
+        : [],
+    [hideProcessDetails, isActiveTurnProcessing, message.id, partEntries]
   )
   const explicitReadOnlyFilePreviews = useMemo(() => getReadOnlyFileTokenPreviews(messageParts), [messageParts])
   const handleReadOnlyFilePreviewActivate = useCallback(
@@ -2496,7 +2501,8 @@ function useAddressedMessageParts(
         const entry: AddressedEntry = { key: partId, part }
         const source = isCitationSourcePart(part)
         if (hideProcessDetails && isProcessDetailPart(part)) {
-          const process = part.type === 'reasoning' || isToolUIPart(part) ? 'process' : undefined
+          const process =
+            part.type === 'reasoning' || isToolUIPart(part) || isCommentaryTextPart(part) ? 'process' : undefined
           return { layout: source ? { side: single(partId, entry) } : EMPTY_LAYOUT, first: process, last: process }
         }
         if (part.type === 'data-retry') return { layout: { side: single(partId, entry) } }
@@ -2524,6 +2530,7 @@ function useAddressedMessageParts(
         const report = !!view && isReportArtifactsToolResponse(view)
         const role = classifyMessagePart(part, { keepIntermediateAssistantText })
         const isSubagentMsg = role === 'subagent-message'
+        const isProcessCommentary = !hideProcessDetails && role === 'process' && part.type === 'text'
         const historyKind = getPartHistoryKind(part, report)
         const kind = hideProcessDetails && historyKind === 'process' ? 'content' : historyKind
         const visible = !blank && !report && visiblePart(part, partId)
@@ -2532,7 +2539,7 @@ function useAddressedMessageParts(
           kind,
           !report && role === 'inline',
           tool,
-          isSubagentMsg,
+          isSubagentMsg || isProcessCommentary,
           visible && kind !== 'barrier'
         )
         if (isAskUserQuestionPart(part) && isWaitingQuestion(tool)) result.waitingForInput = true
@@ -2559,7 +2566,10 @@ function useAddressedMessageParts(
             layout: result,
             beforeProcess: ellipsis && part.state !== 'streaming' ? { lastBody: partId } : undefined
           }
-        const meaningful = part.type === 'reasoning' || isToolUIPart(part) || isSubagentMsg ? 'process' : 'content'
+        const meaningful =
+          part.type === 'reasoning' || isToolUIPart(part) || isSubagentMsg || isProcessCommentary
+            ? 'process'
+            : 'content'
         return { layout: result, first: meaningful, last: meaningful }
       }),
     [

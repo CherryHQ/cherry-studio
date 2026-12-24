@@ -1245,7 +1245,9 @@ Agent Sessions communicate through the same host-owned message and runtime path;
 processes never connect to one another. A delivery is an ordinary `agent_session_message` in the
 receiver Session plus Main-authored routing and lifecycle metadata. The database records work still
 owed. `AgentSessionDeliveryService` schedules directly from durable `accepted` rows; delivery never
-enters the runtime's process-local follow-up queue.
+enters the runtime's process-local follow-up queue. An accepted delivery also yields while the
+Session's composer follow-up queue has runnable items: draining, pausing, or emptying that queue
+wakes delivery scheduling again.
 
 ### Tool contract
 

@@ -3838,7 +3838,7 @@ describe('AgentComposer', () => {
       )
 
     it('appends it after the draft already in an open composer', async () => {
-      renderComposer()
+      const view = renderComposer()
 
       act(() => handOffAgentDraft('session-1', handedOver))
 
@@ -3850,6 +3850,10 @@ describe('AgentComposer', () => {
       const saved = drafts.get(draftCacheKey) as { text: string; files: { blob?: Blob }[] }
       expect(saved.text).toBe(`Already here\n${handedOver.text}`)
       expect(saved.files[0].blob).toMatchObject({ size: 3, type: 'image/png' })
+
+      mocks.getDraft.mockReturnValue({ text: 'final draft after handoff', tokens: [] })
+      view.unmount()
+      expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'final draft after handoff' })
     })
 
     it('takes one that arrived before the composer mounted', async () => {
@@ -5874,6 +5878,47 @@ describe('AgentComposer', () => {
         tokens: [chipToken]
       })
     )
+  })
+
+  it('keeps a newer draft written by another mounted composer when a stale composer unmounts', async () => {
+    const draftCacheKey = 'agent.composer_draft.session_session-1'
+    const drafts = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    const renderComposer = () =>
+      render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+
+    const work = renderComposer()
+    const workSurface = mocks.surfaceProps
+    act(() => workSurface?.onTextChange('draft A'))
+    await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft A' }))
+
+    const scheduled = renderComposer()
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('draft A'))
+    const scheduledSurface = mocks.surfaceProps
+    act(() => scheduledSurface?.onTextChange('draft B'))
+    await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' }))
+
+    work.unmount()
+    expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' })
+
+    mocks.getDraft.mockReturnValue({ text: 'draft B final', tokens: [] })
+    scheduled.unmount()
+    expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B final' })
+
+    const reopened = renderComposer()
+    expect(mocks.surfaceProps?.text).toBe('draft B final')
+    reopened.unmount()
   })
 
   it('seeds cached files before managed file tokens reconcile', () => {

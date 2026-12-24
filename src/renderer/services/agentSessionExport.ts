@@ -52,7 +52,7 @@ function agentSessionMessageToExportView(
 ): MessageExportView {
   // Model priority: the frozen author snapshot → the row's own frozen `modelId` → (assistant only) the
   // live agent model. The stored id wins over the fallback so a row keeps the model that produced it.
-  let modelSnapshot = row.messageSnapshot?.model
+  let modelSnapshot = row.messageSnapshot?.answeredModel ?? row.messageSnapshot?.model
   if (!modelSnapshot && row.modelId && isUniqueModelId(row.modelId)) {
     const { providerId, modelId } = parseUniqueModelId(row.modelId)
     modelSnapshot = { id: modelId, name: modelId, provider: providerId }

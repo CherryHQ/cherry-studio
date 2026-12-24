@@ -60,6 +60,7 @@ describe('PA history on an interactive coordinator root', () => {
     ])
     const read = await call(turn, 'session_read', { session_id: target.id, message_id: note.id })
     expect(read.output).toContain('SQLite design rationale')
+    expect(JSON.parse(read.output).sessionName).toBe('Review')
     const job = await dispatchWork(turn, {
       message: 'Private coordinated request',
       item: 2,
@@ -68,9 +69,9 @@ describe('PA history on an interactive coordinator root', () => {
     expect((await call(turn, 'session_read', { session_id: target.id, message_id: job.deliveryId })).isError).toBe(true)
     expect((await call(turn, 'session_read', { session_id: host.sessionId })).isError).toBe(true)
     expect((await call(turn, 'session_read', { session_id: target.id, work_id: worker.workRef })).isError).toBe(true)
-    expect((await call(turn, 'session_read', { session_id: target.id })).output).not.toContain(
-      'Private coordinated request'
-    )
+    const page = await call(turn, 'session_read', { session_id: target.id })
+    expect(JSON.parse(page.output).sessionName).toBe('Review')
+    expect(page.output).not.toContain('Private coordinated request')
   })
 
   it('pins ordinary work history to its delivery and excludes follow-ups waiting for another turn', async () => {

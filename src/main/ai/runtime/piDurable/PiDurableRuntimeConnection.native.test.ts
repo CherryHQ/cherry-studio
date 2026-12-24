@@ -2456,19 +2456,30 @@ describe('desktop Pi Durable connection', () => {
       mocks.useActualCoordinatorTools = true
       const source = message('Check the report')
       recordCoordinatorInput(source.id)
-      const inspect = (id: string, text: string) =>
+      const inspect = (id: string, text: string, phase?: string) =>
         assistantReply(
           [
             { type: 'thinking', thinking: 'Private reasoning' },
-            { type: 'text', text },
+            { type: 'text', text, ...(phase && { textSignature: JSON.stringify({ v: 1, id, phase }) }) },
             toolCallPart(id, 'mcp__workspace__list_work')
           ],
           'toolUse'
         )
-      const labels = ['正在核对数据', '正在查看日期', undefined, 'Checking status', undefined, undefined]
+      const labels = [
+        '正在核对数据',
+        '正在查看日期',
+        undefined,
+        undefined,
+        undefined,
+        'Checking status',
+        undefined,
+        undefined
+      ]
       const replies = [
         inspect('figures', '正在核对数据'),
-        inspect('dates', '正在查看日期'),
+        inspect('dates', '正在查看日期', 'commentary'),
+        inspect('partial', 'Private partial', 'partial_answer'),
+        inspect('final', 'Private final', 'final_answer'),
         inspect('bad-label', 'Two\nlines'),
         inspect('status', 'Checking status'),
         assistantReply([toolCallPart('answer', 'mcp__workspace__send_to_user', { message: 'Ready' })], 'toolUse'),

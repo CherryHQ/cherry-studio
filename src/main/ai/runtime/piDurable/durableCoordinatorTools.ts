@@ -17,6 +17,7 @@ import {
   DispatchInputCorrection
 } from '@main/ai/mcp/servers/coordinatorTools'
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
+import { readPiTextSignaturePhase } from '@shared/ai/messagePhase'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import {
@@ -276,7 +277,10 @@ export function createDurableCoordinatorTools(
             const text = message.content
               .slice(0, message.content.indexOf(calls[0]))
               .findLast((part) => part.type === 'text')
-            const label = text && (text.text.trim() && !/[\r\n\u2028\u2029]/u.test(text.text) ? text.text : '')
+            const phase = readPiTextSignaturePhase(text)
+            const canLabel = phase === undefined || phase === 'commentary'
+            const label =
+              text && (canLabel && text.text.trim() && !/[\r\n\u2028\u2029]/u.test(text.text) ? text.text : '')
             runtime?.updateAssistantActivity(origin, first, label)
           } catch (error) {
             context.abortSignal?.throwIfAborted()

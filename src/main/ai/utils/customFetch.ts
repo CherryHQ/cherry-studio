@@ -14,6 +14,14 @@ export class ProviderTransportError extends Error {
   }
 }
 
+export function toProviderTransportError(error: Error): ProviderTransportError | undefined {
+  if (error.name !== 'Error' || !/^net::ERR_[A-Z0-9_]+$/.test(error.message)) return undefined
+  const reason = classifyErrorCategory({ text: error.message })
+  return reason === 'network' || reason === 'stream' || reason === 'proxy'
+    ? new ProviderTransportError(reason, error)
+    : undefined
+}
+
 /**
  * Sentinel header that carries a caller-supplied `User-Agent` past Chromium's
  * network stack.
@@ -170,12 +178,8 @@ export const customFetch: FetchFunction = (input: RequestInfo | URL, init?: Requ
     try {
       return await net.fetch(requestTarget, requestInit)
     } catch (error) {
-      if (error instanceof Error && error.name === 'Error' && /^net::ERR_[A-Z0-9_]+$/.test(error.message)) {
-        const reason = classifyErrorCategory({ text: error.message })
-        if (reason === 'network' || reason === 'stream' || reason === 'proxy') {
-          throw new ProviderTransportError(reason, error)
-        }
-      }
+      const transport = error instanceof Error ? toProviderTransportError(error) : undefined
+      if (transport) throw transport
       throw error
     }
   }

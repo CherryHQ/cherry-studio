@@ -12,6 +12,7 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
+import { toProviderTransportError } from '@main/ai/utils/customFetch'
 import { isIncompleteMaxOutputTokensError } from '@shared/utils/errorCategory'
 import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorReporting'
 
@@ -91,15 +92,20 @@ export function nativeOutcomeTerminal(
     case 'aborted':
       return { status: 'paused' }
     case 'failed':
-    case 'unanswered':
+    case 'unanswered': {
+      const outputLimited = input.error?.code === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)
+      const failure = new Error(input.error?.message ?? input.outcome)
+      const transport = outputLimited ? undefined : toProviderTransportError(failure)
       return {
         status: 'error',
-        error: Object.assign(new Error(input.error?.message ?? input.outcome), {
-          reason: input.error?.code,
-          ...((input.error?.code === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)) &&
-            outputLimit)
-        })
+        error:
+          transport ??
+          Object.assign(failure, {
+            reason: input.error?.code,
+            ...(outputLimited && outputLimit)
+          })
       }
+    }
     default:
       return undefined
   }

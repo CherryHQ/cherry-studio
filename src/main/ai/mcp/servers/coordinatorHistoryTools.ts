@@ -99,17 +99,18 @@ async function readHistory(origin: TrustedTurn, args: z.output<typeof read>) {
   } = args
   if ((toolCallId && !messageId) || (messageId && (cursor || limit))) unavailable()
   const { target, head } = historyTarget(origin, sessionId, workId)
+  const source = { source: 'agent' as const, sessionId, sessionName: target.name.trim() }
   const visibility = target.purpose === 'ordinary' ? 'external' : undefined
   if (messageId) {
     const message = messages.getSessionMessage(sessionId, messageId, { visibility, branchHead: head ?? messageId })
-    const evidence = conversationEvidence({ source: 'agent', sessionId, message })
+    const evidence = conversationEvidence({ ...source, message })
     if (!toolCallId) return evidence
     const result = await findPersistedToolOutput(buildAgentSessionTopicId(sessionId), messageId, toolCallId)
     if (historyTarget(origin, sessionId, workId).head !== head) unavailable()
     return { ...evidence, toolResult: result }
   }
   const page = messages.listSessionMessages(sessionId, { branchHead: head, cursor, limit, visibility })
-  return conversationEvidence({ source: 'agent', sessionId, messages: page.items, nextCursor: page.nextCursor })
+  return conversationEvidence({ ...source, messages: page.items, nextCursor: page.nextCursor })
 }
 
 export function createCoordinatorHistoryTools(register: typeof tool) {

@@ -142,7 +142,9 @@ import {
   type MessageStatus,
   type CherryMessagePart,
   coerceSearchRole,
-  type MessageRuntimeStatsInput
+  type MessageRuntimeStatsInput,
+  type ModelSnapshot,
+  withAnsweredModel
 } from '@shared/data/types/message'
 import {
   createScheduledRunReportPart,
@@ -443,6 +445,8 @@ type SaveAgentSessionMessageBaseParams = {
   localSessionCost?: AgentSessionCostSnapshot
   localTurnUsage?: LocalAgentTurnUsage
   nativeContextId?: string
+  /** The real model a routed (Cherry Cloud Auto) turn answered on; recorded in the saved snapshot. */
+  answeredModel?: ModelSnapshot
 }
 
 type SaveAgentSessionMessageParams = SaveAgentSessionMessageBaseParams &
@@ -4044,8 +4048,10 @@ export class AgentSessionMessageService {
         throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
       }
       const updatedAtMs = timestampMs
-      const messageSnapshot =
+      const savedSnapshot =
         message.messageSnapshot === undefined ? existingRow.messageSnapshot : message.messageSnapshot
+      const messageSnapshot =
+        params.answeredModel && savedSnapshot ? withAnsweredModel(savedSnapshot, params.answeredModel) : savedSnapshot
       const stats = mergeMessageRuntimeStats(existingRow.stats, runtimeStats) ?? null
       const delivery = message.delivery === undefined ? existingRow.delivery : message.delivery
       const deliveryStatus = message.deliveryStatus === undefined ? existingRow.deliveryStatus : message.deliveryStatus

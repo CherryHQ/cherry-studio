@@ -234,7 +234,13 @@ describe('personal assistant publication boundaries', () => {
 
     expect(messages.getSessionMessage('ordinary', result.id)).toMatchObject({
       status: 'error',
-      data: { parts: [{ type: 'text', text: marker.internal }, report] }
+      data: {
+        parts: [
+          { type: 'text', text: marker.internal },
+          report,
+          { type: 'data-error', data: { i18nKey: 'turn.orphaned_by_restart', errorSource: 'local' } }
+        ]
+      }
     })
     expect(
       listMessages('ordinary', revisionOf(getSession('ordinary').updatedAt)).items.map(({ messageId }) => messageId)

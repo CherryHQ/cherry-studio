@@ -417,6 +417,11 @@ export class AgentSessionDeliveryService extends BaseService {
     return coordinated ? coordinatorService.nextReceiptTx(tx, sessionId, accepted) : accepted[0]
   }
 
+  /** The user's composer queue keeps priority over accepted cross-Session deliveries. */
+  private hasRunnableComposerFollowups(sessionId: string): boolean {
+    return application.get('ComposerFollowupQueueService').hasRunnableItemsForSession(sessionId)
+  }
+
   private async dispatchOne(
     message: AgentSessionMessageEntity
   ): Promise<'blocked' | 'started' | 'settled' | 'revalidate' | 'stale'> {
@@ -435,7 +440,11 @@ export class AgentSessionDeliveryService extends BaseService {
         outcome = 'blocked'
         return
       }
-      if (manager.hasLiveStream(topicId) || runtime.isSessionBusy(message.sessionId)) {
+      if (
+        manager.hasLiveStream(topicId) ||
+        runtime.isSessionBusy(message.sessionId) ||
+        this.hasRunnableComposerFollowups(message.sessionId)
+      ) {
         outcome = 'blocked'
         return
       }
@@ -488,7 +497,11 @@ export class AgentSessionDeliveryService extends BaseService {
         outcome = 'blocked'
         return
       }
-      if (manager.hasLiveStream(topicId) || runtime.isSessionBusy(message.sessionId)) {
+      if (
+        manager.hasLiveStream(topicId) ||
+        runtime.isSessionBusy(message.sessionId) ||
+        this.hasRunnableComposerFollowups(message.sessionId)
+      ) {
         outcome = 'blocked'
         return
       }
@@ -500,7 +513,7 @@ export class AgentSessionDeliveryService extends BaseService {
       try {
         await runtime.prepareBranch(current.sessionId, current.id)
       } catch (error) {
-        if (runtime.isSessionBusy(message.sessionId)) {
+        if (runtime.isSessionBusy(message.sessionId) || this.hasRunnableComposerFollowups(message.sessionId)) {
           outcome = 'blocked'
           return
         }
@@ -517,7 +530,11 @@ export class AgentSessionDeliveryService extends BaseService {
         outcome = 'blocked'
         return
       }
-      if (manager.hasLiveStream(topicId) || runtime.isSessionBusy(message.sessionId)) {
+      if (
+        manager.hasLiveStream(topicId) ||
+        runtime.isSessionBusy(message.sessionId) ||
+        this.hasRunnableComposerFollowups(message.sessionId)
+      ) {
         outcome = 'blocked'
         return
       }

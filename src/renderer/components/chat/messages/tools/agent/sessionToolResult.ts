@@ -76,11 +76,6 @@ export function isCherrySessionToolResponse(view: ToolCallView): boolean {
   )
 }
 
-export function hasSessionHeaderTarget(view: ToolCallView): boolean {
-  const name = stripCherryBuiltinPrefixes(view.identity.wireName)
-  return name === SESSION_CREATE_TOOL_NAME || name === SESSION_SEND_TOOL_NAME
-}
-
 export function isCherrySessionPart(part: Parameters<typeof projectToolCall>[0]): boolean {
   const view = projectToolCall(part)
   return view !== null && isCherrySessionToolResponse(view)
@@ -234,6 +229,7 @@ export function parseSessionSearchResult(value: unknown): SessionSearchResultSes
 export interface SessionReadResult {
   conversationType: 'agent' | 'assistant'
   sessionId: string
+  sessionName: string
 }
 
 export function parseSessionReadResult(value: unknown): SessionReadResult | undefined {
@@ -241,7 +237,11 @@ export function parseSessionReadResult(value: unknown): SessionReadResult | unde
   if (!isRecord(candidate) || typeof candidate.sessionId !== 'string') return undefined
   // Temporary conversations are ephemeral and have no addressable surface to open.
   if (candidate.source !== 'agent' && candidate.source !== 'topic') return undefined
-  return { conversationType: candidate.source === 'topic' ? 'assistant' : 'agent', sessionId: candidate.sessionId }
+  return {
+    conversationType: candidate.source === 'topic' ? 'assistant' : 'agent',
+    sessionId: candidate.sessionId,
+    sessionName: typeof candidate.sessionName === 'string' ? candidate.sessionName.trim() : ''
+  }
 }
 
 export function getSessionToolTargets(view: ToolCallView): SessionToolTarget[] {
@@ -308,7 +308,7 @@ export function getSessionToolTargets(view: ToolCallView): SessionToolTarget[] {
       kind: 'read',
       renderKey,
       sessionId: result.sessionId,
-      sessionName: ''
+      sessionName: result.sessionName
     }
   ]
 }

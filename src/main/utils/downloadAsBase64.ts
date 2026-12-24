@@ -109,7 +109,7 @@ export function filenameFromContentDisposition(contentDisposition: string | null
   const encodedMatch = /(?:^|;)\s*filename\*=([^;]+)/i.exec(contentDisposition)
   if (encodedMatch?.[1]) {
     const value = encodedMatch[1].trim().replace(/^"|"$/g, '')
-    const encodedFilename = value.includes("''") ? value.slice(value.indexOf("''") + 2) : value
+    const encodedFilename = value.replace(/^[^']*'[^']*'/, '')
     try {
       return decodeURIComponent(encodedFilename)
     } catch {
