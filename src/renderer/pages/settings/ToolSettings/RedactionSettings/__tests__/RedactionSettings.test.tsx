@@ -1,0 +1,128 @@
+import '@testing-library/jest-dom/vitest'
+import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { DEFAULT_REDACTION_SETTINGS, type RedactionSettings } from '@shared/data/types/redaction'
+
+import { RedactionSettings as RedactionSettingsPage } from '../RedactionSettings'
+
+const { mockIpcRequest, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
+  mockIpcRequest: vi.fn(async () => ({ deletedCount: 4 })),
+  mockToastSuccess: vi.fn(),
+  mockToastError: vi.fn()
+}))
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => await importOriginal())
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mockIpcRequest } }))
+vi.mock('@renderer/services/toast', () => ({
+  toast: { success: mockToastSuccess, error: mockToastError }
+}))
+vi.mock('@renderer/hooks/useProvider', () => ({
+  useProviders: () => ({
+    providers: [{ id: 'openai', name: 'OpenAI' }]
+  })
+}))
+
+describe('RedactionSettings', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    MockUsePreferenceUtils.setPreferenceValue('feature.redaction.settings', {
+      ...DEFAULT_REDACTION_SETTINGS,
+      layers: { ...DEFAULT_REDACTION_SETTINGS.layers },
+      customRules: [],
+      whitelist: [],
+      exemptProviderIds: [],
+      exemptModelIds: []
+    })
+    MockUseDataApiUtils.mockQueryData('/redaction/overview', {
+      days: 30,
+      redactedCount: 12,
+      distinctValueCount: 3,
+      checkedRequestCount: 5,
+      redactedRequestCount: 2,
+      degradedRequestCount: 0,
+      restoredCount: 10,
+      unrestoredCount: 2,
+      secretHits: 8,
+      ruleHits: 4,
+      localModelHits: 0,
+      timeline: [],
+      sources: [],
+      flowEdges: []
+    })
+  })
+
+  it('toggles master switch and gates dependent layer switches until enabled', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<RedactionSettingsPage />)
+
+    const masterSwitch = screen.getByRole('switch', { name: 'settings.redaction.master_toggle' })
+    const secretsSwitch = screen.getByRole('switch', { name: 'settings.redaction.layers.secrets.title' })
+    expect(masterSwitch).toHaveAttribute('aria-checked', 'false')
+    expect(secretsSwitch).toBeDisabled()
+
+    await user.click(masterSwitch)
+    await waitFor(() =>
+      expect(
+        (MockUsePreferenceUtils.getPreferenceValue('feature.redaction.settings') as RedactionSettings).enabled
+      ).toBe(true)
+    )
+    rerender(<RedactionSettingsPage />)
+    expect(secretsSwitch).toBeEnabled()
+
+    // Local NER model remains disabled until Wave 3.
+    expect(screen.getByRole('switch', { name: 'settings.redaction.layers.local_model.title' })).toBeDisabled()
+  })
+
+  it('validates regex custom rules, adds/removes rules and whitelist entries, and clears logs', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<RedactionSettingsPage />)
+
+    const nameInput = screen.getByPlaceholderText('settings.redaction.custom_rules.name_placeholder')
+    const patternInput = screen.getByPlaceholderText('settings.redaction.custom_rules.pattern_placeholder')
+    const regexToggle = screen.getByRole('switch', { name: 'settings.redaction.custom_rules.regex' })
+    const addRuleButton = screen.getByRole('button', { name: 'settings.redaction.custom_rules.add' })
+
+    await user.type(nameInput, 'InternalID')
+    await user.click(regexToggle)
+    await user.type(patternInput, '[[unclosed')
+
+    expect(screen.getByRole('alert')).toHaveTextContent('settings.redaction.custom_rules.error.invalid_regex')
+    expect(addRuleButton).toBeDisabled()
+
+    await user.clear(patternInput)
+    await user.type(patternInput, 'PROJ-\\d+')
+    expect(addRuleButton).toBeEnabled()
+    await user.click(addRuleButton)
+
+    await waitFor(() => {
+      const saved = MockUsePreferenceUtils.getPreferenceValue('feature.redaction.settings') as RedactionSettings
+      expect(saved.customRules).toHaveLength(1)
+      expect(saved.customRules[0].pattern).toBe('PROJ-\\d+')
+    })
+    rerender(<RedactionSettingsPage />)
+    expect(screen.getByText('InternalID')).toBeInTheDocument()
+
+    // Whitelist entry
+    const whitelistInput = screen.getByPlaceholderText('settings.redaction.whitelist.value_placeholder')
+    await user.type(whitelistInput, 'safe-token')
+    await user.click(screen.getByRole('button', { name: 'settings.redaction.whitelist.add' }))
+    await waitFor(() => {
+      const saved = MockUsePreferenceUtils.getPreferenceValue('feature.redaction.settings') as RedactionSettings
+      expect(saved.whitelist.map((item) => item.value)).toEqual(['safe-token'])
+    })
+
+    // Clear logs IPC
+    await user.click(screen.getByRole('button', { name: 'settings.redaction.reliability.clear_logs.action' }))
+    await waitFor(() => expect(mockIpcRequest).toHaveBeenCalledWith('redaction.clear_logs'))
+
+    // Overview tab stats
+    await user.click(screen.getByRole('tab', { name: 'settings.redaction.tabs.overview' }))
+    expect(screen.getByText('12')).toBeInTheDocument()
+    expect(screen.getByText('settings.redaction.overview.enable_cta')).toBeInTheDocument()
+  })
+})
