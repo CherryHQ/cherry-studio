@@ -130,6 +130,8 @@ export async function mcpImportAtomicBatch(app: RegressionApp, page: Page, testI
     })
 
     await test.step('2) Import a batch that starts with a new server and then repeats server A', async () => {
+      // The success toast of step 1 auto-dismisses after ~3 s; let it disappear so the recorder only sees this step.
+      await expect(page.locator('[aria-label="notifications"] [role="status"]')).toHaveCount(0)
       toasts = await recordToasts(page)
       current = await openImport()
       await submit(current, jsonConfig([names.blocked, names.existing]))

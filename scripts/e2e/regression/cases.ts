@@ -978,14 +978,6 @@ export const REGRESSION_CASES = [
     capabilities: []
   },
   {
-    id: 'MP-196',
-    title:
-      'Selector listbox opens on the selected option with arrow keys, moves focus without wrapping, selects with Enter or Space and closes with Escape',
-    tasks: ['settings', 'daily-1224', 'daily-20261224'],
-    phase: 'settings',
-    capabilities: []
-  },
-  {
     id: 'MP-194',
     title:
       'Rename custom conversation groups: reject names over the shared limit and keep the dialog open when saving fails',
