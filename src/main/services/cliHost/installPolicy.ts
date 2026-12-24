@@ -11,11 +11,35 @@ import { traeCli, traeInstall } from '@cherrystudio/agent-runtime-trae-acp/cli'
 import { vibeCli, vibeInstall } from '@cherrystudio/agent-runtime-vibe-acp/cli'
 import type { CliInstaller, CliInstallPlan, CliSelfUpgrade } from '@cherrystudio/agent-runtime/cli'
 
+const makiInstaller = {
+  executable: 'maki',
+  script(platform) {
+    return platform === 'win32'
+      ? {
+          manager: 'script',
+          command: 'powershell.exe',
+          args: [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            "$ErrorActionPreference = 'Stop'; irm https://maki.sh/install.ps1 | iex"
+          ]
+        }
+      : {
+          manager: 'script',
+          command: 'bash',
+          args: ['-o', 'pipefail', '-c', 'curl -fsSL https://maki.sh/install.sh | sh']
+        }
+  },
+  removal: { kind: 'file', identity: /\bmaki\b/i }
+} satisfies CliInstaller
+
 export const presetInstallRecipe: ReadonlyMap<string, (platform: string) => CliInstallPlan | undefined> = new Map<
   string,
   (platform: string) => CliInstallPlan | undefined
 >([
   [kiroCli.id, kiroInstaller.script],
+  ['maki', makiInstaller.script],
   [traeCli.id, traeInstall],
   [vibeCli.id, vibeInstall]
 ])
@@ -27,6 +51,10 @@ export const cliInstallers: ReadonlyMap<string, CliInstaller & { file?: () => st
   [
     kiroInstaller.executable,
     { ...kiroInstaller, file: () => application.getPath('external.acp.bin', kiroInstaller.executable) }
+  ],
+  [
+    makiInstaller.executable,
+    { ...makiInstaller, file: () => application.getPath('external.acp.bin', makiInstaller.executable) }
   ],
   [
     antigravityInstaller.executable,

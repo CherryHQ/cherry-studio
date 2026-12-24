@@ -574,6 +574,22 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
         })
       }
     }
+  ],
+  [
+    'maki',
+    {
+      // Maki titles an MCP approval `<server>.<tool>: <input JSON>`, and a subagent's `<its name>: <tool>: <input>`.
+      automationName(name) {
+        const tool = /^automation\.(js|reset): \{/.exec(name)?.[1]
+        return tool && 'mcp__automation__' + tool
+      },
+      protocol: {
+        bind: () => ({
+          // Besides compact, Maki only lists custom commands and MCP prompts, and those start a model turn.
+          describeCommand: ({ name }) => (name === 'compact' ? { argsAsMessage: true } : { submitAsMessage: true })
+        })
+      }
+    }
   ]
 ])
 
