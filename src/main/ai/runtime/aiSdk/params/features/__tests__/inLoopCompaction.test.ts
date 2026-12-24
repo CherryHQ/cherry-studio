@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type * as AiCore from '@cherrystudio/ai-core'
 import type * as TextTokenizer from '@main/ai/tokens/textTokenizer'
+import type { CompactionAnchorData } from '@shared/ai/compaction'
 
 const compactModelMessages = vi.fn()
 vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
@@ -594,6 +595,120 @@ describe('inLoopCompactionFeature', () => {
       }
     ]
     expect(await prepareStep({ messages, steps } as any)).toBeUndefined()
+  })
+
+  // Tool schemas and the system prompt are sent with the request but are not in `messages`.
+  // Only the provider's usage shows them.
+  describe('prompt overhead outside the messages (#28923)', () => {
+    const withEvents = (contextWindow: number) => {
+      const events: CompactionAnchorData[] = []
+      const s = scope({ chatId: 'topic-1', contextWindow })
+      s.compactionSink = (_id: string, data: CompactionAnchorData) => events.push(data)
+      return { events, prepareStep: getPrepareStep(s) }
+    }
+
+    /** Same result shape as the real fold: a summary, then the recent turns unchanged. */
+    const foldInto = (summaryTokens: number) => {
+      compactModelMessages.mockReset()
+      compactModelMessages.mockImplementation(
+        async (messages: ModelMessage[], _model: unknown, { keepRecentTurns }: { keepRecentTurns: number }) => {
+          let start = messages.length
+          for (let turn = 0; turn < keepRecentTurns && start > 0; turn++) {
+            start--
+            while (start > 0 && messages[start].role === 'tool') start--
+          }
+          return start === 0 ? messages : [userMessage(summaryTokens), ...messages.slice(start)]
+        }
+      )
+    }
+
+    it('drops a fold whose summary is larger than the messages it replaces', async () => {
+      foldInto(800)
+      const { events, prepareStep } = withEvents(12_288)
+      const messages = [userMessage(300), assistantMessage(100), toolMessage(6_000)]
+      const steps = stepsWithUsage({ inputTokens: 11_479, outputTokens: 128, totalTokens: 11_607 })
+
+      const result = await prepareStep({ messages, steps } as any)
+
+      expect(result).toBeUndefined()
+      expect(events.map((event) => event.status)).toEqual(['compacting', 'skipped'])
+      expect(events[1]).not.toHaveProperty('postTokens')
+    })
+
+    it('does not summarize again until a fold can free more than the last summary cost', async () => {
+      foldInto(800)
+      const { prepareStep } = withEvents(CONTEXT_WINDOW)
+      // System prompt and tools cost 82k, so every step is over the 80k trigger.
+      const usage = (messageTokens: number) =>
+        stepsWithUsage({ inputTokens: 82_000 + messageTokens, outputTokens: 0, totalTokens: 82_000 + messageTokens })
+      const messages = [userMessage(300), assistantMessage(100), toolMessage(50)]
+
+      await prepareStep({ messages, steps: usage(400) } as any)
+      messages.push(assistantMessage(100), toolMessage(6_000))
+      await prepareStep({ messages, steps: usage(550) } as any)
+      expect(compactModelMessages).toHaveBeenCalledOnce()
+
+      // The 6k result is now an older turn, so a fold can free it.
+      messages.push(assistantMessage(100), toolMessage(50))
+      const result = await prepareStep({ messages, steps: usage(6_650) } as any)
+      expect(compactModelMessages).toHaveBeenCalledTimes(2)
+      expect(result?.messages).toEqual([userMessage(800), ...messages.slice(-2)])
+    })
+
+    it('reports tokens before and after a fold on the same basis', async () => {
+      foldInto(100)
+      const { events, prepareStep } = withEvents(CONTEXT_WINDOW)
+      const messages = [userMessage(10_000), assistantMessage(100), toolMessage(31_000)]
+      const steps = stepsWithUsage({ inputTokens: 59_900, outputTokens: 100, totalTokens: 60_000 })
+
+      await prepareStep({ messages, steps } as any)
+
+      const done = events[1]
+      expect(done.status).toBe('done')
+      // The fold replaces 10k of messages. About 50k is not in the messages and stays.
+      expect(done.preTokens! - done.postTokens!).toBeGreaterThan(9_000)
+      expect(done.preTokens! - done.postTokens!).toBeLessThan(11_000)
+    })
+
+    it('uses the provider usage again on the steps after a fold', async () => {
+      foldInto(100)
+      const { prepareStep } = withEvents(CONTEXT_WINDOW)
+      const messages = [userMessage(10_000), assistantMessage(100), toolMessage(31_000)]
+      await prepareStep({
+        messages,
+        steps: stepsWithUsage({ inputTokens: 59_900, outputTokens: 100, totalTokens: 60_000 })
+      } as any)
+
+      expect(compactModelMessages).toHaveBeenCalledOnce()
+
+      // The next prompt is ~93k, over the 80k trigger. Its messages alone are only ~43k.
+      messages.push(assistantMessage(100), toolMessage(12_000))
+      await prepareStep({
+        messages,
+        steps: stepsWithUsage({ inputTokens: 81_000, outputTokens: 100, totalTokens: 81_100 })
+      } as any)
+
+      expect(compactModelMessages).toHaveBeenCalledTimes(2)
+    })
+
+    it('keeps fewer recent turns when the overhead leaves less room for messages', async () => {
+      const messages = Array.from({ length: 30 }, (_, i) => (i % 2 === 0 ? userMessage(1000) : assistantMessage(1000)))
+      const keptWith = async (totalTokens: number) => {
+        foldInto(100)
+        const { prepareStep } = withEvents(CONTEXT_WINDOW)
+        await prepareStep({
+          messages,
+          steps: stepsWithUsage({ inputTokens: totalTokens - 1000, outputTokens: 1000, totalTokens })
+        } as any)
+        return compactModelMessages.mock.calls[0][2].keepRecentTurns
+      }
+
+      // The messages are ~30k, so the overhead is ~51k and ~65k.
+      const moderate = await keptWith(81_000)
+      const heavy = await keptWith(95_000)
+      expect(moderate).toBeLessThan(15)
+      expect(heavy).toBeLessThan(moderate)
+    })
   })
 })
 

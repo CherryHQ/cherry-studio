@@ -84,7 +84,7 @@ function estimateMessageTokens(message: ModelMessage, dialect: TokenDialect): nu
 }
 
 /**
- * Token estimate for the about-to-send prompt — usage-first, tokenx fallback.
+ * Token count for the about-to-send prompt, anchored on the provider's usage.
  *
  * `prepareStep` fires BEFORE the current step's provider call, so the freshest
  * real number is the LAST completed step's `usage.totalTokens` (= that step's
@@ -92,18 +92,18 @@ function estimateMessageTokens(message: ModelMessage, dialect: TokenDialect): nu
  * step's assistant message; the only thing in the current prompt it does NOT
  * cover is what was appended afterwards — the tool results from that step. So we
  * anchor on the real total and tokenx-estimate just that trailing delta, mirroring
- * the turn-start trigger. When no trustworthy usage exists — step 0 (no prior
- * step), or a provider that omits `inputTokens` / reports output-only totals —
- * fall back to a full tokenx pass over the prompt.
+ * the turn-start trigger. Returns `undefined` when no trustworthy usage exists —
+ * step 0 (no prior step), or a provider that omits `inputTokens` / reports
+ * output-only totals — so the caller falls back to a tokenx pass over the messages.
  */
-function estimatePromptTokens(
+function anchoredPromptTokens(
   messages: ModelMessage[],
   steps: ReadonlyArray<{ usage: LanguageModelUsage; providerMetadata?: SharedV3ProviderMetadata }> | undefined,
   dialect: TokenDialect
-): number {
+): number | undefined {
   const step = steps?.at(-1)
   const anchor = step ? getContextTokens(step.usage, step.providerMetadata) : undefined
-  if (anchor === undefined) return estimateModelMessages(messages, dialect)
+  if (anchor === undefined) return undefined
   // Delta = messages appended after the last assistant output (this step's tool results).
   let lastAssistant = -1
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -112,7 +112,7 @@ function estimatePromptTokens(
       break
     }
   }
-  if (lastAssistant === -1) return estimateModelMessages(messages, dialect)
+  if (lastAssistant === -1) return undefined
   return anchor + estimateModelMessages(messages.slice(lastAssistant + 1), dialect)
 }
 
@@ -124,6 +124,14 @@ function estimatePromptTokens(
  * Always keeps at least one turn so the tail is never emptied.
  */
 export function computeKeepRecentTurns(messages: ModelMessage[], keepBudget: number, dialect: TokenDialect): number {
+  return planRecentTurns(messages, keepBudget, dialect).keepRecentTurns
+}
+
+function planRecentTurns(
+  messages: ModelMessage[],
+  keepBudget: number,
+  dialect: TokenDialect
+): { keepRecentTurns: number; keptTokens: number } {
   let acc = 0
   let turns = 0
   let i = messages.length - 1
@@ -143,7 +151,7 @@ export function computeKeepRecentTurns(messages: ModelMessage[], keepBudget: num
     turns += 1
     if (acc >= keepBudget) break
   }
-  return Math.max(turns, 1)
+  return { keepRecentTurns: Math.max(turns, 1), keptTokens: acc }
 }
 
 export const inLoopCompactionFeature: RequestFeature = {
@@ -262,8 +270,7 @@ export const inLoopCompactionFeature: RequestFeature = {
       )
     )
     const trigger = Math.floor((inputRoom * scope.contextSettings.compress.thresholdPercent) / 100)
-    const keepBudget = Math.floor(trigger * CONTEXT_COMPACT_KEEP_BUDGET_OF_TRIGGER)
-    // The trigger/keep budgets above belong to the REQUEST model (they describe
+    // The trigger above and the keep budget below belong to the REQUEST model (they describe
     // the chat history it must fit), but the summarize call is issued against
     // the compressor, so its own budget must come from the compressor's window.
     // With an 8k compressor on a 128k chat, sizing by the chat window overflows
@@ -289,6 +296,8 @@ export const inLoopCompactionFeature: RequestFeature = {
     // A compressor that keeps failing (bad key, exhausted quota, dead endpoint)
     // must not re-fail on every step; one failure disables it for this request.
     let compactionDisabled = false
+    // Size of the newest summary: a fold that frees less than this is not worth another call.
+    let lastSummaryTokens = 0
     return {
       prepareStep: async ({ messages, steps }) => {
         const candidate = foldCache
@@ -297,16 +306,25 @@ export const inLoopCompactionFeature: RequestFeature = {
         if (compactionDisabled) return foldCache ? { messages: candidate } : undefined
         // Compact only when strictly over the trigger (`<=` is a no-op), matching the
         // turn-start comparison so the two paths never disagree at estimate === trigger.
-        // Once a fold is active the usage anchor covers the ORIGINAL prompt and would
-        // overstate the compacted candidate, so estimate the candidate directly then.
-        const estimate = foldCache
+        // The last step was sent the folded view, so its usage also anchors a folded candidate.
+        const anchored = anchoredPromptTokens(candidate, steps, dialect)
+        if (anchored !== undefined && anchored <= trigger) return foldCache ? { messages: candidate } : undefined
+        const candidateTokens = foldCache
           ? foldCache.prefixTokens + estimateModelMessages(messages.slice(foldCache.consumedCount), dialect)
-          : estimatePromptTokens(messages, steps, dialect)
+          : estimateModelMessages(messages, dialect)
+        const estimate = anchored ?? candidateTokens
         if (estimate <= trigger) {
           // A previously folded view that still fits is served as-is — zero LLM calls.
           return foldCache ? { messages: candidate } : undefined
         }
-        const keepRecentTurns = computeKeepRecentTurns(candidate, keepBudget, dialect)
+        // System prompt and tool schemas are only visible in the usage. A fold cannot remove them.
+        const overheadTokens = Math.max(0, estimate - candidateTokens)
+        const keepBudget = Math.floor(Math.max(0, trigger - overheadTokens) * CONTEXT_COMPACT_KEEP_BUDGET_OF_TRIGGER)
+        const { keepRecentTurns, keptTokens } = planRecentTurns(candidate, keepBudget, dialect)
+        // With a large overhead every step can stay over the trigger. Do not pay for a summary each time.
+        if (lastSummaryTokens > 0 && candidateTokens - keptTokens < 2 * lastSummaryTokens) {
+          return foldCache ? { messages: candidate } : undefined
+        }
         // Same budgeting as the turn-start path: the summarize call is itself a
         // window-bound request, so cap its input and size its output from the
         // window instead of a fixed constant.
@@ -367,7 +385,13 @@ export const inLoopCompactionFeature: RequestFeature = {
           compacted = omitCompactedAnthropicThinking(compacted)
         }
         const completedAt = new Date().toISOString()
-        const postTokens = estimateModelMessages(compacted, dialect)
+        const compactedTokens = estimateModelMessages(compacted, dialect)
+        lastSummaryTokens = Math.max(0, compactedTokens - keptTokens)
+        // A summary can be larger than the few messages it replaces. Sending it can cause the overflow.
+        if (compactedTokens >= candidateTokens) {
+          scope.compactionSink?.(anchorId, { status: 'skipped', phase: 'in-loop', startedAt, completedAt })
+          return foldCache ? { messages: candidate } : undefined
+        }
         scope.compactionSink?.(anchorId, {
           status: 'done',
           phase: 'in-loop',
@@ -375,10 +399,10 @@ export const inLoopCompactionFeature: RequestFeature = {
           completedAt,
           durationMs: Date.parse(completedAt) - Date.parse(startedAt),
           preTokens: estimate,
-          postTokens,
+          postTokens: overheadTokens + compactedTokens,
           foldedCount: Math.max(0, candidate.length - compacted.length)
         })
-        foldCache = { consumedCount: messages.length, compactedPrefix: compacted, prefixTokens: postTokens }
+        foldCache = { consumedCount: messages.length, compactedPrefix: compacted, prefixTokens: compactedTokens }
         return { messages: compacted }
       }
     }
