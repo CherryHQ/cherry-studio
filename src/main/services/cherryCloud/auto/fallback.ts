@@ -52,7 +52,7 @@ export function classifyAutoFailure(failure: unknown): AutoFallbackKind | null {
   if (error.statusCode !== undefined && TERMINAL_STATUSES.has(error.statusCode)) return null
   // A Cherry code decides next; upstream status codes count only when the response carries none.
   const code = cherryErrorCode(error)
-  if (code !== undefined) return KIND_BY_CODE[code] ?? null
+  if (code !== undefined) return Object.hasOwn(KIND_BY_CODE, code) ? KIND_BY_CODE[code] : null
   switch (error.statusCode) {
     case 500:
     case 502:
