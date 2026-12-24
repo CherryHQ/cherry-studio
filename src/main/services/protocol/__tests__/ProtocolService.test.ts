@@ -676,7 +676,9 @@ print(json.dumps([argv[i].decode("utf-8") for i in range(argc.value)]))
       ],
       { input: writeFileMock.mock.calls[0][1], encoding: 'utf8' }
     )
-    if (parsed.error?.code === 'ENOENT' || parsed.status === 77) context.skip('Python or GLib is unavailable')
+    if ((parsed.error && 'code' in parsed.error && parsed.error.code === 'ENOENT') || parsed.status === 77) {
+      context.skip('Python or GLib is unavailable')
+    }
     expect(parsed.status, parsed.stderr).toBe(0)
     expect(JSON.parse(parsed.stdout)).toEqual([appImagePath.replaceAll('%', '%%'), '%U'])
   })
