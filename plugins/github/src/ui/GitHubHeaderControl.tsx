@@ -396,7 +396,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
       <div data-testid="github-overview-actions" className="w-full space-y-2">
         <div className="space-y-0.5">
           <div className="flex items-center justify-between gap-1.5">
-            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span className="flex min-w-0 flex-1 items-center gap-2">
               <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
               <span title={status.branch ?? 'HEAD'} className="truncate text-xs font-medium text-foreground">
                 {status.branch ?? 'HEAD'}
@@ -435,7 +435,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
             </div>
           </div>
           {subtitleText && (
-            <div title={subtitleText} className="truncate pl-5 text-[11px] text-muted-foreground">
+            <div title={subtitleText} className="truncate text-[11px] text-muted-foreground">
               {subtitleText}
             </div>
           )}

@@ -329,15 +329,9 @@ export const SelectedModelsTrigger = ({
               </span>
             </>
           )}
-          <ChevronDown
-            size={compactLabel ? 13 : 14}
-            aria-hidden
-            className={cn(
-              'text-muted-foreground',
-              compactLabel && 'group-data-[composer-model-icon-only]/composer:hidden',
-              iconOnly && hasVisibleTriggerIcon && 'hidden'
-            )}
-          />
+          {!compactLabel && !(iconOnly && hasVisibleTriggerIcon) && (
+            <ChevronDown size={14} aria-hidden className="text-muted-foreground" />
+          )}
         </Button>
       </PopoverAnchor>
       {canShowSelectionPopover ? (

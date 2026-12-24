@@ -1,4 +1,6 @@
 import { applyReasoningModelMaxTokensConversion } from '@cherrystudio/ai-sdk-provider'
+import { t } from '@main/i18n'
+import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 
 import { isCustomProviderNamespace } from '../../../utils/options'
 import { applyChatBodyRetry } from '../retry/chatBodyRetry'
@@ -37,13 +39,17 @@ export function selectCustomBodyParameters(
 export function createCustomParamsFetch(
   innerFetch: typeof globalThis.fetch,
   customParams: Record<string, unknown>,
-  chatCompletions = false
+  chatCompletions = false,
+  endpointType?: EndpointType
 ): typeof globalThis.fetch {
   const hasCustomParams = Object.keys(customParams).length > 0
   if (!chatCompletions && !hasCustomParams) return innerFetch
 
   const serializedCustomParams = JSON.stringify(customParams) ?? '{}'
-  const cacheKey = chatCompletions ? `chat:${serializedCustomParams}` : serializedCustomParams
+  const endpointScope = endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? 'anthropic:' : ''
+  const cacheKey = chatCompletions
+    ? `chat:${endpointScope}${serializedCustomParams}`
+    : `${endpointScope}${serializedCustomParams}`
   let cachedByParams = customParamsFetchCache.get(innerFetch)
   if (!cachedByParams) {
     cachedByParams = new Map()
@@ -72,7 +78,7 @@ export function createCustomParamsFetch(
       if (isRecord(body)) {
         let merged = { ...customParamsSnapshot, ...body }
         if (chatCompletions) {
-          if (merged.max_completion_tokens != null || customParamsSnapshot.max_tokens != null) {
+          if (merged.max_tokens != null) {
             merged = applyReasoningModelMaxTokensConversion(merged)
           }
           applyChatBodyRetry(merged)
@@ -84,6 +90,18 @@ export function createCustomParamsFetch(
           ) {
             delete merged.tool_choice
           }
+        }
+        const thinking = merged.thinking
+        if (
+          endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+          Object.hasOwn(merged, 'thinking') &&
+          isRecord(thinking) &&
+          thinking.type === 'adaptive' &&
+          Object.hasOwn(thinking, 'budget_tokens')
+        ) {
+          const error = new Error(t('error.adaptive_thinking_budget'))
+          error.name = 'InvalidAdaptiveThinkingBudgetError'
+          throw error
         }
         return innerFetch(input, {
           ...init,

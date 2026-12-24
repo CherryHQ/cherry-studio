@@ -53,6 +53,7 @@ function task(status: ScheduledTaskListItem['status'], index = 0): ScheduledTask
     workspace: { type: 'system' },
     reuseSession: false,
     reuseSessionId: null,
+    reuseRevision: 0,
     enabled: status === 'active',
     status,
     createdAt: '2026-01-01T00:00:00Z',
@@ -240,6 +241,18 @@ it.each([
   expect(router.state.location.search).toMatchObject({ taskId: `${status}-0` })
 })
 
+it('opens task editing from More instead of a separate toolbar button', async () => {
+  const user = userEvent.setup()
+  await openPage()
+  await user.click(await screen.findByRole('button', { name: /active task 0 Owner/ }))
+  const more = await screen.findByRole('button', { name: en['common.more'] })
+  expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+  await user.click(more)
+  await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+  const dialog = within(await screen.findByRole('dialog', {}, { timeout: 5000 }))
+  expect(dialog.getByRole('textbox', { name: /Name/ })).toHaveValue('active task 0')
+})
+
 it('shows the stored result or failure of runs whose conversations are gone, as plain text', async () => {
   const { router } = await openPage()
   await act(async () => router.navigate({ to: '/app/scheduled-tasks', search: { taskId: 'completed-0' } }))
@@ -278,7 +291,7 @@ it('keeps the open session title in sync across name-only edits and reopening', 
   })
 
   await user.click(await screen.findByRole('button', { name: /active task 0 Owner/ }))
-  await user.click(await screen.findByRole('button', { name: 'Open session' }))
+  await user.click(await screen.findByRole('button', { name: en['scheduledTasks.detail.openConversation'] }))
   const session = await screen.findByText('bound-session')
   expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(bound.name)
   for (const name of ['Report A', 'Report B']) {
@@ -300,6 +313,6 @@ it('keeps the open session title in sync across name-only edits and reopening', 
   }
 
   await user.click(screen.getByRole('button', { name: 'Back' }))
-  await user.click(await screen.findByRole('button', { name: 'Open session' }))
+  await user.click(await screen.findByRole('button', { name: en['scheduledTasks.detail.openConversation'] }))
   expect(await screen.findByRole('heading', { level: 1, name: 'Report B' })).toBeVisible()
 })

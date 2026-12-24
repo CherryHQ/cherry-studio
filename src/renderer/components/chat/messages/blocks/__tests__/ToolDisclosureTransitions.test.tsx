@@ -1,5 +1,5 @@
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import i18n from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -21,7 +21,15 @@ afterEach(() => invalidateCachedMessageUiStates([id, 'previous']))
 
 function tree(
   parts: CherryMessagePart[],
-  { background = false, beforeSteer = false, earlier = false, offscreen = false, live = true } = {}
+  {
+    background = false,
+    beforeSteer = false,
+    earlier = false,
+    offscreen = false,
+    live = true,
+    expandLiveToolSteps = true,
+    thoughtAutoCollapse = defaultMessageRenderConfig.thoughtAutoCollapse
+  } = {}
 ) {
   const message = {
     id,
@@ -49,7 +57,12 @@ function tree(
       overscan: 0,
       loadOlderDelayMs: 0,
       loadingResetDelayMs: 0,
-      renderConfig: { ...defaultMessageRenderConfig, expandLiveToolSteps: true, keepIntermediateAssistantText: true },
+      renderConfig: {
+        ...defaultMessageRenderConfig,
+        expandLiveToolSteps,
+        thoughtAutoCollapse,
+        keepIntermediateAssistantText: true
+      },
       getMessageActivityState: (row) => ({
         isProcessing: row.status === 'pending',
         isStreamTarget: row.status === 'pending',
@@ -100,7 +113,7 @@ const read = {
   output: 'data'
 } as CherryMessagePart
 
-it('groups annotated reads in projected history and keeps all files accessible', async () => {
+it('renders annotated reads directly in projected history without intent or secondary folding', async () => {
   const parts = [
     read,
     { ...read, toolCallId: 'other', input: { file_path: 'other.ts', intent: 'Compare versions' } }
@@ -109,9 +122,7 @@ it('groups annotated reads in projected history and keeps all files accessible',
   try {
     render(<ProjectionReaderProvider reader={reader}>{tree(parts, { live: false })}</ProjectionReaderProvider>)
     fireEvent.click(screen.getByTestId('completed-process-trigger'))
-    const trigger = screen.getByTestId('explore-tool-fold-trigger')
-    expect(trigger).toHaveAttribute('aria-expanded', 'false')
-    fireEvent.click(trigger)
+    expect(screen.queryByTestId('explore-tool-fold-trigger')).toBeNull()
     expect(await screen.findByText('test.ts', { selector: 'span' })).toBeVisible()
     expect(await screen.findByText('other.ts', { selector: 'span' })).toBeVisible()
     expect(screen.queryByText('Compare versions')).toBeNull()
@@ -143,11 +154,13 @@ it('keeps the terminal reading position and displayed output when a running comm
   const output = Array.from({ length: 60 }, (_, index) => 'download test ' + index).join('\n')
   const parts = [{ ...shell, output } as CherryMessagePart, read]
   const { rerender } = render(tree(parts))
-  const trigger = () => screen.getByText('pnpm test').closest('button')!
+  const row = () => screen.getByText('pnpm test').closest<HTMLElement>('[data-block-id]')!
+  const trigger = () =>
+    within(row()).getByRole('button', { name: (name) => name.includes(i18n.t('message.tools.activity.projectChecks')) })
   await screen.findByText('pnpm test')
   fireEvent.click(trigger())
   expect(trigger()).toHaveAttribute('aria-expanded', 'true')
-  const viewport = () => trigger().closest('[data-block-id]')!.querySelector<HTMLElement>('[data-stream-text] > div')!
+  const viewport = () => row().querySelector<HTMLElement>('[data-stream-text] [data-slot="scroll-area-viewport"]')!
   // Give both terminal mounts the same scroll range in jsdom.
   using height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
   height.mockReturnValue(240)
@@ -278,4 +291,76 @@ it('keeps an addressed session shortcut after a steer until its group opens', as
   } finally {
     stop()
   }
+})
+
+it('shows only the latest single-line row when live groups start collapsed and auto-locks open on detail click', async () => {
+  const runningShell = {
+    ...shell,
+    output: 'first line\nsecond line\nstreaming tail'
+  } as CherryMessagePart
+  const followUpRead = { ...read, toolCallId: 'read-2', input: { file_path: 'next.ts' } } as CherryMessagePart
+  const { rerender } = render(tree([read, runningShell], { expandLiveToolSteps: false, live: true }))
+
+  const header = screen.getByTestId('live-tool-group-header')
+  expect(header).toHaveAttribute('aria-expanded', 'false')
+  expect(header).not.toHaveTextContent(i18n.t('message.tools.labels.bash'))
+
+  const latestRow = screen.getByTestId('live-process-latest-row')
+  expect(within(latestRow).getByText('pnpm test')).toBeVisible()
+  expect(within(latestRow).queryByText('test.ts')).toBeNull()
+  expect(within(latestRow).queryByText(/streaming tail/)).toBeNull()
+
+  fireEvent.click(within(latestRow).getByRole('button'))
+  expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.queryByTestId('live-process-latest-row')).toBeNull()
+  expect(await screen.findByText('test.ts', { selector: 'span' })).toBeVisible()
+  expect(screen.getByTestId('collapse-content-Bash')).toBeVisible()
+
+  rerender(tree([read, runningShell, followUpRead], { expandLiveToolSteps: false, live: true }))
+  expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+  expect(await screen.findByText('next.ts', { selector: 'span' })).toBeVisible()
+
+  rerender(
+    tree([read, { ...runningShell, preliminary: false } as CherryMessagePart, followUpRead], {
+      expandLiveToolSteps: false,
+      live: false
+    })
+  )
+  expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByTestId('collapse-content-Bash')).toBeVisible()
+})
+
+it('keeps a latest ThinkingBlock single-line in collapsed live preview and locks open on click even when thoughtAutoCollapse is false', async () => {
+  const reasoning = {
+    type: 'reasoning',
+    text: 'Inspecting the failing test output in detail.',
+    state: 'streaming'
+  } as CherryMessagePart
+  render(tree([read, reasoning], { expandLiveToolSteps: false, thoughtAutoCollapse: false, live: true }))
+
+  expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
+  const latestRow = screen.getByTestId('live-process-latest-row')
+  const thoughtTrigger = within(latestRow).getByRole('button')
+  expect(thoughtTrigger).toHaveAttribute('aria-expanded', 'false')
+
+  fireEvent.click(thoughtTrigger)
+  expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.queryByTestId('live-process-latest-row')).toBeNull()
+  expect(await screen.findByText('test.ts', { selector: 'span' })).toBeVisible()
+})
+
+it('does not lock an outer mixed process group open when thoughtAutoCollapse toggles while live steps are expanded', () => {
+  const reasoning = {
+    type: 'reasoning',
+    text: 'Checking config before reading.',
+    state: 'done'
+  } as CherryMessagePart
+  const { rerender } = render(
+    tree([reasoning, read], { expandLiveToolSteps: true, thoughtAutoCollapse: true, live: true })
+  )
+  expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+
+  rerender(tree([reasoning, read], { expandLiveToolSteps: true, thoughtAutoCollapse: false, live: true }))
+  rerender(tree([reasoning, read], { expandLiveToolSteps: true, thoughtAutoCollapse: false, live: false }))
+  expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
 })

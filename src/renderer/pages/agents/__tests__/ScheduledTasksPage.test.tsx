@@ -6,6 +6,7 @@ import i18next from 'i18next'
 import { Activity, type ComponentProps, type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { ScheduledRunReportCard } from '@renderer/components/chat/messages/blocks/ScheduledRunReportCard'
 import type ConversationShell from '@renderer/components/chat/shell/ConversationShell'
 import { CommandProvider } from '@renderer/components/command/CommandProvider'
 import { dataApiService } from '@renderer/data/DataApiService'
@@ -48,11 +49,25 @@ vi.mock('@renderer/hooks/agent/useTasks', () => ({
   useUpdateTask: () => ({ updateTask: vi.fn() }),
   useDeleteTask: () => ({ deleteTask: vi.fn() })
 }))
+vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({ useMessageListActions: () => ({}) }))
 vi.mock('../AgentConversation', () => ({
   default: ({ sessionId, initialMessageId }: { sessionId: string; initialMessageId?: string }) => (
     <section aria-label="Embedded conversation">
       {sessionId}/{initialMessageId ?? 'latest'}
       <textarea aria-label="Follow-up draft" />
+      {initialMessageId && (
+        <ScheduledRunReportCard
+          message={{
+            id: 'original',
+            role: 'user',
+            topicId: sessionId,
+            createdAt: '2026-01-01T00:00:00Z',
+            status: 'success'
+          }}
+          delivery={undefined}
+          scheduledRun={{ taskId: 'task', runId: 'older-run', firedAt: '2026-01-01T00:00:00Z' }}
+        />
+      )}
     </section>
   )
 }))
@@ -139,7 +154,9 @@ it('opens a report at its message and a failed run at its retained process', asy
   )
 
   expect(screen.getByLabelText(i18next.t('scheduledTasks.recent.unread', { count: 2 }))).toHaveTextContent('2')
-  expect(await screen.findByText('Model request timed out')).toBeInTheDocument()
+  // The row names the cause in the interface language; the raw error waits in the process dialog.
+  expect(await screen.findByText(i18next.t('error.diagnosis.network'))).toBeInTheDocument()
+  expect(screen.queryByText('Model request timed out')).not.toBeInTheDocument()
   const user = userEvent.setup()
   const report = screen.getByRole('button', {
     name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`)
@@ -190,6 +207,7 @@ function task() {
     workspace: { type: 'system' },
     reuseSession: false,
     reuseSessionId: null,
+    reuseRevision: 0,
     timeoutMinutes: 5,
     channelIds: [],
     enabled: true,
@@ -211,6 +229,14 @@ function renderTaskTab() {
   )
   const { rerender } = renderPage(page())
   return {
+    hide() {
+      state.active = false
+      rerender(page())
+    },
+    show() {
+      state.active = true
+      rerender(page())
+    },
     switchAwayAndBack() {
       state.active = false
       rerender(page())
@@ -244,6 +270,14 @@ async function openBoundSession() {
   return { tab, open, user }
 }
 
+it('opens the bound conversation in place before the first run and returns to the empty history', async () => {
+  const { user } = await openBoundSession()
+  expectNoNewTab()
+  await user.click(screen.getByRole('button', { name: i18next.t('common.back') }))
+  expect(await screen.findByText(i18next.t('scheduledTasks.recent.empty'))).toBeVisible()
+  expectNoNewTab()
+})
+
 it('returns to the paused task immediately after saving New session and stays there across tab switches', async () => {
   const { tab, open } = await openBoundSession()
   const back = { name: i18next.t('common.back') }
@@ -272,6 +306,19 @@ it('returns to the paused task immediately after saving New session and stays th
   expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
 })
 
+it.each([false, true])(
+  'stays on details after hidden rebinding, observing intermediate data: %s',
+  async (observeUnbinding) => {
+    const { tab } = await openBoundSession()
+    tab.hide()
+    if (observeUnbinding) tab.updateTask({ reuseSession: false, reuseSessionId: null, reuseRevision: 1 })
+    tab.updateTask({ reuseSession: true, reuseSessionId: 'bound-session', reuseRevision: 2 })
+    tab.show()
+    expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: i18next.t('scheduledTasks.detail.openConversation') })).toBeVisible()
+  }
+)
+
 it.each([null, 'other-session'])('closes the old session when the binding changes to %s', async (reuseSessionId) => {
   const { tab } = await openBoundSession()
   tab.updateTask({ reuseSessionId })
@@ -286,7 +333,9 @@ it.each([null, 'other-session'])('closes the old session when the binding change
 it('updates the embedded title without losing the draft when the task is renamed', async () => {
   const { tab, user } = await openBoundSession()
   await user.type(screen.getByRole('textbox', { name: 'Follow-up draft' }), 'Keep me')
-  tab.updateTask({ name: 'Morning check' })
+  tab.hide()
+  tab.updateTask({ name: 'Morning check', updatedAt: '2026-12-22T12:00:00.000Z' })
+  tab.show()
   expect(screen.getByRole('heading', { name: 'Morning check' })).toBeVisible()
   expect(screen.getByRole('textbox', { name: 'Follow-up draft' })).toHaveValue('Keep me')
 })
@@ -489,6 +538,7 @@ it('queries globally earliest upcoming active tasks when active tasks exceed one
         agentId: 'agent-1',
         name: 'Later task',
         status: 'active',
+        trigger: { kind: 'cron', expr: '0 * * * *' },
         nextRun: '2099-01-02T09:00:00.000Z'
       }
     ],
@@ -501,6 +551,7 @@ it('queries globally earliest upcoming active tasks when active tasks exceed one
         agentId: 'agent-2',
         name: 'Earliest page-2 task',
         status: 'active',
+        trigger: { kind: 'cron', expr: '0 * * * *' },
         nextRun: '2099-01-01T08:00:00.000Z'
       }
     ],
@@ -526,4 +577,44 @@ it('queries globally earliest upcoming active tasks when active tasks exceed one
   )
   expect(screen.getByText('Earliest page-2 task')).toBeInTheDocument()
   expect(screen.getByText('Helper Agent')).toBeInTheDocument()
+})
+
+it('preserves the history position on Back but re-centers each explicit View run request', async () => {
+  const user = userEvent.setup()
+  const original = Element.prototype.scrollIntoView
+  const scroll = vi.fn()
+  Element.prototype.scrollIntoView = scroll
+  state.search = { taskId: 'task', runId: 'older-run' }
+  state.selectedTask = task()
+  queryData.set('/agent-task-runs', {
+    items: [
+      run({ id: 'older-run', result: 'Original target' }),
+      run({ id: 'other', result: 'Another report', report: 'relayed', reportSessionId: 'conv', reportMessageId: 'msg' })
+    ],
+    total: 2,
+    page: 1
+  })
+  try {
+    renderTaskTab()
+    const other = await screen.findByText('Another report')
+    expect(scroll).toHaveBeenCalledTimes(1)
+    const history = screen.getByText('Original target')
+    await user.click(other)
+    await user.click(await screen.findByRole('button', { name: i18next.t('common.back') }))
+    expect(other).toBeVisible()
+    expect(scroll).toHaveBeenCalledTimes(1)
+    for (let n = 2; n <= 3; n++) {
+      await user.click(other)
+      await user.click(
+        await screen.findByRole('button', { name: i18next.t('agent.session_delivery.scheduled_run.open') })
+      )
+      expect(state.navigate).toHaveBeenLastCalledWith(
+        expect.objectContaining({ search: { taskId: 'task', runId: 'older-run' } })
+      )
+      expect(scroll).toHaveBeenCalledTimes(n)
+      expect(scroll.mock.contexts.at(-1)).toContainElement(history)
+    }
+  } finally {
+    Element.prototype.scrollIntoView = original
+  }
 })

@@ -21,7 +21,6 @@ import paintingsIcon from '@renderer/assets/images/apps/launchpad-paintings.svg'
 import phoneRemoteIcon from '@renderer/assets/images/apps/launchpad-phone-remote.svg'
 import scheduledTasksIcon from '@renderer/assets/images/apps/launchpad-scheduled-tasks.svg'
 import translateIcon from '@renderer/assets/images/apps/launchpad-translate.svg'
-import usageIcon from '@renderer/assets/images/apps/launchpad-usage.svg'
 import { type SidebarActivationGateway, useSidebarActivationGateway } from '@renderer/components/app/sidebarShortcuts'
 import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
@@ -72,7 +71,6 @@ const APP_ICON_SOURCES: Record<SidebarAppId, string> = {
   notes: notesIcon,
   api_gateway: apiGatewayIcon,
   phone_remote: phoneRemoteIcon,
-  usage: usageIcon,
   archive: archiveIcon
 }
 
@@ -217,7 +215,7 @@ export default function LaunchpadPage() {
   const { orderedAppIds, reorderApps } = useLaunchpadAppOrder()
   const uiPluginSnapshot = useUiPluginRegistrySnapshot(uiPluginRegistry)
   const pluginPageEntries = useMemo(() => {
-    void uiPluginSnapshot.version
+    uiPluginSnapshot.version
     return uiPluginRegistry.getExtensions(appLaunchpadPageSlot)
   }, [uiPluginSnapshot.version])
   const pluginPageIds = useMemo(() => pluginPageEntries.map((entry) => entry.pluginId), [pluginPageEntries])
@@ -383,7 +381,7 @@ export default function LaunchpadPage() {
   // app settings page), independent of the sidebar favorites. Every pinned mini
   // app is drag-sortable in one grid; reordering persists purely to `orderKey`.
   const pluginPageItems = useMemo(() => {
-    void pluginI18nVersion
+    pluginI18nVersion
     return pluginPageEntries.map((entry) => {
       const url = buildPluginPageUrl(entry.pluginId, entry.contribution.id)
       const resourceId = encodePluginPageShortcutResourceId(entry.pluginId, entry.contribution.id)

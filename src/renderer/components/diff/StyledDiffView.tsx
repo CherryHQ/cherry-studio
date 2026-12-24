@@ -1,4 +1,3 @@
-import * as PierreDiffs from '@pierre/diffs'
 import type {
   AnnotationSide,
   DiffLineAnnotation as PierreDiffLineAnnotation,
@@ -19,17 +18,31 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { DiffLineAnnotation, DiffLineRange, DiffViewSource } from '@cherrystudio/protocol/ui/diff'
+import type { DiffLineAnnotation, DiffLineRange } from '@cherrystudio/protocol/ui/diff'
 import { CHERRY_CODE_THEME } from '@cherrystudio/ui/code-highlight'
-import { loggerService } from '@logger'
 import FileCommentBox from '@renderer/components/FileCommentBox'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
+import { DiffLane, heavyEdits } from '@renderer/services/agentDiff'
 import { CHERRY_EDITOR_CSS, COMMENT_BUTTON_CSS, excerptGutterCSS } from '@renderer/utils/pierreCodeTheme'
 import { cn } from '@renderer/utils/style'
 
+import { buildFileDiffItems, type StyledDiffSource, type BuiltDiffItem } from './diffParser'
+import { DiffSkeleton } from './DiffSkeleton'
 import { PierreWorkerPoolProvider } from './PierreWorkerPoolProvider'
 
-const logger = loggerService.withContext('StyledDiffView')
+export function needsDiffWorker(source: StyledDiffSource) {
+  if (typeof Worker === 'undefined' || source.kind === 'file-diff') return false
+  if (source.kind === 'patch') return heavyEdits([{ newString: source.patch }])
+  if (source.kind === 'contents') return heavyEdits([{ oldString: source.oldContents, newString: source.newContents }])
+  return heavyEdits(source.hunks)
+}
+
+const parser = new DiffLane<StyledDiffSource, BuiltDiffItem[]>(
+  () => new Worker(new URL('./diffParser.worker.ts', import.meta.url), { type: 'module' })
+)
+// Entries live only as long as the corresponding bounded host preview or expanded context.
+const parsedFiles = new WeakMap<object, BuiltDiffItem[]>()
+const EMPTY_ITEMS: BuiltDiffItem[] = []
 
 // Pierre treats undefined lineAnnotations as "keep prior annotations", so always pass an empty array when idle.
 const EMPTY_LINE_ANNOTATIONS: never[] = []
@@ -53,15 +66,11 @@ export type DiffLineComment =
       comment: string
     }
 
-export type StyledDiffSource =
-  | DiffViewSource
-  | {
-      kind: 'file-diff'
-      fileDiff: FileDiffMetadata
-    }
+export type { StyledDiffSource } from './diffParser'
 
 export interface StyledDiffViewProps<TAnnotation = unknown> {
   source: StyledDiffSource
+  contentVersion?: object
   diffStyle?: 'unified' | 'split'
   overflow?: 'scroll' | 'wrap'
   diffIndicators?: 'classic' | 'bars' | 'none'
@@ -154,87 +163,6 @@ export function extractDiffLines(
     }
   }
   return collected.join('\n')
-}
-
-interface BuiltDiffItem {
-  fileDiff: FileDiffMetadata
-  hasDeletionFileLines: boolean
-  hasAdditionFileLines: boolean
-}
-
-function shiftHunkOffsets(parsed: FileDiffMetadata, oldOffset: number, newOffset: number): FileDiffMetadata {
-  if (oldOffset <= 0 && newOffset <= 0) return parsed
-  return {
-    ...parsed,
-    isPartial: true,
-    hunks: parsed.hunks.map((hunk) => ({
-      ...hunk,
-      deletionStart: hunk.deletionCount > 0 ? hunk.deletionStart + oldOffset : hunk.deletionStart,
-      additionStart: hunk.additionCount > 0 ? hunk.additionStart + newOffset : hunk.additionStart
-    }))
-  }
-}
-
-function buildFileDiffItems(source: StyledDiffSource): BuiltDiffItem[] {
-  if (source.kind === 'file-diff') {
-    return [{ fileDiff: source.fileDiff, hasDeletionFileLines: true, hasAdditionFileLines: true }]
-  }
-  if (source.kind === 'contents') {
-    if (source.oldContents === source.newContents) return []
-    const oldName = source.previousPath ?? source.filePath
-    const oldFile = source.oldContents === '' ? null : { name: oldName, contents: source.oldContents }
-    const newFile = source.newContents === '' ? null : { name: source.filePath, contents: source.newContents }
-    if (!oldFile && !newFile) return []
-    try {
-      return [
-        {
-          fileDiff: PierreDiffs.parseDiffFromFile(oldFile, newFile),
-          hasDeletionFileLines: true,
-          hasAdditionFileLines: true
-        }
-      ]
-    } catch (error) {
-      logger.warn('Failed to parse full-file diff contents', {
-        error: error instanceof Error ? error.message : String(error)
-      })
-      return []
-    }
-  }
-  if (source.kind === 'hunks') {
-    if (!source.hunks.length) return []
-    const oldName = source.previousPath ?? source.filePath
-    return source.hunks.map((hunk) => {
-      const oldStartLine =
-        typeof hunk.oldStartLine === 'number' && hunk.oldStartLine >= 1 ? hunk.oldStartLine : undefined
-      const newStartLine =
-        typeof hunk.newStartLine === 'number' && hunk.newStartLine >= 1 ? hunk.newStartLine : undefined
-      const parsed = PierreDiffs.parseDiffFromFile(
-        { name: oldName, contents: hunk.oldString ?? '' },
-        { name: source.filePath, contents: hunk.newString ?? '' }
-      )
-      const oldOffset = oldStartLine !== undefined ? oldStartLine - 1 : 0
-      const newOffset = newStartLine !== undefined ? newStartLine - 1 : 0
-      return {
-        fileDiff: shiftHunkOffsets(parsed, oldOffset, newOffset),
-        hasDeletionFileLines: oldStartLine !== undefined,
-        hasAdditionFileLines: newStartLine !== undefined
-      }
-    })
-  }
-  if (!source.patch.trim()) return []
-  try {
-    const parsedPatches = PierreDiffs.parsePatchFiles?.(source.patch) ?? []
-    return parsedPatches.flatMap((patch) =>
-      patch.files.map((fileDiff) => ({
-        fileDiff,
-        hasDeletionFileLines: true,
-        hasAdditionFileLines: true
-      }))
-    )
-  } catch (error) {
-    logger.warn('Failed to parse diff patch', { error: error instanceof Error ? error.message : String(error) })
-    return []
-  }
 }
 
 function excerptLineOptions(side: AnnotationSide, split: boolean, commentable: boolean) {
@@ -360,6 +288,7 @@ function StyledDiffItem<TAnnotation = unknown>({
 
 export function StyledDiffView<TAnnotation = unknown>({
   source,
+  contentVersion,
   diffStyle = 'unified',
   overflow = 'scroll',
   diffIndicators = 'bars',
@@ -396,35 +325,34 @@ export function StyledDiffView<TAnnotation = unknown>({
   const sourceNewContents = source.kind === 'contents' ? source.newContents : undefined
   const sourceFileDiff = source.kind === 'file-diff' ? source.fileDiff : undefined
 
-  const diffItems = useMemo(() => {
-    if (sourceKind === 'file-diff' && sourceFileDiff)
-      return buildFileDiffItems({ kind: 'file-diff', fileDiff: sourceFileDiff })
+  const stableSource = useMemo<StyledDiffSource | null>(() => {
+    if (sourceKind === 'file-diff' && sourceFileDiff) return { kind: 'file-diff', fileDiff: sourceFileDiff }
     if (sourceKind === 'contents' && sourceOldContents !== undefined && sourceNewContents !== undefined) {
-      return buildFileDiffItems({
+      return {
         kind: 'contents',
         filePath: sourceFilePath,
         previousPath: sourcePreviousPath,
         oldContents: sourceOldContents,
         newContents: sourceNewContents
-      })
+      }
     }
     if (sourceKind === 'hunks' && sourceHunks) {
-      return buildFileDiffItems({
+      return {
         kind: 'hunks',
         filePath: sourceFilePath,
         previousPath: sourcePreviousPath,
         hunks: sourceHunks
-      })
+      }
     }
     if (sourceKind === 'patch' && sourcePatch !== undefined) {
-      return buildFileDiffItems({
+      return {
         kind: 'patch',
         filePath: sourceFilePath,
         previousPath: sourcePreviousPath,
         patch: sourcePatch
-      })
+      }
     }
-    return []
+    return null
   }, [
     sourceKind,
     sourceFilePath,
@@ -435,6 +363,46 @@ export function StyledDiffView<TAnnotation = unknown>({
     sourceNewContents,
     sourceFileDiff
   ])
+
+  const [parsed, setParsed] = useState<{ source: StyledDiffSource; items: BuiltDiffItem[] }>()
+  const cached = contentVersion && parsedFiles.get(contentVersion)
+  const deferred = !cached && stableSource && needsDiffWorker(stableSource)
+  const immediate = useMemo(() => {
+    if (cached) return cached
+    if (!stableSource || deferred) return EMPTY_ITEMS
+    try {
+      return buildFileDiffItems(stableSource)
+    } catch {
+      return EMPTY_ITEMS
+    }
+  }, [stableSource, deferred, cached])
+  useEffect(() => {
+    if (!stableSource || !deferred) return
+    const controller = new AbortController()
+    void parser.run(stableSource, controller.signal).then(
+      (items) => {
+        if (controller.signal.aborted) return
+        if (
+          contentVersion &&
+          items.length &&
+          items.reduce((n, item) => n + item.fileDiff.additionLines.length + item.fileDiff.deletionLines.length, 0) <=
+            16000
+        ) {
+          parsedFiles.set(contentVersion, items)
+        }
+        setParsed({ source: stableSource, items })
+      },
+      () => {
+        if (!controller.signal.aborted) setParsed({ source: stableSource, items: EMPTY_ITEMS })
+      }
+    )
+    return () => controller.abort()
+  }, [stableSource, deferred, contentVersion])
+  const diffItems = deferred
+    ? parsed?.source === stableSource
+      ? (parsed?.items ?? EMPTY_ITEMS)
+      : EMPTY_ITEMS
+    : immediate
 
   // Clear open comment box when switching files or diff sources.
   useEffect(() => {
@@ -536,6 +504,7 @@ export function StyledDiffView<TAnnotation = unknown>({
     [fontSize, lineHeight]
   )
 
+  if (deferred && parsed?.source !== stableSource) return <DiffSkeleton split={diffStyle === 'split'} />
   if (!diffItems.length) {
     return emptyMessage ? (
       <div className={cn('px-3 py-4 text-xs text-muted-foreground', className)}>{emptyMessage}</div>
