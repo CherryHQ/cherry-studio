@@ -34,7 +34,7 @@ import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import ModelSettings from '@renderer/pages/settings/ModelSettings/ModelSettings'
 import { ProviderSettingsPage, useProviderModelSync } from '@renderer/pages/settings/ProviderSettings'
-import { CHERRYIN_API_KEY_URL, oauthWithCherryIn } from '@renderer/services/oauth'
+import { oauthWithCherryIn } from '@renderer/services/oauth'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { isWin } from '@renderer/utils/platform'
@@ -43,6 +43,7 @@ import type { OnboardingProviderSetupStatus } from '@shared/data/preference/pref
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { CherryCloudStatus } from '@shared/ipc/schemas/cherryCloud'
+import { getCherryInApiHost, getCherryInApiKeyUrl } from '@shared/utils/cherryin'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 import { defaultLanguage } from '@shared/utils/languages'
 import { isNonChatModel } from '@shared/utils/model'
@@ -57,7 +58,6 @@ interface OnboardingPageProps {
 }
 
 const ENABLE_CHERRY_ACCOUNT_LOGIN = false
-const CHERRYIN_OAUTH_SERVER = 'https://open.cherryin.ai'
 const CHERRYIN_LOGIN_LOADING_TIMEOUT_MS = 10_000
 const PESSIMISTIC_PREFERENCE_OPTIONS = { optimistic: false } as const
 const isOnboardingModel = (model: Model) => !isManagedCherryProviderId(model.providerId) && !isNonChatModel(model)
@@ -87,7 +87,8 @@ export default function OnboardingPage({
     ONBOARDING_PREFERENCE_KEYS,
     PESSIMISTIC_PREFERENCE_OPTIONS
   )
-  const { addApiKey, updateProvider } = useProvider('cherryin')
+  const { provider: cherryInProvider, addApiKey, updateProvider } = useProvider('cherryin')
+  const cherryInApiHost = getCherryInApiHost(cherryInProvider)
   const { syncProviderModels } = useProviderModelSync('cherryin')
   const { providers: enabledProviders, isLoading: isProvidersLoading } = useProviders({ enabled: true })
   const { models: enabledModels, isLoading: isModelsLoading } = useModels({ enabled: true })
@@ -350,7 +351,7 @@ export default function OnboardingPage({
           await Promise.all(keys.map((key) => addApiKey(key, 'OAuth')))
           await updateProvider({ isEnabled: true })
         },
-        { oauthServer: CHERRYIN_OAUTH_SERVER }
+        { oauthServer: cherryInApiHost, apiHost: cherryInApiHost }
       )
       if (loginAttemptRef.current !== attemptId) return
       setShowCherryInKeySetup(!apiKeys)
@@ -379,7 +380,7 @@ export default function OnboardingPage({
         setIsLoggingIn(false)
       }
     }
-  }, [addApiKey, syncProviderModels, t, updateProvider])
+  }, [addApiKey, cherryInApiHost, syncProviderModels, t, updateProvider])
 
   const isPrimaryLoginPending = shouldUseCherryAccountLogin ? isCloudAuthorizing : isLoggingIn
   const primaryLoginLabel = shouldUseCherryAccountLogin
@@ -462,7 +463,9 @@ export default function OnboardingPage({
                         <p className="text-sm text-muted-foreground">
                           {t('settings.provider.oauth.cherryIn.missing_keys')}
                         </p>
-                        <Button variant="link" onClick={() => void openExternalWebsite(CHERRYIN_API_KEY_URL)}>
+                        <Button
+                          variant="link"
+                          onClick={() => void openExternalWebsite(getCherryInApiKeyUrl(cherryInApiHost))}>
                           {t('settings.provider.get_api_key')}
                         </Button>
                       </div>

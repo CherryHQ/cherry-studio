@@ -97,7 +97,7 @@ describe('OAuth login with a real callback server and token store', () => {
     await vi.waitFor(() => expect(shell.openExternal).toHaveBeenCalledOnce())
 
     await expect(
-      service.signIn('window-a', 'cherryin', 'other', { apiHost: 'https://open.cherryin.dev' })
+      service.signIn('window-a', 'cherryin', 'other', { apiHost: 'https://open.cherryin.net' })
     ).rejects.toThrow(/another server/)
 
     await authorize()

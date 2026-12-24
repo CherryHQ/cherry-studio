@@ -105,10 +105,10 @@ describe('CherryIN HTTP callback contract', () => {
   })
 
   it('uses the registered loopback URI for both authorization and token exchange', async () => {
-    const client = cherryInOAuthProvider.createClient({ oauthServer: 'https://open.cherryin.dev' })
+    const client = cherryInOAuthProvider.createClient({ oauthServer: 'https://open.cherryin.net' })
     const request = client.createAuthorizationRequest()
     const url = new URL(request.authUrl)
-    expect(url.origin).toBe('https://open.cherryin.dev')
+    expect(url.origin).toBe('https://open.cherryin.net')
     expect(url.searchParams.get('redirect_uri')).toBe('http://127.0.0.1:29873/oauth/callback')
     expect(url.searchParams.get('code_challenge_method')).toBe('S256')
     expect(request.state).not.toBe('')
@@ -131,5 +131,26 @@ describe('CherryIN HTTP callback contract', () => {
 
   it('rejects an untrusted authorization host before opening a browser', () => {
     expect(() => cherryInOAuthProvider.createClient({ oauthServer: 'https://evil.example' })).toThrow(/Unauthorized/)
+    // `.dev` was dropped from the allowlist in #26842: it is neither offered
+    // in the UI nor an authorized host anymore.
+    expect(() => cherryInOAuthProvider.createClient({ oauthServer: 'https://open.cherryin.dev' })).toThrow(
+      /Unauthorized/
+    )
+  })
+
+  it('sends token exchange/refresh to the apiHost when only apiHost is given (#26842 host switch)', async () => {
+    const client = cherryInOAuthProvider.createClient({ apiHost: 'https://open.cherryin.net' })
+    const request = client.createAuthorizationRequest()
+    expect(new URL(request.authUrl).origin).toBe('https://open.cherryin.net')
+
+    let tokenUrl = ''
+    vi.mocked(net.fetch).mockImplementationOnce(async (url) => {
+      tokenUrl = String(url)
+      return new Response(JSON.stringify({ access_token: 'test-token' }))
+    })
+    await expect(client.exchangeCode('test-code', request.codeVerifier)).resolves.toMatchObject({
+      access_token: 'test-token'
+    })
+    expect(tokenUrl).toBe('https://open.cherryin.net/oauth2/token')
   })
 })

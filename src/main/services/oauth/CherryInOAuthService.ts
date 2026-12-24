@@ -4,6 +4,7 @@ import * as z from 'zod'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import type { CherryInBalance, CherryInProfile } from '@shared/ipc/schemas/cherryin'
+import { CHERRYIN_DEFAULT_HOST } from '@shared/utils/cherryin'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
@@ -63,7 +64,7 @@ export class CherryInOAuthService {
     validateCherryInApiHost(apiHost)
   }
 
-  public getToken = async (apiHost = 'https://open.cherryin.ai'): Promise<string | null> => {
+  public getToken = async (apiHost: string = CHERRYIN_DEFAULT_HOST): Promise<string | null> => {
     this.validateApiHost(apiHost)
     try {
       const credentials = await application
