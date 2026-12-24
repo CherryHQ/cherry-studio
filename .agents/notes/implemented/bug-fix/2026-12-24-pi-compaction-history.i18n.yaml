@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-24-pi-compaction-history.md
+2026-12-24-pi-compaction-history.md: b2bfb37e667687bff0520e754643e3aa0b0c597e
+2026-12-24-pi-compaction-history.zh.md: 7cf979d9b801d0d642b945ebd32194e768f5ad79

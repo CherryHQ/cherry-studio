@@ -1379,11 +1379,25 @@ it('predicts from durable context without committing prediction messages or task
   expect(await factsOf(runtime, root)).toEqual(facts)
 })
 
-it('keeps native compaction summaries out of live observations and committed archives', async () => {
-  const { runtime, faux } = await setup()
+it('compacts the active view within a reply without retracting history or exposing the summary', async () => {
+  const { runtime, faux, registry } = await setup()
+  registry.install(
+    defineExtension({
+      name: 'lookup',
+      tools: [
+        defineTool({
+          name: 'lookup',
+          description: 'Look up a value',
+          parameters: obj({}),
+          execute: async () => ({ output: [{ type: 'text', text: 'found' }] })
+        })
+      ]
+    })
+  )
   faux.setResponses([
-    fauxAssistantMessage('First answer. '.repeat(20)),
-    fauxAssistantMessage('Second answer. '.repeat(20)),
+    fauxAssistantMessage('First answer'),
+    fauxAssistantMessage(fauxToolCall('lookup', {}, { id: 'lookup-1' }), { stopReason: 'toolUse' }),
+    fauxAssistantMessage('Second answer'),
     fauxAssistantMessage('Compacted summary secret body'),
     fauxAssistantMessage('Post-compaction answer')
   ])
@@ -1394,30 +1408,25 @@ it('keeps native compaction summaries out of live observations and committed arc
     })
   )
   const events = await observe(root)
-  expect((await root.input.submit!(draft('First turn. '.repeat(20)))).status).toBe('acknowledged')
+  expect((await root.input.submit!(draft('First turn'))).status).toBe('acknowledged')
   await runtime.settled()
-  expect((await root.input.submit!(draft('Second turn. '.repeat(20)))).status).toBe('acknowledged')
+  expect((await root.input.submit!(draft('Second turn'))).status).toBe('acknowledged')
   await runtime.settled()
 
+  const before = confirmed(await root.archive()).messages
+  expect(before.at(-2)?.parts).toMatchObject([{ toolCallId: 'lookup-1', state: 'output-available' }])
+  expect(before.at(-1)?.parts).toMatchObject([{ type: 'text', text: 'Second answer' }])
+  await expect.poll(() => current(events)?.messages).toEqual(before)
   const compacted = confirmed(await root.compact!())
   expect(compacted).toEqual({ compacted: true, summary: 'Compacted summary secret body' })
 
-  const texts = (messages: readonly { parts: readonly { type: string; text?: string }[] }[]) =>
-    messages.flatMap((message) =>
-      message.parts.flatMap((part) => (part.type === 'text' && part.text ? [part.text] : []))
-    )
-
-  await expect.poll(() => current(events)).toBeDefined()
-  expect(texts(current(events)!.messages).join('\n')).not.toContain('Compacted summary secret body')
-  expect(texts(current(events)!.messages).join('\n')).not.toContain(
-    'The conversation history before this point was compacted'
-  )
-
-  const archive = confirmed(await root.archive())
-  expect(texts(archive.messages).join('\n')).not.toContain('Compacted summary secret body')
-  expect(texts(archive.messages).join('\n')).not.toContain('The conversation history before this point was compacted')
+  await expect.poll(() => current(events)?.messages).toEqual([before.at(-1)])
+  expect(events.filter((event) => event.type === 'message.remove')).toEqual([])
+  expect(confirmed(await root.archive()).messages).toEqual(before)
 
   expect((await root.input.submit!(draft('Continue after compaction'))).status).toBe('acknowledged')
   await runtime.settled()
-  expect(texts(confirmed(await root.archive()).messages)).toContain('Post-compaction answer')
+  expect(confirmed(await root.archive()).messages.at(-1)?.parts).toMatchObject([
+    { type: 'text', text: 'Post-compaction answer' }
+  ])
 })

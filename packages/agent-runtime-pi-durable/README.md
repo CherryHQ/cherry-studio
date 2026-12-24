@@ -129,9 +129,10 @@ result copies the parts array of its owning message once per batch. A generation
 the current assistant's content directly. A live tool view looks up committed calls by ID and
 indexes only calls introduced by that view. A view that does not extend the previous
 entries, such as after compaction, rebuilds once. Unchanged messages keep their identity across
-snapshots. An observation starts with a snapshot, and the projection publishes another only after a
-mapping reset and when a run starts, so an observer receives the run's inputs and activity in one frame;
-a run end publishes `activity.changed`. Exact native text appends for an already published preview
+snapshots. An observation starts with a snapshot. A change to the active context's head
+publishes a snapshot so entries outside the new context leave the view without retracting saved
+messages. Mapping resets and run starts also publish snapshots. Observers receive the run's
+inputs and activity in one frame. A run end publishes `activity.changed`. Exact native text appends for an already published preview
 travel as `message.text-append`. Running tool output changes and matching single-tool result receipts
 publish `message.tool-output` for the existing native tool part. General view updates publish
 `message.parts` for changed blocks. `message.reconcile` installs or corrects one native source and
