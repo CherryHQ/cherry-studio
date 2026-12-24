@@ -128,7 +128,7 @@ describe('buildPathRegistry', () => {
   it('leaves managed ACP materialization to the installation owner', () => {
     expect(shouldAutoEnsure('feature.acp.agents')).toBe(false)
   })
-  it.each(['feature.pdfjs.cmaps', 'feature.pdfjs.standard_fonts'] as const)(
+  it.each(['feature.terminal.integration', 'feature.pdfjs.cmaps', 'feature.pdfjs.standard_fonts'] as const)(
     'reads %s from the extraResources directory electron-builder ships',
     (key) => {
       const repoRoot = path.resolve(import.meta.dirname, '../../../../..')
@@ -435,6 +435,17 @@ describe('buildPathRegistry', () => {
     )
     expect(shouldAutoEnsure('feature.cli.antigravity.settings.file')).toBe(true)
   })
+
+  it('registers builtin plugin user asset roots under cherry.home without auto-creating them', () => {
+    const registry = buildPathRegistry()
+
+    expect(registry['feature.plugins.user_assets.worktrees']).toBe(path.join(registry['cherry.home'], 'worktrees'))
+    expect(registry['feature.plugins.user_assets.repos']).toBe(path.join(registry['cherry.home'], 'repos'))
+    expect(registry['feature.agents.projects']).toBe(path.join(registry['cherry.home'], 'projects'))
+    expect(shouldAutoEnsure('feature.plugins.user_assets.worktrees')).toBe(false)
+    expect(shouldAutoEnsure('feature.plugins.user_assets.repos')).toBe(false)
+    expect(shouldAutoEnsure('feature.agents.projects')).toBe(false)
+  })
 })
 
 describe('pathRegistry.shouldAutoEnsure', () => {
@@ -561,8 +572,9 @@ describe('pathRegistry.shouldAutoEnsure', () => {
   })
 
   describe('NO_ENSURE exact keys — read-only build artifacts', () => {
-    it('returns false for the system-workspace root so DataApi can store paths without creating directories', () => {
+    it('returns false for the system-workspace and default-projects roots without creating directories', () => {
       expect(shouldAutoEnsure('feature.agents.system_workspaces')).toBe(false)
+      expect(shouldAutoEnsure('feature.agents.projects')).toBe(false)
     })
 
     it('returns false for app.exe_file', () => {

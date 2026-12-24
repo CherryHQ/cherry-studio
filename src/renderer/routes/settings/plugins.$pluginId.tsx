@@ -1,12 +1,10 @@
-import { createFileRoute } from '@tanstack/react-router'
-
-import { PluginSettingsDetail } from '@renderer/pages/settings/PluginsSettings/PluginSettingsDetail'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
 export const Route = createFileRoute('/settings/plugins/$pluginId')({
-  component: PluginSettingsDetailRoute
+  beforeLoad: ({ params }) => {
+    throw redirect({
+      to: '/app/marketplace/plugins/$pluginId',
+      params: { pluginId: params.pluginId }
+    })
+  }
 })
-
-function PluginSettingsDetailRoute() {
-  const { pluginId } = Route.useParams()
-  return <PluginSettingsDetail pluginId={pluginId} />
-}

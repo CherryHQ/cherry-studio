@@ -5,10 +5,12 @@ import {
   asString,
   type CanonicalToolCall,
   commonAcpToolFields,
+  acpResultRecord,
   extractAcpFirstString,
   isPlainRecord,
   nonEmptyString,
   normalizeAcpTodoItems,
+  projectAcpSameFileDiffFallback,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
   resolveAcpToolName
@@ -81,20 +83,36 @@ export function projectAmpToolCall(tool: AcpToolCallState, output?: unknown): Ca
         ...(asString(args.content) !== undefined && { content: asString(args.content) }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
-    case 'edit_file':
+    case 'edit_file': {
+      const oldString = asString(args.old_str ?? args.old_string)
+      const newString = asString(args.new_str ?? args.new_string)
+      if (oldString === undefined && newString === undefined) {
+        const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
+        if (acpFallback) return acpFallback
+      }
+      const range = acpResultRecord(tool.rawOutput)?.lineRange
+      const start =
+        tool.status === 'completed' &&
+        !args.replace_all &&
+        Array.isArray(range) &&
+        range.length === 2 &&
+        Number.isSafeInteger(range[0]) &&
+        range[0] > 0 &&
+        newString &&
+        range[1] === range[0] + newString.split(/\r?\n/).length - 1
+          ? range[0]
+          : undefined
       return {
         kind: 'edit',
+        ...(start && { newStartLine: start }),
         ...common,
         ...(filePath && { filePath }),
-        ...(asString(args.old_str ?? args.old_string) !== undefined && {
-          oldString: asString(args.old_str ?? args.old_string)
-        }),
-        ...(asString(args.new_str ?? args.new_string) !== undefined && {
-          newString: asString(args.new_str ?? args.new_string)
-        }),
+        ...(oldString !== undefined && { oldString }),
+        ...(newString !== undefined && { newString }),
         ...(asBoolean(args.replace_all) !== undefined && { replaceAll: asBoolean(args.replace_all) }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
+    }
     case 'Bash':
       return {
         kind: 'shell',

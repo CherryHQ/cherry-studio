@@ -94,7 +94,7 @@ const mocks = vi.hoisted(() => ({
   quickPanelUpdateList: vi.fn(),
   pinnedLauncherIds: [] as string[],
   selection: { from: 1 } as any,
-  translate: (key: string) => (key === 'chat.input.ai_disclaimer' ? '内容由 AI 生成，仅供参考' : key),
+  translate: (key: string) => key,
   transaction: undefined as any
 }))
 
@@ -122,8 +122,6 @@ vi.mock('@cherrystudio/ui', () => ({
     variant: _variant,
     ...props
   }: ButtonHTMLAttributes<HTMLButtonElement> & { size?: string; variant?: string }) => {
-    void _variant
-
     return (
       <button type="button" data-size={size} {...props}>
         {children}
@@ -173,9 +171,8 @@ vi.mock('@renderer/components/chat/layout/NarrowLayout', () => ({
   )
 }))
 
-vi.mock('@renderer/components/QuickPanel', () => ({
-  QuickPanelView: () => <div data-testid="quick-panel-view" />,
-  useQuickPanel: () => ({
+vi.mock('@renderer/components/QuickPanel', () => {
+  const getSnapshot = () => ({
     close: mocks.quickPanelClose,
     dispatchKeyDown: mocks.quickPanelDispatchKeyDown,
     getPanelGeneration: () => mocks.quickPanelGeneration,
@@ -189,7 +186,11 @@ vi.mock('@renderer/components/QuickPanel', () => ({
     triggerInfo: mocks.quickPanelTriggerInfo,
     updateList: mocks.quickPanelUpdateList
   })
-}))
+  return {
+    QuickPanelView: () => <div data-testid="quick-panel-view" />,
+    useQuickPanelSession: () => ({ ...getSnapshot(), getSnapshot })
+  }
+})
 
 vi.mock('@renderer/components/RichEditor/useRichTextEditorKernel', () => ({
   useRichTextEditorKernel: (options: any) => {
@@ -330,6 +331,7 @@ vi.mock('../markdownLivePreview/selectionFormatKeys', () => ({
 
 vi.mock('../ComposerToolRuntime', () => ({
   ComposerToolFooterActionsSync: () => null,
+  useComposerToolDispatch: () => ({ triggers: { getFooterActions: () => [] } }),
   ComposerToolMenu: () => <button type="button">add tool</button>,
   useComposerPinnedTools: () => mocks.pinnedLauncherIds
 }))
@@ -463,9 +465,7 @@ async function primeComposerClipboardSessionCache(plainText: string, fragment: s
   Object.defineProperty(window, 'ClipboardItem', {
     configurable: true,
     value: class {
-      constructor(_items: Record<string, Blob>) {
-        void _items
-      }
+      constructor(_items: Record<string, Blob>) {}
     }
   })
   const clipboard = {
@@ -745,16 +745,6 @@ describe('ComposerSurface', () => {
 
     expect(screen.queryByText('chat.input.focus_hint')).not.toBeInTheDocument()
     expect(screen.queryByText('聚焦输入框')).not.toBeInTheDocument()
-  })
-
-  it('renders the AI-generated content disclaimer when the composer enables it', () => {
-    const view = render(<ComposerSurface {...baseProps} />)
-
-    expect(screen.queryByText('内容由 AI 生成，仅供参考')).not.toBeInTheDocument()
-
-    view.rerender(<ComposerSurface {...baseProps} showAiDisclaimer />)
-
-    expect(screen.getByText('内容由 AI 生成，仅供参考')).toBeInTheDocument()
   })
 
   it('applies the transferred text selection when the editor is created', async () => {
@@ -2641,348 +2631,29 @@ describe('ComposerSurface', () => {
     expect(screen.getByRole('button', { name: 'available' })).toBeInTheDocument()
   })
 
-  it('hides resource items for empty unified panel searches and appends them after commands for non-empty searches', async () => {
-    const resourceProvider = vi.fn(async () => [
-      {
-        id: 'file:notes',
-        label: 'notes.md',
-        description: '/workspace/notes.md',
-        icon: 'file'
-      }
-    ])
-
-    const { rerender } = render(
+  it('opens existing tools from a compact composer before the deferred panel mounts', () => {
+    render(
       <ComposerSurface
         {...baseProps}
+        compactWhenSingleLine
+        deferQuickPanel
         quickPanelEnabled
-        resourceProvider={resourceProvider}
-        getToolLaunchers={() => [
-          {
-            id: 'attachment',
-            kind: 'command',
-            label: 'Attachment',
-            icon: 'paperclip',
-            sources: ['popover']
-          },
-          {
-            id: 'slash-command',
-            kind: 'command',
-            label: 'Slash command',
-            icon: 'slash',
-            sources: ['root-panel']
-          }
-        ]}
-      />
-    )
-
-    await waitFor(() => expect(mocks.editorPresetOptions).toBeDefined())
-
-    const rootSource = mocks.editorPresetOptions.suggestionSources[0]
-    const editor = {
-      state: {
-        doc: {
-          textBetween: vi.fn(() => '')
+        rootPanelLeadingItems={[{ id: 'new-topic', label: 'New topic', icon: 'plus' }]}
+        renderCompactControls={(_inputAdapter, panel) =>
+          panel?.available ? (
+            <button type="button" onClick={() => panel.open()}>
+              Open tools
+            </button>
+          ) : null
         }
-      }
-    }
-
-    rootSource.onActiveChange({ editor, range: { from: 1, to: 2 }, query: '', text: '/', items: [] })
-
-    expect(resourceProvider).not.toHaveBeenCalled()
-
-    rootSource.onActiveChange({ editor, range: { from: 1, to: 7 }, query: 'notes', text: '/notes', items: [] })
-
-    mocks.docContentSize = 6
-    mocks.docTextBetween.mockReturnValue('/notes')
-    mocks.selection = { from: 6, to: 6, $to: {} }
-    mocks.quickPanelGeneration = 1
-    mocks.quickPanelIsVisible = true
-    mocks.quickPanelSymbol = '/'
-    mocks.quickPanelQueryAnchor = 0
-    mocks.quickPanelTriggerInfo = {
-      type: 'input',
-      position: 0,
-      originalText: '/notes'
-    }
-    rerender(
-      <ComposerSurface
-        {...baseProps}
-        quickPanelEnabled
-        resourceProvider={resourceProvider}
-        getToolLaunchers={() => [
-          {
-            id: 'attachment',
-            kind: 'command',
-            label: 'Attachment',
-            icon: 'paperclip',
-            sources: ['popover']
-          },
-          {
-            id: 'slash-command',
-            kind: 'command',
-            label: 'Slash command',
-            icon: 'slash',
-            sources: ['root-panel']
-          }
-        ]}
       />
     )
 
-    await waitFor(() => expect(resourceProvider).toHaveBeenCalledTimes(1))
-    expect(resourceProvider).toHaveBeenCalledWith('notes', expect.any(Object))
-  })
-
-  it('ignores resource search results after the root panel generation changes', async () => {
-    let resolveResourceItems: (items: QuickPanelListItem[]) => void = () => undefined
-    const resourceProvider = vi.fn(
-      () =>
-        new Promise<QuickPanelListItem[]>((resolve) => {
-          resolveResourceItems = resolve
-        })
+    expect(screen.queryByTestId('quick-panel-view')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open tools' }))
+    expect(mocks.quickPanelOpen.mock.lastCall?.[0].list).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'new-topic', label: 'New topic' })])
     )
-
-    const { rerender } = render(
-      <ComposerSurface
-        {...baseProps}
-        quickPanelEnabled
-        resourceProvider={resourceProvider}
-        getToolLaunchers={() => [
-          {
-            id: 'attachment',
-            kind: 'command',
-            label: 'Attachment',
-            icon: 'paperclip',
-            sources: ['popover']
-          }
-        ]}
-      />
-    )
-
-    await waitFor(() => expect(mocks.editorPresetOptions).toBeDefined())
-
-    mocks.docContentSize = 6
-    mocks.docTextBetween.mockReturnValue('/notes')
-    mocks.selection = { from: 6, to: 6, $to: {} }
-    mocks.quickPanelGeneration = 1
-    mocks.quickPanelIsVisible = true
-    mocks.quickPanelSymbol = '/'
-    mocks.quickPanelQueryAnchor = 0
-    mocks.quickPanelTriggerInfo = {
-      type: 'input',
-      position: 0,
-      originalText: '/notes'
-    }
-
-    rerender(
-      <ComposerSurface
-        {...baseProps}
-        quickPanelEnabled
-        resourceProvider={resourceProvider}
-        getToolLaunchers={() => [
-          {
-            id: 'attachment',
-            kind: 'command',
-            label: 'Attachment',
-            icon: 'paperclip',
-            sources: ['popover']
-          }
-        ]}
-      />
-    )
-
-    await waitFor(() => expect(resourceProvider).toHaveBeenCalledTimes(1))
-    mocks.quickPanelUpdateList.mockClear()
-
-    mocks.quickPanelGeneration = 2
-    await act(async () => {
-      resolveResourceItems([{ id: 'file:notes', label: 'notes.md', icon: 'file' }])
-      await Promise.resolve()
-    })
-
-    expect(mocks.quickPanelUpdateList).not.toHaveBeenCalled()
-  })
-
-  it('ignores pending resource search results after the root panel closes without reopening', async () => {
-    let resolveResourceItems: (items: QuickPanelListItem[]) => void = () => undefined
-    const resourceProvider = vi.fn(
-      () =>
-        new Promise<QuickPanelListItem[]>((resolve) => {
-          resolveResourceItems = resolve
-        })
-    )
-
-    const { rerender } = render(
-      <ComposerSurface
-        {...baseProps}
-        quickPanelEnabled
-        resourceProvider={resourceProvider}
-        getToolLaunchers={() => [
-          {
-            id: 'attachment',
-            kind: 'command',
-            label: 'Attachment',
-            icon: 'paperclip',
-            sources: ['popover']
-          }
-        ]}
-      />
-    )
-
-    await waitFor(() => expect(mocks.editorPresetOptions).toBeDefined())
-
-    mocks.docContentSize = 6
-    mocks.docTextBetween.mockReturnValue('/notes')
-    mocks.selection = { from: 6, to: 6, $to: {} }
-    mocks.quickPanelGeneration = 1
-    mocks.quickPanelIsVisible = true
-    mocks.quickPanelSymbol = '/'
-    mocks.quickPanelQueryAnchor = 0
-    mocks.quickPanelTriggerInfo = {
-      type: 'input',
-      position: 0,
-      originalText: '/notes'
-    }
-
-    rerender(
-      <ComposerSurface
-        {...baseProps}
-        quickPanelEnabled
-        resourceProvider={resourceProvider}
-        getToolLaunchers={() => [
-          {
-            id: 'attachment',
-            kind: 'command',
-            label: 'Attachment',
-            icon: 'paperclip',
-            sources: ['popover']
-          }
-        ]}
-      />
-    )
-
-    await waitFor(() => expect(resourceProvider).toHaveBeenCalledTimes(1))
-    mocks.quickPanelUpdateList.mockClear()
-
-    mocks.quickPanelIsVisible = false
-    mocks.quickPanelGeneration = 2
-    await act(async () => {
-      resolveResourceItems([{ id: 'file:notes', label: 'notes.md', icon: 'file' }])
-      await Promise.resolve()
-    })
-
-    expect(mocks.quickPanelUpdateList).not.toHaveBeenCalled()
-  })
-
-  it('clears unified panel resources when the resource provider rejects', async () => {
-    let rejectResourceItems: (error: Error) => void = () => undefined
-    const resourceProvider = vi.fn(
-      () =>
-        new Promise<QuickPanelListItem[]>((_resolve, reject) => {
-          rejectResourceItems = reject
-        })
-    )
-    const renderSurface = () => (
-      <ComposerSurface
-        {...baseProps}
-        quickPanelEnabled
-        resourceProvider={resourceProvider}
-        getToolLaunchers={() => [
-          {
-            id: 'attachment',
-            kind: 'command',
-            label: 'Attachment',
-            icon: 'paperclip',
-            sources: ['popover']
-          }
-        ]}
-      />
-    )
-    const { rerender } = render(renderSurface())
-
-    await waitFor(() => expect(mocks.editorPresetOptions).toBeDefined())
-
-    mocks.docContentSize = 6
-    mocks.docTextBetween.mockReturnValue('/notes')
-    mocks.selection = { from: 6, to: 6, $to: {} }
-    mocks.quickPanelGeneration = 1
-    mocks.quickPanelIsVisible = true
-    mocks.quickPanelSymbol = '/'
-    mocks.quickPanelQueryAnchor = 0
-    mocks.quickPanelTriggerInfo = {
-      type: 'input',
-      position: 0,
-      originalText: '/notes'
-    }
-    rerender(renderSurface())
-
-    await waitFor(() => expect(resourceProvider).toHaveBeenCalledTimes(1))
-    mocks.quickPanelUpdateList.mockClear()
-    await act(async () => {
-      rejectResourceItems(new Error('search failed'))
-      await Promise.resolve()
-    })
-
-    await waitFor(() =>
-      expect(mocks.quickPanelUpdateList).toHaveBeenLastCalledWith([expect.objectContaining({ label: 'Attachment' })])
-    )
-  })
-
-  it('ignores pending unified resource results after the resource provider becomes unavailable', async () => {
-    let resolveResourceItems: (items: QuickPanelListItem[]) => void = () => undefined
-    const resourceProvider = vi.fn(
-      () =>
-        new Promise<QuickPanelListItem[]>((resolve) => {
-          resolveResourceItems = resolve
-        })
-    )
-    const renderSurface = (provider?: ComposerSurfaceProps['resourceProvider']) => (
-      <ComposerSurface
-        {...baseProps}
-        quickPanelEnabled
-        resourceProvider={provider}
-        getToolLaunchers={() => [
-          {
-            id: 'attachment',
-            kind: 'command',
-            label: 'Attachment',
-            icon: 'paperclip',
-            sources: ['popover']
-          }
-        ]}
-      />
-    )
-    const { rerender } = render(renderSurface(resourceProvider))
-
-    await waitFor(() => expect(mocks.editorPresetOptions).toBeDefined())
-
-    mocks.docContentSize = 6
-    mocks.docTextBetween.mockReturnValue('/notes')
-    mocks.selection = { from: 6, to: 6, $to: {} }
-    mocks.quickPanelGeneration = 1
-    mocks.quickPanelIsVisible = true
-    mocks.quickPanelSymbol = '/'
-    mocks.quickPanelQueryAnchor = 0
-    mocks.quickPanelTriggerInfo = {
-      type: 'input',
-      position: 0,
-      originalText: '/notes'
-    }
-    rerender(renderSurface(resourceProvider))
-
-    await waitFor(() => expect(resourceProvider).toHaveBeenCalledTimes(1))
-
-    rerender(renderSurface(undefined))
-    await act(async () => {
-      await Promise.resolve()
-    })
-    mocks.quickPanelUpdateList.mockClear()
-
-    await act(async () => {
-      resolveResourceItems([{ id: 'file:notes', label: 'notes.md', icon: 'file' }])
-      await Promise.resolve()
-    })
-
-    expect(mocks.quickPanelUpdateList).not.toHaveBeenCalled()
   })
 
   it('opens the QuickPanel root from the ideographic comma suggestion bridge', async () => {

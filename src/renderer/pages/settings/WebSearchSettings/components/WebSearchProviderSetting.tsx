@@ -32,7 +32,7 @@ import {
   settingsSelectContentClassName
 } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
-import { formatApiKeys, splitApiKeyString, withoutTrailingSlash } from '@renderer/utils/api'
+import { formatApiKeys, joinApiKeyString, splitApiKeyString, withoutTrailingSlash } from '@renderer/utils/api'
 import { cn } from '@renderer/utils/style'
 import {
   getWebSearchProviderApiKeyWebsite,
@@ -75,7 +75,7 @@ interface Props {
 }
 
 function apiKeysToInput(apiKeys: readonly string[]): string {
-  return apiKeys.join(', ')
+  return joinApiKeyString(apiKeys)
 }
 
 function apiKeysToSignature(apiKeys: readonly string[]): string {

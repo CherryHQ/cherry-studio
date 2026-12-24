@@ -67,7 +67,24 @@ describe('TranslateWindow', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
+  })
+
+  it('keeps Thinking for a leading newline and preserves it when the first phrase arrives', async () => {
+    vi.useFakeTimers()
+    const request = createDeferred<string>()
+    state.translateText.mockImplementationOnce((_text, _target, respond) => {
+      respond?.('\nFirst phrase', false)
+      return request.promise
+    })
+    const view = render(<TranslateWindow text="hello" />)
+    await act(() => vi.advanceTimersByTimeAsync(500))
+    expect(view.getByTestId('message-status-placeholder')).toBeInTheDocument()
+    act(() => state.translateText.mock.calls[0][2]?.('\nFirst phrase!', false))
+    await act(() => vi.advanceTimersByTimeAsync(700))
+    expect(view.getByText('First phrase!').textContent).toBe('\nFirst phrase!')
+    expect(view.queryByTestId('message-status-placeholder')).toBeNull()
   })
 
   it('does not start another translation after the current request settles', async () => {

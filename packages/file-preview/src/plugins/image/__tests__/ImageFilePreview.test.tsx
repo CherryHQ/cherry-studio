@@ -11,13 +11,14 @@ const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   logger: { error: vi.fn(), warn: vi.fn() },
   createUrl: vi.fn(),
-  revokeUrl: vi.fn()
+  revokeUrl: vi.fn(),
+  hostOptions: undefined as { bottomInset?: 'viewport' | 'content' } | undefined
 }))
 
 vi.unmock('@cherrystudio/ui')
 vi.mock('../../../previewContext', () => ({
   usePreviewLogger: () => mocks.logger,
-  usePreviewHost: () => ({})
+  usePreviewHost: () => ({ options: mocks.hostOptions })
 }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
@@ -35,6 +36,7 @@ function FilePreview({ filePath, refreshKey = 0 }: { filePath: string; refreshKe
 }
 
 beforeEach(() => {
+  mocks.hostOptions = undefined
   mocks.read.mockResolvedValue(new Uint8Array(128))
   mocks.createUrl.mockReturnValue('blob:preview-test')
   Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: mocks.createUrl })
@@ -74,6 +76,21 @@ describe('image file preview plugin', () => {
       expect(mocks.createUrl.mock.lastCall?.[0]).toMatchObject({ type: 'image/svg+xml' })
     }
   )
+
+  it.each([
+    ['small.svg', 800, 500],
+    ['small.png', 160, 100]
+  ] as const)('fits the Blob URL for %s using the file MIME type', async (fileName, width, height) => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600))
+    render(<FilePreview filePath={fileName} />)
+    const image = await screen.findByAltText(fileName)
+    Object.defineProperties(image, { naturalWidth: { value: 160 }, naturalHeight: { value: 100 } })
+    fireEvent.load(image)
+    expect(image).toBeVisible()
+    const scale = Number(image.style.transform.match(/scale\(([^)]+)\)/)?.[1])
+    expect(parseFloat(image.style.width) * scale).toBeCloseTo(width)
+    expect(parseFloat(image.style.height) * scale).toBeCloseTo(height)
+  })
 
   it('shows loading feedback until the image loads', async () => {
     render(<FilePreview filePath={'/tmp/photos/example.webp'} />)
@@ -264,4 +281,18 @@ describe('image file preview plugin', () => {
     expect(replacementImage).toHaveStyle({ transform: initialTransform })
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
+
+  it.each([undefined, { bottomInset: 'content' as const }])(
+    'locks scroll content to viewport height while preserving the bottom inset with options %j',
+    async (options) => {
+      mocks.hostOptions = options
+      render(<FilePreview filePath="/tmp/photos/tall.png" />)
+      await screen.findByAltText('tall.png')
+
+      const scrollContent = screen.getByTestId('file-preview-content').firstElementChild
+      expect(scrollContent).toHaveClass('h-full')
+      expect(scrollContent).not.toHaveClass('min-h-full')
+      expect(scrollContent).toHaveClass('pb-[var(--file-preview-bottom-inset,0px)]')
+    }
+  )
 })

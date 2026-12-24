@@ -61,11 +61,11 @@ export async function agentGlobalInstallApproval(app: RegressionApp, page: Page,
       const process = reply.getByTestId('completed-process-trigger')
       await expect(process).toBeVisible({ timeout: 90_000 })
       if ((await process.getAttribute('aria-expanded')) !== 'true') await process.click()
-      const toolHistory = reply.getByTestId('tool-history-content')
-      const commandPreview = toolHistory.getByTestId('tool-command-preview')
+      const deniedCard = reply.getByTestId('tool-history-content').getByTestId('tool-call-denied-row')
+      const commandPreview = deniedCard.getByTestId('tool-command-preview')
       await expect(commandPreview).toBeVisible()
       await expect(commandPreview).toHaveAttribute('title', /npm install -g --help$/)
-      return toolHistory
+      return deniedCard
     }
     try {
       await send()
@@ -73,10 +73,13 @@ export async function agentGlobalInstallApproval(app: RegressionApp, page: Page,
       await view.getByRole('button', { name: /^Deny/ }).click()
       await expect(preview).toBeHidden()
       await expect(pause).toBeHidden({ timeout: 120_000 })
-      const deniedHistory = await expandProcess()
+      const deniedCard = await expandProcess().catch(async (error) => {
+        await screenshot('MP-153 denied history after expand failure').catch(() => undefined)
+        throw error
+      })
       await expect
         .soft(
-          deniedHistory.getByText('Denied', { exact: true }),
+          deniedCard.getByText('Denied', { exact: true }).and(deniedCard.locator('div')),
           'The denied tool card must preserve the rejection decision'
         )
         .toBeVisible({ timeout: 1_000 })

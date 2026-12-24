@@ -1,3 +1,4 @@
+import { Download, EyeOff, Grid2X2Plus, Grid2X2X, Info, LoaderCircle, Pencil, ShieldCheck, Trash2 } from 'lucide-react'
 import type { FC, KeyboardEvent } from 'react'
 import { memo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -5,15 +6,17 @@ import { useTranslation } from 'react-i18next'
 import { ConfirmDialog, IndicatorLight, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { loggerService } from '@logger'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import MiniAppIcon from '@renderer/components/icons/MiniAppIcon'
 import { getMiniAppsLogoRef } from '@renderer/components/icons/miniAppsLogo'
+import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
 import MarqueeText from '@renderer/components/MarqueeText'
 import { PendingPermissionsDialog } from '@renderer/components/MiniApp/PendingPermissionsDialog'
 import { UpdateReviewDialog } from '@renderer/components/MiniApp/UpdateReviewDialog'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useMiniAppAttentionFor } from '@renderer/hooks/useMiniAppAttention'
 import { useMiniAppUpdate } from '@renderer/hooks/useMiniAppUpdate'
+import { useSidebarAvailable } from '@renderer/hooks/useSidebarAvailable'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { ErrorCode, isDataApiError, toDataApiError } from '@shared/data/api/errors'
@@ -30,13 +33,14 @@ interface Props {
   onHide: (appId: string) => Promise<unknown>
   onRemoveCustom: (appId: string) => Promise<unknown>
   onToggleSidebarFavorite: (appId: string) => void
+  openActions?: readonly MenuAction[]
   isPinned: boolean
   isSidebarFavorite: boolean
   isOpened: boolean
   isActive: boolean
   size?: number
   isLast?: boolean
-  variant?: 'default' | 'launchpad'
+  variant?: 'default' | 'launchpad' | 'launchpad-compact' | 'launchpad-overlay'
   /** Renders the tile as unavailable: not activatable, not in the tab order. */
   disabled?: boolean
 }
@@ -52,6 +56,7 @@ const MiniApp: FC<Props> = ({
   onHide,
   onRemoveCustom,
   onToggleSidebarFavorite,
+  openActions,
   isPinned,
   isSidebarFavorite,
   isOpened,
@@ -61,6 +66,7 @@ const MiniApp: FC<Props> = ({
   variant = 'default',
   disabled = false
 }) => {
+  const sidebarAvailable = useSidebarAvailable()
   const { t } = useTranslation()
   // The dot WITH its reasons: hover says why, the menu offers the action.
   const attention = useMiniAppAttentionFor(app.appId)
@@ -112,18 +118,21 @@ const MiniApp: FC<Props> = ({
     e.preventDefault()
     handleClick()
   }
-  const activationProps =
-    variant === 'launchpad'
-      ? ({
-          onKeyDown: handleKeyDown,
-          // Keyboard users must not be able to reach or activate a disabled
-          // tile — `pointer-events-none` alone only stops the mouse.
-          tabIndex: disabled ? -1 : 0,
-          role: 'button',
-          'aria-disabled': disabled || undefined,
-          'aria-label': displayName
-        } as const)
-      : {}
+  const hasBuiltinIcon = getMiniAppsLogoRef(app.logo || undefined) !== undefined
+  const overlay = variant === 'launchpad-overlay'
+  const compact = variant === 'launchpad-compact'
+  const isLaunchpad = variant !== 'default'
+  const activationProps = isLaunchpad
+    ? ({
+        onKeyDown: handleKeyDown,
+        // Keyboard users must not be able to reach or activate a disabled
+        // tile — `pointer-events-none` alone only stops the mouse.
+        tabIndex: disabled ? -1 : 0,
+        role: 'button',
+        'aria-disabled': disabled || undefined,
+        'aria-label': displayName
+      } as const)
+    : {}
 
   const reportFailure = (fallbackKey: string) => (err: unknown) => {
     const e = toDataApiError(err)
@@ -168,9 +177,6 @@ const MiniApp: FC<Props> = ({
     }
   }
 
-  const isLaunchpad = variant === 'launchpad'
-  const hasBuiltinIcon = getMiniAppsLogoRef(app.logo || undefined) !== undefined
-
   const answerPending = async (route: 'mini_app.grant.approve_pending' | 'mini_app.grant.snooze_pending') => {
     setPendingBusy(true)
     try {
@@ -191,54 +197,81 @@ const MiniApp: FC<Props> = ({
     <MiniAppIcon size={size} app={app} appearance="avatar" />
   )
 
-  const contextMenuItems: CommandContextMenuExtraItem[] = [
-    { type: 'item', id: 'mini-app.toggle-pin', label: togglePinLabel, onSelect: handleTogglePin },
+  const contextMenuItems: MenuAction[] = [
+    ...(openActions ?? []),
     {
-      type: 'item',
-      id: 'mini-app.toggle-sidebar-favorite',
-      label: t(isSidebarFavorite ? 'miniApp.remove_from_sidebar' : 'miniApp.add_to_sidebar'),
-      onSelect: handleToggleSidebarFavorite
+      type: 'command',
+      id: 'mini-app.toggle-pin',
+      label: togglePinLabel,
+      icon: isPinned ? <Grid2X2X size={14} /> : <Grid2X2Plus size={14} />,
+      run: handleTogglePin
     },
+    ...(sidebarAvailable
+      ? [
+          {
+            type: 'command' as const,
+            id: 'mini-app.toggle-sidebar-favorite',
+            label: t(isSidebarFavorite ? 'miniApp.remove_from_sidebar' : 'miniApp.add_to_sidebar'),
+            icon: <SidebarShortcutIcon size={14} pinned={isSidebarFavorite} />,
+            run: handleToggleSidebarFavorite
+          }
+        ]
+      : []),
     ...(!isPinned
       ? ([
-          { type: 'item', id: 'mini-app.hide', label: t('miniApp.sidebar.hide.title'), onSelect: handleHide }
-        ] satisfies CommandContextMenuExtraItem[])
+          {
+            type: 'command',
+            id: 'mini-app.hide',
+            label: t('miniApp.sidebar.hide.title'),
+            icon: <EyeOff size={14} />,
+            run: handleHide
+          }
+        ] satisfies MenuAction[])
       : []),
     ...(updating
       ? ([
           {
-            type: 'item',
+            type: 'command',
             id: 'mini-app.updating',
             label: t('miniApp.menu.updating'),
+            icon: <LoaderCircle size={14} className="motion-safe:animate-spin" />,
             enabled: false,
-            onSelect: () => undefined
+            run: () => undefined
           }
-        ] satisfies CommandContextMenuExtraItem[])
+        ] satisfies MenuAction[])
       : attention?.updateVersion
         ? ([
             {
-              type: 'item',
+              type: 'command',
               id: 'mini-app.update',
               label: t('miniApp.menu.update', { version: attention.updateVersion }),
+              icon: <Download size={14} />,
               // A fresh check, never the dot's token: the dot may be hours old and its token expired.
-              onSelect: () => void update.check()
+              run: () => void update.check()
             }
-          ] satisfies CommandContextMenuExtraItem[])
+          ] satisfies MenuAction[])
         : []),
     ...(attention && attention.pendingPermissions.length > 0
       ? ([
           {
-            type: 'item',
+            type: 'command',
             id: 'mini-app.grant-pending',
             label: t('miniApp.menu.grant_pending'),
-            onSelect: () => setPendingOpen(true)
+            icon: <ShieldCheck size={14} />,
+            run: () => setPendingOpen(true)
           }
-        ] satisfies CommandContextMenuExtraItem[])
+        ] satisfies MenuAction[])
       : []),
     ...(app.kind === 'app'
       ? ([
-          { type: 'item', id: 'mini-app.detail', label: t('miniApp.detail.open'), onSelect: () => setDetailOpen(true) }
-        ] satisfies CommandContextMenuExtraItem[])
+          {
+            type: 'command',
+            id: 'mini-app.detail',
+            label: t('miniApp.detail.open'),
+            icon: <Info size={14} />,
+            run: () => setDetailOpen(true)
+          }
+        ] satisfies MenuAction[])
       : []),
     // Installed apps also have a null `presetMiniAppId`, but the service refuses to edit
     // or delete them — offering the items would only produce an error toast.
@@ -247,34 +280,41 @@ const MiniApp: FC<Props> = ({
           ...(onEditCustom
             ? ([
                 {
-                  type: 'item',
+                  type: 'command',
                   id: 'mini-app.edit-custom',
                   label: t('common.edit'),
-                  onSelect: () => onEditCustom(app.appId)
+                  icon: <Pencil size={14} />,
+                  run: () => onEditCustom(app.appId)
                 }
-              ] satisfies CommandContextMenuExtraItem[])
+              ] satisfies MenuAction[])
             : []),
           {
-            type: 'item',
+            type: 'command',
             id: 'mini-app.remove-custom',
             label: t('common.delete'),
+            icon: <Trash2 size={14} />,
             destructive: true,
-            onSelect: () => setRemoveConfirmOpen(true)
+            run: () => setRemoveConfirmOpen(true)
           }
-        ] satisfies CommandContextMenuExtraItem[])
+        ] satisfies MenuAction[])
       : [])
   ]
 
   return (
     <>
-      <CommandContextMenu location="webcontents.context" extraItems={contextMenuItems}>
+      <CommandContextMenu
+        location="resource.context"
+        target={{ resourceId: app.appId }}
+        contributions={contextMenuItems}>
         <div
           className={cn(
             'flex flex-col items-center justify-center overflow-hidden outline-none',
             disabled ? 'cursor-default' : 'cursor-pointer',
             isLaunchpad
-              ? 'min-h-[104px] w-[92px] bg-transparent pt-1 hover:[&_.mini-app-icon-frame]:border-border hover:[&_.mini-app-icon-frame]:bg-accent focus-visible:[&_.mini-app-icon-frame]:border-ring focus-visible:[&_.mini-app-icon-frame]:bg-accent focus-visible:[&_.mini-app-icon-frame]:outline-3'
-              : 'min-h-[85px]'
+              ? 'bg-transparent hover:[&_.mini-app-icon-frame]:bg-accent focus-visible:[&_.mini-app-icon-frame]:border-ring focus-visible:[&_.mini-app-icon-frame]:bg-accent'
+              : 'min-h-[85px]',
+            isLaunchpad && !overlay && 'pt-1',
+            isLaunchpad && (overlay ? 'w-[92px] gap-2' : compact ? 'w-full min-w-0' : 'min-h-[104px] w-[92px]')
           )}
           onClick={handleClick}
           {...activationProps}>
@@ -293,8 +333,9 @@ const MiniApp: FC<Props> = ({
               className={cn(
                 'mini-app-icon-frame relative flex items-center justify-center',
                 isLaunchpad &&
-                  'size-14 rounded-2xl bg-transparent after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-inherit transition-[border-color,background-color] duration-[160ms] ease-in-out motion-reduce:transition-none',
-                isLaunchpad && (hasBuiltinIcon ? 'border-transparent' : 'border-border-subtle')
+                  'rounded-2xl bg-transparent after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-inherit transition-[border-color,background-color] duration-[160ms] ease-in-out motion-reduce:transition-none',
+                isLaunchpad && (hasBuiltinIcon ? 'border-transparent' : 'border-border-subtle'),
+                isLaunchpad && (overlay ? 'size-14' : compact ? 'size-[46px] rounded-2xl' : 'size-14')
               )}>
               {icon}
               {updating && (
@@ -348,9 +389,14 @@ const MiniApp: FC<Props> = ({
           </Tooltip>
           <div
             className={cn(
-              'w-full select-none text-center text-muted-foreground',
+              'w-full select-none text-center',
+              compact || overlay ? 'text-foreground' : 'text-muted-foreground',
               isLaunchpad
-                ? 'mt-2 min-h-9 max-w-[92px] truncate text-[13px] leading-[18px]'
+                ? overlay
+                  ? 'truncate text-sm'
+                  : compact
+                    ? 'mt-1 truncate text-xs'
+                    : 'mt-2 min-h-9 max-w-[92px] overflow-hidden whitespace-normal text-[13px] leading-[18px] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] [display:-webkit-box] [overflow-wrap:anywhere]'
                 : 'mt-[5px] max-w-20 text-xs leading-normal'
             )}>
             {isLaunchpad ? displayName : <MarqueeText>{displayName}</MarqueeText>}
@@ -411,6 +457,7 @@ const arePropsEqual = (previous: Props, next: Props) =>
   previous.onHide === next.onHide &&
   previous.onRemoveCustom === next.onRemoveCustom &&
   previous.onToggleSidebarFavorite === next.onToggleSidebarFavorite &&
+  previous.openActions === next.openActions &&
   previous.isPinned === next.isPinned &&
   previous.isSidebarFavorite === next.isSidebarFavorite &&
   previous.isOpened === next.isOpened &&

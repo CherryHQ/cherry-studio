@@ -17,6 +17,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import CopyButton from '@renderer/components/CopyButton'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
 import { loggerService } from '@renderer/services/LoggerService'
@@ -94,7 +95,7 @@ export function DiagnosticHistoryDialog({ open, onOpenChange }: DiagnosticHistor
       <DialogContent
         size="lg"
         aria-describedby={undefined}
-        className="grid max-h-[calc(100vh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0">
+        className="grid max-h-[calc(100vh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 [--dialog-close-top:0.8125rem]">
         <DialogHeader className="flex-row items-center gap-2 border-b border-border-subtle px-5 py-4 pr-12">
           <DialogTitle>{t('settings.about.feedback.history.title')}</DialogTitle>
         </DialogHeader>
@@ -153,11 +154,11 @@ export function DiagnosticHistoryDialog({ open, onOpenChange }: DiagnosticHistor
                           </Badge>
                         </div>
                         <div className="pointer-events-none relative flex min-w-0 items-center gap-1">
-                          <code
-                            title={report.reportId}
-                            className="min-w-0 truncate font-mono text-xs text-muted-foreground">
-                            {report.reportId}
-                          </code>
+                          <OverflowTitle title={report.reportId}>
+                            <code className="min-w-0 truncate font-mono text-xs text-muted-foreground">
+                              {report.reportId}
+                            </code>
+                          </OverflowTitle>
                           <div className="pointer-events-auto shrink-0">
                             <Button
                               asChild

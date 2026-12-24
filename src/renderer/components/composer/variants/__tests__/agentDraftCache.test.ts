@@ -104,10 +104,11 @@ describe('agentDraftCache', () => {
     })
   })
 
-  it('does not carry a session draft across an agent change', () => {
+  it('preserves a session draft across an agent change while deferring skill validation and dropping command intent', () => {
     vi.mocked(cacheService.get).mockReturnValue({
       text: 'draft for agent one',
       tokens: [skillToken],
+      commandIntent: { name: 'compact', textName: 'compact', generation: 'agent-1-runtime' },
       files: [file],
       knowledgeBaseIds: ['kb-1'],
       workspaceKey: scope.workspaceKey,
@@ -120,9 +121,35 @@ describe('agentDraftCache', () => {
         agentId: 'agent-2'
       })
     ).toEqual({
-      text: '',
-      tokens: [],
-      files: [],
+      text: 'draft for agent one',
+      tokens: [skillToken],
+      files: [file],
+      knowledgeBaseIds: ['kb-1'],
+      workspaceKey: scope.workspaceKey,
+      agentId: 'agent-2',
+      shouldValidateSkills: true
+    })
+  })
+
+  it('does not require skill validation across an agent change when no cached skill tokens exist', () => {
+    vi.mocked(cacheService.get).mockReturnValue({
+      text: 'plain text draft',
+      tokens: [fileToken, folderToken],
+      files: [file],
+      knowledgeBaseIds: [],
+      workspaceKey: scope.workspaceKey,
+      agentId: 'agent-1'
+    })
+
+    expect(
+      readAgentDraftCache(getAgentDraftCacheKey('session-1'), {
+        ...scope,
+        agentId: 'agent-2'
+      })
+    ).toEqual({
+      text: 'plain text draft',
+      tokens: [fileToken, folderToken],
+      files: [file],
       knowledgeBaseIds: [],
       workspaceKey: scope.workspaceKey,
       agentId: 'agent-2',

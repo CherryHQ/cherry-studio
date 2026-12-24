@@ -470,7 +470,8 @@ describe('permanent deletion confirmation', () => {
     expect(action).not.toHaveBeenCalled()
   })
 
-  it('submits the unchecked owner cascade by default and the checked cascade after an explicit choice', async () => {
+  it('keeps permanent agent deletion opt-in for related sessions even in minimal mode', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.mode', 'minimal')
     const user = userEvent.setup()
     const unchecked = vi.fn()
     const checked = vi.fn()
@@ -921,6 +922,34 @@ describe('permanent deletion confirmation', () => {
     await expect(result).resolves.toBe(true)
     expect(action).toHaveBeenCalledOnce()
   })
+
+  it.each([false, true])(
+    'offers to delete the task bound to a session and passes the choice (%s)',
+    async (deleteBoundTask) => {
+      const user = userEvent.setup()
+      const action = vi.fn()
+      render(<PopupHost />)
+
+      let result!: Promise<boolean>
+      act(() => {
+        result = permanentDeletePopup.show({
+          kind: 'conversation',
+          target: 'session',
+          name: 'Inbox',
+          boundTaskNames: ['Daily digest'],
+          action
+        })
+      })
+
+      const checkbox = await screen.findByRole('checkbox', { name: 'Also delete this scheduled task' })
+      expect(checkbox).not.toBeChecked()
+      expect(document.body).toHaveTextContent(/This conversation is bound to scheduled task Daily digest/)
+      if (deleteBoundTask) await user.click(checkbox)
+      await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
+      await expect(result).resolves.toBe(true)
+      expect(action).toHaveBeenCalledExactlyOnceWith(deleteBoundTask)
+    }
+  )
 
   it('keeps a second permanent-delete request on the same open confirmation', async () => {
     const user = userEvent.setup()

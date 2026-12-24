@@ -9,7 +9,8 @@ import {
   type MessagePartLayoutItem,
   type PartEntry,
   projectCompletedMessageParts,
-  projectLiveMessageParts
+  projectLiveMessageParts,
+  projectResultsOnly
 } from '../messagePartLayouts'
 
 function entries(parts: readonly Record<string, unknown>[]): PartEntry[] {
@@ -151,6 +152,19 @@ describe('inline result introductions', () => {
       reportEntries: hasReport ? [parts[1]] : []
     })
   })
+})
+
+it.each([true, false])('keeps an in-loop failure in the process before the reply (tool=%s)', (tool) => {
+  const parts = entries([
+    ...(tool ? [{ type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' }] : []),
+    { type: 'data-compaction-anchor', data: { phase: 'in-loop', status: 'failed' } },
+    { type: 'text', text: 'Answer' }
+  ])
+  for (const items of [projectLiveMessageParts(parts), projectCompletedMessageParts(parts).items]) {
+    expect(items.map((item) => item.kind)).toEqual(['process', 'part'])
+    expect(historyEntries(items)).toEqual(parts.slice(0, -1))
+    expect(inlineEntries(items)).toEqual(parts.slice(-1))
+  }
 })
 
 describe('projectLiveMessageParts', () => {
@@ -442,6 +456,21 @@ describe('projectCompletedMessageParts', () => {
         .filter((entry) => entry.part.type === 'text')
         .map((entry) => entry.index)
     ).toEqual([0, 16])
+  })
+
+  it('keeps truncation and the last answer outside trailing reasoning while folding ordinary errors', () => {
+    const tool = { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' }
+    const answer = { type: 'text', text: 'partial answer' }
+    const thought = { type: 'reasoning', text: 'Investigating', state: 'done' }
+    const limit = { type: 'data-error', data: { finishReason: 'length' } }
+    const failure = { type: 'data-error', data: { message: 'failed' } }
+    const visible = (...parts: Record<string, unknown>[]) =>
+      inlineEntries(projectCompletedMessageParts(entries(parts)).items).map(({ part }) => part)
+
+    expect(visible(thought, limit)).toEqual([limit])
+    expect(visible(answer, thought, limit)).toEqual([answer, limit])
+    expect(visible(tool, answer, thought, limit)).toEqual([answer, limit])
+    expect(visible(answer, thought, failure)).toEqual([])
   })
 
   it('keeps prose between successive tools in the response lane when enabled', () => {
@@ -982,5 +1011,138 @@ describe('classifyMessagePart and getPartHistoryKind', () => {
     expect(getPartHistoryKind(videoPart)).toBe('video')
     expect(getPartHistoryKind(plainText)).toBe('content')
     expect(getPartHistoryKind(plainText, true)).toBe('barrier')
+  })
+})
+
+describe.each(['TodoWrite', 'todo_write', 'SetTodoList', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet'])(
+  '%s plan visibility',
+  (toolName) => {
+    const canonical = toolName.startsWith('Task')
+      ? { kind: 'task_control', action: toolName.slice(4).toLowerCase() }
+      : { kind: 'todo_write', todos: [] }
+    const failed = { callProviderMetadata: { cherry: { canonicalTool: { ...canonical, status: 'failed' } } } }
+    const base = {
+      type: 'dynamic-tool',
+      toolName,
+      toolCallId: 'plan',
+      input: {},
+      state: 'output-available',
+      ...(toolName === 'SetTodoList' && { callProviderMetadata: { cherry: { canonicalTool: canonical } } })
+    }
+    function checkLayouts(cases: Record<string, unknown>[], visible: boolean) {
+      const parts = entries(cases.map((overrides, index) => ({ ...base, ...overrides, toolCallId: String(index) })))
+      const expected = visible ? indexes(parts) : []
+      expect(indexes(historyEntries(projectLiveMessageParts(parts)))).toEqual(expected)
+      expect(indexes(historyEntries(projectCompletedMessageParts(parts).items))).toEqual(expected)
+      if (!visible) expect(parts.map(({ part }) => classifyMessagePart(part))).toEqual(parts.map(() => 'hidden'))
+    }
+    it('keeps failures, denials and approval requests in activity', () => {
+      checkLayouts(
+        [
+          { state: 'output-error', errorText: 'Cannot save' },
+          { state: 'output-denied', approval: { id: 'a', approved: false } },
+          { state: 'approval-responded', approval: { id: 'a', approved: false } },
+          { state: 'approval-requested', approval: { id: 'a' } },
+          { ...failed, output: { error: 'Unavailable' } },
+          { ...failed, output: { $deferredToolResult: { topicId: 't', messageId: 'm', toolCallId: '5' } } },
+          { output: { isError: true, content: [{ type: 'text', text: 'Unavailable' }] } },
+          { output: { isError: true, content: 'Cannot save' } },
+          ...(toolName === 'TaskUpdate'
+            ? [
+                { output: { success: false, error: 'Unavailable' } },
+                { output: { success: false, content: 'Task unavailable' } },
+                { output: { success: false, content: [{ type: 'text', text: 'Task unavailable' }] } }
+              ]
+            : [])
+        ],
+        true
+      )
+    })
+    it('hides successful, running and explicitly hidden calls', () => {
+      checkLayouts(
+        [
+          { output: { success: true } },
+          { output: { success: true, content: 'Updated' } },
+          { state: 'input-available' },
+          { state: 'input-streaming' },
+          { state: 'approval-responded', approval: { id: 'a', approved: true } },
+          { ...failed, preliminary: true, output: { isError: true } },
+          { state: 'output-error', errorText: 'Unavailable', providerMetadata: { cherry: { hidden: true } } }
+        ],
+        false
+      )
+    })
+  }
+)
+
+describe('message phase classification', () => {
+  it.each([
+    ['codex', { codex: { itemId: 'c1', kind: 'agentMessage', phase: 'commentary' } }],
+    ['openai', { openai: { itemId: 'msg_1', phase: 'commentary' } }],
+    ['pi textSignature', { pi: { textSignature: JSON.stringify({ v: 1, id: 'msg_1', phase: 'commentary' }) } }]
+  ] as const)(
+    'folds %s commentary before final_answer even without an intervening tool call',
+    (_label, commentaryMeta) => {
+      const parts = entries([
+        { type: 'text', text: 'Checking config.', providerMetadata: commentaryMeta },
+        { type: 'text', text: 'Updated the config.', providerMetadata: { codex: { phase: 'final_answer' } } }
+      ])
+
+      expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
+        { kind: 'process', key: 0, entries: [parts[0]] },
+        { kind: 'part', key: 1, entry: parts[1] }
+      ])
+      expect(projectLiveMessageParts(parts, { keepIntermediateAssistantText: false })).toEqual([
+        { kind: 'process', key: 0, entries: [parts[0]] },
+        { kind: 'part', key: 1, entry: parts[1] }
+      ])
+      expect(projectLiveMessageParts(parts, { keepIntermediateAssistantText: true })).toEqual([
+        { kind: 'part', key: 0, entry: parts[0] },
+        { kind: 'part', key: 1, entry: parts[1] }
+      ])
+      expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: true }).items).toEqual([
+        { kind: 'part', key: 0, entry: parts[0] },
+        { kind: 'part', key: 1, entry: parts[1] }
+      ])
+    }
+  )
+
+  it('keeps commentary-only messages in process and out of simplified results', () => {
+    const parts = entries([
+      { type: 'text', text: 'Inspecting workspace.', providerMetadata: { codex: { phase: 'commentary' } } }
+    ])
+
+    expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
+      { kind: 'process', key: 0, entries: [parts[0]] }
+    ])
+    expect(projectResultsOnly(parts, false)).toEqual([])
+  })
+
+  it('does not promote commentary before an inline image result as an introduction', () => {
+    const parts = entries([
+      { type: 'text', text: 'Generating the image now.', providerMetadata: { openai: { phase: 'commentary' } } },
+      generatedImagePart,
+      { type: 'text', text: 'Here is the image.', providerMetadata: { openai: { phase: 'final_answer' } } }
+    ])
+
+    expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
+      { kind: 'process', key: 0, entries: [parts[0]] },
+      { kind: 'part', key: 1, entry: parts[1] },
+      { kind: 'part', key: 2, entry: parts[2] }
+    ])
+  })
+
+  it('keeps partial_answer visible outside process groups even when intermediate text folding is on', () => {
+    const parts = entries([
+      { type: 'text', text: 'First section of answer.', providerMetadata: { codex: { phase: 'partial_answer' } } },
+      { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
+      { type: 'text', text: 'Remaining answer.', providerMetadata: { codex: { phase: 'final_answer' } } }
+    ])
+
+    expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
+      { kind: 'part', key: 0, entry: parts[0] },
+      { kind: 'process', key: 1, entries: [parts[1]] },
+      { kind: 'part', key: 2, entry: parts[2] }
+    ])
   })
 })

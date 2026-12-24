@@ -450,10 +450,20 @@ vi.mock('@cherrystudio/ui', async () => {
       }
       return React.createElement('div', triggerProps, children)
     },
-    ContextMenuContent: ({ children, ...props }) => {
+    ContextMenuContent: ({ children, onCloseAutoFocus, ...props }) => {
       const context = React.useContext(ContextMenuContext)
+      const ref = React.useRef(null)
+      const previous = React.useRef(null)
+      React.useLayoutEffect(() => {
+        const node = previous.current
+        previous.current = ref.current
+        if (!node || context.open || !onCloseAutoFocus) return
+        const name = 'focusScope.autoFocusOnUnmount'
+        node.addEventListener(name, onCloseAutoFocus, { once: true })
+        node.dispatchEvent(new Event(name, { cancelable: true }))
+      }, [context.open, onCloseAutoFocus])
       return context.open
-        ? React.createElement('div', { ...props, 'data-testid': 'context-menu-content' }, children)
+        ? React.createElement('div', { ...props, ref, 'data-testid': 'context-menu-content' }, children)
         : null
     },
     ContextMenuItem: ({ children, onSelect, ...props }) => {
@@ -1097,6 +1107,16 @@ vi.mock('@cherrystudio/ui', async () => {
     InputGroupButton: ({ children, variant, size, ...props }) =>
       React.createElement('button', { ...props, type: 'button' }, children),
     InputGroupText: ({ children, ...props }) => React.createElement('span', props, children),
+    // Color picker composites — inert shells; tests needing real color input use the actual module
+    ColorPicker: ({ children, value: _value, defaultValue: _defaultValue, onChange: _onChange, ...props }) =>
+      React.createElement('div', { ...props, 'data-testid': 'color-picker' }, children),
+    ColorPickerSelection: (props) => React.createElement('div', props),
+    ColorPickerHue: (props) => React.createElement('div', props),
+    ColorPickerAlpha: (props) => React.createElement('div', props),
+    ColorPickerEyeDropper: ({ size: _size, variant: _variant, ...props }) =>
+      React.createElement('button', { ...props, type: 'button' }),
+    ColorPickerOutput: (props) => React.createElement('div', props),
+    ColorPickerFormat: ({ labels: _labels, ...props }) => React.createElement('div', props),
     // Popover primitives — Radix-style trigger / content split
     Popover: ({ children, ...props }) => React.createElement('div', { ...props, 'data-testid': 'popover' }, children),
     PopoverTrigger: ({ children, ...props }) =>

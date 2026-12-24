@@ -28,9 +28,11 @@ import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherr
 import { loggerService } from '@logger'
 import CopyButton from '@renderer/components/CopyButton'
 import ImageViewer from '@renderer/components/ImageViewer'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useModels } from '@renderer/hooks/useModel'
 import { toast } from '@renderer/services/toast'
 
+import { deriveChipLabel } from '../form/sizeLabel'
 import { usePaintingFileDisplayUrl } from '../hooks/usePaintingFileDisplayUrl'
 import { usePaintingSizeInfo } from '../hooks/usePaintingSizeInfo'
 import type { PaintingData } from '../model/types/paintingData'
@@ -99,9 +101,8 @@ const ArtboardPromptBar: FC<{
     : undefined
   const returnedSize = outputSize ? `${outputSize.width}×${outputSize.height}` : undefined
   const showsRequested = returnedSize !== undefined && sizeLabel !== undefined && sizeLabel !== returnedSize
-  const metadataLabel = returnedSize
-    ? `${modelName ? `${modelName} · ` : ''}${showsRequested ? `${sizeLabel} → ` : ''}${returnedSize}`
-    : sizeLabel
+  const sizeMetadata = returnedSize ? `${showsRequested ? `${sizeLabel} → ` : ''}${returnedSize}` : sizeLabel
+  const metadataLabel = returnedSize && modelName ? `${modelName} · ${sizeMetadata}` : sizeMetadata
   const [isPromptPopoverOpen, setPromptPopoverOpen] = useState(false)
   const promptPopoverCloseTimerRef = useRef<number | null>(null)
   const promptPopoverTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -149,8 +150,8 @@ const ArtboardPromptBar: FC<{
 
   return (
     <div className="mb-2 flex w-full min-w-0 items-center justify-between gap-2 text-xs text-muted-foreground">
-      <div className="max-w-xs min-w-0 flex-1">
-        {prompt && (
+      {prompt && (
+        <div className="max-w-xs min-w-5 flex-1 overflow-hidden">
           <Popover
             open={isPromptPopoverOpen}
             onOpenChange={(open) => {
@@ -224,9 +225,21 @@ const ArtboardPromptBar: FC<{
               </div>
             </PopoverContent>
           </Popover>
-        )}
-      </div>
-      {metadataLabel && <span className="shrink-0">{metadataLabel}</span>}
+        </div>
+      )}
+      {metadataLabel &&
+        (returnedSize && modelName ? (
+          <span
+            title={metadataLabel}
+            className={`flex min-w-0 items-center overflow-hidden${prompt ? '' : ' ml-auto'}`}>
+            <span className="min-w-0 truncate">{modelName}</span>
+            <span className="shrink-0 whitespace-pre">{` · ${sizeMetadata}`}</span>
+          </span>
+        ) : (
+          <OverflowTitle title={metadataLabel}>
+            <span className={`min-w-0 truncate${prompt ? '' : ' ml-auto'}`}>{metadataLabel}</span>
+          </OverflowTitle>
+        ))}
     </div>
   )
 }
@@ -274,9 +287,13 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
   const promptBarResizeObserverRef = useRef<ResizeObserver | null>(null)
   const displayedImageIndex = painting.files.length > 0 ? Math.min(currentImageIndex, painting.files.length - 1) : 0
   const currentFile = painting.files[displayedImageIndex]
-  const { sizeLabel } = usePaintingSizeInfo(painting)
-  const showDraftSize =
-    !outputModel || (outputModel.providerId === painting.providerId && outputModel.model === painting.model)
+  const { sizeLabel: draftSizeLabel } = usePaintingSizeInfo(painting)
+  const { requestedSize } = painting
+  const sizeLabel = !currentFile
+    ? draftSizeLabel
+    : requestedSize
+      ? deriveChipLabel(requestedSize, requestedSize)
+      : undefined
   // TODO(#15353): swap for `cherrystudio://file/internal/${id}.${ext}` once the
   // custom-protocol handler is registered and paintings consume `FileEntry` directly.
   const currentImageUrl = usePaintingFileDisplayUrl(currentFile)
@@ -587,7 +604,7 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
     painting.prompt || outputModel?.model || displayedNaturalSize ? (
       <ArtboardPromptBar
         prompt={painting.prompt}
-        sizeLabel={showDraftSize ? sizeLabel : undefined}
+        sizeLabel={sizeLabel}
         outputModel={outputModel}
         outputSize={displayedNaturalSize}
       />

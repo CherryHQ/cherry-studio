@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import type { RuntimeLoginHost } from '@cherrystudio/agent-runtime'
@@ -77,6 +77,10 @@ describe('LocalAgentAuthService', () => {
   setupTestDatabase()
   const service = new LocalAgentAuthService()
   let tmpDir: string
+
+  afterAll(async () => {
+    await service._doStop()
+  })
 
   beforeEach(async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'local-agent-auth-'))

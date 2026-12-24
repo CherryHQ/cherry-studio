@@ -9,12 +9,35 @@ import {
   extractAcpAskUserQuestion,
   extractAcpFirstString,
   isPlainRecord,
-  mapAcpContentBlocks,
   nonEmptyString,
+  projectAcpSameFileDiffFallback,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
+
+function countTextLines(text: string): number {
+  if (text.length === 0) return 0
+  return text.replace(/\r\n/g, '\n').split('\n').length
+}
+
+function resolveExactSpanStartLine(startRaw: unknown, endRaw: unknown, oldString: string): number | undefined {
+  const startLine = asNumber(startRaw)
+  const endLine = asNumber(endRaw)
+  if (
+    startLine === undefined ||
+    endLine === undefined ||
+    !Number.isInteger(startLine) ||
+    !Number.isInteger(endLine) ||
+    startLine < 1 ||
+    endLine < startLine
+  ) {
+    return undefined
+  }
+  const expectedLines = countTextLines(oldString)
+  if (expectedLines === 0 || endLine - startLine + 1 !== expectedLines) return undefined
+  return startLine
+}
 
 export type AntigravityToolName =
   | 'view_file'
@@ -119,38 +142,80 @@ export function projectAntigravityToolCall(tool: AcpToolCallState, output?: unkn
       }
     case 'replace_file_content':
     case 'edit_file': {
-      const diff = mapAcpContentBlocks(tool, tool.content).find((b) => b.type === 'diff')
-      const oldString =
-        asString(args.TargetContent ?? args.old_string ?? args.oldString) ??
-        (diff?.type === 'diff' && diff.oldText != null ? diff.oldText : undefined)
-      const newString =
-        asString(args.ReplacementContent ?? args.new_string ?? args.newString) ??
-        (diff?.type === 'diff' ? diff.newText : undefined)
+      const oldString = asString(args.TargetContent ?? args.old_string ?? args.oldString)
+      const newString = asString(args.ReplacementContent ?? args.new_string ?? args.newString)
+      if (oldString === undefined && newString === undefined) {
+        const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
+        if (acpFallback) return acpFallback
+      }
       const replaceAll = asBoolean(args.AllowMultiple ?? args.replace_all)
+      const exactStart =
+        !replaceAll && oldString !== undefined
+          ? resolveExactSpanStartLine(args.StartLine ?? args.startLine, args.EndLine ?? args.endLine, oldString)
+          : undefined
       return {
         kind: 'edit',
         ...common,
         ...(filePath && { filePath }),
         ...(oldString !== undefined && { oldString }),
         ...(newString !== undefined && { newString }),
+        ...(exactStart !== undefined && { oldStartLine: exactStart, newStartLine: exactStart }),
         ...(replaceAll !== undefined && { replaceAll }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
     }
     case 'multi_replace_file_content': {
       const chunks = Array.isArray(args.ReplacementChunks) ? args.ReplacementChunks : []
-      const edits = chunks.flatMap((chunk) => {
+      const parsedEntries = chunks.flatMap((chunk, index) => {
         if (!isPlainRecord(chunk)) return []
         const oldString = asString(chunk.TargetContent)
         const newString = asString(chunk.ReplacementContent)
         if (oldString === undefined || newString === undefined) return []
-        return [
-          {
-            oldString,
-            newString,
-            ...(typeof chunk.AllowMultiple === 'boolean' && { replaceAll: chunk.AllowMultiple })
+        const replaceAll = typeof chunk.AllowMultiple === 'boolean' ? chunk.AllowMultiple : undefined
+        const exactStart = !replaceAll
+          ? resolveExactSpanStartLine(chunk.StartLine ?? chunk.startLine, chunk.EndLine ?? chunk.endLine, oldString)
+          : undefined
+        const exactEnd = exactStart !== undefined ? asNumber(chunk.EndLine ?? chunk.endLine) : undefined
+        return [{ index, oldString, newString, replaceAll, exactStart, exactEnd }]
+      })
+      if (parsedEntries.length === 0) {
+        const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
+        if (acpFallback) return acpFallback
+      }
+      const shiftedEntries = parsedEntries.filter(
+        (entry): entry is typeof entry & { exactStart: number; exactEnd: number } =>
+          entry.exactStart !== undefined && entry.exactEnd !== undefined && !entry.replaceAll
+      )
+      const newStartByIndex = new Map<number, number>()
+      if (parsedEntries.length > 0 && shiftedEntries.length === parsedEntries.length) {
+        const sorted = [...shiftedEntries].sort((a, b) => a.exactStart - b.exactStart)
+        let nonOverlapping = true
+        for (let i = 1; i < sorted.length; i++) {
+          if (sorted[i - 1].exactEnd >= sorted[i].exactStart) {
+            nonOverlapping = false
+            break
           }
-        ]
+        }
+        if (nonOverlapping) {
+          let cumulativeDelta = 0
+          for (const entry of sorted) {
+            const shiftedNewStart = entry.exactStart + cumulativeDelta
+            if (shiftedNewStart >= 1) {
+              newStartByIndex.set(entry.index, shiftedNewStart)
+            }
+            cumulativeDelta += countTextLines(entry.newString) - countTextLines(entry.oldString)
+          }
+        }
+      }
+      const edits = parsedEntries.map((entry) => {
+        const newStartLine = newStartByIndex.get(entry.index)
+        return {
+          oldString: entry.oldString,
+          newString: entry.newString,
+          ...(entry.exactStart !== undefined && { oldStartLine: entry.exactStart }),
+          ...(newStartLine !== undefined && { newStartLine }),
+          ...(entry.replaceAll !== undefined && { replaceAll: entry.replaceAll })
+        }
       })
       return {
         kind: 'multi_edit',

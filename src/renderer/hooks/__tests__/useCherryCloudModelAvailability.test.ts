@@ -31,7 +31,8 @@ vi.mock('@renderer/ipc', async () => {
       reason: 'models' as const,
       account: { freshness: 'unknown' as const, error: null },
       models: { freshness: 'unknown' as const, error: null },
-      plans: { freshness: 'unknown' as const, error: null }
+      plans: { freshness: 'unknown' as const, error: null },
+      autoPolicyFollowsPlans: false
     }
   }
   return {
@@ -117,6 +118,8 @@ function snapshot(overrides: Partial<CherryCloudModelSyncResult> = {}): CherryCl
     amdActivationRequiredModels: [],
     signInRequiredModels: [],
     catalogModelIds: null,
+    gatewayAvailableModelIds: null,
+    autoPolicy: null,
     ...overrides
   }
 }
@@ -173,15 +176,31 @@ describe('useCherryCloudModelAvailability', () => {
     expect(result.current.isModelHidden(regular, false)).toBe(false)
   })
 
-  it('allows gateway models from the entitlement list regardless of feature and excludes old local records', async () => {
-    const entitled = cloud('entitled')
+  it('allows gateway models only when entitled and opened to the gateway, regardless of feature', async () => {
+    const opened = cloud('opened')
+    const closed = cloud('closed')
+    const unentitled = cloud('unentitled')
     const delisted = cloud('delisted')
-    mocks.ipcRequest.mockResolvedValue(snapshot({ entitledModelIds: [entitled.id] }))
+    mocks.ipcRequest.mockResolvedValue(
+      snapshot({ entitledModelIds: [opened.id, closed.id], gatewayAvailableModelIds: [opened.id] })
+    )
     const { result } = renderHook(() => useCherryCloudModelAvailability(), { wrapper: wrapper() })
 
-    await waitFor(() => expect(result.current.isModelEntitled(entitled)).toBe(true))
-    expect(result.current.isModelEntitled(delisted)).toBe(false)
-    expect(result.current.isModelEntitled(regular)).toBe(true)
+    await waitFor(() => expect(result.current.isModelGatewayAvailable(opened)).toBe(true))
+    expect(result.current.isModelGatewayAvailable(closed)).toBe(false)
+    expect(result.current.isModelGatewayAvailable(unentitled)).toBe(false)
+    expect(result.current.isModelGatewayAvailable(delisted)).toBe(false)
+    expect(result.current.isModelGatewayAvailable(regular)).toBe(true)
+  })
+
+  it('opens no Cloud model to the gateway while its catalog is unreadable', async () => {
+    const entitled = cloud('entitled')
+    mocks.ipcRequest.mockResolvedValue(snapshot({ entitledModelIds: [entitled.id], gatewayAvailableModelIds: null }))
+    const { result } = renderHook(() => useCherryCloudModelAvailability(), { wrapper: wrapper() })
+
+    await waitFor(() => expect(result.current.isAvailabilityReady).toBe(true))
+    expect(result.current.isModelGatewayAvailable(entitled)).toBe(false)
+    expect(result.current.isModelGatewayAvailable(regular)).toBe(true)
   })
 
   it('shows a Work-only model only in Agent pickers and a shared model everywhere', async () => {
@@ -230,6 +249,14 @@ describe('useCherryCloudModelAvailability', () => {
     expect(result.current.getModelDescription(exhaustedPaid)).toBe('models.detail.quota_exhausted')
     expect(result.current.getModelDescription(paid)).toBeUndefined()
     expect(result.current.getModelDescription(regular)).toBeUndefined()
+    // Auto's description comes from its policy; a quota notice still takes precedence.
+    expect(result.current.getModelDescription({ ...paid, description: '按当前任务自动选择模型' })).toBe(
+      '按当前任务自动选择模型'
+    )
+    expect(result.current.getModelDescription({ ...exhaustedPaid, description: 'Auto' })).toBe(
+      'models.detail.quota_exhausted'
+    )
+    expect(result.current.getModelDescription({ ...regular, description: 'OpenAI' })).toBeUndefined()
   })
 
   it('locks a Cloud model only once a snapshot says this module cannot use it', async () => {

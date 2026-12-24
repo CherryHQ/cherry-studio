@@ -411,6 +411,199 @@ describe('MessageReportArtifacts', () => {
       expect(copyText).toHaveBeenCalledWith('/workspace/dist/report.md', { successMessage: 'Copied' })
     })
   })
+
+  it('suppresses changedPaths file_changes when openDiffReview is active while preserving explicit report_artifacts outputs', () => {
+    const openDiffReview = vi.fn()
+    const { rerender } = renderWithProvider(
+      <MessageReportArtifacts
+        toolResponses={[
+          artifactView({
+            input: { artifacts: [{ path: '/workspace/dist/summary.md' }] }
+          })
+        ]}
+        changedPaths={['/workspace/src/math.ts', '/workspace/src/version.ts']}
+      />
+    )
+
+    expect(screen.getByText('chat.profile_pane.tabs.outputs')).toBeInTheDocument()
+    expect(screen.getByText('chat.artifacts.file_changes')).toBeInTheDocument()
+    expect(screen.getByText('math.ts')).toBeInTheDocument()
+
+    rerender(
+      <MessageListProvider
+        value={{
+          state: {
+            topic: { id: 'topic-1', name: 'Topic' } as MessageListProviderValue['state']['topic'],
+            messages: [],
+            partsByMessageId: {},
+            messageNavigation: 'none',
+            estimateSize: 0,
+            overscan: 0,
+            loadOlderDelayMs: 0,
+            loadingResetDelayMs: 0,
+            renderConfig: defaultMessageRenderConfig
+          },
+          actions: { openDiffReview },
+          meta: { selectionLayer: false }
+        }}>
+        <MessageReportArtifacts
+          toolResponses={[
+            artifactView({
+              input: { artifacts: [{ path: '/workspace/dist/summary.md' }] }
+            })
+          ]}
+          changedPaths={['/workspace/src/math.ts', '/workspace/src/version.ts']}
+        />
+      </MessageListProvider>
+    )
+
+    expect(screen.getByText('chat.profile_pane.tabs.outputs')).toBeInTheDocument()
+    expect(screen.getByText('summary.md')).toBeInTheDocument()
+    expect(screen.queryByText('chat.artifacts.file_changes')).not.toBeInTheDocument()
+    expect(screen.queryByText('math.ts')).not.toBeInTheDocument()
+  })
+
+  it('merges overlapping turn diff stats onto output cards and keeps remaining changed files beneath', () => {
+    const openDiffReview = vi.fn()
+    const openArtifactFile = vi.fn()
+    const summary = {
+      turnId: 'turn-merge',
+      partial: false,
+      files: [
+        {
+          path: 'dist/summary.md',
+          previousPath: null,
+          kind: 'added' as const,
+          additions: 20,
+          deletions: 0,
+          binary: false
+        },
+        {
+          path: 'src/retry.ts',
+          previousPath: null,
+          kind: 'modified' as const,
+          additions: 14,
+          deletions: 3,
+          binary: false
+        }
+      ],
+      totalAdditions: 34,
+      totalDeletions: 3
+    }
+    const turnDiffStore = {
+      hasTurnDiff: (id: string) => id === 'msg-1',
+      subscribe: () => () => {},
+      getSnapshot: (id: string) => (id === 'msg-1' ? summary : undefined)
+    }
+
+    render(
+      <MessageListProvider
+        value={{
+          state: {
+            topic: { id: 'topic-1', name: 'Topic' } as MessageListProviderValue['state']['topic'],
+            messages: [],
+            partsByMessageId: {},
+            messageNavigation: 'none',
+            estimateSize: 0,
+            overscan: 0,
+            loadOlderDelayMs: 0,
+            loadingResetDelayMs: 0,
+            renderConfig: defaultMessageRenderConfig,
+            turnDiffStore
+          },
+          actions: { openDiffReview, openArtifactFile },
+          meta: { selectionLayer: false }
+        }}>
+        <MessageReportArtifacts
+          messageId="msg-1"
+          toolResponses={[
+            artifactView({
+              input: { artifacts: [{ path: '/workspace/dist/summary.md' }] }
+            })
+          ]}
+        />
+      </MessageListProvider>
+    )
+
+    // Overlapping file renders once inside Outputs with both preview and clickable diff trigger.
+    expect(screen.getAllByText('summary.md')).toHaveLength(1)
+    expect(screen.getByText('+20')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'agent.diff.turn_bar.review summary.md' }))
+    expect(openDiffReview).toHaveBeenCalledWith({
+      kind: 'turn',
+      turnId: 'turn-merge',
+      filePath: 'dist/summary.md'
+    })
+
+    // Non-overlapping code diff renders once beneath in the aligned TurnDiffFileCardSection.
+    expect(screen.getByText('retry.ts')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-turn-diff-bar-turn-merge')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'agent.diff.turn_bar.review retry.ts' }))
+    expect(openDiffReview).toHaveBeenCalledWith({
+      kind: 'turn',
+      turnId: 'turn-merge',
+      filePath: 'src/retry.ts'
+    })
+  })
+
+  it('omits a duplicate diff section when every changed file is already merged into outputs', () => {
+    const openDiffReview = vi.fn()
+    const summary = {
+      turnId: 'turn-all-merged',
+      partial: false,
+      files: [
+        {
+          path: 'dist/summary.md',
+          previousPath: null,
+          kind: 'added' as const,
+          additions: 12,
+          deletions: 0,
+          binary: false
+        }
+      ],
+      totalAdditions: 12,
+      totalDeletions: 0
+    }
+    const turnDiffStore = {
+      hasTurnDiff: (id: string) => id === 'msg-2',
+      subscribe: () => () => {},
+      getSnapshot: (id: string) => (id === 'msg-2' ? summary : undefined)
+    }
+
+    render(
+      <MessageListProvider
+        value={{
+          state: {
+            topic: { id: 'topic-1', name: 'Topic' } as MessageListProviderValue['state']['topic'],
+            messages: [],
+            partsByMessageId: {},
+            messageNavigation: 'none',
+            estimateSize: 0,
+            overscan: 0,
+            loadOlderDelayMs: 0,
+            loadingResetDelayMs: 0,
+            renderConfig: defaultMessageRenderConfig,
+            turnDiffStore
+          },
+          actions: { openDiffReview },
+          meta: { selectionLayer: false }
+        }}>
+        <MessageReportArtifacts
+          messageId="msg-2"
+          toolResponses={[
+            artifactView({
+              input: { artifacts: [{ path: '/workspace/dist/summary.md' }] }
+            })
+          ]}
+        />
+      </MessageListProvider>
+    )
+
+    expect(screen.getAllByText('summary.md')).toHaveLength(1)
+    expect(screen.queryByText('agent.diff.turn_bar.files_changed')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'agent.diff.turn_bar.review' }))
+    expect(openDiffReview).toHaveBeenCalledWith({ kind: 'turn', turnId: 'turn-all-merged' })
+  })
 })
 
 it.each(['running', 'error', 'aborted'] as const)('does not declare artifacts from %s calls', (phase) => {
@@ -446,6 +639,25 @@ it('keeps foreign artifact-named calls in the generic tool stream', () => {
       })
     )
   ).toBe(false)
+})
+
+it('recognizes canonical cherry:report_artifacts calls even when wireName is generic Tool', () => {
+  const canonicalView = {
+    ...artifactView({ id: 'canon-report' }),
+    identity: { toolCallId: 'canon-report', wireName: 'Tool', displayName: 'Tool', toolType: 'builtin' as const },
+    canonical: {
+      kind: 'custom' as const,
+      customType: 'cherry:report_artifacts',
+      payload: { toolName: 'report_artifacts', input: { artifacts: [{ path: 'dist/index.html' }] } },
+      fallback: {
+        kind: 'generic' as const,
+        name: 'report_artifacts',
+        title: 'Report Artifacts',
+        category: 'file' as const
+      }
+    }
+  }
+  expect(isReportArtifactsToolResponse(canonicalView)).toBe(true)
 })
 
 describe('getLocalWrittenFilePaths', () => {

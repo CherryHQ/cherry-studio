@@ -10,7 +10,7 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { isMetaToolName } from '../meta/metaToolNames'
-import { AgentToolsType } from '../shared/agentToolTypes'
+import { AGENT_TOOL_NAME_SET, AgentToolsType } from '../shared/agentToolTypes'
 import { getPartParentToolCallId } from '../toolParentMetadata'
 import { readCachedCherryCallMeta } from './cherryMetaCache'
 import { extractNormalizedErrorText, normalizeToolOutput } from './normalizeToolOutput'
@@ -24,7 +24,14 @@ import {
 type ToolResponsePart = ToolUIPart<UITools> | DynamicToolUIPart
 
 const AGENT_MCP_TOOLS_PREFIX = 'mcp__'
-const AGENT_TOOL_NAMES = new Set<string>(Object.values(AgentToolsType))
+const TASK_PLAN_LEGACY_TOOL_NAMES = new Set<string>([
+  AgentToolsType.TodoWrite,
+  'todo_write',
+  AgentToolsType.TaskCreate,
+  AgentToolsType.TaskUpdate,
+  AgentToolsType.TaskList,
+  AgentToolsType.TaskGet
+])
 const toolCallViewCache = new WeakMap<object, ToolCallView>()
 const fallbackToolCallViewCache = new WeakMap<object, Map<string, ToolCallView | null>>()
 
@@ -98,6 +105,8 @@ function extractCherryToolMetadataFrom(metadata: unknown): ToolMetadata | undefi
   const tool = cherry && isPlainRecord(cherry.tool) ? cherry.tool : undefined
   if (!tool) return undefined
   return {
+    connector: tool.type === 'mcp' && typeof tool.connector === 'string' ? tool.connector : undefined,
+    title: typeof tool.title === 'string' ? tool.title : undefined,
     description: typeof tool.description === 'string' ? tool.description : undefined,
     name: typeof tool.name === 'string' ? tool.name : undefined,
     serverId: typeof tool.serverId === 'string' ? tool.serverId : undefined,
@@ -117,7 +126,7 @@ function extractCherryToolMetadata(part: ToolResponsePart): ToolMetadata | undef
 }
 
 function isLegacyAgentToolName(toolName: string): boolean {
-  return AGENT_TOOL_NAMES.has(toolName) || toolName.startsWith(AGENT_MCP_TOOLS_PREFIX)
+  return AGENT_TOOL_NAME_SET.has(toolName) || toolName.startsWith(AGENT_MCP_TOOLS_PREFIX)
 }
 
 function resolveToolType(
@@ -150,12 +159,19 @@ function resolveToolType(
   return 'builtin'
 }
 
-function buildMcpIdentity(wireName: string, displayName: string, metadata?: ToolMetadata): ToolCallMcpIdentity {
+function buildMcpIdentity(
+  wireName: string,
+  displayName: string,
+  metadata?: ToolMetadata,
+  connector?: string
+): ToolCallMcpIdentity {
   const parsed = parseFunctionCallToolName(wireName) ?? parseFunctionCallToolName(displayName)
   return {
+    ...(connector && { connector }),
     serverId: metadata?.serverId ?? parsed?.serverPart ?? 'unknown',
     serverName: metadata?.serverName ?? parsed?.serverPart ?? 'MCP',
     toolName: metadata?.name ?? parsed?.toolPart ?? displayName,
+    ...(metadata?.title?.trim() ? { title: metadata.title.trim() } : {}),
     ...(metadata?.description ? { description: metadata.description } : {})
   }
 }
@@ -167,6 +183,16 @@ function buildInlineErrorOutput(text: string): NormalizedToolOutput {
     text,
     isError: true
   }
+}
+
+function isExplicitPlanToolFailure(part: ToolResponsePart, canonical: CanonicalToolCall | undefined): boolean {
+  const name = canonical ? getCanonicalCoreDisplayToolName(canonical) : getToolName(part).trim()
+  if (!name || !TASK_PLAN_LEGACY_TOOL_NAMES.has(name)) return false
+  const raw = part.output !== undefined ? part.output : canonical?.output
+  if (!isPlainRecord(raw)) return false
+  const wrapped = isPlainRecord(raw.content) ? raw.content : undefined
+  if (raw.isError === true || wrapped?.isError === true) return true
+  return name === AgentToolsType.TaskUpdate && (raw.success === false || wrapped?.success === false)
 }
 
 function buildExecutionState(
@@ -298,9 +324,14 @@ function buildExecutionState(
         approval
       }
     }
-    const isFailed = canonical?.status === 'failed' || (output?.storage === 'inline' && output.isError)
+    const isFailed =
+      canonical?.status === 'failed' ||
+      (output?.storage === 'inline' && output.isError) ||
+      isExplicitPlanToolFailure(part, canonical)
     if (isFailed) {
-      const errorText = extractNormalizedErrorText(output?.storage === 'inline' ? output.raw : undefined)
+      const errorText =
+        extractNormalizedErrorText(output?.storage === 'inline' ? output.raw : undefined) ??
+        extractNormalizedErrorText(part.output)
       return {
         execution: {
           phase: 'error',
@@ -371,7 +402,8 @@ export function projectToolCall(part: CherryMessagePart, fallbackId?: string): T
   const cherryMetadata = extractCherryToolMetadata(toolPart)
   const metadata = outputMetadata ?? cherryMetadata
   const toolType = resolveToolType(toolPart, displayName, wireName, metadata, canonicalTool)
-  const mcp = toolType === 'mcp' ? buildMcpIdentity(wireName, displayName, metadata) : undefined
+  const mcp =
+    toolType === 'mcp' ? buildMcpIdentity(wireName, displayName, metadata, cherryMetadata?.connector) : undefined
 
   const resultMetadata = 'resultProviderMetadata' in toolPart ? toolPart.resultProviderMetadata : undefined
   const resultPi = isPlainRecord(resultMetadata?.pi) ? resultMetadata.pi : undefined
@@ -396,10 +428,12 @@ export function projectToolCall(part: CherryMessagePart, fallbackId?: string): T
       ? { questions: canonicalTool.questions, ...(canonicalTool.answers && { answers: canonicalTool.answers }) }
       : undefined
 
+  const toolTaskId = toolPart.callProviderMetadata?.pi?.toolTaskId
   const view: ToolCallView = {
     id: toolCallId,
     identity: {
       toolCallId,
+      ...(typeof toolTaskId === 'string' && { toolTaskId }),
       wireName,
       displayName: mcp ? mcp.toolName : displayName,
       toolType,
