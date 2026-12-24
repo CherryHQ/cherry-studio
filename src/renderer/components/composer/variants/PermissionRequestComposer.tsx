@@ -235,6 +235,7 @@ export function createPermissionRequestComposerOverride({
   return {
     id: `tool-permission:${request.approvalId}`,
     priority: 90,
+    composerWidth: true,
     render: ({ className }) => (
       <Component
         request={request}
