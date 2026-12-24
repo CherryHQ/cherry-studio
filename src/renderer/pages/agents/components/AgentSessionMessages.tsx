@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo } from 'react'
 
 import { BackgroundShellProvider } from '@renderer/components/chat/messages/blocks/BackgroundShellContext'
+import { MESSAGE_AVATAR_SIZE } from '@renderer/components/chat/messages/frame/MessageAvatar'
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
 import { AskUserQuestionOptimisticInputProvider } from '@renderer/components/chat/messages/tools/agent/AskUserQuestionOptimisticContext'
@@ -16,6 +17,7 @@ import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReader
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentWorkspaceProvisioning } from '@renderer/hooks/agent/useAgentWorkspaceProvisioning'
 import { useSession } from '@renderer/hooks/agent/useSession'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
 import { ipcApi } from '@renderer/ipc'
 import { messageProjectionService } from '@renderer/services/aiTransport'
@@ -104,6 +106,7 @@ const AgentSessionMessages = ({
   navigateToForkSource,
   onLocalRestoreChecked
 }: Props) => {
+  const minimalHome = useIsMinimalHome()
   const { session } = useSession(sessionId)
   useEffect(() => {
     if (!onLocalRestoreChecked) return
@@ -132,9 +135,9 @@ const AgentSessionMessages = ({
             id: activeAgent.id,
             name: activeAgent.name,
             avatarIcon: activeAgent.localRuntime ? (
-              <LocalAgentIcon presetId={activeAgent.localRuntime.presetId} size={30} />
+              <LocalAgentIcon presetId={activeAgent.localRuntime.presetId} size={MESSAGE_AVATAR_SIZE} />
             ) : undefined,
-            avatar: getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc)
+            avatar: getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc, activeAgent.id)
           }
         : undefined,
     [activeAgent]
@@ -191,7 +194,7 @@ const AgentSessionMessages = ({
   const firstMessageId = !hasOlder && messages[0]?.role === 'user' ? messages[0].id : undefined
   const firstTurnActivity = useMemo(
     () =>
-      activity?.status === 'completed' && firstMessageId && activity.messageId === firstMessageId
+      activity?.status === 'completed' && firstMessageId
         ? {
             messageId: firstMessageId,
             content: <WorkspaceProvisioningCard sessionId={sessionId} activity={activity} />
@@ -238,6 +241,7 @@ const AgentSessionMessages = ({
     respondToolApproval,
     navigateToForkSource,
     scrollToBottomOnSend: true,
+    presentation: minimalHome ? 'simplified' : 'standard',
     messageNavigation,
     workspacePath: workspacePath ?? (session ? (session.environment?.path ?? session.workspace?.path) : undefined),
     messageTail,
