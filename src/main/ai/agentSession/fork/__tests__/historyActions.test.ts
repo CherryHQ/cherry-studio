@@ -376,3 +376,83 @@ it('resolves a page of inactive-branch actions with a bounded number of database
     reads.mockRestore()
   }
 })
+
+it('matches full run history across paginated pos-ordered pages and falls back on out-of-order pos', () => {
+  const turns: Array<{ u: string; a: string }> = []
+  for (let i = 0; i < 6; i += 1) {
+    const u = user(`Turn ${i}`)
+    const a = answer(durableCheckpoint(String(i + 1)))
+    messages.linkReply(sessionId, [u.id], a.id)
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ pos: (i + 1) * 2 })
+      .where(eq(agentSessionMessageTable.id, u.id))
+      .run()
+    turns.push({ u: u.id, a: a.id })
+  }
+
+  // Page through 4 rows at a time and verify every row matches full readRunHistoryTx.
+  const full = messages.readRunHistoryTx(dbh.db, sessionId)
+  let cursor: string | undefined
+  const seen: string[] = []
+  do {
+    const page = messages.listSessionMessages(sessionId, { limit: 4, cursor, deferToolOutputs: true })
+    const ids = page.items.map((row) => row.id)
+    const actions = readHistoryActions(sessionId, ids)
+    for (const id of ids) {
+      seen.push(id)
+      const expected = full.inspect(id)!
+      expect(actions.get(id)).toEqual({
+        fork: expected.role === 'assistant' ? null : 'not_turn_boundary',
+        edit: expected.role === 'user' ? null : 'invalid_target'
+      })
+    }
+    cursor = page.nextCursor
+  } while (cursor)
+  expect(seen).toHaveLength(12)
+
+  // Now place turn 0's pos between turn 4 (10) and turn 5 (12); turn 5's predecessor becomes turn 0's reply,
+  // so windowed pos verification must detect the out-of-window row and fall back to full history.
+  dbh.db.update(agentSessionMessageTable).set({ pos: 11 }).where(eq(agentSessionMessageTable.id, turns[0].u)).run()
+  const fullReordered = messages.readRunHistoryTx(dbh.db, sessionId)
+  const newestPage = messages.listSessionMessages(sessionId, { limit: 4, deferToolOutputs: true })
+  const newestIds = newestPage.items.map((row) => row.id)
+  const reorderedBoundaries = messages.readHistoryBoundariesTx(dbh.db, sessionId, newestIds)
+  for (const boundary of reorderedBoundaries) {
+    expect(boundary).toEqual(fullReordered.inspect(boundary.id))
+  }
+  const turn5Edit = reorderedBoundaries.find((b) => b.id === turns[5].u)?.edit
+  expect(turn5Edit).toMatchObject({ kind: 'ready', boundary: { id: turns[0].a } })
+})
+
+it('treats an unplaced-candidate user input at the top of an older page as placed when its child on the newer page completed', () => {
+  const ctxId = ensureContext()
+  const first = user('First')
+  const firstReply = answer(durableCheckpoint('1'))
+  const legacyUser = user('Legacy input at page boundary')
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ inputContextId: ctxId })
+    .where(eq(agentSessionMessageTable.id, legacyUser.id))
+    .run()
+  // Completed assistant child with NO replyId claiming it -> legacyUser is in legacyInputs (placed, not unplaced).
+  const legacyReply = answer(durableCheckpoint('2'))
+  const latestUser = user('Latest')
+  const latestReply = answer(durableCheckpoint('3'))
+
+  const page1 = messages.listSessionMessages(sessionId, { limit: 3, deferToolOutputs: true })
+  expect(page1.items.map((row) => row.id)).toEqual([latestReply.id, latestUser.id, legacyReply.id])
+  const page2 = messages.listSessionMessages(sessionId, { limit: 3, cursor: page1.nextCursor, deferToolOutputs: true })
+  expect(page2.items.map((row) => row.id)).toEqual([legacyUser.id, firstReply.id, first.id])
+
+  const full = messages.readRunHistoryTx(dbh.db, sessionId)
+  const boundaries = messages.readHistoryBoundariesTx(
+    dbh.db,
+    sessionId,
+    page2.items.map((row) => row.id)
+  )
+  for (const boundary of boundaries) {
+    expect(boundary).toEqual(full.inspect(boundary.id))
+  }
+  expect(readHistoryActions(sessionId, [legacyUser.id]).get(legacyUser.id)?.edit).toBeNull()
+})

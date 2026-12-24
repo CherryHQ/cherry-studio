@@ -5,11 +5,11 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useTranslation } from 'react-i18next'
 
 import { Avatar, AvatarFallback, Button, Tooltip } from '@cherrystudio/ui'
-import { useIcon } from '@cherrystudio/ui/icons'
 import { useCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
+import { useModelLogo } from '@renderer/components/icons/useModelLogo'
 import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { ModelSpeedControl } from '@renderer/components/ModelSpeedControl'
 import { Navbar } from '@renderer/components/Navbar'
@@ -34,7 +34,6 @@ import { type FileMetadata, isImageFileMetadata } from '@renderer/types/file'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { getFileExtension, getFileMetadataByPath, isTextFile, readTextFile } from '@renderer/utils/file'
 import { getFilesFromDropEvent, getTextFromDropEvent } from '@renderer/utils/input'
-import { getModelLogoRef } from '@renderer/utils/model'
 import {
   createInputScrollHandler,
   createOutputScrollHandler,
@@ -320,7 +319,7 @@ const TranslatePage: FC = () => {
   const { isModelGatewayAvailable } = useCherryCloudModelAvailability(usesPdfGateway)
   const isSelectedPdfModelRoutable =
     !!selectedModel && isGatewayRoutableModel(selectedModel) && isModelGatewayAvailable(selectedModel)
-  const selectedModelIcon = useIcon(selectedModel ? getModelLogoRef(selectedModel) : undefined)
+  const selectedModelIcon = useModelLogo(selectedModel)
 
   const resetPdfMode = useCallback(() => {
     pdfTextRequestIdRef.current += 1

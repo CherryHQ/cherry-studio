@@ -1501,10 +1501,11 @@ describe('MessageGroup', () => {
     const card = screen.getByTestId('delivered-agent-message')
     expect(screen.queryByTestId('agent-session-delivery-badge')).not.toBeInTheDocument()
     const trigger = within(card).getByRole('button', { expanded: false })
-    expect(trigger).toHaveTextContent('agent.session_delivery.from')
+    const titleButton = within(card).getByRole('button', { name: 'agent.session_delivery.from' })
+    expect(titleButton).toBeVisible()
     expect(screen.queryByTestId('message-parts-content')).not.toBeInTheDocument()
 
-    fireEvent.click(within(card).getByRole('button', { name: 'message.tools.sessionCreate.open' }))
+    fireEvent.click(titleButton)
     expect(navigateToRoute).toHaveBeenCalledWith({ path: '/app/agents', query: { sessionId: 'sender' } })
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
 

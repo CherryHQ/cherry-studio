@@ -22,6 +22,7 @@ import { pinService } from '@data/services/PinService'
 import type * as ProviderRegistryServiceModule from '@data/services/ProviderRegistryService'
 import { generateOrderKeyBetween, generateOrderKeySequence } from '@data/services/utils/orderKey'
 import { encodeReasoningInvocation, resolveReasoningInvocation } from '@main/ai/utils/reasoningSerializers'
+import { deriveThinkingOptions } from '@shared/ai/reasoning'
 import { ErrorCode } from '@shared/data/api/errors'
 import { MODELS_DELETE_MAX_IDS, type UpdateModelDto } from '@shared/data/api/schemas/models'
 import {
@@ -3199,4 +3200,72 @@ describe('local chat model registration', () => {
       expect(row().capabilities).not.toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
     }
   )
+
+  it('projects runtime selectableEfforts for thinking-toggle local models without querying the cloud registry', () => {
+    const seeder = new LocalModelSeeder()
+    seeder.run(dbh.db)
+
+    const thinkingModelId = 'qwen3.6-35b-a3b-iq4_xs'
+    const plainModelId = 'lfm2.5-1.2b-q4_k_m'
+    modelService.syncLocalChatModels([
+      {
+        bundleId: thinkingModelId,
+        name: 'Qwen3.6 35B A3B',
+        group: 'Qwen',
+        contextWindow: 262_144,
+        inputModalities: ['text', 'image', 'video'],
+        thinkingToggle: true
+      },
+      {
+        bundleId: plainModelId,
+        name: 'LFM2.5-1.2B-Instruct',
+        group: 'LiquidAI',
+        contextWindow: 32_768,
+        inputModalities: ['text']
+      }
+    ])
+
+    resolveModelMock.mockClear()
+
+    const listed = modelService.list({ providerId })
+    const thinkingFromList = listed.find((model) => model.apiModelId === thinkingModelId)!
+    const plainFromList = listed.find((model) => model.apiModelId === plainModelId)!
+    const thinkingFromGetByKey = modelService.getByKey(providerId, thinkingModelId)
+    const thinkingFromFindById = modelService.findByIdTx(dbh.db, localLlmUniqueModelId(thinkingModelId))!
+
+    for (const model of [thinkingFromList, thinkingFromGetByKey, thinkingFromFindById]) {
+      expect(model.reasoning).toMatchObject({
+        controls: [{ kind: 'toggle', default: false }],
+        selectableEfforts: ['none', 'auto']
+      })
+      expect(deriveThinkingOptions(model)).toEqual(['default', 'none', 'auto'])
+    }
+
+    const wire = REASONING_FORMAT_PROFILES['openai-chat'].wire
+    expect(
+      resolveReasoningInvocation({ selection: 'auto', model: thinkingFromList, profile: wire }).emissions
+    ).toContainEqual({ target: 'reasoningEffort', value: 'medium' })
+    expect(
+      resolveReasoningInvocation({ selection: 'none', model: thinkingFromList, profile: wire }).emissions
+    ).toContainEqual({ target: 'reasoningEffort', value: 'none' })
+    expect(
+      resolveReasoningInvocation({ selection: 'default', model: thinkingFromList, profile: wire }).emissions
+    ).toEqual([])
+
+    expect(plainFromList.reasoning).toBeUndefined()
+    expect(deriveThinkingOptions(plainFromList)).toBeUndefined()
+    expect(resolveModelMock).not.toHaveBeenCalled()
+
+    // Persisted user defaultEffort survives runtime projection.
+    dbh.db
+      .update(userModelTable)
+      .set({ reasoning: { controls: [{ kind: 'toggle', default: false }], defaultEffort: 'auto' } })
+      .where(eq(userModelTable.id, localLlmUniqueModelId(thinkingModelId)))
+      .run()
+    expect(modelService.getByKey(providerId, thinkingModelId).reasoning).toMatchObject({
+      controls: [{ kind: 'toggle', default: false }],
+      selectableEfforts: ['none', 'auto'],
+      defaultEffort: 'auto'
+    })
+  })
 })

@@ -184,7 +184,7 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
     ) => Promise<void> | void
     sendDisabled?: boolean
     onDraftAssistantChange?: (assistantId: string | null) => void | Promise<void>
-    contextUsage?: { contextTokens: number; modelId: string } | null
+    contextUsage?: { contextTokens: number | 'pending'; modelId: string } | null
     lastUsedModelId?: string | null
     chatTarget?: ComposerChatTarget
     suggestSubscriptionModel?: boolean
@@ -201,7 +201,11 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
             onClick={() => onDraftAssistantChange?.('assistant-2')}>
             home composer
           </button>
-          {contextUsage ? <span role="meter" aria-label="context usage" /> : null}
+          {contextUsage?.contextTokens === 'pending' ? (
+            <span role="status">pending usage</span>
+          ) : contextUsage ? (
+            <span role="meter" aria-label="context usage" aria-valuenow={contextUsage.contextTokens} />
+          ) : null}
           {suggestSubscriptionModel ? <span role="status" aria-label="subscription suggestion" /> : null}
         </>
       )
@@ -223,7 +227,11 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
           }>
           send
         </button>
-        {contextUsage ? <span role="meter" aria-label="context usage" /> : null}
+        {contextUsage?.contextTokens === 'pending' ? (
+          <span role="status">pending usage</span>
+        ) : contextUsage ? (
+          <span role="meter" aria-label="context usage" aria-valuenow={contextUsage.contextTokens} />
+        ) : null}
         {suggestSubscriptionModel ? <span role="status" aria-label="subscription suggestion" /> : null}
       </>
     )
@@ -481,6 +489,53 @@ describe('ChatContent', () => {
       )
     })
     expect(sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('shows reported context only for the active live reply before history catches up', () => {
+    const pending = {
+      ...createUiMessage('active', 'assistant'),
+      metadata: { createdAt: '2026-01-01T00:00:01.000Z', modelId: 'provider::model', status: 'pending' }
+    } as CherryUIMessage
+    const live = {
+      ...pending,
+      metadata: { stats: { contextTokens: 42 } }
+    } as CherryUIMessage
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [pending],
+      siblingsMap: {},
+      isLoading: false,
+      isStale: false,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: pending.id,
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn().mockResolvedValue(undefined)
+    })
+    mockLiveReplies.current = [{ ...live, id: 'sibling' }]
+    const view = render(<ChatContent topic={topic} />)
+    expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
+
+    mockLiveReplies.current = [live]
+    view.rerender(<ChatContent topic={topic} />)
+    expect(screen.getByRole('meter', { name: 'context usage' })).toHaveAttribute('aria-valuenow', '42')
+
+    mockLiveReplies.current = [{ ...live, metadata: { ...pending.metadata, stats: { contextTokens: 57 } } }]
+    view.rerender(<ChatContent topic={topic} />)
+    expect(screen.getByRole('meter', { name: 'context usage' })).toHaveAttribute('aria-valuenow', '57')
+
+    mockLiveReplies.current = [{ ...live, metadata: { ...pending.metadata, stats: { contextTokens: 0 } } }]
+    view.rerender(<ChatContent topic={topic} />)
+    expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
+    expect(screen.getByText('pending usage')).toBeInTheDocument()
+
+    mockLiveReplies.current = [pending]
+    view.rerender(<ChatContent topic={topic} />)
+    expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
+    expect(screen.getByText('pending usage')).toBeInTheDocument()
+
+    mockLiveReplies.current = []
+    view.rerender(<ChatContent topic={topic} />)
+    expect(screen.queryByText('pending usage')).not.toBeInTheDocument()
   })
 
   it('hides context usage while topic history is stale', () => {
