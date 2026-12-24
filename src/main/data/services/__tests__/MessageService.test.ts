@@ -496,6 +496,43 @@ describe('MessageService', () => {
     }
   })
 
+  it('records the model a Cherry Cloud Auto turn answered on, keeping the Auto name from the turn start', async () => {
+    const rootId = await seedTopicWithRoot('topic-auto')
+    const autoSnapshot = {
+      id: 'assistant-1',
+      name: 'Helper',
+      model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' }
+    }
+    const answered = messageService.create('topic-auto', {
+      parentId: rootId,
+      role: 'assistant',
+      status: 'pending',
+      data: { parts: [] },
+      messageSnapshot: autoSnapshot
+    })
+    const failed = messageService.create('topic-auto', {
+      parentId: rootId,
+      role: 'assistant',
+      status: 'pending',
+      data: { parts: [] },
+      messageSnapshot: autoSnapshot
+    })
+
+    messageService.finalizeAssistantMessage(answered.id, {
+      data: mainText('done'),
+      status: 'success',
+      answeredModel: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+    })
+    // Every attempt failed, so no model answered.
+    messageService.finalizeAssistantMessage(failed.id, { data: mainText('failed'), status: 'error' })
+
+    expect(messageService.getById(answered.id).messageSnapshot).toEqual({
+      ...autoSnapshot,
+      answeredModel: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+    })
+    expect(messageService.getById(failed.id).messageSnapshot).toEqual(autoSnapshot)
+  })
+
   /**
    * Build a small message tree with a multi-model siblings group.
    *
@@ -984,7 +1021,6 @@ describe('MessageService', () => {
       await seedMultiModelTree()
       const source = dbh.db.select().from(messageTable).where(eq(messageTable.id, 'm-a1')).get()!
       const { ftsRowid: _ftsRowid, ...sibling } = source
-      void _ftsRowid
       dbh.db
         .insert(messageTable)
         .values({ ...sibling, id: 'm-a3', createdAt: 220 })
@@ -1004,7 +1040,6 @@ describe('MessageService', () => {
       await seedMultiModelTree()
       const source = dbh.db.select().from(messageTable).where(eq(messageTable.id, 'm-a1')).get()!
       const { ftsRowid: _ftsRowid, ...sibling } = source
-      void _ftsRowid
       dbh.db
         .insert(messageTable)
         .values([
