@@ -1,5 +1,7 @@
 import * as z from 'zod'
 
+import { engineRuntimes } from '../engineRuntimes'
+
 const id = z
   .string()
   .regex(/^[a-z0-9][a-z0-9._-]{0,127}$/)
@@ -65,6 +67,7 @@ const ryzen = z.object({
   engine: z.literal('ryzen-hybrid-bridge'),
   architecture: z.never().optional(),
   xclbin,
+  template: z.literal('qwen3.5').optional(),
   runtime: runtimeArchive.extend({
     url: z
       .string()
@@ -244,21 +247,71 @@ const profile = z.object({
   models: z.array(recommendation)
 })
 
-export const LocalModelListSchema = z
+const runtimeReference = z.object({ target: z.string(), compatible: z.string().regex(/^\d+\.\d+$/) })
+const ryzenArchive = ryzen.shape.runtime
+  .extend({ engine: ryzen.shape.engine })
+  .refine(
+    (item) => item.url.includes('/v' + item.version + '/') && item.url.endsWith('-' + item.target + '.tgz'),
+    'Runtime asset must match version and target'
+  )
+export const LocalRuntimeListSchema = z
   .object({
     version: z.string().min(1),
-    models: z.array(LocalModelReleaseSchema.refine((m): boolean => !('runtime' in m))),
-    engineModels: z.array(LocalModelReleaseSchema.refine((m) => 'runtime' in m)).optional(),
-    officialProfiles: z.array(profile)
+    engineRuntimes: z
+      .array(z.looseObject({ engine: z.string() }))
+      .transform((items) => items.filter((item) => item.engine === ryzen.shape.engine.value))
+      .pipe(z.array(ryzenArchive))
+      .default([])
   })
-  .refine(({ models, engineModels = [], officialProfiles }) => {
-    const ids = new Set(models.map((m) => m.id))
-    return (
-      new Set([...ids, ...engineModels.map((m) => m.id)]).size === models.length + engineModels.length &&
-      new Set(officialProfiles.map((p) => p.profileId)).size === officialProfiles.length &&
-      officialProfiles.every((p) => p.models.every((m) => ids.has(m.id)))
-    )
-  }, 'Duplicate release/profile or unknown recommended release')
+  .refine(
+    ({ engineRuntimes }) =>
+      new Set(engineRuntimes.map((r) => r.engine + '/' + r.target)).size === engineRuntimes.length,
+    'Duplicate engine runtime'
+  )
+export type LocalRuntimeCatalog = z.infer<typeof LocalRuntimeListSchema>
 
+export function localModelListSchema(archives = engineRuntimes) {
+  return z
+    .object({
+      version: z.string().min(1),
+      models: z.array(LocalModelReleaseSchema.refine((m): boolean => !('runtime' in m))),
+      engineModels: z
+        .array(z.looseObject({ engine: z.string(), runtime: z.unknown().optional() }))
+        .transform((entries, ctx) => {
+          const resolved: Extract<LocalModelRelease, { runtime: unknown }>[] = []
+          for (const entry of entries) {
+            if (entry.engine !== 'external' && entry.engine !== ryzen.shape.engine.value) continue
+            const ref = runtimeReference.safeParse(entry.runtime)
+            const archive = ref.success
+              ? archives.find(
+                  (item) =>
+                    item.engine === entry.engine &&
+                    item.target === ref.data.target &&
+                    item.version.startsWith(ref.data.compatible + '.')
+                )
+              : undefined
+            if (ref.success && !archive) continue
+            const result = LocalModelReleaseSchema.safeParse(archive ? { ...entry, runtime: archive } : entry)
+            if (!result.success || !('runtime' in result.data)) {
+              ctx.addIssue({ code: 'custom', message: 'Invalid engine release' })
+              return z.NEVER
+            }
+            resolved.push(result.data)
+          }
+          return resolved
+        })
+        .optional(),
+      officialProfiles: z.array(profile)
+    })
+    .refine(({ models, engineModels = [], officialProfiles }) => {
+      const ids = new Set(models.map((m) => m.id))
+      return (
+        new Set([...ids, ...engineModels.map((m) => m.id)]).size === models.length + engineModels.length &&
+        new Set(officialProfiles.map((p) => p.profileId)).size === officialProfiles.length &&
+        officialProfiles.every((p) => p.models.every((m) => ids.has(m.id)))
+      )
+    }, 'Duplicate release/profile or unknown recommended release')
+}
+export const LocalModelListSchema = localModelListSchema()
 export type LocalModelRelease = z.infer<typeof LocalModelReleaseSchema>
 export type LocalModelCatalog = z.infer<typeof LocalModelListSchema>

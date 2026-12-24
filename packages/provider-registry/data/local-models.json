@@ -38,12 +38,10 @@
       "name": "Qwen3.5 4B (Ryzen Vulkan)",
       "quant": "UD-IQ2_XXS",
       "runtime": {
-        "sha256": "5dec97eb676226f5d2a73c30bc7287c6dba383eaa013f7d0fd1a945b913d72b0",
-        "sizeBytes": 110174099,
-        "target": "linux-x64",
-        "url": "https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v0.1.2/ryzen-hybrid-bridge-linux-x64.tgz",
-        "version": "0.1.2"
+        "compatible": "0.1",
+        "target": "linux-x64"
       },
+      "template": "qwen3.5",
       "thinkingToggle": true,
       "vendor": "Qwen"
     },
@@ -85,12 +83,10 @@
       "name": "Qwen3.5 4B (Ryzen Vulkan)",
       "quant": "UD-IQ2_XXS",
       "runtime": {
-        "sha256": "0f1774a275e612239d773f599efe11ada75ce3214e69e69ffe9a8d46b5696a17",
-        "sizeBytes": 70387649,
-        "target": "win32-x64",
-        "url": "https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v0.1.2/ryzen-hybrid-bridge-win32-x64.tgz",
-        "version": "0.1.2"
+        "compatible": "0.1",
+        "target": "win32-x64"
       },
+      "template": "qwen3.5",
       "thinkingToggle": true,
       "vendor": "Qwen"
     }
@@ -1890,5 +1886,5 @@
       "profileId": "intel-arc-b60-24g"
     }
   ],
-  "version": "90829f043a80035c"
+  "version": "51a7412f1a9c9119"
 }

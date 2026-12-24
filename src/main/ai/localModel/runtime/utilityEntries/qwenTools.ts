@@ -1,6 +1,6 @@
 import Ajv from 'ajv'
 
-import type { LlmGenerateInput, LlmTool, LlmToolCall } from '../../capabilities/llm/protocol'
+import type { LlmGenerateEvent, LlmGenerateInput, LlmTool, LlmToolCall } from '../../capabilities/llm/protocol'
 
 const opening = '<tool_call>'
 
@@ -126,6 +126,47 @@ export function qwenOutput(tools: LlmTool[] | undefined, emit: (text: string) =>
       const calls = collecting && tools && !truncated ? parseCalls(buffer, tools) : undefined
       if (!calls && buffer) emit(buffer)
       return calls
+    }
+  }
+}
+
+export function qwenTemplate(input: LlmGenerateInput, emit: (event: LlmGenerateEvent) => void) {
+  const output = qwenOutput(input.tools, (delta) => emit({ type: 'text', delta }))
+  let reasoning = input.thinking
+  let pending = ''
+  const close = '</think>'
+
+  return {
+    prompt: qwenPrompt(input),
+    thinkingBudget: input.thinking ? (input.tools?.length ? 1024 : 4096) : 0,
+    push(delta: string) {
+      if (!reasoning) {
+        output.push(delta)
+        return
+      }
+      pending += delta
+      const end = pending.indexOf(close)
+      if (end >= 0) {
+        if (end) emit({ type: 'reasoning', delta: pending.slice(0, end) })
+        reasoning = false
+        const text = pending.slice(end + close.length)
+        pending = ''
+        output.push(text)
+        return
+      }
+      // Hold only a possible split delimiter so the first reasoning token is delivered immediately.
+      let keep = Math.min(pending.length, close.length - 1)
+      while (keep && !pending.endsWith(close.slice(0, keep))) keep--
+      if (pending.length > keep) emit({ type: 'reasoning', delta: pending.slice(0, pending.length - keep) })
+      pending = pending.slice(pending.length - keep)
+    },
+    finish(truncated: boolean) {
+      if (pending) emit({ type: 'reasoning', delta: pending })
+      const toolCalls = output.finish(truncated)
+      if (input.requireTool && !truncated && !toolCalls)
+        throw new Error('Qwen did not return a valid required tool call')
+
+      return toolCalls
     }
   }
 }

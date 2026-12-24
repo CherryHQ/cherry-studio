@@ -23,7 +23,7 @@ import type {
 
 import { disposeMlx, generateMlx, loadMlx } from './mlxChat'
 import { generateMultimodal, stopMultimodalServer, loadServer } from './multimodalServer'
-import { disposeRyzen, generateRyzen, loadRyzen } from './ryzenHybridBridge'
+import { createRyzenSession } from './ryzenHybridBridge'
 
 interface LoadedModel {
   modelPath: string
@@ -285,42 +285,69 @@ function contextOverflowError(message: string): Error {
 
 type Engine = LlmGenerationRequest['engine']
 type RequestByEngine = { [K in Engine]: Extract<LlmGenerationRequest, { engine: K }> }
-interface EngineAdapter<T> {
-  load(input: T, signal: AbortSignal): Promise<unknown>
+interface ModelSession<T> {
+  matches?(input: T): boolean
+  valid(): boolean
   generate(input: T, signal: AbortSignal, emit: (event: LlmWorkerGenerateEvent) => void): Promise<LlmGenerateResult>
-  unload(): Promise<void>
+  dispose(): Promise<void>
 }
 
-const engines: { [K in Engine]: EngineAdapter<RequestByEngine[K]> } = {
-  'node-llama-cpp': {
-    load: (input, signal) => loadSequence(input.modelPath, input.runtime.maxContextSize, signal),
-    generate: generateLlamaCpp,
-    unload: disposeLlamaCpp
-  },
-  'llama-server': { load: loadServer, generate: generateMultimodal, unload: stopMultimodalServer },
-  mlx: { load: loadMlx, generate: generateMlx, unload: disposeMlx },
-  'ryzen-hybrid-bridge': { load: loadRyzen, generate: generateRyzen, unload: disposeRyzen }
+type EngineRuntime<T> = (input: T, signal: AbortSignal) => Promise<ModelSession<T>>
+
+function nativeSession<T>(
+  load: (input: T, signal: AbortSignal) => Promise<unknown>,
+  generate: ModelSession<T>['generate'],
+  dispose: ModelSession<T>['dispose']
+): EngineRuntime<T> {
+  return async (input, signal) => {
+    try {
+      await load(input, signal)
+    } catch (error) {
+      await dispose()
+      throw error
+    }
+    return { valid: () => true, generate, dispose }
+  }
 }
 
-let activeEngine: Engine | undefined
+const engines: { [K in Engine]: EngineRuntime<RequestByEngine[K]> } = {
+  'node-llama-cpp': nativeSession(
+    (input, signal) => loadSequence(input.modelPath, input.runtime.maxContextSize, signal),
+    generateLlamaCpp,
+    disposeLlamaCpp
+  ),
+  'llama-server': nativeSession(loadServer, generateMultimodal, stopMultimodalServer),
+  mlx: nativeSession(loadMlx, generateMlx, disposeMlx),
+  'ryzen-hybrid-bridge': createRyzenSession
+}
+
+let resident: { key: string; session: ModelSession<LlmGenerationRequest> } | undefined
 
 export async function disposeLlm(): Promise<void> {
-  if (!activeEngine) return
-  await engines[activeEngine].unload()
-  activeEngine = undefined
+  const previous = resident
+  resident = undefined
+  await previous?.session.dispose()
 }
 
-function runWithEngine<K extends Engine, T>(
-  key: K,
+async function openSession<K extends Engine>(key: K, input: RequestByEngine[K], signal: AbortSignal) {
+  return engines[key](input, signal)
+}
+
+function runWithSession<T>(
+  input: LlmGenerationRequest,
   signal: AbortSignal,
-  action: (engine: EngineAdapter<RequestByEngine[K]>) => Promise<T>
-): Promise<T> {
+  action: (session: ModelSession<LlmGenerationRequest>) => Promise<T>
+) {
   const run = queue.then(async () => {
     signal.throwIfAborted()
-    if (activeEngine !== key) await disposeLlm()
+    const key = JSON.stringify([input.engine, input.modelPath, input.runtime.maxContextSize])
+    if (resident?.key !== key || !resident.session.valid() || resident.session.matches?.(input) === false) {
+      await disposeLlm()
+      signal.throwIfAborted()
+      resident = { key, session: await openSession(input.engine, input, signal) }
+    }
     signal.throwIfAborted()
-    activeEngine = key
-    return action(engines[key])
+    return action(resident.session)
   })
   queue = run.catch(() => undefined)
   return run
@@ -328,13 +355,19 @@ function runWithEngine<K extends Engine, T>(
 
 export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
   load(input, { signal }) {
-    return runWithEngine(input.engine, signal, async (engine) => {
-      await engine.load(input, signal)
-      signal.throwIfAborted()
-    })
+    return runWithSession(input, signal, async () => undefined)
   },
   generate(input, { signal, emit }) {
-    return runWithEngine(input.engine, signal, (engine) => engine.generate(input, signal, emit))
+    return runWithSession(input, signal, async (session) => {
+      try {
+        return await session.generate(input, signal, emit)
+      } finally {
+        if (!session.valid()) {
+          emit({ type: 'session_lost' })
+          await disposeLlm()
+        }
+      }
+    })
   }
 }
 

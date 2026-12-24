@@ -1,6 +1,7 @@
 import type { LocalModelRelease, ModelTask } from '@cherrystudio/provider-registry'
 
 import type { SharedArtifactId } from '../acquisition/runtimeArtifacts'
+import { engineDefinitions, type ChatArtifact } from '../capabilities/llm/engineDefinitions'
 
 /** How a local chat model runs: the context it may grow to and its publisher's recommended
  * sampling. Request parameters override the sampling; without them small models loop. */
@@ -50,32 +51,17 @@ export function chatRuntime(release: LocalModelRelease): ChatRuntime {
   }
 }
 
-export function videoDecoder(runtime: ChatRuntime) {
-  return runtime.engine === 'llama-server' && runtime.projector ? 'ffmpeg' : undefined
-}
-
-type ChatArtifacts =
-  | readonly []
-  | readonly [Exclude<ChatRuntime['engine'], 'mlx' | 'ryzen-hybrid-bridge'> | 'mlx-node']
-  | readonly ['llama-server', 'ffmpeg']
-
-export function requiredArtifacts(runtime: ChatRuntime, needsVideo?: boolean): ChatArtifacts
-export function requiredArtifacts(runtime: ModelRuntime): readonly SharedArtifactId[]
+export function requiredArtifacts(runtime: ChatRuntime, needsVideo?: boolean): readonly ChatArtifact[]
+export function requiredArtifacts(runtime: ModelRuntime, needsVideo?: boolean): readonly SharedArtifactId[]
 export function requiredArtifacts(runtime: ModelRuntime, needsVideo = true): readonly SharedArtifactId[] {
+  if ('config' in runtime) return engineDefinitions[runtime.engine].artifacts(runtime.projector, needsVideo)
   switch (runtime.engine) {
-    case 'ryzen-hybrid-bridge':
-      return []
     case 'transformers':
     case 'paddle-ocr':
       return ['onnxruntime-node']
     case 'mlx':
       return ['mlx-node']
     case 'sherpa-onnx':
-    case 'node-llama-cpp':
-      return [runtime.engine]
-    case 'llama-server': {
-      const decoder = needsVideo && videoDecoder(runtime)
-      return decoder ? [runtime.engine, decoder] : [runtime.engine]
-    }
+      return ['sherpa-onnx']
   }
 }

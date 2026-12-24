@@ -7,7 +7,7 @@ import type { ModelTask } from '@cherrystudio/provider-registry'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
-import { BaseService, Injectable, LifecycleState, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, DependsOn, Injectable, LifecycleState, Phase, ServicePhase } from '@main/core/lifecycle'
 import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK, LOCAL_INFERENCE_RUNTIMES } from '@shared/data/presets/localModel'
 import type {
   LocalModelBundleId,
@@ -112,6 +112,7 @@ type ModelOperation =
   | { phase: 'removing'; target: ModelBundle; promise: Promise<{ removed: boolean }> }
 
 @Injectable('LocalModelService')
+@DependsOn(['LlmInferenceService'])
 @ServicePhase(Phase.Background)
 export class LocalModelService extends BaseService {
   private readonly bundleSweeps = new Map<LocalModelBundleId, Promise<void>>()
@@ -157,7 +158,12 @@ export class LocalModelService extends BaseService {
       })
     )
     const bundles = this.knownBundles()
-    const sweeps = [runtimeArtifactManager.sweepAll()]
+    const sweeps = [
+      runtimeArtifactManager.sweepAll(),
+      runtimeArtifactManager
+        .sweepArchives(localModelStorageService.referencedArchives())
+        .catch((error) => logger.warn('Runtime cleanup failed', error as Error))
+    ]
     for (const bundle of bundles) {
       const id = bundle.id
       const sweep = localModelStorageService
@@ -395,7 +401,9 @@ export class LocalModelService extends BaseService {
         ? (commit) => {
             const service = application.get('LlmInferenceService')
             return target.task === 'llm' && target.weightsDir
-              ? service.replaceRuntime(target.id, controller.signal, commit)
+              ? service.replaceRuntime(target.id, controller.signal, commit, () =>
+                  localModelStorageService.restoreRelease(previous)
+                )
               : service.replaceModelThen(target.id, controller.signal, commit)
           }
         : undefined,

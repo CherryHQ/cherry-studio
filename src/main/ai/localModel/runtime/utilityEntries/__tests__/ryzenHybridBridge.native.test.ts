@@ -42,6 +42,7 @@ lines.on('line',line=>{
  }
  if(!prompt.startsWith('<|im_start|>user')||maxTokens!==16)process.exit(1)
  if(prompt.includes('history') && (!prompt.includes('get_weather') || !prompt.includes('rain')))process.exit(1)
+ if(prompt.includes('crash'))process.exit(1)
  if(inputLimit<8){console.log(JSON.stringify({error:'context_overflow'}));return}
  if(prompt.endsWith('<think>\\n')){
    for(const delta of (prompt.includes('cut')?['途中</th']:['思考</th','ink>正文','</think>'])){
@@ -60,6 +61,7 @@ lines.on('line',line=>{
     await create({ file, cwd: dir, gzip: true }, ['package'])
     const input: RyzenGenerationRequest = {
       engine: 'ryzen-hybrid-bridge',
+      template: 'qwen3.5',
       modelPath: join(dir, 'model.gguf'),
       runtimePath: file,
       tempDir: join(dir, 'temp'),
@@ -148,6 +150,10 @@ lines.on('line',line=>{
     await expect(
       llmHandlers.load({ ...input, engine: 'mlx', bindingPath: join(dir, 'missing.cjs') }, context)
     ).rejects.toThrow('missing.cjs')
+    expect(await readdir(input.tempDir)).toEqual([])
+    input.messages[0].text = 'crash'
+    await expect(run()).rejects.toThrow('exited unexpectedly')
+    expect(emit).toHaveBeenLastCalledWith({ type: 'session_lost' })
     expect(await readdir(input.tempDir)).toEqual([])
     const abort = new AbortController()
     input.messages[0].text = 'pause'

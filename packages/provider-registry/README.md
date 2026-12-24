@@ -146,7 +146,7 @@ attempts and successful reads from disk, respectively.
 
 The data entry also exports `bundledModelAssets` for embedding, OCR, ASR and TTS. Edit `src/localModelAssets.ts` for these app-bundled files. Desktop owns installation paths and platform selection.
 
-Edit `src/localRuntimes.ts` to change native runtime pins. The same `generate:local` command produces `data/local-runtimes.json`. The data entry exposes `bundledLocalRuntimes` separately from the catalog so remote registry updates cannot change executable downloads.
+Edit `src/localRuntimes.ts` to change native runtime pins. The same `generate:local` command produces `data/local-runtimes.json`. The app uses `bundledLocalRuntimes` for JS bindings. Edit `src/engineRuntimes.ts` for independently distributed executables. The updater reads only `engineRuntimes` from the remote runtime file.
 
 Edit `src/localModels.ts` and run `pnpm --filter @cherrystudio/provider-registry generate:local` to regenerate `data/local-models.json` offline. Use `registry.listLocalModels()` to enumerate GGUF and MLX releases and `bundledLocalModels.officialProfiles` from the data entry for hardware recommendations. Generation resolves shared input modalities and context limits from `models.json` before writing the offline snapshot. A release ID identifies a specific quantization. Its `modelId` identifies the underlying model and may be absent from the general catalog.
 

@@ -37,7 +37,10 @@ export interface LlmGenerateInput {
 }
 
 export type LlmGenerateEvent = { type: 'text' | 'reasoning'; delta: string }
-export type LlmWorkerGenerateEvent = LlmGenerateEvent | { type: 'context_info'; effectiveContextSize: number }
+export type LlmWorkerGenerateEvent =
+  | { type: 'session_lost' }
+  | LlmGenerateEvent
+  | { type: 'context_info'; effectiveContextSize: number }
 
 export interface LlmGenerateResult {
   finishReason: 'stop' | 'length' | 'tool-calls' | 'other'
@@ -47,7 +50,7 @@ export interface LlmGenerateResult {
   effectiveContextSize?: number
 }
 
-interface GenerationRequest extends LlmGenerateInput {
+export interface GenerationRequest extends LlmGenerateInput {
   modelPath: string
   runtime: ChatModelRuntime
   maxInputTokens?: number
@@ -67,6 +70,7 @@ export interface LlamaServerGenerationRequest extends GenerationRequest {
 
 export interface RyzenGenerationRequest extends GenerationRequest {
   engine: 'ryzen-hybrid-bridge'
+  template: 'qwen3.5'
   runtimePath: string
   runtimeHash: string
   xclbin?: string

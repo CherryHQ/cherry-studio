@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import type * as FsPromisesModule from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -568,4 +569,44 @@ describe('chat download space preflight with resumable partials', () => {
       vi.useRealTimers()
     }
   })
+})
+
+it('installs two models concurrently with one shared executable and keeps it after removing one model', async () => {
+  const { bundledLocalModels } = await import('@cherrystudio/provider-registry/data')
+  const { materializeChatModel } = await import('../modelBundles')
+  const { localModelStorageService: storage } = await import('../LocalModelStorageService')
+  const artifacts = await import('../../acquisition/runtimeArtifacts')
+  const spy = vi.spyOn(artifacts, 'currentPlatformKey').mockReturnValue('linux-x64')
+  try {
+    const source = bundledLocalModels.engineModels!.find((model) => model.runtime.target === 'linux-x64')!
+    const digest = (text: string) => createHash('sha256').update(text).digest('hex')
+    const make = (id: string) =>
+      materializeChatModel({
+        ...source,
+        id,
+        runtime: { ...source.runtime, sha256: digest('archive'), sizeBytes: 7 },
+        files: [{ ...source.files[0], sizeBytes: 7, sha256: digest('weights') }]
+      }).bundle
+    const first = make('first-test-model'),
+      second = make('second-test-model')
+    const actual = await vi.importActual<typeof BundleDownloadModule>('../../acquisition/bundleDownload')
+    downloadBundleFiles.mockImplementation(actual.downloadBundleFiles)
+    let archives = 0
+    vi.mocked(net.fetch).mockImplementation(async (url) => {
+      if (String(url).includes('.tgz')) {
+        archives++
+        return new Response('archive')
+      }
+      return new Response('weights')
+    })
+    const results = await Promise.all([install(first, GLOBAL_FIRST), install(second, GLOBAL_FIRST)])
+    expect(results.map((r) => r.kind)).toEqual(['installed', 'installed'])
+    expect(archives).toBe(1)
+    await storage.removeBundle(first)
+    storage.restoreInstallations()
+    expect(chatRuntimeDir(second, false)).toBe(storage.bundleInstallDir(second))
+    await storage.removeBundle(second)
+  } finally {
+    spy.mockRestore()
+  }
 })

@@ -4,6 +4,7 @@ import {
   type CatalogManifest,
   CatalogManifestSchema,
   isCatalogManifestCompatible,
+  LocalRuntimeListSchema,
   LocalModelListSchema,
   ModelListSchema,
   ProviderModelListSchema,
@@ -48,6 +49,7 @@ const MANIFEST_FILE = 'manifest.json'
 // (only `version` is read here) to sidestep the schemas' distinct outputs.
 const SCHEMA_BY_FILE: Record<RemoteRegistryFileName, { parse: (data: unknown) => { version: string } }> = {
   'local-models.json': LocalModelListSchema,
+  'local-runtimes.json': LocalRuntimeListSchema,
   'models.json': ModelListSchema,
   'provider-models.json': ProviderModelListSchema
 }
@@ -178,7 +180,7 @@ export class ProviderRegistryUpdaterService extends BaseService {
 
     const staged: StagedFile[] = []
     for (const file of REMOTE_REGISTRY_FILES) {
-      if (file === 'local-models.json' && !(file in manifest.files)) continue
+      if ((file === 'local-models.json' || file === 'local-runtimes.json') && !(file in manifest.files)) continue
       const body = await fetchText(file)
       if (body === null) return null
       let version: string

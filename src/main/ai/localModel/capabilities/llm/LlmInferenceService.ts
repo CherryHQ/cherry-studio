@@ -9,12 +9,13 @@ import { DEFAULT_IDLE_UNLOAD_MINUTES } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { detectLlamaAcceleration } from '../../acquisition/llamaAcceleration'
+import { localModelStorageService } from '../../installation/LocalModelStorageService'
 import { bundleFile } from '../../installation/modelBundles'
 import { chatRuntimeDir } from '../../installation/modelResources'
 import { runtimeArtifactManager } from '../../installation/RuntimeArtifactManager'
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
-import { videoDecoder } from '../../runtime/modelRuntime'
 import { getLocalChatSettings } from './chatSettings'
+import { engineDefinitions } from './engineDefinitions'
 import type {
   LlmGenerateEvent,
   LlmGenerateInput,
@@ -58,8 +59,7 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
 
   protected override async runtimeProfileId(modelId: LocalModelBundleId) {
     const { engine } = this.inferenceBundle(modelId).runtime
-    if (engine !== 'node-llama-cpp') return engine
-    return (await resolveBackend()) || 'cpu'
+    return engineDefinitions[engine].profile?.(resolveBackend) ?? engine
   }
 
   protected override onWorkerStopped(): void {
@@ -103,18 +103,27 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     return this.enqueue(modelId, undefined, () => this.loadResident(modelId))
   }
 
-  async replaceRuntime(modelId: LocalModelBundleId, signal: AbortSignal, commit: () => Promise<void>) {
+  async replaceRuntime(
+    modelId: LocalModelBundleId,
+    signal: AbortSignal,
+    commit: () => Promise<void>,
+    rollback?: () => Promise<void>
+  ) {
     return this.replaceModelThen(modelId, signal, commit, async () => {
       try {
         await this.loadResident(modelId)
       } catch (error) {
-        logger.warn('Runtime installed but model reload failed', error as Error)
+        if (!rollback) throw error
+        await rollback()
+        await this.loadResident(modelId).catch((cause) => logger.warn('Previous runtime reload failed', cause as Error))
+        throw error
       }
     })
   }
 
   private async loadResident(modelId: LocalModelBundleId) {
     const controller = new AbortController()
+    this.residentModelId = modelId
     this.loading = { id: modelId, controller }
     this.active = 'loading'
     try {
@@ -155,35 +164,20 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
       modelPath: path.join(modelDir, bundleFile(bundle, 'weights').relPath),
       runtime: { ...runtime, maxContextSize: contextSize, sampling: { ...runtime.sampling, ...sampling } }
     }
-    const { engine, projector } = bundle.runtime
-    switch (engine) {
-      case 'ryzen-hybrid-bridge': {
-        const release = bundle.release
-        if (release.engine !== 'ryzen-hybrid-bridge') throw new Error('Invalid Ryzen release')
+    return engineDefinitions[bundle.runtime.engine].prepare({
+      bundle,
+      modelDir,
+      request,
+      entryPath: (id) => runtimeArtifactManager.entryPath(id),
+      archive: () => {
+        const file = bundleFile(bundle, 'runtime')
         return {
-          ...request,
-          engine,
-          runtimePath: path.join(modelDir, bundleFile(bundle, 'runtime').relPath),
-          runtimeHash: bundleFile(bundle, 'runtime').sha256,
-          xclbin: release.xclbin,
+          runtimePath: localModelStorageService.bundleFilePath(bundle, file),
+          runtimeHash: file.sha256,
           tempDir: application.getPath('app.temp')
         }
       }
-      case 'mlx':
-        return { ...request, engine, bindingPath: runtimeArtifactManager.entryPath('mlx-node') }
-      case 'llama-server': {
-        const decoder = videoDecoder(bundle.runtime)
-        return {
-          ...request,
-          engine,
-          executable: runtimeArtifactManager.entryPath(engine),
-          ...(projector && { projector: path.join(modelDir, projector) }),
-          ...(decoder && { ffmpegDir: path.dirname(runtimeArtifactManager.entryPath(decoder)) })
-        }
-      }
-      case 'node-llama-cpp':
-        return { ...request, engine }
-    }
+    })
   }
 
   async generate(
@@ -200,6 +194,11 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
         const result = await this.request('generate', request, {
           ...options,
           onEvent: (event) => {
+            if (event.type === 'session_lost') {
+              loaded = false
+              this.effectiveContexts.delete(modelId)
+              return
+            }
             if (event.type === 'context_info') {
               loaded = true
               this.effectiveContexts.set(modelId, {
@@ -220,7 +219,10 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
         this.active = 'loaded'
         return result
       } catch (error) {
-        this.active = loaded && request.engine !== 'ryzen-hybrid-bridge' ? 'loaded' : undefined
+        this.active =
+          loaded && !(options.signal?.aborted && engineDefinitions[request.engine].abortDisposesSession)
+            ? 'loaded'
+            : undefined
         throw error
       }
     })

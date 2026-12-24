@@ -115,7 +115,7 @@ async function performDownload(
   registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]]
 ): Promise<void> {
   const { target: bundle, signal, onProgress } = attempt
-  const pending = localModelStorageService.pendingBundleFiles(bundle)
+  let pending = localModelStorageService.pendingBundleFiles(bundle)
   const backend = bundle.task === 'llm' ? await detectLlamaAcceleration() : undefined
   signal.throwIfAborted()
   const plans = runtimeArtifactManager.plan(requiredArtifacts(bundle.runtime), backend)
@@ -124,7 +124,7 @@ async function performDownload(
     signal.throwIfAborted()
   }
   const artifactWeight = plans.length * SHARED_ARTIFACT_WEIGHT
-  const filesWeight = pending.reduce((sum, file) => sum + file.weight, 0)
+  let filesWeight = pending.reduce((sum, file) => sum + file.weight, 0)
   const totalWeight = artifactWeight + filesWeight || 1
   let doneWeight = 0
 
@@ -151,7 +151,30 @@ async function performDownload(
   }
 
   signal.throwIfAborted()
-  if (bundle.task === 'llm') await localModelStorageService.beginRelease(bundle)
+  if (bundle.task === 'llm') {
+    await localModelStorageService.beginRelease(bundle)
+    const archive = pending.find((file) => file.key === 'runtime')
+    if (archive) {
+      report({ stage: 'runtime' })
+      const destination = localModelStorageService.bundleFilePath(bundle, archive)
+      const download = (target: string) =>
+        downloadBundleFiles(bundle, [{ ...archive, relPath: path.basename(target) }], {
+          installDir: path.dirname(target),
+          sourceOrder,
+          signal,
+          onProgress: (fraction) => advance(doneWeight + archive.weight * fraction)
+        })
+      if (destination === runtimeArtifactManager.archivePath(archive.sha256)) {
+        await runtimeArtifactManager.ensureArchive(archive.sha256, signal, download)
+      } else await download(destination)
+      signal.throwIfAborted()
+      await localModelStorageService.recordVerifiedFile(bundle, archive)
+      filesWeight -= archive.weight
+      doneWeight += archive.weight
+      pending = pending.filter((file) => file !== archive)
+      advance(doneWeight)
+    }
+  }
   if (pending.length > 0) {
     signal.throwIfAborted()
     report({ stage: 'weights' })

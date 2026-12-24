@@ -12,6 +12,7 @@ import {
   type LocalModelHardwareVendor
 } from '@shared/data/presets/localModel'
 
+import { engineDefinitions } from '../capabilities/llm/engineDefinitions'
 import { chatRuntime, type ChatBinding, type NativeBinding } from '../runtime/modelRuntime'
 
 /**
@@ -135,7 +136,10 @@ function chatReleaseId(entry: LocalModelRelease) {
     architecture: entry.architecture,
     files: entry.files.map(({ key, relPath, sha256, sizeBytes }) => [key, relPath, sha256, sizeBytes]),
     engine: entry.engine,
-    ...('runtime' in entry && { runtime: { ...entry.runtime, url: undefined }, xclbin: entry.xclbin }),
+    ...('runtime' in entry && {
+      runtime: { ...entry.runtime, url: undefined },
+      options: engineDefinitions[entry.engine].releaseOptions?.(entry)
+    }),
     contextWindow: entry.contextWindow,
     contextSize: entry.contextSize,
     inputModalities: [...new Set(entry.inputModalities)].sort(),
@@ -211,7 +215,7 @@ export function sameChatRelease(a: ChatBundle, b: ChatBundle): boolean {
 
 export function describeChatBundle(bundle: ChatBundle): ChatModelRecord {
   const entry = bundle.release
-  const llmModel = localLlmModelFromRelease(entry)
+  const llmModel = { ...localLlmModelFromRelease(entry), ...engineDefinitions[entry.engine].capabilities?.(entry) }
   const { name, summary, vendor, quant, repoLinks } = entry
   const display = { name, summary, vendor, quant, repoLinks }
 

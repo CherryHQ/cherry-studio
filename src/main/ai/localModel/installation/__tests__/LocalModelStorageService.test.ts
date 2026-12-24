@@ -548,8 +548,14 @@ it.each(['linux-x64', 'win32-x64'] as const)(
     expect(storage.pendingBundleFiles(upgrade).map((file) => file.key)).toEqual(['runtime'])
     await storage.beginRelease(upgrade)
     const archive = upgrade.files.at(-1)!
-    mkdirSync(path.dirname(path.join(dir, archive.relPath)), { recursive: true })
-    writeFileSync(path.join(dir, archive.relPath), 'updated')
+    const download = vi.fn(async (destination: string) => {
+      mkdirSync(path.dirname(destination), { recursive: true })
+      writeFileSync(destination, 'updated')
+    })
+    const ensure = () => runtimeArtifactManager.ensureArchive(archive.sha256, new AbortController().signal, download)
+    await Promise.all([ensure(), ensure()])
+    expect(download).toHaveBeenCalledOnce()
+    expect(storage.bundleFilePath(upgrade, archive)).toBe(runtimeArtifactManager.archivePath(archive.sha256))
     await storage.recordVerifiedFile(upgrade, archive)
     storage.restoreInstallations()
     expect(storage.getInstallation(release.id)?.bundle.releaseId).toBe(bundle.releaseId)
@@ -560,6 +566,8 @@ it.each(['linux-x64', 'win32-x64'] as const)(
     expect(active.releaseId).toBe(upgrade.releaseId)
     expect(chatRuntimeDir(active, false)).toBe(dir)
     expect(runtimeUpgrade(active, restored.bundle)).toBeUndefined()
+    await runtimeArtifactManager.sweepArchives(storage.referencedArchives())
+    expect(existsSync(storage.bundleFilePath(active, archive))).toBe(true)
     const gpu = { ...release, xclbin: undefined, files: release.files.slice(0, 1) }
     expect(LocalModelReleaseSchema.safeParse(gpu).success).toBe(true)
     expect(LocalModelReleaseSchema.safeParse({ ...gpu, runtime: { ...gpu.runtime, version: '0.1.0' } }).success).toBe(

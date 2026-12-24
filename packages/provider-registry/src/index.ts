@@ -13,7 +13,7 @@ export {
   REGISTRY_SCHEMA_VERSION,
   REMOTE_REGISTRY_FILES
 } from './catalog'
-export { LocalModelListSchema, LocalModelReleaseSchema } from './schemas/local-model'
+export { LocalRuntimeListSchema, LocalModelListSchema, LocalModelReleaseSchema } from './schemas/local-model'
 export type { BundleFile, BundleFileDerivation, DownloadUrls, ModelSourceId, ModelProvenance } from './localModelAssets'
 export type { LocalModelCatalog, LocalModelRelease } from './schemas/local-model'
 export { ModelConfigSchema, ModelListSchema } from './schemas/model'

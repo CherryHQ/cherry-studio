@@ -25,23 +25,9 @@ const mlxQwen = {
   revision: 'da28692b5f139cb0ec58a356b437486b7dac7462'
 }
 
-const ryzenVersion = '0.1.2'
-const ryzenRuntimes = [
-  {
-    target: 'linux-x64',
-    sizeBytes: 110174099,
-    sha256: '5dec97eb676226f5d2a73c30bc7287c6dba383eaa013f7d0fd1a945b913d72b0'
-  },
-  {
-    target: 'win32-x64',
-    sizeBytes: 70387649,
-    sha256: '0f1774a275e612239d773f599efe11ada75ce3214e69e69ffe9a8d46b5696a17'
-  }
-]
-
 export const localModels = {
-  engineModels: ryzenRuntimes.map((runtime) => ({
-    id: `ryzen-qwen3.5-4b-ud-iq2_xxs-${runtime.target}`,
+  engineModels: ['linux-x64', 'win32-x64'].map((target) => ({
+    id: `ryzen-qwen3.5-4b-ud-iq2_xxs-${target}`,
     modelId: 'qwen3-5-4b',
     name: 'Qwen3.5 4B (Ryzen Vulkan)',
     group: 'Ryzen Hybrid Bridge',
@@ -49,11 +35,8 @@ export const localModels = {
     quant: 'UD-IQ2_XXS',
     format: 'gguf',
     engine: 'ryzen-hybrid-bridge',
-    runtime: {
-      version: ryzenVersion,
-      ...runtime,
-      url: `https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v${ryzenVersion}/ryzen-hybrid-bridge-${runtime.target}.tgz`
-    },
+    template: 'qwen3.5',
+    runtime: { target, compatible: '0.1' },
     contextWindow: 32768,
     inputModalities: ['text'],
     thinkingToggle: true,

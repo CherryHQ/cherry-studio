@@ -69,17 +69,13 @@ export function localLlmCapabilities(model: LocalLlmModel): ModelCapability[] {
 export function localLlmModelFromRelease(entry: LocalModelRelease): LocalLlmModel {
   const { id, name, group, contextWindow, inputModalities, thinkingToggle } = entry
   const label = typeof name === 'string' ? name : (name['en-US'] ?? name['zh-CN'] ?? Object.values(name)[0])
-  const qwenTools = entry.engine === 'ryzen-hybrid-bridge' && ['qwen3-5-4b', 'qwen3-5-9b'].includes(entry.modelId)
   return {
     bundleId: id,
     name: label?.trim() || id,
     group,
     contextWindow,
     inputModalities,
-    functionCall: entry.functionCall ?? qwenTools,
-    ...(entry.engine === 'ryzen-hybrid-bridge' &&
-      !['0.1.0', '0.1.1', '0.1.2'].includes(entry.runtime.version) && { supportsGenerationControls: true }),
-    ...(qwenTools && { supportsToolChoice: true }),
+    functionCall: entry.functionCall ?? false,
     ...(thinkingToggle && { thinkingToggle })
   }
 }

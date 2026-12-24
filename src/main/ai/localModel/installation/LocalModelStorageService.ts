@@ -23,6 +23,7 @@ import {
   type InstallState,
   type ModelBundle
 } from './modelBundles'
+import { runtimeArtifactManager } from './RuntimeArtifactManager'
 
 const logger = loggerService.withContext('LocalModelStorageService')
 
@@ -134,6 +135,16 @@ export class LocalModelStorageService {
     return new Set([...this.installed.keys(), ...this.pending.keys()])
   }
 
+  referencedArchives() {
+    const hashes = new Set<string>()
+    for (const records of [this.installed, this.pending]) {
+      for (const { bundle } of records.values()) {
+        if ('runtime' in bundle.release) hashes.add(bundle.release.runtime.sha256)
+      }
+    }
+    return hashes
+  }
+
   referencesRuntime(id: SharedArtifactId): boolean {
     for (const records of [this.installed, this.pending]) {
       for (const { manifest } of records.values()) {
@@ -193,6 +204,15 @@ export class LocalModelStorageService {
     record.manifest = manifest
   }
 
+  async restoreRelease(previous: Installation) {
+    const root = this.bundleRootDir(previous.bundle)
+    await atomicWriteFile(
+      AbsoluteFilePathSchema.parse(path.join(root, 'manifest.json')),
+      JSON.stringify(previous.manifest)
+    )
+    this.installed.set(previous.bundle.id, previous)
+  }
+
   async commitRelease(bundle: ChatBundle): Promise<void> {
     const record = this.pending.get(bundle.id)
     if (!record || record.bundle !== bundle || this.missingFilesIn(bundle, this.bundleInstallDir(bundle)).length) {
@@ -230,8 +250,11 @@ export class LocalModelStorageService {
     return path.join(this.bundleRootDir(bundle), bundle.installSubdir ?? '')
   }
 
-  private bundleFilePath(bundle: ModelBundle, file: BundleFile, dir = this.bundleInstallDir(bundle)): string {
-    return path.join(dir, file.relPath)
+  bundleFilePath(bundle: ModelBundle, file: BundleFile, dir = this.bundleInstallDir(bundle)): string {
+    const local = path.join(dir, file.relPath)
+    if (bundle.task === 'llm' && file.key === 'runtime' && !fs.existsSync(local))
+      return runtimeArtifactManager.archivePath(file.sha256)
+    return local
   }
 
   private filePresent(bundle: ModelBundle, file: BundleFile, stat: fs.Stats | undefined): boolean {
@@ -387,6 +410,7 @@ export class LocalModelStorageService {
       }
     }
     for (const file of bundle.files) {
+      if (bundle.task === 'llm' && file.key === 'runtime') continue
       const target = this.bundleFilePath(bundle, file, installDir)
       const dir = path.dirname(target)
       const base = path.basename(target)

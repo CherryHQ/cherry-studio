@@ -15,7 +15,7 @@ import {
   type LlmGenerateResult,
   type LlmWorkerGenerateEvent
 } from '../../capabilities/llm/protocol'
-import { qwenPrompt, qwenOutput } from './qwenTools'
+import { chatTemplates } from './chatTemplates'
 import { unpackRuntime } from './runtimeArchive'
 
 const eventSchema = z.union([
@@ -116,110 +116,90 @@ async function start(input: RyzenGenerationRequest, signal: AbortSignal) {
       clearTimeout(timeout)
       signal.removeEventListener('abort', terminate)
     }
-    return { modelPath: input.modelPath, hash: input.runtimeHash, xclbin: input.xclbin, child, next, stop, terminate }
+    return { child, next, stop, terminate }
   } catch (error) {
     await rm(root, { recursive: true, force: true })
     throw error
   }
 }
 
-let resident: Awaited<ReturnType<typeof start>> | undefined
-export async function disposeRyzen() {
-  const previous = resident
-  resident = undefined
-  await previous?.stop()
-}
-
-export async function loadRyzen(input: RyzenGenerationRequest, signal: AbortSignal) {
-  signal.throwIfAborted()
-  if (
-    resident?.modelPath !== input.modelPath ||
-    resident.child.exitCode !== null ||
-    resident.child.signalCode !== null ||
-    resident.hash !== input.runtimeHash ||
-    resident.xclbin !== input.xclbin
-  ) {
-    await disposeRyzen()
-    resident = await start(input, signal)
-  }
-  return resident
-}
-
-export async function generateRyzen(
-  input: RyzenGenerationRequest,
-  signal: AbortSignal,
-  emit: (event: LlmWorkerGenerateEvent) => void
-): Promise<LlmGenerateResult> {
-  const prompt = qwenPrompt(input)
-  const output = qwenOutput(input.tools, (delta) => emit({ type: 'text', delta }))
-  const current = await loadRyzen(input, signal)
-  const context = input.runtime.maxContextSize
-  signal.addEventListener('abort', current.terminate, { once: true })
-  try {
-    signal.throwIfAborted()
-    current.child.stdin.write(
-      JSON.stringify({
-        prompt,
-        includeDecodeTps: true,
-        detectLoops: true,
-        stopSequences: input.stopSequences,
-        stopAfterToolCalls: Boolean(input.tools?.length),
-        thinkingBudget: input.thinking ? (input.tools?.length ? 1024 : 4096) : 0,
-        sampling: { repeatPenalty: 1.05, ...input.runtime.sampling, ...input.sampling },
-        context,
-        inputLimit: Math.min(input.maxInputTokens ?? context, context),
-        maxTokens: Math.min(input.maxOutputTokens ?? context, context)
-      }) + '\n'
-    )
-    let reasoning = input.thinking
-    let pending = ''
-    const close = '</think>'
-    for (;;) {
-      const event = await current.next()
-      signal.throwIfAborted()
-      if ('error' in event) throw Object.assign(new Error(event.error), { code: event.error })
-      if ('delta' in event) {
-        if (!reasoning) {
-          output.push(event.delta)
-          continue
+export async function createRyzenSession(initial: RyzenGenerationRequest, signal: AbortSignal) {
+  const { runtimeHash, xclbin, template: templateId } = initial
+  const current = await start(initial, signal)
+  let stopped = false
+  let running = false
+  // An idle child can exit without a request on which to report session loss.
+  current.child.once('close', () => {
+    if (stopped || running) return
+    stopped = true
+    void current.stop().finally(() => {
+      if (process.parentPort) process.exit(1)
+    })
+  })
+  return {
+    matches: (input: RyzenGenerationRequest) =>
+      runtimeHash === input.runtimeHash && xclbin === input.xclbin && templateId === input.template,
+    valid: () => !stopped && current.child.exitCode === null && current.child.signalCode === null,
+    dispose: async () => {
+      if (!stopped) {
+        stopped = true
+        await current.stop()
+      }
+    },
+    async generate(
+      input: RyzenGenerationRequest,
+      signal: AbortSignal,
+      emit: (event: LlmWorkerGenerateEvent) => void
+    ): Promise<LlmGenerateResult> {
+      const template = chatTemplates[input.template](input, emit)
+      const context = input.runtime.maxContextSize
+      running = true
+      signal.addEventListener('abort', current.terminate, { once: true })
+      try {
+        signal.throwIfAborted()
+        current.child.stdin.write(
+          JSON.stringify({
+            prompt: template.prompt,
+            includeDecodeTps: true,
+            detectLoops: true,
+            stopSequences: input.stopSequences,
+            stopAfterToolCalls: Boolean(input.tools?.length),
+            thinkingBudget: template.thinkingBudget,
+            sampling: { repeatPenalty: 1.05, ...input.runtime.sampling, ...input.sampling },
+            context,
+            inputLimit: Math.min(input.maxInputTokens ?? context, context),
+            maxTokens: Math.min(input.maxOutputTokens ?? context, context)
+          }) + '\n'
+        )
+        for (;;) {
+          const event = await current.next()
+          signal.throwIfAborted()
+          if ('error' in event) throw Object.assign(new Error(event.error), { code: event.error })
+          if ('delta' in event) {
+            template.push(event.delta)
+          } else if ('generated' in event) {
+            const toolCalls = template.finish(event.length)
+            return {
+              ...(toolCalls && { toolCalls }),
+              finishReason: event.length ? 'length' : toolCalls ? 'tool-calls' : 'stop',
+              usage: {
+                inputTokens: event.input,
+                outputTokens: event.generated,
+                ...(event.decode_tps ? { decodeTps: event.decode_tps } : {})
+              }
+            }
+          } else throw new Error('Unexpected Ryzen event')
         }
-        pending += event.delta
-        const end = pending.indexOf(close)
-        if (end >= 0) {
-          if (end) emit({ type: 'reasoning', delta: pending.slice(0, end) })
-          reasoning = false
-          const text = pending.slice(end + close.length)
-          pending = ''
-          output.push(text)
-          continue
-        }
-        // Hold only a possible split delimiter so the first reasoning token is delivered immediately.
-        let keep = Math.min(pending.length, close.length - 1)
-        while (keep && !pending.endsWith(close.slice(0, keep))) keep--
-        if (pending.length > keep) emit({ type: 'reasoning', delta: pending.slice(0, pending.length - keep) })
-        pending = pending.slice(pending.length - keep)
-      } else if ('generated' in event) {
-        if (pending) emit({ type: 'reasoning', delta: pending })
-        const toolCalls = output.finish(event.length)
-        if (input.requireTool && !event.length && !toolCalls)
-          throw new Error('Qwen did not return a valid required tool call')
-        return {
-          ...(toolCalls && { toolCalls }),
-          finishReason: event.length ? 'length' : toolCalls ? 'tool-calls' : 'stop',
-          usage: {
-            inputTokens: event.input,
-            outputTokens: event.generated,
-            ...(event.decode_tps ? { decodeTps: event.decode_tps } : {})
-          }
-        }
-      } else throw new Error('Unexpected Ryzen event')
+      } catch (error) {
+        current.terminate()
+        stopped = true
+        await current.stop()
+        signal.throwIfAborted()
+        throw error
+      } finally {
+        running = false
+        signal.removeEventListener('abort', current.terminate)
+      }
     }
-  } catch (error) {
-    current.terminate()
-    await disposeRyzen()
-    signal.throwIfAborted()
-    throw error
-  } finally {
-    signal.removeEventListener('abort', current.terminate)
   }
 }

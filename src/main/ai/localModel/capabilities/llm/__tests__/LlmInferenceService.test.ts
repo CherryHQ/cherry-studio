@@ -223,3 +223,15 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
     expect(service.getEffectiveContextSize(MODEL_B, CONFIGURED_CTX)).toBe(CONFIGURED_CTX)
   })
 })
+
+it('restores the previous manifest and reloads it before admitting more work if activation fails', async () => {
+  await service.load(MODEL_A)
+  const rollback = vi.fn(async () => undefined)
+  clientRequestMock.mockRejectedValueOnce(new Error('bad runtime'))
+  await expect(
+    service.replaceRuntime(MODEL_A, new AbortController().signal, async () => undefined, rollback)
+  ).rejects.toThrow('bad runtime')
+  expect(rollback).toHaveBeenCalledOnce()
+  expect(clientRequestMock.mock.invocationCallOrder[2]).toBeGreaterThan(rollback.mock.invocationCallOrder[0])
+  expect(service.residency()?.state).toBe('loaded')
+})
