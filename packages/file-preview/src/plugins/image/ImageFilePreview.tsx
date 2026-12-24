@@ -120,7 +120,7 @@ export default function ImageFilePreview({ sourceId, fileName, document, mediaTy
           )}
           {previewSource ? (
             <ImagePreviewViewport
-              className="h-full min-h-full w-full"
+              className="absolute inset-4 h-auto w-auto"
               imageClassName={status === 'loading' ? 'opacity-0' : undefined}
               item={item}
               transformControls={transformControls}
