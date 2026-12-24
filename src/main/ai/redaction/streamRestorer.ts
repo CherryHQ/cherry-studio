@@ -30,6 +30,7 @@ function findTrailingPrefixLength(text: string): number {
 
 export interface StreamRestorerStats {
   restoredCount: number
+  unrestoredCount: number
   restoredByPlaceholder: Record<string, number>
 }
 
@@ -41,6 +42,7 @@ export interface StreamRestorerStats {
 export class StreamRestorer {
   private buffer = ''
   private restoredCount = 0
+  private unrestoredCount = 0
   private readonly restoredByPlaceholder: Record<string, number> = {}
 
   constructor(
@@ -50,7 +52,9 @@ export class StreamRestorer {
 
   push(chunk: string): string {
     if (!chunk) return ''
-    if (this.mapper.size === 0 && this.buffer.length === 0) return chunk
+    if (!this.buffer && !chunk.includes(REDACTION_PLACEHOLDER_PREFIX) && !chunk.includes('[')) {
+      return chunk
+    }
 
     const combined = this.buffer + chunk
     this.buffer = ''
@@ -74,6 +78,7 @@ export class StreamRestorer {
   getStats(): StreamRestorerStats {
     return {
       restoredCount: this.restoredCount,
+      unrestoredCount: this.unrestoredCount,
       restoredByPlaceholder: { ...this.restoredByPlaceholder }
     }
   }
@@ -84,7 +89,10 @@ export class StreamRestorer {
     return text.replace(REDACTION_PLACEHOLDER_RE, (token) => {
       if (!COMPLETE_PLACEHOLDER_RE.test(token)) return token
       const original = this.mapper.resolveOriginal(token)
-      if (original === undefined) return token
+      if (original === undefined) {
+        this.unrestoredCount += 1
+        return token
+      }
       this.restoredCount += 1
       this.restoredByPlaceholder[token] = (this.restoredByPlaceholder[token] ?? 0) + 1
       return this.transformRestored(original)
@@ -95,6 +103,7 @@ export class StreamRestorer {
 export interface RestoreValueResult<T> {
   value: T
   restoredCount: number
+  unrestoredCount: number
   restoredByPlaceholder: Record<string, number>
 }
 
@@ -106,12 +115,13 @@ function mergeCounts(target: Record<string, number>, delta: Record<string, numbe
 
 /** Recursively restores placeholders in string leaves while keeping object/array structure intact. */
 export function restoreUnknownValue<T>(input: T, mapper: RedactionSessionMapper): RestoreValueResult<T> {
-  if (mapper.size === 0 || input === null || input === undefined) {
-    return { value: input, restoredCount: 0, restoredByPlaceholder: {} }
+  if (input === null || input === undefined) {
+    return { value: input, restoredCount: 0, unrestoredCount: 0, restoredByPlaceholder: {} }
   }
 
   const restoredByPlaceholder: Record<string, number> = {}
   let restoredCount = 0
+  let unrestoredCount = 0
 
   const visit = (val: unknown): unknown => {
     if (typeof val === 'string') {
@@ -119,7 +129,10 @@ export function restoreUnknownValue<T>(input: T, mapper: RedactionSessionMapper)
       REDACTION_PLACEHOLDER_RE.lastIndex = 0
       return val.replace(REDACTION_PLACEHOLDER_RE, (token) => {
         const original = mapper.resolveOriginal(token)
-        if (original === undefined) return token
+        if (original === undefined) {
+          if (COMPLETE_PLACEHOLDER_RE.test(token)) unrestoredCount += 1
+          return token
+        }
         restoredCount += 1
         restoredByPlaceholder[token] = (restoredByPlaceholder[token] ?? 0) + 1
         return original
@@ -139,6 +152,7 @@ export function restoreUnknownValue<T>(input: T, mapper: RedactionSessionMapper)
   return {
     value: visit(input) as T,
     restoredCount,
+    unrestoredCount,
     restoredByPlaceholder
   }
 }
@@ -148,33 +162,43 @@ export function restoreUnknownValue<T>(input: T, mapper: RedactionSessionMapper)
  * Escapes quotes/newlines safely when falling back to raw string substitution.
  */
 export function restoreJsonArguments(rawArgs: string, mapper: RedactionSessionMapper): RestoreValueResult<string> {
-  if (!rawArgs || mapper.size === 0 || !rawArgs.includes(REDACTION_PLACEHOLDER_PREFIX)) {
-    return { value: rawArgs, restoredCount: 0, restoredByPlaceholder: {} }
+  if (!rawArgs || !rawArgs.includes(REDACTION_PLACEHOLDER_PREFIX)) {
+    return { value: rawArgs, restoredCount: 0, unrestoredCount: 0, restoredByPlaceholder: {} }
   }
 
   try {
     const parsed = JSON.parse(rawArgs) as unknown
     const restored = restoreUnknownValue(parsed, mapper)
     if (restored.restoredCount === 0) {
-      return { value: rawArgs, restoredCount: 0, restoredByPlaceholder: {} }
+      return {
+        value: rawArgs,
+        restoredCount: 0,
+        unrestoredCount: restored.unrestoredCount,
+        restoredByPlaceholder: {}
+      }
     }
     return {
       value: JSON.stringify(restored.value),
       restoredCount: restored.restoredCount,
+      unrestoredCount: restored.unrestoredCount,
       restoredByPlaceholder: restored.restoredByPlaceholder
     }
   } catch {
     const restoredByPlaceholder: Record<string, number> = {}
     let restoredCount = 0
+    let unrestoredCount = 0
     REDACTION_PLACEHOLDER_RE.lastIndex = 0
     const escaped = rawArgs.replace(REDACTION_PLACEHOLDER_RE, (token) => {
       const original = mapper.resolveOriginal(token)
-      if (original === undefined) return token
+      if (original === undefined) {
+        if (COMPLETE_PLACEHOLDER_RE.test(token)) unrestoredCount += 1
+        return token
+      }
       restoredCount += 1
       mergeCounts(restoredByPlaceholder, { [token]: 1 })
       // Escape restored text as JSON string interior so quotes/newlines cannot corrupt tool args.
       return JSON.stringify(original).slice(1, -1)
     })
-    return { value: escaped, restoredCount, restoredByPlaceholder }
+    return { value: escaped, restoredCount, unrestoredCount, restoredByPlaceholder }
   }
 }

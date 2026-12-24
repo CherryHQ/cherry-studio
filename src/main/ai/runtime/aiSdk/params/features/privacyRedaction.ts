@@ -216,10 +216,19 @@ async function redactPromptMessages(
   }
 }
 
+export function formatAuditModelId(modelId: string, providerId?: string): string {
+  if (providerId && modelId.startsWith(`${providerId}::`)) {
+    return modelId.slice(providerId.length + 2)
+  }
+  const sepIndex = modelId.indexOf('::')
+  return sepIndex > 0 ? modelId.slice(sepIndex + 2) : modelId
+}
+
 function finalizeAudit(
   ctx: PrivacyRedactionContext,
   hits: readonly RedactionHitSummary[],
   restoredByPlaceholder: Record<string, number>,
+  unrestoredCount: number,
   degraded: boolean,
   degradedReason: string | null
 ): void {
@@ -248,7 +257,7 @@ function finalizeAudit(
     status,
     degradedReason,
     restoredCount: totalRestored,
-    unrestoredCount: Math.max(0, totalHits - totalRestored),
+    unrestoredCount,
     hits: hitInputs
   })
 
@@ -270,7 +279,7 @@ function finalizeAudit(
       redactedCount: totalHits,
       distinctValueCount: new Set(hitInputs.map((h) => h.valueHash)).size,
       restoredCount: totalRestored,
-      unrestoredCount: Math.max(0, totalHits - totalRestored),
+      unrestoredCount,
       secretHits,
       ruleHits,
       localModelHits,
@@ -316,32 +325,37 @@ export function createPrivacyRedactionMiddleware(
       const result = await doGenerate()
       const mapper = redactionService.sessions.getOrCreate(ctx.sessionId)
       const restoredByPlaceholder: Record<string, number> = {}
+      let unrestoredCount = 0
 
       const content: LanguageModelV3Content[] = result.content.map((part) => {
         if (part.type === 'text') {
           const restored = restoreUnknownValue(part.text, mapper)
           mergeCounts(restoredByPlaceholder, restored.restoredByPlaceholder)
+          unrestoredCount += restored.unrestoredCount
           return restored.restoredCount > 0 ? { ...part, text: restored.value } : part
         }
         if (part.type === 'reasoning') {
           const restored = restoreUnknownValue(part.text, mapper)
           mergeCounts(restoredByPlaceholder, restored.restoredByPlaceholder)
+          unrestoredCount += restored.unrestoredCount
           return restored.restoredCount > 0 ? { ...part, text: restored.value } : part
         }
         if (part.type === 'tool-call') {
           if (typeof part.input === 'string') {
             const restored = restoreJsonArguments(part.input, mapper)
             mergeCounts(restoredByPlaceholder, restored.restoredByPlaceholder)
+            unrestoredCount += restored.unrestoredCount
             return restored.restoredCount > 0 ? { ...part, input: restored.value } : part
           }
           const restored = restoreUnknownValue(part.input, mapper)
           mergeCounts(restoredByPlaceholder, restored.restoredByPlaceholder)
+          unrestoredCount += restored.unrestoredCount
           return restored.restoredCount > 0 ? { ...part, input: restored.value } : part
         }
         return part
       })
 
-      finalizeAudit(ctx, turnHits, restoredByPlaceholder, turnDegraded, turnDegradedReason)
+      finalizeAudit(ctx, turnHits, restoredByPlaceholder, unrestoredCount, turnDegraded, turnDegradedReason)
       return { ...result, content }
     },
 
@@ -352,6 +366,7 @@ export function createPrivacyRedactionMiddleware(
       const reasoningRestorers = new Map<string, StreamRestorer>()
       const toolInputRestorers = new Map<string, StreamRestorer>()
       const restoredByPlaceholder: Record<string, number> = {}
+      let unrestoredCount = 0
       let finalized = false
 
       const getRestorer = (map: Map<string, StreamRestorer>, id: string, escapeJson = false): StreamRestorer => {
@@ -370,7 +385,9 @@ export function createPrivacyRedactionMiddleware(
         const restorer = map.get(id)
         if (!restorer) return
         const flushed = restorer.flush()
-        mergeCounts(restoredByPlaceholder, restorer.getStats().restoredByPlaceholder)
+        const stats = restorer.getStats()
+        mergeCounts(restoredByPlaceholder, stats.restoredByPlaceholder)
+        unrestoredCount += stats.unrestoredCount
         map.delete(id)
         if (flushed) emit(flushed)
       }
@@ -378,21 +395,27 @@ export function createPrivacyRedactionMiddleware(
       const flushAll = (controller: TransformStreamDefaultController<LanguageModelV3StreamPart>): void => {
         for (const [id, restorer] of textRestorers) {
           const flushed = restorer.flush()
-          mergeCounts(restoredByPlaceholder, restorer.getStats().restoredByPlaceholder)
+          const stats = restorer.getStats()
+          mergeCounts(restoredByPlaceholder, stats.restoredByPlaceholder)
+          unrestoredCount += stats.unrestoredCount
           if (flushed) controller.enqueue({ type: 'text-delta', id, delta: flushed })
         }
         textRestorers.clear()
 
         for (const [id, restorer] of reasoningRestorers) {
           const flushed = restorer.flush()
-          mergeCounts(restoredByPlaceholder, restorer.getStats().restoredByPlaceholder)
+          const stats = restorer.getStats()
+          mergeCounts(restoredByPlaceholder, stats.restoredByPlaceholder)
+          unrestoredCount += stats.unrestoredCount
           if (flushed) controller.enqueue({ type: 'reasoning-delta', id, delta: flushed })
         }
         reasoningRestorers.clear()
 
         for (const [id, restorer] of toolInputRestorers) {
           const flushed = restorer.flush()
-          mergeCounts(restoredByPlaceholder, restorer.getStats().restoredByPlaceholder)
+          const stats = restorer.getStats()
+          mergeCounts(restoredByPlaceholder, stats.restoredByPlaceholder)
+          unrestoredCount += stats.unrestoredCount
           if (flushed) controller.enqueue({ type: 'tool-input-delta', id, delta: flushed })
         }
         toolInputRestorers.clear()
@@ -401,7 +424,7 @@ export function createPrivacyRedactionMiddleware(
       const finishOnce = (): void => {
         if (finalized) return
         finalized = true
-        finalizeAudit(ctx, turnHits, restoredByPlaceholder, turnDegraded, turnDegradedReason)
+        finalizeAudit(ctx, turnHits, restoredByPlaceholder, unrestoredCount, turnDegraded, turnDegradedReason)
       }
 
       const transformed = stream.pipeThrough(
@@ -449,11 +472,13 @@ export function createPrivacyRedactionMiddleware(
               if (typeof chunk.input === 'string') {
                 const restored = restoreJsonArguments(chunk.input, mapper)
                 mergeCounts(restoredByPlaceholder, restored.restoredByPlaceholder)
+                unrestoredCount += restored.unrestoredCount
                 controller.enqueue(restored.restoredCount > 0 ? { ...chunk, input: restored.value } : chunk)
                 return
               }
               const restored = restoreUnknownValue(chunk.input, mapper)
               mergeCounts(restoredByPlaceholder, restored.restoredByPlaceholder)
+              unrestoredCount += restored.unrestoredCount
               controller.enqueue(restored.restoredCount > 0 ? { ...chunk, input: restored.value } : chunk)
               return
             }
@@ -508,7 +533,7 @@ export const privacyRedactionFeature: RequestFeature = {
       sourceName,
       providerId: scope.provider.id,
       providerName: scope.provider.name || scope.provider.id,
-      modelId: scope.model.id
+      modelId: formatAuditModelId(scope.model.id, scope.provider.id)
     }
 
     return [
