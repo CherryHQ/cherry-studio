@@ -193,6 +193,19 @@ async function reclaimRuntimeSessions(
     }
   }
 
+  if (piDurableDriver?.reclaimOrphanDurableFiles) {
+    try {
+      const paths = await piDurableDriver.reclaimOrphanDurableFiles({
+        freshnessGateMs: options.freshnessGateMs,
+        now: options.now
+      })
+      removed.push(...paths)
+      runtimeSessions['pi-durable'] = (runtimeSessions['pi-durable'] ?? 0) + paths.length
+    } catch (error) {
+      logger.warn('Orphan durable file sweep failed — residue retried next sweep', { error })
+    }
+  }
+
   for (const driver of drivers) {
     signal?.throwIfAborted()
     try {

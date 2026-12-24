@@ -551,6 +551,16 @@ class AgentSessionContextService {
     )
   }
 
+  listDurableStoreFileNames(): string[] {
+    return application
+      .get('DbService')
+      .getDb()
+      .select({ fileName: durableStores.fileName })
+      .from(durableStores)
+      .all()
+      .map((row) => row.fileName)
+  }
+
   listCompactionCandidateStoreIds(): string[] {
     return application
       .get('DbService')

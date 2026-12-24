@@ -97,7 +97,7 @@ describe('Pi Durable SQLite retention', () => {
   afterEach(() => rmSync(directory, { recursive: true, force: true }))
 
   it('bypasses an unclaimed fork at the earlier inherited boundary without resurrecting entries', async () => {
-    expect(await compact(root, edit)).toBe(true)
+    expect(await compact(root, edit)).toBe('compacted')
     const storage = await openDurableStorage({ ...store, fileName: destination })
     try {
       expect(await storage.conversation(middle, ctx)).toBeUndefined()
@@ -118,7 +118,7 @@ describe('Pi Durable SQLite retention', () => {
 
   it('does not rotate a clean store when the earlier fork is independently claimed and the root is selectable', async () => {
     const peer = { ...edit, id: 'peer', sessionId: uuid(), nativeThreadId: String(middle) }
-    expect(await compact({ ...root, isSelectableHead: true }, peer, edit)).toBe(false)
+    expect(await compact({ ...root, isSelectableHead: true }, peer, edit)).toBe('unchanged')
     expect(existsSync(file(destination))).toBe(false)
   })
 
@@ -133,7 +133,7 @@ describe('Pi Durable SQLite retention', () => {
       if (reason === 'selectable') claim.isSelectableHead = true
       if (reason === 'trashed') claim.sessionDeleted = true
       if (reason === 'clear') edit = { ...edit, sessionId: uuid() }
-      expect(await compact(claim, edit)).toBe(true)
+      expect(await compact(claim, edit)).toBe('compacted')
       expect(readFileSync(file(destination)).includes('discarded suffix')).toBe(true)
     }
   )
@@ -160,7 +160,7 @@ describe('Pi Durable SQLite retention', () => {
         await expect(
           compactDurableStoreFile({ ...store, id }, { durableStoreId: id, contexts: [root, edit] }, destination)
         ).rejects.toThrow('Native backend identity')
-      } else expect(await compact(...(reason === 'no claims' ? [] : [root, edit]))).toBe(false)
+      } else expect(await compact(...(reason === 'no claims' ? [] : [root, edit]))).toBe('deferred')
       expect(existsSync(file(destination))).toBe(false)
       expect(readFileSync(file())).toEqual(before)
     }

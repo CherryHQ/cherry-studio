@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { lstatSync } from 'node:fs'
+import { type Dirent, lstatSync } from 'node:fs'
 import fs from 'node:fs/promises'
+import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import type { Cursor, Storage } from '@earendil-works/pi-durable'
@@ -17,6 +18,7 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { openDurableStorage, probeDurableStoreFile } from '@main/ai/agentSession/durableNativeContext'
+import { shouldSilenceFsyncDirError } from '@main/utils/file'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { SequencerByKey } from '@shared/utils/async'
 
@@ -41,18 +43,61 @@ const logger = loggerService.withContext('PiDurableRuntimeDriver')
 type Slot = { owner?: DurableBackend; connections: Map<string, PiDurableRuntimeConnection> }
 type Adopt = (root: DurableRoot, connection: PiDurableRuntimeConnection) => void
 
-function safeSidecar(path: string, suffix: string) {
-  const stat = lstatSync(path + suffix, { throwIfNoEntry: false })
+const DURABLE_STORE_FILE = /^[a-zA-Z0-9_-]+\.sqlite$/
+const DURABLE_STORE_SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal'] as const
+
+function durableStoreBaseName(fileName: string): string | undefined {
+  if (DURABLE_STORE_FILE.test(fileName)) return fileName
+  for (const suffix of DURABLE_STORE_SIDECAR_SUFFIXES) {
+    if (!fileName.endsWith(suffix)) continue
+    const base = fileName.slice(0, -suffix.length)
+    if (DURABLE_STORE_FILE.test(base)) return base
+  }
+  return undefined
+}
+
+function safeSidecar(storePath: string, suffix: string) {
+  const stat = lstatSync(storePath + suffix, { throwIfNoEntry: false })
   return !stat || (stat.isFile() && (suffix === '-shm' || (suffix === '-wal' && stat.size === 0)))
 }
 
-async function unlinkStoreFile(path: string) {
+function storeFileSignature(fileName: string, filePath: string): string | undefined {
+  const stat = lstatSync(filePath, { throwIfNoEntry: false })
+  return stat?.isFile() ? `${fileName}:${stat.mtimeMs}:${stat.size}` : undefined
+}
+
+async function syncFile(filePath: string): Promise<void> {
+  const handle = await fs.open(filePath, 'r+')
   try {
-    await fs.unlink(path)
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+}
+
+async function syncDirectory(target: string): Promise<void> {
+  if (process.platform === 'win32') return
+  try {
+    const handle = await fs.open(path.dirname(target), 'r')
+    try {
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || shouldSilenceFsyncDirError(code)) return
+    logger.warn('Could not fsync durable store directory; durability not confirmed', { target, code })
+  }
+}
+
+async function unlinkStoreFile(filePath: string) {
+  try {
+    await fs.unlink(filePath)
     return true
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
-    logger.warn('Could not remove superseded or temporary durable file', { path, error })
+    logger.warn('Could not remove superseded or temporary durable file', { path: filePath, error })
     return false
   }
 }
@@ -62,6 +107,9 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly supportsShellTaskContinuation = true
   readonly commands = piCommandCapabilities
   private readonly backends = new Map<string, Slot>()
+  private readonly activeCompactionFiles = new Set<string>()
+  private readonly protectedCompactionFiles = new Set<string>()
+  private readonly unchangedStoreFiles = new Map<string, string>()
 
   constructor(
     private readonly adopt: Adopt = (root, connection) =>
@@ -71,19 +119,22 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   ) {}
 
   async readGoalStatus(context: AgentSessionContextRow) {
-    if (!context.nativeThreadId || !context.durableStoreId) return null
-    const store = contexts.durableStore(context.durableStoreId)
-    if (store.state !== 'bound' || probeDurableStoreFile(store) !== 'present') return null
-    const { readDurableGoalStatus } = await import('@cherrystudio/agent-runtime-pi-durable')
-    let storage: Storage
-    try {
-      storage = await openDurableStorage(store, 'ro')
-    } catch (error) {
-      logger.debug('Skipped goal status read for unavailable durable store', { durableStoreId: store.id, error })
-      return null
-    }
-    const goal = await readDurableGoalStatus(storage, runtimeId(context.nativeThreadId))
-    return goal && { ...goal, armed: false }
+    const { durableStoreId, nativeThreadId } = context
+    if (!nativeThreadId || !durableStoreId) return null
+    return this.operations.queue(durableStoreId, async () => {
+      const store = contexts.durableStore(durableStoreId)
+      if (store.state !== 'bound' || probeDurableStoreFile(store) !== 'present') return null
+      const { readDurableGoalStatus } = await import('@cherrystudio/agent-runtime-pi-durable')
+      let storage: Storage
+      try {
+        storage = await openDurableStorage(store, 'ro')
+      } catch (error) {
+        logger.debug('Skipped goal status read for unavailable durable store', { durableStoreId: store.id, error })
+        return null
+      }
+      const goal = await readDurableGoalStatus(storage, runtimeId(nativeThreadId))
+      return goal && { ...goal, armed: false }
+    })
   }
 
   private readonly operations = new SequencerByKey<string>()
@@ -463,10 +514,10 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
 
   async compactDurableBackend(durableStoreId: string, ownEditOperationId?: string): Promise<void> {
     return this.operations.queue(durableStoreId, async () => {
-      const eligible = () =>
-        !hasPendingRestore() &&
+      const eligibleTx = () =>
         !this.backends.get(durableStoreId)?.owner &&
         application.get('AgentSessionRuntimeService').canCompactDurableStore(ownEditOperationId)
+      const eligible = () => !hasPendingRestore() && eligibleTx()
       if (!eligible()) return
       const store = contexts.durableStore(durableStoreId)
       if (
@@ -480,62 +531,147 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       // A read-only settlement probe can leave an empty WAL and shared memory after shutdown.
       const suffixes = ['-wal', '-shm', '-journal']
       if (!suffixes.every((suffix) => safeSidecar(oldPath, suffix))) return
+      if (ownEditOperationId === undefined) {
+        const signature = storeFileSignature(store.fileName, oldPath)
+        if (signature && this.unchangedStoreFiles.get(durableStoreId) === signature) return
+      }
       const db = application.get('DbService')
       const snapshot = db.withWriteTx((tx) => contexts.readDurableStoreRetentionTx(tx, durableStoreId))
       const fileName = randomUUID() + '.sqlite'
-      const path = application.getPath('feature.agents.durable.stores', fileName)
-      if (['', ...suffixes].some((suffix) => lstatSync(path + suffix, { throwIfNoEntry: false }))) return
+      const destinationPath = application.getPath('feature.agents.durable.stores', fileName)
+      if (['', ...suffixes].some((suffix) => lstatSync(destinationPath + suffix, { throwIfNoEntry: false }))) return
       const { compactDurableStoreFile } = await import('./compactDurableStore')
       let published = false
       const absentSidecars = (['-wal', '-shm'] as const).filter(
         (suffix) => !lstatSync(oldPath + suffix, { throwIfNoEntry: false })
       )
+      this.activeCompactionFiles.add(store.fileName)
+      this.activeCompactionFiles.add(fileName)
       try {
-        if (!(await compactDurableStoreFile(store, snapshot, fileName))) return
-        published = db.withWriteTx((tx) => {
-          if (!eligible()) return false
-          const current = contexts.durableStoreTx(tx, durableStoreId)
-          return (
-            current.state === 'bound' &&
-            !current.needsRecoveryCheck &&
-            current.fileName === store.fileName &&
-            isDeepStrictEqual(contexts.readDurableStoreRetentionTx(tx, durableStoreId), snapshot) &&
-            contexts.swapDurableStoreFileNameTx(tx, durableStoreId, store.fileName, fileName)
-          )
-        })
-      } finally {
-        if (!published) {
-          for (const suffix of ['', ...suffixes]) await unlinkStoreFile(path + suffix)
-          if (absentSidecars.length && !this.backends.get(durableStoreId)?.owner) {
-            try {
-              if (suffixes.every((suffix) => safeSidecar(oldPath, suffix))) {
-                const walPresent =
-                  absentSidecars.includes('-wal') && Boolean(lstatSync(oldPath + '-wal', { throwIfNoEntry: false }))
-                const walCleared = !walPresent || (await unlinkStoreFile(oldPath + '-wal'))
-                if (
-                  walCleared &&
-                  absentSidecars.includes('-shm') &&
-                  lstatSync(oldPath + '-shm', { throwIfNoEntry: false })
-                ) {
-                  await unlinkStoreFile(oldPath + '-shm')
+        try {
+          const result = await compactDurableStoreFile(store, snapshot, fileName)
+          if (result === 'unchanged') {
+            if (ownEditOperationId === undefined) {
+              const signature = storeFileSignature(store.fileName, oldPath)
+              if (signature) this.unchangedStoreFiles.set(durableStoreId, signature)
+            }
+            return
+          }
+          if (result !== 'compacted') return
+          if (!eligible()) return
+          try {
+            await syncFile(destinationPath)
+            await syncDirectory(destinationPath)
+          } catch (error) {
+            logger.warn('Could not make compacted durable store durable; retaining original', {
+              durableStoreId,
+              fileName,
+              error
+            })
+            return
+          }
+          if (!eligible()) return
+          published = db.withWriteTx((tx) => {
+            if (!eligibleTx()) return false
+            const current = contexts.durableStoreTx(tx, durableStoreId)
+            return (
+              current.state === 'bound' &&
+              !current.needsRecoveryCheck &&
+              current.fileName === store.fileName &&
+              isDeepStrictEqual(contexts.readDurableStoreRetentionTx(tx, durableStoreId), snapshot) &&
+              contexts.swapDurableStoreFileNameTx(tx, durableStoreId, store.fileName, fileName)
+            )
+          })
+          if (published) this.unchangedStoreFiles.delete(durableStoreId)
+        } finally {
+          if (!published) {
+            for (const suffix of ['', ...suffixes]) await unlinkStoreFile(destinationPath + suffix)
+            if (absentSidecars.length && !this.backends.get(durableStoreId)?.owner) {
+              try {
+                if (suffixes.every((suffix) => safeSidecar(oldPath, suffix))) {
+                  const walPresent =
+                    absentSidecars.includes('-wal') && Boolean(lstatSync(oldPath + '-wal', { throwIfNoEntry: false }))
+                  const walCleared = !walPresent || (await unlinkStoreFile(oldPath + '-wal'))
+                  if (
+                    walCleared &&
+                    absentSidecars.includes('-shm') &&
+                    lstatSync(oldPath + '-shm', { throwIfNoEntry: false })
+                  ) {
+                    await unlinkStoreFile(oldPath + '-shm')
+                  }
                 }
+              } catch (error) {
+                logger.warn('Could not clean probe-created durable sidecar', { oldPath, error })
               }
-            } catch (error) {
-              logger.warn('Could not clean probe-created durable sidecar', { oldPath, error })
             }
           }
         }
-      }
-      if (published && (await unlinkStoreFile(oldPath))) {
-        for (const suffix of ['-wal', '-shm']) {
-          try {
-            if (safeSidecar(oldPath, suffix)) await unlinkStoreFile(oldPath + suffix)
-          } catch (error) {
-            logger.warn('Could not inspect superseded durable sidecar', { oldPath, suffix, error })
-          }
+        if (!published) return
+        let checkpointed = false
+        try {
+          db.checkpointTruncate()
+          checkpointed = true
+          this.protectedCompactionFiles.clear()
+        } catch (error) {
+          this.protectedCompactionFiles.add(store.fileName)
+          logger.warn('Could not checkpoint durable store filename swap; old file left for sweep', {
+            durableStoreId,
+            error
+          })
         }
+        if (checkpointed && (await unlinkStoreFile(oldPath))) {
+          for (const suffix of ['-wal', '-shm']) {
+            try {
+              if (safeSidecar(oldPath, suffix)) await unlinkStoreFile(oldPath + suffix)
+            } catch (error) {
+              logger.warn('Could not inspect superseded durable sidecar', { oldPath, suffix, error })
+            }
+          }
+          await syncDirectory(oldPath)
+        }
+      } finally {
+        this.activeCompactionFiles.delete(store.fileName)
+        this.activeCompactionFiles.delete(fileName)
       }
     })
+  }
+
+  async reclaimOrphanDurableFiles(options: { freshnessGateMs: number; now: number }): Promise<string[]> {
+    if (hasPendingRestore()) return []
+    const directory = application.getPath('feature.agents.durable.stores')
+    let entries: Dirent[]
+    try {
+      entries = await fs.readdir(directory, { withFileTypes: true })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+    const referenced = new Set(contexts.listDurableStoreFileNames())
+    const removed: string[] = []
+    for (const entry of entries) {
+      if (!entry.isFile()) continue
+      const base = durableStoreBaseName(entry.name)
+      if (
+        !base ||
+        referenced.has(base) ||
+        this.activeCompactionFiles.has(base) ||
+        this.protectedCompactionFiles.has(base)
+      ) {
+        continue
+      }
+      const target = path.join(directory, entry.name)
+      let stat
+      try {
+        stat = await fs.lstat(target)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+        throw error
+      }
+      if (!stat.isFile() || stat.isSymbolicLink()) continue
+      if (options.now - stat.mtimeMs < options.freshnessGateMs) continue
+      if (await unlinkStoreFile(target)) removed.push(target)
+    }
+    return removed
   }
 
   async reclaimDurableBackend(durableStoreId: string): Promise<string[]> {
@@ -562,6 +698,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
         stat = await fs.lstat(filePath)
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        this.unchangedStoreFiles.delete(durableStoreId)
         contexts.deleteUnreferencedDurableStore(durableStoreId)
         return []
       }
@@ -572,6 +709,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
 
       try {
         await fs.unlink(filePath)
+        this.unchangedStoreFiles.delete(durableStoreId)
         contexts.deleteUnreferencedDurableStore(durableStoreId)
         return [filePath]
       } catch (error) {

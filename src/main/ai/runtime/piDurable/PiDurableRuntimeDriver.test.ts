@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   snapshot: vi.fn(),
   swap: vi.fn(),
   eligible: vi.fn(),
+  checkpoint: vi.fn(),
+  listStoreFiles: vi.fn(() => [] as string[]),
   compact: vi.fn(),
   roots: vi.fn(),
   agent: vi.fn(),
@@ -32,7 +34,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 vi.mock('@application', () => ({
   application: {
     getPath: vi.fn(),
-    get: () => ({ canCompactDurableStore: mocks.eligible, withWriteTx: (fn: () => unknown) => fn() })
+    get: () => ({
+      canCompactDurableStore: mocks.eligible,
+      checkpointTruncate: mocks.checkpoint,
+      withWriteTx: (fn: () => unknown) => fn()
+    })
   }
 }))
 vi.mock('./compactDurableStore', () => ({ compactDurableStoreFile: mocks.compact }))
@@ -44,6 +50,7 @@ vi.mock('@data/services/AgentSessionContextService', () => ({
     durableStoreTx: mocks.durableStore,
     readDurableStoreRetentionTx: mocks.snapshot,
     swapDurableStoreFileNameTx: mocks.swap,
+    listDurableStoreFileNames: mocks.listStoreFiles,
     durableStore: mocks.durableStore,
     isDurableStoreClaimed: mocks.isDurableStoreClaimed,
     markDurableStoreRecoveryCheck: mocks.markDurableStoreRecoveryCheck
@@ -207,7 +214,7 @@ describe('Pi Durable compaction publication', () => {
     directory = mkdtempSync(join(tmpdir(), 'pi-publish-'))
     writeFileSync(path(store.fileName), 'original')
     driver = new PiDurableRuntimeDriver()
-    vi.mocked(application.getPath).mockImplementation((_key, name) => path(name!))
+    vi.mocked(application.getPath).mockImplementation((_key, name) => (name ? path(name) : directory))
     mocks.durableStore.mockReturnValue(store)
     mocks.isDurableStoreClaimed.mockReturnValue(true)
     mocks.hasPendingRestore.mockReturnValue(false)
@@ -216,7 +223,7 @@ describe('Pi Durable compaction publication', () => {
     mocks.swap.mockReturnValue(true)
     mocks.compact.mockImplementation(async (_store, _snapshot, name: string) => {
       writeFileSync(path(name), 'verified')
-      return true
+      return 'compacted'
     })
   })
   afterEach(() => rmSync(directory, { recursive: true, force: true }))
@@ -246,7 +253,7 @@ describe('Pi Durable compaction publication', () => {
           writeFileSync(shm, '')
         }
         if (reason === 'throw') throw new Error('probe failed')
-        return false
+        return 'unchanged'
       })
       const attempt = driver.compactDurableBackend(store.id)
       if (reason === 'throw') await expect(attempt).rejects.toThrow('probe failed')
@@ -267,7 +274,7 @@ describe('Pi Durable compaction publication', () => {
           writeFileSync(path(name), 'partial')
           writeFileSync(path(name + '-wal'), 'residue')
           if (reason === 'copy') throw new Error('copy failed')
-          return false
+          return 'deferred'
         })
       if (reason === 'snapshot') mocks.snapshot.mockReturnValueOnce({ contexts: [{ id: 'before' }] })
       if (reason === 'restore') mocks.hasPendingRestore.mockReturnValueOnce(false).mockReturnValue(true)
@@ -288,11 +295,86 @@ describe('Pi Durable compaction publication', () => {
     if (code) vi.mocked(fs.unlink).mockRejectedValueOnce(Object.assign(new Error(code), { code }))
     await driver.compactDurableBackend(store.id, 'edit')
     expect(mocks.eligible).toHaveBeenCalledWith('edit')
+    expect(mocks.checkpoint).toHaveBeenCalledOnce()
     expect(mocks.swap).toHaveBeenCalledOnce()
     const name = mocks.swap.mock.calls[0][3]
     expect(readFileSync(path(name), 'utf8')).toBe('verified')
     if (code) expect(readFileSync(path(store.fileName), 'utf8')).toBe('original')
     else expect(readdirSync(directory)).toEqual([name])
+  })
+
+  it('retains the old file when the filename checkpoint fails and lets the sweep reclaim it', async () => {
+    mocks.checkpoint.mockImplementationOnce(() => {
+      throw new Error('checkpoint busy')
+    })
+    await driver.compactDurableBackend(store.id, 'edit')
+    expect(mocks.swap).toHaveBeenCalledOnce()
+    const name = mocks.swap.mock.calls[0][3]
+    expect(readFileSync(path(name), 'utf8')).toBe('verified')
+    expect(readFileSync(path(store.fileName), 'utf8')).toBe('original')
+    const old = new Date(Date.now() - 10_000)
+    utimesSync(path(store.fileName), old, old)
+    mocks.listStoreFiles.mockReturnValueOnce([name])
+    expect(await driver.reclaimOrphanDurableFiles({ freshnessGateMs: 1000, now: Date.now() })).toEqual([])
+    expect(readFileSync(path(store.fileName), 'utf8')).toBe('original')
+  })
+
+  it('skips unchanged stores on repeated sweeps until the file changes', async () => {
+    mocks.compact.mockResolvedValue('unchanged')
+    await driver.compactDurableBackend(store.id)
+    await driver.compactDurableBackend(store.id)
+    expect(mocks.compact).toHaveBeenCalledTimes(1)
+    const future = new Date(Date.now() + 5000)
+    utimesSync(path(store.fileName), future, future)
+    await driver.compactDurableBackend(store.id)
+    expect(mocks.compact).toHaveBeenCalledTimes(2)
+  })
+
+  it('reclaims only unreferenced stale durable files and sidecars', async () => {
+    rmSync(path(store.fileName), { force: true })
+    const old = new Date(Date.now() - 10_000)
+    const now = Date.now()
+    const write = (name: string, mtime: Date) => {
+      writeFileSync(path(name), name)
+      utimesSync(path(name), mtime, mtime)
+    }
+    write('referenced.sqlite', old)
+    write('referenced.sqlite-wal', old)
+    write('orphan.sqlite', old)
+    write('orphan.sqlite-wal', old)
+    write('orphan.sqlite-shm', old)
+    write('recent.sqlite', new Date(now))
+    writeFileSync(path('ignore.txt'), 'ignore')
+    mocks.listStoreFiles.mockReturnValueOnce(['referenced.sqlite'])
+
+    const removed = await driver.reclaimOrphanDurableFiles({ freshnessGateMs: 1000, now })
+
+    expect(removed.map((file) => file.slice(directory.length + 1)).sort()).toEqual([
+      'orphan.sqlite',
+      'orphan.sqlite-shm',
+      'orphan.sqlite-wal'
+    ])
+    expect(readdirSync(directory).sort()).toEqual([
+      'ignore.txt',
+      'recent.sqlite',
+      'referenced.sqlite',
+      'referenced.sqlite-wal'
+    ])
+  })
+
+  it('retries an orphan file unlink on a later sweep after EBUSY', async () => {
+    rmSync(path(store.fileName), { force: true })
+    const old = new Date(Date.now() - 10_000)
+    const now = Date.now()
+    writeFileSync(path('orphan.sqlite'), 'orphan')
+    utimesSync(path('orphan.sqlite'), old, old)
+    mocks.listStoreFiles.mockReturnValue([])
+    vi.mocked(fs.unlink).mockRejectedValueOnce(Object.assign(new Error('EBUSY'), { code: 'EBUSY' }))
+
+    expect(await driver.reclaimOrphanDurableFiles({ freshnessGateMs: 1000, now })).toEqual([])
+    expect(readdirSync(directory)).toEqual(['orphan.sqlite'])
+    expect(await driver.reclaimOrphanDurableFiles({ freshnessGateMs: 1000, now })).toEqual([path('orphan.sqlite')])
+    expect(readdirSync(directory)).toEqual([])
   })
 
   it.each([true, false])('preserves the preexisting cold fork recovery flag (%s)', async (needsRecoveryCheck) => {

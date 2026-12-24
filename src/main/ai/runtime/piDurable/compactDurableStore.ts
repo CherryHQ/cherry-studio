@@ -255,11 +255,13 @@ async function copy(source: string, destination: string, plan: Plan) {
   }
 }
 
+export type CompactDurableStoreResult = 'compacted' | 'unchanged' | 'deferred'
+
 export async function compactDurableStoreFile(
   store: AgentDurableStoreRow,
   snapshot: DurableStoreRetentionSnapshot,
   destinationFileName: string
-): Promise<boolean> {
+): Promise<CompactDurableStoreResult> {
   if (
     CURRENT_SQLITE_SCHEMA_VERSION !== 2 ||
     !snapshot.contexts.length ||
@@ -269,24 +271,25 @@ export async function compactDurableStoreFile(
         !c.nativeThreadId || !/^([1-9]\d*)$/.test(c.nativeThreadId) || !Number.isSafeInteger(Number(c.nativeThreadId))
     )
   )
-    return false
+    return 'deferred'
   const source = application.getPath('feature.agents.durable.stores', store.fileName)
   const db = new DatabaseSync(source, { readOnly: true })
   let plan
   try {
-    if (db.prepare('SELECT version FROM durable_schema WHERE singleton=1').get()?.version !== 2) return false
+    if (db.prepare('SELECT version FROM durable_schema WHERE singleton=1').get()?.version !== 2) return 'deferred'
     const storage = await openDurableStorage(store, 'ro')
     try {
-      if (!(await settled(storage))) return false
+      if (!(await settled(storage))) return 'deferred'
       for (const claim of snapshot.contexts) {
         if (!(await matchesDurableContext(storage, Number(claim.nativeThreadId) as ConversationId, claim.id, ctx)))
-          return false
+          return 'deferred'
       }
     } finally {
       await storage.close(ctx)
     }
     plan = retention(db, snapshot)
-    if (!plan || !wouldDrop(db, plan)) return false
+    if (!plan) return 'deferred'
+    if (!wouldDrop(db, plan)) return 'unchanged'
   } finally {
     db.close()
   }
@@ -294,13 +297,13 @@ export async function compactDurableStoreFile(
   const hasSidecars = () =>
     ['-wal', '-shm', '-journal'].some((suffix) => lstatSync(destination + suffix, { throwIfNoEntry: false }))
   await copy(source, destination, plan)
-  if (hasSidecars()) return false
+  if (hasSidecars()) return 'deferred'
   const storage = await openDurableStorage({ ...store, fileName: destinationFileName }, 'rw')
   try {
     for (const claim of snapshot.contexts) {
       const id = Number(claim.nativeThreadId) as ConversationId
       if (!(await storage.conversation(id, ctx)) || !(await matchesDurableContext(storage, id, claim.id, ctx)))
-        return false
+        return 'deferred'
       for (const row of claim.checkpoints) {
         const cp = checkpoint(row.checkpoint)
         if (
@@ -308,12 +311,12 @@ export async function compactDurableStoreFile(
           cp.backendId === store.id &&
           !(await storage.entry(Number(cp.conversationId) as ConversationId, Number(cp.entryId) as EntryId, ctx))
         )
-          return false
+          return 'deferred'
       }
     }
-    if (!(await settled(storage))) return false
+    if (!(await settled(storage))) return 'deferred'
   } finally {
     await storage.close(ctx)
   }
-  return !hasSidecars()
+  return hasSidecars() ? 'deferred' : 'compacted'
 }
