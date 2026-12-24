@@ -349,6 +349,17 @@ export interface AgentSessionMessageRangeMetadata {
   readonly sessionId: string
 }
 
+export interface AgentSessionInlineToolMediaTarget {
+  readonly id: string
+  readonly sessionId: string
+}
+
+export interface AgentSessionInlineToolMediaBatch {
+  readonly targets: AgentSessionInlineToolMediaTarget[]
+  readonly nextCursor: string | null
+  readonly scanned: number
+}
+
 function canRepairAfterCrash(nativeKinds: readonly AgentSessionContextRuntimeKind[] = []): SQL {
   const retainedKinds = nativeKinds.length
     ? sql`AND c.runtime_kind NOT IN (${sql.join(
@@ -390,6 +401,19 @@ function storedToolOutput(partId?: string): SQL {
       and json_extract(${p.payload}, '$.toolCallId') = ${t.toolCallId}
       and json_extract(${p.payload}, '$.output.archivedProviderMetadata')
   ) then ${t.output} -> '$.output' else ${t.output} end`
+}
+
+/** SQL predicate: serialized tool content still carries an inline tool-media block. */
+function hasInlineToolMediaSql(column: SQL): SQL {
+  return sql`(
+    (
+      (instr(${column}, '"type":"image"') > 0
+        OR instr(${column}, '"type":"audio"') > 0
+        OR instr(${column}, '"type":"video"') > 0)
+      AND instr(${column}, '"data":"') > 0
+    )
+    OR (instr(${column}, '"type":"resource"') > 0 AND instr(${column}, '"blob":"') > 0)
+  )`
 }
 
 function agentSessionMessageEntityJsonBytes(): SQL<number> {
@@ -6125,6 +6149,48 @@ export class AgentSessionMessageService {
     agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
     agentSessionService.advanceLastActivityAtTx(tx, sessionId, updatedAt)
     return true
+  }
+
+  countAllMessages(): number {
+    const db = application.get('DbService').getDb()
+    return db.select({ total: count() }).from(sessionMessagesTable).get()!.total
+  }
+
+  /**
+   * Scans one id-ordered page of persisted messages and returns those whose tool output
+   * still holds inline media. `nextCursor` advances over scanned messages even when they
+   * are not candidates, so callers can resume without a full-table scan in one query.
+   */
+  listInlineToolMediaMessageBatch(afterId: string | null, limit: number): AgentSessionInlineToolMediaBatch {
+    const db = application.get('DbService').getDb()
+    const rows = db.all<{ id: string; sessionId: string; hasInlineMedia: number }>(sql`
+      SELECT
+        m.id AS id,
+        m.session_id AS "sessionId",
+        (
+          EXISTS (
+            SELECT 1 FROM agent_session_tool_output t
+            WHERE t.message_id = m.id AND ${hasInlineToolMediaSql(sql`t.output`)}
+          )
+          OR EXISTS (
+            SELECT 1 FROM agent_session_message_part p
+            WHERE p.message_id = m.id
+              AND (p.type = 'dynamic-tool' OR p.type LIKE 'tool-%')
+              AND ${hasInlineToolMediaSql(sql`p.payload`)}
+          )
+        ) AS "hasInlineMedia"
+      FROM agent_session_message m
+      WHERE m.id > ${afterId ?? ''}
+      ORDER BY m.id
+      LIMIT ${limit}
+    `)
+    const targets = rows.filter((row) => Boolean(row.hasInlineMedia)).map(({ id, sessionId }) => ({ id, sessionId }))
+    const last = rows[rows.length - 1]
+    return {
+      targets,
+      nextCursor: rows.length === limit && last ? last.id : null,
+      scanned: rows.length
+    }
   }
 
   /** Returns inline or archived tool outputs still holding inline media for post-save externalization. */

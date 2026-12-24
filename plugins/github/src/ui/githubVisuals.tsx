@@ -11,7 +11,9 @@ import {
   X,
   XCircle
 } from 'lucide-react'
-import type { MouseEvent } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
+
+import { Button, Tooltip } from '@cherrystudio/ui'
 
 import type { PullRequestCheck } from '../server/rpcContract'
 
@@ -20,6 +22,60 @@ export const MERGED_TEXT_CLASS = 'text-violet-600 dark:text-violet-400'
 export const MERGED_BADGE_CLASS = 'border-violet-500/30 bg-violet-500/10 text-violet-600 dark:text-violet-400'
 
 const ICON_CLASS = 'size-3.5 shrink-0'
+
+// Prevent Windows autoscroll on press and Linux selection paste on release.
+function preventMiddleButtonDefaultOnTab(event: MouseEvent<HTMLDivElement>): boolean {
+  // Portaled tooltips bubble through React even when the native event is outside the tab.
+  if (event.button !== 1 || !event.nativeEvent.composedPath().includes(event.currentTarget)) return false
+  event.preventDefault()
+  return true
+}
+
+export function GitHubDetailTab({
+  number,
+  icon,
+  isActive,
+  closeLabel,
+  onSelect,
+  onClose
+}: {
+  readonly number: number
+  readonly icon: ReactNode
+  readonly isActive: boolean
+  readonly closeLabel: string
+  readonly onSelect: () => void
+  readonly onClose: () => void
+}) {
+  return (
+    <div
+      onMouseDown={preventMiddleButtonDefaultOnTab}
+      onMouseUp={preventMiddleButtonDefaultOnTab}
+      onAuxClick={(event) => {
+        if (preventMiddleButtonDefaultOnTab(event)) onClose()
+      }}
+      className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${
+        isActive
+          ? 'border-border bg-background font-medium text-foreground shadow-2xs'
+          : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
+      }`}>
+      <button type="button" onClick={onSelect} className="flex items-center gap-1.5">
+        {icon}
+        <span className="font-mono">#{number}</span>
+      </button>
+      <Tooltip content={closeLabel} asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={closeLabel}
+          onClick={onClose}
+          className="size-4 rounded-sm text-muted-foreground hover:text-foreground">
+          <X className="size-3" />
+        </Button>
+      </Tooltip>
+    </div>
+  )
+}
 
 export function PrStateIcon({
   state,

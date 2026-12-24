@@ -163,7 +163,7 @@ export interface AgentWorkspaceSettingsProps {
   readonly disabled?: boolean
 }
 
-/** Project settings contributed by a plugin, such as the default workspace mode for new sessions. */
+/** A plugin can contribute project settings such as the default workspace mode for new sessions. */
 export interface AgentWorkspaceSettingsContribution extends SlotContributionBase {
   readonly component: ComponentType<AgentWorkspaceSettingsProps>
 }
