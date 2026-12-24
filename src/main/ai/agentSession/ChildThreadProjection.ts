@@ -28,11 +28,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { loggerService } from '@logger'
-import {
-  disposeRetentions,
-  externalizeToolOutputMediaInParts,
-  hasInlineToolOutputMedia
-} from '@main/ai/contextBuild/toolMediaStore'
+import { disposeRetentions, hasInlineToolOutputMedia } from '@main/ai/contextBuild/toolMediaStore'
 import { MessageProjection } from '@main/ai/messages/MessageProjection'
 import type { Disposable } from '@main/core/lifecycle'
 import { projectAgentNonTextPart, type PublishedPartPatch } from '@main/utils/messageOutputProjection'
@@ -40,12 +36,18 @@ import type { AgentChildUpdate, AgentChildView } from '@shared/ai/agentChildProj
 import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { updatedPartValue, type ChildProjectionState, type ChildPartPlacement } from '@shared/ai/messageProjection'
+import type { PersistedMessageParts } from '@shared/ai/toolMediaRef'
 import { toolResultValue, type DeferredToolResultRef } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import { childTimelines } from './childTimelines'
 import { markLocalInput } from './nativeSubmission'
+import {
+  preparePersistedMessageParts,
+  preparePersistedMessagePartsSync,
+  savePreparedMessagesTx
+} from './persistence/AgentSessionMessageWriter'
 import { ThreadMessageProjection, type MessageDecorator } from './ThreadMessageProjection'
 
 const logger = loggerService.withContext('ChildThreadProjection')
@@ -593,18 +595,18 @@ export class ChildThreadProjection {
     )
     for (const id of this.materialized.keys()) if (!retainedSources.has(id)) this.materialized.delete(id)
     const retentions: Disposable[] = []
+    const preparedParts = new Map<string, PersistedMessageParts>()
     try {
       for (const [id, message] of next) {
         if (!hasInlineToolOutputMedia(message.parts)) continue
-        const externalized = await externalizeToolOutputMediaInParts(message.parts, { retentions })
-        if (externalized === message.parts) continue
         const before = this.saved.get(id)
-        const parts = before
-          ? externalized.map((part, index) =>
-              before.parts[index] && storedEqual(part, before.parts[index]) ? before.parts[index] : part
-            )
-          : externalized
-        next.set(id, { ...message, parts })
+        const prepared = await preparePersistedMessageParts(message.parts, {
+          retentions,
+          ...(before ? { reuse: before.parts } : {})
+        })
+        preparedParts.set(id, prepared)
+        if (prepared.parts === message.parts) continue
+        next.set(id, { ...message, parts: prepared.parts })
       }
       const changed = [...next.values()].filter((message) => !storedEqual(message, this.saved.get(message.id)))
       const reordered = !isDeepStrictEqual(order, [...this.saved.keys()])
@@ -630,7 +632,8 @@ export class ChildThreadProjection {
                   : []
               )
             )
-            messages.saveMessagesTx(tx, {
+            const prepared = preparedParts.get(message.id) ?? preparePersistedMessagePartsSync(message.parts)
+            savePreparedMessagesTx(tx, {
               sessionId: this.context.sessionId,
               parentId: at === 0 ? ensureAgentSessionRootTx(tx, this.context.sessionId) : order[at - 1],
               unchangedToolCallIds: new Map([[message.id, unchangedToolCallIds]]),
@@ -639,7 +642,7 @@ export class ChildThreadProjection {
                 {
                   id: message.id,
                   role: message.role,
-                  data: { parts: message.parts },
+                  data: { parts: prepared },
                   status: message.metadata?.status ?? 'success'
                 }
               ]
