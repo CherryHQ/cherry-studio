@@ -186,7 +186,7 @@ describe('regression execution plan', () => {
   })
 
   it.each([
-    ['notes', ['N-01', 'MP-11', 'MP-74', 'MP-75', 'MP-76', 'MP-77', 'MP-78', 'MP-79']],
+    ['notes', ['N-01', 'MP-11', 'MP-74', 'MP-75', 'MP-76', 'MP-77', 'MP-78', 'MP-79', 'MP-195']],
     [
       'knowledge',
       ['K-01', 'MP-59', 'MP-60', 'MP-61', 'MP-62', 'MP-63', 'MP-64', 'MP-65', 'MP-66', 'MP-67', 'MP-176', 'MP-178']

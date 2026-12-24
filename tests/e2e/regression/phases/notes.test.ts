@@ -22,6 +22,7 @@ import { expect, test } from '../fixture'
 import { openLaunchpadApp, selectSidebarApp } from '../helpers/navigation'
 import { noteKnowledgeExport } from '../scenarios/noteKnowledgeExport'
 import { notesAndExport } from '../scenarios/notesAndExport'
+import { notesMarkdownExtensionTitle } from '../scenarios/notesMarkdownExtensionTitle'
 function appleScript(script: string, ...args: string[]): string {
   return execFileSync('osascript', ['-e', script, '--', ...args], { encoding: 'utf8', timeout: 20_000 }).trim()
 }
@@ -693,4 +694,8 @@ test(...caseDefinition('MP-78'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-79'), async ({ app, mainWindow }, testInfo) => {
   await noteKnowledgeExport(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-195'), async ({ app, mainWindow }, testInfo) => {
+  await notesMarkdownExtensionTitle(app, mainWindow, testInfo)
 })
