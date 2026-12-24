@@ -344,16 +344,16 @@ export function AgentToolCallCard({
       hidden={phase !== 'running'}
     />
   ) : null
-  const hasMultipleActions = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean).length > 1
+  const actionItems = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean)
   const combinedActions =
-    hasMultipleActions || shellExecutionAction ? (
+    actionItems.length > 1 ? (
       <div className="flex items-center gap-1">
         {presentation.actions}
         {openDiffAction}
         {shellExecutionAction}
       </div>
     ) : (
-      (presentation.actions ?? openDiffAction)
+      (actionItems[0] ?? null)
     )
 
   const shell = presentation.key === AgentToolsType.Bash || presentation.key === AgentToolsType.BashOutput
