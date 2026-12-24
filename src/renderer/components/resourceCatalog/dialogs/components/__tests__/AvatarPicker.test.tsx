@@ -185,8 +185,7 @@ describe('AvatarPicker', () => {
     expect(panel).toHaveClass('w-full', 'min-w-0')
   })
 
-  it('saves a custom color once the color picker settles, keeping the avatar popover open', async () => {
-    const user = userEvent.setup()
+  async function startCustomColor(user: ReturnType<typeof userEvent.setup>) {
     const onPresetSelect = vi.fn()
     render(
       <AvatarPicker
@@ -205,6 +204,28 @@ describe('AvatarPicker', () => {
     await user.click(screen.getByRole('button', { name: 'Custom color' }))
     const hue = screen.getByRole('slider', { name: 'settings.theme.color_picker.hue' })
     hue.focus()
+    return onPresetSelect
+  }
+
+  it.each(['cobalt', 'cherry'])('keeps the last swatch (%s) when a custom color is pending', async (color) => {
+    const user = userEvent.setup()
+    const onPresetSelect = await startCustomColor(user)
+    const custom = screen.getByRole('button', { name: 'Custom color' })
+    const swatch = screen.getByRole('button', { name: `library.config.dialogs.create.avatar_colors.${color}` })
+    await user.keyboard('{ArrowRight}')
+    expect(custom).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(swatch)
+    // Wait past the custom color's 400 ms commit window.
+    await new Promise((resolve) => setTimeout(resolve, 500))
+
+    expect(onPresetSelect).toHaveBeenCalledExactlyOnceWith('whale', true, color)
+    expect(custom).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('saves a custom color once the color picker settles, keeping the avatar popover open', async () => {
+    const user = userEvent.setup()
+    const onPresetSelect = await startCustomColor(user)
     await user.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}')
     expect(onPresetSelect).not.toHaveBeenCalled()
 
