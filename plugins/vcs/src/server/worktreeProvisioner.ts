@@ -245,8 +245,9 @@ export function createWorktreeProvisioner(deps: {
   readonly logger: ServerPluginLogger
   readonly getSettings?: () => Promise<VcsPluginSettings>
   readonly readProjectMode?: (workspaceId: string) => Promise<'current' | 'worktree'>
+  readonly writeProjectMode?: (workspaceId: string, mode: 'current' | 'worktree') => Promise<'current' | 'worktree'>
 }): AgentWorkspaceProvisioner<WorktreeOptions, WorktreeState> {
-  const { git, worktreesRoot, legacyWorktreesRoot, logger, getSettings, readProjectMode } = deps
+  const { git, worktreesRoot, legacyWorktreesRoot, logger, getSettings, readProjectMode, writeProjectMode } = deps
   const loadSettings = () => (getSettings ? getSettings() : Promise.resolve(DEFAULT_VCS_SETTINGS))
 
   return {
@@ -263,6 +264,11 @@ export function createWorktreeProvisioner(deps: {
     async getSessionDefault({ workspaceId }) {
       if (!readProjectMode) return null
       return (await readProjectMode(workspaceId)) === 'worktree' ? {} : null
+    },
+
+    async setSessionDefault({ workspaceId, options }) {
+      if (!writeProjectMode) return
+      await writeProjectMode(workspaceId, options === null ? 'current' : 'worktree')
     },
 
     async provision({ parentPath, options, source, onProgress }, { signal }) {

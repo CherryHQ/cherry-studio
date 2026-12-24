@@ -69,7 +69,8 @@ export function createVcsServerPlugin(options?: CreateVcsServerPluginOptions) {
           legacyWorktreesRoot: defaultWorktreesRoot !== legacyWorktreesRoot ? legacyWorktreesRoot : undefined,
           logger: ctx.logger,
           getSettings,
-          readProjectMode: (workspaceId) => readWorkspaceDefaultMode(ctx.storage, workspaceId)
+          readProjectMode: (workspaceId) => readWorkspaceDefaultMode(ctx.storage, workspaceId),
+          writeProjectMode: (workspaceId, mode) => writeWorkspaceDefaultMode(ctx.storage, workspaceId, mode)
         })
       )
       ctx.hooks.tap(agentContextProviderHook, createGitContextProvider(git, { getSettings }))

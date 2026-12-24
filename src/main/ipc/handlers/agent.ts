@@ -261,6 +261,8 @@ export const agentHandlers: IpcHandlersFor<typeof agentRequestSchemas> = {
       options: result.options as NonNullable<OutputFor<'agent.workspace.environment.get_project_default'>>['options']
     }
   },
+  'agent.workspace.environment.set_project_default': async ({ workspaceId, selection }) =>
+    workspaceEnvironmentService.setWorkspaceDefault(workspaceId, selection),
   'agent.workspace.environment.list_by_workspace': async ({ workspaceId }) =>
     workspaceEnvironmentService.listByWorkspace(workspaceId),
   'agent.workspace.environment.set_session_environment': async ({ sessionId, environmentId }) =>

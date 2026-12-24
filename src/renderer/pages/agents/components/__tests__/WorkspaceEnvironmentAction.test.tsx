@@ -57,6 +57,7 @@ function Harness({
   session = baseSession,
   registry,
   onSelectEnvironment = vi.fn(),
+  onWorkspaceModeChange,
   operationId = null,
   onCancelProvision = vi.fn(),
   initialPending = null
@@ -64,6 +65,7 @@ function Harness({
   session?: AgentSessionEntity
   registry: UiPluginRegistry
   onSelectEnvironment?: (environmentId: string | null) => void
+  onWorkspaceModeChange?: (next: PendingEnvironmentProvision | null) => void
   operationId?: string | null
   onCancelProvision?: () => void
   initialPending?: PendingEnvironmentProvision | null
@@ -74,6 +76,7 @@ function Harness({
       session={session}
       pendingProvision={pending}
       onPendingProvisionChange={setPending}
+      onWorkspaceModeChange={onWorkspaceModeChange}
       onSelectEnvironment={onSelectEnvironment}
       operationId={operationId}
       progress={null}
@@ -132,6 +135,43 @@ describe('WorkspaceEnvironmentComposerBar', () => {
 
     await userEvent.click(screen.getByRole('checkbox', { name: 'New copy' }))
     expect(screen.queryByRole('button', { name: 'Base: origin/main' })).not.toBeInTheDocument()
+  })
+
+  // Catches workspace-mode choices not being reported back for project-default persistence.
+  it('reports explicit mode changes without reporting base-ref option edits as mode changes', async () => {
+    const onWorkspaceModeChange = vi.fn()
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'vcs',
+        setup(ctx) {
+          ctx.slots.register(agentWorkspaceProvisionerOptionsSlot, {
+            id: 'options',
+            provisionerId: 'worktree',
+            component: ({ onChange }) => (
+              <button type="button" onClick={() => onChange({ baseRef: 'refs/heads/main' })}>
+                Pick base
+              </button>
+            )
+          })
+        }
+      })
+    )
+
+    render(<Harness registry={registry} onWorkspaceModeChange={onWorkspaceModeChange} />)
+    const checkbox = await screen.findByRole('checkbox', { name: 'New copy' })
+    await userEvent.click(checkbox)
+    expect(onWorkspaceModeChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pluginId: 'vcs', provisionerId: 'worktree' })
+    )
+    expect(onWorkspaceModeChange).toHaveBeenCalledTimes(1)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Pick base' }))
+    expect(onWorkspaceModeChange).toHaveBeenCalledTimes(1)
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'New copy' }))
+    expect(onWorkspaceModeChange).toHaveBeenLastCalledWith(null)
+    expect(onWorkspaceModeChange).toHaveBeenCalledTimes(2)
   })
 
   // Catches Checkbox unchecking on an isolated session failing to clear the active environment.

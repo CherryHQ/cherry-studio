@@ -54,6 +54,15 @@ export interface WorkspaceEnvironmentDefault {
   readonly options: unknown
 }
 
+export type WorkspaceEnvironmentDefaultSelection =
+  | { readonly kind: 'current' }
+  | {
+      readonly kind: 'provision'
+      readonly pluginId: string
+      readonly provisionerId: string
+      readonly options: unknown
+    }
+
 export interface CreateWorkspaceEnvironmentSessionInput {
   readonly operationId: string
   readonly sessionId?: string
@@ -205,6 +214,60 @@ export class WorkspaceEnvironmentService {
       }
     }
     return null
+  }
+
+  /** Persists the project-level default isolated environment inferred from the user's workspace-mode choice. */
+  async setWorkspaceDefault(workspaceId: string, selection: WorkspaceEnvironmentDefaultSelection): Promise<void> {
+    const workspace = agentWorkspaceService.getById(workspaceId, { includeSystem: true })
+    if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
+      throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Workspace defaults are only supported for user projects')
+    }
+    const registry = application.get('PluginRegistryService')
+    if (selection.kind === 'provision') {
+      const resolved = this.findProvisioner(selection.pluginId, selection.provisionerId)
+      if (!resolved) {
+        throw new IpcError(
+          WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND,
+          `Provisioner "${selection.pluginId}:${selection.provisionerId}" is not available`
+        )
+      }
+      const { pluginId, provider } = resolved
+      if (!provider.setSessionDefault) return
+      const options = await validateProvisionerInput(provider.optionsSchema, selection.options)
+      if (!options.ok) throw new IpcError(IpcErrorCode.VALIDATION_FAILED, options.message)
+      await registry.runPluginOperation(pluginId, async (ctx) => {
+        if (!(await provider.isApplicable({ parentPath: workspace.path }, ctx))) {
+          throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Provisioner is not applicable to this project')
+        }
+        await provider.setSessionDefault!(
+          {
+            workspaceId: workspace.id,
+            parentPath: workspace.path,
+            options: options.value
+          },
+          ctx
+        )
+      })
+      return
+    }
+    for (const { pluginId, provider } of registry.getProviderEntries(agentWorkspaceProvisionerToken)) {
+      if (!provider.setSessionDefault) continue
+      try {
+        await registry.runPluginOperation(pluginId, async (ctx) => {
+          if (!(await provider.isApplicable({ parentPath: workspace.path }, ctx))) return
+          await provider.setSessionDefault!(
+            {
+              workspaceId: workspace.id,
+              parentPath: workspace.path,
+              options: null
+            },
+            ctx
+          )
+        })
+      } catch (error) {
+        logger.warn(`Clearing default workspace environment from plugin "${pluginId}" failed`, error as Error)
+      }
+    }
   }
 
   listByWorkspace(workspaceId: string): {

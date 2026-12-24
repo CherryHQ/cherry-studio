@@ -57,6 +57,7 @@ export interface WorkspaceEnvironmentComposerBarProps {
   readonly leadingControl?: ReactNode
   readonly pendingProvision: PendingEnvironmentProvision | null
   readonly onPendingProvisionChange: (next: PendingEnvironmentProvision | null) => void
+  readonly onWorkspaceModeChange?: (next: PendingEnvironmentProvision | null) => void
   readonly onSelectEnvironment: (environmentId: string | null) => void | Promise<void>
   readonly environmentChanging?: boolean
   readonly operationId: string | null
@@ -75,6 +76,7 @@ export function WorkspaceEnvironmentComposerBar({
   leadingControl,
   pendingProvision,
   onPendingProvisionChange,
+  onWorkspaceModeChange,
   onSelectEnvironment,
   environmentChanging = false,
   operationId,
@@ -161,6 +163,7 @@ export function WorkspaceEnvironmentComposerBar({
         <DropdownMenuItem
           onSelect={() => {
             onPendingProvisionChange(null)
+            onWorkspaceModeChange?.(null)
             if (activeEnvironment !== null) {
               void onSelectEnvironment(null)
             }
@@ -176,14 +179,16 @@ export function WorkspaceEnvironmentComposerBar({
           return (
             <DropdownMenuItem
               key={`${provisioner.pluginId}:${provisioner.provisionerId}`}
-              onSelect={() =>
-                onPendingProvisionChange({
+              onSelect={() => {
+                const next = {
                   pluginId: provisioner.pluginId,
                   provisionerId: provisioner.provisionerId,
                   labelKey: provisioner.labelKey,
                   options: {}
-                })
-              }>
+                }
+                onPendingProvisionChange(next)
+                onWorkspaceModeChange?.(next)
+              }}>
               <Copy className="size-3.5 shrink-0" />
               <span className="flex-1 truncate">
                 <PluginLabel pluginId={provisioner.pluginId} labelKey={provisioner.labelKey} />
@@ -223,14 +228,17 @@ export function WorkspaceEnvironmentComposerBar({
                   disabled={isBusy}
                   onCheckedChange={(checked) => {
                     if (checked === true) {
-                      onPendingProvisionChange({
+                      const next = {
                         pluginId: singleProvisioner.pluginId,
                         provisionerId: singleProvisioner.provisionerId,
                         labelKey: singleProvisioner.labelKey,
                         options: {}
-                      })
+                      }
+                      onPendingProvisionChange(next)
+                      onWorkspaceModeChange?.(next)
                     } else {
                       onPendingProvisionChange(null)
+                      onWorkspaceModeChange?.(null)
                       if (activeEnvironment !== null) {
                         void onSelectEnvironment(null)
                       }

@@ -354,11 +354,17 @@ describe('worktree provisioner', () => {
       git,
       worktreesRoot: root,
       logger,
-      readProjectMode: async () => mode
+      readProjectMode: async () => mode,
+      writeProjectMode: async (_workspaceId, next) => {
+        mode = next
+        return mode
+      }
     })
     expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toBeNull()
-    mode = 'worktree'
+    await configured.setSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo, options: {} }, call())
     expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toEqual({})
+    await configured.setSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo, options: null }, call())
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toBeNull()
   })
 
   it('reports uncommitted and unpushed work as release risks', async () => {
