@@ -1,11 +1,12 @@
-import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
+import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { useMemo } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Checkbox, NormalTooltip } from '@cherrystudio/ui'
+import { Checkbox, NormalTooltip, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import KnowledgeRowActionsMenu from '@renderer/pages/knowledge/components/KnowledgeRowActionsMenu'
 import { toast } from '@renderer/services/toast'
@@ -24,12 +25,14 @@ import { canReindexKnowledgeItem, toKnowledgeItemRowViewModel } from './utils/se
 
 export interface KnowledgeItemRowProps {
   item: KnowledgeItem
+  /** False for BM25-only bases, which have no vectors to force re-embedding on. */
+  canForceReindex?: boolean
   selected: boolean
   onToggleSelect: (next: boolean) => void
   onClick: () => void
   onDelete: () => void | Promise<unknown>
   onPreviewSource: () => void | Promise<unknown>
-  onReindex: () => void | Promise<unknown>
+  onReindex: (options?: { force?: boolean }) => void | Promise<unknown>
   onViewChunks: () => void
 }
 
@@ -70,6 +73,17 @@ const KnowledgeDirectoryCopyStatus = ({ itemId }: { itemId: string }) => {
   return t('knowledge.data_source.status.copying', { percent: progress })
 }
 
+function isStatusLabelOverflowing(label: HTMLElement): boolean {
+  if (label.scrollWidth > label.clientWidth) return true
+  if (typeof document === 'undefined' || typeof document.createRange !== 'function') return false
+
+  // Integer widths can match even when a fraction of the text is clipped.
+  const range = document.createRange()
+  if (typeof range.getBoundingClientRect !== 'function') return false
+  range.selectNodeContents(label)
+  return range.getBoundingClientRect().width > label.getBoundingClientRect().width
+}
+
 const KnowledgeItemStatusBadge = ({
   failureReason,
   status,
@@ -79,6 +93,42 @@ const KnowledgeItemStatusBadge = ({
   status: DataSourceStatusViewModel
   statusText: ReactNode
 }) => {
+  const [labelElement, setLabelElement] = useState<HTMLSpanElement | null>(null)
+  const [overflowing, setOverflowing] = useState(false)
+  const [keyboardFocused, setKeyboardFocused] = useState(false)
+  const [tooltipOpen, setTooltipOpen] = useState(false)
+
+  useLayoutEffect(() => {
+    if (!labelElement) return undefined
+
+    const update = () => setOverflowing(isStatusLabelOverflowing(labelElement))
+
+    const resize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
+    resize?.observe(labelElement)
+    if (labelElement.parentElement) resize?.observe(labelElement.parentElement)
+
+    // Progress suffixes subscribe to the cache independently of the badge.
+    const mutation = typeof MutationObserver !== 'undefined' ? new MutationObserver(update) : null
+    mutation?.observe(labelElement, { childList: true, characterData: true, subtree: true })
+    return () => {
+      resize?.disconnect()
+      mutation?.disconnect()
+    }
+  }, [labelElement])
+
+  useLayoutEffect(() => {
+    if (labelElement) setOverflowing(isStatusLabelOverflowing(labelElement))
+  }, [labelElement, statusText])
+
+  useLayoutEffect(() => {
+    if (failureReason) {
+      setKeyboardFocused(false)
+      setTooltipOpen(false)
+      return
+    }
+    if (keyboardFocused) setTooltipOpen(overflowing)
+  }, [failureReason, keyboardFocused, overflowing])
+
   const icon =
     status.icon === 'loader' ? (
       <LoaderCircle className={cn('size-3 animate-spin', status.textClassName)} />
@@ -91,14 +141,21 @@ const KnowledgeItemStatusBadge = ({
   const content = (
     <span
       className={cn(
-        'inline-flex shrink-0 items-center gap-1 text-xs',
+        'inline-flex shrink-0 items-center gap-1 text-xs @max-2xl:max-w-full @max-2xl:[&>svg]:shrink-0',
         failureReason && 'cursor-help',
         status.textClassName
       )}
-      tabIndex={failureReason ? 0 : undefined}
+      tabIndex={failureReason || overflowing ? 0 : keyboardFocused ? -1 : undefined}
+      onFocus={failureReason ? undefined : (event) => setKeyboardFocused(event.currentTarget.matches(':focus-visible'))}
+      onBlur={failureReason ? undefined : () => setKeyboardFocused(false)}
+      onClick={(event) => {
+        if (event.detail > 0) setKeyboardFocused(false)
+      }}
       aria-label={failureReason ?? undefined}>
       {icon}
-      <span>{statusText}</span>
+      <span ref={failureReason ? undefined : setLabelElement} className="@max-2xl:truncate">
+        {statusText}
+      </span>
     </span>
   )
 
@@ -115,7 +172,19 @@ const KnowledgeItemStatusBadge = ({
     )
   }
 
-  return content
+  return (
+    // Disabling an asChild tooltip replaces its trigger, so keep it mounted through keyboard focus.
+    <Tooltip
+      content={statusText}
+      placement="top"
+      delay={300}
+      isDisabled={!overflowing && !keyboardFocused}
+      isOpen={keyboardFocused ? overflowing && tooltipOpen : undefined}
+      onOpenChange={keyboardFocused ? setTooltipOpen : undefined}
+      asChild>
+      {content}
+    </Tooltip>
+  )
 }
 
 const DirectoryStatus = ({
@@ -131,15 +200,72 @@ const DirectoryStatus = ({
   return (
     <div className="min-w-0">
       <KnowledgeItemStatusBadge status={status} failureReason={reason} statusText={t(status.labelKey)} />
-      <div className="line-clamp-1 text-xs text-error" title={reason}>
-        {reason}
-      </div>
+      <OverflowTitle title={reason}>
+        <div className="line-clamp-1 text-xs text-error">{reason}</div>
+      </OverflowTitle>
     </div>
+  )
+}
+
+const TruncatedGridCell = ({ text, className }: { text: string; className: string }) => {
+  const [element, setElement] = useState<HTMLDivElement | null>(null)
+  const textRef = useRef<HTMLSpanElement>(null)
+  const [overflowing, setOverflowing] = useState(false)
+  const [keyboardFocused, setKeyboardFocused] = useState(false)
+  const [tooltipOpen, setTooltipOpen] = useState(false)
+
+  useLayoutEffect(() => {
+    const label = textRef.current
+    if (!element || !label) return undefined
+
+    // Compare fractional widths so a visible ellipsis cannot be lost to integer rounding.
+    const update = () => setOverflowing(label.getBoundingClientRect().width > element.getBoundingClientRect().width)
+    update()
+
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    observer.observe(label)
+    return () => observer.disconnect()
+  }, [element, text])
+
+  useLayoutEffect(() => {
+    if (keyboardFocused) setTooltipOpen(overflowing)
+  }, [keyboardFocused, overflowing])
+
+  return (
+    // Disabling an asChild tooltip replaces its trigger, so keep it mounted through keyboard focus.
+    <Tooltip
+      content={text}
+      placement="top"
+      delay={300}
+      isDisabled={!overflowing && !keyboardFocused}
+      isOpen={keyboardFocused ? overflowing && tooltipOpen : undefined}
+      onOpenChange={keyboardFocused ? setTooltipOpen : undefined}
+      asChild>
+      <div
+        role="gridcell"
+        ref={setElement}
+        className={cn('relative truncate', className)}
+        tabIndex={overflowing ? 0 : keyboardFocused ? -1 : undefined}
+        onFocus={(event) => setKeyboardFocused(event.currentTarget.matches(':focus-visible'))}
+        onBlur={() => setKeyboardFocused(false)}>
+        {text}
+        {/* Observe the natural width separately so the visible text keeps its native ellipsis. */}
+        <span
+          ref={textRef}
+          aria-hidden="true"
+          data-text={text}
+          className="invisible absolute start-0 top-0 w-max before:content-[attr(data-text)]"
+        />
+      </div>
+    </Tooltip>
   )
 }
 
 const KnowledgeItemRow = ({
   item,
+  canForceReindex = true,
   selected,
   onToggleSelect,
   onClick,
@@ -164,6 +290,29 @@ const KnowledgeItemRow = ({
   // from creation, well before its chunk view (`completed`) exists.
   const canActivate = true
   const typeLabel = t(dataSourceTypeDisplayConfig[item.type].filterLabelKey)
+  const statusLabel = t(status.labelKey)
+  const statusText = useMemo<ReactNode>(() => {
+    if (item.type === 'directory' && item.status === 'preparing') {
+      return <KnowledgeDirectoryCopyStatus itemId={item.id} />
+    }
+    if (item.status === 'processing') {
+      return (
+        <>
+          {statusLabel}
+          <KnowledgeItemFileProcessingProgress itemId={item.id} />
+        </>
+      )
+    }
+    if (item.status === 'embedding') {
+      return (
+        <>
+          {statusLabel}
+          <KnowledgeItemEmbeddingProgress itemId={item.id} />
+        </>
+      )
+    }
+    return statusLabel
+  }, [item.id, item.status, item.type, statusLabel])
   const updatedAt = formatRelativeTime(item.updatedAt, language)
   const fullTitle = 'source' in item.data ? item.data.source : title
 
@@ -199,17 +348,28 @@ const KnowledgeItemRow = ({
     }
 
     if (canReindex) {
+      const reindex = (options?: { force?: boolean }) => {
+        void Promise.resolve(onReindex(options)).catch((error) => {
+          toast.error(formatErrorMessageWithPrefix(error, t('knowledge.data_source.reindex_failed')))
+        })
+      }
       items.push({
         type: 'command',
         id: 'reindex',
         label: t('knowledge.data_source.actions.reindex'),
         icon: <RefreshCw className="size-3.5" />,
-        run: () => {
-          void Promise.resolve(onReindex()).catch((error) => {
-            toast.error(formatErrorMessageWithPrefix(error, t('knowledge.data_source.reindex_failed')))
-          })
-        }
+        run: () => reindex()
       })
+      // Folders already embed everything again, and BM25-only bases have no vectors to force.
+      if (canForceReindex && item.type !== 'directory') {
+        items.push({
+          type: 'command',
+          id: 'force-reindex',
+          label: t('knowledge.data_source.actions.force_reindex'),
+          icon: <RotateCcw className="size-3.5" />,
+          run: () => reindex({ force: true })
+        })
+      }
     }
 
     items.push({ type: 'separator' })
@@ -227,7 +387,7 @@ const KnowledgeItemRow = ({
     })
 
     return items
-  }, [canReindex, canViewChunks, item.type, onDelete, onPreviewSource, onReindex, onViewChunks, t])
+  }, [canForceReindex, canReindex, canViewChunks, item.type, onDelete, onPreviewSource, onReindex, onViewChunks, t])
 
   // Keyboard equivalent for the row's primary click action. Only handle keys raised on the row
   // itself so Enter/Space on the checkbox (which bubble up) don't also open chunks.
@@ -245,6 +405,7 @@ const KnowledgeItemRow = ({
     <CommandContextMenu location="resource.context" target={{ resourceId: item.id }} contributions={contextMenuItems}>
       <div
         role="row"
+        data-knowledge-item-id={item.id}
         data-state={selected ? 'selected' : undefined}
         tabIndex={canActivate ? 0 : undefined}
         aria-label={canActivate ? t('knowledge.data_source.table.open_row', { title }) : undefined}
@@ -286,30 +447,11 @@ const KnowledgeItemRow = ({
             ) : null}
           </div>
         </div>
-        <div role="gridcell" className="truncate text-xs text-muted-foreground">
-          {typeLabel}
-        </div>
+        <TruncatedGridCell text={typeLabel} className="text-xs text-muted-foreground" />
         <div role="gridcell">
-          <Status
-            itemId={item.id}
-            status={status}
-            failureReason={failureReason}
-            statusText={
-              item.type === 'directory' && item.status === 'preparing' ? (
-                <KnowledgeDirectoryCopyStatus itemId={item.id} />
-              ) : (
-                <>
-                  {t(status.labelKey)}
-                  {item.status === 'processing' ? <KnowledgeItemFileProcessingProgress itemId={item.id} /> : null}
-                  {item.status === 'embedding' ? <KnowledgeItemEmbeddingProgress itemId={item.id} /> : null}
-                </>
-              )
-            }
-          />
+          <Status itemId={item.id} status={status} failureReason={failureReason} statusText={statusText} />
         </div>
-        <div role="gridcell" className="truncate text-xs text-foreground-tertiary">
-          {updatedAt}
-        </div>
+        <TruncatedGridCell text={updatedAt} className="text-xs text-foreground-tertiary" />
         <div role="gridcell" className="flex items-center justify-center" onClick={(event) => event.stopPropagation()}>
           <KnowledgeRowActionsMenu resourceId={item.id} items={contextMenuItems} />
         </div>

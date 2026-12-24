@@ -17,11 +17,13 @@ English | [中文](mcp-skills-client.zh.md)
 
 Cherry discovers and reads [MCP Skills](https://skills.extensions.modelcontextprotocol.io/specification/stable/skills) through tools in Claude Code and Pi Agent sessions. Servers must advertise `io.modelcontextprotocol/skills` and resources on the modern protocol. Legacy and non-advertising servers keep their existing behavior. Dynamic manifests, ordinary Assistant chat and serving local skills to external clients are outside scope.
 
+The Skill Manager plugin controls marketplace search and installation. Remote workflows share the `skills` server and remain available under their existing permissions when that plugin is disabled.
+
 ## User flow
 
 1. Select an active MCP server for the Agent and open **Skills** in the composer. Remote entries display their server and URI alongside local skills. When server names collide, picker descriptions start with the server ID.
 2. Selecting an entry inserts a usage request without installing or fetching files.
-3. The model calls `load_mcp_skill` with the server ID and skill URI. Loading follows the reading permission configured for that Skill in MCP Server settings; the default is to ask each time. Full Access skips that prompt. Declining the tool fetches no files.
+3. The model calls `load_mcp_skill` with the server ID and skill URI. Loading follows the reading permission configured for that Skill in MCP Server settings; the default is to ask each time. Full Access skips that prompt. Declining the tool fetches no files. If the server is deselected, the Skill is disabled or automatic access changes to manual during manifest lookup, the file read stops. A new call uses the current permission.
 4. Loading returns the current metadata, complete manifest and verified `SKILL.md`. Supporting files are fetched only when requested with `read_mcp_skill_file`.
 
 The model can discover names and descriptions with `list_mcp_skills`; they need not appear in the initial prompt. A known URI can be loaded without discovery. Identity is `(serverId, skillUri)`, so matching names or URIs on different origins do not shadow each other.

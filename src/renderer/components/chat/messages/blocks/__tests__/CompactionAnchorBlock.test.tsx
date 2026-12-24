@@ -65,6 +65,16 @@ describe('CompactionAnchorBlock', () => {
     expect(second).toHaveTextContent('Check inventory.md.')
   })
 
+  it.each(['turn-start', 'in-loop'] as const)('announces fail-open compaction for %s', (phase) => {
+    render(<CompactionAnchorBlock data={{ status: 'failed', phase, reason: 'summary-failed' }} />)
+    expect(screen.getByRole('alert')).toHaveTextContent('chat.compaction.failed_continuing')
+    if (phase === 'in-loop') {
+      expect(screen.queryByRole('separator')).not.toBeInTheDocument()
+    } else {
+      expect(screen.getByRole('separator')).toContainElement(screen.getByRole('alert'))
+    }
+  })
+
   it('shows a spinner label while compacting', () => {
     render(<CompactionAnchorBlock data={anchor({ status: 'compacting' })} />)
     expect(screen.getByText('Compacting context…')).toBeInTheDocument()

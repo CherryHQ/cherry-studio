@@ -36,7 +36,7 @@ export function ContextUsageMeter({
       aria-valuenow={normalizedPercentage}
       aria-busy={isBusy || undefined}
       className={cn(
-        'relative inline-grid size-5 shrink-0 place-items-center rounded-full bg-[conic-gradient(var(--context-usage-color)_var(--context-usage-progress),var(--border-subtle)_0)]',
+        'inline-grid size-5 shrink-0 place-items-center rounded-full',
         isBusy && 'animate-pulse',
         className
       )}
@@ -47,7 +47,11 @@ export function ContextUsageMeter({
           '--context-usage-progress': `${normalizedPercentage}%`
         } as CSSProperties
       }>
-      <span aria-hidden className="absolute inset-[2px] rounded-full bg-composer-surface" />
+      <span
+        aria-hidden
+        className="size-4 rounded-full bg-[conic-gradient(var(--context-usage-color)_var(--context-usage-progress),var(--border-subtle)_0)] p-0.5">
+        <span className="block size-full rounded-full bg-composer-surface" />
+      </span>
     </span>
   )
 }

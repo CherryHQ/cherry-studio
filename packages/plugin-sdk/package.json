@@ -13,6 +13,10 @@
       "types": "./src/api/index.ts",
       "default": "./src/api/index.ts"
     },
+    "./build": {
+      "types": "./src/shared/hostImports.ts",
+      "default": "./src/shared/hostImports.ts"
+    },
     "./host": {
       "cherry-host": {
         "types": "./src/host/index.ts",
@@ -38,7 +42,7 @@
   },
   "scripts": {
     "test": "pnpm --workspace-root test:plugin-sdk",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/plugin-sdk/tsconfig.shared.json && pnpm --workspace-root exec tsrs --noEmit -p packages/plugin-sdk/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit -p packages/plugin-sdk/tsconfig.ui.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.shared.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.ui.json"
   },
   "dependencies": {
     "@cherrystudio/protocol": "workspace:*",
@@ -50,9 +54,9 @@
   "devDependencies": {
     "@types/node": "24.10.4",
     "@types/react": "^19.2.7",
-    "@typescript/native": "npm:typescript@7.1.1-rc",
+    "@typescript/native": "npm:typescript@7.1.2",
     "react": "^19.3.1",
-    "typescript": "7.1.1-rc",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {

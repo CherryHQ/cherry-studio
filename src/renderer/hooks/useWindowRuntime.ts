@@ -12,6 +12,7 @@ import { useCustomCss } from '@renderer/hooks/useCustomCss'
 import { useLanguageSync } from '@renderer/hooks/useLanguageSync'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { useMiniAppListSync } from '@renderer/hooks/useMiniApps'
+import { usePluginAccessSync } from '@renderer/hooks/usePluginAccess'
 import { useTopicAutoRenameSync } from '@renderer/hooks/useTopic'
 import { useWebSearchFallbackNotice } from '@renderer/hooks/useWebSearchFallbackNotice'
 import { useWheelZoom } from '@renderer/hooks/useWheelZoom'
@@ -139,4 +140,5 @@ export function useWindowRuntime(): void {
   // Launcher-list convergence after IPC-side writes: exactly once per window,
   // and outside every `<Activity>`.
   useMiniAppListSync()
+  usePluginAccessSync()
 }

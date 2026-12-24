@@ -14,6 +14,7 @@ export const LsToolSchema = z.object({
 
 // Tool definition with detailed description
 export const lsToolDefinition = {
+  title: 'List directory contents',
   description: `List a directory alphabetically, directories first, max 100. Set recursive for up to 5 levels.`,
   inputSchema: LsToolSchema
 }

@@ -97,7 +97,7 @@ function buildTool(support: ImageGenerationSupport): Tool {
   return entry.buildTool!({
     mcpToolIds: new Set(),
     paintingModel: { uniqueModelId: 'openai::gpt-image-1', support }
-  })
+  })!
 }
 
 function getZhipuCogViewSupport(): ImageGenerationSupport {

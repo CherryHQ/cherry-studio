@@ -48,7 +48,9 @@ const cherryCloudModelSyncResultSchema = z.strictObject({
   /** Standalone models that need only a Cherry AI sign-in; empty once signed in. */
   signInRequiredModels: z.array(cherryCloudPlanModelSchema),
   /** Every model the server lists, usable or not; null when the catalog could not be read. */
-  catalogModelIds: z.array(UniqueModelIdSchema).nullable()
+  catalogModelIds: z.array(UniqueModelIdSchema).nullable(),
+  /** Entitled models the server opens to the API gateway; null when that catalog could not be read, which opens none. */
+  gatewayAvailableModelIds: z.array(UniqueModelIdSchema).nullable()
 })
 
 export type CherryCloudModelSyncResult = z.infer<typeof cherryCloudModelSyncResultSchema>

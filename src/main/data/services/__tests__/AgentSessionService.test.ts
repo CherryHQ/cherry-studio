@@ -677,9 +677,9 @@ describe('AgentSessionService', () => {
       ).toMatchObject({
         session: { id: 'system-empty' },
         created: false,
-        deletedDuplicateSessionIds: ['system-empty-old']
+        deletedDuplicateSessionIds: []
       })
-      expect(() => agentSessionService.getById('system-empty-old')).toThrow()
+      expect(agentSessionService.getById('system-empty-old').id).toBe('system-empty-old')
     })
 
     it('preserves an empty task with a model override and creates a default task', async () => {
@@ -744,6 +744,17 @@ describe('AgentSessionService', () => {
         updatedAt: oldActivityAt
       })
 
+      await dbh.db.insert(agentSessionTable).values({
+        id: 'previous-latest-session',
+        agentId: 'agent-session-test',
+        name: 'Existing task',
+        workspaceId: userWorkspace.id,
+        orderKey: 'a1',
+        lastActivityAt: oldActivityAt + 1000,
+        updatedAt: oldActivityAt + 1000
+      })
+      expect(agentSessionService.getLatestActive()?.id).toBe('previous-latest-session')
+      notifyDataApiDataChangeMock.mockClear()
       const result = agentSessionService.reuseOrCreatePlaceholderWithImpact({
         agentId: 'agent-session-test',
         workspace: { type: 'user', workspaceId: userWorkspace.id }
@@ -753,23 +764,95 @@ describe('AgentSessionService', () => {
       expect(result.session.id).toBe('reuse-activity-session')
       expect(result.session.lastActivityAt).not.toBe(oldActivityAt)
       expect(new Date(result.session.lastActivityAt).getTime()).toBeGreaterThanOrEqual(Date.now() - 1000)
+      expect(agentSessionService.getLatestActive()?.id).toBe(result.session.id)
+      expect(notifyDataApiDataChangeMock.mock.calls.flat()).toEqual([
+        [
+          { endpoint: '/agent-sessions', kind: 'projection', entityIds: [result.session.id] },
+          { endpoint: '/agent-sessions', kind: 'order', dimension: 'lastActivityAt', entityIds: [result.session.id] },
+          { endpoint: '/agent-sessions/:sessionId', entityIds: [result.session.id] },
+          { endpoint: '/agent-sessions/latest' }
+        ]
+      ])
     })
 
-    it('publishes pin membership after deleting a pinned system placeholder duplicate', async () => {
-      const retained = agentSessionService.create({
-        agentId: 'agent-session-test',
-        name: '',
-        workspace: { type: 'system' }
-      })
-      const duplicate = agentSessionService.create({
-        agentId: 'agent-session-test',
-        name: '',
-        workspace: { type: 'system' }
-      })
+    it('preserves pinned candidates and their workspaces when reusing another placeholder', async () => {
+      const target = { agentId: 'agent-session-test', workspace: { type: 'system' } } as const
+      const retained = agentSessionService.create({ ...target, name: '' })
+      const pinned = agentSessionService.create({ ...target, name: '' })
       await dbh.db.update(agentSessionTable).set({ updatedAt: 200 }).where(eq(agentSessionTable.id, retained.id))
-      await dbh.db.update(agentSessionTable).set({ updatedAt: 100 }).where(eq(agentSessionTable.id, duplicate.id))
-      pinService.pin({ entityType: 'session', entityId: duplicate.id })
-      notifyDataApiDataChangeMock.mockClear()
+      await dbh.db.update(agentSessionTable).set({ updatedAt: 100 }).where(eq(agentSessionTable.id, pinned.id))
+      pinService.pin({ entityType: 'session', entityId: pinned.id })
+
+      const result = agentSessionService.reuseOrCreatePlaceholderWithImpact(target)
+
+      expect(result).toMatchObject({
+        session: { id: retained.id },
+        created: false,
+        deletedDuplicateSessionIds: [],
+        deliveryResults: []
+      })
+      expect(agentSessionService.getById(pinned.id).workspaceId).toBe(pinned.workspaceId)
+      expect(await dbh.db.select().from(pinTable).where(eq(pinTable.entityId, pinned.id))).toHaveLength(1)
+      expect(agentWorkspaceService.getById(pinned.workspaceId, { includeSystem: true }).path).toBe(
+        pinned.workspace.path
+      )
+    })
+
+    it.each([100, 300])('preserves a paused schedule binding on a candidate updated at %s', async (updatedAt) => {
+      const target = { agentId: 'agent-session-test', workspace: { type: 'system' } } as const
+      const bound = agentSessionService.create({ ...target, name: '' })
+      const other = agentSessionService.create({ ...target, name: '' })
+      const task = createTaskSchedule()
+      bindTaskSession(bound.id, task.id)
+      jobScheduleService.setEnabled(task.id, false)
+      await dbh.db.update(agentSessionTable).set({ updatedAt }).where(eq(agentSessionTable.id, bound.id))
+      await dbh.db.update(agentSessionTable).set({ updatedAt: 200 }).where(eq(agentSessionTable.id, other.id))
+
+      const result = agentSessionService.reuseOrCreatePlaceholderWithImpact(target)
+
+      expect(result).toMatchObject({
+        session: { id: updatedAt > 200 ? bound.id : other.id },
+        created: false,
+        deletedDuplicateSessionIds: [],
+        deliveryResults: []
+      })
+      expect(dbh.db.select().from(agentTaskConversationTable).all()).toMatchObject([
+        { taskId: task.id, sessionId: bound.id, isBound: true }
+      ])
+      expect(jobScheduleService.getById(task.id)).toMatchObject({ enabled: false })
+      for (const session of [bound, other]) {
+        expect(agentSessionService.getById(session.id).workspaceId).toBe(session.workspaceId)
+        expect(agentWorkspaceService.getById(session.workspaceId, { includeSystem: true }).path).toBe(
+          session.workspace.path
+        )
+      }
+    })
+
+    it('keeps the newer active empty system placeholder when an older completed one is restored', async () => {
+      const olderCompleted = agentSessionService.create({
+        agentId: 'agent-session-test',
+        name: '',
+        workspace: { type: 'system' }
+      })
+      await dbh.db
+        .update(agentSessionTable)
+        .set({ createdAt: 100, updatedAt: 100 })
+        .where(eq(agentSessionTable.id, olderCompleted.id))
+
+      const completed = agentSessionService.update(olderCompleted.id, { completed: true })
+
+      const newerActive = agentSessionService.create({
+        agentId: 'agent-session-test',
+        name: '',
+        workspace: { type: 'system' }
+      })
+      await dbh.db
+        .update(agentSessionTable)
+        .set({ createdAt: 300, updatedAt: 300 })
+        .where(eq(agentSessionTable.id, newerActive.id))
+
+      const restored = agentSessionService.update(olderCompleted.id, { completed: false })
+      pinService.pin({ entityType: 'session', entityId: olderCompleted.id })
 
       const result = agentSessionService.reuseOrCreatePlaceholderWithImpact({
         agentId: 'agent-session-test',
@@ -777,20 +860,18 @@ describe('AgentSessionService', () => {
       })
 
       expect(result).toMatchObject({
-        session: { id: retained.id },
+        session: { id: newerActive.id },
         created: false,
-        deletedDuplicateSessionIds: [duplicate.id]
+        deletedDuplicateSessionIds: []
       })
-      expect(await dbh.db.select().from(pinTable).where(eq(pinTable.entityId, duplicate.id))).toHaveLength(0)
-      expect(notifyDataApiDataChangeMock).toHaveBeenNthCalledWith(1, [
-        { endpoint: '/agent-sessions', kind: 'membership', entityIds: [duplicate.id] },
-        { endpoint: '/agent-sessions', kind: 'order', dimension: 'lastActivityAt', entityIds: [duplicate.id] },
-        { endpoint: '/agent-sessions/:sessionId', entityIds: [duplicate.id] },
-        { endpoint: '/agent-sessions/latest' },
-        { endpoint: '/agent-workspaces', kind: 'membership' }
-      ])
-      expect(notifyDataApiDataChangeMock).toHaveBeenNthCalledWith(2, [{ endpoint: '/pins', kind: 'membership' }])
-      expect(notifyDataApiDataChangeMock).toHaveBeenCalledTimes(2)
+      expect(agentSessionService.getById(newerActive.id).id).toBe(newerActive.id)
+      expect(agentSessionService.getById(olderCompleted.id)).toMatchObject({
+        completedAt: null,
+        workspaceId: olderCompleted.workspaceId
+      })
+      expect(completed.updatedAt).toBe(new Date(100).toISOString())
+      expect(restored.completedAt).toBeNull()
+      expect(restored.updatedAt).toBe(new Date(100).toISOString())
     })
   })
 

@@ -1,9 +1,8 @@
 import { application } from '@application'
 import type { RuntimeLoginHost, RuntimeLoginRequest } from '@cherrystudio/agent-runtime'
 import { type CliAuthCommandSpec, planCliLogin } from '@cherrystudio/agent-runtime/cli'
-import { runCliLogin } from '@cherrystudio/agent-runtime/stdio'
+import { spawnLocalAgentStdio, runCliLogin } from '@cherrystudio/agent-runtime/stdio'
 import { prepareLocalRuntimeCliLogin } from '@main/ai/runtime/LocalRuntimeDriver'
-import { spawnLocalAgentStdio } from '@main/ai/runtime/stdioProcess'
 import { type LocalAgentConfiguration, localCliPresetById } from '@shared/ai/localAgent'
 
 import { resolveLocalAgentCli } from './localAgentCli'

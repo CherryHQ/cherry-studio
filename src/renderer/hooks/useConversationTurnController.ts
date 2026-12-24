@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { loggerService } from '@logger'
+import { useLatest } from '@renderer/hooks/useLatest'
 import { ipcApi } from '@renderer/ipc'
 import { getStreamBlockedMessage } from '@renderer/services/aiTransport'
 import { toast } from '@renderer/services/toast'
@@ -21,20 +22,13 @@ export interface UseConversationTurnControllerOptions<TInput, TConversation> {
   onError?: (error: unknown, input: TInput) => void
 }
 
-export function useConversationTurnController<TInput, TConversation>({
-  scopeKey,
-  onRollback,
-  ensureConversation,
-  buildStreamRequest,
-  openStream,
-  refreshMetadata,
-  onAccepted,
-  onError
-}: UseConversationTurnControllerOptions<TInput, TConversation>) {
+export function useConversationTurnController<TInput, TConversation>(
+  config: UseConversationTurnControllerOptions<TInput, TConversation>
+) {
+  const { scopeKey } = config
+  const latest = useLatest(config)
   const [phase, setPhase] = useState<ConversationTurnPhase>('draft')
   const scopeEpochRef = useRef(0)
-  const callbacksRef = useRef({ onAccepted, onError })
-  callbacksRef.current = { onAccepted, onError }
 
   useLayoutEffect(() => {
     scopeEpochRef.current += 1
@@ -46,7 +40,10 @@ export function useConversationTurnController<TInput, TConversation>({
 
   const send = useCallback(
     async (input: TInput, options: { throwOnError?: boolean } = {}): Promise<boolean> => {
-      const callbacks = callbacksRef.current
+      // Bind a turn to one committed configuration, even if the session changes while opening.
+      const callbacks = latest.current
+      if (callbacks.scopeKey !== scopeKey) return false
+      const { ensureConversation, buildStreamRequest, openStream, refreshMetadata, onRollback } = callbacks
       const scopeEpoch = scopeEpochRef.current
       const isCurrentScope = () => scopeEpochRef.current === scopeEpoch
       let conversation: TConversation | null = null
@@ -97,7 +94,7 @@ export function useConversationTurnController<TInput, TConversation>({
         throw err
       }
     },
-    [buildStreamRequest, ensureConversation, onRollback, openStream, refreshMetadata]
+    [latest, scopeKey]
   )
 
   return {

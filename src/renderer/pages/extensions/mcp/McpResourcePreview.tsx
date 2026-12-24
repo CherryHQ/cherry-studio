@@ -117,7 +117,10 @@ function ResourcePreview({ serverId, uri }: PreviewProps) {
               type="warning"
               role="presentation"
               className="mb-2"
-              message={t('settings.mcp.resources.refreshFailed')}
+              // A binary preview renders no content, so claiming the last loaded content is shown would be false.
+              message={t(
+                preview.isBinary ? 'settings.mcp.resources.refreshFailedBinary' : 'settings.mcp.resources.refreshFailed'
+              )}
             />
           ) : null}
         </div>
