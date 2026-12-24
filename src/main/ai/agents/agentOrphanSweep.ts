@@ -25,6 +25,9 @@ const AGENT_DIR_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 /** Artifacts touched within this window are presumed in-flight (file-sweep parity). */
 const FRESHNESS_GATE_MS = 5 * 60 * 1000
 
+/** Bound per-sweep info log payload size while keeping reclaimed paths auditable. */
+const MAX_LOGGED_REMOVED_PATHS = 50
+
 export interface AgentSweepReport {
   removed: string[]
   /** Per-runtime failures — logged, never thrown; residue is retried next run. */
@@ -45,7 +48,7 @@ export interface AgentSweepReport {
  *    workspaces, claimed by `agent_workspace.path`. Workspace rows survive
  *    Delete and are removed at session purge.
  *  - each runtime driver's own session persistence, claimed by the union of
- *    resume tokens on surviving `agent_session_message` rows and the live runtime snapshot.
+ *    active/pending `agent_session_context` native thread ids and the live runtime snapshot.
  *
  * Trashed sessions claim compressed workspaces and interrupted-operation artifacts
  * too, so restore stays lossless. Removal failures are logged for the next run.
@@ -133,7 +136,15 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
   signal?.throwIfAborted()
   const { runtimeSessions, failedDrivers } = await reclaimRuntimeSessions(removed, options, signal)
 
-  logger.info('agent-orphan-sweep', { event: 'agent-orphan-sweep', agentDirs, workspaceDirs, runtimeSessions })
+  logger.info('agent-orphan-sweep', {
+    event: 'agent-orphan-sweep',
+    agentDirs,
+    workspaceDirs,
+    runtimeSessions,
+    removedCount: removed.length,
+    removed: removed.slice(0, MAX_LOGGED_REMOVED_PATHS),
+    ...(removed.length > MAX_LOGGED_REMOVED_PATHS ? { removedTruncated: true } : {})
+  })
   return { removed, failedDrivers }
 }
 

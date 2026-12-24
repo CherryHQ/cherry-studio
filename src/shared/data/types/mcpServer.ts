@@ -41,6 +41,49 @@ export type McpSkillPermission = z.infer<typeof McpSkillPermissionSchema>
 // McpServer Entity
 // ============================================================================
 
+export const McpToolSettingsSchema = z.record(
+  z.string().min(1),
+  z.strictObject({
+    enabled: z.boolean().optional(),
+    autoApprove: z.boolean().optional()
+  })
+)
+export type McpToolSettings = z.infer<typeof McpToolSettingsSchema>
+
+export const McpToolChangeSchema = z.object({
+  kind: z.literal('tool'),
+  server: z.string().min(1),
+  name: z.string().min(1),
+  field: z.enum(['enabled', 'autoApprove']),
+  value: z.boolean().nullable()
+})
+export type McpToolChange = z.infer<typeof McpToolChangeSchema>
+
+export const ComponentChangeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('skill'), name: z.string().min(1), enabled: z.boolean() }),
+  z.object({ kind: z.literal('server'), server: z.string().min(1), enabled: z.boolean() }),
+  McpToolChangeSchema
+])
+export type ComponentChange = z.infer<typeof ComponentChangeSchema>
+
+export type BuiltinComponentOverrides = {
+  disabledSkills?: string[]
+  disabledServers?: string[]
+  tools?: Record<string, McpToolSettings>
+}
+
+export const McpComponentAccessSchema = z.object({
+  disabledSkills: z.array(z.string()),
+  servers: z.record(
+    z.string(),
+    z.object({
+      enabled: z.boolean(),
+      toolSettings: McpToolSettingsSchema
+    })
+  )
+})
+export type McpComponentAccess = z.infer<typeof McpComponentAccessSchema>
+
 /**
  * Complete MCP Server entity as stored in database.
  *
@@ -92,10 +135,7 @@ export const McpServerSchema = z.strictObject({
   searchKey: z.string().optional(),
   /** Configuration sample */
   configSample: McpConfigSampleSchema.optional(),
-  /** Disabled tools */
-  disabledTools: z.array(z.string()).optional(),
-  /** Disabled auto-approve tools */
-  disabledAutoApproveTools: z.array(z.string()).optional(),
+  toolSettings: McpToolSettingsSchema.optional(),
   /** Reading permission keyed by the exact Skill URI. */
   skillPermissions: z.record(z.string(), McpSkillPermissionSchema).optional(),
   /** Whether the server needs configuration */

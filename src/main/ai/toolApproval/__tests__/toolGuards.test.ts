@@ -8,7 +8,6 @@ function makeCtx(overrides: Partial<ToolGuardContext> = {}): ToolGuardContext {
     input: undefined,
     permissionMode: undefined,
     builtinRole: undefined,
-    mountedServers: new Set<string>(),
     pluginDirectories: new Map(),
     cwd: '/ws',
     agentDataPath: '/data',

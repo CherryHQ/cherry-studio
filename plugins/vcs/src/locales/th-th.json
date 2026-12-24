@@ -96,7 +96,7 @@
   "workspace.source.git_clone.error.branch_not_found": "ไม่พบแบรนช์ระยะไกล “{{branch}}”",
   "workspace.source.git_clone.error.tag_not_branch": "“{{branch}}” เป็นแท็ก Git ไม่ใช่แบรนช์ โปรดป้อนชื่อแบรนช์ระยะไกล",
   "workspace.source.git_clone.invalid_branch": "กรอกชื่อแบรนช์ Git ที่ถูกต้อง",
-  "workspace.source.git_clone.invalid_url": "กรอก URL ระยะไกลของ Git ที่ถูกต้อง (https://, ssh://, git:// หรือแบบ SCP host:owner/repo)",
+  "workspace.source.git_clone.invalid_url": "กรอก URL ระยะไกลของ Git ที่ถูกต้อง (https://, http://, ssh://, git:// หรือแบบ SCP host:owner/repo)",
   "workspace.source.git_clone.label": "Git",
   "workspace.source.git_clone.url_label": "URL ของคลังโค้ด",
   "workspace.source.git_clone.url_placeholder": "https://github.com/owner/repo.git",

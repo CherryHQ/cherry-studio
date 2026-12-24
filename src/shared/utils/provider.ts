@@ -504,7 +504,7 @@ export function finalizeWebToolRoutes(
 const NOT_SUPPORT_QWEN3_ENABLE_THINKING_PROVIDERS = ['ollama', 'lmstudio', 'nvidia', 'gpustack'] as const
 
 export function isSupportEnableThinkingProvider(provider: Provider): boolean {
-  return !NOT_SUPPORT_QWEN3_ENABLE_THINKING_PROVIDERS.some((id) => id === provider.id)
+  return !NOT_SUPPORT_QWEN3_ENABLE_THINKING_PROVIDERS.some((id) => matchesPreset(provider, id))
 }
 
 export function hasApiKeys(provider: Provider): boolean {

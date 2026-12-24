@@ -607,6 +607,32 @@ describe('local agent settings navigation', () => {
     }
   )
 
+  it('shows the exact manual upgrade command tooltip when upgradeHint is provided', async () => {
+    const user = userEvent.setup()
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect')
+        return [{ presetId: 'claude', path: '/opt/homebrew/bin/claude', version: '2.1.325' }] as never
+      if (route === 'ai.local_agents.version')
+        return {
+          current: '2.1.325',
+          latest: '2.1.355',
+          canUpgrade: false,
+          upgradeHint: 'brew upgrade --cask claude-code'
+        }
+      return { models: [] }
+    })
+    const { rerender } = render(<LocalAgentDirectory />)
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'claude', latest: true })
+    )
+    await act(async () => {})
+    rerender(<LocalAgentDirectory />)
+    const upgradeButton = await screen.findByRole('button', { name: '更新到 v2.1.355' })
+    expect(upgradeButton).toBeDisabled()
+    await user.hover(upgradeButton.parentElement!)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('brew upgrade --cask claude-code')
+  })
+
   it('shows the incompatible Copilot installation and its available update without offering a second install', async () => {
     const path = '/usr/local/bin/copilot'
     const version = { current: '0.0.348', latest: '1.0.116', canUpgrade: false }

@@ -584,7 +584,7 @@ export const reportArtifactsInputSchema = z.object({
 })
 
 export const REPORT_ARTIFACTS_DESCRIPTION =
-  'Declare final deliverable files once, at the end of the task. Omit scratch files; skip if none were produced.'
+  'Declare standalone user-facing deliverable files (such as reports, documents, HTML pages, or exported media) once at the end of the task. Omit routine source code edits, patches, and scratch files; skip if none were produced.'
 
 export type ReportArtifactsInput = z.infer<typeof reportArtifactsInputSchema>
 
@@ -756,6 +756,11 @@ export type McpResourceReadResult = z.infer<typeof mcpResourceReadResultSchema>
 export const MCP_TASK_LIST_TOOL_NAME = 'mcp_task_list'
 export const MCP_TASK_STATUS_TOOL_NAME = 'mcp_task_status'
 export const MCP_TASK_CANCEL_TOOL_NAME = 'mcp_task_cancel'
+export const MCP_TASK_TOOL_NAMES = [
+  MCP_TASK_LIST_TOOL_NAME,
+  MCP_TASK_STATUS_TOOL_NAME,
+  MCP_TASK_CANCEL_TOOL_NAME
+] as const
 
 // ── mcp_events_* ────────────────────────────────────────────────
 

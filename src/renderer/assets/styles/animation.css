@@ -259,6 +259,20 @@
   will-change: background-position;
 }
 
+.animation-shimmer-status {
+  --animation-shimmer-mid: color-mix(in srgb, var(--foreground) 92%, transparent);
+  --animation-shimmer-end: color-mix(in srgb, var(--foreground) 34%, transparent);
+  animation-duration: 2.2s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animation-shimmer-status {
+    animation: none;
+    background: none;
+    color: var(--muted-foreground);
+  }
+}
+
 /* 呼吸动画：轻微放大缩小，表示正在处理 */
 @keyframes animation-breathe {
   0%,

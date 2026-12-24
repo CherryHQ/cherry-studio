@@ -224,7 +224,7 @@ export function getWeekdayLabel(weekday: string, t: TFunction) {
   return labels[weekday] ?? weekday
 }
 
-export function getTriggerSummary(trigger: TimeTrigger, t: TFunction) {
+export function getTriggerSummary(trigger: TimeTrigger, t: TFunction, language: string | undefined) {
   const schedule = triggerToFormState(trigger)
   // Time presets may hold a comma-joined list; space it out for display.
   const time = schedule.value.split(',').join(', ')
@@ -243,7 +243,7 @@ export function getTriggerSummary(trigger: TimeTrigger, t: TFunction) {
     case 'interval':
       return t('agent.tasks.schedule.summary.interval', { count: Number(schedule.value) })
     case 'once':
-      return new Date(schedule.value).toLocaleString()
+      return new Date(schedule.value).toLocaleString(language)
     case 'cron':
       return schedule.value
   }
