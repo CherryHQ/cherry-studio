@@ -3807,7 +3807,6 @@
   "message.tools.status.error": "Ошибка",
   "message.tools.status.failed": "Не удалось",
   "message.tools.status.running": "Выполняется",
-  "message.tools.status.success": "Успех",
   "message.tools.streaming": "Стриминг",
   "message.tools.subagent.requestedModel": "Запрошенная модель: {{model}}",
   "message.tools.subagentControl.interrupt": "Прервать субагента",

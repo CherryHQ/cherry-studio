@@ -3759,7 +3759,6 @@
   "message.tools.status.error": "오류",
   "message.tools.status.failed": "실패",
   "message.tools.status.running": "실행 중",
-  "message.tools.status.success": "성공",
   "message.tools.streaming": "스트리밍 중",
   "message.tools.subagent.requestedModel": "요청한 모델: {{model}}",
   "message.tools.subagentControl.interrupt": "하위 에이전트 중단",

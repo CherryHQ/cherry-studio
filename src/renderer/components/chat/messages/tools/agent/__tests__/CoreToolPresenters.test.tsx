@@ -81,7 +81,6 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     const command = 'echo "two  spaces"\necho done'
     render(<AgentToolCallCard toolName={AgentToolsType.Bash} input={{ command }} status="done" />)
     expect(screen.getByTestId('tool-command-preview').textContent).toBe('echo "two  spaces"…')
-    expect(screen.getByText('message.tools.status.success')).toBeVisible()
     await user.click(screen.getByRole('button'))
     expect(screen.getByTestId('collapse-content-Bash').textContent).toBe(command)
   })

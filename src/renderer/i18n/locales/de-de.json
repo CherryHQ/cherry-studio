@@ -3759,7 +3759,6 @@
   "message.tools.status.error": "Fehler",
   "message.tools.status.failed": "Fehlgeschlagen",
   "message.tools.status.running": "Laufen",
-  "message.tools.status.success": "Erfolg",
   "message.tools.streaming": "Streaming",
   "message.tools.subagent.requestedModel": "Angefordertes Modell: {{model}}",
   "message.tools.subagentControl.interrupt": "Unteragent anhalten",

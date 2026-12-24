@@ -3759,7 +3759,6 @@
   "message.tools.status.error": "ข้อผิดพลาด",
   "message.tools.status.failed": "ล้มเหลว",
   "message.tools.status.running": "กำลังทำงาน",
-  "message.tools.status.success": "สำเร็จ",
   "message.tools.streaming": "กำลังสตรีม",
   "message.tools.subagent.requestedModel": "โมเดลที่ร้องขอ: {{model}}",
   "message.tools.subagentControl.interrupt": "ขัดจังหวะเอเจนต์ย่อย",
