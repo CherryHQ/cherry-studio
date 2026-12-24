@@ -732,14 +732,6 @@ function AgentEditDialogContent({
               />
             }
           />
-          <p className="-mt-3 text-center text-muted-foreground text-xs">
-            {t('library.config.agent.field.model.runtime_hint', {
-              runtime: t(
-                AGENT_RUNTIME_CAPABILITIES[resource.type].labelKey,
-                AGENT_RUNTIME_CAPABILITIES[resource.type].labelFallback
-              )
-            })}
-          </p>
           <AgentSettingsCards
             agent={resource}
             form={form}
@@ -970,7 +962,7 @@ function AgentSettingsCards({
           <p className="text-muted-foreground text-xs">
             {t(
               'library.config.agent.field.permission_mode.support_headless_hint',
-              'Shell commands are unavailable to Cherry Support in scheduled tasks and headless channels, regardless of permission mode. Use another agent for headless shell execution.'
+              "Cherry Support can't run shell commands in scheduled tasks or headless channels, whatever the permission mode. Use another agent for that."
             )}
           </p>
         ) : null}

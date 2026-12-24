@@ -63,6 +63,7 @@ import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import {
   type CherryIpColorId,
   type CherryIpOutfitId,
+  isCherryIpColorId,
   parseCherryIpAvatarSpec,
   pickRandomCherryIpAvatar
 } from '@shared/utils/cherryIpAvatar'
@@ -473,7 +474,7 @@ function formatAvatarDisplayValue(avatar: string): string {
   if (!spec) return avatar
   return t('agent.config_tool.value.avatar_preset', {
     outfit: AVATAR_OUTFIT_LABEL[spec.outfit](),
-    color: AVATAR_COLOR_LABEL[spec.color]()
+    color: isCherryIpColorId(spec.color) ? AVATAR_COLOR_LABEL[spec.color]() : spec.color.toUpperCase()
   })
 }
 

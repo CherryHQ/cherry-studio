@@ -6,6 +6,8 @@ import { BrowserWindow, dialog, shell } from 'electron'
 import iconv from 'iconv-lite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { FILE_NAME_MAX_LENGTH } from '@shared/utils/file'
+
 const documentParserMocks = vi.hoisted(() => ({
   extractWord: vi.fn(),
   parseOfficeAsync: vi.fn()
@@ -366,6 +368,37 @@ describe('FileStorage', () => {
     }
   })
 
+  it('shortens deduplicated note filenames to the filesystem limit instead of failing', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-length-'))
+    try {
+      const sourceDir = path.join(root, 'source')
+      fs.mkdirSync(sourceDir, { recursive: true })
+      const title = 'a'.repeat(FILE_NAME_MAX_LENGTH - '.md'.length)
+      const source = path.join(sourceDir, `${title}.md`)
+      fs.writeFileSync(source, '# long title note')
+      const target = path.join(root, 'notes')
+
+      const first = await fileStorage.batchUploadMarkdownFiles(event, [source], target)
+      expect(first).toMatchObject({ fileCount: 1, failedFiles: 0 })
+
+      const second = await fileStorage.batchUploadMarkdownFiles(event, [source], target)
+      expect(second).toMatchObject({ fileCount: 1, failedFiles: 0 })
+
+      const imported = fs
+        .readdirSync(target, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+      expect(imported).toHaveLength(2)
+      expect(imported.every((entry) => entry.name.length <= FILE_NAME_MAX_LENGTH)).toBe(true)
+      expect(
+        imported.every(
+          (entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8') === '# long title note'
+        )
+      ).toBe(true)
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   describe('fileNameGuard', () => {
     let tmpDir: string
 
@@ -385,6 +418,27 @@ describe('FileStorage', () => {
       expect(result.exists).toBe(true)
       // safeName stays the deduplicated suggestion for callers that want it
       expect(result.safeName).toBe('b1')
+    })
+
+    it('reports collisions after reserving the Markdown extension budget', async () => {
+      const stem = 'a'.repeat(FILE_NAME_MAX_LENGTH - '.md'.length)
+      fs.writeFileSync(path.join(tmpDir, `${stem}.md`), 'existing')
+      const result = await fileStorage.fileNameGuard(event, tmpDir, `${stem}b`, true)
+      expect(result.exists).toBe(true)
+      expect(result.safeName).toBe(`${stem.slice(0, -1)}1`)
+      expect(fs.readFileSync(path.join(tmpDir, `${stem}.md`), 'utf8')).toBe('existing')
+    })
+
+    it('keeps a nonempty stem when truncation removes its last non-dot character', async () => {
+      const result = await fileStorage.fileNameGuard(
+        event,
+        tmpDir,
+        `${'.'.repeat(FILE_NAME_MAX_LENGTH - '.md'.length)}x`,
+        true
+      )
+      expect(result.safeName).not.toBe('')
+      expect(result.safeName).not.toMatch(/^\./)
+      expect(result.exists).toBe(false)
     })
 
     it('reports a fresh name as available and keeps it unchanged', async () => {

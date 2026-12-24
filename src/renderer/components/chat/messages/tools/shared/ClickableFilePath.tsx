@@ -29,12 +29,13 @@ import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
-import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { useOptionalMessageFileActions } from '../../MessageListProvider'
 import { TOOL_LINK_CLASS } from './toolActionStyles'
 
 interface ClickableFilePathProps {
   path: string
   line?: number | null
+  endLine?: number
   displayName?: string
   interactive?: boolean
   preserveWrappingPunctuation?: boolean
@@ -43,6 +44,7 @@ interface ClickableFilePathProps {
 export const ClickableFilePath = memo(function ClickableFilePath({
   path,
   line,
+  endLine,
   displayName,
   interactive = true,
   preserveWrappingPunctuation = false
@@ -58,18 +60,18 @@ export const ClickableFilePath = memo(function ClickableFilePath({
     [path, preserveWrappingPunctuation]
   )
   const unresolvedTargetPath = target.path
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageFileActions()
   const resolvePath = actions?.resolvePath
   const targetPath = useMemo(
     () => resolvePath?.(unresolvedTargetPath) ?? unresolvedTargetPath,
     [resolvePath, unresolvedTargetPath]
   )
   const openFilePreviewTab = useOptionalOpenFilePreviewTab()
-  const sourceLine = line != null && Number.isInteger(line) && line > 0 ? line : undefined
-  const resolvedLocation = useMemo(
-    () => (target.location ? { ...target.location } : sourceLine ? { line: sourceLine } : undefined),
-    [sourceLine, target.location]
-  )
+  const resolvedLocation = useMemo(() => {
+    if (target.location) return target.location
+    if (line == null || !Number.isSafeInteger(line) || line < 1) return undefined
+    return endLine != null && Number.isSafeInteger(endLine) && endLine > line ? { line, endLine } : { line }
+  }, [line, endLine, target.location])
   const openArtifactFile = interactive ? actions?.openArtifactFile : undefined
   const openPath = interactive ? actions?.openPath : undefined
   const isDirectory = interactive ? actions?.isDirectory : undefined
@@ -204,7 +206,12 @@ export const ClickableFilePath = memo(function ClickableFilePath({
               style={{ fontSize: '1.1em' }}
             />
             {displayName ?? displayPath}
-            {line != null && !target.location && <span className="text-muted-foreground">:{line}</span>}
+            {resolvedLocation && !target.location && (
+              <span className="text-muted-foreground">
+                :{resolvedLocation.line}
+                {resolvedLocation.endLine && `-${resolvedLocation.endLine}`}
+              </span>
+            )}
           </span>
         </ContextMenuTrigger>
       </Tooltip>

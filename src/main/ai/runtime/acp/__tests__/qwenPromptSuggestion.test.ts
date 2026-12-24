@@ -3,7 +3,7 @@ import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
-import { type AcpDesktopEvents, connectAcpStdio } from '@cherrystudio/agent-runtime-acp/v1'
+import { type AcpSessionEvents, connectAcpStdio } from '@cherrystudio/agent-runtime-acp/v1'
 import { createQwenAcpAdapter } from '@cherrystudio/agent-runtime-qwen-acp'
 
 const cleanups: Array<() => Promise<void>> = []
@@ -52,7 +52,7 @@ async function createQwenFixture(
     }
   })
 
-  const events: AcpDesktopEvents = {
+  const events: AcpSessionEvents = {
     opened() {},
     content() {},
     tool() {},

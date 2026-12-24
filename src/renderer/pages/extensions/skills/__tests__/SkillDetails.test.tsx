@@ -124,8 +124,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   Badge: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   Button: ({ children, ...props }: ComponentProps<'button'> & { size?: string; variant?: string }) => {
     const { size, variant, ...buttonProps } = props
-    void size
-    void variant
     return (
       <button type={buttonProps.type ?? 'button'} {...buttonProps}>
         {children}
