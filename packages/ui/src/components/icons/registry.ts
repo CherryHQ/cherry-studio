@@ -129,6 +129,7 @@ const MODEL_ICON_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   [/llama|meta-/i, 'meta'],
   [/(?:^|[-_/ ])mai[- ][a-z]/i, 'mai'],
   [/mistral|pixtral|codestral|ministral|voxtral|devstral|mixtral|magistral/i, 'mistral'],
+  [/minicpm/i, 'minicpm'],
   [/minimax|abab/i, 'minimax'],
   [/jamba|j2-/i, 'ai21'],
   [/aya/i, 'aya'],
@@ -238,7 +239,7 @@ const MODEL_TO_PROVIDER_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   // Hugging Face
   [/huggingface/i, 'huggingface'],
   // Liquid
-  [/lfm-/i, 'liquid'],
+  [/lfm[\d.]*-/i, 'liquid'],
   // AI21
   [/jamba|j2-/i, 'ai21'],
   // Upstage

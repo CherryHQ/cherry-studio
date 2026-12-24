@@ -1,0 +1,308 @@
+diff --git a/dist/index.d.mts b/dist/index.d.mts
+index a4b4d406265da5a9ce13d5e62b14ae0ac8a21052..c9fe641abe53f58ae7052c887425a6873d2776e4 100644
+--- a/dist/index.d.mts
++++ b/dist/index.d.mts
+@@ -10,7 +10,7 @@ declare const mistralLanguageModelOptions: _ai_sdk_provider_utils.LazySchema<{
+     structuredOutputs?: boolean | undefined;
+     strictJsonSchema?: boolean | undefined;
+     parallelToolCalls?: boolean | undefined;
+-    reasoningEffort?: "none" | "high" | "low" | "max" | undefined;
++    reasoningEffort?: "none" | "high" | "low" | "medium" | "max" | undefined;
+ }>;
+ type MistralLanguageModelOptions = InferSchema<typeof mistralLanguageModelOptions>;
+ 
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index a4b4d406265da5a9ce13d5e62b14ae0ac8a21052..c9fe641abe53f58ae7052c887425a6873d2776e4 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -10,7 +10,7 @@ declare const mistralLanguageModelOptions: _ai_sdk_provider_utils.LazySchema<{
+     structuredOutputs?: boolean | undefined;
+     strictJsonSchema?: boolean | undefined;
+     parallelToolCalls?: boolean | undefined;
+-    reasoningEffort?: "none" | "high" | "low" | "max" | undefined;
++    reasoningEffort?: "none" | "high" | "low" | "medium" | "max" | undefined;
+ }>;
+ type MistralLanguageModelOptions = InferSchema<typeof mistralLanguageModelOptions>;
+ 
+diff --git a/dist/index.js b/dist/index.js
+index 5aecd970fff377fd4abba15bd762445f764280b4..e56344f77a40d0e8118e37508d2bb0a9db9575a2 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -316,7 +316,7 @@ var mistralLanguageModelOptions = (0, import_provider_utils2.lazySchema)(
+        *   support them, e.g. `zai-glm-5-3`, which accepts `'low'`, `'high'`, and
+        *   `'max'` but not `'none'`
+        */
+-      reasoningEffort: import_v42.z.enum(["high", "none", "low", "max"]).optional()
++      reasoningEffort: import_v42.z.enum(["high", "none", "low", "medium", "max"]).optional()
+     })
+   )
+ );
+@@ -574,6 +574,8 @@ var MistralChatLanguageModel = class {
+       abortSignal: options.abortSignal,
+       fetch: this.config.fetch
+     });
++    let toolCallTracker;
++    let hasFinishReason = false;
+     let finishReason = {
+       unified: "other",
+       raw: void 0
+@@ -582,15 +584,14 @@ var MistralChatLanguageModel = class {
+     let isFirstChunk = true;
+     let activeText = false;
+     let activeReasoningId = null;
+-    const toolCalls = /* @__PURE__ */ new Set();
+-    const toolCallsById = /* @__PURE__ */ new Map();
+-    const toolCallsByIndex = /* @__PURE__ */ new Map();
+-    let latestToolCall;
+     const generateId2 = this.generateId;
+     return {
+       stream: response.pipeThrough(
+         new TransformStream({
+           start(controller) {
++            toolCallTracker = new import_provider_utils4.StreamingToolCallTracker(controller, {
++              generateId: generateId2
++            });
+             controller.enqueue({ type: "stream-start", warnings });
+           },
+           transform(chunk, controller) {
+@@ -661,57 +662,11 @@ var MistralChatLanguageModel = class {
+             }
+             if ((delta == null ? void 0 : delta.tool_calls) != null) {
+               for (const toolCallDelta of delta.tool_calls) {
+-                const { id, index } = toolCallDelta;
+-                let toolCall = id != null && id.length > 0 ? toolCallsById.get(id) : index != null ? toolCallsByIndex.get(index) : latestToolCall;
+-                if (toolCall == null) {
+-                  if (id == null) {
+-                    throw new import_provider3.InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'id' to be a string.`
+-                    });
+-                  }
+-                  if (toolCallDelta.function.name == null) {
+-                    throw new import_provider3.InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'function.name' to be a string.`
+-                    });
+-                  }
+-                  toolCall = {
+-                    id,
+-                    name: toolCallDelta.function.name,
+-                    input: (_a = toolCallDelta.function.arguments) != null ? _a : ""
+-                  };
+-                  toolCalls.add(toolCall);
+-                  if (id.length > 0) {
+-                    toolCallsById.set(id, toolCall);
+-                  }
+-                  controller.enqueue({
+-                    type: "tool-input-start",
+-                    id,
+-                    toolName: toolCall.name
+-                  });
+-                  if (toolCall.input.length > 0) {
+-                    controller.enqueue({
+-                      type: "tool-input-delta",
+-                      id,
+-                      delta: toolCall.input
+-                    });
+-                  }
+-                } else if (toolCallDelta.function.arguments != null) {
+-                  toolCall.input += toolCallDelta.function.arguments;
+-                  controller.enqueue({
+-                    type: "tool-input-delta",
+-                    id: toolCall.id,
+-                    delta: toolCallDelta.function.arguments
+-                  });
+-                }
+-                if (index != null) {
+-                  toolCallsByIndex.set(index, toolCall);
+-                }
+-                latestToolCall = toolCall;
++                toolCallTracker.processDelta(toolCallDelta);
+               }
+             }
+             if (choice.finish_reason != null) {
++              hasFinishReason = true;
+               finishReason = {
+                 unified: mapMistralFinishReason(choice.finish_reason),
+                 raw: choice.finish_reason
+@@ -728,18 +683,9 @@ var MistralChatLanguageModel = class {
+             if (activeText) {
+               controller.enqueue({ type: "text-end", id: "0" });
+             }
+-            for (const toolCall of toolCalls) {
+-              controller.enqueue({
+-                type: "tool-input-end",
+-                id: toolCall.id
+-              });
+-              controller.enqueue({
+-                type: "tool-call",
+-                toolCallId: toolCall.id,
+-                toolName: toolCall.name,
+-                input: toolCall.input
+-              });
+-            }
++            toolCallTracker.flush({
++              finishReason: hasFinishReason ? finishReason.unified : void 0
++            });
+             controller.enqueue({
+               type: "finish",
+               finishReason,
+@@ -861,10 +807,11 @@ var mistralChatChunkSchema = (0, import_provider_utils4.lazySchema)(
+               import_v44.z.object({
+                 index: import_v44.z.number().nullish(),
+                 id: import_v44.z.string().nullish(),
++                type: import_v44.z.string().nullish(),
+                 function: import_v44.z.object({
+                   name: import_v44.z.string().nullish(),
+                   arguments: import_v44.z.string().nullish()
+-                })
++                }).nullish()
+               })
+             ).nullish()
+           }),
+diff --git a/dist/index.mjs b/dist/index.mjs
+index a50fd8f7026bf73ec82969c9a1204bd63eb1495a..3d12afddbc04e2b0d8685286280b551eb9b8ec8d 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -21,7 +21,8 @@ import {
+   generateId,
+   injectJsonInstructionIntoMessages,
+   parseProviderOptions,
+-  postJsonToApi
++  postJsonToApi,
++  StreamingToolCallTracker
+ } from "@ai-sdk/provider-utils";
+ import { z as z4 } from "zod/v4";
+ 
+@@ -315,7 +316,7 @@ var mistralLanguageModelOptions = lazySchema(
+        *   support them, e.g. `zai-glm-5-3`, which accepts `'low'`, `'high'`, and
+        *   `'max'` but not `'none'`
+        */
+-      reasoningEffort: z2.enum(["high", "none", "low", "max"]).optional()
++      reasoningEffort: z2.enum(["high", "none", "low", "medium", "max"]).optional()
+     })
+   )
+ );
+@@ -579,6 +580,8 @@ var MistralChatLanguageModel = class {
+       abortSignal: options.abortSignal,
+       fetch: this.config.fetch
+     });
++    let toolCallTracker;
++    let hasFinishReason = false;
+     let finishReason = {
+       unified: "other",
+       raw: void 0
+@@ -587,15 +590,14 @@ var MistralChatLanguageModel = class {
+     let isFirstChunk = true;
+     let activeText = false;
+     let activeReasoningId = null;
+-    const toolCalls = /* @__PURE__ */ new Set();
+-    const toolCallsById = /* @__PURE__ */ new Map();
+-    const toolCallsByIndex = /* @__PURE__ */ new Map();
+-    let latestToolCall;
+     const generateId2 = this.generateId;
+     return {
+       stream: response.pipeThrough(
+         new TransformStream({
+           start(controller) {
++            toolCallTracker = new StreamingToolCallTracker(controller, {
++              generateId: generateId2
++            });
+             controller.enqueue({ type: "stream-start", warnings });
+           },
+           transform(chunk, controller) {
+@@ -666,57 +668,11 @@ var MistralChatLanguageModel = class {
+             }
+             if ((delta == null ? void 0 : delta.tool_calls) != null) {
+               for (const toolCallDelta of delta.tool_calls) {
+-                const { id, index } = toolCallDelta;
+-                let toolCall = id != null && id.length > 0 ? toolCallsById.get(id) : index != null ? toolCallsByIndex.get(index) : latestToolCall;
+-                if (toolCall == null) {
+-                  if (id == null) {
+-                    throw new InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'id' to be a string.`
+-                    });
+-                  }
+-                  if (toolCallDelta.function.name == null) {
+-                    throw new InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'function.name' to be a string.`
+-                    });
+-                  }
+-                  toolCall = {
+-                    id,
+-                    name: toolCallDelta.function.name,
+-                    input: (_a = toolCallDelta.function.arguments) != null ? _a : ""
+-                  };
+-                  toolCalls.add(toolCall);
+-                  if (id.length > 0) {
+-                    toolCallsById.set(id, toolCall);
+-                  }
+-                  controller.enqueue({
+-                    type: "tool-input-start",
+-                    id,
+-                    toolName: toolCall.name
+-                  });
+-                  if (toolCall.input.length > 0) {
+-                    controller.enqueue({
+-                      type: "tool-input-delta",
+-                      id,
+-                      delta: toolCall.input
+-                    });
+-                  }
+-                } else if (toolCallDelta.function.arguments != null) {
+-                  toolCall.input += toolCallDelta.function.arguments;
+-                  controller.enqueue({
+-                    type: "tool-input-delta",
+-                    id: toolCall.id,
+-                    delta: toolCallDelta.function.arguments
+-                  });
+-                }
+-                if (index != null) {
+-                  toolCallsByIndex.set(index, toolCall);
+-                }
+-                latestToolCall = toolCall;
++                toolCallTracker.processDelta(toolCallDelta);
+               }
+             }
+             if (choice.finish_reason != null) {
++              hasFinishReason = true;
+               finishReason = {
+                 unified: mapMistralFinishReason(choice.finish_reason),
+                 raw: choice.finish_reason
+@@ -733,18 +689,9 @@ var MistralChatLanguageModel = class {
+             if (activeText) {
+               controller.enqueue({ type: "text-end", id: "0" });
+             }
+-            for (const toolCall of toolCalls) {
+-              controller.enqueue({
+-                type: "tool-input-end",
+-                id: toolCall.id
+-              });
+-              controller.enqueue({
+-                type: "tool-call",
+-                toolCallId: toolCall.id,
+-                toolName: toolCall.name,
+-                input: toolCall.input
+-              });
+-            }
++            toolCallTracker.flush({
++              finishReason: hasFinishReason ? finishReason.unified : void 0
++            });
+             controller.enqueue({
+               type: "finish",
+               finishReason,
+@@ -866,10 +813,11 @@ var mistralChatChunkSchema = lazySchema3(
+               z4.object({
+                 index: z4.number().nullish(),
+                 id: z4.string().nullish(),
++                type: z4.string().nullish(),
+                 function: z4.object({
+                   name: z4.string().nullish(),
+                   arguments: z4.string().nullish()
+-                })
++                }).nullish()
+               })
+             ).nullish()
+           }),

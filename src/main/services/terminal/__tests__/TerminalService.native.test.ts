@@ -235,6 +235,82 @@ afterEach(async () => {
   await rm(home, { force: true, recursive: true })
 })
 
+describe('TerminalService start dispatch', () => {
+  it.each(['barrier', 'disconnect'])('releases only the unused reservation after a %s failure', async (failure) => {
+    const lease = await service.attachRuntime({ conversationId: 'pending', contextId: 'agent', bindingId: 'binding' })
+    const acquire = storage.acquireUsage.bind(storage)
+    const acquireSpy = vi.spyOn(storage, 'acquireUsage')
+    const release = vi.spyOn(storage, 'releaseUsage')
+    const ids: string[] = []
+    const mutations = vi.spyOn(TerminalHost.prototype, 'mutate')
+    try {
+      for (let i = 0; i < 5; i++) {
+        const entered = Promise.withResolvers<void>()
+        const proceed = Promise.withResolvers<void>()
+        acquireSpy.mockImplementationOnce(async (input) => {
+          const id = await acquire(input)
+          ids.push(id)
+          entered.resolve()
+          await proceed.promise
+          return id
+        })
+        const input = { lease, replayKey: String(i), turnId: 'turn', launch: launch('exit 0') }
+        const receipt = service.start(input)
+        try {
+          await entered.promise
+          if (failure === 'barrier') {
+            rejectNextAdmissionBarrier = true
+            await expect(service.changeWorkspace(lease.conversationId, () => {})).rejects.toThrow('transport failure')
+            rejectNextAdmissionBarrier = true
+          } else {
+            faults.get(lease.conversationId)!()
+            await expect.poll(() => stopRequests).toBe(i + 1)
+          }
+        } finally {
+          proceed.resolve()
+        }
+        const rejected = { kind: 'rejected', reason: 'admission_unavailable' }
+        expect(await receipt).toEqual(rejected)
+        expect(await service.start(input)).toEqual(rejected)
+        expect(service.list(lease.conversationId)).toEqual([])
+        expect(storage.cleanupStatus().count).toBe(0)
+      }
+      expect(release.mock.calls.map(([id]) => id)).toEqual(ids)
+      expect(mutations.mock.calls.some(([request]) => request.command.kind === 'start')).toBe(false)
+    } finally {
+      mutations.mockRestore()
+      acquireSpy.mockRestore()
+      release.mockRestore()
+    }
+  })
+
+  it('keeps the lease and does not replay when the start mutation may have reached the Host', async () => {
+    const lease = await service.attachRuntime({ conversationId: 'sent', contextId: 'agent', bindingId: 'binding' })
+    const input = { lease, replayKey: 'sent', turnId: 'turn', launch: launch('exit 0') }
+    const mutate = TerminalHost.prototype.mutate
+    const release = vi.spyOn(storage, 'releaseUsage')
+    let starts = 0
+    const mutations = vi
+      .spyOn(TerminalHost.prototype, 'mutate')
+      .mockImplementation(function (this: TerminalHost, request) {
+        if (request.command.kind !== 'start') return mutate.call(this, request)
+        starts++
+        return Promise.reject(new Error('Start transport failed'))
+      })
+    try {
+      const result = await service.start(input)
+      expect(result).toEqual({ kind: 'rejected', reason: 'outcome_unknown' })
+      expect(await service.start(input)).toEqual(result)
+      expect(starts).toBe(1)
+      expect(release).not.toHaveBeenCalled()
+      expect(service.hasActiveResources(lease.conversationId)).toBe(true)
+    } finally {
+      release.mockRestore()
+      mutations.mockRestore()
+    }
+  })
+})
+
 describe.skipIf(process.platform === 'win32')('TerminalService native Host', { tags: ['native/macos'] }, () => {
   it('does not consume terminal capacity for workspace-only conversations', async () => {
     for (let i = 0; i <= 1024; i++) {
@@ -643,6 +719,97 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     ).toMatchObject({ kind: 'rejected', reason: 'stale_context' })
     await service.closeView(view, 'window')
   })
+
+  it('evicts old completed captures while keeping replay receipts and resource state', async () => {
+    await service._doStop()
+    BaseService.resetInstances()
+    service = new TerminalService({ maxRetainedCompletedOutputs: 2, maxRetainedCompletedOutputsPerConversation: 2 })
+    await service._doInit()
+    const lease = await service.attachRuntime({ conversationId: 'bounded', contextId: 'agent', bindingId: 'binding' })
+    const receipts: Array<{ receipt: Awaited<ReturnType<typeof service.start>>; ref: { host: any; id: any } }> = []
+    for (let i = 0; i < 3; i++) {
+      const receipt = await service.start({
+        lease,
+        replayKey: `key-${i}`,
+        turnId: 'turn',
+        background: true,
+        launch: launch(`printf OUT${i}`)
+      })
+      if (receipt.kind !== 'resource') throw new Error('execution rejected')
+      const ref = { host: receipt.resource.host, id: receipt.resource.id }
+      await service.wait(ref, {})
+      receipts.push({ receipt, ref })
+    }
+    expect(service.readText(receipts[0].ref)).toMatchObject({ output: '', truncated: true })
+    expect(service.readText(receipts[1].ref).output).toBe('OUT1')
+    expect(service.readText(receipts[2].ref).output).toBe('OUT2')
+    expect(service.list(lease.conversationId).find((item) => item.id === receipts[0].ref.id)?.cleanup).toBe('confirmed')
+    expect(
+      await service.start({
+        lease,
+        replayKey: 'key-0',
+        turnId: 'turn',
+        background: true,
+        launch: launch('printf OUT0')
+      })
+    ).toEqual(receipts[0].receipt)
+  }, 30000)
+
+  it('evicts completed captures by the global budget across conversations', async () => {
+    await service._doStop()
+    BaseService.resetInstances()
+    service = new TerminalService({ maxRetainedCompletedOutputs: 2, maxRetainedCompletedOutputsPerConversation: 10 })
+    await service._doInit()
+    const run = async (conversationId: string, replayKey: string, output: string) => {
+      const lease = await service.attachRuntime({ conversationId, contextId: 'agent', bindingId: 'binding' })
+      const receipt = await service.start({
+        lease,
+        replayKey,
+        turnId: 'turn',
+        background: true,
+        launch: launch(`printf ${output}`)
+      })
+      if (receipt.kind !== 'resource') throw new Error('execution rejected')
+      const ref = { host: receipt.resource.host, id: receipt.resource.id }
+      await service.wait(ref, {})
+      return ref
+    }
+    const a1 = await run('a', 'one', 'A1')
+    const b1 = await run('b', 'one', 'B1')
+    const a2 = await run('a', 'two', 'A2')
+    expect(service.readText(a1)).toMatchObject({ output: '', truncated: true })
+    expect(service.readText(b1).output).toBe('B1')
+    expect(service.readText(a2).output).toBe('A2')
+  }, 30000)
+
+  it('keeps captures protected by an open view while evicting other completed outputs', async () => {
+    await service._doStop()
+    BaseService.resetInstances()
+    service = new TerminalService({ maxRetainedCompletedOutputs: 2, maxRetainedCompletedOutputsPerConversation: 2 })
+    await service._doInit()
+    const lease = await service.attachRuntime({ conversationId: 'viewed', contextId: 'agent', bindingId: 'binding' })
+    const run = async (replayKey: string, output: string) => {
+      const receipt = await service.start({
+        lease,
+        replayKey,
+        turnId: 'turn',
+        background: true,
+        launch: launch(`printf ${output}`)
+      })
+      if (receipt.kind !== 'resource') throw new Error('execution rejected')
+      const ref = { host: receipt.resource.host, id: receipt.resource.id }
+      await service.wait(ref, {})
+      return ref
+    }
+    const first = await run('one', 'ONE')
+    const viewId = service.openView(first, 'window')
+    const second = await run('two', 'TWO')
+    const third = await run('three', 'THREE')
+    expect(service.readText(first).output).toBe('ONE')
+    expect(service.readText(second)).toMatchObject({ output: '', truncated: true })
+    expect(service.readText(third).output).toBe('THREE')
+    await service.closeView(viewId, 'window')
+  }, 30000)
 
   it('finds retained output by task and by tab after 33 executions', async () => {
     const lease = await service.attachRuntime({ conversationId: 'history', contextId: 'agent', bindingId: 'binding' })

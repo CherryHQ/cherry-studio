@@ -45,7 +45,7 @@ vi.mock('../ActionResultContent', () => {
 })
 
 vi.mock('@renderer/hooks/useStreamCommands', () => ({
-  useStreamCommands: (id: string, onError?: (error: Error) => void) => {
+  useProjectedStream: (id: string, onError?: (error: Error) => void) => {
     state.useChatIds.push(id)
     state.onError = onError
     return {

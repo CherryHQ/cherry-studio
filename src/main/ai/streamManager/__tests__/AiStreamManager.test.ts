@@ -4398,7 +4398,7 @@ describe('AiStreamManager', () => {
       const sender = Object.assign(new EventEmitter(), {
         isDestroyed: () => false
       }) as unknown as Electron.WebContents
-      const view = await mgr.attachProjection(sender, 'a', 'subscription', () => undefined)
+      await mgr.attachProjection(sender, 'a', 'subscription', () => undefined)
       startSingle(mgr, {
         topicId: 'a',
         modelId: 'provider-a::model-a',
@@ -4419,7 +4419,6 @@ describe('AiStreamManager', () => {
       })
       mgr.detachProjection(sender, 'subscription')
       sender.emit('destroyed')
-      void view
     })
 
     it.each([400, 404, 429, 500])(
@@ -4433,7 +4432,7 @@ describe('AiStreamManager', () => {
         const sender = Object.assign(new EventEmitter(), {
           isDestroyed: () => false
         }) as unknown as Electron.WebContents
-        const view = await mgr.attachProjection(sender, 'a', 'subscription', () => undefined)
+        await mgr.attachProjection(sender, 'a', 'subscription', () => undefined)
         startSingle(mgr, {
           topicId: 'a',
           modelId: 'provider-a::model-a',
@@ -4453,7 +4452,6 @@ describe('AiStreamManager', () => {
         })
         mgr.detachProjection(sender, 'subscription')
         sender.emit('destroyed')
-        void view
       }
     )
 

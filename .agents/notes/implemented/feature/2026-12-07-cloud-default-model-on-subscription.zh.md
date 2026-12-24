@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-07-cloud-default-model-on-subscription.md) | 中文
 
+部分内容已被[按服务端策略在客户端为 Cherry Cloud Auto 选模型](../../proposed/feature/2026-12-16-cloud-auto-model-policy.md)取代：默认模型改为取自 Auto 策略里的 `auto_model.is_default`，不再读目录。下面关于套餐生效、适用范围和提示的规则仍然有效。
+
 ## 问题
 
 新订阅用户付费后仍沿用之前的默认模型，通常是内置免费模型。产品希望订阅用户从服务推荐的模型开始使用，该模型将由服务端自动路由（Auto），并且希望不发版就能调整推荐。

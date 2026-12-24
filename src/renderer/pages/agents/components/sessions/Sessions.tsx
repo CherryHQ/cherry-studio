@@ -2,7 +2,6 @@ import { Monitor, Plus } from 'lucide-react'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import {
@@ -39,7 +38,7 @@ import {
   ResourceEditDialogHost,
   type ResourceEditDialogTarget
 } from '@renderer/components/resourceCatalog/dialogs/edit'
-import { WorkspaceEditDialog } from '@renderer/components/resourceCatalog/dialogs/workspace'
+import { WorkspaceCreateDialog, WorkspaceEditDialog } from '@renderer/components/resourceCatalog/dialogs/workspace'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { boundConversationArchivePopup } from '@renderer/components/ScheduledTask/BoundConversationDelete'
 import { dataApiService } from '@renderer/data/DataApiService'
@@ -60,6 +59,7 @@ import { useImageCaptureTargets } from '@renderer/hooks/useImageCaptureTargets'
 import { useModels } from '@renderer/hooks/useModel'
 import { useOptimisticResourceName } from '@renderer/hooks/useOptimisticResourceName'
 import { usePins } from '@renderer/hooks/usePins'
+import { useSidebarAvailable } from '@renderer/hooks/useSidebarAvailable'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import { useRetainWorkspaceEnvironmentCatalogs } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
@@ -156,6 +156,7 @@ import { workdirGroupMenu, type WorkdirGroupActionContext } from './workdirGroup
 const AgentSessionImageCaptureHost = lazy(() => import('../../messages/AgentSessionImageCaptureHost'))
 
 type SessionsBaseProps = {
+  className?: string
   agentSessionsSource: AgentSessionsSource
   agentIdFilter?: string | null
   dataEnabled?: boolean
@@ -202,6 +203,7 @@ const LEFT_PANEL_TIME_SESSION_GROUP_VISIBLE_COUNT = 50
 const estimateSessionTwoLineRowSize = () => 56
 
 const Sessions = ({
+  className,
   agentSessionsSource,
   activeSessionId,
   agentIdFilter,
@@ -220,6 +222,8 @@ const Sessions = ({
   setActiveSessionId: setControlledActiveSessionId
 }: SessionsProps) => {
   const { t } = useTranslation()
+  const sidebarAvailable = useSidebarAvailable()
+
   const isRightPanel = presentation === 'right-panel'
   const conversationNav = useConversationNavigation('agents')
   const isWindowFrame = useWindowFrame().mode === 'window'
@@ -284,6 +288,7 @@ const Sessions = ({
   const [optimisticSessionGroupOrderIds, setOptimisticSessionGroupOrderIds] = useState<string[] | null>(null)
   const [editDialogTarget, setEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
   const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false)
+  const [createWorkspaceDialogOpen, setCreateWorkspaceDialogOpen] = useState(false)
   const [pendingGroupSessionId, setPendingGroupSessionId] = useState<string | null>(null)
   const [renamingSessionGroup, setRenamingSessionGroup] = useState<CustomGroupMenuTarget | null>(null)
   const { queueTarget: queueImageCaptureTarget, targets: imageCaptureTargets } =
@@ -656,12 +661,7 @@ const Sessions = ({
     [filteredGroupedSessions, sessionGroupBy]
   )
   const headerCreateSessionSeed = useMemo(
-    () =>
-      isRightPanel
-        ? agentIdFilter
-          ? { agentId: agentIdFilter, workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM } }
-          : null
-        : createSessionSeedIndex.latest,
+    () => ({ agentId: isRightPanel ? agentIdFilter : createSessionSeedIndex.latest?.agentId }),
     [agentIdFilter, createSessionSeedIndex.latest, isRightPanel]
   )
 
@@ -1725,16 +1725,15 @@ const Sessions = ({
         displayMode === 'workdir'
           ? (workdirDisplay.pathByGroupId.get(group.id) ?? getWorkdirPathFromSessionGroupId(group.id))
           : undefined
-      const createSessionSeed =
-        createSessionSeedIndex.byGroupId.get(group.id) ??
-        (agentGroupId
-          ? { agentId: agentGroupId, workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM } }
-          : workspaceId
+      const createSessionSeed = agentGroupId
+        ? { agentId: agentGroupId }
+        : (createSessionSeedIndex.byGroupId.get(group.id) ??
+          (workspaceId
             ? {
                 agentId: agentsForDisplay[0]?.id ?? null,
                 workspace: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId }
               }
-            : null)
+            : null))
       const canCreateSession =
         group.id !== SESSION_UNKNOWN_AGENT_GROUP_ID &&
         createSessionSeed !== null &&
@@ -1785,18 +1784,16 @@ const Sessions = ({
             />
           )}
           {canCreateSession && (
-            <Tooltip title={t('agent.session.new')} delay={500}>
-              <ResourceList.GroupHeaderActionButton
-                type="button"
-                aria-label={t('agent.session.new')}
-                disabled={creatingSession}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  requestCreateSessionFromSeed(createSessionSeed)
-                }}>
-                <NewConversationIcon className="block" />
-              </ResourceList.GroupHeaderActionButton>
-            </Tooltip>
+            <ResourceList.GroupHeaderActionButton
+              type="button"
+              aria-label={t('agent.session.new')}
+              disabled={creatingSession}
+              onClick={(event) => {
+                event.stopPropagation()
+                requestCreateSessionFromSeed(createSessionSeed)
+              }}>
+              <NewConversationIcon className="block" />
+            </ResourceList.GroupHeaderActionButton>
           )}
         </>
       )
@@ -1841,6 +1838,20 @@ const Sessions = ({
 
   const getSectionHeaderAction = useCallback(
     (section: ResourceListSection) => {
+      if (section.id === SESSION_WORKDIR_SECTION_ID) {
+        return (
+          <ResourceList.GroupHeaderActionButton
+            type="button"
+            aria-label={t('agent.workspace.create.title')}
+            onClick={(event) => {
+              event.stopPropagation()
+              setCreateWorkspaceDialogOpen(true)
+            }}>
+            <Plus />
+          </ResourceList.GroupHeaderActionButton>
+        )
+      }
+
       if (section.id !== SESSION_NO_PROJECT_SECTION_ID) return null
 
       const createSessionSeed = createSessionSeedIndex.byGroupId.get(SESSION_NO_PROJECT_GROUP_ID) ?? null
@@ -1848,18 +1859,16 @@ const Sessions = ({
       if (!canCreateSession) return null
 
       return (
-        <Tooltip title={t('agent.session.new')} delay={500}>
-          <ResourceList.GroupHeaderActionButton
-            type="button"
-            aria-label={t('agent.session.new')}
-            disabled={creatingSession}
-            onClick={(event) => {
-              event.stopPropagation()
-              requestCreateSessionFromSeed(createSessionSeed)
-            }}>
-            <NewConversationIcon className="block" />
-          </ResourceList.GroupHeaderActionButton>
-        </Tooltip>
+        <ResourceList.GroupHeaderActionButton
+          type="button"
+          aria-label={t('agent.session.new')}
+          disabled={creatingSession}
+          onClick={(event) => {
+            event.stopPropagation()
+            requestCreateSessionFromSeed(createSessionSeed)
+          }}>
+          <NewConversationIcon className="block" />
+        </ResourceList.GroupHeaderActionButton>
       )
     },
     [agentById, createSessionSeedIndex, creatingSession, requestCreateSessionFromSeed, t]
@@ -1990,7 +1999,7 @@ const Sessions = ({
           onEdit: openAgentEditor,
           onSetAgentIconType: setAssistantIconType,
           onTogglePin: handleToggleAgentPin,
-          onToggleSidebar: handleToggleAgentSidebar,
+          onToggleSidebar: sidebarAvailable ? handleToggleAgentSidebar : undefined,
           pinDisabled: isAgentPinActionDisabled,
           pinned: agentPinnedIdSet.has(agentId),
           sidebarPinned: sidebarAgentFavoriteIdSet.has(agentId),
@@ -2048,6 +2057,7 @@ const Sessions = ({
       openAgentEditor,
       sessionGroupById,
       setAssistantIconType,
+      sidebarAvailable,
       sidebarAgentFavoriteIdSet,
       t,
       workdirDisplay
@@ -2093,7 +2103,9 @@ const Sessions = ({
 
   return (
     <SessionResourceList<SessionListItem>
+      className={className}
       active={dataEnabled}
+
       key={isRightPanel ? `session-resource-panel:${agentIdFilter ?? 'blank'}` : 'session-resource-left-panel'}
       presentation={presentation}
       items={visibleGroupedSessions}
@@ -2248,6 +2260,13 @@ const Sessions = ({
         onSubmit={handleRenameSessionFromDialog}
         onOpenChange={(open) => {
           if (!open) setRenamingSessionId(null)
+        }}
+      />
+      <WorkspaceCreateDialog
+        open={createWorkspaceDialogOpen}
+        onOpenChange={setCreateWorkspaceDialogOpen}
+        onCreated={async () => {
+          await refetchWorkspaces()
         }}
       />
       <WorkspaceEditDialog

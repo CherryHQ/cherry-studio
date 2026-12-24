@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-24-notification-center-os-decoupling.md
+2026-12-24-notification-center-os-decoupling.md: 66befda520ca80312f5f86bcbb353d854dde24c7
+2026-12-24-notification-center-os-decoupling.zh.md: 671e8f7f57fa9d24e2e4eef13e8bb3900d5a160f

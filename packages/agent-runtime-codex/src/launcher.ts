@@ -4,7 +4,7 @@ import type {
   SubscriptionUsageWindow
 } from '@cherrystudio/agent-runtime'
 import type { InstalledCli } from '@cherrystudio/agent-runtime/cli'
-import type { LaunchSpec, SpawnStdio } from '@cherrystudio/agent-runtime/stdio'
+import { spawnLocalAgentStdio, type LaunchSpec, type SpawnStdio } from '@cherrystudio/agent-runtime/stdio'
 
 import {
   CodexRequestError,
@@ -25,7 +25,7 @@ export interface CodexLaunch {
 }
 
 export interface CodexProcessHost {
-  readonly spawnStdio: SpawnStdio
+  readonly spawnStdio?: SpawnStdio
   readonly clientInfo: ClientInfo
   redactDiagnostic(text: string, env: LaunchSpec['env']): string
 }
@@ -67,7 +67,7 @@ export function launchCodexAppServer(
   handlers: CodexClientHandlers = {},
   overrides: readonly string[] = []
 ): CodexAppServerConnection {
-  const process = host.spawnStdio(prepareLaunch(target, overrides))
+  const process = (host.spawnStdio ?? spawnLocalAgentStdio)(prepareLaunch(target, overrides))
   let stderr = ''
   let stderrTruncated = false
   process.stderr.setEncoding('utf8').on('data', (chunk: string) => {

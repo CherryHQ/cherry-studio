@@ -1,8 +1,8 @@
-import { ListCollapse } from 'lucide-react'
+import { Info } from 'lucide-react'
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea, Tooltip } from '@cherrystudio/ui'
+import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea } from '@cherrystudio/ui'
 import { OverviewDisclosureContext } from '@renderer/components/chat/agent/useOverviewDisclosure'
 import { cn } from '@renderer/utils/style'
 
@@ -114,7 +114,7 @@ export function AgentSessionDetailsToggle({
         'relative text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground',
         buttonClassName
       )}>
-      <ListCollapse className="size-3.5" />
+      <Info className="size-3.5" />
       {effectiveIndicator && (
         <span
           aria-hidden="true"
@@ -126,9 +126,7 @@ export function AgentSessionDetailsToggle({
   )
   return (
     <>
-      <Tooltip content={label} placement="bottom" delay={800} asChild>
-        <PopoverTrigger asChild>{button}</PopoverTrigger>
-      </Tooltip>
+      <PopoverTrigger asChild>{button}</PopoverTrigger>
       <PopoverContent
         align="end"
         sideOffset={8}

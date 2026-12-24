@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-07-cloud-default-model-on-subscription.zh.md)
 
+Partially superseded by [Route Cherry Cloud Auto on the client from the server policy](../../proposed/feature/2026-12-16-cloud-auto-model-policy.md), which takes the default from the Auto policy's `auto_model.is_default` instead of the catalog. The activation, eligibility and notice rules below still apply.
+
 ## Problem
 
 A new subscriber keeps whatever default model they had before paying, usually the built-in free model. The product wants subscribers to start on the model the service recommends, which the server will route automatically (Auto), and wants to change that recommendation without a client release.
