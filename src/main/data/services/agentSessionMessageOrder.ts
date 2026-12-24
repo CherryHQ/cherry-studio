@@ -10,13 +10,18 @@ import { asNumericKey, decodeListCursor, encodeCursor, keysetOrdering } from './
 
 type Boundary = Pick<AgentSessionMessageRow, 'id' | 'createdAt'> & { provenance?: MessageProvenance | null }
 /** Source-ordered imported rows form a fixed prefix; native continuation keeps its existing ordering. */
-export function sessionMessageOrdering(db: DbOrTx, sessionId: string, direction: 'asc' | 'desc' = 'asc') {
+export function sessionMessageOrdering(
+  db: DbOrTx,
+  sessionId: string,
+  direction: 'asc' | 'desc' = 'asc',
+  knownHasHistory?: boolean
+) {
   const provenance = messageProvenanceSql()
   const imported = sql`json_extract(${provenance}, '$.source') IN ('workbuddy', 'claude-code', 'codex', 'dsh')`
   const band = sql<number>`CASE WHEN ${imported} THEN 0 ELSE 1 END`
   const position = sql<number>`CASE WHEN ${imported} THEN json_extract(${provenance}, '$.sourceOrder') ELSE ${messages.createdAt} END`
 
-  const hasHistory = hasImportedMessageOrder(db, sessionId)
+  const hasHistory = knownHasHistory ?? hasImportedMessageOrder(db, sessionId)
   const ordinary = keysetOrdering(messages.createdAt, messages.id, { major: direction, tie: direction })
   const sort = direction === 'asc' ? asc : desc
   const compare = direction === 'asc' ? gt : lt
@@ -39,7 +44,15 @@ export function sessionMessageOrdering(db: DbOrTx, sessionId: string, direction:
       )
     )!
   return {
+    hasHistory,
     orderBy: hasHistory ? [sort(band), sort(position), sort(messages.id)] : ordinary.orderBy,
+    decodeOrdinaryCursor(raw?: string) {
+      if (!raw || hasHistory) return null
+      return decodeListCursor(raw, asNumericKey, 'agent-session-message')
+    },
+    whereOrdinaryCursor(cursor: { key: number; id: string }) {
+      return ordinary.where(cursor)
+    },
     whereRow(row: Boundary, inclusive = false) {
       if (hasHistory) return boundary(key(row), inclusive)
       return inclusive

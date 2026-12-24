@@ -311,7 +311,9 @@ export function ResourceCreateResultView({
       ? t('library.config.dialogs.create.result.prompt_generated')
       : t('library.config.dialogs.create.result.prompt_filled')
   const permissionCard = permissionModeCards.find((card) => card.mode === values.permissionMode)
-  const builtinTools = getAgentBuiltinTools(values.agentType, values.knowledgeBaseIds.length > 0)
+  const builtinTools = getAgentBuiltinTools(values.agentType, values.knowledgeBaseIds.length > 0).filter(
+    (tool) => tool.kind !== 'group'
+  )
   const disabledTools = new Set(values.disabledTools)
   // Builtin skills are always enabled for a new Agent, whatever was picked.
   const skillIds = [

@@ -58,6 +58,19 @@ export type {
   RightPanePublicWidthPreset
 }
 
+/**
+ * Formats a provisioned workspace environment name for display. Older VCS worktree
+ * environments stored "<project> (<branch>)"; show the branch detail alone because
+ * the project name is displayed separately.
+ */
+export function formatWorkspaceEnvironmentName(name: string): string {
+  if (!name.endsWith(')')) return name
+  const open = name.lastIndexOf(' (')
+  if (open <= 0) return name
+  const detail = name.slice(open + 2, -1).trim()
+  return detail || name
+}
+
 export interface AgentRightPanelResolvedInstance {
   readonly instanceKey: string
   /** Defaults to the contribution's translated `titleKey`. */
@@ -157,6 +170,17 @@ export interface AgentWorkspaceInlineStatusContribution extends SlotContribution
   readonly component: ComponentType<AgentWorkspaceInlineStatusProps>
 }
 
+export interface AgentWorkspaceSettingsProps {
+  readonly workspaceId: string
+  readonly workspacePath: string
+  readonly disabled?: boolean
+}
+
+/** A plugin can contribute project settings such as the default workspace mode for new sessions. */
+export interface AgentWorkspaceSettingsContribution extends SlotContributionBase {
+  readonly component: ComponentType<AgentWorkspaceSettingsProps>
+}
+
 export interface AgentWorkspaceSourcePrepared {
   readonly path: string
   readonly suggestedName?: string
@@ -228,6 +252,7 @@ export const agentWorkspaceProvisionerOptionsSlot = defineSlot<AgentWorkspacePro
 export const agentWorkspaceInlineStatusSlot =
   defineSlot<AgentWorkspaceInlineStatusContribution>('agent.workspace.inlineStatus')
 export const agentWorkspaceSourceSlot = defineSlot<AgentWorkspaceSourceContribution>('agent.workspace.source')
+export const agentWorkspaceSettingsSlot = defineSlot<AgentWorkspaceSettingsContribution>('agent.workspace.settings')
 
 export interface AgentDiffSourceContext {
   readonly scope: AgentSessionScope

@@ -11,6 +11,8 @@ export interface FileTreeNode {
   kind: FileTreeNodeKind
   /** Canonical path consumed by @pierre/trees for model preparation. */
   path: string
+  /** Row tooltip; defaults to the node name. */
+  tooltip?: string
   children?: FileTreeNode[]
 }
 

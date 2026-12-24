@@ -67,6 +67,30 @@ describe('S3Storage', () => {
     }
   )
 
+  it('keeps path-style addressing for a custom domain that merely ends with a whitelisted suffix', async () => {
+    const storage = new S3Storage({
+      ...config,
+      endpoint: 'https://s3.myaliyuncs.com'
+    })
+    const client = Reflect.get(storage, 'client') as S3Client
+    const handle =
+      vi.fn<
+        (
+          request: unknown
+        ) => Promise<{ response: { statusCode: number; headers: Record<string, string>; body: string } }>
+      >()
+    handle.mockResolvedValue({ response: { statusCode: 200, headers: {}, body: '' } })
+    Object.assign(client.config.requestHandler, { handle })
+
+    await storage.checkConnection()
+
+    expect(handle).toHaveBeenCalledOnce()
+    expect(handle.mock.calls[0][0]).toMatchObject({
+      hostname: 's3.myaliyuncs.com',
+      path: '/backups/'
+    })
+  })
+
   it.each(['backup.zip', 'cherry-studio/test/backup.zip'])('reads and deletes the listed Qiniu key %s', async (key) => {
     const storage = new S3Storage({
       ...config,

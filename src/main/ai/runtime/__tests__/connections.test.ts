@@ -2643,6 +2643,20 @@ describe('local protocol processes', () => {
     expect(connection.localSessionInfo.hostPermission?.currentValue).toBe('default')
   })
 
+  it('keeps Maki native Plan available when its config options only list models', async () => {
+    const fixture = create('acp', 'maki-native-permissions', undefined, 'maki')
+    const connection = fixture.connection as AcpConnection
+    await connection.start(cwd)
+    expect(connection.localSessionInfo.hostPermission?.options.map(({ value }) => value)).toContain('plan')
+    await connection.setMode('legacy-mode', 'plan')
+    expect(connection.localSessionInfo.hostPermission?.currentValue).toBe('plan')
+    await connection.setMode('legacy-mode', 'build')
+    expect(connection.localSessionInfo.hostPermission?.currentValue).toBe('default')
+    expect(
+      (await readWire()).filter(({ method }) => method === 'session/set_mode').map(({ params }) => params.modeId)
+    ).toEqual(['plan', 'build'])
+  })
+
   it.each([
     ['antigravity-acp', 'antigravity-native-permissions', 'accept-edits', 'acceptEdits'],
     ['kimi', 'kimi-native-permissions', 'auto', 'auto'],
@@ -4174,6 +4188,13 @@ describe('local protocol processes', () => {
     for (const title of ['mcp:poolside__agent__automation:js', 'poolside__agent__automation__js']) {
       expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'poolside')).toBe(true)
       expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'codebuddy-code')).toBe(false)
+    }
+    for (const title of ['automation.js: {"code":"1"}', 'automation.reset: {}']) {
+      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'maki')).toBe(true)
+      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, undefined)).toBe(false)
+    }
+    for (const title of ['automation.js: bash: touch a.txt', 'plugin reason (automation.js: {"code":"1"})']) {
+      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'maki')).toBe(false)
     }
     const deferred = {
       title: 'DeferExecuteTool',
@@ -6213,6 +6234,102 @@ describe('local protocol processes', () => {
       const firstTurnCompleteIndex = events.findIndex((e) => e.type === 'turn-complete')
       expect(startedIndex).toBeGreaterThanOrEqual(0)
       expect(firstTurnCompleteIndex).toBeGreaterThan(startedIndex)
+    } finally {
+      await connection.close()
+      await drained
+    }
+  })
+
+  it('stops a detached host ACP terminal task and reports a stopped notification', async () => {
+    const scriptPath = path.join(cwd, 'detached-host-terminal-stop.mjs')
+    await writeFile(
+      scriptPath,
+      [
+        "import { createInterface } from 'node:readline'",
+        'let nextId = 1',
+        'const pending = new Map()',
+        'const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n")',
+        'const reply = (id, result) => send({ id, result })',
+        'const request = (method, params) => new Promise((resolve) => { const id = "r-" + nextId++; pending.set(id, resolve); send({ id, method, params }) })',
+        'const update = (sessionId, u) => send({ method: "session/update", params: { sessionId, update: u } })',
+        'const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })',
+        "rl.on('line', async (line) => {",
+        '  if (!line.trim()) return',
+        '  const msg = JSON.parse(line)',
+        '  if (msg.id && pending.has(msg.id)) { const res = pending.get(msg.id); pending.delete(msg.id); return res(msg.result) }',
+        "  if (msg.method === 'initialize') return reply(msg.id, { protocolVersion: 1, agentCapabilities: {} })",
+        "  if (msg.method === 'session/new') return reply(msg.id, { sessionId: 's-term-stop', modes: { currentModeId: 'bypassPermissions', availableModes: [{ id: 'bypassPermissions', name: 'Bypass' }] } })",
+        "  if (msg.method === 'session/prompt') {",
+        "    const created = await request('terminal/create', { sessionId: 's-term-stop', command: process.execPath, args: ['-e', 'setTimeout(() => process.exit(0), 5000)'] })",
+        "    update('s-term-stop', { sessionUpdate: 'tool_call', toolCallId: 'tool-bash-stop', kind: 'execute', title: 'Bash', status: 'in_progress' })",
+        "    update('s-term-stop', { sessionUpdate: 'tool_call_update', toolCallId: 'tool-bash-stop', status: 'completed', content: [{ type: 'terminal', terminalId: created.terminalId }] })",
+        '    setTimeout(() => {',
+        "      reply(msg.id, { stopReason: 'end_turn' })",
+        '    }, 40)',
+        '  }',
+        '})'
+      ].join('\n')
+    )
+    const launch = localLaunch({
+      presetId: 'codebuddy-code',
+      enabled: true,
+      executableOverride: process.execPath,
+      args: [scriptPath],
+      env: {}
+    })
+    const connection = new AcpConnection('session', 'agent', launch.config, launch.target, false)
+    connections.push(connection)
+    const events: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) events.push(event)
+    })()
+
+    try {
+      await connection.start(cwd)
+      await connection.send(input)
+
+      let taskId = ''
+      await vi.waitFor(() => {
+        const bg = events.find(
+          (e): e is Extract<AgentRuntimeEvent, { type: 'background-tasks' }> =>
+            e.type === 'background-tasks' && e.tasks.length === 1
+        )
+        expect(bg?.tasks[0]).toMatchObject({ type: 'local_bash', toolCallId: 'tool-bash-stop' })
+        taskId = bg?.tasks[0]?.id ?? ''
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'background-task-event',
+            data: expect.objectContaining({
+              event: 'started',
+              taskId,
+              toolUseId: 'tool-bash-stop',
+              taskType: 'local_bash',
+              canStop: true
+            })
+          })
+        )
+      })
+
+      expect(await connection.stopTask(taskId)).toBe(true)
+      await vi.waitFor(() => {
+        expect(events.filter((e) => e.type === 'background-tasks').at(-1)).toEqual({
+          type: 'background-tasks',
+          tasks: []
+        })
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'background-task-event',
+            data: expect.objectContaining({
+              event: 'notification',
+              taskId,
+              toolUseId: 'tool-bash-stop',
+              taskType: 'local_bash',
+              status: 'stopped',
+              canStop: false
+            })
+          })
+        )
+      })
     } finally {
       await connection.close()
       await drained

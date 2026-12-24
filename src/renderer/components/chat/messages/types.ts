@@ -246,7 +246,7 @@ export interface MessageListItem {
   updatedAt?: string
   status: MessageStatus
   modelId?: string
-  /** Resolved model identity (from the author snapshot or the topic fallback). */
+  /** Resolved display model identity (the answered model when routed, else the selected snapshot). */
   model?: ModelSnapshot
   /** Producing-author snapshot (assistant|agent, model nested) frozen at creation. */
   messageSnapshot?: MessageSnapshot
@@ -291,6 +291,7 @@ export interface AnchorMessage {
 
 export interface MessageRenderConfig {
   subagentListTitle?: string
+  presentation?: 'standard' | 'simplified'
   userName: string
   narrowMode: boolean
   messageStyle: ChatMessageStyle

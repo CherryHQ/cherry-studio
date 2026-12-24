@@ -1,7 +1,9 @@
+import { isToolUIPart } from 'ai'
+
 import { concat, foldLayout, single, type Range } from '@renderer/utils/message/projectionRange'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { hasSessionHeaderTarget, isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
+import { isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
 import type { ToolCallView } from '../tools/model/toolCallView'
 import type { ToolRenderItem } from '../tools/toolResponse'
 import { joinRuns, type Runs } from './livePartRanges'
@@ -92,8 +94,13 @@ const joinSections = (a?: Runs<HistorySection>, b?: Runs<HistorySection>) =>
 
 export const EMPTY_LAYOUT: PartLayout = {}
 
-export function isUnsettledProcessPart(part: CherryMessagePart, tool?: ToolRenderItem): boolean {
+export function isUnsettledProcessPart(
+  part: CherryMessagePart,
+  tool?: ToolRenderItem,
+  isBackgroundProcessPart?: (part: CherryMessagePart) => boolean
+): boolean {
   if (part.type === 'reasoning') return part.state === 'streaming'
+  if (isToolUIPart(part) && isBackgroundProcessPart?.(part)) return false
   const phase = tool?.view.execution.phase
   return phase === 'streaming-input' || phase === 'running' || phase === 'awaiting-approval'
 }
@@ -123,12 +130,13 @@ export function layoutPart(
   keepInline: boolean,
   tool?: ToolRenderItem,
   sealAsProcess = false,
-  previewable = kind !== 'barrier'
+  previewable = kind !== 'barrier',
+  isBackgroundProcessPart?: (part: CherryMessagePart) => boolean
 ): PartLayout {
   const { key, part } = entry
   const entries = single(key, entry)
-  const hasUnsettledPart = isUnsettledProcessPart(part, tool)
-  const digest = tool ? digestToolItem(tool) : undefined
+  const hasUnsettledPart = isUnsettledProcessPart(part, tool, isBackgroundProcessPart)
+  const digest = tool && !isBackgroundProcessPart?.(part) ? digestToolItem(tool) : undefined
   const run: HistoryRun = {
     key,
     kind,
@@ -143,10 +151,7 @@ export function layoutPart(
         kind: 'process',
         runs: { first: run },
         hasUnsettledPart,
-        shortcuts:
-          tool && isCherrySessionToolResponse(tool.view) && hasSessionHeaderTarget(tool.view)
-            ? single(key, tool.view)
-            : undefined,
+        shortcuts: tool && isCherrySessionToolResponse(tool.view) ? single(key, tool.view) : undefined,
         hasReasoning: part.type === 'reasoning',
         hasTools: Boolean(tool),
         hasError: part.type === 'data-error',

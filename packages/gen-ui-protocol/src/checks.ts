@@ -161,7 +161,3 @@ export function formatGenUiIssue(issue: GenUiIssue): string {
       return `Image "${issue.id}" src is a file path, which this conversation cannot show; use an http(s) URL or leave the Image out.`
   }
 }
-
-export function findGenUiIssues(input: GenUiInput): string[] {
-  return collectGenUiIssues(input).map(formatGenUiIssue)
-}
