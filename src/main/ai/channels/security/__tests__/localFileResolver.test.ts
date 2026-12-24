@@ -38,6 +38,11 @@ describe('resolveLocalFile', () => {
     expect((await resolveLocalFile(base, 'blob.xyz')).media_type).toBe('application/octet-stream')
   })
 
+  it('falls back to octet-stream for extensions inherited from Object.prototype', async () => {
+    await writeFile(path.join(base, 'report.constructor'), 'x')
+    expect((await resolveLocalFile(base, 'report.constructor')).media_type).toBe('application/octet-stream')
+  })
+
   // This resolver deliberately has NO containment boundary — callers own authorization.
   // These two cases pin that contract so a future boundary change has to update them.
   it('reads an absolute path outside the base path', async () => {
