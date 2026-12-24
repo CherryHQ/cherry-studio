@@ -15,6 +15,7 @@ import {
   RefreshCw,
   ScanText,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   ThumbsUp,
   Trash2,
@@ -91,16 +92,18 @@ const GROUP_TITLE_KEYS = {
   ocr: 'settings.dependencies.localModels.group.ocr',
   asr: 'settings.dependencies.localModels.group.asr',
   tts: 'settings.dependencies.localModels.group.tts',
-  llm: 'settings.dependencies.localModels.group.llm'
+  llm: 'settings.dependencies.localModels.group.llm',
+  redaction: 'settings.dependencies.localModels.group.redaction'
 } as const satisfies Record<ModelTask, string>
 
-const SECTION_ORDER: readonly ModelTask[] = ['llm', 'embedding', 'ocr', 'asr', 'tts']
+const SECTION_ORDER: readonly ModelTask[] = ['llm', 'embedding', 'ocr', 'redaction', 'asr', 'tts']
 
 /** The page's tabs: speech recognition and synthesis share one audio tab. */
 const CATEGORY_LABEL_KEYS = {
   llm: 'settings.dependencies.localModels.category.llm',
   embedding: 'settings.dependencies.localModels.category.embedding',
   ocr: 'settings.dependencies.localModels.category.ocr',
+  redaction: 'settings.dependencies.localModels.category.redaction',
   audio: 'settings.dependencies.localModels.category.audio'
 } as const
 type Category = keyof typeof CATEGORY_LABEL_KEYS
@@ -249,6 +252,13 @@ const MODEL_CARDS = {
     logo: providerIconRef('paddleocr'),
     summaryKey: 'settings.dependencies.localModels.summary.pp-ocrv6-medium',
     sources: ['PaddlePaddle/PP-OCRv6_medium_det_onnx', 'PaddlePaddle/PP-OCRv6_medium_rec_onnx']
+  },
+  'astrlink-guard-int8': {
+    icon: <ShieldCheck className="size-4" />,
+    name: 'AstrLink Guard (INT8)',
+    searchAliasKey: 'settings.dependencies.localModels.redaction.name',
+    summaryKey: 'settings.dependencies.localModels.summary.astrlink-guard-int8',
+    sources: ['QuantumNous/astrlink-guard']
   },
   'qwen3.5-4b-q4_k_m': {
     icon: <MessageSquareText className="size-4" />,

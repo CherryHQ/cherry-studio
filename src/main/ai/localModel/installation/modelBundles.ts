@@ -98,6 +98,11 @@ export const LOCAL_MODEL_BUNDLES = {
     ...bundledModelAssets['funasr-nano-int8'],
     installDirKey: 'feature.asr.funasr',
     runtime: { engine: 'sherpa-onnx', architecture: 'funasr-nano' }
+  },
+  'astrlink-guard-int8': {
+    ...bundledModelAssets['astrlink-guard-int8'],
+    installDirKey: 'feature.redaction.models',
+    runtime: { engine: 'onnx-ner' }
   }
 } as const satisfies Record<BuiltinLocalModelBundleId, BuiltinBundle>
 

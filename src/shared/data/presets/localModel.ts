@@ -97,10 +97,13 @@ export const LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY = 'local_model.registry_rev
  * Shared by main and renderer as the single mapping, and checked against the catalog so
  * the two cannot drift.
  */
+export const LOCAL_REDACTION_BUNDLE_ID = 'astrlink-guard-int8' as const
+
 export const DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK = {
   embedding: 'qwen3-embedding-0.6b',
   ocr: 'pp-ocrv6-medium',
   asr: 'funasr-nano-int8',
   tts: 'qwen3-tts-0.6b-customvoice-8bit',
-  llm: 'qwen3.5-4b-q4_k_m'
+  llm: 'qwen3.5-4b-q4_k_m',
+  redaction: LOCAL_REDACTION_BUNDLE_ID
 } as const satisfies Record<ModelTask, LocalModelBundleId>

@@ -5,6 +5,7 @@ import { loggerService } from '@logger'
 import type { UnifiedPreferenceType } from '@shared/data/preference/preferenceTypes'
 import { LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '@shared/data/presets/localEmbedding'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
+import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 
 interface TaskHooks {
   acquireRemovalGuard?: () => (() => void) | undefined
@@ -31,11 +32,29 @@ const TASK_HOOKS: Record<ModelTask, (modelId: LocalModelBundleId) => TaskHooks> 
   }),
   llm: (modelId) => ({
     terminateRuntimeThen: (after) => application.get('LlmInferenceService').removeModelThen(modelId, after)
+  }),
+  redaction: () => ({
+    terminateRuntimeThen: (after) => after(),
+    afterRemove: demoteRedactionLocalModel
   })
 }
 
 export function taskHooksFor(task: ModelTask, modelId: LocalModelBundleId): TaskHooks {
   return TASK_HOOKS[task](modelId)
+}
+
+async function demoteRedactionLocalModel(): Promise<void> {
+  try {
+    const preference = application.get('PreferenceService')
+    const current = preference.get('feature.redaction.settings') ?? DEFAULT_REDACTION_SETTINGS
+    if (!current.layers.localModel) return
+    await preference.set('feature.redaction.settings', {
+      ...current,
+      layers: { ...current.layers, localModel: false }
+    })
+  } catch (error) {
+    logger.warn('failed to disable local redaction model layer on removal', { error: String(error) })
+  }
 }
 
 async function demoteOcrDefaults(): Promise<void> {

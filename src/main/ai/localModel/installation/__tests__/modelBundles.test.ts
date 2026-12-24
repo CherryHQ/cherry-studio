@@ -20,7 +20,8 @@ describe('model bundles', () => {
     ['kokoro-multi-lang-v1.1', 'sherpa-onnx'],
     ['qwen3-tts-0.6b-customvoice-8bit', 'mlx-node'],
     ['pp-ocrv6-medium', 'onnxruntime-node'],
-    ['qwen3-embedding-0.6b', 'onnxruntime-node']
+    ['qwen3-embedding-0.6b', 'onnxruntime-node'],
+    ['astrlink-guard-int8', 'onnxruntime-node']
   ] as const)('selects the native archive for %s from its engine', (id, archive) => {
     expect(requiredArtifacts(LOCAL_MODEL_BUNDLES[id].runtime)).toEqual([archive])
   })
@@ -174,6 +175,31 @@ describe('model bundles', () => {
 
   it('throws on Object.prototype property names like constructor instead of returning inherited values', () => {
     expect(() => getBuiltinBundle('constructor')).toThrow(/Unknown local model bundle: constructor/)
+  })
+
+  it('pins official immutable AstrLink Guard provenance and all 7 INT8 files', () => {
+    const bundle = LOCAL_MODEL_BUNDLES['astrlink-guard-int8']
+
+    expect(bundle.provenance).toMatchObject({
+      license: {
+        spdx: 'Apache-2.0',
+        url: 'https://huggingface.co/QuantumNous/astrlink-guard/blob/7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4/LICENSE'
+      },
+      upstream: {
+        revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4'
+      }
+    })
+    expect(bundle.files).toHaveLength(7)
+    for (const file of bundle.files) {
+      expect(file.sha256).toMatch(/^[0-9a-f]{64}$/)
+      expect(file.sizeBytes).toBeGreaterThan(0)
+      expect(file.minBytes).toBeGreaterThan(0)
+      expect(file.sources.length).toBeGreaterThan(0)
+      for (const source of file.sources) {
+        expect(source.revision).toBe('7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4')
+        expect(source.repo).toBe('QuantumNous/astrlink-guard')
+      }
+    }
   })
 
   it('uses the quantization of the bundled embedding weights', () => {

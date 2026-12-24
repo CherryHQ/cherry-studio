@@ -462,5 +462,176 @@ export const bundledModelAssets = {
         ]
       }
     ]
+  },
+  /** Local ONNX INT8 token-classification model for optional privacy redaction (L3 NER). */
+  'astrlink-guard-int8': {
+    id: 'astrlink-guard-int8',
+    task: 'redaction',
+    provenance: {
+      license: {
+        spdx: 'Apache-2.0',
+        url: 'https://huggingface.co/QuantumNous/astrlink-guard/blob/7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4/LICENSE'
+      },
+      upstream: {
+        url: 'https://huggingface.co/QuantumNous/astrlink-guard/tree/7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4',
+        revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4'
+      }
+    },
+    files: [
+      {
+        key: 'model',
+        relPath: 'model_int8.onnx',
+        sha256: '0a070d3113615e33ba3b84d6bd486f663a377c04c4b056e7381732179f51832a',
+        sizeBytes: 330_781,
+        minBytes: 100_000,
+        weight: 0.33,
+        sources: [
+          {
+            source: 'huggingface',
+            repo: 'QuantumNous/astrlink-guard',
+            revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4',
+            remoteFile: 'int8/model_int8.onnx'
+          },
+          {
+            source: 'hf-mirror',
+            repo: 'QuantumNous/astrlink-guard',
+            revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4',
+            remoteFile: 'int8/model_int8.onnx'
+          }
+        ]
+      },
+      {
+        key: 'weights',
+        relPath: 'model_int8.onnx_data',
+        sha256: '0ba34216ceead01e0ae2dfd8e46d52b67e7aee80b04f722d9b758613a91c0067',
+        sizeBytes: 37_124_608,
+        minBytes: 10_000_000,
+        weight: 37.1,
+        sources: [
+          {
+            source: 'huggingface',
+            repo: 'QuantumNous/astrlink-guard',
+            revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4',
+            remoteFile: 'int8/model_int8.onnx_data'
+          },
+          {
+            source: 'hf-mirror',
+            repo: 'QuantumNous/astrlink-guard',
+            revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4',
+            remoteFile: 'int8/model_int8.onnx_data'
+          }
+        ]
+      },
+      {
+        key: 'tokenizer',
+        relPath: 'tokenizer.json',
+        sha256: '0cf3b235ef125658015a6c8026a5fe6f28088bf825101a990ec18a10200feef4',
+        sizeBytes: 1_502_881,
+        minBytes: 500_000,
+        weight: 1.5,
+        sources: [
+          {
+            source: 'huggingface',
+            repo: 'QuantumNous/astrlink-guard',
+            revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4',
+            remoteFile: 'int8/tokenizer.json'
+          },
+          {
+            source: 'hf-mirror',
+            repo: 'QuantumNous/astrlink-guard',
+            revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4',
+            remoteFile: 'int8/tokenizer.json'
+          }
+        ]
+      },
+      {
+        key: 'tokenizerConfig',
+        relPath: 'tokenizer_config.json',
+        sha256: '3a7cf4d70bb7c0376f18cc6ad23c143853de5b4478084c414d5dbbd35ea5c589',
+        sizeBytes: 205,
+        minBytes: 50,
+        weight: 0.01,
+        sources: [
+          {
+            source: 'huggingface',
+            repo: 'QuantumNous/astrlink-guard',
+            revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4',
+            remoteFile: 'int8/tokenizer_config.json'
+          },
+          {
+            source: 'hf-mirror',
+            repo: 'QuantumNous/astrlink-guard',
+            revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4',
+            remoteFile: 'int8/tokenizer_config.json'
+          }
+        ]
+      },
+      {
+        key: 'config',
+        relPath: 'config.json',
+        sha256: '2c20003590d642e273c03c4c7c82d9849fa75f64bf29a71ec0a0c9a20ba4a150',
+        sizeBytes: 1_804,
+        minBytes: 500,
+        weight: 0.01,
+        sources: [
+          {
+            source: 'huggingface',
+            repo: 'QuantumNous/astrlink-guard',
+            revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4',
+            remoteFile: 'int8/config.json'
+          },
+          {
+            source: 'hf-mirror',
+            repo: 'QuantumNous/astrlink-guard',
+            revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4',
+            remoteFile: 'int8/config.json'
+          }
+        ]
+      },
+      {
+        key: 'labels',
+        relPath: 'labels.json',
+        sha256: '1a81b6cdcedbc8481b956109df303a84fbbef84cc2229bf3a26c80237dc1f120',
+        sizeBytes: 768,
+        minBytes: 100,
+        weight: 0.01,
+        sources: [
+          {
+            source: 'huggingface',
+            repo: 'QuantumNous/astrlink-guard',
+            revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4',
+            remoteFile: 'int8/labels.json'
+          },
+          {
+            source: 'hf-mirror',
+            repo: 'QuantumNous/astrlink-guard',
+            revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4',
+            remoteFile: 'int8/labels.json'
+          }
+        ]
+      },
+      {
+        key: 'labelMapping',
+        relPath: 'label_mapping.json',
+        sha256: '880cf75052409cd63f6cb234086a3f77f2bc0523197ee417331555fd0609c191',
+        sizeBytes: 254,
+        minBytes: 50,
+        weight: 0.01,
+        sources: [
+          {
+            source: 'huggingface',
+            repo: 'QuantumNous/astrlink-guard',
+            revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4',
+            remoteFile: 'int8/label_mapping.json'
+          },
+          {
+            source: 'hf-mirror',
+            repo: 'QuantumNous/astrlink-guard',
+            revision: '7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4',
+            remoteFile: 'int8/label_mapping.json'
+          }
+        ]
+      }
+    ]
   }
 } satisfies Record<string, ModelAsset>
