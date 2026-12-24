@@ -1,4 +1,3 @@
-import { Wrench } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -10,6 +9,7 @@ import { CLAUDE_TOOL_CATEGORIES, type ClaudeToolCategory } from '@shared/ai/clau
 import { canonicalizeCherryMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentType } from '@shared/data/types/agent'
 
+import { getBuiltinToolIcon } from './builtinToolIcons'
 import { getAgentBuiltinTools } from './builtinTools'
 import { CapabilityRow } from './CapabilityList'
 
@@ -30,7 +30,10 @@ const CATEGORY_LABEL_FALLBACKS: Record<ClaudeToolCategory, string> = {
   media: 'Media'
 }
 
-const toolIcon = <Wrench size={13} strokeWidth={1.5} className="text-muted-foreground" />
+function toolIcon(id: string, category?: ClaudeToolCategory) {
+  const Icon = getBuiltinToolIcon(id, category)
+  return <Icon size={14} strokeWidth={1.6} className="text-muted-foreground" />
+}
 
 /**
  * Built-in tools of an Agent, edited as the opt-out `disabledTools` set (empty = all on):
@@ -85,7 +88,7 @@ export function BuiltinToolsField({
           id: tool.id,
           name: t(tool.labelKey, tool.labelFallback ?? tool.id),
           description: t(tool.descriptionKey, tool.descriptionFallback ?? ''),
-          icon: toolIcon
+          icon: toolIcon(tool.id, tool.category)
         }))
     })).filter((section) => section.items.length > 0)
   }, [tools, t])
@@ -117,6 +120,7 @@ export function BuiltinToolsField({
                 id: group.id,
                 name: t(group.labelKey, group.labelFallback ?? group.id),
                 description: t(group.descriptionKey, group.descriptionFallback ?? ''),
+                icon: toolIcon(group.id),
                 pickable: available,
                 badge: available ? undefined : t('library.config.tools.inactive_badge')
               }}
