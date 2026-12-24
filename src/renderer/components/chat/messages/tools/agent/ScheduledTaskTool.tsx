@@ -8,12 +8,12 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  NormalTooltip
+  DropdownMenuTrigger
 } from '@cherrystudio/ui'
-import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import { TaskRunSummaryLine } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
+import { useScheduledTaskFormat } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
 import { useDeleteTask, useRunTask, useSetTaskEnabled, useTask, useUpdateTask } from '@renderer/hooks/agent/useTasks'
@@ -30,22 +30,6 @@ const SelectableTaskFormDialog = lazy(async () => {
   return { default: module.SelectableTaskFormDialog }
 })
 
-function formatNextRun(value: string) {
-  const date = new Date(value)
-  const time = date.toLocaleString(undefined, {
-    month: 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  })
-  // Some locales place an inline zone name mid-date ("10/16 GMT+8 21:00"); append it instead.
-  const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
-    .formatToParts(date)
-    .find((part) => part.type === 'timeZoneName')?.value
-  return zone ? `${time} (${zone})` : time
-}
-
 export function ScheduledTaskToolInline({ result }: { result: ScheduledTaskResult }) {
   const { t } = useTranslation()
   const { task, error, isLoading, refetch } = useTask(result.taskId)
@@ -58,9 +42,9 @@ export function ScheduledTaskToolInline({ result }: { result: ScheduledTaskResul
     <div className="my-2 flex w-full max-w-lg items-start gap-2.5 rounded-lg border border-border-subtle bg-card p-3">
       <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
       <div className="min-w-0 flex-1">
-        <div className="truncate font-medium text-foreground text-sm" title={result.name}>
-          {result.name}
-        </div>
+        <OverflowTitle title={result.name}>
+          <div className="truncate font-medium text-foreground text-sm">{result.name}</div>
+        </OverflowTitle>
         <div className="mt-1 text-muted-foreground text-xs" role="status">
           {isDeleted ? t('agent.tasks.card.deleted') : error ? t('agent.tasks.card.loadFailed') : t('common.loading')}
         </div>
@@ -76,7 +60,8 @@ export function ScheduledTaskToolInline({ result }: { result: ScheduledTaskResul
 
 function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const format = useScheduledTaskFormat()
+  const actions = useOptionalMessageListActions('tool')
   const { agent } = useAgent(task.agentId)
   const { channels } = useChannels()
   const { updateTask } = useUpdateTask()
@@ -111,9 +96,10 @@ function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
   // A one-time run's date is its schedule, so it is shown once instead of repeating as "next run".
   const schedule =
     trigger.kind === 'once'
-      ? `${t('agent.tasks.schedule.once')} · ${formatNextRun(new Date(trigger.at).toISOString())}`
-      : getTriggerSummary(trigger, t)
-  const nextRun = !isOnce && task.status === 'active' && task.nextRun ? formatNextRun(task.nextRun) : undefined
+      ? `${t('agent.tasks.schedule.once')} · ${format.dateTimeWithZone(new Date(trigger.at).toISOString())}`
+      : format.triggerSummary(trigger)
+  const nextRun =
+    !isOnce && task.status === 'active' && task.nextRun ? format.dateTimeWithZone(task.nextRun) : undefined
 
   const runExclusive = async <T,>(operation: () => Promise<T>): Promise<T> => {
     setBusy(true)
@@ -130,18 +116,16 @@ function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
     <div className="my-2 w-full max-w-lg rounded-lg border border-border-subtle bg-card p-3">
       <div className="flex items-center gap-2.5">
         <CalendarClock aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
-        <div className="min-w-0 flex-1 truncate font-medium text-foreground text-sm" title={task.name}>
-          {task.name}
-        </div>
+        <OverflowTitle title={task.name}>
+          <div className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">{task.name}</div>
+        </OverflowTitle>
         <span className="shrink-0 text-muted-foreground text-xs">{statusLabel}</span>
         <DropdownMenu>
-          <NormalTooltip content={t('common.more')}>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon-sm" disabled={busy} aria-label={t('common.more')}>
-                <MoreHorizontal aria-hidden="true" size={16} />
-              </Button>
-            </DropdownMenuTrigger>
-          </NormalTooltip>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="icon-sm" disabled={busy} aria-label={t('common.more')}>
+              <MoreHorizontal aria-hidden="true" size={16} />
+            </Button>
+          </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {!isCompleted ? (
               <DropdownMenuItem
