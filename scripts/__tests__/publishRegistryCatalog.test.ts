@@ -120,7 +120,16 @@ describe('publishRegistryCatalog', () => {
       sourceAppVersion: REGISTRY_MIN_APP_VERSION
     })
 
-    expect(published).toEqual(expect.arrayContaining(['v2', 'v3']))
+    expect(published).toEqual(expect.arrayContaining(['v2', 'v3', 'v5']))
+    const legacy = JSON.parse(fs.readFileSync(path.join(destinationDirectory, 'v5/manifest.json'), 'utf8'))
+    expect(legacy.files).not.toHaveProperty(['local-models.json'])
+    const current = path.join(destinationDirectory, `v${REGISTRY_SCHEMA_VERSION}`)
+    const local = JSON.parse(fs.readFileSync(path.join(current, 'local-models.json'), 'utf8'))
+    expect(local.officialProfiles).toContainEqual(
+      expect.objectContaining({
+        label: expect.objectContaining({ 'en-US': expect.any(String), 'zh-CN': expect.any(String) })
+      })
+    )
     const v2Directory = path.join(destinationDirectory, 'v2')
     const v2Manifest = JSON.parse(fs.readFileSync(path.join(v2Directory, 'manifest.json'), 'utf8'))
     expect(v2Manifest).toMatchObject({
