@@ -32,7 +32,7 @@ export interface AssistantGroupActionContext {
   onSetAssistantIconType: (iconType: AssistantIconType) => void | Promise<void>
   onToggleGrouping: () => void | Promise<void>
   onTogglePin: (assistantId: string) => void | Promise<void>
-  onToggleSidebar: (assistantId: string) => void
+  onToggleSidebar?: (assistantId: string) => void
   pinned: boolean
   sidebarPinned: boolean
   t: TFunction
@@ -51,7 +51,7 @@ const handlers: Record<string, (context: AssistantGroupActionContext) => void | 
     onEdit(assistantId)
   },
   'assistant-group.toggle-pin': ({ assistantId, onTogglePin }) => onTogglePin(assistantId),
-  'assistant-group.toggle-sidebar': ({ assistantId, onToggleSidebar }) => onToggleSidebar(assistantId),
+  'assistant-group.toggle-sidebar': ({ assistantId, onToggleSidebar }) => onToggleSidebar?.(assistantId),
   'assistant-group.delete-topics': ({ assistantId, onDeleteAllTopics }) => onDeleteAllTopics(assistantId),
   'assistant-group.toggle-grouping': ({ onToggleGrouping }) => onToggleGrouping(),
   'assistant-group.archive-assistant': ({ assistantId, onDeleteAssistant }) => onDeleteAssistant(assistantId),

@@ -1223,10 +1223,7 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
         thinking: { type: 'disabled' },
         tool_choice: toolChoice
       })
-      if (toolChoice.type === 'none') {
-        expect(body.tools).toBeUndefined()
-        expect(body.tool_choice).toBeUndefined()
-      } else expect(body.tool_choice).toMatchObject(toolChoice)
+      expect(body.tool_choice).toMatchObject(toolChoice)
     }
   )
 

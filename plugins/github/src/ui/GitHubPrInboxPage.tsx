@@ -101,7 +101,13 @@ import { formatRelativeTime, GitHubLabelBadge, MERGED_TEXT_CLASS, PrStateIcon, S
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { DEFAULT_PR_CLIENT_FILTERS, extractPrFilterFacets, filterPrItems, type PrClientFilters } from './prFilterLogic'
 import type { PendingReviewComment } from './prReviewDraftStore'
-import { applyReactionToggle, summarizeChecks, toggleMarkdownTaskAtOffset } from './prReviewLogic'
+import {
+  applyReactionToggle,
+  canBypassMergeRequirements,
+  resolveMergeBlock,
+  summarizeChecks,
+  toggleMarkdownTaskAtOffset
+} from './prReviewLogic'
 import {
   prStackKey,
   buildPrStackIndex,
@@ -1017,7 +1023,7 @@ export function GitHubPrInboxPage() {
     )
   }
 
-  const handleMerge = async (method: PrMergeMethod) => {
+  const handleMerge = async (method: PrMergeMethod, bypassBranchProtection = false) => {
     const targetTab = activeTab
     const targetDetail = activeDetail
     if (!targetTab || !targetDetail) return
@@ -1032,7 +1038,8 @@ export function GitHubPrInboxPage() {
         method,
         deleteBranch: !targetDetail.isCrossRepository && deleteBranchOnMerge,
         headRefName: targetDetail.headRefName,
-        ...(expectedHeadOid ? { headRefOid: expectedHeadOid } : {})
+        ...(expectedHeadOid ? { headRefOid: expectedHeadOid } : {}),
+        ...(bypassBranchProtection ? { bypassBranchProtection: true } : {})
       })
       if (activeIdentityRef.current !== targetIdentity) return
       if (res.status === 'queued') {
@@ -1458,15 +1465,12 @@ export function GitHubPrInboxPage() {
     return allowed[0] ?? mergeMethod
   }, [activeDetail, mergeMethod])
 
-  const mergeBlockReason = useMemo(() => {
-    if (!activeDetail) return null
-    if (activeDetail.isDraft) return t('pr.merge.blocked_draft')
-    if (activeDetail.mergeable === 'CONFLICTING' || activeDetail.mergeStateStatus === 'DIRTY') {
-      return t('pr.merge.blocked_conflicts')
-    }
-    if (activeDetail.mergeStateStatus === 'BLOCKED') return t('pr.merge.blocked_status')
-    return null
-  }, [activeDetail, t])
+  const mergeBlock = useMemo(() => (activeDetail ? resolveMergeBlock(activeDetail) : null), [activeDetail])
+  const mergeBlockReason = mergeBlock ? t(mergeBlock.reasonKey) : null
+  const mergeBypassAvailable = useMemo(
+    () => (activeDetail ? canBypassMergeRequirements(activeDetail) : false),
+    [activeDetail]
+  )
 
   if (auth && (!auth.installed || !auth.authenticated)) {
     return (
@@ -1989,9 +1993,10 @@ export function GitHubPrInboxPage() {
                           mergeMethod={effectiveMergeMethod}
                           mergeMethodLabel={t(MERGE_METHOD_LABEL_KEYS[effectiveMergeMethod])}
                           mergeBlockReason={mergeBlockReason}
+                          mergeBypassAvailable={mergeBypassAvailable}
                           submitting={submitting}
                           onReady={() => void handleSetDraft(false)}
-                          onMerge={(method) => void handleMerge(method)}
+                          onMerge={(method, bypassBranchProtection) => void handleMerge(method, bypassBranchProtection)}
                           onEnableAutoMerge={(method) => {
                             const targetTab = activeTab
                             if (!targetTab) return

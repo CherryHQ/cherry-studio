@@ -17,7 +17,7 @@ import {
   Workflow,
   Zap
 } from 'lucide-react'
-import { createContext, Fragment, type ReactNode, use, useRef, useState } from 'react'
+import { createContext, type ReactNode, use, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
@@ -28,7 +28,9 @@ import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { OpenTargetButton } from '@renderer/components/OpenTarget'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useAgentOverviewSlots } from '@renderer/components/plugins/AgentOverviewSlots'
-import { technical, StreamText } from '@renderer/components/StreamText'
+import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
+import { SettingDivider } from '@renderer/components/SettingsPrimitives'
+import { sourceCode, StreamText } from '@renderer/components/StreamText'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { ipcApi } from '@renderer/ipc'
@@ -175,7 +177,7 @@ function RunTaskList({
                 <StreamText
                   live={task.status === 'in_progress' && !!task.activeText}
                   source={primaryLabel}
-                  settings={technical}
+                  settings={sourceCode}
                 />
               </div>
               {!subagent && summary && (
@@ -434,6 +436,18 @@ function ArtifactsSection({
   )
 }
 
+function OverviewRow({ children }: { children: ReactNode }) {
+  return (
+    <div>
+      {/* Optional sections can render null or leave an empty plugin slot. */}
+      <SettingDivider
+        className={cn(settingsFlatDividerClassName, 'mx-3 my-0.5 w-auto only:hidden has-[+:empty]:hidden')}
+      />
+      {children}
+    </div>
+  )
+}
+
 export function AgentSessionDetailsSections({
   status,
   sessionId,
@@ -525,7 +539,7 @@ export function AgentSessionDetailsSections({
   }
   const content: Record<string, ReactNode> = {
     workspace: workspaceLabel && (
-      <div className="flex min-w-0 items-center gap-2 border-t border-border-subtle px-3 py-1">
+      <div className="flex min-w-0 items-center gap-2 px-3 py-1">
         <Tooltip asChild content={workspacePath || workspaceLabel}>
           <span
             tabIndex={0}
@@ -721,23 +735,18 @@ export function AgentSessionDetailsSections({
           isDefault={!customized}
         />
       </div>
-      <nav aria-label={t('agent.right_pane.tabs.details')} className="px-2 pb-1 empty:hidden">
-        {navItems.map(({ id, visible, content }) => visible && <Fragment key={id}>{content}</Fragment>)}
+      <nav aria-label={t('agent.right_pane.tabs.details')} className="empty:hidden">
+        {navItems.map(({ id, visible, content }) =>
+          visible ? (
+            <OverviewRow key={id}>
+              <div className="px-2">{content}</div>
+            </OverviewRow>
+          ) : null
+        )}
       </nav>
-      {sections.map(({ id, visible, content }) => {
-        if (!visible || !content) return null
-        if (id === 'context' || id === 'subscription') {
-          // Align the rule with the title after the 12px inset, 14px icon and 8px gap.
-          return (
-            <div
-              key={id}
-              className="empty:hidden before:ms-8.5 before:me-3 before:block before:border-t before:border-border-subtle">
-              {content}
-            </div>
-          )
-        }
-        return <Fragment key={id}>{content}</Fragment>
-      })}
+      {sections.map(({ id, visible, content }) =>
+        visible && content ? <OverviewRow key={id}>{content}</OverviewRow> : null
+      )}
     </>
   )
 }

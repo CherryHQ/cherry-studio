@@ -44,7 +44,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('../../MessageListProvider', () => ({
   useOptionalMessageRenderConfig: () => mocks.renderConfig,
-  useOptionalMessageListActions: () => mocks.messageListActions
+  useOptionalMarkdownActions: () => mocks.messageListActions
 }))
 
 vi.mock('@renderer/utils/markdownLight', () => ({

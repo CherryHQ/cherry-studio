@@ -10,6 +10,7 @@
 import type { UIMessage } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { onReplyCompleted } from '@main/ai/messages/replyEvents'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
@@ -371,15 +372,27 @@ describe('PersistenceListener + TemporaryChatBackend', () => {
     expect(appendAssistantMessageMock).not.toHaveBeenCalled()
   })
 
-  it('surfaces append errors through the terminal persistence control signal', async () => {
-    appendAssistantMessageMock.mockImplementationOnce(() => {
-      throw new Error('write failed')
+  it('only publishes completion metadata after a successful write, even if a subscriber throws', async () => {
+    const received = vi.fn()
+    const failing = onReplyCompleted(() => {
+      throw new Error('subscriber failure')
     })
-    const listener = makeListener()
-
-    await expect(listener.onDone({ finalMessage: makeFinalMessage(), status: 'success' })).rejects.toBeInstanceOf(
-      TerminalPersistenceError
-    )
+    const subscription = onReplyCompleted(received)
+    try {
+      const listener = makeListener()
+      appendAssistantMessageMock.mockImplementationOnce(() => {
+        throw new Error('write failed')
+      })
+      await expect(listener.onDone({ finalMessage: makeFinalMessage(), status: 'success' })).rejects.toBeInstanceOf(
+        TerminalPersistenceError
+      )
+      expect(received).not.toHaveBeenCalled()
+      await listener.onDone({ finalMessage: makeFinalMessage('private reply'), status: 'success' })
+      expect(received.mock.calls).toEqual([[{ userInitiated: true, hasText: true }]])
+    } finally {
+      failing.dispose()
+      subscription.dispose()
+    }
   })
 })
 

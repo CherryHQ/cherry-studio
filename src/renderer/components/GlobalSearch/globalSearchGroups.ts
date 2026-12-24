@@ -103,8 +103,9 @@ const INTERNAL_ROUTE_PREFIXES = ['/app/', '/settings']
 const COARSE_ENTITY_ROUTE_PATHS = new Set(['/app/chat', '/app/agents'])
 const LEGACY_ROUTE_PATHS = new Set(['/app/library'])
 
-export function getGlobalSearchTypes(filter: GlobalSearchFilter): EntitySearchType[] {
-  return FILTER_TYPES[filter]
+export function getGlobalSearchTypes(filter: GlobalSearchFilter, minimal = false): EntitySearchType[] {
+  const types = FILTER_TYPES[filter]
+  return minimal ? types.filter((type) => type !== 'assistant' && type !== 'topic') : types
 }
 
 export function getMessageSearchSources(filter: GlobalMessageSearchSourceFilter): GlobalMessageSearchSource[] {
@@ -304,7 +305,8 @@ export function buildGlobalSearchGroups({
   query,
   filter,
   recentItems,
-  response
+  response,
+  searchTypes = getGlobalSearchTypes(filter)
 }: {
   expandedGroupIds?: ReadonlySet<GlobalSearchGroupId>
   messageItems?: readonly GlobalMessageSearchResult[]
@@ -312,6 +314,7 @@ export function buildGlobalSearchGroups({
   filter: GlobalSearchFilter
   recentItems: readonly GlobalSearchRecentEntry[]
   response?: EntitySearchResponse
+  searchTypes?: EntitySearchType[]
 }): GlobalSearchPanelGroup[] {
   if (!query.trim()) {
     const panelItems = getDisplayGlobalSearchRecentEntries(recentItems).map<GlobalSearchPanelItem>((recent) => ({
@@ -329,11 +332,11 @@ export function buildGlobalSearchGroups({
   }
 
   const groups: GlobalSearchPanelGroup[] = []
-  const includeTopic = filter === 'all' || filter === 'topic'
-  const includeSession = filter === 'all' || filter === 'session'
-  const includeAssistant = filter === 'all' || filter === 'assistant'
-  const includeAgent = filter === 'all' || filter === 'agent'
-  const includeKnowledge = filter === 'all' || filter === 'knowledge'
+  const includeTopic = searchTypes.includes('topic')
+  const includeSession = searchTypes.includes('session')
+  const includeAssistant = searchTypes.includes('assistant')
+  const includeAgent = searchTypes.includes('agent')
+  const includeKnowledge = searchTypes.includes('knowledge-base')
   const shouldCollapseEntityGroup = (groupId: GlobalSearchGroupId) =>
     filter === 'all' && (groupId === 'topic' || groupId === 'session') && !expandedGroupIds.has(groupId)
   const toPanelGroup = (groupId: GlobalSearchGroupId, items: GlobalSearchPanelItem[]): GlobalSearchPanelGroup => {
