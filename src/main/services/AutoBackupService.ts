@@ -51,6 +51,10 @@ const WATCHED_PREFERENCES: Record<AutoBackupType, UnifiedPreferenceKeyType[]> = 
   s3: [
     'data.backup.s3.auto_sync',
     'data.backup.s3.endpoint',
+    'data.backup.s3.region',
+    'data.backup.s3.bucket',
+    'data.backup.s3.access_key_id',
+    'data.backup.s3.secret_access_key',
     'data.backup.s3.sync_interval',
     'data.backup.s3.sync_start'
   ],
@@ -628,7 +632,13 @@ export class AutoBackupService extends BaseService {
       return {
         enabled:
           preferenceService.get('data.backup.s3.auto_sync') &&
-          Boolean(preferenceService.get('data.backup.s3.endpoint')),
+          Boolean(
+            preferenceService.get('data.backup.s3.endpoint') &&
+            preferenceService.get('data.backup.s3.region') &&
+            preferenceService.get('data.backup.s3.bucket') &&
+            preferenceService.get('data.backup.s3.access_key_id') &&
+            preferenceService.get('data.backup.s3.secret_access_key')
+          ),
         intervalMinutes,
         intervalMs: intervalMinutes * 60_000,
         startMinute: normalizeStartMinute(preferenceService.get('data.backup.s3.sync_start'))

@@ -281,7 +281,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
 
         const nextEntries = mergeProviderApiKeyEntries(apiKey, storedApiKeyEntries)
         await updateApiKeys(nextEntries)
-        setSavedApiKeyEntries(nextEntries.map((entry) => ({ ...entry, key: vaultMask })))
+        setSavedApiKeyEntries(nextEntries.map((entry) => (entry.isEnabled ? { ...entry, key: vaultMask } : entry)))
         setApiKey('')
 
         if (action === 'close') {

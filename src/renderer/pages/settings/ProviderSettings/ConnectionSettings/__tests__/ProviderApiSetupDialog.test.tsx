@@ -100,7 +100,14 @@ vi.mock('@renderer/hooks/useProvider', () => ({
   useProviderApiKeys: () => ({
     data: storedApiKeysUnavailable
       ? undefined
-      : { keys: storedApiKeys.map(({ id, isEnabled }) => ({ id, isEnabled, maskedKey: '••••••••', hasKey: true })) },
+      : {
+          keys: storedApiKeys.map(({ id, isEnabled, key }) => ({
+            id,
+            isEnabled,
+            maskedKey: '••••••••' + (key.length >= 12 ? key.slice(-4) : ''),
+            hasKey: true
+          }))
+        },
     isLoading: storedApiKeysLoading
   })
 }))
@@ -266,6 +273,23 @@ describe('ProviderApiSetupDialog', () => {
     expect(enableProviderMock).not.toHaveBeenCalled()
   })
 
+  it('keeps the disabled key suffix on the second save', async () => {
+    storedApiKeys = [
+      { id: 'one', key: 'sk-active', isEnabled: true },
+      { id: 'two', key: 'sk-disabled-abcd', isEnabled: false }
+    ]
+    render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
+    for (const value of ['first', 'second']) {
+      fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), { target: { value } })
+      fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.next' }))
+      await screen.findAllByText('alpha')
+      fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
+    }
+    expect(updateApiKeysMock).toHaveBeenLastCalledWith([
+      { id: 'one', key: 'second', isEnabled: true },
+      { id: 'two', key: '••••••••abcd', isEnabled: false }
+    ])
+  })
   it('can save the key and close without loading models', async () => {
     const onClose = vi.fn()
     render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={onClose} />)

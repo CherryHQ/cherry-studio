@@ -5,6 +5,7 @@ import type * as ReactModule from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PopupHost } from '@renderer/components/PopupHost'
+import { OPEN_MAIN_ROUTE_EVENT } from '@renderer/services/mainWindowNavigation'
 import { POPUP_EXIT_MS, popupService } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { BACKUP_ACTIVE_WRITERS_ERROR_CODE } from '@shared/types/backup'
@@ -17,6 +18,9 @@ const mocks = vi.hoisted(() => ({
 // This suite exercises the real popup store + host, so opt out of the global mock.
 vi.mock('@renderer/services/popup', async (importOriginal) => await importOriginal())
 
+vi.mock('@renderer/components/vault/useVaultStatus', () => ({
+  useVaultStatus: () => ({ status: { hasPassphraseSlot: false, hasRecoveryCodeSlot: false } })
+}))
 vi.mock('@data/hooks/usePreference', () => ({
   usePreference: () => [mocks.skipBackupFile, vi.fn()]
 }))
@@ -168,6 +172,26 @@ describe('popup overlay close opt-out', () => {
     expect(screen.getByText('Non dismissable content')).toBeInTheDocument()
   })
 
+  it('opens security from a backup popup outside the router', async () => {
+    render(<PopupHost />)
+    let closed!: Promise<void>
+    act(() => {
+      closed = BackupPopup.show()
+    })
+    const paths: string[] = []
+    window.addEventListener(
+      OPEN_MAIN_ROUTE_EVENT,
+      (event) => {
+        event.preventDefault()
+        paths.push((event as CustomEvent).detail.path)
+      },
+      { once: true }
+    )
+    fireEvent.click(await screen.findByText('settings.vault.title'))
+    expect(paths).toEqual(['/settings/security'])
+    await closed
+    expect(mocks.backup).not.toHaveBeenCalled()
+  })
   it('keeps BackupPopup open when clicking the overlay', async () => {
     render(<PopupHost />)
 

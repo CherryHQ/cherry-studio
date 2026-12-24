@@ -104,7 +104,7 @@ const PopupContainer: React.FC<Props> = ({ forceFullBackup = false, open, resolv
             <div>{getProgressText()}</div>
           </div>
         )}
-        <BackupRecoveryHint />
+        {!isDisabled && <BackupRecoveryHint onClose={onCancel} />}
         <DialogFooter>
           <Button variant="outline" disabled={isDisabled} onClick={onCancel}>
             {t('common.cancel')}

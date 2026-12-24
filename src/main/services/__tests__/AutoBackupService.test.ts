@@ -177,6 +177,15 @@ describe('AutoBackupService', () => {
     preferenceListener?.(key, value, oldValue)
   }
 
+  it('waits for a replacement S3 secret after a target change', async () => {
+    setPreference('data.backup.s3.endpoint', 'https://new.example.com')
+    setPreference('data.backup.s3.secret_access_key', '')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mocks.backupToS3).not.toHaveBeenCalled()
+    setPreference('data.backup.s3.secret_access_key', 'replacement')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mocks.backupToS3).toHaveBeenCalledOnce()
+  })
   it('pauses remote jobs while locked and reschedules them when the vault opens', async () => {
     let locked = true
     let unlock: (() => void) | undefined

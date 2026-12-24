@@ -132,7 +132,8 @@ export const WebSearchProviderSetting: FC<Props> = ({
   const normalizedBasicAuthUsernameInput = basicAuthUsernameInput.trim()
   const normalizedBasicAuthPasswordInput = normalizedBasicAuthUsernameInput ? basicAuthPasswordInput.trim() : ''
   const basicAuthUsernameDirty = normalizedBasicAuthUsernameInput !== basicAuthUsernameBaseline
-  const basicAuthPasswordDirty = normalizedBasicAuthPasswordInput !== basicAuthPasswordBaseline
+  const basicAuthPasswordDirty =
+    Boolean(normalizedBasicAuthPasswordInput) && normalizedBasicAuthPasswordInput !== basicAuthPasswordBaseline
 
   useEffect(() => {
     if (!apiKeysDirty) {

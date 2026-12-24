@@ -288,6 +288,27 @@ describe('WebSearchProviderSetting', () => {
     })
   })
 
+  it.each(['password', 'user_name'])('retains saved Basic Auth after undoing %s', (action) => {
+    const provider: WebSearchProvider = {
+      id: 'searxng',
+      name: 'SearXNG',
+      type: 'api',
+      apiKeys: [],
+      capabilities: [{ feature: 'searchKeywords', apiHost: 'https://search.example.com' }],
+      engines: [],
+      basicAuthUsername: 'user',
+      basicAuthPassword: '••••••••'
+    }
+    const props = createProps(createEntry({ provider }))
+    render(<WebSearchProviderSetting {...props} />)
+    const input = screen.getByLabelText('settings.provider.basic_auth.' + action + '.label')
+    fireEvent.change(input, { target: { value: 'temporary' } })
+    fireEvent.change(input, { target: { value: action === 'password' ? '' : 'user' } })
+    fireEvent.blur(input)
+    fireEvent.click(screen.getByRole('button', { name: 'settings.tool.websearch.check' }))
+    expect(props.onSetBasicAuth).not.toHaveBeenCalled()
+    expect(props.onUpdateProvider).not.toHaveBeenCalled()
+  })
   it.each(['', 'next', 'clear'])('clears saved Basic Auth for %s', async (action) => {
     const provider: WebSearchProvider = {
       id: 'searxng',
