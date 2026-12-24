@@ -27,6 +27,7 @@ type Binding<Task extends ModelTask, Runtime> = { task: Task; runtime: Runtime }
 export type NativeBinding =
   | Binding<'embedding', { engine: 'transformers'; dtype: string }>
   | Binding<'ocr', { engine: 'paddle-ocr' }>
+  | Binding<'redaction', { engine: 'onnx-ner' }>
   | Binding<
       'asr',
       { engine: 'sherpa-onnx'; architecture: 'funasr-nano' } | { engine: 'mlx'; architecture: 'qwen3-asr' }
@@ -62,6 +63,7 @@ export function requiredArtifacts(runtime: ModelRuntime, needsVideo = true): rea
   switch (runtime.engine) {
     case 'transformers':
     case 'paddle-ocr':
+    case 'onnx-ner':
       return ['onnxruntime-node']
     case 'mlx':
       return ['mlx-node']

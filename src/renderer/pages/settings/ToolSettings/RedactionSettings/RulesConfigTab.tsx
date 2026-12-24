@@ -1,4 +1,4 @@
-import { Plus, Trash2 } from 'lucide-react'
+import { Download, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -15,11 +15,14 @@ import {
   SelectValue,
   Switch
 } from '@cherrystudio/ui'
+import { LocalModelDownloadProgress } from '@renderer/components/LocalModelDownloadProgress'
 import { SettingDivider, SettingGroup, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
+import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import type { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
+import { LOCAL_REDACTION_BUNDLE_ID } from '@shared/data/presets/localModel'
 import {
   type RedactionCategory,
   type RedactionFailureMode,
@@ -51,6 +54,7 @@ export function RulesConfigTab({ controller }: { controller: RedactionController
   const { t } = useTranslation()
   const { settings } = controller
   const { providers } = useProviders()
+  const localModel = useLocalModel(LOCAL_REDACTION_BUNDLE_ID)
 
   const [ruleName, setRuleName] = useState('')
   const [rulePattern, setRulePattern] = useState('')
@@ -59,6 +63,43 @@ export function RulesConfigTab({ controller }: { controller: RedactionController
   const [whitelistValue, setWhitelistValue] = useState('')
   const [whitelistNote, setWhitelistNote] = useState('')
   const [isClearing, setIsClearing] = useState(false)
+  const [isRemovingModel, setIsRemovingModel] = useState(false)
+
+  const handleDownloadModel = async () => {
+    try {
+      await localModel.download()
+    } catch {
+      toast.error(t('settings.redaction.layers.local_model.download_failed'))
+    }
+  }
+
+  const handleRemoveModel = async () => {
+    setIsRemovingModel(true)
+    try {
+      const result = await localModel.remove()
+      if (result.removed) {
+        await controller.setLayerEnabled('localModel', false)
+        toast.success(t('settings.redaction.layers.local_model.model_removed'))
+      }
+    } catch {
+      toast.error(t('common.save_failed'))
+    } finally {
+      setIsRemovingModel(false)
+    }
+  }
+
+  const modelBadgeVariant =
+    localModel.status === 'ready' ? 'info' : localModel.status === 'error' ? 'error' : 'secondary'
+  const modelBadgeText =
+    localModel.status === 'ready'
+      ? t('settings.redaction.layers.local_model.ready')
+      : localModel.status === 'downloading'
+        ? `${Math.round(localModel.percent)}%`
+        : localModel.status === 'unsupported'
+          ? t('settings.redaction.layers.local_model.unsupported')
+          : localModel.status === 'error'
+            ? t('settings.redaction.layers.local_model.download_failed')
+            : t('settings.redaction.layers.local_model.not_downloaded')
 
   const patternError = rulePattern.length > 0 ? validateCustomRulePattern(rulePattern, ruleIsRegex) : null
   const canAddRule = ruleName.trim().length > 0 && rulePattern.trim().length > 0 && patternError === null
@@ -138,18 +179,59 @@ export function RulesConfigTab({ controller }: { controller: RedactionController
         <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
           <div className="flex flex-col gap-0.5 pr-4">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <SettingRowTitle>{t('settings.redaction.layers.local_model.title')}</SettingRowTitle>
-              <Badge variant="secondary">{t('settings.redaction.layers.local_model.badge')}</Badge>
+              <Badge variant={modelBadgeVariant}>{modelBadgeText}</Badge>
             </div>
-            <span className="text-xs text-muted-foreground">{t('settings.redaction.layers.local_model.desc')}</span>
+            <span className="text-xs text-muted-foreground">
+              {localModel.status === 'unsupported'
+                ? t('settings.redaction.layers.local_model.unsupported_hint')
+                : localModel.status !== 'ready'
+                  ? t('settings.redaction.layers.local_model.requires_model_hint')
+                  : t('settings.redaction.layers.local_model.desc')}
+            </span>
           </div>
-          <Switch
-            aria-label={t('settings.redaction.layers.local_model.title')}
-            checked={settings.layers.localModel}
-            disabled
-          />
+          <div className="flex shrink-0 items-center gap-2">
+            {localModel.status === 'downloading' ? (
+              <Button variant="outline" size="sm" className="h-8" onClick={() => void localModel.cancel()}>
+                <X className="mr-1 size-3.5" />
+                {t('settings.dependencies.localModels.cancel')}
+              </Button>
+            ) : localModel.status === 'not_downloaded' || localModel.status === 'error' ? (
+              <Button variant="outline" size="sm" className="h-8" onClick={() => void handleDownloadModel()}>
+                {localModel.status === 'error' ? (
+                  <RefreshCw className="mr-1 size-3.5" />
+                ) : (
+                  <Download className="mr-1 size-3.5" />
+                )}
+                {t(
+                  localModel.status === 'error'
+                    ? 'common.retry'
+                    : 'settings.redaction.layers.local_model.download_model'
+                )}
+              </Button>
+            ) : localModel.status === 'ready' ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8"
+                disabled={isRemovingModel}
+                aria-label={t('settings.redaction.layers.local_model.remove_model')}
+                onClick={() => void handleRemoveModel()}>
+                <Trash2 className="size-4" />
+              </Button>
+            ) : null}
+            <Switch
+              aria-label={t('settings.redaction.layers.local_model.title')}
+              checked={settings.layers.localModel}
+              disabled={!settings.enabled || localModel.status !== 'ready'}
+              onCheckedChange={(checked) => void controller.setLayerEnabled('localModel', checked)}
+            />
+          </div>
         </SettingRow>
+        {localModel.status === 'downloading' ? (
+          <LocalModelDownloadProgress percent={localModel.percent} className="mt-2 pb-2" />
+        ) : null}
         <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
 

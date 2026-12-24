@@ -173,6 +173,9 @@ export function buildPathRegistry() {
     // Local embedding model cache (transformers.js HF cache root, downloaded on first use)
     'feature.embedding.models': path.join(appUserDataRuntime, 'models', 'qwen3-embedding'),
 
+    // Local privacy redaction NER model weights (downloaded on demand)
+    'feature.redaction.models': path.join(appUserDataRuntime, 'models', 'astrlink-guard-int8'),
+
     'feature.claude_code.binary': path.join(appUserDataToolchain, 'claude-agent-sdk'),
 
     // Managed Windows PowerShell 7 portable runtime, downloaded silently when missing on Windows.
