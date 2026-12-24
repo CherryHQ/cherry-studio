@@ -4935,6 +4935,8 @@
   "scheduledTasks.run.missedTimes": "Pominięto ({{count}})",
   "scheduledTasks.run.relayFailed": "Agent nie mógł odpowiedzieć",
   "scheduledTasks.run.silent": "Nie wymaga uwagi",
+  "scheduledTasks.run.timeoutReason": "Osiągnięto maksymalny czas wykonywania ({{minutes}} min)",
+  "scheduledTasks.run.timeoutReasonGeneric": "Osiągnięto maksymalny czas wykonywania",
   "scheduledTasks.run.undelivered": "Nie dotarło do sesji",
   "scheduledTasks.run.unread": "Nieprzeczytane",
   "scheduledTasks.run.viewConversation": "Zobacz w sesji",

@@ -4861,6 +4861,8 @@
   "scheduledTasks.run.missedTimes": "Bị lỡ ({{count}})",
   "scheduledTasks.run.relayFailed": "Tác nhân không thể trả lời",
   "scheduledTasks.run.silent": "Không cần chú ý",
+  "scheduledTasks.run.timeoutReason": "Đã đạt thời gian thực thi tối đa ({{minutes}} phút)",
+  "scheduledTasks.run.timeoutReasonGeneric": "Đã đạt thời gian thực thi tối đa",
   "scheduledTasks.run.undelivered": "Chưa đến được phiên",
   "scheduledTasks.run.unread": "Chưa đọc",
   "scheduledTasks.run.viewConversation": "Xem trong phiên",
