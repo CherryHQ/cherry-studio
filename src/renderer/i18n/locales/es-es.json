@@ -1110,6 +1110,7 @@
   "chat.input.clear.content": "¿Estás seguro de que quieres eliminar todos los mensajes de la sesión actual?",
   "chat.input.clear.title": "Limpiar mensajes",
   "chat.input.collapse": "Colapsar",
+  "chat.input.context_usage_pending": "Es posible que el modelo solo informe del uso del contexto al finalizar la respuesta.",
   "chat.input.dictation.action.cancel": "Cancelar dictado",
   "chat.input.dictation.action.copy_recovery": "Copiar transcripción",
   "chat.input.dictation.action.start": "Iniciar dictado",

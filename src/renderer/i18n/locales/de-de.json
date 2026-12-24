@@ -1110,6 +1110,7 @@
   "chat.input.clear.content": "Möchten Sie wirklich alle Nachrichten der aktuellen Sitzung löschen?",
   "chat.input.clear.title": "Nachrichten leeren",
   "chat.input.collapse": "Einklappen",
+  "chat.input.context_usage_pending": "Das Modell meldet die Kontextnutzung eventuell erst am Ende der Antwort.",
   "chat.input.dictation.action.cancel": "Diktat abbrechen",
   "chat.input.dictation.action.copy_recovery": "Transkript kopieren",
   "chat.input.dictation.action.start": "Diktat starten",

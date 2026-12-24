@@ -1110,6 +1110,7 @@
   "chat.input.clear.content": "現在のトピックのすべてのメッセージをクリアしますか？",
   "chat.input.clear.title": "すべてのメッセージをクリアしますか？",
   "chat.input.collapse": "折りたたむ",
+  "chat.input.context_usage_pending": "モデルによっては応答の終了時にのみコンテキスト使用量が表示されます。",
   "chat.input.dictation.action.cancel": "音声入力をキャンセル",
   "chat.input.dictation.action.copy_recovery": "文字起こしをコピー",
   "chat.input.dictation.action.start": "音声入力を開始",

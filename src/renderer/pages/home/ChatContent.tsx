@@ -303,17 +303,25 @@ const ChatContentInner: FC<InnerProps> = ({
     }
   })
 
+  const savedReply = useMemo(
+    () => (scopedActiveNodeId ? uiMessages.find((message) => message.id === scopedActiveNodeId) : undefined),
+    [scopedActiveNodeId, uiMessages]
+  )
+  // A live step can report usage before persistence. Only the model identity may come from its placeholder.
+  const activeReply = isHistoryStale ? undefined : (runtime.activeLiveReply ?? savedReply)
+  const contextTokens = activeReply?.metadata?.stats?.contextTokens
+  const usageModelId =
+    activeReply?.metadata?.modelId ??
+    (savedReply?.metadata?.status === 'pending' ? savedReply.metadata.modelId : undefined)
+  const awaitingUsage =
+    !isHistoryStale && !!scopedActiveNodeId && runtime.streamingLayers.liveMessageIds.includes(scopedActiveNodeId)
   const contextUsage = useMemo<ChatContextUsageSource | null>(() => {
-    if (isHistoryStale) return null
-
-    const activeMessage = uiMessages.find((message) => message.id === activeNodeId)
-    const contextTokens = activeMessage?.metadata?.stats?.contextTokens
-    const modelId = activeMessage?.metadata?.modelId
-    if (activeMessage?.role !== 'assistant' || typeof contextTokens !== 'number' || !isUniqueModelId(modelId)) {
-      return null
+    if (activeReply?.role !== 'assistant' || !isUniqueModelId(usageModelId)) return null
+    if (typeof contextTokens !== 'number' || !Number.isSafeInteger(contextTokens) || contextTokens <= 0) {
+      return awaitingUsage ? { contextTokens: 'pending', modelId: usageModelId } : null
     }
-    return { contextTokens, modelId }
-  }, [activeNodeId, isHistoryStale, uiMessages])
+    return { contextTokens, modelId: usageModelId }
+  }, [activeReply?.role, awaitingUsage, contextTokens, usageModelId])
   const suggestSubscriptionModel = useMemo(
     () => !isHistoryStale && shouldSuggestSubscriptionModel(runtime.messages, runtime.partsByMessageId),
     [isHistoryStale, runtime.messages, runtime.partsByMessageId]

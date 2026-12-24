@@ -1110,6 +1110,7 @@
   "chat.input.clear.content": "Chcete smazat všechny zprávy aktuální konverzace?",
   "chat.input.clear.title": "Vymazat všechny zprávy?",
   "chat.input.collapse": "Sbalit",
+  "chat.input.context_usage_pending": "Model může využití kontextu nahlásit až na konci odpovědi.",
   "chat.input.dictation.action.cancel": "Zrušit diktování",
   "chat.input.dictation.action.copy_recovery": "Kopírovat přepis",
   "chat.input.dictation.action.start": "Spustit diktování",
