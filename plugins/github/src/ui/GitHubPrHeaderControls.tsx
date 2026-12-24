@@ -38,6 +38,7 @@ export function GitHubPrPrimaryAction({
   mergeMethod,
   mergeMethodLabel,
   mergeBlockReason,
+  mergeBypassAvailable,
   submitting,
   onReady,
   onMerge,
@@ -48,13 +49,16 @@ export function GitHubPrPrimaryAction({
   readonly mergeMethod: PrMergeMethod
   readonly mergeMethodLabel: string
   readonly mergeBlockReason: string | null
+  readonly mergeBypassAvailable: boolean
   readonly submitting: boolean
   readonly onReady: () => void
-  readonly onMerge: (method: PrMergeMethod) => void
+  readonly onMerge: (method: PrMergeMethod, bypassBranchProtection?: boolean) => void
   readonly onEnableAutoMerge: (method: PrMergeMethod) => void
   readonly t: TranslateFn
 }) {
-  const confirm = useInlineConfirm<'merge' | 'auto-merge'>(`${detail.nameWithOwner}#${detail.number}:${detail.state}`)
+  const confirm = useInlineConfirm<'merge' | 'auto-merge' | 'force-merge'>(
+    `${detail.nameWithOwner}#${detail.number}:${detail.state}`
+  )
   const action = resolvePrimaryAction(detail)
 
   if (action === 'merged' || action === 'closed') {
@@ -123,6 +127,24 @@ export function GitHubPrPrimaryAction({
           className="h-7 gap-1.5 text-xs">
           {armed ? <Check className="size-3.5" /> : <GitMerge className="size-3.5" />}
           <span>{armed ? t('pr.primary.auto_merge_confirm') : t('pr.primary.enable_auto_merge')}</span>
+        </Button>
+      </Tooltip>
+    )
+  }
+
+  if (mergeBlockReason && mergeBypassAvailable) {
+    const armed = confirm.isArmed('force-merge')
+    return (
+      <Tooltip content={t('pr.merge.force_hint')}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={submitting}
+          onClick={() => confirm.trigger('force-merge') && onMerge(mergeMethod, true)}
+          className="h-7 gap-1.5 border-warning-border text-xs text-warning">
+          <AlertTriangle className="size-3.5" />
+          <span>{armed ? t('pr.merge.force_confirm_short') : t('pr.merge.force_button')}</span>
         </Button>
       </Tooltip>
     )

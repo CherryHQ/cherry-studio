@@ -43,6 +43,8 @@ declare module '@main/core/job/jobRegistry' {
     'knowledge.reindex-subtree': {
       baseId: string
       rootItemIds: string[]
+      /** Delete the roots' stored vectors first, so every chunk they do not share is embedded again. */
+      force?: boolean
     }
   }
 }

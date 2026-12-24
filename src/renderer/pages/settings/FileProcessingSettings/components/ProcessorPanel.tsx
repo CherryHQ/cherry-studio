@@ -418,7 +418,7 @@ export function ProcessorPanel({
 
       {requiredLocalModel === 'embedding' || requiredLocalModel === 'ocr' ? (
         <LocalModelRequirement
-          capability={requiredLocalModel}
+          task={requiredLocalModel}
           description={t(getProcessorDescriptionKey(processor.id))}
           onReady={() => commitPendingDefault(entry)}
         />

@@ -260,9 +260,9 @@
 }
 
 .animation-shimmer-status {
-  --animation-shimmer-mid: color-mix(in srgb, var(--foreground) 85%, transparent);
-  --animation-shimmer-end: color-mix(in srgb, var(--foreground) 58%, transparent);
-  animation-duration: 2.4s;
+  --animation-shimmer-mid: color-mix(in srgb, var(--foreground) 92%, transparent);
+  --animation-shimmer-end: color-mix(in srgb, var(--foreground) 34%, transparent);
+  animation-duration: 2.2s;
 }
 
 @media (prefers-reduced-motion: reduce) {

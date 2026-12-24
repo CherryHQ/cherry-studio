@@ -67,7 +67,12 @@ export const knowledgeRequestSchemas = {
   }),
   'knowledge.reindex_items': defineRoute({
     // Main needs the full selection to mark every protected directory and reject the batch before enqueueing jobs.
-    input: z.strictObject({ baseId: baseIdSchema, itemIds: z.array(itemIdSchema).min(1) }),
+    input: z.strictObject({
+      baseId: baseIdSchema,
+      itemIds: z.array(itemIdSchema).min(1),
+      // Embed again instead of reusing the vectors stored for unchanged text.
+      force: z.boolean().optional()
+    }),
     output: z.void()
   }),
   // First-time embedding setup on a BM25-only base that already has items: sets the

@@ -54,6 +54,33 @@ describe('searchSnippet', () => {
     expect(buildSearchSnippet(emailAutolinkText, ['<314qa@example.invalid>'], 'substring')).toBe(emailAutolinkText)
   })
 
+  it('unwraps an unbracketed email when another query term contains a comparison operator', () => {
+    const text = 'Rule 41<42. Contact <919mcv19qa@example.invalid>.'
+
+    expect(buildSearchSnippet(text, ['41<42', '919mcv19qa@example.invalid'], 'substring')).toBe(
+      'Rule 41<42. Contact 919mcv19qa@example.invalid.'
+    )
+    expect(buildSearchSnippet(emailAutolinkText, ['>', '314qa@example.invalid'], 'substring')).toBe(
+      'Contact 314qa@example.invalid if 41<42 and demand > 10.'
+    )
+  })
+
+  it('preserves brackets when the query brackets only one side of the email', () => {
+    expect(buildSearchSnippet(emailAutolinkText, ['<314qa@example.invalid'], 'substring')).toBe(emailAutolinkText)
+    expect(buildSearchSnippet(emailAutolinkText, ['314qa@example.invalid>'], 'substring')).toBe(emailAutolinkText)
+  })
+
+  it('preserves brackets only for the email queried with them', () => {
+    const text = 'Contact <314qa@example.invalid> and <919mcv19qa@example.invalid> if 41<42.'
+
+    expect(
+      buildSearchSnippet(text, ['41<42', '<314qa@example.invalid>', '919mcv19qa@example.invalid'], 'substring')
+    ).toBe('Contact <314qa@example.invalid> and 919mcv19qa@example.invalid if 41<42.')
+    expect(buildSearchSnippet(text, ['<314QA@EXAMPLE.INVALID>'], 'substring')).toBe(
+      'Contact <314qa@example.invalid> and 919mcv19qa@example.invalid if 41<42.'
+    )
+  })
+
   it.each(['1<2 and 3@4>5', '<1@-host>', '<1@host.>', '<1@host', '<@scope/pkg>'])(
     'keeps angle brackets in text that is not an email autolink: %s',
     (text) => {

@@ -95,7 +95,7 @@ function makeItem(
 }
 
 describe('ToolBlockGroupContent', () => {
-  it('folds historical reads without printing intent or counting unknown paths as files', () => {
+  it('renders consecutive reads and mixed calls as a flat chronological list without printing intent', () => {
     const call = (id: string, name: string, intent?: string) => makeItem(id, { name, input: intent ? { intent } : {} })
     render(
       <ToolBlockGroupContent
@@ -109,19 +109,18 @@ describe('ToolBlockGroupContent', () => {
       />
     )
 
-    const folds = screen.getAllByTestId('explore-tool-fold-trigger')
-    expect(folds).toHaveLength(2)
-    expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(1)
-    for (const fold of folds) {
-      expect(fold).toHaveAttribute('aria-expanded', 'false')
-      expect(fold).toHaveTextContent('2 tool calls')
-      fireEvent.click(fold)
-    }
+    expect(screen.queryByTestId('explore-tool-fold-trigger')).toBeNull()
     expect(screen.queryByText(/half of the diff|Tell the reviewer/)).toBeNull()
-    expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(5)
+    expect(screen.getAllByTestId('mock-message-tools').map((n) => n.textContent)).toEqual([
+      'Read',
+      'Read',
+      'send_email',
+      'Read',
+      'Read'
+    ])
   })
 
-  it('folds consecutive successful exploration calls while breaking on edits, errors, and running tools', () => {
+  it('preserves source order across reads, searches, edits, errors, and running tools without nested folds', () => {
     const call = (
       id: string,
       name: string,
@@ -141,31 +140,18 @@ describe('ToolBlockGroupContent', () => {
       />
     )
 
-    const exploreTriggers = screen.getAllByTestId('explore-tool-fold-trigger')
-    expect(exploreTriggers).toHaveLength(1)
-    expect(exploreTriggers[0]).toHaveTextContent('Explored 1 file, 1 search')
-    expect(screen.getAllByTestId('mock-message-tools').map((n) => n.textContent)).toEqual(['Edit', 'Read', 'Read'])
-
-    fireEvent.click(exploreTriggers[0])
-    expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(5)
-  })
-
-  it('closes a finished exploration only if it was not explicitly opened', () => {
-    const items = ['a', 'b'].map((id) => makeItem(id, { input: { file_path: id } }))
-    const view = (current: boolean) => <ToolBlockGroupContent items={items} current={current} />
-    const { rerender } = render(view(true))
-    const trigger = screen.getByTestId('explore-tool-fold-trigger')
-    expect(trigger).toHaveAttribute('aria-expanded', 'true')
-    rerender(view(false))
-    expect(screen.queryByTestId('mock-message-tools')).toBeNull()
-    fireEvent.click(trigger)
-    rerender(view(true))
-    rerender(view(false))
-    expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
+    expect(screen.queryByTestId('explore-tool-fold-trigger')).toBeNull()
+    expect(screen.getAllByTestId('mock-message-tools').map((n) => n.textContent)).toEqual([
+      'Read',
+      'Grep',
+      'Edit',
+      'Read',
+      'Read'
+    ])
   })
 })
 
-it('preserves the first row, pins a manually opened exploration and restores it after settlement', () => {
+it('preserves the first row DOM identity as steps arrive and collapses automatically on settlement unless manually pinned', () => {
   const message = { id: 'inspect-group', createdAt: '2026-01-01T00:00:00Z' } as MessageListItem
   const reads = ['a', 'b'].map((id) => makeItem(id, { input: { file_path: id } }))
   const renderGroup = (count: number, active: boolean) => (
@@ -175,7 +161,7 @@ it('preserves the first row, pins a manually opened exploration and restores it 
         toolItems={reads.slice(0, count)}
         phase={active ? 'active' : 'completed'}
         defaultExpanded={active}>
-        {() => <ToolBlockGroupContent items={reads.slice(0, count)} current={active} />}
+        {() => <ToolBlockGroupContent items={reads.slice(0, count)} />}
       </MessageProcessGroup>
     </MessagePartsScopeProvider>
   )
@@ -184,17 +170,15 @@ it('preserves the first row, pins a manually opened exploration and restores it 
   expect(screen.queryByTestId('explore-tool-fold-trigger')).toBeNull()
   rerender(renderGroup(2, true))
   expect(screen.getAllByTestId('mock-message-tools')[0]).toBe(first)
-  const child = screen.getByTestId('explore-tool-fold-trigger')
-  fireEvent.click(child)
-  fireEvent.click(child)
   rerender(renderGroup(2, false))
   const parent = screen.getByTestId('completed-process-trigger')
-  expect(parent).toHaveAttribute('aria-expanded', 'true')
-  fireEvent.click(parent)
+  expect(parent).toHaveAttribute('aria-expanded', 'false')
   expect(screen.queryByTestId('mock-message-tools')).toBeNull()
+  fireEvent.click(parent)
+  expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
   unmount()
   render(renderGroup(2, false))
-  fireEvent.click(screen.getByTestId('completed-process-trigger'))
+  expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
   expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
 })
 

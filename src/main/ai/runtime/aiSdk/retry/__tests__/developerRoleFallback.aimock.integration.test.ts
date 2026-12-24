@@ -1,7 +1,6 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { resolve } from 'node:path'
 
-import { LLMock } from '@copilotkit/aimock'
+import { setupAiPipeline } from '@test-helpers/ai'
 import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -14,7 +13,6 @@ import '@data/services/ProviderRegistryService'
 import { AiService } from '@main/ai/AiService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
-import type * as CustomFetch from '@main/ai/utils/customFetch'
 import { BaseService } from '@main/core/lifecycle'
 import type { ApiGatewayService } from '@main/features/apiGateway/ApiGatewayService'
 import { createGatewayObjectTransports } from '@main/features/apiGateway/objectStream'
@@ -59,17 +57,6 @@ vi.mock('@application', async () => {
   return mockApplicationFactory(overrides)
 })
 
-vi.mock('@main/ai/utils/customFetch', async (original) => ({
-  ...(await original<typeof CustomFetch>()),
-  customFetch: (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init)
-}))
-
-interface CapturedRequest {
-  path: string
-  status: number
-  body: Record<string, unknown>
-}
-
 interface DeveloperRoleRejectionRule {
   status: 400 | 422
   body: Record<string, unknown>
@@ -102,88 +89,6 @@ function hasDeveloperRole(body: Record<string, unknown>): boolean {
   return items.some(
     (item) => typeof item === 'object' && item !== null && (item as { role?: unknown }).role === 'developer'
   )
-}
-
-async function startStrictProviderTap(targetOrigin: string) {
-  const requests: CapturedRequest[] = []
-  let rejectDeveloper: DeveloperRoleRejectionRule | null = null
-
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    void (async () => {
-      const chunks: Buffer[] = []
-      for await (const chunk of req) chunks.push(Buffer.from(chunk))
-      const rawBody = Buffer.concat(chunks)
-
-      let parsedBody: Record<string, unknown> = {}
-      try {
-        parsedBody = rawBody.byteLength > 0 ? (JSON.parse(rawBody.toString('utf8')) as Record<string, unknown>) : {}
-      } catch {
-        parsedBody = {}
-      }
-
-      if (rejectDeveloper && hasDeveloperRole(parsedBody)) {
-        const payload = JSON.stringify(rejectDeveloper.body)
-        requests.push({ path: req.url ?? '/', status: rejectDeveloper.status, body: parsedBody })
-        res.writeHead(rejectDeveloper.status, { 'content-type': 'application/json' }).end(payload)
-        return
-      }
-
-      const forwardHeaders: Record<string, string> = {}
-      for (const [key, value] of Object.entries(req.headers)) {
-        if (key === 'host' || key === 'content-length' || value === undefined) continue
-        forwardHeaders[key] = Array.isArray(value) ? value.join(', ') : value
-      }
-
-      const upstream = await globalThis.fetch(`${targetOrigin}${req.url ?? '/'}`, {
-        method: req.method,
-        headers: forwardHeaders,
-        body: rawBody.byteLength > 0 ? rawBody : undefined
-      })
-
-      requests.push({ path: req.url ?? '/', status: upstream.status, body: parsedBody })
-
-      const resHeaders: Record<string, string> = {}
-      upstream.headers.forEach((value, key) => {
-        if (key !== 'transfer-encoding') resHeaders[key] = value
-      })
-      res.writeHead(upstream.status, resHeaders)
-      if (!upstream.body) {
-        res.end()
-        return
-      }
-      const reader = upstream.body.getReader()
-      try {
-        for (;;) {
-          const { done, value } = await reader.read()
-          if (done) break
-          res.write(value)
-        }
-      } finally {
-        reader.releaseLock()
-        res.end()
-      }
-    })().catch((error) => {
-      if (!res.headersSent) res.writeHead(500).end(String(error))
-      else res.destroy()
-    })
-  })
-
-  await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen))
-  const addr = server.address()
-  if (!addr || typeof addr === 'string') throw new Error('Expected TCP address')
-
-  return {
-    origin: `http://127.0.0.1:${addr.port}`,
-    requests,
-    setRejectDeveloper: (rule: DeveloperRoleRejectionRule | null) => {
-      rejectDeveloper = rule
-    },
-    close: () =>
-      new Promise<void>((resolveClose, rejectClose) => {
-        server.closeAllConnections()
-        server.close((err) => (err ? rejectClose(err) : resolveClose()))
-      })
-  }
 }
 
 const ENUM_400_REJECTION: DeveloperRoleRejectionRule = {
@@ -242,18 +147,18 @@ const SERDE_422_RESPONSES_REJECTION: DeveloperRoleRejectionRule = {
 
 describe('developer role endpoint dialect + retry fallback end-to-end (@copilotkit/aimock)', () => {
   const dbh = setupTestDatabase()
-  let mock: LLMock
-  let tap: Awaited<ReturnType<typeof startStrictProviderTap>>
+  let rejection: DeveloperRoleRejectionRule | undefined
+  const ai = setupAiPipeline({
+    wireTap: (body) =>
+      rejection && hasDeveloperRole(body) ? Response.json(rejection.body, { status: rejection.status }) : undefined
+  })
 
-  beforeEach(async () => {
+  beforeEach(() => {
+    rejection = undefined
     BaseService.resetInstances()
     mocks.internal = true
     mocks.manager = new AiStreamManager()
     mocks.ai = new AiService()
-
-    mock = new LLMock({ port: 0, host: '127.0.0.1', strict: true, logLevel: 'silent' })
-    await mock.start()
-    tap = await startStrictProviderTap(mock.url)
 
     dbh.db
       .insert(agentWorkspaceTable)
@@ -273,9 +178,7 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
     )
   })
 
-  afterEach(async () => {
-    await tap.close()
-    await mock.stop()
+  afterEach(() => {
     vi.restoreAllMocks()
   })
 
@@ -298,7 +201,7 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
         apiKeys: [{ id: 'k1', key: 'aimock-key', isEnabled: true }],
         endpointConfigs: {
           [endpoint]: {
-            baseUrl: `${tap.origin}/v1`,
+            baseUrl: ai.baseUrl,
             adapterFamily: 'openai',
             ...(developerRole !== undefined ? { dialect: { developerRole } } : {})
           }
@@ -324,13 +227,13 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
   }
 
   it('prefers endpoint dialect.developerRole=false (custom default) on Chat Completions without triggering retry', async () => {
-    tap.setRejectDeveloper(ENUM_400_REJECTION)
+    rejection = ENUM_400_REJECTION
     seedProviderAndModel({
       providerId: 'custom-chat',
       endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
       modelId: 'o3'
     })
-    mock.on({ model: 'o3' }, { content: 'First-attempt chat OK' })
+    ai.on({ model: 'o3' }, { content: 'First-attempt chat OK' })
 
     const result = await mocks.ai!.generateText({
       uniqueModelId: 'custom-chat::o3',
@@ -340,20 +243,20 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
     })
 
     expect(result.text).toBe('First-attempt chat OK')
-    expect(tap.requests).toHaveLength(1)
-    expect(tap.requests[0].path).toBe('/v1/chat/completions')
-    expect(tap.requests[0].status).toBe(200)
-    expect((tap.requests[0].body.messages as Array<{ role: string }>)[0].role).toBe('system')
+    expect(ai.wireRequests).toHaveLength(1)
+    expect(ai.wireRequests[0].path).toBe('/v1/chat/completions')
+    expect(ai.wireRequests[0].status).toBe(200)
+    expect((ai.wireRequests[0].body.messages as Array<{ role: string }>)[0].role).toBe('system')
   })
 
   it('prefers endpoint dialect.developerRole=false (custom default) on Responses for Chat and Gateway without retry', async () => {
-    tap.setRejectDeveloper(SERDE_422_RESPONSES_REJECTION)
+    rejection = SERDE_422_RESPONSES_REJECTION
     seedProviderAndModel({
       providerId: 'custom-resp',
       endpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
       modelId: 'gpt-6.2-sol'
     })
-    mock.on({ model: 'gpt-6.2-sol' }, { content: 'First-attempt responses OK' })
+    ai.on({ model: 'gpt-6.2-sol' }, { content: 'First-attempt responses OK' })
 
     const chatResult = await mocks.ai!.generateText({
       uniqueModelId: 'custom-resp::gpt-6.2-sol',
@@ -362,10 +265,10 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
       prompt: 'Hi'
     })
     expect(chatResult.text).toBe('First-attempt responses OK')
-    expect(tap.requests).toHaveLength(1)
-    expect(tap.requests[0].status).toBe(200)
-    expect(tap.requests[0].body.instructions).toBe('Be concise.')
-    expect(hasDeveloperRole(tap.requests[0].body)).toBe(false)
+    expect(ai.wireRequests).toHaveLength(1)
+    expect(ai.wireRequests[0].status).toBe(200)
+    expect(ai.wireRequests[0].body.instructions).toBe('Be concise.')
+    expect(hasDeveloperRole(ai.wireRequests[0].body)).toBe(false)
 
     const gatewayResponse = await processMessage({
       params: {
@@ -381,10 +284,36 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
       requestHeaders: new Headers()
     })
     expect(gatewayResponse.status).toBe(200)
-    await gatewayResponse.text()
-    expect(tap.requests).toHaveLength(2)
-    expect(tap.requests[1].status).toBe(200)
-    expect((tap.requests[1].body.input as Array<{ role: string }>)[0].role).toBe('system')
+    expect(extractSseText(await gatewayResponse.text())).toBe('First-attempt responses OK')
+    expect(ai.wireRequests).toHaveLength(2)
+    expect(ai.wireRequests[1].status).toBe(200)
+    expect((ai.wireRequests[1].body.input as Array<{ role: string }>)[0].role).toBe('system')
+  })
+
+  it('sends system role directly on a custom Responses provider when developerRole is left off', async () => {
+    rejection = ENUM_400_REJECTION
+    seedProviderAndModel({ providerId: 'wire', endpoint: ENDPOINT_TYPE.OPENAI_RESPONSES, modelId: 'o3' })
+    ai.on({ model: 'o3' }, { content: 'Direct system role' })
+
+    const response = await processMessage({
+      params: {
+        model: 'wire:o3',
+        max_tokens: 1024,
+        system: 'Agent instructions',
+        messages: [{ role: 'user', content: 'Hi' }],
+        stream: true
+      },
+      inputFormat: 'anthropic',
+      outputFormat: 'anthropic',
+      requestHeaders: new Headers()
+    })
+    expect(response.status).toBe(200)
+    expect(extractSseText(await response.text())).toBe('Direct system role')
+    expect(ai.wireRequests).toHaveLength(1)
+    expect(ai.wireRequests[0].body.input).toMatchObject([
+      { role: 'system', content: 'Agent instructions' },
+      { role: 'user' }
+    ])
   })
 
   it('falls back via retry when LLMock returns HTTP 400 developer rejection on Chat Completions', async () => {
@@ -394,12 +323,12 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
       modelId: 'o3',
       developerRole: true
     })
-    mock.nextRequestError(400, {
+    ai.nextRequestError(400, {
       message: "developer is not one of ['system', 'assistant', 'user', 'tool', 'function']",
       type: 'invalid_request_error',
       code: 'invalid_parameter_error'
     })
-    mock.on({ model: 'o3' }, { content: 'Recovered chat via LLMock' })
+    ai.on({ model: 'o3' }, { content: 'Recovered chat via LLMock' })
 
     const result = await mocks.ai!.generateText({
       uniqueModelId: 'relay-chat::o3',
@@ -409,25 +338,25 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
     })
 
     expect(result.text).toBe('Recovered chat via LLMock')
-    expect(tap.requests.map((r) => [r.path, r.status])).toEqual([
+    expect(ai.wireRequests.map((r) => [r.path, r.status])).toEqual([
       ['/v1/chat/completions', 400],
       ['/v1/chat/completions', 200]
     ])
-    expect(tap.requests.map((r) => (r.body.messages as Array<{ role: string }>)[0].role)).toEqual([
+    expect(ai.wireRequests.map((r) => (r.body.messages as Array<{ role: string }>)[0].role)).toEqual([
       'developer',
       'system'
     ])
   })
 
   it('falls back via retry on Chat Completions HTTP 422 serde rejection through gateway (DSH / OpenAI Chat)', async () => {
-    tap.setRejectDeveloper(SERDE_422_CHAT_REJECTION)
+    rejection = SERDE_422_CHAT_REJECTION
     seedProviderAndModel({
       providerId: 'relay-dsh',
       endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
       modelId: 'o3',
       developerRole: true
     })
-    mock.on({ model: 'o3' }, { content: 'Recovered DSH 422' })
+    ai.on({ model: 'o3' }, { content: 'Recovered DSH 422' })
 
     const response = await processMessage({
       params: {
@@ -445,25 +374,25 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
 
     expect(response.status).toBe(200)
     expect(extractSseText(await response.text())).toBe('Recovered DSH 422')
-    expect(tap.requests.map((r) => [r.path, r.status])).toEqual([
+    expect(ai.wireRequests.map((r) => [r.path, r.status])).toEqual([
       ['/v1/chat/completions', 422],
       ['/v1/chat/completions', 200]
     ])
-    expect(tap.requests.map((r) => (r.body.messages as Array<{ role: string }>)[0].role)).toEqual([
+    expect(ai.wireRequests.map((r) => (r.body.messages as Array<{ role: string }>)[0].role)).toEqual([
       'developer',
       'system'
     ])
   })
 
   it('falls back via retry on Responses HTTP 400 for Pi Durable object transport without Claude prefix', async () => {
-    tap.setRejectDeveloper(ENUM_400_REJECTION)
+    rejection = ENUM_400_REJECTION
     seedProviderAndModel({
       providerId: 'relay-pi',
       endpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
       modelId: 'o3',
       developerRole: true
     })
-    mock.on({ model: 'o3' }, { content: 'Recovered Pi Responses' })
+    ai.on({ model: 'o3' }, { content: 'Recovered Pi Responses' })
 
     const transports = createGatewayObjectTransports({
       agentContext: {
@@ -493,89 +422,92 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
     }
 
     expect(deltas.join('')).toBe('Recovered Pi Responses')
-    expect(tap.requests.map((r) => [r.path, r.status])).toEqual([
+    expect(ai.wireRequests.map((r) => [r.path, r.status])).toEqual([
       ['/v1/responses', 400],
       ['/v1/responses', 200]
     ])
-    expect((tap.requests[0].body.input as Array<{ role: string }>)[0].role).toBe('developer')
-    expect(tap.requests[1].body.instructions).toBe('Pi system prompt')
-    expect((tap.requests[1].body.input as Array<{ role?: string; content?: unknown }>).at(-1)).toMatchObject({
+    expect((ai.wireRequests[0].body.input as Array<{ role: string }>)[0].role).toBe('developer')
+    expect(ai.wireRequests[1].body.instructions).toBe('Pi system prompt')
+    expect((ai.wireRequests[1].body.input as Array<{ role?: string; content?: unknown }>).at(-1)).toMatchObject({
       role: 'user',
       content: [{ type: 'input_text', text: 'Shell command completed.' }]
     })
   })
 
-  it('falls back via retry on Responses HTTP 422 for Codex gateway and preserves Claude Code label on Anthropic gateway', async () => {
-    tap.setRejectDeveloper(SERDE_422_RESPONSES_REJECTION)
-    seedProviderAndModel({
-      providerId: 'relay-resp',
-      endpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
-      modelId: 'o3',
-      developerRole: true
-    })
-    mock.on({ model: 'o3' }, { content: 'Recovered Responses 422' })
+  it.each([ENUM_400_REJECTION, SERDE_422_RESPONSES_REJECTION])(
+    'recovers Codex and Claude Code gateway calls after Responses HTTP $status and preserves the Claude label',
+    async (rule) => {
+      rejection = rule
+      seedProviderAndModel({
+        providerId: 'relay-resp',
+        endpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        modelId: 'o3',
+        developerRole: true
+      })
+      ai.on({ model: 'o3' }, { content: 'Recovered Responses' })
 
-    // 1. Codex (/v1/responses)
-    const codexResponse = await processMessage({
-      params: {
-        model: 'relay-resp:o3',
-        input: [
-          { role: 'developer', content: 'Codex system prompt' },
-          { role: 'user', content: 'Run check' }
-        ],
-        stream: true
-      },
-      inputFormat: 'openai-responses',
-      outputFormat: 'openai-responses',
-      requestHeaders: new Headers()
-    })
-    expect(codexResponse.status).toBe(200)
-    expect(extractSseText(await codexResponse.text())).toBe('Recovered Responses 422')
-    expect(tap.requests.map((r) => [r.path, r.status])).toEqual([
-      ['/v1/responses', 422],
-      ['/v1/responses', 200]
-    ])
-    expect(tap.requests[1].body.instructions).toBe('Codex system prompt')
+      const codexResponse = await processMessage({
+        params: {
+          model: 'relay-resp:o3',
+          input: [
+            { role: 'developer', content: 'Codex system prompt' },
+            { role: 'user', content: 'Run check' }
+          ],
+          stream: true
+        },
+        inputFormat: 'openai-responses',
+        outputFormat: 'openai-responses',
+        requestHeaders: new Headers()
+      })
+      expect(codexResponse.status).toBe(200)
+      expect(extractSseText(await codexResponse.text())).toBe('Recovered Responses')
+      expect(ai.wireRequests.map((r) => [r.path, r.status])).toEqual([
+        ['/v1/responses', rule.status],
+        ['/v1/responses', 200]
+      ])
+      expect(ai.wireRequests[0].body.input).toMatchObject([{ role: 'developer' }, { role: 'user' }])
+      expect(ai.wireRequests[1].body.instructions).toBe('Codex system prompt')
+      expect(ai.wireRequests[1].body.input).toMatchObject([{ role: 'user' }])
 
-    // 2. Claude Code (/v1/messages) with mid-turn reminder
-    const claudeResponse = await processMessage({
-      params: {
-        model: 'relay-resp:o3',
-        max_tokens: 1024,
-        system: 'Claude system prompt',
-        messages: [
-          { role: 'user', content: 'Check tool' },
-          { role: 'assistant', content: 'Checked' },
-          { role: 'system', content: 'MCP tool connected.' }
-        ],
-        stream: true
-      },
-      inputFormat: 'anthropic',
-      outputFormat: 'anthropic',
-      requestHeaders: new Headers()
-    })
-    expect(claudeResponse.status).toBe(200)
-    expect(extractSseText(await claudeResponse.text())).toBe('Recovered Responses 422')
-    expect(tap.requests.slice(2).map((r) => [r.path, r.status])).toEqual([
-      ['/v1/responses', 422],
-      ['/v1/responses', 200]
-    ])
-    expect(tap.requests[3].body.instructions).toBe('Claude system prompt')
-    expect((tap.requests[3].body.input as Array<{ role?: string; content?: unknown }>).at(-1)).toMatchObject({
-      role: 'user',
-      content: [{ type: 'input_text', text: 'Context from Claude Code runtime:\nMCP tool connected.' }]
-    })
-  })
+      const claudeResponse = await processMessage({
+        params: {
+          model: 'relay-resp:o3',
+          max_tokens: 1024,
+          system: 'Claude system prompt',
+          messages: [
+            { role: 'user', content: 'Check tool' },
+            { role: 'assistant', content: 'Checked' },
+            { role: 'system', content: 'MCP tool connected.' }
+          ],
+          stream: true
+        },
+        inputFormat: 'anthropic',
+        outputFormat: 'anthropic',
+        requestHeaders: new Headers()
+      })
+      expect(claudeResponse.status).toBe(200)
+      expect(extractSseText(await claudeResponse.text())).toBe('Recovered Responses')
+      expect(ai.wireRequests.slice(2).map((r) => [r.path, r.status])).toEqual([
+        ['/v1/responses', rule.status],
+        ['/v1/responses', 200]
+      ])
+      expect(ai.wireRequests[3].body.instructions).toBe('Claude system prompt')
+      expect((ai.wireRequests[3].body.input as Array<{ role?: string; content?: unknown }>).at(-1)).toMatchObject({
+        role: 'user',
+        content: [{ type: 'input_text', text: 'Context from Claude Code runtime:\nMCP tool connected.' }]
+      })
+    }
+  )
 
   it('falls back via retry on Azure AI Foundry / Pydantic HTTP 422 details rejection', async () => {
-    tap.setRejectDeveloper(AZURE_PYDANTIC_422_REJECTION)
+    rejection = AZURE_PYDANTIC_422_REJECTION
     seedProviderAndModel({
       providerId: 'relay-azure-422',
       endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
       modelId: 'o3',
       developerRole: true
     })
-    mock.on({ model: 'o3' }, { content: 'Recovered Azure 422' })
+    ai.on({ model: 'o3' }, { content: 'Recovered Azure 422' })
 
     const result = await mocks.ai!.generateText({
       uniqueModelId: 'relay-azure-422::o3',
@@ -585,11 +517,11 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
     })
 
     expect(result.text).toBe('Recovered Azure 422')
-    expect(tap.requests.map((r) => [r.path, r.status])).toEqual([
+    expect(ai.wireRequests.map((r) => [r.path, r.status])).toEqual([
       ['/v1/chat/completions', 422],
       ['/v1/chat/completions', 200]
     ])
-    expect(tap.requests.map((r) => (r.body.messages as Array<{ role: string }>)[0].role)).toEqual([
+    expect(ai.wireRequests.map((r) => (r.body.messages as Array<{ role: string }>)[0].role)).toEqual([
       'developer',
       'system'
     ])
@@ -597,14 +529,14 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
 
   it('does not retry external public gateway requests on developer-role rejection', async () => {
     mocks.internal = false
-    tap.setRejectDeveloper(ENUM_400_REJECTION)
+    rejection = ENUM_400_REJECTION
     seedProviderAndModel({
       providerId: 'relay-ext',
       endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
       modelId: 'o3',
       developerRole: true
     })
-    mock.on({ model: 'o3' }, { content: 'Should not be reached' })
+    ai.on({ model: 'o3' }, { content: 'Should not be reached' })
 
     await expect(
       processMessage({
@@ -622,6 +554,6 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
       })
     ).rejects.toBeDefined()
 
-    expect(tap.requests.map((r) => [r.path, r.status])).toEqual([['/v1/chat/completions', 400]])
+    expect(ai.wireRequests.map((r) => [r.path, r.status])).toEqual([['/v1/chat/completions', 400]])
   })
 })

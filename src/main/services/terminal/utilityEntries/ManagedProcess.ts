@@ -250,11 +250,14 @@ export class ManagedProcess {
       this.finish('confirmed')
       return this.ended.promise
     }
-    this.socket?.write(this.forceRequested ? this.forceCommand : 'T')
+    // Once the helper reports root exit, Win32 has already consumed or ignored T.
+    // Sending it during the helper's final half-close can reset the socket and lose `empty`.
+    if (!this.empty && (process.platform !== 'win32' || !this.rootExited || this.forceRequested))
+      this.socket?.write(this.forceRequested ? this.forceCommand : 'T')
     this.closing = new Promise<TerminalCleanup>((resolve) => {
       const force = setTimeout(() => {
         this.forceRequested = true
-        this.socket?.write(this.forceCommand)
+        if (!this.empty) this.socket?.write(this.forceCommand)
       }, 3000)
       const deadline = setTimeout(() => resolve('unconfirmed'), 5000)
       force.unref()
