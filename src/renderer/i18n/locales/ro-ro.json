@@ -155,7 +155,6 @@
   "agent.diff.change_kind.type-changed": "Tip schimbat",
   "agent.diff.change_kind.untracked": "Neurmarit",
   "agent.diff.changed_files": "Fișiere modificate",
-  "agent.diff.clear_search": "Șterge căutarea",
   "agent.diff.collapse_unchanged": "Restrânge liniile nemodificate",
   "agent.diff.cumulative": "Editări cumulate",
   "agent.diff.current_context": "Context din fișierul curent",

@@ -155,7 +155,6 @@
   "agent.diff.change_kind.type-changed": "Typ změněn",
   "agent.diff.change_kind.untracked": "Nesledováno",
   "agent.diff.changed_files": "Změněné soubory",
-  "agent.diff.clear_search": "Vymazat hledání",
   "agent.diff.collapse_unchanged": "Sbalit nezměněné řádky",
   "agent.diff.cumulative": "Součet úprav",
   "agent.diff.current_context": "Kontext z aktuálního souboru",

@@ -157,7 +157,6 @@
   "agent.diff.change_kind.type-changed": "Тип изменён",
   "agent.diff.change_kind.untracked": "Неотслеживаемый",
   "agent.diff.changed_files": "Изменённые файлы",
-  "agent.diff.clear_search": "Очистить поиск",
   "agent.diff.collapse_unchanged": "Свернуть неизменённые строки",
   "agent.diff.cumulative": "Суммарный объём правок",
   "agent.diff.current_context": "Контекст из текущего файла",

@@ -155,7 +155,6 @@
   "agent.diff.change_kind.type-changed": "类型变更",
   "agent.diff.change_kind.untracked": "未跟踪",
   "agent.diff.changed_files": "变更的文件",
-  "agent.diff.clear_search": "清除搜索",
   "agent.diff.collapse_unchanged": "折叠未变更行",
   "agent.diff.cumulative": "累计编辑量",
   "agent.diff.current_context": "基于当前文件的上下文",

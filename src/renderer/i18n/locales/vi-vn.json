@@ -155,7 +155,6 @@
   "agent.diff.change_kind.type-changed": "Đã đổi loại",
   "agent.diff.change_kind.untracked": "Chưa theo dõi",
   "agent.diff.changed_files": "Các tệp đã thay đổi",
-  "agent.diff.clear_search": "Xóa tìm kiếm",
   "agent.diff.collapse_unchanged": "Thu gọn dòng không đổi",
   "agent.diff.cumulative": "Tổng số chỉnh sửa",
   "agent.diff.current_context": "Ngữ cảnh từ tệp hiện tại",

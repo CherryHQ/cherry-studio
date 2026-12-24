@@ -155,7 +155,6 @@
   "agent.diff.change_kind.type-changed": "เปลี่ยนประเภทแล้ว",
   "agent.diff.change_kind.untracked": "ไม่ได้ติดตาม",
   "agent.diff.changed_files": "ไฟล์ที่เปลี่ยนแปลง",
-  "agent.diff.clear_search": "ล้างการค้นหา",
   "agent.diff.collapse_unchanged": "ยุบบรรทัดที่ไม่เปลี่ยนแปลง",
   "agent.diff.cumulative": "จำนวนการแก้ไขสะสม",
   "agent.diff.current_context": "บริบทจากไฟล์ปัจจุบัน",

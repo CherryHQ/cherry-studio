@@ -155,7 +155,6 @@
   "agent.diff.change_kind.type-changed": "類型變更",
   "agent.diff.change_kind.untracked": "未追蹤",
   "agent.diff.changed_files": "變更的檔案",
-  "agent.diff.clear_search": "清除搜尋",
   "agent.diff.collapse_unchanged": "摺疊未變更行",
   "agent.diff.cumulative": "累計編輯量",
   "agent.diff.current_context": "根據目前檔案取得的上下文",

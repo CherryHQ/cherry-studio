@@ -155,7 +155,6 @@
   "agent.diff.change_kind.type-changed": "Άλλαξε τύπος",
   "agent.diff.change_kind.untracked": "Μη παρακολουθούμενο",
   "agent.diff.changed_files": "Αλλαγμένα αρχεία",
-  "agent.diff.clear_search": "Εκκαθάριση αναζήτησης",
   "agent.diff.collapse_unchanged": "Σύμπτυξη αμετάβλητων γραμμών",
   "agent.diff.cumulative": "Σύνολο επεξεργασιών",
   "agent.diff.current_context": "Πλαίσιο από το τρέχον αρχείο",

@@ -155,7 +155,6 @@
   "agent.diff.change_kind.type-changed": "유형 변경됨",
   "agent.diff.change_kind.untracked": "추적되지 않음",
   "agent.diff.changed_files": "변경된 파일",
-  "agent.diff.clear_search": "검색 지우기",
   "agent.diff.collapse_unchanged": "변경되지 않은 줄 접기",
   "agent.diff.cumulative": "누적 편집량",
   "agent.diff.current_context": "현재 파일의 컨텍스트",

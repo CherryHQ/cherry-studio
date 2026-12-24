@@ -155,7 +155,6 @@
   "agent.diff.change_kind.type-changed": "種類変更",
   "agent.diff.change_kind.untracked": "未追跡",
   "agent.diff.changed_files": "変更されたファイル",
-  "agent.diff.clear_search": "検索をクリア",
   "agent.diff.collapse_unchanged": "未変更行を折りたたむ",
   "agent.diff.cumulative": "累計編集量",
   "agent.diff.current_context": "現在のファイルに基づくコンテキスト",

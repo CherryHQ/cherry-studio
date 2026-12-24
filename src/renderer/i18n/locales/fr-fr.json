@@ -155,7 +155,6 @@
   "agent.diff.change_kind.type-changed": "Type modifié",
   "agent.diff.change_kind.untracked": "Non suivi",
   "agent.diff.changed_files": "Fichiers modifiés",
-  "agent.diff.clear_search": "Effacer la recherche",
   "agent.diff.collapse_unchanged": "Replier les lignes inchangées",
   "agent.diff.cumulative": "Cumul des modifications",
   "agent.diff.current_context": "Contexte du fichier actuel",
