@@ -321,6 +321,7 @@ releaseInfo:
     - [Agent] Keep background shell commands in their original timeline position and aggregate running background tasks and task steps in one composer status capsule.
     - [Chat] Reduced scroll-follow layout work while replies stream.
     - [Chat] Reduced event-listener churn while streaming replies resize scroll areas.
+    - [Agent] Remove the redundant terminal output shortcut from running shell tool rows; command output remains in the inline tool details.
 
     💄 Improvements
     - [Interface] Refined chat and agent conversation controls, used a pen edit icon for new conversation actions, and showed prefixed file icons in workbench tabs.
@@ -388,6 +389,7 @@ releaseInfo:
     - [智能体] 后台 shell 命令保留在原时间线位置，并将运行中的后台任务与任务步骤统一汇总到输入区上方的状态胶囊中。
     - [对话] 减少回复流式输出时滚动跟随的布局开销。
     - [对话] 减少流式回复导致滚动区域尺寸变化时的事件监听抖动。
+    - [智能体] 移除运行中 shell 工具行上冗余的终端输出快捷入口，命令输出继续在工具详情中内联展示。
 
     💄 改进
     - [界面] 优化对话与智能体会话的控制项，新建对话操作改用画笔编辑图标，工作台标签页使用带前缀的文件图标。
