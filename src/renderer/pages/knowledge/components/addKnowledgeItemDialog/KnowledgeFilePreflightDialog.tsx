@@ -7,7 +7,8 @@ import {
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogTitle
+  DialogTitle,
+  ScrollArea
 } from '@cherrystudio/ui'
 import { KNOWLEDGE_FORMATS, type KnowledgeFilePreflight } from '@shared/data/presets/knowledgeFormats'
 
@@ -58,7 +59,7 @@ export function KnowledgeFilePreflightDialog({
           <DialogTitle>{t('knowledge.preflight.title')}</DialogTitle>
           <DialogDescription>{t('knowledge.preflight.description')}</DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 space-y-4 overflow-y-auto">
+        <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'space-y-4' }}>
           <ul className="space-y-2" aria-label={t('knowledge.preflight.files')}>
             {results?.map((file, index) => (
               <li key={`${file.path}-${index}`} className="rounded-md border border-border p-3 text-sm">
@@ -107,7 +108,7 @@ export function KnowledgeFilePreflightDialog({
               </tbody>
             </table>
           </details>
-        </div>
+        </ScrollArea>
         <DialogFooter>
           <Button variant="ghost" onClick={onConfigure}>
             {t('knowledge.preflight.configure')}
