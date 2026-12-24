@@ -141,7 +141,7 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     }
   })
 
-  it('rejects a same-workspace request once the conversation has messages', async () => {
+  it('treats a same-workspace request as a no-op once the conversation has messages', async () => {
     insertAgentSessionMessages(dbh.db, {
       parentId: seedSessionRoot(dbh.db, 'system'),
       id: 'existing-message',
@@ -150,9 +150,7 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       data: { parts: [{ type: 'text', text: 'Existing message' }] },
       status: 'success'
     })
-    await expect(lifecycle.setSessionWorkspace('system', { type: 'system' })).rejects.toMatchObject({
-      code: 'INVALID_OPERATION'
-    })
+    await expect(lifecycle.setSessionWorkspace('system', { type: 'system' })).resolves.toMatchObject({ id: 'system' })
   })
 
   it('retains the directory until runtime cleanup succeeds', async () => {

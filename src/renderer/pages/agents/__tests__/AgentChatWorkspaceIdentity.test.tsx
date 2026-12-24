@@ -16,6 +16,7 @@ import type { AgentConversationBootstrap } from '../useAgentConversationBootstra
 
 const history = vi.hoisted(() => ({
   messages: [] as CherryUIMessage[],
+  hasOlder: false,
   persistedPartsByMessageId: {},
   refresh: vi.fn()
 }))
@@ -61,7 +62,7 @@ vi.mock('@renderer/hooks/useAgentSessionParts', () => ({
     messages: history.messages,
     persistedPartsByMessageId: history.persistedPartsByMessageId,
     isLoading: false,
-    hasOlder: false,
+    hasOlder: history.hasOlder,
     refresh: history.refresh
   })
 }))
@@ -141,6 +142,7 @@ describe('AgentChat top-bar controls', () => {
   beforeEach(async () => {
     HTMLElement.prototype.scrollIntoView = () => {}
     history.messages = []
+    history.hasOlder = false
     history.refresh.mockReset()
     MockUseCacheUtils.resetMocks()
     MockUseDataApiUtils.resetMocks()
@@ -160,6 +162,66 @@ describe('AgentChat top-bar controls', () => {
             ? { workspacePath: workspace.path, environments: [] }
             : { pathKind: 'directory', targets: [{ id: 'file_manager', kind: 'file_manager' }] }
     }))
+  })
+
+  const startedConversation: CherryUIMessage[] = [
+    {
+      id: 'message-1',
+      role: 'user',
+      parts: [{ type: 'text', text: 'Hello' }],
+      metadata: { createdAt: timestamp, status: 'success' }
+    }
+  ]
+
+  it('rebinds a started conversation to another workspace after confirming', async () => {
+    history.messages = startedConversation
+    const user = userEvent.setup()
+    const onSessionWorkspaceChange = vi.fn()
+    renderConversation(onSessionWorkspaceChange)
+
+    const topBar = within(screen.getByRole('banner'))
+    await user.click(topBar.getByRole('button', { name: workspace.name }))
+    const workspaces = await screen.findByRole('listbox')
+    await user.click(within(workspaces).getByRole('option', { name: nextWorkspace.name }))
+
+    // Nothing changes until the user confirms.
+    expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Change work directory?')).toBeVisible()
+    await user.click(within(dialog).getByRole('button', { name: 'Change directory' }))
+
+    await waitFor(() => expect(onSessionWorkspaceChange).toHaveBeenCalledWith(nextWorkspace.id))
+    expect(window.api.ipcApi.request).not.toHaveBeenCalledWith('external_app.target.open', expect.anything())
+  })
+
+  it('keeps the workspace picker available when older history pages are still unloaded', async () => {
+    history.messages = startedConversation
+    history.hasOlder = true
+    const user = userEvent.setup()
+    renderConversation(vi.fn())
+
+    const topBar = within(screen.getByRole('banner'))
+    await user.click(topBar.getByRole('button', { name: workspace.name }))
+
+    expect(await screen.findByRole('listbox')).toBeVisible()
+    expect(window.api.ipcApi.request).not.toHaveBeenCalledWith('external_app.target.open', expect.anything())
+  })
+
+  it('leaves a started conversation unchanged when the directory change is cancelled', async () => {
+    history.messages = startedConversation
+    const user = userEvent.setup()
+    const onSessionWorkspaceChange = vi.fn()
+    renderConversation(onSessionWorkspaceChange)
+
+    const topBar = within(screen.getByRole('banner'))
+    await user.click(topBar.getByRole('button', { name: workspace.name }))
+    const workspaces = await screen.findByRole('listbox')
+    await user.click(within(workspaces).getByRole('option', { name: nextWorkspace.name }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
   })
 
   it('hides the workspace and restores the agent switcher when the agent list collapses', () => {
@@ -196,21 +258,6 @@ describe('AgentChat top-bar controls', () => {
     view.rerender(<AgentChat conversationBootstrap={bootstrap} conversationToolbar={<span>Toolbar</span>} />)
     expect(bar.getByText('Toolbar')).toBeVisible()
     expect(bar.queryByRole('button', { name: 'My agent' })).not.toBeInTheDocument()
-  })
-
-  it('omits the duplicate project opener once a conversation has messages', () => {
-    history.messages = [
-      {
-        id: 'message-1',
-        role: 'user',
-        parts: [{ type: 'text', text: 'Hello' }],
-        metadata: { createdAt: timestamp, status: 'success' }
-      }
-    ]
-    renderConversation(vi.fn())
-
-    expect(within(screen.getByRole('banner')).queryByText(workspace.name)).not.toBeInTheDocument()
-    expect(within(screen.getByRole('main')).queryByText(workspace.name)).not.toBeInTheDocument()
   })
 
   it('keeps workspace selection available for a settled empty conversation', async () => {

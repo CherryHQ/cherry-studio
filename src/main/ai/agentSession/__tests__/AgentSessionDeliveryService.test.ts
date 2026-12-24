@@ -350,7 +350,12 @@ describe('AgentSessionDeliveryService', () => {
       ...agentDeletionResult,
       deletedSessionIds: []
     })
-    mocks.deleteWorkspace.mockReturnValue({ deletedIds: [], taskScheduleIds: [], deliveryResults: [] })
+    mocks.deleteWorkspace.mockReturnValue({
+      deletedIds: [],
+      taskScheduleIds: [],
+      deliveryResults: [],
+      purgedSystemWorkspaces: []
+    })
   })
 
   afterEach(() => BaseService.resetInstances())
@@ -1407,7 +1412,8 @@ describe('AgentSessionDeliveryService', () => {
     mocks.deleteWorkspace.mockReturnValue({
       deletedIds: ['target'],
       taskScheduleIds: [],
-      deliveryResults: []
+      deliveryResults: [],
+      purgedSystemWorkspaces: []
     })
     const delivery = new AgentSessionDeliveryService()
     deliveryOwner = delivery

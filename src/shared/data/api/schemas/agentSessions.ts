@@ -192,6 +192,25 @@ export type AgentSessionSchemas = {
     }
   }
 
+  /**
+   * Replace the session's workspace. Allowed at any time, including after
+   * the conversation has started; the agent works in the new directory from
+   * its next reply (NOT_FOUND if the session is missing).
+   *
+   * Side effects: switching away from a system workspace deletes that backing
+   * row while the session is empty and keeps it once messages exist, so a
+   * switch back reattaches it; switching to `{ type: 'system' }` reuses that
+   * row or creates a fresh system workspace. Local-agent root contexts are
+   * superseded so the next turn starts a native session in the new directory.
+   */
+  '/agent-sessions/:sessionId/workspace': {
+    PUT: {
+      params: { sessionId: string }
+      body: SetAgentSessionWorkspaceDto
+      response: AgentSessionEntity
+    }
+  }
+
   /** Atomically move a session to another custom group and order position. */
   '/agent-sessions/:sessionId/move': {
     POST: {

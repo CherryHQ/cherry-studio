@@ -326,7 +326,6 @@ export class AgentLifecycleService extends BaseService {
         const current = agentSessionService.getConversationById(id)
         const unchanged =
           source.type === 'system' ? current.workspace.type === 'system' : current.workspaceId === source.workspaceId
-        agentSessionService.assertWorkspaceChangeAllowed(id)
         if (unchanged) return current
         return application
           .get('AgentSessionRuntimeService')
@@ -584,7 +583,7 @@ export class AgentLifecycleService extends BaseService {
         const failedDrain = drains.find((result): result is PromiseRejectedResult => result.status === 'rejected')
         if (failedDrain) throw failedDrain.reason
 
-        const workspaces = agentSessionService.listSystemWorkspaceSessions(expiredSessionIds)
+        const workspaces = agentSessionService.listSystemWorkspaceSessions(expiredSessionIds, { includeDetached: true })
         const tokensBySession = agentSessionMessageService.listRuntimeResumeTokensBySession(expiredSessionIds)
         const envBySession = agentWorkspaceEnvironmentService.listEnvironmentIdsBySessions(expiredSessionIds)
         const purgedSystemWorkspacePaths: string[] = []
@@ -626,7 +625,7 @@ export class AgentLifecycleService extends BaseService {
   ): Promise<{ deletedIds: string[] }> {
     const deleteSessions = async () => {
       await application.get('AgentDelegationService').cancelOwnedBy(ids)
-      const workspaces = agentSessionService.listSystemWorkspaceSessions(ids)
+      const workspaces = agentSessionService.listSystemWorkspaceSessions(ids, { includeDetached: permanent })
       const tokensBySession = permanent
         ? agentSessionMessageService.listRuntimeResumeTokensBySession(ids)
         : new Map<string, Set<string>>()
@@ -703,7 +702,9 @@ export class AgentLifecycleService extends BaseService {
     const deleteAgent = async () => {
       const agentSessionIds = agentSessionService.listIdsByAgent(agentId)
       await application.get('AgentDelegationService').cancelOwnedBy(agentSessionIds)
-      const workspaces = agentSessionService.listSystemWorkspaceSessions(agentSessionIds)
+      const workspaces = agentSessionService.listSystemWorkspaceSessions(agentSessionIds, {
+        includeDetached: permanent && deleteSessions
+      })
       const tokensBySession = permanent
         ? agentSessionMessageService.listRuntimeResumeTokensBySession(agentSessionIds)
         : new Map<string, Set<string>>()
@@ -958,6 +959,7 @@ export class AgentLifecycleService extends BaseService {
         const workspaceEnvIds = agentWorkspaceEnvironmentService.listActiveByWorkspace(workspaceId).map((env) => env.id)
         const result = agentSessionService.deleteWorkspaceCascadeWithImpact(workspaceId)
         await this.finishDeletion(result.deletedIds, result.deliveryResults)
+        await this.removePurgedSystemWorkspaces(result.purgedSystemWorkspaces)
         if (workspaceEnvIds.length > 0) void workspaceEnvironmentService.releaseUnreferenced(workspaceEnvIds)
         return { deletedIds: result.deletedIds }
       },

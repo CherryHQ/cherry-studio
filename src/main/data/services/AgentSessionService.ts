@@ -1,6 +1,22 @@
 import { randomBytes } from 'node:crypto'
 
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, notInArray, or, type SQL, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  notInArray,
+  or,
+  type SQL,
+  sql
+} from 'drizzle-orm'
 import { chunk } from 'es-toolkit'
 import { v4 as uuidv4 } from 'uuid'
 
@@ -13,6 +29,7 @@ import {
   type AgentSessionType,
   agentSessionTable as sessionsTable
 } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
@@ -1523,14 +1540,13 @@ export class AgentSessionService {
     return { row, clearedTaskScheduleIds, artifactOwnershipChanged }
   }
 
-  assertWorkspaceChangeAllowed(id: string): void {
-    this.assertSessionHasNoMessagesTx(application.get('DbService').getDb(), id)
-  }
-
   /**
-   * Replace a session's workspace. Only an empty session (no messages) may
-   * change its workspace; once a conversation has started the binding is
-   * permanent. The lifecycle service coordinates runtime admission before this transaction.
+   * Replace a session's workspace. An empty session swaps rows in place; a
+   * started conversation rebinds too, keeping any system workspace row so it
+   * can reattach on switch-back, and local root contexts are superseded so
+   * the next turn starts a fresh native session in the new directory. Lives
+   * on `PUT /agent-sessions/:id/workspace` rather than the generic PATCH
+   * because it creates/deletes the backing system workspace row.
    */
   setWorkspace(id: string, source: AgentSessionWorkspaceSource): AgentSessionEntity {
     withSqliteErrors(
@@ -1547,8 +1563,7 @@ export class AgentSessionService {
 
   setWorkspaceTx(tx: DbOrTx, id: string, source: AgentSessionWorkspaceSource): void {
     const current = this.getJoinedSessionRowTx(tx, id)
-    // The workspace binding is locked the moment a session has any message.
-    this.assertSessionHasNoMessagesTx(tx, id)
+    const hasMessages = this.sessionHasMessagesTx(tx, id)
 
     if (source.type === AGENT_WORKSPACE_TYPE.USER) {
       const workspace = agentWorkspaceService.getRowByIdTx(tx, source.workspaceId)
@@ -1560,20 +1575,54 @@ export class AgentSessionService {
         .run()
       // Another session may still work in the old system workspace.
       if (current.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM) {
-        this.deleteSystemWorkspaceIfUnreferencedTx(tx, current.session.workspaceId)
+        if (!hasMessages) this.deleteSystemWorkspaceIfUnreferencedTx(tx, current.session.workspaceId)
+        else this.supersedeLocalRootsForWorkspaceChangeTx(tx, id)
+      } else {
+        this.supersedeLocalRootsForWorkspaceChangeTx(tx, id)
       }
       return
     }
 
     // Target is a system workspace; an existing system workspace is already correct.
     if (current.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM) return
-    const workspace = agentWorkspaceService.createSystemWorkspaceForSessionTx(tx, {
-      sessionId: id,
-      createdAt: current.session.createdAt
-    })
+    const workspace =
+      agentWorkspaceService.findSystemWorkspaceForSessionTx(tx, {
+        sessionId: id,
+        createdAt: current.session.createdAt
+      }) ??
+      agentWorkspaceService.createSystemWorkspaceForSessionTx(tx, {
+        sessionId: id,
+        createdAt: current.session.createdAt
+      })
     tx.update(sessionsTable)
       .set({ workspaceId: workspace.id, environmentId: null })
       .where(eq(sessionsTable.id, id))
+      .run()
+    this.supersedeLocalRootsForWorkspaceChangeTx(tx, id)
+  }
+
+  /**
+   * Mark the session's native contexts reclaimable so the next turn starts a
+   * fresh one in the new workspace directory. ACP native sessions are bound to
+   * their start directory, and Claude Code looks a transcript up under the
+   * directory it opens, so resuming the old context would either keep working
+   * in the previous workspace or fail to find its transcript. The fresh
+   * context is seeded from the stored conversation history. Durable contexts
+   * resolve their workspace per run and are untouched.
+   */
+  private supersedeLocalRootsForWorkspaceChangeTx(tx: DbOrTx, sessionId: string): void {
+    tx.update(agentSessionContextTable)
+      .set({ status: 'reclaimable' })
+      .where(
+        and(
+          eq(agentSessionContextTable.sessionId, sessionId),
+          or(
+            and(eq(agentSessionContextTable.runtimeKind, 'local'), isNull(agentSessionContextTable.parentContextId)),
+            eq(agentSessionContextTable.runtimeKind, 'claude-code')
+          ),
+          ne(agentSessionContextTable.status, 'reclaimable')
+        )
+      )
       .run()
   }
 
@@ -1634,14 +1683,18 @@ export class AgentSessionService {
     return row
   }
 
-  private assertSessionHasNoMessagesTx(tx: DbOrTx, sessionId: string): void {
+  private sessionHasMessagesTx(tx: DbOrTx, sessionId: string): boolean {
     const [message] = tx
       .select({ id: agentSessionMessageTable.id })
       .from(agentSessionMessageTable)
       .where(and(eq(agentSessionMessageTable.sessionId, sessionId), sql`${agentSessionMessageTable.role} != 'root'`))
       .limit(1)
       .all()
-    if (message) {
+    return message !== undefined
+  }
+
+  private assertSessionHasNoMessagesTx(tx: DbOrTx, sessionId: string): void {
+    if (this.sessionHasMessagesTx(tx, sessionId)) {
       throw DataApiErrorFactory.invalidOperation(
         'update session workspace',
         'workspace cannot be changed after messages are sent'
@@ -2038,7 +2091,9 @@ export class AgentSessionService {
     return { deletedIds: result.deletedIds }
   }
 
-  deleteWorkspaceCascadeWithImpact(workspaceId: string): AgentSessionDeletionOutcome {
+  deleteWorkspaceCascadeWithImpact(workspaceId: string): AgentSessionDeletionOutcome & {
+    purgedSystemWorkspaces: Array<{ id: string; path: string }>
+  } {
     const result = application.get('DbService').withWriteTx((tx) => {
       agentWorkspaceService.getRowByIdTx(tx, workspaceId)
       const channelReferences = agentChannelService.resetWorkspaceReferencesTx(tx, workspaceId)
@@ -2052,9 +2107,21 @@ export class AgentSessionService {
         .map((session) => session.id)
       const deliveryResults = getDataService('AgentSessionMessageService').prepareSessionDeletionTx(tx, sessionIds)
       const touchedRunReports = this.linkedToRunsTx(tx, sessionIds)
+      // Rebound sessions keep their app-managed workspace row for switch-back; it
+      // goes with the sessions, or it would outlive them on disk.
+      const detached = this.detachedSystemWorkspacesTx(tx, sessionIds)
       const deletedIds = this.deleteByWorkspaceTx(tx, workspaceId)
       agentWorkspaceService.deleteByIdTx(tx, workspaceId)
-      return { deletedIds, taskScheduleIds, channelReferences, taskReferences, deliveryResults, touchedRunReports }
+      for (const row of detached) agentWorkspaceService.deleteByIdTx(tx, row.workspaceId)
+      return {
+        deletedIds,
+        taskScheduleIds,
+        channelReferences,
+        taskReferences,
+        deliveryResults,
+        touchedRunReports,
+        purgedSystemWorkspaces: detached.map((row) => ({ id: row.id, path: row.path }))
+      }
     })
     publishTaskReadModelChanges([...result.taskScheduleIds, ...result.taskReferences.map((task) => task.id)])
     this.notifyReadModelChange(result.deletedIds, 'membership', undefined, {
@@ -2072,7 +2139,8 @@ export class AgentSessionService {
     return {
       deletedIds: result.deletedIds,
       taskScheduleIds: result.taskScheduleIds,
-      deliveryResults: result.deliveryResults
+      deliveryResults: result.deliveryResults,
+      purgedSystemWorkspaces: result.purgedSystemWorkspaces
     }
   }
 
@@ -2201,12 +2269,71 @@ export class AgentSessionService {
   }
 
   /**
+   * App-managed workspace rows a started root session left behind when it was
+   * switched to a user workspace. They are kept so a switch back can reattach,
+   * so deleting the session must release them too.
+   */
+  private detachedSystemWorkspacesTx(tx: DbOrTx, sessionIds: readonly string[]) {
+    if (sessionIds.length === 0) return []
+    const sessions = chunk([...new Set(sessionIds)], SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
+      tx
+        .select({
+          id: sessionsTable.id,
+          createdAt: sessionsTable.createdAt,
+          deletedAt: sessionsTable.deletedAt,
+          agentDeletedAt: agentsTable.deletedAt
+        })
+        .from(sessionsTable)
+        .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+        .leftJoin(agentsTable, eq(sessionsTable.agentId, agentsTable.id))
+        .where(
+          and(
+            inArray(sessionsTable.id, idChunk),
+            isNull(sessionsTable.ownerSessionId),
+            ne(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM)
+          )
+        )
+        .all()
+    )
+    const bySession = new Map(sessions.map((session) => [session.id, session]))
+    return agentWorkspaceService
+      .findSystemWorkspacesForSessionsTx(
+        tx,
+        sessions.map((session) => ({ sessionId: session.id, createdAt: session.createdAt }))
+      )
+      .map(({ sessionId, workspace }) => {
+        const session = bySession.get(sessionId)!
+        return {
+          id: sessionId,
+          workspaceId: workspace.id,
+          path: workspace.path,
+          deletedAt: session.deletedAt,
+          agentDeletedAt: session.agentDeletedAt
+        }
+      })
+  }
+
+  /**
    * Root sessions on a system workspace. `sharedWithLiveSession` is true when
    * another live root session references the same workspace, which must then
-   * stay unpacked whatever this session's own state.
+   * stay unpacked whatever this session's own state. `includeDetached` adds the
+   * app-managed rows of rebound sessions, which no session references any more.
    */
-  listSystemWorkspaceSessions(ids?: readonly string[]) {
+  listSystemWorkspaceSessions(ids?: readonly string[], options: { includeDetached?: boolean } = {}) {
     if (ids?.length === 0) return []
+    if (options.includeDetached && ids) {
+      const attached = this.listSystemWorkspaceSessions(ids)
+      const detached = this.detachedSystemWorkspacesTx(application.get('DbService').getDb(), ids).map(
+        ({ id, path, deletedAt, agentDeletedAt }) => ({
+          id,
+          path,
+          deletedAt,
+          agentDeletedAt,
+          sharedWithLiveSession: false
+        })
+      )
+      return [...attached, ...detached]
+    }
     const db = application.get('DbService').getDb()
     const select = (idChunk?: string[]) =>
       db
@@ -2308,7 +2435,8 @@ export class AgentSessionService {
    * After `rows` were deleted, delete each root's system workspace that no
    * session references any more. A workspace another session still references
    * stays; if every remaining reference is archived and a deleted live session
-   * had kept it unpacked, one archived root is returned for packing.
+   * had kept it unpacked, one archived root is returned for packing. Detached
+   * rows of rebound roots are released the same way.
    */
   private releaseSystemWorkspacesTx(
     tx: DbOrTx,
@@ -2323,6 +2451,22 @@ export class AgentSessionService {
         keptLive: (current?.keptLive ?? false) || row.session.deletedAt === null
       })
     }
+    const rebound = rows.filter(
+      (row) => row.session.ownerSessionId === null && row.workspace.type !== AGENT_WORKSPACE_TYPE.SYSTEM
+    )
+    const reboundById = new Map(rebound.map((row) => [row.session.id, row]))
+    const detached = agentWorkspaceService.findSystemWorkspacesForSessionsTx(
+      tx,
+      rebound.map((row) => ({ sessionId: row.session.id, createdAt: row.session.createdAt }))
+    )
+    for (const { sessionId, workspace } of detached) {
+      const current = held.get(workspace.id)
+      held.set(workspace.id, {
+        path: workspace.path,
+        keptLive: (current?.keptLive ?? false) || reboundById.get(sessionId)!.session.deletedAt === null
+      })
+    }
+
     const remaining = this.listWorkspaceRootReferencesTx(tx, [...held.keys()])
     const release: SystemWorkspaceRelease = { purgedSystemWorkspacePaths: [], releasedArchivedSessionIds: [] }
     for (const [workspaceId, { path, keptLive }] of held) {
