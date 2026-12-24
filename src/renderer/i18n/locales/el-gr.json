@@ -7671,6 +7671,7 @@
   "settings.vault.recoveryCode": "Κωδικός ανάκτησης",
   "settings.vault.reenterArgs": "Εισαγάγετε ξανά τα διαπιστευτήρια για τα ορίσματα που μετακινήθηκαν.",
   "settings.vault.removePassphrase": "Αφαίρεση φράσης",
+  "settings.vault.replaceCodeWarning": "Ο νέος κωδικός ανάκτησης θα αντικαταστήσει τον υπάρχοντα.",
   "settings.vault.reset": "Επαναφορά θυρίδας",
   "settings.vault.resetWarning": "Τα διαπιστευτήρια στη θυρίδα θα διαγραφούν οριστικά. Οι συνομιλίες, οι βάσεις γνώσεων και οι γενικές ρυθμίσεις θα διατηρηθούν.",
   "settings.vault.reveal": "Εμφάνιση διαπιστευτηρίου",

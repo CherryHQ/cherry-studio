@@ -7677,6 +7677,7 @@
   "settings.vault.recoveryCode": "Kód pro obnovu",
   "settings.vault.reenterArgs": "Zadejte znovu přihlašovací údaje přesunutých argumentů.",
   "settings.vault.removePassphrase": "Odstranit heslo",
+  "settings.vault.replaceCodeWarning": "Nový kód pro obnovení nahradí stávající kód.",
   "settings.vault.reset": "Resetovat trezor",
   "settings.vault.resetWarning": "Přihlašovací údaje v trezoru budou trvale odstraněny. Chaty, znalostní báze a obecná nastavení zůstanou zachovány.",
   "settings.vault.reveal": "Zobrazit údaj",

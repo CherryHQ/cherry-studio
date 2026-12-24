@@ -22,7 +22,8 @@
  * ```
  */
 
-import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { VaultErrorCode } from '@shared/ipc/errors/vault'
 
 import { hasReportingOwner } from '../../utils/errorReporting'
 import type { HttpMethod } from './types'
@@ -890,9 +891,9 @@ export function toDataApiError(error: unknown, context?: string): DataApiError {
   }
 
   if (error instanceof IpcError) {
-    if (error.code === IpcErrorCode.VAULT_LOCKED)
+    if (error.code === VaultErrorCode.VAULT_LOCKED)
       return DataApiErrorFactory.create(ErrorCode.VAULT_LOCKED, error.message)
-    if (error.code === IpcErrorCode.VAULT_UNAVAILABLE)
+    if (error.code === VaultErrorCode.VAULT_UNAVAILABLE)
       return DataApiErrorFactory.create(ErrorCode.VAULT_UNAVAILABLE, error.message)
   }
   // Convert ZodError to 422 VALIDATION_ERROR

@@ -9,7 +9,8 @@ import { vaultKeySlotTable, vaultSecretTable } from '@data/db/schemas/vault'
 import type { DbOrTx, DbType } from '@data/db/types'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, Priority, ServicePhase } from '@main/core/lifecycle'
-import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { VaultErrorCode } from '@shared/ipc/errors/vault'
 import type { VaultOsKeyStore, VaultPartition, VaultRecoveryKind, VaultStatus } from '@shared/ipc/schemas/vault'
 import { type VaultTarget, encodeVaultSecretKey, MASKED_VAULT_SECRET } from '@shared/utils/vault'
 import { isVaultRef, makeVaultRef } from '@shared/utils/vault'
@@ -53,7 +54,7 @@ const logger = loggerService.withContext('VaultService')
 export class VaultLockedError extends IpcError {
   constructor(unavailable = false) {
     super(
-      unavailable ? IpcErrorCode.VAULT_UNAVAILABLE : IpcErrorCode.VAULT_LOCKED,
+      unavailable ? VaultErrorCode.VAULT_UNAVAILABLE : VaultErrorCode.VAULT_LOCKED,
       unavailable ? 'Set a vault passphrase first' : 'Unlock the credential vault first'
     )
     this.name = 'VaultLockedError'
@@ -107,12 +108,12 @@ export class VaultService extends BaseService {
   }
 
   private assertRunning() {
-    if (!this.running) throw new IpcError(IpcErrorCode.VAULT_STOPPED, 'Credential vault has stopped')
+    if (!this.running) throw new IpcError(VaultErrorCode.VAULT_STOPPED, 'Credential vault has stopped')
   }
 
   private async change<T>(operation: () => Promise<T>): Promise<T> {
     this.assertRunning()
-    if (this.mutating) throw new IpcError(IpcErrorCode.VAULT_BUSY, 'A vault operation is in progress')
+    if (this.mutating) throw new IpcError(VaultErrorCode.VAULT_BUSY, 'A vault operation is in progress')
     this.mutating = true
     try {
       return await operation()
@@ -380,7 +381,7 @@ export class VaultService extends BaseService {
     this.requireKey()
     const row = this.dbService.getDb().select().from(vaultSecretTable).where(matchSecret(partition, secretKey)).get()
     if (!row || !isSecretRevealable(partition, row.schemaType)) {
-      throw new IpcError(IpcErrorCode.VAULT_REVEAL_FORBIDDEN, 'This credential cannot be revealed')
+      throw new IpcError(VaultErrorCode.VAULT_REVEAL_FORBIDDEN, 'This credential cannot be revealed')
     }
     return this.decrypt(row)
   }
@@ -451,7 +452,7 @@ export class VaultService extends BaseService {
       return key
     } catch {
       key?.fill(0)
-      throw new IpcError(IpcErrorCode.VAULT_RECOVERY_FAILED, 'The recovery credential could not unlock the vault')
+      throw new IpcError(VaultErrorCode.VAULT_RECOVERY_FAILED, 'The recovery credential could not unlock the vault')
     }
   }
 
@@ -489,7 +490,7 @@ export class VaultService extends BaseService {
       const key = this.requireKey()
       if (this.slot(this.dbService.getDb(), 'passphrase')) {
         if (!currentPassphrase)
-          throw new IpcError(IpcErrorCode.VAULT_PASSPHRASE_REQUIRED, 'Enter the current vault passphrase')
+          throw new IpcError(VaultErrorCode.VAULT_PASSPHRASE_REQUIRED, 'Enter the current vault passphrase')
         const verified = await this.verifyRecoverySecret(currentPassphrase, 'passphrase')
         verified.fill(0)
         this.assertRunning()
@@ -515,7 +516,7 @@ export class VaultService extends BaseService {
         }
       } catch {
         throw new IpcError(
-          IpcErrorCode.VAULT_KEY_STORE_REQUIRED,
+          VaultErrorCode.VAULT_KEY_STORE_REQUIRED,
           'A working OS key store is required to remove the passphrase'
         )
       }

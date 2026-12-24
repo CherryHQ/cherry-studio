@@ -7671,6 +7671,7 @@
   "settings.vault.recoveryCode": "恢复码",
   "settings.vault.reenterArgs": "请重新输入位置已变动的参数凭据。",
   "settings.vault.removePassphrase": "移除",
+  "settings.vault.replaceCodeWarning": "重新生成后，原恢复码将失效。",
   "settings.vault.reset": "重置密钥库",
   "settings.vault.resetWarning": "这会永久删除此密钥库中的凭据。聊天记录、知识库和常规设置会保留。",
   "settings.vault.reveal": "查看凭据",

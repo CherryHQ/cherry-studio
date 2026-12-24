@@ -7672,6 +7672,7 @@
   "settings.vault.recoveryCode": "Código de recuperação",
   "settings.vault.reenterArgs": "Volte a introduzir as credenciais dos argumentos deslocados.",
   "settings.vault.removePassphrase": "Remover frase",
+  "settings.vault.replaceCodeWarning": "O novo código de recuperação substituirá o atual.",
   "settings.vault.reset": "Repor cofre",
   "settings.vault.resetWarning": "As credenciais do cofre serão eliminadas permanentemente. As conversas, as bases de conhecimento e as definições gerais serão mantidas.",
   "settings.vault.reveal": "Mostrar credencial",

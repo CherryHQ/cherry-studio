@@ -7677,6 +7677,7 @@
   "settings.vault.recoveryCode": "Cod de recuperare",
   "settings.vault.reenterArgs": "Reintrodu datele de autentificare pentru argumentele mutate.",
   "settings.vault.removePassphrase": "Elimină fraza",
+  "settings.vault.replaceCodeWarning": "Noul cod de recuperare îl va înlocui pe cel actual.",
   "settings.vault.reset": "Resetează seiful",
   "settings.vault.resetWarning": "Datele de autentificare din seif vor fi șterse definitiv. Conversațiile, bazele de cunoștințe și setările generale se păstrează.",
   "settings.vault.reveal": "Arată datele de autentificare",

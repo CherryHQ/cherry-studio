@@ -7672,6 +7672,7 @@
   "settings.vault.recoveryCode": "Código de recuperación",
   "settings.vault.reenterArgs": "Vuelve a introducir las credenciales de los argumentos desplazados.",
   "settings.vault.removePassphrase": "Eliminar frase",
+  "settings.vault.replaceCodeWarning": "El nuevo código de recuperación sustituirá al actual.",
   "settings.vault.reset": "Restablecer bóveda",
   "settings.vault.resetWarning": "Se eliminarán definitivamente las credenciales de la bóveda. Se conservarán los chats, las bases de conocimiento y los ajustes generales.",
   "settings.vault.reveal": "Mostrar credencial",

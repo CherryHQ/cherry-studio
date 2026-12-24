@@ -7779,6 +7779,7 @@
   "settings.vault.recoveryCode": "Код восстановления",
   "settings.vault.reenterArgs": "Повторно введите учётные данные для перемещённых аргументов.",
   "settings.vault.removePassphrase": "Удалить фразу",
+  "settings.vault.replaceCodeWarning": "Новый код восстановления заменит текущий.",
   "settings.vault.reset": "Сбросить хранилище",
   "settings.vault.resetWarning": "Все учётные данные в хранилище будут удалены безвозвратно. Чаты, базы знаний и общие настройки сохранятся.",
   "settings.vault.reveal": "Показать учётные данные",

@@ -7671,6 +7671,7 @@
   "settings.vault.recoveryCode": "Recovery code",
   "settings.vault.reenterArgs": "Re-enter credentials for moved arguments.",
   "settings.vault.removePassphrase": "Remove",
+  "settings.vault.replaceCodeWarning": "A new recovery code replaces the current one.",
   "settings.vault.reset": "Reset vault",
   "settings.vault.resetWarning": "This permanently deletes the credentials in this vault. Chats, knowledge bases, and general settings are kept.",
   "settings.vault.reveal": "Show credential",

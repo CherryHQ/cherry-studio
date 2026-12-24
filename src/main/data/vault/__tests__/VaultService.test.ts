@@ -378,16 +378,9 @@ describe('VaultService with the production SQLite schema', () => {
     service.putTx(db, { ...address, secretKey: 'oauth', schemaType: 'provider.oauth' }, 'oauth value')
     const router = new IpcRouter(vaultRequestSchemas, vaultHandlers)
     async function call<R extends keyof typeof vaultRequestSchemas>(route: R, input?: unknown) {
-      if (
-        (route !== 'vault.status.get' && input !== undefined) ||
-        route === 'vault.passphrase.remove' ||
-        route === 'vault.recovery_code.generate'
-      ) {
-        if (!(route === 'vault.passphrase.set' && (input as { passphrase: string }).passphrase === ''))
-          await expect(router.dispatch(route, input, { senderId: null })).rejects.toMatchObject({
-            code: 'FORBIDDEN_SENDER'
-          })
-      }
+      await expect(router.dispatch(route, input, { senderId: null })).rejects.toMatchObject({
+        code: 'VAULT_WINDOW_REQUIRED'
+      })
       const result = await router.dispatch(route, input, { senderId: 'main' })
       return vaultRequestSchemas[route].output.parse(result)
     }
@@ -404,7 +397,9 @@ describe('VaultService with the production SQLite schema', () => {
         code: 'VAULT_REVEAL_FORBIDDEN'
       })
     }
-    await expect(call('vault.passphrase.set', { passphrase: '' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    await expect(
+      router.dispatch('vault.passphrase.set', { passphrase: '' }, { senderId: 'main' })
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
     await expect(call('vault.passphrase.set', { passphrase: 'fixture passphrase' })).resolves.toMatchObject({
       hasPassphraseSlot: true
     })
@@ -414,7 +409,9 @@ describe('VaultService with the production SQLite schema', () => {
     await expect(call('vault.unlock', { secret: recovery.recoveryCode, kind: 'recovery-code' })).resolves.toMatchObject(
       { status: 'unlocked' }
     )
-    await expect(call('vault.reset')).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    await expect(router.dispatch('vault.reset', undefined, { senderId: 'main' })).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED'
+    })
     await expect(call('vault.reset', { confirmed: true })).resolves.toMatchObject({ status: 'unlocked' })
     expect(defaultServiceInstances.IpcApiService.broadcast).toHaveBeenLastCalledWith(
       'vault.status_changed',

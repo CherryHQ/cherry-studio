@@ -3,6 +3,7 @@ import { isWebSearchError } from '@cherrystudio/web-search'
 import { providerService } from '@data/services/ProviderService'
 import { webSearchService } from '@main/services/webSearch'
 import { IpcError } from '@shared/ipc/errors/IpcError'
+import { VaultErrorCode } from '@shared/ipc/errors/vault'
 import { webSearchErrorCodes } from '@shared/ipc/errors/webSearch'
 import type { webSearchRequestSchemas } from '@shared/ipc/schemas/webSearch'
 import type { IpcHandlersFor } from '@shared/ipc/types'
@@ -18,7 +19,7 @@ import type { IpcHandlersFor } from '@shared/ipc/types'
  */
 export const webSearchHandlers: IpcHandlersFor<typeof webSearchRequestSchemas> = {
   'web_search.sync_deepseek_keys': async (_, { senderId }) => {
-    if (senderId === null) throw new IpcError('FORBIDDEN_SENDER')
+    if (senderId === null) throw new IpcError(VaultErrorCode.VAULT_WINDOW_REQUIRED)
     const apiKeys = providerService.getApiKeysForRuntime('deepseek', { enabled: true }).map((entry) => entry.key)
     if (!apiKeys.length) throw new Error('No enabled DeepSeek key')
     const prefs = application.get('PreferenceService')

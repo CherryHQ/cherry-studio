@@ -7671,6 +7671,7 @@
   "settings.vault.recoveryCode": "復元コード",
   "settings.vault.reenterArgs": "移動した引数の認証情報を再入力してください。",
   "settings.vault.removePassphrase": "パスフレーズを削除",
+  "settings.vault.replaceCodeWarning": "再生成すると、現在のリカバリーコードは使えなくなります。",
   "settings.vault.reset": "保管庫をリセット",
   "settings.vault.resetWarning": "保管庫の認証情報は完全に削除されます。チャット、ナレッジベース、一般設定は保持されます。",
   "settings.vault.reveal": "認証情報を表示",

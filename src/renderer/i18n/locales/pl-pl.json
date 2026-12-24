@@ -7779,6 +7779,7 @@
   "settings.vault.recoveryCode": "Kod odzyskiwania",
   "settings.vault.reenterArgs": "Wprowadź ponownie dane uwierzytelniające przeniesionych argumentów.",
   "settings.vault.removePassphrase": "Usuń hasło",
+  "settings.vault.replaceCodeWarning": "Nowy kod odzyskiwania zastąpi dotychczasowy kod.",
   "settings.vault.reset": "Zresetuj sejf",
   "settings.vault.resetWarning": "Dane logowania w sejfie zostaną trwale usunięte. Czaty, bazy wiedzy i ustawienia ogólne zostaną zachowane.",
   "settings.vault.reveal": "Pokaż dane logowania",

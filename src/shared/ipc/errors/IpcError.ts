@@ -1,4 +1,3 @@
-import { VaultErrorCode } from './vault'
 /**
  * Serialized form of {@link IpcError} that crosses the IPC boundary.
  *
@@ -25,7 +24,6 @@ export interface SerializedIpcError {
  * the `(string & {})` tail leaves the set open for domain and unknown codes.
  */
 export const IpcErrorCode = {
-  ...VaultErrorCode,
   /** Route key is not an own-property of the request registry. */
   ROUTE_NOT_FOUND: 'ROUTE_NOT_FOUND',
   /** Input failed the route's zod schema (carries `{ issues }`). */

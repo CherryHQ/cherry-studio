@@ -7671,6 +7671,7 @@
   "settings.vault.recoveryCode": "復原碼",
   "settings.vault.reenterArgs": "請重新輸入位置已變動的引數憑證。",
   "settings.vault.removePassphrase": "移除密語",
+  "settings.vault.replaceCodeWarning": "重新產生後，原本的復原碼將失效。",
   "settings.vault.reset": "重設保險庫",
   "settings.vault.resetWarning": "此操作會永久刪除保險庫中的憑證。聊天記錄、知識庫及一般設定均會保留。",
   "settings.vault.reveal": "顯示憑證",

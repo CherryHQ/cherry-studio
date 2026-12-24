@@ -7671,6 +7671,7 @@
   "settings.vault.recoveryCode": "복구 코드",
   "settings.vault.reenterArgs": "이동한 인수의 인증 정보를 다시 입력하세요.",
   "settings.vault.removePassphrase": "암호 제거",
+  "settings.vault.replaceCodeWarning": "복구 코드를 다시 생성하면 기존 코드는 사용할 수 없습니다.",
   "settings.vault.reset": "금고 초기화",
   "settings.vault.resetWarning": "금고의 인증 정보가 영구 삭제됩니다. 채팅, 지식 베이스 및 일반 설정은 유지됩니다.",
   "settings.vault.reveal": "인증 정보 표시",

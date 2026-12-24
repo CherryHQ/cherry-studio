@@ -7671,6 +7671,7 @@
   "settings.vault.recoveryCode": "รหัสกู้คืน",
   "settings.vault.reenterArgs": "ป้อนข้อมูลรับรองสำหรับอาร์กิวเมนต์ที่ย้ายอีกครั้ง",
   "settings.vault.removePassphrase": "นำวลีรหัสผ่านออก",
+  "settings.vault.replaceCodeWarning": "รหัสกู้คืนใหม่จะแทนที่รหัสเดิม",
   "settings.vault.reset": "รีเซ็ตตู้นิรภัย",
   "settings.vault.resetWarning": "ข้อมูลรับรองในตู้นิรภัยจะถูกลบถาวร ระบบจะเก็บแชต ฐานความรู้ และการตั้งค่าทั่วไปไว้",
   "settings.vault.reveal": "แสดงข้อมูลรับรอง",

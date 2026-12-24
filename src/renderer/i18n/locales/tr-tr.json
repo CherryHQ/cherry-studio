@@ -7671,6 +7671,7 @@
   "settings.vault.recoveryCode": "Kurtarma kodu",
   "settings.vault.reenterArgs": "Taşınan bağımsız değişkenler için kimlik bilgilerini yeniden girin.",
   "settings.vault.removePassphrase": "Parolayı kaldır",
+  "settings.vault.replaceCodeWarning": "Yeni kurtarma kodu mevcut kodun yerini alır.",
   "settings.vault.reset": "Kasayı sıfırla",
   "settings.vault.resetWarning": "Kasadaki kimlik bilgileri kalıcı olarak silinir. Sohbetler, bilgi tabanları ve genel ayarlar korunur.",
   "settings.vault.reveal": "Kimlik bilgisini göster",

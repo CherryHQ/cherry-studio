@@ -7672,6 +7672,7 @@
   "settings.vault.recoveryCode": "Code de récupération",
   "settings.vault.reenterArgs": "Saisissez à nouveau les identifiants des arguments déplacés.",
   "settings.vault.removePassphrase": "Supprimer la phrase",
+  "settings.vault.replaceCodeWarning": "Le nouveau code de récupération remplacera le code actuel.",
   "settings.vault.reset": "Réinitialiser le coffre",
   "settings.vault.resetWarning": "Les identifiants du coffre seront définitivement supprimés. Les discussions, les bases de connaissances et les paramètres généraux seront conservés.",
   "settings.vault.reveal": "Afficher l’identifiant",

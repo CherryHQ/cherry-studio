@@ -52,6 +52,9 @@ export default function SecuritySettings() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
 
+  const passphraseDisabled = busy || !status || status.status === 'locked'
+  const codeDisabled = busy || status?.status !== 'unlocked'
+
   async function run(action: () => Promise<void>) {
     setBusy(true)
     setError(false)
@@ -122,17 +125,21 @@ export default function SecuritySettings() {
                     }}>
                     {t('settings.vault.recoveryCode')}
                   </Button>
-                  <Input
-                    type="password"
-                    autoComplete="current-password"
-                    className={settingsControlClasses.text}
-                    aria-label={t(kind === 'passphrase' ? 'settings.vault.passphrase' : 'settings.vault.recoveryCode')}
-                    value={unlockSecret}
-                    onChange={(event) => setUnlockSecret(event.target.value)}
-                  />
-                  <Button type="submit" className="h-8" disabled={busy || !unlockSecret}>
-                    {t('settings.vault.unlock')}
-                  </Button>
+                  <div className={`${settingsControlClasses.text} flex items-center gap-2`}>
+                    <Input
+                      type="password"
+                      autoComplete="current-password"
+                      className="h-8 min-w-0 flex-1"
+                      aria-label={t(
+                        kind === 'passphrase' ? 'settings.vault.passphrase' : 'settings.vault.recoveryCode'
+                      )}
+                      value={unlockSecret}
+                      onChange={(event) => setUnlockSecret(event.target.value)}
+                    />
+                    <Button type="submit" className="h-8" disabled={busy || !unlockSecret}>
+                      {t('settings.vault.unlock')}
+                    </Button>
+                  </div>
                 </div>
               </SettingRow>
             </form>
@@ -155,53 +162,60 @@ export default function SecuritySettings() {
         <SettingDivider />
         <p className="mb-3 text-sm text-muted-foreground">{t('settings.vault.backupAgain')}</p>
         <SettingRow>
-          <SettingRowTitle>
-            {t('settings.vault.passphrase')} <HelpTooltip content={t('settings.vault.localBackupOnly')} />
+          <SettingRowTitle className={passphraseDisabled ? 'opacity-50' : undefined}>
+            {t('settings.vault.passphrase')}
+            {status && !status.hasPassphraseSlot && !status.hasRecoveryCodeSlot && (
+              <HelpTooltip content={t('settings.vault.localBackupOnly')} />
+            )}
           </SettingRowTitle>
           <div className="flex flex-wrap items-center justify-end gap-2">
             {status?.hasPassphraseSlot && (
               <span className="text-sm text-muted-foreground">{t('settings.vault.secretSet')}</span>
             )}
+            <Button className="h-8" variant="outline" disabled={passphraseDisabled} onClick={() => setEditing(true)}>
+              {status?.hasPassphraseSlot ? t('common.edit') : t('settings.vault.savePassphrase')}
+            </Button>
             <Button
               className="h-8"
               variant="outline"
-              disabled={busy || !status || status.status === 'locked'}
-              onClick={() => setEditing(true)}>
-              {status?.hasPassphraseSlot ? t('common.edit') : t('settings.vault.savePassphrase')}
+              type="button"
+              disabled={
+                busy || !status?.hasPassphraseSlot || status.status !== 'unlocked' || !status.osKeyStore.available
+              }
+              onClick={() =>
+                void run(async () => {
+                  setStatus(await ipcApi.request('vault.passphrase.remove'))
+                  setCurrentPassphrase('')
+                })
+              }>
+              {t('settings.vault.removePassphrase')}
             </Button>
-            {status?.hasPassphraseSlot && (
-              <Button
-                className="h-8"
-                variant="outline"
-                type="button"
-                disabled={
-                  busy || !status?.hasPassphraseSlot || status.status !== 'unlocked' || !status.osKeyStore.available
-                }
-                onClick={() =>
-                  void run(async () => {
-                    setStatus(await ipcApi.request('vault.passphrase.remove'))
-                    setCurrentPassphrase('')
-                  })
-                }>
-                {t('settings.vault.removePassphrase')}
-              </Button>
-            )}
           </div>
         </SettingRow>
         <SettingDivider />
         <SettingRow>
-          <SettingRowTitle>{t('settings.vault.recoveryCode')}</SettingRowTitle>
-          <Button
-            className="h-8"
-            variant="outline"
-            disabled={busy || status?.status !== 'unlocked'}
-            onClick={() =>
-              void run(async () => {
-                setRecoveryCode((await ipcApi.request('vault.recovery_code.generate')).recoveryCode)
-              })
-            }>
-            {t('settings.vault.generateCode')}
-          </Button>
+          <SettingRowTitle className={codeDisabled ? 'opacity-50' : undefined}>
+            {t('settings.vault.recoveryCode')}
+            {status?.hasRecoveryCodeSlot && (
+              <p className="text-sm font-normal text-muted-foreground">{t('settings.vault.replaceCodeWarning')}</p>
+            )}
+          </SettingRowTitle>
+          <div className="flex items-center justify-end gap-2">
+            {status?.hasRecoveryCodeSlot && (
+              <span className="text-sm text-muted-foreground">{t('settings.vault.secretSet')}</span>
+            )}
+            <Button
+              className="h-8"
+              variant="outline"
+              disabled={codeDisabled}
+              onClick={() =>
+                void run(async () => {
+                  setRecoveryCode((await ipcApi.request('vault.recovery_code.generate')).recoveryCode)
+                })
+              }>
+              {status?.hasRecoveryCodeSlot ? t('common.regenerate') : t('settings.vault.generateCode')}
+            </Button>
+          </div>
         </SettingRow>
         <SettingDivider />
       </SettingGroup>
@@ -233,23 +247,23 @@ export default function SecuritySettings() {
             <div className="flex flex-col gap-3">
               {status?.hasPassphraseSlot && (
                 <Input
-                  className={settingsControlClasses.text}
+                  className={`${settingsControlClasses.text} h-8`}
                   type="password"
                   autoComplete="current-password"
                   aria-label={t('settings.vault.currentPassphrase')}
                   placeholder={t('settings.vault.currentPassphrase')}
-                  disabled={busy || status.status === 'locked'}
+                  disabled={passphraseDisabled}
                   value={currentPassphrase}
                   onChange={(event) => setCurrentPassphrase(event.target.value)}
                 />
               )}
               <Input
-                className={settingsControlClasses.text}
+                className={`${settingsControlClasses.text} h-8`}
                 type="password"
                 autoComplete="new-password"
                 aria-label={t('settings.vault.newPassphrase')}
                 placeholder={t('settings.vault.newPassphrase')}
-                disabled={busy || !status || status.status === 'locked'}
+                disabled={passphraseDisabled}
                 value={passphrase}
                 onChange={(event) => setPassphrase(event.target.value)}
               />
@@ -257,13 +271,7 @@ export default function SecuritySettings() {
                 className="h-8"
                 variant="outline"
                 type="submit"
-                disabled={
-                  busy ||
-                  !status ||
-                  status.status === 'locked' ||
-                  !passphrase ||
-                  (status.hasPassphraseSlot && !currentPassphrase)
-                }>
+                disabled={passphraseDisabled || !passphrase || (status.hasPassphraseSlot && !currentPassphrase)}>
                 {t('settings.vault.savePassphrase')}
               </Button>
             </div>
