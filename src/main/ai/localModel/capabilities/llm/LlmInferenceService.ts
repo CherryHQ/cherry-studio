@@ -1,3 +1,5 @@
+import type { LanguageModelV3GenerateResult, LanguageModelV3StreamPart } from '@ai-sdk/provider'
+
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -7,6 +9,7 @@ import { DEFAULT_IDLE_UNLOAD_MINUTES } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { engineDefinitions } from '../../engines/registry'
+import type { LocalCallOptions } from '../../engines/types'
 import { localModelStorageService } from '../../installation/LocalModelStorageService'
 import { bundleFile } from '../../installation/modelBundles'
 import { resolveChatDependencies } from '../../installation/modelResources'
@@ -14,14 +17,7 @@ import { runtimeArtifactManager } from '../../installation/RuntimeArtifactManage
 import { resolveExecutionPlan } from '../../runtime/executionPlan'
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
 import { getLocalChatSettings } from './chatSettings'
-import type {
-  LlmGenerateEvent,
-  LlmGenerateInput,
-  LlmGenerateResult,
-  LlmGenerationRequest,
-  LlmInferenceContract,
-  LlmInitData
-} from './protocol'
+import type { LlmGenerationRequest, LlmInferenceContract, LlmInitData } from './protocol'
 
 const logger = loggerService.withContext('LlmInferenceService')
 
@@ -113,7 +109,7 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     this.loading = { id: modelId, controller }
     this.active = 'loading'
     try {
-      const input = this.prepare(modelId, { messages: [], thinking: false })
+      const input = this.prepare(modelId, { prompt: [] })
       await this.request('load', input, { signal: controller.signal })
       controller.signal.throwIfAborted()
       this.active = 'loaded'
@@ -125,11 +121,11 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     }
   }
 
-  private prepare(modelId: LocalModelBundleId, input: LlmGenerateInput): LlmGenerationRequest {
+  private prepare(modelId: LocalModelBundleId, input: LocalCallOptions, stream = false): LlmGenerationRequest {
     const bundle = this.inferenceBundle(modelId)
     if (bundle.task !== 'llm') throw new Error(`${modelId} is not a local chat model`)
-    const media = input.messages.flatMap((message) =>
-      message.role === 'user' ? (message.parts ?? []).filter((part) => part.type === 'file') : []
+    const media = input.prompt.flatMap((message) =>
+      message.role === 'user' ? message.content.filter((part) => part.type === 'file') : []
     )
     const dependencies = resolveChatDependencies(
       bundle,
@@ -140,6 +136,7 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     const modelDir = dependencies.dir
     const settings = getLocalChatSettings(modelId).settings
     const plan = resolveExecutionPlan({
+      stream,
       profile: this.launchedProfileId,
       bundle,
       modelDir,
@@ -162,11 +159,11 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
 
   async generate(
     modelId: LocalModelBundleId,
-    input: LlmGenerateInput,
-    options: { signal?: AbortSignal; onEvent: (event: LlmGenerateEvent) => void }
-  ): Promise<LlmGenerateResult> {
+    input: LocalCallOptions,
+    options: { signal?: AbortSignal; onEvent?: (event: LanguageModelV3StreamPart) => void }
+  ): Promise<LanguageModelV3GenerateResult> {
     return this.enqueue(modelId, options.signal, async () => {
-      const request = this.prepare(modelId, input)
+      const request = this.prepare(modelId, input, !!options.onEvent)
       const configuredContextSize = request.runtime.maxContextSize
       let loaded = this.active === 'loaded'
       this.active = 'running'
@@ -187,15 +184,9 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
               })
               return
             }
-            options.onEvent(event)
+            options.onEvent?.(event)
           }
         })
-        if (result.effectiveContextSize !== undefined) {
-          this.effectiveContexts.set(modelId, {
-            configured: configuredContextSize,
-            effective: result.effectiveContextSize
-          })
-        }
         this.active = 'loaded'
         return result
       } catch (error) {

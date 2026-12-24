@@ -1,12 +1,13 @@
+import type { LanguageModelV3FunctionTool } from '@ai-sdk/provider'
 import { expect, it } from 'vitest'
 
-import type { LlmTool } from '../../../capabilities/llm/protocol'
-import { qwenOutput } from '../../../engines/ryzenHybridBridge/templates/qwen35'
+import { qwenOutput, qwenPrompt } from '../../../engines/ryzenHybridBridge/templates/qwen35'
 
-const tools: LlmTool[] = [
+const tools: LanguageModelV3FunctionTool[] = [
   {
+    type: 'function',
     name: 'lookup',
-    parameters: {
+    inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' }, flags: { type: 'array', items: { type: 'boolean' } } },
       required: ['id'],
@@ -28,7 +29,12 @@ function read(text: string, truncated = false) {
 }
 
 it('streams ordinary text and decodes parallel calls split at every character', () => {
-  const expected = { name: 'lookup', params: { id: '001', flags: [true, false] } }
+  const expected = {
+    type: 'tool-call',
+    toolName: 'lookup',
+    toolCallId: expect.any(String),
+    input: JSON.stringify({ id: '001', flags: [true, false] })
+  }
   expect(read('查询\n' + call + '\n' + call)).toEqual({ visible: '查询\n', calls: [expected, expected] })
 })
 
@@ -44,4 +50,40 @@ it.each([
   ['literal suffix', 'literal <tool_']
 ])('never executes %s output', (kind, text) => {
   expect(read(text, kind === 'truncated')).toEqual({ visible: text, calls: undefined })
+})
+
+it('pairs SDK results by ID when parallel calls complete out of order', () => {
+  const prompt = qwenPrompt({
+    prompt: [
+      {
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: 'private history' },
+          { type: 'tool-call', toolCallId: 'a', toolName: 'lookup', input: { id: 'a' } },
+          { type: 'tool-call', toolCallId: 'b', toolName: 'lookup', input: { id: 'b' } }
+        ]
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'b',
+            toolName: 'lookup',
+            output: { type: 'text', value: 'second result' }
+          },
+          {
+            type: 'tool-result',
+            toolCallId: 'a',
+            toolName: 'lookup',
+            output: { type: 'error-text', value: 'first error' }
+          }
+        ]
+      }
+    ]
+  })
+  expect(prompt).not.toContain('private history')
+  expect(prompt).toContain('{"error":"first error"}')
+  expect(prompt).toContain('second result')
+  expect(prompt.indexOf('first error')).toBeLessThan(prompt.indexOf('second result'))
 })

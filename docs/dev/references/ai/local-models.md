@@ -27,16 +27,18 @@ flowchart TD
   Agent[Agent driver] -->|when routed through Cherry| Gateway
   Gateway --> SDK
   SDK --> Provider[LocalLlmProvider]
-  Provider -->|GenerationRequest| LLM[LlmInferenceService]
-  LLM -->|typed worker request| Worker[inference.llm utility process]
+  Provider -->|LanguageModelV3CallOptions| LLM[LlmInferenceService]
+  LLM -->|SDK options and engine load plan| Worker[inference.llm utility process]
   Worker --> Native[Native binding, llama-server or Ryzen stdio]
   Native --> Worker
-  Worker -->|generation events| LLM
-  LLM --> Provider
-  Provider -->|AI SDK stream parts| SDK
+  Worker -->|SDK stream parts or generate result and lifecycle events| LLM
+  LLM -->|SDK stream parts or generate result| Provider
+  Provider -->|doStream or doGenerate| SDK
 ```
 
-The provider extension in `src/main/ai/provider/extensions.ts` registers `provider/custom/localLlm`. The provider translates messages, tool definitions and generation options into the local chat contract. The worker handles engine-specific protocols. Reasoning, text, tool calls and usage return through the existing AI SDK path. A local engine can use stdio without exposing an HTTP endpoint to the Agent.
+The provider extension in `src/main/ai/provider/extensions.ts` registers `provider/custom/localLlm`. The provider preserves AI SDK V3 prompt parts, tool call IDs, separate tool results and function schemas. It validates inline media, selects supported options and sends cancellation through the utility process transport. Headers and the caller's AbortSignal stay in the main process. The service adds the load plan and consumes session and context events locally.
+
+Each executor translates the SDK prompt to its native format. Streaming uses `LanguageModelV3StreamPart` with stable part IDs. Non-streaming calls collect ordered content in a `LanguageModelV3GenerateResult` without sending token events. Executors preserve native tool IDs when available and generate IDs for calls from runtimes that supply none. A local engine can use stdio without exposing an HTTP endpoint to the Agent.
 
 Settings use a separate management path through IpcApi and `LocalModelService`. The service combines Provider Registry candidates with installed and pending records, coordinates `BundleInstaller` and `RuntimeArtifactManager`, and synchronizes model registration. Both management and inference consult the installed files and runtime dependencies. Embedding, OCR, ASR and TTS use their own task contracts and workers.
 
@@ -72,6 +74,7 @@ src/main/ai/localModel/
 ├── engines/
 │   ├── types.ts, registry.ts      ← main-process engine contracts and adapter selection
 │   ├── executors.ts               ← worker-side session dispatch
+│   ├── sdk.ts                     ← shared SDK output and native formatting helpers
 │   └── <engine>/                 ← adapter.ts, executor.ts and engine-specific templates
 ├── installation/
 │   ├── modelBundles.ts           ← release mapping, desktop paths and engine selection

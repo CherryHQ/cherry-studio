@@ -1,69 +1,23 @@
-import type { JSONSchema7 } from '@ai-sdk/provider'
+import type { LanguageModelV3GenerateResult, LanguageModelV3StreamPart } from '@ai-sdk/provider'
 
 import type { UtilityProcessMethod } from '@main/core/utilityProcess/types'
 
 import type { RequestByEngine } from '../../engines/registry'
-import type { ChatModelRuntime } from '../../runtime/modelRuntime'
 
 /** `code` of the error a generation fails with when the prompt does not fit the model's context. */
 export const LLM_CONTEXT_OVERFLOW = 'context_overflow'
 
-export interface LlmToolCall {
-  name: string
-  params: unknown
-}
-
-export interface LlmTool {
-  name: string
-  description?: string
-  parameters: JSONSchema7
-}
-
-export type LlmUserPart = { type: 'text'; text: string } | { type: 'file'; mediaType: string; base64: string }
-
-/** A conversation turn, converted from the AI SDK prompt for the inference worker. */
-export type LlmChatMessage =
-  | { role: 'system'; text: string }
-  | { role: 'user'; text: string; parts?: LlmUserPart[] }
-  | { role: 'assistant'; text: string; toolCalls?: Array<LlmToolCall & { result: unknown }> }
-
-export interface LlmGenerateInput {
-  messages: LlmChatMessage[]
-  tools?: LlmTool[]
-  requireTool?: boolean
-  thinking: boolean
-  maxOutputTokens?: number
-  stopSequences?: string[]
-  sampling?: Partial<ChatModelRuntime['sampling']> & { frequencyPenalty?: number; seed?: number; minP?: number }
-}
-
-export type LlmGenerateEvent = { type: 'text' | 'reasoning'; delta: string }
 export type LlmWorkerGenerateEvent =
+  | LanguageModelV3StreamPart
   | { type: 'session_lost' }
-  | LlmGenerateEvent
   | { type: 'context_info'; effectiveContextSize: number }
-
-export interface LlmGenerateResult {
-  finishReason: 'stop' | 'length' | 'tool-calls' | 'other'
-  toolCalls?: LlmToolCall[]
-  usage: { inputTokens: number; outputTokens: number }
-  /** Actual allocated context window when `node-llama-cpp` shrinks it to fit memory. */
-  effectiveContextSize?: number
-}
-
-export interface GenerationRequest extends LlmGenerateInput {
-  releaseId: string
-  modelPath: string
-  runtime: ChatModelRuntime
-  maxInputTokens?: number
-}
 
 export type LlmGenerationRequest = RequestByEngine[keyof RequestByEngine]
 
 export type LlmInferenceContract = {
   methods: {
     load: UtilityProcessMethod<LlmGenerationRequest, void>
-    generate: UtilityProcessMethod<LlmGenerationRequest, LlmGenerateResult, LlmWorkerGenerateEvent>
+    generate: UtilityProcessMethod<LlmGenerationRequest, LanguageModelV3GenerateResult, LlmWorkerGenerateEvent>
   }
 }
 

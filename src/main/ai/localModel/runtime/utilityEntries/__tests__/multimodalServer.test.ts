@@ -54,8 +54,8 @@ const REQUEST: LlamaServerGenerationRequest = {
     maxContextSize: 8192,
     sampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 1.5 }
   },
-  messages: [{ role: 'user', text: 'hi' }],
-  thinking: false,
+  prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+  stream: false,
   engine: 'llama-server',
   executable: '/tmp/llama-server',
   projector: '/tmp/mmproj.gguf',
@@ -110,11 +110,8 @@ describe('multimodalServer', () => {
     secondChild.stderr.write('server is listening on http://127.0.0.1:12346\n')
     const result = await secondRun
 
-    expect(result.effectiveContextSize).toBe(4096)
-    expect(events).toEqual([
-      { type: 'context_info', effectiveContextSize: 4096 },
-      { type: 'text', delta: 'ok' }
-    ])
+    expect(result.content).toEqual([{ type: 'text', text: 'ok' }])
+    expect(events).toEqual([{ type: 'context_info', effectiveContextSize: 4096 }])
   })
 
   it('omits --mmproj and --video-ffmpeg-dir for text-only llama-server requests', async () => {
@@ -243,7 +240,7 @@ describe('multimodalServer', () => {
     await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2))
     secondChild.stderr.write('server is listening on http://127.0.0.1:22362\n')
     const result = await secondRun
-    expect(result.effectiveContextSize).toBe(4096)
+    expect(result.content).toEqual([{ type: 'text', text: 'ok' }])
   })
 
   it('surfaces non-JSON HTTP error responses without throwing SyntaxError', async () => {
@@ -284,7 +281,7 @@ describe('multimodalServer', () => {
         }
       }
       const sse = [
-        'data: {"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"name":"second","arguments":"{\\"b\\":2}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"second-native","function":{"name":"second","arguments":"{\\"b\\":2}"}}]}}]}',
         'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"first","arguments":"{\\"a\\":1}"}}]},"finish_reason":"tool_calls"}]}',
         'data: {"usage":{"prompt_tokens":10,"completion_tokens":5}}',
         'data: [DONE]'
@@ -297,11 +294,11 @@ describe('multimodalServer', () => {
     child.stderr.write('server is listening on http://127.0.0.1:22381\n')
     const result = await run
 
-    expect(result.finishReason).toBe('tool-calls')
-    expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 5 })
-    expect(result.toolCalls).toEqual([
-      { name: 'first', params: { a: 1 } },
-      { name: 'second', params: { b: 2 } }
+    expect(result.finishReason.unified).toBe('tool-calls')
+    expect(result.usage).toMatchObject({ inputTokens: { total: 10 }, outputTokens: { total: 5 } })
+    expect(result.content.filter((part) => part.type === 'tool-call')).toMatchObject([
+      { toolName: 'first', input: '{"a":1}' },
+      { toolCallId: 'second-native', toolName: 'second', input: '{"b":2}' }
     ])
   })
 })

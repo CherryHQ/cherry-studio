@@ -4,15 +4,24 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
 
+import type {
+  LanguageModelV3GenerateResult,
+  LanguageModelV3Prompt,
+  LanguageModelV3FinishReason
+} from '@ai-sdk/provider'
 import { EventSourceParserStream } from '@ai-sdk/provider-utils'
 import { Agent } from 'undici'
 
+import { LLM_CONTEXT_OVERFLOW, type LlmWorkerGenerateEvent } from '../../capabilities/llm/protocol'
 import {
-  LLM_CONTEXT_OVERFLOW,
-  type LlmChatMessage,
-  type LlmGenerateResult,
-  type LlmWorkerGenerateEvent
-} from '../../capabilities/llm/protocol'
+  generationOutput,
+  samplingOverrides,
+  thinking,
+  toolCall,
+  toolResultText,
+  toolDefinition,
+  messageText
+} from '../sdk'
 import type { LlamaServerGenerationRequest } from './adapter'
 
 interface ResidentServer {
@@ -197,33 +206,33 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
   return resident
 }
 
-function chatMessages(history: LlmChatMessage[]) {
+function chatMessages(history: LanguageModelV3Prompt) {
   const messages: Record<string, unknown>[] = []
   for (const message of history) {
-    if (message.role === 'user' && message.parts) {
-      const content = message.parts.map((part) => {
-        if (part.type === 'text') return part
+    if (message.role === 'tool') {
+      for (const part of message.content)
+        if (part.type === 'tool-result')
+          messages.push({ role: 'tool', tool_call_id: part.toolCallId, content: toolResultText(part.output) })
+    } else if (message.role === 'assistant') {
+      const calls = message.content
+        .filter((part) => part.type === 'tool-call')
+        .map((call) => ({
+          id: call.toolCallId,
+          type: 'function',
+          function: { name: call.toolName, arguments: JSON.stringify(call.input ?? {}) }
+        }))
+      messages.push({ role: 'assistant', content: messageText(message), ...(calls.length && { tool_calls: calls }) })
+    } else if (message.role === 'user' && message.content.some((part) => part.type === 'file')) {
+      const content = message.content.map((part) => {
+        if (part.type === 'text') return { type: 'text', text: part.text }
+        if (typeof part.data !== 'string') throw new Error('Expected inline media')
         if (part.mediaType.startsWith('image/'))
-          return { type: 'image_url', image_url: { url: `data:${part.mediaType};base64,${part.base64}` } }
-        if (part.mediaType.startsWith('audio/')) return { type: 'input_audio', input_audio: { data: part.base64 } }
-        return { type: 'input_video', input_video: { data: part.base64 } }
+          return { type: 'image_url', image_url: { url: `data:${part.mediaType};base64,${part.data}` } }
+        if (part.mediaType.startsWith('audio/')) return { type: 'input_audio', input_audio: { data: part.data } }
+        return { type: 'input_video', input_video: { data: part.data } }
       })
       messages.push({ role: 'user', content })
-    } else if (message.role === 'assistant' && message.toolCalls?.length) {
-      const calls = message.toolCalls.map((call, i) => ({
-        id: `call_${messages.length}_${i}`,
-        type: 'function',
-        function: { name: call.name, arguments: JSON.stringify(call.params ?? {}) }
-      }))
-      messages.push({ role: 'assistant', content: message.text, tool_calls: calls })
-      message.toolCalls.forEach((call, i) =>
-        messages.push({
-          role: 'tool',
-          tool_call_id: calls[i].id,
-          content: typeof call.result === 'string' ? call.result : JSON.stringify(call.result)
-        })
-      )
-    } else messages.push({ role: message.role, content: message.text })
+    } else messages.push({ role: message.role, content: messageText(message) })
   }
   return messages
 }
@@ -234,7 +243,7 @@ interface ChatChunk {
     delta: {
       content?: string
       reasoning_content?: string
-      tool_calls?: Array<{ index: number; function?: { name?: string; arguments?: string } }>
+      tool_calls?: Array<{ index: number; id?: string; function?: { name?: string; arguments?: string } }>
     }
   }>
   usage?: { prompt_tokens: number; completion_tokens: number }
@@ -245,16 +254,17 @@ export async function generateMultimodal(
   input: LlamaServerGenerationRequest,
   signal: AbortSignal,
   emit: (event: LlmWorkerGenerateEvent) => void
-): Promise<LlmGenerateResult> {
+): Promise<LanguageModelV3GenerateResult> {
+  const output = generationOutput(input.stream, emit)
   const server = await loadServer(input, signal)
   if (server.effectiveContextSize !== undefined) {
     emit({ type: 'context_info', effectiveContextSize: server.effectiveContextSize })
   }
-  const sampling = { ...input.runtime.sampling, ...input.sampling }
+  const sampling = { ...input.runtime.sampling, ...samplingOverrides(input) }
   const prompt = {
-    messages: chatMessages(input.messages),
-    tools: input.tools?.map((tool) => ({ type: 'function', function: tool })),
-    chat_template_kwargs: { enable_thinking: input.thinking }
+    messages: chatMessages(input.prompt),
+    tools: input.tools?.map((tool) => ({ type: 'function', function: toolDefinition(tool) })),
+    chat_template_kwargs: { enable_thinking: thinking(input) }
   }
   async function post(endpoint: string, body: unknown) {
     const response = await server.connection.request({
@@ -304,43 +314,43 @@ export async function generateMultimodal(
     presence_penalty: sampling.presencePenalty,
     max_tokens: input.maxOutputTokens
   })
-  const calls = new Map<number, { name: string; args: string }>()
-  const result: LlmGenerateResult = {
-    finishReason: 'other',
-    usage: { inputTokens: 0, outputTokens: 0 },
-    ...(server.effectiveContextSize !== undefined && { effectiveContextSize: server.effectiveContextSize })
-  }
+  const calls = new Map<number, { id?: string; name: string; args: string }>()
+  let finishReason: LanguageModelV3FinishReason['unified'] = 'other'
+  let inputTokens = 0,
+    outputTokens = 0
   const bytes = Readable.toWeb(response.body) as ReadableStream<Uint8Array<ArrayBuffer>>
   const events = bytes.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream())
   for await (const { data } of events) {
     if (data === '[DONE]') {
-      if (calls.size)
-        result.toolCalls = [...calls.entries()]
+      return output.finish(
+        finishReason,
+        inputTokens,
+        outputTokens,
+        [...calls.entries()]
           .sort(([a], [b]) => a - b)
-          .map(([, call]) => ({
-            name: call.name,
-            params: JSON.parse(call.args || '{}')
-          }))
-      return result
+          .map(([, call]) => toolCall(call.name, JSON.parse(call.args || '{}'), call.id))
+      )
     }
     const chunk: ChatChunk = JSON.parse(data)
     if (chunk.error) throw new Error(chunk.error.message)
-    if (chunk.usage)
-      result.usage = { inputTokens: chunk.usage.prompt_tokens, outputTokens: chunk.usage.completion_tokens }
+    if (chunk.usage) {
+      inputTokens = chunk.usage.prompt_tokens
+      outputTokens = chunk.usage.completion_tokens
+    }
     const choice = chunk.choices?.[0]
     if (!choice) continue
     const { content, reasoning_content, tool_calls } = choice.delta
-    if (reasoning_content && input.thinking) emit({ type: 'reasoning', delta: reasoning_content })
-    if (content) emit({ type: 'text', delta: content })
+    if (reasoning_content && thinking(input)) output.delta('reasoning', reasoning_content)
+    if (content) output.delta('text', content)
     for (const part of tool_calls ?? []) {
       const call = calls.get(part.index) ?? { name: '', args: '' }
+      if (part.id) call.id = part.id
       call.name += part.function?.name ?? ''
       call.args += part.function?.arguments ?? ''
       calls.set(part.index, call)
     }
-    if (choice.finish_reason === 'tool_calls') result.finishReason = 'tool-calls'
-    else if (choice.finish_reason === 'stop' || choice.finish_reason === 'length')
-      result.finishReason = choice.finish_reason
+    if (choice.finish_reason === 'tool_calls') finishReason = 'tool-calls'
+    else if (choice.finish_reason === 'stop' || choice.finish_reason === 'length') finishReason = choice.finish_reason
   }
   throw new Error('Local multimodal runtime disconnected before completing the response')
 }

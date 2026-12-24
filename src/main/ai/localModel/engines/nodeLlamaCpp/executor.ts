@@ -2,20 +2,23 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import { pathToFileURL } from 'node:url'
 
+import type {
+  LanguageModelV3GenerateResult,
+  LanguageModelV3Prompt,
+  LanguageModelV3FinishReason
+} from '@ai-sdk/provider'
 import type * as NodeLlamaCpp from 'node-llama-cpp'
 import type { ChatHistoryItem, ChatModelFunctions, Llama, LlamaContextSequence, LlamaModel } from 'node-llama-cpp'
 
 import {
   LLM_CONTEXT_OVERFLOW,
-  type LlmChatMessage,
-  type LlmGenerateInput,
-  type LlmGenerateResult,
   type LlmWorkerGenerateEvent,
   type LlmInitData
 } from '@main/ai/localModel/capabilities/llm/protocol'
 import { toGbnfJsonSchema, toToolArguments } from '@main/ai/localModel/capabilities/llm/toolSchema'
 import type { UtilityProcessLogger } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
 
+import { generationOutput, samplingOverrides, thinking, toolCall, toolResults, messageText } from '../sdk'
 import type { LlamaGenerationRequest } from './adapter'
 
 interface LoadedModel {
@@ -36,7 +39,7 @@ const FINISH_REASONS = {
   maxTokens: 'length',
   functionCalls: 'tool-calls',
   abort: 'other'
-} as const satisfies Record<string, LlmGenerateResult['finishReason']>
+} as const satisfies Record<string, LanguageModelV3FinishReason['unified']>
 
 export function initializeLlm(data: LlmInitData, context: { logger: UtilityProcessLogger }): void {
   appPath = data.appPath
@@ -239,22 +242,36 @@ export async function loadSequence(input: LlamaGenerationRequest, signal: AbortS
   return sequence
 }
 
-function toChatHistory(messages: LlmChatMessage[]): ChatHistoryItem[] {
-  const history = messages.map((message): ChatHistoryItem => {
-    if (message.role !== 'assistant') return { type: message.role, text: message.text }
-    const calls = (message.toolCalls ?? []).map((call) => ({ type: 'functionCall' as const, ...call }))
-    return { type: 'model', response: [...(message.text ? [message.text] : []), ...calls] }
-  })
+function toChatHistory(prompt: LanguageModelV3Prompt): ChatHistoryItem[] {
+  const results = toolResults(prompt)
+  const history: ChatHistoryItem[] = []
+  for (const message of prompt) {
+    if (message.role === 'tool') continue
+    const text = messageText(message)
+    if (message.role !== 'assistant') {
+      history.push({ type: message.role, text })
+      continue
+    }
+    const calls = message.content
+      .filter((part) => part.type === 'tool-call')
+      .map((call) => ({
+        type: 'functionCall' as const,
+        name: call.toolName,
+        params: call.input,
+        result: results.get(call.toolCallId) ?? null
+      }))
+    history.push({ type: 'model', response: [...(text ? [text] : []), ...calls] })
+  }
   // LlamaChat completes the trailing model item: after tool results it continues that turn,
   // otherwise a new reply starts from an empty one.
-  if (messages.at(-1)?.role !== 'assistant') history.push({ type: 'model', response: [] })
+  if (history.at(-1)?.type !== 'model') history.push({ type: 'model', response: [] })
   return history
 }
 
-function toFunctions(tools: LlmGenerateInput['tools']): ChatModelFunctions | undefined {
+function toFunctions(tools: LlamaGenerationRequest['tools']): ChatModelFunctions | undefined {
   if (!tools?.length) return undefined
   return Object.fromEntries(
-    tools.map((tool) => [tool.name, { description: tool.description, params: toGbnfJsonSchema(tool.parameters) }])
+    tools.map((tool) => [tool.name, { description: tool.description, params: toGbnfJsonSchema(tool.inputSchema) }])
   )
 }
 
@@ -276,14 +293,16 @@ export async function generateLlamaCpp(
   input: LlamaGenerationRequest,
   signal: AbortSignal,
   emit: (event: LlmWorkerGenerateEvent) => void
-): Promise<LlmGenerateResult> {
-  if (input.messages.some((message) => message.role === 'user' && message.parts)) {
+): Promise<LanguageModelV3GenerateResult> {
+  const output = generationOutput(input.stream, emit)
+  if (input.prompt.some((message) => message.role === 'user' && message.content.some((part) => part.type === 'file'))) {
     throw new Error('This local model only supports text input')
   }
   const sequence = await loadSequence(input, signal)
   signal.throwIfAborted()
   emit({ type: 'context_info', effectiveContextSize: sequence.contextSize })
-  const sampling = { ...input.runtime.sampling, ...input.sampling }
+  const sampling = { ...input.runtime.sampling, ...samplingOverrides(input) }
+  const enableThinking = thinking(input)
   // The model's own chat wrapper opens a thought segment on every reply, and LlamaChat checkpoints
   // the hybrid model's state just before it, so the next turn resumes there instead of re-reading the prompt.
   const chat = new runtime!.LlamaChat({ contextSequence: sequence })
@@ -291,7 +310,7 @@ export async function generateLlamaCpp(
   let functionParams = ''
   let textStarted = false
   try {
-    const history = toChatHistory(input.messages)
+    const history = toChatHistory(input.prompt)
     const functions = toFunctions(input.tools)
     if (input.maxInputTokens) {
       const { contextText } = chat.chatWrapper.generateContextState({
@@ -309,7 +328,7 @@ export async function generateLlamaCpp(
       signal,
       stopOnAbortSignal: true,
       functions,
-      budgets: input.thinking ? undefined : { thoughtTokens: 0 },
+      budgets: enableThinking ? undefined : { thoughtTokens: 0 },
       maxTokens: input.maxOutputTokens,
       temperature: sampling.temperature,
       topP: sampling.topP,
@@ -323,25 +342,27 @@ export async function generateLlamaCpp(
         outputTokens += chunk.tokens.length
         if (chunk.type === 'segment') {
           // A zero thought budget still lets the first thought token through.
-          if (input.thinking && chunk.text) emit({ type: 'reasoning', delta: chunk.text })
+          if (enableThinking && chunk.text) output.delta('reasoning', chunk.text)
           return
         }
         const delta = textStarted ? chunk.text : chunk.text.trimStart()
         if (!delta) return
         textStarted = true
-        emit({ type: 'text', delta })
+        output.delta('text', delta)
       }
     })
     outputTokens += functionParams ? sequence.model.tokenize(functionParams).length : 0
-    return {
-      finishReason: FINISH_REASONS[result.metadata.stopReason],
-      toolCalls: result.functionCalls?.map((call) => ({
-        name: call.functionName,
-        params: toToolArguments(input.tools?.find((tool) => tool.name === call.functionName)?.parameters, call.params)
-      })),
-      usage: { inputTokens: sequence.contextTokens.length - outputTokens, outputTokens },
-      effectiveContextSize: sequence.contextSize
-    }
+    return output.finish(
+      FINISH_REASONS[result.metadata.stopReason],
+      sequence.contextTokens.length - outputTokens,
+      outputTokens,
+      result.functionCalls?.map((call) =>
+        toolCall(
+          call.functionName,
+          toToolArguments(input.tools?.find((tool) => tool.name === call.functionName)?.inputSchema, call.params)
+        )
+      )
+    )
   } catch (error) {
     throw isContextOverflow(error)
       ? contextOverflowError(`Prompt is too long for this local model's ${sequence.contextSize}-token context window`)

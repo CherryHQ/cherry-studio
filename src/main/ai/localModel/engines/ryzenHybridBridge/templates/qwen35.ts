@@ -1,6 +1,12 @@
+import type {
+  LanguageModelV3ToolCall,
+  LanguageModelV3ToolCallPart,
+  LanguageModelV3FunctionTool
+} from '@ai-sdk/provider'
 import Ajv from 'ajv'
 
-import type { LlmGenerateEvent, LlmGenerateInput, LlmTool, LlmToolCall } from '../../../capabilities/llm/protocol'
+import { messageText, thinking, toolCall, toolDefinition, toolResults } from '../../sdk'
+import type { LocalCallOptions } from '../../types'
 
 const opening = '<tool_call>'
 
@@ -8,19 +14,27 @@ function quoted(value: unknown) {
   return (typeof value === 'string' ? value : (JSON.stringify(value) ?? 'null')).replaceAll('<', '\\u003c')
 }
 
-function historyCall({ name, params }: LlmToolCall) {
+function historyCall({ toolName: name, input: params }: LanguageModelV3ToolCallPart) {
   const fields = Object.entries(params ?? {}).map(
     ([key, value]) => `<parameter=${quoted(key)}>\n${quoted(value)}\n</parameter>\n`
   )
   return `<tool_call>\n<function=${quoted(name)}>\n${fields.join('')}</function>\n</tool_call>`
 }
 
-export function qwenPrompt(input: LlmGenerateInput) {
-  const messages = [...input.messages]
+export function qwenPrompt(input: LocalCallOptions) {
+  const resultsById = toolResults(input.prompt)
+  const messages = input.prompt.filter((message) => message.role !== 'tool')
+  for (const message of messages) {
+    if (message.role === 'user' && message.content.some((part) => part.type === 'file'))
+      throw new Error('The Qwen text template does not support attachments')
+    if (/<\|im_(start|end)\|>/.test(messageText(message))) throw new Error('Unexpected ChatML delimiter')
+  }
   let system = ''
   if (input.tools?.length) {
-    const definitions = input.tools.map((tool) => quoted({ type: 'function', function: tool })).join('\n')
-    const instructions = messages[0]?.role === 'system' ? messages.shift()!.text : ''
+    const definitions = input.tools
+      .map((tool) => quoted({ type: 'function', function: toolDefinition(tool) }))
+      .join('\n')
+    const instructions = messages[0]?.role === 'system' ? messageText(messages.shift()!) : ''
     system = `<|im_start|>system
 # Tools
 
@@ -30,7 +44,7 @@ You have access to the following functions:
 ${definitions}
 </tools>
 
-${input.requireTool ? 'You must call a function.' : 'If needed, call a function.'} Use this format with no suffix:
+${input.toolChoice?.type === 'required' || input.toolChoice?.type === 'tool' ? 'You must call a function.' : 'If needed, call a function.'} Use this format with no suffix:
 <tool_call>
 <function=example_function_name>
 <parameter=example_parameter_1>
@@ -41,27 +55,24 @@ value_1
 Include all required parameters. Use JSON for arrays and objects.${instructions ? '\n\n' + instructions : ''}<|im_end|>\n`
   }
   const lastUser = messages.findLastIndex((message) => message.role === 'user')
-  for (const message of input.messages) {
-    if (message.role === 'user' && message.parts?.length)
-      throw new Error('The Qwen text template does not support attachments')
-    if (/<\|im_(start|end)\|>/.test(message.text)) throw new Error('Unexpected ChatML delimiter')
-  }
   const turns = messages.map((message, index) => {
     const start = `<|im_start|>${message.role}\n`
-    if (message.role !== 'assistant' || !message.toolCalls?.length) return start + message.text + '<|im_end|>\n'
-    const content = (index > lastUser ? '<think>\n\n</think>\n\n' : '') + (message.text ? message.text + '\n\n' : '')
-    const calls = message.toolCalls.map(historyCall).join('\n')
-    const results = message.toolCalls
-      .map((call) => `<tool_response>\n${quoted(call.result)}\n</tool_response>`)
+    const text = messageText(message)
+    const toolCalls = message.role === 'assistant' ? message.content.filter((part) => part.type === 'tool-call') : []
+    if (!toolCalls.length) return start + text + '<|im_end|>\n'
+    const content = (index > lastUser ? '<think>\n\n</think>\n\n' : '') + (text ? text + '\n\n' : '')
+    const calls = toolCalls.map(historyCall).join('\n')
+    const results = toolCalls
+      .map((call) => `<tool_response>\n${quoted(resultsById.get(call.toolCallId) ?? null)}\n</tool_response>`)
       .join('\n')
     return start + content + calls + '<|im_end|>\n<|im_start|>user\n' + results + '<|im_end|>\n'
   })
-  return system + turns.join('') + '<|im_start|>assistant\n<think>\n' + (input.thinking ? '' : '\n</think>\n\n')
+  return system + turns.join('') + '<|im_start|>assistant\n<think>\n' + (thinking(input) ? '' : '\n</think>\n\n')
 }
 
 // Only a complete sequence of declared, schema-valid calls may leave the worker.
-function parseCalls(source: string, tools: LlmTool[]): LlmToolCall[] | undefined {
-  const calls: LlmToolCall[] = []
+function parseCalls(source: string, tools: LanguageModelV3FunctionTool[]): LanguageModelV3ToolCall[] | undefined {
+  const calls: LanguageModelV3ToolCall[] = []
   const validator = new Ajv({ strict: false, ownProperties: true, validateFormats: false, addUsedSchema: false })
   let rest = source.trim()
   while (rest) {
@@ -76,7 +87,7 @@ function parseCalls(source: string, tools: LlmTool[]): LlmToolCall[] | undefined
       const key = field[1]
       if (Object.hasOwn(params, key) || key === '__proto__') return
       const raw = field[2].replace(/\r?\n$/, '')
-      const schema = tool.parameters.properties?.[key]
+      const schema = tool.inputSchema.properties?.[key]
       const type = typeof schema === 'object' && schema?.type
       params[key] = raw
       if (type && type !== 'string' && !(Array.isArray(type) && type.includes('string'))) {
@@ -91,17 +102,17 @@ function parseCalls(source: string, tools: LlmTool[]): LlmToolCall[] | undefined
     const end = /^<\/function>\s*<\/tool_call>\s*/.exec(rest)
     if (!end) return
     try {
-      if (!validator.validate(tool.parameters, params)) return
+      if (!validator.validate(tool.inputSchema, params)) return
     } catch {
       return
     }
-    calls.push({ name: tool.name, params })
+    calls.push(toolCall(tool.name, params))
     rest = rest.slice(end[0].length)
   }
   return calls.length ? calls : undefined
 }
 
-export function qwenOutput(tools: LlmTool[] | undefined, emit: (text: string) => void) {
+export function qwenOutput(tools: LanguageModelV3FunctionTool[] | undefined, emit: (text: string) => void) {
   let buffer = ''
   let collecting = false
   return {
@@ -130,15 +141,15 @@ export function qwenOutput(tools: LlmTool[] | undefined, emit: (text: string) =>
   }
 }
 
-export function qwenTemplate(input: LlmGenerateInput, emit: (event: LlmGenerateEvent) => void) {
-  const output = qwenOutput(input.tools, (delta) => emit({ type: 'text', delta }))
-  let reasoning = input.thinking
+export function qwenTemplate(input: LocalCallOptions, emit: (type: 'text' | 'reasoning', delta: string) => void) {
+  const output = qwenOutput(input.tools, (delta) => emit('text', delta))
+  let reasoning = thinking(input)
   let pending = ''
   const close = '</think>'
 
   return {
     prompt: qwenPrompt(input),
-    thinkingBudget: input.thinking ? (input.tools?.length ? 1024 : 4096) : 0,
+    thinkingBudget: thinking(input) ? (input.tools?.length ? 1024 : 4096) : 0,
     push(delta: string) {
       if (!reasoning) {
         output.push(delta)
@@ -147,7 +158,7 @@ export function qwenTemplate(input: LlmGenerateInput, emit: (event: LlmGenerateE
       pending += delta
       const end = pending.indexOf(close)
       if (end >= 0) {
-        if (end) emit({ type: 'reasoning', delta: pending.slice(0, end) })
+        if (end) emit('reasoning', pending.slice(0, end))
         reasoning = false
         const text = pending.slice(end + close.length)
         pending = ''
@@ -157,13 +168,13 @@ export function qwenTemplate(input: LlmGenerateInput, emit: (event: LlmGenerateE
       // Hold only a possible split delimiter so the first reasoning token is delivered immediately.
       let keep = Math.min(pending.length, close.length - 1)
       while (keep && !pending.endsWith(close.slice(0, keep))) keep--
-      if (pending.length > keep) emit({ type: 'reasoning', delta: pending.slice(0, pending.length - keep) })
+      if (pending.length > keep) emit('reasoning', pending.slice(0, pending.length - keep))
       pending = pending.slice(pending.length - keep)
     },
     finish(truncated: boolean) {
-      if (pending) emit({ type: 'reasoning', delta: pending })
+      if (pending) emit('reasoning', pending)
       const toolCalls = output.finish(truncated)
-      if (input.requireTool && !truncated && !toolCalls)
+      if ((input.toolChoice?.type === 'required' || input.toolChoice?.type === 'tool') && !truncated && !toolCalls)
         throw new Error('Qwen did not return a valid required tool call')
 
       return toolCalls

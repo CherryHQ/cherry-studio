@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 
+import { generationOutput } from '../../../engines/sdk'
 import { materializeChatModel } from '../../../installation/modelBundles'
 import { chatCandidates } from '../../../installation/modelResolution'
 import { resolveExecutionPlan } from '../../../runtime/executionPlan'
@@ -14,6 +15,7 @@ const { clientRequestMock, clientStopMock, clientWithStoppedMock, clientSetIdleT
   clientSetIdleTimeoutMock: vi.fn()
 }))
 
+const result = generationOutput(false, vi.fn()).finish('stop', 1, 1)
 const idle = vi.hoisted(() => ({ minutes: 10 }))
 const MLX_MODEL = 'qwen3.5-0.8b-mlx-4bit'
 const MODEL_A = 'qwen3.5-4b-q4_k_m' as const
@@ -115,7 +117,7 @@ it('resolves Vulkan and split execution from the same GGUF with separate depende
       modelDir: '/models/chat',
       modelPath,
       settings: getLocalChatSettings(selected.id).settings,
-      input: { messages: [], thinking: false },
+      input: { prompt: [] },
       entryPath: () => {
         throw new Error('Ryzen must not load native llama.cpp bindings')
       },
@@ -131,6 +133,16 @@ it('resolves Vulkan and split execution from the same GGUF with separate depende
     modelPath,
     placement: { mode: 'split', xclbin: 'Qwen3.5-4B-NPU2', npuPath: expect.stringMatching(/chat[\\/]npu$/) }
   })
+})
+
+it('returns SDK content directly without streaming when no listener is supplied', async () => {
+  const output = generationOutput(false, vi.fn())
+  output.delta('reasoning', 'first')
+  output.delta('text', 'answer')
+  const response = output.finish('stop', 3, 2)
+  clientRequestMock.mockResolvedValueOnce(response)
+  await expect(service.generate(MODEL_A, { prompt: [] }, {})).resolves.toEqual(response)
+  expect(clientRequestMock.mock.calls[0][1].stream).toBe(false)
 })
 
 it('disables idle release for zero and restores the next model timeout on load', async () => {
@@ -178,10 +190,11 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
     [MODEL_A, 'llama-server'],
     ['lfm2.5-1.2b-q4_k_m', 'node-llama-cpp']
   ] as const)('routes installed %s through %s', async (id, engine) => {
-    clientRequestMock.mockResolvedValueOnce({ finishReason: 'stop' })
-    await service.generate(id, { messages: [], thinking: false }, { onEvent: vi.fn() })
+    clientRequestMock.mockResolvedValueOnce(result)
+    await service.generate(id, { prompt: [] }, { onEvent: vi.fn() })
     const [, input] = clientRequestMock.mock.calls[0]
     expect(input.engine).toBe(engine)
+    expect(input.stream).toBe(true)
     expect(input.bindingPath).toBe(engine === 'mlx' ? '/bins/mlx-node' : undefined)
     expect(input.executable).toBe(engine === 'llama-server' ? '/bins/llama-server' : undefined)
     if (engine === 'mlx') expect(input.modelPath).toMatch(/model\.safetensors$/)
@@ -189,9 +202,7 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
   })
 
   it('rejects an available but uncommitted chat model before launching inference', async () => {
-    await expect(
-      service.generate('gpt-oss-20b-mxfp4', { messages: [], thinking: false }, { onEvent: vi.fn() })
-    ).rejects.toThrow()
+    await expect(service.generate('gpt-oss-20b-mxfp4', { prompt: [] }, { onEvent: vi.fn() })).rejects.toThrow()
     expect(clientRequestMock).not.toHaveBeenCalled()
   })
 
@@ -199,9 +210,8 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
     const platform = process.platform
     Object.defineProperty(process, 'platform', { value: 'linux' })
     try {
-      clientRequestMock.mockResolvedValue({ finishReason: 'stop' })
-      const generate = () =>
-        service.generate('lfm2.5-1.2b-q4_k_m', { messages: [], thinking: false }, { onEvent: vi.fn() })
+      clientRequestMock.mockResolvedValue(result)
+      const generate = () => service.generate('lfm2.5-1.2b-q4_k_m', { prompt: [] }, { onEvent: vi.fn() })
       await generate()
       hasAccelerator.mockReturnValue(true)
       await generate()
@@ -220,7 +230,7 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
     clientRequestMock.mockImplementationOnce(
       async (_method: string, _input: unknown, options: { onEvent?: (event: unknown) => void }) => {
         options.onEvent?.({ type: 'context_info', effectiveContextSize: 16_384 })
-        options.onEvent?.({ type: 'text', delta: 'hi' })
+        options.onEvent?.({ type: 'text-delta', id: '0', delta: 'hi' })
         throw new Error('prompt overflow')
       }
     )
@@ -228,12 +238,12 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
     await expect(
       service.generate(
         MODEL_A,
-        { messages: [{ role: 'user', text: 'hello' }], thinking: false },
+        { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] },
         { onEvent: (e) => forwarded.push(e) }
       )
     ).rejects.toThrow('prompt overflow')
 
-    expect(forwarded).toEqual([{ type: 'text', delta: 'hi' }])
+    expect(forwarded).toEqual([{ type: 'text-delta', id: '0', delta: 'hi' }])
     expect(service.getEffectiveContextSize(MODEL_A, CONFIGURED_CTX)).toBe(16_384)
   })
 
@@ -242,24 +252,28 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
       .mockImplementationOnce(
         async (_method: string, _input: unknown, options: { onEvent?: (event: unknown) => void }) => {
           options.onEvent?.({ type: 'context_info', effectiveContextSize: 12_288 })
-          return { finishReason: 'stop', usage: { inputTokens: 1, outputTokens: 1 }, effectiveContextSize: 12_288 }
+          return result
         }
       )
       .mockImplementationOnce(
         async (_method: string, _input: unknown, options: { onEvent?: (event: unknown) => void }) => {
           options.onEvent?.({ type: 'context_info', effectiveContextSize: CONFIGURED_CTX })
-          return {
-            finishReason: 'stop',
-            usage: { inputTokens: 1, outputTokens: 1 },
-            effectiveContextSize: CONFIGURED_CTX
-          }
+          return result
         }
       )
 
-    await service.generate(MODEL_A, { messages: [{ role: 'user', text: 'a' }], thinking: false }, { onEvent: vi.fn() })
+    await service.generate(
+      MODEL_A,
+      { prompt: [{ role: 'user', content: [{ type: 'text', text: 'a' }] }] },
+      { onEvent: vi.fn() }
+    )
     expect(service.getEffectiveContextSize(MODEL_A, CONFIGURED_CTX)).toBe(12_288)
 
-    await service.generate(MODEL_B, { messages: [{ role: 'user', text: 'b' }], thinking: false }, { onEvent: vi.fn() })
+    await service.generate(
+      MODEL_B,
+      { prompt: [{ role: 'user', content: [{ type: 'text', text: 'b' }] }] },
+      { onEvent: vi.fn() }
+    )
     expect(clientStopMock).toHaveBeenCalledTimes(1)
     expect(service.getEffectiveContextSize(MODEL_A, CONFIGURED_CTX)).toBeUndefined()
     expect(service.getEffectiveContextSize(MODEL_B, CONFIGURED_CTX)).toBe(CONFIGURED_CTX)
@@ -283,8 +297,7 @@ it('rejects media against the installed text-only deployment before opening a wo
     service.generate(
       'lfm2.5-1.2b-q4_k_m',
       {
-        messages: [{ role: 'user', text: '', parts: [{ type: 'file', mediaType: 'image/png', base64: 'AA==' }] }],
-        thinking: false
+        prompt: [{ role: 'user', content: [{ type: 'file', mediaType: 'image/png', data: 'AA==' }] }]
       },
       { onEvent: vi.fn() }
     )
@@ -298,9 +311,9 @@ it('drains generation before explicit offload with keep-alive enabled', async ()
   clientRequestMock.mockImplementationOnce(async () => {
     started.resolve()
     await done.promise
-    return { finishReason: 'stop' }
+    return result
   })
-  const run = service.generate(MODEL_A, { messages: [], thinking: false }, { onEvent: vi.fn() })
+  const run = service.generate(MODEL_A, { prompt: [] }, { onEvent: vi.fn() })
   await started.promise
   expect(clientSetIdleTimeoutMock).toHaveBeenCalledWith(600000)
   const release = service.unload(MODEL_A)

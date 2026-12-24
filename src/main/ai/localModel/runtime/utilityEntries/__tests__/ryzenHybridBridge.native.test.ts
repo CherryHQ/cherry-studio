@@ -68,10 +68,13 @@ lines.on('line',line=>{
       placement: { mode: 'split', xclbin: 'Qwen3.5-4B-NPU2', npuPath: join(dir, 'npu') },
       runtimeHash: '0'.repeat(64),
       runtime: { maxContextSize: 16, sampling: { temperature: 0.7, topK: 20, topP: 0.9, presencePenalty: 0.5 } },
-      sampling: { temperature: 0, frequencyPenalty: 0.2, seed: 42, minP: 0.05 },
+      temperature: 0,
+      frequencyPenalty: 0.2,
+      seed: 42,
+      providerOptions: { 'local-llm': { minP: 0.05 } },
       stopSequences: ['END'],
-      messages: [{ role: 'user', text: 'hello' }],
-      thinking: false,
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      stream: true,
       maxInputTokens: 10
     }
     const emit = vi.fn()
@@ -86,29 +89,57 @@ lines.on('line',line=>{
     input.runtimeHash = createHash('sha256')
       .update(await readFile(file))
       .digest('hex')
-    await expect(run()).resolves.toEqual({ finishReason: 'stop', usage: { inputTokens: 8, outputTokens: 1 } })
+    await expect(run()).resolves.toMatchObject({
+      finishReason: { unified: 'stop' },
+      usage: { inputTokens: { total: 8 }, outputTokens: { total: 1 } }
+    })
     input.runtime.sampling.temperature = 0.3
     await run()
-    expect(emit).toHaveBeenLastCalledWith({ type: 'text', delta: 'split中2' })
+    expect(
+      emit.mock.calls
+        .flat()
+        .filter((e) => e.type === 'text-delta')
+        .at(-1)
+    ).toMatchObject({ delta: 'split中2' })
     input.releaseId = 'replacement-at-same-path'
     await run()
-    expect(emit).toHaveBeenLastCalledWith({ type: 'text', delta: 'split中1' })
-    input.messages.push(
-      { role: 'assistant', text: '', toolCalls: [{ name: 'get_weather', params: { city: 'Paris' }, result: 'rain' }] },
-      { role: 'user', text: 'history' }
+    expect(
+      emit.mock.calls
+        .flat()
+        .filter((e) => e.type === 'text-delta')
+        .at(-1)
+    ).toMatchObject({ delta: 'split中1' })
+    input.prompt.push(
+      {
+        role: 'assistant',
+        content: [{ type: 'tool-call', toolCallId: 'weather', toolName: 'get_weather', input: { city: 'Paris' } }]
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'weather',
+            toolName: 'get_weather',
+            output: { type: 'text', value: 'rain' }
+          }
+        ]
+      },
+      { role: 'user', content: [{ type: 'text', text: 'history' }] }
     )
-    input.thinking = true
+    input.providerOptions!['local-llm'].reasoningEffort = 'medium'
     emit.mockClear()
     await run()
-    expect(emit.mock.calls.flat()).toEqual([
-      { type: 'reasoning', delta: '思考' },
-      { type: 'text', delta: '正文' },
-      { type: 'text', delta: '</think>' }
+    expect(emit.mock.calls.flat().filter((e) => 'delta' in e)).toMatchObject([
+      { type: 'reasoning-delta', delta: '思考' },
+      { type: 'text-delta', delta: '正文' },
+      { type: 'text-delta', delta: '</think>' }
     ])
     input.tools = [
       {
         name: 'get_weather',
-        parameters: {
+        type: 'function',
+        inputSchema: {
           type: 'object',
           properties: { city: { type: 'string' }, days: { type: 'integer' } },
           required: ['city']
@@ -117,34 +148,52 @@ lines.on('line',line=>{
     ]
     emit.mockClear()
     await expect(run()).resolves.toMatchObject({
-      finishReason: 'tool-calls',
-      toolCalls: [{ name: 'get_weather', params: { city: 'Paris', days: 2 } }],
-      usage: { inputTokens: 8, outputTokens: 3 }
+      finishReason: { unified: 'tool-calls' },
+      usage: { inputTokens: { total: 8 }, outputTokens: { total: 3 } }
     })
+    expect(emit.mock.calls.flat()).toContainEqual(
+      expect.objectContaining({ type: 'tool-call', toolName: 'get_weather', input: '{"city":"Paris","days":2}' })
+    )
     expect(
       emit.mock.calls
         .flat()
-        .filter((e) => e.type === 'text')
+        .filter((e) => e.type === 'text-delta')
         .map((e) => e.delta)
         .join('')
         .trim()
     ).toBe('')
+    emit.mockClear()
+    const collected = await llmHandlers.generate({ ...input, stream: false }, context)
+    expect(collected.content).toMatchObject([
+      { type: 'reasoning', text: '计划' },
+      { type: 'text', text: '\n' },
+      { type: 'tool-call', toolName: 'get_weather', input: '{"city":"Paris","days":2}', toolCallId: expect.any(String) }
+    ])
+    expect(emit).not.toHaveBeenCalled()
     delete input.tools
     input.placement = { mode: 'gpu' }
-    input.messages[0].text = 'cut'
+    input.prompt[0] = { role: 'user', content: [{ type: 'text', text: 'cut' }] }
     emit.mockClear()
-    await expect(run()).resolves.toMatchObject({ finishReason: 'length', usage: { inputTokens: 8, outputTokens: 3 } })
-    expect(emit.mock.calls.flat().map((event) => event.type)).not.toContain('text')
+    await expect(run()).resolves.toMatchObject({
+      finishReason: { unified: 'length' },
+      usage: { inputTokens: { total: 8 }, outputTokens: { total: 3 } }
+    })
+    expect(emit.mock.calls.flat().map((event) => event.type)).not.toContain('text-delta')
     expect(
       emit.mock.calls
         .flat()
         .map((event) => event.delta)
         .join('')
     ).toBe('途中</th')
-    input.thinking = false
-    input.messages[0].text = 'hello'
+    input.providerOptions!['local-llm'].reasoningEffort = 'none'
+    input.prompt[0] = { role: 'user', content: [{ type: 'text', text: 'hello' }] }
     await run()
-    expect(emit).toHaveBeenLastCalledWith({ type: 'text', delta: 'gpu中1' })
+    expect(
+      emit.mock.calls
+        .flat()
+        .filter((e) => e.type === 'text-delta')
+        .at(-1)
+    ).toMatchObject({ delta: 'gpu中1' })
     await expect(llmHandlers.generate({ ...input, maxInputTokens: 5 }, context)).rejects.toMatchObject({
       code: 'context_overflow'
     })
@@ -155,12 +204,12 @@ lines.on('line',line=>{
       llmHandlers.load({ ...input, engine: 'mlx', bindingPath: join(dir, 'missing.cjs') }, context)
     ).rejects.toThrow('missing.cjs')
     expect(await readdir(input.tempDir)).toEqual([])
-    input.messages[0].text = 'crash'
+    input.prompt[0] = { role: 'user', content: [{ type: 'text', text: 'crash' }] }
     await expect(run()).rejects.toThrow('exited unexpectedly')
     expect(emit).toHaveBeenLastCalledWith({ type: 'session_lost' })
     expect(await readdir(input.tempDir)).toEqual([])
     const abort = new AbortController()
-    input.messages[0].text = 'pause'
+    input.prompt[0] = { role: 'user', content: [{ type: 'text', text: 'pause' }] }
     await expect(
       llmHandlers.generate(input, { ...context, signal: abort.signal, emit: () => abort.abort() })
     ).rejects.toMatchObject({

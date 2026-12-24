@@ -1,5 +1,4 @@
-import type { GenerationRequest } from '../../capabilities/llm/protocol'
-import type { EngineDefinition } from '../types'
+import type { EngineDefinition, GenerationRequest } from '../types'
 
 export interface MlxGenerationRequest extends GenerationRequest {
   engine: 'mlx'

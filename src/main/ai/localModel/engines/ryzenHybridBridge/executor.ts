@@ -6,16 +6,15 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { isDeepStrictEqual } from 'node:util'
 
+import type { LanguageModelV3GenerateResult } from '@ai-sdk/provider'
 import * as z from 'zod'
 
 import { terminateProcessTree } from '@cherrystudio/agent-runtime/stdio'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 
-import {
-  LLM_CONTEXT_OVERFLOW,
-  type LlmGenerateResult,
-  type LlmWorkerGenerateEvent
-} from '../../capabilities/llm/protocol'
+import { LLM_CONTEXT_OVERFLOW, type LlmWorkerGenerateEvent } from '../../capabilities/llm/protocol'
 import { unpackRuntime } from '../../runtime/utilityEntries/runtimeArchive'
+import { generationOutput, samplingOverrides } from '../sdk'
 import type { RyzenGenerationRequest } from './adapter'
 import { qwenTemplate } from './templates/qwen35'
 
@@ -152,8 +151,10 @@ export async function createRyzenSession(initial: RyzenGenerationRequest, signal
       input: RyzenGenerationRequest,
       signal: AbortSignal,
       emit: (event: LlmWorkerGenerateEvent) => void
-    ): Promise<LlmGenerateResult> {
-      const template = qwenTemplate(input, emit)
+    ): Promise<LanguageModelV3GenerateResult> {
+      const output = generationOutput(input.stream, emit)
+      const template = qwenTemplate(input, output.delta)
+      const minP = input.providerOptions?.[LOCAL_LLM_PROVIDER_ID]?.minP
       const context = input.runtime.maxContextSize
       running = true
       signal.addEventListener('abort', current.terminate, { once: true })
@@ -166,7 +167,14 @@ export async function createRyzenSession(initial: RyzenGenerationRequest, signal
             stopSequences: input.stopSequences,
             stopAfterToolCalls: Boolean(input.tools?.length),
             thinkingBudget: template.thinkingBudget,
-            sampling: { repeatPenalty: 1.05, ...input.runtime.sampling, ...input.sampling },
+            sampling: {
+              repeatPenalty: 1.05,
+              ...input.runtime.sampling,
+              ...samplingOverrides(input),
+              frequencyPenalty: input.frequencyPenalty,
+              seed: input.seed === undefined ? undefined : input.seed >>> 0,
+              minP: typeof minP === 'number' && minP >= 0 && minP <= 1 ? minP : undefined
+            },
             context,
             inputLimit: Math.min(input.maxInputTokens ?? context, context),
             maxTokens: Math.min(input.maxOutputTokens ?? context, context)
@@ -180,14 +188,12 @@ export async function createRyzenSession(initial: RyzenGenerationRequest, signal
             template.push(event.delta)
           } else if ('generated' in event) {
             const toolCalls = template.finish(event.length)
-            return {
-              ...(toolCalls && { toolCalls }),
-              finishReason: event.length ? 'length' : toolCalls ? 'tool-calls' : 'stop',
-              usage: {
-                inputTokens: event.input,
-                outputTokens: event.generated
-              }
-            }
+            return output.finish(
+              event.length ? 'length' : toolCalls ? 'tool-calls' : 'stop',
+              event.input,
+              event.generated,
+              toolCalls
+            )
           } else throw new Error('Unexpected Ryzen event')
         }
       } catch (error) {
