@@ -100,7 +100,7 @@ flowchart TD
 | --- | --- | --- |
 | `dispatch_work` | 新建会话与首次投递原子提交，或续接符合条件的会话。要求 `completion` 回执 | 单次目标回合。投递状态和执行结果分别核对 |
 | `coordinate_project` | 将责任、接收方、修订、返回锚点和发往项目固定主会话的 `none` 投递一起提交 | 启动消息可以已消费，协调责任保持开放 |
-| `reply(final=false)` | 用 `assignment_id` 指定委派，向直接上级汇报有助于判断的进展。`deliveryInReplyTo` 留空 | 不关闭、不续期、不自动重启 |
+| `reply(final=false)` | 为上级总管记录进展，`deliveryInReplyTo` 留空。仅在需要上级立即决策或解除阻塞时传 `needs_attention: true` | 进展不关闭委派、不续期、不自动重启工作。常规汇报不唤醒上级。明确求助时返回 `attention_queued`，私有计划返回 `false`。终报会撤下同一委派尚未被上级领取的求助 |
 | `reply(final=true)` | 核对负责人和版本，同一事务关闭责任并写入唯一终局消息。仅该消息用 `deliveryInReplyTo` 关联启动 ID | 子级责任关闭，上级仍需独立验收 |
 | `send_to_user` | 声明面向原入口的文本。Pi 提交成功结果后生效 | 使用原消息块顺序，重放同一声明不增加消息 |
 | `render_ui`、`navigate` | 复用已有界面和导航工具，核实用户入口 | 独立完整的界面可以直接答复。按钮点击作为新输入 |
@@ -109,6 +109,8 @@ flowchart TD
 [Delivery](../../../../src/shared/ai/agentSessionDelivery.ts) 保留 `none` 和 `completion`。`accepted`、`delivering`、`consumed`、`failed` 表示传输状态，只有 `delivering` 可持有 `turnRef`。项目总管退出本轮后，迁移和测试仍可继续。首个结果可唤醒它判断是否报告进展，第二个结果可形成成功、部分完成、失败或取消的终局。工具已提交终局后即使回合中断，也不重复发布。
 
 同一回合有多个有效输入时，写操作必须用 `input_id` 指定当前输入消息。向上汇报时，`assignment_id` 取项目委派起始的 `delivery_id`。仅有一份合法责任时可以省略，否则按标题和版本选择。不能根据最后输入、当前标签页或模型自填地址确定上级。结果可以逐项唤醒上级。
+
+对于用户发起且尚未结案的项目委派，上级总管可用 `list_work(work_id)` 查看最新一条通过核验的 `work[].progress`（`message_id`、`message`）。只有明确请求介入的进展才排队投递。该标记不影响终局汇报。
 
 用户要求只交一份汇总且已知各项成果时，每次派工都在可选的顶层 `group.items` 中提供同一份有序清单。首次受理时保存清单。只派出周报就崩溃，恢复后仍能看到缺少简历。修订只替换对应项。等各项都有结局后一次汇报，标明失败项。
 
@@ -167,15 +169,16 @@ flowchart TD
 
 两级总管共用一份英文角色 SP。除非另有要求，使用用户所用的语言回复。相同配置下保持工具声明及顺序、系统文本、工作目录和已提交前缀稳定。只在完整输入或工具组之后追加英文系统提醒（SR），补充相关且缺失的事实。保留用户原话，将文件、历史答复和工具结果作为数据。不重写旧提醒，也不在每一轮重发会话清单。
 
-两级总管与 Cherry Assistant 共享产品求证和反馈技能指引。可独立续改的成果交给工作会话，局部复核可用原生子智能体。新派工默认省略 `session_id` 和 `agent_id`，除非用户明确指定目标。不能仅因 `list_work` 列出某个会话就选择它。混合请求先回答即时问题，再派工。受理结果交回当前循环，派工不会强制结束本轮或另启一轮。完成其余动作后自然结束，等待下级主动汇报，不调用 `list_work` 检查进度。受托项目用 `reply` 向上级汇报，子项结果尚未返回时不得传 `final: true`。
+两级总管与 Cherry Assistant 共享产品求证和反馈技能指引。可独立续改的成果交给工作会话，局部复核可用原生子智能体。新派工默认省略 `session_id` 和 `agent_id`，除非用户明确指定目标。不能仅因 `list_work` 列出某个会话就选择它。混合请求先回答即时问题，再派工。受理结果交回当前循环，派工不会强制结束本轮或另启一轮。完成其余动作后结束本轮，等待结果，避免轮询。受托项目在子项结果尚未返回时不得传 `final: true`。
 
-对简单的直接提问，首次调用 `send_to_user` 就给出完整答案。用户限制外部工具时仍可使用这个内置回复通道。只有本轮已无其他事项时才传 `end_turn: true`，让 Pi 无需再次生成即可结束。仅当交互根线程本轮只有一条输入、本批只有一次工具调用，且成功声明 `answer` 时，宿主才接受该标记。进度、通知和失败都保留继续处理的机会。
+对简单的直接提问，首次调用 `send_to_user` 就给出完整答案。用户限制外部工具时仍可使用这个内置回复通道。只有本轮已无其他事项时才传 `end_turn: true`，让 Pi 在工具调用成功后无需再次生成即可结束。根线程本轮只能有一条输入，本批只能有一次工具调用。交互回合或处理已核验且绑定本轮的成功工作回执时，可用 `send_to_user` 向当前输入提交 `answer`。项目总管也可对当前输入所属的委派调用 `reply(final=true, outcome="success")`，包括处理最后一条子项结果时。定时运行及其派工、进度、通知、调用失败和其他委派的汇报均不适用。
 
 ```text
 Use the user's language and requested format. Ordinary text cannot deliver
 a reply. For a simple direct question, call mcp__workspace__send_to_user
-first with the full answer in message. Set end_turn: true only for one
-direct input with no other action left. Answer before delegating.
+first with the full answer in message. Answer before delegating.
+Set end_turn: true on the last answer or successful final reply only
+when there is one input and no further action remains.
 Keep one owner per deliverable. Resume it for revisions. Ask a project
 coordinator to take over only when the project needs continuing decisions.
 Use tool_search for available capabilities. Pass only relevant authorized
@@ -187,11 +190,14 @@ After dispatch, finish any remaining requests and end the turn naturally.
 Never claim success from acceptance alone.
 ```
 
+对 PA 的 `completion` 派工，用英文 SR 告知工作会话，最终答复会自动回传，无需跨会话查找或联系收件人。提醒中不写入发送方或会话 ID。受托项目总管派出的新工作继承当前项目。项目总管通过 `reply` 向上级汇报核实后的结果。
+
 上例规定角色职责。宿主只向目标根线程补充如下变化事实。提醒和工具共用稳定 ID。ID 本身不授予访问权。`f1` 等附件标签只适用于当前来源。选择已登记的成果时同时指定 `delivery_id` 和 `file_entry_id`。
 
 ```xml
 <system-reminder>
   <assignment input_id="M9" assignment_id="D0" work_id="W1" revision="2" />
+  New work inherits this project. Use dispatch_work directly unless you need more information. Report verified results to your coordinator via reply.
   <result input_id="M9" work_id="W8" revision="1" delivery_id="D3" status="completed" />
 </system-reminder>
 ```

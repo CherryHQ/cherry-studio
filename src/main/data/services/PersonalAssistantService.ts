@@ -688,6 +688,20 @@ class PersonalAssistantService {
   }
 
   readCoordinatorReceipt(sessionId: string, inputId: string, db: DbOrTx = application.get('DbService').getDb()) {
+    return this.verifyReceiptTx(db, sessionId, inputId, false)
+  }
+
+  verifyProjectProgressTx(db: DbOrTx, work: AssistantWorkRow, inputId: string) {
+    const receipt = this.verifyReceiptTx(db, work.ownerSessionId, inputId, true)
+    return (
+      receipt?.kind === 'progress' &&
+      receipt.requestId === work.deliveryId &&
+      receipt.workRef === work.workRef &&
+      receipt.revision === work.revision
+    )
+  }
+
+  private verifyReceiptTx(db: DbOrTx, sessionId: string, inputId: string, progressLookup: boolean) {
     const binding = this.getCoordinatorBindingTx(db, sessionId)
     if (!binding) return undefined
     const receipt = readDelivery(db, sessionId, inputId)
@@ -703,7 +717,13 @@ class PersonalAssistantService {
     )
       return undefined
     if (receipt.status === 'delivering' && (receipt.replyId !== receipt.turnRef || !receipt.turnRef)) return undefined
-    if (receipt.status !== 'accepted') {
+    const recordedProgress =
+      progressLookup &&
+      receipt.envelope.projectEvent?.recordOnly &&
+      receipt.status === 'consumed' &&
+      !receipt.replyId &&
+      !receipt.envelope.outcome
+    if (receipt.status !== 'accepted' && !recordedProgress) {
       const reply = receipt.replyId && readReply(db, sessionId, receipt.replyId)
       if (!reply || (receipt.status === 'consumed' && reply.status === 'pending')) return undefined
     }

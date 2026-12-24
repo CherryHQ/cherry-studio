@@ -35,6 +35,7 @@ import { dispatchWork, listWorkTargets } from '@main/ai/agentSession/coordinator
 import { readProjectBrief } from '@main/ai/agentSession/coordinatorProjects'
 import { listParentAssignments, replyToParent } from '@main/ai/agentSession/coordinatorReply'
 import { createTrustedTurn, mayDispatchScheduledWork } from '@main/ai/agentSession/paAccess'
+import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
@@ -480,6 +481,18 @@ describe('private schedule coordinator receipts', () => {
     const progress = await replyToParent(turn, { message: 'In progress', final: false })
     expect(eligibleScheduledRunTx(dbh.db, f.sessionId)).toBeNull()
     f.check(progress.deliveryId)
+    const reply = createCoordinatorTools(true).find((tool) => tool.name === 'reply')!
+    const report = await reply.execute(
+      turn,
+      { message: 'In progress', final: false, needs_attention: true },
+      new AbortController().signal
+    )
+    expect(JSON.parse(report.output)).toMatchObject({
+      reported: true,
+      message_id: progress.deliveryId,
+      attention_queued: false
+    })
+    expect(eligibleScheduledRunTx(dbh.db, f.sessionId)).toBeNull()
     expect(f.receipt(progress.deliveryId)?.delivery?.projectEvent?.startId).toBe(start.id)
     const done = { message: 'Verified', final: true, outcome: 'success' as const }
     const final = await replyToParent(turn, done)

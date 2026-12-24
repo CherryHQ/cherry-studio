@@ -640,8 +640,9 @@ use `cancel_work` on its own directly assigned work. A global cancellation
 can reach the current children of a project assignment. Direct project
 input stays in its workspace. Both roots
 can answer their own users with text, files, UI or navigation links.
-A project handling a delegation reports exclusively through `reply`. It can
-assign only the default worker in that workspace. Custom Agents, ordinary
+A project handling a delegation reports exclusively through `reply`.
+New work inherits the project, so `dispatch_work` can omit `workspace_id`.
+The project can assign only the default worker in that workspace. Custom Agents, ordinary
 sessions, worktrees, other projects and child threads are outside that
 delegation. [Scheduled runs](#personal-assistant-managed-plans) have their
 own dispatch restrictions.
@@ -757,6 +758,18 @@ revision and an `assistant_assignment` row. The start records the original
 reply anchor, project revision and acceptance criteria. Consuming the
 start releases the runtime turn. A later worker result can wake the same
 project session to decide what to report.
+
+For routine progress, use `reply` with `final: false`. Main records the
+update as `consumed` without a pending turn, even after restart. Set
+`needs_attention: true` only when the owner must decide or unblock work
+now. The result includes `attention_queued` for this request. Private
+schedules record progress and return `false` without waking the owner.
+Recorded updates do not move the conversation head. The final report
+retires unclaimed requests for help on that assignment. It does not interrupt
+a turn that has already claimed one. While a user-initiated project assignment is
+open, the owner can call `list_work` with its `work_id` to answer a status
+question. The matching `work[].progress` contains `message_id` and `message`
+if the latest update passes verification. An unfiltered listing omits progress.
 
 An unqualified `reply` requires one unambiguous target. Otherwise select
 the `assignment_id` from the reminder or `list_work`. It is the original
@@ -952,11 +965,20 @@ so a model-facing output limit cannot truncate the public file list.
 For a simple direct question, the first call to the built-in
 `mcp__workspace__send_to_user` carries the complete answer in `message`,
 even when the user rules out external tools. If no action remains,
-`end_turn: true` lets Pi finish without another generation. Main honors
-this flag only for a successful `answer` (the default kind) in an
-interactive root turn with one placed input and one call in the current
-tool batch. Progress, notices, errors, background reports and dispatches
-cannot end the turn this way. A queued input retains its normal handling.
+`end_turn: true` lets Pi finish after a successful call without another
+generation. The root turn must have one placed input and the current batch
+must contain just that call. Main checks the tool result and input binding.
+
+- `send_to_user` must declare an `answer` (the default kind) for the current
+  input. In a background turn, Main must verify a successful receipt with
+  a work ID and confirm that this turn owns its delivery.
+- A project can use `reply` with `final: true` and `outcome: "success"` on the
+  current input’s own assignment, including when handling its last child
+  receipt. Reporting on another assignment leaves the turn open.
+
+Scheduled runs and their delegated assignments, progress, notices, errors
+and dispatches cannot end the turn this way. A queued input retains its
+normal handling.
 
 Main binds the source input and file references to each declaration.
 Pi commits the result on the original tool part. The public view reads
@@ -1417,7 +1439,11 @@ input binding lock. Deleting a product record does not rewind native history.
 Only safe deliverables are copied: terminal text and managed file references. Reasoning, tool
 calls/results, approval state, hidden prompts, and unmanaged local paths are not result content.
 
-The target Agent never calls a reply tool. Runtime finalization derives the destination from the
+A worker on a `completion` request returns its final answer automatically.
+For PA work, a host-authored English reminder tells the worker to put the
+result in that answer and avoid searching or contacting other sessions to
+report back. It includes no sender or session IDs.
+Runtime finalization derives the destination from the
 accepted request's immutable sender Session, preventing model-authored reply spoofing.
 
 ### Acceptance, execution, and finalization

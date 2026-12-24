@@ -50,7 +50,7 @@ import { KeyedMutex } from '@shared/utils/async'
 import { publishCoordinatorDelivery } from './coordinatorEvents'
 import { assertMaterialReader } from './coordinatorMaterialAccess'
 import { selectedProjectTx } from './coordinatorProjects'
-import { closeCancelledAssignment, listParentAssignments } from './coordinatorReply'
+import { closeCancelledAssignment, latestProjectProgressTx, listParentAssignments } from './coordinatorReply'
 import {
   assertCoordinatorTurn,
   assertScheduledDispatchTx,
@@ -708,12 +708,15 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string) {
       }))
       if (results?.length) files.set(work.deliveryId, new Set(results.map((file) => file.file_entry_id)))
       const receipt = workId ? publications.workReceiptTx(db, work) : undefined
+      const progress =
+        workId && assignment && !assignment.outcome && !privateSource ? latestProjectProgressTx(db, work) : undefined
       const assignmentStatus = assignment?.outcome ? 'consumed' : status === 'accepted' ? 'accepted' : 'delivering'
       const blocked = card?.status === 'blocked'
       const outcome = assignment ? assignment.outcome : card?.status === 'cancelled' ? 'interrupted' : delivery?.outcome
       return [
         {
           ...workIdentity(work),
+          ...(progress && { progress }),
           ...(receipt && {
             receipt: { message_id: receipt.messageId, outcome: receipt.outcome, message: receipt.message }
           }),

@@ -5,6 +5,7 @@ import type { Cursor, HookApi, LiveState } from '@earendil-works/pi-durable'
 import { application } from '@application'
 import { assistantDeclarationTools, readDeclaration } from '@data/services/assistantDeclarations'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
 import { mayRequestPlanDelivery } from '@main/ai/agents/paScheduleSettlement'
@@ -122,6 +123,30 @@ export function createDurableCoordinatorTools(
     return mayDispatchScheduledWork(tx, origin, name)
   }
 
+  function canEndTurn(origin: TrustedTurn, headless: boolean, name: string, args: Record<string, unknown>) {
+    if (!headless) return name === 'send_to_user'
+    if (origin.scheduledRun) return false
+    const { sessionId, sourceRef, turnRef } = origin
+    if (name === 'reply' && args.final === true && args.outcome === 'success') {
+      const tx = application.get('DbService').getDb()
+      const assignment = personalAssistantService.projectTurnTx(tx, sessionId, sourceRef, turnRef)
+      // A scheduled assignment runs on the project root without the original schedule turn.
+      return (
+        !!assignment &&
+        (args.assignment_id === undefined || args.assignment_id === assignment.parent.deliveryId) &&
+        assistantWorkService.isPublicTx(tx, assignment.parent)
+      )
+    }
+    if (name !== 'send_to_user') return false
+    const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, sourceRef)
+    return (
+      receipt?.status === 'delivering' &&
+      receipt.turnRef === turnRef &&
+      !!receipt.workRef &&
+      receipt.outcome === 'success'
+    )
+  }
+
   async function trustedTurn<Permission extends object>(
     api: DurableNativeRead,
     context: Context,
@@ -147,8 +172,8 @@ export function createDurableCoordinatorTools(
       })
       if (!origin) return
       // Count the native inputs before filtering for tool eligibility. Other placed inputs still need their turn.
-      const onlyDirectCall = !turn.identity.headless && turn.inputCount === 1 && turn.toolCount === 1
-      return { origin, onlyDirectCall }
+      const singleCall = turn.inputCount === 1 && turn.toolCount === 1
+      return { origin, singleCall, headless: turn.identity.headless }
     } catch (error) {
       context.abortSignal?.throwIfAborted()
       logger.warn('Failed to verify the coordinator input', { error })
@@ -191,21 +216,22 @@ export function createDurableCoordinatorTools(
           if (!trusted || approval.isDisabled(name) || approval.getInteractionState().readonlyEventTurn)
             throw new Error(UNAVAILABLE)
           if (typeof trusted === 'string') throw new Error(trusted)
-          const { origin, onlyDirectCall } = trusted
+          const { origin, singleCall, headless } = trusted
           if (!mayUseTool(origin, tool, args.action)) throw new Error(UNAVAILABLE)
           const approvedWork = await api.memo<string>(APPROVED_WORK_MEMO, context)
           if (approvedWork && tool.describeApproval?.(origin, args).identity !== approvedWork)
             throw new Error(POLICY_CHANGED)
           const signal = context.abortSignal ?? new AbortController().signal
+          const requestedEnd = singleCall && args.end_turn === true && canEndTurn(origin, headless, tool.name, args)
           const result = approvedWork
             ? await tool.execute(origin, args, signal, approvedWork)
             : await tool.execute(origin, args, signal)
+          const declaration =
+            requestedEnd && !result.isError && tool.name === 'send_to_user' ? readDeclaration(result.output) : undefined
           const terminate =
-            onlyDirectCall &&
-            tool.name === 'send_to_user' &&
-            args.end_turn === true &&
+            requestedEnd &&
             !result.isError &&
-            readDeclaration(result.output)?.kind === 'answer'
+            (tool.name === 'reply' || (declaration?.kind === 'answer' && declaration.sourceId === origin.sourceRef))
           return {
             output: [{ type: 'text', text: result.output }],
             isError: result.isError === true,

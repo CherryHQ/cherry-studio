@@ -36,8 +36,12 @@ export function buildCoordinatorReminder(facts: readonly CoordinatorFact[]): str
         if (!validId(fact.workId) || !validRevision(fact.revision)) break
         const work = `work_id="${fact.workId}" revision="${fact.revision}"`
         if (fact.kind === 'work') lines.add(`  <work ${work} />`)
-        else if (validId(fact.inputId) && validId(fact.assignmentId))
+        else if (validId(fact.inputId) && validId(fact.assignmentId)) {
           lines.add(`  <assignment input_id="${fact.inputId}" assignment_id="${fact.assignmentId}" ${work} />`)
+          lines.add(
+            '  New work inherits this project. Use dispatch_work directly unless you need more information. Report verified results to your coordinator via reply.'
+          )
+        }
         break
       }
       case 'result':

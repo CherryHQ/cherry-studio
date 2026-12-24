@@ -71,7 +71,7 @@ export function wrapAgentSessionDeliveryContent(message: AgentSessionMessageEnti
 
   const boundary = randomUUID().replaceAll('-', '')
   const scheduledRun = message.delivery.scheduledRun
-  const deliveryTurnContext = message.delivery.coordinated ? undefined : buildDeliveryTurnContextText(message.delivery)
+  const deliveryTurnContext = buildDeliveryTurnContextText(message.delivery)
   const context = JSON.stringify(
     message.delivery.coordinated
       ? {

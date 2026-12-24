@@ -96,6 +96,10 @@ function toolFailure(error: unknown) {
 }
 
 const id = z.string().min(1).max(256)
+const endTurn = z
+  .boolean()
+  .optional()
+  .describe('Set true on the last successful answer or final report only when nothing remains to do in this turn.')
 const input_id = id.optional().describe('The input message ID. Required when multiple inputs share this turn.')
 const resultAttachments = z
   .array(z.strictObject({ delivery_id: id, file_entry_id: id }))
@@ -140,8 +144,10 @@ const dispatch = z.strictObject({
     ),
   ...workVersion,
   agent_id: id.optional().describe('Explicitly requested agent. Omit to use Cherry Assistant.'),
-  session_id: id.optional().describe('An eligible existing session for this request.'),
-  workspace_id: id.optional().describe('Requested working location. Omit for a separate private directory.'),
+  session_id: id.optional().describe('An eligible existing session, only for an explicit target.'),
+  workspace_id: id
+    .optional()
+    .describe('Omit to inherit the current project. New work outside a project defaults to a private directory.'),
   environment_id: id.optional().describe('Requested active worktree in this workspace.'),
   new_worktree: z
     .literal(true)
@@ -433,7 +439,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
     ...createCoordinatorHistoryTools(tool),
     tool(
       'list_work',
-      'Find authorized work, selected-input attachment labels, result files and available targets. Reuse known IDs. Specify work_id to inspect one item. Never guess a recipient.',
+      'Find authorized work, selected-input attachment labels, result files and available targets. Reuse known IDs. Specify work_id to inspect one item and its latest progress. Never guess a recipient.',
       z.strictObject({ input_id, work_id: id.optional() }),
       (origin, args) =>
         !args.input_id && (origin.sourceRefs?.length ?? 0) > 1
@@ -460,12 +466,19 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
     ),
     tool(
       'reply',
-      'Report to the assigning coordinator. A progress update leaves the assignment open. Send one final outcome only after checking the result. Use list_work to disambiguate assignments.',
+      'Report to the assigning coordinator. Routine progress is recorded without waking the owner. Send one final outcome only after checking the result. Use list_work to disambiguate assignments.',
       z.strictObject({
         input_id,
         assignment_id: id.optional(),
         message: z.string().trim().min(1),
         final: z.boolean(),
+        needs_attention: z
+          .boolean()
+          .optional()
+          .describe(
+            'For non-final reports only. Request a decision or help now. Private schedules record progress without waking the owner.'
+          ),
+        end_turn: endTurn,
         outcome: z.enum(['success', 'partial', 'failed', 'cancelled']).optional(),
         attachments: resultAttachments
       }),
@@ -475,7 +488,8 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
           reported: true,
           final: args.final,
           assignment_id: receipt.assignmentId,
-          message_id: receipt.deliveryId
+          message_id: receipt.deliveryId,
+          attention_queued: receipt.attentionQueued
         }
       }
     ),
@@ -486,12 +500,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
         input_id,
         message: z.string().trim().min(1),
         kind: z.enum(['answer', 'progress', 'notice']).optional(),
-        end_turn: z
-          .boolean()
-          .optional()
-          .describe(
-            'Set true only for a final direct answer when no other action remains. Progress and notices never end the turn.'
-          ),
+        end_turn: endTurn,
         covered_delivery_ids: z
           .array(id)
           .min(1)

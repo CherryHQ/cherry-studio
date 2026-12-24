@@ -31,6 +31,9 @@ describe('buildCoordinatorReminder', () => {
       '<result input_id="m9" work_id="w8" revision="1" delivery_id="r4" status="completed" />',
       '<request input_id="w5" />'
     ])
+    expect(output).toContain('dispatch_work')
+    expect(output).toContain('reply')
+    expect(buildCoordinatorReminder([result])).not.toContain('reply')
     expect(output).not.toContain(result.summary)
   })
 

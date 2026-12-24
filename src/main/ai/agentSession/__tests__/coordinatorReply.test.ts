@@ -27,8 +27,10 @@ import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 
 import { coordinateProject } from '../coordinatorAssignments'
 import { dispatchWork, cancelWork, listWorkTargets } from '../coordinatorDispatch'
+import { onCoordinatorEvent } from '../coordinatorEvents'
 import { claimMissingResponses } from '../coordinatorPublication'
 import { listParentAssignments, replyToParent } from '../coordinatorReply'
+import { coordinatorService } from '../CoordinatorService'
 import { assertCoordinatorReceipt, readCoordinatorFacts, type TrustedTurn } from '../paAccess'
 describe('scoped project replies', () => {
   const dbh = setupTestDatabase()
@@ -257,10 +259,11 @@ describe('scoped project replies', () => {
     expect(state(b.deliveryId)?.outcome).toBeNull()
     expect(replies().map((row) => row.deliveryInReplyTo)).toEqual([null, a.deliveryId])
     expect(latest.sourceRef).not.toBe(origin.sourceRef)
-    expect(pa.readCoordinatorReceipt(host.sessionId, info.deliveryId)).toMatchObject({
-      kind: 'progress',
-      requestId: a.deliveryId
+    expect(messages.getSessionMessage(host.sessionId, info.deliveryId).delivery).toMatchObject({
+      status: 'consumed',
+      projectEvent: { kind: 'progress', startId: a.deliveryId }
     })
+    expect(listWorkTargets(latest, a.workRef).visible.work[0]).not.toHaveProperty('progress')
     expect(pa.readCoordinatorReceipt(host.sessionId, end.deliveryId)).toMatchObject({
       kind: 'final',
       requestId: a.deliveryId
@@ -658,12 +661,112 @@ describe('scoped project replies', () => {
     expect(replies()).toHaveLength(1)
   })
 
+  it('keeps the active head and the next receipt branch stable during a routine update', async () => {
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const start = seedCoordinatorTurn(dbh.db, project).receive(a.deliveryId)
+    messages.selectBranch(host.sessionId, origin.turnRef)
+    const alert = await replyToParent(start, { ...progress, needs_attention: true })
+    expect(messages.captureHead(host.sessionId)).toBe(alert.deliveryId)
+    const silent = await replyToParent(start, { final: false, message: 'Checking the next file' })
+    expect(messages.captureHead(host.sessionId)).toBe(alert.deliveryId)
+    expect(messages.branchTip(host.sessionId, alert.deliveryId)).toBe(alert.deliveryId)
+    const final = await replyToParent(start, done)
+    expect(messages.captureHead(host.sessionId)).toBe(final.deliveryId)
+    expect(messages.branchTip(host.sessionId, origin.turnRef)).toBe(final.deliveryId)
+    expect(messages.sharesBranch(host.sessionId, silent.deliveryId, final.deliveryId)).toBe(false)
+    const history = messages.listSessionMessages(host.sessionId).items
+    expect(history.find((row) => row.id === final.deliveryId)?.siblings).toEqual([final.deliveryId])
+  })
+
+  it('keeps routine progress out of recovery and wakes the owner once for an explicit request', async ({
+    onTestFinished
+  }) => {
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const start = seedCoordinatorTurn(dbh.db, project).receive(a.deliveryId)
+    const events: string[] = []
+    const subscription = onCoordinatorEvent((event) => {
+      if (event.kind === 'receipt' && event.sessionId === host.sessionId) events.push(event.ref)
+    })
+    onTestFinished(() => subscription.dispose())
+    const update = { final: false, message: 'Blocked on the last check' }
+    const silent = await replyToParent(start, update)
+    expect(await replyToParent(start, { ...update, needs_attention: false })).toEqual(silent)
+    expect(messages.listRecoverableSessionDeliveries(host.sessionId)).toEqual([])
+    expect(events).toEqual([])
+    expect(() => pa.assertCoordinatorClaimTx(dbh.db, host.sessionId, silent.deliveryId)).toThrow()
+    const request = { ...update, needs_attention: true }
+    const reply = findTool('reply')
+    const signal = new AbortController().signal
+    const alert = await reply.execute(start, request, signal)
+    const { message_id, attention_queued } = JSON.parse(alert.output)
+    expect(attention_queued).toBe(true)
+    expect(message_id).not.toEqual(silent.deliveryId)
+    expect(await reply.execute(start, request, signal)).toEqual(alert)
+    expect(messages.listAcceptedSessionDeliveries(host.sessionId).map((m) => m.id)).toEqual([message_id])
+    expect(events).toEqual([message_id])
+    const result = { ...done, message: update.message }
+    const final = await replyToParent(start, { ...result, needs_attention: false })
+    expect(await replyToParent(start, { ...result, needs_attention: true })).toEqual(final)
+    expect(events).toEqual([message_id, final.deliveryId])
+    messages.selectBranch(host.sessionId, final.deliveryId)
+    const accepted = messages.listAcceptedSessionDeliveries(host.sessionId)
+    expect(coordinatorService.nextReceiptTx(dbh.db, host.sessionId, accepted)?.id).toBe(final.deliveryId)
+    expect(messages.listRecoverableSessionDeliveries(host.sessionId).map((m) => m.id)).toEqual([final.deliveryId])
+    expect(messages.getSessionMessage(host.sessionId, message_id).delivery).toMatchObject({
+      status: 'consumed',
+      projectEvent: { kind: 'progress', startId: a.deliveryId }
+    })
+  })
+
+  it('retires only unclaimed requests for the assignment that closed', async () => {
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const b = await coordinateProject(origin, { ...reserve(2), acceptance: risksAcceptance })
+    const projectHost = seedCoordinatorTurn(dbh.db, project)
+    settle(projectHost.receive(b.deliveryId))
+    const start = projectHost.receive(a.deliveryId)
+    const request = { ...progress, needs_attention: true, assignment_id: a.deliveryId }
+    const current = await replyToParent(start, request)
+    const active = host.receive(current.deliveryId)
+    const pending = await replyToParent(start, { ...request, message: 'Still waiting' })
+    const sibling = await replyToParent(start, { ...request, assignment_id: b.deliveryId })
+    const final = await replyToParent(start, { ...done, assignment_id: a.deliveryId })
+    expect(messages.getSessionMessage(host.sessionId, current.deliveryId).delivery).toMatchObject({
+      status: 'delivering',
+      turnRef: active.turnRef
+    })
+    expect(messages.getSessionMessage(host.sessionId, pending.deliveryId).delivery?.status).toBe('consumed')
+    expect(messages.listAcceptedSessionDeliveries(host.sessionId).map((m) => m.id)).toEqual([
+      sibling.deliveryId,
+      final.deliveryId
+    ])
+  })
+
+  it('shows only the latest verified progress on an explicit work lookup', async () => {
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const b = await coordinateProject(origin, { ...reserve(2), acceptance: risksAcceptance })
+    const start = seedCoordinatorTurn(dbh.db, project).receive(a.deliveryId)
+    await replyToParent(start, { ...progress, assignment_id: a.deliveryId })
+    const latest = await replyToParent(start, { message: 'Second pass', final: false, assignment_id: a.deliveryId })
+    const next = host.next('status', 'How is the report coming along?')
+    expect(listWorkTargets(next).visible.work.some((row) => 'progress' in row)).toBe(false)
+    expect(listWorkTargets(next, b.workRef).visible.work[0]).not.toHaveProperty('progress')
+    const lookup = () => listWorkTargets(next, a.workRef).visible.work[0]
+    expect(lookup()).toMatchObject({ progress: { message_id: latest.deliveryId, message: 'Second pass' } })
+    expect(lookup()).not.toHaveProperty('receipt')
+    dbh.db.update(inputs).set({ deliverySenderSessionId: host.sessionId }).where(eq(inputs.id, latest.deliveryId)).run()
+    expect(lookup()).not.toHaveProperty('progress')
+  })
+
   it('never upgrades an internal progress event to a public completion or repeats a closed outcome', async () => {
     const origin = begin()
     const a = await coordinateProject(origin, reserve())
     const owner = seedCoordinatorTurn(dbh.db, project)
     const start = owner.receive(a.deliveryId)
-    const info = await replyToParent(start, progress)
+    const info = await replyToParent(start, { ...progress, needs_attention: true })
     const event = host.receive(info.deliveryId)
     expect(claimMissingResponses([event])).toEqual([])
     await expect(publishToUser(event, { message: 'Complete' })).rejects.toThrow()

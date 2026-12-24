@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import { and, eq, isNull, or, sql } from 'drizzle-orm'
+import { and, desc, eq, isNull, or, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import {
@@ -27,6 +27,7 @@ import {
   coordinatorResultFilePartsTx,
   hasMaterialFileRefTx,
   readMaterialFileEntryTx,
+  readMaterialPartsTx,
   recordCoordinatorArtifactsTx
 } from '@data/services/assistantMaterials'
 import { projectWorkTitleTx } from '@data/services/AssistantPublicationService'
@@ -43,6 +44,7 @@ export type ParentReply = {
   assignment_id?: string
   message: string
   final: boolean
+  needs_attention?: boolean
   outcome?: NonNullable<AssistantAssignmentRow['outcome']>
   attachments?: readonly ResultAttachment[]
 }
@@ -206,6 +208,25 @@ function returnFilesTx(
   )
 }
 
+export function latestProjectProgressTx(tx: DbOrTx, work: AssistantWorkRow) {
+  const row = tx
+    .select({ id: inputs.id })
+    .from(inputs)
+    .where(
+      and(
+        eq(inputs.sessionId, work.ownerSessionId),
+        sql`json_extract(${inputs.delivery}, '$.projectEvent.kind') = 'progress'`,
+        sql`json_extract(${inputs.delivery}, '$.projectEvent.startId') = ${work.deliveryId}`
+      )
+    )
+    .orderBy(desc(inputs.createdAt), desc(inputs.id))
+    .limit(1)
+    .get()
+  if (!row || !pa.verifyProjectProgressTx(tx, work, row.id)) return
+  const [part] = readMaterialPartsTx(tx, work.ownerSessionId, row.id)
+  return part?.type === 'text' ? { message_id: row.id, message: part.text } : undefined
+}
+
 function reportTx(
   tx: DbOrTx,
   work: AssistantWorkRow,
@@ -216,6 +237,7 @@ function reportTx(
   origin?: TrustedTurn
 ) {
   const kind = input.final ? 'final' : 'progress'
+  const needsAttention = !input.final && input.needs_attention === true
   const message = input.message.trim()
   if (
     !message ||
@@ -232,7 +254,9 @@ function reportTx(
         startId,
         message,
         input.outcome,
-        input.attachments?.map((file) => [file.delivery_id, file.file_entry_id]) ?? []
+        input.attachments?.map((file) => [file.delivery_id, file.file_entry_id]) ?? [],
+        // Preserve existing fingerprints while allowing an identical update to request help.
+        ...(needsAttention ? ['needs_attention'] : [])
       ])
     )
     .digest('base64url')
@@ -285,7 +309,13 @@ function reportTx(
     senderMessageId,
     receiverSessionId: work.ownerSessionId,
     parentId,
-    projectEvent: { kind, startId, sourceId, fingerprint },
+    projectEvent: {
+      kind,
+      startId,
+      sourceId,
+      fingerprint,
+      ...(!input.final && !needsAttention && { recordOnly: true as const })
+    },
     ...(input.final && { inReplyTo: startId }),
     parts: [{ type: 'text', text: message }, ...files]
   })
@@ -296,6 +326,7 @@ function reportTx(
       .where(and(eq(assignments.deliveryId, startId), isNull(assignments.outcome)))
       .run()
     if (written.changes !== 1) unavailable()
+    messages.retirePendingProjectProgressTx(tx, work.ownerSessionId, work.sessionId, startId)
   }
   return { result: receipt(notice.id), notice }
 }
@@ -303,7 +334,7 @@ function reportTx(
 function publish(report: ReturnType<typeof reportTx>) {
   if (report.notice) {
     messages.publishDeliveryChanges([report.notice])
-    publishCoordinatorDelivery('receipt', report.notice)
+    if (!report.notice.delivery?.projectEvent?.recordOnly) publishCoordinatorDelivery('receipt', report.notice)
   }
   return report.result
 }
@@ -333,9 +364,13 @@ export async function replyToParent(origin: TrustedTurn, input: ParentReply) {
       !input.final
     )
       unavailable()
-    return reportTx(tx, match.work, match.obligation, origin.sourceRef, origin.turnRef, input, origin)
+    // Private schedules already own their wake-up policy. Reuse the same progress record on a retry.
+    const attentionQueued = !input.final && input.needs_attention ? match.publicSource : undefined
+    const effective = attentionQueued === false ? { ...input, needs_attention: false } : input
+    const report = reportTx(tx, match.work, match.obligation, origin.sourceRef, origin.turnRef, effective, origin)
+    return { ...report, attentionQueued }
   })
-  return publish(report)
+  return { ...publish(report), attentionQueued: report.attentionQueued }
 }
 
 export function closeFailedProjectStartTx(tx: DbOrTx, work: AssistantWorkRow, assignment: AssistantAssignmentRow) {

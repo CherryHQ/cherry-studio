@@ -55,8 +55,10 @@ export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
       kind: z.enum(['progress', 'final', 'review']),
       startId: z.string().min(1),
       sourceId: z.string().min(1),
-      fingerprint: z.string().min(1)
+      fingerprint: z.string().min(1),
+      recordOnly: z.literal(true).optional()
     })
+    .refine((event) => !event.recordOnly || event.kind === 'progress')
     .optional(),
   scheduledRun: AgentSessionScheduledRunSchema.optional(),
   sender: AgentSessionDeliveryIdentitySchema,

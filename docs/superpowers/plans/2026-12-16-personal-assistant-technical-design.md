@@ -734,7 +734,7 @@ older summaries with newer instructions and mark unknown outcomes clearly.
 | `agent_list`、`session_list`、`session_search`、`session_read`、`session_deliveries` | 按当前授权发现、核对和读取。返回标题、范围、少量证据、版本和本轮可验证引用。先用上下文，缺信息再查 |
 | `dispatch_work` | 总管向 Worker 下达一份指令。创建、续接或显式转交沿用既有 Session 与 Delivery 能力。附件单独选择，不能替换正文。普通会话的 `session_create`、`session_send`、`agent_delegate` 保留原契约 |
 | `coordinate_project` | 全局总管委派项目决策，Main 绑定原始请求及项目主会话，模型仅补充分工和验收要求。项目总管可派给本项目 Worker |
-| `reply`、`send_to_user`（新增） | 前者只向直接委派者汇报，后者只向本次允许的用户入口交付。只有直接答复可用 `end_turn: true` 请求提前结束。`session_send.reply` 是传输策略 |
+| `reply`、`send_to_user`（新增） | 前者只向直接委派者汇报，后者只向本次允许的用户入口交付。单条成功交付的答复和面向上级的已核实成功终报可用 `end_turn: true` 请求结束。`session_send.reply` 是传输策略 |
 | `cron`、`delegation_cancel` | 计划工具保留现有时间参数和编辑行为。`delegation_cancel` 沿用其原生委派范围。普通跨会话投递按原请求取消，见第 7 节 |
 
 ```ts
@@ -1165,6 +1165,32 @@ flowchart LR
 
 例如用户只要求写一份周报。Main 持久化派工，调度接收方，工作卡显示已受理。Pi 将受理结果交回当前模型循环，允许一次自然收尾。无需轮询 `list_work`、向用户另发已受理消息或调用独立的让出工具。**受理只更新工作状态，不单独唤醒上级。** Worker 结束后，结果由 Delivery 送回直接请求方。若经项目总管转派，项目总管用 `reply` 向上级汇报有用进展、阻塞或最终结果。子项或必要回执仍在途中时，不得提前调用 `reply(final: true)`。沿途的工具审批仍走[原入口](#pa-approval-runtime)。
 
+<a id="pa-recursive-return"></a>
+
+#### 递归委派的回传、唤醒与结束
+
+**依据。** 在 `1390d8d66c` 上，用户要求全局总管经项目总管派一个独立会话核算 16 个已关闭问题和 4 个剩余问题。真实 DeepSeek-Flash 的 17 次请求分别来自全局总管 7 次、项目总管 6 次、Worker 4 次。按动作拆分，核心工作占 6 次，工具后收尾占 4 次，项目内再次查询目标、两级进度和上级处理进度共 4 次，Worker 搜索工具和两次被拒的会话查询占 3 次。两次 `list_work` 都在派工前。原始记录没有完整的派工正文，无法确定当时模型选择工具的动机。相同构建的脚本复演分别用 10、14、17 次请求完成相同的最终交付，不能把其中的最低次数当作生产指标。
+
+| 固定两级总管，使用全新 DeepSeek Worker | 未补充回传说明 | 明确最终正文会自动回传 |
+| --- | --- | --- |
+| 只要求核算 | 1、1、1、1、1 | 1、1、1、1、1 |
+| 核算并汇报给项目总管 | 16、10、11、10、12 | 1、1、1、1、1 |
+
+每格五个会话，数字仅统计 Worker 请求。补充说明由实验脚本写入任务正文。20 份结果均正确，两个真实模型批次均在数据落盘后遇到 Electron 退出超时。59 次降至 5 次是特定措辞下的观察，系统提醒的效果须单独验证。
+
+**实施复核。** 将自动回传说明放到宿主生成的英文提醒中，沿用“核算后汇报给项目总管”的正文，不在派工参数里再加说明。五个新的 DeepSeek-Flash 工作会话分别用了 1、1、2、1、1 次请求，均正确交回结果。其中一次搜索了工具，没有联系其他会话。与原实验不同，本轮每次使用独立资料库，五次均正常退出。
+
+两级总管也使用真实模型时，同题在中间构建用了 10 次请求，最终构建用了 8 次。最终样本里全局先查项目再派工，项目直接委派，Worker 一次回传，两个终局工具都成功结束本轮。按原始用量记录，用户看到最终答复的时间从前述样本的 36.32 秒变为 21.97 秒。它们是不同时间的独立观测，工具选择和进度不同，不能据此推算普遍的延迟降幅。
+
+脚本固定相同的两层派工时，精简路径从 10 次变为 8 次。保留两级进度和项目内查询时，从 14 次变为 11 次。改为需要立即处理的进度时为 12 次，增加的一次是上级处理该求助。应分别观察执行结果、是否唤醒、工具成功且已提交、是否需要继续推理，不能只以总请求数验收。
+
+**协作规则。** 由运行时说明哪些事已由系统代办，模型只在需要判断或交付时介入。派工、传回结果、唤醒上级和结束当前回合各有独立的条件。
+
+1. 工作会话收到需要自动回传的委派时，主进程在可信区域附加固定英文提醒。Worker 将结果写进最终正文，Delivery 自动交给请求者，无需查找或联系收件人。不能把说明套在上行回执、项目委派或计划通知上，不向工作会话暴露发送方身份。
+2. 项目总管接手上级委派时继承项目范围，可直接派出新工作。只在缺少事实时查询，不为确定自己的项目或等待结果反复查状态。它用 `reply` 向委派者报告，工作会话的自动回传规则不适用于它。
+3. 例行进展持久化为 `projectEvent.recordOnly`，不进入推理队列、不移动会话头。需要决策时用 `needs_attention: true` 请求上级处理。若终报先到，撤下同一委派尚未领取的求助，保留已经开始的处理。私有计划遵循原有唤醒策略。用户可见进度、真实审批和提问沿用原有入口。运行时不根据正文猜测是否阻塞。
+4. 对单输入、单工具、成功发布的最终文字答复，以及成功向上级报告终局的 `reply`，模型可明确请求 `end_turn: true`。允许单个已核实的成功回执在交付后结束。进度、通知、失败、部分结果、定时任务和多输入仍走原生收尾。队列中的追加输入不能丢失，派工受理本身仍不强制中止回合。
+
 #### 已确认 · 支持批量委派
 
 单项工作可以单独派，多项独立工作可以一次提交。全局总管可以把周报交给项目总管，同时把简历翻译交给工作会话。项目总管在自己的范围内也可以一次派出多项工作。每项有独立的接收方、指令、附件和受理结果。**批量决定怎样派出，联合交付决定怎样汇报。** 只有用户明确要求一起交付时才使用 `group.items`，批量本身不增加一份任务计划。
@@ -1173,7 +1199,7 @@ flowchart LR
 
 #### 分支实现 · 整批受理后的回合边界
 
-一条用户消息可以同时提出多个要求。一次工具调用全部成功，只能说明该次提交的工作均已受理。Main 无法据此判断该消息的其他要求是否已处理。两种派工工具都不向 Pi 请求终止。`end_turn` 仅用于[已完成的直接答复](#pa-declarative-result)。
+一条用户消息可以同时提出多个要求。一次工具调用全部成功，只能说明该次提交的工作均已受理。Main 无法据此判断该消息的其他要求是否已处理。两种派工工具都不向 Pi 请求终止。`end_turn` 的适用范围见[回传与结束条件](#pa-recursive-return)。
 
 | 场景 | 当前总管的行为 |
 | --- | --- |
@@ -1514,8 +1540,9 @@ Main 根据当前授权提供可核实的记录。总管优先使用已有上下
 
 ```text
 For a simple direct question, call mcp__workspace__send_to_user first.
-Put the complete answer in message. Set end_turn: true only for one direct
-input with no actions left. Answer immediate questions before delegating.
+Put the complete answer in message. Answer immediate questions before
+delegating. Only request end_turn on a final answer or successful final
+report for a single input with no actions left.
 
 Keep one owner for each independently revisable outcome. Delegate work
 that needs tracking or delivery to a work session. Resume it for revisions.
@@ -1590,7 +1617,7 @@ A draft or an attempted tool call alone does not establish delivery.
 
 **直接用户对话采用方案 C。** `send_to_user` 校验后声明一段面向原入口的文本，正文沿用工具输入。结果携带 Main 已核实的输入归属与类别。以 Pi 提交该次工具的成功结果为生效点，复用 Cherry 的消息持久化与投影，不再另写一份正式答复正文。声明生效、界面展示和用户已读是三个不同事实。模型可以不填单输入回合的 `input_id`，后续 Steer 不改变已提交内容的归属。
 
-- **单次直接答复。** 用户禁止外部工具时仍可使用内置的 `mcp__workspace__send_to_user`。简单问题第一次调用就按指定格式把完整答案放入 `message`。若只有一条直接输入，且本轮没有待办，同时传 `end_turn: true`。还有派工或其他动作时省略此字段。[Pi 适配器](../../../src/main/ai/runtime/piDurable/durableCoordinatorTools.ts)仅在交互根线程本轮仅收到一条输入、本批只有一次工具调用且成功声明 `answer` 时接受此请求，省去额外的收尾生成。进度、通知、失败和后台回执均不提前结束。尚未放入本轮的追加输入沿用原生队列。
+- **完成答复后结束。** 用户禁止外部工具时仍可使用内置的 `mcp__workspace__send_to_user`。简单问题第一次调用就按指定格式把完整答案放入 `message`。若只有一个输入、一项工具调用且没有其他待办，可传 `end_turn: true`。[Pi 适配器](../../../src/main/ai/runtime/piDurable/durableCoordinatorTools.ts)在正式答复成功后处理该请求。后台仅适用于当前回合负责的成功工作回执或当前公开委派的成功终报。跨委派汇报、进度、通知、定时任务、部分成功和失败都按原流程继续。尚未放入本轮的追加输入沿用原生队列。
 - **合并交付。** 未预先声明 `group.items` 时，`send_to_user` 可用 `covered_delivery_ids` 精确列出同一请求中实际覆盖的 1 至 64 个成功派工的 `delivery_id`，不能重复。例如原输入仍在处理时，已取得一项成功结果，就能在答复中关联该项。若直接回复这项回执，单项自动关联，无需清单。若同时汇总其他结果，清单必须包含当前项。只有 `answer` 能带清单。[主进程](../../../src/main/data/services/AssistantPublicationService.ts)逐项核实归属、当前版本和成功回执。已预先声明分组时无需另列，若填写则必须与整组一致。Pi 提交后才计入覆盖。后到的回执不再重复已交付的结果，同批未列出的工作不会自动计入。用户只要一份汇总就只交一份。
 - **存储与显示。** 普通消息和工具过程沿现有路径保存。Main 沿用已有的会话、来源、文件和外部出口限制。Renderer 在可读范围内复用[消息块布局](../../../src/renderer/components/chat/messages/blocks/messagePartLayouts.ts#L142)，决定展示和折叠方式。临时预览、失败的工具调用和内部收尾正文不能算作答复。重复投影同一块只显示一次。两个独立的合法声明可以内容相同，不按字符串合并。
 - **按来源检查缺答。** Pi 让出回合时逐条核对本轮实际接收的直接用户输入。只有既无已提交的公开回应又无已受理委派的输入，才可领取一次补答机会。`answer` 和 `notice` 均算回应，完整的图表或文件也可独立答复。仅有 `progress` 仍算缺答。工作回执、向上汇报和计划运行均不触发面向用户的补答。已提交的块不随之后的生成失败撤回。
@@ -1791,7 +1818,7 @@ A draft or an attempted tool call alone does not establish delivery.
 
 | 工具 | 输入 | 返回与边界 |
 | --- | --- | --- |
-| `list_work` | `input_id?`、`work_id?` | 多输入且未选来源时只返回有效输入候选。默认返回可见工作、待汇报责任、可用目标及当前输入的附件标签。工作项包含 `work_id, revision, title, status, created_at` 和获准的 `session_id, delivery_id`。指定工作时按需取已核验的回执、成果和阻塞原因。可选会话返回名称与 `session_id`。仅可查阅的项目历史不因此获得续改权限 |
+| `list_work` | `input_id?`、`work_id?` | 多输入且未选来源时只返回有效输入候选。默认返回可见工作、待汇报责任、可用目标及当前输入的附件标签。工作项包含 `work_id, revision, title, status, created_at` 和获准的 `session_id, delivery_id`。指定工作时按需取已核验的回执、成果和阻塞原因。未完成的用户项目委派可返回最新 `progress`，含 `message_id` 和 `message`。可选会话返回名称与 `session_id`。仅可查阅的项目历史不因此获得续改权限 |
 | `session_search` | `input_id?`、`query`、`session_id?`、`agent_id?`、`limit?` | 返回命中会话、消息 ID 和片段。指定会话后只查该会话。关键词用于定位候选，未命中不能证明没有相关工作 |
 | `session_read` | `input_id?`、`session_id`，可加 `work_id` 限定工作。分页用 `cursor?, limit?`，精读用 `message_id`，恢复工具结果时再带 `tool_call_id` | 返回获准分支的消息和下一页游标，或指定消息与工具结果。多份工作共用会话且范围不明时要求明确工作。锚点失效时停止，不能回退到另一分支。附件内容仍由文件工具读取 |
 
@@ -1805,7 +1832,7 @@ A draft or an attempted tool call alone does not establish delivery.
 | --- | --- | --- |
 | `dispatch_work` | `item, title, message`。新建可选 `agent_id, workspace_id, environment_id`。选已有会话用 `session_id`。续改用 `work_id + expected_revision`。可附 `attachments` | 返回下方受理凭据。续改自动定位原执行者。显式转交还需 `transfer: true` 和同工作区另一合法目标的 `session_id`。新建 Git 工作树沿用单项 `new_worktree` 和原审批 |
 | `coordinate_project` | `item, title, workspace_id, acceptance`，可加 `message, attachments`。修订同一委派时带 `work_id + expected_revision` | 返回相同字段的受理凭据，`session_id` 指项目主会话。Main 传递绑定的原请求或计划指令。项目总管按需向下派工，不能再创建下一级项目 |
-| `reply` | `assignment_id?, message, final`。进度省略 `outcome`。终报必填 `outcome`，取 `success / partial / failed / cancelled`。只有成功或部分成功的终报可通过 `attachments` 附上成果 | 返回 `reported, final, assignment_id, message_id`。唯一合法候选可省略目标，多项时返回含标题和版本的候选。进度不关闭责任，终报只记录一次。接收方由 Main 沿原路解析 |
+| `reply` | `assignment_id?, message, final`。进度省略 `outcome`，需要上级介入时加 `needs_attention: true`。当前用户委派的成功终报可传 `end_turn: true`。终报必填 `outcome`，取 `success / partial / failed / cancelled`。只有成功或部分成功的终报可通过 `attachments` 附上成果 | 返回 `reported, final, assignment_id, message_id`。明确求助时 `attention_queued` 标明是否排队，私有定时任务为 `false`。唯一合法候选可省略目标，多项时返回含标题和版本的候选。进度不关闭责任，终报只记录一次。接收方由 Main 沿原路解析 |
 | `send_to_user` | `message, kind?`，默认 `answer`，另有 `progress / notice`。仅答复可选用 [`end_turn` 或 `covered_delivery_ids`](#pa-declarative-result)。关联工作时提供 `work_id + expected_revision` | 返回 `message_id`。Pi 提交成功工具结果后文本才生效。计划运行返回 `queued: true` 等待结算。均不证明用户已读或第三方已送达 |
 | `report_artifacts` | `artifacts` 按展示顺序选择 `{ path }` 或 `{ delivery_id, file_entry_id }`，可附 `summary`，指定工作时带版本 | 直接交付时返回 `message_id, delivered`，后者是文件数量。完整清单随 Pi 的工具详情保存。受托项目通过 `reply` 汇报，计划交付沿用运行工具 |
 | `cancel_work` | `delivery_id` | 返回 `requested: true, delivery_id`，最终结果以状态为准。锁内再次核对当前工作版本、持有人和父委派。过期请求不能取消较新版本或同会话的其他工作 |

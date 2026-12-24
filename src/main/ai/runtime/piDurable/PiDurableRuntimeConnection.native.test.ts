@@ -14,6 +14,7 @@ import {
   fauxProvider,
   fauxAssistantMessage,
   type AssistantMessage,
+  type JsonObject,
   type Usage
 } from '@earendil-works/pi-ai'
 import {
@@ -1503,7 +1504,7 @@ describe('desktop Pi Durable connection', () => {
 
     it('continues until every declared joint item is accepted, then waits for results outside the loop', async () => {
       await selectCoordinator()
-      const onDelivery = await useActualProjectTools()
+      const onDelivery = await installActualProjectTools()
       const user = message('Deliver both reports together')
       const group = { items: ['Quotes', 'Sales'] }
       const jobs = group.items.map((title, index) => ({
@@ -1773,7 +1774,7 @@ describe('desktop Pi Durable connection', () => {
           .where(eq(agentWorkspaceTable.id, workspaceId))
           .run()
         await selectCoordinator()
-        const onDelivery = await useActualProjectTools()
+        const onDelivery = await installActualProjectTools()
         const registry = new PluginRegistryService()
         MockApplicationUtils.setService('PluginRegistryService', registry)
         if (decision !== 'unavailable') {
@@ -2804,12 +2805,14 @@ describe('desktop Pi Durable connection', () => {
     })
 
     it.each([
-      { registered: true, publish: false },
-      { registered: false, publish: false },
-      { registered: true, publish: true }
-    ])(
-      'never corrects a silent worker receipt or terminates its publication (registered=$registered, publish=$publish)',
-      async ({ registered, publish }) => {
+      { registered: true, publish: false, outcome: 'success', end: false, calls: 1 },
+      { registered: false, publish: false, outcome: 'success', end: false, calls: 1 },
+      { registered: true, publish: true, outcome: 'success', end: true, calls: 1 },
+      { registered: true, publish: true, outcome: 'success', end: false, calls: 2 },
+      { registered: true, publish: true, outcome: 'failed', end: true, calls: 2 }
+    ] as const)(
+      'handles a $outcome worker receipt without correction (registered=$registered, publish=$publish, end_turn=$end)',
+      async ({ registered, publish, outcome, end, calls }) => {
         await selectCoordinator()
         addDefaultAssistant()
         mocks.useActualCoordinatorTools = true
@@ -2825,7 +2828,11 @@ describe('desktop Pi Durable connection', () => {
         const reply = messages.saveMessage({
           sessionId: work.sessionId,
           parentId: work.deliveryId,
-          message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Report ready' }] } }
+          message: {
+            role: 'assistant',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: outcome === 'success' ? 'Report ready' : 'Failed' }] }
+          }
         })
         messages.linkReply(work.sessionId, [work.deliveryId], reply.id)
         dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, work.sessionId, work.deliveryId, reply.id))
@@ -2833,27 +2840,30 @@ describe('desktop Pi Durable connection', () => {
           requestSessionId: work.sessionId,
           requestMessageId: work.deliveryId,
           assistantMessageId: reply.id,
-          outcome: 'success'
+          outcome
         })
         if (!receipt) throw new Error('The worker did not generate a coordinator receipt')
         dbh.db.transaction((tx) => contexts.detachBranchTx(tx, origin.contextId))
-        const request = receipt.id
-        const publicText = 'The figures are ready.'
+        const publicText = outcome === 'success' ? 'The figures are ready.' : 'The report failed.'
         const privateText = 'Private acknowledgement of the worker receipt'
         const deliver = toolCallPart('deliver-figures', 'mcp__workspace__send_to_user', {
-          input_id: request,
+          input_id: receipt.id,
           message: publicText,
-          end_turn: true
+          kind: 'answer',
+          ...(end && { end_turn: true })
         })
         setScript([...(publish ? [assistantReply([deliver], 'toolUse')] : []), assistantReply(privateText)])
 
         const { settled } = await mainTurn(receipt, 'bypassPermissions', true)
-        expect((await settled).threw).toBeUndefined()
+        const result = await settled
+        expect(result.threw).toBeUndefined()
 
-        expect(script.calls).toHaveLength(publish ? 2 : 1)
+        expect(script.calls).toHaveLength(calls)
         const conversation = assistantPublicationService.conversation()
         if (publish) {
-          expect(findToolOutput('deliver-figures')).toMatchObject({ isError: false })
+          expect(result.finalMessage?.parts).toContainEqual(
+            expect.objectContaining({ toolCallId: 'deliver-figures', state: 'output-available' })
+          )
           expect(conversation.entries).toContainEqual(
             expect.objectContaining({ kind: 'answer', text: publicText, workRef: work.workRef })
           )
@@ -3062,7 +3072,7 @@ console.log(JSON.stringify({ visible, denied }));`
     const coordinateProjectTool = 'mcp__workspace__coordinate_project'
     const parentReplyTool = 'mcp__workspace__reply'
 
-    async function useActualProjectTools() {
+    async function installActualProjectTools() {
       mocks.useActualCoordinatorTools = true
       const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
       mocks.mcpServers.mockImplementation((...args: Parameters<typeof buildAgentMcpServers>) => {
@@ -3076,7 +3086,7 @@ console.log(JSON.stringify({ visible, denied }));`
       const workspaceId = snapshot.session.workspaceId
       await selectCoordinator()
       personalAssistantService.enableProject({ workspaceId })
-      const onDelivery = await useActualProjectTools()
+      const onDelivery = await installActualProjectTools()
       const group = { items: ['Report', 'Resume'] }
       script = respondingModel((_request, index) => {
         if (index === 1) return assistantReply([toolCallPart('group-targets', 'mcp__workspace__list_work')], 'toolUse')
@@ -3117,7 +3127,7 @@ console.log(JSON.stringify({ visible, denied }));`
       const workspaceId = snapshot.session.workspaceId
       await selectCoordinator()
       personalAssistantService.enableProject({ workspaceId })
-      const onDelivery = await useActualProjectTools()
+      const onDelivery = await installActualProjectTools()
       const text = 'Check the figures and let me know the total.'
       const acceptance = 'Return the total with a calculation.'
       const user = message(text)
@@ -3179,7 +3189,7 @@ console.log(JSON.stringify({ visible, denied }));`
       const workspaceId = snapshot.session.workspaceId
       await selectCoordinator()
       personalAssistantService.enableProject({ workspaceId })
-      const onDelivery = await useActualProjectTools()
+      const onDelivery = await installActualProjectTools()
       const text = 'Check the figures and let me know the total.'
       const assignment = 'Review the figures with a worker.'
       const acceptance = 'Return the sum and a calculation.'
@@ -3249,7 +3259,7 @@ console.log(JSON.stringify({ visible, denied }));`
             agent: { ...agentService.getAgent(project.agentId)!, model: modelId }
           }
         }
-        await useActualProjectTools()
+        await installActualProjectTools()
         addDefaultAssistant()
         const user = message('Queue the report, then cancel it.')
         recordCoordinatorInput(user.id)
@@ -3283,7 +3293,7 @@ console.log(JSON.stringify({ visible, denied }));`
       }
     )
 
-    it('runs default project work and returns one terminal reply from the authorized headless native project root', async () => {
+    async function prepareProjectAssignment() {
       const workerAgentId = input.agentId
       const workspaceId = snapshot.session.workspaceId
       dbh.db
@@ -3323,8 +3333,42 @@ console.log(JSON.stringify({ visible, denied }));`
         session: agentSessionService.getById(project.mainSessionId),
         agent: { ...agentService.getAgent(project.agentId)!, model: modelId }
       }
-      const onDelivery = await useActualProjectTools()
+      const onDelivery = await installActualProjectTools()
       const start = messages.getSessionMessage(project.mainSessionId, deliveryId)
+      return { start, project, origin, workText, workerAgentId, workspaceId, laterBranch, onDelivery }
+    }
+
+    it.each<JsonObject>([
+      { final: false, end_turn: true },
+      { final: true, outcome: 'partial', end_turn: true },
+      { final: true, outcome: 'failed', end_turn: true },
+      { final: true, outcome: 'success' }
+    ])('continues after a project report with %j', async (report) => {
+      const { start, origin } = await prepareProjectAssignment()
+      setScript([
+        assistantReply(
+          [
+            toolCallPart('project-report', parentReplyTool, { assignment_id: start.id, message: 'Checked.', ...report })
+          ],
+          'toolUse'
+        ),
+        assistantReply('Done.')
+      ])
+      const { settled } = await mainTurn(start, undefined, true)
+      expect((await settled).threw).toBeUndefined()
+      expect(script.calls).toHaveLength(2)
+      const result = findToolOutput('project-report')
+      expect(result).toMatchObject({ isError: false })
+      const notice = JSON.parse(messageText(result!))
+      expect(messages.getSessionMessage(origin.sessionId, notice.message_id).delivery).toMatchObject({
+        status: report.final ? 'accepted' : 'consumed',
+        projectEvent: { kind: report.final ? 'final' : 'progress' }
+      })
+    })
+
+    it('runs default project work and returns one terminal reply from the authorized headless native project root', async () => {
+      const { start, project, origin, workText, workerAgentId, workspaceId, laterBranch, onDelivery } =
+        await prepareProjectAssignment()
       let interactionAtDispatch: ToolGuardInteractionState | undefined
       script = respondingModel((_request, index) => {
         if (index === 1) {
@@ -3372,8 +3416,10 @@ console.log(JSON.stringify({ visible, denied }));`
             [
               toolCallPart('native-project-progress', parentReplyTool, {
                 assignment_id: start.id,
-                message: 'The check is complete.',
-                final: false
+                message: 'The figures need a decision.',
+                final: false,
+                needs_attention: true,
+                end_turn: true
               })
             ],
             'toolUse'
@@ -3386,7 +3432,8 @@ console.log(JSON.stringify({ visible, denied }));`
                 assignment_id: start.id,
                 message: 'The total is 41.',
                 final: true,
-                outcome: 'success'
+                outcome: 'success',
+                end_turn: true
               })
             ],
             'toolUse'
@@ -3399,6 +3446,7 @@ console.log(JSON.stringify({ visible, denied }));`
         expect(result.threw).toBeUndefined()
         for (const listener of listeners)
           await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
+        return result.finalMessage
       }
       const first = await mainTurn(start, undefined, true)
       await finishTurn(first)
@@ -3421,14 +3469,24 @@ console.log(JSON.stringify({ visible, denied }));`
         replyPolicy: 'completion',
         outcome: 'success'
       })
+      expect(messages.listAcceptedSessionDeliveries(origin.sessionId)).toMatchObject([
+        { delivery: { projectEvent: { kind: 'progress', startId: start.id, sourceId: start.id } } }
+      ])
       const [receipt] = messages.listAcceptedSessionDeliveries(project.mainSessionId)
       expect(receipt?.delivery).toMatchObject({ sender: { sessionId: work.sessionId }, inReplyTo: work.deliveryId })
-      await finishTurn(beginMainTurn(first.service, receipt, undefined, true))
-      expect(findToolOutput('native-project-final')).toMatchObject({ isError: false })
+      const report = await finishTurn(beginMainTurn(first.service, receipt, undefined, true))
+      expect(report?.parts).toContainEqual(
+        expect.objectContaining({
+          toolCallId: 'native-project-final',
+          state: 'output-available',
+          output: expect.objectContaining({ reported: true, final: true, assignment_id: start.id })
+        })
+      )
+      expect(script.calls).toHaveLength(5)
 
       const accepted = messages.listAcceptedSessionDeliveries(origin.sessionId)
-      expect(accepted.map(({ delivery }) => delivery?.inReplyTo)).toEqual([null, start.id])
-      const final = accepted[1]
+      expect(accepted.map(({ delivery }) => delivery?.inReplyTo)).toEqual([start.id])
+      const final = accepted[0]
       expect(final.delivery).toMatchObject({
         sender: { sessionId: project.mainSessionId },
         replyPolicy: 'none',
@@ -3475,7 +3533,7 @@ console.log(JSON.stringify({ visible, denied }));`
             agent: { ...agentService.getAgent(project.agentId)!, model: modelId }
           }
         }
-        const onDelivery = await useActualProjectTools()
+        const onDelivery = await installActualProjectTools()
         setScript([
           assistantReply(
             [

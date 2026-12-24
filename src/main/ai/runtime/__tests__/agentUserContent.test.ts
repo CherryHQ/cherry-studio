@@ -91,6 +91,18 @@ describe('buildAgentUserContent', () => {
     } as AgentSessionMessageEntity)
     expect(content).toContain('"kind":"' + kind + '"')
     expect(content).not.toContain('private-')
+    expect(content).not.toContain('<system-reminder>')
+  })
+
+  it('keeps project assignments and returned results free of worker instructions', () => {
+    for (const inReplyTo of [null, 'request-id']) {
+      const content = buildAgentUserContent({
+        ...message([{ type: 'text', text: 'Check current work' }]),
+        delivery: { ...delivery, coordinated: true, replyPolicy: 'none', inReplyTo }
+      } as AgentSessionMessageEntity)
+      expect(content).not.toContain('<system-reminder>')
+      expect(content).not.toContain('run-session')
+    }
   })
 
   it('frames an ordinary delivery without the report notice', () => {

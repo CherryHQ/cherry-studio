@@ -479,20 +479,44 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
     message: progressText,
     final: false
   })
-  expect(toolJson(progress.request, progress.call, reportedShape)).toMatchObject({
-    reported: true,
-    final: false,
-    assignment_id
-  })
+  const reportProgress = toolJson(progress.request, progress.call, reportedShape)
+  expect(reportProgress).toMatchObject({ reported: true, final: false, assignment_id })
   model.answer(progress.request, 'release the North progress turn', privateText)
-  const globalProgress = await model.user('receive the authorized North progress', progressText)
-  const shownProgress = await callTool(model, globalProgress, 'publish North progress', paTools.publish, {
-    message: progressText,
-    kind: 'progress'
+  expect(
+    profileRows(
+      'SELECT delivery_status AS status, reply_id AS replyId FROM agent_session_message WHERE id = ?',
+      reportProgress.message_id
+    )
+  ).toEqual([{ status: 'consumed', replyId: null }])
+  await expect(surface(page).getByRole('log').getByText(progressText, { exact: true })).toHaveCount(0)
+
+  const inquire = 'How far along is the North migration?'
+  await send(page, inquire)
+  const globalProgress = await model.user('receive a direct question about North progress', inquire)
+  const detail = await callTool(model, globalProgress, 'inspect the North assignment on demand', paTools.list, {
+    work_id: assignment.workRef
   })
-  toolJson(shownProgress.request, shownProgress.call, publicationShape)
-  model.answer(shownProgress.request, 'settle global progress', privateText)
+  const progressView = toolJson(
+    detail.request,
+    detail.call,
+    z.object({
+      work: z.array(
+        z.object({ work_id: z.string(), progress: z.object({ message_id: z.string(), message: z.string() }) })
+      )
+    })
+  )
+  expect(progressView.work).toEqual([
+    {
+      work_id: assignment.workRef,
+      progress: { message_id: reportProgress.message_id, message: progressText }
+    }
+  ])
+  model.call(detail.request, 'answer North progress and finish', paTools.publish, {
+    message: progressView.work[0].progress.message,
+    end_turn: true
+  })
   await expect(surface(page).getByRole('log').getByText(progressText, { exact: true })).toHaveCount(1, { timeout })
+  record('Routine progress stayed silent until the user asked for it')
 
   await selectProject(page, south.name)
   const question = 'What is the status of the South Release Weekly report?'

@@ -1837,12 +1837,14 @@ export class AgentSessionMessageService {
       WITH RECURSIVE branch(id, depth) AS (
         SELECT id, 0 FROM agent_session_message WHERE session_id = ${sessionId} AND id = ${messageId}
           AND json_extract(data, '$.stagedFollowup') IS NULL AND json_type(data, '$.managedScheduleRunId') IS NULL
+          AND json_extract(delivery, '$.projectEvent.recordOnly') IS NOT 1
         UNION ALL
         SELECT child.id, branch.depth + 1 FROM branch
         JOIN agent_session_message child ON child.id = (
           SELECT id FROM agent_session_message
           WHERE session_id = ${sessionId} AND parent_id = branch.id
             AND json_extract(data, '$.stagedFollowup') IS NULL AND json_type(data, '$.managedScheduleRunId') IS NULL
+            AND json_extract(delivery, '$.projectEvent.recordOnly') IS NOT 1
           ${
             contextId
               ? sql`AND (agent_session_message.context_id IS NULL OR agent_session_message.context_id = ${contextId})
@@ -2868,6 +2870,7 @@ export class AgentSessionMessageService {
               eq(sessionMessagesTable.sessionId, sessionId),
               inArray(sessionMessagesTable.parentId, parents),
               sql`json_type(${sessionMessagesTable.data}, '$.managedScheduleRunId') IS NULL`,
+              sql`json_extract(${sessionMessagesTable.delivery}, '$.projectEvent.recordOnly') IS NOT 1`,
               sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
             )
           )
@@ -4196,7 +4199,8 @@ export class AgentSessionMessageService {
     })
     syncMessageToolOutputsTx(db, sessionId, saved.id, offloaded, retainedArchiveKeys, false, timestampMs)
     replaceAgentSessionMessageFileRefsTx(db, saved.id, data)
-    if (!params.stageFollowup && !managedScheduleRunId) advanceAgentSessionHeadTx(db, sessionId, parentId, saved.id)
+    const onBranch = !params.stageFollowup && !managedScheduleRunId && !saved.delivery?.projectEvent?.recordOnly
+    if (onBranch) advanceAgentSessionHeadTx(db, sessionId, parentId, saved.id)
     return {
       entity: this.rowToEntity({
         ...saved,
@@ -4204,8 +4208,7 @@ export class AgentSessionMessageService {
       }),
       dataChange: 'membership',
       managedSchedule: !!managedScheduleRunId,
-      activityTimestamp:
-        !managedScheduleRunId && !params.stageFollowup && isConversationActivityRole(message.role) ? timestampMs : null
+      activityTimestamp: onBranch && isConversationActivityRole(message.role) ? timestampMs : null
     }
   }
 
@@ -4225,7 +4228,8 @@ export class AgentSessionMessageService {
         params.nativeThreadId
       ).superseded
     }
-    if (!result.managedSchedule) agentSessionService.touchUpdatedAtTx(db, params.sessionId, timestampMs)
+    if (!result.managedSchedule && !result.entity.delivery?.projectEvent?.recordOnly)
+      agentSessionService.touchUpdatedAtTx(db, params.sessionId, timestampMs)
     if (result.activityTimestamp !== null) {
       agentSessionService.advanceLastActivityAtTx(db, params.sessionId, result.activityTimestamp)
     }
@@ -4650,6 +4654,28 @@ export class AgentSessionMessageService {
     return route?.parentId ?? this.branchTip(sessionId, anchorId, tx)
   }
 
+  /** The final notice publishes the same coordinator projections after this transaction commits. */
+  retirePendingProjectProgressTx(tx: DbOrTx, sessionId: string, senderSessionId: string, startId: string): void {
+    const m = sessionMessagesTable
+    tx.update(m)
+      .set({
+        deliveryStatus: 'consumed',
+        delivery: sql`json_set(${m.delivery}, '$.statusAt', ${new Date().toISOString()})`
+      })
+      .where(
+        and(
+          eq(m.sessionId, sessionId),
+          eq(m.deliverySenderSessionId, senderSessionId),
+          eq(m.deliveryStatus, 'accepted'),
+          isNull(m.deliveryInReplyTo),
+          coordinatedDeliverySql(m.delivery),
+          sql`json_extract(${m.delivery}, '$.projectEvent.kind') = 'progress'`,
+          sql`json_extract(${m.delivery}, '$.projectEvent.startId') = ${startId}`
+        )
+      )
+      .run()
+  }
+
   /** Fixed coordinators share private notices. The caller owns assignment authorization. */
   acceptCoordinatorNoticeTx(
     tx: DbOrTx,
@@ -4735,7 +4761,8 @@ export class AgentSessionMessageService {
             kind: projectEvent.kind,
             startId: projectEvent.startId,
             sourceId: projectEvent.sourceId,
-            fingerprint: projectEvent.fingerprint
+            fingerprint: projectEvent.fingerprint,
+            ...(projectEvent.kind === 'progress' && projectEvent.recordOnly && { recordOnly: true as const })
           }
         })
       }
@@ -4918,7 +4945,8 @@ export class AgentSessionMessageService {
         status: 'success',
         data: { parts: input.parts },
         delivery,
-        deliveryStatus: scheduled ? 'consumed' : 'accepted',
+        // A recorded update has no pending turn for idle or restart recovery to claim.
+        deliveryStatus: scheduled || event?.recordOnly ? 'consumed' : 'accepted',
         deliveryInReplyTo: notice?.inReplyTo ?? null,
         deliverySenderSessionId: senderIdentity.sessionId
       }

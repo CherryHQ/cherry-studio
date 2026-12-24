@@ -84,7 +84,10 @@ request ends without a public answer or work card, the host can request
 one correction naming only the outstanding input IDs.
 
 Project starts and reviews identify the original assignment by
-`assignment_id`. Progress produces a pending update. A child result can
+`assignment_id`. The assignment reminder tells the project coordinator that
+new work inherits this project and that verified results go to the assigning
+coordinator via `reply`. Only progress marked `needs_attention: true` produces
+a pending update. A child result can
 carry both the parent assignment and the child's separate `delivery_id`.
 The coordinator uses the assignment ID to report back across turns.
 A final project report carries the outcome committed by the project owner.
