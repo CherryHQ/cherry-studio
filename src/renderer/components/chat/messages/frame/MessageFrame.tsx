@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import HorizontalScrollContainer from '@renderer/components/HorizontalScrollContainer'
+import { VoiceSessionMarker } from '@renderer/components/voice/VoiceSessionMarker'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { scrollIntoView } from '@renderer/utils/dom'
 import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpers'
@@ -246,13 +247,16 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
     </MessageErrorBoundary>
   )
   const scheduledRun = getScheduledRunReport(message)
-  if (message.presentation === 'marker' || message.presentation === 'interrupted')
+  if (message.presentation === 'marker' || message.presentation === 'interrupted') {
+    const markerPart = messageParts[0]
     return (
       <div data-message-id={message.id} className="message-timeline-marker w-full" style={messageContentStyle}>
         {message.presentation === 'interrupted' ? (
           <MessageTimelineMarker>{t('message.chat.completion.interrupted')}</MessageTimelineMarker>
-        ) : messageParts[0]?.type === 'data-compaction-anchor' ? (
-          <CompactionAnchorBlock partId={message.partIds?.[0]} data={messageParts[0].data} />
+        ) : markerPart?.type === 'data-compaction-anchor' ? (
+          <CompactionAnchorBlock partId={message.partIds?.[0]} data={markerPart.data} />
+        ) : markerPart?.type === 'data-voice-session' ? (
+          <VoiceSessionMarker data={markerPart.data} createdAt={message.createdAt} />
         ) : scheduledRun ? (
           <ScheduledRunReportCard
             message={message}
@@ -264,6 +268,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
         ) : null}
       </div>
     )
+  }
 
   const plainMessageContent = (
     <>

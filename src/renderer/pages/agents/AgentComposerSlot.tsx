@@ -8,11 +8,14 @@ import AgentComposer, {
   type AgentComposerLaunchOptions,
   MissingAgentHomeComposer
 } from '@renderer/components/composer/variants/AgentComposer'
+import { RealtimeVoiceDock } from '@renderer/components/voice/RealtimeVoiceDock'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
+import { useActiveRealtimeVoice } from '@renderer/hooks/useRealtimeVoice'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
@@ -47,6 +50,7 @@ interface AgentComposerSlotProps {
   resendEditedMessage: AgentChatRuntimeState['sendMessage']
   steerWhileBusy?: boolean
   providerQuotaExhausted?: boolean
+  allowRealtimeVoice?: boolean
   aboveControls?: ReactNode
   belowControls?: ReactNode
 }
@@ -76,6 +80,7 @@ function AgentComposerSlot({
   resendEditedMessage,
   steerWhileBusy,
   providerQuotaExhausted,
+  allowRealtimeVoice = false,
   aboveControls,
   belowControls
 }: AgentComposerSlotProps) {
@@ -192,12 +197,15 @@ function AgentComposerSlot({
         onEditQueuedFollowup={editing ? undefined : startQueuedEdit}
         steerWhileBusy={steerWhileBusy}
         providerQuotaExhausted={!isEditing && providerQuotaExhausted}
+        allowRealtimeVoice={allowRealtimeVoice}
         aboveControls={isEditing ? undefined : aboveControls}
         belowControls={isEditing ? undefined : belowControls}
       />
     ) : (
       <MissingAgentHomeComposer onAgentChange={onAgentChange} agentChanging={agentChanging} />
     )
+  const sessionTopicId = buildAgentSessionTopicId(sessionId)
+  const activeRealtimeVoice = useActiveRealtimeVoice(allowRealtimeVoice ? sessionTopicId : undefined)
   const context: ComposerContextValue = {
     ...composerContext,
     overrides: [
@@ -216,6 +224,11 @@ function AgentComposerSlot({
       <ConversationComposerSlot
         topicId={streamTopic}
         composerContext={context}
+        dock={
+          allowRealtimeVoice && !isMultiSelectMode && activeRealtimeVoice ? (
+            <RealtimeVoiceDock key={activeRealtimeVoice.id} call={activeRealtimeVoice} />
+          ) : undefined
+        }
         fallback={!isMultiSelectMode && renderComposer()}
       />
     </>

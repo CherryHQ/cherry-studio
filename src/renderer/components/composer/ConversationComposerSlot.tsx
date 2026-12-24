@@ -7,6 +7,7 @@ import ComposerCore from './ComposerCore'
 export interface ConversationComposerSlotProps {
   topicId?: string
   composerContext?: ComposerContextValue
+  dock?: ReactNode
   fallback?: ReactNode
 }
 
@@ -15,6 +16,7 @@ const emptyComposerContext: ComposerContextValue = {}
 export default function ConversationComposerSlot({
   topicId,
   composerContext = emptyComposerContext,
+  dock,
   fallback
 }: ConversationComposerSlotProps) {
   const mcp = use(McpComposerContext)
@@ -26,7 +28,7 @@ export default function ConversationComposerSlot({
       value={
         pending ? { ...composerContext, overrides: [...(composerContext.overrides ?? []), pending] } : composerContext
       }>
-      <ComposerCore fallback={fallback} />
+      <ComposerCore fallback={fallback} dock={dock} />
     </ComposerContextProvider>
   )
 }

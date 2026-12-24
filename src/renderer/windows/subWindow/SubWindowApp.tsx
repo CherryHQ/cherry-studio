@@ -13,6 +13,7 @@ import { PopupHost } from '@renderer/components/PopupHost'
 import { WorkspaceCreationTaskDock } from '@renderer/components/resourceCatalog/WorkspaceCreationTaskDock'
 import { ThemeProvider } from '@renderer/components/ThemeProvider'
 import ToastHost from '@renderer/components/ToastHost'
+import { RealtimeVoiceFloatingPill } from '@renderer/components/voice/RealtimeVoiceFloatingPill'
 import { VoicePlaybackHost } from '@renderer/components/VoicePlaybackHost'
 import { WindowFatalFallback } from '@renderer/components/WindowFatalFallback'
 import { useAutoReadPreferenceSync } from '@renderer/hooks/useAutoReadPreferenceSync'
@@ -62,6 +63,7 @@ function SubWindowApp(): React.ReactElement {
                     <WindowFileEditRecovery />
                     <DictationShortcutHost />
                     <VoicePlaybackHost />
+                    <RealtimeVoiceFloatingPill />
                   </TabsProvider>
                 </CommandProvider>
               </CherryPluginUiHostProvider>

@@ -243,6 +243,30 @@ it.each([true, false])('places interruption after the latest admitted input of i
   ])
 })
 
+it('projects voice session start and stop markers as timeline markers without assistant chrome', () => {
+  const voiceStart: CherryUIMessage = {
+    id: 'voice-start-1',
+    role: 'system',
+    partIds: ['vs-1'],
+    parts: [{ type: 'data-voice-session', data: { status: 'started', startedAt: 1_700_000_000_000 } }]
+  }
+  const voiceStop: CherryUIMessage = {
+    id: 'voice-stop-1',
+    role: 'system',
+    partIds: ['vs-2'],
+    parts: [
+      {
+        type: 'data-voice-session',
+        data: { status: 'stopped', startedAt: 1_700_000_000_000, endedAt: 1_700_000_044_000, durationMs: 44_000 }
+      }
+    ]
+  }
+  const rows = projectAgentTimeline([voiceStart, voiceStop], (message) => message)
+  expect(rows).toHaveLength(2)
+  expect(rows.map((row) => row.kind)).toEqual(['marker', 'marker'])
+  expect(rows.every((row) => !row.showHeader && !row.isRunBoundary)).toBe(true)
+})
+
 it('projects a standalone data-scheduled-run-report user message as a timeline marker', () => {
   const reportMessage: CherryUIMessage = {
     id: 'report-1',

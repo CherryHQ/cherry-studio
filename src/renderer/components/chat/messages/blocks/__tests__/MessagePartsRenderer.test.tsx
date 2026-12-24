@@ -118,7 +118,7 @@ vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
 
 vi.mock('react-i18next', () => {
   const translation = {
-    t: (key: string, params?: Record<string, number>) => {
+    t: (key: string, params?: Record<string, string | number>) => {
       const count = Number(params?.count ?? 0)
       if (key === 'message.tools.groupHeader') return `${count} tool calls`
       if (key === 'message.tools.digest.readFiles') return count === 1 ? 'Read 1 file' : `Read ${count} files`
@@ -130,6 +130,9 @@ vi.mock('react-i18next', () => {
       if (key === 'message.tools.digest.waitingApproval') return 'Waiting for approval'
       if (key === 'message.tools.digest.waitingApprovalCount') return `Waiting for approval (${count})`
       if (key === 'message.tools.digest.separator') return ', '
+      if (key === 'voice.realtime.call') return 'Voice call'
+      if (key === 'voice.realtime.started_at') return `Started voice chat · ${params?.time ?? ''}`
+      if (key === 'voice.realtime.stopped_at') return `Stopped voice chat · ${params?.duration ?? ''}`
       if (key === 'message.processing') return 'Processing'
       if (key === 'agent_session_fork.continue_in_source') return 'Continue in the original chat'
       if (key === 'message.tools.processed') return 'Processed'
@@ -462,6 +465,28 @@ describe('MessagePartsRenderer', () => {
   })
 
   describe('leaf rendering', () => {
+    it('renders voice start and stop dividers without dialog chrome', () => {
+      const startedAt = new Date(2026, 11, 15, 17, 31).getTime()
+      const { unmount } = renderParts([{ type: 'data-voice-session', data: { status: 'started', startedAt } }])
+      expect(screen.getByRole('separator', { name: 'Started voice chat · 17:31' })).toBeVisible()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      unmount()
+
+      renderParts([
+        {
+          type: 'data-voice-session',
+          data: {
+            status: 'stopped',
+            startedAt,
+            endedAt: startedAt + 122_000,
+            durationMs: 122_000
+          }
+        }
+      ])
+      expect(screen.getByRole('separator', { name: 'Stopped voice chat · 2m 02s' })).toBeVisible()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    })
+
     it('does not rerender unrelated message content when another message becomes active', () => {
       const firstMessage = msg({ id: 'msg-1' })
       const secondMessage = msg({ id: 'msg-2' })

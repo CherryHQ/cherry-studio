@@ -49,6 +49,7 @@ import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { isVoiceTurnPart } from '@shared/data/types/uiParts'
 import { agentSessionForkFailureReason } from '@shared/ipc/errors/ai'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
@@ -67,6 +68,7 @@ import {
 } from './agentSessionImageActionBus'
 import type { AgentTimelineRow } from './agentTimeline'
 import { useAgentTimeline } from './useAgentTimeline'
+import { isLiveVoiceMessageId } from './useRealtimeVoiceMessages'
 
 const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
   const { default: popup } = await import('@renderer/components/ObsidianExportPopup')
@@ -124,7 +126,8 @@ class AgentMessagePermissions {
   }
 }
 
-const canDeleteMessage = (message: MessageListItem): boolean => message.role !== 'assistant'
+const canDeleteMessage = (message: MessageListItem): boolean =>
+  message.role !== 'assistant' && !isLiveVoiceMessageId(message.id)
 
 const legacySetupHeaders = new Map([
   ['claude-code', /^\[Historical local command(?: output)?\]\r?\n/],
@@ -401,6 +404,9 @@ export function useAgentMessageListProviderValue({
     () =>
       timeline.rows.filter(({ message, parts }) => {
         if (!parts.length) return true
+        // Preserve `data-clear` system rows so MessageFrame renders the New Context divider.
+        if (message.role === 'system' && parts.every((part) => isHiddenPart(part) && part.type !== 'data-clear'))
+          return false
         if (
           message.role === 'system' &&
           message.metadata?.provenance?.source === 'workbuddy' &&
@@ -764,6 +770,12 @@ export function useAgentMessageListProviderValue({
     [topic.id]
   )
 
+  const isVoiceTurnRow = useCallback((message: MessageListItem) => {
+    if (isLiveVoiceMessageId(message.id)) return true
+    const parts = messagePartsAt(partsByMessageIdRef.current, message.sourceMessageId ?? message.id) ?? []
+    return parts.length > 0 && parts.every(isVoiceTurnPart)
+  }, [])
+
   const messagePermissions = useMemo(() => new AgentMessagePermissions(topic.id), [topic.id])
   useLayoutEffect(() => {
     messagePermissions.update(historyActions, !!editBusy)
@@ -777,7 +789,10 @@ export function useAgentMessageListProviderValue({
       editLabel: t('agent.edit_resend.label'),
       messagePermissions,
       canEditMessage: (message) =>
-        normalInteractionsEnabled && !!startEditing && messagePermissions.getSnapshot(message) === true,
+        !isVoiceTurnRow(message) &&
+        normalInteractionsEnabled &&
+        !!startEditing &&
+        messagePermissions.getSnapshot(message) === true,
       startEditing: startEditing
         ? (message) => {
             void startEditing(message.id)
@@ -789,13 +804,20 @@ export function useAgentMessageListProviderValue({
             label: t('agent_session_fork.label'),
             menu: (message) => {
               if (!forkSource || forkSource.id !== sessionId) return undefined
+              if (isVoiceTurnRow(message)) return undefined
               const sourceId = message.sourceMessageId ?? message.id
               const state = agentSessionForkAvailability(t, message, messagePermissions.get(sourceId))
               if (!state || typeof state !== 'object' || !state.visible) return undefined
               return forkTargets(sourceId, state.enabled, typeof state.reason === 'string' ? state.reason : undefined)
             },
-            availability: (message) =>
-              agentSessionForkAvailability(t, message, messagePermissions.get(message.sourceMessageId ?? message.id)),
+            availability: (message) => {
+              if (isVoiceTurnRow(message)) return false
+              return agentSessionForkAvailability(
+                t,
+                message,
+                messagePermissions.get(message.sourceMessageId ?? message.id)
+              )
+            },
             run: (id) => forkSession(sourceIdsRef.current.get(id) ?? id)
           }
         : undefined
@@ -805,6 +827,7 @@ export function useAgentMessageListProviderValue({
       setActiveBranch,
       restoreUnsentMessage,
       t,
+      isVoiceTurnRow,
       messagePermissions,
       startEditing,
       navigateToForkSource,
@@ -878,6 +901,7 @@ export function useAgentMessageListProviderValue({
       headerCapabilities,
       toggleAuthorProfile,
       isDirectory,
+      isVoiceTurnRow,
       leafCapabilities,
       navigateToRoute,
       loadOlder,

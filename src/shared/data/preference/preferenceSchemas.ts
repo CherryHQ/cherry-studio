@@ -778,6 +778,8 @@ export interface PreferenceSchemas {
     'shortcut.topic.rename': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
     'shortcut.topic.sidebar.toggle': PreferenceTypes.PreferenceShortcutType
+    // target-key-definitions/complex/complex
+    'shortcut.voice.realtime.toggle_mute': PreferenceTypes.PreferenceShortcutType
     // redux/settings/enableTopicNaming
     'topic.naming.enabled': boolean
     // redux/settings/topicNamingPrompt
@@ -1189,6 +1191,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'shortcut.topic.prev': { binding: ['CommandOrControl', 'Alt', 'Up'], enabled: true },
     'shortcut.topic.rename': { binding: ['CommandOrControl', 'T'], enabled: false },
     'shortcut.topic.sidebar.toggle': { binding: ['CommandOrControl', ']'], enabled: true },
+    'shortcut.voice.realtime.toggle_mute': { binding: ['Alt', 'M'], enabled: true },
     'topic.naming.enabled': true,
     'topic.naming_prompt': '',
     'topic.tab.display_mode': 'assistant',
@@ -1214,7 +1217,7 @@ export const DefaultPreferences: PreferenceSchemas = {
 
 /**
  * 生成统计:
- * - 总配置项: 388
+ * - 总配置项: 389
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

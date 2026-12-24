@@ -6,6 +6,7 @@ import type { CustomTagProps } from '../CustomTag'
 import { AudioTag } from './AudioTag'
 import { EmbeddingTag } from './EmbeddingTag'
 import { FreeTag } from './FreeTag'
+import { RealtimeTag } from './RealtimeTag'
 import { ReasoningTag } from './ReasoningTag'
 import { RerankerTag } from './RerankerTag'
 import { ToolsCallingTag } from './ToolsCallingTag'
@@ -37,6 +38,7 @@ type ModelTagComponentProps = Omit<ModelTagProps, 'tag'>
 const MODEL_TAG_COMPONENTS = {
   'image-recognition': VisionTag,
   'audio-recognition': AudioTag,
+  realtime: RealtimeTag,
   'video-recognition': VideoTag,
   'web-search': WebSearchTag,
   reasoning: ReasoningTag,

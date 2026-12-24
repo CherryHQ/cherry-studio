@@ -48,6 +48,7 @@ import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspac
 import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
+import { useHasActiveRealtimeVoice } from '@renderer/hooks/useRealtimeVoice'
 import { ipcApi } from '@renderer/ipc'
 import { registerAgentSessionTurnTarget } from '@renderer/services/agentSessionTurnGate'
 import {
@@ -366,6 +367,9 @@ const AgentChat = ({
     },
     [currentSessionId]
   )
+  const hasActiveRealtimeVoice = useHasActiveRealtimeVoice(
+    sessionSnapshot ? buildAgentSessionTopicId(sessionSnapshot.id) : undefined
+  )
   const isEmptyConversation = Boolean(
     sessionSnapshot &&
     sessionMessagesEnabled &&
@@ -374,7 +378,7 @@ const AgentChat = ({
     !runtime.hasOlder &&
     runtime.uiMessages.length === 0
   )
-  const canChangeWorkspace = Boolean(onSessionWorkspaceChange && isEmptyConversation)
+  const canChangeWorkspace = Boolean(onSessionWorkspaceChange && isEmptyConversation && !hasActiveRealtimeVoice)
   const agentTriggerMode =
     sidebarOpen && sessionDisplayMode === 'agent' ? 'hidden' : isEmptyConversation ? 'selector' : 'edit'
   const runAfterFileNavigation = useCallback(
@@ -942,6 +946,8 @@ const AgentChatSessionCenter = ({
   const tabId = useCurrentTabId()
   const isActiveTab = useIsActiveTab()
   const sessionId = session.id
+  const sessionTopicId = buildAgentSessionTopicId(sessionId)
+  const hasActiveRealtimeVoice = useHasActiveRealtimeVoice(sessionTopicId)
   const workspacePath = getSessionWorkingDirectory(session)
   const { sendMessage } = runtime
   const sendText = useCallback((text: string) => sendMessage({ text }), [sendMessage])
@@ -1061,6 +1067,7 @@ const AgentChatSessionCenter = ({
           cancelEditing={runtime.cancelEditing}
           resendEditedMessage={runtime.resendEditedMessage}
           providerQuotaExhausted={runtime.providerQuotaExhausted}
+          allowRealtimeVoice
           aboveControls={
             canChangeWorkspace && !provisioning.activity ? (
               <WorkspaceEnvironmentComposerBar
@@ -1132,7 +1139,7 @@ const AgentChatSessionCenter = ({
   )
   const main = (
     <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      {isEmptyConversation && !provisioning.activity && (
+      {isEmptyConversation && !hasActiveRealtimeVoice && !provisioning.activity && (
         <div className="pointer-events-none absolute inset-0 z-10">
           <ConversationGreeting
             avatarIcon={

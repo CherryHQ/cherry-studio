@@ -24,6 +24,7 @@ import { QuitConfirmationHost } from '@renderer/components/QuitConfirmationHost'
 import { WorkspaceCreationTaskDock } from '@renderer/components/resourceCatalog/WorkspaceCreationTaskDock'
 import { ThemeProvider } from '@renderer/components/ThemeProvider'
 import ToastHost from '@renderer/components/ToastHost'
+import { RealtimeVoiceFloatingPill } from '@renderer/components/voice/RealtimeVoiceFloatingPill'
 import { VoicePlaybackHost } from '@renderer/components/VoicePlaybackHost'
 import { WindowFatalFallback } from '@renderer/components/WindowFatalFallback'
 import { useMainWindowNavigation } from '@renderer/hooks/tab'
@@ -165,6 +166,7 @@ export function MainWindowContent(): React.ReactElement {
           <WindowFileEditRecovery />
           <DictationShortcutHost />
           <VoicePlaybackHost />
+          <RealtimeVoiceFloatingPill />
           {providerSetupStatus === 'pending' ? null : <PrivacyPolicyUpdateGate />}
           <QuitConfirmationHost />
           {providerSetupStatus === 'pending' ? null : <OnboardingGuideHost guides={MAIN_WINDOW_ONBOARDING_GUIDES} />}

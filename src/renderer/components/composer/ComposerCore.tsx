@@ -10,11 +10,12 @@ import {
 } from './ComposerContext'
 
 type ComposerCoreProps = {
+  dock?: ReactNode
   fallback: ReactNode
   className?: string
 }
 
-export default function ComposerCore({ fallback, className }: ComposerCoreProps) {
+export default function ComposerCore({ fallback, className, dock }: ComposerCoreProps) {
   const activeOverride = useActiveComposerOverride()
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const layerActive = useComposerLayerActive()
@@ -23,6 +24,7 @@ export default function ComposerCore({ fallback, className }: ComposerCoreProps)
   const primaryFocusTargetRef = useRef<HTMLElement | null>(null)
   const primaryHadFocusRef = useRef(false)
   const activeOverrideId = activeOverride?.id ?? null
+  const primaryActive = !activeOverrideId
 
   useLayoutEffect(() => {
     const previousOverrideId = previousOverrideIdRef.current
@@ -57,28 +59,35 @@ export default function ComposerCore({ fallback, className }: ComposerCoreProps)
     <div
       data-composer-core=""
       data-composer-active-override={activeOverrideId ?? undefined}
-      className="relative w-full">
+      className="relative flex w-full flex-col">
+      {dock && (
+        <div data-composer-dock="" className="pointer-events-none relative z-0 w-full">
+          {dock}
+        </div>
+      )}
       <div
         ref={primaryLayerRef}
         data-composer-primary-layer=""
-        data-composer-active-layer={activeOverride ? undefined : ''}
-        inert={Boolean(activeOverride)}
-        aria-hidden={activeOverride ? true : undefined}
+        data-composer-active-layer={primaryActive ? '' : undefined}
+        inert={!primaryActive}
+        aria-hidden={primaryActive ? undefined : true}
         className={
-          activeOverride ? 'pointer-events-none invisible absolute inset-x-0 bottom-0 w-full' : 'relative w-full'
+          !primaryActive
+            ? 'pointer-events-none invisible absolute inset-x-0 bottom-0 z-1 w-full'
+            : 'relative z-1 w-full'
         }
         onFocusCapture={(event) => {
-          if (activeOverride) return
+          if (!primaryActive) return
           primaryFocusTargetRef.current = event.target
           primaryHadFocusRef.current = true
         }}
         onBlurCapture={(event) => {
-          if (activeOverride) return
+          if (!primaryActive) return
           if (!event.currentTarget.contains(event.relatedTarget)) {
             primaryHadFocusRef.current = false
           }
         }}>
-        <ComposerLayerActiveProvider value={layerActive && !activeOverride}>
+        <ComposerLayerActiveProvider value={layerActive && primaryActive}>
           <DecisionToolbarTargetContext value={toolbar}>{fallback}</DecisionToolbarTargetContext>
         </ComposerLayerActiveProvider>
       </div>
@@ -88,7 +97,7 @@ export default function ComposerCore({ fallback, className }: ComposerCoreProps)
           key={activeOverride.id}
           data-composer-override-layer=""
           data-composer-active-layer=""
-          className="relative w-full">
+          className="relative z-1 w-full">
           <ComposerLayerActiveProvider value={layerActive}>
             <DecisionToolbarRefContext value={setToolbar}>
               {activeOverride.render({ className })}

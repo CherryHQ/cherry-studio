@@ -538,6 +538,16 @@ export const COMMAND_DEFINITIONS = [
     }
   }),
   defineCommand({
+    id: 'voice.realtime.toggle_mute',
+    titleKey: 'voice.realtime.mute',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: { default: ['Alt', 'M'] },
+      when: '!input.focused'
+    }
+  }),
+  defineCommand({
     id: 'agent.workbench.toggle_bottom',
     titleKey: 'settings.shortcuts.workbench_toggle_bottom',
     categoryKey: 'settings.shortcuts.chat',

@@ -59,6 +59,7 @@ import { useCherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuo
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useLatest } from '@renderer/hooks/useLatest'
 import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
+import { useHasActiveRealtimeVoice } from '@renderer/hooks/useRealtimeVoice'
 import { useAvailableSkills } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import {
@@ -175,6 +176,7 @@ import { ComposerDictationButton } from './shared/ComposerDictationButton'
 import { emptyActions, type ProviderActionHandlers } from './shared/composerProviderActions'
 import { buildComposerQueuedPayload, getComposerHistoryText } from './shared/composerQueuedPayload'
 import { useComposerQuoteInsertion } from './shared/composerQuote'
+import { ComposerRealtimeButton, ComposerRealtimeEndButton } from './shared/ComposerRealtimeButton'
 import { type ComposerToolbarCustomTool, ComposerToolbarShortcuts } from './shared/ComposerToolbarShortcuts'
 import { useComposerFileCapabilities } from './shared/useComposerFileCapabilities'
 import { useComposerKnowledgeBaseScope } from './shared/useComposerKnowledgeBaseScope'
@@ -268,6 +270,7 @@ type Props = {
   steerWhileBusy?: boolean
   /** The latest reply failed because a provider other than Cherry Cloud ran out of quota. */
   providerQuotaExhausted?: boolean
+  allowRealtimeVoice?: boolean
   aboveControls?: React.ReactNode
   belowControls?: React.ReactNode
 }
@@ -305,6 +308,7 @@ const AgentComposerRoot = ({
   onEditQueuedFollowup,
   steerWhileBusy = false,
   providerQuotaExhausted = false,
+  allowRealtimeVoice = false,
   aboveControls,
   belowControls,
   renderControls,
@@ -547,6 +551,7 @@ const AgentComposerRoot = ({
         onEditQueuedFollowup={onEditQueuedFollowup}
         steerWhileBusy={steerWhileBusy}
         providerQuotaExhausted={providerQuotaExhausted}
+        allowRealtimeVoice={allowRealtimeVoice}
         aboveControls={aboveControls}
         belowControls={belowControls}
         renderControls={renderControls}
@@ -605,6 +610,7 @@ interface InnerProps {
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   steerWhileBusy: boolean
   providerQuotaExhausted: boolean
+  allowRealtimeVoice: boolean
   aboveControls?: React.ReactNode
   belowControls?: React.ReactNode
   renderControls: AgentComposerControlsRenderer
@@ -708,6 +714,7 @@ const AgentComposerInner = ({
   onEditQueuedFollowup,
   steerWhileBusy,
   providerQuotaExhausted,
+  allowRealtimeVoice,
   aboveControls,
   belowControls,
   renderControls,
@@ -2426,6 +2433,17 @@ const AgentComposerInner = ({
     [agent?.type, isStreaming, launchOptions?.editing, localEffort, sessionId]
   )
 
+  const hasActiveRealtimeVoice = useHasActiveRealtimeVoice(allowRealtimeVoice ? sessionTopicId : undefined)
+  const composerSendDisabled =
+    sendDisabled ||
+    isDirectSending ||
+    hasPendingReference ||
+    modelPending ||
+    !!missingModelMessage ||
+    quotaBlocksSend ||
+    (text.trim().length === 0 && files.length === 0 && selectedSkills.length === 0)
+  const showEndInSendSlot = !isStreaming && composerSendDisabled
+
   const sendAccessory: ComposerSurfaceProps['sendAccessory'] = useCallback(
     (inputAdapter) => (
       <>
@@ -2445,19 +2463,27 @@ const AgentComposerInner = ({
           thoughtControl={localThoughtControl}
         />
         <AgentComposerContextUsage model={model} sessionId={sessionId} />
-        <ComposerDictationButton inputAdapter={inputAdapter} />
+        {!hasActiveRealtimeVoice && <ComposerDictationButton inputAdapter={inputAdapter} />}
+        {allowRealtimeVoice && !launchOptions?.editing && (
+          <ComposerRealtimeButton topicId={sessionTopicId} showInlineEndButton={!showEndInSendSlot} />
+        )}
       </>
     ),
     [
       agent,
       agentModelFilter,
+      allowRealtimeVoice,
       canChangeModel,
       handleModelSelect,
+      hasActiveRealtimeVoice,
+      launchOptions?.editing,
       localThoughtControl,
       localView,
       model,
       modelSpeedControl,
       sessionId,
+      sessionTopicId,
+      showEndInSendSlot,
       t
     ]
   )
@@ -2491,15 +2517,7 @@ const AgentComposerInner = ({
           onDismissPromptSuggestion={promptSuggestion.dismiss}
           sendMessageShortcut={sendMessageShortcut}
           steerShortcut={isStreaming && !steerWhileBusy ? resolvedSteerShortcut : undefined}
-          sendDisabled={
-            sendDisabled ||
-            isDirectSending ||
-            hasPendingReference ||
-            modelPending ||
-            !!missingModelMessage ||
-            quotaBlocksSend ||
-            (text.trim().length === 0 && files.length === 0 && selectedSkills.length === 0)
-          }
+          sendDisabled={composerSendDisabled}
           sendBlockedReason={
             sendDisabled || isDirectSending || hasPendingReference ? t('common.loading') : missingModelMessage
           }
@@ -2614,6 +2632,11 @@ const AgentComposerInner = ({
           onRootPanelOpen={handleRootPanelOpen}
           onToolLauncherSelect={(launcher, options) => dispatchLauncher(launcher, options)}
           sendAccessory={sendAccessory}
+          idleSendAction={
+            allowRealtimeVoice && !launchOptions?.editing && hasActiveRealtimeVoice && showEndInSendSlot ? (
+              <ComposerRealtimeEndButton topicId={sessionTopicId} />
+            ) : undefined
+          }
           compactWhenSingleLine={compactWhenSingleLine}
           previewInputFile={previewInputFile}
           deferQuickPanel={deferQuickPanel}
