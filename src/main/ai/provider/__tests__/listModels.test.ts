@@ -2483,3 +2483,40 @@ describe('listModels — Command Code advertised routes', () => {
     expect(new Headers(request.headers).get('x-custom')).toBe('keep')
   })
 })
+
+describe('listModels — CLōD modality filter', () => {
+  const provider = makeProvider({
+    id: 'clod',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.clod.io/v1' }
+    }
+  })
+
+  const catalog = {
+    data: [
+      { id: 'clod/qwen3p5-9b', owned_by: 'CLōD', context_length: 262144, modality: 'chat' },
+      { id: 'clod/bge-m3', owned_by: 'CLōD', context_length: 8192, modality: 'embedding' },
+      { id: 'clod/seedance-2-5', owned_by: 'CLōD', context_length: null, modality: 'video' },
+      { id: 'clod/flux-1-schnell', owned_by: 'CLōD', context_length: null, modality: 'image' },
+      { id: 'clod/untagged', owned_by: 'CLōD' }
+    ]
+  }
+
+  it('keeps chat and embedding models and drops image, video and audio models', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: catalog })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models.map((m) => m.apiModelId)).toEqual(['clod/qwen3p5-9b', 'clod/bge-m3', 'clod/untagged'])
+    expect(models[0]).toMatchObject({ ownedBy: 'CLōD', contextWindow: 262144 })
+    expect(models[1].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_EMBEDDINGS])
+    expect(models[1].capabilities).toContain(MODEL_CAPABILITY.EMBEDDING)
+  })
+
+  it('reads https://api.clod.io/v1/models with the provider key', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [] } })
+    await listModels(provider)
+    const request = aiSdkGetFromApiMock.mock.calls[0][0]
+    expect(request.url).toBe('https://api.clod.io/v1/models')
+    expect(new Headers(request.headers).get('authorization')).toBe('Bearer AIza-secret-key')
+  })
+})

@@ -12,6 +12,7 @@ import p_burncloud from './burncloud'
 import p_cerebras from './cerebras'
 import p_cherryin from './cherryin'
 import p_claude_code from './claude-code'
+import p_clod from './clod'
 import p_comfyui from './comfyui'
 import p_commandcode from './commandcode'
 import p_copilot from './copilot'
@@ -143,5 +144,6 @@ export const PROVIDERS: Provider[] = [
   p_mimo,
   p_zai,
   p_minimax_global,
-  p_commandcode
+  p_commandcode,
+  p_clod
 ]

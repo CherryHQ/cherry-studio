@@ -39,6 +39,7 @@ import { meta as cerebrasMeta } from './cerebras/meta'
 import { meta as cherryMeta } from './cherry/meta'
 import { meta as cherryinMeta } from './cherryin/meta'
 import { meta as claudeCodeMeta } from './claude-code/meta'
+import { meta as clodMeta } from './clod/meta'
 import { meta as cloudflareMeta } from './cloudflare/meta'
 import { meta as cohereMeta } from './cohere/meta'
 import { meta as comfyuiMeta } from './comfyui/meta'
@@ -220,6 +221,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   cherry: cherryMeta,
   cherryin: cherryinMeta,
   'claude-code': claudeCodeMeta,
+  clod: clodMeta,
   cloudflare: cloudflareMeta,
   cohere: cohereMeta,
   comfyui: comfyuiMeta,

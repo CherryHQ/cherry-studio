@@ -997,8 +997,8 @@
     }
   ],
   "providers": {
-    "version": "cb03111d996b1479",
-    "count": 71,
+    "version": "4db3a5f826050b10",
+    "count": 72,
     "entries": [
       {
         "id": "cherryin",
@@ -1283,6 +1283,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "clod",
+        "name": "CLōD"
       }
     ]
   },

@@ -40,6 +40,7 @@ const providerKeyMap = {
   cherryai: 'provider.cherryai',
   cherryin: 'provider.cherryin',
   'claude-code': 'provider.claude-code',
+  clod: 'provider.clod',
   commandcode: 'provider.commandcode',
   copilot: 'provider.copilot',
   dashscope: 'provider.dashscope',

@@ -71,6 +71,7 @@ import {
   AnthropicModelsResponseSchema,
   CodexModelsResponseSchema,
   CommandCodeModelsResponseSchema,
+  ClodModelsResponseSchema,
   CopilotModelsResponseSchema,
   GeminiModelsResponseSchema,
   LMStudioModelsResponseSchema,
@@ -1194,6 +1195,37 @@ const commandCodeFetcher: ModelFetcher = {
   }
 }
 
+// CLōD lists chat, embedding, image, video and audio models in one OpenAI-style
+// catalog, each tagged with a `modality`. Keep the chat and embedding models
+// (the ones Cherry Studio can call through the declared endpoints) and route
+// embedding models to the embeddings endpoint.
+const CLOD_CHAT_MODALITIES = new Set(['chat'])
+const clodFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.clod),
+  fetch: async (provider, signal) => {
+    const response = await getFromApi({
+      url: `${formatApiHost(getBaseUrl(provider))}/models`,
+      headers: defaultHeaders(provider),
+      responseSchema: ClodModelsResponseSchema,
+      abortSignal: signal
+    })
+    return listing(
+      dedup(response.data, (m) => m.id)
+        .filter((m) => !m.modality || CLOD_CHAT_MODALITIES.has(m.modality) || m.modality === 'embedding')
+        .map((m) => {
+          const isEmbedding = m.modality === 'embedding'
+          return toModel(m.id, provider, {
+            ownedBy: m.owned_by,
+            ...(m.context_length ? { contextWindow: m.context_length } : {}),
+            ...(isEmbedding
+              ? { endpointTypes: [ENDPOINT_TYPE.OPENAI_EMBEDDINGS], capabilities: [MODEL_CAPABILITY.EMBEDDING] }
+              : {})
+          })
+        })
+    )
+  }
+}
+
 const poeFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.poe),
   fetch: async (provider, signal) => {
@@ -1409,6 +1441,7 @@ const fetchers: ModelFetcher[] = [
   openAIFetcher,
   poeFetcher,
   commandCodeFetcher,
+  clodFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 

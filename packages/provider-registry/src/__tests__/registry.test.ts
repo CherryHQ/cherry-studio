@@ -22,6 +22,30 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
+  it('ships CLōD as a keyed OpenAI-compatible provider', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('clod')
+
+    expect(provider).toMatchObject({
+      name: 'CLōD',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.clod.io/v1'
+        }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://app.clod.io',
+          docs: 'https://clod.io/docs',
+          models: 'https://clod.io/models',
+          official: 'https://clod.io'
+        }
+      }
+    })
+  })
+
   it('ships AMD GPU Cloud (Global) (AMD Token Lab) next to AMD GPU Cloud as a separate OpenAI-compatible provider', () => {
     const registry = createRegistry(bundledCatalog)
     const provider = registry.findProvider('amd-tokenlab')
