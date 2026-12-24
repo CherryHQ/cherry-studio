@@ -18,6 +18,7 @@ const MODULE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs',
 export interface DomainContractSummary {
   domain: string
   readmePath: string
+  primary?: boolean
   ownership: string[]
   invariants: string[]
   tombstones: string[]
@@ -296,11 +297,11 @@ function domainFromDocPath(docPath: string): string | null {
   return match?.[1] ?? null
 }
 
-function scanQuirksSafely(relPath: string, absPath: string, warnings: string[]): QuirkBlock[] {
+function scanQuirksSafely(relPath: string, absPath: string, warnings: string[], sharedApi?: API): QuirkBlock[] {
   if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) return []
   const content = fs.readFileSync(absPath, 'utf8')
   try {
-    return scanQuirksInSource(relPath, content).quirks
+    return scanQuirksInSource(relPath, content, sharedApi).quirks
   } catch {
     warnings.push(`degraded @quirk scan (regex fallback) for ${relPath}`)
     return scanQuirksFallback(relPath, content).quirks
@@ -317,8 +318,8 @@ export function buildContextPack(
   const oneHopSet = new Set<string>()
   const aliases = loadPathAliases(repoRoot)
 
-  if (targets.length > 0) {
-    using api = new API()
+  using sharedApi = targets.length > 0 ? new API() : undefined
+  if (targets.length > 0 && sharedApi) {
     for (const rel of targets) {
       const abs = path.resolve(repoRoot, rel)
       if (!fs.existsSync(abs)) {
@@ -327,7 +328,7 @@ export function buildContextPack(
       }
       if (!fs.statSync(abs).isFile() || !/\.[cm]?[jt]sx?$/u.test(abs)) continue
       const content = fs.readFileSync(abs, 'utf8')
-      const { specifiers, degraded } = extractStaticImportSpecifiers(api, abs, content)
+      const { specifiers, degraded } = extractStaticImportSpecifiers(sharedApi, abs, content)
       if (degraded) {
         warnings.push(`degraded import resolution for ${rel}; falling back to sources-index prefix match`)
         continue
@@ -345,33 +346,77 @@ export function buildContextPack(
 
   // Map target + 1-hop files through docs/dev/sources-index.json
   const sourcesIndexPath = path.join(repoRoot, 'docs/dev/sources-index.json')
-  const domainOrder: string[] = []
-  const addDomain = (domain: string | null): void => {
-    if (domain && !domainOrder.includes(domain)) domainOrder.push(domain)
+  const domainScores = new Map<
+    string,
+    { explicit: boolean; directReadme: boolean; maxPrefixLen: number; directHit: boolean }
+  >()
+  const upsertScore = (
+    domain: string | null,
+    update: Partial<{ explicit: boolean; directReadme: boolean; maxPrefixLen: number; directHit: boolean }>
+  ): void => {
+    if (!domain) return
+    const prev = domainScores.get(domain) ?? {
+      explicit: false,
+      directReadme: false,
+      maxPrefixLen: 0,
+      directHit: false
+    }
+    domainScores.set(domain, {
+      explicit: prev.explicit || Boolean(update.explicit),
+      directReadme: prev.directReadme || Boolean(update.directReadme),
+      maxPrefixLen: Math.max(prev.maxPrefixLen, update.maxPrefixLen ?? 0),
+      directHit: prev.directHit || Boolean(update.directHit)
+    })
   }
   const relatedDocsSet = new Set<string>()
 
   if (options.domain) {
-    addDomain(options.domain)
+    upsertScore(options.domain, { explicit: true, directReadme: true, directHit: true })
   }
 
   if (fs.existsSync(sourcesIndexPath)) {
-    const index = JSON.parse(fs.readFileSync(sourcesIndexPath, 'utf8'))
+    const index = JSON.parse(fs.readFileSync(sourcesIndexPath, 'utf8')) as {
+      documents: Array<{ path: string; sources: string[] }>
+    }
+    const sourcesByDoc = new Map<string, string[]>()
+    for (const doc of index.documents) {
+      sourcesByDoc.set(doc.path, doc.sources ?? [])
+    }
+
+    const longestMatchLen = (docPath: string, files: string[]): number => {
+      let best = 0
+      for (const src of sourcesByDoc.get(docPath) ?? []) {
+        const cleanSrc = normalize(src)
+        for (const file of files) {
+          if (file === cleanSrc || file.startsWith(`${cleanSrc}/`)) {
+            best = Math.max(best, cleanSrc.length)
+          }
+        }
+      }
+      return best
+    }
+
     if (targets.length > 0) {
       for (const hit of findAffectedDocs(index, targets)) {
         relatedDocsSet.add(hit.document)
-        addDomain(domainFromDocPath(hit.document))
+        const domain = domainFromDocPath(hit.document)
+        const isReadme = hit.document === `docs/dev/references/${domain}/README.md`
+        upsertScore(domain, {
+          directHit: true,
+          directReadme: isReadme,
+          maxPrefixLen: longestMatchLen(hit.document, targets)
+        })
       }
     }
     if (oneHopImports.length > 0) {
       for (const hit of findAffectedDocs(index, oneHopImports)) {
         relatedDocsSet.add(hit.document)
-        addDomain(domainFromDocPath(hit.document))
+        upsertScore(domainFromDocPath(hit.document), {})
       }
     }
     if (options.domain) {
       const domainPrefix = `docs/dev/references/${options.domain}/`
-      for (const doc of index.documents as Array<{ path: string; sources: string[] }>) {
+      for (const doc of index.documents) {
         if (doc.path.startsWith(domainPrefix)) {
           relatedDocsSet.add(doc.path)
         }
@@ -381,20 +426,38 @@ export function buildContextPack(
     warnings.push('docs/dev/sources-index.json not found; domain discovery limited')
   }
 
+  const domainOrder = [...domainScores.entries()]
+    .sort(([aName, a], [bName, b]) => {
+      if (a.explicit !== b.explicit) return a.explicit ? -1 : 1
+      if (a.directHit !== b.directHit) return a.directHit ? -1 : 1
+      if (a.directReadme !== b.directReadme) return a.directReadme ? -1 : 1
+      if (a.maxPrefixLen !== b.maxPrefixLen) return b.maxPrefixLen - a.maxPrefixLen
+      return aName.localeCompare(bName)
+    })
+    .map(([name]) => name)
+
+  const topScore = domainOrder[0] ? domainScores.get(domainOrder[0]) : undefined
+  const isPrimaryDomain = (domain: string): boolean => {
+    const score = domainScores.get(domain)
+    if (!score || !topScore || !score.directHit) return false
+    if (score.explicit) return true
+    return score.directReadme === topScore.directReadme && score.maxPrefixLen === topScore.maxPrefixLen
+  }
+
   const domainContracts: DomainContractSummary[] = []
   for (const domain of domainOrder) {
     const summary = parseDomainReadme(repoRoot, domain)
-    if (summary) domainContracts.push(summary)
+    if (summary) domainContracts.push({ ...summary, primary: isPrimaryDomain(domain) })
   }
 
   const targetQuirks: QuirkBlock[] = []
   for (const rel of targets) {
-    targetQuirks.push(...scanQuirksSafely(rel, path.resolve(repoRoot, rel), warnings))
+    targetQuirks.push(...scanQuirksSafely(rel, path.resolve(repoRoot, rel), warnings, sharedApi))
   }
 
   const importedQuirks: QuirkBlock[] = []
   for (const rel of oneHopImports) {
-    importedQuirks.push(...scanQuirksSafely(rel, path.resolve(repoRoot, rel), warnings))
+    importedQuirks.push(...scanQuirksSafely(rel, path.resolve(repoRoot, rel), warnings, sharedApi))
   }
 
   const keywords = new Set<string>()
@@ -460,8 +523,7 @@ export function renderContextPack(pack: ContextPack): { markdown: string; tokens
 
   const blocks: SectionBlock[] = []
 
-  // Priority 1: Domain invariants, tombstones, ownership
-  for (const contract of pack.domainContracts) {
+  const buildContractBlock = (contract: DomainContractSummary): SectionBlock | null => {
     const lines: string[] = [`\n## Domain: ${contract.domain} (\`${contract.readmePath}\`)`]
     if (contract.invariants.length > 0) {
       lines.push('### Invariants')
@@ -475,9 +537,17 @@ export function renderContextPack(pack: ContextPack): { markdown: string; tokens
       lines.push('### Ownership')
       for (const o of contract.ownership) lines.push(`- ${o}`)
     }
-    if (lines.length > 1) {
-      blocks.push({ label: `domain:${contract.domain}`, pointer: contract.readmePath, text: `${lines.join('\n')}\n` })
-    }
+    if (lines.length <= 1) return null
+    return { label: `domain:${contract.domain}`, pointer: contract.readmePath, text: `${lines.join('\n')}\n` }
+  }
+
+  const primaryContracts = pack.domainContracts.filter((c) => c.primary !== false)
+  const secondaryContracts = pack.domainContracts.filter((c) => c.primary === false)
+
+  // Priority 1: Primary owning domain invariants, tombstones, ownership
+  for (const contract of primaryContracts) {
+    const block = buildContractBlock(contract)
+    if (block) blocks.push(block)
   }
 
   // Priority 2: Target @quirk blocks
@@ -515,6 +585,12 @@ export function renderContextPack(pack: ContextPack): { markdown: string; tokens
       lines.push(`- \`${g.path}\` — ${g.title}${g.description ? `: ${g.description}` : ''}`)
     }
     blocks.push({ label: 'guidelines', pointer: 'docs/dev/guidelines/', text: `${lines.join('\n')}\n` })
+  }
+
+  // Priority 5: Secondary / 1-hop domain contracts
+  for (const contract of secondaryContracts) {
+    const block = buildContractBlock(contract)
+    if (block) blocks.push(block)
   }
 
   // Priority 5: Related reference docs & 1-hop import list

@@ -1,4 +1,47 @@
 {
   "version": 1,
-  "entries": []
+  "entries": [
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-10-19-internal-gateway-bind-retry.md",
+      "sha256": "3e71bf97259cfc0f85b283973a5039cae5c1478ccfe4ebbb51f90655d54e4818",
+      "archivedAt": "2026-12-25",
+      "disposition": "B1",
+      "successor": "src/main/features/apiGateway/ApiGatewayService.ts (@quirk internal-gateway-eacces-bind); docs/dev/references/api-gateway/README.md (INV-API-GATEWAY-07)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-10-19-internal-gateway-bind-retry.zh.md",
+      "sha256": "463153561e417452c313af716860bad6af7984a03528a4102f2c3f9fce50250b",
+      "archivedAt": "2026-12-25",
+      "disposition": "B1",
+      "successor": "src/main/features/apiGateway/ApiGatewayService.ts (@quirk internal-gateway-eacces-bind); docs/dev/references/api-gateway/README.md (INV-API-GATEWAY-07)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-11-02-claude-code-linux-session-bus.md",
+      "sha256": "d3036287a45f5b495a5d7d0b613326223b898a00c50accfa1698274684166608",
+      "archivedAt": "2026-12-25",
+      "disposition": "B1",
+      "successor": "src/main/ai/runtime/claudeCode/environment.ts (@quirk linux-zypak-session-bus); docs/dev/references/ai/README.md (INV-AI-06)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-11-02-claude-code-linux-session-bus.zh.md",
+      "sha256": "511ae74606e41b2dc202b3f15ee2235176ad41ec77ba702a94cb6348ea768208",
+      "archivedAt": "2026-12-25",
+      "disposition": "B1",
+      "successor": "src/main/ai/runtime/claudeCode/environment.ts (@quirk linux-zypak-session-bus); docs/dev/references/ai/README.md (INV-AI-06)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-11-24-omlx-prefill-memory.md",
+      "sha256": "712ffc7c98293a100b1b664425c11af5a3ddbdfd9615c21a8717d91f1d5afb3d",
+      "archivedAt": "2026-12-25",
+      "disposition": "B1",
+      "successor": "src/shared/utils/errorCategory.ts (@quirk omlx-prefill-memory-safety-wording)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-11-24-omlx-prefill-memory.zh.md",
+      "sha256": "279b14d22e181c0ca41102b93cd5b4a3f4c0a785518d21e19ae7ad2c71461455",
+      "archivedAt": "2026-12-25",
+      "disposition": "B1",
+      "successor": "src/shared/utils/errorCategory.ts (@quirk omlx-prefill-memory-safety-wording)"
+    }
+  ]
 }

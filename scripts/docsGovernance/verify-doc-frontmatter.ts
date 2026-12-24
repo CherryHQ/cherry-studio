@@ -63,6 +63,13 @@ export const checkDocsFrontmatter = (repoRoot: string): string[] => {
   for (const file of listMarkdownFiles(path.join(repoRoot, 'docs/dev/i18n'))) {
     failures.push(...checkFile(repoRoot, file, { requireSources: false }))
   }
+  for (const file of listMarkdownFiles(path.join(repoRoot, 'docs/dev/guidelines'))) {
+    failures.push(...checkFile(repoRoot, file, { requireSources: false }))
+  }
+  for (const glossary of ['docs/dev/glossary.md', 'docs/dev/glossary.zh.md']) {
+    const abs = path.join(repoRoot, glossary)
+    if (fs.existsSync(abs)) failures.push(...checkFile(repoRoot, abs, { requireSources: false }))
+  }
   return failures
 }
 

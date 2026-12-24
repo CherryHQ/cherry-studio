@@ -2,6 +2,8 @@
   "roots": [
     ".agents/notes",
     "CONTRIBUTING.md",
+    "docs/dev/glossary.md",
+    "docs/dev/guidelines",
     "docs/dev/i18n",
     "docs/dev/references/file/file-editing.md",
     "docs/dev/references/file/file-observation.md",

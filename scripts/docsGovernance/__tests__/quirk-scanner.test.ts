@@ -6,7 +6,7 @@ describe('quirk-scanner', () => {
   it('extracts valid <= 6-line @quirk JSDoc blocks and ignores @quirk inside string or template literals', () => {
     const src = `
 const doc = \`/**
- * @quirk fake-in-template: ignored
+ * @quirk fake-in-template: ignored \${1 + 2}
  * @why template literal
  * @revisit never
  */\`;

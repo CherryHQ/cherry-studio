@@ -146,4 +146,70 @@ export const x = 1
     expect(rendered.markdown).toContain('hot-quirk')
     expect(rendered.omitted.length).toBeGreaterThan(0)
   })
+
+  it('ranks the most specific README-owning domain first and preserves target @quirk over secondary domains', () => {
+    const root = makeFixtureRepo({
+      'docs/dev/sources-index.json': JSON.stringify({
+        version: 1,
+        documents: [
+          { path: 'docs/dev/references/ai/README.md', sources: ['src/main/ai'] },
+          { path: 'docs/dev/references/ai/remote-agent.md', sources: ['src/main/features/apiGateway'] },
+          { path: 'docs/dev/references/api-gateway/README.md', sources: ['src/main/features/apiGateway'] },
+          { path: 'docs/dev/references/architecture/README.md', sources: ['src/main'] }
+        ]
+      }),
+      'docs/dev/references/ai/README.md': `---
+description: AI domain
+sources:
+  - src/main/ai
+---
+
+# AI
+
+## Invariants
+- \`INV-AI-01\` — ${'Long secondary invariant text '.repeat(35)}
+`,
+      'docs/dev/references/api-gateway/README.md': `---
+description: API Gateway domain
+sources:
+  - src/main/features/apiGateway
+---
+
+# API Gateway
+
+## Invariants
+- \`INV-API-GATEWAY-01\` — Primary gateway invariant.
+`,
+      'docs/dev/references/architecture/README.md': `---
+description: Architecture domain
+sources:
+  - src/main
+---
+
+# Architecture
+
+## Invariants
+- \`INV-ARCH-01\` — Broad parent invariant.
+`,
+      'src/main/features/apiGateway/ApiGatewayService.ts': `/**
+ * @quirk gateway-eacces-bind: Retry on EACCES
+ * @why Windows port reservation throws EACCES
+ * @revisit Node normalizes reserved ports
+ */
+export const start = (): void => {}
+`
+    })
+
+    const pack = buildContextPack(
+      { paths: ['src/main/features/apiGateway/ApiGatewayService.ts'], maxTokens: 280 },
+      root
+    )
+    expect(pack.domains[0]).toBe('api-gateway')
+    const rendered = renderContextPack(pack)
+    expect(rendered.markdown).toContain('INV-API-GATEWAY-01')
+    expect(rendered.markdown).toContain('gateway-eacces-bind')
+    expect(rendered.markdown.indexOf('INV-API-GATEWAY-01')).toBeLessThan(
+      rendered.markdown.indexOf('gateway-eacces-bind')
+    )
+  })
 })

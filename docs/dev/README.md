@@ -23,13 +23,21 @@
 | [Documentation Terminology](./i18n/terminology.md) | Generated English and Simplified Chinese terminology used by documentation translation |
 | [Documentation Translation Rules](./i18n/translation-rules.md) | Faithfulness, terminology, structure, and minimal-update rules for English and Simplified Chinese documentation |
 
+## Glossary & Guidelines
+
+| Document | Description |
+|----------|-------------|
+| [Domain Glossary](./glossary.md) | Canonical ubiquitous-language glossary defining one meaning per core Cherry Studio domain term |
+| [Agent Thread & Runtime Boundaries](./guidelines/agent-thread-boundaries.md) | Type-checked defensive patterns for Agent Session vs. Harness Thread ownership boundaries |
+| [Unified Gateway Dialect & Usage Boundaries](./guidelines/api-gateway-dialects.md) | Type-checked defensive patterns for Unified Gateway wire dialects and v6 usage metadata |
+
 ## References
 
 ### AI
 
 | Document | Description |
 |----------|-------------|
-| [AI Reference](./references/ai/README.md) | Entry point mapping the AI pipeline docs, src/main/ai code layout, chat-turn flow, runtimes, and key invariants |
+| [AI Reference](./references/ai/README.md) | AI domain contract — ownership, agent-runtime & local-model boundaries, compiled invariants, anti-patterns, and navigation |
 | [Adapter Family](./references/ai/adapter-family.md) | How each endpoint config's adapterFamily field selects the @ai-sdk package, and the two write paths that set it |
 | [Adding an Agent Runtime](./references/ai/adding-a-runtime.md) | Operational checklist for adding an agent runtime via a capability descriptor and a main-process driver package |
 | [Agent Lifecycle](./references/ai/agent-lifecycle.md) | Agent lifecycle command ownership, atomic archive and restore, schedule recovery, purge, and backup quiescing |
@@ -43,6 +51,7 @@
 | [Browser Use — Gap Analysis & Design](./references/ai/browser-use-design.md) | Browser automation design, ownership boundaries, capability gaps, and delivery roadmap |
 | [Browser Use — Implementation Plan](./references/ai/browser-use-implementation.md) | Browser session engine implementation, MCP contracts, and stacked delivery plan |
 | [Chat Attachments](./references/ai/chat-attachments.md) | Per-attachment routing to native file parts or capped extracted text, with read_file paging for truncated overflow |
+| [AI Code Layout, Turn Flow, and MCP Compatibility](./references/ai/code-layout-and-mcp.md) | Complete src/main/ai directory layout, chat-turn execution sequence, and MCP runtime compatibility notes |
 | [Core Architecture](./references/ai/core-architecture.md) | End-to-end chat turn flow from renderer IPC transport through AiStreamManager and Agent loop to persistence |
 | [Execution Overlay](./references/ai/execution-overlay.md) | Shared root and child message projections, bounded attachment recovery, and root overlay handoff |
 | [Image-Generation Parameterized Architecture](./references/ai/image-generation-parameters.md) | Data-driven image-generation params — registry supports to form fields, canonical bag to vendor wire via WireProfile |
@@ -68,7 +77,8 @@
 
 | Document | Description |
 |----------|-------------|
-| [Unified Gateway Reference](./references/api-gateway/README.md) | Unified Gateway purpose, start and stop controls, automatic startup, and HTTP protocol reference |
+| [Unified Gateway Reference](./references/api-gateway/README.md) | Unified Gateway domain contract — ownership, dialect model, compiled invariants, anti-patterns, and navigation |
+| [Unified Gateway Protocol, Lifecycle, and Error Handling](./references/api-gateway/protocol-and-lifecycle.md) | Unified Gateway operator guide, HTTP routes, streaming commitment, adapters, lifecycle, auth, and error handling |
 | [Remote Agent Access (Design)](./references/api-gateway/remote-agent-access.md) | JSON-RPC remote access architecture, device-level authorization, shared protocol package, and staged desktop/mobile implementation plan |
 | [Remote Connectivity Design](./references/api-gateway/remote-connectivity.md) | Identity-based remote connectivity design and first implementation boundaries for DNS-SD discovery, configured endpoints and serial reconnect |
 

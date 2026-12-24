@@ -1,8 +1,9 @@
-/** Extract and validate source-colocated `/** @quirk ... @why ... @revisit ... *\/` JSDoc blocks via TS 7.1 scanner. */
+/** Extract and validate source-colocated `/** @quirk ... @why ... @revisit ... *\/` JSDoc blocks via TS 7.1 AST. */
 import * as fs from 'node:fs'
 
-import { LanguageVariant, SyntaxKind } from '@typescript/native/ast'
-import { createScanner } from '@typescript/native/ast/scanner'
+import { type Node, SyntaxKind } from '@typescript/native/ast'
+import { getLeadingCommentRanges, getTrailingCommentRanges } from '@typescript/native/ast/scanner'
+import { API } from '@typescript/native/sync'
 
 export const MAX_QUIRK_LINES = 6
 
@@ -101,43 +102,57 @@ const parseQuirkComment = (
 }
 
 /**
- * Uses `@typescript/native/ast/scanner` to scan real multi-line JSDoc comments while
- * ignoring `@quirk` strings inside string literals, template strings, or regex literals.
+ * Uses `@typescript/native/sync` full AST parsing plus leading/trailing comment ranges
+ * so template interpolations (`${...}`), JSX, and regex literals never desync comment detection,
+ * while `@quirk` text inside strings/templates is ignored.
  */
-export function scanQuirksInSource(file: string, content: string): QuirkScanResult {
+export function scanQuirksInSource(file: string, content: string, sharedApi?: API): QuirkScanResult {
+  if (!content.includes('@quirk')) return { quirks: [], errors: [] }
+
   const quirks: QuirkBlock[] = []
   const errors: QuirkValidationError[] = []
+  const seenOffsets = new Set<number>()
 
-  const variant = /\.[jt]sx$/u.test(file) ? LanguageVariant.JSX : LanguageVariant.Standard
-  const scanner = createScanner(/* skipTrivia */ false, variant, content)
-
-  let prevEnd = -1
-  while (true) {
-    const token = scanner.scan()
-    if (token === SyntaxKind.EndOfFile) break
-    const tokenEnd = scanner.getTokenEnd()
-    if (tokenEnd <= prevEnd) {
-      if (prevEnd + 1 >= content.length) break
-      scanner.resetTokenState(prevEnd + 1)
-      prevEnd += 1
-      continue
-    }
-    prevEnd = tokenEnd
-    if (token !== SyntaxKind.MultiLineCommentTrivia) continue
-
-    const raw = scanner.getTokenText()
-    if (!raw.startsWith('/**') || !/@quirk\b/u.test(raw)) continue
-
-    const startLine = lineNumberAt(content, scanner.getTokenStart())
+  const inspectRange = (pos: number, end: number, kind: SyntaxKind): void => {
+    if (kind !== SyntaxKind.MultiLineCommentTrivia || seenOffsets.has(pos)) return
+    seenOffsets.add(pos)
+    const raw = content.slice(pos, end)
+    if (!raw.startsWith('/**') || !/@quirk\b/u.test(raw)) return
+    const startLine = lineNumberAt(content, pos)
     const parsed = parseQuirkComment(file, raw, startLine)
     if (parsed.block) quirks.push(parsed.block)
     if (parsed.error) errors.push(parsed.error)
   }
 
+  const runWithApi = (api: API): void => {
+    using parsed = api.createSourceFile(file, content)
+    const visit = (node: Node): void => {
+      const leading = getLeadingCommentRanges(content, node.pos)
+      if (leading) {
+        for (const r of leading) inspectRange(r.pos, r.end, r.kind)
+      }
+      const trailing = getTrailingCommentRanges(content, node.end)
+      if (trailing) {
+        for (const r of trailing) inspectRange(r.pos, r.end, r.kind)
+      }
+      node.forEachChild(visit)
+    }
+    visit(parsed.sourceFile)
+  }
+
+  if (sharedApi) {
+    runWithApi(sharedApi)
+  } else {
+    using api = new API()
+    runWithApi(api)
+  }
+
+  quirks.sort((a, b) => a.startLine - b.startLine)
+  errors.sort((a, b) => a.startLine - b.startLine)
   return { quirks, errors }
 }
 
-/** Fallback scanner used only when a working-tree file fails TypeScript lexing. */
+/** Fallback scanner used only when a working-tree file fails TypeScript parsing. */
 export function scanQuirksFallback(file: string, content: string): QuirkScanResult {
   const quirks: QuirkBlock[] = []
   const errors: QuirkValidationError[] = []
@@ -154,13 +169,14 @@ export function scanQuirksFallback(file: string, content: string): QuirkScanResu
   return { quirks, errors }
 }
 
-export function scanQuirksInFile(repoRelativePath: string, absolutePath: string): QuirkScanResult {
+export function scanQuirksInFile(repoRelativePath: string, absolutePath: string, sharedApi?: API): QuirkScanResult {
   if (!fs.existsSync(absolutePath) || !fs.statSync(absolutePath).isFile()) {
     return { quirks: [], errors: [] }
   }
   const content = fs.readFileSync(absolutePath, 'utf8')
+  if (!content.includes('@quirk')) return { quirks: [], errors: [] }
   try {
-    return scanQuirksInSource(repoRelativePath, content)
+    return scanQuirksInSource(repoRelativePath, content, sharedApi)
   } catch {
     return scanQuirksFallback(repoRelativePath, content)
   }
