@@ -69,16 +69,17 @@ export function LocalAgentAdvancedSettings({
   const [dirty, setDirty] = useState(false)
   const [confirmClose, setConfirmClose] = useState(false)
   const busy = busyAction !== undefined
+  const dismissBlocked = busyAction === 'save' || busyAction === 'uninstall'
   const sdk = getLocalAgentProtocol(config.presetId) === 'cursor'
   const close = () => {
-    if (busy) return
+    if (dismissBlocked) return
     if (dirty) setConfirmClose(true)
     else setOpen(false)
   }
   const requestNavigation = useEffectEvent(close)
   useEffect(() => {
-    if (pendingSelection && !busy) requestNavigation()
-  }, [pendingSelection, busy])
+    if (pendingSelection && !dismissBlocked) requestNavigation()
+  }, [pendingSelection, dismissBlocked])
   const save = async () => {
     if (busy) return
     onChange()
@@ -164,7 +165,7 @@ export function LocalAgentAdvancedSettings({
                   {t(busyAction === 'uninstall' ? 'local_agents.uninstalling' : 'local_agents.uninstall')}
                 </Button>
               )}
-              <Button variant="outline" disabled={busy} onClick={close}>
+              <Button variant="outline" disabled={dismissBlocked} onClick={close}>
                 {t('common.cancel')}
               </Button>
               <Button disabled={busy || (!dirty && hasAgent)} onClick={() => void save()}>
@@ -177,7 +178,7 @@ export function LocalAgentAdvancedSettings({
       }>
       {!sdk && <p className="text-xs leading-relaxed text-muted-foreground">{t('local_agents.advanced_hint')}</p>}
       <fieldset
-        disabled={busy}
+        disabled={dismissBlocked}
         className="min-w-0 space-y-5"
         onChange={() => {
           setDirty(true)
@@ -236,7 +237,7 @@ export function LocalAgentAdvancedSettings({
         <div className="space-y-2">
           <Label htmlFor="local-agent-browser-control">{t('local_agents.browser_control')}</Label>
           <Select
-            disabled={busy}
+            disabled={dismissBlocked}
             value={browserControl}
             onValueChange={(next) => {
               setBrowserControl(next as LocalAgentBrowserControlMode)

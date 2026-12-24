@@ -61,6 +61,13 @@ export class LocalAgentWebUiService extends BaseService {
     await Promise.all([...this.processes.keys()].map((id) => this.stop(id)))
   }
 
+  isRunning(id: LocalAgentWebUiId): boolean {
+    const entry = this.processes.get(id)
+    return Boolean(
+      entry?.child || entry?.startup || entry?.status.status === 'starting' || entry?.status.status === 'running'
+    )
+  }
+
   private publish(entry: WebUiProcess, status: ManagedToolStatusState) {
     entry.status = status
     application

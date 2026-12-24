@@ -2552,6 +2552,23 @@ export class AgentSessionRuntimeService extends BaseService {
     return false
   }
 
+  /** Session IDs currently tracked in memory across active entries, forks, edits, approvals, and queues. */
+  listTrackedSessionIds(): string[] {
+    const sessionIds = new Set<string>()
+    for (const entry of this.allEntries()) sessionIds.add(entry.sessionId)
+    for (const sessionId of this.closingSessions.keys()) sessionIds.add(sessionId)
+    for (const sessionId of this.failedClosures.keys()) sessionIds.add(sessionId)
+    for (const sessionId of this.workspaceChanges) sessionIds.add(sessionId)
+    for (const sessionId of this.forks.edits.keys()) sessionIds.add(sessionId)
+    for (const operation of this.forks.pending.values()) sessionIds.add(operation.sourceSessionId)
+    for (const sessionId of this.inFlightSessionWrites.values()) sessionIds.add(sessionId)
+    for (const sessionId of toolApprovalRegistry.listSessionIds()) sessionIds.add(sessionId)
+    for (const sessionId of application.get('ComposerFollowupQueueService').listQueuedAgentSessionIds()) {
+      sessionIds.add(sessionId)
+    }
+    return [...sessionIds]
+  }
+
   /** Connections without confirmed teardown still own their runtime transcripts. */
   listClaimedResumeTokens(): ReadonlySet<string> {
     const claimedResumeTokens = new Set<string>()

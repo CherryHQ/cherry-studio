@@ -592,6 +592,16 @@ export class OpenClawService extends BaseService {
     return `ws://127.0.0.1:${this.gatewayPort}/ws`
   }
 
+  public isRunning(): boolean {
+    return (
+      this.startingGateway ||
+      this.gatewayLeases.size > 0 ||
+      Boolean(this.getLiveOwnedGateway()) ||
+      this.gatewayStatus === 'starting' ||
+      this.gatewayStatus === 'running'
+    )
+  }
+
   protected async onInit(): Promise<void> {
     application.get('CacheService').setShared('feature.openclaw.gateway_status', this.gatewayStatus)
   }

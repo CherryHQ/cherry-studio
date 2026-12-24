@@ -44,6 +44,12 @@ export class CodeBuddyWebUiService extends BaseService {
     return state
   }
 
+  isRunning(): boolean {
+    return Boolean(
+      this.child || this.startup || this.snapshot.status === 'starting' || this.snapshot.status === 'running'
+    )
+  }
+
   async getStatus(): Promise<CodeBuddyWebUiStatus> {
     return this.mutex.runExclusive(async () => {
       if (this.child) return this.snapshot

@@ -129,7 +129,7 @@ const agentJobsService = {
 const fakeWebContents = { id: 1, once: vi.fn(), isDestroyed: () => false, send: vi.fn() }
 const windowManager = { getWindow: vi.fn() }
 const ipcApiService = { send: vi.fn() }
-const localAgentInstallService = { onLocalAgentEnabled: vi.fn() }
+const localAgentInstallService = { onLocalAgentEnabled: vi.fn(), getVersion: vi.fn() }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -1113,6 +1113,19 @@ describe('aiHandlers — local agent enable-time notifications', () => {
     await aiHandlers['ai.agent.restore']({ agentId: 'agent-disabled' }, ctx)
     expect(localAgentAuthService.invalidateAgentSubscriptionUsage).toHaveBeenCalledWith('agent-disabled')
     expect(localAgentInstallService.onLocalAgentEnabled).not.toHaveBeenCalled()
+  })
+
+  it('forwards the opt-in autoUpgrade flag on ai.local_agents.version while keeping default lookups read-only', async () => {
+    const version = { current: '1.0.0', latest: '2.0.0', canUpgrade: true }
+    localAgentInstallService.getVersion.mockResolvedValue(version)
+
+    await expect(aiHandlers['ai.local_agents.version']({ presetId: 'kilo', latest: true }, ctx)).resolves.toBe(version)
+    expect(localAgentInstallService.getVersion).toHaveBeenCalledWith('kilo', true, { autoUpgrade: undefined })
+
+    await expect(
+      aiHandlers['ai.local_agents.version']({ presetId: 'kilo', latest: true, autoUpgrade: true }, ctx)
+    ).resolves.toBe(version)
+    expect(localAgentInstallService.getVersion).toHaveBeenLastCalledWith('kilo', true, { autoUpgrade: true })
   })
 })
 

@@ -24,6 +24,7 @@ import { gt, valid } from 'semver'
 import {
   Badge,
   Checkbox,
+  ControlRow,
   ReorderableList,
   Button,
   ScrollArea,
@@ -304,6 +305,10 @@ export function LocalAgentDirectory({
   const listedEntries = entries.filter(({ preset, agent }) => preset || !agent?.deletedAt)
   const dragName = (id: string | number) => entries.find((entry) => entry.id === id)?.name ?? String(id)
   const entry = entries.find((e) => e.id === selected || e.agent?.id === selected)
+  const sharedInstallEntry =
+    entry?.preset && entry.preset.protocol !== 'cursor' && !entry.agent?.localRuntime?.executableOverride
+      ? sharedInstallingAgents?.[entry.preset.id]
+      : undefined
   const cliTool = entry?.preset ? getLocalAgentCliToolId(entry.preset.id) : undefined
   const syncRequestedSelection = useEffectEvent((id: string) => {
     if (id !== selected && id !== entry?.id && id !== entry?.agent?.id) setPendingSelection(id)
@@ -567,20 +572,22 @@ export function LocalAgentDirectory({
         </ScrollArea>
         <div className="shrink-0 space-y-2 border-t-[0.5px] border-border px-2 py-2">
           <Tooltip content={t('local_agents.auto_update_hint')} asChild>
-            <div className="flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground">
-              <Checkbox
-                id="local-agents-auto-update"
-                size="sm"
-                checked={autoUpdate}
-                onCheckedChange={(checked) => {
-                  // usePreference rolls back and logs persistence errors; swallow here to avoid unhandled rejections.
-                  void setAutoUpdate(checked === true).catch(() => {})
-                }}
-              />
-              <label htmlFor="local-agents-auto-update" className="min-w-0 flex-1 cursor-pointer truncate select-none">
-                {t('local_agents.auto_update')}
-              </label>
-            </div>
+            <ControlRow
+              className="rounded-md px-1.5 py-1 text-xs leading-4 text-muted-foreground transition-colors select-none hover:text-foreground"
+              control={
+                <Checkbox
+                  size="sm"
+                  checked={autoUpdate}
+                  aria-description={t('local_agents.auto_update_hint')}
+                  onCheckedChange={(checked) => {
+                    void setAutoUpdate(checked === true).catch((error) => {
+                      toast.error(formatErrorMessage(error))
+                    })
+                  }}
+                />
+              }>
+              <span className="min-w-0 flex-1 truncate">{t('local_agents.auto_update')}</span>
+            </ControlRow>
           </Tooltip>
           <Button
             variant="outline"
@@ -595,12 +602,8 @@ export function LocalAgentDirectory({
       <main data-ui="code.content" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {entry || selected === 'custom-new'
           ? renderDetails({
-              installing:
-                installingAgents.has(entry?.preset?.id ?? '') ||
-                (entry?.preset?.id ? sharedInstallingAgents?.[entry.preset.id] !== undefined : false),
-              upgradeTargetVersion:
-                installingAgents.get(entry?.preset?.id ?? '') ??
-                (entry?.preset?.id ? sharedInstallingAgents?.[entry.preset.id]?.targetVersion : undefined),
+              installing: installingAgents.has(entry?.preset?.id ?? '') || sharedInstallEntry !== undefined,
+              upgradeTargetVersion: installingAgents.get(entry?.preset?.id ?? '') ?? sharedInstallEntry?.targetVersion,
               onInstall: installAgent,
               cliConfigEntry: renderCliConfig?.(cliTool ?? entry?.preset?.id ?? ''),
               pendingSelection:
@@ -710,7 +713,9 @@ export function LocalAgentDetails({
     agent
   )
   const modelSelection = useLocalAgentModelSelection(initial, catalog?.models ?? [])
-  const version = useLocalAgentVersion(sdk || initial.executableOverride ? undefined : preset?.id, detectedPath)
+  const version = useLocalAgentVersion(sdk || initial.executableOverride ? undefined : preset?.id, detectedPath, {
+    autoUpgrade: true
+  })
   const currentVersion = valid(version?.current)
   const latestVersion = valid(version?.latest)
   const updateVersion =

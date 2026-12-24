@@ -123,6 +123,16 @@ export class DeepSeekHarnessService extends BaseService {
     return { status: this.status, ...(this.url ? { url: this.url } : {}) }
   }
 
+  isRunning(): boolean {
+    return Boolean(
+      this.child ||
+      this.stoppingChild ||
+      this.startupAbortControllers.size > 0 ||
+      this.status === 'starting' ||
+      this.status === 'running'
+    )
+  }
+
   async writeConfigFiles<T>(write: () => Promise<T>): Promise<T> {
     return this.operationMutex.runExclusive(async () => {
       this.assertConfigEditable()

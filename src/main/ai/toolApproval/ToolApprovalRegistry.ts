@@ -179,6 +179,10 @@ class ToolApprovalRegistry {
     return [...this.pending.values()].some((entry) => entry.sessionId === sessionId)
   }
 
+  listSessionIds(): ReadonlySet<string> {
+    return new Set([...this.pending.values()].map((entry) => entry.sessionId))
+  }
+
   /**
    * Re-evaluate pending tool approvals for `sessionId` (optionally scoped to `contextId`) after a
    * live permission-mode or tool-policy update. Entries without a `reevaluate` callback (such as

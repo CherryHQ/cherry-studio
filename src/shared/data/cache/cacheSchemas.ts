@@ -3,7 +3,7 @@ import type { AgentSessionFollowupQueue } from '@shared/ai/agentSessionFollowups
 import type { AgentSessionGoal } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionRuntimeControls } from '@shared/ai/agentSessionRuntimeControls'
 import type { ComposerFollowupAcceptance, ComposerFollowupQueueSnapshot } from '@shared/ai/composerFollowups'
-import type { LocalAgentSessionOverrides } from '@shared/ai/localAgent'
+import type { LocalAgentPreset, LocalAgentSessionOverrides } from '@shared/ai/localAgent'
 import type {
   AiUsageRecordListSortBy,
   AiUsageRecordScope,
@@ -393,7 +393,7 @@ export type SharedCacheSchema = {
   'feature.openclaw.gateway_status': CacheValueTypes.OpenClawGatewayStatus
   'feature.deepseek_harness.status': ManagedToolStatusState
   'feature.local_agent.web_ui.status': Record<string, ManagedToolStatusState>
-  'feature.local_agent.installing': Record<string, { targetVersion?: string }>
+  'feature.local_agent.installing': Partial<Record<LocalAgentPreset['id'], { targetVersion?: string }>>
   'feature.codebuddy.web_ui.status': CodeBuddyWebUiStatus
   'feature.hermes_dashboard.status': ManagedToolStatusState
   // API gateway  runtime running state.

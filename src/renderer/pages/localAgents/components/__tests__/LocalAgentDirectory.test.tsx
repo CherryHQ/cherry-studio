@@ -2,6 +2,7 @@ import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
 import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { MockUsePreferenceUtils, mockUsePreference } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -55,6 +56,7 @@ vi.unmock('@cherrystudio/ui')
 
 beforeEach(() => {
   clearLocalAgentAuthStatusCache()
+  MockUsePreferenceUtils.resetMocks()
   mockPreferenceState.set('feature.code_cli.configs', {})
   MockUseCacheUtils.resetMocks()
   MockUseDataApiUtils.resetMocks()
@@ -592,7 +594,11 @@ describe('local agent settings navigation', () => {
       const { rerender } = render(<LocalAgentDirectory />)
       expect(await screen.findByText('v1.0.0')).toBeInTheDocument()
       await waitFor(() =>
-        expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'claude', latest: true })
+        expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', {
+          presetId: 'claude',
+          latest: true,
+          autoUpgrade: true
+        })
       )
       await act(async () => {})
       rerender(<LocalAgentDirectory />)
@@ -623,7 +629,11 @@ describe('local agent settings navigation', () => {
     })
     const { rerender } = render(<LocalAgentDirectory />)
     await waitFor(() =>
-      expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'claude', latest: true })
+      expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', {
+        presetId: 'claude',
+        latest: true,
+        autoUpgrade: true
+      })
     )
     await act(async () => {})
     rerender(<LocalAgentDirectory />)
@@ -675,7 +685,11 @@ describe('local agent settings navigation', () => {
     })
     const { rerender } = render(<LocalAgentDirectory />)
     await waitFor(() =>
-      expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'claude', latest: true })
+      expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', {
+        presetId: 'claude',
+        latest: true,
+        autoUpgrade: true
+      })
     )
     await act(async () => {})
     rerender(<LocalAgentDirectory />)
@@ -1529,13 +1543,23 @@ describe('local agent settings navigation', () => {
     expect(screen.queryByText('已检测到')).not.toBeInTheDocument()
   })
 
-  it('defaults the global CLI auto-update checkbox to checked and persists changes', async () => {
+  it('defaults the global CLI auto-update checkbox to checked, toggles cleanly across multiple KeepAlive instances, and toasts persistence failures', async () => {
     const user = userEvent.setup()
-    const { rerender } = render(<LocalAgentDirectory />)
+    const { rerender } = render(
+      <>
+        <div hidden>
+          <LocalAgentDirectory routePath="/settings/local-agents" />
+        </div>
+        <LocalAgentDirectory routePath="/app/local-agents" />
+      </>
+    )
     const checkbox = await screen.findByRole('checkbox', { name: '自动更新 CLI' })
     expect(checkbox).toBeChecked()
+    expect(checkbox).toHaveAttribute('aria-description')
 
-    await user.click(checkbox)
+    // Clicking the visible label text toggles the visible tab's checkbox rather than colliding with a hidden tab ID
+    const visibleLabels = screen.getAllByText('自动更新 CLI')
+    await user.click(visibleLabels[visibleLabels.length - 1])
     await waitFor(() => expect(mockPreferenceState.get('feature.code_cli.auto_update')).toBe(false))
     rerender(<LocalAgentDirectory />)
     expect(screen.getByRole('checkbox', { name: '自动更新 CLI' })).not.toBeChecked()
@@ -1544,26 +1568,88 @@ describe('local agent settings navigation', () => {
     await waitFor(() => expect(mockPreferenceState.get('feature.code_cli.auto_update')).toBe(true))
     rerender(<LocalAgentDirectory />)
     expect(screen.getByRole('checkbox', { name: '自动更新 CLI' })).toBeChecked()
+
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    const defaultImpl = mockUsePreference.getMockImplementation()!
+    try {
+      MockUsePreferenceUtils.mockPreferenceError('feature.code_cli.auto_update', new Error('Disk write failed'))
+      rerender(<LocalAgentDirectory />)
+      await user.click(screen.getByRole('checkbox', { name: '自动更新 CLI' }))
+      await waitFor(() => expect(toastErrorSpy).toHaveBeenCalledWith('Disk write failed'))
+    } finally {
+      mockUsePreference.mockImplementation(defaultImpl)
+      toastErrorSpy.mockRestore()
+    }
   })
 
-  it('shows active background auto-upgrade progress from shared cache', async () => {
+  it('reflects feature.local_agent.installing even without targetVersion and ignores background installs for executableOverride agents', async () => {
     MockUseCacheUtils.setSharedCacheValue('feature.local_agent.installing', {
-      claude: { targetVersion: '2.0.0' }
+      claude: {}
     })
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId: 'claude', source: 'none' }] as never
+      return { models: [] }
+    })
+
+    const { rerender } = render(<LocalAgentDirectory />)
+    const installingButton = await screen.findByRole('button', { name: '正在安装…' })
+    expect(installingButton).toBeDisabled()
+
+    // Installed agent with shared install entry lacking targetVersion still locks detail controls via installing
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect')
         return [{ presetId: 'claude', path: '/usr/local/bin/claude', version: '1.0.0' }] as never
       if (route === 'ai.local_agents.version') return { current: '1.0.0', latest: '2.0.0', canUpgrade: true }
       return { models: [] }
     })
+    publishAgent(localAgent('Claude Code', { presetId: 'claude' }))
+    rerender(<LocalAgentDirectory />)
+    await waitFor(() => expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeDisabled())
 
-    const { rerender } = render(<LocalAgentDirectory />)
+    MockUseCacheUtils.setSharedCacheValue('feature.local_agent.installing', {
+      claude: { targetVersion: '2.0.0' }
+    })
+    rerender(<LocalAgentDirectory />)
     const upgradingButton = await screen.findByRole('button', { name: '正在升级至 v2.0.0…' })
     expect(upgradingButton).toBeDisabled()
     expect(upgradingButton).toHaveAttribute('aria-busy', 'true')
 
-    MockUseCacheUtils.setSharedCacheValue('feature.local_agent.installing', {})
+    // Configured executableOverride agents do not inherit shared preset install state
+    publishAgent(localAgent('Claude Custom', { presetId: 'claude', executableOverride: '/custom/claude' }))
     rerender(<LocalAgentDirectory />)
-    expect(await screen.findByRole('button', { name: '更新到 v2.0.0' })).toBeEnabled()
+    await waitFor(() => expect(screen.queryByRole('button', { name: '正在升级至 v2.0.0…' })).not.toBeInTheDocument())
+    expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '高级设置' })).toBeEnabled()
+  })
+
+  it('allows dismissing Advanced Settings during a background install while keeping Save and Uninstall disabled', async () => {
+    const user = userEvent.setup()
+    publishAgent(localAgent('Claude Code', { presetId: 'claude' }))
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect')
+        return [{ presetId: 'claude', source: 'system', path: '/usr/local/bin/claude', version: '1.0.0' }] as never
+      if (route === 'ai.local_agents.version') return { current: '1.0.0', latest: '2.0.0', canUpgrade: true }
+      return { models: [] }
+    })
+
+    const { rerender } = render(<LocalAgentDirectory />)
+    await user.click(await screen.findByRole('button', { name: '高级设置' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: '卸载' })).toBeEnabled()
+
+    // Background auto-update starts while the drawer is open
+    MockUseCacheUtils.setSharedCacheValue('feature.local_agent.installing', {
+      claude: { targetVersion: '2.0.0' }
+    })
+    rerender(<LocalAgentDirectory />)
+
+    const busyDialog = screen.getByRole('dialog')
+    expect(within(busyDialog).getByRole('button', { name: '卸载' })).toBeDisabled()
+    expect(within(busyDialog).getByRole('button', { name: '保存' })).toBeDisabled()
+    const cancelButton = within(busyDialog).getByRole('button', { name: '取消' })
+    expect(cancelButton).toBeEnabled()
+
+    await user.click(cancelButton)
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 })

@@ -15,7 +15,7 @@ import { resolveLocalContext } from '@main/ai/agentSession/localContext'
 import { inspectAgentInstallation, selectAvailableInstallation } from '@main/ai/runtime/cli/installedCli'
 import { readInstalledPackageVersion, resolveInstalledExecutable } from '@main/ai/runtime/cli/installedVersion'
 import { resolveRequiredRuntime } from '@main/ai/runtime/cli/runtimeDependency'
-import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { stripInheritedCherryProxyMarkers } from '@main/services/proxy/agentProxyEnvironment'
 import { withWindowsPowerShellProxy } from '@main/services/proxy/powerShellProxy'
 import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
@@ -32,7 +32,9 @@ import {
 } from '@main/utils/processRunner'
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import {
+  getLocalAgentPresetByCliTool,
   LOCAL_CLI_AGENT_PRESETS,
+  type LocalAgentPreset,
   type LocalCliAgentPreset,
   type LocalAgentInstallResult,
   type LocalAgentUninstallComponent,
@@ -41,10 +43,17 @@ import {
 import { CODE_CLI_TOOL_PRESET_BY_EXECUTABLE, type CodeCliToolPreset } from '@shared/data/presets/codeCliTools'
 import type { BinaryInstallByNameRequest } from '@shared/types/binary'
 import { LOCAL_AGENT_WEB_UI_IDS } from '@shared/types/managedTool'
+import { SingleFlight } from '@shared/utils/async'
 import { redactSecretText } from '@shared/utils/redaction'
 
 import { installBinaryAgent } from './installBinary'
-import { cliInstallers, cliSelfUpgraders, customRemoval, stopAgentHostForUninstall } from './installPolicy'
+import {
+  cliInstallers,
+  cliSelfUpgraders,
+  customRemoval,
+  isAgentHostRunning,
+  stopAgentHostForUninstall
+} from './installPolicy'
 import { resolveInstallRecipe, resolveCliInstallRecipe } from './installRecipe'
 import { getBinaryAgentInstallation, ownsNpmExecutable, ownsUvExecutable, uninstallBinaryAgent } from './uninstall'
 import {
@@ -193,28 +202,45 @@ export class LocalAgentInstallService extends BaseService {
   private readonly children = new Set<ChildProcess>()
   private readonly failedAutoUpgradeVersions = new Map<string, string>()
   private readonly busyInstallResults = new WeakSet<LocalAgentInstallResult>()
+  private readonly inFlightAutoUpgrades = new Set<string>()
+  private readonly backgroundTasks = new Set<Promise<void>>()
+  private readonly executableRevisions = new Map<string, number>()
+  private readonly autoUpdateFlight = new SingleFlight<void>()
   private abort = new AbortController()
-  private ready = false
-  private autoUpdatePass?: Promise<void>
+  private hasReachedAllReady = false
+  private autoUpdateRerunRequested = false
+  private autoUpdateSchedule?: Disposable
 
   protected onInit() {
     this.abort = new AbortController()
+    this.autoUpdateRerunRequested = false
+    this.registerDisposable(() => this.unregisterAutoUpdateSchedule())
+  }
+
+  protected onReady() {
+    // onAllReady runs once per service instance; re-bind preference subscription and schedule across restart().
+    if (this.hasReachedAllReady) this.startAutoUpdateLifecycle()
+  }
+
+  protected onAllReady() {
+    this.hasReachedAllReady = true
+    this.startAutoUpdateLifecycle()
+  }
+
+  private startAutoUpdateLifecycle(): void {
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange('feature.code_cli.auto_update', (enabled) => {
-        if (!this.ready) return
+        if (this.abort.signal.aborted) return
         if (enabled) {
           this.failedAutoUpgradeVersions.clear()
+          if (this.autoUpdateFlight.isRunning) this.autoUpdateRerunRequested = true
           this.scheduleAutoUpdate(0)
         } else {
+          this.autoUpdateRerunRequested = false
           this.unregisterAutoUpdateSchedule()
         }
       })
     )
-    this.registerDisposable(() => this.unregisterAutoUpdateSchedule())
-  }
-
-  protected onAllReady() {
-    this.ready = true
     if (this.isAutoUpdateEnabled()) {
       this.scheduleAutoUpdate(INITIAL_AUTO_UPDATE_DELAY_MS)
     }
@@ -222,36 +248,36 @@ export class LocalAgentInstallService extends BaseService {
 
   onLocalAgentEnabled(presetId?: string): void {
     if (!presetId || this.abort.signal.aborted || !this.isAutoUpdateEnabled()) return
-    void this.checkAndAutoUpgradePreset(presetId)
+    this.trackBackgroundTask(this.checkAndAutoUpgradePreset(presetId))
   }
 
-  async checkEnabledAgentsForAutoUpdate(): Promise<void> {
-    if (this.autoUpdatePass) return this.autoUpdatePass
-    let settled = false
-    const runPass = async (): Promise<void> => {
-      try {
-        if (this.abort.signal.aborted || !this.isAutoUpdateEnabled()) return
-        this.failedAutoUpgradeVersions.clear()
-        const presetIds = this.getEnabledAutoUpgradablePresetIds()
-        if (!presetIds.length) return
-        let registryPromise: Promise<unknown> | undefined
-        const getRegistry = () => (registryPromise ??= this.fetchRegistry())
-        for (const presetId of presetIds) {
-          if (this.abort.signal.aborted || !this.isAutoUpdateEnabled()) break
-          await this.checkAndAutoUpgradePreset(presetId, getRegistry)
+  private trackBackgroundTask(promise: Promise<void>): void {
+    const tracked = promise.finally(() => {
+      this.backgroundTasks.delete(tracked)
+    })
+    this.backgroundTasks.add(tracked)
+  }
+
+  private checkEnabledAgentsForAutoUpdate(): Promise<void> {
+    return this.autoUpdateFlight.run(async () => {
+      do {
+        this.autoUpdateRerunRequested = false
+        try {
+          if (this.abort.signal.aborted || !this.isAutoUpdateEnabled()) return
+          this.failedAutoUpgradeVersions.clear()
+          const presetIds = this.getEnabledAutoUpgradablePresetIds()
+          if (!presetIds.length) continue
+          let registryPromise: Promise<unknown> | undefined
+          const getRegistry = () => (registryPromise ??= this.fetchRegistry())
+          for (const presetId of presetIds) {
+            if (this.abort.signal.aborted || !this.isAutoUpdateEnabled()) break
+            await this.checkAndAutoUpgradePreset(presetId, getRegistry)
+          }
+        } catch (error) {
+          logger.warn('Scheduled local agent auto-update check failed', { error })
         }
-      } catch (error) {
-        logger.warn('Scheduled local agent auto-update check failed', { error })
-      } finally {
-        settled = true
-        this.autoUpdatePass = undefined
-      }
-    }
-    const pass = runPass()
-    if (!settled) {
-      this.autoUpdatePass = pass
-    }
-    return pass
+      } while (this.autoUpdateRerunRequested && !this.abort.signal.aborted && this.isAutoUpdateEnabled())
+    })
   }
 
   install(presetId: string, targetVersion?: string, systemOnly = false): Promise<LocalAgentInstallResult> {
@@ -264,9 +290,13 @@ export class LocalAgentInstallService extends BaseService {
 
   installCli({ name, targetVersion }: BinaryInstallByNameRequest): Promise<LocalAgentInstallResult> {
     const cli = CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[name]
-    return cli
-      ? this.installTarget({ id: cli.id, executable: name, cli }, targetVersion)
-      : Promise.resolve({ ok: false, reason: 'unsupported' })
+    if (!cli) return Promise.resolve({ ok: false, reason: 'unsupported' })
+    this.failedAutoUpgradeVersions.delete(getLocalAgentPresetByCliTool(cli.id)?.id ?? cli.id)
+    return this.installTarget({ id: cli.id, executable: name, cli }, targetVersion)
+  }
+
+  private bumpExecutableRevision(executable: string): void {
+    this.executableRevisions.set(executable, (this.executableRevisions.get(executable) ?? 0) + 1)
   }
 
   private installTarget(
@@ -280,8 +310,10 @@ export class LocalAgentInstallService extends BaseService {
       return pending.version === targetVersion && pending.systemOnly === systemOnly
         ? pending.promise
         : Promise.resolve({ ok: false, reason: 'failed' })
+    this.bumpExecutableRevision(target.executable)
     const operation = this.performInstall(target, targetVersion, systemOnly).finally(() => {
       this.operations.delete(target.executable)
+      this.bumpExecutableRevision(target.executable)
       this.publishInstallingState()
     })
     this.operations.set(target.executable, {
@@ -295,9 +327,10 @@ export class LocalAgentInstallService extends BaseService {
   }
 
   private publishInstallingState(): void {
-    const installing = Object.fromEntries(
+    if (this.abort.signal.aborted) return
+    const installing: Partial<Record<LocalAgentPreset['id'], { targetVersion?: string }>> = Object.fromEntries(
       [...this.operations.values()].map(({ presetId, version }) => [
-        presetId,
+        getLocalAgentPresetByCliTool(presetId)?.id ?? presetId,
         version ? { targetVersion: version } : {}
       ])
     )
@@ -309,23 +342,23 @@ export class LocalAgentInstallService extends BaseService {
   }
 
   private scheduleAutoUpdate(delayMs: number): void {
-    if (this.abort.signal.aborted) return
-    application
+    if (!this.hasReachedAllReady || this.abort.signal.aborted) return
+    this.unregisterAutoUpdateSchedule()
+    const currentSchedule = application
       .get('SchedulerService')
       .registerSchedule(AUTO_UPDATE_SCHEDULE_ID, { kind: 'once', at: Date.now() + delayMs }, async () => {
+        if (this.autoUpdateSchedule === currentSchedule) this.autoUpdateSchedule = undefined
         await this.checkEnabledAgentsForAutoUpdate()
-        if (this.ready && !this.abort.signal.aborted && this.isAutoUpdateEnabled()) {
+        if (this.hasReachedAllReady && !this.abort.signal.aborted && this.isAutoUpdateEnabled()) {
           this.scheduleAutoUpdate(this.nextAutoUpdateDelayMs())
         }
       })
+    this.autoUpdateSchedule = currentSchedule
   }
 
   private unregisterAutoUpdateSchedule(): void {
-    try {
-      application.get('SchedulerService').unregister(AUTO_UPDATE_SCHEDULE_ID)
-    } catch {
-      // SchedulerService may not be registered in isolated unit tests.
-    }
+    this.autoUpdateSchedule?.dispose()
+    this.autoUpdateSchedule = undefined
   }
 
   private nextAutoUpdateDelayMs(): number {
@@ -372,53 +405,70 @@ export class LocalAgentInstallService extends BaseService {
   }
 
   private async maybeAutoUpgrade(presetId: string, targetVersion: string): Promise<void> {
-    if (this.abort.signal.aborted || !this.isAutoUpdateEnabled()) return
+    if (this.abort.signal.aborted || !this.isAutoUpdateEnabled() || this.inFlightAutoUpgrades.has(presetId)) return
     const preset = this.findEnabledAutoUpgradablePreset(presetId)
     if (!preset) return
     if (this.failedAutoUpgradeVersions.get(presetId) === targetVersion) return
     if (this.removals.size || this.operations.has(preset.executable)) return
-    if (this.hasBusyAgentSessions([presetId])) {
-      logger.debug('Skipping auto-update while local agent session is active', { presetId, targetVersion })
+    if (this.isPresetBusy([presetId])) {
+      logger.debug('Skipping auto-update while local agent host or session is active', { presetId, targetVersion })
       return
     }
-    // Another upgrade may finish while this lookup is delayed, so revalidate the installed version first.
-    const installed = await this.inspectInstalledVersion(preset)
-    if (!installed?.current || !valid(installed.current) || !valid(targetVersion)) return
-    if (!gt(targetVersion, installed.current)) {
-      logger.debug('Skipping auto-update; installed CLI is already at or above the target version', {
+    this.inFlightAutoUpgrades.add(presetId)
+    try {
+      const revision = this.executableRevisions.get(preset.executable) ?? 0
+      // Another upgrade may finish while this lookup is delayed, so revalidate the installed version first.
+      const installed = await this.inspectInstalledVersion(preset)
+      if (!installed?.current || !valid(installed.current) || !valid(targetVersion)) return
+      if (!gt(targetVersion, installed.current)) {
+        logger.debug('Skipping auto-update; installed CLI is already at or above the target version', {
+          presetId,
+          targetVersion,
+          current: installed.current
+        })
+        return
+      }
+      if (
+        (this.executableRevisions.get(preset.executable) ?? 0) !== revision ||
+        this.abort.signal.aborted ||
+        !this.isAutoUpdateEnabled() ||
+        this.failedAutoUpgradeVersions.get(presetId) === targetVersion ||
+        this.removals.size ||
+        this.operations.has(preset.executable) ||
+        !this.findEnabledAutoUpgradablePreset(presetId) ||
+        this.isPresetBusy([presetId])
+      )
+        return
+      const result = await this.installTarget(preset, targetVersion, false)
+      if (result.ok) {
+        const after = await this.inspectInstalledVersion(preset)
+        if (after?.current && valid(after.current) && !gt(targetVersion, after.current)) {
+          this.failedAutoUpgradeVersions.delete(presetId)
+          logger.info('Auto-upgraded local agent CLI', { presetId, targetVersion, current: after.current })
+          return
+        }
+        this.failedAutoUpgradeVersions.set(presetId, targetVersion)
+        logger.warn('Local agent CLI auto-update exited cleanly without advancing to target version', {
+          presetId,
+          targetVersion,
+          current: after?.current
+        })
+        return
+      }
+      if (result.reason === 'stopping' || this.busyInstallResults.has(result)) {
+        logger.debug('Deferred auto-update for local agent CLI', { presetId, targetVersion, reason: result.reason })
+        return
+      }
+      this.failedAutoUpgradeVersions.set(presetId, targetVersion)
+      logger.warn('Local agent CLI auto-update failed', {
         presetId,
         targetVersion,
-        current: installed.current
+        reason: result.reason,
+        detail: result.detail
       })
-      return
+    } finally {
+      this.inFlightAutoUpgrades.delete(presetId)
     }
-    if (
-      this.abort.signal.aborted ||
-      !this.isAutoUpdateEnabled() ||
-      this.failedAutoUpgradeVersions.get(presetId) === targetVersion ||
-      this.removals.size ||
-      this.operations.has(preset.executable) ||
-      !this.findEnabledAutoUpgradablePreset(presetId) ||
-      this.hasBusyAgentSessions([presetId])
-    )
-      return
-    const result = await this.installTarget(preset, targetVersion, false)
-    if (result.ok) {
-      this.failedAutoUpgradeVersions.delete(presetId)
-      logger.info('Auto-upgraded local agent CLI', { presetId, targetVersion })
-      return
-    }
-    if (result.reason === 'stopping' || this.busyInstallResults.has(result)) {
-      logger.debug('Deferred auto-update for local agent CLI', { presetId, targetVersion, reason: result.reason })
-      return
-    }
-    this.failedAutoUpgradeVersions.set(presetId, targetVersion)
-    logger.warn('Local agent CLI auto-update failed', {
-      presetId,
-      targetVersion,
-      reason: result.reason,
-      detail: result.detail
-    })
   }
 
   isUninstalling(presetId: string): boolean {
@@ -491,9 +541,11 @@ export class LocalAgentInstallService extends BaseService {
     expectedComponents?: LocalAgentUninstallComponent[]
   ): Promise<LocalAgentUninstallResult> {
     if (this.operations.size || this.removals.size) return Promise.resolve({ ok: false, reason: 'busy' })
-    const operation = this.performUninstall(target, expectedPath, expectedComponents).finally(() =>
+    this.bumpExecutableRevision(target.executable)
+    const operation = this.performUninstall(target, expectedPath, expectedComponents).finally(() => {
       this.removals.delete(target.executable)
-    )
+      this.bumpExecutableRevision(target.executable)
+    })
     this.removals.set(target.executable, operation)
     return operation
   }
@@ -510,38 +562,73 @@ export class LocalAgentInstallService extends BaseService {
   private listAgentSessionIds(presetIds: readonly string[]): string[] {
     const targets = new Set(presetIds)
     const runtime = application.get('AgentSessionRuntimeService')
-    return agentService
-      .listAgents()
-      .agents.filter((agent) => agent.type === 'local')
-      .flatMap(({ id, localRuntime }) =>
-        agentSessionService.listIdsByAgent(id).filter((sessionId) => {
-          const connected = runtime.getConnectedLocalRuntime(sessionId)
-          if (connected) return targets.has(connected.presetId ?? '')
-          const context = resolveLocalContext(sessionId)
-          const presetId = context
-            ? agentProviderService.getProviderConfiguration(context.providerId)?.presetId
-            : localRuntime?.presetId
-          return targets.has(presetId ?? '')
-        })
+    const trackedIds = runtime.listTrackedSessionIds()
+    if (!trackedIds.length) return []
+    const disconnectedIds = trackedIds.filter((sessionId) => !runtime.getConnectedLocalRuntime(sessionId))
+    const agentIdBySessionId = disconnectedIds.length
+      ? agentSessionService.getAgentIdsByIds(disconnectedIds)
+      : new Map<string, string>()
+    const agentIds = [...new Set(agentIdBySessionId.values())]
+    const localAgentsById = new Map(
+      (agentIds.length
+        ? [
+            ...agentService.listAgents({ ids: agentIds }).agents,
+            ...agentService.listAgents({ ids: agentIds, inTrash: true }).agents
+          ]
+        : []
       )
+        .filter((agent) => agent.type === 'local')
+        .map((agent) => [agent.id, agent])
+    )
+    return trackedIds.filter((sessionId) => {
+      const connected = runtime.getConnectedLocalRuntime(sessionId)
+      if (connected) return targets.has(connected.presetId ?? '')
+      const agentId = agentIdBySessionId.get(sessionId)
+      const agent = agentId ? localAgentsById.get(agentId) : undefined
+      if (!agent) return false
+      const context = resolveLocalContext(sessionId)
+      const presetId = context
+        ? agentProviderService.getProviderConfiguration(context.providerId)?.presetId
+        : agent.localRuntime?.presetId
+      return targets.has(presetId ?? '')
+    })
   }
 
-  private hasBusyAgentSessions(presetIds: readonly string[]): boolean {
+  private isSessionBusy(sessionId: string): boolean {
     const runtime = application.get('AgentSessionRuntimeService')
-    if (typeof runtime.getSessionBusyState !== 'function') return false
-    return this.listAgentSessionIds(presetIds).some(
-      (sessionId) => runtime.getSessionBusyState(sessionId, { scope: 'runtime' }).busy
+    return (
+      runtime.getSessionBusyState(sessionId, { scope: 'idle' }).busy ||
+      runtime.getSessionBusyState(sessionId, { scope: 'archive' }).busy
     )
   }
 
-  private closeIdleAgentSessions(presetIds: readonly string[]): Promise<boolean> {
-    return application.get('AgentSessionRuntimeService').closeIdleSessions(this.listAgentSessionIds(presetIds))
+  private hasBusyAgentSessions(presetIds: readonly string[]): boolean {
+    return this.listAgentSessionIds(presetIds).some((sessionId) => this.isSessionBusy(sessionId))
   }
 
-  async getVersion(presetId: string, latest: boolean) {
+  private isPresetBusy(presetIds: readonly string[]): boolean {
+    return presetIds.some((presetId) => isAgentHostRunning(presetId)) || this.hasBusyAgentSessions(presetIds)
+  }
+
+  private async closeIdleAgentSessions(presetIds: readonly string[]): Promise<boolean> {
+    const sessionIds = this.listAgentSessionIds(presetIds)
+    if (sessionIds.some((sessionId) => this.isSessionBusy(sessionId))) return false
+    return application.get('AgentSessionRuntimeService').closeIdleSessions(sessionIds)
+  }
+
+  private async preparePresetForUpgrade(presetId: string): Promise<LocalAgentInstallResult | undefined> {
+    if (isAgentHostRunning(presetId) || !(await this.closeIdleAgentSessions([presetId]))) {
+      const result: LocalAgentInstallResult = { ok: false, reason: 'failed' }
+      this.busyInstallResults.add(result)
+      return result
+    }
+    return undefined
+  }
+
+  async getVersion(presetId: string, latest: boolean, { autoUpgrade = false }: { autoUpgrade?: boolean } = {}) {
     const version = await this.resolveVersion(presetId, latest)
-    if (latest && version.canUpgrade && 'latest' in version && version.latest) {
-      void this.maybeAutoUpgrade(presetId, version.latest)
+    if (autoUpgrade && latest && version.canUpgrade && 'latest' in version && version.latest) {
+      this.trackBackgroundTask(this.maybeAutoUpgrade(presetId, version.latest))
     }
     return version
   }
@@ -928,7 +1015,7 @@ export class LocalAgentInstallService extends BaseService {
   }
 
   protected async onStop() {
-    this.ready = false
+    this.autoUpdateRerunRequested = false
     this.unregisterAutoUpdateSchedule()
     this.abort.abort()
     await Promise.all(
@@ -946,7 +1033,8 @@ export class LocalAgentInstallService extends BaseService {
     await Promise.allSettled([
       ...[...this.operations.values()].map(({ promise }) => promise),
       ...this.removals.values(),
-      ...(this.autoUpdatePass ? [this.autoUpdatePass] : [])
+      ...this.backgroundTasks,
+      ...(this.autoUpdateFlight.promise ? [this.autoUpdateFlight.promise] : [])
     ])
   }
 
@@ -1036,10 +1124,9 @@ export class LocalAgentInstallService extends BaseService {
       if (targetVersion && !preset.cli && existing.source !== 'none') {
         const upgradePlan = await this.resolveUpgradePlan(preset, recipe, existing.path, targetVersion, env)
         if (!upgradePlan) return { ok: false, reason: 'unsupported' }
-        if (preset.protocol && !(await this.closeIdleAgentSessions([preset.id]))) {
-          const result: LocalAgentInstallResult = { ok: false, reason: 'failed' }
-          this.busyInstallResults.add(result)
-          return result
+        if (preset.protocol) {
+          const deferred = await this.preparePresetForUpgrade(preset.id)
+          if (deferred) return deferred
         }
         this.abort.signal.throwIfAborted()
         if (upgradePlan.kind === 'self') {
@@ -1077,10 +1164,9 @@ export class LocalAgentInstallService extends BaseService {
           if (dependencyFailure) return dependencyFailure
           return { ok: true, reused: false, path: detected.path }
         }
-      } else if (targetVersion && preset.protocol && !(await this.closeIdleAgentSessions([preset.id]))) {
-        const result: LocalAgentInstallResult = { ok: false, reason: 'failed' }
-        this.busyInstallResults.add(result)
-        return result
+      } else if (targetVersion && preset.protocol) {
+        const deferred = await this.preparePresetForUpgrade(preset.id)
+        if (deferred) return deferred
       }
       if (!recipe) return { ok: false, reason: 'unsupported' }
       this.abort.signal.throwIfAborted()

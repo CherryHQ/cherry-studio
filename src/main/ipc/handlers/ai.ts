@@ -384,8 +384,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('LocalAgentInstallService').getUninstallComponents(presetId, expectedPath),
   'ai.local_agents.uninstall': ({ presetId, expectedPath, expectedComponents }) =>
     application.get('LocalAgentInstallService').uninstall(presetId, expectedPath, expectedComponents),
-  'ai.local_agents.version': ({ presetId, latest }) =>
-    application.get('LocalAgentInstallService').getVersion(presetId, latest),
+  'ai.local_agents.version': ({ presetId, latest, autoUpgrade }) =>
+    application.get('LocalAgentInstallService').getVersion(presetId, latest, { autoUpgrade }),
   'ai.local_agents.install': ({ presetId, targetVersion, systemOnly }) =>
     application.get('LocalAgentInstallService').install(presetId, targetVersion, systemOnly),
   'ai.agent.create': async (input) => {
