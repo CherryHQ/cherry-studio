@@ -86,7 +86,7 @@ async function makeTools() {
   await Promise.all([mkdir(workspacePath), mkdir(agentDataPath)])
   vi.mocked(application.getPath).mockImplementation((_key, filename) => path.join(root, filename ?? ''))
   const client = await connectMcpTestClient(() => {
-    const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
+    const server = new McpServer({ name: 'files', version: '1.0.0' })
     registerDocumentTools(server, { agentDataPath, sessionId: 'session-1', workspacePath })
     return server
   })
@@ -102,7 +102,7 @@ function textOf(result: Result): string {
   return part.type === 'text' ? (part.text ?? '') : ''
 }
 
-describe('cherry-tools to_markdown', () => {
+describe('files to_markdown', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     extractPdfTextLayerMarkdownMock.mockResolvedValue('Fallback PDF text layer')

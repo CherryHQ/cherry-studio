@@ -3508,6 +3508,7 @@ export class AgentSessionMessageService {
     if (messages.length === 0) return
     const reclaimed = application.get('DbService').withWriteTx((tx) => {
       const updatedAt = Date.now()
+      const legacyCrashedSessionIds = new Set<string>()
       for (const message of messages) {
         const [existing] = attachAgentSessionMessagePartsTx(
           tx,
@@ -3515,6 +3516,7 @@ export class AgentSessionMessageService {
             .select({
               id: sessionMessagesTable.id,
               sessionId: sessionMessagesTable.sessionId,
+              contextId: sessionMessagesTable.contextId,
               data: sessionMessagesTable.data
             })
             .from(sessionMessagesTable)
@@ -3522,6 +3524,29 @@ export class AgentSessionMessageService {
             .all()
         )
         if (!existing) continue
+        if (existing.contextId) {
+          // Only a crashed turn already bound to an active legacy context (no input_context_id)
+          // leaves external CLI state untrusted (#18281); pre-start placeholders must not invalidate
+          // clean migrated or forked active contexts.
+          const isUntrustedLegacyContext = tx
+            .select({ id: agentSessionContextTable.id })
+            .from(agentSessionContextTable)
+            .where(
+              and(
+                eq(agentSessionContextTable.id, existing.contextId),
+                eq(agentSessionContextTable.sessionId, existing.sessionId),
+                eq(agentSessionContextTable.status, 'active'),
+                sql`NOT EXISTS (
+                  SELECT 1 FROM agent_session_message AS m
+                  WHERE m.session_id = ${agentSessionContextTable.sessionId}
+                    AND m.input_context_id = ${agentSessionContextTable.id}
+                )`
+              )
+            )
+            .limit(1)
+            .get()
+          if (isUntrustedLegacyContext) legacyCrashedSessionIds.add(existing.sessionId)
+        }
         const incomingParts = attachTerminalSentinelPart(message.data.parts, sentinelKey)
         const incomingBody = MessagePartBody.fromFreshParts(incomingParts)
         const { storedBody, offloaded, retainedArchiveKeys } = this.extractMessageToolOutputs(
@@ -3542,9 +3567,10 @@ export class AgentSessionMessageService {
         })
         syncMessageToolOutputsTx(tx, existing.sessionId, message.id, offloaded, retainedArchiveKeys, true, updatedAt)
       }
-      if (sessionIds.length === 0) return []
+      const discardSessionIds = [...new Set(sessionIds)].filter((id) => legacyCrashedSessionIds.has(id))
+      if (discardSessionIds.length === 0) return []
       const updatedContexts: AgentSessionContextRow[] = []
-      for (const idChunk of chunk([...new Set(sessionIds)], SQLITE_INARRAY_CHUNK)) {
+      for (const idChunk of chunk(discardSessionIds, SQLITE_INARRAY_CHUNK)) {
         updatedContexts.push(
           ...tx
             .update(agentSessionContextTable)

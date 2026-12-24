@@ -1,17 +1,15 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-
 import { createOpenAI } from '@ai-sdk/openai'
-import { LLMock } from '@copilotkit/aimock'
 import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
 import { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import { createRegistry, defineExtension, defineTool } from '@earendil-works/pi-durable'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { obj, str } from '@earendil-works/pi-schema'
+import { setupAiPipeline } from '@test-helpers/ai'
 import { tempDir } from '@test-helpers/piGateway'
 import { createTestBehavior } from '@test-helpers/piTestSupport'
 import { convertToModelMessages, generateText } from 'ai'
 import sharp from 'sharp'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { type InputState, runtimeId } from '@cherrystudio/agent-runtime'
 import { createPiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
@@ -30,90 +28,6 @@ import {
 } from '@main/ai/runtime/piDurable/durableMediaExtension'
 import { loadPiApiStreamSimple } from '@main/ai/runtime/piDurable/piSdk'
 import type { CherryUIMessage } from '@shared/data/types/message'
-
-interface CapturedWireRequest {
-  method: string
-  path: string
-  wireBytes: number
-  status: number
-  body: Record<string, unknown>
-}
-
-async function startWireTap(targetOrigin: string) {
-  const requests: CapturedWireRequest[] = []
-
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    void (async () => {
-      const chunks: Buffer[] = []
-      for await (const chunk of req) chunks.push(Buffer.from(chunk))
-      const rawBody = Buffer.concat(chunks)
-
-      const forwardHeaders: Record<string, string> = {}
-      for (const [key, value] of Object.entries(req.headers)) {
-        if (key === 'host' || key === 'content-length' || value === undefined) continue
-        forwardHeaders[key] = Array.isArray(value) ? value.join(', ') : value
-      }
-
-      const upstream = await fetch(`${targetOrigin}${req.url ?? '/'}`, {
-        method: req.method,
-        headers: forwardHeaders,
-        body: rawBody.byteLength > 0 ? rawBody : undefined
-      })
-
-      let parsedBody: Record<string, unknown> = {}
-      try {
-        parsedBody = rawBody.byteLength > 0 ? (JSON.parse(rawBody.toString('utf8')) as Record<string, unknown>) : {}
-      } catch {
-        parsedBody = {}
-      }
-
-      requests.push({
-        method: req.method ?? 'GET',
-        path: req.url ?? '/',
-        wireBytes: rawBody.byteLength,
-        status: upstream.status,
-        body: parsedBody
-      })
-
-      const resHeaders: Record<string, string> = {}
-      upstream.headers.forEach((value, key) => {
-        if (key !== 'transfer-encoding') resHeaders[key] = value
-      })
-      res.writeHead(upstream.status, resHeaders)
-      if (!upstream.body) {
-        res.end()
-        return
-      }
-      const reader = upstream.body.getReader()
-      try {
-        for (;;) {
-          const { done, value } = await reader.read()
-          if (done) break
-          res.write(value)
-        }
-      } finally {
-        reader.releaseLock()
-        res.end()
-      }
-    })().catch((error) => {
-      if (!res.headersSent) res.writeHead(500).end(String(error))
-      else res.destroy()
-    })
-  })
-
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const addr = server.address()
-  if (!addr || typeof addr === 'string') throw new Error('Expected TCP address')
-  return {
-    origin: `http://127.0.0.1:${addr.port}`,
-    requests,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.closeAllConnections()
-        server.close((err) => (err ? reject(err) : resolve()))
-      })
-  }
-}
 
 async function createNoisyPngBase64(width: number, height: number, seedOffset = 0): Promise<string> {
   const raw = Buffer.alloc(width * height * 3)
@@ -196,18 +110,9 @@ function extractOpenAiWireParts(body: Record<string, unknown>) {
 }
 
 describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
-  let mock: LLMock
-  let tap: Awaited<ReturnType<typeof startWireTap>>
+  const ai = setupAiPipeline({ wireTap: true })
 
-  beforeEach(async () => {
-    mock = new LLMock({ port: 0, host: '127.0.0.1', strict: true, logLevel: 'silent' })
-    await mock.start()
-    tap = await startWireTap(mock.url)
-  })
-
-  afterEach(async () => {
-    await tap.close()
-    await mock.stop()
+  afterEach(() => {
     clearOutboundMediaVariantCacheForTest()
   })
 
@@ -228,7 +133,7 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
     }
 
     let turnNumber = 0
-    mock.on({ model: 'claude-vision' }, (req) => {
+    ai.on({ model: 'claude-vision' }, (req) => {
       const toolResults = req.messages.filter((m) => m.role === 'tool').length
       if (turnNumber === 1 && toolResults < 9) {
         return {
@@ -272,13 +177,13 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
     modelRuntime.registerProvider('aimock', {
       api: 'anthropic-messages',
       apiKey: 'aimock-test-key',
-      baseUrl: tap.origin,
+      baseUrl: ai.url,
       models: [
         {
           id: 'claude-vision',
           name: 'claude-vision',
           api: 'anthropic-messages',
-          baseUrl: tap.origin,
+          baseUrl: ai.url,
           reasoning: false,
           input: ['text', 'image'],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -339,16 +244,16 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
 
       // Turn 1: 10 HTTP requests (initial + 9 read tool rounds -> request[9] is after 9th read).
       await submitAndSettle('turn-1', 'Inspect the 9 screenshots')
-      expect(tap.requests).toHaveLength(10)
-      expect(tap.requests.every((req) => req.path.startsWith('/v1/messages') && req.status === 200)).toBe(true)
+      expect(ai.wireRequests).toHaveLength(10)
+      expect(ai.wireRequests.every((req) => req.path.startsWith('/v1/messages') && req.status === 200)).toBe(true)
 
       // L2 current-turn check: on request[7] (right after shot-6 was read), 2200x1100 stays full-res (possibly JPEG q80)
-      const turn1Shot6Wire = extractAnthropicImages(tap.requests[7].body).images[6]
+      const turn1Shot6Wire = extractAnthropicImages(ai.wireRequests[7].body).images[6]
       const turn1Shot6Meta = await sharp(Buffer.from(turn1Shot6Wire.data, 'base64')).metadata()
       expect([turn1Shot6Meta.width, turn1Shot6Meta.height]).toEqual([2200, 1100])
 
       // L3 monotonic offload after shot-8 read: 9 > 8 => omitted oldest 6 (shot-0..shot-5), leaving 3 images
-      const afterOffloadWire = extractAnthropicImages(tap.requests[9].body)
+      const afterOffloadWire = extractAnthropicImages(ai.wireRequests[9].body)
       expect(afterOffloadWire.images).toHaveLength(3)
       const omittedAfterTurn1 = afterOffloadWire.toolResultTexts.filter((t) =>
         t.includes('[media omitted from this request to fit budget;')
@@ -361,8 +266,8 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
       // 1) KV Cache prefix stability: omitted placeholders stay identical in content & count
       // 2) L2 historical compression: shot-6 (now historical & > 256 KiB) shrinks to 1568x784 JPEG on the wire
       await submitAndSettle('turn-2', 'Summarize what you saw')
-      expect(tap.requests).toHaveLength(11)
-      const turn2Wire = extractAnthropicImages(tap.requests[10].body)
+      expect(ai.wireRequests).toHaveLength(11)
+      const turn2Wire = extractAnthropicImages(ai.wireRequests[10].body)
       expect(turn2Wire.images).toHaveLength(3)
       const omittedInTurn2 = turn2Wire.toolResultTexts.filter((t) =>
         t.includes('[media omitted from this request to fit budget;')
@@ -377,8 +282,8 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
       // Turn 3: Switch mid-session to a non-vision model -> reversible beforeRequest downgrade (0 images on wire)
       policy = { ...policy, supportsImage: false }
       await submitAndSettle('turn-3', 'Continue on text-only model')
-      expect(tap.requests).toHaveLength(12)
-      const turn3Wire = extractAnthropicImages(tap.requests[11].body)
+      expect(ai.wireRequests).toHaveLength(12)
+      const turn3Wire = extractAnthropicImages(ai.wireRequests[11].body)
       expect(turn3Wire.images).toHaveLength(0)
       const downgradedTexts = turn3Wire.toolResultTexts.filter((t) =>
         t.includes('[media omitted because this model does not accept image input;')
@@ -389,8 +294,8 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
       // Turn 4: Switch back to a vision model -> surviving 3 images reappear while shot-0..shot-5 stay omitted
       policy = { ...policy, supportsImage: true }
       await submitAndSettle('turn-4', 'Back to vision model')
-      expect(tap.requests).toHaveLength(13)
-      const turn4Wire = extractAnthropicImages(tap.requests[12].body)
+      expect(ai.wireRequests).toHaveLength(13)
+      const turn4Wire = extractAnthropicImages(ai.wireRequests[12].body)
       expect(turn4Wire.images).toHaveLength(3)
       expect(
         turn4Wire.toolResultTexts.filter((t) => t.includes('[media omitted from this request to fit budget;'))
@@ -408,7 +313,7 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
       requestRepairRetries: 2
     })
     if (!wrap) throw new Error('Expected retry wrapper')
-    return wrap(createOpenAI({ baseURL: `${tap.origin}/v1`, apiKey: 'aimock-key' }).chat('aimock-vision'))
+    return wrap(createOpenAI({ baseURL: ai.baseUrl, apiKey: 'aimock-key' }).chat('aimock-vision'))
   }
 
   it('recovers from live HTTP 413 payload-too-large via L4 reactiveMediaRetry', async () => {
@@ -418,8 +323,8 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
 
     const model = createRecoveryModel()
 
-    mock.nextRequestError(413, { message: 'Request entity too large' })
-    mock.on({ model: 'aimock-vision' }, { content: 'Recovered after 413' })
+    ai.nextRequestError(413, { message: 'Request entity too large' })
+    ai.on({ model: 'aimock-vision' }, { content: 'Recovered after 413' })
 
     const res413 = await generateText({
       model,
@@ -452,11 +357,11 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
     })
 
     expect(res413.text).toBe('Recovered after 413')
-    expect(tap.requests.map((r) => [r.path, r.status])).toEqual([
+    expect(ai.wireRequests.map((r) => [r.path, r.status])).toEqual([
       ['/v1/chat/completions', 413],
       ['/v1/chat/completions', 200]
     ])
-    const retry413Wire = extractOpenAiWireParts(tap.requests[1].body)
+    const retry413Wire = extractOpenAiWireParts(ai.wireRequests[1].body)
     expect(retry413Wire.imageUrls).toHaveLength(2)
     expect(retry413Wire.texts).toContainEqual({
       messageIndex: 0,
@@ -476,8 +381,8 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
     const pngA = Buffer.from(await createNoisyPngBase64(24, 24, 10), 'base64')
     const pngB = Buffer.from(await createNoisyPngBase64(24, 24, 11), 'base64')
     const model = createRecoveryModel()
-    mock.nextRequestError(400, error)
-    mock.on({ model: 'aimock-vision' }, { content: 'Recovered after bad image' })
+    ai.nextRequestError(400, error)
+    ai.on({ model: 'aimock-vision' }, { content: 'Recovered after bad image' })
 
     const res400 = await generateText({
       model,
@@ -502,11 +407,11 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
     })
 
     expect(res400.text).toBe('Recovered after bad image')
-    expect(tap.requests.map((r) => [r.path, r.status])).toEqual([
+    expect(ai.wireRequests.map((r) => [r.path, r.status])).toEqual([
       ['/v1/chat/completions', 400],
       ['/v1/chat/completions', 200]
     ])
-    const retry400Wire = extractOpenAiWireParts(tap.requests[1].body)
+    const retry400Wire = extractOpenAiWireParts(ai.wireRequests[1].body)
     expect(retry400Wire.imageUrls).toHaveLength(1)
     expect(retry400Wire.imageUrls[0].messageIndex).toBe(0)
     expect(retry400Wire.texts).toContainEqual({
@@ -552,14 +457,14 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
     const pruned = pruneOutboundMedia(compacted.messages, mistralBudget, { recoveryHint: 'read_file' })
     expect(pruned.omittedCount).toBe(6)
 
-    mock.on({ model: 'aimock-chat' }, { content: 'Chat budget OK' })
-    const model = createOpenAI({ baseURL: `${tap.origin}/v1`, apiKey: 'aimock-key' }).chat('aimock-chat')
+    ai.on({ model: 'aimock-chat' }, { content: 'Chat budget OK' })
+    const model = createOpenAI({ baseURL: ai.baseUrl, apiKey: 'aimock-key' }).chat('aimock-chat')
     const modelMessages = await convertToModelMessages(pruned.messages)
     const result = await generateText({ model, maxRetries: 0, messages: modelMessages })
 
     expect(result.text).toBe('Chat budget OK')
-    expect(tap.requests).toHaveLength(1)
-    const wire = extractOpenAiWireParts(tap.requests[0].body)
+    expect(ai.wireRequests).toHaveLength(1)
+    const wire = extractOpenAiWireParts(ai.wireRequests[0].body)
     expect(wire.imageUrls).toHaveLength(3)
 
     // Historical chat-6.png survived pruning and arrived compressed to JPEG <= 1568px

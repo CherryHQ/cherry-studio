@@ -175,6 +175,17 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     expect(res.totalCount).toBe(res.items.length)
   })
 
+  it('marks the local default branch when a tag shares its remote-tracking ref name', async () => {
+    sh(repo, 'branch', 'release', 'main')
+    sh(repo, 'push', 'origin', 'release')
+    sh(repo, 'remote', 'set-head', 'origin', 'release')
+    sh(repo, 'tag', 'origin/release')
+
+    const { items } = await listGitRefs(git, repo)
+    expect(items.find((item) => item.ref === 'refs/heads/release')?.isDefault).toBe(true)
+    expect(items.find((item) => item.ref === 'refs/heads/main')?.isDefault).toBe(false)
+  })
+
   it('reports a differently named tracked branch without guessing by local name', async () => {
     sh(repo, 'branch', '--set-upstream-to=origin/origin-only', 'feat/current')
     const { items } = await listGitRefs(git, repo)

@@ -67,7 +67,7 @@ export async function listCheckoutRefs(
       { cwd, signal }
     ),
     listWorktrees(git, cwd, signal).catch(() => []),
-    git.run(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { cwd, signal }).catch(() => ''),
+    git.run(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], { cwd, signal }).catch(() => ''),
     head
   ])
 
@@ -410,11 +410,11 @@ function refTier(item: GitRefItem): number {
   return 4
 }
 
-function resolveDefaultBranch(originHeadRaw: string, localNames: ReadonlySet<string>): string | null {
-  const trimmed = originHeadRaw.trim()
-  if (trimmed) {
-    const slash = trimmed.indexOf('/')
-    const candidate = slash >= 0 ? trimmed.slice(slash + 1) : trimmed
+function resolveDefaultBranch(originHeadRef: string, localNames: ReadonlySet<string>): string | null {
+  const originPrefix = 'refs/remotes/origin/'
+  const trimmed = originHeadRef.trim()
+  if (trimmed.startsWith(originPrefix)) {
+    const candidate = trimmed.slice(originPrefix.length)
     if (localNames.has(candidate)) return candidate
   }
   if (localNames.has('main')) return 'main'

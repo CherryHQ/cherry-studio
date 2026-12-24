@@ -28,8 +28,9 @@ it('generates a WAV through the sandbox-compatible Sherpa contract with both lex
         const lexicon = config.model.kokoro.lexicon;
         if (!lexicon.includes('lexicon-zh.txt') || !lexicon.includes('lexicon-us-en.txt') || config.model.kokoro.lang)
           throw Error('Mixed language frontend unavailable');
-        if (process.env.ESPEAK_DATA_PATH !== config.model.kokoro.dataDir)
-          throw Error('eSpeak data path is not available to the native runtime');
+        const expectedDataDir = require('node:path').join(require('node:path').dirname(config.model.kokoro.model), 'espeak-ng-data');
+        if (process.env.ESPEAK_DATA_PATH !== expectedDataDir || 'dataDir' in config.model.kokoro)
+          throw Error('eSpeak data path is not available or deprecated dataDir was passed');
         return { generate: request => {
           if (request.enableExternalBuffer !== false) throw Error('External buffers are not allowed');
           if (request.text !== '你好 Hello') throw Error('Mixed text was changed');

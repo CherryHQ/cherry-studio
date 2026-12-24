@@ -33,7 +33,7 @@ describe('patched @ai-sdk/anthropic response schema tolerates a signature-less t
     })
 
     expect(result.content).toEqual([
-      { type: 'reasoning', text: 'weighing the title', providerMetadata: { anthropic: { signature: undefined } } },
+      { type: 'reasoning', text: 'weighing the title', providerMetadata: { anthropic: { signature: '' } } },
       { type: 'text', text: 'Trip planning' }
     ])
   })

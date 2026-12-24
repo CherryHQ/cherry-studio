@@ -4,7 +4,7 @@ Child-safe modules own the conversation's processes, bounded capture, operation 
 
 `ManagedProcess` launches the native scope helper under either pipe stdio or node-pty. A scope starts only after its UUID-checked `ready` frame and Host acknowledgement. PTY input uses the patched public `writeAsync()` API so pending writes remain bounded and write failures remain observable. Stop targets the live private scope connection, never a remembered PID or node-pty's PID-based kill method.
 
-Command exit and helper exit are separate facts. Only a scope-empty event followed by helper/stdio closure confirms cleanup. A failed or timed-out close retains the connection and resource for safe retry. Observation cancellation does not close resources.
+Command exit and helper exit are separate facts. After launch, cleanup requires a scope-empty event and helper/stdio closure. Before launch, the helper can report `no_child`. On all platforms, helper exit 72 without a control connection also proves that no child could have started. A failed or timed-out close retains the connection and resource for safe retry. Observation cancellation does not close resources.
 
 `ShellIntegration` consumes bounded, chunk-safe, nonce-tagged private OSC frames from the Bash/zsh/PowerShell integrations. Prompt facts and command completion come from those frames, not output silence or process liveness. Invalid frames leave shell state unknown. The Bash script preserves prompt hooks and owns its DEBUG trap; custom shell integrations that replace these hooks can make command facts unavailable.
 

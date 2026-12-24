@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import {
   connectAcpStdio,
-  type AcpDesktopEvents,
+  type AcpSessionEvents,
   type AcpSessionNotification,
   type AcpSessionUpdate,
   type AcpSubagentUpdate
@@ -382,7 +382,7 @@ describe('kimiProtocol', () => {
 
     const subagents: AcpSubagentUpdate[] = []
     const childUpdates: Array<{ sessionId: string; update: AcpSessionUpdate }> = []
-    const events: AcpDesktopEvents = {
+    const events: AcpSessionEvents = {
       opened() {},
       subagent(update) {
         subagents.push(update)

@@ -11,6 +11,7 @@ describe('file failure classification', () => {
     'ENOENT',
     'EACCES',
     'EPERM',
+    'EISDIR',
     'ENOSPC',
     'EROFS',
     fileErrorCodes.EDIT_MISSING,
@@ -20,6 +21,21 @@ describe('file failure classification', () => {
     const error = Object.assign(new Error('private path'), { code })
     expect(shouldReportFailure(classifyFileFailure(error, true))).toBe(false)
     expect(shouldReportFailure(classifyFileFailure(error))).toBe(true)
+  })
+
+  it('classifies external EISDIR as an expected environment failure', () => {
+    const error = Object.assign(
+      new Error("EISDIR: illegal operation on a directory, watch '\\\\wsl.localhost\\Ubuntu-24.04\\repo'"),
+      { code: 'EISDIR' }
+    )
+    const facts = classifyFileFailure(error, true)
+    expect(facts).toEqual({
+      source: 'environment',
+      kind: 'expected',
+      reason: 'eisdir',
+      outcome: 'failed'
+    })
+    expect(shouldReportFailure(facts)).toBe(false)
   })
 
   it('reports metadata loss after content commit even for external file operations', () => {

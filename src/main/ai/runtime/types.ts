@@ -324,6 +324,8 @@ export type AgentRuntimeEvent =
       origin: AutonomousTurnOrigin
       interactive?: true
       sourceToolCallIds?: readonly string[]
+      /** Explicit existing assistant reply to continue (e.g. background shell-task wakeup). */
+      targetReplyId?: string
       /** A placed product input that native recovery resumed; its existing reply continues. */
       recoveredInputId?: string
     }
@@ -354,6 +356,8 @@ export interface AgentRuntimeConnection {
   ownsRecoveryUsage?(id: string): boolean
   /** Bound product context for controls that precede the first native message. */
   readonly contextId?: string
+  /** Bound native root thread identity when connected. */
+  readonly durableThreadId?: string
 
   /** Pin an unclaimed Local Agent connection before the first admitted input. */
   claimLocalContext?(anchorMessageId: string): boolean
@@ -389,6 +393,33 @@ export interface AgentRuntimeConnection {
   readonly compactWithInstructions?: true
   /** Reconcile the captured context without submitting or resuming native execution. */
   lookupInput?(contextId: string, inputId: string): Promise<OperationResult<InputLookup>>
+  /** Admit a typed idle background shell-task continuation without creating a product user row. */
+  submitShellTaskContinuation?(input: {
+    readonly submissionId: string
+    readonly batchId: string
+    readonly attempt: number
+    readonly replyId: string
+    readonly toolCallIds: readonly string[]
+    readonly executionIds: readonly string[]
+  }): Promise<
+    | { readonly status: 'admitted'; readonly nativeSubmissionId: string }
+    | { readonly status: 'in_flight'; readonly nativeSubmissionId: string }
+    | { readonly status: 'already_accepted' }
+    | { readonly status: 'busy' }
+    | { readonly status: 'cancelled' }
+    | { readonly status: 'rejected'; readonly code: string; readonly message: string }
+    | { readonly status: 'ambiguous'; readonly message: string }
+  >
+  /** Reconcile an existing background shell-task continuation by its stable submission ID. */
+  lookupShellTaskContinuation?(
+    submissionId: string
+  ): Promise<
+    | { readonly status: 'not_found' }
+    | { readonly status: 'in_flight'; readonly nativeSubmissionId?: string }
+    | { readonly status: 'accepted' }
+    | { readonly status: 'cancelled' }
+    | { readonly status: 'failed'; readonly reason: string }
+  >
   changeFollowups?(
     change: AgentSessionFollowupChange,
     activeRun?: { inputId: string; replyId: string },
@@ -466,6 +497,7 @@ export interface RuntimeCommandContext {
 }
 
 export interface AgentSessionRuntimeDriver {
+  readonly supportsShellTaskContinuation?: boolean
   readonly type: string
   commands?(context: RuntimeCommandContext): RuntimeCommandCapabilities | Promise<RuntimeCommandCapabilities>
   readGoalStatus?(context: AgentSessionContextRow): Promise<AgentGoalStatus | null>
