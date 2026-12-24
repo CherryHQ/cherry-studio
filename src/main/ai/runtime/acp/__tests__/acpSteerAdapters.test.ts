@@ -3,11 +3,12 @@ import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
-import { type AcpDesktopEvents, connectAcpStdio } from '@cherrystudio/agent-runtime-acp/v1'
+import { type AcpSessionEvents, connectAcpStdio } from '@cherrystudio/agent-runtime-acp/v1'
 import { antigravitySteersWithPrompt, createAntigravityAdapter } from '@cherrystudio/agent-runtime-antigravity-acp'
 import { codeBuddyPreset } from '@cherrystudio/agent-runtime-codebuddy-acp'
 import { kiroAcpAdapter } from '@cherrystudio/agent-runtime-kiro-acp'
 import { ompAcpAdapter } from '@cherrystudio/agent-runtime-omp-acp'
+import { openCodeAcpAdapter } from '@cherrystudio/agent-runtime-opencode-acp'
 import { createQwenAcpAdapter } from '@cherrystudio/agent-runtime-qwen-acp'
 
 function rpcError(code: number, message: string) {
@@ -53,7 +54,7 @@ describe('ACP private steer adapters', () => {
     await expect(session.steer!.submit({ inputId, content })).resolves.toEqual({
       status: 'acknowledged',
       inputId,
-      facts: ['accepted']
+      facts: ['accepted', 'placed']
     })
     expect(request).toHaveBeenNthCalledWith(1, '_session/steering', { sessionId: 'omp-2', prompt: content })
 
@@ -254,7 +255,7 @@ describe('ACP private steer adapters', () => {
       }
     })
 
-    const events: AcpDesktopEvents = {
+    const events: AcpSessionEvents = {
       opened() {},
       content() {},
       tool() {},
@@ -308,7 +309,7 @@ describe('ACP private steer adapters', () => {
     await expect(session.acp.steer!.submit({ inputId: steer1Id, content: content1 })).resolves.toEqual({
       status: 'acknowledged',
       inputId: steer1Id,
-      facts: ['accepted']
+      facts: ['accepted', 'placed']
     })
     expect(drainResponses).toEqual([{ items: [{ content: content1 }], hasQueuedPrompt: false }])
 
@@ -395,7 +396,7 @@ describe('ACP private steer adapters', () => {
         }
       }
     })
-    const emptyEvents: AcpDesktopEvents = {
+    const emptyEvents: AcpSessionEvents = {
       opened() {},
       content() {},
       tool() {},
@@ -462,7 +463,7 @@ describe('ACP private steer adapters', () => {
       }
     })
 
-    const events: AcpDesktopEvents = {
+    const events: AcpSessionEvents = {
       ...emptyEvents,
       content(_kind, block) {
         if (block.type === 'text') chunks.push(block.text)
@@ -512,7 +513,7 @@ describe('ACP private steer adapters', () => {
     ).resolves.toEqual({
       status: 'acknowledged',
       inputId: steerId,
-      facts: ['accepted']
+      facts: ['accepted', 'placed']
     })
     await vi.waitFor(() => expect(promptIds).toHaveLength(2))
     expect(promptTexts).toEqual(['initial task', 'change direction'])
@@ -536,5 +537,24 @@ describe('ACP private steer adapters', () => {
     emit({ id: promptIds[1], result: { stopReason: 'end_turn' } })
     await expect(turnPromise).resolves.toMatchObject({ stopReason: 'end_turn' })
     expect(turnSettled).toBe(true)
+  })
+
+  it('OpenCode adapter reports placed when _session/steering injects mid-turn', async () => {
+    const request = vi.fn().mockResolvedValueOnce({ outcome: 'injected' })
+    const session = openCodeAcpAdapter.bind!({
+      agent: { request },
+      agentCapabilities: undefined,
+      initializeMetadata: { steering: { supported: true } },
+      sessionId: 'oc-1',
+      currentModel: () => undefined
+    })
+
+    const inputId = runtimeId<'input'>('oc-steer-1')
+    const content = [{ type: 'text' as const, text: 'pivot now' }]
+    await expect(session.steer!.submit({ inputId, content })).resolves.toEqual({
+      status: 'acknowledged',
+      inputId,
+      facts: ['accepted', 'placed']
+    })
   })
 })

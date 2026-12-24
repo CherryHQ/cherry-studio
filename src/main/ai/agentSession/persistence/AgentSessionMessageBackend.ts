@@ -88,6 +88,7 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
           ...(contextId ? { contextId } : {}),
           ...(runtimeResumeToken ? { nativeThreadId: runtimeResumeToken } : {}),
           ...(runtimeStats ? { runtimeStats } : {}),
+          ...(finalMessage?.metadata?.answeredModel ? { answeredModel: finalMessage.metadata.answeredModel } : {}),
           partBody,
           message: {
             id: messageId,

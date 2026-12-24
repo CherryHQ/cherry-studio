@@ -219,7 +219,11 @@ const MessageTokenDetailsCard = ({
   const moreDetailsId = useId()
   const stats = message.stats ?? {}
   const model = getMessageListItemModel(message)
+  const assignedBy = message.messageSnapshot?.answeredModel ? message.messageSnapshot.model : undefined
   const providerName = useProviderDisplayName(model?.provider)
+  const subtitle = [providerName, assignedBy && t('chat.message.token_details.assigned_by', { model: assignedBy.name })]
+    .filter(Boolean)
+    .join(' · ')
   const locale = i18n.resolvedLanguage
   const numberFormatter = useMemo(() => new Intl.NumberFormat(locale), [locale])
   const decimalFormatter = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }), [locale])
@@ -380,9 +384,9 @@ const MessageTokenDetailsCard = ({
               nativeSummary.model ? (
                 <div className="truncate text-muted-foreground text-xs leading-5">{t('settings.usage.local.turn')}</div>
               ) : null
-            ) : providerName ? (
-              <OverflowTitle title={providerName}>
-                <div className="truncate text-muted-foreground text-xs leading-5">{providerName}</div>
+            ) : subtitle ? (
+              <OverflowTitle title={subtitle}>
+                <div className="truncate text-muted-foreground text-xs leading-5">{subtitle}</div>
               </OverflowTitle>
             ) : null}
           </div>

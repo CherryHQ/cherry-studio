@@ -4,6 +4,51 @@ import { HelpTooltip, PageHeader, ScrollArea } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 import type { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
+export function MetricSparkline({
+  values,
+  minRange = 0,
+  className
+}: {
+  values: number[]
+  minRange?: number
+  className?: string
+}) {
+  const recentValues = values.slice(-64)
+  const maxValue = Math.max(...recentValues, 0)
+  const minValue = Math.min(...recentValues, maxValue)
+  const range = Math.max(maxValue - minValue, minRange)
+  const center = (maxValue + minValue) / 2
+  const width = 48
+  const height = 32
+  const xStep = recentValues.length > 1 ? width / (recentValues.length - 1) : width
+
+  const points = recentValues
+    .map((value, index) => {
+      const ratio = range === 0 ? 0.5 : 0.5 + (value - center) / range
+      const x = index * xStep
+      const y = height - ratio * (height - 4) - 2
+
+      return `${x},${y}`
+    })
+    .join(' ')
+
+  return (
+    <div className={cn('flex h-8 w-12 shrink-0 items-center text-primary', className)} aria-hidden>
+      <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="h-full w-full">
+        <polyline
+          points={points}
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="2"
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+    </div>
+  )
+}
+
 export const SettingDivider = ({
   className,
   orientation = 'horizontal',
@@ -80,8 +125,8 @@ const settingsContentPaddingClassName =
   'px-2 py-4 @lg/settings:px-4 @lg/settings:py-5 @2xl/settings:px-6 @2xl/settings:py-6'
 
 const settingsContentWidthClassName: Record<SettingsContentWidth, string> = {
-  form: 'max-w-3xl',
-  wide: 'max-w-5xl'
+  form: 'max-w-[var(--settings-content-max-width,var(--container-3xl))]',
+  wide: 'max-w-[var(--settings-content-max-width,var(--container-5xl))]'
 }
 
 // Shared settings content column; pages with internal split layouts own their containers.

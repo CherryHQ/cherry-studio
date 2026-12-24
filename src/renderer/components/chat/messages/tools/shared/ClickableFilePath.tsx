@@ -29,7 +29,7 @@ import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
-import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { useOptionalMessageFileActions } from '../../MessageListProvider'
 import { TOOL_LINK_CLASS } from './toolActionStyles'
 
 interface ClickableFilePathProps {
@@ -60,7 +60,7 @@ export const ClickableFilePath = memo(function ClickableFilePath({
     [path, preserveWrappingPunctuation]
   )
   const unresolvedTargetPath = target.path
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageFileActions()
   const resolvePath = actions?.resolvePath
   const targetPath = useMemo(
     () => resolvePath?.(unresolvedTargetPath) ?? unresolvedTargetPath,

@@ -720,6 +720,97 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     await service.closeView(view, 'window')
   })
 
+  it('evicts old completed captures while keeping replay receipts and resource state', async () => {
+    await service._doStop()
+    BaseService.resetInstances()
+    service = new TerminalService({ maxRetainedCompletedOutputs: 2, maxRetainedCompletedOutputsPerConversation: 2 })
+    await service._doInit()
+    const lease = await service.attachRuntime({ conversationId: 'bounded', contextId: 'agent', bindingId: 'binding' })
+    const receipts: Array<{ receipt: Awaited<ReturnType<typeof service.start>>; ref: { host: any; id: any } }> = []
+    for (let i = 0; i < 3; i++) {
+      const receipt = await service.start({
+        lease,
+        replayKey: `key-${i}`,
+        turnId: 'turn',
+        background: true,
+        launch: launch(`printf OUT${i}`)
+      })
+      if (receipt.kind !== 'resource') throw new Error('execution rejected')
+      const ref = { host: receipt.resource.host, id: receipt.resource.id }
+      await service.wait(ref, {})
+      receipts.push({ receipt, ref })
+    }
+    expect(service.readText(receipts[0].ref)).toMatchObject({ output: '', truncated: true })
+    expect(service.readText(receipts[1].ref).output).toBe('OUT1')
+    expect(service.readText(receipts[2].ref).output).toBe('OUT2')
+    expect(service.list(lease.conversationId).find((item) => item.id === receipts[0].ref.id)?.cleanup).toBe('confirmed')
+    expect(
+      await service.start({
+        lease,
+        replayKey: 'key-0',
+        turnId: 'turn',
+        background: true,
+        launch: launch('printf OUT0')
+      })
+    ).toEqual(receipts[0].receipt)
+  }, 30000)
+
+  it('evicts completed captures by the global budget across conversations', async () => {
+    await service._doStop()
+    BaseService.resetInstances()
+    service = new TerminalService({ maxRetainedCompletedOutputs: 2, maxRetainedCompletedOutputsPerConversation: 10 })
+    await service._doInit()
+    const run = async (conversationId: string, replayKey: string, output: string) => {
+      const lease = await service.attachRuntime({ conversationId, contextId: 'agent', bindingId: 'binding' })
+      const receipt = await service.start({
+        lease,
+        replayKey,
+        turnId: 'turn',
+        background: true,
+        launch: launch(`printf ${output}`)
+      })
+      if (receipt.kind !== 'resource') throw new Error('execution rejected')
+      const ref = { host: receipt.resource.host, id: receipt.resource.id }
+      await service.wait(ref, {})
+      return ref
+    }
+    const a1 = await run('a', 'one', 'A1')
+    const b1 = await run('b', 'one', 'B1')
+    const a2 = await run('a', 'two', 'A2')
+    expect(service.readText(a1)).toMatchObject({ output: '', truncated: true })
+    expect(service.readText(b1).output).toBe('B1')
+    expect(service.readText(a2).output).toBe('A2')
+  }, 30000)
+
+  it('keeps captures protected by an open view while evicting other completed outputs', async () => {
+    await service._doStop()
+    BaseService.resetInstances()
+    service = new TerminalService({ maxRetainedCompletedOutputs: 2, maxRetainedCompletedOutputsPerConversation: 2 })
+    await service._doInit()
+    const lease = await service.attachRuntime({ conversationId: 'viewed', contextId: 'agent', bindingId: 'binding' })
+    const run = async (replayKey: string, output: string) => {
+      const receipt = await service.start({
+        lease,
+        replayKey,
+        turnId: 'turn',
+        background: true,
+        launch: launch(`printf ${output}`)
+      })
+      if (receipt.kind !== 'resource') throw new Error('execution rejected')
+      const ref = { host: receipt.resource.host, id: receipt.resource.id }
+      await service.wait(ref, {})
+      return ref
+    }
+    const first = await run('one', 'ONE')
+    const viewId = service.openView(first, 'window')
+    const second = await run('two', 'TWO')
+    const third = await run('three', 'THREE')
+    expect(service.readText(first).output).toBe('ONE')
+    expect(service.readText(second)).toMatchObject({ output: '', truncated: true })
+    expect(service.readText(third).output).toBe('THREE')
+    await service.closeView(viewId, 'window')
+  }, 30000)
+
   it('finds retained output by task and by tab after 33 executions', async () => {
     const lease = await service.attachRuntime({ conversationId: 'history', contextId: 'agent', bindingId: 'binding' })
     for (let i = 0; i < 33; i++) {

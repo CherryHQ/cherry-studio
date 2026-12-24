@@ -1,9 +1,9 @@
-import { useStreamCommands } from './useStreamCommands'
+import { useProjectedStream } from './useStreamCommands'
 import { useTopicDbRefreshOnAwaitingApproval, useTopicStreamStatus } from './useTopicStreamStatus'
 
 export function useChatWithHistory(topicId: string, refresh: () => Promise<void>) {
-  const commands = useStreamCommands(topicId)
+  const stream = useProjectedStream(topicId)
   const { activeExecutions } = useTopicStreamStatus(topicId)
   useTopicDbRefreshOnAwaitingApproval(topicId, refresh)
-  return { ...commands, activeExecutions }
+  return { ...stream, activeExecutions }
 }

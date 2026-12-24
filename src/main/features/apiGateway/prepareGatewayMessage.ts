@@ -16,7 +16,7 @@ import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { MessageConverterFactory, type StreamAdapterOptions } from './adapters'
 import { readClaudeCodeReplay, saveClaudeCodeReplay } from './claudeCodeReplay'
-import { type MessageConfig, readGatewayRequest, resolveGatewayRequest } from './gatewayRequest'
+import { type GatewayIncoming, type MessageConfig, readGatewayRequest, resolveGatewayRequest } from './gatewayRequest'
 import { googleReasoningCache, openRouterReasoningCache } from './reasoningCache'
 import { GATEWAY_STREAM_IDLE_TIMEOUT_MS } from './streamLifecycle'
 import { appendInternalAgentContinuation } from './utils/agentContinuation'
@@ -34,8 +34,10 @@ import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
 
 const logger = loggerService.withContext('GatewayMessage')
 
-export async function prepareGatewayMessage(config: MessageConfig) {
-  const incoming = readGatewayRequest(config)
+export async function prepareGatewayMessage(
+  config: MessageConfig,
+  incoming: GatewayIncoming = readGatewayRequest(config)
+) {
   const { params, inputFormat, outputFormat, isInternalAnthropicAgentRequest, agentSessionId, asClientError } = incoming
   let effectiveParams = params
   const normalization = isInternalAnthropicAgentRequest
@@ -67,12 +69,17 @@ export async function prepareGatewayMessage(config: MessageConfig) {
       () => undefined
     )
     if (resolvedTarget) {
+      const targetProvider = config.provider ?? resolvedTarget.provider
       const targetEndpoint = resolveEffectiveEndpoint(
-        config.provider ?? resolvedTarget.provider,
+        targetProvider,
         resolvedTarget.model,
         incoming.isInternalAnthropicAgentRequest ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined
       )
-      targetRequiresPlainReasoning = needsPlainToolReasoning(targetEndpoint.endpointType, resolvedTarget.model)
+      targetRequiresPlainReasoning = needsPlainToolReasoning(
+        targetEndpoint.endpointType,
+        resolvedTarget.model,
+        targetProvider
+      )
     }
   }
   const replay = claudeCodeSession

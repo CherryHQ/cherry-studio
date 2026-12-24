@@ -246,7 +246,7 @@ export interface MessageListItem {
   updatedAt?: string
   status: MessageStatus
   modelId?: string
-  /** Resolved model identity (from the author snapshot or the topic fallback). */
+  /** Resolved display model identity (the answered model when routed, else the selected snapshot). */
   model?: ModelSnapshot
   /** Producing-author snapshot (assistant|agent, model nested) frozen at creation. */
   messageSnapshot?: MessageSnapshot
@@ -291,6 +291,7 @@ export interface AnchorMessage {
 
 export interface MessageRenderConfig {
   subagentListTitle?: string
+  presentation?: 'standard' | 'simplified'
   userName: string
   narrowMode: boolean
   messageStyle: ChatMessageStyle
@@ -310,6 +311,8 @@ export interface MessageRenderConfig {
   keepIntermediateAssistantText: boolean
   mathEnableSingleDollar: boolean
   showMessageOutline: boolean
+  /** Off hides the header of bubble-style assistant messages; side-by-side replies and selection keep the model. */
+  showMessageHeader: boolean
   showEstimatedTokens: boolean
   multiModelMessageStyle: MultiModelMessageStyle
   multiModelFoldDisplayMode: MultiModelFoldDisplayMode
@@ -333,6 +336,7 @@ export const defaultMessageRenderConfig: MessageRenderConfig = {
   keepIntermediateAssistantText: false,
   mathEnableSingleDollar: false,
   showMessageOutline: false,
+  showMessageHeader: true,
   showEstimatedTokens: false,
   multiModelMessageStyle: 'horizontal',
   multiModelFoldDisplayMode: 'expanded',
@@ -521,6 +525,10 @@ export interface MessageListActions {
   deleteSelectedMessages?: (messageIds?: readonly string[]) => void | Promise<void>
   updateMessageUiState?: (messageId: string, updates: MessageUiState) => void
   updateRenderConfig?: (updates: MessageRenderConfigUpdate) => void
+  messagePermissions?: {
+    subscribe: (message: MessageListItem, listener: () => void) => () => void
+    getSnapshot: (message: MessageListItem) => boolean | string | null | undefined
+  }
   canEditMessage?: (message: MessageListItem) => boolean
   editLabel?: string
   editMessage?: (messageId: string, parts: CherryMessagePart[]) => void | Promise<void>

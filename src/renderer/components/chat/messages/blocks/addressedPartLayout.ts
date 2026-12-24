@@ -1,7 +1,7 @@
 import { concat, foldLayout, single, type Range } from '@renderer/utils/message/projectionRange'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { hasSessionHeaderTarget, isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
+import { isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
 import type { ToolCallView } from '../tools/model/toolCallView'
 import type { ToolRenderItem } from '../tools/toolResponse'
 import { joinRuns, type Runs } from './livePartRanges'
@@ -25,9 +25,12 @@ export type HistorySection =
       runs: Runs<HistoryRun>
       hasUnsettledPart: boolean
       hasReasoning: boolean
+      hasTools: boolean
+      hasError: boolean
       shortcuts?: Range<ToolCallView>
       digest?: ToolGroupDigest
       lastThinkingEntry?: AddressedEntry
+      lastRun?: HistoryRun
     }
   | { key: string; kind: 'inline'; entry: AddressedEntry }
 
@@ -77,10 +80,13 @@ const joinSections = (a?: Runs<HistorySection>, b?: Runs<HistorySection>) =>
       ...left,
       runs: joinRuns(left.runs, right.runs, joinHistory)!,
       hasReasoning: left.hasReasoning || right.hasReasoning,
+      hasTools: left.hasTools || right.hasTools,
+      hasError: left.hasError || right.hasError,
       shortcuts: concat(left.shortcuts, right.shortcuts),
       hasUnsettledPart: left.hasUnsettledPart || right.hasUnsettledPart,
       digest: mergeOptionalDigest(left.digest, right.digest),
-      lastThinkingEntry: right.lastThinkingEntry
+      lastThinkingEntry: right.lastThinkingEntry,
+      lastRun: right.lastRun ?? left.lastRun
     }
   })
 
@@ -116,7 +122,8 @@ export function layoutPart(
   kind: HistoryRun['kind'],
   keepInline: boolean,
   tool?: ToolRenderItem,
-  sealAsProcess = false
+  sealAsProcess = false,
+  previewable = kind !== 'barrier'
 ): PartLayout {
   const { key, part } = entry
   const entries = single(key, entry)
@@ -136,13 +143,13 @@ export function layoutPart(
         kind: 'process',
         runs: { first: run },
         hasUnsettledPart,
-        shortcuts:
-          tool && isCherrySessionToolResponse(tool.view) && hasSessionHeaderTarget(tool.view)
-            ? single(key, tool.view)
-            : undefined,
+        shortcuts: tool && isCherrySessionToolResponse(tool.view) ? single(key, tool.view) : undefined,
         hasReasoning: part.type === 'reasoning',
+        hasTools: Boolean(tool),
+        hasError: part.type === 'data-error',
         digest,
-        lastThinkingEntry: part.type === 'reasoning' ? entry : undefined
+        lastThinkingEntry: part.type === 'reasoning' ? entry : undefined,
+        lastRun: previewable ? run : undefined
       }
   return {
     history: process ? { first: section } : undefined,

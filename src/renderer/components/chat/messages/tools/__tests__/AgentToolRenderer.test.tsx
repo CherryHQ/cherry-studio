@@ -50,6 +50,8 @@ vi.mock('@renderer/components/chat/messages/blocks/MessagePartsContext', async (
 })
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
+  useOptionalMarkdownActions: () => mockMessageListActions(),
+  useOptionalMessageFileActions: () => mockMessageListActions(),
   useOptionalMessageListActions: () => mockMessageListActions(),
   useOptionalMessageListUi: () => ({}),
   useOptionalMessageListUiSelectors: () => ({}),

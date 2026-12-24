@@ -1,4 +1,3 @@
-import { Icon } from '@iconify/react'
 import {
   FileDiff,
   FolderOpen,
@@ -22,11 +21,11 @@ import { getArtifactPaneSelectionPath } from '@renderer/components/chat/panes/Ar
 import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePath'
 import { useArtifactPaneMenus } from '@renderer/components/chat/panes/useArtifactPaneMenus'
 import { type MenuAction, TooltipLabelWithShortcut } from '@renderer/components/command'
+import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { type RightPaneTab, RightPaneTabs, buildTabCloseMenuItems } from '@renderer/components/RightPaneTabs'
 import { useTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
 import { useSessionBrowserTabMenu } from '@renderer/components/useSessionBrowserTabMenu'
 import { agentBrowserRuntimeService as browserRuntime } from '@renderer/services/AgentBrowserRuntimeService'
-import { getFileIconName } from '@renderer/utils/fileIconName'
 import { cn } from '@renderer/utils/style'
 
 import { AgentResourceHeaderProvider, HeaderSlotContext, useResourceTabPrefix } from './AgentResourceHeaderSlot'
@@ -83,7 +82,7 @@ function getTabIconAndStatus(
       return {
         title: tab.file.displayName ?? getPathBasename(tab.file.filePath),
         path: getArtifactPaneSelectionPath(tab.file),
-        icon: <Icon icon={getFileIconName(tab.file.filePath)} className="size-3.5 shrink-0" aria-hidden />,
+        icon: <FileIcon path={tab.file.filePath} className="size-3.5 shrink-0" aria-hidden />,
         dirty: tab.dirty
       }
     case 'browser-empty':

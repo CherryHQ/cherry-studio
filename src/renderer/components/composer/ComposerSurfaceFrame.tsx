@@ -2,6 +2,7 @@ import { type ReactNode, use, type ComponentProps, useLayoutEffect, useRef } fro
 import { createPortal } from 'react-dom'
 
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { cn } from '@renderer/utils/style'
 
 import { DecisionToolbarTargetContext, useComposerLayerActive } from './ComposerContext'
@@ -111,7 +112,8 @@ function observeModelPickerFit(frame: HTMLElement, actions: HTMLElement) {
 
 export function ComposerSurfaceFrame({ embedded, className, ...props }: ComposerSurfaceFrameProps) {
   const active = useComposerLayerActive()
-  const transparent = useMacTransparentWindow() && !embedded
+  const minimalHome = useIsMinimalHome()
+  const transparent = useMacTransparentWindow() && !embedded && !minimalHome
   const frameRef = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
@@ -131,7 +133,7 @@ export function ComposerSurfaceFrame({ embedded, className, ...props }: Composer
       data-composer-transparent={transparent || undefined}
       className={cn(
         'inputbar-container group/composer relative',
-        !embedded && 'rounded-2xl border border-border',
+        !embedded && (minimalHome ? 'rounded-[20px] border-[0.5px] border-border' : 'rounded-2xl border border-border'),
         !embedded && (transparent ? 'bg-transparent backdrop-blur-lg' : 'bg-composer-surface'),
         className
       )}

@@ -1,8 +1,10 @@
-import { usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import { useEffect, useRef } from 'react'
+
+import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentWorkspaceProvisionerOptionsProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Switch } from '@cherrystudio/ui'
 
-import type { GitRefItem } from '../server/rpcContract'
+import type { GitRefItem, VcsRpcContract } from '../server/rpcContract'
 import { GitRefPickerPopover } from './GitRefPickerPopover'
 import { formatRefDisplayName, toQualifiedLocalRef } from './groupGitRefs'
 import { useWorkspaceBranch } from './useWorkspaceBranch'
@@ -15,9 +17,46 @@ export function WorktreeBaseRefPicker(props: AgentWorkspaceProvisionerOptionsPro
   return <WorkspaceBaseRefPicker key={props.parentPath} {...props} />
 }
 
-function WorkspaceBaseRefPicker({ parentPath, value, onChange, disabled }: AgentWorkspaceProvisionerOptionsProps) {
+function WorkspaceBaseRefPicker({
+  parentPath,
+  intent,
+  value,
+  onChange,
+  disabled
+}: AgentWorkspaceProvisionerOptionsProps) {
   const { t } = usePluginTranslation()
+  const rpc = usePluginRpcClient<VcsRpcContract>()
   const [currentBranch, setCurrentBranch] = useWorkspaceBranch(parentPath, true)
+  const valueRef = useRef(value)
+  valueRef.current = value
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
+  const requestedDefaultRef = useRef(false)
+
+  const readValue = (current: unknown) =>
+    typeof current === 'object' && current !== null ? (current as Record<string, unknown>) : null
+
+  useEffect(() => {
+    if (requestedDefaultRef.current || intent === 'fork') return
+    requestedDefaultRef.current = true
+    const initial = readValue(valueRef.current)
+    if ((typeof initial?.baseRef === 'string' && initial.baseRef) || typeof initial?.fetchRef === 'string') return
+    const controller = new AbortController()
+    void rpc.worktree
+      .getBaseDefaults({ parentPath }, { signal: controller.signal })
+      .then((defaults) => {
+        if (controller.signal.aborted || !defaults.remote) return
+        const latest = readValue(valueRef.current)
+        if ((typeof latest?.baseRef === 'string' && latest.baseRef) || typeof latest?.fetchRef === 'string') return
+        onChangeRef.current({
+          ...latest,
+          fetchRemote: defaults.remote.remote,
+          fetchRef: defaults.remote.ref
+        })
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [intent, parentPath, rpc])
 
   const valueObj = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null
   const selectedBaseRef = typeof valueObj?.baseRef === 'string' && valueObj.baseRef ? valueObj.baseRef : undefined
