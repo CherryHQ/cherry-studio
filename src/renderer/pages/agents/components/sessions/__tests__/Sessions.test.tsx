@@ -670,7 +670,6 @@ vi.mock('react-i18next', () => ({
         'agent.session.display.workdir': 'Work directory',
         'agent.session.empty.description': 'Tasks will appear here after you start one.',
         'agent.session.empty.title': 'No tasks',
-        'agent.manage.title': 'Manage Agents',
         'agent.delete.content': 'Delete this agent and its tasks?',
         'agent.delete.error.failed': 'Failed to delete agent',
         'agent.delete.title': 'Delete Agent',
@@ -727,6 +726,7 @@ vi.mock('react-i18next', () => ({
         'agent.session.workdir.rename.error.failed': 'Failed to save project settings',
         'agent.session.workdir.rename.title': 'Project settings',
         'agent.session.workdir.rename.trigger': 'Project settings',
+        'agent.workspace.create.title': 'Create project',
         'agent.workspace.create.icon_aria': 'Select project icon',
         'agent.workspace.create.icon_reset': 'Reset icon',
         'agent.workspace.create.icon_tab_emoji': 'Emoji',
@@ -1507,6 +1507,44 @@ describe('Sessions', () => {
     })
   })
 
+  it('opens the project creation dialog from the workdir section header action', async () => {
+    const workspace = makeWorkspace('/Users/jd/project-a', { id: 'ws-a', name: 'Project A Workspace', orderKey: 'a' })
+    const systemWorkspace = makeWorkspace('/Users/jd/Data/Agents/system/2026-05-25/120000-session', {
+      id: 'system-ws',
+      name: 'System Workspace',
+      type: 'system'
+    })
+    dataApiMocks.workspaces = [workspace]
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-a',
+          name: 'Alpha session',
+          orderKey: 'a',
+          workspaceId: workspace.id,
+          workspace
+        }),
+        createSession({
+          id: 'session-system',
+          name: 'System session',
+          orderKey: 'b',
+          workspaceId: systemWorkspace.id,
+          workspace: systemWorkspace
+        })
+      ]
+    })
+    render(<SessionsForTest />)
+
+    const sectionToggle = screen.getByRole('button', { name: 'Work directory' })
+    const sectionHeader = sectionToggle.closest('[class*="group/resource-list-section"]')
+    expect(sectionHeader).not.toBeNull()
+
+    fireEvent.click(within(sectionHeader as HTMLElement).getByRole('button', { name: 'Create project' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Create project')
+  })
+
   it('orders workspace groups by workspace DataApi order', () => {
     dataApiMocks.workspaces = [
       makeWorkspace('/Users/jd/project-b', { id: 'ws-b', name: 'DB Project B', orderKey: 'a' }),
@@ -1812,21 +1850,6 @@ describe('Sessions', () => {
     // selected row gets anywhere else in the list.
   })
 
-  it('clears session selection while agent management is active', async () => {
-    cacheMocks.state.activeSessionId = 'session-a'
-    const onSelectResourceView = vi.fn()
-    setupSessions({
-      sessions: [createSession({ id: 'session-a', name: 'Alpha session', orderKey: 'a' })]
-    })
-
-    render(<SessionsForTest manageAgentsActive onManageAgents={onSelectResourceView} />)
-
-    await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Manage Agents' }))
-    expect(onSelectResourceView).toHaveBeenCalled()
-    expect(screen.getByText('Alpha session').closest('[role="option"]')).not.toHaveAttribute('data-selected')
-  })
-
   it('creates sessions from agent group actions', async () => {
     const onCreateSession = vi.fn()
     preferenceMocks.values.set('agent.session.display_mode', 'agent')
@@ -1879,7 +1902,7 @@ describe('Sessions', () => {
     await vi.waitFor(() =>
       expect(onCreateSession).toHaveBeenCalledWith({
         agentId: 'agent-b',
-        workspace: { type: 'user', workspaceId: 'ws-c' }
+        workspace: { type: 'system' }
       })
     )
   })
@@ -2044,7 +2067,7 @@ describe('Sessions', () => {
     expect(sessionDataMocks.createSession).not.toHaveBeenCalled()
     expect(onCreateSession).toHaveBeenCalledWith({
       agentId: 'agent-b',
-      workspace: { type: 'user', workspaceId: 'ws-b' }
+      workspace: { type: 'system' }
     })
   })
 
