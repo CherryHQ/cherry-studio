@@ -380,8 +380,6 @@
   "agent.right_pane.info.subagents": "Subagentes",
   "agent.right_pane.info.subscription_quota": "Cuota de suscripción",
   "agent.right_pane.info.workflows": "Flujos de trabajo",
-  "agent.right_pane.overview.in_progress": "En curso",
-  "agent.right_pane.overview.pending": "Pendiente",
   "agent.right_pane.overview.quota_resets_in": "Se restablece en {{duration}}",
   "agent.right_pane.overview.quota_resetting_soon": "Se restablece pronto",
   "agent.right_pane.overview.quota_weekly": "7d",
