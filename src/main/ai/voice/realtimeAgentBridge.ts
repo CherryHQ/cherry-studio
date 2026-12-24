@@ -261,7 +261,7 @@ export function createRealtimeAgentBridge(
   emit: (event: VoiceRealtimeEvent) => void,
   announce: (text: string) => void,
   interactionWindowId?: WindowId,
-  beforeSubmitWork?: (acknowledgment?: string) => void
+  beforeSubmitWork?: (acknowledgment?: string) => void | Promise<void>
 ) {
   const sessionId =
     input.topicId && isAgentSessionTopic(input.topicId) ? extractAgentSessionId(input.topicId) : undefined
@@ -373,7 +373,10 @@ export function createRealtimeAgentBridge(
           if (!instruction) {
             return { ok: false, status: 'error', error: 'Task instruction is required.' }
           }
-          beforeSubmitWork?.(actionInput.acknowledgment)
+          await beforeSubmitWork?.(actionInput.acknowledgment)
+          if (closed || !isCurrent()) {
+            return { ok: false, status: 'error', error: 'Agent session not attached.' }
+          }
           const followUp = actionInput.mode !== 'steer'
           const { response, queuedInputId } = await runtime.captureQueuedInput(() =>
             application.get('AiStreamManager').dispatchCommand({

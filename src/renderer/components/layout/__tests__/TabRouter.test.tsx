@@ -2,6 +2,8 @@
 import '@testing-library/jest-dom/vitest'
 import { useNavigate } from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { Editor } from '@tiptap/core'
+import { EditorContent } from '@tiptap/react'
 import * as React from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -10,6 +12,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PageSidePanel } from '@cherrystudio/ui/components/composites/page-side-panel'
 import { Combobox } from '@cherrystudio/ui/components/primitives/combobox'
 import { Dialog, DialogContent } from '@cherrystudio/ui/components/primitives/dialog'
+import { createComposerEditorPreset } from '@renderer/components/composer/composerPreset'
+import { useRichTextEditorKernel } from '@renderer/components/RichEditor/useRichTextEditorKernel'
 import { TabsContext, type TabsContextValue, useIsActiveTab, useTabInputFocus } from '@renderer/hooks/tab'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
@@ -589,4 +593,37 @@ describe('TabRouter primary route keep-alive', () => {
     await waitFor(() => expect(onUrlChange).toHaveBeenCalledWith('/app/chat?topicId=t1'))
     expect(screen.getByTestId('probe-chat')).toHaveAttribute('data-count', '1')
   })
+})
+
+it('retains the draft undo stack on reactivation and releases it on background tab close', async () => {
+  let current: Editor
+  const extensions = createComposerEditorPreset()
+  function Draft() {
+    const editor = useRichTextEditorKernel({ extensions })
+    React.useEffect(() => {
+      if (editor) current = editor
+    }, [editor])
+    return <EditorContent editor={editor} />
+  }
+  knobs.renderPage = () => <Draft />
+  const route = tab('draft', '/a')
+  const view = (active: boolean) => <TabRouter tab={route} isActive={active} onUrlChange={vi.fn()} />
+  const { rerender, unmount } = render(view(true))
+  await waitFor(() => expect(current?.view.dom.isConnected).toBe(true))
+  const editor = current!
+  act(() => {
+    editor.commands.insertContent('draft')
+  })
+  rerender(view(false))
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)))
+  rerender(view(true))
+  expect(editor.isDestroyed).toBe(false)
+  expect(editor.view.dom.isConnected).toBe(true)
+  act(() => {
+    expect(editor.commands.undo()).toBe(true)
+  })
+  expect(editor.getText()).toBe('')
+  rerender(view(false))
+  unmount()
+  expect(editor.isDestroyed).toBe(true)
 })

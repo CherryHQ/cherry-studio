@@ -1160,7 +1160,7 @@ describe('RealtimeVoiceController', () => {
     expect(controller.getSnapshot().phase).toBe('listening')
   })
 
-  it('defers WebRTC assistant turn IPC until an earlier reserved user transcript finishes', async () => {
+  it('sends WebRTC assistant turns immediately with pendingSequence until earlier user transcript finishes', async () => {
     mocks.request.mockImplementation(async (name, input) => {
       if (name === 'ai.voice.realtime.start') {
         sessionId = input.sessionId
@@ -1190,9 +1190,16 @@ describe('RealtimeVoiceController', () => {
     })
     channel.receive({ type: 'response.done', response: { id: 'resp-a1', status: 'completed' } })
 
-    // UI shows the finalized assistant turn immediately, while persistence waits for item-u1.
+    // UI shows the finalized assistant turn immediately and sends it to Main with pendingSequence.
     expect(controller.getSnapshot().turns.map((turn) => turn.id)).toEqual(['resp-a1'])
-    expect(mocks.request.mock.calls.filter(([name]) => name === 'ai.voice.realtime.turn')).toHaveLength(0)
+    await vi.waitFor(() => {
+      const turnCalls = mocks.request.mock.calls.filter(([name]) => name === 'ai.voice.realtime.turn')
+      expect(turnCalls).toHaveLength(1)
+      expect(turnCalls[0][1]).toMatchObject({
+        turn: { id: 'resp-a1', role: 'assistant', text: '你好！' },
+        pendingSequence: 0
+      })
+    })
 
     channel.receive({
       type: 'conversation.item.input_audio_transcription.completed',
@@ -1201,13 +1208,12 @@ describe('RealtimeVoiceController', () => {
     })
 
     await vi.waitFor(() => {
-      const turnCalls = mocks.request.mock.calls
-        .filter(([name]) => name === 'ai.voice.realtime.turn')
-        .map(([, payload]) => payload.turn)
-      expect(turnCalls.map((turn) => [turn.id, turn.role, turn.text])).toEqual([
-        ['item-u1', 'user', '你好'],
-        ['resp-a1', 'assistant', '你好！']
-      ])
+      const turnCalls = mocks.request.mock.calls.filter(([name]) => name === 'ai.voice.realtime.turn')
+      expect(turnCalls).toHaveLength(2)
+      expect(turnCalls[1][1]).toMatchObject({
+        turn: { id: 'item-u1', role: 'user', text: '你好' }
+      })
+      expect(turnCalls[1][1]).not.toHaveProperty('pendingSequence')
     })
   })
 })

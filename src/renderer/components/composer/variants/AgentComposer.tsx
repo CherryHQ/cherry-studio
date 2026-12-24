@@ -124,6 +124,8 @@ import type { InputHistoryDirection } from '../inputHistoryNavigation'
 import { NativeQueuedFollowups } from '../NativeQueuedFollowups'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
+import { SubscriptionModelNotice } from '../SubscriptionModelNotice'
+import { shouldSuggestSubscriptionModel } from '../subscriptionModelSuggestion'
 import {
   createComposerSkillCommandToken,
   isSameComposerSerializedDraft,
@@ -626,7 +628,11 @@ function AgentComposerContextUsage({ model, sessionId }: { model?: Model; sessio
   const isCompacting = compaction.status === 'compacting' && !compaction.part
   if (isCompacting)
     return (
-      <Badge variant="secondary" role="status" aria-live="polite" className="gap-1.5 font-normal text-muted-foreground">
+      <Badge
+        variant="secondary"
+        role="status"
+        aria-live="polite"
+        className="mx-1 gap-1.5 font-normal text-muted-foreground">
         <LoaderCircle className="size-3 animate-spin" aria-hidden />
         {t('chat.compaction.compacting')}
       </Badge>
@@ -641,7 +647,7 @@ function AgentComposerContextUsage({ model, sessionId }: { model?: Model; sessio
       sideOffset={8}
       showArrow={false}
       classNames={{
-        placeholder: 'inline-grid',
+        placeholder: 'mx-1.25 inline-grid',
         content:
           'w-64 max-w-64 rounded-md border border-border bg-card p-3 text-card-foreground shadow-md dark:bg-card dark:text-card-foreground'
       }}
@@ -755,6 +761,10 @@ const AgentComposerInner = ({
   const { t } = useTranslation()
   const knowledgeBaseRetrievalLabel = t('chat.input.knowledge_base_retrieval_label')
   const agentModelFilter = useAgentModelFilter(agent?.type)
+  const suggestSubscriptionModel = useMemo(
+    () => !!agent && canChangeModel && !!messages && shouldSuggestSubscriptionModel(messages),
+    [agent, canChangeModel, messages]
+  )
   const isModelUnavailable = Boolean(agent) && agent?.type !== 'local' && !model && !modelPending
   const missingModelMessage =
     agent?.type === 'local' && !agent.localRuntime?.enabled
@@ -2528,6 +2538,13 @@ const AgentComposerInner = ({
                 />
               ) : null}
               {showProviderQuotaNotice ? <ProviderQuotaNotice /> : null}
+              <SubscriptionModelNotice
+                providerFailed={suggestSubscriptionModel}
+                currentModel={model}
+                filter={agentModelFilter}
+                includeAgentOnlyModels
+                onSelect={handleModelSelect}
+              />
               {sessionId && goalCommand && !launchOptions?.editing && (
                 <AgentGoalPanel sessionId={sessionId} active={layerActive} subcommands={goalCommand.subcommands} />
               )}

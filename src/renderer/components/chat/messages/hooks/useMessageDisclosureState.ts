@@ -17,6 +17,7 @@ import {
 import { useMessagePartsScopeId } from '../blocks/MessagePartsContext'
 
 export const DisclosureScopeContext = createContext('')
+export const CompactLivePreviewContext = createContext(false)
 
 // A tool may move between exploration folds or out of history altogether.
 // The path pins ancestors, but the last component identifies the choice.
@@ -30,20 +31,20 @@ function readExpanded(
   messageId: string | undefined,
   disclosureId: string | undefined,
   defaultExpanded: boolean,
-  containsTool?: (id: string) => boolean
+  containsChild?: (leafKey: string) => boolean
 ): boolean {
   if (!messageId || !disclosureId) return defaultExpanded
   const choices = getCachedMessageUiState(messageId).disclosures
   const explicit = choices?.[choiceKey(choices, disclosureId)]
   if (explicit !== undefined || !choices || defaultExpanded) return explicit ?? defaultExpanded
-  // Explicit descendants keep automatic parents open, even after the live projection is replaced.
+  // Explicit descendants keep automatic parents open, even when multiple live groups consolidate on settlement.
   const prefix = disclosureId + '\0'
   return Object.keys(choices).some((key) => {
     if (!choices[key]) return false
-    if (!containsTool) return key.startsWith(prefix)
-    // A late failure can split or rename the fold. Check where the opened call belongs now.
-    const leaf = key.slice(key.lastIndexOf('\0') + 1)
-    return /^(search|agent-tool|mcp):/.test(leaf) && containsTool(leaf.slice(leaf.indexOf(':') + 1))
+    if (key.startsWith(prefix)) return true
+    if (!containsChild) return false
+    const sep = key.lastIndexOf('\0')
+    return sep >= 0 && containsChild(key.slice(sep + 1))
   })
 }
 
@@ -56,8 +57,8 @@ export function useMessageDisclosureState(
   key: string | undefined,
   defaultExpanded = false,
   ownerMessageId?: string,
-  containsTool?: (id: string) => boolean
-): readonly [boolean, Dispatch<SetStateAction<boolean>>] {
+  containsChild?: (leafKey: string) => boolean
+): readonly [boolean, Dispatch<SetStateAction<boolean>>, () => void] {
   const scope = use(DisclosureScopeContext)
   const disclosureId = key && scope && !key.startsWith('reasoning-preference:') ? scope + '\0' + key : key
   const scopedMessageId = useMessagePartsScopeId()
@@ -74,9 +75,9 @@ export function useMessageDisclosureState(
   const getSnapshot = useCallback(
     () =>
       messageId && disclosureId
-        ? readExpanded(messageId, disclosureId, defaultExpanded, containsTool)
+        ? readExpanded(messageId, disclosureId, defaultExpanded, containsChild)
         : (unscopedExpanded ?? defaultExpanded),
-    [containsTool, defaultExpanded, disclosureId, messageId, unscopedExpanded]
+    [containsChild, defaultExpanded, disclosureId, messageId, unscopedExpanded]
   )
   const isExpanded = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 
@@ -99,5 +100,21 @@ export function useMessageDisclosureState(
     [defaultExpanded, disclosureId, messageId]
   )
 
-  return [isExpanded, setExpanded]
+  const resetExpanded = useCallback(() => {
+    if (!messageId || !disclosureId) {
+      setUnscopedExpanded(undefined)
+      return
+    }
+
+    updateCachedMessageUiState(messageId, (current) => {
+      if (!current.disclosures) return current
+      const previousKey = choiceKey(current.disclosures, disclosureId)
+      if (current.disclosures[previousKey] === undefined) return current
+      const disclosures = { ...current.disclosures }
+      delete disclosures[previousKey]
+      return { ...current, disclosures }
+    })
+  }, [disclosureId, messageId])
+
+  return [isExpanded, setExpanded, resetExpanded]
 }

@@ -55,8 +55,6 @@ type Link = {
   interrupt(): void | Promise<void>
 }
 
-const DEFERRED_SYNC_TIMEOUT_MS = 2500
-
 type Call = {
   input: StartInput
   microphoneDeviceId: string | null
@@ -76,8 +74,6 @@ type Call = {
   waitingForBargeIn: boolean
   chimePlayed: boolean
   pendingAnnouncement?: WorkAnnouncement
-  deferredSyncTurns: Map<string, VoiceRealtimeTurn>
-  deferredSyncTimer?: ReturnType<typeof setTimeout>
   pendingTurns: Map<string, VoiceRealtimeTurn>
   pendingTurnSyncs: Set<Promise<void>>
 }
@@ -148,7 +144,6 @@ export class RealtimeVoiceController {
       waitingForBargeIn: false,
       chimePlayed: false,
       pendingAnnouncement: undefined,
-      deferredSyncTurns: new Map(),
       pendingTurns: new Map(),
       pendingTurnSyncs: new Set()
     }
@@ -284,19 +279,18 @@ export class RealtimeVoiceController {
     for (const listener of this.listeners) listener()
   }
 
-  private clearDeferredSyncTimer(call: Call): void {
-    if (call.deferredSyncTimer) {
-      clearTimeout(call.deferredSyncTimer)
-      call.deferredSyncTimer = undefined
-    }
-  }
-
-  private dispatchTurnToMain(call: Call, turn: VoiceRealtimeTurn): void {
+  private syncTurnToMain(call: Call | undefined, turn: VoiceRealtimeTurn): void {
+    if (!call?.admitted || this.snapshot.transport !== 'webrtc') return
+    const pendingSequence = call.order.earliestPendingSequence()
     const chunks = splitTurnForIpc(turn)
     for (const safeTurn of chunks) {
       call.pendingTurns.set(safeTurn.id, safeTurn)
       const sync = voiceService
-        .recordRealtimeTurn({ sessionId: call.input.sessionId, turn: safeTurn })
+        .recordRealtimeTurn({
+          sessionId: call.input.sessionId,
+          turn: safeTurn,
+          ...(pendingSequence !== undefined ? { pendingSequence } : {})
+        })
         .then(() => {
           if (call.pendingTurns.get(safeTurn.id) === safeTurn) call.pendingTurns.delete(safeTurn.id)
         })
@@ -308,45 +302,7 @@ export class RealtimeVoiceController {
     }
   }
 
-  private flushDeferredSyncTurns(call: Call, force = false): void {
-    if (call.deferredSyncTurns.size === 0) {
-      this.clearDeferredSyncTimer(call)
-      return
-    }
-    const earliestPending = force ? undefined : call.order.earliestPendingSequence()
-    const ready = [...call.deferredSyncTurns.values()]
-      .filter((turn) => earliestPending === undefined || (turn.sequence ?? Number.MAX_SAFE_INTEGER) < earliestPending)
-      .sort((a, b) => (a.sequence ?? Number.MAX_SAFE_INTEGER) - (b.sequence ?? Number.MAX_SAFE_INTEGER))
-    for (const turn of ready) {
-      call.deferredSyncTurns.delete(turn.id)
-      this.dispatchTurnToMain(call, turn)
-    }
-    if (force && ready.length > 0) {
-      const maxSeq = Math.max(...ready.map((t) => t.sequence ?? -1))
-      if (maxSeq >= 0) call.order.dropPendingBefore(maxSeq)
-    }
-    if (call.deferredSyncTurns.size === 0) {
-      this.clearDeferredSyncTimer(call)
-    }
-  }
-
-  private syncTurnToMain(call: Call | undefined, turn: VoiceRealtimeTurn): void {
-    if (!call?.admitted || this.snapshot.transport !== 'webrtc') return
-    const earliestPending = call.order.earliestPendingSequence()
-    if (earliestPending !== undefined && turn.sequence !== undefined && turn.sequence > earliestPending) {
-      call.deferredSyncTurns.set(turn.id, turn)
-      call.deferredSyncTimer ??= setTimeout(() => {
-        call.deferredSyncTimer = undefined
-        this.flushDeferredSyncTurns(call, true)
-      }, DEFERRED_SYNC_TIMEOUT_MS)
-      return
-    }
-    this.dispatchTurnToMain(call, turn)
-    this.flushDeferredSyncTurns(call, false)
-  }
-
   private async flushPendingTurns(call: Call, keep: number) {
-    this.flushDeferredSyncTurns(call, true)
     await Promise.allSettled([...call.pendingTurnSyncs])
     for (const turn of call.pendingTurns.values()) {
       if (call.pendingTurns.size <= keep) break
@@ -693,8 +649,6 @@ export class RealtimeVoiceController {
 
   private release(call: Call): void {
     this.call = undefined
-    this.clearDeferredSyncTimer(call)
-    call.deferredSyncTurns.clear()
     call.unsubscribe?.()
     call.abort.abort(new VoiceDomainError('aborted'))
     this.closeLink(call)

@@ -155,6 +155,10 @@ export class RealtimeTurnOrder {
     }
   }
 
+  clearPending(): void {
+    this.inputs.clear()
+  }
+
   // A final transcript can precede the end of the response. Keep only that open turn addressable.
   updateAssistant(event: Extract<VoiceRealtimeEvent, { type: 'assistant_transcript' }>) {
     const text = event.fullText.trim()

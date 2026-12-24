@@ -22,8 +22,8 @@ import {
   type Thread
 } from '@cherrystudio/agent-runtime'
 
-import type { HistoryEntry } from './behavior/core/facts'
 import { subagentResults, type SubagentResults } from './behavior/core/subagents/subagentLedger'
+import type { HistoryFold } from './behavior/history'
 import { ContentProjection, entryMessageId, messagePart, previewToolOutput, withTask } from './content'
 import type { PreviewTextAppend } from './previewTextAppends'
 
@@ -35,6 +35,14 @@ export interface DurableObservation {
   readonly live: readonly string[]
   readonly answers?: readonly AnswerPosition[]
   readonly resumedInput?: InputId
+  readonly turnOrigin?: { readonly kind: 'goal-round'; readonly round: number }
+  readonly shellTaskNotification?: {
+    readonly submissionId: string
+    readonly batchId: string
+    readonly replyId?: string
+    readonly toolCallIds: readonly string[]
+    readonly executionIds: readonly string[]
+  }
   readonly completion?: {
     readonly inputs: readonly InputState[]
     readonly entryId?: string
@@ -59,7 +67,8 @@ export class DurableProjection {
   private completion?: DurableObservation['completion']
   private readonly answers = new Map<InputId, string>()
   private answerChanges?: readonly AnswerPosition[]
-  private history: readonly HistoryEntry[] = []
+  private turnOrigin?: DurableObservation['turnOrigin']
+  private shellTaskNotification?: DurableObservation['shellTaskNotification']
   private committed?: { readonly entries: readonly EntryRecord[]; readonly content: ContentProjection }
   private backgroundResults: DurableObservation['backgroundResults'] = immutable({
     status: 'confirmed',
@@ -85,7 +94,8 @@ export class DurableProjection {
   close(reason: 'shutdown' | 'source-lost' = 'shutdown'): void {
     this.feed.close(reason)
     this.committed = undefined
-    this.history = []
+    this.turnOrigin = undefined
+    this.shellTaskNotification = undefined
     this.answers.clear()
   }
 
@@ -138,6 +148,8 @@ export class DurableProjection {
         value: {
           aliases,
           ...(delivery === 'baseline' && pending?.inputId && { resumedInput: pending.inputId }),
+          ...(this.turnOrigin && { turnOrigin: this.turnOrigin }),
+          ...(this.shellTaskNotification && { shellTaskNotification: this.shellTaskNotification }),
           live: ids.filter((id) => (delivery === 'baseline' ? baseline.has(id) : !historical.has(id))),
           completion,
           ...(answers?.length && { answers }),
@@ -325,8 +337,23 @@ export class DurableProjection {
     return true
   }
 
-  update(view: ConversationView, publication?: InputPublication, history = this.history): void {
-    this.history = history
+  update(
+    view: ConversationView,
+    publication?: InputPublication,
+    fold?: Pick<HistoryFold, 'history' | 'currentGoalRound' | 'currentShellTaskNotification'>
+  ): void {
+    const round = fold?.currentGoalRound
+    this.turnOrigin = round && { kind: 'goal-round', round: round.round }
+    const shellNotice = fold?.currentShellTaskNotification
+    this.shellTaskNotification = shellNotice
+      ? {
+          submissionId: shellNotice.submissionId,
+          batchId: shellNotice.batchId,
+          ...(shellNotice.replyId !== undefined && { replyId: shellNotice.replyId }),
+          toolCallIds: shellNotice.toolCallIds,
+          executionIds: shellNotice.executionIds
+        }
+      : undefined
     const answers = (publication?.answers ?? []).filter((answer) => this.answers.get(answer.inputId) !== answer.entryId)
     for (const answer of answers) this.answers.set(answer.inputId, answer.entryId)
     const previousState = this.feed.state
@@ -352,7 +379,7 @@ export class DurableProjection {
         : undefined
     const visible = content.liveMessages(live, preview?.id)
     const previousResults = this.backgroundResults
-    const results = subagentResults(history, Boolean(live?.run))
+    const results = subagentResults(fold?.history ?? [], Boolean(live?.run))
     this.backgroundResults = immutable(
       results
         ? { status: 'confirmed', value: results }
