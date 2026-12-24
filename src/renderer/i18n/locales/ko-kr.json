@@ -2035,6 +2035,8 @@
   "error.chat.chunk.non_json": "잘못된 데이터 형식이 반환되었습니다",
   "error.chat.insufficient_balance": "<provider>{{provider}}</provider>에서 충전하세요.",
   "error.chat.no_api_key": "API 키가 설정되지 않았습니다. <provider>{{provider}}</provider>에서 API 키를 발급받으세요.",
+  "error.chat.provider_disabled": "{{provider}}이(가) 비활성화되어 있습니다. 제공자 설정에서 다시 활성화하거나 사용 가능한 다른 모델을 선택하세요.",
+  "error.chat.provider_disabled_locked": "{{provider}}이(가) 비활성화되어 있습니다. 제공자 설정에서 다시 활성화하거나 편집을 종료하고 다른 모델을 선택하거나 새 메시지를 보내세요.",
   "error.chat.provider_sign_in_required": "모델 제공자에서 {{provider}}에 다시 로그인한 후 시도하세요.",
   "error.chat.quota_exceeded": "일일 무료 할당량 {{quota}}을(를) 모두 사용했습니다. 계속 사용하려면 <provider>{{provider}}</provider>에서 API 키를 발급받아 설정하세요.",
   "error.chat.response": "문제가 발생했습니다. 설정 > 제공자에서 API 키가 설정되었는지 확인하세요",

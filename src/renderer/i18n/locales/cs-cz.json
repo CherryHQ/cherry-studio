@@ -2038,6 +2038,8 @@
   "error.chat.chunk.non_json": "Vrácen neplatný formát dat",
   "error.chat.insufficient_balance": "Dobijte si prosím kredit u poskytovatele <provider>{{provider}}</provider>.",
   "error.chat.no_api_key": "Nenastavili jste klíč API. Získejte jej prosím u poskytovatele <provider>{{provider}}</provider>.",
+  "error.chat.provider_disabled": "{{provider}} je zakázán. Znovu jej povolte v nastavení poskytovatelů nebo vyberte jiný dostupný model.",
+  "error.chat.provider_disabled_locked": "{{provider}} je zakázán. Znovu jej povolte v nastavení poskytovatelů, nebo ukončete úpravy a vyberte jiný model či odešlete novou zprávu.",
   "error.chat.provider_sign_in_required": "Přihlaste se znovu k {{provider}} v sekci Poskytovatelé modelů a zkuste to znovu.",
   "error.chat.quota_exceeded": "Vyčerpali jste denní bezplatný limit {{quota}}. Pro pokračování získejte klíč API u poskytovatele <provider>{{provider}}</provider> a nastavte jej.",
   "error.chat.response": "Něco se pokazilo. Zkontrolujte, zda jste v Nastavení > Poskytovatelé nastavili klíč API",

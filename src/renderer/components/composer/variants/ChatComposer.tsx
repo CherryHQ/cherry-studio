@@ -58,8 +58,14 @@ import type { ComposerAttachment } from '@renderer/utils/message/composerAttachm
 import { createComposerFileTokenSourceId } from '@renderer/utils/message/composerFileTokenSource'
 import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpers'
 import { resolveReasoningEffortForModel } from '@renderer/utils/model'
+import { getProviderDisplayName } from '@renderer/utils/naming'
 import { getUnavailableReasoningEfforts } from '@renderer/utils/reasoning'
-import type { ComposerChatTarget, ComposerQueuedMessagePayload } from '@shared/ai/transport'
+import {
+  aiStreamAdmissionReasons,
+  type ComposerChatTarget,
+  type ComposerQueuedMessagePayload
+} from '@shared/ai/transport'
+import { DataApiError } from '@shared/data/api/errors'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { resolveGatewayChatRoute } from '@shared/data/presets/gatewayChatRouting'
@@ -67,12 +73,14 @@ import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import {
   type Model,
+  parseUniqueModelId,
   type ReasoningSummary,
   type ServiceTierSelection,
   type UniqueModelId
 } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
+import { aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { imageExts, videoExts } from '@shared/utils/file'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
@@ -928,10 +936,7 @@ const ChatComposerInner = ({
   const shouldLoadProviders =
     !resolvedProviders &&
     Boolean(
-      runtimeModel ||
-      mentionedModels.length > 0 ||
-      mentionedModelSelectorValue.length > 0 ||
-      lockedMentionedModels.length > 0
+      runtimeModel || mentionedModels.length > 0 || mentionedModelSelectorValue.length > 0 || originalModels.length > 0
     )
   const { providers: loadedProviders } = useProviders(undefined, { enabled: shouldLoadProviders })
   const providers = resolvedProviders ?? loadedProviders
@@ -995,6 +1000,17 @@ const ChatComposerInner = ({
   // Advice follows the resend set, even when inherited replies do not activate the selector lock.
   const nonChatReason = hasNonChatModel
     ? t(resendModelIds.length > 1 ? 'chat.input.non_chat_model_locked' : 'chat.input.non_chat_model')
+    : undefined
+  const disabledProvider = !validationPending
+    ? currentSubmittedModels
+        .map((candidate) => providers.find((provider) => provider.id === candidate.providerId))
+        .find((provider) => provider?.isEnabled === false)
+    : undefined
+  const hasInheritedEditTargets = isEditingUserMessage && resendModelIds.length > 0
+  const disabledProviderReason = disabledProvider
+    ? t(hasInheritedEditTargets ? 'error.chat.provider_disabled_locked' : 'error.chat.provider_disabled', {
+        provider: getProviderDisplayName(disabledProvider)
+      })
     : undefined
   // Without an assistant, persistent request controls have no owner. Keep per-turn Fast available.
   const speedControlModel = useMemo(
@@ -1786,9 +1802,30 @@ const ChatComposerInner = ({
     ]
   )
 
+  const getBlockedDisabledProviderForPayload = useCallback(
+    (payload: ComposerQueuedMessagePayload) => {
+      if (payload.mentionedModels?.length) {
+        for (const modelId of payload.mentionedModels) {
+          const provider = providers.find((candidate) => candidate.id === parseUniqueModelId(modelId).providerId)
+          if (provider?.isEnabled === false) return provider
+        }
+      }
+      const payloadModels = payload.mentionedModels?.length
+        ? queueModels.filter((model) => payload.mentionedModels?.includes(model.id))
+        : runtimeModel
+          ? [resolveCurrentModelRecord(runtimeModel, queueModels)]
+          : EMPTY_MODELS
+      return payloadModels
+        .map((candidate) => providers.find((provider) => provider.id === candidate.providerId))
+        .find((provider) => provider?.isEnabled === false)
+    },
+    [providers, queueModels, runtimeModel]
+  )
+
   const canSubmitPayload = useCallback(
     (payload: ComposerQueuedMessagePayload) => {
       if (payload.mentionedModels?.length && areModelsLoading) return false
+      if (getBlockedDisabledProviderForPayload(payload)) return false
       const payloadModels = payload.mentionedModels?.length
         ? queueModels.filter((model) => payload.mentionedModels?.includes(model.id))
         : runtimeModel
@@ -1796,7 +1833,7 @@ const ChatComposerInner = ({
           : EMPTY_MODELS
       return !payloadModels.some(isNonChatModel)
     },
-    [areModelsLoading, queueModels, runtimeModel]
+    [areModelsLoading, getBlockedDisabledProviderForPayload, queueModels, runtimeModel]
   )
 
   const sendQueuedPayload = useCallback(
@@ -2009,7 +2046,7 @@ const ChatComposerInner = ({
       if (editSaveInFlightSessionIdRef.current === editingSessionId) return
 
       const isAssistantReply = editingMessageForCurrentTopic.message.role === 'assistant'
-      if (resend && !isAssistantReply && hasNonChatModel) return
+      if (resend && !isAssistantReply && (hasNonChatModel || disabledProvider)) return
       if (!chatWrite) {
         toast.error(t('message.error.operation_unavailable'))
         return
@@ -2070,7 +2107,10 @@ const ChatComposerInner = ({
         }
       } catch (error) {
         logger.warn('edited message save failed', { error, role: editingMessageForCurrentTopic.message.role })
-        toast.error(t('message.error.operation_unavailable'))
+        const isDisabledProviderError =
+          aiStreamAdmissionReason(error) === aiStreamAdmissionReasons.PROVIDER_DISABLED ||
+          (error instanceof DataApiError && error.message.includes(aiStreamAdmissionReasons.PROVIDER_DISABLED))
+        toast.error(t(isDisabledProviderError ? 'error.provider_disabled' : 'message.error.operation_unavailable'))
       } finally {
         if (editSaveInFlightSessionIdRef.current === editingSessionId) {
           editSaveInFlightSessionIdRef.current = null
@@ -2084,6 +2124,7 @@ const ChatComposerInner = ({
       assistantId,
       buildEditedMessageParts,
       chatWrite,
+      disabledProvider,
       editingMessageForCurrentTopic,
       editingMessageForCurrentTopicRef,
       editingReasoning,
@@ -2119,6 +2160,10 @@ const ChatComposerInner = ({
 
       if (isValidationBlockingSend) return
       if (hasNonChatModel && editingMessageForCurrentTopic?.message.role !== 'assistant') return
+      if (disabledProviderReason && editingMessageForCurrentTopic?.message.role !== 'assistant') {
+        toast.error(disabledProviderReason)
+        return
+      }
 
       if (editingMessageForCurrentTopic) {
         if (quotaBlocksSend && editingMessageForCurrentTopic.message.role !== 'assistant') return
@@ -2207,6 +2252,7 @@ const ChatComposerInner = ({
       clearCurrentDraft,
       clearPersistedDraftRevision,
       commitEditedMessage,
+      disabledProviderReason,
       draftCacheScopeKey,
       editingMessageForCurrentTopic,
       enqueueFollowup,
@@ -2380,6 +2426,10 @@ const ChatComposerInner = ({
           if (areModelsLoading) return
           const item = queuedFollowups.find((entry) => entry.id === id)
           if (item && !canSubmitPayload(item.payload)) {
+            const blockedProvider = getBlockedDisabledProviderForPayload(item.payload)
+            if (blockedProvider) {
+              toast.error(t('error.chat.provider_disabled', { provider: getProviderDisplayName(blockedProvider) }))
+            }
             setFollowupPaused(true)
             return
           }
@@ -2401,22 +2451,39 @@ const ChatComposerInner = ({
       />
     ) : undefined
 
-  const codexSignInNotice = codexSignInRequired ? (
-    <div
-      role="status"
-      className="mx-2 mb-1.5 flex items-center gap-2 rounded-xl border border-border bg-background p-1.5 pl-3">
-      <span className="flex-1 text-xs">
-        {t('error.chat.provider_sign_in_required', { provider: codexProvider.name })}
-      </span>
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        onClick={() => openSettingsTab(`/settings/provider?id=${OPENAI_CODEX_PROVIDER_ID}`)}>
-        {t('code.open_provider_settings')}
-      </Button>
-    </div>
-  ) : null
+  const disabledProviderNotice =
+    disabledProvider && disabledProviderReason && editingMessageForCurrentTopic?.message.role !== 'assistant' ? (
+      <div
+        role="status"
+        className="mx-2 mb-1.5 flex items-center gap-2 rounded-xl border border-border bg-background p-1.5 pl-3">
+        <span className="flex-1 text-xs">{disabledProviderReason}</span>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => openSettingsTab(`/settings/provider?id=${encodeURIComponent(disabledProvider.id)}`)}>
+          {t('code.open_provider_settings')}
+        </Button>
+      </div>
+    ) : null
+
+  const codexSignInNotice =
+    !disabledProvider && codexSignInRequired ? (
+      <div
+        role="status"
+        className="mx-2 mb-1.5 flex items-center gap-2 rounded-xl border border-border bg-background p-1.5 pl-3">
+        <span className="flex-1 text-xs">
+          {t('error.chat.provider_sign_in_required', { provider: codexProvider.name })}
+        </span>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => openSettingsTab(`/settings/provider?id=${OPENAI_CODEX_PROVIDER_ID}`)}>
+          {t('code.open_provider_settings')}
+        </Button>
+      </div>
+    ) : null
 
   const isSaveDisabled =
     (text.trim().length === 0 && files.length === 0) ||
@@ -2469,10 +2536,13 @@ const ChatComposerInner = ({
             isSaveDisabled ||
             (quotaBlocksSend && !editingMessageForCurrentTopic) ||
             isValidationBlockingSend ||
-            (hasNonChatModel && editingMessageForCurrentTopic?.message.role !== 'assistant')
+            ((hasNonChatModel || Boolean(disabledProvider)) &&
+              editingMessageForCurrentTopic?.message.role !== 'assistant')
           }
           sendBlockedReason={
-            (editingMessageForCurrentTopic?.message.role !== 'assistant' ? nonChatReason : undefined) ??
+            (editingMessageForCurrentTopic?.message.role !== 'assistant'
+              ? (nonChatReason ?? disabledProviderReason)
+              : undefined) ??
             (isValidationBlockingSend || isSavingEdit || isDirectSending || sendDisabled || hasPendingReference
               ? t('common.loading')
               : (missingAssistantMessage ?? missingModelMessage ?? missingSelectedModelMessage))
@@ -2519,6 +2589,7 @@ const ChatComposerInner = ({
                 onSelectSubscriptionModel={selectSubscriptionModel}
               />
               {followupsDock}
+              {disabledProviderNotice}
               {codexSignInNotice}
             </>
           }

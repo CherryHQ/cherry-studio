@@ -770,7 +770,11 @@ vi.mock('react-i18next', async (importOriginal) => {
       t: (key: string, options?: Record<string, unknown>) => {
         if (key === 'common.selectedItems') return `${options?.count ?? 0} selected`
         if (key === 'chat.input.knowledge_base_retrieval_label') return 'Retrieval'
-        if (key === 'error.chat.provider_sign_in_required')
+        if (
+          key === 'error.chat.provider_sign_in_required' ||
+          key === 'error.chat.provider_disabled' ||
+          key === 'error.chat.provider_disabled_locked'
+        )
           return en[key].replace('{{provider}}', String(options?.provider))
         if (key === 'code.open_provider_settings') return en[key]
         return String(options?.defaultValue ?? key)
@@ -8025,12 +8029,13 @@ describe('ChatComposer', () => {
       id: codexModel.providerId,
       name: 'OpenAI Codex',
       authType: 'api-key',
-      isEnabled: false,
+      isEnabled: true,
       reportsActualCost: false,
       apiKeys: [],
       settings: {}
     } satisfies Provider
     const entryText = en['error.chat.provider_sign_in_required'].replace('{{provider}}', codexProvider.name)
+    const disabledTextFor = (name: string) => en['error.chat.provider_disabled'].replace('{{provider}}', name)
     const actionLabel = en['code.open_provider_settings']
     const localModel = {
       ...model,
@@ -8088,15 +8093,15 @@ describe('ChatComposer', () => {
     }
 
     it.each([
-      { authType: 'api-key', isEnabled: true },
-      { authType: 'api-key', isEnabled: false }
+      { authType: 'api-key', isEnabled: true, expectedText: entryText },
+      { authType: 'api-key', isEnabled: false, expectedText: disabledTextFor(codexProvider.name) }
     ] as const)(
       'opens provider settings before sending with $authType auth and enabled=$isEnabled',
-      async (connection) => {
+      async ({ authType, isEnabled, expectedText }) => {
         const user = userEvent.setup()
-        const { onSend } = renderDockedComposer(codexModel, [{ ...codexProvider, ...connection }])
+        const { onSend } = renderDockedComposer(codexModel, [{ ...codexProvider, authType, isEnabled }])
 
-        expect(screen.getByText(entryText)).toBeVisible()
+        expect(screen.getByText(expectedText)).toBeVisible()
         await user.click(screen.getByRole('button', { name: actionLabel }))
         expect(ipcRequestMock).toHaveBeenCalledWith('navigation.open_route_in_main', {
           path: '/settings/provider?id=openai-codex'
@@ -8105,15 +8110,15 @@ describe('ChatComposer', () => {
       }
     )
 
-    it('does not prompt when the Codex provider is disabled but still uses OAuth', () => {
+    it('shows the disabled-provider notice instead of the sign-in prompt when Codex is disabled with OAuth', () => {
       renderDockedComposer(codexModel, [{ ...codexProvider, authType: 'oauth', isEnabled: false }])
 
       expect(screen.queryByText(entryText)).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: actionLabel })).not.toBeInTheDocument()
+      expect(screen.getByText(disabledTextFor(codexProvider.name))).toBeVisible()
     })
 
     it.each([
-      { authType: 'api-key', isEnabled: false, showEntry: true },
+      { authType: 'api-key', isEnabled: true, showEntry: true },
       { authType: 'oauth', isEnabled: true, showEntry: false }
     ] as const)(
       'sends once and clears the draft with $authType auth and enabled=$isEnabled',
@@ -8318,6 +8323,219 @@ describe('ChatComposer', () => {
         expect.objectContaining({ mentionedModels: [localModel.id, codexModel.id] })
       )
       expect(screen.getByText(entryText)).toBeVisible()
+    })
+
+    it('blocks sending and prompts to re-enable or switch models when the selected provider is disabled (#29970)', async () => {
+      const user = userEvent.setup()
+      const aimockModel = {
+        ...model,
+        id: 'aimock::gpt-4o-mini',
+        providerId: 'aimock',
+        apiModelId: 'gpt-4o-mini',
+        name: 'gpt-4o-mini'
+      } satisfies Model
+      const aimockProvider = {
+        id: 'aimock',
+        name: 'aimock (local mock)',
+        authType: 'api-key',
+        isEnabled: false,
+        reportsActualCost: false,
+        apiKeys: [],
+        settings: {}
+      } satisfies Provider
+      const enabledLocalProvider = {
+        id: localModel.providerId,
+        name: 'Local',
+        authType: 'api-key',
+        isEnabled: true,
+        reportsActualCost: false,
+        apiKeys: [],
+        settings: {}
+      } satisfies Provider
+
+      mocks.assistant = { ...mocks.assistant, modelId: aimockModel.id }
+      mocks.model = aimockModel
+      const onSend = vi.fn().mockResolvedValue(true)
+      const { container, rerender } = render(
+        <QuickPanelProvider>
+          <ChatPlacementComposer
+            placement="docked"
+            topic={topic}
+            onSend={onSend}
+            resolvedProviders={[aimockProvider, enabledLocalProvider]}
+          />
+        </QuickPanelProvider>
+      )
+
+      const noticeText = disabledTextFor(aimockProvider.name)
+      expect(screen.getByText(noticeText)).toBeVisible()
+
+      await user.click(screen.getByRole('button', { name: actionLabel }))
+      expect(ipcRequestMock).toHaveBeenCalledWith('navigation.open_route_in_main', {
+        path: '/settings/provider?id=aimock'
+      })
+
+      const editor = await submitHello(user, container)
+      expect(onSend).not.toHaveBeenCalled()
+      expect(editor).toHaveTextContent('H')
+
+      // Switching to an enabled provider's model clears the notice and restores sending.
+      chooseModels([localModel])
+      await waitFor(() => expect(screen.queryByText(noticeText)).not.toBeInTheDocument())
+      act(() => editor.focus())
+      await user.keyboard('{Enter}')
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))
+      expect(onSend).toHaveBeenCalledWith('H', expect.objectContaining({ mentionedModels: [localModel.id] }))
+
+      // Re-enabling the disabled provider also clears the notice and restores sending.
+      chooseModels([aimockModel])
+      await waitFor(() => expect(screen.getByText(noticeText)).toBeVisible())
+      rerender(
+        <QuickPanelProvider>
+          <ChatPlacementComposer
+            placement="docked"
+            topic={topic}
+            onSend={onSend}
+            resolvedProviders={[{ ...aimockProvider, isEnabled: true }, enabledLocalProvider]}
+          />
+        </QuickPanelProvider>
+      )
+      await waitFor(() => expect(screen.queryByText(noticeText)).not.toBeInTheDocument())
+      act(() => editor.focus())
+      await user.keyboard('H')
+      await user.keyboard('{Enter}')
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2))
+      expect(onSend).toHaveBeenLastCalledWith('H', expect.objectContaining({ mentionedModels: [aimockModel.id] }))
+    })
+
+    it('uses inherited-edit guidance when editing a user message with locked disabled models (#29970)', async () => {
+      const aimockModel = {
+        ...model,
+        id: 'aimock::gpt-4o-mini',
+        providerId: 'aimock',
+        apiModelId: 'gpt-4o-mini',
+        name: 'gpt-4o-mini'
+      } satisfies Model
+      const aimockProvider = {
+        id: 'aimock',
+        name: 'aimock (local mock)',
+        authType: 'api-key',
+        isEnabled: false,
+        reportsActualCost: false,
+        apiKeys: [],
+        settings: {}
+      } satisfies Provider
+      const enabledLocalProvider = {
+        id: localModel.providerId,
+        name: 'Local',
+        authType: 'api-key',
+        isEnabled: true,
+        reportsActualCost: false,
+        apiKeys: [],
+        settings: {}
+      } satisfies Provider
+
+      mocks.assistant = { ...mocks.assistant, modelId: localModel.id }
+      mocks.model = localModel
+      const userMessage = {
+        id: 'u-edit-1',
+        topicId: topic.id,
+        role: 'user',
+        parts: [{ type: 'text', text: 'Original prompt' }],
+        status: 'success'
+      } as never
+
+      render(
+        <QuickPanelProvider>
+          <MessageEditingProvider>
+            <StartEditingWithLockedModelsOnMount
+              message={userMessage}
+              parts={[{ type: 'text', text: 'Original prompt' }]}
+              lockedMentionedModels={[aimockModel, localModel]}
+            />
+            <ChatPlacementComposer
+              placement="docked"
+              topic={topic}
+              onSend={vi.fn().mockResolvedValue(true)}
+              resolvedProviders={[aimockProvider, enabledLocalProvider]}
+            />
+          </MessageEditingProvider>
+        </QuickPanelProvider>
+      )
+
+      const lockedNotice = en['error.chat.provider_disabled_locked'].replace('{{provider}}', aimockProvider.name)
+      await waitFor(() => expect(screen.getByText(lockedNotice)).toBeVisible())
+    })
+
+    it('explains which provider blocked a queued follow-up when steering pauses the queue (#29970)', async () => {
+      const user = userEvent.setup()
+      const aimockModel = {
+        ...model,
+        id: 'aimock::gpt-4o-mini',
+        providerId: 'aimock',
+        apiModelId: 'gpt-4o-mini',
+        name: 'gpt-4o-mini'
+      } satisfies Model
+      const aimockProvider = {
+        id: 'aimock',
+        name: 'aimock (local mock)',
+        authType: 'api-key',
+        isEnabled: true,
+        reportsActualCost: false,
+        apiKeys: [],
+        settings: {}
+      } satisfies Provider
+      const enabledLocalProvider = {
+        id: localModel.providerId,
+        name: 'Local',
+        authType: 'api-key',
+        isEnabled: true,
+        reportsActualCost: false,
+        apiKeys: [],
+        settings: {}
+      } satisfies Provider
+
+      mocks.assistant = { ...mocks.assistant, modelId: aimockModel.id }
+      mocks.model = aimockModel
+      mocks.modelsRecords = [aimockModel, localModel]
+      mocks.topicPending = true
+      const onSend = vi.fn().mockResolvedValue(true)
+      wireFollowupQueueToChatSend(onSend)
+      const { container, rerender } = render(
+        <QuickPanelProvider>
+          <ChatPlacementComposer
+            placement="docked"
+            topic={topic}
+            onSend={onSend}
+            resolvedProviders={[aimockProvider, enabledLocalProvider]}
+          />
+        </QuickPanelProvider>
+      )
+
+      // Queue a follow-up targeting provider A while A is enabled.
+      const editor = await submitHello(user, container)
+      expect(editor).toBeInTheDocument()
+      await screen.findByRole('button', { name: 'chat.input.followup_queue.title' })
+
+      // Switch composer to enabled provider B and disable provider A.
+      chooseModels([localModel])
+      rerender(
+        <QuickPanelProvider>
+          <ChatPlacementComposer
+            placement="docked"
+            topic={topic}
+            onSend={onSend}
+            resolvedProviders={[{ ...aimockProvider, isEnabled: false }, enabledLocalProvider]}
+          />
+        </QuickPanelProvider>
+      )
+
+      // Expand the follow-up dock and click steer: pauses and explains that provider A is disabled.
+      await user.click(screen.getByRole('button', { name: 'chat.input.followup_queue.title' }))
+      await user.click(screen.getByRole('button', { name: 'chat.input.followup_queue.steer' }))
+
+      expect(await screen.findByRole('button', { name: 'chat.input.followup_queue.resume' })).toBeVisible()
+      expect(toast.error).toHaveBeenCalledWith(disabledTextFor(aimockProvider.name))
     })
   })
 

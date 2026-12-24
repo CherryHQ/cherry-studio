@@ -237,7 +237,10 @@ describe('reply-group deletion and subsequent persistent context', () => {
     it(`prepares the next model request without the deleted fact when context management is ${enabled}`, async () => {
       MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.enabled', enabled)
       const modelId = createUniqueModelId('repro-provider', 'repro-model')
-      dbh.db.insert(userProviderTable).values({ providerId: 'repro-provider', name: 'Repro', orderKey: 'a0' }).run()
+      dbh.db
+        .insert(userProviderTable)
+        .values({ providerId: 'repro-provider', name: 'Repro', isEnabled: true, orderKey: 'a0' })
+        .run()
       dbh.db
         .insert(userModelTable)
         .values({

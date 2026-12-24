@@ -13,15 +13,23 @@ import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, type SQL, s
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { assistantTable } from '@data/db/schemas/assistant'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { chatMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { type MessageRow, messageTable } from '@data/db/schemas/message'
 import { topicTable } from '@data/db/schemas/topic'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import { collectToolOutputMediaRefIds } from '@shared/ai/toolMediaRef'
-import { applyApprovalDecisions, type ApprovalDecision, blobRefsOf, isPersistedToolOutput } from '@shared/ai/transport'
+import {
+  aiStreamAdmissionReasons,
+  applyApprovalDecisions,
+  type ApprovalDecision,
+  blobRefsOf,
+  isPersistedToolOutput
+} from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type {
   ActiveNodeStrategy,
@@ -50,7 +58,7 @@ import {
   type TreeResponse,
   withAnsweredModel
 } from '@shared/data/types/message'
-import type { UniqueModelId } from '@shared/data/types/model'
+import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { CLEAR_CONTEXT_PART_TYPE, isBlankUserTurn, readCherryMeta } from '@shared/data/types/uiParts'
 
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
@@ -989,6 +997,10 @@ export class MessageService {
         )
       }
 
+      if (source.role === 'user') {
+        this.assertUserSiblingProvidersEnabledTx(tx, sourceId, source.topicId)
+      }
+
       let siblingsGroupId = source.siblingsGroupId ?? 0
       if (siblingsGroupId === 0) {
         siblingsGroupId = Date.now()
@@ -1032,6 +1044,67 @@ export class MessageService {
       getDataService('TopicService').notifyReadModelChange([message.topicId], 'projection')
     }
     return message
+  }
+
+  /**
+   * Authoritative pre-write guard for edit-and-resend: reject before mutating sibling grouping
+   * or inserting the forked user row when any target resend provider has been disabled.
+   */
+  private assertUserSiblingProvidersEnabledTx(tx: DbOrTx, sourceId: string, topicId: string): void {
+    const inheritedModelIds = Array.from(
+      new Set(
+        tx
+          .select({ modelId: messageTable.modelId })
+          .from(messageTable)
+          .where(and(eq(messageTable.parentId, sourceId), eq(messageTable.role, 'assistant')))
+          .all()
+          .map((row) => row.modelId)
+          .filter((id): id is UniqueModelId => Boolean(id))
+      )
+    )
+    const topic = tx
+      .select({ assistantId: topicTable.assistantId })
+      .from(topicTable)
+      .where(eq(topicTable.id, topicId))
+      .get()
+    const hasAssistant = Boolean(topic?.assistantId)
+    let targetModelIds: UniqueModelId[]
+    if (inheritedModelIds.length > 1 || (!hasAssistant && inheritedModelIds.length === 1)) {
+      targetModelIds = inheritedModelIds
+    } else if (topic?.assistantId) {
+      const assistant = tx
+        .select({ modelId: assistantTable.modelId })
+        .from(assistantTable)
+        .where(eq(assistantTable.id, topic.assistantId))
+        .get()
+      targetModelIds = assistant?.modelId ? [assistant.modelId as UniqueModelId] : []
+    } else {
+      const defaultModelId = application.getExisting('PreferenceService')?.get('chat.default_model_id') as
+        | UniqueModelId
+        | null
+        | undefined
+      targetModelIds = defaultModelId ? [defaultModelId] : []
+    }
+
+    const checkedProviders = new Set<string>()
+    for (const uniqueModelId of targetModelIds) {
+      let providerId: string
+      try {
+        providerId = parseUniqueModelId(uniqueModelId).providerId
+      } catch {
+        continue
+      }
+      if (checkedProviders.has(providerId)) continue
+      checkedProviders.add(providerId)
+      const provider = tx
+        .select({ isEnabled: userProviderTable.isEnabled })
+        .from(userProviderTable)
+        .where(eq(userProviderTable.providerId, providerId))
+        .get()
+      if (provider && !provider.isEnabled) {
+        throw DataApiErrorFactory.invalidOperation('create sibling message', aiStreamAdmissionReasons.PROVIDER_DISABLED)
+      }
+    }
   }
 
   /**
