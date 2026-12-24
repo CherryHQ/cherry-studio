@@ -1,9 +1,16 @@
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, type ModelMessage, tool, type UIMessageChunk } from 'ai'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import sharp from 'sharp'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import type * as AiCore from '@cherrystudio/ai-core'
+import {
+  clearOutboundMediaVariantCacheForTest,
+  hardOutboundPayloadCapFor,
+  outboundMediaBudgetFor,
+  RADEON_CLOUD_BODY_LIMIT
+} from '@main/ai/messages/outboundMediaBudget'
 import { PersistenceListener } from '@main/ai/streamManager/listeners/PersistenceListener'
 import { pipeStreamLoop } from '@main/ai/streamManager/pipeStreamLoop'
 import { serializeError } from '@main/ai/utils/serializeError'
@@ -26,7 +33,10 @@ const TEST_USAGE = {
 
 vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
   ...(await importOriginal<typeof AiCore>()),
-  createExecutor: async () => ({ streamText: (await mockCreateAgent()).stream }),
+  createExecutor: async () => {
+    const mocked = await mockCreateAgent()
+    return { streamText: mocked.stream, generateText: mocked.generate }
+  },
   createAgent: (...args: unknown[]) => mockCreateAgent(...args)
 }))
 
@@ -62,6 +72,10 @@ function mockStream(
 describe('Agent', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    clearOutboundMediaVariantCacheForTest()
   })
 
   it('fails streaming with the original adaptive-budget diagnostic and no completion when fallback is disabled', async () => {
@@ -845,6 +859,101 @@ describe('Agent', () => {
         { type: 'image', image: 'BASE64', mediaType: 'image/png' }
       ]
     })
+  })
+
+  it('fits routed automation screenshots at exact 2600x1600 geometry in both prepareStep and Agent.generate under hardBodyLimit', async () => {
+    const raw = Buffer.alloc(2600 * 1600 * 3)
+    let seed = 12345
+    for (let pixel = 0; pixel < 2600 * 1600; pixel++) {
+      const x = pixel % 2600
+      const y = Math.floor(pixel / 2600)
+      const vals = [(x * 255) / 2600, (y * 255) / 1600, 128]
+      for (let c = 0; c < 3; c++) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff
+        raw[pixel * 3 + c] = Math.max(0, Math.min(255, Math.round(vals[c]) + ((seed >> 16) % 24) - 12))
+      }
+    }
+    const widePngB64 = (
+      await sharp(raw, { raw: { width: 2600, height: 1600, channels: 3 } })
+        .png()
+        .toBuffer()
+    ).toString('base64')
+    const hardCap = hardOutboundPayloadCapFor(RADEON_CLOUD_BODY_LIMIT)
+    expect(widePngB64.length).toBeGreaterThan(hardCap)
+
+    const generateSpy = vi.fn().mockResolvedValue({
+      text: 'clicked button',
+      usage: TEST_USAGE,
+      finishReason: 'stop',
+      steps: []
+    })
+    mockCreateAgent.mockResolvedValue({
+      generate: generateSpy,
+      stream: vi.fn().mockResolvedValue({
+        toUIMessageStream: () =>
+          new ReadableStream({
+            start(c) {
+              c.close()
+            }
+          }),
+        steps: Promise.resolve([]),
+        finishReason: Promise.resolve('stop')
+      })
+    })
+
+    const radeonBudget = {
+      bodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      hardBodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      budget: outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT)
+    }
+    const agent = await makeAgent({
+      mediaCapabilities: { image: true, video: false, audio: false },
+      toolResultMediaCapabilities: { image: false, video: false, audio: false },
+      mediaBudget: radeonBudget
+    })
+
+    const inputMessages: ModelMessage[] = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-obs-wide',
+            toolName: 'automation_repl',
+            output: {
+              type: 'content',
+              value: [
+                {
+                  type: 'text',
+                  text: '1 earlier observations were OMITTED; only the latest 32 are retained.\nOBSERVATION obs-2\n{"width":2600,"height":1600}'
+                },
+                { type: 'image-data', data: widePngB64, mediaType: 'image/png' }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+
+    // 1. Non-streaming Agent.generate pre-fits messages before dispatching to execution.generate.
+    await agent.generate({ messages: inputMessages })
+    expect(generateSpy).toHaveBeenCalledOnce()
+    const generatedMessages = generateSpy.mock.calls[0][0].messages as ModelMessage[]
+    expect(Buffer.byteLength(JSON.stringify(generatedMessages), 'utf8')).toBeLessThanOrEqual(RADEON_CLOUD_BODY_LIMIT)
+    const genUserParts = generatedMessages[1].content as Array<{ type: string; image?: string }>
+    const genImage = genUserParts.find((part) => part.type === 'image')!
+    const genMeta = await sharp(Buffer.from(genImage.image!, 'base64')).metadata()
+    expect([genMeta.width, genMeta.height]).toEqual([2600, 1600])
+
+    // 2. Streaming tool-loop prepareStep enforces the exact same geometry-preserving hard cap.
+    const prepareStep = mockCreateAgent.mock.calls[0][0].agentSettings.prepareStep as (options: {
+      messages: ModelMessage[]
+    }) => Promise<{ messages?: ModelMessage[] } | undefined>
+    const stepPrepared = await prepareStep({ messages: inputMessages })
+    const stepUserParts = stepPrepared!.messages![1].content as Array<{ type: string; image?: string }>
+    const stepImage = stepUserParts.find((part) => part.type === 'image')!
+    const stepMeta = await sharp(Buffer.from(stepImage.image!, 'base64')).metadata()
+    expect([stepMeta.width, stepMeta.height]).toEqual([2600, 1600])
   })
 
   // ── Abort mid-stream: remaining chunks are dropped and the writer closes cleanly ──

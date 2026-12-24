@@ -141,20 +141,31 @@ const FIT_WIRE_BUDGET_LADDER: ReadonlyArray<{ maxEdge: number; quality: number }
 
 /**
  * Deterministically steps down dimensions and quality until a static image fits `targetWireBytes`
- * (measured as base64 wire length). Returns `null` for animated multi-frame images.
+ * (measured as base64 wire length), skipping duplicate effective `(Math.min(maxEdge, sourceMaxEdge), quality)`
+ * rungs for smaller source images. Returns the smallest rendered candidate when no rung reaches
+ * `targetWireBytes` so the caller can decide whether to keep or omit it, or `null` for animated
+ * multi-frame images. Throws on undecodable input.
  */
 export async function fitImageToWireBudget(
   bytes: Uint8Array,
   targetWireBytes: number
 ): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' } | null> {
   const sharp = (await import('sharp')).default
-  const { hasAlpha, pages } = await sharp(bytes, { failOn: 'none', pages: -1 }).metadata()
+  const { width, height, hasAlpha, pages } = await sharp(bytes, { failOn: 'none', pages: -1 }).metadata()
   if ((pages ?? 1) > 1) return null
 
+  const sourceMaxEdge = width && height ? Math.max(width, height) : undefined
   const mimeType: 'image/jpeg' | 'image/webp' = hasAlpha ? 'image/webp' : 'image/jpeg'
   let smallest: Buffer | undefined
+  let lastEffectiveMaxEdge: number | undefined
+  let lastQuality: number | undefined
 
   for (const { maxEdge, quality } of FIT_WIRE_BUDGET_LADDER) {
+    const effectiveMaxEdge = sourceMaxEdge !== undefined ? Math.min(maxEdge, sourceMaxEdge) : maxEdge
+    if (effectiveMaxEdge === lastEffectiveMaxEdge && quality === lastQuality) continue
+    lastEffectiveMaxEdge = effectiveMaxEdge
+    lastQuality = quality
+
     const pipeline = sharp(bytes, { failOn: 'none' })
       .rotate()
       .resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true })

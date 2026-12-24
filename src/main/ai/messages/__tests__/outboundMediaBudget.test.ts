@@ -11,6 +11,7 @@ import {
   currentTurnMaxImageBytesFor,
   DEFAULT_UPSTREAM_BODY_LIMIT,
   fitModelMessagesToHardBodyLimit,
+  fitOutboundImageSameDimensionsBase64,
   formatUnavailableMediaPlaceholder,
   hardOutboundPayloadCapFor,
   HISTORICAL_IMAGE_COMPACT_THRESHOLD,
@@ -202,7 +203,10 @@ describe('compactOutboundMedia', () => {
       }
     ]
 
-    const compacted = await compactOutboundMedia(denseMessages, { bodyLimit: RADEON_CLOUD_BODY_LIMIT })
+    const compacted = await compactOutboundMedia(denseMessages, {
+      bodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      hardBodyLimit: RADEON_CLOUD_BODY_LIMIT
+    })
     const serializedBytes = Buffer.byteLength(JSON.stringify(compacted.messages), 'utf8')
     expect(serializedBytes).toBeLessThanOrEqual(RADEON_CLOUD_BODY_LIMIT)
 
@@ -214,8 +218,18 @@ describe('compactOutboundMedia', () => {
       expect(meta.width ?? 0).toBeGreaterThanOrEqual(512)
       expect(meta.height ?? 0).toBeGreaterThanOrEqual(384)
     }
-    const repeated = await compactOutboundMedia(denseMessages, { bodyLimit: RADEON_CLOUD_BODY_LIMIT })
+    const repeated = await compactOutboundMedia(denseMessages, {
+      bodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      hardBodyLimit: RADEON_CLOUD_BODY_LIMIT
+    })
     expect(repeated.messages).toEqual(compacted.messages)
+
+    // Without an explicit `hardBodyLimit`, Pass 2 never downscales current-turn pixel dimensions.
+    const withoutHardLimit = await compactOutboundMedia(denseMessages, { bodyLimit: RADEON_CLOUD_BODY_LIMIT })
+    const unscaledMeta = await sharp(
+      Buffer.from((withoutHardLimit.messages[0].parts[1] as { url: string }).url.split(',')[1], 'base64')
+    ).metadata()
+    expect([unscaledMeta.width, unscaledMeta.height]).toEqual([3300, 2400])
 
     // Under-cap typical screenshots on Radeon keep exact original pixel dimensions.
     const normalShot = await noisyPngDataUrl(1200, 900, false)
@@ -226,10 +240,70 @@ describe('compactOutboundMedia', () => {
         parts: [{ type: 'file', mediaType: 'image/png', url: normalShot, filename: 'shot.png' }]
       }
     ]
-    const underCap = await compactOutboundMedia(underCapMessages, { bodyLimit: RADEON_CLOUD_BODY_LIMIT })
+    const underCap = await compactOutboundMedia(underCapMessages, {
+      bodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      hardBodyLimit: RADEON_CLOUD_BODY_LIMIT
+    })
     const normalPart = underCap.messages[0].parts[0] as { url: string }
     const normalMeta = await sharp(Buffer.from(normalPart.url.split(',')[1], 'base64')).metadata()
     expect([normalMeta.width, normalMeta.height]).toEqual([1200, 900])
+  })
+
+  it('preserves exact 2600x1600 pixel dimensions for relocated automation OBSERVATION screenshots in Pass 2 while fitting coexisting images', async () => {
+    const obsShot = await densePngDataUrl(2600, 1600, 41)
+    const refPhotoA = await densePngDataUrl(3000, 2200, 42)
+    const refPhotoB = await densePngDataUrl(3000, 2200, 43)
+    const messages: CherryUIMessage[] = [
+      {
+        id: 'a-obs',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'call_auto_4',
+            toolName: 'automation_repl',
+            state: 'output-available',
+            input: {},
+            output:
+              '3 earlier observations were OMITTED; only the latest 32 are retained.\nOBSERVATION state-35\n{"width":2600,"height":1600}\n[tool-result attachment call_id="call_auto_4" image=1] (image/png): attached in the following user message'
+          } as unknown as CherryUIMessage['parts'][number]
+        ]
+      },
+      {
+        id: 'u-obs',
+        role: 'user',
+        parts: [
+          { type: 'text', text: '[tool-result attachment call_id="call_auto_4" image=1]' },
+          { type: 'file', mediaType: 'image/png', url: obsShot },
+          { type: 'file', mediaType: 'image/png', url: refPhotoA, filename: 'reference-a.png' },
+          { type: 'file', mediaType: 'image/png', url: refPhotoB, filename: 'reference-b.png' }
+        ]
+      }
+    ]
+
+    const compacted = await compactOutboundMedia(messages, {
+      bodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      hardBodyLimit: RADEON_CLOUD_BODY_LIMIT
+    })
+    expect(Buffer.byteLength(JSON.stringify(compacted.messages), 'utf8')).toBeLessThanOrEqual(RADEON_CLOUD_BODY_LIMIT)
+
+    const obsPart = compacted.messages[1].parts[1] as { type: string; url: string }
+    const refPartA = compacted.messages[1].parts[2] as { type: string; url: string }
+    const refPartB = compacted.messages[1].parts[3] as { type: string; url: string }
+    expect(obsPart.type).toBe('file')
+    expect(refPartA.type).toBe('file')
+    expect(refPartB.type).toBe('file')
+
+    const obsMeta = await sharp(Buffer.from(obsPart.url.split(',')[1], 'base64')).metadata()
+    expect([obsMeta.width, obsMeta.height]).toEqual([2600, 1600])
+
+    // Passing already-compacted output through compactOutboundMedia again performs zero lossy re-encoding.
+    const secondPass = await compactOutboundMedia(compacted.messages, {
+      bodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      hardBodyLimit: RADEON_CLOUD_BODY_LIMIT
+    })
+    expect(secondPass.reencodedCount).toBe(0)
+    expect(secondPass.messages).toBe(compacted.messages)
   })
 })
 
@@ -701,5 +775,150 @@ describe('fitModelMessagesToHardBodyLimit', () => {
     expect(
       rejectedParts.some((part) => part.type === 'text' && part.text?.includes('exceeds provider payload limit'))
     ).toBe(true)
+  })
+
+  it('keeps both a user reference image and a later raw tool PNG screenshot via compression instead of deleting the user image upfront', async () => {
+    const userRefUrl = await noisyPngDataUrl(1200, 900)
+    const userRefB64 = userRefUrl.slice(userRefUrl.indexOf(',') + 1)
+    const toolObsUrl = await noisyPngDataUrl(2600, 1600)
+    const toolObsB64 = toolObsUrl.slice(toolObsUrl.indexOf(',') + 1)
+    const hardCap = hardOutboundPayloadCapFor(RADEON_CLOUD_BODY_LIMIT)
+    expect(userRefB64.length + toolObsB64.length).toBeGreaterThan(hardCap)
+
+    const routed = routeToolResultMedia(
+      [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Compare my reference mockup with the live window' },
+            { type: 'image', image: userRefB64, mediaType: 'image/png' }
+          ]
+        },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool-call', toolCallId: 'call-live', toolName: 'automation_repl', input: {} }]
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'call-live',
+              toolName: 'automation_repl',
+              output: {
+                type: 'content',
+                value: [
+                  {
+                    type: 'text',
+                    text: '2 earlier observations were OMITTED; only the latest 32 are retained.\nOBSERVATION live-3\n{"width":2600,"height":1600}'
+                  },
+                  { type: 'image-data', data: toolObsB64, mediaType: 'image/png' }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      { image: true, video: false, audio: false },
+      { image: false, video: false, audio: false }
+    )
+
+    const fitted = await fitModelMessagesToHardBodyLimit(routed, RADEON_CLOUD_BODY_LIMIT)
+    expect(Buffer.byteLength(JSON.stringify(fitted), 'utf8')).toBeLessThanOrEqual(RADEON_CLOUD_BODY_LIMIT)
+
+    // Both the user's initial reference image (messages[0]) and the routed 2600x1600 observation screenshot (messages[3]) survive!
+    const userMsgParts = fitted[0].content as Array<{ type: string; image?: string }>
+    expect(userMsgParts[1].type).toBe('image')
+    expect(typeof userMsgParts[1].image).toBe('string')
+
+    const routedObsParts = fitted[3].content as Array<{ type: string; image?: string }>
+    const routedObsImage = routedObsParts.find((part) => part.type === 'image')
+    expect(routedObsImage).toBeDefined()
+    const obsMeta = await sharp(Buffer.from(routedObsImage!.image!, 'base64')).metadata()
+    expect([obsMeta.width, obsMeta.height]).toEqual([2600, 1600])
+  })
+
+  it('does not treat human user messages starting with "OBSERVATION " as geometry-locked and preserves remote https:// URLs and file-* IDs', async () => {
+    const denseUrl = await densePngDataUrl(3000, 2200, 15)
+    const denseB64 = denseUrl.slice(denseUrl.indexOf(',') + 1)
+    expect(denseB64.length).toBeGreaterThan(hardOutboundPayloadCapFor(RADEON_CLOUD_BODY_LIMIT))
+
+    const messages: ModelMessage[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'OBSERVATION from my field notes: inspect these photos' },
+          { type: 'image', image: 'https://example.com/remote-diagram.png', mediaType: 'image/png' },
+          { type: 'file', data: 'file-openai-12345', mediaType: 'image/png', filename: 'hosted.png' },
+          { type: 'image', image: denseB64, mediaType: 'image/png' }
+        ]
+      }
+    ]
+
+    const fitted = await fitModelMessagesToHardBodyLimit(messages, RADEON_CLOUD_BODY_LIMIT)
+    expect(Buffer.byteLength(JSON.stringify(fitted), 'utf8')).toBeLessThanOrEqual(RADEON_CLOUD_BODY_LIMIT)
+    const parts = fitted[0].content as Array<{ type: string; image?: string; data?: string }>
+    expect(parts[1]).toEqual({ type: 'image', image: 'https://example.com/remote-diagram.png', mediaType: 'image/png' })
+    expect(parts[2]).toEqual({
+      type: 'file',
+      data: 'file-openai-12345',
+      mediaType: 'image/png',
+      filename: 'hosted.png'
+    })
+    expect(parts[3].type).toBe('image')
+    const meta = await sharp(Buffer.from(parts[3].image!, 'base64')).metadata()
+    expect(meta.width ?? 0).toBeLessThanOrEqual(2048)
+  })
+
+  it('omits oversized inline audio and PDF payloads under hardCap without starving surviving images, and caches same-dimension variants', async () => {
+    const validPngUrl = await noisyPngDataUrl(800, 600)
+    const validPngB64 = validPngUrl.slice(validPngUrl.indexOf(',') + 1)
+    const hugeAudio = 'A'.repeat(5 * MiB)
+    const oldPdf = 'P'.repeat(3 * MiB)
+
+    const messages: ModelMessage[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Earlier document' },
+          { type: 'file', data: oldPdf, mediaType: 'application/pdf', filename: 'old.pdf' }
+        ]
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Current clip and screenshot' },
+          { type: 'file', data: hugeAudio, mediaType: 'audio/wav', filename: 'huge.wav' },
+          { type: 'image', image: validPngB64, mediaType: 'image/png' }
+        ]
+      }
+    ]
+
+    const fitted = await fitModelMessagesToHardBodyLimit(messages, RADEON_CLOUD_BODY_LIMIT)
+    expect(Buffer.byteLength(JSON.stringify(fitted), 'utf8')).toBeLessThanOrEqual(RADEON_CLOUD_BODY_LIMIT)
+    const currentParts = fitted[1].content as Array<{ type: string; text?: string; image?: string }>
+    expect(currentParts[1]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('"huge.wav" (audio/wav')
+    })
+    // Valid image in the current message was NOT wiped out by `hugeAudio` inflating fixed `nonMediaBytes`!
+    expect(currentParts[2].type).toBe('image')
+
+    // Verify variant caching on `fitOutboundImageSameDimensionsBase64` avoids re-running sharp.
+    const firstVariant = await fitOutboundImageSameDimensionsBase64(validPngB64, 'image/png', 128 * KiB)
+    expect(firstVariant).not.toBeNull()
+    let jpegCalls = 0
+    const origJpeg = sharp.prototype.jpeg
+    sharp.prototype.jpeg = function (...args: Parameters<typeof origJpeg>) {
+      jpegCalls++
+      return origJpeg.apply(this, args)
+    }
+    try {
+      const cachedVariant = await fitOutboundImageSameDimensionsBase64(validPngB64, 'image/png', 128 * KiB)
+      expect(cachedVariant).toEqual(firstVariant)
+      expect(jpegCalls).toBe(0)
+    } finally {
+      sharp.prototype.jpeg = origJpeg
+    }
   })
 })

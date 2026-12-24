@@ -3,6 +3,7 @@ import type { CallToolResult } from '@modelcontextprotocol/server'
 import { tool } from 'ai'
 
 import { loggerService } from '@logger'
+import { isAutomationObservationToolText, PRESERVE_IMAGE_GEOMETRY_OPTION } from '@main/ai/messages/outboundMediaBudget'
 import {
   automationReplDescription,
   AUTOMATION_REPL_TITLE,
@@ -42,6 +43,17 @@ function automationReplModelOutput(output: unknown): ToolResultOutput {
     } else if (part.type === 'image') {
       if (typeof part.data !== 'string' || typeof part.mimeType !== 'string') return unreadable
       value.push({ type: 'image-data', data: part.data, mediaType: part.mimeType })
+    }
+  }
+  const hasObservation = value.some((item) => item.type === 'text' && isAutomationObservationToolText(item.text))
+  if (hasObservation) {
+    return {
+      type: 'content',
+      value: value.map((item) =>
+        item.type === 'image-data'
+          ? { ...item, providerOptions: { cherry: { [PRESERVE_IMAGE_GEOMETRY_OPTION]: true } } }
+          : item
+      )
     }
   }
   return { type: 'content', value }

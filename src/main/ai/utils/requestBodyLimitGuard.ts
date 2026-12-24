@@ -8,6 +8,10 @@ function formatLimitMiB(bytes: number): string {
   return Number.isInteger(mib) ? `${mib} MiB` : `${mib.toFixed(2)} MiB`
 }
 
+function formatExceededMiB(bytes: number): string {
+  return `${(Math.ceil((bytes / MiB) * 100) / 100).toFixed(2)} MiB`
+}
+
 async function measureSerializedBodyBytes(input: RequestInfo | URL, init?: RequestInit): Promise<number | undefined> {
   const body = init?.body
   if (body !== undefined) {
@@ -35,7 +39,7 @@ export function withRequestBodyLimitGuard(innerFetch: FetchFunction, bodyLimit: 
     if (actualBytes !== undefined && actualBytes > bodyLimit) {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       throw new APICallError({
-        message: `Request body (${formatLimitMiB(actualBytes)}) exceeds the ${formatLimitMiB(bodyLimit)} limit for this provider.`,
+        message: `Request body (${formatExceededMiB(actualBytes)}) exceeds the ${formatLimitMiB(bodyLimit)} limit for this provider.`,
         url,
         requestBodyValues: undefined,
         statusCode: 413,

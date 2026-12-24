@@ -11,6 +11,7 @@ import {
   currentTurnMaxImageBytesFor,
   declaredUpstreamBodyLimit,
   DEFAULT_UPSTREAM_BODY_LIMIT,
+  exceedsHardOutboundPayloadCap,
   isInlineImagePart,
   outboundMediaBudgetFor,
   pruneOutboundMedia,
@@ -24,6 +25,7 @@ export {
   currentTurnMaxImageBytesFor,
   declaredUpstreamBodyLimit,
   DEFAULT_UPSTREAM_BODY_LIMIT,
+  exceedsHardOutboundPayloadCap,
   outboundMediaBudgetFor,
   pruneOutboundMedia,
   upstreamBodyLimit

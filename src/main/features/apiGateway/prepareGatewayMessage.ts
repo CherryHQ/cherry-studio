@@ -25,6 +25,7 @@ import { normalizeAnthropicToolHistory } from './utils/anthropicToolHistory'
 import {
   compactOutboundMedia,
   declaredUpstreamBodyLimit,
+  exceedsHardOutboundPayloadCap,
   outboundMediaBudgetFor,
   pruneOutboundMedia,
   upstreamBodyLimit
@@ -160,12 +161,17 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     claudeCodeSession !== undefined,
     adapter
   )
-  // Stateless body-limit safety net for internal CLI/agent gateway traffic; native pi-durable
-  // compaction & offloading runs upstream in `durableMediaExtension`. Runs before the synthetic
-  // continuation so the real latest user message keeps its images.
+  // Stateless body-limit safety net for external CLI gateway traffic; in-process `pi-durable`
+  // (`agentContext`) compacts and offloads upstream in `durableMediaExtension`, only engaging here if a hard cap is still breached.
   const bodyLimit = upstreamBodyLimit(provider)
   const hardBodyLimit = declaredUpstreamBodyLimit(provider)
-  const compacted = internal ? await compactOutboundMedia(positionedMessages, { bodyLimit }) : undefined
+  const shouldRunGatewayMediaBudget =
+    internal &&
+    (!config.agentContext ||
+      (hardBodyLimit !== undefined && exceedsHardOutboundPayloadCap(positionedMessages, hardBodyLimit)))
+  const compacted = shouldRunGatewayMediaBudget
+    ? await compactOutboundMedia(positionedMessages, { bodyLimit, hardBodyLimit })
+    : undefined
   if (compacted?.reencodedCount) {
     logger.info('Compacted oversized outbound images', {
       ...logContext,

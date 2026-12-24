@@ -5,6 +5,7 @@ import {
   clampImageForModel,
   compactHistoricalImage,
   cropPng,
+  fitImageToWireBudget,
   reencodeAsJpeg,
   reencodeImageSameDimensions,
   transcodeToEntityWebp
@@ -143,5 +144,42 @@ describe('animated image guards (Finding #11)', () => {
 
     await expect(reencodeImageSameDimensions(animated)).resolves.toBeNull()
     await expect(compactHistoricalImage(animated)).resolves.toBeNull()
+    await expect(fitImageToWireBudget(animated, 64 * 1024)).resolves.toBeNull()
+  })
+})
+
+describe('fitImageToWireBudget', () => {
+  it('skips duplicate effective maxEdge/quality rungs when the source image is smaller than upper ladder edges', async () => {
+    const width = 900
+    const height = 600
+    const raw = Buffer.alloc(width * height * 3)
+    let seed = 98765
+    for (let i = 0; i < raw.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      raw[i] = seed & 0xff
+    }
+    const denseSmallPng = await sharp(raw, { raw: { width, height, channels: 3 } })
+      .png({ compressionLevel: 1 })
+      .toBuffer()
+
+    let resizeCalls = 0
+    const origResize = sharp.prototype.resize
+    sharp.prototype.resize = function (...args: Parameters<typeof origResize>) {
+      resizeCalls++
+      return origResize.apply(this, args)
+    }
+    try {
+      // Impossible 1-byte target forces traversal of every unique ladder rung.
+      // For a 900x600 image, the 8-rung ladder collapses to 5 unique `(min(maxEdge, 900), quality)` pairs:
+      // (900,75), (900,60), (900,50), (768,50), (512,45).
+      const fitted = await fitImageToWireBudget(denseSmallPng, 1)
+      expect(fitted).not.toBeNull()
+      expect(fitted?.mimeType).toBe('image/jpeg')
+      expect(resizeCalls).toBe(5)
+      const meta = await sharp(fitted!.data).metadata()
+      expect(meta.width).toBe(512)
+    } finally {
+      sharp.prototype.resize = origResize
+    }
   })
 })

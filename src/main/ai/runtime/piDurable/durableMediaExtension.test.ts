@@ -113,7 +113,7 @@ afterEach(() => {
 describe('planPiDurableImageOffloadEdits', () => {
   const budget = outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT) // 12 -> 6 MiB (step 3 MiB), 20 -> 10 images
 
-  it('returns empty when active entries stay within both byte and count budgets', () => {
+  it('returns empty when active entries stay within both byte and count budgets', async () => {
     const entries: EntryRecord[] = [
       {
         id: asEntryId('0001'),
@@ -129,11 +129,11 @@ describe('planPiDurableImageOffloadEdits', () => {
       }
     ]
     expect(
-      planPiDurableImageOffloadEdits(entries, { protectedEntryIds: new Set([asEntryId('0002')]), budget })
+      await planPiDurableImageOffloadEdits(entries, { protectedEntryIds: new Set([asEntryId('0002')]), budget })
     ).toEqual([])
   })
 
-  it('creates monotonic ContextEdit replacements with sourcePath while protecting current round and respecting head markers', () => {
+  it('creates monotonic ContextEdit replacements with sourcePath while protecting current round and respecting head markers', async () => {
     const entries: EntryRecord[] = [
       // Before head marker (must be ignored even though huge)
       {
@@ -173,7 +173,7 @@ describe('planPiDurableImageOffloadEdits', () => {
     // Current round = last assistant + last tool result (call_5 at entry 0021)
     const protectedEntryIds = new Set([asEntryId('0020'), asEntryId('0021')])
     // 6 active images * 3 MiB = 18 MiB (> 12 MiB high); omit ceil((18-6)/3)*3 = 12 MiB => first 4 entries
-    const planned = planPiDurableImageOffloadEdits(entries, { protectedEntryIds, budget })
+    const planned = await planPiDurableImageOffloadEdits(entries, { protectedEntryIds, budget })
     expect(planned).toHaveLength(4)
     expect(planned.map((e) => e.target)).toEqual([
       asEntryId('0011'),
@@ -202,10 +202,10 @@ describe('planPiDurableImageOffloadEdits', () => {
         edits: planned
       }
     ]
-    expect(planPiDurableImageOffloadEdits(withCommittedOffload, { protectedEntryIds, budget })).toEqual([])
+    expect(await planPiDurableImageOffloadEdits(withCommittedOffload, { protectedEntryIds, budget })).toEqual([])
   })
 
-  it('respects image count limits even when individual images are tiny', () => {
+  it('respects image count limits even when individual images are tiny', async () => {
     const mistralBudget = outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT, { id: 'mistral-large', name: 'Mistral' })
     const entries: EntryRecord[] = []
     for (let i = 0; i < 9; i++) {
@@ -226,12 +226,15 @@ describe('planPiDurableImageOffloadEdits', () => {
     }
     const protectedIds = new Set([asEntryId('a_08'), asEntryId('r_08')])
     // Mistral 8 -> 4 step 2: at 9 images omit ceil((9-4)/2)*2 = 6 oldest images
-    const edits = planPiDurableImageOffloadEdits(entries, { protectedEntryIds: protectedIds, budget: mistralBudget })
+    const edits = await planPiDurableImageOffloadEdits(entries, {
+      protectedEntryIds: protectedIds,
+      budget: mistralBudget
+    })
     expect(edits).toHaveLength(6)
     expect(edits.map((e) => e.target)).toEqual(['r_00', 'r_01', 'r_02', 'r_03', 'r_04', 'r_05'].map(asEntryId))
   })
 
-  it('waits for a full prunable budget step on Radeon 5 MiB when the protected turn exceeds target (#28714)', () => {
+  it('waits for a full prunable budget step on Radeon 5 MiB when the protected turn exceeds target (#28714)', async () => {
     const radeonBudget = outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT) // high 3 MiB, target 1.5 MiB, step 768 KiB
     const makeEntries = (historicalCount: number): EntryRecord[] => {
       const entries: EntryRecord[] = []
@@ -270,15 +273,67 @@ describe('planPiDurableImageOffloadEdits', () => {
     const protectedEntryIds = new Set([asEntryId('cur_a'), asEntryId('cur_r')])
 
     // 1 historical turn (432 KiB < 768 KiB step) with 2.64 MiB protected -> no churn.
-    expect(planPiDurableImageOffloadEdits(makeEntries(1), { protectedEntryIds, budget: radeonBudget })).toEqual([])
+    expect(await planPiDurableImageOffloadEdits(makeEntries(1), { protectedEntryIds, budget: radeonBudget })).toEqual(
+      []
+    )
 
     // 2 historical turns (864 KiB >= 768 KiB step) -> offloads deterministically without touching protected turn.
-    const twoHist = planPiDurableImageOffloadEdits(makeEntries(2), { protectedEntryIds, budget: radeonBudget })
+    const twoHist = await planPiDurableImageOffloadEdits(makeEntries(2), { protectedEntryIds, budget: radeonBudget })
     expect(twoHist.map((e) => e.target)).toEqual([asEntryId('hr_0'), asEntryId('hr_1')])
 
     // 3 historical turns (1296 KiB still in 768 KiB step) -> cut point holds on the exact same 2 targets.
-    const threeHist = planPiDurableImageOffloadEdits(makeEntries(3), { protectedEntryIds, budget: radeonBudget })
+    const threeHist = await planPiDurableImageOffloadEdits(makeEntries(3), { protectedEntryIds, budget: radeonBudget })
     expect(threeHist.map((e) => e.target)).toEqual([asEntryId('hr_0'), asEntryId('hr_1')])
+  })
+
+  it('accounts for historical PNGs at their compacted wire size across stateful multi-turn ContextEdit commits', async () => {
+    const radeonBudget = outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT) // high 3 MiB, target 1.5 MiB, step 768 KiB
+    const rawScreenshotPng = await noisyPngBase64(1400, 1000)
+    // Raw EntryRecord.model base64 exceeds 2.5 MiB (>= 3 * 768 KiB), whereas compacted historical JPEG is ~150-220 KiB (< 768 KiB).
+    expect(rawScreenshotPng.length).toBeGreaterThan(2.5 * MiB)
+
+    const transcript: EntryRecord[] = []
+    const offloadedByTurn: string[][] = []
+    let nextId = 1
+    const allocId = () => asEntryId(String(nextId++).padStart(4, '0'))
+
+    for (let turn = 0; turn < 6; turn++) {
+      const aId = allocId()
+      const rId = allocId()
+      transcript.push(
+        {
+          id: aId,
+          conversationId: convId,
+          kind: 'pi.assistant',
+          model: [makeToolCallAssistant(`t_${turn}`, `/tmp/turn-${turn}.png`)]
+        },
+        {
+          id: rId,
+          conversationId: convId,
+          kind: 'pi.tool-result',
+          model: [makeImageToolResult(`t_${turn}`, rawScreenshotPng)]
+        }
+      )
+      const edits = await planPiDurableImageOffloadEdits(transcript, {
+        protectedEntryIds: new Set([aId, rId]),
+        budget: radeonBudget
+      })
+      offloadedByTurn.push(edits.map((edit) => String(edit.target)))
+      if (edits.length > 0) {
+        transcript.push({
+          id: allocId(),
+          conversationId: convId,
+          kind: IMAGE_OFFLOAD_TASK_NAME,
+          edits
+        })
+      }
+    }
+
+    // Turn 1 (index 0) and Turn 2 (index 1) must NOT prematurely offload Turn 1's image just because raw EntryRecord PNG > 2.5 MiB.
+    expect(offloadedByTurn[0]).toEqual([])
+    expect(offloadedByTurn[1]).toEqual([])
+    // Even across 6 turns, offloading happens at most once (when compacted historical JPEGs accumulate to >= 768 KiB), never every turn!
+    expect(offloadedByTurn.filter((targets) => targets.length > 0).length).toBeLessThanOrEqual(1)
   })
 })
 
@@ -398,6 +453,7 @@ describe('projectPiDurableRequestMessages', () => {
     ]
     const radeonPolicy = {
       bodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      hardBodyLimit: RADEON_CLOUD_BODY_LIMIT,
       budget: outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT),
       supportsImage: true
     }
@@ -410,25 +466,23 @@ describe('projectPiDurableRequestMessages', () => {
       expect(content[1].type).toBe('image')
       expect(content[2].type).toBe('image')
     }
+
+    // Without `hardBodyLimit`, Pass 2 does not downscale current-turn dimensions.
+    const withoutHardCap = await projectPiDurableRequestMessages(messages, {
+      bodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      budget: outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT),
+      supportsImage: true
+    })
+    if (Array.isArray(withoutHardCap[0].content) && withoutHardCap[0].content[1].type === 'image') {
+      const meta = await sharp(Buffer.from(withoutHardCap[0].content[1].data, 'base64')).metadata()
+      expect([meta.width, meta.height]).toEqual([3300, 2400])
+    }
   })
 
-  it('preserves pixel dimensions of automation observation screenshots during Radeon hard-cap fitting', async () => {
-    const shotA = await densePngBase64(2600, 1600, 21)
-    const shotB = await densePngBase64(2600, 1600, 22)
-    const messages: Message[] = [
-      {
-        role: 'toolResult',
-        toolCallId: 'auto-1',
-        toolName: 'automation_repl',
-        isError: false,
-        timestamp: 1,
-        content: [
-          { type: 'text', text: 'OBSERVATION 1\n{"id":"1","width":2600,"height":1600,"sequence":1}' },
-          { type: 'image', mimeType: 'image/png', data: shotA },
-          { type: 'image', mimeType: 'image/png', data: shotB }
-        ]
-      }
-    ]
+  it('preserves pixel dimensions of the freshest 2600x1600 observation screenshot across mixed media and system prompt overhead', async () => {
+    // Older observation screenshot is slightly smaller than the freshest screenshot (`shotNewest`), verifying oldest-first eviction.
+    const shotOlder = 'A'.repeat(Math.floor(2.3 * MiB))
+    const shotNewest = await noisyPngBase64(2600, 1600)
     const radeonPolicy = {
       bodyLimit: RADEON_CLOUD_BODY_LIMIT,
       hardBodyLimit: RADEON_CLOUD_BODY_LIMIT,
@@ -436,21 +490,91 @@ describe('projectPiDurableRequestMessages', () => {
       supportsImage: true
     }
 
-    const projected = await projectPiDurableRequestMessages(messages, radeonPolicy)
-    expect(Buffer.byteLength(JSON.stringify(projected), 'utf8')).toBeLessThanOrEqual(RADEON_CLOUD_BODY_LIMIT)
-    const content = projected[0].content
-    expect(Array.isArray(content)).toBe(true)
-    if (Array.isArray(content)) {
-      // Never silently downscale automation screenshots: either keep exact 2600x1600 geometry or omit with a placeholder.
-      for (const idx of [1, 2]) {
-        const block = content[idx]
-        if (block.type === 'image') {
-          const meta = await sharp(Buffer.from(block.data, 'base64')).metadata()
-          expect([meta.width, meta.height]).toEqual([2600, 1600])
-        } else {
-          expect(block).toMatchObject({ type: 'text', text: expect.stringContaining('exceeds provider payload limit') })
-        }
+    // 1. Two oversized observation shots: oldest is evicted, freshest 2600x1600 screenshot survives with exact dimensions!
+    const twoObsMessages: Message[] = [
+      {
+        role: 'toolResult',
+        toolCallId: 'auto-1',
+        toolName: 'automation_repl',
+        isError: false,
+        timestamp: 1,
+        content: [
+          {
+            type: 'text',
+            text: '2 earlier observations were OMITTED; only the latest 32 are retained.\nOBSERVATION 3\n{"id":"3","width":2600,"height":1600}'
+          },
+          { type: 'image', mimeType: 'image/png', data: shotOlder },
+          { type: 'image', mimeType: 'image/png', data: 'B'.repeat(Math.floor(2.5 * MiB)) }
+        ]
       }
+    ]
+    const evictedOldest = await projectPiDurableRequestMessages(twoObsMessages, radeonPolicy)
+    if (Array.isArray(evictedOldest[0].content)) {
+      expect(evictedOldest[0].content[1]).toMatchObject({
+        type: 'text',
+        text: expect.stringContaining('exceeds provider payload limit')
+      })
+      expect(evictedOldest[0].content[2].type).toBe('image')
+    }
+
+    // 2. Mixed protected round: SystemMessage sections + toolsAdded + SVG + resizable render + 2600x1600 OBSERVATION screenshot.
+    const resizableDense = await densePngBase64(3000, 2000, 31)
+    const svgDiagram = Buffer.from(`<svg>${'<rect width="10" height="10"/>'.repeat(2000)}</svg>`).toString('base64')
+    const systemSections = {
+      desktop_prompt: 'S'.repeat(180 * KiB),
+      project_context: 'P'.repeat(60 * KiB)
+    }
+    const mixedMessages: Message[] = [
+      {
+        role: 'system',
+        timestamp: 0,
+        content: 'Base instructions',
+        sections: systemSections,
+        toolsAdded: [
+          {
+            name: 'automation_repl',
+            description: 'T'.repeat(40 * KiB),
+            parameters: { type: 'object', properties: {} }
+          }
+        ]
+      },
+      { role: 'user', timestamp: 1, content: 'Click the button matching this mockup' },
+      makeToolCallAssistant('auto-mix', '/tmp/mockup.png'),
+      {
+        role: 'toolResult',
+        toolCallId: 'read-mix',
+        toolName: 'read',
+        isError: false,
+        timestamp: 2,
+        content: [
+          { type: 'image', mimeType: 'image/svg+xml', data: svgDiagram },
+          { type: 'image', mimeType: 'image/png', data: resizableDense }
+        ]
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'auto-mix',
+        toolName: 'automation_repl',
+        isError: false,
+        timestamp: 3,
+        content: [
+          { type: 'text', text: 'OBSERVATION 1\n{"id":"1","width":2600,"height":1600,"sequence":1}' },
+          { type: 'image', mimeType: 'image/png', data: shotNewest }
+        ]
+      }
+    ]
+
+    const projected = await projectPiDurableRequestMessages(mixedMessages, radeonPolicy)
+    expect(Buffer.byteLength(JSON.stringify(projected), 'utf8')).toBeLessThanOrEqual(RADEON_CLOUD_BODY_LIMIT)
+
+    const readContent = (projected[3] as ToolResultMessage).content
+    const obsContent = (projected[4] as ToolResultMessage).content
+    expect(readContent[0].type).toBe('image')
+    expect(readContent[1].type).toBe('image')
+    expect(obsContent[1].type).toBe('image')
+    if (obsContent[1].type === 'image') {
+      const meta = await sharp(Buffer.from(obsContent[1].data, 'base64')).metadata()
+      expect([meta.width, meta.height]).toEqual([2600, 1600])
     }
   })
 })
