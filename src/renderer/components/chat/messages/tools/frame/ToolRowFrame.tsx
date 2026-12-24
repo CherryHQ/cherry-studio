@@ -99,7 +99,7 @@ export function ToolRowFrame({
       ? 'min-h-7 w-fit justify-start gap-2 rounded-md border-0 bg-transparent py-0.5 text-left text-[13px] leading-5 font-normal text-muted-foreground hover:no-underline focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50'
       : variant === 'default'
         ? 'min-h-0 w-fit items-center justify-between gap-4 rounded-md border-0 bg-transparent px-2.5 py-2 text-left text-sm leading-4 font-semibold text-foreground hover:no-underline focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50'
-        : undefined
+        : 'flex-1 justify-start gap-1.5'
 
   const resolvedBodyClassName =
     variant === 'default'
@@ -151,8 +151,10 @@ export function ToolRowFrame({
           </MessageDisclosure.Trigger>
         )}
         {headerLink ? <div className="relative z-10 min-w-0 max-w-max grow basis-0 truncate">{headerLink}</div> : null}
-        {headerTrailing ? <div className="min-w-0 shrink-0">{headerTrailing}</div> : null}
-        {actions ? <div className={cn(hasSeparateHeaderControls && 'relative z-10', 'shrink-0')}>{actions}</div> : null}
+        {headerTrailing ? <div className="min-w-0 shrink-0 empty:hidden">{headerTrailing}</div> : null}
+        {actions ? (
+          <div className={cn(hasSeparateHeaderControls && 'relative z-10', 'shrink-0 empty:hidden')}>{actions}</div>
+        ) : null}
       </MessageDisclosure.Header>
 
       {preview}
