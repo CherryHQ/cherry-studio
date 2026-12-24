@@ -4,7 +4,7 @@ Status: proposed
 
 English | [中文](2026-12-22-gen-ui-view-state.zh.md)
 
-Extends [Generative UI in conversations](../../implemented/feature/2026-12-06-generative-ui.md) and builds on the protocol core module proposed in [#27687](https://github.com/CherryHQ/cherry-studio/pull/27687). It changes when controls are disabled, adds a Slider component and adds to the request size that note records. The tool, the catalog's other components, lenient reading, permanence and the offering rules stay as those notes decide.
+Extends [Generative UI in conversations](../../implemented/feature/2026-12-06-generative-ui.md) and builds on the four entries of the [protocol core module](../architecture/2026-12-14-gen-ui-protocol-core-module.md). It changes when controls are disabled, adds a Slider component and adds to the request size that note records. The tool, the catalog's other components, lenient reading, permanence and the offering rules stay as those notes decide.
 
 ## Problem
 
@@ -62,20 +62,22 @@ An expression is a subset of JavaScript. The protocol package parses it into a t
 
 ### Reading
 
-This extends the entries proposed in #27687:
+This extends the four entries of the protocol core module:
 
 - The Read entry takes the current state values along with the tool arguments. It starts from the declared state, applies the user's changes, then evaluates `computed` in order. The document it returns is the UI in that state: an element whose `when` is false is left out with its subtree, and string props carry computed values.
 - The Card that wraps a form without one is decided over every element, hidden ones included, so switching views never adds or removes it.
+- While a UI streams, a Grid holds space for the children still to come. A child hidden by its `when` is not one of them, so it leaves no empty cell.
 - Reading stays lenient. An expression that fails leaves its text as written, so `{foo}` stays visible, and so does code in a Text that happens to contain braces. A `when` that fails hides its element. A computed value that fails is left out, so the expressions that use it fail as well. A `set` entry that fails is skipped, and the others still apply.
 - `state` and `computed` come before `elements`, so they are complete before any element is drawn. While an element streams, a `when` that cannot be evaluated yet keeps it hidden, and a string is cut at a `{` that has not been closed.
 - The Form entry also returns, for each Button, the state updates its `set` applies to the current state.
+- A field hidden by `when` stays in the form. It keeps its value and still fills `{name}` in a message, so a form split into steps can be sent from its last step. If it is required and empty, a Button whose message references it stays disabled. When a shown and a hidden field share a name, the shown one counts.
 - The Text entry writes the document it is given. A copy of a UI shows the state the user sees, and a stored UI read without live state shows its initial state.
 
 The model does not see local state. A Button message that names state values carries them into the conversation.
 
 ### Interaction
 
-- Controls that change only local state send nothing: a field or Slider bound to a state name, and a Button with `set` and no `message`. They work wherever the UI is drawn: while it streams, while a reply generates and in read-only history. A Button with a `message` keeps the rules of the generative UI note and #27687.
+- Controls that change only local state send nothing: a field or Slider bound to a state name, and a Button with `set` and no `message`. They work wherever the UI is drawn: while it streams, while a reply generates and in read-only history. A Button with a `message` keeps the rules of the generative UI and protocol core module notes.
 - State changes are kept with unsent field input in the renderer's memory cache, under the message ID and the tool call ID. They survive scrolling away and switching conversations. After an app restart the UI comes back in its initial state.
 - The protocol evaluates state itself. json-render's own state and action features stay unused, so the stored format does not depend on them.
 
@@ -122,7 +124,7 @@ A prototype on the branch `eurfelux/gen-ui-state-prototype`, not meant for mergi
 ### Delivery
 
 1. This Spec.
-2. The protocol, after [#27692](https://github.com/CherryHQ/cherry-studio/pull/27692) lands the four entries: the evaluator; `state`, `computed`, `when` and `set`; Slider; the checks; the Read and Form entries taking state; fixtures; and a Storybook page for Slider. A minor changeset records the release. Covers AC1–AC5 and AC7.
+2. The protocol, on the four entries merged in [#27692](https://github.com/CherryHQ/cherry-studio/pull/27692): the evaluator; `state`, `computed`, `when` and `set`; Slider; the checks; the Read and Form entries taking state; fixtures; and a Storybook page for Slider. A minor changeset records the release. Covers AC1–AC5 and AC7.
 3. The integration: the Desktop adapter's bound fields, local Buttons and interaction rules, the state cache, the tool description and the Inline UI section. This layer updates the generative UI note's Interaction section and request size, and moves this note to implemented. Covers AC6 and AC8–AC10.
 
 ## Alternatives considered
@@ -136,6 +138,7 @@ A prototype on the branch `eurfelux/gen-ui-state-prototype`, not meant for mergi
 - **Expressions for every number prop.** It cost about 144 schema tokens against about 42, and the model only needed them for Progress and Chart.
 - **A separate optional prop such as `valueExpr`.** Older readers would keep drawing a literal `value`, but the model would write two props, and an older reader still could not show the rest of a stateful UI.
 - **Local controls that wait like message Buttons.** A stepper would stay disabled while the model writes text after the UI, though clicking it sends nothing.
+- **Leaving hidden fields out of the form.** A Button that references a hidden field would count it as missing and stay disabled, so a form split into steps could never be sent from its last step.
 - **Storing state in the database.** Unsent field input already lives only in memory. State is the same kind of disposable view data, and keeping it would need the persistence that drafts do not have.
 
 ## Acceptance criteria
@@ -144,9 +147,9 @@ A prototype on the branch `eurfelux/gen-ui-state-prototype`, not meant for mergi
 - AC2 — With `state` declared, an element shows only while its `when` is true, `{expression}` in a string prop shows the computed value, a string that is one expression supplies a number to Progress `value` and Chart series values, and `computed` values resolve in declaration order (verification: unit)
 - AC3 — The evaluator computes the documented subset and refuses assignment, calls on members, unknown functions and inherited properties such as `constructor`, without running model text as code (verification: unit)
 - AC4 — The Check entry reports `when`, `set` or `computed` without `state`, an unparsable expression, an undeclared name, an expression that fails against the initial state, a computed name that repeats a state name, a `set` target that is not a state name, a Button with neither `message` nor `set`, and a Slider bound to a non-number (verification: unit)
-- AC5 — A click applies every `set` update evaluated against the state before the click, then sends the Button's `message` if it has one, and a field or Slider named after a state value reads and writes it (verification: unit and renderer)
+- AC5 — A click applies every `set` update evaluated against the state before the click, then sends the Button's `message` if it has one, and a field or Slider named after a state value reads and writes it; a field hidden by `when` still fills the message with its value, and keeps the Button disabled while it is required and empty (verification: unit and renderer)
 - AC6 — Fields and Sliders bound to state and Buttons that only set state work while the UI streams, while a reply generates and in read-only history, and a Button with a `message` keeps its existing rules (verification: renderer and Electron)
-- AC7 — While a stateful UI streams, an element whose `when` cannot be evaluated yet stays hidden, a string never shows a half-written `{expression}`, and the wrapping Card neither appears nor disappears as views switch (verification: unit)
+- AC7 — While a stateful UI streams, an element whose `when` cannot be evaluated yet stays hidden, a string never shows a half-written `{expression}`, and the wrapping Card neither appears nor disappears as views switch, and a Grid holds no space for a hidden child (verification: unit)
 - AC8 — State changes survive scrolling a UI away and switching conversations, and after an app restart the UI shows its initial state (verification: Electron)
 - AC9 — The tool schema and prompt text add at most 700 tokens (o200k) to a request that offers `render_ui`, measured against main (verification: script recorded in the PR)
 - AC10 — In Electron with DeepSeek V4.1 Flash, prompts that do not mention interaction, for a loan with a rate range, a step-by-step recipe, a hiragana quiz and a rhythm lesson, produce stateful UIs that pass the checks and behave correctly when used, and prompts with fixed values stay static (verification: Electron)
@@ -154,8 +157,9 @@ A prototype on the branch `eurfelux/gen-ui-state-prototype`, not meant for mergi
 ## Risks
 
 - **Permanence.** Every shipped operator, function and evaluation rule must give the same result forever, on both apps. The subset starts small and grows only by addition.
-- **Older readers.** A reader that predates this ignores `state`, `computed`, `when` and `set`. It draws every element at once, shows braces as written, skips Slider, drops a Progress or Chart whose required number is an expression and disables a Button without `message`. Accepting an expression for a required number widens a required prop, which #27687's compatibility rules forbid. This Spec limits that exception to inputs that declare `state`, because an older reader cannot show a stateful UI faithfully in any case. Mobile has not adopted the package yet. Desktop and mobile release protocol changes together, and how an older mobile app presents what it cannot read stays mobile's decision.
+- **Older readers.** A reader that predates this ignores `state`, `computed`, `when` and `set`. It draws every element at once, shows braces as written, skips Slider, drops a Progress or Chart whose required number is an expression and disables a Button without `message`. Accepting an expression for a required number widens a required prop, which the protocol core module's compatibility rules forbid. This Spec limits that exception to inputs that declare `state`, because an older reader cannot show a stateful UI faithfully in any case. Mobile has not adopted the package yet. Desktop and mobile release protocol changes together, and how an older mobile app presents what it cannot read stays mobile's decision.
 - **Request size.** About 690 more tokens on every request that offers the tool, on top of the cost the generative UI note records. Prompt caching offsets it on providers that support it, and the global switch still withdraws all of it.
 - **Model variance.** The evaluation measured one model. The checks catch unknown names and expressions that fail, not wrong logic: one BMI UI showed "-10.2 kg to go" once the weight fell below the target, because its formula had no floor at zero.
 - **Verbose quizzes.** Until a choice control exists, each option is a Button with its own `set`, and quizzes cost the most output.
-- **Dependency.** The protocol layer waits for #27692. If the four entries change in review, the Reading section changes with them.
+- **Hidden required fields.** A Button can stay disabled because of an empty required field that the user cannot see at that moment, and nothing on screen says which one.
+- **Overlap with the offering rule.** The protocol core module's remaining layer moves the Inline UI section into `resolveAgentMcpToolExposure`, and this Spec's integration layer edits that section's text. Whichever lands second adapts.
