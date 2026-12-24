@@ -175,12 +175,15 @@ const PromptEditDialog: FC<PromptEditDialogProps> = ({
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && requestClose()}>
-      <DialogContent guardDismiss={isSaving || hasDraft} closeOnOverlayClick={false} className="sm:max-w-[600px]">
+      <DialogContent
+        guardDismiss={isSaving || hasDraft}
+        closeOnOverlayClick={false}
+        className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-[600px]">
         <DialogHeader>
           <DialogTitle>{isEdit ? t('settings.prompts.edit') : t('settings.prompts.add')}</DialogTitle>
         </DialogHeader>
 
-        <div className="flex min-w-0 flex-col gap-4">
+        <div className="-m-1 flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto overscroll-contain p-1">
           <label className="flex flex-col gap-1 font-medium text-foreground text-sm">
             {t('settings.prompts.titleLabel')}
             <Input

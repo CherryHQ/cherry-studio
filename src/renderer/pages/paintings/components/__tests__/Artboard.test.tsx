@@ -371,11 +371,105 @@ describe('Artboard', () => {
   })
 
   describe('prompt bar', () => {
-    it('shows the recorded model with the requested size alongside returned pixels', () => {
+    const hasExactText =
+      (expected: string) =>
+      (_content: string, element: Element | null): boolean =>
+        element?.textContent === expected &&
+        Array.from(element.children).every((child) => child.textContent !== expected)
+
+    it.each([
+      ['2.5K', '2.5K → 2560×2560'],
+      [undefined, '2560×2560']
+    ])('shows only the saved FLUX resolution (%s) alongside returned pixels', (requestedSize, label) => {
+      const outputModel = { providerId: 'openrouter', model: 'black-forest-labs/flux-3-1-image' }
+      const painting = makePainting({ ...outputModel, requestedSize, params: { resolution: '2.5K' } })
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: null, sizeLabel: '2.5K' })
+      const { rerender } = render(<Artboard painting={painting} isLoading={false} outputModel={outputModel} />)
+      loadDisplayedImage(2560, 2560)
+      expect(screen.getByText(hasExactText(outputModel.model + ' · ' + label))).toBeVisible()
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: null, sizeLabel: '4K' })
+      rerender(
+        <Artboard
+          painting={{ ...painting, params: { resolution: '4K' } }}
+          isLoading={false}
+          outputModel={outputModel}
+        />
+      )
+      expect(screen.getByText(hasExactText(outputModel.model + ' · ' + label))).toBeVisible()
+      if (!requestedSize) expect(screen.queryByText(/→/)).toBeNull()
+    })
+
+    it('keeps 1792×1024 after switching away and back twice without submitting', () => {
+      const outputModel = { providerId: 'openai', model: 'dall-e-3' }
+      const painting = makePainting({ ...outputModel, requestedSize: '1792x1024' })
+      const board = <Artboard painting={painting} isLoading={false} outputModel={outputModel} />
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1.75, sizeLabel: '1792×1024' })
+      const { rerender } = render(board)
+      loadDisplayedImage(1792, 1024)
+      const image = document.querySelector('img')
+      expect(screen.getByText(hasExactText('dall-e-3 · 1792×1024'))).toBeVisible()
+
+      for (let i = 0; i < 2; i++) {
+        mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1664 / 928, sizeLabel: '1664×928' })
+        rerender(
+          <Artboard
+            painting={{ ...painting, providerId: 'alibaba', model: 'qwen-image' }}
+            isLoading={false}
+            outputModel={outputModel}
+          />
+        )
+        expect(screen.getByText(hasExactText('dall-e-3 · 1792×1024'))).toBeVisible()
+        mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '1024×1024' })
+        rerender(board)
+        expect(document.querySelector('img')).toBe(image)
+        expect(screen.getByText(hasExactText('dall-e-3 · 1792×1024'))).toBeVisible()
+      }
+    })
+
+    it.each([
+      [1792, 1024, '1792×1024'],
+      [4096, 2048, '1792×1024 → 4096×2048']
+    ] as const)('ignores same-model draft edits and reopened defaults for %s×%s', (width, height, label) => {
+      const outputModel = { providerId: 'openai', model: 'dall-e-3' }
+      const painting = makePainting({ ...outputModel, requestedSize: '1792x1024' })
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1.75, sizeLabel: '1792×1024' })
+      const board = <Artboard painting={painting} isLoading={false} outputModel={outputModel} />
+      const { rerender, unmount } = render(board)
+      loadDisplayedImage(width, height)
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1024 / 1792, sizeLabel: '1024×1792' })
+      rerender(
+        <Artboard
+          painting={{ ...painting, params: { size: '1024x1792' } }}
+          isLoading={false}
+          outputModel={outputModel}
+        />
+      )
+      expect(screen.getByText(hasExactText('dall-e-3 · ' + label))).toBeVisible()
+      rerender(
+        <Artboard
+          painting={{ ...painting, providerId: 'alibaba', model: 'qwen-image' }}
+          isLoading={false}
+          outputModel={outputModel}
+        />
+      )
+      expect(screen.getByText(hasExactText('dall-e-3 · ' + label))).toBeVisible()
+      unmount()
       mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '1024×1024' })
+      render(board)
+      loadDisplayedImage(width, height)
+      expect(screen.getByText(hasExactText('dall-e-3 · ' + label))).toBeVisible()
+    })
+
+    it('shows the recorded model with the requested size alongside returned pixels', () => {
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '1024×1792' })
       render(
         <Artboard
-          painting={makePainting({ prompt: 'a landscape', providerId: 'silicon', model: 'flux-schnell' })}
+          painting={makePainting({
+            requestedSize: '1024x1024',
+            prompt: 'a landscape',
+            providerId: 'silicon',
+            model: 'flux-schnell'
+          })}
           isLoading={false}
           outputModel={{ providerId: 'silicon', model: 'flux-schnell' }}
         />
@@ -383,7 +477,7 @@ describe('Artboard', () => {
 
       loadDisplayedImage(4096, 2048)
 
-      expect(screen.getByText('Flux Schnell · 1024×1024 → 4096×2048')).toBeVisible()
+      expect(screen.getByText(hasExactText('Flux Schnell · 1024×1024 → 4096×2048'))).toBeVisible()
     })
 
     it.each([
@@ -395,12 +489,12 @@ describe('Artboard', () => {
       mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '1024×1024' })
       const { rerender } = render(<Artboard painting={painting} isLoading={false} outputModel={outputModel} />)
       loadDisplayedImage(1024, 1024)
-      expect(screen.getByText('Flux Schnell · 1024×1024')).toBeVisible()
+      expect(screen.getByText(hasExactText('Flux Schnell · 1024×1024'))).toBeVisible()
 
       mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: 'Auto' })
       rerender(<Artboard painting={{ ...painting, providerId, model }} isLoading={false} outputModel={outputModel} />)
 
-      expect(screen.getByText('Flux Schnell · 1024×1024')).toBeVisible()
+      expect(screen.getByText(hasExactText('Flux Schnell · 1024×1024'))).toBeVisible()
       expect(screen.queryByText(/Auto →/)).not.toBeInTheDocument()
     })
 
@@ -416,7 +510,7 @@ describe('Artboard', () => {
 
       loadDisplayedImage(4096, 2048)
 
-      expect(screen.getByText('Flux Schnell · 4096×2048')).toBeVisible()
+      expect(screen.getByText(hasExactText('Flux Schnell · 4096×2048'))).toBeVisible()
       expect(screen.queryByText(/→/)).toBeNull()
     })
 
@@ -432,11 +526,12 @@ describe('Artboard', () => {
 
       loadDisplayedImage(4096, 2048)
 
-      expect(screen.getByText('Flux Schnell · 4096×2048')).toBeVisible()
+      expect(screen.getByText(hasExactText('Flux Schnell · 4096×2048'))).toBeVisible()
       expect(screen.queryByText(/→/)).toBeNull()
     })
 
     it('shows only returned pixels when there is no recorded output model', () => {
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '1024×1024' })
       render(<Artboard painting={makePainting({ prompt: 'a landscape', model: 'flux-schnell' })} isLoading={false} />)
 
       loadDisplayedImage(4096, 2048)
@@ -447,15 +542,18 @@ describe('Artboard', () => {
 
     it('clears returned pixels when switching files until the next image loads', async () => {
       const user = userEvent.setup()
-      render(<Artboard painting={makePainting({ prompt: 'a landscape' })} isLoading={false} />)
+      render(
+        <Artboard painting={makePainting({ prompt: 'a landscape', requestedSize: '1792x1024' })} isLoading={false} />
+      )
       loadDisplayedImage(4096, 2048)
-      expect(screen.getByText('4096×2048')).toBeVisible()
+      expect(screen.getByText('1792×1024 → 4096×2048')).toBeVisible()
 
       await user.click(screen.getByRole('button', { name: 'preview.next' }))
 
-      expect(screen.queryByText('4096×2048')).not.toBeInTheDocument()
+      expect(screen.queryByText(/4096×2048/)).not.toBeInTheDocument()
+      expect(screen.getByText('1792×1024')).toBeVisible()
       loadDisplayedImage(2048, 4096)
-      expect(screen.getByText('2048×4096')).toBeVisible()
+      expect(screen.getByText('1792×1024 → 2048×4096')).toBeVisible()
     })
 
     it('shows output metadata without an empty prompt trigger', () => {
@@ -468,9 +566,72 @@ describe('Artboard', () => {
       )
       loadDisplayedImage(4096, 2048)
 
-      expect(screen.getByText('Flux Schnell · 4096×2048')).toBeVisible()
+      expect(screen.getByText(hasExactText('Flux Schnell · 4096×2048'))).toBeVisible()
       expect(screen.queryByRole('button', { name: '' })).not.toBeInTheDocument()
       expect(screen.queryByRole('dialog', { name: 'common.prompt' })).not.toBeInTheDocument()
+    })
+
+    it('protects the prompt slot and requested-to-returned size suffix for portrait output (#28258)', () => {
+      const prompt = 'a portrait'
+      const sizeSuffix = '1536×1024 → 1024×1536'
+      const metadataLabel = `Flux Schnell · ${sizeSuffix}`
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1024 / 1536, sizeLabel: '1536×1024' })
+      render(
+        <Artboard
+          painting={makePainting({
+            prompt,
+            requestedSize: '1536x1024',
+            providerId: 'silicon',
+            model: 'flux-schnell'
+          })}
+          isLoading={false}
+          outputModel={{ providerId: 'silicon', model: 'flux-schnell' }}
+        />
+      )
+      loadDisplayedImage(1024, 1536)
+
+      const metadata = screen.getByText(hasExactText(metadataLabel))
+      expect(metadata).toBeVisible()
+      expect(metadata).toHaveAttribute('title', metadataLabel)
+      expect(metadata.textContent).toBe(metadataLabel)
+
+      // In #28258, a portrait result at 130% zoom squeezed the prompt button to 0px
+      // and pushed the size receipt past the image edge.
+      expect(screen.getByRole('button', { name: prompt }).parentElement).toHaveClass('min-w-5')
+      expect(metadata).not.toHaveClass('shrink-0')
+      expect(metadata).toHaveClass('min-w-0', 'overflow-hidden')
+      const suffix = Array.from(metadata.children).find((child) => child.textContent?.includes(sizeSuffix))
+      expect(suffix).toHaveClass('shrink-0', 'whitespace-pre')
+      expect(screen.getByText('Flux Schnell')).toHaveClass('min-w-0', 'truncate')
+    })
+
+    it('protects the prompt slot and returned-size suffix for portrait output without a requested size (#27359)', () => {
+      const prompt = 'a portrait'
+      // Auto submissions record no requested size (see requestedSizeFromParams), so the
+      // receipt is model + returned pixels only.
+      const sizeSuffix = '864×1536'
+      const metadataLabel = `Flux Schnell · ${sizeSuffix}`
+      render(
+        <Artboard
+          painting={makePainting({ prompt })}
+          isLoading={false}
+          outputModel={{ providerId: 'silicon', model: 'flux-schnell' }}
+        />
+      )
+      loadDisplayedImage(864, 1536)
+
+      const metadata = screen.getByText(hasExactText(metadataLabel))
+      expect(metadata).toBeVisible()
+      expect(metadata).toHaveAttribute('title', metadataLabel)
+      expect(metadata.textContent).toBe(metadataLabel)
+
+      // In #27359, portrait metadata collapsed the prompt button and overflowed the image edge.
+      expect(screen.getByRole('button', { name: prompt }).parentElement).toHaveClass('min-w-5')
+      expect(metadata).not.toHaveClass('shrink-0')
+      expect(metadata).toHaveClass('min-w-0', 'overflow-hidden')
+      const suffix = Array.from(metadata.children).find((child) => child.textContent?.includes(sizeSuffix))
+      expect(suffix).toHaveClass('shrink-0', 'whitespace-pre')
+      expect(screen.getByText('Flux Schnell')).toHaveClass('min-w-0', 'truncate')
     })
 
     it('keeps the requested size while generating without output', () => {

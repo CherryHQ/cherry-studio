@@ -86,7 +86,7 @@ describe('to_markdown with MinerU as default processor', () => {
     await service._doInit()
 
     client = await connectMcpTestClient(() => {
-      const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
+      const server = new McpServer({ name: 'files', version: '1.0.0' })
       registerDocumentTools(server, { agentDataPath, sessionId: 'session-1', workspacePath })
       return server
     })

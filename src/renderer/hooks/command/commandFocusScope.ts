@@ -1,5 +1,6 @@
 import { createContext } from 'react'
 
+import { ContextKeyStore } from '@renderer/services/command'
 import type { ContextReader, ContextValue } from '@shared/types/command'
 import type { CommandId } from '@shared/utils/command'
 
@@ -19,17 +20,20 @@ export interface FocusScopeOptions {
 
 export class CommandFocusScopeState {
   readonly handlers = new Map<CommandId, HandlerEntry[]>()
-  readonly values = new Map<string, { value: ContextValue }[]>()
+  readonly values = new ContextKeyStore()
   mounted = true
   private version = 0
   private readonly listeners = new Set<() => void>()
 
-  readonly getVersion = (): number => this.version + (this.parent?.getVersion() ?? 0)
-  readonly subscribe = (listener: () => void): (() => void) => {
+  readonly getVersion = (keys?: readonly string[]): number =>
+    this.version + this.values.revision(keys) + (this.parent?.getVersion(keys) ?? 0)
+  readonly subscribe = (listener: () => void, keys?: readonly string[]): (() => void) => {
     this.listeners.add(listener)
-    const unsubscribeParent = this.parent?.subscribe(listener)
+    const release = this.values.subscribe(keys, listener)
+    const unsubscribeParent = this.parent?.subscribe(listener, keys)
     return () => {
       this.listeners.delete(listener)
+      release()
       unsubscribeParent?.()
     }
   }
@@ -64,17 +68,7 @@ export class CommandFocusScopeState {
   }
 
   registerContext(key: string, value: ContextValue): () => void {
-    const entries = this.values.get(key) ?? []
-    const entry = { value }
-    entries.push(entry)
-    this.values.set(key, entries)
-    this.publish()
-    return () => {
-      const index = entries.indexOf(entry)
-      if (index >= 0) entries.splice(index, 1)
-      if (!entries.length) this.values.delete(key)
-      this.publish()
-    }
+    return this.values.register(key, value)
   }
 }
 
@@ -98,8 +92,7 @@ export function findScopeHandler(scope: CommandFocusScopeState, command: Command
 export function readScopeContext(scope: CommandFocusScopeState | null, base: ContextReader): ContextReader {
   return (key) => {
     for (let current = scope; current; current = current.parent) {
-      const entries = current.values.get(key)
-      if (entries?.length) return entries.at(-1)?.value
+      if (current.values.has(key)) return current.values.get(key)
       const context = current.options.context()
       if (Object.hasOwn(context, key)) return context[key]
     }

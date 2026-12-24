@@ -48,6 +48,7 @@ const desktopIdentity = vi.hoisted(() => ({ bytes: undefined as Uint8Array | und
 const service = vi.hoisted(() => ({ current: undefined as unknown }))
 
 vi.mock('@main/services/remoteAccess/deviceIdentity', () => ({
+  hasPendingIdentityReset: () => false,
   loadDesktopIdentity: async () => desktopIdentity.bytes
 }))
 vi.mock('@application', async () => {

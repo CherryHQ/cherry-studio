@@ -5,6 +5,7 @@ import path from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import Database from 'better-sqlite3'
 import { eq, ne } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,7 +23,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { getImportedHistoryState } from '@data/services/importedSessionHistory'
-import { agentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
+import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { BaseService } from '@main/core/lifecycle'
 
 import { ConversationImportService } from '../ConversationImportService'
@@ -36,11 +37,14 @@ describe('local history atomic import', () => {
   const dbh = setupTestDatabase()
   let root: string
   let service: ConversationImportService
+  let agentWorkspaceStorageService: AgentWorkspaceStorageService
   beforeEach(async () => {
     root = await mkdtemp(path.join(tmpdir(), 'cherry-history-db-'))
     await mkdir(path.join(root, 'source'))
     vi.mocked(application.getPath).mockImplementation((key, filename) => path.join(root, key, filename ?? ''))
     BaseService.resetInstances()
+    agentWorkspaceStorageService = new AgentWorkspaceStorageService()
+    MockApplicationUtils.setService('AgentWorkspaceStorageService', agentWorkspaceStorageService)
     service = new ConversationImportService()
     dbh.db
       .insert(agentTable)
@@ -55,6 +59,7 @@ describe('local history atomic import', () => {
     service.cancel('window')
     service.cancel('other-window')
     vi.restoreAllMocks()
+    MockApplicationUtils.resetServices()
     await rm(root, { recursive: true, force: true })
   })
   async function source(id = 'source', timestamps = ['2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'], cwd?: string) {

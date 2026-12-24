@@ -12,6 +12,7 @@ import { loadBuiltinAgentEnsureInput } from '@main/ai/agents/ensureBuiltinAgent'
 import { startAgentSessionRun, StreamReplyText, type StreamListener } from '@main/ai/streamManager'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { getAppLanguage } from '@main/i18n'
+import { appPlugin, isBuiltinEnabled, assertPluginEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
@@ -91,6 +92,7 @@ export class DoctorAgentService extends BaseService {
     modelId?: string
     incident?: DoctorAgentIncident
   }): Promise<DoctorAgentStartResult> {
+    if (!isBuiltinEnabled(appPlugin.id)) return { status: 'disabled' }
     const { scope, reportRunId, incident } = input
     const key = doctorAgentKey(scope, incident)
     const busy = this.active.get(key)
@@ -211,6 +213,7 @@ export class DoctorAgentService extends BaseService {
 
   /** Tool entry point: run low-risk writes now, queue the rest for the user. */
   async requestWrite(sessionId: string, write: DoctorAgentWrite, summary: string): Promise<DoctorAgentWriteOutcome> {
+    assertPluginEnabled(appPlugin)
     const { key, runId } = this.runForSession(sessionId)
     if (writeRisk(write) === 'confirm') {
       const proposal: DoctorAgentProposal = { id: randomUUID(), write, summary, status: 'pending' }
@@ -219,6 +222,7 @@ export class DoctorAgentService extends BaseService {
     }
     return this.writeQueue.queue(async () => {
       try {
+        assertPluginEnabled(appPlugin)
         const applied = await applyWrite(write)
         return { status: 'applied', change: this.recordChange(key, runId, write, summary, applied) }
       } catch (error) {

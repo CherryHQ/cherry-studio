@@ -37,6 +37,15 @@ describe('mergeWindowOptions', () => {
     resetPlatform()
   })
 
+  it.each(['isMac', 'isWin', 'isLinux'] as const)('aligns detached window controls on %s', (flag) => {
+    platform[flag] = true
+
+    const options = mergeWindowOptions(WindowType.SubWindow)
+
+    expect(options.titleBarOverlay).toMatchObject({ height: 38 })
+    if (flag === 'isMac') expect(options.trafficLightPosition?.y).toBe(12)
+  })
+
   it('returns the baseOptions when no platformOverrides are set', () => {
     setFixture({
       type: fixtureKey,

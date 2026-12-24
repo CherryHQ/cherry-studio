@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import i18n from 'i18next'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import MessageMetaTool from '../meta/MessageMetaTool'
 import type { ToolCallView } from '../model/toolCallView'
 
@@ -107,5 +108,54 @@ describe('MessageMetaTool', () => {
     await expandCard(/codemode/)
     expect(await screen.findByText('text(42)')).toBeTruthy()
     expect(screen.getByText(/Script completed/)).toBeTruthy()
+  })
+
+  it('shows submitted code and execution output for canonical pi:codemode calls', async () => {
+    const view: ToolCallView = {
+      ...createMetaToolView({
+        name: 'codemode',
+        input: { description: 'Count source files', code: 'const n = 42\nreturn n' },
+        output: { result: { count: 42 }, logs: ['scanned'] }
+      }),
+      canonical: {
+        kind: 'custom',
+        customType: 'pi:codemode',
+        payload: { description: 'Count source files', code: 'const n = 42\nreturn n' },
+        fallback: {
+          kind: 'generic',
+          name: 'codemode',
+          title: 'Count source files',
+          category: 'shell',
+          blocks: [{ type: 'code', code: 'const n = 42\nreturn n', language: 'typescript' }]
+        }
+      }
+    }
+    render(<MessageMetaTool view={view} />)
+    await expandCard(/codemode · Count source files/)
+    expect(await screen.findByText(/const n = 42/)).toBeTruthy()
+    expect(screen.getByText('scanned')).toBeTruthy()
+    expect(screen.getByText(/"count": 42/)).toBeTruthy()
+  })
+
+  it('stays single-line while in flight inside CompactLivePreviewContext and opens on click', async () => {
+    const view: ToolCallView = {
+      ...createMetaToolView({
+        name: 'codemode',
+        input: { code: 'console.log("running")' }
+      }),
+      execution: { phase: 'running' }
+    }
+    render(
+      <CompactLivePreviewContext value={true}>
+        <MessageMetaTool view={view} />
+      </CompactLivePreviewContext>
+    )
+    const trigger = screen.getByRole('button', { name: /codemode/ })
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText(/console\.log/)).toBeNull()
+
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByText(/console\.log/)).toBeTruthy()
   })
 })

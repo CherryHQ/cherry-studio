@@ -1,4 +1,5 @@
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -34,7 +35,10 @@ vi.mock('@main/ai/tools/moveToTrash', async (importOriginal) => ({
   moveWorkspaceItemToTrash: mocks.moveWorkspaceItemToTrash
 }))
 
-const { createAssistantFileToolsServer } = await import('../AssistantFileToolsServer')
+const { McpServer } = await import('@modelcontextprotocol/server')
+const { withComponentPreferences } = await import('@main/services/plugins/builtin/mcpPreferences')
+const { CHERRY_MCP_SERVER } = await import('@shared/ai/tools/cherryToolIdentity')
+const { registerAssistantFileTools } = await import('../AssistantFileToolsServer')
 
 function message(fileEntryId: string, filename: string) {
   return {
@@ -102,9 +106,11 @@ type Result = { isError?: boolean; content: Array<{ type: string; text: string }
 const clients: Client[] = []
 
 async function createServer(): Promise<Client> {
-  const client = await connectMcpTestClient(() =>
-    createAssistantFileToolsServer({ sessionId: 'session-1', workspacePath: '/workspace', workspaceType: 'system' })
-  )
+  const client = await connectMcpTestClient(() => {
+    const server = new McpServer({ name: CHERRY_MCP_SERVER.FILES, version: '1.0.0' })
+    registerAssistantFileTools(server, { sessionId: 'session-1', workspacePath: '/workspace', workspaceType: 'system' })
+    return withComponentPreferences(server, CHERRY_MCP_SERVER.FILES)
+  })
   clients.push(client)
   return client
 }
@@ -113,7 +119,20 @@ async function callTool(client: Client, name: string, args: Record<string, unkno
   return (await client.callTool({ name, arguments: args })) as Result
 }
 
-describe('assistant-files MCP server', () => {
+describe('files host file tools', () => {
+  it('refuses stale trash requests without touching the workspace', async () => {
+    const client = await createServer()
+    mockBuiltinPlugins(['builtin.files'])
+    try {
+      const result = await callTool(client, 'move_to_trash', { path: 'old-draft.md' })
+      expect(result.isError).toBe(true)
+      expect(result.content[0].text).toContain('disabled')
+      expect(mocks.moveWorkspaceItemToTrash).not.toHaveBeenCalled()
+    } finally {
+      mockBuiltinPlugins([])
+    }
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.listSessionMessages.mockReturnValue({ items: [], nextCursor: undefined })

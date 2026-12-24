@@ -147,7 +147,7 @@ Delete and reindex remain id-based because they operate on existing persisted it
 
 ```text
 delete-items(baseId, itemIds)
-reindex-items(baseId, itemIds)
+reindex-items(baseId, itemIds, force?)
 ```
 
 `KnowledgeService` collapses nested selected ids to top-level roots before calling the workflow service.
@@ -250,7 +250,7 @@ If enqueueing `knowledge.delete-subtree` fails, the shared transaction rolls bac
 2. Under the base mutation lock, orchestration rejects the request unless every selected subtree item is terminal: `completed` or `failed`.
 3. Still under that lock, the workflow service enqueues one `knowledge.reindex-subtree` job per root, so a delete or `replace` that cancels one root's job leaves the others running.
 4. The reindex job skips if delete won the race and its root is now `deleting` or gone.
-5. Under the base mutation lock, the reindex job activates the root (`preparing` or `processing`); it re-acquires the root's bytes off the lock; then, under the lock again, it re-checks for a delete, deletes old vectors, removes expanded descendants for a container root, and schedules the root through the workflow service.
+5. Under the base mutation lock, the reindex job activates the root (`preparing` or `processing`); it re-acquires the root's bytes off the lock; then, under the lock again, it re-checks for a delete, deletes old index entries for a container or forced root (other leaf roots keep theirs for [reuse](./operation-guards.md#vector-reuse-and-forced-reindex), except a file dropping its processed artifact whose index entry is removed atomically with the unpin in `scheduleItem`), removes expanded descendants for a container root, and schedules the root through the workflow service.
 
 Reindex is not a cancellation primitive. Delete is the operation that can preempt active work.
 
@@ -337,8 +337,8 @@ Search is executed by `KnowledgeService.search(baseId, query)`:
 2. Reject queries without searchable tokens.
 3. Derive the retrieval mode from the base config and embed the query only for embedding-backed bases. Bases without an embedding model search BM25 only; embedding-backed bases use hybrid retrieval.
 4. Call `KnowledgeIndexStore.search` on the base's per-base index store with an over-fetched candidate limit (`topK × overfetch`, capped). The store runs the BM25 lane (`search_text_fts`, with a LIKE fallback for short CJK tokens) or fuses BM25 and brute-force vector results with RRF.
-5. Filter results whose source items are missing, outside the base, or `deleting`, then trim to `documentCount ?? 10`.
-6. Rerank when `base.rerankModelId` is configured.
+5. Filter out results whose source items are missing, outside the base, or not `completed` (including active, `failed`, and `deleting` items).
+6. Rerank when `base.rerankModelId` is configured, then trim to `documentCount ?? 10`.
 7. Apply `threshold` only to results whose `scoreKind` is `relevance`; BM25/hybrid `ranking` scores pass through.
 8. Assign ranks.
 

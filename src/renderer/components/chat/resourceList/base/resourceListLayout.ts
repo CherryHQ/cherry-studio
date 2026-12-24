@@ -1,5 +1,4 @@
-// 36px row surface + 4px breathing room to pair cleanly with 28px avatars and 13.5px titles.
-// Keep the measured size and rendered class together so virtual-list estimates never drift.
+// Keep the measured size and rendered class together so virtual-list estimates match every row.
 export const RESOURCE_LIST_DEFAULT_ROW_LAYOUT = {
   className: 'h-10',
   size: 40
@@ -7,7 +6,8 @@ export const RESOURCE_LIST_DEFAULT_ROW_LAYOUT = {
 
 export const estimateResourceListDefaultRowSize = () => RESOURCE_LIST_DEFAULT_ROW_LAYOUT.size
 
-export const RESOURCE_LIST_VISUAL_ROW_CLASS = 'h-9 rounded-lg'
+// Leave 4px above and below a 26px avatar without changing the virtual row height.
+export const RESOURCE_LIST_VISUAL_ROW_CLASS = 'h-8 rounded-lg has-[[data-slot=emoji-icon]]:h-8.5'
 
 export type ResourceListPresentation = 'left-panel' | 'right-panel'
 
@@ -59,9 +59,13 @@ export const RESOURCE_LIST_ACTIVE_ROW_CLASS =
 export const RESOURCE_LIST_ROW_STATE_FOREGROUND_CLASS =
   'group-data-[active-descendant=true]:text-resource-list-row-active-foreground group-data-[selected=true]:text-resource-list-row-selected-foreground'
 
+// Match the 6px inset, 26px leading slot, and 8px label gap (6px row gap + 2px end margin).
 export const RESOURCE_LIST_TEXT_START_PADDING_CLASS = 'pl-10'
 
-export const RESOURCE_LIST_LEADING_SLOT_BASE_CLASS = 'flex size-7 shrink-0 items-center justify-center overflow-visible'
+// EmojiIcon sizes its glyph from the content box. Inset it by 2px to clear the corners of square emoji.
+// Cap image height as well as width so the slot cannot turn a round avatar into an oval.
+export const RESOURCE_LIST_LEADING_SLOT_BASE_CLASS =
+  'me-0.5 flex size-6.5 shrink-0 items-center justify-center [&>img]:max-h-full [&>img]:max-w-full [&_[data-slot=emoji-icon]]:size-full! [&_[data-slot=emoji-icon]]:rounded-full! [&_[data-slot=emoji-icon]]:p-0.5'
 
 export const RESOURCE_LIST_ITEM_LEADING_SLOT_CLASS = `rounded-lg text-muted-foreground ${RESOURCE_LIST_ROW_STATE_FOREGROUND_CLASS} [&_.lucide]:size-4 [&_.lucide]:shrink-0`
 

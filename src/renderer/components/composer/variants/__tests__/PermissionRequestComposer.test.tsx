@@ -1,12 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import { toast } from '@renderer/services/toast'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import PermissionRequestComposer, { type PermissionRequestComposerRequest } from '../PermissionRequestComposer'
@@ -22,6 +23,10 @@ vi.mock('react-i18next', async (importOriginal) => ({
       const template =
         {
           'agent.toolPermission.error.sendFailed': 'Failed to send your decision. Please try again.',
+          'agent.toolPermission.knowledge.unresolved': 'Unresolved target: folder is invalid or unavailable',
+          'agent.toolPermission.knowledge.unresolvedNotFound': 'Unresolved target: folder does not exist',
+          'agent.toolPermission.knowledge.unresolvedWrongBase':
+            'Unresolved target: folder does not belong to this knowledge base',
           'agent.toolPermission.reasonLabel': 'Reason for rejection (optional)',
           'agent.toolPermission.reasonPlaceholder': 'Tell the Agent what to do instead',
           'agent.toolPermission.risk.title': 'What this does',
@@ -128,6 +133,51 @@ function makeRequest(overrides: Partial<PermissionRequestComposerRequest> = {}):
 }
 
 describe('PermissionRequestComposer', () => {
+  it('takes focus from the selected conversation tab and approves once on Enter', async () => {
+    const user = userEvent.setup()
+    const onRespond = vi.fn()
+    const tab = (
+      <button type="button" data-tab-id="chat" data-active="true">
+        Conversation
+      </button>
+    )
+    const { rerender } = render(<>{tab}</>)
+    await user.click(screen.getByRole('button'))
+    rerender(
+      <>
+        {tab}
+        <PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />
+      </>
+    )
+    await user.keyboard('{Enter}')
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ approved: true }))
+  })
+
+  it('ignores held keys, overlays, other decisions and hidden approvals', () => {
+    const onRespond = vi.fn()
+    const { rerender } = render(
+      <>
+        <div role="dialog">
+          <button type="button">Dismiss</button>
+        </div>
+        <div data-composer-decision="">
+          <button type="button">Other decision</button>
+        </div>
+        <PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />
+      </>
+    )
+    fireEvent.keyDown(document.body, { key: 'Enter', repeat: true })
+    fireEvent.keyDown(screen.getByText('Dismiss'), { key: 'Escape' })
+    fireEvent.keyDown(screen.getByText('Other decision'), { key: 'Escape' })
+    rerender(
+      <div inert>
+        <PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />
+      </div>
+    )
+    fireEvent.keyDown(document.body, { key: 'Enter' })
+    expect(onRespond).not.toHaveBeenCalled()
+  })
+
   it('returns the original scoped native permission option', async () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     const request = makeRequest({
@@ -281,6 +331,16 @@ describe('PermissionRequestComposer', () => {
     })
   }
 
+  it('localizes the variable warning in stored command approvals', () => {
+    const request = makeShellRequest('echo "$value"', {
+      revision: '1',
+      reason: "A variable in this command can't be checked before it runs",
+      rules: []
+    })
+    render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
+    expect(screen.getByTestId('command-policy-summary')).toHaveTextContent('agent.toolPermission.variableWarning')
+  })
+
   // Catch the card dropping the guard reason, a matched rule, the segment that matched, or the cwd.
   it('shows the guard reason, each matched rule with its segment, and the cwd before granting one invocation', async () => {
     const user = userEvent.setup()
@@ -362,7 +422,7 @@ describe('PermissionRequestComposer', () => {
       <PermissionRequestComposer request={makeRequest({ source })} onRespond={onRespond} onOpenSource={onOpenSource} />
     )
 
-    await user.tab()
+    screen.getByRole('button', { name: 'Review changes' }).focus()
     await user.keyboard('{Enter}')
 
     expect(onOpenSource).toHaveBeenCalledWith(source)
@@ -405,7 +465,6 @@ describe('PermissionRequestComposer', () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
     await user.type(screen.getByRole('textbox', { name: 'Reason for rejection (optional)' }), '  use a copy instead  ')
     await user.click(screen.getByRole('button', { name: 'Deny' }))
 
@@ -505,6 +564,118 @@ describe('PermissionRequestComposer', () => {
     }
   })
 
+  describe('knowledge write destinations', () => {
+    const baseId = 'knowledge-base'
+    const foreignFolder = {
+      baseId: 'other-base',
+      type: 'directory',
+      data: { source: '/fixture/Foreign Folder', relativePath: 'Foreign/Folder' }
+    }
+
+    function spyOnLookup() {
+      const get = vi.spyOn(dataApiService, 'get')
+      onTestFinished(() => {
+        get.mockRestore()
+      })
+      return get
+    }
+
+    async function checkDestinations(groupId: string, expected: string[], overrides: string[] = []) {
+      const note = { type: 'note', content: 'First note' }
+      const toolCall = projectToolCall({
+        type: 'tool-kb_manage',
+        toolCallId: 'call-kb',
+        state: 'approval-requested',
+        input: {
+          action: 'add',
+          baseId,
+          groupId,
+          ...(overrides.length ? { items: [note, ...overrides.map((id) => ({ ...note, groupId: id }))] } : note)
+        },
+        approval: { id: 'approval-kb' }
+      })
+      if (!toolCall) throw new Error('Expected a pending tool call')
+      const request = makeRequest({ toolCall })
+      const onRespond = vi.fn().mockResolvedValue(undefined)
+
+      render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
+      const destinations = screen.getByRole('list', { name: 'agent.toolPermission.knowledge.destinations' })
+      await waitFor(() => {
+        expect(
+          within(destinations)
+            .getAllByRole('listitem')
+            .map((item) => item.textContent)
+        ).toEqual(expected)
+      })
+      return { request, onRespond }
+    }
+
+    it('explains a missing directory and still accepts approval', async () => {
+      const missingId = '019a4000-0000-7000-8000-000000000003'
+      spyOnLookup().mockRejectedValue(DataApiErrorFactory.notFound('KnowledgeItem', missingId))
+      const { request, onRespond } = await checkDestinations(missingId, ['Unresolved target: folder does not exist'])
+      const allow = screen.getByRole('button', { name: 'Allow' })
+      expect(allow).toBeEnabled()
+      fireEvent.click(allow)
+      await waitFor(() => expect(onRespond).toHaveBeenCalledTimes(1))
+      expect(onRespond).toHaveBeenCalledWith({ match: request.match, approved: true })
+    })
+
+    it('explains a foreign directory without exposing its name or path', async () => {
+      const foreignId = '019a4000-0000-7000-8000-000000000004'
+      spyOnLookup().mockResolvedValue({ id: foreignId, ...foreignFolder })
+      await checkDestinations(foreignId, ['Unresolved target: folder does not belong to this knowledge base'])
+      expect(screen.getByRole('button', { name: 'Allow' })).toBeEnabled()
+    })
+
+    it('keeps inherited and overridden destinations in order and distinguishes lookup failures', async () => {
+      const valid = '019a4000-0000-7000-8000-000000000005'
+      const missing = '019a4000-0000-7000-8000-000000000006'
+      const foreign = '019a4000-0000-7000-8000-000000000007'
+      const file = '019a4000-0000-7000-8000-000000000008'
+      const failed = '019a4000-0000-7000-8000-000000000009'
+      spyOnLookup().mockImplementation(async (path: string) => {
+        switch (path) {
+          case `/knowledge-items/${valid}`:
+            return { id: valid, baseId, type: 'directory', data: { source: '/fixture/Inherited' } }
+          case `/knowledge-items/${missing}`:
+            throw DataApiErrorFactory.notFound('KnowledgeItem', missing)
+          case `/knowledge-items/${foreign}`:
+            return { id: foreign, ...foreignFolder }
+          case `/knowledge-items/${file}`:
+            return { id: file, baseId, type: 'file', data: { source: '/fixture/file.txt' } }
+          case `/knowledge-items/${failed}`:
+            throw DataApiErrorFactory.notFound('Handler', failed)
+          default:
+            throw new Error(`Unexpected lookup: ${path}`)
+        }
+      })
+      await checkDestinations(
+        valid,
+        [
+          'Inherited',
+          'Unresolved target: folder does not exist',
+          'Unresolved target: folder does not belong to this knowledge base',
+          'Unresolved target: folder is invalid or unavailable',
+          'Unresolved target: folder is invalid or unavailable'
+        ],
+        [missing, foreign, file, failed]
+      )
+    })
+
+    it('keeps the name of a same-base directory being deleted', async () => {
+      const id = '019a4000-0000-7000-8000-000000000010'
+      spyOnLookup().mockResolvedValue({
+        id,
+        baseId,
+        type: 'directory',
+        status: 'deleting',
+        data: { source: '/fixture/Archive' }
+      })
+      await checkDestinations(id, ['Archive'])
+    })
+  })
+
   it('renders the ExitPlanMode plan in the approval preview', () => {
     render(
       <PermissionRequestComposer
@@ -599,7 +770,6 @@ describe('PermissionRequestComposer', () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
     const reason = screen.getByRole('textbox', { name: 'Reason for rejection (optional)' })
     await user.click(reason)
     await user.keyboard('use a copy instead{Enter}')
@@ -613,34 +783,22 @@ describe('PermissionRequestComposer', () => {
     expect(reason).toHaveValue('use a copy instead')
   })
 
-  it('approves when Enter is pressed inside an empty rejection reason', async () => {
+  it.each(['Enter', 'Escape'])('uses the displayed %s shortcut in the empty approval field', async (key) => {
     const user = userEvent.setup()
     const onRespond = vi.fn().mockResolvedValue(undefined)
     render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
-
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
-    const reason = screen.getByRole('textbox', { name: 'Reason for rejection (optional)' })
-    await user.click(reason)
-    await user.keyboard('{Enter}')
-
-    await waitFor(() => expect(onRespond).toHaveBeenCalledTimes(1))
-    expect(onRespond).toHaveBeenCalledWith({
-      match: makeRequest().match,
-      approved: true
-    })
+    await user.click(screen.getByRole('textbox'))
+    await user.keyboard(`{${key}}`)
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith({ match: makeRequest().match, approved: key === 'Enter' })
   })
 
-  it('keeps Escape inside the rejection reason from triggering the global deny shortcut', async () => {
+  it('keeps explicit approval available while drafting a denial without sending the draft', async () => {
     const user = userEvent.setup()
     const onRespond = vi.fn().mockResolvedValue(undefined)
     render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
-
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
-    const reason = screen.getByRole('textbox', { name: 'Reason for rejection (optional)' })
-    await user.click(reason)
-    await user.keyboard('{Escape}')
-
-    expect(onRespond).not.toHaveBeenCalled()
+    await user.type(screen.getByRole('textbox'), 'change the plan')
+    await user.click(screen.getByRole('button', { name: 'Allow' }))
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith({ match: makeRequest().match, approved: true })
   })
 
   it('keeps Shift+Enter as a newline inside the rejection reason', async () => {
@@ -648,7 +806,6 @@ describe('PermissionRequestComposer', () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
     const reason = screen.getByRole('textbox', { name: 'Reason for rejection (optional)' })
     await user.click(reason)
     await user.keyboard('use a copy{Shift>}{Enter}{/Shift}instead')
@@ -662,7 +819,6 @@ describe('PermissionRequestComposer', () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
     await user.type(screen.getByRole('textbox', { name: 'Reason for rejection (optional)' }), 'use a copy instead')
     fireEvent.keyDown(document, { key: 'Enter' })
 
@@ -679,7 +835,6 @@ describe('PermissionRequestComposer', () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     const { rerender } = render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
     await user.type(screen.getByRole('textbox', { name: 'Reason for rejection (optional)' }), 'use a copy instead')
 
     rerender(
@@ -689,7 +844,6 @@ describe('PermissionRequestComposer', () => {
       />
     )
 
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
     expect(screen.getByRole('textbox', { name: 'Reason for rejection (optional)' })).toHaveValue('')
   })
 
@@ -760,12 +914,14 @@ describe('PermissionRequestComposer', () => {
     }
 
     it.each([
+      ['update_agent', 'workspace', 'update_agent'],
       ['update_agent', 'assistant', 'update_agent'],
+      ['config_update', 'workspace', 'config_update'],
       ['config_update', 'cherry_tools', 'config_update']
     ])(
       "shows %s as each changed field's current and new value, read for that approval",
       async (_tool, serverId, name) => {
-        const approvalId = `approval-${name}`
+        const approvalId = `approval-${serverId}-${name}`
         vi.mocked(window.api.ipcApi.request).mockResolvedValueOnce({
           ok: true,
           data: { ok: true, summary: ['Model: Default Model → Other Model'] }
@@ -800,7 +956,7 @@ describe('PermissionRequestComposer', () => {
       })
       render(
         <PermissionRequestComposer
-          request={agentConfigRequest('approval-create', 'cherry_tools', 'agent_create', {
+          request={agentConfigRequest('approval-create', 'workspace', 'agent_create', {
             name: 'Reviewer',
             instructions: 'LONG_SYSTEM_PROMPT'
           })}
@@ -1005,6 +1161,91 @@ describe('PermissionRequestComposer', () => {
       approved: false,
       updatedInput: { localPermissionOption: 'persistent-deny' }
     })
+  })
+
+  it('routes typed feedback to the temporary denial when the agent accepts a reason alongside options', async () => {
+    const request = makeRequest()
+    const options = [
+      { optionId: 'yes', name: 'Allow', decision: 'accept' as const },
+      { optionId: 'no', name: 'Deny', decision: 'decline' as const }
+    ]
+    const onRespond = vi.fn()
+    const { rerender } = render(
+      <PermissionRequestComposer request={{ ...request, approvalOptions: options }} onRespond={onRespond} />
+    )
+    expect(screen.queryByRole('textbox')).toBeNull()
+    const toolCall = { ...request.toolCall, approvalPrompt: { options, acceptsDenialReason: true } }
+    rerender(<PermissionRequestComposer request={{ ...request, toolCall }} onRespond={onRespond} />)
+    const reason = screen.getByRole('textbox')
+    fireEvent.change(reason, { target: { value: 'Keep it read-only' } })
+    fireEvent.keyDown(reason, { key: 'Enter', isComposing: true })
+    expect(onRespond).not.toHaveBeenCalled()
+    fireEvent.keyDown(reason, { key: 'Enter' })
+    await waitFor(() =>
+      expect(onRespond).toHaveBeenCalledExactlyOnceWith({
+        match: request.match,
+        approved: false,
+        reason: 'Keep it read-only',
+        updatedInput: { localPermissionOption: 'no' }
+      })
+    )
+  })
+
+  it.each(['decline', 'cancel'] as const)(
+    'labels a lone local Cancel as Deny and preserves its %s option',
+    async (decision) => {
+      const request = makeRequest({
+        approvalOptions: [
+          { optionId: 'yes-once', name: 'Yes, allow once', decision: 'accept', label: 'allow_once' },
+          { optionId: 'rej-cancel', name: 'Cancel', decision, label: 'cancel' }
+        ]
+      })
+      const onRespond = vi.fn()
+      render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
+      expect(screen.queryByRole('textbox')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: /^Deny/ }))
+      await waitFor(() =>
+        expect(onRespond).toHaveBeenCalledExactlyOnceWith({
+          match: request.match,
+          approved: false,
+          updatedInput: { localPermissionOption: 'rej-cancel' },
+          reason: undefined
+        })
+      )
+    }
+  )
+
+  it.each([
+    ['decline', 'steer', 'steer'],
+    ['cancel', 'steer', 'followUp'],
+    ['decline', 'followUp', 'followUp']
+  ] as const)('routes a typed %s with %s delivery as one user instruction', async (decision, delivery, expected) => {
+    const request = makeRequest()
+    const options = [
+      { optionId: 'ok', name: 'Allow', decision: 'accept' as const },
+      {
+        optionId: 'no',
+        name: 'Reject',
+        decision,
+        label: decision === 'cancel' ? ('cancel' as const) : ('deny' as const)
+      }
+    ]
+    const toolCall = { ...request.toolCall, approvalPrompt: { options, denialDelivery: delivery } }
+    const onRespond = vi.fn()
+    render(<PermissionRequestComposer request={{ ...request, toolCall }} onRespond={onRespond} />)
+    const reason = screen.getByRole('textbox')
+    expect(screen.getByRole('button', { name: /^Deny/ })).toBeVisible()
+    fireEvent.change(reason, { target: { value: '  Only inspect  ' } })
+    fireEvent.keyDown(reason, { key: 'Enter' })
+    await waitFor(() =>
+      expect(onRespond).toHaveBeenCalledExactlyOnceWith({
+        match: request.match,
+        approved: false,
+        reason: 'Only inspect',
+        denialDelivery: expected,
+        updatedInput: { localPermissionOption: 'no' }
+      })
+    )
   })
 
   it('orders compact local permission options from deny to allow (matching built-in agents)', () => {
@@ -1222,7 +1463,7 @@ describe('PermissionRequestComposer', () => {
     expect(labelSpan).toHaveClass('line-clamp-2', 'min-w-0', '[overflow-wrap:anywhere]')
   })
 
-  it('always stacks parameterized rules even when target text is short (ls)', () => {
+  it('keeps short parameterized rules inline when the buttons fit', () => {
     const request = makeRequest({
       approvalOptions: [
         { optionId: 'accept', decision: 'accept', label: 'allow', name: 'Allow' },
@@ -1240,15 +1481,15 @@ describe('PermissionRequestComposer', () => {
     render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
 
     const actions = screen.getByTestId('permission-actions')
-    expect(actions).toHaveAttribute('data-layout', 'stacked')
+    expect(actions).toHaveAttribute('data-layout', 'inline')
     expect(
       within(actions)
         .getAllByRole('button')
         .map((button) => button.textContent?.replace(/\s+/g, ' ').trim())
-    ).toEqual(['AllowEnter', '始终允许：ls', 'DenyEsc'])
+    ).toEqual(['DenyEsc', '始终允许：ls', 'AllowEnter'])
   })
 
-  it('switches standard verb actions from inline to stacked via ResizeObserver when the container narrows', () => {
+  it.each([false, true])('fits local approval actions to the available width (command rule: %s)', (withCommand) => {
     let observedWidth = 640
     let observerCallback: ResizeObserverCallback | undefined
 
@@ -1269,21 +1510,36 @@ describe('PermissionRequestComposer', () => {
     vi.stubGlobal('ResizeObserver', MockResizeObserver)
     try {
       const request = makeRequest({
-        approvalOptions: [
-          { optionId: 'accept', decision: 'accept', label: 'allow', name: 'Allow' },
-          {
-            optionId: 'acceptForSession',
-            decision: 'acceptForSession',
-            label: 'allow_session',
-            name: 'Allow for session'
-          },
-          { optionId: 'decline', decision: 'decline', label: 'deny', name: 'Deny' },
-          { optionId: 'cancel', decision: 'cancel', label: 'cancel', name: 'Cancel' }
-        ]
+        approvalOptions: withCommand
+          ? [
+              { optionId: 'accept', decision: 'accept', label: 'allow', name: 'Allow' },
+              {
+                optionId: 'rule',
+                decision: 'acceptAlways',
+                label: 'allow_always_target',
+                labelTarget: 'git worktree prune --verbose',
+                name: 'Always allow this command'
+              },
+              { optionId: 'cancel', decision: 'cancel', label: 'cancel', name: 'Cancel' }
+            ]
+          : [
+              { optionId: 'accept', decision: 'accept', label: 'allow', name: 'Allow' },
+              {
+                optionId: 'acceptForSession',
+                decision: 'acceptForSession',
+                label: 'allow_session',
+                name: 'Allow for session'
+              },
+              { optionId: 'decline', decision: 'decline', label: 'deny', name: 'Deny' },
+              { optionId: 'cancel', decision: 'cancel', label: 'cancel', name: 'Cancel' }
+            ]
       })
 
       render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
       const actions = screen.getByTestId('permission-actions')
+      act(() => {
+        observerCallback?.([], {} as ResizeObserver)
+      })
       expect(actions).toHaveAttribute('data-layout', 'inline')
 
       observedWidth = 260

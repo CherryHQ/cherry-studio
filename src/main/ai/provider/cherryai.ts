@@ -28,7 +28,7 @@ export interface SignatureOptions {
   method: string
   path: string
   query?: string
-  body?: string | Record<string, unknown>
+  body?: string | Uint8Array | Record<string, unknown>
 }
 
 export interface SignatureHeaders {
@@ -70,15 +70,16 @@ export class SignatureClient {
     const { method, path, query = '', body = '' } = options
     const timestamp = Math.floor(Date.now() / 1000).toString()
 
-    let bodyString = ''
-    if (body) {
-      bodyString = typeof body === 'object' ? JSON.stringify(body) : body.toString()
-    }
-
-    const signatureString = [method.toUpperCase(), path, query, this.clientId, timestamp, bodyString].join('\n')
+    const prefix = [method.toUpperCase(), path, query, this.clientId, timestamp].join('\n') + '\n'
 
     const hmac = createHmac('sha256', this.clientSecret)
-    hmac.update(signatureString)
+    hmac.update(prefix)
+    if (body instanceof Uint8Array) {
+      // Hash raw wire bytes directly so compressed request bodies match server HMAC checks.
+      hmac.update(body)
+    } else if (body) {
+      hmac.update(typeof body === 'object' ? JSON.stringify(body) : body.toString())
+    }
     const signature = hmac.digest('hex')
 
     return {

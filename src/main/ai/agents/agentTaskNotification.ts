@@ -1,37 +1,45 @@
 import { application } from '@application'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
-import { jobService } from '@data/services/JobService'
 import { t } from '@main/i18n'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
+import type { AgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
 
-import type { AgentTaskOutput } from './runAgentTask'
+// No default branch: a new run status must decide here whether it notifies.
+function notifiedStatus(status: AgentTaskRunStatus): 'succeeded' | 'failed' | 'cancelled' | 'interrupted' | null {
+  switch (status) {
+    case 'completed':
+      return 'succeeded'
+    case 'failed':
+    case 'cancelled':
+    case 'interrupted':
+      return status
+    // Skipped, coalesced and missed runs stay quiet; queued and running ones have not settled.
+    case 'skipped':
+    case 'coalesced':
+    case 'missed':
+    case 'queued':
+    case 'running':
+      return null
+  }
+}
 
-export async function publishScheduledTaskResult(jobId: string): Promise<boolean> {
-  const job = jobService.getById(jobId)
-  if (!job?.scheduleId || !job.finishedAt || !['completed', 'failed', 'cancelled'].includes(job.status)) return false
-  if (job.status === 'completed' && (job.output as AgentTaskOutput | null)?.kind !== 'executed') return false
-  const schedule = jobScheduleService.getById(job.scheduleId)
+export async function publishScheduledTaskResult(runId: string): Promise<boolean> {
+  const run = agentTaskRunService.getById(runId)
+  const status = run && notifiedStatus(run.status)
+  if (!run || !status || run.finishedAt === null) return false
+  const schedule = jobScheduleService.getById(run.taskId)
   if (!schedule) return false
-  const finishedAt = Date.parse(job.finishedAt)
   return application.get('NotificationService').publishTaskResult({
-    resultId: job.id,
+    resultId: run.id,
     source: 'scheduled-task',
-    status:
-      job.status === 'completed'
-        ? 'succeeded'
-        : job.metadata.taskResultStatus === 'cancelled' || job.metadata.taskResultStatus === 'interrupted'
-          ? job.metadata.taskResultStatus
-          : job.status === 'failed'
-            ? 'failed'
-            : job.cancelRequested
-              ? 'cancelled'
-              : 'interrupted',
+    status,
     name: schedule.name || t('notification.result.failed'),
-    finishedAt,
-    ...(job.startedAt ? { durationMs: Math.max(0, finishedAt - Date.parse(job.startedAt)) } : {}),
-    ...(job.error
-      ? { errorSummary: toExecutionFailure({ name: null, stack: null, message: job.error.message }).message }
+    finishedAt: run.finishedAt,
+    ...(run.startedAt !== null ? { durationMs: Math.max(0, run.finishedAt - run.startedAt) } : {}),
+    ...(run.reason
+      ? { errorSummary: toExecutionFailure({ name: null, stack: null, message: run.reason }).message }
       : {}),
-    target: { kind: 'scheduled-task', taskId: job.scheduleId, runId: job.id }
+    target: { kind: 'scheduled-task', taskId: run.taskId, runId: run.id }
   })
 }

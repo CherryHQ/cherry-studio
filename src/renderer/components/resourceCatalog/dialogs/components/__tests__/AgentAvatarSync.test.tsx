@@ -9,10 +9,10 @@ import { renderAgentEntityIcon } from '@renderer/components/chat/resourceList/ba
 import { AgentAvatarPicker } from '@renderer/components/resourceCatalog/dialogs/components/AgentAvatarPicker'
 import { useAgent, useAgents } from '@renderer/hooks/agent/useAgent'
 import { ipcApi } from '@renderer/ipc'
-import { getAgentAvatar, getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
+import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { DataApiDataChangeEffect, GetMethodApiPaths } from '@shared/data/api/types'
-import { tagCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
+import { deriveCherryIpAvatar, parseCherryIpAvatarSpec, tagCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 // Exercise the REAL useDataApi / SWR cache invalidation + useDataChange wiring.
 vi.unmock('@data/hooks/useDataApi')
@@ -109,11 +109,18 @@ describe('Agent avatar change sync across profile pane, task list, and chat box'
     vi.restoreAllMocks()
   })
 
+  function derivedAvatarSelector() {
+    const { outfit, color } = parseCherryIpAvatarSpec(deriveCherryIpAvatar(agentRecord.id))!
+    return `[data-cherry-ip-outfit="${outfit}"][data-cherry-ip-color="${color}"]`
+  }
+
   function Harness({ children }: { children?: ReactNode }) {
     const { agent } = useAgent(agentRecord.id)
     const { agents } = useAgents()
     const listAgent = agents.find((a) => a.id === agentRecord.id)
-    const chatAvatar = agent ? getAgentAvatarFromConfiguration(agent.configuration, agent.avatarSrc) : undefined
+    const chatAvatar = agent
+      ? getAgentAvatarFromConfiguration(agent.configuration, agent.avatarSrc, agent.id)
+      : undefined
 
     return (
       <div>
@@ -121,7 +128,7 @@ describe('Agent avatar change sync across profile pane, task list, and chat box'
           {agent ? (
             <AgentAvatarPicker
               agentId={agent.id}
-              emoji={getAgentAvatar(agent.configuration?.avatar)}
+              emoji={getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)}
               avatarSrc={agent.avatarSrc}
               ariaLabel="Change Avatar"
               portalContainer={null}
@@ -145,11 +152,11 @@ describe('Agent avatar change sync across profile pane, task list, and chat box'
       </SWRConfig>
     )
 
-    // Initial state: all three surfaces show default "sprout"
+    // Initial state: the untouched default "sprout" shows the same ID-derived avatar on all three surfaces
     await waitFor(() => {
-      expect(screen.getByTestId('profile-pane').querySelector('[data-cherry-ip-outfit="sprout"]')).not.toBeNull()
-      expect(screen.getByTestId('task-list').querySelector('[data-cherry-ip-outfit="sprout"]')).not.toBeNull()
-      expect(screen.getByTestId('chat-box').querySelector('[data-cherry-ip-outfit="sprout"]')).not.toBeNull()
+      expect(screen.getByTestId('profile-pane').querySelector(derivedAvatarSelector())).not.toBeNull()
+      expect(screen.getByTestId('task-list').querySelector(derivedAvatarSelector())).not.toBeNull()
+      expect(screen.getByTestId('chat-box').querySelector(derivedAvatarSelector())).not.toBeNull()
     })
 
     // 1st change: click color swatch "Cobalt" (keeps popover open), then switch shape to "Splash"
@@ -226,8 +233,8 @@ describe('Agent avatar change sync across profile pane, task list, and chat box'
     )
 
     await waitFor(() => {
-      expect(screen.getByTestId('task-list').querySelector('[data-cherry-ip-outfit="sprout"]')).not.toBeNull()
-      expect(screen.getByTestId('chat-box').querySelector('[data-cherry-ip-outfit="sprout"]')).not.toBeNull()
+      expect(screen.getByTestId('task-list').querySelector(derivedAvatarSelector())).not.toBeNull()
+      expect(screen.getByTestId('chat-box').querySelector(derivedAvatarSelector())).not.toBeNull()
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Change Avatar' }))

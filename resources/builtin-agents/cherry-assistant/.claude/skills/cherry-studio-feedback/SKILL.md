@@ -10,8 +10,8 @@ description: Use when Cherry Studio 用户希望报告、提交或整理 BUG、U
 ## 准备草稿
 
 1. 复用对话中已知的实际结果、期望结果、复现步骤和影响，整理为一段简洁的问题描述。仅追问会实质改变描述的缺失信息。
-2. 仅在用户批准且问题确实需要诊断信息时调用 `mcp__assistant__diagnose`。用户拒绝、工具失败或不需要诊断时，仍使用现有内容继续准备草稿。
-3. 仅在 Cherry Studio 内有实时交互用户时，调用完全限定的草稿工具。渠道或其他 headless 会话不得调用，直接执行第 5 步：
+2. 仅在当前会话有诊断工具、用户批准且确实需要诊断信息时才使用它。用户拒绝、工具失败或不需要诊断时，仍使用现有内容继续准备草稿。
+3. 仅在 Cherry Studio 内有实时交互用户且提供了草稿工具时，调用完全限定的草稿工具。渠道或其他 headless 会话不得调用，直接执行第 5 步：
 
    ```text
    mcp__assistant__prepare_diagnostic_report({ description })

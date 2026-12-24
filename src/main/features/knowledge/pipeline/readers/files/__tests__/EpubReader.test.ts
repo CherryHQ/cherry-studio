@@ -27,9 +27,7 @@ vi.mock('epub', () => ({
       language: 'en'
     }
 
-    constructor(buffer: Buffer) {
-      void buffer
-    }
+    constructor(_buffer: Buffer) {}
 
     async parse() {
       return await parseMock()

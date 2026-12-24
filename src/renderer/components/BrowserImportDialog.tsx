@@ -161,8 +161,8 @@ function BrowserImportContent({
 
   return (
     <>
-      <DialogHeader className="text-start">
-        <DialogTitle className="pe-6 leading-snug">{t('settings.browser.import')}</DialogTitle>
+      <DialogHeader>
+        <DialogTitle>{t('settings.browser.import')}</DialogTitle>
         <DialogDescription className="leading-relaxed">
           {t(
             result

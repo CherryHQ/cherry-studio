@@ -127,6 +127,8 @@ describe('startAgentSessionRun — per-topic dispatch serialization', () => {
       sessionId: 's',
       userParts: [text('scheduled')],
       listeners: [primary],
+      headless: true,
+      autoApproveHeadlessTools: true,
       trustedNotifyChannels
     })
     await flush()
@@ -136,11 +138,43 @@ describe('startAgentSessionRun — per-topic dispatch serialization', () => {
       { topicId: string },
       unknown
     ]
+    expect(request).toMatchObject({ headless: true })
     expect(request).not.toHaveProperty('trustedNotifyChannels')
-    expect(authority).toEqual({ trustedNotifyChannels })
+    expect(request).not.toHaveProperty('autoApproveHeadlessTools')
+    expect(authority).toEqual({ trustedNotifyChannels, autoApproveHeadlessTools: true })
 
     prepareResolvers[0]()
     await run
+  })
+
+  it.each([
+    { mode: 'inherited', options: {} },
+    { mode: 'explicit', options: { permissionModeOverride: 'default' as const } }
+  ])('does not grant tool auto-approval to a headless channel with $mode permissions', async ({ options }) => {
+    const run = startAgentSessionRun({
+      sessionId: 'channel',
+      userParts: [text('channel message')],
+      listeners: [listener('channel')],
+      headless: true,
+      ...options
+    })
+    await flush()
+    prepareResolvers[0]()
+    await run
+
+    const [, request, authority] = prepareDispatchMock.mock.calls[0] as unknown as [
+      StreamListener,
+      { topicId: string },
+      unknown
+    ]
+    expect(request).toMatchObject({ headless: true })
+    expect(request).not.toHaveProperty('autoApproveHeadlessTools')
+    expect(authority).not.toHaveProperty('autoApproveHeadlessTools')
+    if ('permissionModeOverride' in options) {
+      expect(authority).toHaveProperty('permissionModeOverride', 'default')
+    } else {
+      expect(authority).not.toHaveProperty('permissionModeOverride')
+    }
   })
 
   it('returns busy before preparing a task turn', async () => {

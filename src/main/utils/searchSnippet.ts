@@ -1,4 +1,5 @@
 import { buildKeywordRegexes, type KeywordMatchMode } from '@shared/utils/keywordSearch'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 const SEARCH_SNIPPET_CONTEXT_LINES = 1
 const SEARCH_SNIPPET_MAX_LINES = 12
@@ -9,7 +10,10 @@ const SEARCH_SNIPPET_MAX_LINE_FRAGMENTS = 3
 const EMAIL_AUTOLINK_REGEX =
   /<([0-9][\w.#$%&'*+/=?^`{|}~-]*@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)>/gi
 
+const MARKDOWN_SYNTAX_CHAR_REGEX = /[`[*#<]/
+
 export function stripMarkdownFormatting(text: string) {
+  if (!MARKDOWN_SYNTAX_CHAR_REGEX.test(text)) return text
   return text
     .replace(/```(?:[^\n]*\n)?([\s\S]*?)```/g, '$1')
     .replace(/!\[(.*?)\]\((.*?)\)/g, '$1')
@@ -55,12 +59,12 @@ function buildLineSnippet(line: string, regexes: RegExp[]) {
   }
 
   if (matchRanges.length === 0) {
-    return `${line.slice(0, SEARCH_SNIPPET_MAX_LINE_LENGTH)}...`
+    return `${line.slice(0, clampSurrogateBoundary(line, SEARCH_SNIPPET_MAX_LINE_LENGTH))}...`
   }
 
   const expandedRanges: Array<[number, number]> = matchRanges.map(([start, end]) => [
-    Math.max(0, start - SEARCH_SNIPPET_LINE_FRAGMENT_RADIUS),
-    Math.min(line.length, end + SEARCH_SNIPPET_LINE_FRAGMENT_RADIUS)
+    clampSurrogateBoundary(line, Math.max(0, start - SEARCH_SNIPPET_LINE_FRAGMENT_RADIUS)),
+    clampSurrogateBoundary(line, Math.min(line.length, end + SEARCH_SNIPPET_LINE_FRAGMENT_RADIUS))
   ])
   const mergedRanges = mergeRanges(expandedRanges)
   const limitedRanges = mergedRanges.slice(0, SEARCH_SNIPPET_MAX_LINE_FRAGMENTS)
@@ -76,7 +80,7 @@ function buildLineSnippet(line: string, regexes: RegExp[]) {
     result = `${result}...`
   }
   if (result.length > SEARCH_SNIPPET_MAX_LINE_LENGTH) {
-    result = `${result.slice(0, SEARCH_SNIPPET_MAX_LINE_LENGTH)}...`
+    result = `${result.slice(0, clampSurrogateBoundary(result, SEARCH_SNIPPET_MAX_LINE_LENGTH))}...`
   }
   return result
 }
@@ -89,7 +93,13 @@ export function buildSearchSnippet(text: string, terms: string[], matchMode: Key
   }
 
   const nonEmptyTerms = terms.filter((term) => term.length > 0)
-  const preserveAngleBrackets = nonEmptyTerms.some((term) => /[<>]/.test(term))
+  const loweredTerms = nonEmptyTerms.map((term) => term.toLowerCase())
+  // Preserve brackets for an address queried with a bracket on either side; a comparison
+  // operator in an unrelated term must not block unwrapping other autolinks.
+  const isBracketedInQuery = (email: string) => {
+    const loweredEmail = email.toLowerCase()
+    return loweredTerms.some((term) => term.includes(`<${loweredEmail}`) || term.includes(`${loweredEmail}>`))
+  }
   const regexes = buildKeywordRegexes(nonEmptyTerms, { matchMode, flags: 'gi' })
   const matchedLineIndexes: number[] = []
 
@@ -136,7 +146,9 @@ export function buildSearchSnippet(text: string, terms: string[], matchMode: Key
         truncated = true
         break
       }
-      const line = preserveAngleBrackets ? lines[i] : lines[i].replace(EMAIL_AUTOLINK_REGEX, '$1')
+      const line = lines[i].replace(EMAIL_AUTOLINK_REGEX, (autolink: string, email: string) =>
+        isBracketedInQuery(email) ? autolink : email
+      )
       outputLines.push(buildLineSnippet(line, regexes))
     }
     if (truncated) {

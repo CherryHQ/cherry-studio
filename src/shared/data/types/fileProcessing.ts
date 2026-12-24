@@ -34,6 +34,12 @@ export type FileProcessingOutputTarget = z.infer<typeof FileProcessingOutputTarg
 export const FileProcessingTaskIdSchema = z.string().min(1).brand<'FileProcessingTaskId'>()
 export type FileProcessingTaskId = z.infer<typeof FileProcessingTaskIdSchema>
 
+export const FILE_PROCESSING_ERROR_CODES = ['local_ocr_model_not_downloaded'] as const
+export const FileProcessingErrorCodeSchema = z.enum(FILE_PROCESSING_ERROR_CODES)
+export type FileProcessingErrorCode = z.infer<typeof FileProcessingErrorCodeSchema>
+export const FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED: FileProcessingErrorCode =
+  'local_ocr_model_not_downloaded'
+
 const fileProcessingTaskFields = {
   id: FileProcessingTaskIdSchema,
   feature: z.enum(FILE_PROCESSOR_FEATURES),
@@ -53,7 +59,14 @@ export const FileProcessingTaskSchema = z.discriminatedUnion('status', [
   z
     .object({ ...fileProcessingTaskFields, status: z.literal('completed'), artifact: FileProcessingArtifactSchema })
     .strict(),
-  z.object({ ...fileProcessingTaskFields, status: z.literal('failed'), error: z.string() }).strict(),
+  z
+    .object({
+      ...fileProcessingTaskFields,
+      status: z.literal('failed'),
+      error: z.string(),
+      errorCode: FileProcessingErrorCodeSchema.optional()
+    })
+    .strict(),
   z.object({ ...fileProcessingTaskFields, status: z.literal('cancelled'), error: z.string() }).strict()
 ])
 export type FileProcessingTask = z.infer<typeof FileProcessingTaskSchema>

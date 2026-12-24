@@ -22,6 +22,7 @@ import {
 } from '../../../../../../main/ai/runtime/claudeCode/processExitDiagnostics'
 // Exercise the desktop serializer before rendering the Work error card.
 import { serializeError } from '../../../../../../main/ai/utils/serializeError'
+import { OAuthAuthenticationRequiredError } from '../../../../../../main/services/oauth/errors'
 import { useMessageErrorActions } from '../../hooks/useMessageErrorActions'
 import type { MessageListActions, MessageListItem } from '../../types'
 
@@ -212,6 +213,163 @@ describe('ErrorBlock', () => {
     expect(settingsButton).toBeVisible()
     await user.click(settingsButton)
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+  })
+
+  it.each([
+    'Input token count exceeds the maximum of 4096 tokens',
+    'Maximum context length is 8192 tokens. You requested 9000 tokens.',
+    'Prompt is too long'
+  ])('shows the provider restriction without HTTP 400 reset advice for %s', (detail) => {
+    mocks.translations.set('error.diagnosis.context_length', enUS['error.diagnosis.context_length'])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://example.com/v1/responses',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message: detail } })
+      })
+    )
+
+    render(<ErrorBlock partId="part-1" error={error} message={message} />)
+
+    expect(
+      screen.getByText(
+        'The provider rejected this request because it exceeds the input or context limit. Shorten the input or start a new chat.'
+      )
+    ).toBeVisible()
+    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+    expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+  })
+
+  const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+  const codexLogin = new OAuthAuthenticationRequiredError(OPENAI_CODEX_PROVIDER_ID)
+  const signInHeading = enUS['error.chat.provider_sign_in_required'].replace('{{provider}}', 'OpenAI Codex')
+
+  it('shows the full Pi OAuth quote and opens the reporting provider settings', async () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+    mocks.translations.set(OPENAI_CODEX_PROVIDER_ID, 'OpenAI Codex')
+    const detail = `${piRefusal}: downstream ${codexLogin.message}`
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { type: 'invalid_request_error', message: detail } })
+      })
+    )
+    const model = { id: 'gpt-4o-mini', name: 'GPT-4o mini', provider: 'aimock' }
+
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error', model }} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+    expect(screen.getByText(enUS['error.http.400'], { exact: false })).toBeVisible()
+    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+    expect(screen.queryByText(signInHeading)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=aimock')
+  })
+
+  it('opens Codex settings for a direct OAuth failure', async () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.translations.set(OPENAI_CODEX_PROVIDER_ID, 'OpenAI Codex')
+
+    render(<ErrorBlock partId="part-1" error={serializeError(codexLogin)} message={message} />)
+
+    expect(screen.getByText(signInHeading)).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai-codex')
+  })
+
+  it.each([
+    ['invalid_api_key', 'invalid api key', 'error.diagnosis.auth', 'en-US', 'APICallError'],
+    ['rate_limit_exceeded', 'rate limit exceeded', 'error.diagnosis.rate_limit', 'en-US', 'APICallError'],
+    ['invalid_api_key', 'rate limit exceeded', 'error.diagnosis.auth', 'en-US', 'APICallError'],
+    ['invalid_api_key', 'invalid api key', 'error.diagnosis.auth', 'zh-CN', 'plain'],
+    ['rate_limit_exceeded', 'rate limit exceeded', 'error.diagnosis.rate_limit', 'zh-CN', 'plain']
+  ] as const)(
+    'shows %s recovery for a Pi relay of %s (%s, %s, %s) without HTTP 400 reset advice',
+    async (code, downstream, heading, language, source) => {
+      const navigateErrorTarget = vi.fn()
+      mocks.actions = { navigateErrorTarget }
+      const catalog = language === 'en-US' ? enUS : zhCN
+      mocks.language = language
+      mocks.translations = new Map(Object.entries(catalog))
+      mocks.translations.set('HTTP 400', catalog['error.http.400'])
+      const detail = `${piRefusal}: downstream ${downstream}`
+      const error = serializeError(
+        source === 'APICallError'
+          ? new APICallError({
+              message: 'Bad Request',
+              url: 'https://gateway.example.com',
+              requestBodyValues: {},
+              statusCode: 400,
+              responseBody: JSON.stringify({ error: { code, message: detail } })
+            })
+          : { status: 400, code, message: detail }
+      )
+      render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+      expect(screen.getByText(catalog[heading])).toBeVisible()
+      expect(screen.getByText(detail, { exact: false })).toBeVisible()
+      expect(screen.queryByText(catalog['error.diagnosis.bad_request'])).not.toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.http.400'], { exact: false })).not.toBeInTheDocument()
+      if (code === 'invalid_api_key') {
+        const settings = screen.getByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })
+        expect(settings).toBeVisible()
+        await userEvent.setup().click(settings)
+        expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=openai')
+      }
+    }
+  )
+
+  function providerBadRequest(detail: string) {
+    return serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { type: 'invalid_request_error', message: detail } })
+      })
+    )
+  }
+
+  it.each([`${piRefusal}: downstream rate limit exceeded`, `${piRefusal}: downstream invalid api key`])(
+    'keeps HTTP 400 guidance for a Pi relay without a structured code: %s',
+    (detail) => {
+      const heading = 'error.diagnosis.bad_request'
+      mocks.translations.set(heading, enUS[heading])
+      mocks.translations.set('HTTP 400', enUS['error.http.400'])
+      const error = providerBadRequest(detail)
+
+      render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+      expect(screen.getByText(enUS['error.http.400'], { exact: false })).toBeVisible()
+      expect(screen.getByText(detail, { exact: false })).toBeVisible()
+      expect(screen.getByText(enUS[heading])).toBeVisible()
+    }
+  )
+
+  it.each([
+    ['rate_limit exceeded', 'error.diagnosis.rate_limit'],
+    ['Invalid API key', 'error.diagnosis.auth']
+  ] as const)('shows direct provider guidance without HTTP 400 reset advice for %s', (detail, heading) => {
+    mocks.translations.set(heading, enUS[heading])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+    const error = providerBadRequest(detail)
+
+    render(<ErrorBlock partId="part-1" error={error} message={message} />)
+
+    expect(screen.getByText(enUS[heading])).toBeVisible()
+    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+    expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
   })
 
   it.each([
@@ -542,6 +700,38 @@ required service tier.`
     expect(screen.queryByRole('button', { name: catalog['error.diagnosis.ai_button'] })).not.toBeInTheDocument()
   })
 
+  const incompleteMessage = 'Incomplete response returned, reason: max_output_tokens'
+
+  it.each(['saved', 'tagged'])('keeps raw Work truncation in details only (%s)', async (source) => {
+    const openErrorDetail = vi.fn()
+    mocks.actions = { openErrorDetail, diagnoseMessageError: vi.fn(), navigateErrorTarget: vi.fn() }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys.add('error.output_token_limit_reached')
+    const error: SerializedError = { ...unknownError, message: incompleteMessage }
+    if (source === 'tagged') error.i18nKey = 'output_token_limit_reached'
+    const { container } = render(
+      <ErrorBlock partId="part" error={error} message={{ ...message, topicId: 'agent-session:s1', status: 'error' }} />
+    )
+    expect(container).not.toHaveTextContent(incompleteMessage)
+    expect(container).not.toHaveTextContent(enUS['error.diagnosis.unknown'])
+    expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+    await userEvent.setup().click(screen.getByText(enUS['error.output_token_limit_reached']))
+    expect(openErrorDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.objectContaining({ message: incompleteMessage }) })
+    )
+  })
+
+  it.each([
+    ['topic-1', incompleteMessage, 'error.diagnosis.unknown'],
+    ['agent-session:s1', 'Invalid API key', 'error.diagnosis.auth'],
+    ['agent-session:s1', 'fetch failed', 'error.diagnosis.network']
+  ])('preserves the existing heading for %s / %s', (topicId, text, heading) => {
+    mocks.i18nKeys.add('error.output_token_limit_reached')
+    render(<ErrorBlock partId="part" error={{ ...unknownError, message: text }} message={{ ...message, topicId }} />)
+    expect(screen.getByText(heading)).toBeInTheDocument()
+  })
+
   it('renders a known app-owned i18nKey without AI diagnosis', () => {
     const i18nKey = 'tool_call_limit_reached'
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
@@ -564,6 +754,30 @@ required service tier.`
 
     expect(screen.getByText(`error.${i18nKey}`)).toBeInTheDocument()
     expect(diagnoseMessageError).not.toHaveBeenCalled()
+  })
+
+  it.each([enUS, zhCN])('explains invalid request headers without blaming a specific credential', (catalog) => {
+    const key = 'error.provider_request_headers_invalid'
+    mocks.translations = new Map(Object.entries(catalog))
+    mocks.i18nKeys.add(key)
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'ProviderRequestHeadersError',
+          message:
+            'Cannot convert argument to a ByteString because the character at index 7 has a value of 38169 which is greater than 255.',
+          stack: null,
+          i18nKey: 'provider_request_headers_invalid'
+        }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText(catalog[key])).toBeVisible()
+    expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+    expect(screen.queryByText(catalog['error.diagnosis.auth'])).not.toBeInTheDocument()
   })
 
   it.each([enUS, zhCN])(
@@ -594,6 +808,58 @@ required service tier.`
       expect(diagnoseMessageError).not.toHaveBeenCalled()
     }
   )
+
+  it.each([
+    [enUS, 'durable_database_failed', 'no such table: durable_metadata'],
+    [zhCN, 'durable_database_failed', 'no such table: durable_metadata'],
+    [enUS, 'durable_sqlite_failed', 'SQL logic error'],
+    [zhCN, 'durable_sqlite_failed', 'SQL logic error']
+  ] as const)('shows a local database failure without storage or provider advice', (catalog, i18nKey, detail) => {
+    const key = `error.${i18nKey}` as const
+    mocks.translations = new Map(Object.entries(catalog))
+    mocks.i18nKeys.add(key)
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'Error',
+          message: `Could not initialize the work session database at "/tmp/store.sqlite": ${detail}`,
+          cause: `Error: ${detail}`,
+          stack: null,
+          i18nKey
+        }}
+        message={message}
+      />
+    )
+    expect(screen.getAllByText(catalog[key])).toHaveLength(1)
+    expect(catalog[key]).not.toMatch(/disk space|folder permissions|磁盘空间|文件夹权限/i)
+    expect(screen.queryByText(catalog['error.durable_storage_failed'])).not.toBeInTheDocument()
+    expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+    expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
+  })
+
+  it('names the missing reference and Work session in a local persistence error', () => {
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys = new Set(mocks.translations.keys())
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        message={message}
+        error={{
+          name: 'DataApiError',
+          message: 'Failed to save',
+          stack: null,
+          errorSource: 'local',
+          i18nKey: 'turn.persist_failed',
+          detailI18nKey: 'turn.persist_missing_reference',
+          detailI18nValues: { resource: 'Model', id: 'custom::model', sessionId: 'session-1' }
+        }}
+      />
+    )
+    expect(screen.getByText(enUS['error.turn.persist_failed'])).toBeInTheDocument()
+    expect(screen.getByText(/Model.*custom::model.*session-1/)).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.unknown'])).not.toBeInTheDocument()
+  })
 
   it('renders actionable Claude Code session-bus guidance without AI diagnosis', () => {
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
@@ -626,7 +892,7 @@ required service tier.`
       <ErrorBlock partId="message-1-part-0" error={{ name: 'Error', message: 'boom', stack: null }} message={message} />
     )
 
-    expect(screen.queryByLabelText('close')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'common.close' })).toBeNull()
     expect(screen.queryByText('common.detail')).toBeNull()
   })
 
@@ -741,6 +1007,39 @@ required service tier.`
 
     expect(screen.getByText('error.diagnosis.rate_limit')).toBeInTheDocument()
     expect(screen.getByText(GO_TO_SETTINGS_LABEL)).toBeInTheDocument()
+  })
+
+  const providerMessage = 'Provider billing quota exhausted.'
+
+  it.each<[string, SerializedError]>([
+    [
+      'stream',
+      {
+        ...serializeError({ code: 400, type: 'insufficient_quota', message: providerMessage }),
+        streamStage: 'response-stream'
+      }
+    ],
+    [
+      'request',
+      serializeError(
+        new APICallError({
+          message: 'Bad Request',
+          url: 'https://gateway.example.com/v1/chat/completions',
+          requestBodyValues: {},
+          statusCode: 400,
+          responseBody: JSON.stringify({ error: { type: 'insufficient_quota', message: providerMessage } })
+        })
+      )
+    ]
+  ])('omits generic HTTP 400 advice for quota (%s)', (_case, error) => {
+    mocks.translations.set('error.diagnosis.quota', enUS['error.diagnosis.quota'])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.quota'])).toBeVisible()
+    expect(screen.getByText(providerMessage, { exact: false })).toBeVisible()
+    expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
   })
 
   const lowCreditText =
@@ -1047,6 +1346,33 @@ required service tier.`
     expect(screen.queryByText(/Diagnostic reference:/)).not.toBeInTheDocument()
   })
 
+  // Known NTSTATUS exits must be readable without opening details; unknown exits stay numeric.
+  it.each([
+    [3221225501, '3221225501 (STATUS_ILLEGAL_INSTRUCTION)'],
+    [-1073741795, '-1073741795 (STATUS_ILLEGAL_INSTRUCTION)'],
+    [12345, '12345']
+  ])('shows safe inline exit status for code %s', (code, expected) => {
+    mocks.translations.set('error.claude_code_exit.code', enUS['error.claude_code_exit.code'])
+    const error = {
+      name: 'ClaudeCodeProcessExitError',
+      message: 'Untrusted error details',
+      stack: null,
+      claudeCodeExitCategory: 'unknown',
+      diagnosticReference: 'inline-ref',
+      processExitCode: code,
+      processExitStatusName: 'UNTRUSTED_LABEL'
+    }
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(
+      screen.getByText(
+        enUS['error.claude_code_exit.code'].replace('{{code}}', expected).replace('{{reference}}', 'inline-ref')
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/UNTRUSTED_LABEL|Untrusted error details/)).toBeNull()
+    expect(error.processExitCode).toBe(code)
+  })
+
   it('does not treat an unknown exit category as a Claude Code diagnostic', async () => {
     const diagnoseMessageError = vi.fn().mockResolvedValue('diagnosed')
     mocks.actions = { diagnoseMessageError }
@@ -1140,7 +1466,7 @@ required service tier.`
       })
     )
 
-    fireEvent.click(screen.getByLabelText('close'))
+    fireEvent.click(screen.getByRole('button', { name: 'common.close' }))
     await waitFor(() =>
       expect(removeMessageErrorPart).toHaveBeenCalledWith({
         messageId: 'message-1',
@@ -1225,6 +1551,7 @@ required service tier.`
   it('shows a neutral diagnosis and the provider message when a sign-in refusal carries no identity', () => {
     mocks.actions = { navigateErrorTarget: vi.fn() }
     mocks.translations.set('error.diagnosis.unknown', enUS['error.diagnosis.unknown'])
+    mocks.translations.set('error.diagnosis.stream', enUS['error.diagnosis.stream'])
 
     render(
       <ErrorBlock
@@ -1240,8 +1567,84 @@ required service tier.`
     )
 
     expect(screen.getByText(enUS['error.diagnosis.unknown'])).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.stream'])).not.toBeInTheDocument()
     expect(screen.getByText('Sign in to Cherry AI to use this model')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+  })
+
+  describe('DashScope errors', () => {
+    function renderRejection(detail: string, source: 'Work' | 'Chat' = 'Work') {
+      mocks.actions = { navigateErrorTarget: vi.fn() }
+      for (const key of [
+        'error.diagnosis.content',
+        'error.diagnosis.bad_request',
+        'error.diagnosis.go_to_settings'
+      ] as const) {
+        mocks.translations.set(key, enUS[key])
+      }
+      mocks.translations.set('HTTP 400', enUS['error.http.400'])
+      const model = { id: 'qwen4-max', name: 'Qwen4 Max', provider: 'dashscope' }
+      const error = { message: detail, type: 'invalid_request_error', code: 'bad_request' }
+      const rejection =
+        source === 'Work'
+          ? new Error(`400: ${JSON.stringify({ message: detail, error })}`)
+          : new APICallError({
+              message: 'Bad Request',
+              url: 'https://provider.invalid',
+              requestBodyValues: {},
+              statusCode: 400,
+              responseBody: JSON.stringify({ error })
+            })
+      render(<ErrorBlock partId="message-1-part-0" error={serializeError(rejection)} message={{ ...message, model }} />)
+    }
+
+    it.each([
+      ['Work', ''],
+      ['Work', '\r\n\r\ndata: [DONE]'],
+      ['Chat', '\r\n\r\ndata: [DONE]']
+    ] as const)('shows moderation guidance without settings recovery for %s with suffix %j', (source, suffix) => {
+      const sentence = 'Input text data may contain inappropriate content.'
+      const code = 'data_inspection_failed'
+      const body = JSON.stringify({
+        error: { code, param: null, message: sentence, type: code },
+        id: 'chatcmpl-<redacted>'
+      })
+      const frame = `data: ${body}`
+      renderRejection(frame + suffix, source)
+
+      expect(screen.getByText(enUS['error.diagnosis.content'])).toBeVisible()
+      expect(screen.getByText(sentence)).toBeVisible()
+      expect(screen.queryByText(enUS['error.diagnosis.bad_request'])).not.toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+    })
+
+    it('keeps settings recovery for a non-moderation frame ending in DONE', () => {
+      renderRejection('data: {"error":{"message":"Invalid parameter: timeout"}}\r\n\r\ndata: [DONE]', 'Chat')
+
+      expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).toBeVisible()
+    })
+
+    it('keeps parameter recovery when only a previous attempt was moderated', () => {
+      const frame = {
+        error: { code: 'invalid_parameter', message: 'Invalid parameter: timeout' },
+        previousAttempt: { code: 'data_inspection_failed' }
+      }
+      renderRejection(`data: ${JSON.stringify(frame)}\r\n\r\ndata: [DONE]`, 'Chat')
+
+      expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).toBeVisible()
+    })
+
+    it('keeps settings recovery for an ordinary validation error', () => {
+      const detail = 'Invalid parameter: temperature'
+      renderRejection(detail)
+
+      expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+      expect(screen.getByText(detail, { exact: false })).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).toBeVisible()
+    })
   })
 
   it.each([
@@ -1364,6 +1767,81 @@ required service tier.`
     }
   )
 
+  it('shows SenseNova security rejection as content without bad-request or settings hints', () => {
+    const providerMessage = 'Inappropriate input/output rejected for security reasons'
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    mocks.translations.set('error.diagnosis.content', enUS['error.diagnosis.content'])
+    mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+    mocks.translations.set('error.diagnosis.go_to_settings', enUS['error.diagnosis.go_to_settings'])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://api.sensenova.example/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({
+          error: { message: providerMessage, type: 'invalid_request_error', code: '18' }
+        })
+      })
+    )
+
+    expect(error).toMatchObject({ statusCode: 400, providerErrorCategory: 'content', message: providerMessage })
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.content'], { exact: true })).toBeVisible()
+    expect(screen.getByText(providerMessage, { exact: true })).toBeVisible()
+    expect(screen.queryByText(enUS['error.diagnosis.bad_request'], { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['invalid_value', 'Inappropriate input/output rejected for security reasons'],
+    ['invalid_parameter', 'Input text data may contain inappropriate content.']
+  ] as const)(
+    'shows HTTP 400 parameter guidance and settings recovery when %s quotes a moderation sentence (%s)',
+    async (code, quotedSentence) => {
+      const user = userEvent.setup()
+      const navigateErrorTarget = vi.fn()
+      mocks.actions = { navigateErrorTarget }
+      mocks.translations.set('error.diagnosis.content', enUS['error.diagnosis.content'])
+      mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+      mocks.translations.set('error.diagnosis.go_to_settings', enUS['error.diagnosis.go_to_settings'])
+      mocks.translations.set('HTTP 400', enUS['error.http.400'])
+
+      const diagnostic = `Invalid value for 'response_format': "${quotedSentence}"`
+      const error = serializeError(
+        new APICallError({
+          message: 'Bad Request',
+          url: 'https://api.example.invalid/v1/chat/completions',
+          requestBodyValues: {},
+          statusCode: 400,
+          responseBody: JSON.stringify({
+            error: {
+              message: diagnostic,
+              type: 'invalid_request_error',
+              param: 'response_format',
+              code
+            }
+          })
+        })
+      )
+
+      expect(error).toMatchObject({ statusCode: 400, providerErrorCategory: 'bad_request', message: diagnostic })
+      render(<ErrorBlock partId={`message-quoted-${code}`} error={error} message={message} />)
+
+      expect(screen.getByText(enUS['error.diagnosis.bad_request'], { exact: true })).toBeVisible()
+      expect(screen.getByText(enUS['error.http.400'], { exact: false })).toBeVisible()
+      expect(screen.getByText(diagnostic, { exact: false })).toBeVisible()
+      expect(screen.queryByText(enUS['error.diagnosis.content'], { exact: true })).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+      expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+    }
+  )
+
   it('shows a gateway pool balance rejection with its retry instruction instead of network or recharge advice', () => {
     const providerMessage = 'No pool key with enough balance for this request. Retry shortly.'
     const rejection = `400: ${JSON.stringify({ error: { message: providerMessage, type: 'server_error', code: 'bad_request' } })}`
@@ -1394,6 +1872,153 @@ required service tier.`
     render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
     expect(screen.getByText(/Enable thinking or switch models.*reasoning_off_unsupported/)).toBeVisible()
     expect(screen.getByText(/this model cannot preserve/)).toBeVisible()
+  })
+
+  it.each(['cherryai-subscription', 'cherryai'])(
+    'hides provider settings for a %s fallback rejection',
+    (providerId) => {
+      mocks.actions = { navigateErrorTarget: vi.fn() }
+      mocks.translations = new Map(Object.entries(enUS))
+      const error = { name: 'AI_APICallError', message: 'Bad request', stack: null, statusCode: 400, providerId }
+      render(<ErrorBlock partId="part-1" error={error} message={message} />)
+      expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+    }
+  )
+
+  it('renders the managed fallback name as text for incomplete streams', () => {
+    mocks.actions = { navigateToRoute: vi.fn(), navigateErrorTarget: vi.fn() }
+    mocks.i18nKeys.add('error.missing_finish_reason')
+    mocks.translations = new Map(Object.entries(enUS))
+    const providerId = 'cherryai-subscription'
+    const error = {
+      name: 'MissingFinishReasonError',
+      message: 'Incomplete',
+      stack: null,
+      i18nKey: 'missing_finish_reason',
+      providerId
+    }
+    render(<ErrorBlock partId="part-1" error={error} message={message} />)
+    expect(screen.getByText(providerId)).toBeVisible()
+    expect(screen.queryByRole('button', { name: providerId })).not.toBeInTheDocument()
+  })
+
+  it('opens the full primary provider ID when the diagnostic context is truncated', async () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+    const provider = 'a'.repeat(129)
+    const error = {
+      name: 'AI_APICallError',
+      message: 'Bad request',
+      stack: null,
+      statusCode: 400,
+      executionFailure: { failure: { context: { providerId: provider.slice(0, 128) } } }
+    }
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={error}
+        message={{ ...message, model: { id: 'model', name: 'Model', provider } }}
+      />
+    )
+    await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith(`/settings/provider?id=${provider}`)
+  })
+
+  it.each([
+    ['primary', {}, 'custom'],
+    ['fallback', { providerId: 'backup' }, 'backup'],
+    [
+      'persisted fallback',
+      {
+        providerId: 'backup',
+        modelId: 'local',
+        executionFailure: { failure: { context: { providerId: 'backup', modelId: 'local' } } }
+      },
+      'backup'
+    ]
+  ] as const)(
+    'explains server tool configuration and opens the %s provider settings',
+    async (_, attribution, target) => {
+      const navigateErrorTarget = vi.fn()
+      mocks.actions = { navigateErrorTarget }
+      mocks.translations = new Map(Object.entries(enUS))
+      const detail = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+      const error = serializeError(
+        new APICallError({
+          message: detail,
+          statusCode: 400,
+          url: 'https://local.test/v1/chat/completions',
+          requestBodyValues: {},
+          responseBody: JSON.stringify({ error: { message: detail } })
+        })
+      )
+      render(
+        <ErrorBlock
+          partId="part-1"
+          error={{ ...error, ...attribution }}
+          message={{ ...message, model: { id: 'custom::model', name: 'Model', provider: 'custom' } }}
+        />
+      )
+      expect(screen.getByText(/turn off “Tool”/i)).toBeVisible()
+      expect(screen.getByText(detail, { exact: false })).toBeVisible()
+      await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+      expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith(`/settings/provider?id=${target}`)
+    }
+  )
+
+  it('uses the persisted provider for both the API key link and settings action', async () => {
+    const navigateToRoute = vi.fn()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateToRoute, navigateErrorTarget }
+    mocks.i18nKeys.add('error.chat.no_api_key')
+    mocks.translations.set('error.chat.no_api_key', enUS['error.chat.no_api_key'])
+    render(
+      <ErrorBlock
+        partId="part-1"
+        message={message}
+        error={{
+          name: 'Error',
+          stack: null,
+          message: 'Invalid API key',
+          statusCode: 401,
+          i18nKey: 'chat.no_api_key',
+          providerId: 'backup',
+          executionFailure: { failure: { context: { providerId: 'backup' } } }
+        }}
+      />
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'backup' }))
+    expect(navigateToRoute).toHaveBeenCalledWith({ path: '/settings/provider', query: { id: 'backup' } })
+    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=backup')
+  })
+
+  it.each([
+    ['network', '/settings/general'],
+    ['proxy', '/settings/general'],
+    ['region', '/settings/general'],
+    ['mcp', '/app/marketplace/mcp'],
+    ['knowledge', '/app/knowledge'],
+    ['content', null],
+    ['unknown', null]
+  ] as const)('preserves %s recovery on fallback failures', async (providerErrorCategory, target) => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    render(
+      <ErrorBlock
+        partId="part-1"
+        message={message}
+        error={{ ...unknownError, providerErrorCategory, providerId: 'backup' }}
+      />
+    )
+    if (!target) {
+      expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+      return
+    }
+    await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith(target)
   })
 
   it('explains a disabled Chat Completions endpoint and opens the rejected model provider settings', async () => {

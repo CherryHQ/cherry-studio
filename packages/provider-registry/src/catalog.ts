@@ -28,15 +28,15 @@ export const REGISTRY_SCHEMA_VERSION = 5
 export const REGISTRY_MIN_APP_VERSION = '2.2.4'
 
 /**
- * The three JSON data files this package emits (`packages/provider-registry/data/`).
+ * The JSON data files this package emits (`packages/provider-registry/data/`).
  * The canonical definition of what a full catalog consists of — consumed by the
  * app's loader-path resolution and by the remote updater's fetch loop.
  */
-export const REGISTRY_FILES = ['models.json', 'providers.json', 'provider-models.json'] as const
+export const REGISTRY_FILES = ['models.json', 'providers.json', 'provider-models.json', 'local-models.json'] as const
 export type RegistryFileName = (typeof REGISTRY_FILES)[number]
 
 /** Unsigned branch data permitted to shadow the bundle. Provider routing stays bundled. */
-export const REMOTE_REGISTRY_FILES = ['models.json', 'provider-models.json'] as const
+export const REMOTE_REGISTRY_FILES = ['models.json', 'provider-models.json', 'local-models.json'] as const
 export type RemoteRegistryFileName = (typeof REMOTE_REGISTRY_FILES)[number]
 
 /**

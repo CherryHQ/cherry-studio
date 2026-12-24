@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 
+import { BackgroundShellContext } from '../../../blocks/BackgroundShellContext'
+import { CompactLivePreviewContext } from '../../../hooks/useMessageDisclosureState'
 import { AgentToolsType } from '../../shared/agentToolTypes'
 import { AgentToolCallCard } from '../AgentToolCallCard'
 import { GlobTool } from '../GlobTool'
@@ -12,7 +14,8 @@ import { resolveCanonicalToolPresentation } from '../toolRendererRegistry'
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
   useOptionalMessageListActions: () => ({}),
-  useOptionalMessageListTopicId: () => undefined
+  useOptionalMessageListTopicId: () => undefined,
+  useOptionalMessageListUiSelectors: () => undefined
 }))
 
 vi.mock('@renderer/components/CodeViewer', () => ({
@@ -24,14 +27,11 @@ vi.mock('@renderer/components/CodeViewer', () => ({
 }))
 
 vi.mock('../AgentFileDiffView', () => ({
-  AgentFileDiffView: ({ filePath }: { filePath?: string }) => <div data-testid="agent-file-diff">{filePath}</div>
-}))
-
-vi.mock('../TerminalChrome', () => ({
-  TerminalContainer: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="terminal-container">{children}</div>
-  ),
-  TerminalMetadataBadges: () => null
+  AgentFileDiffView: ({ filePath, hunks }: { filePath?: string; hunks?: unknown[] }) => (
+    <div data-testid="agent-file-diff" data-hunks={JSON.stringify(hunks)}>
+      {filePath}
+    </div>
+  )
 }))
 
 vi.mock('../TerminalOutput', () => ({
@@ -60,6 +60,32 @@ vi.mock('react-i18next', () => ({
 }))
 
 describe('Core tool presenters (AC3, AC8, AC9)', () => {
+  it('expands a silent command without printing the Codex receipt', async () => {
+    const user = userEvent.setup()
+    render(
+      <AgentToolCallCard
+        toolCallId="silent"
+        toolName={AgentToolsType.Bash}
+        canonicalTool={{ kind: 'shell', command: 'true', terminal: { exitCode: 0 } }}
+        output={{ type: 'commandExecution', aggregatedOutput: '', exitCode: 0 }}
+        status="done"
+      />
+    )
+    await user.click(screen.getByRole('button', { name: /true/ }))
+    expect(screen.getByTestId('collapse-content-Bash')).toHaveTextContent(/^true$/)
+    expect(screen.queryByTestId('tool-command-preview')).not.toBeInTheDocument()
+  })
+
+  it('shows the first line when collapsed and preserves the exact multiline input on expand', async () => {
+    const user = userEvent.setup()
+    const command = 'echo "two  spaces"\necho done'
+    render(<AgentToolCallCard toolName={AgentToolsType.Bash} input={{ command }} status="done" />)
+    expect(screen.getByTestId('tool-command-preview').textContent).toBe('echo "two  spaces"…')
+    expect(screen.getByText('message.tools.status.success')).toBeVisible()
+    await user.click(screen.getByRole('button'))
+    expect(screen.getByTestId('collapse-content-Bash').textContent).toBe(command)
+  })
+
   it('AC3: keeps heavy viewers unmounted while Read, Edit, and Bash rows are collapsed', async () => {
     const user = userEvent.setup()
 
@@ -73,8 +99,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
       />
     )
     expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button'))
-    expect(await screen.findByTestId('code-viewer')).toHaveTextContent('const ok = true')
+    expect(screen.queryByRole('button')).toBeNull()
     unmount()
 
     const { unmount: unmountEdit } = render(
@@ -99,10 +124,153 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
         status="done"
       />
     )
+    expect(screen.queryByText('hello')).not.toBeInTheDocument()
     expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button'))
     const terminalOutputs = await screen.findAllByTestId('terminal-output')
-    expect(terminalOutputs.map((el) => el.textContent)).toContain('hello')
+    expect(terminalOutputs.map((el) => el.textContent)).toEqual(['hello'])
+    expect(within(screen.getByTestId('collapse-content-Bash')).getByText('echo hello')).toBeVisible()
+    expect(screen.queryByTestId('tool-command-preview')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button'))
+    expect(screen.getByTestId('tool-command-preview')).toHaveTextContent('echo hello')
+  })
+
+  it('keeps just six recent lines until expanded and honors collapse across updates', async () => {
+    const user = userEvent.setup()
+    const shell = (tail: string) => (
+      <AgentToolCallCard
+        toolCallId="live"
+        toolName={AgentToolsType.Bash}
+        input={{ command: 'pnpm test' }}
+        output={tail}
+        status="invoking"
+        isStreaming
+      />
+    )
+    const { rerender } = render(shell(''))
+    expect(screen.getByRole('button', { name: /pnpm test/ })).toHaveAttribute('aria-expanded', 'false')
+    const log = 'first\nb\nc\nd\ne\nf\nlast\n'
+    rerender(shell(log))
+    expect(screen.queryByText(/first/)).toBeNull()
+    expect(screen.getByText(/last/)).toBeVisible()
+    await user.click(screen.getByRole('button'))
+    expect(await screen.findByText(/first/)).toHaveAttribute('data-testid', 'terminal-output')
+    await user.click(screen.getByRole('button'))
+    rerender(shell(log + 'next'))
+    expect(screen.getByText(/next/)).toBeVisible()
+    expect(screen.queryByTestId('terminal-output')).toBeNull()
+  })
+
+  it('keeps a streaming Bash command single-line without the 6-line preview inside CompactLivePreviewContext', () => {
+    render(
+      <CompactLivePreviewContext value={true}>
+        <AgentToolCallCard
+          toolCallId="compact-live"
+          toolName={AgentToolsType.Bash}
+          input={{ command: 'pnpm test:renderer' }}
+          output={'line 1\nline 2\nline 3\nlast preview line\n'}
+          status="invoking"
+          isStreaming
+        />
+      </CompactLivePreviewContext>
+    )
+
+    expect(screen.getByTestId('tool-command-preview')).toHaveTextContent('pnpm test:renderer')
+    expect(screen.queryByText(/last preview line/)).toBeNull()
+    expect(screen.queryByTestId('terminal-output')).toBeNull()
+  })
+
+  it('keeps a background Bash row single-line outside compact previews', () => {
+    render(
+      <BackgroundShellContext value={new Set(['background-shell'])}>
+        <AgentToolCallCard
+          toolCallId="background-shell"
+          toolName={AgentToolsType.Bash}
+          input={{ command: 'git log -n 2 -S omit' }}
+          output={'line 1\nline 2\nlast preview line\n'}
+          status="invoking"
+          isStreaming
+        />
+      </BackgroundShellContext>
+    )
+
+    expect(screen.getByTestId('tool-command-preview')).toHaveTextContent('git log -n 2 -S omit')
+    expect(screen.getByText('message.tools.agent_background')).toBeVisible()
+    expect(screen.queryByText(/last preview line/)).toBeNull()
+    expect(screen.queryByTestId('terminal-output')).toBeNull()
+  })
+
+  it('hides the shell preview once a command finishes or fails and reveals output only on expand', async () => {
+    const user = userEvent.setup()
+    const log = 'Exit code 1\nHTTP 502: Bad Gateway'
+    const { rerender } = render(
+      <AgentToolCallCard
+        toolCallId="shell-settle"
+        toolName={AgentToolsType.Bash}
+        input={{ command: 'gh pr list' }}
+        output={log}
+        status="invoking"
+        isStreaming
+      />
+    )
+    expect(screen.getByText(/HTTP 502/)).toBeVisible()
+
+    rerender(
+      <AgentToolCallCard
+        toolCallId="shell-settle"
+        toolName={AgentToolsType.Bash}
+        input={{ command: 'gh pr list' }}
+        output={log}
+        status="done"
+      />
+    )
+    expect(screen.queryByText(/HTTP 502/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
+
+    rerender(
+      <AgentToolCallCard
+        toolCallId="shell-settle"
+        toolName={AgentToolsType.Bash}
+        input={{ command: 'gh pr list' }}
+        output={log}
+        status="error"
+        hasError
+      />
+    )
+    expect(screen.queryByText(/HTTP 502/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button'))
+    expect(await screen.findByText(/HTTP 502/)).toHaveAttribute('data-testid', 'terminal-output')
+  })
+
+  it('uses compact ToolHeader for collapsed long Bash commands and reveals full command plus output on expand', async () => {
+    const user = userEvent.setup()
+    const command =
+      'gh pr list --repo CherryHQ/cherry-studio --state open --limit 100 --json number,title,author --search "provider OR model"'
+    const output = 'Exit code 1\nHTTP 502: Bad Gateway'
+
+    render(
+      <AgentToolCallCard
+        toolCallId="bash-long-compact"
+        toolName={AgentToolsType.Bash}
+        input={{ command }}
+        output={output}
+        status="error"
+        hasError
+      />
+    )
+
+    const preview = screen.getByTestId('tool-command-preview')
+    expect(preview).toHaveAttribute('title', command)
+    expect(screen.queryByText(/HTTP 502/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button'))
+    const expanded = screen.getByTestId('collapse-content-Bash')
+    expect(screen.queryByTestId('tool-command-preview')).not.toBeInTheDocument()
+    expect(within(expanded).getByText(command)).toBeVisible()
+    expect(await within(expanded).findByText(/HTTP 502/)).toHaveAttribute('data-testid', 'terminal-output')
   })
 
   it('AC8: restores Read offset/limit line jump, Edit replace_all, and TaskOutput/TaskStop taskId', () => {
@@ -118,7 +286,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     const readLink = screen.getByTestId('clickable-file-path')
     expect(readLink).toHaveAttribute('data-path', '/src/range.ts')
     expect(readLink).toHaveAttribute('data-line', '15')
-    expect(screen.getByText('L15-34')).toBeInTheDocument()
+    expect(readLink).toHaveTextContent(/^range\.ts$/)
 
     rerender(
       <AgentToolCallCard
@@ -132,6 +300,18 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
 
     rerender(
       <AgentToolCallCard
+        toolCallId="notebook-edit"
+        toolName={AgentToolsType.NotebookEdit}
+        input={{ notebook_path: '/workspace/notebooks/analysis.ipynb', new_source: 'print(1)' }}
+        status="done"
+      />
+    )
+    const notebookLink = screen.getByTestId('clickable-file-path')
+    expect(notebookLink).toHaveAttribute('data-path', '/workspace/notebooks/analysis.ipynb')
+    expect(notebookLink).toHaveTextContent(/^analysis\.ipynb$/)
+
+    rerender(
+      <AgentToolCallCard
         toolCallId="task-out"
         toolName={AgentToolsType.TaskOutput}
         input={{ taskId: 'task-99', block: false, timeout: 1000 }}
@@ -140,6 +320,29 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
       />
     )
     expect(screen.getByText('Task task-99')).toBeInTheDocument()
+  })
+
+  it('forwards canonical.edit hunks directly to AgentFileDiffView even when oldString/newString are omitted', async () => {
+    const user = userEvent.setup()
+    render(
+      <AgentToolCallCard
+        toolCallId="edit-hunks"
+        toolName="Edit"
+        canonicalTool={{
+          kind: 'edit',
+          rawName: 'Edit',
+          filePath: '/src/cursor-edit.ts',
+          hunks: [{ oldString: 'const oldFlag = false', newString: 'const oldFlag = true' }]
+        }}
+        status="done"
+      />
+    )
+    await user.click(screen.getByRole('button'))
+    const diff = screen.getByTestId('agent-file-diff')
+    expect(diff).toHaveTextContent('/src/cursor-edit.ts')
+    expect(JSON.parse(diff.getAttribute('data-hunks') ?? '[]')).toEqual([
+      { oldString: 'const oldFlag = false', newString: 'const oldFlag = true' }
+    ])
   })
 
   it('AC8: re-renders canonical task_control transitions without hook errors or manual remount keys', () => {
@@ -173,6 +376,33 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
 
     rerender(<AgentToolCallCard toolCallId="tc-1" toolName="TaskList" canonicalTool={listCanonical} status="done" />)
     expect(screen.getByText('TaskList')).toBeInTheDocument()
+
+    const offsetEdit = resolveCanonicalToolPresentation({
+      kind: 'edit',
+      filePath: '/src/offset.ts',
+      oldString: 'old',
+      newString: 'new',
+      oldStartLine: 42,
+      newStartLine: 42
+    })
+    expect(offsetEdit.key).toBe(AgentToolsType.Edit)
+    const { rerender: rerenderBody } = render(<>{offsetEdit.renderBody?.()}</>)
+    expect(screen.getByTestId('agent-file-diff')).toHaveAttribute(
+      'data-hunks',
+      JSON.stringify([{ oldString: 'old', newString: 'new', oldStartLine: 42, newStartLine: 42 }])
+    )
+
+    const offsetMultiEdit = resolveCanonicalToolPresentation({
+      kind: 'multi_edit',
+      filePath: '/src/offset.ts',
+      edits: [{ oldString: 'a', newString: 'b', oldStartLine: 10, newStartLine: 12 }]
+    })
+    expect(offsetMultiEdit.key).toBe(AgentToolsType.MultiEdit)
+    rerenderBody(<>{offsetMultiEdit.renderBody?.()}</>)
+    expect(screen.getByTestId('agent-file-diff')).toHaveAttribute(
+      'data-hunks',
+      JSON.stringify([{ oldString: 'a', newString: 'b', oldStartLine: 10, newStartLine: 12 }])
+    )
   })
 
   it('AC9: GrepTool parses POSIX and Windows paths with line jumps, shows path in header, and caps >200 lines', () => {
@@ -199,8 +429,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(screen.getByText('Match')).toBeInTheDocument()
 
     rerender(<div>{presentation.renderBody?.()}</div>)
-    const body = screen.getByTestId('terminal-container')
-    const links = within(body).getAllByTestId('clickable-file-path')
+    const links = screen.getAllByTestId('clickable-file-path')
     expect(links).toHaveLength(200)
     expect(links[0]).toHaveAttribute('data-path', String.raw`C:\src\win.ts`)
     expect(links[0]).toHaveAttribute('data-line', '42')
@@ -231,10 +460,23 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(screen.getByTestId('clickable-file-path')).toHaveAttribute('data-path', String.raw`D:\repo`)
 
     rerender(<div>{presentation.renderBody?.()}</div>)
-    const links = within(screen.getByTestId('terminal-container')).getAllByTestId('clickable-file-path')
+    const links = screen.getAllByTestId('clickable-file-path')
     expect(links).toHaveLength(200)
     expect(links[0]).toHaveAttribute('data-path', String.raw`D:\repo\index.ts`)
     expect(links[1]).toHaveAttribute('data-path', '/repo/src/main.ts')
     expect(screen.getByText('message.tools.truncated')).toBeInTheDocument()
   })
+})
+
+it('links one Pi edit to its changed lines and leaves multiple or failed edits unanchored', () => {
+  const entry = { oldString: 'keep\nold\nend', newString: 'keep\nnew\nmore\nend', newStartLine: 6 }
+  const call = { kind: 'multi_edit' as const, filePath: '/repo/settings.ts', edits: [entry] }
+  const { rerender } = render(<>{resolveCanonicalToolPresentation(call)?.headerLink}</>)
+  const link = screen.getByTestId('clickable-file-path')
+  expect(link).toHaveTextContent(/^settings.ts$/)
+  expect(link).toHaveAttribute('data-line', '7')
+  rerender(<>{resolveCanonicalToolPresentation({ ...call, edits: [entry, entry] })?.headerLink}</>)
+  expect(link).toHaveAttribute('data-line', '')
+  rerender(<>{resolveCanonicalToolPresentation(call, { hasError: true })?.headerLink}</>)
+  expect(link).toHaveAttribute('data-line', '')
 })

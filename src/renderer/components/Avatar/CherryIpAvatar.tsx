@@ -8,6 +8,7 @@ import {
   CHERRY_IP_VIEWBOX,
   CHERRY_IP_X_EYE_LEFT_PATH,
   CHERRY_IP_X_EYE_RIGHT_PATH,
+  type CherryIpColor,
   type CherryIpColorId,
   type CherryIpFrame,
   type CherryIpOutfitId,
@@ -19,6 +20,7 @@ import {
   createCherryIpRig,
   DEFAULT_CHERRY_IP_COLOR,
   type ExtraElementSpec,
+  isCherryIpCustomColor,
   isCherryIpRigSettled,
   resolveCherryIpPalette,
   setCherryIpRigGaze,
@@ -192,7 +194,7 @@ function usePrefersReducedMotion(): boolean {
 
 export interface CherryIpAvatarProps {
   outfit: CherryIpOutfitId
-  color?: CherryIpColorId
+  color?: CherryIpColor
   state?: CherryIpState
   size?: number | string
   shape?: 'circle' | 'square'
@@ -218,7 +220,8 @@ export const CherryIpAvatar = memo(function CherryIpAvatar({
   const effectiveAnimated = animated && !prefersReducedMotion
 
   const safeOutfit: CherryIpOutfitId = CHERRY_IP_SHAPES[outfit] ? outfit : 'sprout'
-  const safeColor: CherryIpColorId = CHERRY_IP_COLORS[color] ? color : DEFAULT_CHERRY_IP_COLOR
+  const safeColor: CherryIpColor =
+    isCherryIpCustomColor(color) || CHERRY_IP_COLORS[color] ? color : DEFAULT_CHERRY_IP_COLOR
   const palette = resolveCherryIpPalette(safeColor, isDark)
   const paletteRef = useRef(palette)
   paletteRef.current = palette

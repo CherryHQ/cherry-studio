@@ -24,12 +24,13 @@ import {
   type SpeechModelV3,
   type TranscriptionModelV3
 } from '@ai-sdk/provider'
-import { type FetchFunction, loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
+import { createIdGenerator, type FetchFunction, loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
 import { OpenAICompatibleRerankingModel } from './openai-compatible-reranking-model'
 import { applyReasoningModelMaxTokensConversion } from './reasoningModelTransform'
 
 export const CHERRYIN_PROVIDER_NAME = 'cherryin' as const
+const generateGeminiId = createIdGenerator({ prefix: CHERRYIN_PROVIDER_NAME })
 export const DEFAULT_CHERRYIN_BASE_URL = 'https://open.cherryin.net/v1'
 export const DEFAULT_CHERRYIN_ANTHROPIC_BASE_URL = 'https://open.cherryin.net/v1'
 export const DEFAULT_CHERRYIN_GEMINI_BASE_URL = 'https://open.cherryin.net/v1beta'
@@ -301,7 +302,6 @@ function omitToolInputExamples(options: LanguageModelV3CallOptions): LanguageMod
     tools: options.tools.map((tool) => {
       if (tool.type !== 'function' || tool.inputExamples == null) return tool
       const { inputExamples, ...rest } = tool
-      void inputExamples
       return rest
     })
   }
@@ -437,7 +437,7 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
         }
       },
       fetch: geminiFetch(modelId),
-      generateId: () => `${CHERRYIN_PROVIDER_NAME}-${Date.now()}`,
+      generateId: generateGeminiId,
       supportedUrls: () => ({})
     })
 
