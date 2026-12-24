@@ -200,6 +200,7 @@ For new installations, place the default entry near Chat and Agents through the 
 For upgrades, add it once to `ui.sidebar_shortcut`, preserving pinned entries and their relative order.
 Use the existing Preference and seeding version journal; never replace the whole configuration or reinsert a user-removed entry on every launch.
 `ui.sidebar.favorites` is a legacy migration source, not the current shortcut preference. Do not treat changing that old default as sufficient.
+[Sidebar pins only core entries by default](../../implemented/feature/2026-12-22-sidebar-default-core-entries.md) later removed the new-install pin and the upgrade seeder; the entry stays available from the Launchpad.
 `preferenceSchemas.ts` is generated; update its source definitions and run the existing generator.
 
 ### Shared form and compatible entry points
