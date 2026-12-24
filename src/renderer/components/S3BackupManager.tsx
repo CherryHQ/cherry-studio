@@ -13,13 +13,13 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Spinner,
-  Tooltip
+  Spinner
 } from '@cherrystudio/ui'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import { restoreFromS3 } from '@renderer/services/BackupService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import { getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
+import { getLocalizedBackupErrorMessage, retainListedBackupKeys } from '@renderer/utils/backup'
 import { formatFileSize } from '@renderer/utils/file'
 import type { S3Config } from '@shared/types/backup'
 
@@ -69,6 +69,7 @@ export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S
         maxBackups: 0
       })
       setBackupFiles(files)
+      setSelectedRowKeys((keys) => retainListedBackupKeys(keys, files))
     } catch {
       toast.error(t('settings.data.s3.manager.files.fetch.error', { message: t('error.unknown') }))
     } finally {
@@ -150,10 +151,10 @@ export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S
       }
       toast.success(t('settings.data.s3.manager.delete.success.multiple', { count: selectedRowKeys.length }))
       setSelectedRowKeys([])
-      await fetchBackupFiles()
     } catch {
       toast.error(t('settings.data.s3.manager.delete.error', { message: t('error.unknown') }))
     } finally {
+      await fetchBackupFiles()
       setDeleting(false)
     }
   }
@@ -237,9 +238,9 @@ export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S
       cell: ({ getValue }) => {
         const fileName = getValue() as string
         return (
-          <Tooltip placement="top-start" content={fileName} fullWidthTrigger>
+          <OverflowTooltip placement="top-start" content={fileName} fullWidthTrigger>
             <span className="block w-full min-w-0 truncate">{fileName}</span>
-          </Tooltip>
+          </OverflowTooltip>
         )
       }
     },

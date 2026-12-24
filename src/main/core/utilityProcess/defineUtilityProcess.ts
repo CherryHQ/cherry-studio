@@ -4,6 +4,12 @@ const ID_PATTERN = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$/
 const ENTRY_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
 const CANCELLATIONS: ReadonlySet<string> = new Set(['terminate', 'cooperative'])
 
+export function validateIdleTimeoutMs(timeoutMs: number | undefined): void {
+  if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647)) {
+    throw new TypeError('idleTimeoutMs must be a positive 32-bit integer')
+  }
+}
+
 /** Throws a TypeError naming the first invalid field; shared by `defineUtilityProcess` and `UtilityProcessManager.register()`. */
 export function validateUtilityProcessDefinition(definition: UtilityProcessDefinition<any, any>): void {
   if (typeof definition.id !== 'string' || !ID_PATTERN.test(definition.id)) {
@@ -21,13 +27,7 @@ export function validateUtilityProcessDefinition(definition: UtilityProcessDefin
       `utility process '${definition.id}': cancellation must be 'terminate' or 'cooperative', got ${JSON.stringify(definition.cancellation)}`
     )
   }
-  if (definition.idleTimeoutMs !== undefined) {
-    if (!Number.isInteger(definition.idleTimeoutMs) || definition.idleTimeoutMs <= 0) {
-      throw new TypeError(
-        `utility process '${definition.id}': idleTimeoutMs must be a positive integer, got ${JSON.stringify(definition.idleTimeoutMs)}`
-      )
-    }
-  }
+  validateIdleTimeoutMs(definition.idleTimeoutMs)
   if (definition.createEnv !== undefined && typeof definition.createEnv !== 'function') {
     throw new TypeError(`utility process '${definition.id}': createEnv must be a function`)
   }

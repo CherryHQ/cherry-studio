@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Checkbox, Textarea } from '@cherrystudio/ui'
+import { Checkbox, ScrollArea, Textarea } from '@cherrystudio/ui'
 import type { ModelPromptPair } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 
@@ -23,7 +23,7 @@ export function ModelPromptOverrides({
     <details className="mx-3 mb-2 rounded-md border border-border bg-background p-2 text-sm">
       <summary className="cursor-pointer text-muted-foreground">{t('chat.model_prompt.title')}</summary>
       <p className="my-2 text-xs text-muted-foreground">{t('chat.model_prompt.hint')}</p>
-      <div className="max-h-72 space-y-3 overflow-y-auto">
+      <ScrollArea className="max-h-72" contentProps={{ className: 'space-y-3' }}>
         {models.map((model, index) => {
           const pair = value.find((entry) => entry.modelId === model.id)
           const fieldId = `${id}-${index}`
@@ -72,7 +72,7 @@ export function ModelPromptOverrides({
             </fieldset>
           )
         })}
-      </div>
+      </ScrollArea>
     </details>
   )
 }

@@ -3,6 +3,8 @@ import type { CacheChatComposerDraft } from '@shared/data/cache/cacheValueTypes'
 import type { ModelPromptPair } from '@shared/data/types/message'
 import { isUniqueModelId } from '@shared/data/types/model'
 
+import { chatDraftPresenceManager } from './ChatDraftPresenceManager'
+
 const DRAFT_CACHE_TTL = 24 * 60 * 60 * 1000
 
 export const getChatDraftCacheKey = (topicId: string) => `chat.composer_draft.${topicId}` as const
@@ -56,8 +58,10 @@ export function hasChatDraftContent(draft: ChatComposerDraftCache): boolean {
   )
 }
 
+export const registerChatDraftPresence = chatDraftPresenceManager.register
+
 export function readChatDraftPresence(topicId: string): boolean {
-  return hasChatDraftContent(readChatDraftCache(topicId))
+  return chatDraftPresenceManager.read(topicId) ?? hasChatDraftContent(readChatDraftCache(topicId))
 }
 
 export function subscribeChatDraftCache(topicId: string, listener: () => void): () => void {

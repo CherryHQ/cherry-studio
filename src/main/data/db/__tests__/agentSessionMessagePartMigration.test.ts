@@ -141,8 +141,21 @@ describe('agent session message part migration', () => {
       .all() as Array<{ id: string; data: string; searchable_text: string; updated_at: number }>
     expect(containers.map((row) => ({ ...row, data: JSON.parse(row.data) }))).toEqual([
       { id: userId, data: {}, searchable_text: 'alphaneedle question', updated_at: 11 },
-      { id: assistantId, data: assistantMetadata, searchable_text: 'first answer\nsecond answer', updated_at: 21 }
+      {
+        id: assistantId,
+        data: { turnOptions: assistantMetadata.turnOptions },
+        searchable_text: 'first answer\nsecond answer',
+        updated_at: 21
+      }
     ])
+    const migratedContext = dbh.sqlite
+      .prepare('SELECT id, native_thread_id FROM agent_session_context WHERE session_id = ?')
+      .all(sessionId) as Array<{ id: string; native_thread_id: string | null }>
+    expect(migratedContext).toEqual([])
+    const migratedCheckpoints = dbh.sqlite
+      .prepare('SELECT context_id, checkpoint FROM agent_session_context_checkpoint WHERE message_id = ?')
+      .all(assistantId)
+    expect(migratedCheckpoints).toEqual([])
     expect(ftsIds('alphaneedle')).toEqual([userId])
     expect(ftsIds('second answer')).toEqual([assistantId])
     expect(ftsIds('hiddenthought')).toEqual([])
@@ -193,12 +206,22 @@ describe('legacy Agent tool result migration', () => {
       result('repeated', largeText),
       result('repeated', 'replacement')
     ]
-    dbh.sqlite
-      .prepare(`
-        INSERT INTO agent_session_message (id, session_id, parent_id, role, data, status, created_at, updated_at)
-        VALUES ('reply', 'session', 'root', 'assistant', ?, 'success', 2, 3)
-      `)
-      .run(JSON.stringify({ parts: originalParts }))
+    const insertReply = dbh.sqlite.prepare(`
+      INSERT INTO agent_session_message (id, session_id, parent_id, role, data, status, created_at, updated_at)
+      VALUES (?, 'session', 'root', 'assistant', ?, 'success', 2, 3)
+    `)
+    insertReply.run('reply', JSON.stringify({ parts: originalParts }))
+    const siblingParts = [
+      {
+        type: 'tool-example',
+        toolCallId: 'large-image',
+        state: 'output-error',
+        input: {},
+        errorText: largeText,
+        resultProviderMetadata: providerMetadata
+      }
+    ]
+    insertReply.run('sibling', JSON.stringify({ parts: siblingParts }))
 
     applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))
 
@@ -218,6 +241,7 @@ describe('legacy Agent tool result migration', () => {
     expect(parts[2].payload).toEqual(result('large-text', marker(parts[2].partId, 'large-text')))
     expect(parts.slice(3).map(({ payload }) => payload)).toEqual(originalParts.slice(3))
     expect(agentSessionMessageService.getSessionMessage('session', 'reply').data.parts).toEqual(originalParts)
+    expect(agentSessionMessageService.getSessionMessage('session', 'sibling').data.parts).toEqual(siblingParts)
     expect(agentSessionMessageService.getSessionToolOutput('session', 'reply', 'large-image', parts[0].partId)).toEqual(
       {
         found: true,
@@ -234,8 +258,16 @@ describe('legacy Agent tool result migration', () => {
     expect(range?.bytes.toString()).toBe(JSON.stringify(largeText))
     expect(range?.hasMore).toBe(false)
     expect(
-      dbh.sqlite.prepare('SELECT tool_call_id FROM agent_session_tool_output ORDER BY tool_call_id').pluck().all()
-    ).toEqual(['large-error', 'large-image', 'large-text'])
+      dbh.sqlite
+        .prepare('SELECT message_id, tool_call_id FROM agent_session_tool_output ORDER BY message_id, tool_call_id')
+        .raw()
+        .all()
+    ).toEqual([
+      ['reply', 'large-error'],
+      ['reply', 'large-image'],
+      ['reply', 'large-text'],
+      ['sibling', 'large-image']
+    ])
     expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
   })
 })

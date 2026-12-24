@@ -1,5 +1,12 @@
 import type { SandboxError } from '../host/SandboxError.js'
-import type { EffectivePolicy, SandboxCompletion, SandboxInput, SandboxProbe, SandboxSpec } from '../types.js'
+import type {
+  EffectivePolicy,
+  SandboxCompletion,
+  SandboxHostSupport,
+  SandboxInput,
+  SandboxProbe,
+  SandboxSpec
+} from '../types.js'
 
 export interface BackendLease {
   failure: Promise<SandboxError>
@@ -21,6 +28,7 @@ export interface LaunchOptions {
 
 export interface SandboxBackend {
   readonly id: string
+  getHostSupport(): SandboxHostSupport
   probe(spec: SandboxSpec): Promise<SandboxProbe>
   launch(instanceId: string, spec: SandboxSpec, options?: LaunchOptions): BackendLease
 }

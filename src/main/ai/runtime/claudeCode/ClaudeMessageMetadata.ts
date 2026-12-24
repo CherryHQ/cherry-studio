@@ -10,8 +10,11 @@ import type {
 
 import { isLivePartInput, partEdits, type LivePartInput, type RuntimePartEdit } from '@cherrystudio/agent-runtime'
 import type { ClaudeObservation } from '@cherrystudio/agent-runtime-claude-code'
+import { projectClaudeToolCall } from '@cherrystudio/agent-runtime-claude-code/tools'
+import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
 import type { MessageDecorator } from '@main/ai/agentSession/ThreadMessageProjection'
 import { extractSystemReminderBodies, SystemReminderTextFilter } from '@main/ai/steerReminder'
+import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { stripClaudeCodeRejectionPrefix } from '@shared/ai/providerError'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
@@ -25,10 +28,12 @@ type ToolMetadata = {
   name: string
   parentToolCallId?: string | null
   sdkBlockType?: string
+  connector?: McpToolDisplayMetadata['connector']
   serverName?: string
   serverId?: string
   toolType?: 'mcp' | 'provider'
   displayName?: string
+  title?: string
   description?: string
 }
 
@@ -48,6 +53,7 @@ export class ClaudeMessageMetadata {
     string,
     Map<number, { startedAt: number; elapsedFrom: number; thinkingMs?: number }>
   >()
+  private readonly fileToolResults = new Map<string, { type?: string; content?: string; structuredPatch?: unknown[] }>()
   private catalog: Record<string, McpToolDisplayMetadata> = {}
 
   constructor(
@@ -91,6 +97,34 @@ export class ClaudeMessageMetadata {
       for (const body of reminderBodies(message)) {
         if (!this.reminders.has(body)) refreshAll = true
         this.reminders.add(body)
+      }
+      if (
+        message.type === 'user' &&
+        'tool_use_result' in message &&
+        isRecord(message.tool_use_result) &&
+        (message.tool_use_result.type === 'create' ||
+          message.tool_use_result.type === 'update' ||
+          (Array.isArray(message.tool_use_result.structuredPatch) &&
+            message.tool_use_result.structuredPatch.length > 0)) &&
+        isRecord(message.message) &&
+        Array.isArray(message.message.content)
+      ) {
+        const toolResultIds: string[] = []
+        let hasErrorResult = false
+        let resultBlockCount = 0
+        for (const block of message.message.content as readonly unknown[]) {
+          if (!isRecord(block) || block.type !== 'tool_result') continue
+          resultBlockCount += 1
+          if (typeof block.tool_use_id === 'string') toolResultIds.push(block.tool_use_id)
+          if (block.is_error === true) hasErrorResult = true
+        }
+        if (resultBlockCount === 1 && toolResultIds.length === 1 && !hasErrorResult) {
+          const { type, content, structuredPatch } = message.tool_use_result
+          this.fileToolResults.set(toolResultIds[0], {
+            ...((type === 'create' || type === 'update') && { type, ...(typeof content === 'string' && { content }) }),
+            ...(Array.isArray(structuredPatch) && { structuredPatch })
+          })
+        }
       }
     }
     const live = batch.native.some((native) => native.source === 'live')
@@ -175,17 +209,25 @@ export class ClaudeMessageMetadata {
       })
     }
     this.mergeToolDisplayMetadata(state)
-    const metadata = this.buildToolProviderMetadata(state)
+    const output = part.state === 'output-available' ? this.buildToolOutput(part.output, state) : undefined
+    const canonicalOutput =
+      part.state === 'output-available' ? (this.fileToolResults.get(part.toolCallId) ?? output) : undefined
+    const rawCanonical =
+      projectBuiltinToolCall(part.toolName, part.input, canonicalOutput) ??
+      projectClaudeToolCall(part.toolName, part.input, canonicalOutput)
+    const canonicalTool = part.state === 'output-available' ? stripCanonicalToolOutput(rawCanonical) : rawCanonical
+    const metadata = this.buildToolProviderMetadata(state, canonicalTool)
+    const title = this.getToolTitle(state)
     const decoration = {
       providerExecuted: true,
-      title: this.getToolTitle(state),
+      ...(title !== undefined && { title }),
       callProviderMetadata: { ...part.callProviderMetadata, ...metadata }
     }
     if (part.state === 'output-available')
       return {
         ...part,
         ...decoration,
-        output: this.buildToolOutput(part.output, state),
+        output,
         resultProviderMetadata: { ...part.resultProviderMetadata, ...metadata }
       }
     return { ...part, ...decoration }
@@ -293,18 +335,20 @@ export class ClaudeMessageMetadata {
     if (!metadata) return
 
     state.toolType = 'mcp'
+    state.connector = metadata.connector
     state.serverName = metadata.serverName
     state.serverId = metadata.serverId
     state.displayName = metadata.name
+    state.title = metadata.title
     state.description = metadata.description
   }
 
   private getToolTitle(state: ToolMetadata): string | undefined {
-    const toolName = state.displayName ?? state.name
+    const toolName = state.title ?? state.displayName ?? state.name
     return state.toolType === 'mcp' && state.serverName ? `${state.serverName}: ${toolName}` : undefined
   }
 
-  private buildToolProviderMetadata(state: ToolMetadata): Record<string, JSONObject> {
+  private buildToolProviderMetadata(state: ToolMetadata, canonicalTool?: unknown): Record<string, JSONObject> {
     const claudeCode: JSONObject = {
       parentToolCallId: state.parentToolCallId ?? null,
       ...(state.sdkBlockType ? { sdkBlockType: state.sdkBlockType } : {}),
@@ -317,9 +361,12 @@ export class ClaudeMessageMetadata {
       cherry: {
         transport: AGENT_RUNTIME_CAPABILITIES['claude-code'].transport,
         ...(this.localAgentProtocol && { localAgentProtocol: this.localAgentProtocol }),
+        ...(canonicalTool !== undefined && { canonicalTool: canonicalTool as JSONValue }),
         tool: {
           type: state.toolType ?? 'provider',
+          ...(state.connector && { connector: state.connector }),
           ...(state.displayName ? { name: state.displayName } : {}),
+          ...(state.title ? { title: state.title } : {}),
           ...(state.description ? { description: state.description } : {}),
           ...(state.serverName ? { serverName: state.serverName } : {}),
           ...(state.serverId ? { serverId: state.serverId } : {})
@@ -335,6 +382,7 @@ export class ClaudeMessageMetadata {
       metadata: {
         type: 'mcp',
         name: state.displayName ?? state.name,
+        ...(state.title ? { title: state.title } : {}),
         ...(state.description ? { description: state.description } : {}),
         serverName: state.serverName ?? 'MCP',
         serverId: state.serverId ?? state.serverName ?? 'unknown'

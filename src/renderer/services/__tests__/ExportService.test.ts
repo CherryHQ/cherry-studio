@@ -63,7 +63,9 @@ beforeEach(() => {
     value: {
       file: {
         read: vi.fn().mockResolvedValue('[]'),
-        writeWithId: vi.fn()
+        writeWithId: vi.fn(),
+        save: vi.fn(),
+        write: vi.fn()
       }
     },
     configurable: true
@@ -169,6 +171,7 @@ import { markdownToPlainText } from '@renderer/utils/markdown'
 import { withPriorCitationParts } from '@renderer/utils/message/exportView'
 
 import {
+  exportMarkdownContentAsFile,
   exportMarkdownToObsidian,
   exportMessagesToNotion,
   exportMessageToNotion,
@@ -184,6 +187,34 @@ import {
   topicToPlainText,
   topicToMarkdown
 } from '../ExportService'
+
+describe('Markdown export filenames', () => {
+  it('keeps the extension and a complete title prefix in the save dialog', async () => {
+    vi.mocked(preferenceService.get).mockResolvedValueOnce(null)
+    const prefix = 'a'.repeat(251)
+
+    await exportMarkdownContentAsFile(`${prefix}🎉 notes`, '# Notes')
+
+    expect(window.api.file.save).toHaveBeenCalledWith(`${prefix}.md`, '# Notes')
+  })
+
+  it('keeps the timestamp and extension inside the filename budget in a preset directory', async () => {
+    vi.mocked(preferenceService.get).mockResolvedValueOnce('/exports')
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 11, 4, 13, 14, 15))
+
+      await exportMarkdownContentAsFile('b'.repeat(300), '# Notes')
+
+      expect(window.api.file.write).toHaveBeenCalledWith(
+        `/exports/${'b'.repeat(232)} 2026-12-04-13-14-15.md`,
+        '# Notes'
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
 
 // --- Helper Functions for Test Data ---
 
@@ -1685,12 +1716,11 @@ describe('ExportService image capture serialization', () => {
     notesPage.appendChild(originalNote.editor)
     document.body.appendChild(notesPage)
 
-    const readExternal = vi.fn().mockResolvedValue('')
     const saveImage = vi.fn().mockResolvedValue(true)
     Object.defineProperty(window, 'api', {
       value: {
         ...window.api,
-        file: { ...window.api.file, readExternal, saveImage }
+        file: { ...window.api.file, saveImage }
       },
       configurable: true
     })
@@ -1752,12 +1782,11 @@ describe('ExportService image capture serialization', () => {
     notesPage.appendChild(requestedNote.editor)
     document.body.appendChild(notesPage)
 
-    const readExternal = vi.fn().mockResolvedValue('')
     const saveImage = vi.fn().mockResolvedValue(true)
     Object.defineProperty(window, 'api', {
       value: {
         ...window.api,
-        file: { ...window.api.file, readExternal, saveImage }
+        file: { ...window.api.file, saveImage }
       },
       configurable: true
     })

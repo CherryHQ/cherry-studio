@@ -66,6 +66,20 @@ describe('SendMessageButton', () => {
     expect(send).not.toHaveAttribute('aria-describedby')
   })
 
+  it('keeps keyboard submission available without a tooltip when there is no shortcut to advertise', async () => {
+    const user = userEvent.setup()
+    const sendMessage = vi.fn()
+    render(<SendMessageButton disabled={false} sendMessage={sendMessage} shortcutLabel="" />)
+    const send = screen.getByRole('button', { name: 'chat.input.send' })
+
+    await user.tab()
+    expect(send).toHaveFocus()
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    await user.keyboard('{Enter}')
+    expect(sendMessage).toHaveBeenCalledOnce()
+  })
+
   it('still sends on click and reports a blocked send when disabled', () => {
     const sendMessage = vi.fn()
     const onDisabledClick = vi.fn()

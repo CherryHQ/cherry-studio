@@ -5,6 +5,7 @@ import { createElement, type ReactNode, startTransition, Suspense } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 const dataApiMocks = MockUseDataApi
 
@@ -14,6 +15,7 @@ vi.mock('../useConversationHistoryQuery', async () => ({
 }))
 
 const { toAgentSessionUIMessage, useAgentSessionParts } = await import('../useAgentSessionParts')
+const { toMessageListItem } = await import('@renderer/components/chat/messages/utils/messageListItem')
 
 function sessionMessageRow(id: string, sessionId = 'session-1'): AgentSessionMessageEntity {
   return {
@@ -26,7 +28,6 @@ function sessionMessageRow(id: string, sessionId = 'session-1'): AgentSessionMes
     modelId: null,
     messageSnapshot: null,
     stats: null,
-    runtimeResumeToken: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z'
   }
@@ -110,7 +111,6 @@ describe('toAgentSessionUIMessage', () => {
         model: { id: 'claude', name: 'Claude', provider: 'anthropic' }
       },
       stats: { totalTokens: 10 },
-      runtimeResumeToken: 'agent-session-1',
       provenance: { source: 'codex', sourceOrder: 2 },
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:01.000Z'
@@ -134,6 +134,22 @@ describe('toAgentSessionUIMessage', () => {
         stats: { totalTokens: 10 }
       }
     })
+  })
+})
+
+describe('toAgentSessionUIMessage scheduled run reports', () => {
+  // Catches a forked report copy losing its marker on the way from the row to the message list.
+  it('derives the report snapshot of a forked copy from its data part', () => {
+    const scheduledRunReport = { taskId: 'task-1', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+    const row = sessionMessageRow('report-copy')
+    row.data = {
+      ...row.data,
+      parts: [createScheduledRunReportPart({ ...scheduledRunReport, report: 'PR #12 needs your review.' })]
+    }
+
+    const item = toMessageListItem(toAgentSessionUIMessage(row), { topicId: 'session-1' })
+
+    expect(item).toMatchObject({ delivery: undefined, scheduledRunReport })
   })
 })
 
@@ -184,7 +200,6 @@ describe('useAgentSessionParts', () => {
       modelId: null,
       messageSnapshot: null,
       stats: null,
-      runtimeResumeToken: null,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:01.000Z'
     } as AgentSessionMessageEntity
@@ -219,7 +234,6 @@ describe('useAgentSessionParts', () => {
       modelId: null,
       messageSnapshot: null,
       stats: null,
-      runtimeResumeToken: null,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:01.000Z'
     })
@@ -279,7 +293,6 @@ describe('useAgentSessionParts', () => {
       modelId: null,
       messageSnapshot: null,
       stats: null,
-      runtimeResumeToken: null,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z'
     } as AgentSessionMessageEntity

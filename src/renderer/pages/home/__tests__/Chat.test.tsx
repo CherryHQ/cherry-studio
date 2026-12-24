@@ -1,4 +1,5 @@
-import { act, render } from '@testing-library/react'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
+import { act, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -46,10 +47,6 @@ const topic: Topic = {
   isNameManuallyEdited: false
 }
 
-vi.mock('@data/hooks/usePreference', () => ({
-  usePreference: () => ['message-style', vi.fn()]
-}))
-
 vi.mock('@logger', () => ({
   loggerService: {
     withContext: () => ({
@@ -64,6 +61,7 @@ vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
     return (
       <div data-testid="conversation-shell">
         <div data-testid="conversation-top-bar">{props.topBar}</div>
+        <div data-testid="conversation-top-bar-center">{props.topBarCenter}</div>
         {props.topRightTool}
         {props.center}
         {props.centerOverlay}
@@ -117,6 +115,7 @@ vi.mock('@renderer/hooks/useAssistant', () => ({
       id: 'provider::model',
       providerId: 'provider',
       apiModelId: 'model',
+      capabilities: [],
       name: 'Model'
     },
     isModelPending: assistantContextMock.isModelPending,
@@ -127,6 +126,7 @@ vi.mock('@renderer/hooks/useAssistant', () => ({
 }))
 
 vi.mock('@renderer/hooks/useProvider', () => ({
+  getProviderDisplayName: (provider?: { name: string }) => provider?.name,
   useProviders: (_query?: unknown, options?: { enabled?: boolean }) => ({
     providers: options?.enabled === false ? [] : [{ id: 'provider', name: 'Provider' }]
   })
@@ -156,16 +156,12 @@ vi.mock('@renderer/services/EventService', () => ({
   }
 }))
 
-vi.mock('@renderer/components/composer/variants/chat/ChatConversationControls', () => ({
-  ChatConversationControls: ({ assistantName, model, providers }: any) => {
-    const provider = providers.find((currentProvider: any) => currentProvider.id === model?.providerId)
-    return (
-      <div data-testid="chat-conversation-controls">
-        {assistantName}
-        {model && provider ? `${model.name} | ${provider.name}` : null}
-      </div>
-    )
-  }
+vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', () => ({
+  CherryCloudModelSelector: ({ trigger }: { trigger: ReactNode }) => trigger
+}))
+
+vi.mock('@renderer/components/resourceCatalog/selectors', () => ({
+  AssistantSelector: ({ trigger }: { trigger: ReactNode }) => trigger
 }))
 
 vi.mock('react-hotkeys-hook', () => ({
@@ -232,15 +228,77 @@ vi.mock('../components/TopicRightPane', () => {
   }
 })
 
+const identityCapsule = () => document.querySelector<HTMLElement>('[data-ui="chat.identity-capsule"]')!
+
 describe('Chat', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    MockUsePreferenceUtils.resetMocks()
     conversationShellProps.current = null
     chatContentProps.current = null
     assistantContextMock.isLoading = false
     assistantContextMock.isModelPending = false
     commandHandlers.clear()
     activeTabMock.current = true
+  })
+
+  it('shows the active topic in assistant grouping and restores the assistant when its list collapses', () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+    const view = render(<Chat activeTopic={topic} sidebarOpen />)
+    const bar = within(screen.getByTestId('chat-navbar'))
+    expect(bar.getByText(topic.name)).toBeVisible()
+    expect(bar.queryByText('Assistant')).not.toBeInTheDocument()
+    expect(bar.queryByText('Model | Provider')).not.toBeInTheDocument()
+
+    view.rerender(<Chat activeTopic={topic} sidebarOpen={false} />)
+    expect(bar.getByText(topic.name)).toBeVisible()
+    expect(bar.getByRole('button', { name: /Assistant/ })).toHaveTextContent('😀')
+
+    const nextTopic = { ...topic, id: 'topic-2', name: 'Second conversation' }
+    view.rerender(<Chat activeTopic={nextTopic} sidebarOpen={false} />)
+    expect(bar.getByText(nextTopic.name)).toBeVisible()
+    expect(bar.queryByText(topic.name)).not.toBeInTheDocument()
+  })
+
+  it('keeps the assistant switcher beside the time list', () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'time')
+    render(<Chat activeTopic={topic} sidebarOpen />)
+    expect(screen.getByRole('button', { name: /Assistant/ })).toBeEnabled()
+    expect(within(screen.getByTestId('chat-navbar')).queryByText(topic.name)).not.toBeInTheDocument()
+  })
+
+  it('names the assistant and topic in the middle while bubble messages hide their headers', () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', false)
+    const { unmount } = render(<Chat activeTopic={topic} sidebarOpen />)
+    expect(within(identityCapsule()).getByRole('button', { name: /Assistant/ })).toBeEnabled()
+    expect(within(identityCapsule()).getByText(topic.name)).toBeVisible()
+    expect(within(screen.getByTestId('chat-navbar')).queryByText(topic.name)).not.toBeInTheDocument()
+    unmount()
+
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'plain')
+    render(<Chat activeTopic={topic} sidebarOpen />)
+    expect(screen.getByTestId('conversation-top-bar-center')).toBeEmptyDOMElement()
+    expect(within(screen.getByTestId('chat-navbar')).getByText(topic.name)).toBeVisible()
+  })
+
+  it('names only the assistant until the conversation has a name', () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', false)
+    render(<Chat activeTopic={{ ...topic, name: '' }} sidebarOpen />)
+    const assistant = within(identityCapsule()).getByRole('button', { name: /Assistant/ })
+    expect(identityCapsule().textContent).toBe(assistant.textContent)
+  })
+
+  it('leaves the topic out of the middle beside the time list, which shows the switcher', () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'time')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', false)
+    render(<Chat activeTopic={topic} sidebarOpen />)
+    expect(within(identityCapsule()).getByRole('button', { name: /Assistant/ })).toBeEnabled()
+    expect(within(identityCapsule()).queryByText(topic.name)).not.toBeInTheDocument()
   })
 
   it('clears the active topic once the confirmation is accepted', async () => {

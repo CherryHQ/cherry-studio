@@ -1,0 +1,37 @@
+@property --resource-list-top-fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes resource-list-top-fade-in {
+  from {
+    --resource-list-top-fade: 0px;
+  }
+
+  to {
+    --resource-list-top-fade: 1.5rem;
+  }
+}
+
+@layer app {
+  /* Mask the viewport itself so top fading works on translucent dark vibrancy without overlapping the header. */
+  @supports (animation-timeline: scroll(self)) {
+    .resource-list-top-fade {
+      /* Keep native focus scrolling for headers, Show more and row actions clear of the fade. */
+      scroll-padding-top: calc(1.5rem + 3px);
+      mask-image: linear-gradient(to bottom, transparent 0px, #000 var(--resource-list-top-fade));
+      /* Keep longhands so Lightning CSS won't fold scroll(self) into a shorthand Chromium rejects. */
+      animation-name: resource-list-top-fade-in;
+      animation-timing-function: linear;
+      animation-fill-mode: both;
+      animation-timeline: scroll(self);
+      animation-range: 0px 1.5rem;
+    }
+
+    /* An inactive timeline can retain its last fade when the viewport loses overflow. */
+    .resource-list-top-fade[data-resource-list-at-top] {
+      animation-name: none;
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import type { ResourceLease } from '@cherrystudio/agent-runtime'
 import {
   bindCursorSteer,
   completeCursorCompaction,
@@ -7,7 +8,11 @@ import {
   type SDKAgent
 } from '@cherrystudio/agent-runtime-cursor'
 import { CURSOR_PERMISSION_MODES, resolveCursorModelId } from '@cherrystudio/agent-runtime-cursor/cli'
+import { projectCursorToolCall } from '@cherrystudio/agent-runtime-cursor/tools'
+import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
+import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { getShellEnv } from '@main/utils/shellEnv'
+import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 
 import { acquireLocalAgentBrowserLease } from '../../mcp/localAgentBrowserBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
@@ -19,7 +24,7 @@ import type { AgentRuntimeInput, AgentRuntimeUserInput } from '../types'
 import { cursorCredentialSelection } from './cursorDriver'
 
 export class CursorConnection extends LocalConnection {
-  private agent?: SDKAgent
+  private agent?: ResourceLease<SDKAgent>
   private modelForEffort?: NonNullable<Awaited<ReturnType<typeof openCursorSession>>['effort']>['modelFor']
   private browser?: LocalAgentBrowserLease
   private get mode() {
@@ -37,7 +42,7 @@ export class CursorConnection extends LocalConnection {
   }
 
   get compact() {
-    const agent = this.agent
+    const agent = this.agent?.resource
     if (!agent?.summarize || this.headless || this.closed) return
     return async () => {
       if (this.pendingRun) throw new Error('Cursor already has an active run')
@@ -65,10 +70,10 @@ export class CursorConnection extends LocalConnection {
       config: this.config,
       headless: this.headless,
       signal: this.abort.signal,
-      isReadOnly: () => this.mode.permissionMode === 'plan'
+      permissionMode: () => this.mode.permissionMode
     })
     this.abort.signal.throwIfAborted()
-    const { agent, effort } = await openCursorSession({
+    const { agent, effort, lease } = await openCursorSession({
       cwd,
       env: this.config.env,
       readShellEnv: getShellEnv,
@@ -84,11 +89,11 @@ export class CursorConnection extends LocalConnection {
       throw error
     })
     if (this.closed || (resume && agent.agentId !== resume)) {
-      agent.close()
+      await lease.release()
       this.abort.signal.throwIfAborted()
       throw new LocalAgentSessionRestoreError('Cursor returned a different session')
     }
-    this.agent = agent
+    this.agent = lease
     if (agent.model) this.localSessionInfo.activeModel = { id: agent.model.id }
     this.modelForEffort = effort?.modelFor
     this.localSessionInfo.thoughtLevel = effort?.control
@@ -128,7 +133,7 @@ export class CursorConnection extends LocalConnection {
       text: parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'),
       images: parts.flatMap((part) => (part.type === 'image' ? [{ data: part.data, mimeType: part.mimeType }] : []))
     }
-    const agent = this.agent
+    const agent = this.agent?.resource
     if (!agent) throw new Error('Cursor SDK session is unavailable')
     this.begin(input)
     const signal = AbortSignal.any([this.abort.signal, this.turnAbort.signal])
@@ -146,14 +151,43 @@ export class CursorConnection extends LocalConnection {
           append: (kind, text) => {
             if (!signal.aborted) this.content(text, kind)
           },
-          toolStarted: (id, name, args) => {
+          toolStarted: (id, name, args, toolCall) => {
             if (!signal.aborted && !this.tools.has(id)) {
               this.endContent()
-              this.tool(id, name, args)
+              const canonicalTool = projectBuiltinToolCall(name, args) ?? projectCursorToolCall(toolCall)
+              this.tool(id, name, args, false, buildCherryProviderMetadata({ canonicalTool }))
             }
           },
-          toolCompleted: (id, output, failed) => {
-            if (!signal.aborted) this.result(id, output, failed)
+          toolCompleted: (id, output, failed, toolCall) => {
+            if (signal.aborted) return
+            const slot = this.tools.get(id)
+            if (slot) {
+              const rawCanonical =
+                projectBuiltinToolCall(slot.name, slot.input, output) ?? projectCursorToolCall(toolCall)
+              const canonicalTool = stripCanonicalToolOutput(rawCanonical)
+              this.tool(id, slot.name, slot.input, true, buildCherryProviderMetadata({ canonicalTool }))
+            }
+            this.result(id, output, failed)
+          },
+          compactionStarted: () => {
+            if (!signal.aborted) this.events.push({ type: 'compaction-start', trigger: 'auto' })
+          },
+          compactionFinished: ({ failed, fallback, summary }) => {
+            if (signal.aborted) return
+            if (failed) {
+              this.events.push({ type: 'compaction-error', error: 'Cursor compaction failed' })
+              return
+            }
+            this.events.push({
+              type: 'compaction-complete',
+              anchor: {
+                status: 'done',
+                phase: 'agent-session',
+                trigger: 'auto',
+                completedAt: new Date().toISOString(),
+                ...(!fallback && summary && { summary })
+              }
+            })
           }
         },
         effort && this.modelForEffort?.(effort.currentValue)
@@ -249,7 +283,7 @@ export class CursorConnection extends LocalConnection {
         await run.wait()
       }
     } finally {
-      this.agent?.close()
+      await this.agent?.release()
       await this.browser?.dispose()
     }
   }

@@ -39,6 +39,7 @@ interface ChatComposerSlotBaseProps {
   assistantContext?: ChatComposerResolvedContext
   providers?: Provider[]
   onConversationControlsChange?: ChatConversationControlsChangeHandler
+  suggestSubscriptionModel?: boolean
 }
 
 type ChatComposerSlotProps =
@@ -60,7 +61,8 @@ function ChatComposerSlot({
   composerContext,
   assistantContext,
   providers,
-  onConversationControlsChange
+  onConversationControlsChange,
+  suggestSubscriptionModel
 }: ChatComposerSlotProps) {
   const compactWhenSingleLine = useRightPanelPresentationMaximized()
   const fallback =
@@ -83,6 +85,7 @@ function ChatComposerSlot({
         externalContextControls
         compactWhenSingleLine={compactWhenSingleLine}
         onConversationControlsChange={onConversationControlsChange}
+        suggestSubscriptionModel={suggestSubscriptionModel}
       />
     ) : (
       <ChatPlacementComposer
@@ -104,10 +107,11 @@ function ChatComposerSlot({
         externalContextControls
         compactWhenSingleLine={compactWhenSingleLine}
         onConversationControlsChange={onConversationControlsChange}
+        suggestSubscriptionModel={suggestSubscriptionModel}
       />
     )
 
-  return <ConversationComposerSlot composerContext={composerContext} fallback={fallback} />
+  return <ConversationComposerSlot topicId={topic.id} composerContext={composerContext} fallback={fallback} />
 }
 
 export default memo(ChatComposerSlot)

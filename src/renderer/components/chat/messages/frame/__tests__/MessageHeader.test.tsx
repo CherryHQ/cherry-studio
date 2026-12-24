@@ -13,10 +13,18 @@ const providerState = vi.hoisted(() => ({
   actions: {} as {
     navigateToRoute?: (target: { path: string; query?: Record<string, string> }) => void
     selectMessage?: (messageId: string, selected: boolean) => void
+    openUserProfile?: () => void
     toggleAuthorProfile?: () => void
   },
   selection: undefined as { isMultiSelectMode: boolean; selectedMessageIds: string[] } | undefined,
-  meta: {} as Partial<MessageListMeta>
+  meta: {} as Partial<MessageListMeta>,
+  activityState: {
+    isProcessing: false,
+    isStreamLive: false,
+    isActiveTurnProcessing: false,
+    isApprovalAnchor: false,
+    isStreamTarget: false
+  }
 }))
 
 vi.mock('@cherrystudio/ui', async (original) => {
@@ -26,6 +34,7 @@ vi.mock('@cherrystudio/ui', async (original) => {
     AvatarFallback: actual.AvatarFallback,
     AvatarImage: actual.AvatarImage,
     EmojiIcon: actual.EmojiIcon,
+    ScrollArea: actual.ScrollArea,
     Badge: ({ asChild, children }: { asChild?: boolean; children?: ReactNode }) =>
       asChild ? <>{children}</> : <span>{children}</span>,
     Checkbox: ({
@@ -73,6 +82,7 @@ vi.mock('../../MessageListProvider', () => ({
     ...providerState.meta
   }),
   useMessageListSelection: () => providerState.selection,
+  useOptionalMessageListItemActivityState: () => providerState.activityState,
   useMessageRenderConfig: () => ({
     userName: 'User',
     messageStyle: 'plain'
@@ -81,9 +91,8 @@ vi.mock('../../MessageListProvider', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, values?: { agent?: string; session?: string; round?: number }) => {
+    t: (key: string, values?: { agent?: string; session?: string }) => {
       if (key === 'agent.session_delivery.from') return `From ${values?.agent} / ${values?.session}`
-      if (key === 'agent.session_turn_origin.goal_round') return `Goal round ${values?.round}`
       return key
     }
   })
@@ -103,6 +112,49 @@ describe('MessageHeader', () => {
     providerState.actions = {}
     providerState.selection = undefined
     providerState.meta = {}
+    providerState.activityState = {
+      isProcessing: false,
+      isStreamLive: false,
+      isActiveTurnProcessing: false,
+      isApprovalAnchor: false,
+      isStreamTarget: false
+    }
+  })
+
+  it('shows the user avatar and opens only the user profile when available', async () => {
+    const user = userEvent.setup()
+    const openUserProfile = vi.fn()
+    const toggleAuthorProfile = vi.fn()
+    providerState.meta = { userProfile: { avatar: '🐱' } }
+    providerState.actions = { toggleAuthorProfile }
+    const { rerender } = render(<MessageHeader message={createMessage('user')} />)
+    expect(screen.getAllByText('🐱')[0]).toBeVisible()
+    expect(screen.queryByRole('button')).toBeNull()
+
+    providerState.actions = { openUserProfile, toggleAuthorProfile }
+    rerender(<MessageHeader message={createMessage('user')} />)
+    await user.click(screen.getByRole('button', { name: 'chat.profile_pane.open' }))
+    expect(openUserProfile).toHaveBeenCalledOnce()
+    expect(toggleAuthorProfile).not.toHaveBeenCalled()
+  })
+
+  it('shows a paused avatar when an interrupted message still reports active turn state', () => {
+    providerState.activityState = {
+      isProcessing: true,
+      isStreamLive: false,
+      isActiveTurnProcessing: true,
+      isApprovalAnchor: false,
+      isStreamTarget: true
+    }
+    render(
+      <MessageHeader
+        message={createMessage('assistant', {
+          status: 'paused',
+          messageSnapshot: { id: 'agent-1', name: 'Agent', emoji: 'cherry-ip:sprout' }
+        })}
+      />
+    )
+    expect(document.querySelector('[data-cherry-ip-state="paused"]')).not.toBeNull()
   })
 
   it('shows the producing model and only its own stored prompt on history readback', () => {
@@ -136,6 +188,24 @@ describe('MessageHeader', () => {
     expect(screen.getByText('Run author')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Tool approval' })).toBe(tool)
     expect(tool).toHaveFocus()
+  })
+
+  it('drops only the avatar and name when the author is hidden', () => {
+    const message = createMessage('assistant', {
+      model: { id: 'gpt-5', name: 'GPT-5', provider: 'openai' },
+      messageSnapshot: { id: 'agent', name: 'Run author', emoji: '🐱' }
+    })
+    const props = { message, showModelIdentity: true, isGroupContextMessage: true, contentSlot: 'Reply' }
+    const { container, rerender } = render(<MessageHeader {...props} />)
+    expect(screen.getByText('Run author')).toBeVisible()
+    expect(screen.getAllByText('🐱')[0]).toBeVisible()
+
+    rerender(<MessageHeader {...props} showAuthor={false} />)
+    expect(screen.queryByText('Run author')).not.toBeInTheDocument()
+    expect(screen.queryByText('🐱')).not.toBeInTheDocument()
+    expect(screen.getByText('GPT-5')).toBeVisible()
+    expect(container.querySelector('.lucide-sparkle')).toBeInTheDocument()
+    expect(screen.getByText('Reply')).toBeVisible()
   })
 
   it('updates historical author avatars and restores the snapshot after deletion', () => {
@@ -246,19 +316,10 @@ describe('MessageHeader', () => {
     expect(screen.queryByRole('button', { name: 'chat.profile_pane.open' })).toBeNull()
   })
 
-  it('explains a runtime-started assistant turn with its origin', () => {
-    // A goal round has no user message above it; the badge is the transcript's only explanation.
-    const { getByText } = render(
-      <MessageHeader message={createMessage('assistant', { turnOrigin: { kind: 'goal-round', round: 2 } })} />
-    )
-    expect(getByText('Goal round 2')).toBeTruthy()
-  })
-
   it('renders no badge for a background continuation', () => {
     const { queryByText } = render(
       <MessageHeader message={createMessage('assistant', { turnOrigin: { kind: 'background-work' } })} />
     )
-    expect(queryByText(/Goal round/)).toBeNull()
     expect(queryByText('agent.session_turn_origin.background_work')).toBeNull()
   })
 
