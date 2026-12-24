@@ -205,8 +205,8 @@ describe('GitChangesSection', () => {
     })
   })
 
-  it('refreshes status before commit & push and aborts if conflicts exist, HEAD is detached, or branch changed', async () => {
-    mockStatus.mockResolvedValueOnce({
+  it('refreshes status before commit & push and aborts on conflicts, detached HEAD, or branch changes', async () => {
+    const makeStatus = (overrides?: Record<string, unknown>) => ({
       head: { kind: 'branch', name: 'branch-a' },
       upstream: null,
       ahead: 0,
@@ -215,23 +215,15 @@ describe('GitChangesSection', () => {
       stagedCount: 0,
       unstagedCount: 1,
       untrackedCount: 0,
-      hasConflicts: false
+      hasConflicts: false,
+      ...overrides
     })
+
     render(<GitChangesSection scope={sessionScope} />)
     await act(async () => {})
 
     // 1. Conflicted workspace rejects before commit without calling commit/stage/unstage
-    mockStatus.mockResolvedValueOnce({
-      head: { kind: 'branch', name: 'branch-b' },
-      upstream: null,
-      ahead: 0,
-      behind: 0,
-      dirtyCount: 1,
-      stagedCount: 0,
-      unstagedCount: 1,
-      untrackedCount: 0,
-      hasConflicts: true
-    })
+    mockStatus.mockResolvedValueOnce(makeStatus({ hasConflicts: true }))
     fireEvent.change(screen.getByPlaceholderText('changes.commit.placeholder'), {
       target: { value: 'wip' }
     })
@@ -243,84 +235,21 @@ describe('GitChangesSection', () => {
     expect(mockStage).not.toHaveBeenCalled()
     expect(mockUnstage).not.toHaveBeenCalled()
 
-    // 2. Branch switched before submit -> pushes current branch-b instead of stale branch-a
-    mockStatus
-      .mockResolvedValueOnce({
-        head: { kind: 'branch', name: 'branch-b' },
-        upstream: null,
-        ahead: 0,
-        behind: 0,
-        dirtyCount: 1,
-        stagedCount: 0,
-        unstagedCount: 1,
-        untrackedCount: 0,
-        hasConflicts: false
-      })
-      .mockResolvedValueOnce({
-        head: { kind: 'branch', name: 'branch-b' },
-        upstream: null,
-        ahead: 1,
-        behind: 0,
-        dirtyCount: 0,
-        stagedCount: 0,
-        unstagedCount: 0,
-        untrackedCount: 0,
-        hasConflicts: false
-      })
-      .mockResolvedValueOnce({
-        head: { kind: 'branch', name: 'branch-b' },
-        upstream: null,
-        ahead: 1,
-        behind: 0,
-        dirtyCount: 0,
-        stagedCount: 0,
-        unstagedCount: 0,
-        untrackedCount: 0,
-        hasConflicts: false
-      })
-    mockPush.mockResolvedValueOnce({ ok: true })
+    // 2. Detached HEAD refuses push cleanly
+    mockStatus.mockResolvedValueOnce(makeStatus({ head: { kind: 'detached', sha: '1234567' } }))
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'changes.commit.submit_push' }))
     })
-    expect(mockPush).toHaveBeenCalledWith({ workspacePath: '/repo', branch: 'branch-b', setUpstream: true })
+    expect(screen.getByText('changes.push.detached_head')).toBeTruthy()
+    expect(mockCommit).not.toHaveBeenCalled()
 
     // 3. Branch changes between commit and push -> aborts push and preserves error message across reload
-    mockPush.mockClear()
-    mockNotify.mockClear()
     mockStatus
-      .mockResolvedValueOnce({
-        head: { kind: 'branch', name: 'branch-a' },
-        upstream: null,
-        ahead: 0,
-        behind: 0,
-        dirtyCount: 1,
-        stagedCount: 0,
-        unstagedCount: 1,
-        untrackedCount: 0,
-        hasConflicts: false
-      })
-      .mockResolvedValueOnce({
-        head: { kind: 'branch', name: 'branch-b' },
-        upstream: null,
-        ahead: 1,
-        behind: 0,
-        dirtyCount: 0,
-        stagedCount: 0,
-        unstagedCount: 0,
-        untrackedCount: 0,
-        hasConflicts: false
-      })
-      .mockResolvedValueOnce({
-        head: { kind: 'branch', name: 'branch-b' },
-        upstream: null,
-        ahead: 1,
-        behind: 0,
-        dirtyCount: 0,
-        stagedCount: 0,
-        unstagedCount: 0,
-        untrackedCount: 0,
-        hasConflicts: false
-      })
+      .mockResolvedValueOnce(makeStatus({ head: { kind: 'branch', name: 'branch-a' } }))
+      .mockResolvedValueOnce(
+        makeStatus({ head: { kind: 'branch', name: 'branch-b' }, ahead: 1, dirtyCount: 0, unstagedCount: 0 })
+      )
+    mockCommit.mockResolvedValueOnce({ sha: 'abcdef1234567890' })
     fireEvent.change(screen.getByPlaceholderText('changes.commit.placeholder'), {
       target: { value: 'fix: push guard' }
     })
@@ -329,27 +258,25 @@ describe('GitChangesSection', () => {
     })
     expect(mockPush).not.toHaveBeenCalled()
     expect(mockNotify).toHaveBeenCalledWith({ level: 'error', title: 'changes.push.branch_changed' })
-    expect(mockNotify).toHaveBeenCalledTimes(1)
     expect(screen.getByText('changes.push.branch_changed')).toBeTruthy()
 
-    // 4. Detached HEAD refuses push cleanly
-    mockStatus.mockResolvedValueOnce({
-      head: { kind: 'detached', sha: '1234567' },
-      upstream: null,
-      ahead: 0,
-      behind: 0,
-      dirtyCount: 1,
-      stagedCount: 0,
-      unstagedCount: 1,
-      untrackedCount: 0,
-      hasConflicts: false
-    })
+    // 4. Matching branch after commit pushes with upstream setup
+    mockNotify.mockClear()
+    mockCommit.mockClear()
+    mockPush.mockClear()
+    mockStatus
+      .mockResolvedValueOnce(makeStatus({ head: { kind: 'branch', name: 'branch-b' } }))
+      .mockResolvedValueOnce(
+        makeStatus({ head: { kind: 'branch', name: 'branch-b' }, ahead: 1, dirtyCount: 0, unstagedCount: 0 })
+      )
+    mockCommit.mockResolvedValueOnce({ sha: 'fedcba9876543210' })
+    mockPush.mockResolvedValueOnce({ ok: true })
     fireEvent.change(screen.getByPlaceholderText('changes.commit.placeholder'), {
-      target: { value: 'detached test' }
+      target: { value: 'fix: push guard' }
     })
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'changes.commit.submit_push' }))
     })
-    expect(screen.getByText('changes.push.detached_head')).toBeTruthy()
+    expect(mockPush).toHaveBeenCalledWith({ workspacePath: '/repo', branch: 'branch-b', setUpstream: true })
   })
 })

@@ -14,6 +14,9 @@ import {
 import {
   countPullRequestChecksByState,
   dedupeSessionOverviewPrEntries,
+  fetchWorkspaceStatusFresh,
+  markSessionPrListStale,
+  markWorkspaceStatusStale,
   type SessionOverviewPrEntry,
   sessionOverviewPrKey,
   sessionPrListCache,
@@ -90,11 +93,12 @@ export function GitHubPrSummarySection({
 
         if (workspacePath) {
           const shouldForce = force || Boolean(cached?.isStale)
-          const status = await workspaceStatusCache.fetch(
-            workspaceStatusCacheKey(workspacePath, scope.sessionId),
-            () => client.workspace.status({ workspacePath, sessionId: scope.sessionId, force: shouldForce }),
-            { force: shouldForce }
-          )
+          const statusKey = workspaceStatusCacheKey(workspacePath, scope.sessionId)
+          const fetcher = () =>
+            client.workspace.status({ workspacePath, sessionId: scope.sessionId, force: shouldForce })
+          const status = shouldForce
+            ? await fetchWorkspaceStatusFresh(statusKey, fetcher)
+            : await workspaceStatusCache.fetch(statusKey, fetcher)
           if (status.isGitHubRepo && status.ghInstalled && status.ghAuthenticated && status.pr) {
             const entry: SessionOverviewPrEntry = {
               host: status.host,
@@ -173,11 +177,19 @@ export function GitHubPrSummarySection({
     void load(false)
   }, [load])
 
-  useEffect(() => subscribeGitHubWorkspaceRefresh(workspacePath, () => void load(true)), [load, workspacePath])
+  useEffect(
+    () =>
+      subscribeGitHubWorkspaceRefresh(workspacePath, () => {
+        if (workspacePath) markWorkspaceStatusStale(workspacePath, scope.sessionId)
+        markSessionPrListStale(scope.sessionId, workspacePath)
+        void load(false)
+      }),
+    [load, scope.sessionId, workspacePath]
+  )
 
   useVcsTargetBranchChanged(workspacePath, scope.sessionId, () => {
-    if (workspacePath) workspaceStatusCache.delete(workspaceStatusCacheKey(workspacePath, scope.sessionId))
-    sessionPrListCache.delete(cacheKey)
+    if (workspacePath) markWorkspaceStatusStale(workspacePath, scope.sessionId)
+    markSessionPrListStale(scope.sessionId, workspacePath)
     void load(true)
   })
 
