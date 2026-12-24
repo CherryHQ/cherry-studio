@@ -157,6 +157,20 @@ export interface AgentWorkspaceInlineStatusContribution extends SlotContribution
   readonly component: ComponentType<AgentWorkspaceInlineStatusProps>
 }
 
+export interface AgentWorkspaceSettingsProps {
+  readonly workspaceId: string
+  readonly workspacePath: string
+  readonly disabled?: boolean
+}
+
+/**
+ * Project settings section contributed by a plugin (for example a VCS plugin's
+ * default workspace mode for new sessions in this project).
+ */
+export interface AgentWorkspaceSettingsContribution extends SlotContributionBase {
+  readonly component: ComponentType<AgentWorkspaceSettingsProps>
+}
+
 export interface AgentWorkspaceSourcePrepared {
   readonly path: string
   readonly suggestedName?: string
@@ -228,6 +242,7 @@ export const agentWorkspaceProvisionerOptionsSlot = defineSlot<AgentWorkspacePro
 export const agentWorkspaceInlineStatusSlot =
   defineSlot<AgentWorkspaceInlineStatusContribution>('agent.workspace.inlineStatus')
 export const agentWorkspaceSourceSlot = defineSlot<AgentWorkspaceSourceContribution>('agent.workspace.source')
+export const agentWorkspaceSettingsSlot = defineSlot<AgentWorkspaceSettingsContribution>('agent.workspace.settings')
 
 export interface AgentDiffSourceContext {
   readonly scope: AgentSessionScope
