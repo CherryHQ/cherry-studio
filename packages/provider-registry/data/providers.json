@@ -792,6 +792,27 @@
     {
       "availableInEditions": ["global", "cn"],
       "defaultChatEndpoint": "openai-chat-completions",
+      "description": "WorldRouter - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://inference-api.worldrouter.ai/v1"
+        }
+      },
+      "id": "worldrouter",
+      "metadata": {
+        "website": {
+          "apiKey": "https://www.worldrouter.ai/",
+          "docs": "https://www.worldrouter.ai/docs/quickstart",
+          "models": "https://www.worldrouter.ai/models",
+          "official": "https://www.worldrouter.ai/"
+        }
+      },
+      "name": "WorldRouter"
+    },
+    {
+      "availableInEditions": ["global", "cn"],
+      "defaultChatEndpoint": "openai-chat-completions",
       "description": "TokenDance - AI model provider",
       "endpointConfigs": {
         "anthropic-messages": {
@@ -3109,5 +3130,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "cb03111d996b1479"
+  "version": "d3318719d77e0661"
 }
