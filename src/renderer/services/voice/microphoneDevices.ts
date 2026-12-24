@@ -5,16 +5,29 @@ export interface MicrophoneDevice {
   readonly label: string
 }
 
-export async function enumerateMicrophones(): Promise<readonly MicrophoneDevice[]> {
+export async function enumerateAudioDeviceGroups(): Promise<{
+  readonly microphones: readonly MicrophoneDevice[]
+  readonly outputs: readonly MicrophoneDevice[]
+}> {
   const devices = await navigator.mediaDevices.enumerateDevices()
-  return devices
-    .filter((device) => device.kind === 'audioinput' && device.deviceId && device.deviceId !== 'default')
-    .map(({ deviceId, label }) => ({ deviceId, label }))
+  const microphones: MicrophoneDevice[] = []
+  const outputs: MicrophoneDevice[] = []
+  for (const device of devices) {
+    if (!device.deviceId || device.deviceId === 'default') continue
+    if (device.kind === 'audioinput') microphones.push({ deviceId: device.deviceId, label: device.label })
+    else if (device.kind === 'audiooutput') outputs.push({ deviceId: device.deviceId, label: device.label })
+  }
+  return { microphones, outputs }
+}
+
+export async function enumerateMicrophones(): Promise<readonly MicrophoneDevice[]> {
+  return (await enumerateAudioDeviceGroups()).microphones
 }
 
 export function subscribeMicrophoneChanges(onChange: () => void): () => void {
-  navigator.mediaDevices.addEventListener('devicechange', onChange)
-  return () => navigator.mediaDevices.removeEventListener('devicechange', onChange)
+  const { mediaDevices } = navigator
+  mediaDevices.addEventListener('devicechange', onChange)
+  return () => mediaDevices.removeEventListener('devicechange', onChange)
 }
 
 export function microphoneErrorReason(error: unknown): VoiceErrorReason {

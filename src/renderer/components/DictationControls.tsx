@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { BarVisualizer, Button, NormalTooltip } from '@cherrystudio/ui'
-import { useDictationEnabled } from '@renderer/hooks/useDictationEnabled'
+import { useDictationEnabled, useDictationTitleKey } from '@renderer/hooks/useDictationEnabled'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { dictationService, voiceTargetManager } from '@renderer/services/voice'
 import type { DictationErrorCategory, DictationPhase } from '@renderer/services/voice'
@@ -37,6 +37,7 @@ export function DictationControls({
   focusInput: () => void
 }) {
   const enabled = useDictationEnabled()
+  const titleKey = useDictationTitleKey()
   const { t } = useTranslation()
   const snapshot = useSyncExternalStore(dictationService.subscribe, dictationService.getSnapshot)
   const target = useSyncExternalStore(voiceTargetManager.subscribe, voiceTargetManager.getSnapshot)
@@ -102,7 +103,7 @@ export function DictationControls({
             variant="ghost"
             size="icon-sm"
             className="text-muted-foreground"
-            aria-label={t('chat.input.dictation.title')}
+            aria-label={t(titleKey)}
             disabled={disabled}
             onClick={start}>
             <Mic className="size-4" />

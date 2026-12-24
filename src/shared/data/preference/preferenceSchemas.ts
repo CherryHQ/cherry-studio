@@ -633,6 +633,18 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.voice.input.device_id': string | null
     // target-key-definitions/complex/complex
+    'feature.voice.realtime.language': string
+    // target-key-definitions/complex/complex
+    'feature.voice.realtime.model_id': string
+    // target-key-definitions/complex/complex
+    'feature.voice.realtime.noise_reduction': 'near_field' | 'far_field'
+    // target-key-definitions/complex/complex
+    'feature.voice.realtime.output_device_id': string | null
+    // target-key-definitions/complex/complex
+    'feature.voice.realtime.vad_eagerness': 'low' | 'auto' | 'high'
+    // target-key-definitions/complex/complex
+    'feature.voice.realtime.voice_id': string
+    // target-key-definitions/complex/complex
     'feature.voice.recognition.language': string
     // target-key-definitions/complex/complex
     'feature.voice.recognition.model_id': string
@@ -1104,6 +1116,12 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.voice.dictation.mouse_hold_enabled': true,
     'feature.voice.dictation.toggle_shortcut': 'AltLeft+ControlLeft',
     'feature.voice.input.device_id': null,
+    'feature.voice.realtime.language': '',
+    'feature.voice.realtime.model_id': '',
+    'feature.voice.realtime.noise_reduction': 'near_field',
+    'feature.voice.realtime.output_device_id': null,
+    'feature.voice.realtime.vad_eagerness': 'auto',
+    'feature.voice.realtime.voice_id': '',
     'feature.voice.recognition.language': '',
     'feature.voice.recognition.model_id': '',
     'feature.voice.speech.language': '',
@@ -1196,7 +1214,7 @@ export const DefaultPreferences: PreferenceSchemas = {
 
 /**
  * 生成统计:
- * - 总配置项: 382
+ * - 总配置项: 388
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

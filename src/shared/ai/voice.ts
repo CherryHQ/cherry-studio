@@ -48,7 +48,6 @@ export function supportsCloudRealtime(model: Model, vendorId: VoiceVendorId): bo
     (vendorId === 'openai' || vendorId === 'gemini' || vendorId === 'volcengine')
   )
 }
-
 export const SpeechInputKind = { Text: 'text', TextStream: 'text-stream' } as const
 export type SpeechInputKind = (typeof SpeechInputKind)[keyof typeof SpeechInputKind]
 
