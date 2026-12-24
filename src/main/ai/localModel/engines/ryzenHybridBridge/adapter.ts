@@ -25,24 +25,6 @@ export default {
   id,
   artifacts: () => [],
   abortDisposesSession: true,
-  previousRelease: (release, original) => {
-    if (release.engine !== id) return
-    const { runtime, xclbin, template, functionCall, ...base } = release
-    // Only fields inferred by the Registry for preview installations may be absent.
-    const metadata = {
-      ...base,
-      ...(Object.hasOwn(original, 'template') && { template }),
-      ...(Object.hasOwn(original, 'functionCall') && { functionCall })
-    }
-    if (!Object.hasOwn(original, 'plugin')) return { ...metadata, runtime, ...(xclbin && { xclbin }) }
-    const { version, target, sizeBytes, sha256 } = runtime
-    return {
-      ...metadata,
-      format: 'engine-v1',
-      engine: 'external',
-      plugin: { id: 'ryzen', version, target, sizeBytes, sha256, ...(xclbin && { xclbin }) }
-    }
-  },
   releaseOptions: (release) =>
     release.engine === id ? { template: release.template, xclbin: release.xclbin } : undefined,
   capabilities: (release) => {

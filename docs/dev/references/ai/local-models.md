@@ -186,7 +186,7 @@ Removal invalidates queued requests and replacements for the affected model. The
 
 ### Ryzen Hybrid Bridge
 
-The engine binding declares `template` and `functionCall`. Registry restores omitted fields for Qwen3.5 4B and 9B preview installations. An explicit `false` disables tool calls. A different model with no template or an unknown template fails validation before launch.
+Each Ryzen engine binding must declare a supported `template` and a boolean `functionCall`. An explicit `false` disables tool calls. The client ignores installation manifests that lack either field.
 
 The optional `engineModels` list in `local-models.json` keeps native releases separate from the older GGUF and MLX catalog. Linux and Windows x64 clients download assets from [Ryzen Hybrid Bridge releases](https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases). For catalog version `0.1.0`, attach `ryzen-hybrid-bridge-linux-x64.tgz` and `ryzen-hybrid-bridge-win32-x64.tgz` to tag `v0.1.0`. Each tarball contains a top-level `package/` directory. No `package.json` is required. The catalog supplies the runtime URL, archive size and SHA-256. The client restricts Ryzen downloads to the upstream GitHub release path. Compatible runtime updates reuse the installed weights. The model installer commits the archive and a single GGUF together with any matching NPU files. New installations share a verified runtime by SHA-256. Older per-model archives remain readable. Startup removes unreferenced shared archives. A failed activation of a resident model restores its previous manifest and attempts to reload it. A cold start verifies a private copy and unpacks it under the app temp directory. Allow space for the copy and extracted files.
 

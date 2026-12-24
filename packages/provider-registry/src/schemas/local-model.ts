@@ -190,7 +190,7 @@ export function localModelListSchema(archives = engineRuntimes) {
         .transform((entries, ctx) => {
           const resolved: Extract<LocalModelRelease, { runtime: unknown }>[] = []
           for (const entry of entries) {
-            if (entry.engine !== 'external' && !hasEngine(entry.engine)) continue
+            if (!hasEngine(entry.engine)) continue
             const ref = runtimeReference.safeParse(entry.runtime)
             const archive = ref.success
               ? archives.find(

@@ -16,13 +16,15 @@ const runtimeArchive = z.object({
   sizeBytes: ggufFile.shape.sizeBytes,
   target: z.enum(['linux-x64', 'win32-x64'])
 })
-const xclbin = z.enum(['Qwen3.5-4B-NPU2', 'Qwen3.5-9B-Acc16-NPU2']).optional()
 const ryzen = z.object({
   format: z.literal('gguf'),
   engine: z.literal(id),
   architecture: z.never().optional(),
-  xclbin,
-  template: z.literal('qwen3.5').optional(),
+  xclbin: z.enum(['Qwen3.5-4B-NPU2', 'Qwen3.5-9B-Acc16-NPU2']).optional(),
+  template: z.literal('qwen3.5'),
+  functionCall: z.boolean(),
+  contextWindow: z.number().max(32768),
+  inputModalities: z.array(z.literal('text')),
   runtime: runtimeArchive.extend({
     url: z
       .string()
@@ -33,43 +35,13 @@ const ryzen = z.object({
   files: z.array(engineFile).min(1)
 })
 
-// Preview catalogs and saved installations used a plugin envelope.
-const legacyRyzen = z
-  .object({
-    format: z.literal('engine-v1'),
-    engine: z.literal('external'),
-    plugin: runtimeArchive.extend({ id: z.literal('ryzen'), xclbin }),
-    files: ryzen.shape.files
-  })
-  .transform(
-    ({ plugin, files }): z.infer<typeof ryzen> => ({
-      engine: id,
-      format: 'gguf' as const,
-      ...(plugin.xclbin && { xclbin: plugin.xclbin }),
-      runtime: {
-        ...runtimeArchive.parse(plugin),
-        url: archiveUrl(plugin.version, plugin.target)
-      },
-      files
-    })
-  )
-
 const ryzenArchive = ryzen.shape.runtime
   .extend({ engine: ryzen.shape.engine })
   .refine(
     (item) => item.url.includes('/v' + item.version + '/') && item.url.endsWith('-' + item.target + '.tgz'),
     'Runtime asset must match version and target'
   )
-const distribution = z
-  .union([ryzen, legacyRyzen])
-  .and(
-    z.object({
-      contextWindow: z.number().max(32768),
-      inputModalities: z.array(z.literal('text')),
-      modelId: z.string().min(1),
-      functionCall: z.boolean().optional()
-    })
-  )
+const distribution = ryzen
   .refine(
     (model) =>
       model.files.some((file) => file.relPath === 'model.gguf') &&
@@ -77,21 +49,10 @@ const distribution = z
       (model.xclbin || model.runtime.version !== '0.1.0'),
     'Expected a text-only GGUF with a GPU-capable runtime or matching NPU weights and kernel'
   )
-  .transform((model, ctx) => {
-    // Early preview installations predate explicit template metadata.
-    const preview = model.modelId === 'qwen3-5-4b' || model.modelId === 'qwen3-5-9b'
-    const template = model.template ?? (preview ? 'qwen3.5' : undefined)
-    if (!template) {
-      ctx.addIssue({ code: 'custom', path: ['template'], message: 'Missing Ryzen chat template' })
-      return z.NEVER
-    }
-    return {
-      ...model,
-      template,
-      functionCall: model.functionCall ?? preview,
-      files: model.files.map((file) => ({ ...file, key: file.relPath === 'model.gguf' ? 'weights' : file.relPath }))
-    }
-  })
+  .transform((model) => ({
+    ...model,
+    files: model.files.map((file) => ({ ...file, key: file.relPath === 'model.gguf' ? 'weights' : file.relPath }))
+  }))
 
 export default {
   distribution,

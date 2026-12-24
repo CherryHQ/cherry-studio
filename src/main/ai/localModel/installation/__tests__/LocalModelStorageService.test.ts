@@ -488,15 +488,17 @@ it.each(['linux-x64', 'win32-x64'] as const)(
       modelId: 'qwen3-5-4b',
       name: 'test',
       group: 'test',
-      format: 'engine-v1',
-      engine: 'external',
+      format: 'gguf',
+      engine: 'ryzen-hybrid-bridge',
+      template: 'qwen3.5',
+      functionCall: true,
+      xclbin: 'Qwen3.5-4B-NPU2',
       contextWindow: 32768,
       inputModalities: ['text'],
-      plugin: {
-        id: 'ryzen',
+      runtime: {
         version: '1.0.0',
         target,
-        xclbin: 'Qwen3.5-4B-NPU2',
+        url: `https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v1.0.0/ryzen-hybrid-bridge-${target}.tgz`,
         sha256: createHash('sha256').update('runtime').digest('hex'),
         sizeBytes: 7
       },
@@ -522,22 +524,6 @@ it.each(['linux-x64', 'win32-x64'] as const)(
       await storage.recordVerifiedFile(bundle, file)
     }
     await storage.commitRelease(bundle)
-    const filename = path.join(storage.bundleRootDir(bundle), 'manifest.json')
-    const saved = JSON.parse(readFileSync(filename, 'utf8'))
-    const { runtime, xclbin, template, functionCall, ...legacy } = saved.release
-    expect(functionCall).toBe(true)
-    expect(template).toBe('qwen3.5')
-    writeFileSync(filename, JSON.stringify({ ...saved, release: { ...legacy, runtime, xclbin } }))
-    storage.restoreInstallations()
-    expect(storage.getInstallation(release.id)?.bundle.releaseId).toBe(bundle.releaseId)
-    const { version, target: platformTarget, sizeBytes, sha256 } = runtime
-    saved.release = {
-      ...legacy,
-      format: 'engine-v1',
-      engine: 'external',
-      plugin: { id: 'ryzen', version, target: platformTarget, sizeBytes, sha256, xclbin }
-    }
-    writeFileSync(filename, JSON.stringify(saved))
     storage.restoreInstallations()
     const restored = storage.getInstallation(release.id)
     assert(restored)
