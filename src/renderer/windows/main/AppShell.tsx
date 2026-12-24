@@ -105,7 +105,8 @@ const AppShellContent = ({
   const settingsParent = useMinimalSettingsParent(isMinimal ? activeTab?.url : undefined)
   const [sidebarWidth] = usePersistCache('ui.sidebar.width')
   const trackWorkspaceNavigation = !isMinimal && !isMac && !isSettingsTabActive
-  const showWorkspaceNavigation = trackWorkspaceNavigation && getSidebarLayout(sidebarWidth) !== 'hidden'
+  const showWorkspaceNavigation =
+    isTabStyleConnected && trackWorkspaceNavigation && getSidebarLayout(sidebarWidth) !== 'hidden'
   const { navigation: workspaceNavigation, replaceEntry } = useWorkspaceNavigationHistory({
     activeTab: trackWorkspaceNavigation ? activeTab : undefined,
     tabs,
@@ -128,6 +129,7 @@ const AppShellContent = ({
   const isFullscreen = useNativeFullscreen()
   const hasLeadingWindowControls = useLeadingWindowControlsOverlay()
   const reserveLeadingWindowControls = !isFullscreen && (isMac || hasLeadingWindowControls)
+  const reserveSidebarTitleBar = reserveLeadingWindowControls || (!isMac && isTabStyleConnected)
   const handleCloseTab = useCallback(
     (id: string) => {
       const tab = tabs.find((candidate) => candidate.id === id)
@@ -403,7 +405,7 @@ const AppShellContent = ({
       )}
       {!isMinimal && !isSettingsTabActive && (
         <div className="flex h-full min-h-0 shrink-0 flex-col [&>#app-sidebar]:min-h-0 [&>#app-sidebar]:flex-1">
-          {(!isMac || reserveLeadingWindowControls) && (
+          {reserveSidebarTitleBar && (
             <div
               aria-hidden="true"
               data-testid={reserveLeadingWindowControls ? 'macos-traffic-light-spacer' : undefined}
@@ -416,7 +418,7 @@ const AppShellContent = ({
               )}
             </div>
           )}
-          <Sidebar isFullscreen={isFullscreen} />
+          <Sidebar isFullscreen={isFullscreen} alignContentWithTabs={!isMac && !reserveSidebarTitleBar} />
         </div>
       )}
       {contentColumn}

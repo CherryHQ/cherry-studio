@@ -51,10 +51,12 @@ function applyEntryOrder(entries: ResolvedSidebarEntry[], orderedKeys: readonly 
 
 export default function Sidebar({
   ref,
-  isFullscreen = false
+  isFullscreen = false,
+  alignContentWithTabs = false
 }: {
   ref?: Ref<HTMLDivElement | null>
   isFullscreen?: boolean
+  alignContentWithTabs?: boolean
 }) {
   const { t } = useTranslation()
   const { user, renderUserTrigger } = useAccountTrigger('sidebar')
@@ -212,6 +214,7 @@ export default function Sidebar({
 
   const sidebarProps = {
     isFullscreen,
+    alignContentWithTabs,
     entries,
     fixedEntry,
     emptyHint: t('sidebar.empty_hint', { launchpad: t('title.launchpad') }),

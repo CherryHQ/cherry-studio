@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { DragEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -112,7 +113,9 @@ vi.mock('../../../hooks/tab', async () => {
 })
 
 vi.mock('../../app/Sidebar', () => ({
-  default: () => <aside data-testid="sidebar" />
+  default: ({ alignContentWithTabs }: { alignContentWithTabs?: boolean }) => (
+    <aside data-testid="sidebar" data-align-content-with-tabs={alignContentWithTabs || undefined} />
+  )
 }))
 
 vi.mock('../../GlobalSearch/globalSearchGroups', () => ({
@@ -170,6 +173,7 @@ afterEach(() => {
   cleanup()
   vi.clearAllMocks()
   MockUseCacheUtils.resetMocks()
+  MockUsePreferenceUtils.resetMocks()
   mocks.commandHandlers.clear()
   mocks.ipcHandlers.clear()
   mocks.ipcRequest.mockResolvedValue(false)
@@ -190,7 +194,29 @@ afterEach(() => {
 })
 
 describe('AppShell', () => {
+  it.each(['Windows', 'Linux'])('aligns the sidebar inset with the floating tab inset on %s', (os) => {
+    mocks.platformState.isLinux = os === 'Linux'
+    MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', true)
+    const { container, rerender } = render(<AppShell />)
+    const workspaceNavigation = container.querySelector<HTMLElement>('[data-ui="app.workspace-navigation"]')!
+    const [back, forward] = within(workspaceNavigation).getAllByRole('button')
+    const sidebar = screen.getByTestId('sidebar')
+    const sidebarSpacer = sidebar.previousElementSibling
+    expect(sidebarSpacer).toHaveAttribute('aria-hidden', 'true')
+    expect(sidebarSpacer).toHaveClass('h-(--app-top-chrome-height)')
+
+    MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', false)
+    rerender(<AppShell />)
+
+    expect(back).not.toBeInTheDocument()
+    expect(forward).not.toBeInTheDocument()
+    expect(container.firstElementChild).not.toHaveAttribute('data-workspace-navigation')
+    expect(sidebarSpacer).not.toBeInTheDocument()
+    expect(sidebar).toHaveAttribute('data-align-content-with-tabs', 'true')
+  })
+
   it.each(['Windows', 'Linux'])('hides workspace navigation with the sidebar on %s and keeps its history', (os) => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', true)
     mocks.platformState.isLinux = os === 'Linux'
     const { container, rerender } = render(<AppShell />)
     const getControls = () => container.querySelector<HTMLElement>('[data-ui="app.workspace-navigation"]')
@@ -214,6 +240,7 @@ describe('AppShell', () => {
   })
 
   it('moves back and forward through workspace pages and truncates history after a new visit', () => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', true)
     const original = mocks.tabs[0]
     const { container, rerender } = render(<AppShell />)
     const controls = container.querySelector<HTMLElement>('[data-ui="app.workspace-navigation"]')!
@@ -245,6 +272,7 @@ describe('AppShell', () => {
   })
 
   it('revisits open tabs and skips a closed tab', () => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', true)
     const original = mocks.tabs[0]
     const { container, rerender } = render(<AppShell />)
     const controls = container.querySelector<HTMLElement>('[data-ui="app.workspace-navigation"]')!
@@ -267,6 +295,7 @@ describe('AppShell', () => {
   })
 
   it('places workspace navigation after leading Linux window controls', () => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', true)
     mocks.platformState.isLinux = true
     const overlay = Object.assign(new EventTarget(), {
       visible: true,
@@ -274,10 +303,17 @@ describe('AppShell', () => {
     })
     Object.defineProperty(navigator, 'windowControlsOverlay', { configurable: true, value: overlay })
     try {
-      const { container } = render(<AppShell />)
+      const { container, rerender } = render(<AppShell />)
       expect(container.firstElementChild).toHaveClass('[--workspace-navigation-offset:env(titlebar-area-x,0px)]')
       expect(container.querySelector('[data-ui="app.workspace-navigation"]')).toBeInTheDocument()
       expect(mocks.tabBarProps).toHaveProperty('hasWorkspaceNavigation', true)
+
+      MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', false)
+      rerender(<AppShell />)
+      expect(container.querySelector('[data-ui="app.workspace-navigation"]')).toBeNull()
+      expect(screen.getByTestId('sidebar').previousElementSibling).toBe(
+        screen.getByTestId('macos-traffic-light-spacer')
+      )
     } finally {
       Reflect.deleteProperty(navigator, 'windowControlsOverlay')
     }
@@ -432,6 +468,7 @@ describe('AppShell', () => {
   })
 
   it('uses the native titlebar area for the macOS traffic-light drag region', () => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', true)
     mocks.platformState.isMac = true
     const { container } = render(<AppShell />)
     expect(container.firstElementChild?.matches('[data-ui~="app.shell"]')).toBe(true)
