@@ -46,6 +46,8 @@ export const localModels = {
       ],
       format: 'gguf',
       group: 'LiquidAI',
+      engine: 'llama-server',
+      fit: 'runnable',
       id: 'lfm2.5-1.2b-q4_k_m',
       inputModalities: ['text'],
       preset: true,
@@ -71,8 +73,8 @@ export const localModels = {
         topP: 1
       },
       summary: {
-        'en-US': 'Small weights for simple local tools on a CPU-only laptop.',
-        'zh-CN': '体积小，适合在纯CPU笔记本上试用。'
+        'en-US': 'Lightweight model for short chats. Choose a larger model for multi-step tool use.',
+        'zh-CN': '适合简短对话。需要多步工具调用时，建议选择更大的模型。'
       },
       vendor: 'Liquid AI'
     },
@@ -155,6 +157,7 @@ export const localModels = {
       ],
       format: 'gguf',
       group: 'OpenAI',
+      engine: 'llama-server',
       id: 'gpt-oss-20b-mxfp4',
       preset: true,
       ...modelMetadata('gpt-oss-20b'),
@@ -883,6 +886,7 @@ export const localModels = {
       ],
       format: 'gguf',
       group: 'Qwen',
+      engine: 'llama-server',
       id: 'qwen3-4b-instruct-2507-q4_k_m',
       inputModalities: ['text'],
       functionCall: true,
@@ -1125,6 +1129,10 @@ export const localModels = {
           fit: 'recommended',
           id: 'minicpm5-15b-a2.5b-q4_k_m',
           priority: 3
+        },
+        {
+          fit: 'not_recommended',
+          id: 'gemma-4-12b-it-q4_k_m'
         }
       ],
       profileId: 'amd-880m-32g'
@@ -1149,6 +1157,12 @@ export const localModels = {
           fit: 'recommended',
           id: 'qwen3.5-4b-ud-q4_k_xl',
           priority: 2
+        },
+        {
+          contextSize: 32768,
+          fit: 'recommended',
+          id: 'qwen3.5-9b-q4_0',
+          priority: 3
         }
       ],
       profileId: 'amd-890m-64g'
@@ -1198,6 +1212,18 @@ export const localModels = {
           fit: 'recommended',
           id: 'gemma-4-12b-it-q4_k_m',
           priority: 2
+        },
+        {
+          contextSize: 32768,
+          fit: 'recommended',
+          id: 'qwen3.5-9b-q4_k_m',
+          priority: 3
+        },
+        {
+          contextSize: 32768,
+          fit: 'recommended',
+          id: 'qwen3.5-4b-ud-q4_k_xl',
+          priority: 4
         }
       ],
       profileId: 'nvidia-rtx5080-16g'
