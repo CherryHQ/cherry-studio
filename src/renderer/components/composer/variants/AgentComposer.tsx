@@ -866,7 +866,6 @@ const AgentComposerInner = ({
   )
   const consumedLaunchAcceptanceRef = useRef<string | null>(null)
   const hasDurableFollowUp = runtimeControls?.durableFollowUp ?? false
-  const inputDelivery = runtimeControls?.delivery?.status
   const [isDirectSending, setIsDirectSending] = useState(false)
   const directSendInFlightRef = useRef(false)
   const composerMountedRef = useRef(true)
@@ -2567,17 +2566,6 @@ const AgentComposerInner = ({
               />
               {sessionId && goalCommand && !launchOptions?.editing && (
                 <AgentGoalPanel sessionId={sessionId} active={layerActive} subcommands={goalCommand.subcommands} />
-              )}
-              {inputDelivery && (
-                <div role="status" className="mb-2 text-xs text-muted-foreground">
-                  {t(
-                    inputDelivery === 'accepted'
-                      ? 'agent.session_delivery.status.accepted'
-                      : inputDelivery === 'queued'
-                        ? 'agent.tasks.runSummary.queued'
-                        : 'common.unknown'
-                  )}
-                </div>
               )}
               {(compaction.status === 'failed' || compaction.status === 'unknown') && (
                 <Alert
