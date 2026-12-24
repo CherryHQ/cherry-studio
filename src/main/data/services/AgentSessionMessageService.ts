@@ -1884,7 +1884,8 @@ export class AgentSessionMessageService {
           hasDelivery: sql<number>`CASE WHEN ${sessionMessagesTable.delivery} IS NOT NULL THEN 1 ELSE 0 END`,
           nativePlaced: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.nativePlaced')`,
           locallyHandled: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.locallyHandled')`,
-          importedHistory: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.importedHistory')`
+          importedHistory: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.importedHistory')`,
+          modelSwitchHandoff: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.modelSwitchHandoff')`
         })
         .from(sessionMessagesTable)
         .where(
@@ -1908,7 +1909,8 @@ export class AgentSessionMessageService {
           data: {
             nativePlaced: row.nativePlaced ? (true as const) : undefined,
             locallyHandled: row.locallyHandled ? true : undefined,
-            importedHistory: row.importedHistory ? true : undefined
+            importedHistory: row.importedHistory ? true : undefined,
+            modelSwitchHandoff: row.modelSwitchHandoff ? true : undefined
           }
         }))
     let head = activeHead
