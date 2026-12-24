@@ -17,7 +17,7 @@ const { mockIpcRequest, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => await importOriginal())
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
-vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mockIpcRequest } }))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mockIpcRequest, on: vi.fn(() => () => {}) } }))
 vi.mock('@renderer/services/toast', () => ({
   toast: { success: mockToastSuccess, error: mockToastError }
 }))
@@ -122,7 +122,7 @@ describe('RedactionSettings', () => {
 
     // Overview tab stats
     await user.click(screen.getByRole('tab', { name: 'settings.redaction.tabs.overview' }))
-    expect(screen.getByText('12')).toBeInTheDocument()
+    expect(screen.getAllByText('12').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('settings.redaction.overview.enable_cta')).toBeInTheDocument()
   })
 })

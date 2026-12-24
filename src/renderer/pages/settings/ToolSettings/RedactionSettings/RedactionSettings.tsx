@@ -7,6 +7,7 @@ import { SettingsContentColumn, SettingsPageHeader } from '@renderer/components/
 import { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
 import type { RedactionRetentionDays } from '@shared/data/types/redaction'
 
+import { AuditConsoleSection } from './AuditConsoleSection'
 import { MechanismDemoCard } from './MechanismDemoCard'
 import { OverviewHeroCard } from './OverviewHeroCard'
 import { RedactionFlowDiagram } from './RedactionFlowDiagram'
@@ -62,6 +63,7 @@ export function RedactionSettings() {
               flowSlot={<RedactionFlowDiagram edges={overview?.flowEdges ?? []} />}
             />
             <MechanismDemoCard />
+            <AuditConsoleSection days={overviewDays} overview={overview} />
           </div>
         </TabsContent>
 
