@@ -12,7 +12,9 @@ import {
   experimentBucket,
   StagedExperiment
 } from '@cherrystudio/analytics-client/node'
+import { PersistenceListener } from '@main/ai/streamManager/listeners/PersistenceListener'
 import { BaseService } from '@main/core/lifecycle'
+import type { CherryUIMessage } from '@shared/data/types/message'
 import { analyticsRequestSchemas } from '@shared/ipc/schemas/analytics'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
@@ -131,6 +133,62 @@ it('accepts all shipped experiment definitions without runtime fallback', () => 
 })
 
 describe('login experiment', () => {
+  it('observes only successful user text replies while collection is active', async () => {
+    BaseService.resetInstances()
+    ctx.consent = true
+    const service = new AnalyticsService()
+    const observed = vi.spyOn(service.experiments, 'observe')
+    const listener = (userInitiated?: boolean) =>
+      new PersistenceListener({
+        topicId: 'private-topic',
+        userInitiated,
+        backend:
+          userInitiated === undefined
+            ? { kind: 'temp', persistAssistant: () => undefined }
+            : {
+                kind: 'agents-db',
+                persistAssistant: () => ({ messageId: 'm', messageRevision: '1', historyRevision: '1' })
+              },
+        onPersistFailed: vi.fn()
+      })
+    const reply: CherryUIMessage = { id: 'm', role: 'assistant', parts: [{ type: 'text', text: 'private reply' }] }
+    const done = { status: 'success', finalMessage: reply } as const
+    await service._doInit()
+    try {
+      await listener(false).onDone({ ...done })
+      await listener().onPaused({ ...done, status: 'paused' })
+      await listener().onDone({
+        status: 'success',
+        finalMessage: { ...reply, parts: [{ type: 'reasoning', text: 'thinking' }] }
+      })
+      expect(observed).not.toHaveBeenCalled()
+
+      await listener().onDone({ ...done })
+      await listener(true).onDone({ ...done })
+      ctx.consent = false
+      await listener(true).onDone({ ...done })
+      expect(observed.mock.calls).toEqual([['activated'], ['activated']])
+    } finally {
+      await service._doStop()
+    }
+    ctx.consent = true
+    await listener().onDone({ ...done })
+    expect(observed).toHaveBeenCalledTimes(2)
+
+    await service._doInit()
+    try {
+      const chat = new PersistenceListener({
+        topicId: 'persisted-chat',
+        backend: { kind: 'sqlite', persistAssistant: () => ({ messageId: 'm' }) },
+        onPersistFailed: vi.fn()
+      })
+      await chat.onDone({ ...done })
+      expect(observed).toHaveBeenCalledTimes(3)
+    } finally {
+      await service._doStop()
+    }
+  })
+
   it('keeps renderer events scoped to a known experiment and allowed provider', async () => {
     const input = analyticsRequestSchemas['analytics.experiments.track'].input
     const name = 'onboarding-login'

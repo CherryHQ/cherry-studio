@@ -5799,7 +5799,7 @@ export class AgentSessionRuntimeService extends BaseService {
         }
       : undefined
     return new PersistenceListener({
-      userAgentTurn: !currentTurn.origin && !currentTurn.headless && currentTurn.taskIds.length > 0,
+      userInitiated: !currentTurn.origin && !currentTurn.headless && currentTurn.taskIds.length > 0,
       topicId: entry.topicId,
       modelId,
       allowEmptySuccess: this.isExplicitCompactTurn(currentTurn),

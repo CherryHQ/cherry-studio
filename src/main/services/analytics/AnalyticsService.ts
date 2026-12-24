@@ -3,8 +3,9 @@ import { app } from 'electron'
 import { application } from '@application'
 import { AnalyticsClient, type TokenUsageData } from '@cherrystudio/analytics-client'
 import { loggerService } from '@logger'
+import { onReplyCompleted } from '@main/ai/messages/replyEvents'
 import { createLatestReconciler, type LatestReconciler } from '@main/core/concurrency/latestReconciler'
-import { type Activatable, BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { type Activatable, BaseService, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { getPackageEdition } from '@main/utils/appEdition'
 import { generateUserAgent, getClientId } from '@main/utils/systemInfo'
 
@@ -31,6 +32,7 @@ export class AnalyticsService extends BaseService implements Activatable {
     void this.experiments.observe(kind).catch(() => logger.warn('Unable to record experiment event'))
   }
 
+  private replySubscription?: Disposable
   private revokeController: AbortController | null = null
   private hasTrackedAppLaunch = false
   /** Latest desired running state — requires both data collection and current policy consent. */
@@ -132,6 +134,9 @@ export class AnalyticsService extends BaseService implements Activatable {
         notice: 'usage-v1',
         consented: () => !revokeController.signal.aborted && this.desiredEnabled && hasAnalyticsConsent(clientId)
       })
+      this.replySubscription = onReplyCompleted(({ userInitiated, hasText }) => {
+        if (userInitiated && hasText && this.canSend) this.observe('activated')
+      })
     } catch {
       logger.warn('Experiment initialization failed, using default variants')
     }
@@ -148,6 +153,8 @@ export class AnalyticsService extends BaseService implements Activatable {
   }
 
   async onDeactivate(): Promise<void> {
+    this.replySubscription?.dispose()
+    this.replySubscription = undefined
     this.experiments.disconnect()
     if (this.client) {
       if (!this.desiredEnabled) {
