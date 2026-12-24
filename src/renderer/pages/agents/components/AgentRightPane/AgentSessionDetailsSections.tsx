@@ -3,6 +3,7 @@ import {
   CheckCircle,
   Circle,
   CircleStop,
+  Copy,
   FolderOpen,
   Gauge,
   ChartPie,
@@ -16,11 +17,10 @@ import {
   Workflow,
   Zap
 } from 'lucide-react'
-import { createContext, type ReactNode, use, useRef, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
-import { loggerService } from '@logger'
 import { CommandShortcut } from '@renderer/components/command'
 import { ComputerUseAppIcon } from '@renderer/components/ComputerUseAppIcon'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
@@ -32,7 +32,6 @@ import { SettingDivider } from '@renderer/components/SettingsPrimitives'
 import { sourceCode, StreamText } from '@renderer/components/StreamText'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
-import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
@@ -41,6 +40,7 @@ import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { ComputerUseControl } from '@shared/ipc/schemas/computerUse'
 import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 
+import { RunTaskStopButton } from '../AgentRunTaskStops'
 import { AgentDetailsCustomize } from './AgentDetailsCustomize'
 import type {
   AgentRightPaneStatus,
@@ -52,62 +52,9 @@ import { OverviewSection } from './OverviewSection'
 import { getAutomationsIndicator, getAutomationsSummary, SessionAutomationsList } from './SessionAutomationsSection'
 import { type SessionMcpConnectorGroup, SessionMcpConnectorsList } from './SessionMcpConnectorsSection'
 
-const logger = loggerService.withContext('AgentSessionDetails')
 const PREVIEW_ROW_LIMIT = 4
 
-interface RunTaskStops {
-  pending: ReadonlySet<string>
-  stop: (sessionId: string, taskId: string) => Promise<void>
-}
-
-const RunTaskStopsContext = createContext<RunTaskStops | null>(null)
-
-export function AgentRunTaskStopsProvider({ children }: { children: ReactNode }) {
-  const { t } = useTranslation()
-  const pendingRef = useRef(new Set<string>())
-  const [pending, setPending] = useState<ReadonlySet<string>>(pendingRef.current)
-
-  const stop = async (sessionId: string, taskId: string) => {
-    const key = JSON.stringify([sessionId, taskId])
-    if (pendingRef.current.has(key)) return
-    pendingRef.current.add(key)
-    setPending(new Set(pendingRef.current))
-    let accepted = false
-    try {
-      accepted = await ipcApi.request('ai.agent.session.stop_background_task', { sessionId, taskId })
-    } catch (error) {
-      logger.warn('Failed to stop background task', { sessionId, taskId, error })
-    }
-    if (!accepted) {
-      pendingRef.current.delete(key)
-      setPending(new Set(pendingRef.current))
-      toast.error(t('agent.right_pane.status.stop_run_task_failed'))
-    }
-  }
-
-  return <RunTaskStopsContext value={{ pending, stop }}>{children}</RunTaskStopsContext>
-}
-
-function RunTaskStopButton({ sessionId, taskId }: { sessionId?: string; taskId: string }) {
-  const { t } = useTranslation()
-  const stops = use(RunTaskStopsContext)
-  if (!sessionId || !stops) return null
-  const label = t('agent.right_pane.status.stop_run_task')
-
-  return (
-    <Tooltip content={label}>
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        disabled={stops.pending.has(JSON.stringify([sessionId, taskId]))}
-        aria-label={label}
-        className="-mt-0.5 size-6 shrink-0 text-muted-foreground"
-        onClick={() => void stops.stop(sessionId, taskId)}>
-        <CircleStop size={14} />
-      </Button>
-    </Tooltip>
-  )
-}
+export { AgentRunTaskStopsProvider, RunTaskStopButton } from '../AgentRunTaskStops'
 
 /** A shell run is a command, not an agent — the two read differently, so they get separate sections. */
 function isShellRunTask(task: AgentRunTask): boolean {
@@ -454,6 +401,7 @@ export function AgentSessionDetailsSections({
   sessionId,
   workspacePath,
   workspaceName,
+  environmentName,
   workspaceType,
   navigation = [],
   subscription,
@@ -498,6 +446,7 @@ export function AgentSessionDetailsSections({
   sessionId?: string
   workspacePath?: string
   workspaceName?: string
+  environmentName?: string
   workspaceType?: AgentWorkspaceType
   navigation?: (AgentDetailsSectionConfig & { label: string; icon: ReactNode; content: ReactNode })[]
   subscription?: ReactNode
@@ -539,25 +488,39 @@ export function AgentSessionDetailsSections({
     context: { label: t('agent.right_pane.info.context'), icon: <Gauge className="size-4" /> }
   }
   const content: Record<string, ReactNode> = {
-    workspace: workspaceLabel && (
-      <div className="flex min-w-0 items-center gap-2 px-3 py-1">
-        <Tooltip asChild content={workspacePath || workspaceLabel}>
-          <span
-            tabIndex={0}
-            className="-ms-2 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 focus-visible:bg-accent">
-            <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
-            <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{workspaceLabel}</span>
-          </span>
-        </Tooltip>
-        {workspacePath && (
-          <OpenTargetButton
-            targetPath={workspacePath}
-            pathKind="directory"
-            className="h-7 shrink-0"
-            menuAction="select"
-            primaryShortcut={<CommandShortcut command="agent.workspace.open" />}
-            menuContentProps={{ className: 'w-70 max-w-[calc(100vw_-_24px)]', alignOffset: -16 }}
-          />
+    workspace: (workspaceLabel || environmentName) && (
+      <div className="flex min-w-0 flex-col gap-0.5 px-3 py-1">
+        {workspaceLabel && (
+          <div className="flex min-w-0 items-center gap-2">
+            <Tooltip asChild content={workspaceLabel}>
+              <span
+                tabIndex={0}
+                className="-ms-2 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 focus-visible:bg-accent">
+                <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+                <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{workspaceLabel}</span>
+              </span>
+            </Tooltip>
+            {workspacePath && (
+              <OpenTargetButton
+                targetPath={workspacePath}
+                pathKind="directory"
+                className="h-7 shrink-0"
+                menuAction="select"
+                primaryShortcut={<CommandShortcut command="agent.workspace.open" />}
+                menuContentProps={{ className: 'w-70 max-w-[calc(100vw_-_24px)]', alignOffset: -16 }}
+              />
+            )}
+          </div>
+        )}
+        {environmentName && (
+          <Tooltip asChild content={workspacePath || environmentName}>
+            <span
+              tabIndex={0}
+              className="-ms-2 flex h-7 min-w-0 items-center gap-2 rounded-md px-2 focus-visible:bg-accent">
+              <Copy className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+              <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{environmentName}</span>
+            </span>
+          </Tooltip>
         )}
       </div>
     ),
