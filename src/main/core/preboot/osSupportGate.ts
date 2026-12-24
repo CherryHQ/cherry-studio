@@ -1,4 +1,4 @@
-/* eslint-disable no-restricted-syntax -- preboot gate runs before LoggerService
+/* oxlint-disable syntax/no-restricted-syntax -- preboot gate runs before LoggerService
  * exists (file transports would create %APPDATA%/<App>/logs); console is the
  * only filesystem-safe sink on the rejection path. */
 import os from 'node:os'
