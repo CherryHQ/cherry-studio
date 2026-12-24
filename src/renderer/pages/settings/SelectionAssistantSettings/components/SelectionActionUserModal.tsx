@@ -1,4 +1,4 @@
-import { CircleHelp, Dices, ExternalLink, OctagonX } from 'lucide-react'
+import { CircleHelp, Dices, ArrowUpRight, OctagonX } from 'lucide-react'
 import { DynamicIcon, iconNames } from 'lucide-react/dynamic'
 import type React from 'react'
 import type { FC } from 'react'
@@ -167,7 +167,7 @@ const SelectionActionUserModal: FC<SelectionActionUserModalProps> = ({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-xs text-link">
                     {t('selection.settings.user_modal.icon.view_all')}
-                    <ExternalLink size={12} />
+                    <ArrowUpRight size={12} />
                   </a>
                   <Tooltip content={t('selection.settings.user_modal.icon.random')}>
                     <DiceButton

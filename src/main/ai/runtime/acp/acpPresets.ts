@@ -8,8 +8,10 @@ import type {
   AcpGatewayModel,
   AcpHostBinary,
   AcpLaunch,
-  AcpModelSelection
+  AcpModelSelection,
+  AcpModelSelectionContext
 } from '@cherrystudio/agent-runtime-acp/profile'
+import { extractAcpTextFromOutput, projectAcpToolInput } from '@cherrystudio/agent-runtime-acp/tools'
 import {
   readNegotiatedAcpUsage,
   type AcpAccountReader,
@@ -19,7 +21,12 @@ import {
 } from '@cherrystudio/agent-runtime-acp/v1'
 import { ampAcpAdapter, ampSubscriptionUsage, readAmpSkills } from '@cherrystudio/agent-runtime-amp-acp'
 import { ampCli } from '@cherrystudio/agent-runtime-amp-acp/cli'
-import { antigravityPreset, createAntigravityAdapter } from '@cherrystudio/agent-runtime-antigravity-acp'
+import {
+  antigravityPreset,
+  createAntigravityAdapter,
+  readAntigravitySubscriptionUsage
+} from '@cherrystudio/agent-runtime-antigravity-acp'
+import { antigravityCli } from '@cherrystudio/agent-runtime-antigravity-acp/cli'
 import { clinePreset } from '@cherrystudio/agent-runtime-cline-acp'
 import { codeBuddyPreset } from '@cherrystudio/agent-runtime-codebuddy-acp'
 import {
@@ -33,6 +40,7 @@ import { copilotCli } from '@cherrystudio/agent-runtime-copilot-acp/cli'
 import { deepAgentsPreset } from '@cherrystudio/agent-runtime-deepagents-acp'
 import { dshEnvironment, dshPreset, prepareDshChat } from '@cherrystudio/agent-runtime-deepseek-harness-acp'
 import {
+  factoryAcpAdapter,
   factoryModelProfile,
   readFactoryAccount,
   readFactorySubscriptionUsage
@@ -95,8 +103,8 @@ import {
   usesPresetAcpLaunch
 } from '@shared/ai/localAgent'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
+import type { CliConfigTarget } from '@shared/cliConfig'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
-import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { readAntigravityCheckpoint } from './antigravityCheckpoint'
 import { createAntigravityTranscriptWatcher } from './antigravitySubagent'
@@ -129,7 +137,6 @@ type DesktopAcpPreset = {
         read(launch: LaunchSpec, spawn: SpawnStdio, signal: AbortSignal): Promise<RuntimeAccountResult>
       }
   subscriptionUsage?:
-    | 'unsupported'
     | { transport: 'acp'; read: AcpSubscriptionUsageReader }
     | (({ transport: 'cli'; executable: string } | { transport: 'terminal' }) & {
         read(
@@ -145,7 +152,7 @@ type DesktopAcpPreset = {
     signal: AbortSignal
   ): Promise<readonly { name: string; description: string; descriptionPrefix?: true }[]>
   protocol?: AcpHarnessAdapter | ((decide: RequestDecision, launch: AcpLaunch) => AcpHarnessAdapter)
-  selectModel?(configured: string | undefined, launch: AcpLaunch): AcpModelSelection
+  selectModel?(configured: string | undefined, launch: AcpLaunch, context?: AcpModelSelectionContext): AcpModelSelection
   catalogId?(model: string, available: readonly string[]): string
   defaultEnv?(): Record<string, string>
   automationName?(name: string, input: unknown): string | undefined
@@ -245,9 +252,9 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     copilotCli.id,
     {
+      protocol: copilotAcpAdapter,
       profile: copilotModelProfile,
       readSkills: readCopilotSkills,
-      protocol: copilotAcpAdapter,
       account: { transport: 'cli', read: readCopilotAccount },
       subscriptionUsage: { transport: 'cli', executable: copilotCli.executable, read: readCopilotSubscriptionUsage }
     }
@@ -255,6 +262,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     factoryCli.id,
     {
+      protocol: factoryAcpAdapter,
       profile: factoryModelProfile,
       account: { transport: 'acp', read: readFactoryAccount, args: factoryCli.accountArgs },
       subscriptionUsage: { transport: 'cli', executable: factoryCli.executable, read: readFactorySubscriptionUsage }
@@ -314,6 +322,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     antigravityPreset.id,
     {
+      selectModel: antigravityPreset.selectModel,
       protocol: (_decide, launch) => {
         const home = application.getPath('sys.home')
         if (
@@ -334,7 +343,11 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
           watchTranscript: createAntigravityTranscriptWatcher(() => application.getPath('external.antigravity.brain'))
         })
       },
-      subscriptionUsage: 'unsupported'
+      subscriptionUsage: {
+        transport: 'cli',
+        executable: antigravityCli.executable,
+        read: readAntigravitySubscriptionUsage
+      }
     }
   ],
   [
@@ -481,6 +494,25 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
         )
       },
       protocol: {
+        projectToolCall(tool, output) {
+          if (tool.kind !== 'edit' || tool.status !== 'completed') return
+          const edit = projectAcpToolInput(tool, output)
+          if (edit.kind !== 'edit' || !edit.filePath || !edit.newString || edit.replaceAll) return
+          const text = extractAcpTextFromOutput(output ?? tool.content)
+          const header = `Edited ${edit.filePath} (1 replacement)\n\n`
+          if (!text?.startsWith(header)) return
+          // Only a complete numbered file can establish that the replacement is unique.
+          const [summary, ...lines] = text.slice(header.length).split('\n')
+          if (
+            summary !== `Snippet (lines 1-${lines.length} of ${lines.length}):` ||
+            !lines.every((line, i) => line.startsWith(`${i + 1}\t`))
+          )
+            return
+          const file = lines.map((line) => line.slice(line.indexOf('\t') + 1)).join('\n')
+          const offset = file.indexOf(edit.newString)
+          if (offset < 0 || offset !== file.lastIndexOf(edit.newString)) return
+          return { ...edit, newStartLine: file.slice(0, offset).split('\n').length }
+        },
         bind: () => ({
           // Command Code reserves this namespace for Skills that need a distinct name.
           describeCommand: ({ name, input }) => {
@@ -539,6 +571,22 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       protocol: {
         bind: () => ({
           describeCommand: ({ _meta }) => (_meta?.type === 'skill' ? { skill: true } : undefined)
+        })
+      }
+    }
+  ],
+  [
+    'maki',
+    {
+      // Maki titles an MCP approval `<server>.<tool>: <input JSON>`, and a subagent's `<its name>: <tool>: <input>`.
+      automationName(name) {
+        const tool = /^automation\.(js|reset): \{/.exec(name)?.[1]
+        return tool && 'mcp__automation__' + tool
+      },
+      protocol: {
+        bind: () => ({
+          // Besides compact, Maki only lists custom commands and MCP prompts, and those start a model turn.
+          describeCommand: ({ name }) => (name === 'compact' ? { argsAsMessage: true } : { submitAsMessage: true })
         })
       }
     }

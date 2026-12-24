@@ -222,12 +222,10 @@ describe('FileManager entry-cleanup wiring', () => {
     const cleanup = vi.spyOn(fm, 'runEntryCleanup').mockResolvedValue(completedReport())
     const internals = fm as unknown as {
       registerInterval(fn: () => void, ms: number): unknown
-      registerIpcHandlers(): void
       deps: { danglingCache: { initFromDb(): Promise<void> } }
       onInit(): Promise<void>
     }
     vi.spyOn(internals, 'registerInterval').mockReturnValue(undefined)
-    vi.spyOn(internals, 'registerIpcHandlers').mockImplementation(() => undefined)
     vi.spyOn(internals.deps.danglingCache, 'initFromDb').mockResolvedValue(undefined)
 
     await internals.onInit()
@@ -236,7 +234,7 @@ describe('FileManager entry-cleanup wiring', () => {
   })
 
   it('does not repeat an orphan sweep on consecutive idle ticks', async () => {
-    // `runSweep()` (the File_RunSweep IPC) has no renderer caller, so this tick
+    // `runSweep()` has no renderer caller, so this tick
     // is what actually reclaims blobs the cleanup pass strands via unlinkFailures
     // or a crash between row delete and unlink.
     powerState.idleSeconds = 120

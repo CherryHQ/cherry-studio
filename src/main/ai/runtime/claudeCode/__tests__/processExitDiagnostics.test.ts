@@ -6,6 +6,7 @@ import {
   createClaudeCodeProcessDiagnostics,
   createClaudeCodeProcessExitError,
   recordClaudeCodeProcessExit,
+  recordClaudeCodeSpawnError,
   resetClaudeCodeProcessDiagnostics
 } from '../processExitDiagnostics'
 
@@ -96,13 +97,74 @@ describe('Claude Code process exit diagnostics', () => {
     expect(diagnostics.terminalReason).toContain('exited with code 429')
   })
 
+  it.each([
+    [3221225501, 'STATUS_ILLEGAL_INSTRUCTION'],
+    [-1073741795, 'STATUS_ILLEGAL_INSTRUCTION'],
+    [3221225477, 'STATUS_ACCESS_VIOLATION']
+  ])('names the Windows NTSTATUS exit code %i as %s', (code, name) => {
+    const diagnostics = createClaudeCodeProcessDiagnostics('ntstatus-ref')
+    recordClaudeCodeProcessExit(diagnostics, code, null, '')
+
+    const error = createClaudeCodeProcessExitError(new Error('process exited'), diagnostics)
+
+    expect(error.message).toBe(`Claude Code process exited with code ${code} (${name})`)
+    expect(diagnostics.terminalReason).toContain(`(${name})`)
+    expect(serializeError(error)).toMatchObject({ processExitCode: code, diagnosticReference: 'ntstatus-ref' })
+  })
+
+  it('leaves unrecognized exit codes unnamed', () => {
+    const diagnostics = createClaudeCodeProcessDiagnostics('plain-exit-ref')
+    recordClaudeCodeProcessExit(diagnostics, 3, null, '')
+
+    expect(createClaudeCodeProcessExitError(new Error('process exited'), diagnostics).message).toBe(
+      'Claude Code process exited with code 3'
+    )
+  })
+
+  // UNKNOWN is Node's symbolic code for unmapped libuv errors (UV_UNKNOWN),
+  // e.g. an unmapped Windows process-creation failure; it must survive too.
+  it.each(['EPERM', 'EACCES', 'ENOENT', 'ENAMETOOLONG', 'EFTYPE', 'UNKNOWN'])(
+    'preserves native spawn %s without exposing paths or stderr',
+    (code) => {
+      const diagnostics = createClaudeCodeProcessDiagnostics('spawn-ref')
+      const error = Object.assign(new Error('spawn /Users/alice/private EPERM api_key=private'), { code })
+      recordClaudeCodeSpawnError(diagnostics, error)
+      const serialized = serializeError(
+        createClaudeCodeProcessExitError(new Error('wrapped spawn failure'), diagnostics)
+      )
+      expect(serialized).toMatchObject({ code, name: 'ClaudeCodeProcessExitError', diagnosticReference: 'spawn-ref' })
+      expect(JSON.stringify(serialized)).not.toContain('/Users/alice/private')
+      expect(JSON.stringify(serialized)).not.toContain('api_key=private')
+    }
+  )
+
+  it.each([undefined, 42, '/Users/alice/private', 'EPERM api_key=private'])(
+    'does not project an absent or unstructured spawn code %s',
+    (code) => {
+      const diagnostics = createClaudeCodeProcessDiagnostics('spawn-ref')
+      recordClaudeCodeSpawnError(diagnostics, Object.assign(new Error('spawn failed'), { code }))
+      expect(serializeError(createClaudeCodeProcessExitError(new Error('wrapped'), diagnostics))).not.toHaveProperty(
+        'code'
+      )
+    }
+  )
+
+  it('does not mistake a normal process exit for a native spawn failure', () => {
+    const diagnostics = createClaudeCodeProcessDiagnostics('exit-ref')
+    recordClaudeCodeProcessExit(diagnostics, 1, null, 'failed')
+    expect(
+      serializeError(createClaudeCodeProcessExitError(Object.assign(new Error('exit'), { code: 'EPERM' }), diagnostics))
+    ).not.toHaveProperty('code')
+  })
+
   it('clears a prior process result before a resume recovery spawns again', () => {
     const diagnostics = createClaudeCodeProcessDiagnostics('retry-ref')
     Object.assign(diagnostics, {
       terminalReason: 'first process failed',
       category: 'auth',
       exitCode: 1,
-      spawnFailed: true
+      spawnFailed: true,
+      spawnErrorCode: 'EPERM'
     })
 
     resetClaudeCodeProcessDiagnostics(diagnostics)

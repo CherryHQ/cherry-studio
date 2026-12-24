@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { CherryUIMessage } from '@shared/data/types/message'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 import { projectAgentTimeline } from '../agentTimeline'
 
@@ -71,6 +72,30 @@ describe('Agent timeline display', () => {
     expect(next[3]).toBe(rows[3])
     expect(next.at(-1)?.id).toBe(rows.at(-1)?.id)
     expect(next.at(-1)?.partIds).toEqual(['last', 'extra'])
+    expect(next.filter((row) => row.sourceMessageId).every((row) => row.isFilteredSlice === true)).toBe(true)
+  })
+
+  it('leaves isFilteredSlice unset on unsplit assistant rows', () => {
+    const unsplit: CherryUIMessage = {
+      id: 'run-unsplit',
+      role: 'assistant',
+      partIds: ['p1', 'p2'],
+      partPositions: [2, 3],
+      parts: [
+        { type: 'text', text: 'Working', state: 'done' },
+        {
+          type: 'dynamic-tool',
+          toolName: 'Read',
+          toolCallId: 'c1',
+          input: { file_path: '/a.ts' },
+          state: 'output-available',
+          output: 'ok'
+        }
+      ]
+    }
+    const rows = projectAgentTimeline([input('prompt', 1), unsplit], (message) => message)
+    expect(rows).toHaveLength(2)
+    expect(rows[1].isFilteredSlice).toBeUndefined()
   })
 
   it('keeps legacy parts and an already open text part at their original positions', () => {
@@ -215,5 +240,29 @@ it.each([true, false])('places interruption after the latest admitted input of i
     'run:interrupted',
     'queued',
     'other'
+  ])
+})
+
+it('projects a standalone data-scheduled-run-report user message as a timeline marker', () => {
+  const reportMessage: CherryUIMessage = {
+    id: 'report-1',
+    role: 'user',
+    partIds: ['part-1'],
+    parts: [
+      createScheduledRunReportPart({
+        taskId: 'task-1',
+        taskName: 'Digest',
+        runId: 'run-1',
+        firedAt: '2026-12-14T08:00:00.000Z',
+        report: 'Raw report body'
+      })
+    ]
+  }
+
+  const rows = projectAgentTimeline([reportMessage, run], (message) => message)
+
+  expect(rows.map(({ id, kind }) => [id, kind])).toEqual([
+    ['report-1', 'marker'],
+    ['run', 'content']
   ])
 })

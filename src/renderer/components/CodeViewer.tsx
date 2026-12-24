@@ -970,6 +970,8 @@ const VirtualizedRow = memo(
         )}
         style={{
           contain: wrapped ? 'content' : 'none',
+          // Paint containment clips to the line box; the margin keeps the fold button's focus halo whole.
+          overflowClipMargin: 3,
           willChange: !wrapped && !expanded ? 'transform' : 'auto'
         }}>
         {showLineNumbers && (
@@ -987,7 +989,8 @@ const VirtualizedRow = memo(
               size="icon-sm"
               aria-label={foldLabel}
               aria-expanded={!folded}
-              className="h-[var(--line-height)] w-4 text-current opacity-65 select-none hover:opacity-100 focus-visible:opacity-100"
+              // Positioned so its halo paints above the next token's forced-colors text backplate.
+              className="relative h-[var(--line-height)] w-4 text-current opacity-65 select-none hover:opacity-100 focus-visible:opacity-100"
               onClick={() => onToggleFold(index)}>
               {folded ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
             </Button>

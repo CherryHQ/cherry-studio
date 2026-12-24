@@ -64,7 +64,8 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
   const { session } = useSession(sessionId)
   const { agent, isLoading: agentLoading } = useAgent(session?.agentId ?? null)
   const { model, isLoading: modelLoading } = useModelById(session?.model ?? agent?.model)
-  const workspacePath = session?.workspace?.type === 'user' ? session.workspace.path : undefined
+  const workspacePath =
+    session?.workspace?.type === 'user' ? (session.environment?.path ?? session.workspace.path) : undefined
   const workspaceWarning = useAgentWorkspaceWarning(workspacePath)
   const runtime = useAgentChatRuntimeState({
     sessionId,
@@ -115,7 +116,7 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
     agent
       ? {
           agentName: agent.name,
-          agentAvatar: getAgentAvatarFromConfiguration(agent.configuration),
+          agentAvatar: getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id),
           sessionTitle: session?.name || undefined,
           status: getSelectionAgentTurnStatus({ turnSeen, status, awaitingApproval, needsInput }),
           steps: countTurnSteps(runtime.uiMessages, runtime.partsByMessageId)
@@ -151,7 +152,7 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
                 alt=""
                 size={22}
                 className="rounded-sm object-cover"
-                fallback={getAgentAvatarFromConfiguration(agent.configuration)}
+                fallback={getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)}
               />
             ) : undefined
           }

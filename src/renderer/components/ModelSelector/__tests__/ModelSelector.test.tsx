@@ -9,10 +9,11 @@ import type * as ModelTags from '@renderer/components/tags/Model'
 import { CommandRuntimeContext, type CommandHandler } from '@renderer/hooks/command'
 import { toast } from '@renderer/services/toast'
 import type * as ModelUtils from '@renderer/utils/model'
-import type { Model, UniqueModelId } from '@shared/data/types/model'
+import { MODEL_CAPABILITY, type Model, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import type { SelectorShellBottomAction, SelectorShellProps } from '../../SelectorShell'
+import { MODEL_SELECTOR_TAGS } from '../filters'
 import { ModelSelector } from '../ModelSelector'
 import type { FlatListItem, ModelSelectorModelItem, UseModelSelectorDataResult } from '../types'
 import type * as ModelSelectorData from '../useModelSelectorData'
@@ -70,15 +71,6 @@ vi.mock('@renderer/components/tags/Model', async (importOriginal) => ({
   ModelTag: ({ tag }: { tag: string }) => <span data-testid={`model-tag-${tag}`} />
 }))
 
-vi.mock('../ModelSelectorDetailCard', () => ({
-  ModelSelectorDetailCard: ({ children, description }: { children: ReactNode; description?: ReactNode }) => (
-    <>
-      {children}
-      {description}
-    </>
-  )
-}))
-
 vi.mock('@renderer/components/VirtualList', async () => {
   const React = await import('react')
 
@@ -123,6 +115,7 @@ vi.mock('@renderer/components/SelectorShell', () => ({
     open,
     onOpenChange,
     search,
+    searchEnd,
     filterContent,
     multiSelect,
     bottomAction,
@@ -155,6 +148,7 @@ vi.mock('@renderer/components/SelectorShell', () => ({
                 onKeyDown={search.onKeyDown}
               />
             ) : null}
+            {searchEnd}
             {filterContent}
             {multiSelect ? (
               <button
@@ -243,6 +237,8 @@ function makeData(overrides: Partial<UseModelSelectorDataResult> = {}): UseModel
     getModelPresentation: () => ({ tags: [] }),
     isLoading: false,
     isPinActionDisabled: false,
+    canReorderPinned: false,
+    reorderPinnedModel: vi.fn(),
     listItems,
     modelItems: [firstItem, secondItem],
     pinnedIds: [],
@@ -317,6 +313,37 @@ describe('ModelSelector', () => {
     await user.keyboard('{Enter}')
     expect(onAction).toHaveBeenCalledTimes(2)
     expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('shows models from different providers together and selects across headers with the keyboard', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    const other = { ...provider, id: 'anthropic', name: 'Anthropic' }
+    const first = makeModelItem('openai::gpt-4')
+    const second = makeModelItem('anthropic::claude', {
+      provider: other,
+      model: { ...makeModel('anthropic::claude'), providerId: other.id }
+    })
+    mocks.useModelSelectorData.mockReturnValue(
+      makeData({
+        listItems: [
+          { key: 'openai', type: 'group', groupKind: 'provider', provider },
+          first,
+          { key: 'anthropic', type: 'group', groupKind: 'provider', provider: other },
+          second
+        ],
+        modelItems: [first, second],
+        selectableModelsById: new Map([
+          [first.modelId, first.model],
+          [second.modelId, second.model]
+        ])
+      })
+    )
+    render(<ModelSelector open multiple={false} trigger={<button type="button">open</button>} onSelect={onSelect} />)
+    expect(screen.getByRole('option', { name: /gpt-4/ })).toBeVisible()
+    expect(screen.getByRole('option', { name: /claude/ })).toBeVisible()
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(onSelect).toHaveBeenCalledWith(second.model)
   })
 
   it('selects a model and closes the selector in single-select mode', async () => {
@@ -623,5 +650,67 @@ describe('ModelSelector', () => {
     render(<ModelSelector open multiple={false} trigger={<button type="button">open</button>} onSelect={vi.fn()} />)
 
     expect(screen.getByText('models.no_matches')).toBeInTheDocument()
+  })
+  it('collapses capability filter tags by default in popover mode and shows the active count badge', async () => {
+    const user = userEvent.setup()
+    const tagSelection = Object.fromEntries(
+      MODEL_SELECTOR_TAGS.map((tag) => [tag, tag === 'reasoning'])
+    ) as UseModelSelectorDataResult['tagSelection']
+    mocks.useModelSelectorData.mockReturnValue(
+      makeData({
+        availableTags: ['reasoning', 'image-recognition'],
+        selectedTags: ['reasoning'],
+        tagSelection
+      })
+    )
+
+    render(
+      <ModelSelector
+        multiple={false}
+        open
+        onSelect={vi.fn()}
+        onOpenChange={vi.fn()}
+        trigger={<button type="button">open</button>}
+      />
+    )
+
+    const toggleButton = screen.getByTestId('model-selector-filter-toggle')
+    expect(screen.queryByTestId('model-selector-filter-tags')).not.toBeInTheDocument()
+    expect(toggleButton).toHaveAttribute('aria-expanded', 'false')
+    expect(toggleButton).toHaveAttribute('aria-pressed', 'true')
+    expect(within(toggleButton).getByText('1')).toBeInTheDocument()
+
+    await user.click(toggleButton)
+    expect(screen.getByTestId('model-selector-filter-tags')).toBeInTheDocument()
+    expect(toggleButton).toHaveAttribute('aria-expanded', 'true')
+
+    await user.click(toggleButton)
+    expect(screen.queryByTestId('model-selector-filter-tags')).not.toBeInTheDocument()
+    expect(toggleButton).toHaveAttribute('aria-expanded', 'false')
+    expect(within(toggleButton).getByText('1')).toBeInTheDocument()
+  })
+
+  it('keeps external web-search rows limited to the pin action without a misleading settings button', () => {
+    const externalSearchItem = makeModelItem('openai::gpt-4o-mini')
+    externalSearchItem.model = {
+      ...externalSearchItem.model,
+      name: 'GPT-4o Mini',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    }
+    mocks.useModelSelectorData.mockReturnValue(
+      makeData({
+        listItems: [externalSearchItem],
+        modelItems: [externalSearchItem],
+        selectableModelsById: new Map([[externalSearchItem.modelId, externalSearchItem.model]])
+      })
+    )
+
+    render(<ModelSelector open multiple={false} trigger={<button type="button">open</button>} onSelect={vi.fn()} />)
+
+    const row = screen.getByRole('option', { name: /GPT-4o Mini/ }).closest<HTMLElement>('[data-model-selector-row]')!
+    expect(within(row).getByRole('button', { name: 'models.action.pin' })).toBeInTheDocument()
+    expect(
+      within(row).queryByRole('button', { name: 'models.detail.web_search_open_settings' })
+    ).not.toBeInTheDocument()
   })
 })

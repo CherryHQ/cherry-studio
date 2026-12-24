@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "package": {
     "name": "CherryStudio",
-    "version": "2.2.7",
+    "version": "2.2.11",
     "description": "A powerful AI assistant for producer.",
     "homepage": "https://github.com/CherryHQ/cherry-studio"
   },
@@ -46,7 +46,7 @@
       },
       {
         "id": "code_tools",
-        "path": "/settings/local-agents"
+        "path": "/app/local-agents"
       },
       {
         "id": "notes",
@@ -55,6 +55,14 @@
       {
         "id": "api_gateway",
         "path": "/app/api-gateway"
+      },
+      {
+        "id": "phone_remote",
+        "path": "/app/phone-remote"
+      },
+      {
+        "id": "archive",
+        "path": "/app/archive"
       }
     ],
     "all": [
@@ -62,6 +70,7 @@
       "/settings",
       "/app/agents",
       "/app/api-gateway",
+      "/app/archive",
       "/app/browser",
       "/app/chat",
       "/app/code",
@@ -69,11 +78,14 @@
       "/app/files",
       "/app/knowledge",
       "/app/launchpad",
+      "/app/local-agents",
       "/app/marketplace",
       "/app/notes",
+      "/app/phone-remote",
       "/app/release-notes",
       "/app/scheduled-tasks",
       "/app/translate",
+      "/app/usage",
       "/settings/about",
       "/settings/api-gateway",
       "/settings/appearance",
@@ -88,12 +100,14 @@
       "/settings/file-processing",
       "/settings/gen-ui",
       "/settings/general",
+      "/settings/labs",
       "/settings/local-agents",
       "/settings/local-models",
       "/settings/mcp",
       "/settings/model",
       "/settings/notifications",
       "/settings/ocr",
+      "/settings/plugins",
       "/settings/profile",
       "/settings/prompts",
       "/settings/provider",
@@ -109,6 +123,9 @@
       "/settings/usage",
       "/settings/voice",
       "/settings/websearch",
+      "/app/marketplace/agents",
+      "/app/marketplace/scan",
+      "/app/marketplace/sources",
       "/app/mini-app/$appId",
       "/app/paintings/$",
       "/settings/mcp/$",
@@ -117,11 +134,19 @@
       "/settings/mcp/mcp-install",
       "/settings/mcp/npx-search",
       "/settings/mcp/servers",
+      "/settings/plugins/$pluginId",
       "/settings/scheduled-tasks/$taskId",
       "/settings/skills/$skillId",
       "/app/mini-app",
       "/app/paintings",
-      "/settings/mcp/settings/$serverId"
+      "/app/marketplace/mcp/$serverId",
+      "/app/marketplace/plugins/$pluginId",
+      "/app/marketplace/skills/$skillId",
+      "/app/plugins/$pluginId/$pageId",
+      "/settings/mcp/settings/$serverId",
+      "/app/marketplace/mcp",
+      "/app/marketplace/plugins",
+      "/app/marketplace/skills"
     ]
   },
   "commands": [
@@ -583,7 +608,8 @@
         "defaultBinding": [
           "CommandOrControl",
           "N"
-        ]
+        ],
+        "when": "!input.focused"
       }
     },
     {
@@ -895,11 +921,84 @@
           ]
         }
       }
+    },
+    {
+      "id": "agent.workbench.toggle_bottom",
+      "titleKey": "settings.shortcuts.workbench_toggle_bottom",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.new_tab",
+      "titleKey": "settings.shortcuts.workbench_new_tab",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_terminal",
+      "titleKey": "settings.shortcuts.workbench_open_terminal",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "J"
+        ],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_files",
+      "titleKey": "settings.shortcuts.workbench_open_files",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_changes",
+      "titleKey": "settings.shortcuts.workbench_open_changes",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_browser",
+      "titleKey": "settings.shortcuts.workbench_open_browser",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_trace",
+      "titleKey": "settings.shortcuts.workbench_open_trace",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
     }
   ],
   "providers": {
-    "version": "30518558c1636167",
-    "count": 69,
+    "version": "cb03111d996b1479",
+    "count": 71,
     "entries": [
       {
         "id": "cherryin",
@@ -980,6 +1079,10 @@
       {
         "id": "radeon-cloud",
         "name": "AMD GPU Cloud"
+      },
+      {
+        "id": "amd-tokenlab",
+        "name": "AMD GPU Cloud (Global)"
       },
       {
         "id": "tokendance",
@@ -1064,6 +1167,10 @@
       {
         "id": "qwencloud",
         "name": "Qwen Cloud"
+      },
+      {
+        "id": "qwen-token-plan",
+        "name": "Qwen Token Plan"
       },
       {
         "id": "stepfun",
@@ -1285,10 +1392,11 @@
     "scheduleTriggerKinds": [
       "cron",
       "interval",
-      "once"
+      "once",
+      "external"
     ],
     "codeCli": {
-      "route": "/settings/local-agents",
+      "route": "/app/local-agents",
       "tools": [
         "claude-code",
         "openai-codex",
@@ -1301,6 +1409,7 @@
         "qoder-cli",
         "github-copilot-cli",
         "pi",
+        "omp",
         "hermes",
         "minimax-code"
       ]
@@ -1336,6 +1445,7 @@
         "manual",
         "ai_assisted",
         "protocol",
+        "plugin",
         "unknown"
       ]
     },

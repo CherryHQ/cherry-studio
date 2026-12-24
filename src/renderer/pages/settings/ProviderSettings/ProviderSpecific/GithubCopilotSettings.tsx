@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Button, Input, Slider, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { useProvider } from '@renderer/hooks/useProvider'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
@@ -68,10 +69,10 @@ const GithubCopilotSettings: FC<GithubCopilotSettingsProps> = ({ providerId }) =
     try {
       setLoading(true)
       setCurrentStep(1)
-      const { device_code, user_code, verification_uri } = await window.api.copilot.getAuthMessage(defaultHeaders)
-      logger.debug('device_code', device_code)
-      logger.debug('user_code', user_code)
-      logger.debug('verification_uri', verification_uri)
+      const { device_code, user_code, verification_uri } = await ipcApi.request('copilot.get_auth_message', {
+        headers: defaultHeaders
+      })
+      logger.debug('Copilot device authorization', { device_code, user_code, verification_uri })
       setDeviceCode(device_code)
       setUserCode(user_code)
       setVerificationUri(verification_uri)
@@ -96,13 +97,18 @@ const GithubCopilotSettings: FC<GithubCopilotSettingsProps> = ({ providerId }) =
     try {
       setLoading(true)
       setCurrentStep(3)
-      const { access_token } = await window.api.copilot.getCopilotToken(deviceCode, defaultHeaders)
+      const { access_token } = await ipcApi.request('copilot.get_copilot_token', {
+        deviceCode,
+        headers: defaultHeaders
+      })
 
-      await window.api.copilot.saveCopilotToken(access_token)
-      const { token } = await window.api.copilot.getToken(defaultHeaders)
+      await ipcApi.request('copilot.save_copilot_token', { accessToken: access_token })
+      const { token } = await ipcApi.request('copilot.get_token', { headers: defaultHeaders })
 
       if (token) {
-        const { login, avatar: userAvatar } = await window.api.copilot.getUser(access_token)
+        const { login, avatar: userAvatar } = await ipcApi.request('copilot.get_user', {
+          accessToken: access_token
+        })
         setAuthStatus(AuthStatus.AUTHENTICATED)
 
         await addApiKey(token, 'Copilot')
@@ -146,7 +152,7 @@ const GithubCopilotSettings: FC<GithubCopilotSettingsProps> = ({ providerId }) =
         }
       })
 
-      await window.api.copilot.logout()
+      await ipcApi.request('copilot.logout')
 
       setAuthStatus(AuthStatus.NOT_STARTED)
       setDeviceCode('')

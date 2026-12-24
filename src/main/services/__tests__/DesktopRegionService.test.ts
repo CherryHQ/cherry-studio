@@ -1,5 +1,4 @@
 import { setupTestDatabase } from '@test-helpers/db'
-import { MockApplicationUtils } from '@test-mocks/main/application'
 import { inArray } from 'drizzle-orm'
 import { app, net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,18 +8,12 @@ import { cherryAccountCredentialStore } from '@main/services/cherryCloud/CherryA
 
 import { DesktopRegionService, inferDesktopEdition } from '../DesktopRegionService'
 
-const resolveUrl = 'https://config.cherry-ai.com/v1/resolve'
 const oldRegionKeys = ['app:region', 'desktop:region', 'desktop.region']
-
-function resolvedRegion(region: 'CN' | 'GLOBAL'): Response {
-  return Response.json({ schema_version: 1, requires_region_selection: false, region })
-}
 
 describe('DesktopRegionService', () => {
   const db = setupTestDatabase()
 
   beforeEach(() => {
-    MockApplicationUtils.setService('ProxyService', { getAppliedSnapshot: async () => ({ converged: true }) })
     vi.spyOn(cherryAccountCredentialStore, 'get').mockReturnValue(null)
     const localeOptions = new Intl.DateTimeFormat().resolvedOptions()
     vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
@@ -105,54 +98,5 @@ describe('DesktopRegionService', () => {
 
     expect(service.takeStartupCredentials()).toBe(updated)
     expect(get).toHaveBeenCalledTimes(2)
-  })
-
-  it('resolves each login without changing the running region', async () => {
-    const fetch = vi.spyOn(net, 'fetch').mockResolvedValueOnce(resolvedRegion('CN'))
-    fetch.mockResolvedValueOnce(resolvedRegion('GLOBAL'))
-    const service = new DesktopRegionService()
-    expect(fetch).not.toHaveBeenCalled()
-
-    const signal = new AbortController().signal
-    await expect(service.resolveLoginEdition(signal)).resolves.toBe('cn')
-    expect(service.getEdition()).toBe('global')
-    const [url, options] = fetch.mock.calls[0]
-    expect(url).toBe(resolveUrl)
-    expect(options?.method).toBe('POST')
-    const platforms: Partial<Record<NodeJS.Platform, string>> = { darwin: 'macos', win32: 'windows', linux: 'linux' }
-    expect(JSON.parse(options?.body as string)).toEqual({
-      client: 'community_desktop',
-      platform: platforms[process.platform],
-      app_version: app.getVersion()
-    })
-
-    await expect(service.resolveLoginEdition(signal)).resolves.toBe('global')
-    expect(service.getEdition()).toBe('global')
-    expect(db.db.select().from(appStateTable).where(inArray(appStateTable.key, oldRegionKeys)).all()).toEqual([])
-  })
-
-  it.each([
-    { status: 503, body: { error: { code: 'REGION_UNAVAILABLE' } } },
-    { status: 200, body: { schema_version: 1, requires_region_selection: true, region: 'CN' } }
-  ])('falls back to current system settings for an unusable response ($status)', async ({ status, body }) => {
-    vi.spyOn(net, 'fetch').mockResolvedValueOnce(Response.json(body, { status }))
-    const service = new DesktopRegionService()
-
-    const signal = new AbortController().signal
-    service.setEdition('cn')
-    await expect(service.resolveLoginEdition(signal)).resolves.toBe('global')
-    expect(service.getEdition()).toBe('cn')
-  })
-
-  it('ignores a cancelled attempt even if resolution returns an area', async () => {
-    const controller = new AbortController()
-    vi.spyOn(net, 'fetch').mockImplementationOnce(async () => {
-      controller.abort()
-      return resolvedRegion('CN')
-    })
-    const service = new DesktopRegionService()
-
-    await expect(service.resolveLoginEdition(controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
-    expect(service.getEdition()).toBe('global')
   })
 })

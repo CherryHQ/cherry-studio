@@ -8,9 +8,18 @@ Plugins let an agent access other services within your authorization, such as re
 
 The model interprets the task; the plugin accesses the service. Use Standard mode and select a text model supporting tool calling first.
 
+Open **More → Plugins** on the bottom bar, or tap **Plugins** if pinned. Choose the group that matches the task.
+
+| Group | Use |
+| --- | --- |
+| App connections | Connect services such as GitHub or Notion |
+| MCP | Add a custom tool server |
+| SSH connections | [Add and manage remote servers](ssh.md) |
+| Built-in tools | Configure [web search and URL fetch](web-search.md) and other tools |
+
 ## Connect and use a plugin
 
-1. Open **Plugins** in the sidebar and select a service.
+1. Choose a service under **App connections**.
 2. Read its capabilities, examples, and permissions, then tap **Connect**.
 3. Complete the account authorization or enter the required service key.
 4. Return to Cherry Studio and confirm the account/workspace if requested, until it shows **Connected**.
@@ -19,10 +28,6 @@ The model interprets the task; the plugin accesses the service. Use Standard mod
 For example: “Use Feishu to summarize three conclusions from this document: [link].” The inserted name appears in the composer and sent message.
 
 Connected plugins work across agents without separate authorization for each. Composer selection makes the intended service explicit. **＋ → Plugins** remains visible without a usable connection and offers a connection entry; only available connected items can be inserted.
-
-<div data-mobile-gallery="single">
-<figure data-mobile-shot="phone"><a href="../../../assets/mobile/en/plugins.webp"><img src="../../../assets/mobile/en/plugins.webp" alt="Plugins: app connections, custom MCP, and built-in tools"></a><figcaption><p><strong>iPhone</strong> · Plugins: app connections, custom MCP, and built-in tools</p></figcaption></figure>
-</div>
 
 ## Common connections
 
@@ -101,7 +106,7 @@ Plugin credentials stay on this device and are not transferred by desktop config
 
 ## Add a custom MCP service
 
-**MCP** is a protocol for connecting external tools and services. Add a remote server through **Sidebar → Plugins → MCP group → Custom**. [SSH connections](ssh.md) have a separate group; an SSH command is not an MCP endpoint.
+**MCP** is a protocol for connecting external tools and services. Add a remote server through **Plugins → MCP → Custom**. [SSH connections](ssh.md) have a separate group; an SSH command is not an MCP endpoint.
 
 1. Enter a name and the remote address supplied by the service, preferably `https://`.
 2. Choose header authentication or **OAuth**, which signs in and grants access at the service.

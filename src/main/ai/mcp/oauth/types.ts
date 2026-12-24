@@ -85,4 +85,16 @@ export interface OAuthProviderOptions {
   configDir?: string
   clientName?: string
   clientUri?: string
+  /** Override CIMD HTTPS URL; pass `null` to disable CIMD. */
+  clientMetadataUrl?: string | null
+}
+
+export interface OAuthProviderConfig {
+  serverUrlHash: string
+  callbackPort: number
+  callbackPath: string
+  configDir: string
+  clientName: string
+  clientUri: string
+  clientMetadataUrl?: string
 }

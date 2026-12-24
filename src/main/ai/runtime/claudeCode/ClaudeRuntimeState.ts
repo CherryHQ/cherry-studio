@@ -1,23 +1,39 @@
 import type { ClaudeControl, ClaudeResultFailure, ClaudeTaskFact } from '@cherrystudio/agent-runtime-claude-code'
+import { PROXY_413_ERROR_MESSAGE, stripClaudeCodeRejectionPrefix } from '@shared/ai/providerError'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
 
 import type { AgentRuntimeEvent } from '../types'
 import { claudeMessageStats } from './usage'
 
+function normalizeGatewayProxy413Failure(failure: ClaudeResultFailure): ClaudeResultFailure {
+  if (failure.statusCode !== 400) return failure
+  const message = stripClaudeCodeRejectionPrefix(failure.message)
+  const errors = failure.errors.map(stripClaudeCodeRejectionPrefix)
+  if (message === PROXY_413_ERROR_MESSAGE || errors.includes(PROXY_413_ERROR_MESSAGE)) {
+    return { ...failure, message, errors, statusCode: undefined }
+  }
+  return failure
+}
+
 export class ClaudeCodeResultError extends Error {
   readonly exitCode = 1
+  readonly startupReason: ClaudeResultFailure['startupReason']
+  readonly unchecked: ClaudeResultFailure['unchecked']
   readonly subtype: ClaudeResultFailure['subtype']
   readonly errors: readonly string[]
   readonly terminalReason: ClaudeResultFailure['terminalReason']
   readonly statusCode: ClaudeResultFailure['statusCode']
 
   constructor(failure: ClaudeResultFailure) {
-    super(failure.message)
+    const normalized = normalizeGatewayProxy413Failure(failure)
+    super(normalized.message)
     this.name = 'ClaudeCodeResultError'
+    this.startupReason = failure.startupReason
+    this.unchecked = failure.unchecked
     this.subtype = failure.subtype
-    this.errors = failure.errors
+    this.errors = normalized.errors
     this.terminalReason = failure.terminalReason
-    this.statusCode = failure.statusCode
+    this.statusCode = normalized.statusCode
   }
 }
 

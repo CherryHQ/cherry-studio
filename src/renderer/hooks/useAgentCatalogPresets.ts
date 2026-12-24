@@ -1,6 +1,7 @@
 import * as z from 'zod'
 
 import type { AgentCatalogPreset } from '@renderer/types/marketplace'
+import { readTextFile } from '@renderer/utils/file'
 
 import { useBundledCatalog } from './useBundledCatalog'
 
@@ -22,7 +23,7 @@ const catalogSchema = z.object({
 })
 
 async function loadAgentCatalog(resourcesPath: string): Promise<AgentCatalogPreset[]> {
-  const content = await window.api.fs.read(resourcesPath + '/data/marketplace-agents.json', 'utf-8')
+  const content = await readTextFile(resourcesPath + '/data/marketplace-agents.json')
   return catalogSchema.parse(JSON.parse(content)).items
 }
 

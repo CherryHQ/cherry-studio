@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { loggerService } from '@logger'
 import type { FormattingState } from '@renderer/components/RichEditor/types'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
+import { ipcApi } from '@renderer/ipc'
 import { toFileUrl } from '@shared/utils/file'
 
 import { createRichEditorExtensions } from './createExtensions'
@@ -472,7 +473,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
         const arrayBuffer = await blobToArrayBuffer(processedFile)
         const buffer = new Uint8Array(arrayBuffer)
 
-        const entry = await window.api.file.createInternalEntry({
+        const entry = await ipcApi.request('file.create_internal_entry', {
           source: 'bytes',
           data: buffer,
           name: 'Pasted Image',
@@ -488,7 +489,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
           // content scan over the notes tree, not a ref table.
           cleanupPolicy: 'manual'
         })
-        const physicalPath = await window.api.file.getPhysicalPath({ id: entry.id })
+        const physicalPath = await ipcApi.request('file.get_physical_path', { id: entry.id })
 
         // Insert image into editor using local file path
         if (editor && !editor.isDestroyed) {

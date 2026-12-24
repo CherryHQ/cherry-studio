@@ -249,6 +249,7 @@ describe('ArtifactService', () => {
           report('mcp__cherry-tools__report_artifacts', [{ path: '/ws/report.md', description: 'Weekly report' }])
         ])
         message('s-2', NOW - 3 * DAY, [report('mcp__cherry_tools__report_artifacts', [{ path: 'out/chart.png' }])])
+        message('s-2', NOW - 2 * DAY, [report('mcp__files__report_artifacts', [{ path: 'out/summary.md' }])])
         message('s-2', NOW, [
           {
             type: 'tool-report_artifacts',
@@ -271,6 +272,13 @@ describe('ArtifactService', () => {
             title: 'data.csv',
             kind: 'file',
             reportedAt: new Date(NOW).toISOString()
+          },
+          {
+            sourceId: 's-2',
+            path: '/ws/out/summary.md',
+            title: 'summary.md',
+            kind: 'page',
+            reportedAt: new Date(NOW - 2 * DAY).toISOString()
           },
           {
             sourceId: 's-2',
@@ -566,7 +574,11 @@ describe('artifact migrate-forward from 2.2.3', () => {
   const dbh = setupTestDatabase({ beforeMigration: '0042_agent_history_artifacts_and_mcp' })
 
   it('adds artifact storage and skill permissions while preserving existing rows', () => {
-    dbh.db.insert(topicTable).values({ id: 'existing', name: 'Existing topic', orderKey: 'a0' }).run()
+    dbh.sqlite
+      .prepare(
+        'INSERT INTO topic (id, name, order_key, last_activity_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run('existing', 'Existing topic', 'a0', NOW, NOW, NOW)
     dbh.sqlite
       .prepare('INSERT INTO mcp_server (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)')
       .run('existing-server', 'Existing MCP server', NOW, NOW)

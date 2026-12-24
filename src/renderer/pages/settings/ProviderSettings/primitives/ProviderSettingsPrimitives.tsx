@@ -17,6 +17,7 @@ export {
   oauthCardClasses,
   providerDetailColumnClasses,
   providerListClasses,
+  providerListSortableItemStyle,
   providerSettingsTypography,
   sectionHeadingClasses
 } from './classNames'
@@ -51,7 +52,13 @@ export function ProviderHelpTextRow({ children, className }: { children: ReactNo
 
 export function ProviderHelpLink({ children, className, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) {
   return (
-    <a className={cn('mx-[5px] cursor-pointer text-link', providerSettingsTypography.label, className)} {...props}>
+    <a
+      className={cn(
+        'mx-[5px] cursor-pointer text-link focus-visible:underline focus-visible:outline-hidden',
+        providerSettingsTypography.label,
+        className
+      )}
+      {...props}>
       {children}
     </a>
   )

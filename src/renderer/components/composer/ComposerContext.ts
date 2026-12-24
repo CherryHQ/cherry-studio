@@ -47,3 +47,7 @@ export function selectActiveComposerOverride(
 
   return active
 }
+
+// The primary editor stays mounted while a decision borrows its inactive tools.
+export const DecisionToolbarTargetContext = createContext<HTMLDivElement | null>(null)
+export const DecisionToolbarRefContext = createContext<((node: HTMLDivElement | null) => void) | undefined>(undefined)

@@ -14,11 +14,10 @@ const repositoryFiles = [
   'tsconfig.web.json',
   'tsconfig.node.json',
   'packages/agent-runtime/package.json',
-  'packages/agent-behavior/package.json',
   'packages/agent-runtime-pi-durable/package.json',
-  'packages/agent-runtime-claude-code/package.json',
-  'packages/agent-behavior/src/index.ts',
-  'packages/agent-behavior/src/core/facts.ts'
+  'packages/agent-runtime-pi-durable/src/index.ts',
+  'packages/agent-runtime-pi-durable/src/behavior/core/facts.ts',
+  'packages/agent-runtime-claude-code/package.json'
 ]
 
 type Diagnostic = {

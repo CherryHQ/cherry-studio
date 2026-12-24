@@ -4,10 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ipcApi } from '@renderer/ipc'
 import { toolResultService } from '@renderer/services/aiTransport'
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import type { AiToolResultResponse } from '@shared/ai/transport'
 
 import { MessagePartsScopeProvider } from '../../../blocks/MessagePartsContext'
+import type { ToolCallView } from '../../model/toolCallView'
 
 const navigateToRoute = vi.hoisted(() => vi.fn())
 
@@ -32,21 +32,29 @@ vi.mock('react-i18next', () => ({
 
 import { SessionResultCards } from '../../SessionResultCards'
 
-function toolResponse(name: string, response: unknown, input?: Record<string, unknown>): NormalToolResponse {
+function toolView(name: string, response: unknown, input?: Record<string, unknown>): ToolCallView {
   return {
     id: name,
-    toolCallId: name,
-    tool: { id: name, name, type: 'builtin' },
-    arguments: input,
-    status: 'done',
-    response
+    identity: {
+      toolCallId: name,
+      wireName: name,
+      displayName: name,
+      toolType: 'builtin',
+      mcp: { serverId: 'cherry-tools', serverName: 'cherry-tools', toolName: name }
+    },
+    input,
+    execution: {
+      phase: 'done',
+      output: { storage: 'inline', raw: response, isError: false }
+    },
+    turnEnded: false
   }
 }
 
-function renderCards(toolResponses: NormalToolResponse[]) {
+function renderCards(toolCalls: ToolCallView[]) {
   return render(
     <MessagePartsScopeProvider messageId="message-1" parts={[]}>
-      <SessionResultCards toolResponses={toolResponses} />
+      <SessionResultCards toolCalls={toolCalls} />
     </MessagePartsScopeProvider>
   )
 }
@@ -64,8 +72,8 @@ describe('SessionResultCards', () => {
   it('opens completed create and send targets directly', async () => {
     const user = userEvent.setup()
     renderCards([
-      toolResponse('session_create', { ok: true, sessionId: 'session-created' }, { title: 'Research session' }),
-      toolResponse('session_send', {
+      toolView('session_create', { ok: true, sessionId: 'session-created' }, { title: 'Research session' }),
+      toolView('session_send', {
         ok: true,
         delivery: {
           receiver: { sessionId: 'session-build' },
@@ -76,21 +84,33 @@ describe('SessionResultCards', () => {
 
     expect(screen.getByText('Session created')).toBeInTheDocument()
     expect(screen.getByText('Sent to')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Open session: Research session' }))
+    await user.click(screen.getByRole('link', { name: 'Open session: Research session' }))
     expect(navigateToRoute).toHaveBeenLastCalledWith({
       path: '/app/agents',
       query: { sessionId: 'session-created' }
     })
-    await user.click(screen.getByRole('button', { name: 'Open session: Builder / Build session' }))
+    await user.click(screen.getByRole('link', { name: 'Open session: Builder / Build session' }))
     expect(navigateToRoute).toHaveBeenLastCalledWith({
       path: '/app/agents',
       query: { sessionId: 'session-build' }
     })
   })
 
+  it('keeps a consumed execution failure visible in a folded session shortcut', () => {
+    renderCards([
+      toolView('session_send', {
+        ok: true,
+        delivery: { status: 'consumed', outcome: 'failed', receiver: { sessionId: 'session-build' } }
+      })
+    ])
+
+    expect(screen.getByText('agent.session_delivery.status.consumed')).toBeInTheDocument()
+    expect(screen.getByText('agent.session_delivery.execution_failed')).toBeInTheDocument()
+  })
+
   it('names the target Agent in the open button for a cross-Agent create', () => {
     renderCards([
-      toolResponse(
+      toolView(
         'session_create',
         {
           ok: true,
@@ -106,26 +126,26 @@ describe('SessionResultCards', () => {
       )
     ])
 
-    expect(screen.getByRole('button', { name: 'Open session: Various Scripts / Research session' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open session: Various Scripts / Research session' })).toBeInTheDocument()
   })
 
   it('opens a searched agent session and a read chat topic on their own surfaces', async () => {
     const user = userEvent.setup()
     renderCards([
-      toolResponse('session_search', {
+      toolView('session_search', {
         sessions: [{ sessionId: 'session-found', sessionName: 'Deep research chat' }]
       }),
-      toolResponse('session_read', { source: 'topic', sessionId: 'topic-read', messages: [] })
+      toolView('session_read', { source: 'topic', sessionId: 'topic-read', messages: [] })
     ])
 
     expect(screen.getByText('Found session')).toBeInTheDocument()
     expect(screen.getByText('Read conversation')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Open session: Deep research chat' }))
+    await user.click(screen.getByRole('link', { name: 'Open session: Deep research chat' }))
     expect(navigateToRoute).toHaveBeenLastCalledWith({
       path: '/app/agents',
       query: { sessionId: 'session-found' }
     })
-    await user.click(screen.getByRole('button', { name: 'Open session: Untitled session' }))
+    await user.click(screen.getByRole('link', { name: 'Open session: Untitled session' }))
     expect(navigateToRoute).toHaveBeenLastCalledWith({
       path: '/app/chat',
       query: { topicId: 'topic-read' }
@@ -150,7 +170,7 @@ describe('SessionResultCards', () => {
       }
     })
     renderCards([
-      toolResponse('session_search', {
+      toolView('session_search', {
         $persistedToolOutput: {
           shape: 'text',
           fileEntryId: 'entry-1',
@@ -163,7 +183,7 @@ describe('SessionResultCards', () => {
       })
     ])
 
-    await user.click(await screen.findByRole('button', { name: 'Open session: Saved discussion' }))
+    await user.click(await screen.findByRole('link', { name: 'Open session: Saved discussion' }))
     expect(request).toHaveBeenCalledWith('ai.tool.get_result', {
       topicId: 'topic-1',
       messageId: 'message-1',
@@ -177,11 +197,11 @@ describe('SessionResultCards', () => {
     const result = Promise.withResolvers<AiToolResultResponse>()
     const request = vi.spyOn(ipcApi, 'request').mockReturnValue(result.promise)
     const ref = { topicId: 'topic-1', messageId: 'message-1', toolCallId: 'session_read' }
-    renderCards([toolResponse('session_read', { $deferredToolResult: ref }, { session_id: 'missing-session' })])
+    renderCards([toolView('session_read', { $deferredToolResult: ref }, { session_id: 'missing-session' })])
     await waitFor(() => expect(request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, purpose: 'preview' }))
     await act(async () => {
       result.resolve({ status: 'unavailable' })
     })
-    expect(screen.queryByRole('button', { name: /Open session/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Open session/ })).not.toBeInTheDocument()
   })
 })

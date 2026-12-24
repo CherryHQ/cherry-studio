@@ -1,11 +1,11 @@
 # provider-registry architecture
 
-The catalog of AI **models** (what exists) and **providers** (how to reach them), plus the **M:N link** between them. It is a **code-generation pipeline**: hand-maintained TypeScript source + pinned upstream snapshots → three generated JSON files → read at runtime by the app.
+The catalog of AI **models** (what exists) and **providers** (how to reach them), plus the **M:N link** between them. It is a **code-generation pipeline**: hand-maintained TypeScript source + pinned upstream snapshots → four generated JSON files → read at runtime by the app.
 
 Reasoning controls have an additional model-capability/request-encoding boundary documented in
 [reasoning-control.md](./reasoning-control.md).
 
-> The three `data/*.json` files are **pure artifacts**. Never hand-edit them — edit the source and run `pnpm generate`. See [../CLAUDE.md](../CLAUDE.md).
+> The generated `data/*.json` files are **pure artifacts**. Never hand-edit them — edit the source and run `pnpm generate`. See [../CLAUDE.md](../CLAUDE.md).
 
 ## Data flow
 
@@ -21,12 +21,14 @@ Reasoning controls have an additional model-capability/request-encoding boundary
                                    buildProviderModels
 ```
 
-The pipeline never reads its own previous output — the JSON is a function of `src/**` plus the upstream catalogs (models.dev / OpenRouter, read **live**). It is deterministic for fixed inputs, but since upstream is live, regenerating on different days can absorb upstream metadata/pricing drift. The catalog is kept honest not by byte-reproducibility but by the [no-hand-edit guard](#the-no-hand-edit-guard).
+Full generation takes the source declarations, the upstream feeds, and the starting `data/models.json` and `data/provider-models.json`. It carries forward missing base models that offers still reference and exact offers for declared templates missing from a fresh listing. To replay a refresh, use the same starting files and capture the same upstream feeds. The [no-hand-edit guard](#the-no-hand-edit-guard) checks whether changes to generated files accompany source changes.
 
-## The three output files
+## Generated files
 
 | File | Role | Keyed by |
 | --- | --- | --- |
+| `data/local-runtimes.json` | Native archives generated from `src/localRuntimes.ts`. Bundled with the app and excluded from remote snapshots. | runtime id |
+| `data/local-models.json` | Local GGUF and MLX releases and hardware profiles generated offline from `src/localModels.ts`. Desktop selects installation paths and native runtimes. | release id |
 | `data/models.json` | **Creator catalog** — every model that exists, with intrinsic metadata: `capabilities`, `inputModalities` / `outputModalities`, `contextWindow`, `maxOutputTokens`, `ownedBy`. | canonical model id |
 | `data/providers.json` | **Connection config** — per provider: `endpointConfigs` (baseUrl + adapterFamily per endpoint type), `defaultChatEndpoint`, `apiFeatures`, `metadata.website`. | provider id |
 | `data/provider-models.json` | **M:N overrides** — one row per *(provider, model)* that needs non-derivable data: `apiModelId`, pricing, image transport, endpoint-keyed `reasoningContracts`, `disabled`, or a standalone vendor-exclusive model. | (providerId, modelId) |

@@ -6,11 +6,12 @@ consumers — code consumer archaeology, not implementation quality.
 
 **Trigger**: decided by diff semantics, never by change label. Run this stage
 whenever the diff adds or expands shared surface area — an API, DataApi/IpcApi
-route, endpoint, parameter, type, field, config key, or architectural
-extension point — regardless of whether the change is labelled `feat`, `fix`,
-`refactor`, `docs`, `test`, `chore`, or tooling. A fix or a skill/tooling doc
-change that introduces a new route, parameter, or extension point gets the
-same consumer archaeology. Skip only when the diff adds and expands no shared
+route, endpoint, parameter, type, field, config key, user-facing preference,
+settings toggle, shortcut, UI control, or architectural extension point —
+regardless of whether the change is labelled `feat`, `fix`, `refactor`, `docs`,
+`test`, `chore`, or tooling. A fix or a skill/tooling doc change that introduces
+a new route, parameter, toggle, or extension point gets the same consumer
+archaeology. Skip only when the diff adds and expands no shared or user-facing
 surface.
 
 **Output**: surviving surfaces (with their decision) proceed to

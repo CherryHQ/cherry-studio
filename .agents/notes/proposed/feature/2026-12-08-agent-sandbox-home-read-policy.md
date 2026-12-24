@@ -37,7 +37,11 @@ The shared contract covers the home directory: on every adapter, a contained com
 
 *Settings verification.* `assertSandboxSettingsUnchanged` already treats a `sandbox` key in any settings tier other than the flag tier as a change, so a tier that rewrites `denyRead` or `allowRead` stops the turn with no new check.
 
-*Escape and availability.* Escaped calls keep running on the host with full reads after approval. A connection without a working sandbox carries no read rules and keeps per-call approval.
+*Environment.* A contained command inherits only `PATH` and the variables the shared `isSandboxSafeEnvKey` allows: the user's name, home directory, shell, locale and terminal. On Pi Durable the MXC instance gets only those. On Claude Code the CLI process needs the provider key and the login shell's environment, so once the final environment is built, the adapter lists every other variable in it under `sandbox.credentials.envVars` with mode `deny`, which unsets them for sandboxed commands. The variables the CLI sets for its own sandbox proxy are not affected.
+
+*Guidance.* The CLI reports a blocked file read or write only through the command's own error, such as `Operation not permitted`, with no `<sandbox_violations>` entry for the network hook to read. The Claude Code adapter therefore ends a sandboxed session's system prompt with the network, write and read limits and the escape, as the Pi Durable adapter does in its `bash` tool description.
+
+*Escape and availability.* Escaped calls keep running on the host with full reads and the full environment after approval. A connection without a working sandbox carries no read rules and keeps per-call approval.
 
 ## Alternatives considered
 
@@ -58,10 +62,12 @@ The shared contract covers the home directory: on every adapter, a contained com
 - AC6 — An overlay `readablePaths` entry that is relative, names `$HOME` or names an ancestor of `$HOME` is absent from the resolved policy, and so is a trusted `PATH` entry that names `/`, `$HOME` or an ancestor of `$HOME`. (verification: unit, owner: sandbox policy implementer)
 - AC7 — An approved call with `dangerouslyDisableSandbox` still reads files under `$HOME` outside `readablePaths`, and a connection without a working sandbox carries no read rules. (verification: unit, owner: sandbox policy implementer)
 - AC8 — On a Linux CI runner where the sandbox is available, AC1 to AC3 hold for both runtimes. (verification: Linux native test, owner: sandbox policy implementer)
+- AC9 — On macOS, a contained Support Bash command on either runtime cannot see the provider API key or a login-shell token in its environment, and an approved escape on Claude Code still sees them. (verification: unit + macOS native test, owner: sandbox policy implementer)
+- AC10 — The system prompt of a Claude Code session with a working sandbox states the sandbox limits and the escape; a session without one gets no such text. (verification: unit, owner: Claude Code runtime implementer)
 
 ## Risks
 
-- Commands that read configuration or caches under `$HOME` now fail inside the sandbox on Claude Code as well, for example `gh` reading its token, `npm` reading `~/.npm`, or shims under a version manager's home directory. Users of Support on Claude Code see more escape cards after upgrading. The model sees the failure and asks to escape.
+- Commands that read configuration or caches under `$HOME` now fail inside the sandbox on Claude Code as well, for example `gh` reading its token, `npm` reading `~/.npm`, or shims under a version manager's home directory. Users of Support on Claude Code see more escape cards after upgrading. The model learns the limits and the escape from the system prompt, because the failure itself does not name the sandbox.
 - Parts of the CLI that run inside the sandboxed shell may read under `$HOME`, such as the shell snapshot in the CLI's config directory. On macOS, with the CLI bundled in Agent SDK 0.3.311, the shell runs without any such grant; a later CLI that needs one fails AC3.
 - The precedence of `allowRead` over `denyRead` comes from the SDK's schema description and has not been run natively. Linux uses Bubblewrap, whose implementation differs from Seatbelt's.
 - Git's global configuration is readable on both runtimes; credentials stored in it can reach the model through command output. The Pi Durable Spec already accepts this; on Claude Code the file was readable before.

@@ -7,7 +7,7 @@ import type { SandboxSettings, Settings } from '@anthropic-ai/claude-agent-sdk'
 import { application } from '@application'
 import type { OperationResult } from '@cherrystudio/agent-runtime'
 import type { ClaudeLoadedSettings } from '@cherrystudio/agent-runtime-claude-code'
-import type { SandboxPolicy } from '@main/ai/toolApproval/sandboxPolicy'
+import { isSandboxSafeEnvKey, type SandboxPolicy } from '@main/ai/toolApproval/sandboxPolicy'
 import { isLinux, isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { isSameOrInside } from '@main/utils/file'
@@ -42,6 +42,20 @@ export function toClaudeCodeSandboxSettings(policy: SandboxPolicy, homeDir: stri
       allowRead: readablePaths.filter((entry) => isSameOrInside(entry, homeDir))
     }
   }
+}
+
+/**
+ * Unsets every variable of the CLI's final `env` for sandboxed commands, except the shared allowlist
+ * and `PATH`. Call it once the provider credentials are in `env`.
+ */
+export function withSandboxedEnvDenied(
+  sandbox: SandboxSettings,
+  env: Record<string, string | undefined>
+): SandboxSettings {
+  const envVars = Object.keys(env)
+    .filter((name) => name !== 'PATH' && !isSandboxSafeEnvKey(name))
+    .map((name) => ({ name, mode: 'deny' as const }))
+  return { ...sandbox, credentials: { ...sandbox.credentials, envVars } }
 }
 
 /**
@@ -179,6 +193,16 @@ export function assertSandboxSettingsUnchanged(loaded: OperationResult<ClaudeLoa
     throw new Error(t('agent.session.sandbox_unverifiable', { changes: changes.join('; ') }))
   }
 }
+
+/**
+ * Appended to the system prompt of a sandboxed session. The CLI reports a blocked file access only as
+ * the command's own error, with no `<sandbox_violations>` entry, so the model must know the limits upfront.
+ */
+export const SANDBOX_PROMPT_GUIDANCE = [
+  '## Bash Sandbox',
+  'Bash commands run in a sandbox: they can reach only allowed network hosts, can write only to the workspace, the Agent data directory and the temp directory, and can read little of the home directory. A blocked file access fails with an error such as "Operation not permitted" or "Read-only file system".',
+  "If a command the user's request needs is blocked, run it again with `dangerouslyDisableSandbox: true`; Cherry Studio asks the user to approve that call, so do not ask in chat first. Do not use other tools to work around the sandbox."
+].join('\n')
 
 const VIOLATIONS_BLOCK = /<sandbox_violations>([\s\S]*?)<\/sandbox_violations>/g
 const NETWORK_DENIAL = /deny network-outbound (\S+?)(?::\d+)? \(/g

@@ -23,10 +23,12 @@ function FilePreviewFrame({ children }: FilePreviewFrameProps) {
 function FilePreviewContent({
   children,
   composerInset = true,
+  fitViewport = false,
   scrollsInternally = false
 }: {
   children: ReactNode
   composerInset?: boolean
+  fitViewport?: boolean
   scrollsInternally?: boolean
 }) {
   const { options } = usePreviewHost()
@@ -40,7 +42,7 @@ function FilePreviewContent({
       }}
       contentProps={{
         className: cn(
-          scrollsInternally ? 'h-full' : 'grid min-h-full grid-cols-[minmax(0,1fr)]',
+          scrollsInternally || fitViewport ? 'h-full' : 'grid min-h-full grid-cols-[minmax(0,1fr)]',
           reserveInset && 'pb-[var(--file-preview-bottom-inset,0px)]'
         )
       }}>
@@ -57,7 +59,7 @@ function FilePreviewShell({ children, header }: { children: ReactNode; header?: 
       <FilePreviewFrame>
         <div
           data-testid="file-preview-header"
-          className="relative flex h-11 min-h-11 shrink-0 items-center px-3 after:pointer-events-none after:absolute after:right-3 after:bottom-0 after:left-3 after:border-b after:border-border after:content-['']">
+          className="relative flex h-11 min-h-11 shrink-0 items-center px-3 after:pointer-events-none after:absolute after:right-3 after:bottom-0 after:left-3 after:border-b-[0.5px] after:border-border after:content-['']">
           <div className="flex min-w-0 flex-1 items-center gap-2">{header}</div>
           <FilePreviewToolbarPortalHost />
         </div>

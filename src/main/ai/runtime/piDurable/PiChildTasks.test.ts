@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import type { SubagentView } from '@cherrystudio/agent-behavior'
 import { runtimeId } from '@cherrystudio/agent-runtime'
+import type { SubagentView } from '@cherrystudio/agent-runtime-pi-durable'
 
 import type { AgentRuntimeEvent } from '../types'
 import { PiChildTasks } from './PiChildTasks'

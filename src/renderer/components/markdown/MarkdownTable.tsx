@@ -11,6 +11,7 @@ import CopyIcon from '@renderer/components/icons/CopyIcon'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 
 import { useMarkdownHost } from './useMarkdownHost'
+import { useBlockTail } from './useMarkdownStreaming'
 
 const logger = loggerService.withContext('Table')
 
@@ -26,13 +27,14 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
   const { t } = useTranslation()
   const [copied, setCopied] = useTemporaryValue(false, 2000)
   const mdCtx = useMarkdownBlockContext()
+  const { rows } = useBlockTail()
   const actions = useMarkdownHost()
   const tableRef = useRef<HTMLTableElement>(null)
   const canCopyTable = !!actions?.copyRichContent
   const canExportExcel = !!actions?.exportTableAsExcel
 
   const handleCopyTable = useCallback(async () => {
-    const tableMarkdown = extractTableMarkdown(node?.position, mdCtx?.content)
+    const tableMarkdown = rows ? mdCtx?.content.trim() : extractTableMarkdown(node?.position, mdCtx?.content)
     if (!tableMarkdown) {
       actions?.notifyError?.(t('message.error.table.invalid'))
       return
@@ -52,7 +54,7 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
       logger.error('Failed to copy table to clipboard', { error })
       actions?.notifyError?.(t('message.copy.failed'))
     }
-  }, [actions, node?.position, setCopied, t, mdCtx?.content])
+  }, [actions, node?.position, setCopied, t, mdCtx?.content, rows])
 
   const handleExportExcel = useCallback(async () => {
     if (!tableRef.current) {
@@ -80,7 +82,7 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
   }, [actions, t])
 
   return (
-    <div className="table-wrapper relative my-2 w-full max-w-full min-w-0 hover:[&_.table-toolbar]:opacity-100">
+    <div className="table-wrapper relative my-2 w-full max-w-full min-w-0 hover:[&_.table-toolbar]:opacity-100 [&_.table-toolbar:focus-within]:opacity-100">
       <div className="table-scroll-viewport w-full max-w-full min-w-0 overflow-x-auto">
         {/* Fill the available reading width without forcing compact chat panes to scroll. Wide content can still overflow this viewport naturally. */}
         <table
@@ -99,15 +101,13 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
       {(canCopyTable || canExportExcel) && (
         <div className="table-toolbar absolute top-2 right-2 z-10 flex transform-[translateZ(0)] gap-1 rounded-lg border border-border-subtle bg-popover p-1 opacity-0 shadow-md transition-opacity duration-200 ease-in-out will-change-[opacity]">
           {canCopyTable && (
-            <Tooltip content={t('common.copy')} delay={800}>
-              <button
-                type="button"
-                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-100 transition-all duration-200 ease-in-out will-change-[background-color,opacity] select-none hover:bg-accent hover:text-foreground hover:shadow-xs"
-                aria-label={t('common.copy')}
-                onClick={handleCopyTable}>
-                {copied ? <Check size={14} color="var(--primary)" /> : <CopyIcon size={14} />}
-              </button>
-            </Tooltip>
+            <button
+              type="button"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-100 transition-all duration-200 ease-in-out will-change-[background-color,opacity] select-none hover:bg-accent hover:text-foreground hover:shadow-xs"
+              aria-label={t('common.copy')}
+              onClick={handleCopyTable}>
+              {copied ? <Check size={14} color="var(--primary)" /> : <CopyIcon size={14} />}
+            </button>
           )}
           {canExportExcel && (
             <Tooltip content={t('common.export.excel')} delay={800}>

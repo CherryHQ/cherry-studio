@@ -1,7 +1,9 @@
 import { tomlModelField } from '@cherrystudio/agent-runtime-acp/profile'
 import { readCachedAcpAccount, type AcpAccountReader, type AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
+import { kimiPermissions } from './permissions'
 import { KimiSubagentBridge, type KimiSubagentWatcher } from './subagent'
+import { projectKimiToolCall } from './tools'
 
 export {
   KimiSubagentBridge,
@@ -22,6 +24,8 @@ const kimiControlCommands = new Set(['clear', 'help', 'mcp', 'new', 'plan', 'sta
 
 export function createKimiAcpAdapter(options?: { watchSubagents?: KimiSubagentWatcher }): AcpHarnessAdapter {
   return {
+    projectToolCall: projectKimiToolCall,
+    permissionQuestion: kimiPermissions.permissionQuestion,
     bind: ({ sessionId, emitUpdate }) => {
       const subagents = new KimiSubagentBridge(sessionId, emitUpdate, options?.watchSubagents)
       return {

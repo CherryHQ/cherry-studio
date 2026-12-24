@@ -10,8 +10,8 @@ This differs from [importing model configuration](desktop-sync.md). Imported con
 
 ## Connect and select a computer
 
-1. Keep Desktop running and both devices on a mutually reachable network. Use the same local network for initial setup.
-2. Display the pairing QR code in Desktop's **Device connections**.
+1. Keep Desktop running and both devices on a mutually reachable network. On the same local network they connect directly; on different networks, choose Cherry Relay, a self-hosted Relay or your own VPN in desktop **Phone Remote** (see [Phone Remote](../pre-basic/settings/device-connections.md)).
+2. Display the pairing QR code in Desktop's **Phone Remote**.
 3. Open **Settings → Device connections** on mobile and scan it, or use the available manual-entry option.
 4. Complete the prompts on both devices and allow desktop agent access. Configuration-sync permission alone does not grant access to remote conversations.
 5. Open the mobile sidebar and select the computer from the device selector at the top.
@@ -63,4 +63,4 @@ For an undelivered message, read its status and reason before resending or disca
 | No agents or usable model | Create/configure an agent and select a usable model on Desktop |
 | A resolved approval still appears on mobile | Wait for state synchronization instead of submitting it again |
 
-Remote access is not cloud backup. A [mobile full backup](backup-and-restore.md) does not back up the computer. Revoke access by removing the phone's authorization in Desktop's Device connections.
+Remote access is not cloud backup. A [mobile full backup](backup-and-restore.md) does not back up the computer. Revoke access by removing the phone's authorization in Desktop's Phone Remote.

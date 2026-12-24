@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Switch, Tooltip } from '@cherrystudio/ui'
+import { workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
 
@@ -49,13 +50,14 @@ export default function ProviderHeader({ providerId }: ProviderHeaderProps) {
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <div className="min-w-0 self-center">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <h1 className="truncate text-[15px] leading-tight font-semibold text-foreground">
+              {/* Truncates like `truncate`; the clip margin keeps the website link's halo visible. */}
+              <h1 className="overflow-clip text-ellipsis whitespace-nowrap text-sm leading-5 font-medium text-foreground [overflow-clip-margin:3px]">
                 {meta.officialWebsite ? (
                   <a
                     href={meta.officialWebsite}
                     target="_blank"
                     rel="noreferrer"
-                    className="truncate"
+                    className="truncate rounded-sm"
                     aria-label={`${meta.fancyProviderName} · ${t('settings.provider.oauth.official_website')}`}>
                     {meta.fancyProviderName}
                   </a>
@@ -68,11 +70,11 @@ export default function ProviderHeader({ providerId }: ProviderHeaderProps) {
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon"
-                    className="size-7 shrink-0 rounded-lg text-foreground-tertiary hover:text-foreground"
+                    size="icon-sm"
+                    className={workspaceToolClassName}
                     aria-label={t('settings.provider.api.options.label')}
                     onClick={() => setApiOptionsOpen(true)}>
-                    <Settings2 className="lucide-custom size-3.5 text-muted-foreground" aria-hidden />
+                    <Settings2 className="size-3.5" aria-hidden />
                   </Button>
                 </Tooltip>
               )}

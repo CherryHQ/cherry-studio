@@ -15,10 +15,7 @@ import type { ChartModel } from '../renderModel'
 const setOption = vi.fn()
 const resize = vi.fn()
 const dispose = vi.fn()
-const init = vi.fn((dom: HTMLElement, theme?: unknown, opts?: unknown) => {
-  void dom
-  void theme
-  void opts
+const init = vi.fn((_dom: HTMLElement, _theme?: unknown, _opts?: unknown) => {
   return { setOption, resize, dispose }
 })
 

@@ -4,6 +4,12 @@ import type { ToolResultOutput } from '@ai-sdk/provider-utils'
 import type { CallToolResult } from '@modelcontextprotocol/client'
 
 import { mcpModelContent } from '@main/ai/mcp/toolResult'
+import {
+  persistedToolAudioRefSchema,
+  persistedToolImageRefSchema,
+  persistedToolResourceBlobSchema,
+  persistedToolVideoRefSchema
+} from '@shared/ai/toolMediaRef'
 
 /** A single item in a tool-result `{type:'content'}` output. */
 type ToolResultContentItem = Extract<ToolResultOutput, { type: 'content' }>['value'][number]
@@ -32,6 +38,28 @@ export function mcpResultToTextSummary(result: CallToolResult): string {
 
   const parts: string[] = []
   for (const item of mcpModelContent(result)) {
+    const persistedImage = persistedToolImageRefSchema.safeParse(item).data
+    if (persistedImage) {
+      parts.push(unseenByModel(`[Image: ${persistedImage.mimeType}`))
+      continue
+    }
+    const persistedAudio = persistedToolAudioRefSchema.safeParse(item).data
+    if (persistedAudio) {
+      parts.push(unseenByModel(`[Audio: ${persistedAudio.mimeType}`))
+      continue
+    }
+    const persistedVideo = persistedToolVideoRefSchema.safeParse(item).data
+    if (persistedVideo) {
+      parts.push(unseenByModel(`[Video: ${persistedVideo.mimeType}`))
+      continue
+    }
+    const persistedResource = persistedToolResourceBlobSchema.safeParse(item).data
+    if (persistedResource) {
+      const mime = persistedResource.resource.mimeType || persistedResource.resource.blobRef.mimeType
+      parts.push(unseenByModel(`[Resource: ${mime}, uri=${persistedResource.resource.uri}`))
+      continue
+    }
+
     switch (item.type) {
       case 'text':
         parts.push(item.text || '')
@@ -81,6 +109,16 @@ export function mcpResultToModelOutput(result: CallToolResult, serverId?: string
         }
       }
       return { type: 'text', text: JSON.stringify(item) }
+    }
+    const persistedResource = persistedToolResourceBlobSchema.safeParse(item).data
+    if (persistedResource && serverId) {
+      const { uri, mimeType, blobRef } = persistedResource.resource
+      return {
+        type: 'text',
+        text:
+          `Resource ${JSON.stringify(uri)} (${mimeType || blobRef.mimeType || 'application/octet-stream'}): ` +
+          `read with mcp_resource_read using ${JSON.stringify({ serverId, uri })}.`
+      }
     }
     if (item.type === 'resource' && 'blob' in item.resource && item.resource.blob && serverId && item.resource.uri) {
       const { uri, mimeType } = item.resource

@@ -460,7 +460,16 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring/40;
+  }
+
+  /* At 40% the halo fades into the dark background; at 70% the default theme color's halo reaches 3:1 on dark pages. */
+  .dark * {
+    @apply outline-ring/70;
+  }
+
+  :focus-visible {
+    @apply outline-3 outline-offset-0;
   }
 
   body {

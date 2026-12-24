@@ -115,6 +115,7 @@ export default defineCreator({
     { pattern: '^qwen3[.-][5-7](?!\\d)', budget: { min: 0, max: 81920 }, template: true },
     { pattern: 'qwen3-(?!max)(?!\\d+[.-]max).*$', budget: { min: 1024, max: 38912 }, template: true },
     // Membership profiles (no knobs): reasoning SKUs beyond the knob rules above.
+    { pattern: '^qwen4-max$' },
     { pattern: '^qwen3.*thinking' },
     { pattern: 'qwq|qvq' },
     { pattern: '^(?!.*(?:coder|asr|tts|reranker|embedding|instruct|thinking))qwen-?3[.-][5-9](?!\\d)' },
@@ -131,6 +132,29 @@ export default defineCreator({
     { pattern: '^(?!.*(?:coder|instruct))qwen-?3-(?:vl|omni|next)' }
   ],
   models: [
+    {
+      id: 'qwen4-max',
+      name: 'Qwen4 Max',
+      family: 'qwen-max',
+      capabilities: ['function-call', 'reasoning', 'image-recognition', 'video-recognition', 'structured-output'],
+      inputModalities: ['text', 'image', 'video'],
+      outputModalities: ['text'],
+      contextWindow: 1_000_000,
+      maxOutputTokens: 262_144,
+      pricing: {
+        input: { currency: 'USD', perMillionTokens: 1.5 },
+        output: { currency: 'USD', perMillionTokens: 4.5 },
+        cacheRead: { currency: 'USD', perMillionTokens: 0.075 },
+        cacheWrite: { currency: 'USD', perMillionTokens: 1.875 }
+      },
+      reasoning: {
+        controls: [
+          { kind: 'effort', values: ['low', 'high', 'xhigh'], default: 'high' },
+          { kind: 'budget', min: 1, max: 262_144 },
+          { kind: 'toggle', default: true }
+        ]
+      }
+    },
     {
       id: 'qwen3-5-4b',
       name: 'Qwen3.5 4B',
@@ -521,6 +545,42 @@ export default defineCreator({
           }
         }
       }
+    },
+    // Token Plan lists these IDs without modalities. Transport details belong to the serving provider.
+    {
+      id: 'qwen-audio-3-0-tts-plus',
+      name: 'Qwen Audio 3.0 TTS Plus',
+      capabilities: ['audio-generation'],
+      inputModalities: ['text'],
+      outputModalities: ['audio']
+    },
+    {
+      id: 'qwen-audio-3-0-realtime-plus',
+      name: 'Qwen Audio 3.0 Realtime Plus',
+      capabilities: ['audio-recognition', 'audio-generation'],
+      inputModalities: ['audio'],
+      outputModalities: ['audio']
+    },
+    {
+      id: 'qwen-audio-3-0-asr-flash',
+      name: 'Qwen Audio 3.0 ASR Flash',
+      capabilities: ['audio-recognition', 'audio-transcript'],
+      inputModalities: ['audio'],
+      outputModalities: ['text']
+    },
+    {
+      id: 'wan3-0-video',
+      name: 'Wan 3.0 Video',
+      capabilities: ['video-generation'],
+      inputModalities: ['text', 'image', 'video', 'audio'],
+      outputModalities: ['video']
+    },
+    {
+      id: 'happywan',
+      name: 'HappyWan',
+      capabilities: ['video-generation'],
+      inputModalities: ['text', 'image', 'video', 'audio'],
+      outputModalities: ['video']
     },
     // ── Rerankers (Qwen3-Reranker; models.dev carries no rerank entry, so hand-list) ──
     {

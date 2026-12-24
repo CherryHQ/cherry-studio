@@ -4,7 +4,8 @@ export {
   MODEL_SELECTOR_CONTENT_HEIGHT,
   MODEL_SELECTOR_WIDTH,
   ModelSelector,
-  ModelSelectorFilterTags
+  ModelSelectorFilterTags,
+  ModelSelectorFilterToggleButton
 } from './ModelSelector'
 export { ModelSelectorDetailCardContent } from './ModelSelectorDetailCard'
 export { MODEL_SELECTOR_ROW_CHECKBOX_CLASS, ModelSelectorRow, ModelSelectorRowActionButton } from './ModelSelectorRow'

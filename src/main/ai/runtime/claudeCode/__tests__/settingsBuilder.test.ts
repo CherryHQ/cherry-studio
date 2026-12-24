@@ -3,44 +3,40 @@ import os from 'node:os'
 import path from 'node:path'
 
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import { mcpApprovalCases } from '@test-helpers/mcpApprovalCases'
 import { MockMainPreferenceServiceExport, MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  listBuiltinToolPolicies,
-  toCherryBuiltinRuntimeName,
-  toMcpRuntimeName
-} from '@main/ai/toolApproval/builtinToolPolicy'
+import type * as Registry from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type * as UserDataSqliteGuard from '@main/ai/toolApproval/userDataSqliteGuard'
 import type * as AgentTools from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { BrowserSessionService } from '@main/features/browser'
 import type * as FileUtils from '@main/utils/file'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import { GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL, SHELL_PLAN_DENIAL } from '../guardRules'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
 import type * as SandboxSettings from '../sandboxSettings'
 
-const APPROVAL_REQUIRED_RUNTIME_NAMES = listBuiltinToolPolicies()
-  .filter(({ approval }) => approval !== 'auto')
-  .map(toMcpRuntimeName)
-const BYPASSABLE_APPROVAL_REQUIRED_RUNTIME_NAMES = listBuiltinToolPolicies({
-  approval: 'required',
-  bypassApproval: 'lift'
-}).map(toMcpRuntimeName)
-const DELEGATION_RUNTIME_NAMES = listBuiltinToolPolicies({ approval: 'delegation' }).map(toMcpRuntimeName)
-const NON_HOST_MCP_SERVERS: ReadonlySet<string> = new Set(['cherry-tools', 'agent-memory', 'skills', 'mcp-manager'])
-const NON_ASSISTANT_APPROVAL_REQUIRED_RUNTIME_NAMES = listBuiltinToolPolicies({
-  mountedServers: NON_HOST_MCP_SERVERS
-})
-  .filter(({ approval }) => approval !== 'auto')
-  .map(toMcpRuntimeName)
+const DELEGATION_RUNTIME_NAMES = ['session_create', 'session_send', 'agent_delegate'].map(
+  (tool) => `mcp__${CHERRY_MCP_SERVER.WORKSPACE}__${tool}`
+)
+const NON_ASSISTANT_APPROVAL_REQUIRED_RUNTIME_NAMES = [
+  'mcp__knowledge__kb_manage',
+  'mcp__workspace__config_update',
+  ...DELEGATION_RUNTIME_NAMES
+]
+const APPROVAL_REQUIRED_RUNTIME_NAMES = [
+  ...NON_ASSISTANT_APPROVAL_REQUIRED_RUNTIME_NAMES,
+  'mcp__workspace__update_agent'
+]
 
 const mocks = vi.hoisted(() => ({
   getAgent: vi.fn(),
   getBuiltinAgentPluginDirectory: vi.fn(),
   loadBuiltinAgentDefinition: vi.fn(),
-  createAssistantFileToolsServer: vi.fn(),
   listSkills: vi.fn(),
   listLocalSkillFolderNames: vi.fn(),
   getSkillPluginDirectory: vi.fn(),
@@ -69,7 +65,6 @@ const mocks = vi.hoisted(() => ({
   approvalRegister: vi.fn(),
   recordToolExecutionTiming: vi.fn(),
   getTurnTrustedNotifyChannels: vi.fn(),
-  rtkRewrite: vi.fn(),
   platform: { isLinux: false, isMac: false },
   isWin: false,
   sandboxAvailability: vi.fn()
@@ -108,6 +103,8 @@ vi.mock('@data/services/AgentChannelService', () => ({
 vi.mock('@data/services/McpServerService', () => ({
   mcpServerService: {
     list: vi.fn(() => ({ items: [] })),
+    onChanged: vi.fn(() => ({ dispose: vi.fn() })),
+    getById: mocks.findByIdOrName,
     findByIdOrName: mocks.findByIdOrName
   }
 }))
@@ -145,10 +142,6 @@ vi.mock('@main/ai/agents/prompt/promptContext', () => ({
   })
 }))
 
-vi.mock('@main/ai/mcp/servers/AssistantFileToolsServer', () => ({
-  createAssistantFileToolsServer: mocks.createAssistantFileToolsServer
-}))
-
 vi.mock('@main/ai/mcp/createMcpBridgeServer', () => ({
   createMcpBridgeServer: mocks.createMcpBridgeServer
 }))
@@ -156,6 +149,9 @@ vi.mock('@main/ai/mcp/createMcpBridgeServer', () => ({
 vi.mock('@main/ai/tools/adapters/claudeCode/agentTools', () => ({
   createClaudeAgentToolPolicySnapshot: mocks.createToolPolicySnapshot
 }))
+
+// Plugin workspace context has its own suite; no plugins are registered here.
+vi.mock('@main/ai/agents/prompt/pluginContext', () => ({ collectAgentPluginContext: async () => undefined }))
 
 vi.mock('@application', async () => {
   const { createMockApplication } = await import('@test-mocks/main/application')
@@ -166,6 +162,7 @@ vi.mock('@application', async () => {
       // so the many per-test `applicationGet` overrides don't each have to register it.
       get: (name: string) => {
         if (name === 'ClaudeCodeBinaryService') return { requireExecutable: () => '/sdk/claude' }
+        if (name === 'AgentWorkspaceStorageService') return { isRelocationBlocked: () => false }
         if (name === 'ClaudeCodeSessionStateService') return sessionStateService
         if (name === 'AgentSessionRuntimeService') {
           try {
@@ -233,10 +230,6 @@ vi.mock('@main/utils/commandResolver', () => ({
   autoDiscoverGitBash: vi.fn(() => null)
 }))
 
-vi.mock('@main/utils/rtk', () => ({
-  rtkRewrite: mocks.rtkRewrite
-}))
-
 vi.mock('@main/utils/shellEnv', () => ({
   getShellEnv: mocks.getShellEnv,
   refreshShellEnv: mocks.refreshShellEnv
@@ -251,7 +244,8 @@ vi.mock('@main/ai/toolApproval/ToolApprovalRegistry', () => ({
 
 const {
   assertClaudeCodeWorkspaceDirectory,
-  buildClaudeCodeSessionSettings,
+  buildClaudeCodeSessionSettings: buildBeforeInit,
+  buildClaudeSkillScope,
   disposeToolPolicySnapshot,
   prepareClaudeCodeWorkspaceDirectory,
   registerMcpSessionCatalogSync
@@ -261,14 +255,24 @@ const { ClaudeCodeSessionStateService } = await import('../ClaudeCodeSessionStat
 // preserve the warm-pool resolve-by-id semantics the Bug A/Bug B and dispose tests exercise.
 const sessionStateService = new ClaudeCodeSessionStateService()
 
+async function buildClaudeCodeSessionSettings(...args: Parameters<typeof buildBeforeInit>) {
+  const settings = await buildBeforeInit(...args)
+  if (settings.toolPolicySnapshot) settings.toolPolicySnapshot.permissionModePending = undefined
+  return settings
+}
+
 async function listCherryTools(settings: { mcpServers?: Record<string, unknown> }) {
-  const { instance } = settings.mcpServers!['cherry-tools'] as McpSdkServerConfigWithInstance
-  const client = await connectMcpTestClient(instance)
-  try {
-    return await client.listTools()
-  } finally {
-    await client.close()
+  const tools: Array<{ name: string }> = []
+  for (const cfg of Object.values(settings.mcpServers ?? {})) {
+    if (!cfg || typeof cfg !== 'object' || !('type' in cfg) || cfg.type !== 'sdk' || !('instance' in cfg)) continue
+    const client = await connectMcpTestClient((cfg as McpSdkServerConfigWithInstance).instance)
+    try {
+      tools.push(...(await client.listTools()).tools)
+    } finally {
+      await client.close()
+    }
   }
+  return { tools }
 }
 
 function systemPromptText(systemPrompt: unknown): string {
@@ -350,7 +354,6 @@ describe('buildClaudeCodeSessionSettings', () => {
     mocks.ensureAgentDataDirectory.mockImplementation(async (root: string, agentId: string) => path.join(root, agentId))
     mocks.buildPrompt.mockResolvedValue({ base: { kind: 'native' }, context: 'soul prompt' })
     mocks.getAppLanguage.mockReturnValue('en-US')
-    mocks.rtkRewrite.mockResolvedValue(null)
     mocks.isWin = false
     mocks.listSkills.mockResolvedValue([])
     mocks.listLocalSkillFolderNames.mockResolvedValue([])
@@ -358,6 +361,30 @@ describe('buildClaudeCodeSessionSettings', () => {
     mocks.checkSkillRuntimeDependencies.mockResolvedValue({})
     mocks.getBuiltinAgentPluginDirectory.mockReturnValue(undefined)
     mocks.loadBuiltinAgentDefinition.mockReturnValue(undefined)
+  })
+
+  it('keeps Support feedback independent of diagnostics and removes it only with Feedback', async () => {
+    const priorGet = mocks.applicationGet.getMockImplementation()!
+    mocks.applicationGet.mockImplementation((name: string) =>
+      name === 'PreferenceService' ? MockMainPreferenceServiceExport.preferenceService : priorGet(name)
+    )
+    mocks.loadBuiltinAgentDefinition.mockReturnValue({ skills: ['cherry-assistant-guide', 'cherry-studio-feedback'] })
+    const scope = () =>
+      buildClaudeSkillScope(
+        { id: 'support-1', configuration: { builtin_role: 'support' }, disabledTools: [] } as never,
+        '/workspace',
+        false
+      )
+    try {
+      expect((await scope()).skills).toContainEqual(expect.stringMatching(/:cherry-studio-feedback$/))
+      mockBuiltinPlugins(['builtin.extensions'])
+      expect((await scope()).skills).toContainEqual(expect.stringMatching(/:cherry-studio-feedback$/))
+      mockBuiltinPlugins(['builtin.app'])
+      expect((await scope()).skills).toEqual([])
+    } finally {
+      mockBuiltinPlugins([])
+      mocks.applicationGet.mockImplementation(priorGet)
+    }
   })
 
   it('preserves managed CLI paths from the login-shell environment', async () => {
@@ -565,7 +592,9 @@ describe('buildClaudeCodeSessionSettings', () => {
       {} as never
     )
 
-    const hook = settings.hooks?.PreToolUse?.[0]?.hooks.find((candidate) => candidate.name === hookName)
+    const hook = settings.hooks?.PreToolUse?.flatMap((group) => group.hooks).find(
+      (candidate) => candidate.name === hookName
+    )
     return hook?.(
       {
         hook_event_name: 'PreToolUse',
@@ -576,6 +605,33 @@ describe('buildClaudeCodeSessionSettings', () => {
       {} as never
     )
   }
+
+  it('blocks both approval paths until init and enforces the same guard on inline shell commands', async () => {
+    const settings = await buildBeforeInit(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+    const snapshot = settings.toolPolicySnapshot!
+    const invoke = async (event: 'PreToolUse' | 'PreSkillShellCommand') =>
+      settings.hooks?.[event]?.[0]?.hooks[0](
+        { hook_event_name: event, tool_name: 'Bash', tool_input: { command: 'pwd' } } as never,
+        'tool-1',
+        { signal: new AbortController().signal }
+      )
+    expect(await invoke('PreToolUse')).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+    expect(
+      await settings.canUseTool?.('Bash', { command: 'pwd' }, {
+        signal: new AbortController().signal,
+        toolUseID: 'tool-1'
+      } as never)
+    ).toMatchObject({ behavior: 'deny' })
+    snapshot.permissionModePending = undefined
+    expect(await invoke('PreSkillShellCommand')).toEqual({})
+    vi.spyOn(snapshot, 'isDisabled').mockImplementation((tool) => tool === 'Bash')
+    expect(await invoke('PreSkillShellCommand')).toMatchObject({
+      hookSpecificOutput: { hookEventName: 'PreSkillShellCommand', permissionDecision: 'deny' }
+    })
+  })
 
   it('denies a skill before forked execution when a declared dependency is provably absent', async () => {
     mocks.checkSkillRuntimeDependencies.mockResolvedValue({
@@ -689,7 +745,44 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.env).toMatchObject({ CLAUDE_CODE_MAX_OUTPUT_TOKENS: '65536' })
   })
 
-  it('never pins above the ceiling the CLI would clamp to anyway', async () => {
+  it.each([
+    [262144, undefined, 32000, 225541, undefined],
+    [128000, undefined, 32000, 225541, undefined],
+    [8192, undefined, 8192, 248872, undefined],
+    [128000, 55, 32000, 225541, '59'],
+    [128000, 95, 32000, 225541, '100']
+  ] as const)(
+    'budgets a 262144 window with cap %i and task percentage %s',
+    async (maxOutputTokens, compactionPercent, output, window, pct) => {
+      const settings = await buildClaudeCodeSessionSettings(
+        { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+        {} as never,
+        { contextWindow: 262144, maxOutputTokens, compactionPercent }
+      )
+      expect(settings.env?.CLAUDE_CODE_MAX_OUTPUT_TOKENS).toBe(String(output))
+      expect(settings.settings).toMatchObject({ autoCompactWindow: window })
+      expect(settings.env?.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE).toBe(pct)
+    }
+  )
+
+  it('caps an explicit output override at the CLI maximum and preserves an explicit trigger', async () => {
+    mocks.getAgent.mockReturnValue({
+      ...mocks.getAgent(),
+      configuration: { env_vars: { CLAUDE_CODE_MAX_OUTPUT_TOKENS: '200000', CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '60' } }
+    })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never,
+      { contextWindow: 262144, maxOutputTokens: 8192, compactionPercent: 55 }
+    )
+    expect(settings.env).toMatchObject({
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '128000',
+      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '60'
+    })
+    expect(settings.settings).toMatchObject({ autoCompactWindow: 131461 })
+  })
+
+  it('limits the default output reservation on a 1M window', async () => {
     const settings = await buildClaudeCodeSessionSettings(
       {
         id: 'session-1',
@@ -700,7 +793,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       { contextWindow: 1_048_576, maxOutputTokens: 393_216 }
     )
 
-    expect(settings.env).toMatchObject({ CLAUDE_CODE_MAX_OUTPUT_TOKENS: '128000' })
+    expect(settings.env).toMatchObject({ CLAUDE_CODE_MAX_OUTPUT_TOKENS: '65536' })
   })
 
   it('applies the task compaction percentage and lets an agent env override win', async () => {
@@ -1004,6 +1097,44 @@ describe('buildClaudeCodeSessionSettings', () => {
       await expect(decide(tool, path.join(mirrored, 'reference.md'))).resolves.toBe('ask')
     })
 
+    it('keeps enabled plugin-owned skills discoverable without granting write access to package directories', async () => {
+      const packagesRoot = path.join(root, 'packages')
+      const packageSkillDir = path.join(packagesRoot, 'acme-tools', 'skills', 'lint')
+      await mkdir(packageSkillDir, { recursive: true })
+      await writeFile(path.join(packageSkillDir, 'SKILL.md'), '# Lint')
+      mocks.applicationGetPath.mockImplementation((key: string, filename?: string) => {
+        const base =
+          key === 'feature.agents.skills'
+            ? library
+            : key === 'feature.agents.claude.skills'
+              ? mirror
+              : key === 'feature.plugins.packages'
+                ? packagesRoot
+                : `/app/${key}`
+        return filename ? path.join(base, filename) : base
+      })
+      mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), configuration: { permission_mode: 'bypassPermissions' } })
+      mocks.listSkills.mockResolvedValue([
+        {
+          folderName: 'acme-tools--lint',
+          isEnabled: true,
+          source: 'plugin',
+          sourcePluginId: 'acme-tools',
+          sourcePluginSkillPath: 'skills/lint'
+        }
+      ])
+
+      const settings = await build()
+      const options = createClaudeCodeQueryOptions({ modelId: 'claude-sonnet', settings })
+      const decide = fileDecision(settings)
+
+      expect(options.skills).toEqual(['acme-tools--lint'])
+      expect(options.additionalDirectories).toEqual([path.join('/app/feature.agents.data', 'agent-1')])
+      expect(JSON.stringify(settings.systemPrompt)).not.toContain('Managed Skill Directories')
+      await expect(decide('Write', path.join(packageSkillDir, 'SKILL.md'))).resolves.toBe('ask')
+      await expect(decide('Edit', path.join(packageSkillDir, 'SKILL.md'))).resolves.toBe('ask')
+    })
+
     it('does not add host skill folders for sealed agents', async () => {
       mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), configuration: { builtin_role: 'support' } })
       const settings = await build()
@@ -1078,6 +1209,94 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.allowedTools).toEqual(expect.arrayContaining(['TaskCreate', 'TaskGet', 'TaskUpdate', 'TaskList']))
     expect(settings.allowedTools).not.toContain('TodoWrite')
     expect(settings.disallowedTools).toContain('TodoWrite')
+  })
+
+  it('defaults ENABLE_TOOL_SEARCH to auto', async () => {
+    mocks.getShellEnv.mockResolvedValue({})
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+
+    expect(settings.env?.ENABLE_TOOL_SEARCH).toBe('auto')
+  })
+
+  it.each([
+    ['false', 'false'],
+    ['true', 'true'],
+    ['auto:5', 'auto:5'],
+    [' FALSE ', 'false']
+  ])('honors an explicit agent ENABLE_TOOL_SEARCH override %s', async (override, expected) => {
+    mocks.getShellEnv.mockResolvedValue({})
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      instructions: 'Follow instructions.',
+      model: 'anthropic::claude-sonnet',
+      planModel: 'anthropic::claude-sonnet',
+      smallModel: 'anthropic::claude-haiku',
+      mcps: [],
+      allowedTools: [],
+      configuration: { env_vars: { ENABLE_TOOL_SEARCH: override } }
+    })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+
+    expect(settings.env?.ENABLE_TOOL_SEARCH).toBe(expected)
+  })
+
+  it('prefers a valid login-shell ENABLE_TOOL_SEARCH over the auto default', async () => {
+    mocks.getShellEnv.mockResolvedValue({ ENABLE_TOOL_SEARCH: 'false' })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+
+    expect(settings.env?.ENABLE_TOOL_SEARCH).toBe('false')
+  })
+
+  it('ignores an invalid agent ENABLE_TOOL_SEARCH override and keeps the default', async () => {
+    mocks.getShellEnv.mockResolvedValue({})
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      instructions: 'Follow instructions.',
+      model: 'anthropic::claude-sonnet',
+      planModel: 'anthropic::claude-sonnet',
+      smallModel: 'anthropic::claude-haiku',
+      mcps: [],
+      allowedTools: [],
+      configuration: { env_vars: { ENABLE_TOOL_SEARCH: 'sometimes' } }
+    })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+
+    expect(settings.env?.ENABLE_TOOL_SEARCH).toBe('auto')
+  })
+
+  it('unsets ENABLE_TOOL_SEARCH for an explicit empty agent override', async () => {
+    mocks.getShellEnv.mockResolvedValue({})
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      instructions: 'Follow instructions.',
+      model: 'anthropic::claude-sonnet',
+      planModel: 'anthropic::claude-sonnet',
+      smallModel: 'anthropic::claude-haiku',
+      mcps: [],
+      allowedTools: [],
+      configuration: { env_vars: { ENABLE_TOOL_SEARCH: '' } }
+    })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+
+    expect(settings.env).not.toHaveProperty('ENABLE_TOOL_SEARCH')
   })
 
   it('skips SDK-incompatible skill names without renaming or dropping valid skills', async () => {
@@ -1276,6 +1495,65 @@ describe('buildClaudeCodeSessionSettings', () => {
     ).toBe(true)
   })
 
+  it('denies PDF Read through generated hooks when documents are unsupported', async () => {
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never,
+      { supportsDocuments: false }
+    )
+    const outputs = await Promise.all(
+      (settings.hooks?.PreToolUse?.[0]?.hooks ?? []).map((hook) =>
+        hook(
+          {
+            hook_event_name: 'PreToolUse',
+            tool_name: 'Read',
+            tool_input: { file_path: '/workspace/project/report.PDF' }
+          } as never,
+          'tool-use-1',
+          {} as never
+        )
+      )
+    )
+    expect(outputs).toContainEqual(
+      expect.objectContaining({
+        hookSpecificOutput: expect.objectContaining({
+          permissionDecision: 'deny',
+          permissionDecisionReason:
+            'The selected connection does not support native PDF document input, so Read cannot open /workspace/project/report.PDF. Use mcp__files__to_markdown to convert the PDF to Markdown, then Read the returned Markdown path.'
+        })
+      })
+    )
+  })
+
+  it('permits supported PDFs and Markdown through generated hooks', async () => {
+    for (const [supportsDocuments, filePath] of [
+      [true, '/workspace/project/report.PDF'],
+      [false, '/workspace/project/report.md']
+    ] as const) {
+      const settings = await buildClaudeCodeSessionSettings(
+        { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+        {} as never,
+        { supportsDocuments }
+      )
+      const outputs = await Promise.all(
+        (settings.hooks?.PreToolUse?.[0]?.hooks ?? []).map((hook) =>
+          hook(
+            { hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: filePath } } as never,
+            'tool-use-1',
+            {} as never
+          )
+        )
+      )
+      expect(
+        outputs.every(
+          (out) =>
+            (out as { hookSpecificOutput?: { permissionDecision?: string } }).hookSpecificOutput?.permissionDecision !==
+            'deny'
+        )
+      ).toBe(true)
+    }
+  })
+
   it('denies image Read calls before text-only model sessions can persist image tool results', async () => {
     const settings = await buildClaudeCodeSessionSettings(
       {
@@ -1358,9 +1636,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       ['PowerShell', { command: 'Remove-Item -Recurse .\\output' }],
       ['mcp__filesystem__delete', { path: 'output' }]
     ] as const) {
-      await expect(denyReasonOf(assistantSettings, toolName, toolInput)).resolves.toContain(
-        'mcp__assistant-files__move_to_trash'
-      )
+      await expect(denyReasonOf(assistantSettings, toolName, toolInput)).resolves.toContain('mcp__files__move_to_trash')
     }
     await expect(denyReasonOf(assistantSettings, 'Bash', { command: 'pnpm test' })).resolves.toBeUndefined()
 
@@ -1381,7 +1657,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       {} as never
     )
     await expect(denyReasonOf(supportSettings, 'Bash', { command: 'rm -rf ./output' })).resolves.toContain(
-      'mcp__assistant-files__move_to_trash'
+      'mcp__files__move_to_trash'
     )
 
     mocks.getAgent.mockReturnValue({
@@ -1493,7 +1769,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     await expect(permissionDecisions('Write', { file_path: 'feedback.md', content: 'draft' })).resolves.not.toContain(
       'deny'
     )
-    await expect(permissionDecisions('mcp__assistant__product_info', {})).resolves.not.toContain('deny')
+    await expect(permissionDecisions('mcp__app__product_info', {})).resolves.not.toContain('deny')
 
     mocks.getAgent.mockReturnValue({
       id: 'assistant-1',
@@ -1660,7 +1936,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     }
   )
 
-  it('follows the live permission mode for ordinary interactive delegation in hooks', async () => {
+  it('applies the live permission mode uniformly to MCP tools in hooks', async () => {
     let permissionMode: string | undefined = undefined
     mocks.createToolPolicySnapshot.mockResolvedValue({
       resolve: vi.fn(),
@@ -1706,20 +1982,14 @@ describe('buildClaudeCodeSessionSettings', () => {
     }
     // Ordinary required tools keep their existing Full Access behavior.
     permissionMode = 'bypassPermissions'
-    for (const toolName of BYPASSABLE_APPROVAL_REQUIRED_RUNTIME_NAMES) {
+    for (const toolName of APPROVAL_REQUIRED_RUNTIME_NAMES) {
       await expect(permissionDecisions(toolName)).resolves.not.toContain('ask')
     }
-    for (const mode of ['auto', 'bypassPermissions']) {
-      permissionMode = mode
-      for (const toolName of DELEGATION_RUNTIME_NAMES) {
-        for (let call = 0; call < 2; call++) {
-          await expect(permissionDecisions(toolName)).resolves.toContain('allow')
-        }
-      }
-    }
+    permissionMode = 'auto'
+    for (const toolName of requiredTools) await expect(permissionDecisions(toolName)).resolves.toContain('ask')
     expect(mocks.approvalRegister).not.toHaveBeenCalled()
     permissionMode = undefined
-    for (const toolName of ['Bash', 'mcp__assistant__navigate', 'mcp__assistant__product_info']) {
+    for (const toolName of ['Bash', 'mcp__app__navigate', 'mcp__app__product_info']) {
       await expect(permissionDecisions(toolName)).resolves.not.toContain('ask')
     }
   })
@@ -1755,7 +2025,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       )
       settings.approvalEmitter!.emit = vi.fn()
       for (mode of ['default', 'auto', 'bypassPermissions']) {
-        for (const name of ['mcp__skills__load_mcp_skill', 'mcp__skills__read_mcp_skill_file']) {
+        for (const name of ['mcp__extensions__load_mcp_skill', 'mcp__extensions__read_mcp_skill_file']) {
           expect(settings.allowedTools).not.toContain(name)
           mocks.approvalRegister.mockClear()
           const input = { server_id: 'origin', skill_uri: 'skill://reports/SKILL.md' }
@@ -2076,6 +2346,158 @@ describe('buildClaudeCodeSessionSettings', () => {
       await expect(askRulePending).resolves.toMatchObject({ behavior: 'deny' })
     })
 
+    it('auto-allows guard-cleared PowerShell calls via PreToolUse in auto mode only', async () => {
+      let currentMode = 'auto'
+      const disabled = new Set<string>()
+      mocks.createToolPolicySnapshot.mockResolvedValue({
+        resolve: vi.fn(() => undefined),
+        isDisabled: vi.fn((name: string) => disabled.has(name)),
+        getPermissionMode: vi.fn(() => currentMode),
+        update: vi.fn(),
+        setPermissionMode: vi.fn((next: string) => {
+          currentMode = next
+        })
+      })
+      const settings = await buildClaudeCodeSessionSettings(
+        {
+          id: 'session-1',
+          agentId: 'agent-1',
+          workspace: { type: 'user', path: '/workspace/project' }
+        } as never,
+        {} as never
+      )
+      const hooks = settings.hooks?.PreToolUse?.[0]?.hooks ?? []
+      const runPreToolUse = (toolInput: Record<string, unknown>) =>
+        Promise.all(
+          hooks.map((hook) =>
+            hook(
+              { hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: toolInput } as never,
+              'tu-ps',
+              {} as never
+            )
+          )
+        )
+      const decisionsOf = async (toolInput: Record<string, unknown>) =>
+        (await runPreToolUse(toolInput)).map(
+          (output) =>
+            (output as { hookSpecificOutput?: { permissionDecision?: string } }).hookSpecificOutput?.permissionDecision
+        )
+
+      await expect(decisionsOf({ command: 'Get-ChildItem' })).resolves.toContain('allow')
+
+      await expect(decisionsOf({ command: 'Remove-Item -Recurse .\\output' })).resolves.toContain('ask')
+      await expect(decisionsOf({ command: 'Remove-Item -Recurse .\\output' })).resolves.not.toContain('allow')
+      await expect(decisionsOf({ command: 'Move-Item -Force a b' })).resolves.toContain('ask')
+      await expect(decisionsOf({ command: 'Move-Item -Force a b' })).resolves.not.toContain('allow')
+      await expect(decisionsOf({ command: 'mv -Force a b' })).resolves.toContain('ask')
+      await expect(decisionsOf({ command: 'mv -Force a b' })).resolves.not.toContain('allow')
+      await expect(decisionsOf({ command: 'npm install -g left-pad' })).resolves.toContain('ask')
+      await expect(decisionsOf({ command: 'npm install -g left-pad' })).resolves.not.toContain('allow')
+
+      currentMode = 'default'
+      await expect(decisionsOf({ command: 'Get-ChildItem' })).resolves.not.toContain('allow')
+
+      currentMode = 'auto'
+      disabled.add('PowerShell')
+      await expect(decisionsOf({ command: 'Get-ChildItem' })).resolves.toContain('deny')
+      await expect(decisionsOf({ command: 'Get-ChildItem' })).resolves.not.toContain('allow')
+    })
+
+    it('allows safe PowerShell in auto mode and settles parked PowerShell on switch to auto while preserving holds', async () => {
+      let currentMode = 'default'
+      mocks.createToolPolicySnapshot.mockResolvedValue({
+        resolve: vi.fn(() => undefined),
+        isDisabled: vi.fn(() => false),
+        getPermissionMode: vi.fn(() => currentMode),
+        update: vi.fn(),
+        setPermissionMode: vi.fn((next: string) => {
+          currentMode = next
+        })
+      })
+      const originalGet = mocks.applicationGet.getMockImplementation()!
+      mocks.applicationGet.mockImplementation((name: string) =>
+        name === 'AgentSessionRuntimeService'
+          ? { getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }) }
+          : originalGet(name)
+      )
+      const settings = await buildClaudeCodeSessionSettings(
+        {
+          id: 'session-1',
+          agentId: 'agent-1',
+          workspace: { type: 'user', path: '/workspace/project' }
+        } as never,
+        {} as never
+      )
+      settings.approvalEmitter!.emit = vi.fn()
+
+      // 1. Safe PowerShell parked in default -> settles when switching to auto.
+      const safeInput = { command: 'Get-ChildItem' }
+      const safePending = settings.canUseTool!('PowerShell', safeInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-safe-ps',
+        requestId: 'req-safe-ps',
+        matchedAskRule: undefined
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const safeReg = mocks.approvalRegister.mock.lastCall![0]
+      currentMode = 'auto'
+      const safeDecision = await safeReg.reevaluate!()
+      expect(safeDecision).toEqual({ approved: true, reevaluated: true, updatedInput: safeInput })
+      if (!safeDecision) throw new Error('Expected safeDecision')
+      safeReg.resolve(safeDecision)
+      await expect(safePending).resolves.toEqual({ behavior: 'allow', updatedInput: safeInput })
+
+      // 2. Direct safe PowerShell in auto mode -> allows without registering an approval.
+      mocks.approvalRegister.mockClear()
+      await expect(
+        settings.canUseTool!('PowerShell', safeInput, {
+          signal: new AbortController().signal,
+          toolUseID: 'tu-direct-ps',
+          requestId: 'req-direct-ps',
+          matchedAskRule: undefined
+        })
+      ).resolves.toEqual({ behavior: 'allow', updatedInput: safeInput })
+      expect(mocks.approvalRegister).not.toHaveBeenCalled()
+
+      // 3. Risky PowerShell, global install PowerShell, and explicit matchedAskRule stay pending in auto.
+      for (const [toolUseID, toolInput, matchedAskRule] of [
+        ['tu-risky-ps', { command: 'Remove-Item -Recurse .\\output' }, undefined],
+        ['tu-force-move-ps', { command: 'Move-Item -Force a b' }, undefined],
+        ['tu-force-mv-ps', { command: 'mv -Force a b' }, undefined],
+        ['tu-install-ps', { command: 'npm install -g left-pad' }, undefined],
+        ['tu-ask-rule-ps', safeInput, 'PowerShell(Get-ChildItem *)']
+      ] as const) {
+        currentMode = 'default'
+        mocks.approvalRegister.mockClear()
+        const pending = settings.canUseTool!('PowerShell', toolInput, {
+          signal: new AbortController().signal,
+          toolUseID,
+          requestId: `req-${toolUseID}`,
+          matchedAskRule: matchedAskRule as never
+        })
+        await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+        const reg = mocks.approvalRegister.mock.lastCall![0]
+        currentMode = 'auto'
+        await expect(reg.reevaluate!()).resolves.toBeUndefined()
+        reg.resolve({ approved: false })
+        await expect(pending).resolves.toMatchObject({ behavior: 'deny' })
+      }
+
+      // 4. Malformed PowerShell call without string command does not auto-allow in auto.
+      currentMode = 'auto'
+      mocks.approvalRegister.mockClear()
+      const malformedInput = {}
+      const malformedPending = settings.canUseTool!('PowerShell', malformedInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-malformed-ps',
+        requestId: 'req-malformed-ps',
+        matchedAskRule: undefined
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      mocks.approvalRegister.mock.lastCall![0].resolve({ approved: false })
+      await expect(malformedPending).resolves.toMatchObject({ behavior: 'deny' })
+    })
+
     it('denies parked Write on mode-switch reevaluation when Write has been disabled', async () => {
       let currentMode = 'default'
       const disabled = new Set<string>()
@@ -2236,6 +2658,104 @@ describe('buildClaudeCodeSessionSettings', () => {
     await expect(pending).resolves.toEqual({ behavior: 'deny', message: 'User denied permission for this tool' })
   })
 
+  describe('acceptEdits file writes escalated by the SDK', () => {
+    let sessionCount = 0
+    const buildWithRealSnapshot = async (permissionMode: string) => {
+      const actual = await vi.importActual<typeof AgentTools>('@main/ai/tools/adapters/claudeCode/agentTools')
+      mocks.createToolPolicySnapshot.mockImplementation(actual.createClaudeAgentToolPolicySnapshot)
+      mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), configuration: { permission_mode: permissionMode } })
+      const settings = await buildClaudeCodeSessionSettings(
+        {
+          id: `session-accept-edits-write-${++sessionCount}`,
+          agentId: 'agent-1',
+          workspace: { type: 'user', path: '/workspace/project' }
+        } as never,
+        {} as never
+      )
+      settings.approvalEmitter!.emit = vi.fn()
+      const snapshot = await (mocks.createToolPolicySnapshot.mock.results.at(-1)!.value as ReturnType<
+        typeof AgentTools.createClaudeAgentToolPolicySnapshot
+      >)
+      const write = (input: Record<string, unknown>, agentID?: string) =>
+        settings.canUseTool!('Write', input, {
+          signal: new AbortController().signal,
+          toolUseID: 'accept-edits-write',
+          requestId: 'accept-edits-write-request',
+          agentID,
+          matchedAskRule: undefined
+        })
+      return { snapshot, write }
+    }
+
+    // Catches the acceptEdits tool-name auto-approval turning an SDK escalation into a silent write.
+    it.each([
+      ['outside the workspace', '/outside/.zshrc'],
+      ['to a sensitive workspace file', '/workspace/project/.git/config']
+    ])('waits for approval on a Write %s', async (_case, filePath) => {
+      const { write } = await buildWithRealSnapshot('acceptEdits')
+      const input = { file_path: filePath, content: 'x' }
+
+      const pending = write(input)
+      let settled = false
+      void pending.then(() => (settled = true))
+      await vi.waitFor(() =>
+        expect(mocks.approvalRegister).toHaveBeenLastCalledWith(expect.objectContaining({ originalInput: input }))
+      )
+
+      expect(settled).toBe(false)
+      mocks.approvalRegister.mock.lastCall![0].resolve({ approved: false })
+      await expect(pending).resolves.toEqual({ behavior: 'deny', message: 'User denied permission for this tool' })
+    })
+
+    // Catches a subagent's out-of-workspace write passing as unattended background work.
+    it('asks for approval on a subagent Write outside the workspace', async () => {
+      const { write } = await buildWithRealSnapshot('acceptEdits')
+      const input = { file_path: '/outside/.zshrc', content: 'x' }
+
+      void write(input, 'subagent-1')
+
+      await vi.waitFor(() =>
+        expect(mocks.approvalRegister).toHaveBeenLastCalledWith(
+          expect.objectContaining({ originalInput: input, presentation: 'message' })
+        )
+      )
+    })
+
+    // Catches a mode switch to acceptEdits settling a parked write outside the allowed roots.
+    it('settles a parked default-mode Write on a switch to acceptEdits only inside the workspace', async () => {
+      const { snapshot, write } = await buildWithRealSnapshot('default')
+      const inside = { file_path: '/workspace/project/out.txt', content: 'x' }
+      const outside = { file_path: '/outside/.zshrc', content: 'x' }
+
+      void write(inside)
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      void write(outside)
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(2))
+      const [insideRegistration, outsideRegistration] = mocks.approvalRegister.mock.calls.map(([entry]) => entry)
+      snapshot.setPermissionMode('acceptEdits')
+
+      await expect(insideRegistration.reevaluate!()).resolves.toEqual({
+        approved: true,
+        reevaluated: true,
+        updatedInput: inside
+      })
+      await expect(outsideRegistration.reevaluate!()).resolves.toBeUndefined()
+    })
+
+    // Catches a tool-policy update re-deciding an SDK-escalated acceptEdits write as auto-approved.
+    it('keeps an SDK-escalated acceptEdits Write pending when it is re-evaluated in acceptEdits', async () => {
+      const { write } = await buildWithRealSnapshot('acceptEdits')
+      const input = { file_path: '/workspace/project/.git/config', content: 'x' }
+
+      void write(input)
+      await vi.waitFor(() =>
+        expect(mocks.approvalRegister).toHaveBeenLastCalledWith(expect.objectContaining({ originalInput: input }))
+      )
+
+      await expect(mocks.approvalRegister.mock.lastCall![0].reevaluate!()).resolves.toBeUndefined()
+    })
+  })
+
   describe.each(['auto', 'bypassPermissions'])('SDK-forced delegation approval in %s', (permissionMode) => {
     it.each(
       DELEGATION_RUNTIME_NAMES.flatMap((toolName) =>
@@ -2261,7 +2781,10 @@ describe('buildClaudeCodeSessionSettings', () => {
       const emit = vi.fn()
       settings.approvalEmitter!.emit = emit
 
-      for (const matchedAskRule of [undefined, { source: 'projectSettings', toolName }]) {
+      for (const matchedAskRule of [
+        ...(permissionMode === 'auto' ? [undefined] : []),
+        { source: 'projectSettings', toolName }
+      ]) {
         for (const approved of [false, true]) {
           mocks.approvalRegister.mockClear()
           emit.mockClear()
@@ -2332,11 +2855,11 @@ describe('buildClaudeCodeSessionSettings', () => {
     const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
 
     expect(settings.disallowedTools).toEqual(expect.arrayContaining(['Bash', 'Read']))
-    // The injected cherry-tools/agent-memory servers are always pre-approved via the allowlist.
+    // The injected domain MCP servers are always pre-approved via the allowlist.
   })
 
   it('does not auto-approve disabled MCP tools', async () => {
-    const disabledTools = ['mcp__cherry-tools__web_fetch', 'mcp__agent-memory__memory']
+    const disabledTools = ['mcp__web-search__web_fetch', 'mcp__workspace__memory']
     mocks.getAgent.mockReturnValue({
       id: 'agent-1',
       type: 'claude-code',
@@ -2356,7 +2879,55 @@ describe('buildClaudeCodeSessionSettings', () => {
 
     expect(settings.disallowedTools).toEqual(expect.arrayContaining(disabledTools))
     for (const toolName of disabledTools) expect(settings.allowedTools).not.toContain(toolName)
-    expect(settings.allowedTools).toContain('mcp__cherry-tools__web_search')
+    expect(settings.allowedTools).toContain('mcp__web-search__web_search')
+  })
+
+  it('only pre-approves tools available in this connection even on a shared server', async () => {
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      model: 'anthropic::claude-sonnet',
+      mcps: [],
+      knowledgeBaseIds: [],
+      disabledTools: [],
+      configuration: {}
+    })
+    const session = {
+      id: 'session-1',
+      agentId: 'agent-1',
+      workspace: { type: 'user', path: '/workspace/project' }
+    } as never
+    const unbound = await buildClaudeCodeSessionSettings(session, {} as never)
+    expect(unbound.allowedTools).toContain('mcp__web-search__web_search')
+    expect(unbound.allowedTools).not.toContain('mcp__knowledge__kb_list')
+    const selected = await buildClaudeCodeSessionSettings(session, {} as never, { knowledgeBaseIds: ['kb-selected'] })
+    expect(selected.allowedTools).toContain('mcp__knowledge__kb_list')
+  })
+
+  it('rechecks approval on a warm connection even for an initially allowed tool', async () => {
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      model: 'anthropic::claude-sonnet',
+      mcps: [],
+      disabledTools: [],
+      configuration: {}
+    })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+    const tool = 'mcp__web-search__web_search'
+    expect(settings.allowedTools).toContain(tool)
+    const guard = settings.hooks?.PreToolUse?.flatMap((group) => group.hooks).find(
+      (hook) => hook.name === 'toolGuardHook'
+    )
+    const invoke = () =>
+      guard?.({ hook_event_name: 'PreToolUse', tool_name: tool, tool_input: {} } as never, 'tool-use-1', {} as never)
+    mockBuiltinPlugins([], { 'builtin.web-search': { tools: { mcp: { web_search: { autoApprove: false } } } } })
+    expect(await invoke()).toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask' } })
+    mockBuiltinPlugins([])
+    expect(await invoke()).toEqual({})
   })
 
   // The kb_* tools are exposed from the resolved scope, so an unbound Agent still gets them from the
@@ -2370,7 +2941,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       mcps: [],
       allowedTools: [],
       knowledgeBaseIds: ['kb-1'],
-      disabledTools: ['mcp__cherry-tools__web_search', 'mcp__cherry-tools__web_fetch', 'mcp__cherry-tools__kb_search'],
+      disabledTools: ['mcp__web-search__web_search', 'mcp__web-search__web_fetch', 'mcp__knowledge__kb_search'],
       configuration: {}
     })
     const session = {
@@ -2381,10 +2952,137 @@ describe('buildClaudeCodeSessionSettings', () => {
 
     const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
 
-    expect(settings.disallowedTools).toEqual(expect.arrayContaining(['mcp__cherry-tools__kb_read']))
+    expect(settings.disallowedTools).toEqual(expect.arrayContaining(['mcp__knowledge__kb_read']))
   })
 
-  it('denies interactive no-responder tools at tool fire time for the current headless turn', async () => {
+  it.each([true, false])(
+    'shares one approval between concurrent MCP callbacks (active at reply: %s)',
+    async (active) => {
+      const { toolApprovalRegistry: registry } = await vi.importActual<typeof Registry>(
+        '@main/ai/toolApproval/ToolApprovalRegistry'
+      )
+      mocks.approvalRegister.mockImplementation((entry) => registry.register(entry))
+      const name = 'mcp__docs__lookup'
+      const agent = { ...mocks.getAgent(), mcps: ['docs'], configuration: { permission_mode: 'default' } }
+      mocks.getAgent.mockReturnValue(agent)
+      const actual = await vi.importActual<typeof AgentTools>('@main/ai/tools/adapters/claudeCode/agentTools')
+      mocks.createToolPolicySnapshot.mockImplementation(actual.createClaudeAgentToolPolicySnapshot)
+      const server = {
+        id: 'docs',
+        name: 'docs',
+        isActive: true,
+        toolSettings: {} as Record<string, { autoApprove: boolean }>
+      }
+      mocks.findByIdOrName.mockReturnValue(server)
+      mocks.listMcpTools.mockReturnValue([{ id: name, name: 'lookup', serverId: 'docs' }])
+      const settings = await buildClaudeCodeSessionSettings(
+        {
+          id: 'live-mcp',
+          agentId: 'agent-1',
+          workspace: { type: 'user', path: '/workspace/project' }
+        } as never,
+        {} as never
+      )
+      settings.approvalEmitter!.emit = vi.fn()
+      const hook = () =>
+        Promise.all(
+          settings.hooks!.PreToolUse![0].hooks.map((run) =>
+            run(
+              {
+                hook_event_name: 'PreToolUse',
+                tool_name: name,
+                tool_input: {}
+              } as never,
+              'lookup',
+              {} as never
+            )
+          )
+        )
+      const run = () =>
+        settings.canUseTool!(
+          name,
+          {},
+          {
+            toolUseID: 'lookup',
+            requestId: 'lookup-request',
+            signal: new AbortController().signal,
+            matchedAskRule: undefined
+          }
+        )
+      await expect(hook()).resolves.not.toContainEqual(
+        expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: 'ask' }) })
+      )
+      await expect(run()).resolves.toMatchObject({ behavior: 'allow' })
+      expect(mocks.approvalRegister).not.toHaveBeenCalled()
+      server.toolSettings.lookup = { autoApprove: false }
+      await expect(hook()).resolves.toContainEqual(
+        expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: 'ask' }) })
+      )
+      const calls = [run(), run()]
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const card = mocks.approvalRegister.mock.lastCall![0]
+      expect(await card.reevaluate()).toBeUndefined()
+      expect(settings.approvalEmitter!.emit).toHaveBeenCalledTimes(1)
+      server.isActive = active
+      expect(registry.dispatch(card.approvalId, { approved: true })).toBeDefined()
+      expect(registry.dispatch(card.approvalId, { approved: true })).toBeUndefined()
+      const expected = active ? 'allow' : 'deny'
+      expect((await Promise.all(calls)).map((result) => result?.behavior)).toEqual([expected, expected])
+      expect(registry.size()).toBe(0)
+      await expect(hook()).resolves.toContainEqual(
+        expect.objectContaining({
+          hookSpecificOutput: expect.objectContaining({ permissionDecision: active ? 'ask' : 'deny' })
+        })
+      )
+    }
+  )
+
+  it.each(mcpApprovalCases)(
+    'applies %s, enabled=%s, %s in the SDK hook and callback',
+    async (mode, enabled, approval, expected) => {
+      const name = 'mcp__docs__lookup'
+      const server = {
+        id: 'docs',
+        name: 'docs',
+        isActive: enabled,
+        toolSettings: { lookup: { autoApprove: approval === 'auto' } }
+      }
+      mocks.findByIdOrName.mockReturnValue(server)
+      mocks.createToolPolicySnapshot.mockResolvedValueOnce({
+        mcpIdentity: () => ({ serverId: 'docs', name: 'lookup' }),
+        isDisabled: () => false,
+        getPermissionMode: () => mode,
+        update: vi.fn(),
+        setPermissionMode: vi.fn()
+      })
+      const settings = await buildClaudeCodeSessionSettings(
+        { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+        {} as never
+      )
+      settings.approvalEmitter!.emit = vi.fn()
+      const hook = settings.hooks?.PreToolUse?.flatMap((group) => group.hooks).find(
+        (item) => item.name === 'toolGuardHook'
+      )!
+      const result = await hook(
+        { hook_event_name: 'PreToolUse', tool_name: name, tool_input: {} } as never,
+        'id',
+        {} as never
+      )
+      if (expected === 'allow') expect(result).toEqual({})
+      else expect(result).toMatchObject({ hookSpecificOutput: { permissionDecision: expected } })
+      const pending = settings.canUseTool!(name, {}, { signal: new AbortController().signal, toolUseID: 'id' } as never)
+      if (expected === 'ask') {
+        await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+        server.isActive = false
+        mocks.approvalRegister.mock.lastCall![0].resolve({ approved: true })
+      }
+      await expect(pending).resolves.toMatchObject({ behavior: expected === 'allow' ? 'allow' : 'deny' })
+      expect(mocks.approvalRegister).toHaveBeenCalledTimes(expected === 'ask' ? 1 : 0)
+    }
+  )
+
+  it('denies manual MCP calls without a responder and preserves ordinary headless file calls', async () => {
+    mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), knowledgeBaseIds: ['kb-1'] })
     const getInteractionState = vi.fn(() => ({ currentTurn: 'headless', userResponse: 'unavailable' }))
     mocks.applicationGet.mockImplementation((name: string) => {
       if (name === 'PreferenceService') return { get: vi.fn(() => undefined) }
@@ -2398,7 +3096,37 @@ describe('buildClaudeCodeSessionSettings', () => {
       workspace: { type: 'user', path: '/workspace/project' }
     }
 
+    mocks.findByIdOrName.mockReturnValue({
+      id: 'docs',
+      name: 'docs',
+      isActive: true,
+      toolSettings: { lookup: { autoApprove: false } }
+    })
+    mocks.createToolPolicySnapshot.mockResolvedValueOnce({
+      mcpIdentity: (name: string) => ({ serverId: 'docs', name: name.slice('mcp__docs__'.length) }),
+      resolve: vi.fn((name: string) => (name === 'mcp__docs__lookup' ? { approval: 'prompt' } : undefined)),
+      isDisabled: vi.fn(() => false),
+      getPermissionMode: vi.fn(() => 'default'),
+      update: vi.fn(),
+      setPermissionMode: vi.fn()
+    })
     const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
+    const options = { signal: new AbortController().signal, toolUseID: 'headless-tool' }
+    await expect(settings.canUseTool?.('mcp__docs__ordinary', {}, options as never)).resolves.toMatchObject({
+      behavior: 'allow'
+    })
+    await expect(settings.canUseTool?.('mcp__docs__lookup', {}, options as never)).resolves.toMatchObject({
+      behavior: 'deny'
+    })
+    await expect(
+      settings.canUseTool?.('Write', { file_path: '/workspace/project/result.txt', content: 'ok' }, options as never)
+    ).resolves.toMatchObject({ behavior: 'allow' })
+    await expect(
+      settings.canUseTool?.('Write', { file_path: '/outside/result.txt', content: 'no' }, options as never)
+    ).resolves.toMatchObject({ behavior: 'deny' })
+    await expect(
+      settings.canUseTool?.('mcp__docs__ordinary', {}, { ...options, matchedAskRule: 'mcp__docs__ordinary' } as never)
+    ).resolves.toMatchObject({ behavior: 'deny' })
     const toolsRequiringAResponder = [
       'AskUserQuestion',
       'EnterPlanMode',
@@ -2444,11 +3172,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     const decide = (toolName: string) =>
       settings.canUseTool?.(toolName, {}, { signal: { aborted: false }, toolUseID: 'tool-use-1' } as never)
 
-    const liftable = listBuiltinToolPolicies({
-      approval: 'required',
-      bypassApproval: 'lift',
-      mountedServers: NON_HOST_MCP_SERVERS
-    }).map(toMcpRuntimeName)
+    const liftable = ['mcp__knowledge__kb_manage', 'mcp__workspace__config_update']
     for (const toolName of liftable) {
       await expect(decide(toolName)).resolves.toEqual({ behavior: 'allow', updatedInput: {} })
     }
@@ -2527,6 +3251,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     // The SDK skips `canUseTool` for auto-approved paths (bypassPermissions / acceptEdits), so the
     // per-turn denial must also run as a PreToolUse hook (which fires in every permission mode) or a
     // headless bypass run could reach AskUserQuestion / EnterPlanMode and stall on a prompt no one answers.
+    mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), knowledgeBaseIds: ['kb-1'] })
     const getInteractionState = vi.fn(() => ({ currentTurn: 'headless', userResponse: 'unavailable' }))
     mocks.applicationGet.mockImplementation((name: string) => {
       if (name === 'PreferenceService') return { get: vi.fn(() => undefined) }
@@ -2747,7 +3472,7 @@ describe('buildClaudeCodeSessionSettings', () => {
           hook(
             {
               hook_event_name: 'PreToolUse',
-              tool_name: 'mcp__skills__install_skill',
+              tool_name: 'mcp__extensions__install_skill',
               tool_input: { install_source: 'claude-plugins:owner/repo/skills/example' }
             } as never,
             'tool-use-1',
@@ -2941,8 +3666,11 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.settingSources).toEqual([])
     expect(mocks.listSkills).not.toHaveBeenCalled()
     expect(mocks.listLocalSkillFolderNames).not.toHaveBeenCalled()
-    expect(settings.mcpServers?.skills).toBeUndefined()
-    expect(settings.allowedTools).not.toContain('mcp__skills__search_skills')
+    const extensionsListed = await listCherryTools({ mcpServers: { extensions: settings.mcpServers?.extensions } })
+    expect(extensionsListed.tools.map((tool: { name: string }) => tool.name)).not.toEqual(
+      expect.arrayContaining(['search_skills', 'install_skill'])
+    )
+    expect(settings.allowedTools).not.toContain('mcp__extensions__search_skills')
   })
 
   it('injects and auto-approves Assistant MCP tools for a local assistant session', async () => {
@@ -2965,21 +3693,15 @@ describe('buildClaudeCodeSessionSettings', () => {
 
     // Only read-only Assistant tools are pre-approved. Mutations and diagnose use per-call approval.
 
-    expect(settings.allowedTools).toContain('mcp__assistant__prepare_diagnostic_report')
+    expect(settings.allowedTools).toContain('mcp__app__prepare_diagnostic_report')
 
-    expect(settings.allowedTools).not.toContain('mcp__assistant__apply_setting')
-    expect(settings.allowedTools).not.toContain('mcp__assistant__create_agent')
-    expect(settings.allowedTools).not.toContain('mcp__assistant__*')
-    expect(settings.allowedTools).not.toContain('mcp__assistant__diagnose')
-    expect(settings.allowedTools).not.toContain('mcp__assistant-files__save_attachment')
-    expect(settings.allowedTools).not.toContain('mcp__assistant-files__move_to_trash')
-    expect(settings.allowedTools).not.toContain('mcp__assistant-files__*')
-    const snapshotOptions = mocks.createToolPolicySnapshot.mock.calls.at(-1)?.[1]
-
-    expect(snapshotOptions.autoAllowRuntimeNames).toContain('mcp__assistant__prepare_diagnostic_report')
-    expect(snapshotOptions.autoAllowRuntimeNames).not.toContain('mcp__assistant__apply_setting')
-    expect(snapshotOptions.autoAllowRuntimeNames).not.toContain('mcp__assistant__create_agent')
-    expect(snapshotOptions.autoAllowRuntimeNames).not.toContain('mcp__assistant__diagnose')
+    expect(settings.allowedTools).not.toContain('mcp__app__apply_setting')
+    expect(settings.allowedTools).not.toContain('mcp__workspace__create_agent')
+    expect(settings.allowedTools).not.toContain('mcp__app__*')
+    expect(settings.allowedTools).not.toContain('mcp__app__diagnose')
+    expect(settings.allowedTools).not.toContain('mcp__files__save_attachment')
+    expect(settings.allowedTools).not.toContain('mcp__files__move_to_trash')
+    expect(settings.allowedTools).not.toContain('mcp__files__*')
   })
 
   it('uses one captured channel snapshot for Assistant MCP, approval, and prompt policy', async () => {
@@ -3004,10 +3726,11 @@ describe('buildClaudeCodeSessionSettings', () => {
       linkedChannelSnapshot: null
     })
 
-    expect(settings.mcpServers?.assistant).toBeDefined()
-    expect(settings.mcpServers?.['assistant-files']).toBeDefined()
-    expect(settings.allowedTools).toContain('mcp__assistant__navigate')
-    expect(settings.allowedTools).toContain('mcp__assistant-files__read_file')
+    expect(settings.mcpServers?.app).toBeDefined()
+    expect(settings.mcpServers?.files).toBeDefined()
+    expect(settings.assistantFileToolsEnabled).toBe(true)
+    expect(settings.allowedTools).toContain('mcp__app__navigate')
+    expect(settings.allowedTools).toContain('mcp__files__read_file')
     expect(mocks.findBySessionId).not.toHaveBeenCalled()
   })
 
@@ -3052,13 +3775,11 @@ describe('buildClaudeCodeSessionSettings', () => {
 
     const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
 
-    expect(settings.mcpServers?.assistant).toBeUndefined()
-    expect(settings.mcpServers?.['assistant-files']).toBeUndefined()
-    expect(settings.allowedTools).not.toContain('mcp__assistant__navigate')
-    expect(settings.allowedTools).not.toContain('mcp__assistant__product_info')
-    expect(settings.allowedTools).not.toContain('mcp__assistant-files__read_file')
-    const snapshotOptions = mocks.createToolPolicySnapshot.mock.calls.at(-1)?.[1]
-    expect(snapshotOptions.autoAllowRuntimeNames).not.toContain('mcp__assistant__navigate')
+    expect(settings.mcpServers?.app).toBeUndefined()
+    expect(settings.assistantFileToolsEnabled).toBe(false)
+    expect(settings.allowedTools).not.toContain('mcp__app__navigate')
+    expect(settings.allowedTools).not.toContain('mcp__app__product_info')
+    expect(settings.allowedTools).not.toContain('mcp__files__read_file')
   })
 
   it('keeps reusable Support tools mounted in channel sessions while denying unattended diagnostics and all-KB access', async () => {
@@ -3100,24 +3821,26 @@ describe('buildClaudeCodeSessionSettings', () => {
       {} as never
     )
 
-    expect(settings.mcpServers?.assistant).toBeDefined()
-    expect(settings.mcpServers?.['assistant-files']).toBeDefined()
+    expect(settings.mcpServers?.app).toBeDefined()
+    expect(settings.mcpServers?.files).toBeDefined()
+    expect(settings.assistantFileToolsEnabled).toBe(true)
 
-    expect(settings.allowedTools).toContain('mcp__assistant__product_info')
-    expect(settings.allowedTools).not.toContain('mcp__assistant__diagnose')
+    expect(settings.allowedTools).toContain('mcp__app__product_info')
+    expect(settings.allowedTools).not.toContain('mcp__app__diagnose')
     await expect(
-      settings.canUseTool?.('mcp__assistant__diagnose', {}, {
+      settings.canUseTool?.('mcp__app__diagnose', {}, {
         signal: { aborted: false },
         toolUseID: 'diagnose-1'
       } as never)
     ).resolves.toMatchObject({ behavior: 'deny' })
     await expect(
-      settings.canUseTool?.('mcp__assistant__product_info', {}, {
+      settings.canUseTool?.('mcp__app__product_info', {}, {
         signal: { aborted: false },
         toolUseID: 'product-info-1'
       } as never)
     ).resolves.toMatchObject({ behavior: 'allow' })
 
+    expect(settings.mcpServers?.knowledge).toBeUndefined()
     const listed = await listCherryTools(settings)
     expect(listed.tools.map((tool: { name: string }) => tool.name)).not.toEqual(
       expect.arrayContaining(['kb_search', 'kb_read', 'kb_list', 'kb_manage'])
@@ -3155,30 +3878,6 @@ describe('buildClaudeCodeSessionSettings', () => {
       hookSpecificOutput: { additionalContext: '<agent_identity>Persona B</agent_identity>' }
     })
     expect(await submit()).toEqual({})
-  })
-
-  it('keeps RTK as the only Bash text rewrite', async () => {
-    mocks.rtkRewrite.mockResolvedValue('rtk eslint .')
-    const session = {
-      id: 'session-1',
-      agentId: 'agent-1',
-      workspace: { type: 'user', path: '/workspace/project' }
-    }
-    const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
-    const rtkRewriteHook = settings.hooks?.PreToolUse?.[0]?.hooks?.find((hook) => hook.name === 'rtkRewriteHook')
-
-    const output = await rtkRewriteHook?.(
-      { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'eslint .' } } as never,
-      'tool-use-1',
-      {} as never
-    )
-
-    expect(output).toEqual({
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        updatedInput: { command: 'rtk eslint .' }
-      }
-    })
   })
 
   it('does not inject an environment snapshot into the built-in Assistant prompt', async () => {
@@ -3356,7 +4055,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         const emit = vi.fn()
         settings.approvalEmitter!.emit = emit
 
-        void settings.canUseTool!(toCherryBuiltinRuntimeName(toolName), { target_session_id: 'target' }, {
+        void settings.canUseTool!(`mcp__${CHERRY_MCP_SERVER.WORKSPACE}__${toolName}`, { target_session_id: 'target' }, {
           signal: { aborted: false },
           toolUseID: 'tu-bg-delegation',
           agentID: 'subagent-1'
@@ -3370,7 +4069,9 @@ describe('buildClaudeCodeSessionSettings', () => {
             presentation: 'message'
           })
         )
-        expect(emit).toHaveBeenCalledWith(expect.objectContaining({ toolName: toCherryBuiltinRuntimeName(toolName) }))
+        expect(emit).toHaveBeenCalledWith(
+          expect.objectContaining({ toolName: `mcp__${CHERRY_MCP_SERVER.WORKSPACE}__${toolName}` })
+        )
       }
     )
 
@@ -3990,6 +4691,8 @@ describe('buildClaudeCodeSessionSettings', () => {
       // Relative PATH entries must resolve in the probe as they will for the CLI.
       expect(mocks.sandboxAvailability).toHaveBeenCalledWith(expect.any(String), expect.any(Object), settings.cwd)
       await expect(preToolUseDecision(settings, { command: 'ls -la' })).resolves.toBeUndefined()
+      // A blocked file access reports no violation the escape hook can read, so the prompt states the limits.
+      expect(JSON.stringify(settings.systemPrompt)).toContain('dangerouslyDisableSandbox')
     })
 
     it('shows the Bash card with the sandbox reason when a command asks to leave (AC3)', async () => {
@@ -4036,6 +4739,7 @@ describe('buildClaudeCodeSessionSettings', () => {
 
       expect(settings.sandbox).toBeUndefined()
       await expect(preToolUseDecision(settings, { command: 'ls -la' })).resolves.toBe('ask')
+      expect(JSON.stringify(settings.systemPrompt)).not.toContain('dangerouslyDisableSandbox')
     })
 
     it.each([

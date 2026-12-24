@@ -14,7 +14,7 @@ Each HTML entry loads its window's `entryPoint.tsx`. A foreground database worke
 
 **Why split L1 from L2**: a module that calls `createRoot().render()` at top level is not a React Fast Refresh boundary, so editing it forces a full page reload. Keeping the component in its own `XxxApp.tsx` (a pure-component module) lets UI edits hot-swap; only the rarely-touched `entryPoint.tsx` reloads.
 
-**L3 naming**: L3 is not part of the convention — name it semantically, never with a suffix. Do **not** invent new `...AppShell` names: `AppShell` is a specific shared layout family (`components/layout/AppShell`, `AppShellTabBar`), not a generic content suffix.
+**L3 naming**: L3 is not part of the convention — name it semantically, never with a suffix. Do **not** invent new `...AppShell` names: `AppShell` is the main window shell, not a generic content suffix.
 
 ## prepareWindow
 
@@ -47,7 +47,7 @@ Each window declares its logger source **declaratively** in its `index.html`, no
 
 | Window | L2 root | L3 content |
 |---|---|---|
-| `main` | `MainApp` | `components/layout/AppShell` (shared) |
+| `main` | `MainApp` | `windows/main/AppShell` |
 | `subWindow` | `SubWindowApp` | `SubWindowAppShell` |
 | `quickAssistant` | `QuickAssistantApp` | `HomeWindow` |
 | `databaseUpgrade` | `DatabaseUpgradeApp` | foreground SQLite migration progress |

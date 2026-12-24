@@ -54,7 +54,7 @@ export const rehypeStreamingMath: Plugin<[Pluggable], Root> = function (mathRend
       }
 
       const source = mathElement.children.map((child) => (child.type === 'text' ? child.value : '')).join('')
-      const boundaries = closedBoundaries(source)
+      let boundaries: number[] | undefined
       let end = source.length
       let output: ElementContent[] = []
 
@@ -76,6 +76,7 @@ export const rehypeStreamingMath: Plugin<[Pluggable], Root> = function (mathRend
         // KaTeX's error position skips suffixes that cannot repair an earlier invalid token.
         const cause = failure.cause as ParseError | undefined
         const limit = cause?.name === 'ParseError' && Number.isFinite(cause.position) ? cause.position : end
+        boundaries ??= closedBoundaries(source)
         while (boundaries.length && (boundaries.at(-1)! >= end || boundaries.at(-1)! > limit)) boundaries.pop()
         end = boundaries.pop() ?? 0
       }

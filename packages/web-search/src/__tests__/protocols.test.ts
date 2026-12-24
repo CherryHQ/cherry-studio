@@ -568,6 +568,73 @@ describe('Querit and Crawl4AI deployment contracts', () => {
     }
   )
 
+  for (const capability of ['searchKeywords', 'fetchUrls'] as const) {
+    const url = 'https://querit.example/article'
+    const results =
+      capability === 'searchKeywords'
+        ? { result: [{ url, snippet: 'Summary' }] }
+        : [{ url, content: 'Readable markdown' }]
+
+    function executeQuerit(payload: Record<string, unknown>) {
+      const { client } = setup(querit, JSON.stringify({ results, ...payload }))
+      return client.execute(
+        capability === 'searchKeywords'
+          ? search('querit')
+          : { providerId: 'querit', capability, input: url, config: {}, credentials: { apiKey: 'test-key' } }
+      )
+    }
+
+    it.each([200, '200'])(
+      `accepts Querit error_code %j without optional metadata (${capability})`,
+      async (error_code) => {
+        await expect(executeQuerit({ error_code })).resolves.toMatchObject({
+          results: [{ url, content: capability === 'searchKeywords' ? 'Summary' : 'Readable markdown' }]
+        })
+      }
+    )
+
+    it.each([401, '401', 0, '0', -1, '-1'])(
+      `preserves Querit error_code %j and error_msg despite a null message (${capability})`,
+      async (error_code) => {
+        await expect(executeQuerit({ error_code, message: null, error_msg: 'Request denied' })).rejects.toMatchObject({
+          kind: 'provider',
+          code: 'provider_error',
+          providerCode: String(error_code),
+          message: 'Request denied'
+        })
+      }
+    )
+
+    it.each([
+      null,
+      '',
+      '   ',
+      'abc',
+      '0xC8',
+      '0xc8',
+      '0b11001000',
+      '0o310',
+      '2e2',
+      '2E2',
+      '+200',
+      ' 200 ',
+      '200 ',
+      ' 200',
+      '\t200\n',
+      '0200',
+      '200.0',
+      '-0',
+      200.5,
+      2 ** 53,
+      '9007199254740992'
+    ])(`rejects malformed Querit error_code %j as schema_mismatch (${capability})`, async (error_code) => {
+      await expect(executeQuerit({ error_code })).rejects.toMatchObject({
+        kind: 'invalid_response',
+        code: 'schema_mismatch'
+      })
+    })
+  }
+
   it.each(['searchKeywords', 'fetchUrls'] as const)(
     'preserves Querit string error codes for %s',
     async (capability) => {
@@ -835,6 +902,21 @@ describe('failure and capability contracts', () => {
       expect(error).toMatchObject({ kind: 'http', status: 429, retryAfter: '12', providerCode: 'quota' })
       expect(JSON.stringify(error)).not.toContain('test-key')
     }
+  })
+
+  it('truncates provider error text without emitting half a surrogate pair', async () => {
+    const bounded = 'a'.repeat(499) + '😀'
+    const providerError = await setup(querit, JSON.stringify({ error_code: 401, error_msg: bounded }))
+      .client.execute(search('querit'))
+      .catch((error) => error)
+    expect(providerError).toMatchObject({ kind: 'provider', code: 'provider_error' })
+    expect(providerError.message).toBe('a'.repeat(499))
+
+    const httpError = await setup(querit, JSON.stringify({ error_msg: bounded }), 500)
+      .client.execute(search('querit'))
+      .catch((error) => error)
+    expect(httpError).toMatchObject({ kind: 'http', status: 500 })
+    expect(httpError.message).toBe(`querit request failed: HTTP 500 ${'a'.repeat(499)}`)
   })
 
   it('propagates cancellation before and after transport without returning partial results', async () => {
