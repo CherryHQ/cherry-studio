@@ -37,6 +37,7 @@ import type {
   AgentSessionEntity,
   CreateAgentSessionDto,
   DeleteAgentSessionsResult,
+  ModelSwitchHandoff,
   SetAgentSessionWorkspaceDto,
   UpdateAgentSessionDto
 } from '@shared/data/api/schemas/agentSessions'
@@ -569,6 +570,13 @@ export const useUpdateSession = () => {
     // '/agent-sessions/undefined' (which would miss every cache entry).
     refresh: ({ args }) => ['/agent-sessions', `/agent-sessions/${args!.params.sessionId}`]
   })
+  const { trigger: switchHandoffTrigger } = useMutation('POST', '/agent-sessions/:sessionId/model-switch', {
+    refresh: ({ args }) => [
+      '/agent-sessions',
+      `/agent-sessions/${args!.params.sessionId}`,
+      `/agent-sessions/${args!.params.sessionId}/messages/*`
+    ]
+  })
   const updateSession = useCallback(
     async (form: UpdateSessionForm, options?: UpdateAgentBaseOptions): Promise<AgentSessionEntity | undefined> => {
       try {
@@ -605,6 +613,18 @@ export const useUpdateSession = () => {
     [invalidate, t]
   )
 
+  const switchModelWithHandoff = useCallback(
+    async (id: string, body: ModelSwitchHandoff) => {
+      try {
+        return await switchHandoffTrigger({ params: { sessionId: id }, body })
+      } catch (error) {
+        toast.error({ title: t('agent.session.update.error.failed'), description: getErrorMessage(error) })
+        return undefined
+      }
+    },
+    [switchHandoffTrigger, t]
+  )
+
   const reassignSessionAgent = useCallback(
     async (sessionId: string, agentId: string): Promise<AgentSessionEntity | undefined> => {
       try {
@@ -619,7 +639,7 @@ export const useUpdateSession = () => {
     [invalidate, t]
   )
 
-  return { updateSession, setSessionWorkspace, reassignSessionAgent }
+  return { updateSession, setSessionWorkspace, switchModelWithHandoff, reassignSessionAgent }
 }
 
 /**

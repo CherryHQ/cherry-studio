@@ -41,6 +41,7 @@ const updateAgentMock = vi.hoisted(() => ({
 }))
 const updateSessionMock = vi.hoisted(() => ({
   updateSession: vi.fn(),
+  switchModelWithHandoff: vi.fn(),
   reassignSessionAgent: vi.fn()
 }))
 const modelSwitchConfirmationCacheMock = vi.hoisted(() => ({
@@ -62,6 +63,7 @@ const conversationShellPropsMock = vi.hoisted(() => ({
   last: undefined as any
 }))
 const toolApprovalRespondMock = vi.hoisted(() => vi.fn())
+const handoffGenerateMock = vi.hoisted(() => vi.fn())
 const refreshCommandCatalogMock = vi.hoisted(() => vi.fn())
 const ipcRequestOverrideMock = vi.hoisted(() => ({
   fn: undefined as ((route: string, input: unknown) => Promise<unknown>) | undefined
@@ -76,6 +78,7 @@ const pluginStateListeners = vi.hoisted(() => new Set<(summary: unknown) => void
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
     request: (route: string, input: unknown) => {
+      if (route === 'ai.agent.session.handoff.generate') return handoffGenerateMock(input)
       if (ipcRequestOverrideMock.fn) return ipcRequestOverrideMock.fn(route, input)
       if (route === 'ai.tool.respond_approval') return toolApprovalRespondMock(input)
       if (route === 'ai.agent.session.commands') return refreshCommandCatalogMock(input)
@@ -463,6 +466,10 @@ describe('AgentChat settings panel', () => {
     conversationShellPropsMock.last = undefined
     updateAgentMock.updateAgent.mockReset()
     updateAgentMock.updateAgent.mockResolvedValue({ id: 'agent-1' })
+    updateSessionMock.switchModelWithHandoff.mockReset()
+    updateSessionMock.switchModelWithHandoff.mockResolvedValue({ id: 'session-1' })
+    handoffGenerateMock.mockReset()
+    refreshCommandCatalogMock.mockReset()
     updateSessionMock.updateSession.mockReset()
     updateSessionMock.updateSession.mockResolvedValue({ id: 'session-1' } as any)
     updateSessionMock.reassignSessionAgent.mockReset()
@@ -756,6 +763,35 @@ describe('AgentChat settings panel', () => {
         { showSuccessToast: false }
       )
     )
+  })
+
+  it('routes reviewed handoff edits through the atomic switch instead of the normal patch', async () => {
+    partsByMessageIdMock.value = { 'message-1': [{ type: 'text', text: 'Original work' }] }
+    handoffGenerateMock.mockResolvedValue({
+      previousModel: 'provider::model-1',
+      sourceHead: 'head',
+      sourceVersion: 'version',
+      text: 'Generated'
+    })
+    renderAgentChat()
+    fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'agent.session.model_switch_confirm.handoff_option' }))
+    fireEvent.click(screen.getByRole('button', { name: 'agent.session.model_switch_confirm.handoff_generate' }))
+    const text = await screen.findByRole('textbox', { name: 'agent.session.model_switch_confirm.handoff_edit' })
+    fireEvent.change(text, { target: { value: 'Edited pending export work' } })
+    fireEvent.click(screen.getByRole('button', { name: 'agent.session.model_switch_confirm.confirm' }))
+    await waitFor(() =>
+      expect(updateSessionMock.switchModelWithHandoff).toHaveBeenCalledWith('session-1', {
+        previousModel: 'provider::model-1',
+        nextModel: 'provider::model-2',
+        sourceHead: 'head',
+        sourceVersion: 'version',
+        text: 'Edited pending export work',
+        updateAgentDefault: { agentId: 'agent-1' }
+      })
+    )
+    expect(updateSessionMock.updateSession).not.toHaveBeenCalled()
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
   })
 
   it('asks the same confirmation when the profile pane switches the model of a session with messages', async () => {

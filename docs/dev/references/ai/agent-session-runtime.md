@@ -368,6 +368,15 @@ Do not add Cherry policy directly to one driver. Extend the common materializer,
 
 Selecting a Cherry-managed model from the desktop conversation composer updates the conversation override and the Agent default in one write transaction. The profile pane model selector updates the conversation override. Conversations that use the default and scheduled tasks pick up the new Agent default on their next turn.
 
+## Optional model-switch handoff
+
+The conversation model-switch confirmation starts with handoff disabled. Only an explicit generation request calls the currently selected model; preview generation never persists a message or switches models. The preview separates objective, decisions, completed work, pending steps, files and risks. Users can edit it, cancel it, or disable handoff after a generation error.
+
+Saving a handoff checks idle ownership, current model, active head and a digest of the source messages. The session model and the exact edited system message commit in one transaction. That message records previous/next model IDs and the source head without rewriting earlier messages or resetting the native resume token. A changed source or newly busy runtime rejects the whole operation.
+
+The common prompt materializer reads the latest handoff on the active branch and appends it as system context. Claude Code keeps its resumed native session and rebuilds the non-snapshotted system prompt; Pi reopens the same native history with the updated system append. Pi Durable receives the same common append during preparation. Native contract coverage uses local scripted providers, not paid model calls. Ordinary unchecked switching keeps the existing update path and adds no handoff message.
+
+
 ## Fresh turn
 
 1. Renderer sends `ai.stream.open` for topic `agent-session:<sessionId>`.

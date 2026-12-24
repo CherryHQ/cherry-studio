@@ -430,6 +430,7 @@ type QueuedAgentSessionInput = {
 }
 
 type AgentSessionConnectionTarget = AgentSessionRuntimeConnectionTarget & {
+  branchHead?: string
   localWorkingDirectory?: string
   localPermissionMode?: AgentPermissionMode
   modelId: ExecutionId
@@ -3107,6 +3108,7 @@ export class AgentSessionRuntimeService extends BaseService {
         hasAgentSessionRuntimeBackgroundWork(entry.runtimeState))
     return live
       ? {
+          branchHead: entry.branchHead,
           localWorkingDirectory,
           ...(localPermissionMode && !turn.headless && !turn.permissionModeOverride ? { localPermissionMode } : {}),
           modelId: turn.modelId,
@@ -3120,6 +3122,7 @@ export class AgentSessionRuntimeService extends BaseService {
           trustedNotifyChannels: turn.trustedNotifyChannels
         }
       : {
+          branchHead: entry.branchHead,
           localWorkingDirectory,
           ...(localPermissionMode ? { localPermissionMode } : {}),
           modelId: entry.modelId,

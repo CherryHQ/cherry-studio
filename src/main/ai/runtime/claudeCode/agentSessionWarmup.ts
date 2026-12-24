@@ -551,7 +551,8 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
   serviceTier: AgentRuntimeConnectInput['serviceTier'] = 'standard',
   headless = false,
   permissionModeOverride?: AgentPermissionMode,
-  useAgentDefaultModel = false
+  useAgentDefaultModel = false,
+  branchHead?: string | null
 ): Promise<ClaudeCodeAgentSessionQueryRequest | undefined> {
   const session = agentSessionService.getById(sessionId, { includeTaskReuse: true })
   if (!session?.agentId) return undefined
@@ -621,6 +622,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       provider,
       {
         contextWindow,
+        branchHead,
         compactionPercent,
         maxOutputTokens,
         lastAgentSessionId: resumeSessionId,

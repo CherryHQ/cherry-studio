@@ -53,6 +53,7 @@ export interface PiConnectionSnapshot {
   /** A task run session checks its final answer against the run result schema. */
   taskRunResult?: boolean
   signature: string
+  modelSwitchHandoff?: string
 }
 
 export class PiInvalidConnectionSnapshotError extends Error {}
@@ -74,7 +75,8 @@ export async function capturePiConnectionSnapshot(
   agentId: string,
   requestedModelId?: UniqueModelId,
   selectedKnowledgeBaseIds?: readonly string[],
-  warmCatalogs = false
+  warmCatalogs = false,
+  branchHead?: string | null
 ): Promise<PiConnectionSnapshot> {
   function readSource() {
     const session = agentSessionService.getById(sessionId, { includeTaskReuse: true })
@@ -121,6 +123,7 @@ export async function capturePiConnectionSnapshot(
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
   const compactionPercent = globalCompactionPercent()
   const taskRunResult = agentTaskRunService.isRunSession(session.id)
+  const modelSwitchHandoff = agentSessionService.getModelSwitchHandoff(sessionId, branchHead)
   const signature = createHash('sha256')
     .update(
       JSON.stringify(
@@ -133,6 +136,7 @@ export async function capturePiConnectionSnapshot(
             environment: session.environment ?? null
           },
           compactionPercent,
+          modelSwitchHandoff,
           taskRunResult,
           modelId,
           provider,
@@ -172,6 +176,7 @@ export async function capturePiConnectionSnapshot(
     builtinMcp: builtin,
     mcpServerSnapshots,
     linkedChannel,
-    signature
+    signature,
+    modelSwitchHandoff
   }
 }

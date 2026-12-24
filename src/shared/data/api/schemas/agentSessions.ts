@@ -91,6 +91,21 @@ export const UpdateAgentSessionSchema = z.strictObject({
 
 export type UpdateAgentSessionDto = z.infer<typeof UpdateAgentSessionSchema>
 
+export const ModelSwitchHandoffSchema = z.strictObject({
+  updateAgentDefault: z.strictObject({ agentId: z.string().min(1) }).optional(),
+  previousModel: UniqueModelIdSchema,
+  nextModel: UniqueModelIdSchema,
+  sourceHead: z.string().min(1),
+  sourceVersion: z.string().min(1),
+  text: z
+    .string()
+    .min(1)
+    .max(100_000)
+    .refine((text) => text.trim().length > 0)
+})
+export type ModelSwitchHandoff = z.infer<typeof ModelSwitchHandoffSchema>
+export type ModelSwitchHandoffDraft = Omit<ModelSwitchHandoff, 'nextModel' | 'updateAgentDefault'>
+
 /** Atomically update a session's custom group and global order. */
 export const MoveAgentSessionSchema = z.strictObject({
   groupId: GroupIdSchema.nullable().optional(),
@@ -188,6 +203,14 @@ export type AgentSessionSchemas = {
     PATCH: {
       params: { sessionId: string }
       body: UpdateAgentSessionDto
+      response: AgentSessionEntity
+    }
+  }
+
+  '/agent-sessions/:sessionId/model-switch': {
+    POST: {
+      params: { sessionId: string }
+      body: ModelSwitchHandoff
       response: AgentSessionEntity
     }
   }

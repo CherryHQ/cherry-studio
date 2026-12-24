@@ -247,6 +247,7 @@ function mapRunHistoryRow(row: {
   nativePlaced: number | null
   locallyHandled: number | null
   importedHistory: number | null
+  modelSwitchHandoff: number | null
 }): RunHistoryRow {
   return {
     id: row.id,
@@ -262,7 +263,8 @@ function mapRunHistoryRow(row: {
     data: {
       nativePlaced: row.nativePlaced ? true : undefined,
       locallyHandled: row.locallyHandled ? true : undefined,
-      importedHistory: row.importedHistory ? true : undefined
+      importedHistory: row.importedHistory ? true : undefined,
+      modelSwitchHandoff: row.modelSwitchHandoff ? true : undefined
     }
   }
 }
@@ -281,7 +283,8 @@ function runHistoryRowColumns() {
     hasDelivery: sql<number>`CASE WHEN ${sessionMessagesTable.delivery} IS NOT NULL THEN 1 ELSE 0 END`,
     nativePlaced: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.nativePlaced')`,
     locallyHandled: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.locallyHandled')`,
-    importedHistory: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.importedHistory')`
+    importedHistory: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.importedHistory')`,
+    modelSwitchHandoff: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.modelSwitchHandoff')`
   }
 }
 
@@ -2051,6 +2054,7 @@ export class AgentSessionMessageService {
       nativePlaced: number | null
       locallyHandled: number | null
       importedHistory: number | null
+      modelSwitchHandoff: number | null
     }>(sql`
       WITH RECURSIVE walk(
         id,
@@ -2066,6 +2070,7 @@ export class AgentSessionMessageService {
         native_placed,
         locally_handled,
         imported_history,
+        model_switch_handoff,
         depth
       ) AS (
         SELECT
@@ -2082,6 +2087,7 @@ export class AgentSessionMessageService {
           json_extract(data, '$.nativePlaced'),
           json_extract(data, '$.locallyHandled'),
           json_extract(data, '$.importedHistory'),
+          json_extract(data, '$.modelSwitchHandoff'),
           0
         FROM agent_session_message
         WHERE session_id = ${sessionId} AND id = ${startId}
@@ -2101,6 +2107,7 @@ export class AgentSessionMessageService {
           json_extract(m.data, '$.nativePlaced'),
           json_extract(m.data, '$.locallyHandled'),
           json_extract(m.data, '$.importedHistory'),
+          json_extract(m.data, '$.modelSwitchHandoff'),
           w.depth + 1
         FROM walk w
         JOIN agent_session_message m ON m.session_id = ${sessionId} AND m.id = w.parent_id
@@ -2119,7 +2126,8 @@ export class AgentSessionMessageService {
         has_delivery AS hasDelivery,
         native_placed AS nativePlaced,
         locally_handled AS locallyHandled,
-        imported_history AS importedHistory
+        imported_history AS importedHistory,
+        model_switch_handoff AS modelSwitchHandoff
       FROM walk
     `)
     if (raw.length === 0) return { rows: [], reachedEnd: true }
@@ -4821,6 +4829,32 @@ export class AgentSessionMessageService {
       parentId = id
     }
     tx.update(sessionTable).set({ activeNodeId: parentId }).where(eq(sessionTable.id, sessionId)).run()
+  }
+
+  /** Text-only system row recording a model-switch handoff; no tool media can reach this path. */
+  saveModelSwitchHandoffTx(
+    tx: DbOrTx,
+    input: { sessionId: string; parentId: string; text: string; previousModel: string; nextModel: string }
+  ): AgentSessionMessageEntity[] {
+    return this.saveMessagesTx(tx, {
+      sessionId: input.sessionId,
+      parentId: input.parentId,
+      messages: [
+        {
+          role: 'system',
+          status: 'success',
+          modelId: input.previousModel,
+          data: {
+            parts: [{ type: 'text', text: input.text }],
+            modelSwitchHandoff: {
+              previousModel: input.previousModel,
+              nextModel: input.nextModel,
+              sourceHead: input.parentId
+            }
+          }
+        }
+      ]
+    })
   }
 
   saveMessagesTx(

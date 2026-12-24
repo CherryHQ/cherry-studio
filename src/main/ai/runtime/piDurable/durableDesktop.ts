@@ -45,7 +45,8 @@ export async function prepareDurableDesktop(
     input.agentId,
     input.modelId,
     input.knowledgeBaseIds,
-    true
+    true,
+    input.branchHead
   )
   const { session, agent } = snapshot
   const cwd = getSessionWorkingDirectory(session)
@@ -85,6 +86,8 @@ export async function prepareDurableDesktop(
     getShellEnv()
   ])
   const prompt = await buildDurablePrompt(pi, {
+    sessionId: input.sessionId,
+    branchHead: input.branchHead,
     agent,
     cwd,
     workspaceType: session.workspace?.type,
@@ -373,7 +376,9 @@ export async function prepareDurableDesktop(
           next.sessionId,
           next.agentId,
           next.modelId,
-          next.knowledgeBaseIds
+          next.knowledgeBaseIds,
+          false,
+          next.branchHead
         )
         activeProvider = current.provider
         activeModel = current.model

@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 import { formatWorkspaceEnvironmentName } from '@cherrystudio/plugin-sdk/ui/agent'
 import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
-import { Button, Checkbox, ConfirmDialog, ControlRow, Tooltip } from '@cherrystudio/ui'
+import { Button, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
@@ -90,6 +90,7 @@ import {
   useOptionalAgentRightPaneActions,
   useOptionalAgentWorkbench
 } from './components/AgentRightPane'
+import { ModelSwitchHandoffDialog } from './components/ModelSwitchHandoffDialog'
 import {
   getUserWorkspaceId,
   useWorkspaceEnvironmentBarData,
@@ -303,7 +304,7 @@ const AgentChat = ({
   const isActiveAgentLoading = conversationBootstrap.resources.agentLoading
   const activeModel = conversationBootstrap.resources.model
   const isActiveModelLoading = conversationBootstrap.resources.modelLoading
-  const { updateSession, reassignSessionAgent } = useUpdateSession()
+  const { updateSession, reassignSessionAgent, switchModelWithHandoff } = useUpdateSession()
   const { updateAgent } = useUpdateAgent()
   const agentModelFilter = useAgentModelFilter(activeAgent?.type)
   const workspacePath =
@@ -841,34 +842,16 @@ const AgentChat = ({
     <>
       <AgentChatLayout {...layoutProps} />
       <ResourceEditDialogEventHost />
-      <ConfirmDialog
+      <ModelSwitchHandoffDialog
         open={modelSwitchConfirmOpen}
         onOpenChange={setModelSwitchConfirmOpen}
-        title={t('agent.session.model_switch_confirm.title', { model: modelSwitchTarget?.model.name ?? '' })}
-        description={
-          modelSwitchTarget?.updateAgentDefault
-            ? t('agent.session.model_switch_confirm.description_with_default')
-            : t('agent.session.model_switch_confirm.description')
-        }
-        content={
-          <ControlRow
-            as="div"
-            control={
-              <Checkbox
-                id="skip-model-switch-confirmation"
-                size="sm"
-                checked={skipModelSwitchConfirmation}
-                onCheckedChange={(checked) => setSkipModelSwitchConfirmation(checked === true)}
-              />
-            }>
-            <label htmlFor="skip-model-switch-confirmation" className="cursor-pointer text-foreground">
-              {t('agent.session.model_switch_confirm.skip_for_app_run')}
-            </label>
-          </ControlRow>
-        }
-        confirmText={t('agent.session.model_switch_confirm.confirm')}
-        cancelText={t('common.cancel')}
-        onConfirm={async () => {
+        sessionId={modelSwitchTarget?.sessionId}
+        targetModelId={modelSwitchTarget?.model.id}
+        modelName={modelSwitchTarget?.model.name ?? ''}
+        updateAgentDefault={modelSwitchTarget?.updateAgentDefault}
+        skipConfirmation={skipModelSwitchConfirmation}
+        onSkipConfirmationChange={setSkipModelSwitchConfirmation}
+        onConfirm={async (handoff) => {
           if (
             !sessionSnapshot ||
             !modelSwitchTarget ||
@@ -878,9 +861,19 @@ const AgentChat = ({
           ) {
             return
           }
-          if ((await applyModelSwitch(modelSwitchTarget)) && skipModelSwitchConfirmation) {
+          const updatedSession = handoff
+            ? await switchModelWithHandoff(sessionSnapshot.id, {
+                ...handoff,
+                nextModel: modelSwitchTarget.model.id,
+                ...(modelSwitchTarget.updateAgentDefault
+                  ? { updateAgentDefault: { agentId: modelSwitchTarget.agentId } }
+                  : {})
+              })
+            : await applyModelSwitch(modelSwitchTarget)
+          if (updatedSession && skipModelSwitchConfirmation) {
             setSkipModelSwitchConfirmationsForAppRun(true)
           }
+          return updatedSession ? true : false
         }}
       />
     </>

@@ -35,6 +35,7 @@ const APPROVAL_REQUIRED_RUNTIME_NAMES = [
 
 const mocks = vi.hoisted(() => ({
   getAgent: vi.fn(),
+  getModelSwitchHandoff: vi.fn(),
   getBuiltinAgentPluginDirectory: vi.fn(),
   loadBuiltinAgentDefinition: vi.fn(),
   listSkills: vi.fn(),
@@ -88,6 +89,10 @@ vi.mock('@logger', () => ({
 vi.mock('@main/ai/toolApproval/userDataSqliteGuard', async (importOriginal) => ({
   ...(await importOriginal<typeof UserDataSqliteGuard>()),
   evaluateUserDataSqliteGuard: vi.fn(async () => undefined)
+}))
+
+vi.mock('@data/services/AgentSessionService', () => ({
+  agentSessionService: { getModelSwitchHandoff: mocks.getModelSwitchHandoff }
 }))
 
 vi.mock('@data/services/AgentService', () => ({
@@ -361,6 +366,22 @@ describe('buildClaudeCodeSessionSettings', () => {
     mocks.checkSkillRuntimeDependencies.mockResolvedValue({})
     mocks.getBuiltinAgentPluginDirectory.mockReturnValue(undefined)
     mocks.loadBuiltinAgentDefinition.mockReturnValue(undefined)
+  })
+
+  it('projects the saved edited handoff into the resumed native system prompt', async () => {
+    mocks.getModelSwitchHandoff.mockReturnValueOnce('Edited handoff: test export.ts before release.')
+    const settings = await buildClaudeCodeSessionSettings(
+      {
+        id: 'session-1',
+        agentId: 'agent-1',
+        workspace: { type: 'user', path: '/workspace/project' }
+      } as never,
+      {} as never,
+      { branchHead: 'branch-a' }
+    )
+    expect(mocks.getModelSwitchHandoff).toHaveBeenCalledWith('session-1', 'branch-a')
+    expect(systemPromptText(settings.systemPrompt)).toContain('Edited handoff: test export.ts before release.')
+    expect(settings.systemPrompt).toMatchObject({ snapshot: false })
   })
 
   it('keeps Support feedback independent of diagnostics and removes it only with Feedback', async () => {
