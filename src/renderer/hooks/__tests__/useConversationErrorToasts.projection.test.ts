@@ -1,14 +1,30 @@
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { dataApiService } from '@data/DataApiService'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import { toExecutionFailure } from '@shared/ai/executionFailure'
 import type { MessageProjectionView, TopicProjectionState } from '@shared/ai/messageProjection'
+import type { Provider } from '@shared/data/types/provider'
 
 import { useConversationErrorToasts } from '../useConversationErrorToasts'
 import { useTopicCompletion } from '../useTopicCompletion'
 
-afterEach(() => vi.restoreAllMocks())
+vi.mock('@renderer/services/toast', (importOriginal) => importOriginal())
+vi.mock('@cherrystudio/ui', async () => import('@cherrystudio/ui/components/primitives/toast'))
+vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: vi.fn() }))
+
+beforeEach(() => {
+  vi.spyOn(toast, 'errorFromException')
+  vi.mocked(openSettingsTab).mockClear()
+})
+
+afterEach(() => {
+  toast.closeAll()
+  vi.restoreAllMocks()
+})
 
 const queued = [{ id: 'queued-user', role: 'user' as const, parts: [] }]
 const error = { name: 'Error', message: 'queued execution failed', stack: '' }
@@ -143,3 +159,110 @@ it('reports an unknown error when an error finish carries no detail', async () =
     )
   )
 })
+
+it.each([
+  { source: 'stream', fallback: true },
+  { source: 'projection', fallback: true },
+  { source: 'projection', fallback: false }
+])('reports quota against the failed provider via $source (fallback=$fallback)', async ({ source, fallback }) => {
+  const primary = { id: 'primary-qa', name: 'MCV Primary QA' }
+  const backup = { id: 'backup-qa', name: 'MCV Backup QA' }
+  const get = vi.mocked(dataApiService.get)
+  get
+    .mockClear()
+    .mockImplementationOnce(async (path) => (path === '/providers/backup-qa' ? backup : primary) as Provider)
+  const topicId = `quota-${source}-${fallback}`
+  const executionId = 'primary-qa::primary-model'
+  const quota = { ...error, message: 'insufficient_quota', statusCode: 429 }
+  const failure = fallback ? { ...quota, providerId: backup.id, modelId: 'backup-model' } : quota
+  const ipc = projectionIpc()
+  const on = vi.mocked(window.api.ipcApi.on)
+  on.mockClear()
+  const { result } = renderHook(() => {
+    const feedback = useConversationErrorToasts(topicId)
+    useTopicCompletion(topicId, [], feedback.onFinish)
+    return feedback
+  })
+  act(() => result.current.track([], queued))
+  await act(async () => {
+    if (source === 'stream') {
+      const listener = on.mock.calls.find(([route]) => route === 'ai.stream.error')![1]
+      listener({ topicId, executionId, attemptId: 10, userMessageId: queued[0].id, error: failure })
+    } else {
+      const view = terminal(topicId, 'error')
+      view.executions[0].executionId = executionId
+      view.messages[0].parts = [
+        { type: 'data-error', data: { ...failure, executionFailure: toExecutionFailure(failure, executionId) } }
+      ]
+      ipc.attachments[0].resolve(view)
+    }
+  })
+  await waitFor(() => expect(toast.errorFromException).toHaveBeenCalledOnce())
+  const provider = fallback ? backup : primary
+  expect.soft(get).toHaveBeenCalledExactlyOnceWith(`/providers/${provider.id}`)
+  expect(toast.errorFromException).toHaveBeenCalledWith(
+    expect.objectContaining(failure),
+    expect.objectContaining({ provider, modelName: fallback ? 'backup-model' : 'primary-model' })
+  )
+})
+
+it.each(['stream', 'projection', 'dismiss'])(
+  'retries backup 503 after backup is disabled and handles primary quota (%s)',
+  async (source) => {
+    const topicId = 'retry-quota'
+    const executionId = 'primary-qa::primary-model'
+    const message = { id: 'reply', role: 'assistant' as const, metadata: { parentId: queued[0].id }, parts: [] }
+    const backup = { id: 'backup-qa', name: 'MCV Backup QA' }
+    const primary = Promise.withResolvers<Provider>()
+    const get = vi.mocked(dataApiService.get).mockClear()
+    get.mockImplementation(async (path) => (path === '/providers/backup-qa' ? (backup as Provider) : primary.promise))
+    const on = vi.mocked(window.api.ipcApi.on).mockClear()
+    const ipc = projectionIpc()
+    const retry = vi.fn(async () => {
+      result.current.track([{ executionId, attemptId: 10, anchorMessageId: message.id }], [message])
+    })
+    const { result } = renderHook(() => {
+      const feedback = useConversationErrorToasts(topicId, { retry })
+      useTopicCompletion(topicId, [], feedback.onFinish)
+      return feedback
+    })
+    await result.current.report(
+      { ...error, message: 'Service unavailable', statusCode: 503, providerId: backup.id, modelId: 'backup-model' },
+      executionId,
+      message
+    )
+    const initial = toast.getToastQueue().toasts[0]
+    expect(initial.description).toBe('MCV Backup QA · backup-model')
+    const pending = initial.action!.onClick()
+    await waitFor(() => expect(retry).toHaveBeenCalledWith(message, executionId))
+
+    // Main skips the disabled backup, so only the primary failure reaches the renderer.
+    const quota = { ...error, message: 'insufficient_quota', statusCode: 429 }
+    await act(async () => {
+      if (source === 'projection') {
+        const view = terminal(topicId, 'error')
+        view.executions[0].executionId = executionId
+        view.messages[0].parts = [
+          { type: 'data-error', data: { ...quota, executionFailure: toExecutionFailure(quota, executionId) } }
+        ]
+        ipc.attachments[0].resolve(view)
+      } else {
+        const listener = on.mock.calls.find(([route]) => route === 'ai.stream.error')![1]
+        listener({ topicId, executionId, attemptId: 10, error: quota })
+      }
+    })
+    expect.soft(get).toHaveBeenLastCalledWith('/providers/primary-qa')
+    if (source === 'dismiss') toast.closeToast(initial.key)
+    primary.resolve({ id: 'primary-qa', name: 'MCV Primary QA' } as Provider)
+    await pending
+    get.mockReset()
+    if (source === 'dismiss') {
+      expect(toast.getToastQueue().toasts).toHaveLength(0)
+      return
+    }
+    const replacement = toast.getToastQueue().toasts.find((item) => item.key === initial.key)!
+    expect.soft(replacement.description).toBe('MCV Primary QA · primary-model')
+    await replacement.action!.onClick()
+    expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=primary-qa')
+  }
+)
