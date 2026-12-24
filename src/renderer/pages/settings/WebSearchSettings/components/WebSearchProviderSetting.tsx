@@ -216,7 +216,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
 
     await onSetBasicAuth(provider.id, {
       username: normalizedBasicAuthUsernameInput,
-      password: normalizedBasicAuthPasswordInput
+      password: normalizedBasicAuthPasswordInput || null
     })
     setBasicAuthUsernameInput(normalizedBasicAuthUsernameInput)
     setBasicAuthPasswordInput(normalizedBasicAuthPasswordInput)
@@ -250,7 +250,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
 
     if (basicAuthUsernameDirty || basicAuthPasswordDirty) {
       patch.basicAuthUsername = normalizedBasicAuthUsernameInput
-      patch.basicAuthPassword = normalizedBasicAuthPasswordInput
+      patch.basicAuthPassword = normalizedBasicAuthPasswordInput || null
     }
 
     if (isEmpty(patch)) {
@@ -335,7 +335,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
 
   const setBasicAuthUsernameDraft = (value: string) => {
     setBasicAuthUsernameInput(value)
-    if (!value.trim()) {
+    if (value.trim() !== basicAuthUsernameBaseline) {
       setBasicAuthPasswordInput('')
     }
   }
@@ -524,6 +524,20 @@ export const WebSearchProviderSetting: FC<Props> = ({
               onChange={(e) => setBasicAuthPasswordInput(e.target.value)}
               onBlur={() => void persist(commitBasicAuthDraft, 'Failed to save web search basic auth password')}
             />
+            <Button
+              className="h-8"
+              variant="outline"
+              disabled={!savedBasicAuthPassword && !basicAuthPasswordInput}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() =>
+                void persist(async () => {
+                  await onSetBasicAuth(provider.id, { username: normalizedBasicAuthUsernameInput, password: null })
+                  setBasicAuthPasswordInput('')
+                  setBasicAuthPasswordBaseline('')
+                }, 'Failed to clear basic auth password')
+              }>
+              {t('settings.vault.clear')}
+            </Button>
             {savedBasicAuthPassword && (
               <VaultSecretActions
                 address={preferenceAddress('chat.web_search.provider_overrides', provider.id, 'basicAuthPassword')}

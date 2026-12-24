@@ -39,6 +39,17 @@ describe('McpServerService', () => {
     return values
   }
 
+  it('rejects moving a masked password into the former token slot', () => {
+    const server = mcpServerService.create({ name: 'args', command: 'npx', args: ['--token', 'A', '--password', 'B'] })
+    const args = mcpServerService.getById(server.id).args!
+    mcpServerService.update(server.id, { args })
+    expect(() => mcpServerService.update(server.id, { args: args.slice(2) })).toThrow('Re-enter')
+    expect(() => mcpServerService.update(server.id, { args: ['--password', args[1]] })).toThrow('Re-enter')
+    expect(() => mcpServerService.update(server.id, { args: ['--password', ''] })).toThrow('Re-enter')
+    expect(mcpServerService.getByIdWithSecrets(server.id).args).toEqual(['--token', 'A', '--password', 'B'])
+    mcpServerService.update(server.id, { args: ['--password', 'replacement'] })
+    expect(mcpServerService.getByIdWithSecrets(server.id).args).toEqual(['--password', 'replacement'])
+  })
   it('uses the encrypted connection fields to detect a changed credential', async () => {
     const endpoint = mcpServerHandlers['/mcp-servers']
     const result = await endpoint.POST({

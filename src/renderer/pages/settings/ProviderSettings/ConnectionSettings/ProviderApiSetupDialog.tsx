@@ -26,9 +26,8 @@ import {
 import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
 import { useModelMutations } from '@renderer/hooks/useModel'
 import { useProvider, useProviderApiKeys } from '@renderer/hooks/useProvider'
-import { joinApiKeyString } from '@renderer/utils/api'
 import { cn } from '@renderer/utils/style'
-import { asMaskedEntry } from '@renderer/utils/vaultCredentials'
+import { vaultMask, asMaskedEntry } from '@renderer/utils/vaultCredentials'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 import { matchesPreset } from '@shared/utils/provider'
@@ -138,10 +137,8 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
     () => savedApiKeyEntries ?? apiKeysData?.keys.map(asMaskedEntry) ?? [],
     [apiKeysData?.keys, savedApiKeyEntries]
   )
-  const storedApiKey = storedApiKeyEntries.find((entry) => entry.isEnabled)
-  const hasStoredApiKey = storedApiKey !== undefined
+  const hasStoredApiKey = storedApiKeyEntries.some((entry) => entry.isEnabled)
   const hasOnlyDisabledApiKeys = storedApiKeyEntries.length > 0 && !hasStoredApiKey
-  const verificationApiKey = parseProviderApiKeys(apiKey)[0]
   const hasBlockingModelError = error?.kind === 'models' && availableModels.length === 0
   const activeVerificationStep: VerificationStep | null =
     busyState === 'checking' ? 'check' : busyState === 'enabling' ? 'enable' : null
@@ -284,8 +281,8 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
 
         const nextEntries = mergeProviderApiKeyEntries(apiKey, storedApiKeyEntries)
         await updateApiKeys(nextEntries)
-        setSavedApiKeyEntries(nextEntries)
-        setApiKey(joinApiKeyString(parsedApiKeys))
+        setSavedApiKeyEntries(nextEntries.map((entry) => ({ ...entry, key: vaultMask })))
+        setApiKey('')
 
         if (action === 'close') {
           requestClose()
@@ -360,7 +357,6 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
       setBusyState('checking')
       try {
         await checkApi(probeModel.id, {
-          ...(verificationApiKey ? { apiKey: verificationApiKey } : {}),
           timeout: 15000
         })
         probeSucceededModelIdRef.current = probeModel.id
@@ -386,7 +382,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
       setBusyState(null)
       setError(createError('enable', 'settings.provider.api_setup.enable_failed', cause))
     }
-  }, [createError, enableProvider, isBusy, probeModel, verificationApiKey])
+  }, [createError, enableProvider, isBusy, probeModel])
 
   const addSelectedModels = useCallback(async () => {
     if (!provider || selectedModels.length === 0 || isBusy) {
@@ -559,7 +555,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                     value={apiKey}
                     disabled={isBusy}
                     spellCheck={false}
-                    placeholder={storedApiKey?.key || t('settings.provider.api_setup.keys_placeholder')}
+                    placeholder={hasStoredApiKey ? vaultMask : t('settings.provider.api_setup.keys_placeholder')}
                     aria-label={t('settings.provider.api_key.label')}
                     onChange={(event) => {
                       setApiKey(event.target.value)

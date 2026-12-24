@@ -15,14 +15,14 @@ vi.mock('react-i18next', async (importOriginal) => ({
 }))
 vi.mock('@renderer/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light' }) }))
 
-async function open(status: VaultStatus['status']) {
+async function open(status: VaultStatus['status'], reason?: string) {
   const current: VaultStatus = {
     status,
     secretCount: 2,
     hasPassphraseSlot: false,
     hasRecoveryCodeSlot: false,
     needsRecoveryUnlock: status === 'locked',
-    osKeyStore: { available: true, backend: 'test' }
+    osKeyStore: { available: true, backend: 'test', reason }
   }
   request.mockReset().mockImplementation(async (route: string) => {
     switch (route) {
@@ -78,4 +78,9 @@ it('requires confirmation before reset', async () => {
 it('disables code generation while unavailable', async () => {
   await open('unavailable')
   expect(screen.getByRole('button', { name: 'settings.vault.generateCode' })).toBeDisabled()
+})
+
+it('warns when OS binding fails despite an available key store', async () => {
+  await open('unlocked', 'slot_binding_failed')
+  expect(screen.getByText(/settings\.vault\.bindingFailed/)).toBeVisible()
 })

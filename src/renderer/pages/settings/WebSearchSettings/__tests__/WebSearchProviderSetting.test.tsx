@@ -288,6 +288,32 @@ describe('WebSearchProviderSetting', () => {
     })
   })
 
+  it.each(['', 'next', 'clear'])('clears saved Basic Auth for %s', async (action) => {
+    const provider: WebSearchProvider = {
+      id: 'searxng',
+      name: 'SearXNG',
+      type: 'api',
+      apiKeys: [],
+      capabilities: [{ feature: 'searchKeywords', apiHost: 'https://search.example.com' }],
+      engines: [],
+      basicAuthUsername: 'user',
+      basicAuthPassword: '••••••••'
+    }
+    const props = createProps(createEntry({ provider }))
+    render(<WebSearchProviderSetting {...props} />)
+    if (action === 'clear') fireEvent.click(screen.getByRole('button', { name: 'settings.vault.clear' }))
+    else {
+      const input = screen.getByLabelText('settings.provider.basic_auth.user_name.label')
+      fireEvent.change(input, { target: { value: action } })
+      fireEvent.blur(input)
+    }
+    await waitFor(() =>
+      expect(props.onSetBasicAuth).toHaveBeenCalledWith('searxng', {
+        username: action === 'clear' ? 'user' : action,
+        password: null
+      })
+    )
+  })
   it('uses the provider select as the default provider control', async () => {
     const entry = createEntry()
     const exaProvider: WebSearchProvider = {

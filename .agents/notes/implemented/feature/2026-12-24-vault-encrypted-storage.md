@@ -31,7 +31,7 @@ VMK (32B random Vault Master Key; memory-only in main process, zeroed on stop)
   ^  Unwrapped by any active slot in vault_key_slot (all slots wrap the same VMK)
   |-- os-keychain   (default, automatic): sealed with Electron safeStorage
   |-- passphrase    (optional, portable): wrapped with scrypt(N=131072, r=8, p=1, keylen=32, maxmem=256MB)
-  +-- recovery-code (optional, portable): 32B high-entropy code wrapped with the same fixed scrypt parameters
+  +-- recovery-code (optional, portable): 24 random bytes (192 bits of entropy, 32 Base64URL characters) wrapped with the same fixed scrypt parameters
 ```
 
 - **Business rows**: replace plaintext secrets with opaque references (`__cherry_vault_v1__:<partition>/<encoded-key>`) so SQLite business tables hold no raw keys.

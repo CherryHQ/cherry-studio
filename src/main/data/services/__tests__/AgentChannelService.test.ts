@@ -399,6 +399,25 @@ describe('AgentChannelService', () => {
       })
     })
 
+    it('clears only the optional Feishu encryption key', () => {
+      const channel = agentChannelService.createChannel({
+        type: 'feishu',
+        name: 'Feishu',
+        workspace: SYSTEM_WORKSPACE,
+        config: {
+          app_id: 'id',
+          app_secret: 'fixture',
+          encrypt_key: 'optional',
+          verification_token: '',
+          domain: 'feishu'
+        }
+      })
+      agentChannelService.updateChannel(channel.id, { configPatch: { encrypt_key: null } })
+      expect(agentChannelService.getChannelWithSecrets(channel.id)?.config).toMatchObject({
+        app_secret: 'fixture',
+        encrypt_key: ''
+      })
+    })
     it('updates a legacy Feishu channel from mention-only to all-user messages and back', () => {
       const config = {
         app_id: 'app-id',

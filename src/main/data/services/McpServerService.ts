@@ -82,7 +82,9 @@ function serversFromRowsTx(
             runtime
               ? readVaultField(tx, 'mcp', [server.id, ...path], value)
               : value && (schema === 'mcp.url' || schema === 'mcp.arg')
-                ? maskedVaultSecret
+                ? schema === 'mcp.arg'
+                  ? maskedVaultSecret + '[' + path[1] + ']'
+                  : maskedVaultSecret
                 : projectVaultField('mcp', [server.id, ...path], value)
           )
         },
@@ -109,12 +111,26 @@ function storeMcpFields<T extends Parameters<typeof mapMcpCredentials>[0]>(
       return value
     })
   }
+  fields.args?.forEach((arg, index) => {
+    const hasPrior = stored.has(encodeSecretKey(['args', String(index)]))
+    if (!arg.includes(maskedVaultSecret) && !(arg === '' && hasPrior)) return
+    const preceding = stored.has(encodeSecretKey(['args', String(index - 1)]))
+      ? maskedVaultSecret + '[' + (index - 1) + ']'
+      : previous?.args?.[index - 1]
+    if (
+      (arg !== '' && arg !== maskedVaultSecret + '[' + index + ']') ||
+      !hasPrior ||
+      fields.args?.[index - 1] !== preceding
+    )
+      throw new Error('Re-enter the moved MCP credential')
+  })
   const encrypted = mapMcpCredentials(
     fields,
     (path, schema, value) => {
       const key = encodeSecretKey(path)
       const old = stored.get(key)
       stored.delete(key)
+      if (schema === 'mcp.arg' && value.startsWith(maskedVaultSecret)) return old
       return storeVaultField(tx, 'mcp', [id, ...path], schema, value, old)
     },
     (path) => stored.has(encodeSecretKey(path))

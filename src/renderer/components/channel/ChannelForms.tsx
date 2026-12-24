@@ -107,11 +107,13 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
   }, [savedChatIds])
 
   const saveField = useCallback(
-    (key: string, value: string) => {
-      const trimmed = value.trim()
-      if (!trimmed && isCredentialPlaceholder(String(cfg[key] ?? ''))) return
+    (key: string, value: string | null) => {
+      const trimmed = value === null ? null : value.trim()
+      if (trimmed === '' && isCredentialPlaceholder(String(cfg[key] ?? ''))) return
       if (trimmed !== ((cfg[key] as string) ?? '')) {
-        onConfigChange(patchConfig ? { configPatch: { [key]: trimmed } } : { config: { ...cfg, [key]: trimmed } })
+        onConfigChange(
+          patchConfig || trimmed === null ? { configPatch: { [key]: trimmed } } : { config: { ...cfg, [key]: trimmed } }
+        )
       }
     },
     [cfg, onConfigChange, patchConfig]
@@ -146,6 +148,21 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
                 isCredentialPlaceholder(String(cfg[field.key] ?? '')) ? String(cfg[field.key]) : field.placeholder
               }
             />
+            {field.secret && (
+              <Button
+                type="button"
+                className="h-8"
+                variant="outline"
+                aria-label={t('settings.vault.clear') + ' ' + field.label}
+                disabled={!cfg[field.key] && !fieldValues[field.key]}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setFieldValues((prev) => ({ ...prev, [field.key]: '' }))
+                  saveField(field.key, null)
+                }}>
+                {t('settings.vault.clear')}
+              </Button>
+            )}
             {isCredentialPlaceholder(String(cfg[field.key] ?? '')) && (
               <VaultSecretActions key={channel.id} address={vaultAddress('channels', channel.id, field.key)} />
             )}

@@ -106,7 +106,9 @@ export default function SecuritySettings() {
           <SettingRowTitle>{t('settings.vault.keyStore')}</SettingRowTitle>
           <span className="text-sm text-muted-foreground">
             {status?.osKeyStore.backend}{' '}
-            {status && !status.osKeyStore.available && t('settings.vault.state.unavailable')}
+            {status?.osKeyStore.reason === 'slot_binding_failed'
+              ? t('settings.vault.bindingFailed')
+              : status && !status.osKeyStore.available && t('settings.vault.state.unavailable')}
           </span>
         </SettingRow>
         <SettingDivider />

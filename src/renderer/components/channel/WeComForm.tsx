@@ -2,6 +2,8 @@ import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Input, Label } from '@cherrystudio/ui'
+import { VaultSecretInput } from '@renderer/components/vault/VaultSecretInput'
+import { vaultAddress } from '@renderer/utils/vaultCredentials'
 
 import { ChannelPermissionMode } from './ChannelPermissionMode'
 import { ChannelQrRegistration } from './ChannelQrRegistration'
@@ -31,30 +33,38 @@ export function WeComForm(props: ChannelFormProps) {
               <Label htmlFor={`${id}-${field.key}`} className="mb-1 block font-normal text-xs">
                 {field.label}
               </Label>
-              <Input
-                key={value}
-                id={`${id}-${field.key}`}
-                type={field.secret ? 'password' : 'text'}
-                autoComplete="off"
-                defaultValue={value}
-                className="h-8 text-sm"
-                onBlur={(event) => {
-                  if (event.target.value === value) return
-                  const next = field.list
-                    ? [
-                        ...new Set(
-                          event.target.value
-                            .split(',')
-                            .map((part) => part.trim())
-                            .filter(Boolean)
-                        )
-                      ]
-                    : field.secret
-                      ? event.target.value
+              {field.secret ? (
+                <VaultSecretInput
+                  key={value}
+                  label={field.label}
+                  saved={value}
+                  address={vaultAddress('channels', channel.id, field.key)}
+                  onCommit={(secret) => onConfigChange({ configPatch: { [field.key]: secret } })}
+                />
+              ) : (
+                <Input
+                  key={value}
+                  id={`${id}-${field.key}`}
+                  type="text"
+                  autoComplete="off"
+                  defaultValue={value}
+                  className="h-8 text-sm"
+                  onBlur={(event) => {
+                    if (event.target.value === value) return
+                    const next = field.list
+                      ? [
+                          ...new Set(
+                            event.target.value
+                              .split(',')
+                              .map((part) => part.trim())
+                              .filter(Boolean)
+                          )
+                        ]
                       : event.target.value.trim()
-                  onConfigChange({ configPatch: { [field.key]: next } })
-                }}
-              />
+                    onConfigChange({ configPatch: { [field.key]: next } })
+                  }}
+                />
+              )}
             </div>
           )
         })}

@@ -352,7 +352,7 @@ describe('ProviderApiSetupDialog', () => {
     expect(enableProviderMock).not.toHaveBeenCalled()
   })
 
-  it('uses only the first saved key for the single verification request', async () => {
+  it('verifies with the stored key without resending the draft', async () => {
     render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
 
     fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), {
@@ -364,9 +364,7 @@ describe('ProviderApiSetupDialog', () => {
     fireEvent.click(screen.getAllByLabelText('settings.provider.api_setup.select_model')[0])
     fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.progress.add_models' }))
 
-    await waitFor(() =>
-      expect(checkApiMock).toHaveBeenCalledWith('openai::alpha', { apiKey: 'sk-fresh', timeout: 15000 })
-    )
+    await waitFor(() => expect(checkApiMock).toHaveBeenCalledWith('openai::alpha', { timeout: 15000 }))
     expect(checkApiMock).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(enableProviderMock).toHaveBeenCalledTimes(1))
   })
@@ -732,4 +730,15 @@ describe('ProviderApiSetupDialog', () => {
     expect(checkApiMock).not.toHaveBeenCalled()
     expect(enableProviderMock).not.toHaveBeenCalled()
   })
+})
+
+it('does not expose a newly saved key when returning to the editor', async () => {
+  render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
+  fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), { target: { value: 'sk-fixture-new' } })
+  fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.next' }))
+  await screen.findAllByText('alpha')
+  fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
+  const input = screen.getByLabelText('settings.provider.api_key.label')
+  expect(input).toHaveValue('')
+  expect(input).toHaveAttribute('placeholder', '••••••••')
 })

@@ -5,6 +5,10 @@ import { assertExpectedVaultRef, encodeSecretKey, isVaultRef } from './vaultRefs
 
 export { isSensitivePreference } from '@shared/data/preference/vaultPreferences'
 
+export function isNewCredential(value: unknown): value is string {
+  return typeof value === 'string' && value !== '' && !value.startsWith(maskedVaultSecret) && !isVaultRef(value)
+}
+
 type VisitSecret = (value: unknown, path: string[]) => unknown
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -33,7 +37,12 @@ export function mapPreferenceSecrets(key: string, value: unknown, visit: VisitSe
           return updated === undefined ? [] : [updated]
         })
       if (key === 'chat.web_search.provider_overrides') {
-        const password = entry.basicAuthPassword === undefined ? old.basicAuthPassword : entry.basicAuthPassword
+        const password =
+          previous && entry.basicAuthUsername !== old.basicAuthUsername && !isNewCredential(entry.basicAuthPassword)
+            ? null
+            : entry.basicAuthPassword === undefined
+              ? old.basicAuthPassword
+              : entry.basicAuthPassword
         result.basicAuthPassword = visit(password, [id, 'basicAuthPassword'])
       }
       return [id, result]

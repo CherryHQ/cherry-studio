@@ -4,6 +4,7 @@ import { isEqual } from 'es-toolkit/compat'
 
 import { application } from '@application'
 import {
+  isNewCredential,
   isSensitivePreference,
   mapPreferenceSecrets,
   preferenceSecretKey,
@@ -497,7 +498,25 @@ export class PreferenceService extends BaseService {
     try {
       // Reject inaccessible keys before any write. BootConfig and SQLite
       // commits are separate, not a single atomic transaction.
-      const items = Object.entries(updates).map(([key, value]) => ({ key, value, route: this.resolveKey(key) }))
+      const writes: Record<string, unknown> = { ...updates }
+      const changed = (key: keyof PreferenceDefaultScopeType) =>
+        Object.hasOwn(writes, key) && writes[key] !== this.cache[key]
+      if (
+        (changed('data.backup.webdav.host') || changed('data.backup.webdav.user')) &&
+        !isNewCredential(writes['data.backup.webdav.pass'])
+      )
+        writes['data.backup.webdav.pass'] = null
+      const accessId = writes['data.backup.s3.access_key_id']
+      if (
+        (changed('data.backup.s3.endpoint') ||
+          changed('data.backup.s3.region') ||
+          changed('data.backup.s3.bucket') ||
+          accessId === null ||
+          (isNewCredential(accessId) && accessId !== this.get('data.backup.s3.access_key_id'))) &&
+        !isNewCredential(writes['data.backup.s3.secret_access_key'])
+      )
+        writes['data.backup.s3.secret_access_key'] = null
+      const items = Object.entries(writes).map(([key, value]) => ({ key, value, route: this.resolveKey(key) }))
 
       // Collect all changes for unified notification at the end
       const allChanges: Array<[string, unknown, unknown]> = []

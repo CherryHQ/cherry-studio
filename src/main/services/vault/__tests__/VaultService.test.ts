@@ -384,6 +384,7 @@ describe('VaultService with the production SQLite schema', () => {
     })
     await expect(call('vault.passphrase.remove')).resolves.toMatchObject({ hasPassphraseSlot: false })
     const recovery = (await call('vault.recovery_code.generate')) as { recoveryCode: string }
+    expect(recovery.recoveryCode).toMatch(/^[A-Za-z0-9_-]{32}$/)
     await expect(call('vault.unlock', { secret: recovery.recoveryCode, kind: 'recovery-code' })).resolves.toMatchObject(
       { status: 'unlocked' }
     )

@@ -7,7 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { BaseService } from '@main/core/lifecycle'
-import { savedS3Config, s3ConnectionDraft, webDavConnectionDraft } from '@main/services/backupCredentials'
+import {
+  savedWebDavConfig,
+  savedS3Config,
+  s3ConnectionDraft,
+  webDavConnectionDraft
+} from '@main/services/backupCredentials'
 import { OsKeyStore } from '@main/services/vault/osKeyStore'
 import { VaultLockedError, VaultService } from '@main/services/vault/VaultService'
 import { IpcChannel } from '@shared/IpcChannel'
@@ -75,6 +80,46 @@ describe('Preference vault integration', () => {
     expect(service.get(webdavPassword)).toBe('')
   })
 
+  it('removes the Nutstore token and ciphertext on explicit logout', async () => {
+    const key = 'data.backup.nutstore.token'
+    await service.set(key, 'fixture-token')
+    expect(application.get('VaultService').listSecrets()).toHaveLength(1)
+    await call(IpcChannel.Preference_SetMultiple, { [key]: null })
+    expect(service.get(key)).toBe('')
+    expect(application.get('VaultService').listSecrets()).toHaveLength(0)
+  })
+  it('deletes Basic Auth on account changes and explicit clear', async () => {
+    const key = 'chat.web_search.provider_overrides'
+    const save = (basicAuthUsername: string, basicAuthPassword: string | null) =>
+      call(IpcChannel.Preference_Set, key, { searxng: { basicAuthUsername, basicAuthPassword } })
+    await save('one', 'fixture')
+    await save('two', '••••••••')
+    expect(service.get(key).searxng?.basicAuthPassword).toBe('')
+    await save('two', 'replacement')
+    await save('two', null)
+    expect(application.get('VaultService').listSecrets()).toHaveLength(0)
+  })
+  it.each([
+    'data.backup.webdav.host',
+    'data.backup.webdav.user',
+    'data.backup.s3.endpoint',
+    'data.backup.s3.region',
+    'data.backup.s3.bucket',
+    'data.backup.s3.access_key_id'
+  ] as const)('never forwards an existing secret after changing %s', async (key) => {
+    const secret = key.includes('webdav') ? webdavPassword : s3Secret
+    await service.setMultiple({ [key]: 'first', [secret]: 'fixture' })
+    await service.setMultiple({ [key]: 'second', [secret]: '••••••••' })
+    const outbound =
+      secret === webdavPassword
+        ? (await savedWebDavConfig({ webdavHost: service.get('data.backup.webdav.host') })).webdavPass
+        : savedS3Config().secretAccessKey
+    expect(outbound).toBe('')
+    await service.setMultiple({ [key]: 'third', [secret]: 'replacement' })
+    expect(service.get(secret)).toBe('replacement')
+    await service.set(key, 'fourth')
+    expect(service.get(secret)).toBe('')
+  })
   it('preserves array slot identity when clearing a nested credential', async () => {
     const key = 'chat.web_search.provider_overrides'
     const fixtures = { tavily: { apiKeys: ['fixture-search-first', 'fixture-search-second'] } }

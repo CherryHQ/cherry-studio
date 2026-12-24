@@ -455,6 +455,26 @@ describe('ChannelsSettings', () => {
     })
   })
 
+  it('explicitly clears the masked Feishu encryption key', async () => {
+    const user = userEvent.setup()
+    const config = {
+      app_id: 'app-id',
+      app_secret: '••••••••',
+      encrypt_key: '••••••••',
+      verification_token: '',
+      domain: 'lark',
+      allowed_chat_ids: []
+    }
+    channelMocks.channels = [{ ...channelMocks.channels[0], type: 'feishu', config }]
+    render(<ChannelsSettings />)
+    await selectChannelAction(user, 'Telegram channel', enUS['common.edit'])
+    await user.click(
+      await screen.findByRole('button', {
+        name: enUS['settings.vault.clear'] + ' ' + enUS['agent.channels.feishu.encryptKey']
+      })
+    )
+    expect(channelMocks.updateChannel).toHaveBeenCalledWith('channel-1', { configPatch: { encrypt_key: null } })
+  })
   it('saves Feishu mention-only changes and renders reloaded values', async () => {
     const user = userEvent.setup()
     const config = {

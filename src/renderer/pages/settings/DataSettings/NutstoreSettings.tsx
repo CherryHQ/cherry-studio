@@ -7,6 +7,7 @@ import { type FileStat } from 'webdav'
 
 import { Button, Input, RowFlex, WarnTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { preferenceService } from '@data/PreferenceService'
 import {
   SettingDivider,
   SettingGroup,
@@ -107,12 +108,21 @@ const NutstoreSettings: FC = () => {
       content: t('settings.data.nutstore.logout.content')
     })
     if (confirmedLogout) {
-      void setNutstoreToken('')
-      void setNutstorePath('')
-      await setNutstoreAutoSync(false)
-      setNutstoreUsername('')
+      try {
+        await preferenceService.setMultiple(
+          {
+            'data.backup.nutstore.token': null as unknown as string,
+            'data.backup.nutstore.path': '',
+            'data.backup.nutstore.auto_sync': false
+          },
+          { optimistic: false }
+        )
+        setNutstoreUsername('')
+      } catch {
+        toast.error(t('settings.vault.operationFailed'))
+      }
     }
-  }, [setNutstorePath, setNutstoreToken, setNutstoreAutoSync, t])
+  }, [t])
 
   const handleCheckConnection = async () => {
     if (!nutstoreToken) return
