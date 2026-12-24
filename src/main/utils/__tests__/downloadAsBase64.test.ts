@@ -261,6 +261,20 @@ describe('downloadImageAsBase64', () => {
     }
   )
 
+  it('keeps provider downloads from trusting only the original URL extension after a redirect', async () => {
+    queueResponses(
+      new Response(null, { status: 302, headers: { location: 'https://cdn.example.com/opaque' } }),
+      binaryResponse(UNKNOWN_BYTES, { 'content-type': 'application/octet-stream' })
+    )
+
+    await expect(
+      downloadImageAsBase64('https://example.com/generated.svg', {
+        baseURL: 'https://example.com',
+        apiKey: 'test-key'
+      })
+    ).resolves.toBeNull()
+  })
+
   it('returns null when no image evidence is available', async () => {
     queueResponses(binaryResponse(UNKNOWN_BYTES, { 'content-type': 'application/octet-stream' }))
 

@@ -286,7 +286,7 @@ export async function downloadImageAsBase64(
       finalUrl.href,
       response.headers.get('content-type'),
       response.headers.get('content-disposition'),
-      safeUrl.href
+      options ? undefined : safeUrl.href
     )
     if (!mediaType) {
       logger.warn('Downloaded image response has no trustworthy image format', { host })
