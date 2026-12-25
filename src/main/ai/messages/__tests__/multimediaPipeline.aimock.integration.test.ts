@@ -436,7 +436,7 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
     )
     const urls = files.map((file) => 'data:image/png;base64,' + file.data.toString('base64'))
     const imageUrls = (messages: unknown) => extractOpenAiWireParts({ messages }).imageUrls.map((image) => image.url)
-    mock.on(
+    ai.on(
       { predicate: ({ messages }) => imageUrls(messages).includes(urls[0]) },
       {
         status: 400,
@@ -448,14 +448,14 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
         }
       }
     )
-    mock.on({ predicate: ({ messages }) => isEqual(imageUrls(messages), urls.slice(1)) }, { content: 'Green and blue' })
+    ai.on({ predicate: ({ messages }) => isEqual(imageUrls(messages), urls.slice(1)) }, { content: 'Green and blue' })
     const result = await generateText({
       model: createRecoveryModel(),
       maxRetries: 0,
       messages: [{ role: 'user', content: files }]
     }).finally(() => {
       expect(
-        tap.requests.map(({ status, body }) => [
+        ai.wireRequests.map(({ status, body }) => [
           status,
           imageUrls(body.messages).map((url) => files[urls.indexOf(url)]?.filename)
         ])
@@ -464,7 +464,7 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
         [200, ['green.png', 'blue.png']]
       ])
     })
-    expect(extractOpenAiWireParts(tap.requests[1].body).texts).toEqual([
+    expect(extractOpenAiWireParts(ai.wireRequests[1].body).texts).toEqual([
       { messageIndex: 0, text: expect.stringContaining('rejected by provider media validation); "red.png"') }
     ])
     expect(result.text).toBe('Green and blue')
