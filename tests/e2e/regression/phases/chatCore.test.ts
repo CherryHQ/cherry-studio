@@ -26,6 +26,7 @@ import { deleteMessageBranch } from '../scenarios/deleteMessageBranch'
 import { documentAttachments } from '../scenarios/documentAttachments'
 import { dragDropPasteAttachments } from '../scenarios/dragDropPasteAttachments'
 import { encodedRouteLinks } from '../scenarios/encodedRouteLinks'
+import { htmlArtifactDefaultView } from '../scenarios/htmlArtifactDefaultView'
 import { htmlArtifactPreview } from '../scenarios/htmlArtifactPreview'
 import { imageAttachments } from '../scenarios/imageAttachments'
 import { internalRouteLinks } from '../scenarios/internalRouteLinks'
@@ -919,4 +920,9 @@ test(...caseDefinition('MP-183'), async ({ app, mainWindow }, testInfo) => {
 test(...caseDefinition('MP-188'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(6 * 60_000)
   await encodedRouteLinks(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-197'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await htmlArtifactDefaultView(app, mainWindow, testInfo)
 })

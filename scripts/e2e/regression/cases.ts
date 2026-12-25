@@ -984,6 +984,45 @@ export const REGRESSION_CASES = [
     tasks: ['topics', 'daily-1224', 'daily-20261224'],
     phase: 'topics',
     capabilities: []
+  },
+  {
+    id: 'MP-197',
+    title:
+      'Default HTML artifact view preference opens the source without mounting a preview until requested and Copy Source Code copies the whole document',
+    tasks: ['chat-core', 'daily-1225', 'daily-20261225'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-198',
+    title:
+      'Scheduled task runs that are queued show as queued, not running, in the session list and the Overview Automations summary',
+    tasks: ['agents', 'scheduled-tasks', 'daily-1225', 'daily-20261225'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-199',
+    title: 'Show each Agent logo on session rows when the list is grouped by work directory',
+    tasks: ['agents', 'daily-1225', 'daily-20261225'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-200',
+    title:
+      'Built-in assistant and product feedback avatars use the Cherry IP presets and the one-time upgrade replaces only the legacy defaults',
+    tasks: ['assistants', 'daily-1225', 'daily-20261225'],
+    phase: 'modelsAndAssistants',
+    capabilities: []
+  },
+  {
+    id: 'MP-201',
+    title:
+      'Scheduled tasks open a completed run conversation in the current tab, reuse an open conversation tab and keep a pinned tab when opening it in a new tab',
+    tasks: ['agents', 'scheduled-tasks', 'daily-1225', 'daily-20261225'],
+    phase: 'agentRuntimes',
+    capabilities: []
   }
 ] as const
 
