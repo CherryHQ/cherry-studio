@@ -1211,7 +1211,7 @@ const AgentComposerInner = ({
     draftCacheRevisionRef.current = getAgentDraftCacheRevision(draftCacheKey)
   }, [draftCacheKey])
   const persistedOnceRef = useRef(false)
-  useEffect(() => {
+  const persistDraft = useEffectEvent(() => {
     if (!ordinaryDraftPersistenceEnabled || isInputHistoryActive || !isKnowledgeBaseDraftHydrated) return
     if (!persistedOnceRef.current) {
       persistedOnceRef.current = true
@@ -1230,22 +1230,17 @@ const AgentComposerInner = ({
       agentId,
       shouldValidateSkills
     })
+  })
+  useEffect(() => {
+    persistDraft()
   }, [
-    actionsRef,
-    agentId,
-    commandIntentFor,
-    cancelGeneratedText,
-    draftCacheKey,
     ordinaryDraftPersistenceEnabled,
     draftTokens,
     files,
     isInputHistoryActive,
     isKnowledgeBaseDraftHydrated,
-    knowledgeBaseIdsRef,
-    supportsKnowledgeBases,
-    syncKnowledgeBaseIds,
+    selectedKnowledgeBases,
     text,
-    workspaceKey,
     shouldValidateSkills
   ])
 

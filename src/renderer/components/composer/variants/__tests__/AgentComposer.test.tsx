@@ -56,6 +56,11 @@ import { COMPOSER_TOKEN_NODE_NAME } from '../../ComposerTokenNode'
 import type { ComposerSerializedToken } from '../../tokens'
 import type { ComposerToolLauncher } from '../../toolLauncher'
 import type { ComposerToolFooterAction } from '../../toolLauncher'
+import {
+  ComposerToolProvider,
+  useComposerToolProviderDispatch,
+  useComposerToolProviderState
+} from '../../tools/ComposerToolProvider'
 import { useAgentResourceMentionSource } from '../agent/useAgentResourceMentionSource'
 import AgentComposerImpl, {
   AgentHomeComposer as AgentHomeComposerImpl,
@@ -78,8 +83,9 @@ const mocks = vi.hoisted(() => ({
   promptSuggestionsEnabled: false,
   screenshotListeners: new Map<string, (payload: any) => void>(),
   draftText: 'hello',
+  useRealToolState: false,
   draftTokens: undefined as ComposerSerializedToken[] | undefined,
-  files: [] as FileMetadata[],
+  files: [] as (FileMetadata | ComposerAttachment)[],
   selectedKnowledgeBases: [] as KnowledgeBase[],
   knowledgeBases: [] as KnowledgeBase[],
   knowledgeBasesLoading: false,
@@ -451,19 +457,13 @@ vi.mock('@renderer/components/composer/tools/definitions/mcpStatusTool', () => {
 })
 
 vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
-  ComposerToolRuntimeProvider: ({
-    children,
-    initialState
-  }: {
-    children: ReactNode
-    initialState?: { files?: FileMetadata[]; selectedKnowledgeBases?: KnowledgeBase[] }
-  }) => {
+  ComposerToolRuntimeProvider: ({ children, initialState, actions }: ComponentProps<typeof ComposerToolProvider>) => {
     // The real provider seeds its selection state from `initialState` before children render, which is
     // what lets a cached knowledge chip survive the surface's managed-token sync. Mirror that here or
     // the seed is invisible to these tests. An EMPTY seed has to reset too — the real `useState` does,
     // and treating it as a no-op would let one agent's selection survive a switch to another.
     const seededRef = useRef(false)
-    if (!seededRef.current) {
+    if (!seededRef.current && !mocks.useRealToolState) {
       seededRef.current = true
       mocks.selectedKnowledgeBases = initialState?.selectedKnowledgeBases ?? []
       if ((initialState?.files?.length ?? 0) > 0 || mocks.runtimeProviderMounts > 0) {
@@ -476,7 +476,11 @@ vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
         mocks.runtimeProviderUnmounts += 1
       }
     }, [])
-    return <>{children}</>
+    return (
+      <ComposerToolProvider initialState={initialState} actions={actions}>
+        {children}
+      </ComposerToolProvider>
+    )
   },
   ComposerToolDerivedStateProvider: ({
     children,
@@ -506,36 +510,46 @@ vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
     mocks.pinnedLauncherIds = value
     return children
   },
-  useComposerToolState: () => ({
-    files: mocks.files,
-    mentionedModels: [],
-    selectedKnowledgeBases: mocks.selectedKnowledgeBases,
-    isExpanded: false,
-    couldAddImageFile: false,
-    extensions: []
-  }),
-  useComposerToolDispatch: () => ({
-    setFiles: mocks.setFiles,
-    setSelectedKnowledgeBases: mocks.setSelectedKnowledgeBases,
-    setIsExpanded: vi.fn(),
-    addNewTopic: vi.fn(),
-    onTextChange: vi.fn(),
-    toolsRegistry: {
-      registerLaunchers: (
-        key: string,
-        entries: ComposerToolLauncher[],
-        footerActions: ComposerToolFooterAction[] = []
-      ) => {
-        mocks.registeredLaunchers.set(key, entries)
-        mocks.registeredFooterActions.set(key, footerActions)
-        return vi.fn()
+  useComposerToolState: () => {
+    const real = useComposerToolProviderState()
+    return mocks.useRealToolState
+      ? real
+      : {
+          files: mocks.files,
+          mentionedModels: [],
+          selectedKnowledgeBases: mocks.selectedKnowledgeBases,
+          isExpanded: false,
+          couldAddImageFile: false,
+          extensions: []
+        }
+  },
+  useComposerToolDispatch: () => {
+    const real = useComposerToolProviderDispatch()
+    return {
+      setFiles: mocks.useRealToolState ? real.setFiles : mocks.setFiles,
+      setSelectedKnowledgeBases: mocks.useRealToolState
+        ? real.setSelectedKnowledgeBases
+        : mocks.setSelectedKnowledgeBases,
+      setIsExpanded: vi.fn(),
+      addNewTopic: vi.fn(),
+      onTextChange: vi.fn(),
+      toolsRegistry: {
+        registerLaunchers: (
+          key: string,
+          entries: ComposerToolLauncher[],
+          footerActions: ComposerToolFooterAction[] = []
+        ) => {
+          mocks.registeredLaunchers.set(key, entries)
+          mocks.registeredFooterActions.set(key, footerActions)
+          return vi.fn()
+        }
+      },
+      triggers: {
+        getLaunchers: vi.fn(() => mocks.toolLaunchers),
+        version: mocks.toolLaunchersVersion
       }
-    },
-    triggers: {
-      getLaunchers: vi.fn(() => mocks.toolLaunchers),
-      version: mocks.toolLaunchersVersion
     }
-  }),
+  },
   useComposerToolLauncherController: () => ({
     getLaunchers: vi.fn(() => mocks.toolLaunchers),
     dispatchLauncher: vi.fn()
@@ -902,6 +916,7 @@ describe('AgentComposer', () => {
       }
     })
 
+    mocks.useRealToolState = false
     mocks.draftText = 'hello'
     mocks.draftTokens = undefined
     mocks.files = []
@@ -5880,15 +5895,39 @@ describe('AgentComposer', () => {
     )
   })
 
-  it('keeps a newer draft written by another mounted composer when a stale composer unmounts', async () => {
-    const draftCacheKey = 'agent.composer_draft.session_session-1'
-    const drafts = new Map<string, unknown>()
-    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
-    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
-      drafts.set(key, value)
-    })
-    const renderComposer = () =>
-      render(
+  it.each(['close', 'switch-agent', 'edit'] as const)(
+    'preserves newer drafts across a stale tab refresh followed by %s',
+    async (action) => {
+      mocks.useRealToolState = true
+      const draftCacheKey = 'agent.composer_draft.session_session-1'
+      const drafts = new Map<string, unknown>()
+      vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+      vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+        drafts.set(key, value)
+      })
+      const renderComposer = () =>
+        render(
+          <AgentComposer
+            agentId="agent-1"
+            sessionId="session-1"
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            isStreaming={false}
+          />
+        )
+
+      const work = renderComposer()
+      const workSurface = mocks.surfaceProps
+      act(() => workSurface?.onTextChange('draft A'))
+      await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft A' }))
+
+      const scheduled = renderComposer()
+      await waitFor(() => expect(mocks.surfaceProps?.text).toBe('draft A'))
+      const scheduledSurface = mocks.surfaceProps
+      act(() => scheduledSurface?.onTextChange('draft B'))
+      await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' }))
+
+      work.rerender(
         <AgentComposer
           agentId="agent-1"
           sessionId="session-1"
@@ -5897,29 +5936,36 @@ describe('AgentComposer', () => {
           isStreaming={false}
         />
       )
+      expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' })
+      if (action === 'switch-agent') {
+        work.rerender(
+          <AgentComposer
+            agentId="agent-2"
+            sessionId="session-1"
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            isStreaming={false}
+          />
+        )
+        expect(mocks.surfaceProps?.text).toBe('draft B')
+      }
+      if (action === 'edit') {
+        act(() => workSurface?.onTextChange('draft C'))
+        await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft C' }))
+      }
+      work.unmount()
+      expect(drafts.get(draftCacheKey)).toMatchObject({ text: action === 'edit' ? 'draft C' : 'draft B' })
 
-    const work = renderComposer()
-    const workSurface = mocks.surfaceProps
-    act(() => workSurface?.onTextChange('draft A'))
-    await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft A' }))
+      act(() => scheduledSurface?.onTextChange('draft B final'))
+      await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B final' }))
+      scheduled.unmount()
+      expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B final' })
 
-    const scheduled = renderComposer()
-    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('draft A'))
-    const scheduledSurface = mocks.surfaceProps
-    act(() => scheduledSurface?.onTextChange('draft B'))
-    await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' }))
-
-    work.unmount()
-    expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' })
-
-    mocks.getDraft.mockReturnValue({ text: 'draft B final', tokens: [] })
-    scheduled.unmount()
-    expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B final' })
-
-    const reopened = renderComposer()
-    expect(mocks.surfaceProps?.text).toBe('draft B final')
-    reopened.unmount()
-  })
+      const reopened = renderComposer()
+      expect(mocks.surfaceProps?.text).toBe('draft B final')
+      reopened.unmount()
+    }
+  )
 
   it('seeds cached files before managed file tokens reconcile', () => {
     const cachedFileToken = {
