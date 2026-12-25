@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/web-search",
-  "version": "0.9.6",
+  "version": "0.10.1",
   "description": "Portable web search provider protocols with host-owned transports and policies",
   "license": "MIT",
   "author": "Cherry Studio",
@@ -303,6 +303,21 @@
         "default": "./dist/providers/desearch.cjs"
       },
       "default": "./dist/providers/desearch.mjs"
+    },
+    "./providers/serpapi": {
+      "react-native": {
+        "types": "./dist/providers/serpapi.d.mts",
+        "default": "./dist/providers/serpapi.mjs"
+      },
+      "import": {
+        "types": "./dist/providers/serpapi.d.mts",
+        "default": "./dist/providers/serpapi.mjs"
+      },
+      "require": {
+        "types": "./dist/providers/serpapi.d.cts",
+        "default": "./dist/providers/serpapi.cjs"
+      },
+      "default": "./dist/providers/serpapi.mjs"
     },
     "./providers/serpkite": {
       "react-native": {
