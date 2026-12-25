@@ -2017,13 +2017,13 @@ export class AgentSessionMessageService {
   }
 
   /**
-   * Drop persisted native bindings for the failed conversation only, scoped to
-   * the stale token value so healthy siblings keep theirs. In the
+   * Drop persisted native bindings for the failed conversation only, scoped
+   * to the stale token value so healthy siblings keep theirs. In the
    * thread-ownership model resume and native identities both live in
-   * `agent_session_context.nativeThreadId`; reclaim matching contexts so the
-   * next turn connects fresh and the orphan sweep drops the dead id.
-   */
-  /**
+   * `agent_session_context.nativeThreadId`; reclaiming the matched contexts
+   * makes the next turn connect fresh and lets the orphan sweep drop the
+   * dead id.
+   *
    * Atomically retire the failed conversation's bindings AND pin the branch
    * reset boundary in ONE transaction. Splitting the writes lets a boundary
    * failure (e.g. malformed legacy JSON tripping `json_set`) strand a
@@ -4107,8 +4107,8 @@ export class AgentSessionMessageService {
   /**
    * Boot reconcile of crash-orphaned `pending` rows: resolve each row to `error` (with the
    * caller's terminalized `data`) and discard only legacy resume tokens, atomically.
-   * A crashed turn leaves the external CLI session in an untrusted state ΓÇö resuming it can replay
-   * a runaway execution (#18281) ΓÇö so the next connection must start without a token.
+   * A crashed turn leaves the external CLI session in an untrusted state — resuming it can replay
+   * a runaway execution (#18281) — so the next connection must start without a token.
    */
   resolveCrashOrphanedMessages(
     messages: Array<{ id: string; data: AgentSessionMessageEntity['data'] }>,
@@ -4433,7 +4433,7 @@ export class AgentSessionMessageService {
   }
 
   /**
-   * Every native thread identity still claimed by a non-reclaimable context ΓÇö
+   * Every native thread identity still claimed by a non-reclaimable context —
    * the keep-set for the agent orphan sweep (zero reads of message.runtime_resume_token).
    * Trashed sessions retain `active`/`pending` contexts until purge cascade-deletes them,
    * while superseded cross-harness contexts transition to `reclaimable` so autoGC can reclaim them.
@@ -4496,7 +4496,7 @@ export class AgentSessionMessageService {
     return tokensBySession
   }
 
-  // ΓöÇΓöÇ Persistence methods ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+  // ── Persistence methods ──────────────────────────────────────────
 
   private assertActiveSession(db: DbOrTx, sessionId: string): void {
     const [session] = db
@@ -6183,7 +6183,7 @@ export class AgentSessionMessageService {
 
   /**
    * Terminalize a persisted approval card whose live request went away without a user decision. The
-   * row keeps its status and role ΓÇö it is a settled interaction record, not a live turn ΓÇö and only
+   * row keeps its status and role — it is a settled interaction record, not a live turn — and only
    * the parked part becomes terminal, so the card stops reading as answerable.
    *
    * Returns `false` when nothing is parked on that approval: already answered, or already retired.
