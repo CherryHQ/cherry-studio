@@ -1,7 +1,6 @@
-import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ComponentProps, ReactNode } from 'react'
+import type { ComponentProps } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PageSidePanel } from '@cherrystudio/ui/components/composites/page-side-panel'
@@ -86,31 +85,7 @@ vi.mock('@logger', () => ({
   }
 }))
 
-vi.mock('@cherrystudio/ui', async () => {
-  return {
-    ScrollArea: MockCherrystudioUI.ScrollArea,
-    Button: ({ children, ...props }: { children: ReactNode; [key: string]: unknown }) => (
-      <button type="button" {...props}>
-        {children}
-      </button>
-    ),
-    EmptyState: ({
-      title,
-      description,
-      ...props
-    }: {
-      title?: ReactNode
-      description?: ReactNode
-      [key: string]: unknown
-    }) => (
-      <div {...props}>
-        {title ? <div>{title}</div> : null}
-        {description ? <div>{description}</div> : null}
-      </div>
-    ),
-    Input: (props: { [key: string]: unknown }) => <input {...props} />
-  }
-})
+vi.mock('@cherrystudio/ui', async () => vi.importActual('@cherrystudio/ui'))
 
 vi.mock('@data/hooks/useCache', async () => {
   const React = await import('react')
@@ -222,7 +197,7 @@ describe('RecallTestPanel', () => {
       const input = screen.getByPlaceholderText('输入测试 Query...')
       await user.type(input, 'draft')
       await user.tab()
-      await user.tab()
+      await user.keyboard('{ArrowDown}')
       expect(screen.getByRole('button', { name: 'saved query' })).toHaveFocus()
       await user.keyboard(key)
 
@@ -279,22 +254,68 @@ describe('RecallTestPanel', () => {
     expect(screen.queryByText('5 个结果')).not.toBeInTheDocument()
   })
 
-  it('keeps history open while tabbing through its actions and dismisses it on reaching Search', async () => {
-    mockCache.initial = { 'base-1': ['已有查询'] }
+  it('moves between saved queries and their actions with arrows and leaves history with one Tab', async () => {
+    mockCache.initial = { 'base-1': ['first', 'second', 'third'] }
     const user = userEvent.setup()
     render(<RecallTestPanel baseId="base-1" />)
 
-    await user.type(screen.getByPlaceholderText('输入测试 Query...'), 'query')
+    const input = screen.getByPlaceholderText('输入测试 Query...')
+    await user.type(input, 'draft')
     await user.tab()
     expect(screen.getByRole('button', { name: '清空' })).toHaveFocus()
+    await user.keyboard('{ArrowDown}{ArrowDown}')
+    expect(screen.getByRole('button', { name: 'second' })).toHaveFocus()
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getAllByRole('button', { name: '删除历史' })[1]).toHaveFocus()
+    await user.keyboard('{ArrowUp}{ArrowLeft}')
+    expect(screen.getByRole('button', { name: 'first' })).toHaveFocus()
+    expect(input).toHaveValue('draft')
     await user.tab()
-    expect(screen.getByRole('button', { name: '已有查询' })).toHaveFocus()
-    await user.tab()
-    expect(screen.getByRole('button', { name: '删除历史' })).toHaveFocus()
-    await user.tab()
-
     expect(screen.getByRole('button', { name: '检索' })).toHaveFocus()
     await waitFor(() => expect(screen.queryByRole('button', { name: '清空' })).not.toBeInTheDocument())
+  })
+
+  it.each([
+    ['{ArrowDown}', 'first', 'second'],
+    ['{End}', 'second', 'first']
+  ])(
+    'keeps focus after removing the %s row and returns to the draft when history empties',
+    async (key, removed, kept) => {
+      mockCache.initial = { 'base-1': ['first', 'second'] }
+      const user = userEvent.setup()
+      render(<RecallTestPanel baseId="base-1" />)
+
+      const input = screen.getByPlaceholderText('输入测试 Query...')
+      await user.type(input, 'draft')
+      await user.tab()
+      await user.keyboard(key + '{ArrowRight}{Enter}')
+      expect(screen.queryByText(removed)).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: kept })).toHaveFocus()
+      await user.keyboard('{ArrowRight}{Enter}')
+      expect(input).toHaveFocus()
+      expect(input).toHaveValue('draft')
+      expect(screen.queryByText('搜索历史')).not.toBeInTheDocument()
+    }
+  )
+
+  it('keeps the draft reachable through reverse Tab and keyboard clearing', async () => {
+    const user = userEvent.setup()
+    render(<RecallTestPanel baseId="base-1" />)
+
+    const input = screen.getByPlaceholderText('输入测试 Query...')
+    await user.type(input, 'draft')
+    await user.tab()
+    await user.keyboard('{End}{ArrowRight}')
+    const remove = screen.getByRole('button', { name: '删除历史', description: '向量数据库选型对比' })
+    expect(remove).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(input).toHaveFocus()
+    await user.tab()
+    expect(remove).toHaveFocus()
+    await user.keyboard('{Home}{Enter}')
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('draft')
+    expect(screen.queryByText('搜索历史')).not.toBeInTheDocument()
   })
 
   it('dismisses history on Escape from the query and preserves the editable draft', async () => {
@@ -327,10 +348,10 @@ describe('RecallTestPanel', () => {
   })
 
   it.each([
-    { name: '清空', tabs: 1 },
-    { name: 'saved query', tabs: 2 },
-    { name: '删除历史', tabs: 3 }
-  ])('dismisses history on Escape from $name and returns focus to the query', async ({ name, tabs }) => {
+    { name: '清空', keys: '' },
+    { name: 'saved query', keys: '{ArrowDown}' },
+    { name: '删除历史', keys: '{ArrowDown}{ArrowRight}' }
+  ])('dismisses history on Escape from $name and returns focus to the query', async ({ name, keys }) => {
     mockCache.initial = { 'base-1': ['saved query'] }
     const user = userEvent.setup()
     render(<RecallTestPanel baseId="base-1" />)
@@ -338,9 +359,8 @@ describe('RecallTestPanel', () => {
     const input = screen.getByPlaceholderText('输入测试 Query...')
     await user.type(input, 'draft')
     const clearButton = screen.getByRole('button', { name: '清空' })
-    for (let index = 0; index < tabs; index += 1) {
-      await user.tab()
-    }
+    await user.tab()
+    if (keys) await user.keyboard(keys)
     expect(screen.getByRole('button', { name })).toHaveFocus()
     await user.keyboard('{Escape}')
 
