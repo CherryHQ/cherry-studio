@@ -210,11 +210,12 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     if (bundle.task !== 'llm') throw new Error('Invalid chat model')
     const { settings } = getLocalChatSettings(modelId)
     const profile = this.launchedProfileId
-    return async (method: string): Promise<LlmLoadPlan> => {
+    return async (method: string, _input: unknown, signal: AbortSignal): Promise<LlmLoadPlan> => {
       if (method !== 'prepareLoad') throw new Error('Unsupported local inference operation')
       this.observation = undefined
       this.allocation = undefined
       const host = await probeChatHost()
+      signal.throwIfAborted()
       const plan = planChatRuntime(bundle, host, settings, profile)
       const { backend, slots } = plan
       const engine = bundle.runtime.engine

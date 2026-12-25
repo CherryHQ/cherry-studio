@@ -201,6 +201,35 @@ it('reloads after commit only when the updated model was resident', async () => 
   expect(service.residency()?.state).toBe('loaded')
 })
 
+it('keeps the current memory plan when a cancelled load finishes probing late', async () => {
+  const host = { backend: 'cpu', totalBytes: 64 * 1024 ** 3, availableBytes: 40 * 1024 ** 3 }
+  const delayed = Promise.withResolvers<typeof host>()
+  const started = Promise.withResolvers<void>()
+  probe.mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(host)
+  let stale!: Promise<unknown>
+  clientRequestMock
+    .mockImplementationOnce(async (_, __, { signal, onHostCall }) => {
+      stale = onHostCall('prepareLoad', null, signal).catch(() => undefined)
+      started.resolve()
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    })
+    .mockImplementationOnce(async (_, __, { signal, onHostCall }) => {
+      await onHostCall('prepareLoad', null, signal)
+      return { engine: 'llama-server', effectiveContextSize: CONFIGURED_CTX }
+    })
+  const first = service.load(MODEL_A)
+  await started.promise
+  service.cancelLoad(MODEL_A)
+  await first
+  await service.load(MODEL_B)
+  delayed.resolve(host)
+  await stale
+  expect(service.getResidentPlan()).toMatchObject({
+    id: MODEL_B,
+    releaseId: chatCandidates().get(MODEL_B)!.bundle.releaseId
+  })
+})
+
 it('does not report a failed load as resident', async () => {
   clientRequestMock.mockRejectedValueOnce(new Error('allocation failed'))
   await expect(service.load(MODEL_A)).rejects.toThrow('allocation failed')
@@ -261,7 +290,7 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
     const gpu = { kind: 'dedicated', totalBytes: 16 * 1024 ** 3, freeBytes: 8 * 1024 ** 3 }
     probe.mockResolvedValue({ backend: 'cuda', gpuMemory: gpu })
     clientRequestMock.mockImplementation(async (_method, _input, options) => {
-      const plan = await options.onHostCall('prepareLoad')
+      const plan = await options.onHostCall('prepareLoad', null, new AbortController().signal)
       expect(plan.backend).toBe('cuda')
       return { finishReason: 'stop' }
     })
