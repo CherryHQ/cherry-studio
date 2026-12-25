@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
 
+import { bundledCatalog } from '../../../../../../../packages/provider-registry/src/bundled-catalog'
 import ProviderEditorDrawer from '../ProviderEditorDrawer'
 
 const mocks = vi.hoisted(() => ({
@@ -12,13 +13,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, values?: Record<string, string>) => (values?.path ? `${key}:${values.path}` : key)
+    t: (key: string, values?: Record<string, string>) =>
+      values?.name ? `${key}:${values.name}` : values?.path ? `${key}:${values.path}` : key
   }),
   initReactI18next: { type: '3rdParty', init: () => {} }
-}))
-
-vi.mock('@renderer/i18n/label', () => ({
-  getProviderLabelKey: (id: string) => id
 }))
 
 vi.mock('@cherrystudio/ui', async () => {
@@ -575,6 +573,43 @@ describe('ProviderEditorDrawer', () => {
     )
   })
 
+  it('labels and submits a Token Plan instance without endpoint overrides', () => {
+    const plan = bundledCatalog.providers.providers.find(({ id }) => id === 'qwen-token-plan')!
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    render(
+      <ProviderEditorDrawer
+        open
+        initialLogo={undefined}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+        mode={{
+          kind: 'duplicate',
+          source: {
+            id: plan.id,
+            name: plan.name,
+            presetProviderId: plan.presetProviderId ?? plan.id,
+            defaultChatEndpoint: plan.defaultChatEndpoint ?? undefined,
+            authType: 'api-key',
+            apiKeys: [],
+            settings: {},
+            reportsActualCost: false,
+            isEnabled: false
+          }
+        }}
+      />
+    )
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(
+      'settings.provider.duplicate.drawer_title:provider.qwen-token-plan'
+    )
+    expect(screen.getByText('provider.qwen-token-plan')).toBeInTheDocument()
+    fireEvent.change(screen.getByPlaceholderText('settings.provider.add.name.placeholder'), {
+      target: { value: 'Subscription' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.duplicate.menu_label' }))
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ name: 'Subscription', presetProviderId: 'qwen-token-plan' })
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty('endpointConfigs')
+  })
+
   it('switches to a preset instance while preserving identity and basic connection fields', () => {
     const onSelectPreset = vi.fn()
     const onSubmit = vi.fn().mockResolvedValue(undefined)
@@ -650,7 +685,7 @@ describe('ProviderEditorDrawer', () => {
       name: 'settings.provider.create_custom.preset_instance.placeholder'
     })
     expect(presetPicker).toHaveValue('anthropic')
-    expect(screen.getAllByText('anthropic')).toHaveLength(1)
+    expect(screen.getAllByText('provider.anthropic')).toHaveLength(1)
     fireEvent.change(presetPicker, { target: { value: 'openai' } })
     expect(onSelectPreset).toHaveBeenLastCalledWith(secondSource)
 

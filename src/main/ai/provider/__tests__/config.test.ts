@@ -34,7 +34,7 @@ import type { AuthConfig } from '@shared/data/types/provider'
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { splitParamValues } from '../../utils/imageOptions'
-import { resolveImageTransport } from '../custom/imageTransportRegistry'
+import { hasImageTransport, resolveImageTransport } from '../custom/imageTransportRegistry'
 import { createNewApi, type NewApiProviderSettings } from '../custom/newapiProvider'
 import { buildVendorProviderOptions } from '../custom/wire/buildImageRequest'
 import { WIRE_REGISTRY } from '../custom/wire/wireProfile'
@@ -1456,19 +1456,19 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       }
     )
 
-    it('uses the Qwen Cloud image transport with the Token Plan origin and credential', async () => {
+    it.each(['qwen-token-plan', 'plan-copy'])('uses the Token Plan image origin and credential for %s', async (id) => {
       const preset = readProviderRegistry('packages/provider-registry/data/providers.json').providers.find(
         (provider) => provider.id === 'qwen-token-plan'
       )
       assert(preset)
       const provider = makeProvider({
-        id: preset.id,
-        presetProviderId: preset.presetProviderId,
+        id,
+        presetProviderId: preset.id,
         defaultChatEndpoint: preset.defaultChatEndpoint ?? undefined,
         endpointConfigs: preset.endpointConfigs
       })
       const model = makeModel({
-        id: 'qwen-token-plan::qwen-image-3.0-pro',
+        id: `${id}::qwen-image-3.0-pro`,
         providerId: provider.id,
         apiModelId: 'qwen-image-3.0-pro',
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
@@ -1478,7 +1478,8 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
 
       expect(config.providerId).toBe('qwencloud')
       expect(config.providerSettings).toMatchObject({ imageBaseURL: 'https://token-plan.cn-beijing.maas.aliyuncs.com' })
-      expect(resolveApiKeyMock).toHaveBeenCalledWith('qwen-token-plan', undefined)
+      expect(resolveApiKeyMock).toHaveBeenCalledWith(id, undefined)
+      expect(hasImageTransport(provider.presetProviderId ?? provider.id, model.apiModelId ?? model.id)).toBe(true)
     })
 
     it.each(textEndpoints)('preserves the proxy AIGC path with a %s text default', async (defaultChatEndpoint) => {

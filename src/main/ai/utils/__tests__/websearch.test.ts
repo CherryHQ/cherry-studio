@@ -16,17 +16,17 @@ const model = (partial: Partial<Model>): Model => partial as Model
 const preset = (presetProviderId: string): Provider => ({ id: presetProviderId, presetProviderId }) as Provider
 const copyOf = (presetProviderId: string): Provider => ({ id: 'user-copy-1', presetProviderId }) as Provider
 
-describe('qwen-token-plan built-in web search', () => {
+describe.each(['qwen-token-plan', 'plan-copy'])('qwen-token-plan built-in web search for %s', (id) => {
   const plan = bundledCatalog.providers.providers.find(({ id }) => id === 'qwen-token-plan')!
   const provider = makeProvider({
-    id: plan.id,
-    presetProviderId: plan.presetProviderId,
+    id,
+    presetProviderId: plan.id,
     defaultChatEndpoint: plan.defaultChatEndpoint ?? undefined,
     serverTools: plan.serverTools
   })
   const planModel = (endpointType: EndpointType, apiModelId = 'qwen3.8-max') =>
     model({
-      id: `qwen-token-plan::${apiModelId}`,
+      id: `${id}::${apiModelId}`,
       providerId: provider.id,
       apiModelId,
       capabilities: [MODEL_CAPABILITY.FUNCTION_CALL],

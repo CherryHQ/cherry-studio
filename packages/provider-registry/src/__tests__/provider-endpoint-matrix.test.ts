@@ -168,7 +168,7 @@ describe('aionly NewAPI relay endpoints (#21168)', () => {
  */
 describe('qwen-token-plan endpoint matrix', () => {
   it('declares the three subscription-host endpoints', () => {
-    expect(provider('qwen-token-plan').presetProviderId).toBe('qwencloud')
+    expect(provider('qwen-token-plan').presetProviderId).toBeUndefined()
     expect(provider('qwen-token-plan').endpointConfigs).toEqual({
       'anthropic-messages': {
         adapterFamily: 'anthropic',

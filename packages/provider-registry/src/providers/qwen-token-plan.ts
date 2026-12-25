@@ -69,7 +69,6 @@ const wanTransport = { endpoint: '/api/v1/services/aigc/multimodal-generation/ge
  */
 export default defineProvider({
   id: 'qwen-token-plan',
-  presetProviderId: 'qwencloud',
   name: 'Qwen Token Plan',
   availableInEditions: ['global', 'cn'],
   defaultChatEndpoint: 'openai-chat-completions',
