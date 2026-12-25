@@ -17,7 +17,7 @@ Status: proposed
 | #21221 的本地运行时 | 已配置的可执行文件、模型、凭据、工具流、协议审批及取消 | 没有向发起会话暴露完整的宿主委派关系 |
 | `SkillService.uninstallBuiltinSkill` | 来源和命名空间所有权检查保护用户技能 | CodeCliService 仍会自动重新安装三个旧技能 |
 
-现有[跨 Agent 工作目录决策](../../implemented/bug-fix/2026-10-20-cross-agent-session-workspace.md)有意保留目标 Agent 上次的工作目录。这对普通会话创建仍然正确。针对指定项目的编码任务需要独立、显式的工作目录绑定，不能静默修改原默认行为。
+现有[跨 Agent 工作目录决策](../../archived/bug-fix/2026-10-20-cross-agent-session-workspace.md)有意保留目标 Agent 上次的工作目录。这对普通会话创建仍然正确。针对指定项目的编码任务需要独立、显式的工作目录绑定，不能静默修改原默认行为。
 
 [子智能体控制设计](../architecture/2026-10-18-agent-runtime-subagent-control.md)将宿主创建的跨运行时工作交给宿主编排。原生子智能体关系和普通跨会话消息不能被重新归类为宿主拥有的委派。
 

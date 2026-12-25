@@ -5,6 +5,7 @@ import { gt } from 'semver'
 import type { LocalModelRelease, BundleFile, ModelProvenance } from '@cherrystudio/provider-registry'
 import { bundledModelAssets } from '@cherrystudio/provider-registry/data'
 import type { PathKey } from '@main/core/paths/pathRegistry'
+import { LOCAL_EMBEDDING_DIMENSIONS } from '@shared/data/presets/localEmbedding'
 import { type LocalLlmModel, localLlmModelFromRelease } from '@shared/data/presets/localLlm'
 import {
   type BuiltinLocalModelBundleId,
@@ -37,6 +38,43 @@ interface BundleBase {
 }
 
 type BuiltinBundle = BundleBase & NativeBinding
+
+function builtinDisplay(bundle: (typeof LOCAL_MODEL_BUNDLES)[BuiltinLocalModelBundleId]) {
+  const { display, runtime } = bundle
+  const { files, provenance }: BundleBase = bundle
+  const sources = files.flatMap((file) => file.sources ?? [])
+  const hf = sources.find((source) => source.source === 'huggingface')
+  const ms = sources.find((source) => source.source === 'modelscope')
+  const repository = 'repository' in display ? display.repository : (hf?.repo ?? files[0]?.repo)
+  const revision = 'revision' in display ? display.revision : (hf?.revision ?? 'main')
+  const modelScope =
+    'modelScope' in display
+      ? display.modelScope
+      : ms
+        ? { repo: ms.repo, revision: ms.revision }
+        : repository && files[0]?.repo
+          ? { repo: repository, revision: 'master' }
+          : undefined
+  return {
+    ...display,
+    ...(bundle.task === 'embedding' && { dimensions: LOCAL_EMBEDDING_DIMENSIONS }),
+    engine: runtime.engine,
+    repository,
+    revision,
+    modelScope,
+    license: provenance?.license.spdx,
+    repoLinks: [
+      ...new Set(
+        [
+          repository,
+          ...files.map((file) => file.repo),
+          ...sources.filter((source) => source.source === 'huggingface').map((source) => source.repo)
+        ].filter((repo): repo is string => !!repo)
+      )
+    ],
+    files: files.flatMap(({ relPath, sizeBytes }) => (sizeBytes === undefined ? [] : [{ relPath, sizeBytes }]))
+  }
+}
 
 export interface ChatBundle extends BundleBase, ChatBinding {
   weightsDir?: string
@@ -105,6 +143,12 @@ export const LOCAL_MODEL_BUNDLES = {
   }
 } as const satisfies Record<BuiltinLocalModelBundleId, BuiltinBundle>
 
+export const builtinModelRecords = Object.values(LOCAL_MODEL_BUNDLES).map((bundle) => ({
+  id: bundle.id,
+  bundle,
+  display: builtinDisplay(bundle)
+}))
+
 export function findBuiltinBundle(id: LocalModelBundleId): BuiltinBundle | undefined {
   return Object.hasOwn(LOCAL_MODEL_BUNDLES, id) ? LOCAL_MODEL_BUNDLES[id as BuiltinLocalModelBundleId] : undefined
 }
@@ -119,7 +163,16 @@ export interface ChatModelRecord {
   id: string
   bundle: ChatBundle
   llmModel: LocalLlmModel
-  display: Pick<LocalModelRelease, 'name' | 'summary' | 'vendor' | 'quant' | 'repoLinks'>
+  display: Pick<
+    LocalModelRelease,
+    'name' | 'summary' | 'vendor' | 'adaptedBy' | 'quant' | 'repoLinks' | 'modelId' | 'format'
+  > & {
+    modelScope?: { repo: string; revision: string }
+    repository?: string
+    revision?: string
+    license?: string
+    files: { relPath: string; sizeBytes: number }[]
+  }
 }
 
 function digest(value: unknown) {
@@ -217,7 +270,24 @@ export function describeChatBundle(bundle: ChatBundle): ChatModelRecord {
   const entry = bundle.release
   const llmModel = { ...localLlmModelFromRelease(entry), ...engineDefinitions[entry.engine].capabilities?.(entry) }
   const { name, summary, vendor, quant, repoLinks } = entry
-  const display = { name, summary, vendor, quant, repoLinks }
+  const sources = entry.files.flatMap((file) => file.sources)
+  const source = sources.find((item) => item.source === 'huggingface')
+  const ms = sources.find((item) => item.source === 'modelscope')
+  const display = {
+    name,
+    summary,
+    vendor,
+    quant,
+    repoLinks,
+    modelId: entry.modelId,
+    format: entry.format,
+    adaptedBy: entry.adaptedBy,
+    modelScope: ms && { repo: ms.repo, revision: ms.revision },
+    repository: source?.repo,
+    revision: source?.revision,
+    license: entry.provenance?.conversion?.license.spdx ?? entry.provenance?.license.spdx,
+    files: entry.files.map(({ relPath, sizeBytes }) => ({ relPath, sizeBytes }))
+  }
 
   return { id: entry.id, bundle, llmModel, display }
 }

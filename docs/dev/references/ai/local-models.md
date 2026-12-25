@@ -509,8 +509,8 @@ Commands use one generic IPC surface (`local_model.*`), addressed by bundle id:
 | `list` | Available and installed models, memory assessments, hardware capacity and available backends. Main refreshes the shared status map in one write. |
 | `get_loaded_models` | Resident model, lifecycle state and observed session details, including any CPU fallback. |
 | `get_status` / `download` / `cancel` / `remove` | That bundle's lifecycle |
-| `get_available_memory` | Available RAM in bytes. While visible, the machine popover samples this value every two seconds without repeating hardware probes or model recommendations. |
-| `get_runtime_info` | Supported inference runtimes and their installation status, plus the ONNX provider available with acceleration enabled |
+| `get_monitor` | The visible Monitor tab samples CPU, GPU, memory, temperature and storage every two seconds. Disk capacity refers to the model volume. Read and write rates cover the system. macOS reports thermal pressure. NPU identity and split placement do not measure utilization. A worker draws up to 30 samples per trend with WebGL, with a sparkline fallback. The chat service retains timings and SDK token counts for its last 30 successful requests in memory. TTFT starts when generation reaches the worker queue and includes cold loads. Non-streaming requests have no first-token measurement. |
+| `get_runtime_info` | Supported inference runtimes, versions and installation status in the Advanced tab, plus the ONNX provider available with acceleration enabled |
 
 Live state is not a second command response or a custom event. `LocalModelService` is the
 only writer of the session-only Shared Cache map `local_model.statuses`; each entry contains
@@ -528,13 +528,26 @@ merging one bundle without replacing the others.
 Settings reads the catalog through SWR using the Registry revision as part of the key.
 Main scans the listed bundles, including hidden ones, and preserves snapshots for active
 operations. A standalone `useLocalModel` consumer requests `get_status` on mount and
-when the bundle ID changes. Both paths read results through Shared Cache. Each row
-selects its own snapshot with `useLocalModelSnapshot`. The list selects only the status
-of each bundle, so progress updates leave unrelated rows and sort order alone.
+when the bundle ID changes. Both paths read results through Shared Cache. The selected chat variant and each non-chat row read their own snapshot with
+`useLocalModelSnapshot`. The list subscribes to status changes and, in Local, membership
+changes. Byte and speed updates leave unrelated entries alone.
+
+Discover groups chat releases by `modelId`. It shows recommended families first and
+falls back to usable families when no recommendation matches. Search covers the catalog,
+including vendor-specific variants. Local shows installations and transfers, including
+resumable files. Selecting a variant changes the bundle targeted by all actions.
+
+The weight repository identifies the publisher. The vendor identifies the original model
+and `adaptedBy` credits the integration for that binding. File sizes exclude the runtime.
+The renderer reads the egress country from RegionService through `system.get_ip_country`.
+It requests ModelScope metadata in China and Hugging Face metadata elsewhere. Statistics
+cover the repository across variants. The overview loads the README at the weight revision
+on that host and falls back to the catalog description offline. The overview and file list
+scroll independently of the controls and model list.
 
 The visible page polls residency every 1.5 seconds, including offline. Loading or releasing
 a model refreshes residency alone. Successful installation changes also refresh the catalog
-and runtime information. Opening advanced hardware details requests runtime information.
+and runtime information. Opening the inference engine menu requests runtime information independently of hardware details.
 A failed catalog refresh keeps the previous list visible and offers a retry.
 
 A runtime-only update checks the runtime catalog for the installed engine and platform, even if the model listing has changed or disappeared. It accepts a newer patch on the same major and minor version line and preserves the installed weights and options. The update requires verified weights.

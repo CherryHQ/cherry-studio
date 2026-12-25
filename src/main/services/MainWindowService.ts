@@ -539,6 +539,7 @@ export class MainWindowService extends BaseService {
       return
     }
 
+    const contents = main.webContents
     let requested = launch === 'foreground'
     let drawable = false
     let presentation: 'hidden' | 'main' | 'error' = 'hidden'
@@ -547,17 +548,24 @@ export class MainWindowService extends BaseService {
 
     const stop = () => {
       clearTimeout(logoTimer)
-      main.webContents.removeListener('did-fail-load', onLoadError)
-      main.webContents.removeListener('preload-error', onPreloadError)
-      this.pendingMainContent = undefined
-      main.off('closed', onClosed)
+      if (this.pendingMainContent?.window === main) {
+        this.pendingMainContent = undefined
+      }
+      // Electron destroys BrowserWindow before emitting 'closed', so webContents getter throws.
+      if (!main.isDestroyed()) {
+        if (!contents.isDestroyed()) {
+          contents.removeListener('did-fail-load', onLoadError)
+          contents.removeListener('preload-error', onPreloadError)
+        }
+        main.off('closed', onClosed)
+      }
     }
     const onClosed = () => {
       stop()
       application.dismissStartupPanel()
     }
     const show = () => {
-      if (presentation !== 'hidden') return
+      if (presentation !== 'hidden' || main.isDestroyed()) return
       presentation = 'main'
       main.show()
     }
@@ -602,8 +610,8 @@ export class MainWindowService extends BaseService {
         return true
       }
     }
-    main.webContents.on('did-fail-load', onLoadError)
-    main.webContents.on('preload-error', onPreloadError)
+    contents.on('did-fail-load', onLoadError)
+    contents.on('preload-error', onPreloadError)
     main.once('closed', onClosed)
     if (application.startupPanel) {
       // Tray launches keep Main hidden, so dismiss the completed upgrade panel before Dock sync.
@@ -873,6 +881,11 @@ export class MainWindowService extends BaseService {
     // No 'closed' handler — WM emits onWindowDestroyedByType which clears this.mainWindow.
   }
 
+  /**
+   * @quirk macos-second-instance-app-focus: Call app.focus({ steal: true }) after showing/focusing an existing macOS main window
+   * @why On macOS, restoring or focusing a BrowserWindow alone does not activate the application when another app is in front
+   * @revisit Permanent macOS AppKit activation behavior; keep unless Electron auto-activates on window.focus()
+   */
   public showMainWindow(initData?: MainWindowInitData) {
     // Lift any close-to-tray override so the Dock icon reappears as the user
     // brings the main window back. Idempotent when the app is not currently

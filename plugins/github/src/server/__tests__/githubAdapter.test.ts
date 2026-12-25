@@ -173,6 +173,16 @@ describe('parseGitHubRemoteUrl', () => {
       owner: 'org',
       repo: 'app'
     })
+    expect(parseGitHubRemoteUrl('https://github.com/CherryHQ/cherry-studio.git/')).toEqual({
+      host: 'github.com',
+      owner: 'CherryHQ',
+      repo: 'cherry-studio'
+    })
+    expect(parseGitHubRemoteUrl('git@github.com:CherryHQ/cherry-studio.git/')).toEqual({
+      host: 'github.com',
+      owner: 'CherryHQ',
+      repo: 'cherry-studio'
+    })
     expect(parseGitHubRemoteUrl('git@gitlab.com:group/project.git')).toBeNull()
     expect(parseGitHubRemoteUrl('https://bitbucket.org/team/repo.git')).toBeNull()
   })
@@ -3341,6 +3351,77 @@ describe('review workflow mutations', () => {
 
     await adapter.setRepoPullRequestState('CherryHQ', 'cherry-studio', 300, 'CLOSED', undefined, 'Superseded')
     expect(calls).toContainEqual(['pr', 'close', '300', '-R', 'CherryHQ/cherry-studio', '--comment', 'Superseded'])
+  })
+
+  it.each([
+    { sourceRemote: 'upstream', expectedRemote: 'upstream' },
+    { sourceRemote: 'missing', expectedRemote: 'origin' },
+    { sourceRemote: 'fork', expectedRemote: 'origin' },
+    { sourceRemote: undefined, expectedRemote: 'origin' }
+  ])('preserves linked-worktree fetch provenance ($sourceRemote)', async ({ sourceRemote, expectedRemote }) => {
+    const { provider } = createMockVcs()
+    vi.mocked(provider.detectRepository).mockResolvedValue({
+      root: '/ws/review',
+      commonDir: '/ws/main/.git',
+      isLinkedWorktree: true,
+      remotes: [
+        { name: 'origin', url: 'https://github.com/CherryHQ/cherry-studio.git/' },
+        { name: 'upstream', url: 'https://github.com/CherryHQ/cherry-studio.git' },
+        { name: 'fork', url: 'https://github.com/other/cherry-studio.git' }
+      ]
+    })
+    const status = await provider.getStatus('/ws/review')
+    vi.mocked(provider.getStatus).mockResolvedValue({
+      ...status,
+      fetchSource: sourceRemote ? { remote: sourceRemote, ref: 'refs/pull/1/head' } : null
+    })
+    const { runner } = createMockGh(() => ({ stdout: '' }))
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    await expect(adapter.matchLocalWorkspaces('CherryHQ', 'cherry-studio', ['/ws/review'])).resolves.toEqual([
+      { path: '/ws/review', remoteName: expectedRemote }
+    ])
+  })
+
+  it('falls back to a matching remote when a linked worktree was fetched from a fork', async () => {
+    const { provider } = createMockVcs()
+    vi.mocked(provider.detectRepository).mockResolvedValue({
+      root: '/ws/review',
+      commonDir: '/ws/main/.git',
+      isLinkedWorktree: true,
+      remotes: [
+        { name: 'origin', url: 'https://github.com/other/cherry-studio.git' },
+        { name: 'upstream', url: 'https://github.com/CherryHQ/cherry-studio.git' }
+      ]
+    })
+    const status = await provider.getStatus('/ws/review')
+    vi.mocked(provider.getStatus).mockResolvedValue({
+      ...status,
+      fetchSource: { remote: 'origin', ref: 'refs/heads/feature' }
+    })
+    const { runner } = createMockGh(() => ({ stdout: '' }))
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    await expect(adapter.matchLocalWorkspaces('CherryHQ', 'cherry-studio', ['/ws/review'])).resolves.toEqual([
+      { path: '/ws/review', remoteName: 'upstream' }
+    ])
+  })
+
+  it('ignores unreadable linked-worktree status when matching remotes', async () => {
+    const { provider } = createMockVcs()
+    vi.mocked(provider.detectRepository).mockResolvedValue({
+      root: '/ws/review',
+      commonDir: '/ws/main/.git',
+      isLinkedWorktree: true,
+      remotes: [{ name: 'origin', url: 'https://github.com/CherryHQ/cherry-studio.git' }]
+    })
+    vi.mocked(provider.getStatus).mockRejectedValue(new Error('corrupt index'))
+    const { runner } = createMockGh(() => ({ stdout: '' }))
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    await expect(adapter.matchLocalWorkspaces('CherryHQ', 'cherry-studio', ['/ws/review'])).resolves.toEqual([
+      { path: '/ws/review', remoteName: 'origin' }
+    ])
   })
 
   it('matches local workspaces by remote URL (preferring origin) and clones missing repos', async () => {

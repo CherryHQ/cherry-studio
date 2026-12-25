@@ -218,6 +218,30 @@ describe('antigravityProtocol', () => {
     expect(bounded?.options[0].label.endsWith('...')).toBe(true)
   })
 
+  it('bounds long question text and option labels without cutting a surrogate pair', () => {
+    const split = permissionQuestion({
+      sessionId: 'session',
+      toolCall: {
+        toolCallId: 'interaction_emoji_split',
+        rawInput: { prompt: `${'q'.repeat(7_996)}😀tail` }
+      },
+      options: [{ optionId: 'emoji-opt-split', name: `${'l'.repeat(508)}😀tail`, kind: 'allow_once' }]
+    })
+    expect(split?.text).toBe(`${'q'.repeat(7_996)}...`)
+    expect(split?.options[0].label).toBe(`${'l'.repeat(508)}...`)
+
+    const intact = permissionQuestion({
+      sessionId: 'session',
+      toolCall: {
+        toolCallId: 'interaction_emoji_intact',
+        rawInput: { prompt: `${'q'.repeat(7_995)}😀tail` }
+      },
+      options: [{ optionId: 'emoji-opt-intact', name: `${'l'.repeat(507)}😀tail`, kind: 'allow_once' }]
+    })
+    expect(intact?.text).toBe(`${'q'.repeat(7_995)}😀...`)
+    expect(intact?.options[0].label).toBe(`${'l'.repeat(507)}😀...`)
+  })
+
   it('assigns structured i18n labels for Yes allow once, Reject once, Cancel, and Never allow ACP options', () => {
     const mapped = mapAcpPermissionOptions([
       { optionId: 'yes-once', name: 'Yes, allow once', kind: 'allow_once' },
@@ -510,6 +534,68 @@ describe('antigravityProtocol', () => {
       rootId
     )
     expect(watchMock).toHaveBeenCalledTimes(1)
+    bridge.close()
+  })
+
+  it('truncates synthetic subagent descriptions without cutting a surrogate pair', () => {
+    const rootId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const splitChildId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const intactChildId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    const notifications: AcpSessionNotification[] = []
+    let parentLines: ((lines: readonly string[]) => void) | undefined
+    const watchTranscript = (sessionId: string, onLines: (lines: readonly string[]) => void) => {
+      if (sessionId === rootId) parentLines = onLines
+      return () => {}
+    }
+    const bridge = new AntigravitySubagentBridge(
+      rootId,
+      (notification) => notifications.push(notification),
+      watchTranscript
+    )
+
+    const splitPrompt = `${'a'.repeat(158)}😀tail`
+    const intactPrompt = `${'a'.repeat(157)}😀tail`
+    bridge.observeUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-split',
+      title: 'Run invoke_subagent',
+      name: 'invoke_subagent',
+      rawInput: { Prompt: splitPrompt, Role: 'Split' }
+    })
+    bridge.observeUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-intact',
+      title: 'Run invoke_subagent',
+      name: 'invoke_subagent',
+      rawInput: { Prompt: intactPrompt, Role: 'Intact' }
+    })
+    parentLines?.([
+      JSON.stringify({
+        type: 'GENERIC',
+        content: `Created the following subagent:\n${JSON.stringify({ conversationId: splitChildId })}`
+      }),
+      JSON.stringify({
+        type: 'GENERIC',
+        content: `Created the following subagent:\n${JSON.stringify({ conversationId: intactChildId })}`
+      })
+    ])
+
+    expect(notifications).toContainEqual({
+      sessionId: rootId,
+      update: expect.objectContaining({
+        sessionUpdate: 'subagent_update',
+        sessionId: splitChildId,
+        description: `${'a'.repeat(158)}…`
+      })
+    })
+    expect(notifications).toContainEqual({
+      sessionId: rootId,
+      update: expect.objectContaining({
+        sessionUpdate: 'subagent_update',
+        sessionId: intactChildId,
+        description: `${'a'.repeat(157)}😀…`
+      })
+    })
     bridge.close()
   })
 

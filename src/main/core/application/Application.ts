@@ -423,6 +423,11 @@ export class Application {
   public relaunch(options?: Electron.RelaunchOptions): void {
     if (isDev || !app.isPackaged) {
       logger.warn('Relaunch is not supported in dev mode. Please restart manually.')
+      /**
+       * @quirk electron-pre-ready-dialog-guard: Guard dev relaunch dialog.showMessageBoxSync with app.isReady(); log and exit cleanly before readiness
+       * @why Electron throws when dialog.showMessageBoxSync is called before app 'ready' during preboot profile-wipe relaunches
+       * @revisit Permanent Electron main-process dialog lifecycle constraint
+       */
       if (app.isReady()) {
         dialog.showMessageBoxSync({
           type: 'info',

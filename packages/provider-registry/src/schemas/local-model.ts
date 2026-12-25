@@ -73,6 +73,7 @@ export const LocalModelReleaseSchema = recommendation
     name: text,
     summary: text.optional(),
     vendor: z.string().optional(),
+    adaptedBy: z.string().optional(),
     quant: z.string().optional(),
     repoLinks: z.array(z.string()).optional(),
     group: z.string().min(1),

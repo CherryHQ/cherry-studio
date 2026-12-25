@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "defaults": {
+    "domainReadmeMaxWords": 1500
+  },
+  "baselines": {}
+}

@@ -185,6 +185,7 @@ export const mainResolveAlias = {
   '@cherrystudio/web-search/providers/deepseek': resolve('packages/web-search/src/providers/deepseek.ts'),
   '@cherrystudio/web-search/providers/desearch': resolve('packages/web-search/src/providers/desearch.ts'),
   '@cherrystudio/web-search/providers/searchapi': resolve('packages/web-search/src/providers/searchapi.ts'),
+  '@cherrystudio/web-search/providers/serpapi': resolve('packages/web-search/src/providers/serpapi.ts'),
   '@cherrystudio/web-search/providers/serpkite': resolve('packages/web-search/src/providers/serpkite.ts'),
   '@cherrystudio/web-search/tools/config': resolve('packages/web-search/src/tools/config.ts'),
   '@cherrystudio/web-search/tools/url-filter': resolve('packages/web-search/src/tools/urlFilter.ts'),
@@ -405,6 +406,11 @@ const allConfigs: UserConfig = {
     },
     build: {
       ...(preloadOutDir ? { outDir: preloadOutDir, emptyOutDir: true } : {}),
+      /**
+       * @quirk electron-sandbox-preload-bundle: Enable isolatedEntries and disable externalization for preload bundles
+       * @why Sandboxed external-site webview preloads cannot require() externalized node_modules (such as zod) or shared chunks at runtime in Electron
+       * @revisit Permanent Electron sandboxed preload restriction; keep verified by preload-sandbox.test.ts
+       */
       externalizeDeps: false,
       isolatedEntries: true,
       minify: isProd ? 'oxc' : false,
@@ -488,6 +494,7 @@ const allConfigs: UserConfig = {
         '@cherrystudio/web-search/providers/deepseek': resolve('packages/web-search/src/providers/deepseek.ts'),
         '@cherrystudio/web-search/providers/desearch': resolve('packages/web-search/src/providers/desearch.ts'),
         '@cherrystudio/web-search/providers/searchapi': resolve('packages/web-search/src/providers/searchapi.ts'),
+        '@cherrystudio/web-search/providers/serpapi': resolve('packages/web-search/src/providers/serpapi.ts'),
         '@cherrystudio/web-search/providers/serpkite': resolve('packages/web-search/src/providers/serpkite.ts'),
         '@cherrystudio/web-search/tools/config': resolve('packages/web-search/src/tools/config.ts'),
         '@cherrystudio/web-search/tools/url-filter': resolve('packages/web-search/src/tools/urlFilter.ts'),

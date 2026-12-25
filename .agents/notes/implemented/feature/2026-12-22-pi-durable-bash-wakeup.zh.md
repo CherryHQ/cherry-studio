@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-仅对符合条件的桌面端 Pi Durable 根线程任务，本决策替代[共享终端契约](../../proposed/architecture/2026-11-14-shared-agent-terminal.md#background-execution-and-retention)和 [Bash 前台等待 AC6](../../proposed/feature/2026-12-22-pi-durable-bash-wait.md#completion) 中禁止任务完成时自动启动模型轮次的规则。只有会话层可以接纳这次续跑。共享终端 AC16 仍然适用，单独停止智能体、重连或管理任务均不会触发新轮次。保留两种计时规则、进程归属和清理行为。新一轮模型执行[续写已有回复](../bug-fix/2026-11-09-agent-background-reply-continuity.md)，由模型判断还有哪些工作要做。
+仅对符合条件的桌面端 Pi Durable 根线程任务，本决策替代[共享终端契约](../../proposed/architecture/2026-11-14-shared-agent-terminal.md#background-execution-and-retention)和 [Bash 前台等待 AC6](../../proposed/feature/2026-12-22-pi-durable-bash-wait.md#completion) 中禁止任务完成时自动启动模型轮次的规则。只有会话层可以接纳这次续跑。共享终端 AC16 仍然适用，单独停止智能体、重连或管理任务均不会触发新轮次。保留两种计时规则、进程归属和清理行为。新一轮模型执行[续写已有回复](../../archived/bug-fix/2026-11-09-agent-background-reply-continuity.md)，由模型判断还有哪些工作要做。
 
 ### 唤醒条件与归属
 

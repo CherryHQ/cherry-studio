@@ -155,6 +155,29 @@ beforeAll(() => {
 })
 
 describe('ToolPartRenderer', () => {
+  it.each(['single-page', 'multi-page'])('shows the saved HTTP reason in %s WebFetch details', async (mode) => {
+    const url = 'https://example.org/moved'
+    const otherUrl = 'https://example.net/manual'
+    const result = 'The requested document could not be retrieved.'
+    const codeText = 'Upstream temporarily unavailable'
+    const legacyOutput = { url, code: 503, codeText, result }
+    const multiPage = mode === 'multi-page'
+    const view = buildView({
+      type: multiPage ? 'tool-web_fetch' : 'tool-WebFetch',
+      toolCallId: 'fetch-http-error',
+      state: 'output-available',
+      input: multiPage ? { urls: [url, otherUrl] } : { url, prompt: 'Summarize the document' },
+      output: multiPage ? [legacyOutput, { url: otherUrl, content: 'Manual extract' }] : legacyOutput
+    })
+
+    render(<ToolPartRenderer view={view} />)
+    await userEvent.setup().click(await screen.findByRole('button', {}, { timeout: 8000 }))
+
+    expect(screen.getByRole('link', { name: /example\.org\/moved.*503/ })).toBeVisible()
+    expect(screen.getByText(result)).toBeVisible()
+    expect(screen.getByText(codeText)).toBeVisible()
+  })
+
   it.each([{ error: 'Provider unavailable', retryable: true }, 'Provider unavailable'])(
     'keeps a batch failure visible once for %j',
     async (output) => {
