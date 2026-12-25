@@ -67,12 +67,9 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
     const warnings = unsupportedOptionWarnings(options, model)
     const localOptions = options.providerOptions?.[LOCAL_LLM_PROVIDER_ID]
     const sessionId = localOptions?.agentSessionId
-    const contextId = localOptions?.agentContextId
     const refusal =
-      !this.utilityTask && typeof sessionId === 'string'
-        ? application
-            .get('AgentSessionRuntimeService')
-            .getInteractionState(sessionId, typeof contextId === 'string' ? contextId : undefined).localToolRefusal
+      !this.utilityTask && (localOptions?.localToolRefusal === 'stop' || localOptions?.localToolRefusal === 'text-only')
+        ? localOptions.localToolRefusal
         : undefined
     // The approval card already records the result. A second inference can contradict a final refusal.
     if (refusal === 'stop' && options.prompt.at(-1)?.role === 'tool') {

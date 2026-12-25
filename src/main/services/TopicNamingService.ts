@@ -193,11 +193,10 @@ export class TopicNamingService {
     topicId: string,
     assistantId: string | undefined,
     userMessageId: string,
-    finalMessage: UIMessage,
-    sourceModelId?: UniqueModelId
+    finalMessage: UIMessage
   ): Promise<void> {
     return trackNamingWrite(`topic:${topicId}`, () =>
-      this.doMaybeRenameFromConversationSummary(topicId, assistantId, userMessageId, finalMessage, sourceModelId)
+      this.doMaybeRenameFromConversationSummary(topicId, assistantId, userMessageId, finalMessage)
     )
   }
 
@@ -205,8 +204,7 @@ export class TopicNamingService {
     topicId: string,
     assistantId: string | undefined,
     userMessageId: string,
-    finalMessage: UIMessage,
-    sourceModelId?: UniqueModelId
+    finalMessage: UIMessage
   ): Promise<void> {
     const enabled = application.get('PreferenceService').get('topic.naming.enabled')
     if (!enabled) return
@@ -233,7 +231,8 @@ export class TopicNamingService {
         }
       ]
 
-      const uniqueModelId = this.resolveNamingModelId(sourceModelId)
+      const parsedModelId = UniqueModelIdSchema.safeParse(userMessage.modelId)
+      const uniqueModelId = this.resolveNamingModelId(parsedModelId.success ? parsedModelId.data : undefined)
       const title = await this.generateSummaryTitle(
         uniqueModelId,
         topicId,
@@ -305,11 +304,10 @@ export class TopicNamingService {
     agentId: string,
     sessionId: string,
     userText: string,
-    finalMessage: UIMessage,
-    sourceModelId?: UniqueModelId
+    finalMessage: UIMessage
   ): Promise<void> {
     return trackNamingWrite(`agent-session:${sessionId}`, () =>
-      this.doMaybeRenameAgentSession(agentId, sessionId, userText, finalMessage, sourceModelId)
+      this.doMaybeRenameAgentSession(agentId, sessionId, userText, finalMessage)
     )
   }
 
@@ -317,8 +315,7 @@ export class TopicNamingService {
     agentId: string,
     sessionId: string,
     userText: string,
-    finalMessage: UIMessage,
-    sourceModelId?: UniqueModelId
+    finalMessage: UIMessage
   ): Promise<void> {
     const enabled = application.get('PreferenceService').get('topic.naming.enabled')
     if (!enabled) return
@@ -330,7 +327,9 @@ export class TopicNamingService {
       if (!session || !session.agentId) return
       if (session.isNameManuallyEdited) return
       if (!canAutoRenameAgentSessionName(session, userText)) return
-      const uniqueModelId = this.resolveNamingModelId(sourceModelId)
+      const uniqueModelId = this.resolveNamingModelId(
+        session.model ?? agentService.getAgent(session.agentId)?.model ?? undefined
+      )
 
       const structuredConversation: StructuredMessage[] = [
         { role: 'user', mainText: cleanMarkdownImages(userText) },

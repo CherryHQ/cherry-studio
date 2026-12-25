@@ -15,9 +15,8 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   const result = mockApplicationFactory()
   const get = result.application.get.getMockImplementation()!
-  const agents = { getInteractionState: vi.fn(() => ({})) }
   result.application.get.mockImplementation((name: string) =>
-    name === 'LlmInferenceService' ? { generate } : name === 'AgentSessionRuntimeService' ? agents : get(name)
+    name === 'LlmInferenceService' ? { generate } : get(name)
   )
   return result
 })
@@ -428,18 +427,13 @@ describe('local-llm language model', () => {
     expect(generate).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['selected', 'recovered'])('stops only the branch with a refused tool (%s)', async (denied) => {
+  it('stops a refused tool continuation without another model call', async () => {
     generate.mockResolvedValue(RESULT)
-    const state = vi.mocked(application.get('AgentSessionRuntimeService').getInteractionState)
-    const interaction = (_sessionId: string, contextId = 'selected') => ({
-      currentTurn: 'interactive' as const,
-      userResponse: 'stream' as const,
-      localToolRefusal: contextId === denied ? ('stop' as const) : undefined
-    })
-    state.mockImplementationOnce(interaction)
-    const continuation = (agentContextId: string) =>
+    const continuation = (localToolRefusal?: 'stop' | 'text-only') =>
       callOptions({
-        providerOptions: { 'local-llm': { agentSessionId: 'active', agentContextId } },
+        providerOptions: {
+          'local-llm': { agentSessionId: 'active', ...(localToolRefusal && { localToolRefusal }) }
+        },
         prompt: [
           { role: 'user', content: [{ type: 'text', text: 'Submit the update for approval' }] },
           {
@@ -459,10 +453,9 @@ describe('local-llm language model', () => {
           }
         ]
       })
-    const parts = await readStream(continuation(denied))
+    const parts = await readStream(continuation('stop'))
     expect(generate).not.toHaveBeenCalled()
-    state.mockImplementationOnce(interaction)
-    await readStream(continuation(denied === 'selected' ? 'recovered' : 'selected'))
+    await readStream(continuation())
     expect(generate).toHaveBeenCalledTimes(1)
     expect(parts.map((part) => part.type)).toEqual(['stream-start', 'finish'])
     expect(parts.at(-1)).toMatchObject({
@@ -473,18 +466,16 @@ describe('local-llm language model', () => {
 
   it('keeps a denial with feedback text-only and restores tools on the next turn', async () => {
     generate.mockResolvedValue(RESULT)
-    vi.mocked(application.get('AgentSessionRuntimeService').getInteractionState).mockReturnValueOnce({
-      currentTurn: 'interactive',
-      userResponse: 'stream',
-      localToolRefusal: 'text-only'
-    })
-    const options = callOptions({
-      providerOptions: { 'local-llm': { agentSessionId: 'active' } },
-      tools: [{ type: 'function', name: 'bash', inputSchema: { type: 'object' } }]
-    })
-    await readStream(options)
+    const options = (localToolRefusal?: 'stop' | 'text-only') =>
+      callOptions({
+        providerOptions: {
+          'local-llm': { agentSessionId: 'active', ...(localToolRefusal && { localToolRefusal }) }
+        },
+        tools: [{ type: 'function', name: 'bash', inputSchema: { type: 'object' } }]
+      })
+    await readStream(options('text-only'))
     expect(generate.mock.calls[0][1].tools).toBeUndefined()
-    await readStream(options)
+    await readStream(options())
     expect(generate.mock.calls[1][1].tools).toHaveLength(1)
   })
 

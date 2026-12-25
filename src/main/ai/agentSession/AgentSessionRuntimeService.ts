@@ -5817,13 +5817,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const userText = extractMessageText(currentTurn.userMessage)
     const afterPersist = currentTurn.shouldAutoName
       ? async (finalMessage: CherryUIMessage) => {
-          await topicNamingService.maybeRenameAgentSession(
-            entry.agentId,
-            entry.sessionId,
-            userText,
-            finalMessage,
-            getProviderModelId(modelId)
-          )
+          await topicNamingService.maybeRenameAgentSession(entry.agentId, entry.sessionId, userText, finalMessage)
         }
       : undefined
     return new PersistenceListener({

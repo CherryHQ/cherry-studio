@@ -2406,6 +2406,68 @@ describe('desktop Pi Durable connection', () => {
     expect(text(events)).toContain('Hello world')
   })
 
+  it.each(['steer', 'followUp'] as const)(
+    'includes managed composer images in a %s submitted during an active turn',
+    async (kind) => {
+      const fileEntryId = uuid()
+      const bytes = await sharp({ create: { width: 16, height: 16, channels: 3, background: '#123456' } })
+        .png()
+        .toBuffer()
+      const content = bytes.toString('base64')
+      const read = vi.fn().mockResolvedValue({ content, mime: 'image/png' })
+      MockApplicationUtils.setService('FileManager', { read })
+      onTestFinished(() => MockApplicationUtils.resetServices())
+      dbh.db
+        .insert(fileEntryTable)
+        .values({
+          id: fileEntryId,
+          origin: 'internal',
+          name: 'sample',
+          ext: 'png',
+          size: bytes.length,
+          cleanupPolicy: 'delete_when_unreferenced'
+        })
+        .run()
+      snapshot.model = { ...snapshot.model, providerId: 'local-llm', inputModalities: ['text', 'image'] }
+      mocks.binding.mockImplementation(async () =>
+        createTestBinding({ model: { ...MODEL, input: ['text', 'image'] }, stream: script.model })
+      )
+      setScript([assistantReply('next answer')])
+      const finish = holdResponse('first answer')
+      const { connection, events } = await connect()
+      await connection.send({ message: message('first') })
+      await expect.poll(() => text(events)).toBe('first answer')
+      const queued = messages.saveMessage({
+        sessionId: input.sessionId,
+        message: {
+          id: uuid(),
+          role: 'user',
+          data: {
+            parts: [
+              { type: 'text', text: 'Queued image' },
+              {
+                type: 'file',
+                mediaType: 'image/png',
+                filename: 'sample.png',
+                url: pathToFileURL(join(directory, 'sample.png')).href,
+                providerMetadata: { cherry: { fileEntryId } }
+              }
+            ]
+          }
+        }
+      })
+      await expect(submitBusy(connection, kind, queued)).resolves.toMatchObject({ status: 'acknowledged' })
+      finish()
+      await done(events)
+      const delivered = script.calls
+        .flatMap((call) => call.messages)
+        .find((item) => JSON.stringify(item.content).includes('Queued image'))
+      expect(delivered?.content).toContainEqual({ type: 'image', mimeType: 'image/png', data: content })
+      expect(JSON.stringify(delivered?.content)).not.toContain('sample.png')
+      expect(read).toHaveBeenCalledTimes(1)
+    }
+  )
+
   function message(text: string) {
     return messages.saveMessage({
       sessionId: input.sessionId,

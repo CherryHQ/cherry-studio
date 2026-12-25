@@ -1,6 +1,7 @@
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 
+import { application } from '@application'
 import { loggerService } from '@logger'
 import { resolveMediaCapabilities } from '@main/ai/messages/messageCapabilities'
 import {
@@ -239,10 +240,13 @@ export async function prepareGatewayMessage(
     ? applyAgentPromptCacheKey(provider, model, extractedProviderOptions, conversationId)
     : extractedProviderOptions
   if (config.agentContext && provider.id === LOCAL_LLM_PROVIDER_ID) {
+    const refusal = application
+      .get('AgentSessionRuntimeService')
+      .getInteractionState(config.agentContext.agentSessionId, config.agentContext.agentContextId).localToolRefusal
     providerOptions[LOCAL_LLM_PROVIDER_ID] = {
       ...providerOptions[LOCAL_LLM_PROVIDER_ID],
       agentSessionId: config.agentContext.agentSessionId,
-      ...(config.agentContext.agentContextId && { agentContextId: config.agentContext.agentContextId })
+      ...(refusal && { localToolRefusal: refusal })
     }
   }
 

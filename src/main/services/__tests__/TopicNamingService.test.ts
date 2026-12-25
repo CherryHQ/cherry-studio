@@ -130,10 +130,16 @@ describe('TopicNamingService', () => {
     const answer = { role: 'assistant', parts: [{ type: 'text', text: 'Local response' }] } as never
     const localModel = 'local-llm::qwen3.5-4b-q4_0' as const
     if (kind === 'agent') {
-      mocks.getSession.mockReturnValue({ id: 'session-1', agentId: 'agent-1', name: '' })
-      await service.maybeRenameAgentSession('agent-1', 'session-1', 'User request', answer, localModel)
+      mocks.getSession.mockReturnValue({ id: 'session-1', agentId: 'agent-1', name: '', model: localModel })
+      await service.maybeRenameAgentSession('agent-1', 'session-1', 'User request', answer)
     } else {
-      await service.maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', answer, localModel)
+      mocks.getMessageById.mockReturnValue({
+        id: 'message-1',
+        role: 'user',
+        modelId: localModel,
+        data: { parts: [{ type: 'text', text: 'Hello there' }] }
+      })
+      await service.maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', answer)
     }
     expect(mocks.generateText).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ uniqueModelId: localModel, utilityTask: true, reasoningEffort: 'none' })

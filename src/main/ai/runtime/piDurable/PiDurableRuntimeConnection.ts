@@ -478,10 +478,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     const stopGeneration = this.stopGeneration
     const expanded = await expandPiSkillPrompt(this.input.sessionId, input.message)
     const snapshot = this.desktop?.snapshot
-    const { message, images } =
-      snapshot && !this.sending && !input.systemReminder
-        ? await localVisionInput(expanded, snapshot.model, snapshot.provider)
-        : { message: expanded, images: [] }
+    const { message, images } = await this.prepareLocalVisionInput(expanded)
     if (this.stopGeneration !== stopGeneration || this.closing) return
     const text = buildAgentUserContent(message)
     const manual = !input.systemReminder && !images.length && isCompactCommand(text)
@@ -605,8 +602,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       (kind: 'steer' | 'follow-up'): NonNullable<AgentRuntimeInput['submit']> =>
       async ({ inputId, message }) => {
         const native = kind === 'steer' ? handle.input.steer.submit : followUp?.submit
-        const prompt = await expandPiSkillPrompt(this.input.sessionId, message)
-        const text = buildAgentUserContent(prompt)
+        const expanded = await expandPiSkillPrompt(this.input.sessionId, message)
+        const text = buildAgentUserContent(expanded)
         if (
           !native ||
           this.closing ||
@@ -622,9 +619,15 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
             inputId,
             error: { operation: kind, code: 'unavailable', message: 'Pi Durable cannot admit this input now' }
           }
+        const { message: prompt, images } = await this.prepareLocalVisionInput(expanded)
+        const acceptedText = buildAgentUserContent(prompt)
         const inputs = kind === 'steer' ? this.steers : this.queued
         inputs.add(inputId)
-        const draft = { inputId, text: wrapSteerReminder(text) }
+        const draft = {
+          inputId,
+          text: wrapSteerReminder(acceptedText),
+          ...(images.length > 0 && { images })
+        }
         const staged = kind === 'follow-up' && messages.isStagedFollowup(this.input.sessionId, inputId)
         if (staged) this.stagedFollowups.add(inputId)
         const submission = staged ? handle.durable.submitStagedFollowup(draft) : native(draft)
@@ -793,6 +796,13 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }
   }
 
+  private async prepareLocalVisionInput(message: AgentRuntimeCommand['message']) {
+    const snapshot = this.desktop?.snapshot
+    return snapshot
+      ? await localVisionInput(message, snapshot.model, snapshot.provider)
+      : { message, images: [] as ImageContent[] }
+  }
+
   private async submit(input: AgentRuntimeCommand, text: string, images: ImageContent[]) {
     const submitted = (async () => {
       const handle = this.handle
@@ -806,7 +816,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         text,
         parts: input.message.data.parts
       })
-      return send(draft, images)
+      return send(images.length > 0 ? { ...draft, images } : draft)
     })()
     this.admission = submitted.catch(() => undefined)
     const result = await submitted
