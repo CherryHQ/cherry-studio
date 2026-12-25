@@ -121,7 +121,7 @@ function splitDotenvBlocks(content: string): DotenvBlock[] {
       if (!closed) blockLines.length = 1
     }
     // Demote to a verbatim line when dotenv itself cannot parse the block.
-    const key = match[1] in parseWithDotenv(blockLines.join('\n')) ? match[1] : null
+    const key = Object.hasOwn(parseWithDotenv(blockLines.join('\n')), match[1]) ? match[1] : null
     blocks.push({ key, lines: blockLines })
   }
   return blocks
