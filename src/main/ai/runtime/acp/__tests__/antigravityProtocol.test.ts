@@ -218,6 +218,30 @@ describe('antigravityProtocol', () => {
     expect(bounded?.options[0].label.endsWith('...')).toBe(true)
   })
 
+  it('bounds long question text and option labels without cutting a surrogate pair', () => {
+    const split = permissionQuestion({
+      sessionId: 'session',
+      toolCall: {
+        toolCallId: 'interaction_emoji_split',
+        rawInput: { prompt: `${'q'.repeat(7_996)}😀tail` }
+      },
+      options: [{ optionId: 'emoji-opt-split', name: `${'l'.repeat(508)}😀tail`, kind: 'allow_once' }]
+    })
+    expect(split?.text).toBe(`${'q'.repeat(7_996)}...`)
+    expect(split?.options[0].label).toBe(`${'l'.repeat(508)}...`)
+
+    const intact = permissionQuestion({
+      sessionId: 'session',
+      toolCall: {
+        toolCallId: 'interaction_emoji_intact',
+        rawInput: { prompt: `${'q'.repeat(7_995)}😀tail` }
+      },
+      options: [{ optionId: 'emoji-opt-intact', name: `${'l'.repeat(507)}😀tail`, kind: 'allow_once' }]
+    })
+    expect(intact?.text).toBe(`${'q'.repeat(7_995)}😀...`)
+    expect(intact?.options[0].label).toBe(`${'l'.repeat(507)}😀...`)
+  })
+
   it('assigns structured i18n labels for Yes allow once, Reject once, Cancel, and Never allow ACP options', () => {
     const mapped = mapAcpPermissionOptions([
       { optionId: 'yes-once', name: 'Yes, allow once', kind: 'allow_once' },
