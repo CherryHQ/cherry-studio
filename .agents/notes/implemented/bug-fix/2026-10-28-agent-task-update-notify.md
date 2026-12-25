@@ -20,7 +20,7 @@ English | [中文](2026-10-28-agent-task-update-notify.zh.md)
 
 ## Consequences
 
-Every committed task write costs one read-model notification; failed writes stay silent. If the enable committed and the classification read also fails (database unavailable), that notification is missed and logged — the same degraded convergence as before for that double-fault case, healed by the next change or remount. After an arm failure the row is enabled but the timer is not installed until startup recovery or the next sync — pre-existing JobManager semantics, unchanged.
+Every committed task write costs one read-model notification; failed writes stay silent. If the enable committed and the classification read also fails (database unavailable), that notification is missed and logged — the same degraded convergence as before for that double-fault case, healed by the next change or remount. After an arm failure the row is enabled but may have no installed timer until [JobManager timer recovery](2026-12-22-job-schedule-timer-recovery.md) succeeds.
 
 ## Verification
 

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-22-job-schedule-timer-recovery.md
+2026-12-22-job-schedule-timer-recovery.md: a27dfc0429001475f06c620a84032a4d5e0d0685
+2026-12-22-job-schedule-timer-recovery.zh.md: 8ecc2a710fe57c2087b6f57071a698c38eaef05c
