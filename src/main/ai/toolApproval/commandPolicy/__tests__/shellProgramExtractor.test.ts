@@ -97,4 +97,11 @@ describe('classifyShellCommandPrograms (tree-sitter Bash + PowerShell)', () => {
     expect(await classify('git commit -m "unterminated')).toBeNull()
     expect(await classify('   ')).toBeNull()
   })
+
+  it('keeps surrogate pairs intact when truncating long command details', async () => {
+    expect(await classify(`oxlint ${'a'.repeat(26)}😀tail`)).toEqual({
+      program: 'oxlint',
+      detail: `${'a'.repeat(26)}…`
+    })
+  })
 })
