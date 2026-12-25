@@ -997,8 +997,8 @@
     }
   ],
   "providers": {
-    "version": "7dc81364b9218131",
-    "count": 71,
+    "version": "4169fb32a6fed551",
+    "count": 72,
     "entries": [
       {
         "id": "cherryin",
@@ -1283,6 +1283,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "neurorouters",
+        "name": "NeuroRouters"
       }
     ]
   },
