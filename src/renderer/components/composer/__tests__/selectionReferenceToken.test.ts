@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { createSelectionReferenceToken } from '@renderer/components/composer/selectionReferenceToken'
+import {
+  createSelectionReferenceToken,
+  formatLineRangeLabel,
+  parseLineCommentTokenTarget
+} from '@renderer/components/composer/selectionReferenceToken'
 import {
   type ExcerptCommentReference,
   type LineCommentReference,
@@ -149,5 +153,65 @@ describe('createSelectionReferenceToken for an excerpt comment without line coor
       '`/Users/dev/workspace/src/app.ts` (diff excerpt)\n```\nconst x = newExpr()\n```\nHandle nullish input here'
     )
     expect(token.promptText).not.toMatch(/app\.ts:\d+/)
+  })
+})
+
+describe('formatLineRangeLabel and parseLineCommentTokenTarget', () => {
+  it('formats single and multi-line ranges including reversed inputs', () => {
+    expect(formatLineRangeLabel(4, 4)).toBe('L4')
+    expect(formatLineRangeLabel(4, 8)).toBe('L4–8')
+    expect(formatLineRangeLabel(8, 4)).toBe('L4–8')
+  })
+
+  it('parses POSIX and Windows line-comment tokens for both single lines and ranges', () => {
+    expect(
+      parseLineCommentTokenTarget({
+        id: 'line-comment:/Users/dev/demo.md:1',
+        kind: 'reference',
+        promptText: '`/Users/dev/demo.md:4-8`\n```\na\n```\nNote'
+      })
+    ).toEqual({ path: '/Users/dev/demo.md', startLine: 4, endLine: 8 })
+
+    expect(
+      parseLineCommentTokenTarget({
+        id: 'line-comment:C:\\Users\\dev\\demo.md:2',
+        kind: 'reference',
+        promptText: '`C:\\Users\\dev\\demo.md:4-8`\n```\na\n```\nNote'
+      })
+    ).toEqual({ path: 'C:\\Users\\dev\\demo.md', startLine: 4, endLine: 8 })
+
+    expect(
+      parseLineCommentTokenTarget({
+        id: 'line-comment:/Users/dev/demo.md:3',
+        kind: 'reference',
+        promptText: '`/Users/dev/demo.md:7`\n```\na\n```\nNote'
+      })
+    ).toEqual({ path: '/Users/dev/demo.md', startLine: 7, endLine: 7 })
+  })
+
+  it('returns null for non-line-comment or malformed tokens', () => {
+    expect(
+      parseLineCommentTokenTarget({
+        id: 'excerpt-comment:/Users/dev/demo.md:1',
+        kind: 'reference',
+        promptText: '`/Users/dev/demo.md` (diff excerpt)\n```\na\n```\nNote'
+      })
+    ).toBeNull()
+
+    expect(
+      parseLineCommentTokenTarget({
+        id: 'line-comment:/Users/dev/demo.md:1',
+        kind: 'file',
+        promptText: '`/Users/dev/demo.md:4-8`\n```\na\n```\nNote'
+      })
+    ).toBeNull()
+
+    expect(
+      parseLineCommentTokenTarget({
+        id: 'line-comment:/Users/dev/demo.md:1',
+        kind: 'reference',
+        promptText: 'not-a-header'
+      })
+    ).toBeNull()
   })
 })

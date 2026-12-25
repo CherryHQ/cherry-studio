@@ -1686,4 +1686,39 @@ describe('ComposerToken', () => {
       expect(editor!.state.selection.empty).toBe(true)
     }
   )
+
+  it('locates a line-comment reference token on click, Enter, and Space when callback is provided', () => {
+    const onLocateFileRange = vi.fn()
+    const lineCommentToken = {
+      id: 'line-comment:/workspace/demo.md:1',
+      kind: 'reference',
+      icon: 'comment',
+      label: 'demo.md · L4–8',
+      description: 'Tighten this paragraph',
+      promptText: '`/workspace/demo.md:4-8`\n```\nline 4\n```\nTighten this paragraph'
+    } as const
+
+    const { rerender } = render(
+      <ComposerToken token={lineCommentToken} readOnly onLocateFileRange={onLocateFileRange} />
+    )
+    const chip = screen.getByRole('link', { name: 'demo.md · L4–8' })
+
+    fireEvent.click(chip)
+    fireEvent.keyDown(chip, { key: 'Enter' })
+    fireEvent.keyDown(chip, { key: ' ' })
+    expect(onLocateFileRange).toHaveBeenCalledTimes(3)
+    expect(onLocateFileRange).toHaveBeenLastCalledWith('/workspace/demo.md', { line: 4, endLine: 8 })
+
+    rerender(<ComposerToken token={lineCommentToken} readOnly />)
+    expect(screen.queryByRole('link', { name: 'demo.md · L4–8' })).toBeNull()
+
+    rerender(
+      <ComposerToken
+        token={{ ...lineCommentToken, id: 'excerpt-comment:/workspace/demo.md:1', promptText: '`/workspace/demo.md`' }}
+        readOnly
+        onLocateFileRange={onLocateFileRange}
+      />
+    )
+    expect(screen.queryByRole('link', { name: 'demo.md · L4–8' })).toBeNull()
+  })
 })
