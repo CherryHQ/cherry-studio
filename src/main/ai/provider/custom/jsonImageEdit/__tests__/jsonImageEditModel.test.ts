@@ -212,7 +212,11 @@ describe('JsonImageEditModel (SenseNova dialect, #21316)', () => {
     // an echoed `image_url` proves nothing about the cause.
     [400, "Invalid value for 'response_format': 'blocked by safety policy'"],
     [422, 'Unprocessable Entity: response_format'],
-    [400, "Unknown parameter: 'response_format' data:image/png;base64,QUJD"]
+    [400, "Unknown parameter: 'response_format' data:image/png;base64,QUJD"],
+    // An unrelated "unsupported"/"unknown" elsewhere in the message must not
+    // qualify either: the qualifier has to be tied to the parameter itself.
+    [400, "Unsupported content: 'response_format' blocked by safety policy"],
+    [422, "'response_format' was rejected: unknown image size"]
   ])('does not retry a paid edit on a generic %s rejection', async (status, message) => {
     const bodies: Array<Record<string, unknown>> = []
     const capturing = new JsonImageEditModel('sensenova-u1.5-fast', {

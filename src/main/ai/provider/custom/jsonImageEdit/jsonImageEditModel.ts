@@ -71,12 +71,24 @@ function hasDefaultResponseFormat(modelId: string): boolean {
  * message here is `getSafeProviderErrorMessage` output (see `postJson`).
  *
  * Edits are stricter than generations: the message must say the parameter
- * itself is unknown/unsupported (not merely mention it, e.g. an invalid-value
- * safety refusal naming `response_format`), and a message echoing an
- * `image_url` data URL never qualifies. A vendor that rejects the parameter
- * as unknown/unsupported refused the request at validation, before any edit
- * ran, so resubmitting without our own injected default cannot double-charge.
+ * itself is unknown/unsupported, with the qualifier tied to `response_format`
+ * (an unknown/unsupported *parameter* naming it, or it being called not
+ * supported/unsupported) — not merely mention it, and not carry an unrelated
+ * "unsupported" elsewhere in the message (e.g. an invalid-value safety
+ * refusal). A message echoing an `image_url` data URL never qualifies. A
+ * vendor that rejects the parameter as unknown/unsupported refused the
+ * request at validation, before any edit ran, so resubmitting without our
+ * own injected default cannot double-charge.
  */
+const RESPONSE_FORMAT = String.raw`response[_\s-]?format`
+const UNKNOWN_PARAMETER_FOR_RESPONSE_FORMAT = new RegExp(
+  String.raw`\b(?:unknown|unrecognized|unexpected|unsupported)\s+(?:parameter|field|key|argument|property)\b[^.]{0,40}?${RESPONSE_FORMAT}\b` +
+    String.raw`|\b${RESPONSE_FORMAT}\b[^.]{0,40}?\b(?:unknown|unrecognized|unexpected|unsupported)\s+(?:parameter|field|key|argument|property)\b` +
+    String.raw`|\b(?:unsupported|unknown|unrecognized)\s+['"]?${RESPONSE_FORMAT}\b` +
+    String.raw`|\b${RESPONSE_FORMAT}['"]?\s*(?::|=)?\s*(?:is\s+)?(?:not\s+(?:supported|allowed)|unsupported|unknown|unrecognized)\b`,
+  'i'
+)
+
 function isResponseFormatRejection(error: unknown, isEdit: boolean): boolean {
   if (!error || typeof error !== 'object' || !('statusCode' in error)) return false
   const { statusCode } = error as { statusCode?: unknown }
@@ -85,10 +97,7 @@ function isResponseFormatRejection(error: unknown, isEdit: boolean): boolean {
   if (!/response[_\s-]?format/i.test(message)) return false
   if (!isEdit) return true
   if (/data:image[^,\s]*;base64,/i.test(message)) return false
-  return (
-    /\b(?:unknown|unsupported|unrecognized|unexpected)\b/i.test(message) ||
-    /\bnot\s+(?:supported|allowed)\b/i.test(message)
-  )
+  return UNKNOWN_PARAMETER_FOR_RESPONSE_FORMAT.test(message)
 }
 
 function imageUsageMetadata(raw: unknown): Record<string, unknown> {
