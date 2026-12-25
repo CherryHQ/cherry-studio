@@ -6,11 +6,8 @@ import type { TimeTrigger } from '@shared/data/api/schemas/jobs'
 
 const logger = loggerService.withContext('SchedulerService')
 
-/**
- * setTimeout clamps delays above 2^31-1 ms to fire (near-)immediately, which
- * would turn a chained interval into a hot loop and a far-future once into an
- * early fire. `validateTrigger` rejects intervals beyond this bound.
- */
+// Node clamps overflowing delays to 1 ms. Bound each once-timer segment
+// and reject intervals that would otherwise turn into a hot loop.
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1
 
 export type ScheduleCallback = () => void | Promise<void>
@@ -36,8 +33,8 @@ interface TimeoutEntry {
  *   - `cron` Triggers are backed by croner instances (pause/resume, timezone
  *     via Intl API, .trigger() for manual fire, `protect: true` blocks
  *     overlapping fires when async callbacks run long).
- *   - `once` Triggers use a single setTimeout that self-removes from the map
- *     before invoking the callback (re-entrant-safe).
+ *   - `once` Triggers chain bounded timeouts until their target date, then
+ *     self-remove before invoking the callback (re-entrant-safe).
  *   - `interval` Triggers use a chained setTimeout — handles slow callbacks
  *     without overlap and unrefs the loop. pause/resume are no-ops for these
  *     (callers should unregister + re-register to "pause"); the method warns.
@@ -68,17 +65,14 @@ export class SchedulerService extends BaseService {
    * through the same Croner construction path as `scheduleCron` (constructed
    * without a callback, so nothing is scheduled; `nextRun()` forces the
    * timezone conversion Croner otherwise defers; `.stop()` is defensive),
-   * surfacing parser errors and rejecting a cron without a future run. Delays
-   * beyond the setTimeout limit are rejected — Node would fire the timer
-   * immediately, turning a chained interval into a hot loop and a far-future
-   * once into an early fire. The once bound only needs to hold at validation
-   * time: the remaining delay shrinks monotonically, so every later re-arm
-   * stays under the limit too.
+   * surfacing parser errors and rejecting a cron without a future run.
+   * Intervals beyond the setTimeout limit are rejected to prevent hot loops.
+   * One-shot dates use bounded timeout segments and have no delay limit.
    *
    * @param trigger - Trigger config to validate
    * @throws The raw Croner / Intl parse error for an invalid cron expression
    *   or unknown timezone; `RangeError` for a cron without a future run or an
-   *   out-of-range interval / once
+   *   out-of-range interval
    */
   validateTrigger(trigger: TimeTrigger): void {
     if (trigger.kind === 'cron') {
@@ -92,9 +86,6 @@ export class SchedulerService extends BaseService {
     }
     if (trigger.kind === 'interval' && trigger.ms > MAX_TIMER_DELAY_MS) {
       throw new RangeError(`interval of ${trigger.ms} ms exceeds the maximum timer delay (${MAX_TIMER_DELAY_MS} ms)`)
-    }
-    if (trigger.kind === 'once' && trigger.at - Date.now() > MAX_TIMER_DELAY_MS) {
-      throw new RangeError(`once trigger is more than ${MAX_TIMER_DELAY_MS} ms in the future`)
     }
   }
 
@@ -254,16 +245,23 @@ export class SchedulerService extends BaseService {
 
   private scheduleOnce(id: string, atMs: number, callback: ScheduleCallback): void {
     const delay = Math.max(0, atMs - Date.now())
-    const handle = setTimeout(async () => {
-      // Self-clean before invoking so a re-entrant registerSchedule(id, ...)
-      // from inside the callback can install a new entry without conflict.
-      this.intervalHandles.delete(id)
-      try {
-        await callback()
-      } catch (err) {
-        logger.error('once-schedule callback error', { id, error: err })
-      }
-    }, delay)
+    const handle = setTimeout(
+      async () => {
+        if (delay > MAX_TIMER_DELAY_MS) {
+          this.scheduleOnce(id, atMs, callback)
+          return
+        }
+        // Self-clean before invoking so a re-entrant registerSchedule(id, ...)
+        // from inside the callback can install a new entry without conflict.
+        this.intervalHandles.delete(id)
+        try {
+          await callback()
+        } catch (err) {
+          logger.error('once-schedule callback error', { id, error: err })
+        }
+      },
+      Math.min(delay, MAX_TIMER_DELAY_MS)
+    )
     handle.unref?.()
     this.intervalHandles.set(id, { handle, kind: 'once', ms: delay, callback, nextRunAt: atMs, running: false })
   }
