@@ -265,6 +265,10 @@ describe('PluginManagerService (SQLite integration)', () => {
         expect(fs.readFileSync(path.join(workspace, 'work.txt'), 'utf8')).toBe('keep')
         expect(fs.existsSync(path.join(data, 'workspaces/disposable.txt'))).toBe(false)
         expect(registry.getRuntime(id)).toEqual({ runtimeState: 'active', generation: 3 })
+        vi.spyOn(registry, 'purgePluginDataDirectory').mockRejectedValueOnce(new Error('busy'))
+        await expect(manager.clearData(id)).rejects.toThrow('busy')
+        expect(provider()).toMatchObject({ id: 'repo' })
+        expect(registry.getRuntime(id)).toEqual({ runtimeState: 'active', generation: 4 })
       }
       await manager.setEnabled(id, false)
       expect(provider()).toBeUndefined()
@@ -430,6 +434,39 @@ describe('PluginManagerService (SQLite integration)', () => {
     const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
     await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
     expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+  })
+
+  it.each([true, false])('allows only retained workspace paths on reinstall (leaf present: %s)', async (present) => {
+    const { id, confirm } = await officialInstall()
+    await confirm()
+    const data = application.getPath('feature.plugins.data', id)
+    writeFile(data, 'workspaces/retained/notes.txt', 'mine')
+    const workspace = fs.realpathSync(path.join(data, 'workspaces', 'retained'))
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    await manager.uninstall(id)
+    if (!present) fs.rmSync(workspace, { recursive: true })
+
+    const reinstall = async () => {
+      const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+      await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    }
+    writeFile(data, 'workspaces/unknown.txt', 'other')
+    await expect(reinstall()).rejects.toThrow('occupied')
+    const unknown = path.join(data, 'workspaces', 'unknown.txt')
+    expect(fs.readFileSync(unknown, 'utf8')).toBe('other')
+    fs.unlinkSync(unknown)
+    if (!present) {
+      const outside = path.join(tempRoot, 'outside')
+      writeFile(outside, 'notes.txt', 'other')
+      fs.symlinkSync(outside, workspace, 'junction')
+      await expect(reinstall()).rejects.toThrow('occupied')
+      fs.unlinkSync(workspace)
+      expect(fs.readFileSync(path.join(outside, 'notes.txt'), 'utf8')).toBe('other')
+    }
+    await reinstall()
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+    if (present) expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    else expect(fs.existsSync(workspace)).toBe(false)
   })
 
   it('keeps protected workspace files through uninstall rollback and cleanup retry', async () => {

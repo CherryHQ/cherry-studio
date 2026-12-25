@@ -672,7 +672,10 @@ export class PluginManagerService extends BaseService {
         throw new Error('Official preview base changed')
       if (existing) {
         if (await readPending(existing)) throw new Error('An official update is already pending')
-      } else if (await this.pathExists(application.getPath('feature.plugins.data', pluginId))) {
+      } else if (
+        (await this.pathExists(application.getPath('feature.plugins.data', pluginId))) &&
+        !(await application.get('PluginRegistryService').hasOnlyProtectedData(pluginId))
+      ) {
         throw new Error('Plugin identity already occupied')
       }
       const { digest } = preview
@@ -1331,9 +1334,12 @@ export class PluginManagerService extends BaseService {
           registry.broadcastStorageCleared({ pluginId, scope: 'data', generation })
           registry.purgePluginCacheDirectory(pluginId)
           await registry.purgePluginDataDirectory(pluginId)
-          await this.activation.enable(existing)
         } finally {
-          this.broadcastOfficial(pluginId)
+          try {
+            await this.activation.enable(existing)
+          } finally {
+            this.broadcastOfficial(pluginId)
+          }
         }
         return
       }

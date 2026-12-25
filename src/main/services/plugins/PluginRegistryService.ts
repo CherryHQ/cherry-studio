@@ -263,6 +263,28 @@ export class PluginRegistryService extends BaseService {
     return protectedPaths
   }
 
+  async hasOnlyProtectedData(pluginId: string): Promise<boolean> {
+    const target = this.pluginDirectory('feature.plugins.data', pluginId)
+    if (!target || !(await fs.promises.lstat(target)).isDirectory()) return false
+    const root = await fs.promises.realpath(target)
+    const protectedPaths = this.getProtectedDataPaths(pluginId).map((item) => {
+      const absolute = path.resolve(item)
+      return absolute.startsWith(target + path.sep) ? path.join(root, path.relative(target, absolute)) : absolute
+    })
+
+    // A removed workspace can leave empty ancestors. Never follow links or claim unrelated siblings.
+    const check = async (dir: string): Promise<boolean> => {
+      if (!protectedPaths.some((item) => item.startsWith(dir + path.sep))) return false
+      for (const entry of await fs.promises.readdir(dir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) return false
+        const child = path.join(dir, entry.name)
+        if (!protectedPaths.includes(child) && !(await check(child))) return false
+      }
+      return true
+    }
+    return check(root)
+  }
+
   async purgePluginDataDirectory(pluginId: string, options?: { requireProtectedPaths: boolean }): Promise<void> {
     const paths = this.getProtectedDataPaths(pluginId)
     if (options?.requireProtectedPaths && !paths.length) throw new Error('Protected plugin paths unavailable')
