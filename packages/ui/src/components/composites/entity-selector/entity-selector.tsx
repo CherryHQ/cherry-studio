@@ -1,4 +1,6 @@
+import { useVirtualizer } from '@tanstack/react-virtual'
 import {
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
   useEffect,
@@ -19,6 +21,29 @@ import type { EntityItemBase, EntitySelectorProps } from './types'
 
 const DEFAULT_MAX_LIST_HEIGHT = 320
 const DEFAULT_WIDTH = 320
+const DEFAULT_ITEM_HEIGHT = 36
+const DEFAULT_OVERSCAN = 8
+
+function getWheelDeltaY(event: WheelEvent, el: HTMLElement) {
+  if (event.deltaMode === 1) return event.deltaY * 16
+  if (event.deltaMode === 2) return event.deltaY * el.clientHeight
+  return event.deltaY
+}
+
+function useModalPopoverWheel(el: HTMLDivElement | null) {
+  // Radix modal Dialogs install react-remove-scroll on body, swallowing wheel events inside portaled popovers.
+  useEffect(() => {
+    if (!el) return
+    const handleWheel = (e: WheelEvent) => {
+      if (el.scrollHeight <= el.clientHeight) return
+      e.preventDefault()
+      e.stopPropagation()
+      el.scrollTop += getWheelDeltaY(e, el)
+    }
+    el.addEventListener('wheel', handleWheel, { passive: false })
+    return () => el.removeEventListener('wheel', handleWheel)
+  }, [el])
+}
 
 export function EntitySelector<T extends EntityItemBase>(props: EntitySelectorProps<T>) {
   const {
@@ -37,7 +62,13 @@ export function EntitySelector<T extends EntityItemBase>(props: EntitySelectorPr
     renderItemContextMenu,
     contextMenuViewportMargin,
     footer,
+    listFooter,
+    listClassName,
     maxListHeight = DEFAULT_MAX_LIST_HEIGHT,
+    virtualize = false,
+    itemHeight = DEFAULT_ITEM_HEIGHT,
+    overscan = DEFAULT_OVERSCAN,
+    onReachEnd,
     emptyState,
     loading,
     loadingState,
@@ -47,6 +78,7 @@ export function EntitySelector<T extends EntityItemBase>(props: EntitySelectorPr
   } = props
   const itemsProp = 'items' in props ? props.items : undefined
   const sectionsProp = 'sections' in props ? props.sections : undefined
+  const isVirtualized = Boolean(virtualize && !sectionsProp)
 
   // Flatten `sections` to a single array for selection/keyboard traversal. Pre-compute each
   // section's offset into the flat list so the render loop can map (sectionIdx, itemIdx) → flat.
@@ -76,7 +108,13 @@ export function EntitySelector<T extends EntityItemBase>(props: EntitySelectorPr
   const ctxMenu = useItemContextMenu()
   const closeContextMenu = ctxMenu.close
   const listboxId = useId()
-  const listRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const [listElement, setListElement] = useState<HTMLDivElement | null>(null)
+  const setListNode = useCallback((node: HTMLDivElement | null) => {
+    listRef.current = node
+    setListElement(node)
+  }, [])
+  useModalPopoverWheel(listElement)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const hasSearch = Boolean(search)
 
@@ -99,20 +137,52 @@ export function EntitySelector<T extends EntityItemBase>(props: EntitySelectorPr
   // ── Keyboard navigation ────────────────────────────────────────────────
   const firstEnabledIndex = useMemo(() => flatItems.findIndex((it) => !it.disabled), [flatItems])
   const [activeIndex, setActiveIndex] = useState<number>(-1)
+  const activeItemIdRef = useRef<string | undefined>(undefined)
+  activeItemIdRef.current = activeIndex >= 0 ? flatItems[activeIndex]?.id : undefined
+  const wasOpenRef = useRef(false)
+  const shouldScrollActiveRef = useRef(false)
 
-  // When the popover opens or items list changes (e.g. search filtering), reset the active row.
-  // Prefer a currently-selected item; otherwise the first enabled row.
-  const initActiveIndex = useCallback(() => {
-    const selectedIdx = flatItems.findIndex((it) => selectedSet.has(it.id) && !it.disabled)
-    setActiveIndex(selectedIdx >= 0 ? selectedIdx : firstEnabledIndex)
-  }, [flatItems, firstEnabledIndex, selectedSet])
+  // When the popover opens or the previously active item disappears (e.g. search filtering),
+  // reset activeIndex. Keep it stable when new pages append so scroll position isn't yanked.
   useEffect(() => {
     if (!open) {
+      wasOpenRef.current = false
+      shouldScrollActiveRef.current = false
       setActiveIndex(-1)
       return
     }
-    initActiveIndex()
-  }, [open, flatItems, firstEnabledIndex, initActiveIndex])
+    const justOpened = !wasOpenRef.current
+    wasOpenRef.current = true
+    if (!justOpened && activeItemIdRef.current !== undefined) {
+      const existingIdx = flatItems.findIndex((it) => it.id === activeItemIdRef.current && !it.disabled)
+      if (existingIdx >= 0) {
+        setActiveIndex(existingIdx)
+        return
+      }
+    }
+    const selectedIdx = flatItems.findIndex((it) => selectedSet.has(it.id) && !it.disabled)
+    if (justOpened && selectedIdx >= 0) shouldScrollActiveRef.current = true
+    setActiveIndex(selectedIdx >= 0 ? selectedIdx : firstEnabledIndex)
+  }, [open, flatItems, firstEnabledIndex, selectedSet])
+
+  const virtualizer = useVirtualizer({
+    count: isVirtualized ? flatItems.length : 0,
+    getScrollElement: () => listElement,
+    estimateSize: () => itemHeight,
+    overscan,
+    enabled: open && isVirtualized
+  })
+
+  const virtualItems = isVirtualized ? virtualizer.getVirtualItems() : []
+  const atVirtualEnd =
+    isVirtualized && flatItems.length > 0 && (virtualItems.at(-1)?.index ?? -1) >= flatItems.length - 1
+  const onReachEndRef = useRef(onReachEnd)
+  onReachEndRef.current = onReachEnd
+  useEffect(() => {
+    if (open && atVirtualEnd) {
+      onReachEndRef.current?.()
+    }
+  }, [open, atVirtualEnd, flatItems.length])
 
   const step = useCallback(
     (from: number, direction: 1 | -1): number => {
@@ -163,23 +233,27 @@ export function EntitySelector<T extends EntityItemBase>(props: EntitySelectorPr
       switch (event.key) {
         case 'ArrowDown': {
           event.preventDefault()
+          shouldScrollActiveRef.current = true
           setActiveIndex((i) => step(i < 0 ? -1 : i, 1))
           return
         }
         case 'ArrowUp': {
           event.preventDefault()
+          shouldScrollActiveRef.current = true
           setActiveIndex((i) => step(i < 0 ? flatItems.length : i, -1))
           return
         }
         case 'Home': {
           if (flatItems.length === 0) return
           event.preventDefault()
+          shouldScrollActiveRef.current = true
           setActiveIndex(step(-1, 1))
           return
         }
         case 'End': {
           if (flatItems.length === 0) return
           event.preventDefault()
+          shouldScrollActiveRef.current = true
           setActiveIndex(step(0, -1))
           return
         }
@@ -196,14 +270,19 @@ export function EntitySelector<T extends EntityItemBase>(props: EntitySelectorPr
     [activeIndex, handleSelectItem, flatItems, step]
   )
 
-  // Keep the active row scrolled into view when activeIndex moves.
+  // Keep the active row scrolled into view when keyboard navigation or initial open moves it.
   useEffect(() => {
-    if (activeIndex < 0) return
+    if (!shouldScrollActiveRef.current || activeIndex < 0) return
+    shouldScrollActiveRef.current = false
+    if (isVirtualized) {
+      virtualizer.scrollToIndex(activeIndex, { align: 'auto' })
+      return
+    }
     const item = flatItems[activeIndex]
     if (!item) return
     const el = listRef.current?.querySelector<HTMLElement>(`[data-option-id="${CSS.escape(item.id)}"]`)
     el?.scrollIntoView({ block: 'nearest' })
-  }, [activeIndex, flatItems])
+  }, [activeIndex, flatItems, isVirtualized, virtualizer])
 
   const activeOptionDomId =
     activeIndex >= 0 && flatItems[activeIndex] ? `${listboxId}-opt-${flatItems[activeIndex].id}` : undefined
@@ -228,9 +307,9 @@ export function EntitySelector<T extends EntityItemBase>(props: EntitySelectorPr
     ...restPopoverContentProps
   } = popoverContentProps ?? {}
 
-  // Closure-based row renderer — used by both flat `items` and `sections` branches so option-row
+  // Closure-based row renderer — used by flat, virtualized, and `sections` branches so option-row
   // plumbing (id, role, keyboard/mouse active state, ctx) stays in one place.
-  const renderOptionRow = (item: T, flatIndex: number) => {
+  const renderOptionRow = (item: T, flatIndex: number, wrapperStyle?: CSSProperties, wrapperClassName?: string) => {
     const isSelected = selectedSet.has(item.id)
     const isActive = flatIndex === activeIndex
     return (
@@ -242,6 +321,8 @@ export function EntitySelector<T extends EntityItemBase>(props: EntitySelectorPr
         aria-disabled={item.disabled || undefined}
         data-option-id={item.id}
         data-active={isActive || undefined}
+        style={wrapperStyle}
+        className={wrapperClassName}
         onMouseEnter={() => {
           if (!item.disabled) setActiveIndex(flatIndex)
         }}>
@@ -331,35 +412,62 @@ export function EntitySelector<T extends EntityItemBase>(props: EntitySelectorPr
             type="auto"
             className="min-h-0 flex-1"
             viewportProps={{
-              ref: listRef,
+              ref: setListNode,
               id: listboxId,
               role: 'listbox',
               'aria-multiselectable': isMultiMode,
               'aria-activedescendant': activeOptionDomId,
               tabIndex: -1,
-              className: 'outline-none'
+              className: 'outline-none',
+              onScroll:
+                !isVirtualized && onReachEnd
+                  ? (e) => {
+                      const target = e.currentTarget
+                      if (target.scrollTop + target.clientHeight >= target.scrollHeight - 16) {
+                        onReachEndRef.current?.()
+                      }
+                    }
+                  : undefined
             }}
             style={{ maxHeight: typeof maxListHeight === 'number' ? `${maxListHeight}px` : maxListHeight }}>
-            {loading
-              ? (loadingState ?? null)
-              : flatItems.length === 0
-                ? (emptyState ?? null)
-                : sectionsProp
-                  ? sectionsProp.map((section, sIdx) => {
-                      if (section.items.length === 0) return null
-                      const offset = sectionOffsets[sIdx] ?? 0
-                      return (
-                        <div key={section.key} role="group">
-                          {section.header != null ? (
-                            <div role="presentation" data-entity-section-header={section.key}>
-                              {section.header}
-                            </div>
-                          ) : null}
-                          {section.items.map((it, itemIdx) => renderOptionRow(it, offset + itemIdx))}
+            <div className={listClassName}>
+              {loading ? (
+                (loadingState ?? null)
+              ) : flatItems.length === 0 ? (
+                (emptyState ?? null)
+              ) : isVirtualized ? (
+                <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
+                  {virtualItems.map(({ index, start, size: height }) => {
+                    const item = flatItems[index]
+                    if (!item) return null
+                    return renderOptionRow(
+                      item,
+                      index,
+                      { height, transform: `translateY(${start}px)` },
+                      'absolute top-0 left-0 w-full'
+                    )
+                  })}
+                </div>
+              ) : sectionsProp ? (
+                sectionsProp.map((section, sIdx) => {
+                  if (section.items.length === 0) return null
+                  const offset = sectionOffsets[sIdx] ?? 0
+                  return (
+                    <div key={section.key} role="group">
+                      {section.header != null ? (
+                        <div role="presentation" data-entity-section-header={section.key}>
+                          {section.header}
                         </div>
-                      )
-                    })
-                  : flatItems.map((it, idx) => renderOptionRow(it, idx))}
+                      ) : null}
+                      {section.items.map((it, itemIdx) => renderOptionRow(it, offset + itemIdx))}
+                    </div>
+                  )
+                })
+              ) : (
+                flatItems.map((it, idx) => renderOptionRow(it, idx))
+              )}
+              {listFooter ?? null}
+            </div>
           </ScrollArea>
 
           {footer ?? null}

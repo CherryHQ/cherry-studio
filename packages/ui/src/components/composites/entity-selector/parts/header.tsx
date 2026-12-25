@@ -41,6 +41,7 @@ export function Header({ search, searchInputRef, showFilterButton, filterActive,
             value={search.value}
             onChange={(e) => search.onChange(e.target.value)}
             placeholder={search.placeholder}
+            aria-label={search.ariaLabel ?? search.placeholder}
             className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/60"
           />
           {filterButton}
