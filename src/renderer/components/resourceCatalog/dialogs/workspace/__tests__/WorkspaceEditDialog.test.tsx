@@ -1,12 +1,14 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import type * as ReactI18next from 'react-i18next'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentWorkspaceSettingsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { usePortalContainer } from '@cherrystudio/ui'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 const { ipcRequestMock, toastErrorMock, toastSuccessMock } = vi.hoisted(() => ({
@@ -80,6 +82,41 @@ describe('WorkspaceEditDialog', () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+  })
+
+  it('keeps official workspace settings and their overlay inside the plugin CSS scope', () => {
+    const pluginId = 'cherry.review'
+    const portal = document.createElement('div')
+    function Settings() {
+      const container = usePortalContainer()
+      return (
+        <>
+          <span>Review mode</span>
+          {createPortal(<span>Review options</span>, container ?? document.body)}
+        </>
+      )
+    }
+    vi.spyOn(uiPluginRegistry, 'getExtensions').mockReturnValue([
+      { pluginId, portal, contribution: { id: 'review', component: Settings } }
+    ])
+
+    render(
+      <WorkspaceEditDialog
+        open
+        initialName="Project"
+        initialIcon={null}
+        workspaceId="project"
+        workspacePath="/repo"
+        onOpenChange={vi.fn()}
+        onSubmit={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText('Review mode').closest('[data-cherry-plugin]')).toHaveAttribute(
+      'data-cherry-plugin',
+      pluginId
+    )
+    expect(portal).toHaveTextContent('Review options')
   })
 
   it('allows a plugin-only change to be saved and keeps the dialog open for a failed save', async () => {

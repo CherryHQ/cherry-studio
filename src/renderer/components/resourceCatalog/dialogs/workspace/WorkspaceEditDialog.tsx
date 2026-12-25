@@ -2,7 +2,6 @@ import { Check, Copy, Folder, FolderOpen } from 'lucide-react'
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import { agentWorkspaceSettingsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
@@ -21,6 +20,7 @@ import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FinderIcon } from '@renderer/components/icons/SvgIcon'
 import { getFileManagerName } from '@renderer/components/OpenTarget'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
+import { PluginSurface } from '@renderer/components/plugins/PluginSurface'
 import { WorkspaceIconPicker } from '@renderer/components/resourceCatalog/WorkspaceIconPicker'
 import { ipcApi } from '@renderer/ipc'
 import { uiPluginRegistry, useUiPluginRegistrySnapshot } from '@renderer/services/plugins/uiPluginRegistry'
@@ -283,14 +283,14 @@ export function WorkspaceEditDialog({
                 const SettingsComponent = entry.contribution.component
                 return (
                   <ErrorBoundary key={`${workspaceId}:${entry.pluginId}:${entry.contribution.id}`}>
-                    <PluginScopeProvider pluginId={entry.pluginId}>
+                    <PluginSurface entry={entry}>
                       <SettingsComponent
                         registerSave={registerSave}
                         workspaceId={workspaceId}
                         workspacePath={trimmedPath}
                         disabled={isSubmitting}
                       />
-                    </PluginScopeProvider>
+                    </PluginSurface>
                   </ErrorBoundary>
                 )
               })}
