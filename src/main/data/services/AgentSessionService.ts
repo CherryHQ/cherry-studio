@@ -1166,8 +1166,10 @@ export class AgentSessionService {
     const agentFilter = query.agentId ? eq(sessionsTable.agentId, query.agentId) : undefined
     const workspaceFilter = query.workspaceId ? eq(sessionsTable.workspaceId, query.workspaceId) : undefined
     const idFilter = query.ids ? inArray(sessionsTable.id, query.ids) : undefined
+    // MAX is NULL without links and 0 when every link is unbound, so a bound conversation keeps its own source:
+    // creating a task from a conversation binds it, and Work hides the scheduled source by default.
     const linkedSource = sql<'scheduled' | 'channel' | null>`CASE
-      WHEN EXISTS (SELECT 1 FROM ${agentTaskConversationTable} WHERE ${agentTaskConversationTable.sessionId} = ${sessionsTable.id}) THEN 'scheduled'
+      WHEN (SELECT MAX(${agentTaskConversationTable.isBound}) FROM ${agentTaskConversationTable} WHERE ${agentTaskConversationTable.sessionId} = ${sessionsTable.id}) = 0 THEN 'scheduled'
       WHEN EXISTS (SELECT 1 FROM ${agentChannelSessionTable} WHERE ${agentChannelSessionTable.sessionId} = ${sessionsTable.id}) THEN 'channel'
     END`
     const taskIdFilter = query.taskId

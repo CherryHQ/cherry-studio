@@ -1,5 +1,21 @@
 # @cherrystudio/provider-registry
 
+## 0.13.0
+
+### Minor Changes
+
+- [#30011](https://github.com/CherryHQ/cherry-studio/pull/30011) [`865eca5`](https://github.com/CherryHQ/cherry-studio/commit/865eca5e6e0e25ecf1ba04b4c40720d8234d7632) Thanks [@DeJeune](https://github.com/DeJeune)! - Support optional platform-specific Ryzen Hybrid Bridge releases in the local model catalog.
+
+## 0.12.1
+
+### Patch Changes
+
+- [#29904](https://github.com/CherryHQ/cherry-studio/pull/29904) [`13f23f6`](https://github.com/CherryHQ/cherry-studio/commit/13f23f6a35976030e5fc5fba43f1579e0ac1c8ea) Thanks [@1lck](https://github.com/1lck)! - Match Linux x64 Radeon 890M (48–95 GB RAM) hosts to the `amd-890m-64g` local model profile.
+
+- [#29906](https://github.com/CherryHQ/cherry-studio/pull/29906) [`7bf3ee7`](https://github.com/CherryHQ/cherry-studio/commit/7bf3ee713d844589258f98506cd1ea6c919949dd) Thanks [@ousugo](https://github.com/ousugo)! - Add Hunyuan 4.1 Flash to the OpenRouter model catalog with vision, tool calling, structured output, and high or disabled reasoning.
+
+- [#29891](https://github.com/CherryHQ/cherry-studio/pull/29891) [`80e91d5`](https://github.com/CherryHQ/cherry-studio/commit/80e91d519b0a5ce61add1721dffce2307974725f) Thanks [@1lck](https://github.com/1lck)! - Ignore inherited property names when resolving image parameter overrides.
+
 ## 0.12.0
 
 ### Minor Changes

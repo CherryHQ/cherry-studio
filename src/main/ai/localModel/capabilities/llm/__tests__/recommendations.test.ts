@@ -173,38 +173,94 @@ describe('matchOfficialProfile', () => {
   })
 })
 
-describe('resolveEffectiveChatFit', () => {
-  it('prefers cloud fit unless raw weights hit physical memory limit, and falls back locally when cloud fit is absent', () => {
-    expect(
-      resolveEffectiveChatFit({
-        cloudFit: 'recommended',
-        localFit: 'unverified',
-        weightBytes: 3_400_000_000,
-        totalMemoryPoolBytes: 34_000_000_000
-      })
-    ).toEqual({ fit: 'recommended', fitSource: 'cloud' })
+it('keeps local limits and allows a more conservative cloud rating', () => {
+  for (const fit of ['unverified', 'runnable', 'not_recommended'] as const) {
+    expect(resolveEffectiveChatFit(fit, 'recommended')).toEqual({ fit, fitSource: 'local' })
+  }
+  expect(resolveEffectiveChatFit('recommended', 'runnable')).toEqual({ fit: 'runnable', fitSource: 'cloud' })
+})
 
-    expect(
-      resolveEffectiveChatFit({
-        cloudFit: 'recommended',
-        localFit: 'not_recommended',
-        weightBytes: 40_000_000_000,
-        totalMemoryPoolBytes: 34_000_000_000
-      })
-    ).toEqual({ fit: 'not_recommended', fitSource: 'cloud' })
+const fits = new Map(bundledLocalModels.models.map((release) => [release.id, 'recommended' as const]))
 
-    expect(
-      resolveEffectiveChatFit({
-        cloudFit: null,
-        localFit: 'runnable',
-        weightBytes: 6_000_000_000,
-        totalMemoryPoolBytes: 34_000_000_000
-      })
-    ).toEqual({ fit: 'runnable', fitSource: 'local' })
-  })
+it('moves only family priority to a better fitting variant, including a supported engine release', () => {
+  const original = bundledLocalModels.models.find((m) => m.id === 'qwen3.5-4b-q4_k_m')!
+  const engine = bundledLocalModels.engineModels!.find(
+    (m) => m.modelId === original.modelId && m.runtime.target === 'linux-x64'
+  )!
+  const preference = {
+    id: original.id,
+    modelId: original.modelId,
+    priority: 1,
+    contextSize: 8192,
+    fit: 'recommended' as const
+  }
+  const catalog = { ...bundledLocalModels, officialProfiles: [{ profileId: 'test', match: {}, models: [preference] }] }
+  const recs = recommendationsFor(
+    BASE_HOST,
+    catalog,
+    new Map([
+      [original.id, 'runnable'],
+      [engine.id, 'recommended']
+    ])
+  )
+  expect(recs.get(original.id)?.priority).toBeUndefined()
+  expect(recs.get(engine.id)).toMatchObject({ priority: 1, contextSize: engine.contextSize })
+  expect(recs.get(engine.id)?.fit).toBeUndefined()
+  const exact = recommendationsFor(
+    BASE_HOST,
+    catalog,
+    new Map([
+      [original.id, 'recommended'],
+      [engine.id, 'recommended']
+    ])
+  )
+  expect(exact.get(original.id)).toMatchObject({ priority: 1, contextSize: 8192 })
+  expect(exact.get(engine.id)?.priority).toBeUndefined()
+})
+
+it('uses the family after removal, skips unknown legacy IDs and never ranks an unusable variant', () => {
+  const profile = {
+    profileId: 'test',
+    match: {},
+    models: [
+      { id: 'removed', modelId: 'qwen3-5-4b', priority: 2 },
+      { id: 'unknown', priority: 1 }
+    ]
+  }
+  const catalog = { ...bundledLocalModels, officialProfiles: [profile] }
+  const id = 'qwen3.5-4b-q4_0'
+  const recs = recommendationsFor(BASE_HOST, catalog, new Map([[id, 'runnable']]))
+  expect(recs.get(id)?.priority).toBe(2)
+  expect(recs.has('removed')).toBe(false)
+  expect(recs.has('unknown')).toBe(false)
+  const blocked = recommendationsFor(
+    BASE_HOST,
+    catalog,
+    new Map([
+      [id, 'unverified'],
+      ['qwen3.5-9b-q4_0', 'recommended']
+    ])
+  )
+  expect([...blocked.values()].some((r) => r.priority !== undefined)).toBe(false)
 })
 
 it('recommends the text-only MiniCPM5 release on a matching offline host', () => {
   const host = { ...BASE_HOST, platform: 'win32', arch: 'x64', gpu: 'Radeon 880M' }
-  expect(recommendationsFor(host, bundledLocalModels).get('minicpm5-15b-a2.5b-q4_k_m')?.fit).toBe('recommended')
+  expect(recommendationsFor(host, bundledLocalModels, fits).get('minicpm5-15b-a2.5b-q4_k_m')?.fit).toBe('recommended')
+})
+
+it('matches amd-890m-64g on linux x64 and prioritizes its top recommendations', () => {
+  const host: RecommendationHost = {
+    platform: 'linux',
+    arch: 'x64',
+    cpu: 'AMD Ryzen AI 9 HX 470 w/ Radeon 890M',
+    gpu: 'Strix [Radeon 880M / 890M]',
+    ramBytes: Math.round(58.49 * GIB),
+    vramBytes: null
+  }
+  expect(matchOfficialProfile(host, bundledLocalModels.officialProfiles)?.profileId).toBe('amd-890m-64g')
+  const recs = recommendationsFor(host, bundledLocalModels, fits)
+  expect(recs.get('qwen3.6-35b-a3b-iq4_xs')).toMatchObject({ fit: 'recommended', priority: 1 })
+  expect(recs.get('qwen3.5-4b-ud-q4_k_xl')).toMatchObject({ fit: 'recommended', priority: 2 })
+  expect(recs.get('lfm2.5-1.2b-q4_k_m')?.priority).toBeUndefined()
 })
