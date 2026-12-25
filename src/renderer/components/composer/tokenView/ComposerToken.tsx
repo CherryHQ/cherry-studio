@@ -35,12 +35,14 @@ import {
   QUOTE_TOOLTIP_CONTENT_CLASS_NAME
 } from '@renderer/components/composer/quoteToken'
 import { parseReplyTokenPromptText } from '@renderer/components/composer/replyToken'
+import { parseLineCommentTokenTarget } from '@renderer/components/composer/selectionReferenceToken'
 import { BracesVariableIcon } from '@renderer/components/icons/BracesVariableIcon'
 import Favicon from '@renderer/components/icons/FallbackFavicon'
 import { ipcApi } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { ImagePreviewService } from '@renderer/services/ImagePreviewService'
 import { COMPOSER_FILE_KIND, type ComposerFileKind } from '@renderer/types/file'
+import type { FileLocation } from '@renderer/types/fileLocation'
 import { formatAttachmentFileSize, readTextFile } from '@renderer/utils/file'
 import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
@@ -140,6 +142,7 @@ export interface ComposerTokenProps {
   onRemove?: () => void
   onEdit?: () => void
   onOpenLink?: (url: string) => void | Promise<void>
+  onLocateFileRange?: (path: string, location: FileLocation) => void
   removeLabel?: string
 }
 
@@ -1105,9 +1108,36 @@ export function KnowledgeComposerToken(props: ComposerTokenProps) {
 }
 
 export function ReferenceComposerToken(props: ComposerTokenProps) {
+  const lineCommentTarget = parseLineCommentTokenTarget(props.token)
+  const locateFileRange =
+    lineCommentTarget && props.onLocateFileRange
+      ? () =>
+          props.onLocateFileRange?.(lineCommentTarget.path, {
+            line: lineCommentTarget.startLine,
+            endLine: lineCommentTarget.endLine
+          })
+      : undefined
   return renderActiveComposerTokenElement({
     ...props,
-    icon: tokenIconByKind.reference
+    icon: tokenIconByKind.reference,
+    className: cn(locateFileRange && 'cursor-pointer hover:underline focus-visible:underline', props.className),
+    interactionProps: locateFileRange
+      ? {
+          role: 'link',
+          tabIndex: 0,
+          'aria-label': props.token.label,
+          onClick: (event) => {
+            stopTokenActionEvent(event)
+            locateFileRange()
+          },
+          onKeyDown: (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            event.stopPropagation()
+            locateFileRange()
+          }
+        }
+      : undefined
   })
 }
 
