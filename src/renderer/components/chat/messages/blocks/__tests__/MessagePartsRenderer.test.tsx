@@ -3103,7 +3103,7 @@ describe('MessagePartsRenderer', () => {
       expect(screen.queryByText('Applying the fix now.')).toBeNull()
     })
 
-    it('folds phase=commentary before phase=final_answer on settlement even without intervening tools', () => {
+    it('keeps phase=commentary visible before phase=final_answer on settlement', () => {
       activateTurn('streaming')
       const agentConfig = {
         ...defaultMessageRenderConfig,
@@ -3130,10 +3130,9 @@ describe('MessagePartsRenderer', () => {
       finishTurn('done')
       rerender(renderPartsTree(parts, msg({ status: 'success' }), {}, agentConfig))
 
-      expect(screen.getAllByTestId('completed-process-trigger')).toHaveLength(1)
-      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByTestId('completed-process-trigger')).toBeNull()
+      expect(screen.getByText('Checking the workflow first.')).toBeVisible()
       expect(screen.getByText('All checks passed.')).toBeVisible()
-      expect(screen.queryByText('Checking the workflow first.')).toBeNull()
     })
 
     it('keeps a consolidated completed group open when the user expanded a child step inside a later live group', () => {
@@ -4484,7 +4483,7 @@ describe('MessagePartsRenderer', () => {
       stop()
     })
 
-    it('breaks addressed same-type sub-folds at commentary text boundaries inside a process group', async () => {
+    it('keeps addressed commentary inline and folds each surrounding tool stretch independently', async () => {
       const ipc = projectionIpc()
       const store = new MessageProjectionService()
       const target = { kind: 'topic', topicId: 'topic-commentary-fold' } as const
@@ -4514,9 +4513,11 @@ describe('MessagePartsRenderer', () => {
         </ProjectionReaderProvider>
       )
 
-      expect(screen.getAllByTestId('tool-subfold-trigger')).toHaveLength(2)
       expect(screen.getByText('Inspecting first module')).toBeVisible()
       expect(screen.getByText('Inspecting second module')).toBeVisible()
+      expect(screen.getAllByTestId('tool-subfold-trigger')).toHaveLength(1)
+      fireEvent.click(screen.getByTestId('completed-process-trigger'))
+      expect(screen.getAllByTestId('tool-subfold-trigger')).toHaveLength(2)
 
       tree.unmount()
       invalidateCachedMessageUiStates(['msg-commentary-fold'])

@@ -408,7 +408,7 @@ it('does not lock an outer mixed process group open when thoughtAutoCollapse tog
   expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
 })
 
-it('separates settled same-type sub-folds across commentary paragraphs while folding same-program Bash and leaving edits flat', async () => {
+it('keeps settled commentary visible while each surrounding tool stretch folds independently', async () => {
   seedShellCommandProgramCache([
     { command: 'git status', result: { program: 'git', detail: 'status' } },
     { command: 'cd /repo && git diff', result: { program: 'git', detail: 'diff' } }
@@ -432,12 +432,16 @@ it('separates settled same-type sub-folds across commentary paragraphs while fol
 
   render(tree(parts, { live: false, keepIntermediateAssistantText: false }))
   expect(screen.getByText('All done.')).toBeVisible()
-  fireEvent.click(screen.getByTestId('completed-process-trigger'))
-
-  expect(await screen.findByText('Checking files and git history.')).toBeVisible()
+  expect(screen.getByText('Checking files and git history.')).toBeVisible()
   expect(screen.getByText('Applying the edit now.')).toBeVisible()
 
-  const subfolds = screen.getAllByTestId('tool-subfold-trigger')
+  const triggers = screen.getAllByTestId('completed-process-trigger')
+  expect(triggers).toHaveLength(2)
+  expect(triggers[0]).toHaveAttribute('aria-expanded', 'false')
+  expect(triggers[1]).toHaveAttribute('aria-expanded', 'false')
+
+  fireEvent.click(triggers[0])
+  const subfolds = await screen.findAllByTestId('tool-subfold-trigger')
   expect(subfolds).toHaveLength(2)
   expect(subfolds[0]).toHaveTextContent(i18n.t('message.tools.digest.readFiles', { count: 2 }))
   expect(subfolds[0]).toHaveTextContent('a.ts, b.ts')
@@ -445,33 +449,11 @@ it('separates settled same-type sub-folds across commentary paragraphs while fol
     i18n.t('message.tools.digest.shellProgramCommands', { program: 'git', count: 2 })
   )
   expect(subfolds[1]).toHaveTextContent('status, diff')
+  expect(screen.queryByText('a.ts', { selector: 'span' })).toBeNull()
+
+  fireEvent.click(screen.getAllByTestId('completed-process-trigger')[1])
   // Edit remains flat and directly visible without a sub-fold.
   expect(screen.getByText('a.ts', { selector: 'span' })).toBeVisible()
-})
-
-it('collapses settled commentary into a single-line disclosure inside the completed process group', async () => {
-  const parts = [
-    {
-      type: 'text',
-      text: '### Inspecting the workflow\nReading the branch and pending stack state before changing anything.',
-      providerMetadata: { cherry: { phase: 'commentary' } }
-    },
-    read
-  ] as CherryMessagePart[]
-
-  render(tree(parts, { live: false, keepIntermediateAssistantText: false }))
-  fireEvent.click(screen.getByTestId('completed-process-trigger'))
-
-  const trigger = await screen.findByTestId('commentary-trigger')
-  expect(trigger).toHaveAttribute('aria-expanded', 'false')
-  expect(trigger).toHaveTextContent('Inspecting the workflow')
-  expect(screen.queryByText('Reading the branch and pending stack state before changing anything.')).toBeNull()
-
-  fireEvent.click(trigger)
-  expect(trigger).toHaveAttribute('aria-expanded', 'true')
-  expect(await screen.findByTestId('commentary-content')).toHaveTextContent(
-    'Reading the branch and pending stack state before changing anything.'
-  )
 })
 
 it('defers addressed shell IPC while live group is collapsed and folds adjacent same-program Bash on expand', async () => {

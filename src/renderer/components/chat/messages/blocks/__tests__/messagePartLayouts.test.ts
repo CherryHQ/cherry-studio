@@ -1081,7 +1081,7 @@ describe('message phase classification', () => {
     ['openai', { openai: { itemId: 'msg_1', phase: 'commentary' } }],
     ['pi textSignature', { pi: { textSignature: JSON.stringify({ v: 1, id: 'msg_1', phase: 'commentary' }) } }]
   ] as const)(
-    'folds %s commentary before final_answer even without an intervening tool call',
+    'keeps %s commentary visible before final_answer even without an intervening tool call',
     (_label, commentaryMeta) => {
       const parts = entries([
         { type: 'text', text: 'Checking config.', providerMetadata: commentaryMeta },
@@ -1089,11 +1089,11 @@ describe('message phase classification', () => {
       ])
 
       expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
-        { kind: 'process', key: 0, entries: [parts[0]] },
+        { kind: 'part', key: 0, entry: parts[0] },
         { kind: 'part', key: 1, entry: parts[1] }
       ])
       expect(projectLiveMessageParts(parts, { keepIntermediateAssistantText: false })).toEqual([
-        { kind: 'process', key: 0, entries: [parts[0]] },
+        { kind: 'part', key: 0, entry: parts[0] },
         { kind: 'part', key: 1, entry: parts[1] }
       ])
       expect(projectLiveMessageParts(parts, { keepIntermediateAssistantText: true })).toEqual([
@@ -1107,13 +1107,13 @@ describe('message phase classification', () => {
     }
   )
 
-  it('keeps commentary-only messages in process and out of simplified results', () => {
+  it('keeps commentary-only messages inline and out of simplified results', () => {
     const parts = entries([
       { type: 'text', text: 'Inspecting workspace.', providerMetadata: { codex: { phase: 'commentary' } } }
     ])
 
     expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
-      { kind: 'process', key: 0, entries: [parts[0]] }
+      { kind: 'part', key: 0, entry: parts[0] }
     ])
     expect(projectResultsOnly(parts, false)).toEqual([])
   })
@@ -1126,7 +1126,7 @@ describe('message phase classification', () => {
     ])
 
     expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
-      { kind: 'process', key: 0, entries: [parts[0]] },
+      { kind: 'part', key: 0, entry: parts[0] },
       { kind: 'part', key: 1, entry: parts[1] },
       { kind: 'part', key: 2, entry: parts[2] }
     ])

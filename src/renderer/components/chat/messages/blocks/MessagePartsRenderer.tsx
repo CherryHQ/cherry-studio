@@ -13,7 +13,6 @@
  */
 import { isDataUIPart, isFileUIPart, isToolUIPart } from 'ai'
 import { maxBy } from 'es-toolkit'
-import { MessageSquare } from 'lucide-react'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
 import React, { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -138,7 +137,7 @@ import {
   projectResultsOnly
 } from './messagePartLayouts'
 import { ToolPartScopeProvider, useMessageParts, useMessagePartsScopeId } from './MessagePartsContext'
-import MessageProcessGroup, { ProcessDisclosure } from './MessageProcessGroup'
+import MessageProcessGroup from './MessageProcessGroup'
 import { type CellRange, PartRange, PartRuns, reconcileResultCells } from './PartRange'
 import PlaceholderBlock, { type PlaceholderStatus } from './PlaceholderBlock'
 import RetryStatusBlock from './RetryStatusBlock'
@@ -421,7 +420,6 @@ interface RenderGroupedEntryOptions {
   onTextPlayoutSettledChange?: (partId: string, settled: boolean) => void
   onTextPartExpandedChange?: (partId: string, expanded: boolean) => void
   reasoningDisplay?: 'content' | 'disclosure'
-  commentaryDisplay?: 'content' | 'disclosure'
   settleActiveTools?: boolean
   settleStreamingReasoning?: boolean
   waitingForInput?: boolean
@@ -1372,44 +1370,6 @@ function groupNestedHistoryEntries(entries: readonly PartEntry[]): NestedHistory
   return result
 }
 
-function getCommentaryEntry(entry: GroupedEntry): PartEntry | undefined {
-  if (Array.isArray(entry)) return undefined
-  return entry.part.type === 'text' && isCommentaryTextPart(entry.part) ? entry : undefined
-}
-
-const CommentaryDisclosure = React.memo(function CommentaryDisclosure({
-  entry,
-  message,
-  options
-}: {
-  entry: PartEntry
-  message: MessageListItem
-  options: RenderGroupedEntryOptions
-}) {
-  const part = entry.part
-  const partId = entry.partId ?? `${message.id}-part-${entry.index}`
-  const text = part.type === 'text' ? (part.text ?? '') : ''
-  const preview = extractMessagePreview(text) ?? text.trim()
-
-  return (
-    <ProcessDisclosure
-      variant="commentary"
-      disclosureKey={`commentary:${partId}`}
-      messageId={message.id}
-      defaultExpanded={false}
-      header={() => (
-        <span
-          data-testid="commentary-header"
-          className="flex min-w-0 items-center gap-1.5 text-[13px] font-normal text-muted-foreground">
-          <MessageSquare aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
-          <span className="min-w-0 truncate">{preview}</span>
-        </span>
-      )}>
-      {() => renderSingleEntry(part, partId, message, false, { ...options, enableAnimation: false })}
-    </ProcessDisclosure>
-  )
-})
-
 function renderNestedHistory(
   entries: readonly PartEntry[],
   message: MessageListItem,
@@ -1417,15 +1377,7 @@ function renderNestedHistory(
 ): React.ReactNode {
   const nested = groupNestedHistoryEntries(entries)
   return nested.map((item) => {
-    if (item.kind === 'content') {
-      if (options.commentaryDisplay === 'disclosure') {
-        const commentary = getCommentaryEntry(item.entry)
-        if (commentary) {
-          return <CommentaryDisclosure key={item.key} entry={commentary} message={message} options={options} />
-        }
-      }
-      return renderGroupedEntry(item.entry, message, false, options)
-    }
+    if (item.kind === 'content') return renderGroupedEntry(item.entry, message, false, options)
     const groups = groupPartEntries(item.entries)
     return (
       <React.Fragment key={item.key}>
@@ -1567,8 +1519,7 @@ function ProcessHistory({
     renderNestedHistory(entries, message, {
       ...options,
       settleStreamingReasoning: !live,
-      settleActiveTools: !running,
-      commentaryDisplay: active ? 'content' : 'disclosure'
+      settleActiveTools: !running
     })
   if (!running && !entries.some((entry) => isPotentiallyVisibleEntry(entry, message.id))) return null
   if (!running && !collapseHistory) return render()
@@ -1584,8 +1535,7 @@ function ProcessHistory({
     ? renderNestedHistory([latestEntry], message, {
         ...options,
         settleStreamingReasoning: !live,
-        settleActiveTools: !running,
-        commentaryDisplay: active ? 'content' : 'disclosure'
+        settleActiveTools: !running
       })
     : null
   return (
@@ -2543,7 +2493,6 @@ function useAddressedMessageParts(
         const report = !!view && isReportArtifactsToolResponse(view)
         const role = classifyMessagePart(part, { keepIntermediateAssistantText })
         const isSubagentMsg = role === 'subagent-message'
-        const isProcessCommentary = !hideProcessDetails && role === 'process' && part.type === 'text'
         const historyKind = getPartHistoryKind(part, report)
         const kind = hideProcessDetails && historyKind === 'process' ? 'content' : historyKind
         const visible = !blank && !report && visiblePart(part, partId)
@@ -2552,7 +2501,7 @@ function useAddressedMessageParts(
           kind,
           !report && role === 'inline',
           tool,
-          isSubagentMsg || isProcessCommentary,
+          isSubagentMsg,
           visible && kind !== 'barrier',
           isBackgroundPart
         )
@@ -2580,10 +2529,7 @@ function useAddressedMessageParts(
             layout: result,
             beforeProcess: ellipsis && part.state !== 'streaming' ? { lastBody: partId } : undefined
           }
-        const meaningful =
-          part.type === 'reasoning' || isToolUIPart(part) || isSubagentMsg || isProcessCommentary
-            ? 'process'
-            : 'content'
+        const meaningful = part.type === 'reasoning' || isToolUIPart(part) || isSubagentMsg ? 'process' : 'content'
         return { layout: result, first: meaningful, last: meaningful }
       }),
     [

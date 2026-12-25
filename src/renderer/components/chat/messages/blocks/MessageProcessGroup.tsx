@@ -239,7 +239,7 @@ export function ProcessDisclosure({
   disclosureKey: string
   messageId?: string
   active?: boolean
-  variant?: 'group' | 'subfold' | 'commentary'
+  variant?: 'group' | 'subfold'
   syncReasoning?: boolean
   defaultExpanded?: boolean
   containsChild?: (leafKey: string) => boolean
@@ -295,8 +295,6 @@ export function ProcessDisclosure({
   }, [active, anchorRef, isExpanded])
 
   const isSubfold = variant === 'subfold'
-  const isCommentary = variant === 'commentary'
-  const isCompact = isSubfold || isCommentary
 
   return (
     <div
@@ -306,11 +304,9 @@ export function ProcessDisclosure({
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false)
       }}
-      data-testid={
-        isCommentary ? 'commentary-disclosure' : isSubfold ? 'tool-subfold' : active ? 'live-tool-group' : undefined
-      }
+      data-testid={isSubfold ? 'tool-subfold' : active ? 'live-tool-group' : undefined}
       className={
-        isCompact ? 'w-full max-w-full' : `message-process w-full max-w-full ${PROCESS_GROUP_SPACING_CLASS_NAME}`
+        isSubfold ? 'w-full max-w-full' : `message-process w-full max-w-full ${PROCESS_GROUP_SPACING_CLASS_NAME}`
       }>
       <Accordion
         type="single"
@@ -320,30 +316,18 @@ export function ProcessDisclosure({
         <AccordionItem value="history" className="border-0 first:border-t-0">
           <AccordionTrigger
             data-testid={
-              isCommentary
-                ? 'commentary-trigger'
-                : isSubfold
-                  ? 'tool-subfold-trigger'
-                  : active
-                    ? 'live-tool-group-header'
-                    : 'completed-process-trigger'
+              isSubfold ? 'tool-subfold-trigger' : active ? 'live-tool-group-header' : 'completed-process-trigger'
             }
-            className={`${PROCESS_TRIGGER_BASE_CLASS_NAME} ${isCompact ? 'min-h-6' : 'min-h-7'}`}>
+            className={`${PROCESS_TRIGGER_BASE_CLASS_NAME} ${isSubfold ? 'min-h-6' : 'min-h-7'}`}>
             {header(isExpanded)}
           </AccordionTrigger>
           {statusNote}
           <AccordionContent
             data-testid={
-              isCommentary
-                ? 'commentary-content'
-                : isSubfold
-                  ? 'tool-subfold-content'
-                  : active
-                    ? 'live-tool-group-content'
-                    : 'tool-history-content'
+              isSubfold ? 'tool-subfold-content' : active ? 'live-tool-group-content' : 'tool-history-content'
             }
             className={
-              isCompact
+              isSubfold
                 ? 'ml-[6.5px] flex min-w-0 flex-col gap-2 border-l border-border/60 pl-3.5 pt-1.5 pb-0.5 text-inherit'
                 : `${PROCESS_CONTENT_CLASS_NAME} px-0 pt-2 pb-0 text-inherit`
             }

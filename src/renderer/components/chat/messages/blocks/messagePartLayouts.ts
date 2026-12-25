@@ -213,7 +213,8 @@ export function classifyMessagePart(
   if (isReportToolPart(part)) return 'report'
   if (isSubagentSessionMessagePart(part)) return 'subagent-message'
   if (isVisibleProcessPart(part)) return 'process'
-  if (isCommentaryTextPart(part)) return options?.keepIntermediateAssistantText ? 'inline' : 'process'
+  // Progress commentary stays visible as prose while the tool stretches around it fold independently.
+  if (isCommentaryTextPart(part)) return 'inline'
   if (readMessagePhase(part) === 'partial_answer') return 'inline'
   if (isInlineLayoutPart(part) || (options?.keepIntermediateAssistantText && part.type === 'text')) return 'inline'
   return 'content'
@@ -256,9 +257,7 @@ function projectOrderedMessageParts(
   inlineResultIntroductions: ReadonlySet<PartEntry>,
   visibleAnswer?: { start: number; end: number }
 ): MessagePartLayoutItem[] {
-  const lastProcessIndex = entries.findLastIndex(
-    ({ part }) => isVisibleProcessPart(part) || (!keepIntermediateAssistantText && isCommentaryTextPart(part))
-  )
+  const lastProcessIndex = entries.findLastIndex(({ part }) => isVisibleProcessPart(part))
   const items: MessagePartLayoutItem[] = []
   let process: PartEntry[] = []
   let inlineValue = false
