@@ -240,6 +240,16 @@ describe('lifecycle', () => {
     verification.resolve(true)
     await stop
     expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[id]).toBeUndefined()
+    if (action === 'stop') {
+      restoreVerifiedFiles.mockResolvedValueOnce(true)
+      onDisk({ [id]: INSTALLED })
+      chatRuntimeDir.mockReturnValue('/models/chat')
+      await service._doInit()
+      await vi.waitFor(() =>
+        expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[id]?.status).toBe('ready')
+      )
+      await service._doStop()
+    }
   })
 
   it('sweeps every bundle on init and keeps going when one sweep fails', async () => {

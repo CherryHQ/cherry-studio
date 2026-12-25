@@ -130,7 +130,7 @@ describe('GGUF installation identity', () => {
     const bundle = await stage('one')
     await storage.commitRelease(bundle)
     const local = storage.bundleFilePath(bundle, bundle.files[0])
-    rmSync(local)
+    renameSync(local, local + '.original')
     const shared = storage.bundleFilePath(bundle, bundle.files[0])
     expect(shared).not.toBe(local)
     mkdirSync(path.dirname(shared), { recursive: true })
