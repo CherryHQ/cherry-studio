@@ -304,6 +304,21 @@
       },
       "default": "./dist/providers/desearch.mjs"
     },
+    "./providers/serpapi": {
+      "react-native": {
+        "types": "./dist/providers/serpapi.d.mts",
+        "default": "./dist/providers/serpapi.mjs"
+      },
+      "import": {
+        "types": "./dist/providers/serpapi.d.mts",
+        "default": "./dist/providers/serpapi.mjs"
+      },
+      "require": {
+        "types": "./dist/providers/serpapi.d.cts",
+        "default": "./dist/providers/serpapi.cjs"
+      },
+      "default": "./dist/providers/serpapi.mjs"
+    },
     "./providers/serpkite": {
       "react-native": {
         "types": "./dist/providers/serpkite.d.mts",
