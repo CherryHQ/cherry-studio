@@ -22,10 +22,16 @@ type Host = OutputFor<'local_model.list'>['host']
 type RuntimeInfo = OutputFor<'local_model.get_runtime_info'>
 const logger = loggerService.withContext('MachineButton')
 const platforms: Record<string, string> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }
-const backends = { metal: 'Metal', cuda: 'CUDA', vulkan: 'Vulkan', cpu: 'CPU', coreml: 'Core ML', directml: 'DirectML' }
+export const backends = {
+  metal: 'Metal',
+  cuda: 'CUDA',
+  vulkan: 'Vulkan',
+  cpu: 'CPU',
+  coreml: 'Core ML',
+  directml: 'DirectML'
+}
 const runtimeNames = {
-  'node-llama-cpp': 'llama.cpp',
-  'llama-server': 'llama-server',
+  'llama-server': 'llama.cpp (llama-server)',
   'onnxruntime-node': 'ONNX Runtime',
   'mlx-node': 'MLX',
   'sherpa-onnx': 'Sherpa-ONNX'
@@ -124,9 +130,11 @@ function Advanced({ host, session }: MachineProps) {
   const id = useId()
   const [enabled, setEnabled] = usePreference('feature.local_model.hardware_acceleration.enabled')
   const { data: info, error, mutate } = useLocalRuntimeInfo()
-  const chatBackends =
-    session?.backend && !host.backends.includes(session.backend) ? [...host.backends, session.backend] : host.backends
-  const hasLlama = info?.runtimes.some((runtime) => runtime.id === 'node-llama-cpp' && runtime.installed)
+  const active = info?.activeChat
+  const chatBackends = host.engines
+    .filter((engine) => engine.status !== 'notApplicable')
+    .map((engine) => engine.backend)
+  if (session?.backend && !chatBackends.includes(session.backend)) chatBackends.push(session.backend)
   const row = (label: string, value: string) => (
     <div className="flex items-baseline justify-between gap-3">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
@@ -139,12 +147,39 @@ function Advanced({ host, session }: MachineProps) {
         {host.cpu && row(t('settings.dependencies.localModels.machine.cpu'), host.cpu)}
         {host.gpu && host.gpu !== host.cpu && row(t('settings.dependencies.localModels.machine.gpu'), host.gpu)}
         {host.npu && row(t('settings.dependencies.localModels.machine.npu'), host.npu)}
-        {(chatBackends.length > 1 || !hasLlama) &&
+        {chatBackends.length > 0 &&
           row(
             t('settings.dependencies.localModels.machine.backend'),
             chatBackends.map((backend) => backends[backend]).join(' · ')
           )}
       </dl>
+      {active && (
+        <dl className="space-y-2 border-t border-border-subtle pt-3 tabular-nums">
+          {row(t('settings.dependencies.localModels.machine.loaded'), active.modelId)}
+          {row(
+            active.engine === 'mlx'
+              ? 'MLX'
+              : active.engine === 'ryzen-hybrid-bridge'
+                ? 'Ryzen Hybrid Bridge'
+                : 'llama.cpp',
+            backends[active.backend]
+          )}
+          {active.effectiveContextSize !== undefined &&
+            row(t('models.detail.context_window'), active.effectiveContextSize.toLocaleString())}
+          {row(t('settings.dependencies.localModels.plan.slots'), String(active.slots))}
+          {active.gpuLayers !== undefined &&
+            row(t('settings.dependencies.localModels.machine.gpuLayers'), String(active.gpuLayers))}
+          {active.firstTokenMs !== undefined &&
+            row(
+              t('settings.dependencies.localModels.machine.firstToken'),
+              active.firstTokenMs < 1000
+                ? active.firstTokenMs + ' ms'
+                : (active.firstTokenMs / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' s'
+            )}
+          {active.tokensPerSecond !== undefined &&
+            row(t('settings.dependencies.localModels.machine.speed'), active.tokensPerSecond + ' tok/s')}
+        </dl>
+      )}
       {error && (
         <Button variant="outline" size="sm" onClick={() => void mutate()}>
           {t('common.retry')}
@@ -188,7 +223,7 @@ export function MachineButton({ host, session }: MachineProps) {
   const [advanced, setAdvanced] = useState(false)
   const brand = host.cpu ? cpuBrand(host.cpu) : host.gpuVendor
   const unified = host.platform === 'darwin' && host.arch === 'arm64'
-  const gpu = host.cpu && host.vram && host.gpu !== host.cpu ? host.gpu : undefined
+  const gpu = host.cpu && !unified && host.gpu !== host.cpu ? host.gpu : undefined
   const name = host.cpu || host.gpu || t('settings.dependencies.localModels.machine.label')
   return (
     <Popover

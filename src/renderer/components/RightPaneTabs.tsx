@@ -2,6 +2,7 @@ import type { TFunction } from 'i18next'
 import { ChevronDown, X } from 'lucide-react'
 import {
   Fragment,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   useLayoutEffect,
@@ -101,6 +102,13 @@ interface RightPaneTabsProps {
 const TAB_SLOT_PX = 116
 const OVERFLOW_BUTTON_PX = 32
 
+function preventTabMiddleClickDefault(event: ReactMouseEvent<HTMLDivElement>): boolean {
+  // Portaled tooltips bubble through React even though they are outside the tab.
+  if (event.button !== 1 || !event.nativeEvent.composedPath().includes(event.currentTarget)) return false
+  event.preventDefault()
+  return true
+}
+
 /** Keeps the active tab visible and moves overflow tabs into the menu; narrow strips may shrink the visible tab. */
 export function fitPaneTabs<T extends { key: string }>(
   tabs: T[],
@@ -192,6 +200,13 @@ export function RightPaneTabs({
               onPointerDown={(event) => {
                 if (event.target instanceof Element && event.target.closest('[data-tab-close]')) return
                 onTabPointerDown?.(tab.key, event)
+              }}
+              onMouseDown={preventTabMiddleClickDefault}
+              onMouseUp={preventTabMiddleClickDefault}
+              onAuxClick={(event) => {
+                if (!preventTabMiddleClickDefault(event)) return
+                event.stopPropagation()
+                onClose(tab.key, false)
               }}
               className={cn(
                 'flex h-7 max-w-48 min-w-0 flex-1 basis-28 items-center gap-1 rounded-md pr-1 pl-2 text-sm transition-[color,background-color] [-webkit-app-region:no-drag]',

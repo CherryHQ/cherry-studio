@@ -31,6 +31,10 @@ export default [
         fit: 'recommended',
         variant: { modelId: 'minicpm5-15b-a2-5b', format: 'gguf', quant: 'Q4_K_M' },
         priority: 3
+      },
+      {
+        fit: 'not_recommended',
+        variant: { modelId: 'gemma-4-12b-it', format: 'gguf', quant: 'Q4_K_M' }
       }
     ],
     profileId: 'amd-880m-32g'
@@ -58,6 +62,12 @@ export default [
         fit: 'recommended',
         variant: { modelId: 'qwen3-5-4b', format: 'gguf', quant: 'UD-Q4_K_XL' },
         priority: 2
+      },
+      {
+        contextSize: 32768,
+        fit: 'recommended',
+        variant: { modelId: 'qwen3-5-9b', format: 'gguf', quant: 'Q4_0' },
+        priority: 3
       }
     ],
     profileId: 'amd-890m-64g'

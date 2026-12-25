@@ -401,6 +401,21 @@ describe('InferenceServiceBase runtime staleness', () => {
     }
   })
 
+  it('returns an obsolete idle allocation before the settings page rechecks free memory', async () => {
+    const profiles = await import('../inferenceAcceleration')
+    let profile = profiles.CPU_LOCAL_INFERENCE_PROFILE
+    definition = { ...definition, resolveRuntimeProfile: () => profile }
+    const { service, adapter } = await createService()
+    const id = 'qwen3-embedding-0.6b'
+    await service.ping()
+    await service.releaseStaleModel(id)
+    profile = profiles.resolveLocalInferenceProfile(true, { platform: 'darwin', arch: 'arm64' })
+    await service.releaseStaleModel('another-model')
+    expect(adapter.spawns[0].child.exited).toBe(false)
+    await service.releaseStaleModel(id)
+    expect(adapter.spawns[0].child.exited).toBe(true)
+  })
+
   it('uses the process definition profile policy for staleness checks', async () => {
     const profiles = await import('../inferenceAcceleration')
     const hardwareProfile = profiles.resolveLocalInferenceProfile(true, { platform: 'darwin', arch: 'arm64' })

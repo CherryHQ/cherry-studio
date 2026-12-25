@@ -68,3 +68,10 @@
     background-color: unset;
   }
 }
+
+@layer utilities {
+  /* Diff chrome shares the code stack so counts and hunk labels match the code they annotate. */
+  .font-code {
+    font-family: var(--code-font-family);
+  }
+}

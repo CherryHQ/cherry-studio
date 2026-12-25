@@ -259,6 +259,39 @@ describe('portable provider contracts', () => {
     expect(result.results.map((item) => item.url)).toEqual(['https://desearch.example/result'])
   })
 
+  it('caps Bocha results at maxResults', async () => {
+    const { client } = setup(bocha, fixture('bocha-response.json'))
+    const result = await client.execute({
+      ...search('bocha'),
+      config: { apiHost: 'https://service.example/proxy', maxResults: 2 }
+    })
+    expect(result.results.map((item) => item.url)).toEqual([
+      'https://bocha.example/result',
+      'https://bocha.example/summary-result'
+    ])
+  })
+
+  it('caps Querit results at maxResults', async () => {
+    const body = JSON.stringify({
+      error_code: 200,
+      error_msg: '',
+      results: {
+        result: [
+          { title: 'Missing URL', snippet: 'Not a usable result' },
+          { title: 'Blank URL', url: '   ' },
+          { title: 'First', url: 'https://querit.example/first', snippet: 'First snippet' },
+          { title: 'Second', url: 'https://querit.example/second', snippet: 'Second snippet' }
+        ]
+      }
+    })
+    const { client } = setup(querit, body)
+    const result = await client.execute({
+      ...search('querit'),
+      config: { apiHost: 'https://service.example/proxy', maxResults: 1 }
+    })
+    expect(result.results.map((item) => item.url)).toEqual(['https://querit.example/first'])
+  })
+
   it('reports a rejected Desearch key as an HTTP error without echoing the key', async () => {
     const { client } = setup(desearch, JSON.stringify({ detail: 'Forbidden' }), 403)
     const error = await client.execute(search('desearch')).catch((caught: unknown) => caught)
@@ -852,6 +885,50 @@ describe('Exa MCP content contracts', () => {
     response.result.isError = true
     const { client } = setup(exaMcp, JSON.stringify(response))
     await expect(client.execute(search('exa-mcp'))).rejects.toMatchObject({
+      kind: 'provider',
+      code: 'provider_error'
+    })
+  })
+
+  it('reports a keyless free-tier rate-limit rejection as missing API key configuration', async () => {
+    const text = 'Free MCP rate limit reached. Sign in with OAuth or add your own Exa API key to continue.'
+    const { client } = setup(exaMcp, JSON.stringify({ result: { isError: true, content: [{ type: 'text', text }] } }))
+    await expect(client.execute({ ...search('exa-mcp'), credentials: undefined })).rejects.toMatchObject({
+      kind: 'configuration',
+      code: 'api_key_missing'
+    })
+  })
+
+  it('reports a keyless free-tier rejection in the JSON-RPC error frame the same way', async () => {
+    const { client } = setup(
+      exaMcp,
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        error: { code: -32000, message: 'Too many requests: the free MCP quota is exhausted. Add an API key.' }
+      })
+    )
+    await expect(client.execute({ ...search('exa-mcp'), credentials: undefined })).rejects.toMatchObject({
+      kind: 'configuration',
+      code: 'api_key_missing'
+    })
+  })
+
+  it('keeps a rate limit retryable when the request carried an API key', async () => {
+    const text = 'Rate limit exceeded for this team. Try again shortly.'
+    const { client } = setup(exaMcp, JSON.stringify({ result: { isError: true, content: [{ type: 'text', text }] } }))
+    await expect(client.execute(search('exa-mcp'))).rejects.toMatchObject({
+      kind: 'provider',
+      code: 'provider_error'
+    })
+  })
+
+  it('keeps unrelated keyless provider failures retryable', async () => {
+    const { client } = setup(
+      exaMcp,
+      JSON.stringify({ result: { isError: true, content: [{ type: 'text', text: 'Upstream service unavailable' }] } })
+    )
+    await expect(client.execute({ ...search('exa-mcp'), credentials: undefined })).rejects.toMatchObject({
       kind: 'provider',
       code: 'provider_error'
     })

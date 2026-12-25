@@ -15,10 +15,15 @@ declare module '../registry' {
 export interface RyzenGenerationRequest extends GenerationRequest {
   engine: typeof id
   template: Extract<LocalModelRelease, { engine: typeof id }>['template']
+  nativeThinkingBudget?: boolean
   runtimePath: string
   runtimeHash: string
   placement: { mode: 'gpu' } | { mode: 'split'; xclbin: string; npuPath: string }
   tempDir: string
+}
+
+function supportsGenerationControls(version: string) {
+  return !['0.1.0', '0.1.1', '0.1.2'].includes(version)
 }
 
 export default {
@@ -32,7 +37,7 @@ export default {
     if (release.engine !== id) throw new Error('Invalid Ryzen release')
     return {
       supportsToolChoice: release.functionCall,
-      ...(!['0.1.0', '0.1.1', '0.1.2'].includes(release.runtime.version) && { supportsGenerationControls: true })
+      ...(supportsGenerationControls(release.runtime.version) && { supportsGenerationControls: true })
     }
   },
   prepare: ({ bundle, request, archive, target }): RyzenGenerationRequest => {
@@ -43,6 +48,7 @@ export default {
       engine: release.engine,
       ...archive(),
       template: release.template,
+      nativeThinkingBudget: supportsGenerationControls(release.runtime.version),
       placement:
         target.placement === 'split' && release.xclbin
           ? { mode: 'split', xclbin: release.xclbin, npuPath: path.join(path.dirname(request.modelPath), 'npu') }

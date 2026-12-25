@@ -85,6 +85,39 @@ it('falls back from unknown category IDs and versions allocation changes', () =>
   expect(disabled.revision).not.toBe(normalizeContextUsage(native, 1000000).revision)
 })
 
+it.each(['__proto__', 'constructor', 'toString'])(
+  'treats inherited category ID %s as unknown and falls back to the category name',
+  (inheritedId) => {
+    const usage = normalizeContextUsage(
+      {
+        ...native,
+        categories: [
+          {
+            id: inheritedId as SDKControlGetContextUsageResponse['categories'][number]['id'],
+            name: 'Messages',
+            kind: 'used',
+            tokens: 34087,
+            color: ''
+          }
+        ]
+      },
+      1000000
+    )
+    expect(usage.breakdown?.categories[0]).toMatchObject({ id: 'messages', key: 'messages' })
+  }
+)
+
+it.each(['__proto__', 'constructor', 'toString'])('treats inherited category name %s as unknown', (inheritedName) => {
+  const usage = normalizeContextUsage(
+    {
+      ...native,
+      categories: [{ name: inheritedName, kind: 'used', tokens: 34087, color: '' }]
+    },
+    1000000
+  )
+  expect(usage.breakdown?.categories[0]).toMatchObject({ id: inheritedName, key: 'other' })
+})
+
 it('keeps the full window and used count when the output reservation changes', async () => {
   const reading = { ...native, rawMaxTokens: 131461 }
   const test = await wireFixture({

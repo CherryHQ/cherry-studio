@@ -646,6 +646,24 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       await new Promise(requestAnimationFrame)
       expect(files).not.toHaveFocus()
     })
+
+    it('closes the middle-clicked tab without activating it', async () => {
+      const { user, pane } = await openFilesAndNewTab()
+      const files = pane.getByRole('tab', { name: 'Files', selected: false })
+      const newTab = pane.getByRole('tab', { name: 'New tab', selected: true })
+
+      await user.pointer({ target: files, keys: '[MouseMiddle]' })
+
+      expect(files).not.toBeInTheDocument()
+      expect(newTab).toHaveAttribute('aria-selected', 'true')
+
+      await user.pointer({ target: newTab, keys: '[MouseMiddle]' })
+
+      expect(newTab).not.toBeInTheDocument()
+      expect(
+        screen.getByTestId(group === 'right' ? 'agent-workbench-toggle' : 'agent-workbench-bottom-toggle')
+      ).toHaveAttribute('aria-pressed', 'false')
+    })
   })
 
   it('AC2: zero-tab launcher uses unified header without Back; + opens closable New tab; original tab/close return; terminal menu creates new terminal; More omits stale cleanup', async () => {

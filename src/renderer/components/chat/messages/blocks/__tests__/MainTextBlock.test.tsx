@@ -409,9 +409,10 @@ describe('MainTextBlock', () => {
       const markdown = getRenderedMarkdown()!
       expect(markdown).toBeInTheDocument()
 
-      expect(markdown).toHaveTextContent('Quote')
+      expect(markdown).toHaveTextContent('quoted line')
       expect(markdown).toHaveTextContent('Reply')
       expect(markdown).not.toHaveTextContent('> quoted line')
+      expect(markdown).not.toHaveTextContent('Quote')
       expect(markdown.querySelector('[data-composer-token-kind="quote"]')).toBeInTheDocument()
     })
 
@@ -472,6 +473,40 @@ describe('MainTextBlock', () => {
 
       expect(screen.getByTestId('composer-message-token-tooltip-content')).toHaveTextContent('Selected message text')
       expect(screen.getByTestId('composer-message-token-tooltip-content')).not.toHaveTextContent('<blockquote>')
+    })
+
+    it('should render a reply token as one chip with its quote and reply preview', () => {
+      mockRenderConfig.renderInputMessageAsMarkdown = true
+      const promptText = '<blockquote>\n\nSelected message text\n</blockquote>\nMy reply'
+      renderMainTextBlock({
+        content: promptText,
+        role: 'user',
+        composer: {
+          version: 1,
+          tokens: [
+            {
+              id: 'reply-1',
+              kind: 'reply',
+              label: 'Reply',
+              description: 'Selected message text',
+              index: 0,
+              textOffset: 0,
+              promptText
+            }
+          ]
+        }
+      })
+
+      const chip = screen
+        .getByText('My reply', { selector: '[data-composer-token-preview="reply"]' })
+        .closest('[data-composer-token-kind="reply"]')
+      expect(chip).toBeInTheDocument()
+      expect(chip).not.toHaveTextContent('Selected message text')
+      expect(chip).not.toHaveTextContent('Reply')
+      const tooltip = screen.getByTestId('composer-message-token-tooltip-content')
+      expect(tooltip).toHaveTextContent('Selected message text')
+      expect(tooltip).toHaveTextContent('My reply')
+      expect(tooltip).not.toHaveTextContent('<blockquote>')
     })
 
     it('should render stale quote composer metadata as plain text in markdown mode', () => {

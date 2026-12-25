@@ -432,6 +432,26 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     await expect(pending).resolves.toBeUndefined()
   })
 
+  it('prevents a local model from continuing a refused write through an automatic shell call', async () => {
+    let denied = true
+    const { handler, emitted } = buildGate({
+      getPermissionMode: () => 'auto',
+      getInteractionState: () => ({
+        currentTurn: 'interactive',
+        userResponse: 'stream',
+        localToolRefusal: denied ? 'stop' : undefined
+      })
+    })
+    const command = toolEvent('bash', { command: 'echo 13 > output.txt' })
+    await expect(handler(command, extCtx)).resolves.toMatchObject({
+      block: true,
+      reason: expect.stringContaining('declined')
+    })
+    expect(emitted).toHaveLength(0)
+    denied = false
+    await expect(handler(toolEvent('read', { path: '.' }), extCtx)).resolves.toBeUndefined()
+  })
+
   it('blocks with the reason when the approval is denied', async () => {
     const { handler, emitted } = buildGate()
     const pending = handler(toolEvent('bash', { command: 'ls' }), extCtx)

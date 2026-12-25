@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useRightPanelPresentationMaximized } from '@renderer/components/chat/panes/Shell'
 import type { ComposerContextValue } from '@renderer/components/composer/ComposerContext'
 import ConversationComposerSlot from '@renderer/components/composer/ConversationComposerSlot'
+import type { QueuedSessionDeliveryItem } from '@renderer/components/composer/queuedSessionDeliveries'
 import AgentComposer, {
   type AgentComposerLaunchOptions,
   MissingAgentHomeComposer
@@ -34,7 +35,12 @@ interface AgentComposerSlotProps {
   sendMessage: AgentChatRuntimeState['sendMessage']
   stop: AgentChatRuntimeState['stop']
   isStreaming: boolean
-  messages?: readonly CherryUIMessage[]
+  /** The latest reply failed at another provider in a way a subscription model can get past. */
+  suggestSubscriptionModel?: boolean
+  /** Accepted cross-Session deliveries waiting for the target Session to go idle. */
+  queuedSessionDeliveries?: readonly QueuedSessionDeliveryItem[]
+  /** Conversation messages for prompt suggestion; omitted while a reply streams. */
+  promptSuggestionMessages?: readonly CherryUIMessage[]
   sendDisabled: boolean
   onAgentChange?: (agentId: string | null) => void | Promise<void>
   agentChanging?: boolean
@@ -63,7 +69,9 @@ function AgentComposerSlot({
   sendMessage,
   stop,
   isStreaming,
-  messages,
+  suggestSubscriptionModel,
+  queuedSessionDeliveries,
+  promptSuggestionMessages,
   sendDisabled,
   onAgentChange,
   agentChanging,
@@ -184,7 +192,9 @@ function AgentComposerSlot({
         sendMessage={isEditing ? (isQueuedEdit ? saveQueuedEdit : resendEditedMessage) : sendMessage}
         stop={stop}
         isStreaming={!isEditing && isStreaming}
-        messages={isEditing ? undefined : messages}
+        suggestSubscriptionModel={!isEditing && suggestSubscriptionModel}
+        queuedSessionDeliveries={isEditing ? undefined : queuedSessionDeliveries}
+        promptSuggestionMessages={isEditing ? undefined : promptSuggestionMessages}
         sendDisabled={binary.blocked || sendDisabled || (isEditing && !isQueuedEdit && (isStreaming || editBusy))}
         onCreateEmptySession={isEditing ? undefined : onCreateEmptySession}
         compactWhenSingleLine={compactWhenSingleLine}

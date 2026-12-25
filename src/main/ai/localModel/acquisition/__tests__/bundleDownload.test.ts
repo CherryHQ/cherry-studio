@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -181,4 +182,68 @@ it('passes catalog sizeBytes for qwen3-embedding-0.6b weights so range resume is
   await expect(downloadBundleFiles(embedding, [weights], options())).rejects.toThrow(/HTTP 503/)
   const ranges = fetchMock.mock.calls.map(([, init]) => new Headers(init?.headers).get('range'))
   expect(ranges).toContain('bytes=0-8388607')
+})
+
+const release =
+  'https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v0.1.2/ryzen-hybrid-bridge-linux-x64.tgz'
+const api = 'https://api.github.com/repos/lianshuang-photo/ryzen-hybrid-bridge/releases'
+const runtime: BundleFile = {
+  key: 'runtime',
+  relPath: 'runtime.tgz',
+  urls: [release],
+  sizeBytes: bytes.length,
+  minBytes: bytes.length,
+  weight: 1,
+  sha256: digest(bytes)
+}
+
+function mockReleaseRedirect(location: string) {
+  fetchMock.mockRejectedValueOnce(new Error('net::ERR_TIMED_OUT')).mockResolvedValueOnce(
+    Response.json({
+      assets: [
+        {
+          id: 934131930,
+          name: 'ryzen-hybrid-bridge-linux-x64.tgz',
+          size: bytes.length,
+          digest: 'sha256:' + digest(bytes)
+        }
+      ]
+    })
+  )
+  const request = Object.assign(new EventEmitter(), {
+    abort: vi.fn(),
+    end: (): void => {
+      request.emit('redirect', 302, 'GET', location)
+    }
+  })
+  vi.mocked(net.request).mockReturnValueOnce(request as unknown as ReturnType<typeof net.request>)
+}
+
+it('uses the pinned GitHub release asset after a runtime timeout', async () => {
+  const cdn = 'https://release-assets.githubusercontent.com/file?sig=private'
+  mockReleaseRedirect(cdn)
+  await downloadBundleFiles(BUNDLE, [runtime], options())
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([release, api + '/tags/v0.1.2', cdn])
+  expect(net.request).toHaveBeenCalledWith(
+    expect.objectContaining({
+      url: api + '/assets/934131930',
+      credentials: 'omit',
+      headers: { Accept: 'application/octet-stream' }
+    })
+  )
+  expect(readFileSync(path.join(installDir, runtime.relPath), 'utf8')).toBe(bytes)
+})
+
+it('rejects a redirect outside the GitHub asset CDN before fetching it', async () => {
+  mockReleaseRedirect('https://release-assets.githubusercontent.com.example.org/file?sig=private')
+  await expect(downloadBundleFiles(BUNDLE, [runtime], options())).rejects.toThrow(/api.github.com/)
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
+it('verifies the redirected content without exposing signed query parameters in diagnostics', async () => {
+  mockReleaseRedirect('https://release-assets.githubusercontent.com/file?sig=private')
+  fetchMock.mockResolvedValueOnce(new Response('bad'))
+  const download = downloadBundleFiles(BUNDLE, [runtime], options())
+  await expect(download).rejects.toThrow(/sha256 mismatch/)
+  await expect(download).rejects.not.toThrow(/private/)
 })

@@ -184,21 +184,25 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
   const [searchText, setSearchText] = useState('')
   const deferredSearchText = useDeferredValue(searchText)
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
-  const catalogIdsRef = useRef<Set<string>>(new Set())
-  catalogIdsRef.current = useMemo(() => new Set(catalog.map((item) => item.id)), [catalog])
+  const pendingCatalogReadsRef = useRef(new Map<string, symbol>())
 
   useIpcOn('plugin.state_changed', (summary) => {
+    if (rawCatalog === undefined) {
+      void refresh()
+      return
+    }
     if (summary.installState === 'uninstalled') {
+      pendingCatalogReadsRef.current.delete(summary.id)
       removePlugin(summary.id)
       return
     }
-    if (catalogIdsRef.current.has(summary.id)) {
-      patchPlugin(summary.id, summary)
-      return
-    }
+    patchPlugin(summary.id, summary)
+    const request = Symbol()
+    pendingCatalogReadsRef.current.set(summary.id, request)
     void ipcApi
       .request('plugin.get', { pluginId: summary.id })
       .then((item) => {
+        if (pendingCatalogReadsRef.current.get(summary.id) !== request) return
         if (!item) {
           void refresh()
           return
@@ -206,7 +210,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
         upsertPlugin(item)
       })
       .catch(() => {
-        void refresh()
+        if (pendingCatalogReadsRef.current.get(summary.id) === request) void refresh()
       })
   })
 
