@@ -900,6 +900,9 @@ export function Monitor({
             plot={data?.cpu !== undefined && plot('cpu', 'text-chart-1')}>
             <Facts
               items={[
+                ...(data?.modelMetrics?.cpu !== undefined
+                  ? [[t('common.model'), pct(data.modelMetrics.cpu)] as [string, string]]
+                  : []),
                 [t('settings.dependencies.localModels.machine.user'), pct(data?.cpuUser)],
                 [t('settings.dependencies.localModels.machine.system'), pct(data?.cpuSystem)],
                 [
@@ -917,9 +920,12 @@ export function Monitor({
               hint={data?.gpuTemp !== undefined ? degrees(data.gpuTemp) : host.gpu !== name ? host.gpu : undefined}
               value={pct(data?.gpu)}
               plot={data?.gpu !== undefined && plot('gpu', 'text-chart-5')}>
-              {gpuValues.length > 0 && (
+              {(gpuValues.length > 0 || data?.modelMetrics?.gpu !== undefined) && (
                 <Facts
                   items={[
+                    ...(data?.modelMetrics?.gpu !== undefined
+                      ? [[t('common.model'), pct(data.modelMetrics.gpu)] as [string, string]]
+                      : []),
                     ...(data?.gpuBytes !== undefined
                       ? [
                           [t('settings.dependencies.localModels.machine.ram'), formatFileSize(data.gpuBytes)] as [
@@ -928,11 +934,18 @@ export function Monitor({
                           ]
                         ]
                       : []),
-                    [
-                      t('settings.dependencies.localModels.machine.average'),
-                      pct(gpuValues.reduce((a, b) => a + b, 0) / gpuValues.length)
-                    ],
-                    [t('settings.dependencies.localModels.machine.peak'), pct(Math.max(...gpuValues))]
+                    ...(gpuValues.length > 0
+                      ? [
+                          [
+                            t('settings.dependencies.localModels.machine.average'),
+                            pct(gpuValues.reduce((a, b) => a + b, 0) / gpuValues.length)
+                          ] as [string, string],
+                          [t('settings.dependencies.localModels.machine.peak'), pct(Math.max(...gpuValues))] as [
+                            string,
+                            string
+                          ]
+                        ]
+                      : [])
                   ]}
                 />
               )}
@@ -961,7 +974,14 @@ export function Monitor({
             plot={free !== undefined && plot('availableBytes', 'text-chart-4')}>
             {free !== undefined && (
               <>
-                <Facts items={[[ramLabel, formatFileSize(free)]]} />
+                <Facts
+                  items={[
+                    ...(data?.modelMetrics?.memoryBytes !== undefined
+                      ? [[t('common.model'), formatFileSize(data.modelMetrics.memoryBytes)] as [string, string]]
+                      : []),
+                    [ramLabel, formatFileSize(free)]
+                  ]}
+                />
                 <Progress
                   aria-label={ramLabel}
                   className="sr-only"

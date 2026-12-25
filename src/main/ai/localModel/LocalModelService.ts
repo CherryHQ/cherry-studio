@@ -70,6 +70,7 @@ import {
   type InstallationInterruption
 } from './installation/modelResources'
 import { runtimeArtifactManager } from './installation/RuntimeArtifactManager'
+import { inferenceMetricsService } from './metrics/InferenceMetricsService'
 import { resolveChatPlan } from './runtime/executionPlan'
 import { resolveLocalInferenceProfile } from './runtime/inferenceAcceleration'
 import { requiredArtifacts } from './runtime/modelRuntime'
@@ -265,6 +266,7 @@ export class LocalModelService extends BaseService {
   }
 
   protected async onStop(): Promise<void> {
+    inferenceMetricsService.stop()
     await Promise.allSettled(
       Array.from(this.operations.values(), async (operation) => {
         if (operation.phase === 'removing') await operation.promise
@@ -585,8 +587,10 @@ export class LocalModelService extends BaseService {
 
   async sampleHardware() {
     const apple = process.platform === 'darwin'
-    const [load, graphics, disk, io, temperature] = await Promise.all([
+    const pids = application.get('LlmInferenceService')?.residency?.()?.session?.pids ?? []
+    const [load, native, graphics, disk, io, temperature] = await Promise.all([
       currentLoad().catch(() => undefined),
+      inferenceMetricsService.sample(pids).catch(() => undefined),
       sampleGpu().catch(() => undefined),
       modelVolume(),
       process.platform === 'win32' ? undefined : fsStats().catch(() => undefined),
@@ -603,12 +607,13 @@ export class LocalModelService extends BaseService {
       cpuUser: percent(load?.currentLoadUser),
       cpuSystem: percent(load?.currentLoadSystem),
       cores: load?.cpus.length,
-      gpu: percent(graphics?.gpu),
-      gpuBytes: graphics?.gpuBytes,
+      gpu: percent(native?.gpu ?? graphics?.gpu),
+      gpuBytes: nonnegative(native?.gpuBytes ?? graphics?.gpuBytes),
       vramFreeBytes: graphics?.vramFreeBytes,
-      cpuTemp: nonnegative(temperature?.main),
-      gpuTemp: nonnegative(graphics?.gpuTemp),
+      cpuTemp: nonnegative(native?.cpuTemp ?? temperature?.main),
+      gpuTemp: nonnegative(native?.gpuTemp ?? graphics?.gpuTemp),
       thermal: apple ? powerMonitor.getCurrentThermalState() : undefined,
+      ...(native?.modelMetrics && { modelMetrics: native.modelMetrics }),
       availableBytes: process.availableMemory()
     }
   }

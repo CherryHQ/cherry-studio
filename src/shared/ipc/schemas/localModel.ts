@@ -46,7 +46,8 @@ const sessionInfo = z.object({
   loadMs: z.number().nonnegative().optional(),
   gpuLayers: z.int32().nonnegative().optional(),
   placement: z.enum(['gpu', 'split']).optional(),
-  fallbackReason: z.enum(['initialization', 'allocation', 'no_gpu_layers']).optional()
+  fallbackReason: z.enum(['initialization', 'allocation', 'no_gpu_layers']).optional(),
+  pids: z.array(z.number().int().positive()).optional()
 })
 export type LocalSessionInfo = z.infer<typeof sessionInfo>
 
@@ -110,6 +111,13 @@ export const localModelRequestSchemas = {
       thermal: z.enum(['unknown', 'nominal', 'fair', 'serious', 'critical']).optional(),
       cpu: z.number().min(0).max(100).optional(),
       gpu: z.number().min(0).max(100).optional(),
+      modelMetrics: z
+        .object({
+          cpu: z.number().min(0).max(100).optional(),
+          gpu: z.number().min(0).max(100).optional(),
+          memoryBytes: z.number().nonnegative().optional()
+        })
+        .optional(),
       recent: z.array(
         z.object({
           id: bundleIdSchema,
