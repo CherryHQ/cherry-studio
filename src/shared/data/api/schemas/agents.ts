@@ -14,6 +14,7 @@ import { LocalAgentAccountSchema, LocalAgentConfigurationSchema, LocalAgentRunti
 import {
   AgentTaskRunFilterSchema,
   AgentTaskRunReportStateSchema,
+  AgentTaskRunStatusSchema,
   AgentTaskRunTriggerSchema
 } from '@shared/data/api/schemas/agentTaskRuns'
 import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
@@ -240,11 +241,11 @@ export const TaskRunLogEntitySchema = z.strictObject({
   id: z.string(),
   scheduleId: z.string(),
   sessionId: z.string().nullable().optional(),
+  /** Display and grouping time. Falls back to the scheduled time for runs that have not started. */
   startedAt: z.string(),
   /** null while unfinished and for runs that never started (no queue-wait shown as duration). */
   durationMs: z.number().nullable(),
-  /** Display outcomes. Queued runs are shown as running. */
-  status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted', 'skipped', 'coalesced', 'missed']),
+  status: AgentTaskRunStatusSchema,
   trigger: AgentTaskRunTriggerSchema,
   /** Machine-readable reason for a skipped, coalesced, missed or unsuccessful run. */
   reasonCode: z.string().nullable(),

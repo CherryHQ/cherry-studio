@@ -7,6 +7,7 @@ import {
   CircleMinus,
   CircleStop,
   CircleX,
+  Clock3,
   type LucideIcon,
   LoaderCircle
 } from 'lucide-react'
@@ -35,7 +36,7 @@ import { getProviderLabelKey } from '@renderer/i18n/label'
 import { classifyError, getProviderAuthenticationFailure } from '@renderer/utils/errorClassifier'
 import { cn } from '@renderer/utils/style'
 import type { AgentTaskRunListItem, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
-import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
+import { AGENT_TASK_RUN_COALESCED_REASON, isActiveAgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
 
 type RunTone = 'info' | 'warning' | 'success' | 'error' | 'muted'
 
@@ -58,6 +59,9 @@ function presentRun(
   run: AgentTaskRunListItem,
   t: TFunction
 ): { icon: LucideIcon; tone: RunTone; label: string; elapsed?: string; spin?: boolean } {
+  if (run.status === 'queued') {
+    return { icon: Clock3, tone: 'muted', label: t('agent.tasks.runSummary.queued') }
+  }
   if (run.status === 'running') {
     const minutes = Math.max(1, Math.round((Date.now() - new Date(run.startedAt).getTime()) / 60_000))
     return {
@@ -107,7 +111,7 @@ function presentRunDetail(run: AgentTaskRunListItem, t: TFunction): string | nul
 /** Where a run's "View in conversation" leads: its report, or the bound conversation it is working from. */
 export function runConversationId(run: AgentTaskRunListItem, task: ScheduledTaskListItem | undefined) {
   if (run.reportSessionId) return run.reportSessionId
-  return run.status === 'running' && task?.reuseSession ? task.reuseSessionId : null
+  return isActiveAgentTaskRunStatus(run.status) && task?.reuseSession ? task.reuseSessionId : null
 }
 
 /** Re-renders every 30 seconds while `active`, for elapsed-minute and relative-day labels. */
@@ -444,7 +448,7 @@ function daysUntil(time: string): number {
 export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem | null; onClose: () => void }) {
   const { t } = useTranslation()
   const format = useScheduledTaskFormat()
-  const running = run?.status === 'running'
+  const running = !!run && isActiveAgentTaskRunStatus(run.status)
   const { data, error, isLoading, refetch } = useQuery('/agent-task-runs/:runId/process', {
     params: { runId: run?.id ?? '' },
     enabled: !!run,
